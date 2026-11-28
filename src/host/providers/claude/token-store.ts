@@ -97,6 +97,12 @@ export interface ClaudeModelSettings {
   enabled?: boolean
   enabledModelIds: string[]
   contextWindowOverrides: Record<string, number>
+  /**
+   * Per-model max_tokens, like the official CLAUDE_CODE_MAX_OUTPUT_TOKENS: the
+   * final ceiling of one reply (thinking included), capped at the model's own
+   * limit. A model without one keeps the route default, which is that limit.
+   */
+  maxTokensOverrides: Record<string, number>
   defaultReasoningEffort: string | null
   /** Send speed: fast on models whose catalog entry supports it. */
   fastMode: boolean
@@ -110,6 +116,12 @@ export interface ClaudeModelSettings {
    * on included usage.
    */
   cacheTtl: ClaudeCacheTtl | null
+  /**
+   * Prompt-cache tier for everything outside the main conversation (subagents,
+   * compaction, titles and other auxiliary requests). `null` follows the
+   * official client, which uses five minutes there.
+   */
+  subagentCacheTtl: ClaudeCacheTtl | null
   /** Account pinned in the card, by {@link ClaudeAccountRecord.internalId}. */
   selectedAccountId: string | null
 }
@@ -123,11 +135,15 @@ export interface ClaudeSettingsPatch {
   enabledModelIds?: string[]
   /** `null` deletes one override and falls back to the catalog default. */
   contextWindowOverrides?: ContextWindowOverridePatch
+  /** `null` deletes one override and restores the model's limit. */
+  maxTokensOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: string | null
   fastMode?: boolean
   cacheKeepalive?: boolean
   /** `null` restores the subscription default (the one-hour tier). */
   cacheTtl?: ClaudeCacheTtl | null
+  /** `null` restores the official default for work outside the main conversation (five minutes). */
+  subagentCacheTtl?: ClaudeCacheTtl | null
   selectedAccountId?: string | null
 }
 
@@ -145,11 +161,13 @@ export function defaultClaudeSettings(): ClaudeModelSettings {
     enabled: true,
     enabledModelIds: [...DEFAULT_ENABLED_MODEL_IDS],
     contextWindowOverrides: {},
+    maxTokensOverrides: {},
     defaultReasoningEffort: null,
     fastMode: false,
     cacheKeepalive: false,
     deviceId: '',
     cacheTtl: null,
+    subagentCacheTtl: null,
     selectedAccountId: null,
   }
 }
@@ -439,6 +457,12 @@ export function parseClaudeModelSettings(value: unknown): ClaudeModelSettings {
       if (typeof window === 'number' && Number.isFinite(window) && window > 0) contextWindowOverrides[model] = window
     }
   }
+  const maxTokensOverrides: Record<string, number> = {}
+  if (isRecord(record.maxTokensOverrides)) {
+    for (const [model, tokens] of Object.entries(record.maxTokensOverrides)) {
+      if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0) maxTokensOverrides[model] = Math.floor(tokens)
+    }
+  }
   const defaultReasoningEffort = nonEmptyString(record.defaultReasoningEffort) ?? null
   const fastMode = record.fastMode === true
   const cacheKeepalive = record.cacheKeepalive === true
@@ -446,16 +470,19 @@ export function parseClaudeModelSettings(value: unknown): ClaudeModelSettings {
   // An unrecognised tier is read as "not set" rather than passed through: a
   // value the wire would reject must not become a stored preference.
   const cacheTtl = isClaudeCacheTtl(record.cacheTtl) ? record.cacheTtl : null
+  const subagentCacheTtl = isClaudeCacheTtl(record.subagentCacheTtl) ? record.subagentCacheTtl : null
   const selectedAccountId = nonEmptyString(record.selectedAccountId) ?? null
   return {
     enabled: record.enabled !== false,
     enabledModelIds,
     contextWindowOverrides,
+    maxTokensOverrides,
     defaultReasoningEffort,
     fastMode,
     cacheKeepalive,
     deviceId,
     cacheTtl,
+    subagentCacheTtl,
     selectedAccountId,
   }
 }
@@ -468,6 +495,9 @@ function mergeClaudeSettings(current: ClaudeModelSettings, patch: ClaudeSettings
     contextWindowOverrides: patch.contextWindowOverrides !== undefined
       ? mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides)
       : current.contextWindowOverrides,
+    maxTokensOverrides: patch.maxTokensOverrides !== undefined
+      ? mergeContextWindowOverrides(current.maxTokensOverrides, patch.maxTokensOverrides)
+      : current.maxTokensOverrides,
     defaultReasoningEffort: patch.defaultReasoningEffort !== undefined
       ? patch.defaultReasoningEffort
       : current.defaultReasoningEffort,
@@ -475,6 +505,7 @@ function mergeClaudeSettings(current: ClaudeModelSettings, patch: ClaudeSettings
     cacheKeepalive: patch.cacheKeepalive ?? current.cacheKeepalive,
     deviceId: current.deviceId,
     cacheTtl: patch.cacheTtl !== undefined ? patch.cacheTtl : current.cacheTtl,
+    subagentCacheTtl: patch.subagentCacheTtl !== undefined ? patch.subagentCacheTtl : current.subagentCacheTtl,
     selectedAccountId: patch.selectedAccountId !== undefined ? patch.selectedAccountId : current.selectedAccountId,
   }
 }
@@ -811,21 +842,25 @@ export function registerClaudePreferenceStore(
     enabled: z.boolean().default(true),
     enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
     contextWindowOverrides: z.dict(z.number()).default({}),
+    maxTokensOverrides: z.dict(z.number()).default({}),
     defaultReasoningEffort: z.union([z.string(), z.const(null)]).default(null),
     fastMode: z.boolean().default(false),
     cacheKeepalive: z.boolean().default(false),
     deviceId: z.string().default(''),
     cacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
+    subagentCacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
     selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
   })) as SettingsScope<{
     enabled: boolean
     enabledModelIds: string[]
     contextWindowOverrides: Record<string, number>
+    maxTokensOverrides: Record<string, number>
     defaultReasoningEffort: string | null
     fastMode: boolean
     cacheKeepalive: boolean
     deviceId: string
     cacheTtl: ClaudeCacheTtl | null
+    subagentCacheTtl: ClaudeCacheTtl | null
     selectedAccountId: string | null
   }>
 
@@ -836,11 +871,13 @@ export function registerClaudePreferenceStore(
         enabled: value.enabled !== false,
         enabledModelIds: value.enabledModelIds,
         contextWindowOverrides: value.contextWindowOverrides,
+        maxTokensOverrides: value.maxTokensOverrides ?? {},
         defaultReasoningEffort: value.defaultReasoningEffort,
         fastMode: value.fastMode === true,
         cacheKeepalive: value.cacheKeepalive === true,
         deviceId: typeof value.deviceId === 'string' && /^[0-9a-f]{64}$/.test(value.deviceId) ? value.deviceId : '',
         cacheTtl: isClaudeCacheTtl(value.cacheTtl) ? value.cacheTtl : null,
+        subagentCacheTtl: isClaudeCacheTtl(value.subagentCacheTtl) ? value.subagentCacheTtl : null,
         selectedAccountId: value.selectedAccountId ?? null,
       }
     },

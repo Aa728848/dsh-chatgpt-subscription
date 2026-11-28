@@ -225,6 +225,7 @@ function makeAdapter(
     loadCatalog?: () => Promise<never[]>
     attachments?: { readImage: unknown; readImageRequest: unknown }
     capabilityMemory?: ClaudeCapabilityMemory
+    isDelegatedSession?: (sessionId: string) => boolean
   } = {},
 ): ClaudeAdapter {
   return new ClaudeAdapter(store, settings, undefined, {
@@ -233,6 +234,7 @@ function makeAdapter(
     ...(extra.accountPool === undefined ? {} : { accountPool: extra.accountPool }),
     ...(extra.attachments === undefined ? {} : { attachments: extra.attachments as never }),
     ...(extra.capabilityMemory === undefined ? {} : { capabilityMemory: extra.capabilityMemory }),
+    ...(extra.isDelegatedSession === undefined ? {} : { isDelegatedSession: extra.isDelegatedSession }),
   })
 }
 
@@ -1238,6 +1240,46 @@ describe('Claude subscription wait-time cache activity', () => {
     expect(activityStore.read('claude-act-5m')).toMatchObject({ ttlMs: 300_000, totalTokens: 112 })
   })
 
+  it('uses five minutes outside the main conversation by default, like the official client', async () => {
+    const { store, settings } = await mount()
+    const { fn, calls } = recordingFetch(() => usageAnswer())
+    const adapter = makeAdapter(store, settings, fn, { isDelegatedSession: id => id === 'claude-ttl-child' })
+    const markers = (body: unknown) => JSON.stringify(body).match(/"cache_control":\{[^}]*\}/g) ?? []
+    await drain(adapter.stream(options('claude-sonnet-4-6', { sessionId: sid('claude-ttl-main') })))
+    await drain(adapter.stream(options('claude-sonnet-4-6', { sessionId: sid('claude-ttl-child') })))
+    await drain(adapter.stream(options('claude-sonnet-4-6', { sessionId: sid('claude-ttl-main'), purpose: 'compaction' })))
+    const [main, child, compaction] = calls
+    expect(main!.headers['anthropic-beta']).toContain(EXTENDED_TTL_BETA)
+    expect(markers(main!.body).every(m => m.includes('"ttl":"1h"'))).toBe(true)
+    for (const call of [child!, compaction!]) {
+      expect(call.headers['anthropic-beta'] ?? '').not.toContain(EXTENDED_TTL_BETA)
+      expect(markers(call.body).length).toBeGreaterThan(0)
+      expect(markers(call.body).every(m => m.includes('"ttl":"5m"'))).toBe(true)
+    }
+    expect(activityStore.read('claude-ttl-child')).toMatchObject({ ttlMs: 300_000 })
+  })
+
+  it('applies the two tiers independently', async () => {
+    const { store, settings } = await mount()
+    await settings.updateSettings({ cacheTtl: '5m', subagentCacheTtl: '1h' })
+    const { fn, calls } = recordingFetch(() => usageAnswer())
+    const adapter = makeAdapter(store, settings, fn, { isDelegatedSession: id => id === 'claude-ttl2-child' })
+    await drain(adapter.stream(options('claude-sonnet-4-6', { sessionId: sid('claude-ttl2-main') })))
+    await drain(adapter.stream(options('claude-sonnet-4-6', { sessionId: sid('claude-ttl2-child') })))
+    expect(calls[0]!.headers['anthropic-beta'] ?? '').not.toContain(EXTENDED_TTL_BETA)
+    expect(calls[1]!.headers['anthropic-beta']).toContain(EXTENDED_TTL_BETA)
+    expect(activityStore.read('claude-ttl2-main')).toMatchObject({ ttlMs: 300_000 })
+    expect(activityStore.read('claude-ttl2-child')).toMatchObject({ ttlMs: 3_600_000 })
+  })
+
+  it('treats a session as main when the delegation lookup throws', async () => {
+    const { store, settings } = await mount()
+    const { fn, calls } = recordingFetch(() => usageAnswer())
+    const adapter = makeAdapter(store, settings, fn, { isDelegatedSession: () => { throw new Error('no agents service') } })
+    await drain(adapter.stream(options('claude-sonnet-4-6', { sessionId: sid('claude-ttl-throw') })))
+    expect(calls[0]!.headers['anthropic-beta']).toContain(EXTENDED_TTL_BETA)
+  })
+
   it('records 3600000 for an explicit 1h choice', async () => {
     const { store, settings } = await mount()
     await settings.updateSettings({ cacheTtl: '1h' })
@@ -1288,6 +1330,65 @@ describe('Claude subscription wait-time cache activity', () => {
 })
 
 describe('Claude first-party protocol corrections', () => {
+  it('signs only the billing block when history quotes the cch placeholder', async () => {
+    const { store, settings } = await mount()
+    const { fn, calls } = recordingFetch(() => answerResponse('ok'))
+    const quoted = 'cc_entrypoint=" + entrypoint + "; cch=00000; cc_prompt_id="'
+    const history = [
+      { role: 'user', content: [{ type: 'text', text: 'show the signer' }] },
+      { role: 'assistant', content: [{ type: 'text', text: quoted }] },
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+    ]
+    const adapter = makeAdapter(store, settings, fn)
+    await drain(adapter.stream(options('claude-opus-5-5', { system: 'STATIC', sessionId: 'quoted-session' as never, messages: history as never })))
+    await drain(adapter.stream(options('claude-opus-5-5', { system: 'STATIC', sessionId: 'quoted-session' as never, messages: [...history, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'again' }] }] as never })))
+    const [first, second] = calls.map(call => call.body as { messages: Array<{ content: unknown }>; system: Array<{ text: string }> })
+    const text = (body: typeof first) => JSON.stringify(body!.messages[1]!.content)
+    expect(text(first)).toContain('cch=00000;')
+    expect(text(second)).toBe(text(first))
+    for (const body of [first!, second!]) {
+      const cch = body.system[0]!.text.match(/cch=([0-9a-f]{5});/)?.[1]
+      expect(cch).toBeDefined()
+      expect(cch).not.toBe('00000')
+    }
+  })
+
+  it('sends the model limit when nothing is saved, as before', async () => {
+    const { store, settings } = await mount()
+    const { fn, calls } = recordingFetch(() => answerResponse('ok'))
+    const adapter = makeAdapter(store, settings, fn)
+    await drain(adapter.stream(options('claude-opus-5-5', { reasoningEffort: 'high' as never })))
+    await drain(adapter.stream(options('claude-haiku-4-5', { reasoningEffort: 'high' as never })))
+    expect(calls.map(call => call.body.max_tokens)).toEqual([128_000, 64_000])
+  })
+
+  it('uses a saved max_tokens as the final ceiling, capped at the model limit', async () => {
+    const { store, settings } = await mount()
+    await settings.updateSettings({ maxTokensOverrides: { 'claude-opus-5-5': 32_000, 'claude-haiku-4-5': 8_000, 'claude-fable-5-1': 900_000 } })
+    const { fn, calls } = recordingFetch(() => answerResponse('ok'))
+    const adapter = makeAdapter(store, settings, fn)
+    expect((await adapter.resolveModel(PROVIDER_ID, 'claude-opus-5-5')).defaultMaxTokens).toBe(32_000)
+    await drain(adapter.stream(options('claude-opus-5-5', { reasoningEffort: 'high' as never })))
+    await drain(adapter.stream(options('claude-haiku-4-5', { reasoningEffort: 'high' as never })))
+    await drain(adapter.stream(options('claude-fable-5-1', { reasoningEffort: 'high' as never })))
+    await drain(adapter.stream(options('claude-sonnet-4-6', { reasoningEffort: 'high' as never })))
+    expect(calls.map(call => call.body.max_tokens)).toEqual([32_000, 8_000, 128_000, 128_000])
+    // A budget-thinking model keeps its budget inside the saved ceiling.
+    expect((calls[1]!.body.thinking as { budget_tokens: number }).budget_tokens).toBeLessThan(8_000)
+  })
+
+  it('only lowers a caller-supplied max_tokens to the saved value', async () => {
+    const { store, settings } = await mount()
+    await settings.updateSettings({ maxTokensOverrides: { 'claude-opus-5-5': 32_000 } })
+    const { fn, calls } = recordingFetch(() => answerResponse('ok'))
+    const adapter = makeAdapter(store, settings, fn)
+    await drain(adapter.stream(options('claude-opus-5-5', { maxTokens: 1_000 })))
+    await drain(adapter.stream(options('claude-opus-5-5', { maxTokens: 100_000 })))
+    // A caller's own cap keeps the route's handling (thinking room on top of
+    // it, 1,000 + 8,192 here) and the saved value only ever lowers the result.
+    expect(calls.map(call => call.body.max_tokens)).toEqual([9_192, 32_000])
+  })
+
   it('signs the exact final body and links headers, metadata and system context', async () => {
     const { store, settings } = await mount()
     const { fn, calls } = recordingFetch(() => answerResponse('ok'))

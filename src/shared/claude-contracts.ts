@@ -231,9 +231,13 @@ export interface ClaudeWebStatus extends Partial<AccountPoolStatusDto> {
   quotaError?: string | null
   models: ClaudeModelOption[]
   contextWindowOverrides: Record<string, number>
+  /** Saved max_tokens per model; a model without one sends its own limit. */
+  maxTokensOverrides?: Record<string, number>
   defaultReasoningEffort: ClaudeReasoningEffort | null
   /** Prompt-cache tier; `null` means "follow the official subscription default". */
   cacheTtl: ClaudeCacheTtl | null
+  /** Tier outside the main conversation (subagents, auxiliary requests); `null` follows the official five minutes. */
+  subagentCacheTtl?: ClaudeCacheTtl | null
   /** Whether eligible models receive speed: fast. */
   fastMode?: boolean
   /** Whether 1h main requests advertise cache-keepalive and permit cache_touch. */
@@ -253,9 +257,13 @@ export interface ClaudeSettingsUpdateDto {
   enabledModelIds?: string[]
   /** A number sets an override for that model; `null` restores the default. */
   contextWindowOverrides?: Record<string, number | null>
+  /** A number sets that model's max_tokens; `null` restores the model's limit. */
+  maxTokensOverrides?: Record<string, number | null>
   defaultReasoningEffort?: ClaudeReasoningEffort | null
   /** `null` restores the subscription default. */
   cacheTtl?: ClaudeCacheTtl | null
+  /** `null` restores the official default outside the main conversation. */
+  subagentCacheTtl?: ClaudeCacheTtl | null
   fastMode?: boolean
   cacheKeepalive?: boolean
   selectedAccountId?: string | null

@@ -371,6 +371,30 @@ describe('Prompt-cache breakpoints', () => {
     expect(countClaudeCacheBreakpoints(built)).toBe(3)
   })
 
+  it('skips the tool breakpoint when a globally scoped system block exists', () => {
+    // Fixes the "a global block was found after content with a narrower cache
+    // scope" 400: with a subscription (first-party) request the static system
+    // block is globally scoped, and the wire renders tools before system, so a
+    // plain tool marker would sit ahead of the global block. The global
+    // breakpoint already covers those declarations, so no tool marker is sent.
+    const built = body(
+      { model: 'claude-opus-5-5', system: 'static prompt', tools: TOOLS },
+      {
+        firstParty: {
+          version: '2.1.330',
+          deviceId: 'device',
+          accountUuid: 'account',
+          context: { sessionUuid: 'session', promptUuid: 'prompt', promptIndex: 0, turnIndex: 1 },
+        },
+      },
+    )
+    const system = systemBlocksOf(built)
+    expect(system.some((block) => (block.cache_control as { scope?: string } | undefined)?.scope === 'global')).toBe(true)
+    const tools = built.tools as Array<Record<string, unknown>>
+    expect(tools[0]!.cache_control).toBeUndefined()
+    expect(tools[1]!.cache_control).toBeUndefined()
+  })
+
   it('marks the LAST of two system blocks for a model that FOLDS its system messages', () => {
     // Sonnet 4.6 is not on the vendor's mid-conversation list, so its
     // historical system message is folded into the top-level field and the
@@ -2289,6 +2313,27 @@ describe('The four modes as complete bodies', () => {
     expect('thinking' in built).toBe(false)
     expect('output_config' in built).toBe(false)
     expect(built.temperature).toBe(0.3)
+  })
+})
+
+describe('final max_tokens and caller ceilings', () => {
+  const ask = (model: string, maxTokens: number) => ({
+    provider: 'claude-subscription', model, reasoningEffort: 'high', maxTokens,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  }) as never
+
+  it('does not widen a final max_tokens for a thinking budget', () => {
+    const widened = buildClaudeRequestBody(ask('claude-haiku-4-5', 8_000), new Map())
+    const final = buildClaudeRequestBody(ask('claude-haiku-4-5', 8_000), new Map(), { maxTokensFinal: true })
+    expect(widened.max_tokens).toBeGreaterThan(8_000)
+    expect(final.max_tokens).toBe(8_000)
+    expect((final.thinking as { budget_tokens: number }).budget_tokens).toBeLessThan(8_000)
+  })
+
+  it('caps a caller max_tokens, thinking included, without raising it', () => {
+    expect(buildClaudeRequestBody(ask('claude-haiku-4-5', 30_000), new Map(), { maxOutputLimit: 4_000 }).max_tokens).toBe(4_000)
+    const unlimited = buildClaudeRequestBody(ask('claude-opus-5-5', 1_000), new Map()).max_tokens
+    expect(buildClaudeRequestBody(ask('claude-opus-5-5', 1_000), new Map(), { maxOutputLimit: 50_000 }).max_tokens).toBe(unlimited)
   })
 })
 

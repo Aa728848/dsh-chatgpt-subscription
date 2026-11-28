@@ -47,6 +47,15 @@
     progressUpdates: true                 # 启用 progress_update 进展汇报（热生效）
     progressUpdatesNudgeThreshold: 8      # 连续多少步工具调用未汇报时温和提醒（1–50，热生效）
     progressUpdatesLanguage: auto         # auto | zh | en | ru（热生效）
+    advisorEnabled: false                 # 新对话默认关闭顾问；对话模型菜单可单独覆盖
+    advisorProvider: ''                   # 新对话默认顾问 Provider
+    advisorModel: ''                      # 新对话默认顾问模型
+    advisorReasoningEffort: auto          # auto 使用模型默认推理强度
+    advisorMaxTokens: 4096                # 单次顾问输出上限
+    advisorTimeoutMs: 300000              # 单次咨询总超时（最长 5 分钟）
+    advisorMaxRetries: 1                  # 临时错误的最大追加重试次数
+    advisorContextTokenBudget: 100000     # 顾问历史的独立上下文预算
+    advisorSessionTokenBudget: 200000     # 单个对话累计可消耗的顾问 token 上限；0 表示不限制
     planModePipeline: true                # 启用调度模式 enter_plan_mode / leave_plan_mode（热生效）
     dispatchExecutionGuard: true          # 启用调度执行守卫与 Mandate v2 账本守卫（热生效）
     teamPolicyCacheGuard: true            # 摘除 Agent Teams team:policy 系统段并改为尾部投递（热生效）
@@ -91,6 +100,20 @@
 | `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：默认用于 Kimi（空闲 20 分钟 / TTL 25 分钟）、Claude 订阅与 Claude API 的 1 小时缓存档（空闲 55 分钟 / TTL 60 分钟，5m 档不做）；其他线路需 TTL 与显式策略 |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
+
+#### 顾问（Advisor）
+
+在输入框的模型选择弹层中开启 **顾问**，再进入 **顾问模型** 选择任意已配置线路及推理强度。开关和选择按当前对话保存；未单独设置的对话继承用户级默认值。主模型负责执行，顾问只在主模型判断需要第二意见时通过 `consult_advisor` 审阅对话。渠道分工是固定的：顾问只回答「我对这份对话的理解和执行是否自洽」，需要用户授权的选择（范围、优先级、破坏性操作、产品行为）仍由用户回答，顾问的回复不能替代用户的决定，同一个问题也不要既问顾问又问用户。
+
+这几项也可以在「设置 → 进展更新」里改（顾问开关、对话顾问预算、单次输出上限、上下文预算、超时、重试次数），保存即生效。
+
+不打开弹层也能操作：`/advisor` 打印当前顾问与本次对话已消耗的 token，`/advisor <provider>/<model>` 设置并开启，`/advisor on` / `/advisor off` 开关，`/advisor default` 把当前选择存为新对话默认值。
+
+顾问请求复用 DSH 已注册的 Adapter 和 Host 凭据，不向 Web DTO 暴露密钥。每次咨询都是独立模型请求，单独消耗顾问线路额度。**对话、工具调用与结果以及顾问支持的图片会发送给所选 Provider**；使用第三方线路前请确认其数据政策。默认关闭，关闭或未配置时不会发起请求。
+
+顾问没有工具，不读取或修改文件、不执行命令。长历史按顾问自己的上下文窗口裁剪，保留首条任务与最近证据；超长单条消息按头尾摘录压缩，工具调用与工具结果始终成对发送（结果被裁掉时补一条显式占位结果），避免上游拒收或顾问看到自相矛盾的历史。主对话只增加正常工具结果。模型不可用、超时、取消或输出截断都不会阻断主任务。
+
+顾问用量按对话单独累计（输入 / 输出 / 缓存 token 与咨询次数），不并入主模型用量；累计超过 `advisorSessionTokenBudget` 后本次对话不再发起咨询，需要提高上限或新开对话。顾问与主模型是同一个模型时，结果里会附带提示。工具声明保持稳定，开关变化不重建主模型工具表或系统前缀。
 
 #### `promptCacheOverrides` 示例
 
