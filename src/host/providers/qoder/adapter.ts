@@ -307,7 +307,11 @@ export function qoderQueueWaitMs(
   waitsSoFar: number,
   waitedSoFar: number,
 ): number {
-  if (waitsSoFar >= QODER_QUEUE_WAITS_MAX) return 0
+  // serviceAvailable=false 且队列为空不是一条会逐步前进的队伍：按上游建议重试一次即可。
+  // 真正在队列里的请求仍保留三次 / 90 秒的总预算。
+  const serviceUnavailable = hint?.serviceAvailable === false && (hint.queueCount ?? 0) === 0
+  const maxWaits = serviceUnavailable ? 1 : QODER_QUEUE_WAITS_MAX
+  if (waitsSoFar >= maxWaits) return 0
   const seconds = hint?.retryAfterSeconds
   if (seconds === undefined || !(seconds > 0)) return 0
   const remaining = QODER_QUEUE_WAIT_TOTAL_CAP_MS - waitedSoFar

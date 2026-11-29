@@ -1467,16 +1467,16 @@ export function qoderQueueHintOf(error: unknown): QoderQueueHint | undefined {
 /**
  * 本回合已经按上游建议等待过、仍然排队的最终失败。
  *
- * 仍归 SERVER（这是上游容量，不是凭据），但**不再带** `providerRetryAfterMs`：等待已经
- * 在本回合内做过，再让 harness 按同样的提示重试只会把用户多锁几十秒。文案要说清是
- * 「等过了仍然没容量」，而不是让用户以为一次都没试。
+ * 归 PROVIDER_ERROR（这是上游容量，不是凭据），且**不再带** `providerRetryAfterMs`：等待
+ * 已经在本回合内做过，SERVER 会被 DSH 默认策略再次自动重试，把整段等待重复多轮。文案要
+ * 说清是「等过了仍然没容量」，而不是让用户以为一次都没试。
  */
 export function qoderQueueExhaustedError(base: LlmError, attempts: number, waitedMs: number): LlmError {
   if (!(base instanceof LlmError)) return base
   const waited = Math.max(1, Math.round(waitedMs / 1000))
   const err = new LlmError(
     base.message + '（已按上游建议等待 ' + waited + ' 秒、重试 ' + attempts + ' 次，上游仍然没有容量）',
-    'SERVER',
+    'PROVIDER_ERROR',
   )
   QODER_QUEUE_FAILURE_MARKER.add(err)
   return err

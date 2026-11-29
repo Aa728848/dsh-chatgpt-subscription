@@ -178,12 +178,24 @@ describe('上游排队的等待策略', () => {
     expect(h.requestedModels).toHaveLength(1)
   })
 
-  it('等满三次（3 × 上游给的 30 秒 = 累计上限）仍无容量：文案说明已经等过，且不再让 harness 按同样提示重等一遍', async () => {
+  it('服务持续无容量：只按建议等待一次，随后以终态失败结束，不再被 DSH 默认策略外层重试', async () => {
     const h = await harness({
       respond: () => queueSse({ queueCount: 0, serviceAvailable: false, retryAfterSeconds: 30 }),
     })
     const result = await h.run()
-    expect(result.error?.code).toBe('SERVER')
+    expect(result.error?.code).toBe('PROVIDER_ERROR')
+    expect(result.error?.message).toContain('已按上游建议等待')
+    expect(h.sleeps).toEqual([30_000])
+    expect(h.requestedModels).toHaveLength(2)
+  })
+
+  it('真实队列等满三次仍无容量：文案说明已经等过，且不再让 harness 按同样提示重等一遍', async () => {
+    const h = await harness({
+      enabledModelIds: [],
+      respond: () => queueSse({ queueCount: 0, serviceAvailable: true, retryAfterSeconds: 30 }),
+    })
+    const result = await h.run()
+    expect(result.error?.code).toBe('PROVIDER_ERROR')
     expect(result.error?.message).toContain('已按上游建议等待')
     expect(h.sleeps).toEqual([30_000, 30_000, 30_000])
     expect(h.requestedModels).toHaveLength(4)
@@ -191,10 +203,11 @@ describe('上游排队的等待策略', () => {
 
   it('累计等待到 90 秒就停：上游建议 40 秒时三次也只等到上限', async () => {
     const h = await harness({
-      respond: () => queueSse({ queueCount: 0, serviceAvailable: false, retryAfterSeconds: 40 }),
+      enabledModelIds: [],
+      respond: () => queueSse({ queueCount: 0, serviceAvailable: true, retryAfterSeconds: 40 }),
     })
     const result = await h.run()
-    expect(result.error?.code).toBe('SERVER')
+    expect(result.error?.code).toBe('PROVIDER_ERROR')
     // 40 + 40 = 80，第三次只剩 10 秒可用（累计上限 90）。
     expect(h.sleeps).toEqual([40_000, 40_000, 10_000])
   })

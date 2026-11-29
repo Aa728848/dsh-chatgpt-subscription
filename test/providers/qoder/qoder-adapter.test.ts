@@ -238,8 +238,8 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     } catch (error) {
       caught = error as { code?: string; message?: string }
     }
-    // 排队说的是上游容量：归 SERVER，不归 AUTH（DSH 只在 AUTH 时显示「API 密钥无效」）。
-    expect(caught?.code).toBe('SERVER')
+    // 本线路已经等过：归终态 PROVIDER_ERROR，避免 DSH 再把整段等待自动重试一遍。
+    expect(caught?.code).toBe('PROVIDER_ERROR')
     expect(caught?.message).toContain('排队')
     // 上游给了 30 秒建议：本回合等过再报错，而不是让用户以为一次都没试。
     expect(caught?.message).toContain('已按上游建议等待')
