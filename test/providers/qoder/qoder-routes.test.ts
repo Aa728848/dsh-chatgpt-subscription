@@ -493,3 +493,50 @@ describe('Qoder 路由', () => {
     dispose()
   })
 })
+
+/**
+ * 签到默认关闭。
+ *
+ * 签到会以用户账号真的调上游并领取奖励，属于「没被要求就不该做」的动作：关闭时路由必须
+ * 在**读账号之前**返回，一个上游请求都不发——这两条断言就是那个保证。
+ */
+describe('签到路由：默认关闭', () => {
+  function spyingFetch(): { fetchFn: typeof fetch; urls: string[] } {
+    const urls: string[] = []
+    const fetchFn = (async (input: unknown) => {
+      urls.push(String((input as { url?: string })?.url ?? input))
+      return Response.json({})
+    }) as unknown as typeof fetch
+    return { fetchFn, urls }
+  }
+
+  it('列表返回「未启用」，且一个上游请求都不发', async () => {
+    const spy = spyingFetch()
+    const { call, dispose } = setup({ fetchFn: spy.fetchFn })
+    try {
+      const captured = await call({ url: QODER_ROUTE_PREFIX + '/checkin' })
+      expect(captured.status).toBe(200)
+      expect((captured.body as { value?: unknown }).value).toMatchObject({ enabled: false, campaigns: [] })
+      expect(spy.urls.filter((url) => url.toLowerCase().includes('checkin'))).toEqual([])
+    } finally {
+      dispose()
+    }
+  })
+
+  it('领取被拒（400），同样不触达上游', async () => {
+    const spy = spyingFetch()
+    const { call, dispose } = setup({ fetchFn: spy.fetchFn })
+    try {
+      const captured = await call({
+        url: QODER_ROUTE_PREFIX + '/checkin',
+        method: 'POST',
+        body: { campaignId: 'c-1' },
+        origin: 'http://127.0.0.1:3080',
+      })
+      expect(captured.status).toBe(400)
+      expect(spy.urls.filter((url) => url.toLowerCase().includes('checkin'))).toEqual([])
+    } finally {
+      dispose()
+    }
+  })
+})

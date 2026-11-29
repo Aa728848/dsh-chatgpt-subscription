@@ -247,3 +247,28 @@ describe('registerQoderPreferenceStore（register 接缝上的三态）', () => 
     expect(store.status().enabledModelIds).toEqual([])
   })
 })
+
+/**
+ * 签到开关的默认值与解析。
+ *
+ * 默认必须是**关闭**：签到会以用户账号真的调上游并领取奖励，不能因为升级插件就悄悄开始做。
+ * 解析同样只认显式 true——旧文档里没有这个键，不能被读成开启。
+ */
+describe('签到开关', () => {
+  it('全新安装默认关闭', () => {
+    expect(defaultQoderModelSettings().checkinEnabled).toBe(false)
+  })
+
+  it('只有显式 true 才开启，其它值一律关', () => {
+    expect(parseQoderModelSettings({ checkinEnabled: true }).checkinEnabled).toBe(true)
+    expect(parseQoderModelSettings({ checkinEnabled: false }).checkinEnabled).toBe(false)
+    expect(parseQoderModelSettings({ checkinEnabled: 'yes' }).checkinEnabled).toBe(false)
+    expect(parseQoderModelSettings({}).checkinEnabled).toBe(false)
+  })
+
+  it('补丁只改自己带的字段：不带 checkinEnabled 时保持原值', () => {
+    const current = { ...defaultQoderModelSettings(), checkinEnabled: true }
+    expect(mergeQoderSettings(current, { enabled: false }).checkinEnabled).toBe(true)
+    expect(mergeQoderSettings(current, { checkinEnabled: false }).checkinEnabled).toBe(false)
+  })
+})

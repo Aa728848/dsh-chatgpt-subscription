@@ -33,6 +33,8 @@ import { t } from '../../common/i18n/index.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { QuotaRefresh } from '../../common/quota-refresh.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
+import { claimQoderCampaign, listQoderCampaigns } from './checkin.ts'
+import { currentQoderQueuePosition } from './queue-state.ts'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
 import {
   QODER_PROVIDER_ID,
@@ -276,6 +278,7 @@ export async function getQoderStatus(sources: QoderStatusSources): Promise<Qoder
   return {
     ...sources.pool,
     enabled: settingsValue.enabled !== false,
+    checkinEnabled: settingsValue.checkinEnabled === true,
     // 「有没有凭据」以号池为准：池是路由与轮转的权威。
     authenticated: accountCount > 0,
     hasCredentials: sources.account !== null || accountCount > 0,
@@ -289,6 +292,8 @@ export async function getQoderStatus(sources: QoderStatusSources): Promise<Qoder
     // 与 quotaRefreshing 同一条约定：应答先出去，刷新跑在它背后。
     catalogRefreshing: sources.catalogRefreshing,
     quotaError: sources.quotaError,
+    // 排队位置是瞬时事实：过期或成功过一次对话后就不再报告（queue-state.ts）。
+    queue: currentQoderQueuePosition() ?? null,
     models: catalogModelOptions(sources.catalog, {
       enabledModelIds,
       contextWindowOverrides: settingsValue.contextWindowOverrides,
@@ -600,6 +605,36 @@ export function registerQoderRoutes(
           catalogRefresh.start(() => refreshCatalogAndAnnounce(false))
         }
         return sendJson(response, 200, { ok: true, value: status })
+      }
+
+      if (path === 'checkin') {
+        // 每日签到：上游只认 device token + 客户端身份，不需要 COSY 签名。
+        // 两个动作都幂等性有限（claim 会真的发积分），所以 POST 走同源校验。
+        //
+        // 默认关闭：签到会以用户账号真的调上游并领取积分，属于「没被要求就不该做」的动作。
+        // 关闭时**在读账号之前**就返回，因此一个上游请求都不会发（绿色断言钉住这一点）。
+        if (!(await settings.status()).checkinEnabled) {
+          if (method === 'GET') {
+            return sendJson(response, 200, { ok: true, value: { enabled: false, campaigns: [] } })
+          }
+          return sendJson(response, 400, { ok: false, error: 'Check-in is disabled.' })
+        }
+        if (accountPool === undefined) {
+          return sendJson(response, 400, { ok: false, error: 'Add an account first.' })
+        }
+        const target = await accountPool.getEffectiveCredential().catch(() => null)
+        if (target === null) return sendJson(response, 400, { ok: false, error: 'Sign in an account first.' })
+        if (method === 'GET') {
+          const campaigns = await listQoderCampaigns(target.credentials)
+          return sendJson(response, 200, { ok: true, value: { campaigns } })
+        }
+        if (method !== 'POST') return sendMethodNotAllowed(response)
+        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
+        const body = await readRequestJson(request)
+        const campaignId = typeof body.campaignId === 'string' ? body.campaignId : ''
+        if (campaignId === '') return sendJson(response, 400, { ok: false, error: 'campaignId is required.' })
+        const claimed = await claimQoderCampaign(target.credentials, campaignId)
+        return sendJson(response, 200, { ok: true, value: claimed })
       }
 
       if (path === 'settings') {

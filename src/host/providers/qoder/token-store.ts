@@ -392,6 +392,13 @@ export interface QoderModelSettings {
   /** 手动指定下一个请求使用的账号；null 交回号池调度。 */
   selectedAccountId: string | null
   /**
+   * 每日签到是否启用。
+   *
+   * 默认 **false**：签到会真的向用户账号发请求并领取积分，属于「用户没要求就不该做」的动作；
+   * 关闭时列表与领取两个动作都不触达上游（路由直接返回未启用，见 routes.ts）。
+   */
+  checkinEnabled: boolean
+  /**
    * 勾选语义的**迁移标记**：`QODER_SELECTION_VERSION` 表示「这份文档由三态代码写过」。
    *
    * 为什么需要它（删掉它等于升级即坏）：三态之前，`defaultQoderModelSettings()` 返回的是
@@ -424,6 +431,8 @@ export interface QoderSettingsPatch {
   contextWindowOverrides?: ContextWindowOverridePatch
   defaultReasoningEffort?: QoderReasoningEffort | null
   selectedAccountId?: string | null
+  /** 每日签到开关：默认关闭，关闭时一个上游请求都不发。 */
+  checkinEnabled?: boolean
 }
 
 /**
@@ -445,6 +454,7 @@ export function defaultQoderModelSettings(): QoderModelSettings {
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
     selectedAccountId: null,
+    checkinEnabled: false,
     // 全新安装直接就是当前语义：`[]` 从第一天起就意味着「全关」。
     selectionVersion: QODER_SELECTION_VERSION,
   }
@@ -505,6 +515,8 @@ export function parseQoderModelSettings(value: unknown): QoderModelSettings {
       ? value.defaultReasoningEffort
       : null,
     selectedAccountId: asString(value.selectedAccountId) ?? null,
+    // 只有显式 true 才开：缺键（含旧版本文档）一律视为关闭。
+    checkinEnabled: value.checkinEnabled === true,
     // 读出来的文档一律算「已迁移」：下一次落盘就会把这个标记写进文件，
     // 迁移因此只发生一次（见上面 enabledModelIds 那段）。
     selectionVersion: QODER_SELECTION_VERSION,
@@ -518,6 +530,7 @@ export function mergeQoderSettings(
 ): QoderModelSettings {
   return {
     enabled: patch.enabled !== undefined ? patch.enabled : current.enabled !== false,
+    checkinEnabled: patch.checkinEnabled !== undefined ? patch.checkinEnabled : current.checkinEnabled === true,
     // `null` 与 `[]` 都是**真实值**（不过滤 / 全关），不是「这个补丁没带这个字段」；
     // 只有 `undefined` 才是没带。
     enabledModelIds: patch.enabledModelIds !== undefined

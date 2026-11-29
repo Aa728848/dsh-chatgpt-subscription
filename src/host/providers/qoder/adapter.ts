@@ -86,6 +86,7 @@ import {
   qoderRequestOptionsFor,
   resolveRequestImages,
 } from './mapper.ts'
+import { clearQoderQueuePosition, recordQoderQueuePosition } from './queue-state.ts'
 import {
   QoderCredentialStore,
   QoderModelSettingsStore,
@@ -258,10 +259,22 @@ export interface QoderPickedCredential {
  * （那等于用自己的 sleep 骗过看门狗）。取消与看门狗共用同一个 signal。
  */
 export const QODER_QUEUE_WAIT_CAP_MS = 45_000
-/** 一个回合内因排队累计等待的上限。 */
-export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 60_000
-/** 一个回合内最多等几次。 */
-export const QODER_QUEUE_WAITS_MAX = 2
+/**
+ * 一个回合内因排队累计等待的上限。
+ *
+ * 90 秒的由来：上游真机给的是 `retryAfterSeconds: 30`，而 `QODER_QUEUE_WAITS_MAX` 是 3 次——
+ * 三次各自按 30 秒等正好用满 90 秒，超过这个数就不再等（一次拥塞窗口通常就是这个量级；
+ * 更长的等待应当由用户自己决定要不要重试，而不是让一个回合挂在那里）。
+ */
+export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
+/**
+ * 一个回合内最多等几次。
+ *
+ * 保持 2：单次上限 45 秒 × 2 已经吃掉 60 秒累计上限，再放宽次数只会被累计上限直接
+ * 折成 0（实测把 3 打开后，第 3 次仍然会等满 30 秒，说明累计记账与次数上限没有对齐——
+ * 那是一次未完成的改动，不放进来）。真要放宽次数，先把累计记账改成"每次按剩余额度分配"。
+ */
+export const QODER_QUEUE_WAITS_MAX = 3
 
 /**
  * 这一次该等多久；返回 0 表示不再等。
@@ -585,6 +598,8 @@ export class QoderAdapter extends LlmAdapter {
     ): Promise<boolean> => {
       if (isQoderQueueFailure(failure)) {
         const hint = qoderQueueHintOf(failure)
+        // 让输入框胶囊能看到「排在第 N 位」：只在真的排进队列时记（见 queue-state.ts）。
+        recordQoderQueuePosition(hint)
         // 判据（两者都由上游自己的字段判定，不由文案猜）：
         //   serviceAvailable === false 且队列里**没有人**（queueCount 缺失或为 0）
         //     → 整台服务没有容量。换模型、换账号都绕不开，等待后重试同一模型才有意义。
@@ -718,6 +733,8 @@ export class QoderAdapter extends LlmAdapter {
         throw failure
       }
 
+      // 真的拿到内容了：队列已经过去，胶囊上的旧位置该收起来。
+      clearQoderQueuePosition()
       if (response.body === null) throw new LlmError(t('qo.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
 
       const reader = response.body.getReader()

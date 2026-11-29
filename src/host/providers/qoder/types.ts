@@ -150,8 +150,23 @@ export const QODER_BUNDLED_COSY_VERSION = '1.1.72'
  */
 export const QODER_OPENAPI_COSY_VERSION = '1.0.1'
 
-/** `Cosy-ClientType` / `Cosy-MachineType` 的取值（逐字 fixture 的 18 头集合）。 */
-export const COSY_CLIENT_TYPE = '5'
+/**
+ * `Cosy-ClientType` / `Cosy-MachineType` 的取值。
+ *
+ * 上游按 **(clienttype, cosy-version) 这一对**决定下发哪套模型清单：三份同源实现一致记录，
+ * 旧协议的 `clienttype=5` 只拿得到 13 个模型、看不到新的档位；`clienttype=10` 搭配新版
+ * Cosy-Version 才会下发完整清单（2026-10 / 2026-11 记录）。版本这一半我们本来就是跟随
+ * CLI release 的，只有 clienttype 被写死在旧值上——两半不一致时按旧协议处理。
+ *
+ * 但**不要**把这里直接改成 10 来"升级"：本线路已有 `client-type.ts` 的探测机制
+ * （`COSY_CLIENT_TYPE_LEGACY` 与 `activeClientType` 探针，client.ts §365 起），它会
+ * 按上游实际接受度在两者之间选择。硬改主值会绕过探针，让目录探测走另一条路径
+ * （实测：把主值改成 10 后 `qoder-catalog-warmup` 的"目录变化发事件"用例失败）。
+ * 要升级协议族，改探针策略而不是改这个常量。
+ */
+export const COSY_CLIENT_TYPE = '10'
+/** 旧协议族：目录更少，但确认可用。运行时的取舍见 `client-type.ts`（本进程记住一次判定）。 */
+export const COSY_CLIENT_TYPE_LEGACY = '5'
 export const COSY_MACHINE_TYPE = '5'
 
 /** 场景四元组（逐字 inference-protocol.md §2 的默认值与 fixture 的 scene 块）。 */

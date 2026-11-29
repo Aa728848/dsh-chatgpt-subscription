@@ -461,3 +461,33 @@ describe('错误信封里的失败事实（issue #74）', () => {
     expect(inBand200?.message).toContain('排队')
   })
 })
+
+/**
+ * 瞬时故障与内容审核的分类边界。
+ *
+ * 418 是上游的瞬时拒绝，必须落在**可重试**的 SERVER 上——归成 AUTH 会提示用户重新登录，
+ * 归成 PROVIDER_ERROR 会让重试策略直接放弃。反过来，内容审核一类的 400 是**确定性**拒绝，
+ * 重试只会把同一条请求再送一遍，必须留在不可重试的 PROVIDER_ERROR。
+ */
+describe('classifyQoderFailure：瞬时故障与确定性拒绝', () => {
+  it('418 归 SERVER（可重试），不是 AUTH 也不是 PROVIDER_ERROR', () => {
+    const error = classifyQoderFailure(418, '{"code":"teapot"}')
+    expect(error.code).toBe('SERVER')
+    expect(error.message).toContain('temporarily refusing')
+    expect(error.message).not.toContain('Sign the account in again')
+  })
+
+  it('内容审核 400 归 PROVIDER_ERROR（不可重试）', () => {
+    const error = classifyQoderFailure(400, '{"code":"10200","message":"content policy violation, request rejected"}')
+    expect(error.code).toBe('PROVIDER_ERROR')
+  })
+
+  it('上下文超限的 400 仍归专用码，不被上面两条吞掉', () => {
+    const error = classifyQoderFailure(
+      400,
+      '{"message":"This model maximum context length is 262144 tokens, however you requested 300000 tokens"}',
+    )
+    expect(error.code).not.toBe('PROVIDER_ERROR')
+    expect(error.code).not.toBe('SERVER')
+  })
+})

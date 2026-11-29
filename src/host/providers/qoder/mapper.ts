@@ -1529,6 +1529,15 @@ function classifyQoderFailureFacts(
       options,
     )
   }
+  if (status === 418) {
+    // 418 是上游的瞬时拒绝，与 5xx 同属传输层可重试故障：既不是凭据问题，也不是额度问题。
+    // 归 SERVER 让重试策略用短退避重试；不要归 AUTH，那会让用户被提示重新登录。
+    return new LlmError(
+      PROVIDER_NAME + ' upstream is temporarily refusing requests (' + status + ').' + suffix,
+      'SERVER',
+      options,
+    )
+  }
   if (status === 429) {
     return new LlmError(PROVIDER_NAME + ' rate limit or plan limit (' + status + ').' + suffix, 'RATE_LIMIT', options)
   }
