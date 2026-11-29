@@ -223,7 +223,8 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
       new QoderModelSettingsStore(path.join(dir, 'models.json')),
       undefined,
-      { accountPool: pool, fetchFn },
+      // 排队等待由本线路自己做：注入不睡的等待，避免这条分类测试真等 30 秒。
+      { accountPool: pool, fetchFn, queueSleep: async () => undefined },
     )
 
     const prepared = await adapter.prepareCall('qoder', 'Lite')
@@ -240,6 +241,8 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     // 排队说的是上游容量：归 SERVER，不归 AUTH（DSH 只在 AUTH 时显示「API 密钥无效」）。
     expect(caught?.code).toBe('SERVER')
     expect(caught?.message).toContain('排队')
+    // 上游给了 30 秒建议：本回合等过再报错，而不是让用户以为一次都没试。
+    expect(caught?.message).toContain('已按上游建议等待')
     // 凭据是好的：账号没有被判成「要重新登录」。
     const accounts = await pool.listAccounts()
     expect(accounts.every((account) => account.authStatus !== 'expired')).toBe(true)

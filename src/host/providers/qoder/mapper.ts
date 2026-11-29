@@ -1330,11 +1330,76 @@ export function isQoderResourceLimited(
 
 const QODER_QUEUE_FAILURE_MARKER = new WeakSet<LlmError>()
 
+/**
+ * 排队失败里上游报的结构化容量事实（queueCount / retryAfterSeconds / serviceAvailable）。
+ *
+ * 分类时只把它们写进 message，等待策略却要读回数字：从文案里再正则一次等于把同一事实
+ * 解析两遍，且文案一改就静默失效。挂在 error 上比挂在代码里可靠。
+ */
+const QODER_QUEUE_FACTS = new WeakMap<LlmError, QoderFailureFacts>()
+
 /** 判断一个 {@link LlmError} 是否是 Qoder 上游模型排队 / 资源不足引起的失败。 */
 export function isQoderQueueFailure(error: unknown): boolean {
   if (!(error instanceof LlmError)) return false
   if (QODER_QUEUE_FAILURE_MARKER.has(error)) return true
   return error.code === 'SERVER' && /正在排队|RESOURCE_LIMIT|REOSURCE_LIMIT|10605/.test(error.message)
+}
+
+/** 一次排队失败里上游给出的容量事实（等待与轮询策略的输入）。 */
+export interface QoderQueueHint {
+  /** 上游建议的重试等待秒数。 */
+  retryAfterSeconds?: number
+  /** 上游报的排队人数。 */
+  queueCount?: number
+  /** 上游报的服务可用性。 */
+  serviceAvailable?: boolean
+  /** 上游报「本次请求被排队」。 */
+  isQueued?: boolean
+  /** 被排队的上游模型 key。 */
+  modelKey?: string
+}
+
+/**
+ * 从一次排队失败里取出上游给的容量事实。
+ *
+ * 不是排队失败返回 undefined（调用方据此保留原有分类）。是排队但没带结构化事实时返回
+ * 空对象——「什么都没说」与「不是排队」是两件事，前者仍可按其它信号处理。
+ */
+export function qoderQueueHintOf(error: unknown): QoderQueueHint | undefined {
+  if (!(error instanceof LlmError) || !isQoderQueueFailure(error)) return undefined
+  const facts = QODER_QUEUE_FACTS.get(error)
+  const hint: QoderQueueHint = {}
+  if (facts?.retryAfterSeconds !== undefined) hint.retryAfterSeconds = facts.retryAfterSeconds
+  if (facts?.queueCount !== undefined) hint.queueCount = facts.queueCount
+  if (facts?.serviceAvailable !== undefined) hint.serviceAvailable = facts.serviceAvailable
+  if (facts?.isQueued !== undefined) hint.isQueued = facts.isQueued
+  if (facts?.modelKey !== undefined) hint.modelKey = facts.modelKey
+  // 结构化事实没挂上时，LlmError 自己带的等待提示仍是上游说的数字。
+  if (hint.retryAfterSeconds === undefined) {
+    const after = (error as { providerRetryAfterMs?: unknown }).providerRetryAfterMs
+    if (typeof after === 'number' && Number.isFinite(after) && after > 0) {
+      hint.retryAfterSeconds = Math.ceil(after / 1000)
+    }
+  }
+  return hint
+}
+
+/**
+ * 本回合已经按上游建议等待过、仍然排队的最终失败。
+ *
+ * 仍归 SERVER（这是上游容量，不是凭据），但**不再带** `providerRetryAfterMs`：等待已经
+ * 在本回合内做过，再让 harness 按同样的提示重试只会把用户多锁几十秒。文案要说清是
+ * 「等过了仍然没容量」，而不是让用户以为一次都没试。
+ */
+export function qoderQueueExhaustedError(base: LlmError, attempts: number, waitedMs: number): LlmError {
+  if (!(base instanceof LlmError)) return base
+  const waited = Math.max(1, Math.round(waitedMs / 1000))
+  const err = new LlmError(
+    base.message + '（已按上游建议等待 ' + waited + ' 秒、重试 ' + attempts + ' 次，上游仍然没有容量）',
+    'SERVER',
+  )
+  QODER_QUEUE_FAILURE_MARKER.add(err)
+  return err
 }
 
 /**
@@ -1446,6 +1511,7 @@ function classifyQoderFailureFacts(
         : { ...options, providerRetryAfterMs: after * 1000 },
     )
     QODER_QUEUE_FAILURE_MARKER.add(err)
+    QODER_QUEUE_FACTS.set(err, facts)
     return err
   }
   if (status === 403) {
