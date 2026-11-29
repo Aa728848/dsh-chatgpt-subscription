@@ -76,7 +76,9 @@ import {
   buildQoderChatRequest,
   classifyQoderFailure,
   closeQoderStream,
+  createQoderReplayDiagnostics,
   createQoderStreamState,
+  type QoderReplayDiagnostics,
   isQoderQueueFailure,
   qoderQueueExhaustedError,
   qoderQueueHintOf,
@@ -221,6 +223,24 @@ export function rememberQoderCacheUsage(usage: {
 }
 
 /**
+ * 本进程累计的「被跳过的推理回放」。
+ *
+ * 它不是一个错误计数：跨模型回放本来就不该发生，跳过是正确行为。要能观测是因为
+ * 「提升没有把功能改没了」与「判定过严把同模型的思考也拦掉了」在日志里长得一样，
+ * 只有这个数字能把两者分开。
+ */
+let replayTotals: QoderReplayDiagnostics = { skippedForeignReasoning: 0, skippedUnmarkedReasoning: 0, skippedEmptyReasoning: 0 }
+
+/** 记下一次请求构建时跳过的推理回放（每次请求调用一次）。 */
+export function rememberQoderReplayDiagnostics(diagnostics: QoderReplayDiagnostics): void {
+  replayTotals = {
+    skippedForeignReasoning: replayTotals.skippedForeignReasoning + diagnostics.skippedForeignReasoning,
+    skippedUnmarkedReasoning: replayTotals.skippedUnmarkedReasoning + diagnostics.skippedUnmarkedReasoning,
+    skippedEmptyReasoning: replayTotals.skippedEmptyReasoning + diagnostics.skippedEmptyReasoning,
+  }
+}
+
+/**
  * 卡片要的那份切片；**尚无样本时返回 undefined**。
  *
  * 「还没有样本」与「样本全都没命中」必须能被区分：契约里 \`cacheStats\` 是可选的，
@@ -233,6 +253,7 @@ export function readQoderCacheStats(): QoderCacheStatsDto | undefined {
     missedInputTokens: Math.max(0, cacheTotals.promptTokens - cacheTotals.cacheReadTokens - cacheTotals.cacheWriteTokens),
     cacheWriteTokens: cacheTotals.cacheWriteTokens,
     requests: cacheTotals.requests,
+    replay: { ...replayTotals },
   }
 }
 
@@ -676,6 +697,7 @@ export class QoderAdapter extends LlmAdapter {
         defaultMaxTokens: maxOutputTokensFor(currentModel, catalog),
       })
       // 请求体拼一次、串行化一次；编码与签名都吃这同一份字节。
+      const replay = createQoderReplayDiagnostics()
       const bodyText = JSON.stringify(buildQoderChatRequest(
         requestOptions,
         images,
@@ -687,8 +709,11 @@ export class QoderAdapter extends LlmAdapter {
           sessionId: options.sessionId,
           // 当前账号：会话稳定段按「账号 + 模型」算，换账号就得换一段。
           uid: picked.credentials.uid,
+          // 诊断只进本进程的计数器，不进 body：body 的字节是被签名覆盖的那一份。
+          replay,
         },
       ))
+      rememberQoderReplayDiagnostics(replay)
       const encodedBody = encodeQoderBody(bodyText)
       const url = qoderChatUrl(region)
       const identity = qoderCosyIdentityOf(picked.credentials)
@@ -739,7 +764,8 @@ export class QoderAdapter extends LlmAdapter {
 
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
-      const state = createQoderStreamState()
+      // 上行模型 key 随状态走：终止时写进 replayState，下一轮据此判断能不能回放思考。
+      const state = createQoderStreamState(entry.upstreamKey)
       let buffer = ''
       let yielded = false
 

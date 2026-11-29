@@ -308,6 +308,24 @@ export interface QoderCacheStatsDto {
   cacheWriteTokens: number
   /** 这些数字覆盖了几次请求；样本未知时为 null。 */
   requests: number | null
+  /** 历史消息里被跳过的推理回放（本进程累计）。 */
+  replay?: QoderReplayDiagnosticsDto
+}
+
+/**
+ * 被跳过的推理回放。
+ *
+ * 跳过是正确行为（跨模型回放本来就不该发生），所以它不是错误；但它必须是可观测的：
+ * 「回放正常工作」与「判定过严把同模型的思考也拦掉了」在表现上一模一样，
+ * 只有这三个数字能把两者分开。
+ */
+export interface QoderReplayDiagnosticsDto {
+  /** 整条消息的推理来自别的 provider/模型，或没有来源标记：按消息计。 */
+  skippedForeignReasoning: number
+  /** 来源标记在，但该块在标记里没有位置：按块计。 */
+  skippedUnmarkedReasoning: number
+  /** 推理块没有可见文本（密文或空串形态）：按块计。 */
+  skippedEmptyReasoning: number
 }
 
 /**
