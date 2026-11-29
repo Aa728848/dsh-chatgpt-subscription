@@ -59,7 +59,7 @@ export const NUDGE_THRESHOLD_MIN = 1
 /** 阈值上限。 */
 export const NUDGE_THRESHOLD_MAX = 50
 /** 宿主 schema 里的默认阈值（`NUDGE_THRESHOLD`，两处同一个数）。 */
-export const NUDGE_THRESHOLD_DEFAULT = 8
+export const NUDGE_THRESHOLD_DEFAULT = 24
 
 /** 顾问数字字段的范围与默认值，逐项照抄宿主 `Config` schema。 */
 export const ADVISOR_LIMITS = {

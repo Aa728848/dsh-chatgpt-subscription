@@ -37,7 +37,7 @@ import { PROGRESS_UPDATES_PATH, createHostProgressSource } from '../../src/clien
 import { PROGRESS_UPDATE_TOOL_NAME } from '../../src/client/features/progress-updates/tool-name.ts'
 import { NS_PROGRESS_UPDATES, en, zh } from '../../src/client/features/progress-updates/locales.ts'
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
-import type { ProgressUpdate as HostProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
+import { NUDGE_THRESHOLD, type ProgressUpdate as HostProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
 import type { ProgressUpdate } from '../../src/client/features/progress-updates/contracts.ts'
 
 declare global {
@@ -495,6 +495,17 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     })
     // Then 阈值同样落到本插件 Config 的字段上
     expect(form.writes).toEqual([['progressUpdates', true], ['progressUpdatesNudgeThreshold', 12]])
+  })
+
+  it('阈值缺键时的回退值与宿主 schema 的默认值同一个数（防再次漂移）', async () => {
+    // Given 一份老配置：根本没有写过阈值这个字段
+    const form = fakeForm({})
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    // Then 输入框显示的就是宿主真正会用的那个默认值
+    const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')!
+    expect(input.value).toBe(String(NUDGE_THRESHOLD))
   })
 
   it('缓存开关分别写 cacheWarmup、cacheWarmupRetrieval 与 cacheWaitWarmup，显式关闭时回显关闭', async () => {
