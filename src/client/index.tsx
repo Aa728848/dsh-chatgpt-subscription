@@ -68,6 +68,30 @@ import { installWorkBuddyStyles } from './providers/workbuddy/styles.ts'
 import { QianwenComposerQuota } from './providers/qianwen-token-plan/QianwenComposerQuota.tsx'
 import { dictionaries as qianwenDicts, NS_QIANWEN, type QianwenLocaleKey } from './providers/qianwen-token-plan/locales.ts'
 import { installQianwenStyles } from './providers/qianwen-token-plan/styles.ts'
+import { CopilotComposerQuota } from './providers/copilot/CopilotComposerQuota.tsx'
+import { dictionaries as copilotDicts, NS_COPILOT, type CopilotLocaleKey } from './providers/copilot/locales.ts'
+import { installCopilotStyles } from './providers/copilot/styles.ts'
+import { ArkComposerQuota } from './providers/volcengine-ark/ArkComposerQuota.tsx'
+import { dictionaries as arkDicts, NS_ARK, type ArkLocaleKey } from './providers/volcengine-ark/locales.ts'
+import { installArkStyles } from './providers/volcengine-ark/styles.ts'
+import { QianfanComposerQuota } from './providers/qianfan-token-plan/QianfanComposerQuota.tsx'
+import { dictionaries as qianfanDicts, NS_QIANFAN, type QianfanLocaleKey } from './providers/qianfan-token-plan/locales.ts'
+import { installQianfanStyles } from './providers/qianfan-token-plan/styles.ts'
+import { LongcatComposerQuota } from './providers/longcat/LongcatComposerQuota.tsx'
+import { dictionaries as longcatDicts, NS_LONGCAT, type LongcatLocaleKey } from './providers/longcat/locales.ts'
+import { installLongcatStyles } from './providers/longcat/styles.ts'
+import { XiaomiMimoComposerQuota } from './providers/xiaomi-mimo/MimoComposerQuota.tsx'
+import { dictionaries as xiaomiMimoDicts, NS_XIAOMI_MIMO, type XiaomiMimoLocaleKey } from './providers/xiaomi-mimo/locales.ts'
+import { installXiaomiMimoStyles } from './providers/xiaomi-mimo/styles.ts'
+import { TokenHubComposerQuota } from './providers/tencent-tokenhub/TokenHubComposerQuota.tsx'
+import { dictionaries as tokenHubDicts, NS_TOKENHUB, type TokenHubLocaleKey } from './providers/tencent-tokenhub/locales.ts'
+import { installTokenHubStyles } from './providers/tencent-tokenhub/styles.ts'
+import { AtpComposerQuota } from './providers/alibaba-token-plan/AtpComposerQuota.tsx'
+import { dictionaries as atpDicts, NS_ATP, type AtpLocaleKey } from './providers/alibaba-token-plan/locales.ts'
+import { installAtpStyles } from './providers/alibaba-token-plan/styles.ts'
+import { OpenCodeZenComposerQuota } from './providers/opencode-zen/OpenCodeZenComposerQuota.tsx'
+import { dictionaries as zenDicts, NS_ZEN, type ZenLocaleKey } from './providers/opencode-zen/locales.ts'
+import { installZenStyles } from './providers/opencode-zen/styles.ts'
 import { RelayOneComposerQuota } from './providers/relayone/RelayOneComposerQuota.tsx'
 import { dictionaries as relayOneDicts, NS_RELAYONE, type RelayOneLocaleKey } from './providers/relayone/locales.ts'
 import { installRelayOneStyles } from './providers/relayone/styles.ts'
@@ -130,6 +154,14 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-aws-quick': AwsQuickLocaleKey
     'dsh-advisor': AdvisorLocaleKey
     'dsh-opencode-go': OpenCodeGoLocaleKey
+    'dsh-copilot': CopilotLocaleKey
+    'dsh-volcengine-ark': ArkLocaleKey
+    'dsh-qianfan-token-plan': QianfanLocaleKey
+    'dsh-longcat': LongcatLocaleKey
+    'dsh-xiaomi-mimo': XiaomiMimoLocaleKey
+    'dsh-tencent-tokenhub': TokenHubLocaleKey
+    'dsh-alibaba-token-plan': AtpLocaleKey
+    'dsh-opencode-zen': ZenLocaleKey
     'dsh-compact-after-turn': CompactAfterTurnLocaleKey
     'dsh-session-quota': SessionQuotaLocaleKey
     'dsh-model-checklist': ModelChecklistLocaleKey
@@ -250,6 +282,22 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installAwsQuickStyles(); return () => {} }, 'dsh-aws-quick: styles')
   ctx.effect(() => ctx.locale.register(NS_OPENCODE_GO, openCodeGoDicts), 'dsh-opencode-go: dictionaries')
   ctx.effect(() => { installOpenCodeGoStyles(); return () => {} }, 'dsh-opencode-go: styles')
+  ctx.effect(() => ctx.locale.register(NS_COPILOT, copilotDicts), 'dsh-copilot: dictionaries')
+  ctx.effect(() => { installCopilotStyles(); return () => {} }, 'dsh-copilot: styles')
+  ctx.effect(() => ctx.locale.register(NS_ARK, arkDicts), 'dsh-volcengine-ark: dictionaries')
+  ctx.effect(() => { installArkStyles(); return () => {} }, 'dsh-volcengine-ark: styles')
+  ctx.effect(() => ctx.locale.register(NS_QIANFAN, qianfanDicts), 'dsh-qianfan-token-plan: dictionaries')
+  ctx.effect(() => { installQianfanStyles(); return () => {} }, 'dsh-qianfan-token-plan: styles')
+  ctx.effect(() => ctx.locale.register(NS_LONGCAT, longcatDicts), 'dsh-longcat: dictionaries')
+  ctx.effect(() => { installLongcatStyles(); return () => {} }, 'dsh-longcat: styles')
+  ctx.effect(() => ctx.locale.register(NS_XIAOMI_MIMO, xiaomiMimoDicts), 'dsh-xiaomi-mimo: dictionaries')
+  ctx.effect(() => { installXiaomiMimoStyles(); return () => {} }, 'dsh-xiaomi-mimo: styles')
+  ctx.effect(() => ctx.locale.register(NS_TOKENHUB, tokenHubDicts), 'dsh-tencent-tokenhub: dictionaries')
+  ctx.effect(() => { installTokenHubStyles(); return () => {} }, 'dsh-tencent-tokenhub: styles')
+  ctx.effect(() => ctx.locale.register(NS_ATP, atpDicts), 'dsh-alibaba-token-plan: dictionaries')
+  ctx.effect(() => { installAtpStyles(); return () => {} }, 'dsh-alibaba-token-plan: styles')
+  ctx.effect(() => ctx.locale.register(NS_ZEN, zenDicts), 'dsh-opencode-zen: dictionaries')
+  ctx.effect(() => { installZenStyles(); return () => {} }, 'dsh-opencode-zen: styles')
   // 「子智能体」设置卡：遮蔽宿主同名卡（同 id、priority -10），并在宿主的授权清单
   // 之外再记一份「全局默认 + 按主代理模型」的两级列表。样式表无条件安装，
   // 注册本身在 installSubagentSettingsCard 里按服务是否就绪决定。
@@ -405,6 +453,38 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       return () => { effortRow(); modelRow() }
     } catch { return () => {} }
   })
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'copilot-quota', order: 54, locale: NS_COPILOT,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, CopilotComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'volcengine-ark-quota', order: 55, locale: NS_ARK,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, ArkComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'qianfan-token-plan-quota', order: 56, locale: NS_QIANFAN,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, QianfanComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'longcat-quota', order: 57, locale: NS_LONGCAT,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, LongcatComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'xiaomi-mimo-quota', order: 58, locale: NS_XIAOMI_MIMO,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, XiaomiMimoComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'tencent-tokenhub-quota', order: 59, locale: NS_TOKENHUB,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, TokenHubComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'alibaba-token-plan-quota', order: 60, locale: NS_ATP,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, AtpComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'opencode-zen-quota', order: 61, locale: NS_ZEN,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, OpenCodeZenComposerQuota))
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: CODEX_IMAGE_TOOL_NAME,

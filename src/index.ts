@@ -91,6 +91,49 @@ import { OpenCodeGoCatalogManager, openCodeGoModelOptions } from './host/provide
 import { OpenCodeGoSettingsStore } from './host/providers/opencode-go/token-store.ts'
 import { registerOpenCodeGoRoutes } from './host/providers/opencode-go/routes.ts'
 import { OPENCODE_GO_PROVIDER_ID, OPENCODE_GO_PROVIDER_NAME } from './shared/opencode-go-contracts.ts'
+import { CopilotAdapter } from './host/providers/copilot/adapter.ts'
+import { CopilotAccountPool } from './host/providers/copilot/account-pool.ts'
+import { CopilotCatalogManager } from './host/providers/copilot/catalog-manager.ts'
+import { registerCopilotRoutes } from './host/providers/copilot/routes.ts'
+import { CopilotSessionTokenCache } from './host/providers/copilot/session-token.ts'
+import { CopilotSettingsStore } from './host/providers/copilot/token-store.ts'
+import { convergeCopilotSelection } from './host/providers/copilot/model-catalog.ts'
+import { COPILOT_PROVIDER_ID, COPILOT_PROVIDER_NAME } from './shared/copilot-contracts.ts'
+import { VolcengineArkAdapter } from './host/providers/volcengine-ark/adapter.ts'
+import { ArkCredentialStore, ArkSettingsStore } from './host/providers/volcengine-ark/token-store.ts'
+import { ARK_MODEL_CATALOG, catalogModelOptions as arkCatalogModelOptions } from './host/providers/volcengine-ark/model-catalog.ts'
+import { registerVolcengineArkRoutes } from './host/providers/volcengine-ark/routes.ts'
+import { VOLCENGINE_ARK_PROVIDER_ID, VOLCENGINE_ARK_PROVIDER_NAME } from './shared/volcengine-ark-contracts.ts'
+import { QianfanTokenPlanAdapter } from './host/providers/qianfan-token-plan/adapter.ts'
+import { QianfanCredentialStore, QianfanSettingsStore } from './host/providers/qianfan-token-plan/token-store.ts'
+import { QIANFAN_MODEL_CATALOG, catalogModelOptions as qianfanCatalogModelOptions } from './host/providers/qianfan-token-plan/model-catalog.ts'
+import { registerQianfanTokenPlanRoutes } from './host/providers/qianfan-token-plan/routes.ts'
+import { QIANFAN_TOKEN_PLAN_PROVIDER_ID, QIANFAN_TOKEN_PLAN_PROVIDER_NAME } from './shared/qianfan-token-plan-contracts.ts'
+import { LongcatAdapter } from './host/providers/longcat/adapter.ts'
+import { LongcatCredentialStore, LongcatSettingsStore } from './host/providers/longcat/token-store.ts'
+import { LongcatCatalogManager, LONGCAT_MODEL_CATALOG, longcatModelOptions } from './host/providers/longcat/model-catalog.ts'
+import { registerLongcatRoutes } from './host/providers/longcat/routes.ts'
+import { LONGCAT_PROVIDER_ID, LONGCAT_PROVIDER_NAME } from './shared/longcat-contracts.ts'
+import { XiaomiMimoTokenPlanAdapter } from './host/providers/xiaomi-mimo/adapter.ts'
+import { XiaomiMimoCredentialStore, XiaomiMimoSettingsStore } from './host/providers/xiaomi-mimo/token-store.ts'
+import { XIAOMI_MIMO_MODEL_CATALOG, catalogModelOptions as xiaomiMimoCatalogModelOptions } from './host/providers/xiaomi-mimo/model-catalog.ts'
+import { registerXiaomiMimoTokenPlanRoutes } from './host/providers/xiaomi-mimo/routes.ts'
+import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_PROVIDER_NAME } from './shared/xiaomi-mimo-contracts.ts'
+import { TencentTokenHubAdapter } from './host/providers/tencent-tokenhub/adapter.ts'
+import { TokenHubCredentialStore, TokenHubSettingsStore } from './host/providers/tencent-tokenhub/token-store.ts'
+import { TOKENHUB_MODEL_CATALOG, catalogModelOptions as tokenHubCatalogModelOptions } from './host/providers/tencent-tokenhub/model-catalog.ts'
+import { registerTencentTokenHubRoutes } from './host/providers/tencent-tokenhub/routes.ts'
+import { TENCENT_TOKENHUB_PROVIDER_ID, TENCENT_TOKENHUB_PROVIDER_NAME } from './shared/tencent-tokenhub-contracts.ts'
+import { AlibabaTokenPlanAdapter } from './host/providers/alibaba-token-plan/adapter.ts'
+import { AtpCredentialStore, AtpSettingsStore } from './host/providers/alibaba-token-plan/token-store.ts'
+import { ATP_MODEL_CATALOG, catalogModelOptions as atpCatalogModelOptions } from './host/providers/alibaba-token-plan/model-catalog.ts'
+import { registerAlibabaTokenPlanRoutes } from './host/providers/alibaba-token-plan/routes.ts'
+import { ALIBABA_TOKEN_PLAN_PROVIDER_ID, ALIBABA_TOKEN_PLAN_PROVIDER_NAME } from './shared/alibaba-token-plan-contracts.ts'
+import { OpenCodeZenAdapter } from './host/providers/opencode-zen/adapter.ts'
+import { OpenCodeZenCredentialStore, OpenCodeZenSettingsStore } from './host/providers/opencode-zen/token-store.ts'
+import { OpenCodeZenCatalogManager, OPENCODE_ZEN_MODEL_CATALOG, openCodeZenModelOptions } from './host/providers/opencode-zen/model-catalog.ts'
+import { registerOpenCodeZenRoutes } from './host/providers/opencode-zen/routes.ts'
+import { OPENCODE_ZEN_PROVIDER_ID, OPENCODE_ZEN_PROVIDER_NAME } from './shared/opencode-zen-contracts.ts'
 import { KimiCodeAdapter } from './host/providers/kimi-code/adapter.ts'
 import { resolvedKimiContextWindow } from './host/providers/kimi-code/client.ts'
 import { KimiCodeAccountPool } from './host/providers/kimi-code/account-pool.ts'
@@ -1867,6 +1910,160 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(OPENCODE_GO_PROVIDER_ID), serving: () => openCodeGoClaim.serving(), conflict: () => openCodeGoClaim.conflict(),
     })
 
+    // GitHub Copilot: GitHub device-flow sign-in, a pooled subscription account and a
+    // session token exchanged per request. The catalog is fetched with that session token
+    // and persisted, so a cold start lists models without waiting on the network.
+    const copilotPool = new CopilotAccountPool()
+    const copilotSettings = new CopilotSettingsStore()
+    const copilotSessions = new CopilotSessionTokenCache()
+    const copilotCatalog = new CopilotCatalogManager(copilotPool, copilotSessions, {
+      fetchFn: proxyFetchFor(COPILOT_PROVIDER_ID),
+      onChanged: () => ctx.emit?.('llm/adapters-updated'),
+    })
+    const copilotAdapter = new CopilotAdapter(copilotPool, copilotSettings, {
+      fetchFn: modelFetch[COPILOT_PROVIDER_ID],
+      catalog: () => copilotCatalog.snapshot().models,
+      catalogSource: () => copilotCatalog.snapshot().source,
+      sessions: copilotSessions,
+    })
+    const copilotClaim = claimProviderRoute(ctx, {
+      providerId: COPILOT_PROVIDER_ID, label: COPILOT_PROVIDER_NAME, adapter: copilotAdapter,
+    })
+    const disposeCopilotRoutes = registerCopilotRoutes(ctx, {
+      settings: copilotSettings,
+      accountPool: copilotPool,
+      fetchFn: proxyFetchFor(COPILOT_PROVIDER_ID),
+      catalog: () => copilotCatalog.snapshot(),
+      serving: () => copilotClaim.serving(),
+      conflict: () => copilotClaim.conflict(),
+    })
+    // Warm from the persisted listing first (a local read), then let the refresh run
+    // behind it: setup never waits on the network for a model list.
+    void (async () => {
+      const data = await copilotPool.read()
+      const activeId = data.activeAccountId ?? data.accounts.find(account => account.isPrimary)?.id ?? data.accounts[0]?.id
+      if (activeId === undefined) return
+      await copilotCatalog.warm(activeId)
+      await copilotCatalog.refresh(false)
+    })().catch(() => undefined)
+
+    // Volcengine Ark: Coding Plan or Agent Plan on one encrypted inference key. The plan's
+    // windows come from the account AccessKey pair through a signed control-plane call,
+    // never from the inference key, so a missing pair shows no card rather than a guess.
+    const arkStore = new ArkCredentialStore()
+    const arkSettings = new ArkSettingsStore()
+    const arkAdapter = new VolcengineArkAdapter(arkStore, arkSettings, {
+      fetchFn: modelFetch[VOLCENGINE_ARK_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[VOLCENGINE_ARK_PROVIDER_ID],
+    })
+    const arkClaim = claimProviderRoute(ctx, {
+      providerId: VOLCENGINE_ARK_PROVIDER_ID, label: VOLCENGINE_ARK_PROVIDER_NAME, adapter: arkAdapter,
+    })
+    const disposeArkRoutes = registerVolcengineArkRoutes(ctx, arkStore, arkSettings, {
+      fetchFn: proxyFetchFor(VOLCENGINE_ARK_PROVIDER_ID), serving: () => arkClaim.serving(), conflict: () => arkClaim.conflict(),
+    })
+
+    // Qianfan Token Plan: one encrypted key, two deployments. Its quota lives on Baidu Cloud's
+    // console session and is not reachable from a key, so the card says so instead of guessing.
+    const qianfanStore = new QianfanCredentialStore()
+    const qianfanSettings = new QianfanSettingsStore()
+    const qianfanAdapter = new QianfanTokenPlanAdapter(qianfanStore, qianfanSettings, {
+      fetchFn: modelFetch[QIANFAN_TOKEN_PLAN_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[QIANFAN_TOKEN_PLAN_PROVIDER_ID],
+    })
+    const qianfanClaim = claimProviderRoute(ctx, {
+      providerId: QIANFAN_TOKEN_PLAN_PROVIDER_ID, label: QIANFAN_TOKEN_PLAN_PROVIDER_NAME, adapter: qianfanAdapter,
+    })
+    const disposeQianfanRoutes = registerQianfanTokenPlanRoutes(ctx, qianfanStore, qianfanSettings, {
+      fetchFn: proxyFetchFor(QIANFAN_TOKEN_PLAN_PROVIDER_ID), serving: () => qianfanClaim.serving(), conflict: () => qianfanClaim.conflict(),
+    })
+
+    // LongCat: same single-key shape, with a live listing behind a catalog manager so a cold
+    // start lists models from the persisted snapshot instead of waiting on the network.
+    const longcatStore = new LongcatCredentialStore()
+    const longcatSettings = new LongcatSettingsStore()
+    const longcatCatalog = new LongcatCatalogManager()
+    const longcatAdapter = new LongcatAdapter(longcatStore, longcatSettings, longcatCatalog, {
+      fetchFn: modelFetch[LONGCAT_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[LONGCAT_PROVIDER_ID],
+    })
+    const longcatClaim = claimProviderRoute(ctx, {
+      providerId: LONGCAT_PROVIDER_ID, label: LONGCAT_PROVIDER_NAME, adapter: longcatAdapter,
+    })
+    const disposeLongcatRoutes = registerLongcatRoutes(ctx, longcatStore, longcatSettings, longcatCatalog, {
+      fetchFn: proxyFetchFor(LONGCAT_PROVIDER_ID), serving: () => longcatClaim.serving(), conflict: () => longcatClaim.conflict(),
+    })
+    void longcatCatalog.restore().catch(() => undefined)
+
+    // Xiaomi MiMo: one key, three regional sites chosen in settings.
+    const xiaomiMimoStore = new XiaomiMimoCredentialStore()
+    const xiaomiMimoSettings = new XiaomiMimoSettingsStore()
+    const xiaomiMimoAdapter = new XiaomiMimoTokenPlanAdapter(xiaomiMimoStore, xiaomiMimoSettings, {
+      fetchFn: modelFetch[XIAOMI_MIMO_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[XIAOMI_MIMO_PROVIDER_ID],
+    })
+    const xiaomiMimoClaim = claimProviderRoute(ctx, {
+      providerId: XIAOMI_MIMO_PROVIDER_ID, label: XIAOMI_MIMO_PROVIDER_NAME, adapter: xiaomiMimoAdapter,
+    })
+    const disposeXiaomiMimoRoutes = registerXiaomiMimoTokenPlanRoutes(ctx, xiaomiMimoStore, xiaomiMimoSettings, {
+      fetchFn: proxyFetchFor(XIAOMI_MIMO_PROVIDER_ID), serving: () => xiaomiMimoClaim.serving(), conflict: () => xiaomiMimoClaim.conflict(),
+    })
+
+    // Tencent TokenHub: the plan key for inference, an optional SecretId/SecretKey for the
+    // enterprise plan's windows. The pair never enters a DTO.
+    const tokenHubStore = new TokenHubCredentialStore()
+    const tokenHubSettings = new TokenHubSettingsStore()
+    const tokenHubAdapter = new TencentTokenHubAdapter(tokenHubStore, tokenHubSettings, {
+      fetchFn: modelFetch[TENCENT_TOKENHUB_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[TENCENT_TOKENHUB_PROVIDER_ID],
+    })
+    const tokenHubClaim = claimProviderRoute(ctx, {
+      providerId: TENCENT_TOKENHUB_PROVIDER_ID, label: TENCENT_TOKENHUB_PROVIDER_NAME, adapter: tokenHubAdapter,
+    })
+    const disposeTokenHubRoutes = registerTencentTokenHubRoutes(ctx, tokenHubStore, tokenHubSettings, {
+      fetchFn: proxyFetchFor(TENCENT_TOKENHUB_PROVIDER_ID), serving: () => tokenHubClaim.serving(), conflict: () => tokenHubClaim.conflict(),
+    })
+
+    // Alibaba Token Plan: one line over three consoles (Bailian, Alibaba Cloud, Qwen Cloud).
+    const atpStore = new AtpCredentialStore()
+    const atpSettings = new AtpSettingsStore()
+    const atpAdapter = new AlibabaTokenPlanAdapter(atpStore, atpSettings, {
+      fetchFn: modelFetch[ALIBABA_TOKEN_PLAN_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[ALIBABA_TOKEN_PLAN_PROVIDER_ID],
+    })
+    const atpClaim = claimProviderRoute(ctx, {
+      providerId: ALIBABA_TOKEN_PLAN_PROVIDER_ID, label: ALIBABA_TOKEN_PLAN_PROVIDER_NAME, adapter: atpAdapter,
+    })
+    const disposeAtpRoutes = registerAlibabaTokenPlanRoutes(ctx, atpStore, atpSettings, {
+      fetchFn: proxyFetchFor(ALIBABA_TOKEN_PLAN_PROVIDER_ID), serving: () => atpClaim.serving(), conflict: () => atpClaim.conflict(),
+    })
+
+    // OpenCode Zen: the only line that works with no credential at all. Its catalog is public,
+    // so the cache scope names the tier rather than the key.
+    const zenStore = new OpenCodeZenCredentialStore()
+    const zenSettings = new OpenCodeZenSettingsStore()
+    const zenCatalog = new OpenCodeZenCatalogManager()
+    const zenAdapter = new OpenCodeZenAdapter(zenStore, zenSettings, {
+      fetchFn: modelFetch[OPENCODE_ZEN_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[OPENCODE_ZEN_PROVIDER_ID],
+      catalog: zenCatalog,
+    })
+    const zenClaim = claimProviderRoute(ctx, {
+      providerId: OPENCODE_ZEN_PROVIDER_ID, label: OPENCODE_ZEN_PROVIDER_NAME, adapter: zenAdapter,
+    })
+    const disposeZenRoutes = registerOpenCodeZenRoutes(ctx, zenStore, zenSettings, {
+      fetchFn: proxyFetchFor(OPENCODE_ZEN_PROVIDER_ID), serving: () => zenClaim.serving(), conflict: () => zenClaim.conflict(), catalog: zenCatalog,
+    })
+    // Warm the public listing behind setup, never in front of it: a keyless scope needs no sign-in.
+    void zenCatalog.warm(null).catch(() => undefined)
+
     // The ChatGPT account pool. Its mirror store is the same platform store the
     // plugin used before the pool existed, so a pre-pool sign-in is projected as
     // the primary account and nothing has to be migrated up front.
@@ -2075,6 +2272,24 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       if (!active) return undefined
       const label = active.alias?.trim() || active.planType?.trim() || active.nickname?.trim() || active.email?.trim()
       return label && label.length > 0 ? label : undefined
+    }
+    // The plan and relay lines share one summary shape: the card only needs whether the line is
+    // on, whether it holds a credential, and how many models are checked — none of it per-line.
+    const planLineSummary = (
+      current: { enabled: boolean },
+      credentials: unknown,
+      options: readonly { id: string; enabled: boolean }[],
+      totalModelCount: number,
+    ) => {
+      const enabledModels = options.filter((model) => model.enabled)
+      return {
+        enabled: current.enabled,
+        accountCount: credentials === null || credentials === undefined ? 0 : 1,
+        authenticated: credentials !== null && credentials !== undefined,
+        enabledModelCount: enabledModels.length,
+        totalModelCount,
+        ...(enabledModels.length > 0 ? { modelIds: enabledModels.map((model) => model.id) } : {}),
+      }
     }
     const hubSources: HubSummarySource[] = [
       {
@@ -2453,6 +2668,83 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
+      {
+        id: 'copilot', providerId: COPILOT_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, data] = await Promise.all([copilotSettings.read(), copilotPool.read()])
+          const activeId = current.selectedAccountId ?? data.activeAccountId ?? data.accounts.find(account => account.isPrimary)?.id ?? data.accounts[0]?.id
+          if (activeId !== undefined) await copilotCatalog.warm(activeId)
+          const accounts = copilotPool.summariesOf(data)
+          const snapshot = copilotCatalog.snapshot()
+          const models = convergeCopilotSelection(snapshot.models, current.enabledModelIds, snapshot.source)
+          const accountHint = accountHintOf(accounts)
+          return {
+            enabled: current.enabled, accountCount: accounts.length, authenticated: accounts.length > 0,
+            enabledModelCount: models.length, totalModelCount: catalogTotal(models.length),
+            ...(accountHint ? { accountHint } : {}),
+            ...(models.length > 0 ? { modelIds: models.map(model => model.id) } : {}),
+          }
+        },
+      },
+      {
+        id: 'volcengine-ark', providerId: VOLCENGINE_ARK_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([arkSettings.read(), arkStore.read()])
+          const enabledModels = arkCatalogModelOptions(current).filter(model => model.enabled)
+          return {
+            enabled: current.enabled,
+            accountCount: credentials === null ? 0 : 1,
+            authenticated: credentials !== null,
+            enabledModelCount: enabledModels.length,
+            totalModelCount: ARK_MODEL_CATALOG.length,
+            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
+          }
+        },
+      },
+      {
+        id: 'qianfan-token-plan', providerId: QIANFAN_TOKEN_PLAN_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([qianfanSettings.read(), qianfanStore.read()])
+          return planLineSummary(current, credentials, qianfanCatalogModelOptions(current), QIANFAN_MODEL_CATALOG.length)
+        },
+      },
+      {
+        id: 'longcat', providerId: LONGCAT_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([longcatSettings.read(), longcatStore.read()])
+          const snapshot = longcatCatalog.snapshot()
+          return planLineSummary(current, credentials, longcatModelOptions(snapshot.entries, current, snapshot.source), LONGCAT_MODEL_CATALOG.length)
+        },
+      },
+      {
+        id: 'xiaomi-mimo', providerId: XIAOMI_MIMO_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([xiaomiMimoSettings.read(), xiaomiMimoStore.read()])
+          return planLineSummary(current, credentials, xiaomiMimoCatalogModelOptions(current), XIAOMI_MIMO_MODEL_CATALOG.length)
+        },
+      },
+      {
+        id: 'tencent-tokenhub', providerId: TENCENT_TOKENHUB_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([tokenHubSettings.read(), tokenHubStore.read()])
+          return planLineSummary(current, credentials, tokenHubCatalogModelOptions(current), TOKENHUB_MODEL_CATALOG.length)
+        },
+      },
+      {
+        id: 'alibaba-token-plan', providerId: ALIBABA_TOKEN_PLAN_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([atpSettings.read(), atpStore.read()])
+          return planLineSummary(current, credentials, atpCatalogModelOptions(current), ATP_MODEL_CATALOG.length)
+        },
+      },
+      {
+        id: 'opencode-zen', providerId: OPENCODE_ZEN_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([zenSettings.read(), zenStore.read()])
+          // Keyless is a usable state, not an unauthenticated one: the free models need no key.
+          return { ...planLineSummary(current, credentials, openCodeZenModelOptions(zenCatalog.entriesNow(), current), OPENCODE_ZEN_MODEL_CATALOG.length), authenticated: true }
+        },
+      },
     ]
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
     // 概览页右端的「检测更新 / 更新插件」。注册在这里而不是 routes.ts：它不属于任何
@@ -2619,6 +2911,22 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       void awsQuickAdapter.dispose().catch(() => undefined)
       disposeOpenCodeGoRoutes()
       openCodeGoClaim.dispose()
+      disposeCopilotRoutes()
+      copilotClaim.dispose()
+      disposeArkRoutes()
+      arkClaim.dispose()
+      disposeQianfanRoutes()
+      qianfanClaim.dispose()
+      disposeLongcatRoutes()
+      longcatClaim.dispose()
+      disposeXiaomiMimoRoutes()
+      xiaomiMimoClaim.dispose()
+      disposeTokenHubRoutes()
+      tokenHubClaim.dispose()
+      disposeAtpRoutes()
+      atpClaim.dispose()
+      disposeZenRoutes()
+      zenClaim.dispose()
     }
   }, 'dsh-chatgpt-subscription: adapter, routes, and lifecycle')
 }
@@ -3579,3 +3887,42 @@ export { OpenCodeGoCatalogManager } from './host/providers/opencode-go/model-cat
 export { OpenCodeGoSettingsStore } from './host/providers/opencode-go/token-store.ts'
 export { registerOpenCodeGoRoutes, getOpenCodeGoWebStatus } from './host/providers/opencode-go/routes.ts'
 export * from './shared/opencode-go-contracts.ts'
+export { CopilotAdapter } from './host/providers/copilot/adapter.ts'
+export { CopilotAccountPool, copilotPoolPath } from './host/providers/copilot/account-pool.ts'
+export { CopilotCatalogManager } from './host/providers/copilot/catalog-manager.ts'
+export { CopilotSessionTokenCache, exchangeCopilotSessionToken } from './host/providers/copilot/session-token.ts'
+export { CopilotLoginManager, startCopilotDeviceAuthorization } from './host/providers/copilot/oauth.ts'
+export { registerCopilotRoutes } from './host/providers/copilot/routes.ts'
+export * from './shared/copilot-contracts.ts'
+export { VolcengineArkAdapter } from './host/providers/volcengine-ark/adapter.ts'
+export { ArkCredentialStore, ArkSettingsStore } from './host/providers/volcengine-ark/token-store.ts'
+export { ARK_MODEL_CATALOG, catalogModelOptions as arkCatalogModelOptions } from './host/providers/volcengine-ark/model-catalog.ts'
+export { registerVolcengineArkRoutes, getVolcengineArkWebStatus, readVolcengineArkQuota } from './host/providers/volcengine-ark/routes.ts'
+export { signVolcOpenApiRequest } from './host/providers/volcengine-ark/quota.ts'
+export * from './shared/volcengine-ark-contracts.ts'
+export { QianfanTokenPlanAdapter } from './host/providers/qianfan-token-plan/adapter.ts'
+export { QianfanCredentialStore, QianfanSettingsStore } from './host/providers/qianfan-token-plan/token-store.ts'
+export { registerQianfanTokenPlanRoutes } from './host/providers/qianfan-token-plan/routes.ts'
+export * from './shared/qianfan-token-plan-contracts.ts'
+export { LongcatAdapter } from './host/providers/longcat/adapter.ts'
+export { LongcatCredentialStore, LongcatSettingsStore } from './host/providers/longcat/token-store.ts'
+export { LongcatCatalogManager } from './host/providers/longcat/model-catalog.ts'
+export { registerLongcatRoutes } from './host/providers/longcat/routes.ts'
+export * from './shared/longcat-contracts.ts'
+export { XiaomiMimoTokenPlanAdapter } from './host/providers/xiaomi-mimo/adapter.ts'
+export { XiaomiMimoCredentialStore, XiaomiMimoSettingsStore } from './host/providers/xiaomi-mimo/token-store.ts'
+export { registerXiaomiMimoTokenPlanRoutes } from './host/providers/xiaomi-mimo/routes.ts'
+export * from './shared/xiaomi-mimo-contracts.ts'
+export { TencentTokenHubAdapter } from './host/providers/tencent-tokenhub/adapter.ts'
+export { TokenHubCredentialStore, TokenHubSettingsStore } from './host/providers/tencent-tokenhub/token-store.ts'
+export { registerTencentTokenHubRoutes } from './host/providers/tencent-tokenhub/routes.ts'
+export * from './shared/tencent-tokenhub-contracts.ts'
+export { AlibabaTokenPlanAdapter } from './host/providers/alibaba-token-plan/adapter.ts'
+export { AtpCredentialStore, AtpSettingsStore } from './host/providers/alibaba-token-plan/token-store.ts'
+export { registerAlibabaTokenPlanRoutes } from './host/providers/alibaba-token-plan/routes.ts'
+export * from './shared/alibaba-token-plan-contracts.ts'
+export { OpenCodeZenAdapter } from './host/providers/opencode-zen/adapter.ts'
+export { OpenCodeZenCredentialStore, OpenCodeZenSettingsStore } from './host/providers/opencode-zen/token-store.ts'
+export { OpenCodeZenCatalogManager } from './host/providers/opencode-zen/model-catalog.ts'
+export { registerOpenCodeZenRoutes } from './host/providers/opencode-zen/routes.ts'
+export * from './shared/opencode-zen-contracts.ts'

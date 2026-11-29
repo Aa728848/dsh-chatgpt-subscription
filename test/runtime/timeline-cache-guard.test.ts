@@ -119,6 +119,14 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'glm-coding-plan',
       'step-code',
       'ollama',
+      'copilot',
+      'volcengine-ark',
+      'qianfan-token-plan',
+      'longcat',
+      'xiaomi-mimo',
+      'tencent-tokenhub',
+      'alibaba-token-plan',
+      'opencode-zen',
     ])
   })
 })

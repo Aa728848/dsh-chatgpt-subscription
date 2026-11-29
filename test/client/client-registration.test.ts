@@ -6,6 +6,7 @@ import { CODEX_IMAGE_TOOL_NAME } from '../../src/compat.ts'
 import { CODEX_MODEL_CATALOG } from '../../src/shared/model-catalog.ts'
 import { CodexSubscriptionSection, parseCapacity } from '../../src/client/providers/codex-chatgpt/CodexSubscriptionSection.tsx'
 import { ProviderHubSection } from '../../src/client/hub/ProviderHubSection.tsx'
+import { PROVIDER_BRANDS } from '../../src/client/hub/brand-icons.tsx'
 import { apply, inject } from '../../src/client/index.tsx'
 import { zh } from '../../src/client/providers/codex-chatgpt/locales.ts'
 import { CODE_RUN_TOOL_NAME } from '../../src/client/features/codemode/tool-name.ts'
@@ -353,6 +354,17 @@ describe('client registration', () => {
       'conversation.input.model.options',
       // Advisor：输入框右侧的独立入口，自带弹层，不占用模型菜单。
       'conversation.input.right',
+      // GitHub Copilot（order 54）与火山方舟 Ark（order 55）：排在 Advisor 之后，因为它们的
+      // 注入点注册在 Advisor 那个 try 块后面。
+      'conversation.input.right',
+      'conversation.input.right',
+      // 六条套餐/中转线路的胶囊：order 56–61，接在 Ark 之后。
+      'conversation.input.right',
+      'conversation.input.right',
+      'conversation.input.right',
+      'conversation.input.right',
+      'conversation.input.right',
+      'conversation.input.right',
       'tool.call.toolview',
       // MiniMax 生成视频：第二个媒体工具卡片，同一个 keyed 槽，按工具名再注册一次。
       'tool.call.toolview',
@@ -407,6 +419,14 @@ describe('client registration', () => {
       expect.objectContaining({ name: 'conversation.input.right', id: 'opencode-go-quota', order: 51 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'advisor-model', order: 52 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'advisor-effort', order: 53 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'copilot-quota', order: 54 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'volcengine-ark-quota', order: 55 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'qianfan-token-plan-quota', order: 56 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'longcat-quota', order: 57 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'xiaomi-mimo-quota', order: 58 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'tencent-tokenhub-quota', order: 59 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'alibaba-token-plan-quota', order: 60 }),
+      expect.objectContaining({ name: 'conversation.input.right', id: 'opencode-zen-quota', order: 61 }),
     ])
     expect(registrations.filter((registration) => registration.name === 'conversation.input.model.options')).toEqual([
       expect.objectContaining({ name: 'conversation.input.model.options', id: 'compact-after-turn', locale: 'dsh-compact-after-turn' }),
@@ -440,7 +460,7 @@ describe('client registration', () => {
   })
 
   it('hosts every subscription provider behind an overview hub in one settings page', async () => {
-    const TAB_IDS = ['chatgpt', 'command-code', 'kimi-code', 'minimax-code', 'glm-coding-plan', 'claude', 'claude-api', 'ollama', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'aws-quick', 'opencode-go'] as const
+    const TAB_IDS = ['chatgpt', 'command-code', 'kimi-code', 'minimax-code', 'glm-coding-plan', 'claude', 'claude-api', 'ollama', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen'] as const
     const originalActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
     const originalFetch = globalThis.fetch
@@ -606,13 +626,21 @@ describe('client registration', () => {
       // The opening screen is the overview: one card per provider, in registry
       // order, and no provider section mounted underneath.
       const cards = [...container.querySelectorAll<HTMLElement>('.dsh-hub-card')]
-      expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'RelayOne', 'AWS Quick', 'OpenCode Go（订阅）'])
+      expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'RelayOne', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'OpenCode Zen'])
+      // Both new cards carry the vendor's own artwork as an inline data URI, not a
+      // monogram tile: a letter next to real vendor marks reads as unfinished.
+      for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen'] as const) {
+        expect(PROVIDER_BRANDS[id].image?.src.startsWith('data:image/svg+xml;base64,')).toBe(true)
+      }
+      for (const id of ['copilot', 'volcengine-ark'] as const) {
+        expect((PROVIDER_BRANDS[id] as { monogram?: string }).monogram).toBeUndefined()
+      }
       expect(container.querySelector('.dsh-hub-detail')).toBeNull()
       expect(container.querySelector('#dsh-codex-title')).toBeNull()
       // Every toggleable line renders a switch on its card; Ollama, which has
       // no enable switch on the host, renders none. Step Code joins the toggleable
       // side (it posts enabled to its own /settings like every other line).
-      expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(17)
+      expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(25)
       const ollamaCard = cards.find((card) => card.textContent?.includes('Ollama'))!
       expect(ollamaCard.querySelector('[role="switch"]')).toBeNull()
       // Annotations carry the account count from the aggregated overview.

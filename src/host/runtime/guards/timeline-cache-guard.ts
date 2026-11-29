@@ -26,6 +26,14 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'glm-coding-plan',
   'step-code',
   'ollama',
+  'copilot',
+  'volcengine-ark',
+  'qianfan-token-plan',
+  'longcat',
+  'xiaomi-mimo',
+  'tencent-tokenhub',
+  'alibaba-token-plan',
+  'opencode-zen',
 ])
 
 /** 尾部通知的来源 kind（本包自有）。 */

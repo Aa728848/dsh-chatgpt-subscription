@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildQianfanChatRequest,
+  createQianfanStreamState,
+  feedQianfanChatChunk,
+  parseQianfanUsage,
+  processQianfanStreamLine,
+  closeQianfanStream,
+} from '../../../src/host/providers/qianfan-token-plan/mapper.ts'
+import { defaultQianfanSettings } from '../../../src/host/providers/qianfan-token-plan/token-store.ts'
+
+const settings = defaultQianfanSettings()
+
+function baseOptions(overrides: Record<string, unknown> = {}) {
+  return {
+    provider: 'qianfan-token-plan',
+    model: 'deepseek-v4.1-flash',
+    system: 'be concise',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    ...overrides,
+  } as never
+}
+
+describe('qianfan chat request', () => {
+  it('lifts the leading system text into one system message', () => {
+    const { body } = buildQianfanChatRequest(baseOptions(), undefined, settings)
+    expect((body.messages as Array<Record<string, unknown>>)[0]).toMatchObject({ role: 'system', content: 'be concise' })
+    expect(body.stream).toBe(true)
+  })
+
+  it('sends no reasoning field when no effort resolved', () => {
+    const built = buildQianfanChatRequest(baseOptions(), undefined, settings)
+    expect(built.thinkingSent).toBe(false)
+    expect('reasoning_effort' in built.body).toBe(false)
+  })
+
+  it('sends reasoning_effort only for the two unambiguous ends', () => {
+    const off = buildQianfanChatRequest(baseOptions(), undefined, { ...settings, defaultReasoningEffort: 'none' })
+    expect(off.body.reasoning_effort).toBe('none')
+    const on = buildQianfanChatRequest(baseOptions(), undefined, { ...settings, defaultReasoningEffort: 'high' })
+    expect(on.body.reasoning_effort).toBe('high')
+  })
+
+  it('maps tools onto the OpenAI function shape', () => {
+    const { body } = buildQianfanChatRequest(baseOptions({ tools: [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: {} } }] }), undefined, settings)
+    const tools = body.tools as Array<Record<string, any>>
+    expect(tools[0].type).toBe('function')
+    expect(tools[0].function.name).toBe('read_file')
+  })
+})
+
+describe('qianfan stream mapping', () => {
+  it('turns reasoning and text deltas into ordered blocks', () => {
+    const state = createQianfanStreamState({ model: 'deepseek-v4.1-flash' })
+    const chunks = [
+      ...feedQianfanChatChunk(state, { choices: [{ delta: { reasoning_content: 'why' } }] }),
+      ...feedQianfanChatChunk(state, { choices: [{ delta: { content: 'answer' }, finish_reason: 'stop' }] }),
+    ]
+    expect(chunks.filter(chunk => chunk.type === 'reasoning-delta')).toHaveLength(1)
+    expect(chunks.filter(chunk => chunk.type === 'text-delta')).toHaveLength(1)
+    const finished = closeQianfanStream(state)
+    expect(finished.some(chunk => chunk.type === 'finish')).toBe(true)
+  })
+
+  it('reads cache hits out of prompt_tokens_details', () => {
+    const usage = parseQianfanUsage({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 60 } })
+    expect(usage?.cacheReadTokens).toBe(60)
+    expect(usage?.inputTokens).toBe(40)
+  })
+
+  it('ends the stream on [DONE] and never after that', () => {
+    const state = createQianfanStreamState({ model: 'glm-5.3' })
+    const done = processQianfanStreamLine('data: [DONE]', state)
+    expect(state.done).toBe(true)
+    expect(done.some(chunk => chunk.type === 'finish')).toBe(true)
+    expect(processQianfanStreamLine('data: {"choices":[]}', state)).toEqual([])
+  })
+})

@@ -25,6 +25,14 @@ export const DEFAULT_PTC_SDK_CACHE_PROVIDERS: readonly string[] = Object.freeze(
   'glm-coding-plan',
   'step-code',
   'ollama',
+  'copilot',
+  'volcengine-ark',
+  'qianfan-token-plan',
+  'longcat',
+  'xiaomi-mimo',
+  'tencent-tokenhub',
+  'alibaba-token-plan',
+  'opencode-zen',
 ])
 
 /** PTC 生成的 SDK 段名。 */

@@ -275,6 +275,14 @@ describe('修剪配置', () => {
       'claude-api',
       'claude',
       'claude-subscription',
+      'copilot',
+      'volcengine-ark',
+      'qianfan-token-plan',
+      'longcat',
+      'xiaomi-mimo',
+      'tencent-tokenhub',
+      'alibaba-token-plan',
+      'opencode-zen',
     ])
     expect(Object.isFrozen(DEFAULT_SKIP_PROVIDERS)).toBe(true)
     expect(PRUNER_SERVICE_NAME).toBe('toolResultPruner')
@@ -938,6 +946,14 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
       'glm-coding-plan',
       'step-code',
       'ollama',
+      'copilot',
+      'volcengine-ark',
+      'qianfan-token-plan',
+      'longcat',
+      'xiaomi-mimo',
+      'tencent-tokenhub',
+      'alibaba-token-plan',
+      'opencode-zen',
     ])
     expect(Object.isFrozen(DEFAULT_PTC_SDK_CACHE_PROVIDERS)).toBe(true)
   })

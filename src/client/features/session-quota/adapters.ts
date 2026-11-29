@@ -14,6 +14,33 @@ import { QODER_PROVIDER_ID, type QoderStatusDto } from '../../../shared/qoder-co
 import { RELAYONE_PROVIDER_ID, type RelayOneStatusDto } from '../../../shared/relayone-contracts.ts'
 import { STEP_CODE_PROVIDER_ID, type StepCodeStatusDto } from '../../../shared/step-code-contracts.ts'
 import type { WorkBuddyWebStatus } from '../../../shared/workbuddy-contracts.ts'
+import {
+  ALIBABA_TOKEN_PLAN_PROVIDER_ID,
+  ALIBABA_TOKEN_PLAN_ROUTE_PREFIX,
+  type AtpQuotaDto,
+  type AtpStatusDto,
+} from '../../../shared/alibaba-token-plan-contracts.ts'
+import { COPILOT_PROVIDER_ID, COPILOT_ROUTE_PREFIX, type CopilotWebStatus } from '../../../shared/copilot-contracts.ts'
+import { LONGCAT_PROVIDER_ID, LONGCAT_ROUTE_PREFIX, type LongcatStatusDto } from '../../../shared/longcat-contracts.ts'
+import { OPENCODE_ZEN_PROVIDER_ID, OPENCODE_ZEN_ROUTE_PREFIX, type OpenCodeZenStatusDto } from '../../../shared/opencode-zen-contracts.ts'
+import {
+  QIANFAN_TOKEN_PLAN_PROVIDER_ID,
+  QIANFAN_TOKEN_PLAN_ROUTE_PREFIX,
+  type QianfanStatusDto,
+} from '../../../shared/qianfan-token-plan-contracts.ts'
+import {
+  TENCENT_TOKENHUB_PROVIDER_ID,
+  TENCENT_TOKENHUB_ROUTE_PREFIX,
+  type TokenHubQuotaDto,
+  type TokenHubStatusDto,
+} from '../../../shared/tencent-tokenhub-contracts.ts'
+import {
+  VOLCENGINE_ARK_PROVIDER_ID,
+  VOLCENGINE_ARK_ROUTE_PREFIX,
+  type ArkQuotaDto,
+  type ArkStatusDto,
+} from '../../../shared/volcengine-ark-contracts.ts'
+import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_ROUTE_PREFIX, type XiaomiMimoStatusDto } from '../../../shared/xiaomi-mimo-contracts.ts'
 import { quotaLevel } from '../../common/ComposerQuotaBadge.tsx'
 import { formatPercent } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
@@ -687,6 +714,217 @@ function openCodeGoToSnapshot(
   }
 }
 
+const arkApi = createLineApi(VOLCENGINE_ARK_ROUTE_PREFIX, '火山方舟')
+const copilotApi = createLineApi(COPILOT_ROUTE_PREFIX, 'GitHub Copilot')
+const qianfanPlanApi = createLineApi(QIANFAN_TOKEN_PLAN_ROUTE_PREFIX, '千帆 Token Plan')
+const longcatApi = createLineApi(LONGCAT_ROUTE_PREFIX, 'LongCat')
+const xiaomiMimoApi = createLineApi(XIAOMI_MIMO_ROUTE_PREFIX, '小米 MiMo')
+const tokenHubApi = createLineApi(TENCENT_TOKENHUB_ROUTE_PREFIX, '腾讯 TokenHub')
+const atpApi = createLineApi(ALIBABA_TOKEN_PLAN_ROUTE_PREFIX, '阿里云百炼')
+const openCodeZenApi = createLineApi(OPENCODE_ZEN_ROUTE_PREFIX, 'OpenCode Zen')
+
+/** The three counters every line's cache stats share; a hit rate needs all three. */
+interface CacheCounters {
+  cacheReadTokens: number
+  missedInputTokens: number
+  cacheWriteTokens: number
+}
+
+/** One plan window as each control-plane-backed line reports it (Ark, TokenHub, Bailian). */
+interface PlanWindow {
+  label: string
+  usedPercent: number
+  resetsAt: number | null
+}
+
+/**
+ * A plan's windows as bars.
+ *
+ * Every upstream here reports what is SPENT while the bar draws what is LEFT, so the
+ * conversion happens once, here, instead of in each converter.
+ */
+function planWindowBars(windows: readonly PlanWindow[], dict: SessionQuotaDict, nowMs?: number): QuotaBarItem[] {
+  const bars: QuotaBarItem[] = []
+  for (const window of windows) {
+    if (!Number.isFinite(window.usedPercent)) continue
+    const remaining = clampPercent(100 - window.usedPercent)
+    bars.push({
+      key: window.label,
+      label: window.label,
+      remainingPercent: remaining,
+      resetText: formatResetCountdown(window.resetsAt, dict, nowMs),
+      level: quotaLevel(remaining),
+    })
+  }
+  return bars
+}
+
+/**
+ * Cache hit rate as a single bar, for the lines whose upstream publishes no quota at all.
+ *
+ * A zero denominator means "nothing measured yet" and renders as a placeholder, never 0%.
+ * The level is always `normal`: a high hit rate is good news, and the quota colour scale
+ * darkens as the number falls, which would paint the best case as the worst.
+ */
+function cacheOnlySnapshot(
+  providerId: string,
+  providerName: string,
+  dict: SessionQuotaDict,
+  stats: CacheCounters | null | undefined,
+): SessionQuotaSnapshot | null {
+  if (!stats) return null
+  const denominator = stats.cacheReadTokens + stats.missedInputTokens + stats.cacheWriteTokens
+  if (!Number.isFinite(denominator) || denominator <= 0) return null
+  const percent = clampPercent(Math.round((stats.cacheReadTokens / denominator) * 100))
+  const bars: QuotaBarItem[] = [{ key: 'cache-hit', label: dict.cacheHit, remainingPercent: percent, level: 'normal' }]
+  const facts: QuotaFactItem[] = [{ key: 'cache-read', label: dict.cacheRead, value: compactTokens(stats.cacheReadTokens) }]
+  return { providerId, providerName, ...summarizeBars(bars), bars, facts }
+}
+
+function cacheFacts(stats: CacheCounters | null | undefined, dict: SessionQuotaDict): QuotaFactItem[] {
+  return stats
+    ? [{ key: 'cache-read', label: dict.cacheRead, value: compactTokens(stats.cacheReadTokens) }]
+    : []
+}
+
+/**
+ * A plan snapshot: the plan's windows when the control plane answered, the cache bar when it
+ * had no windows to give (no account credential, or a deployment that publishes none).
+ */
+function planSnapshot(o: {
+  providerId: string
+  providerName: string
+  windows: readonly PlanWindow[]
+  tier: string | null
+  dict: SessionQuotaDict
+  nowMs?: number
+  cacheStats?: CacheCounters | null
+}): SessionQuotaSnapshot | null {
+  const bars = planWindowBars(o.windows, o.dict, o.nowMs)
+  if (bars.length === 0) return cacheOnlySnapshot(o.providerId, o.providerName, o.dict, o.cacheStats)
+  return {
+    providerId: o.providerId,
+    providerName: o.providerName,
+    planBadge: o.tier ?? undefined,
+    ...summarizeBars(bars),
+    bars,
+    facts: cacheFacts(o.cacheStats, o.dict),
+  }
+}
+
+export function arkToSnapshot(
+  pair: { status: ArkStatusDto; quota: ArkQuotaDto | null },
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+  nowMs?: number,
+): SessionQuotaSnapshot | null {
+  return planSnapshot({
+    providerId: VOLCENGINE_ARK_PROVIDER_ID,
+    providerName: 'Ark',
+    windows: pair.quota?.windows ?? [],
+    tier: pair.quota?.tier ?? null,
+    dict,
+    nowMs,
+    cacheStats: pair.status.cacheStats ?? null,
+  })
+}
+
+export function tencentTokenHubToSnapshot(
+  pair: { status: TokenHubStatusDto; quota: TokenHubQuotaDto | null },
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+  nowMs?: number,
+): SessionQuotaSnapshot | null {
+  return planSnapshot({
+    providerId: TENCENT_TOKENHUB_PROVIDER_ID,
+    providerName: 'TokenHub',
+    windows: pair.quota?.windows ?? [],
+    tier: pair.quota?.tier ?? null,
+    dict,
+    nowMs,
+    cacheStats: pair.status.cacheStats ?? null,
+  })
+}
+
+export function alibabaTokenPlanToSnapshot(
+  pair: { status: AtpStatusDto; quota: AtpQuotaDto | null },
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+  nowMs?: number,
+): SessionQuotaSnapshot | null {
+  return planSnapshot({
+    providerId: ALIBABA_TOKEN_PLAN_PROVIDER_ID,
+    providerName: 'Bailian',
+    windows: pair.quota?.windows ?? [],
+    tier: pair.quota?.tier ?? null,
+    dict,
+    nowMs,
+    cacheStats: pair.status.cacheStats ?? null,
+  })
+}
+
+/**
+ * Copilot's quota follows the account, so the snapshot describes the account that would serve
+ * the next request. No account has a measured window yet, so there is nothing honest to draw.
+ */
+export function copilotToSnapshot(
+  status: CopilotWebStatus,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+  nowMs?: number,
+): SessionQuotaSnapshot | null {
+  if (status.accounts.length === 0) return null
+  const activeId = status.activeAccountId ?? status.selectedAccountId
+  const account = status.accounts.find(candidate => candidate.id === activeId) ?? status.accounts[0]
+  const windows: PlanWindow[] = (account.quota?.windows ?? []).map(window => ({
+    label: window.label,
+    usedPercent: window.usedPercent,
+    resetsAt: window.resetsAt ?? null,
+  }))
+  if (windows.length === 0) return null
+  const bars = planWindowBars(windows, dict, nowMs)
+  return {
+    providerId: COPILOT_PROVIDER_ID,
+    providerName: 'Copilot',
+    planBadge: account.planLabel,
+    ...summarizeBars(bars),
+    bars,
+    facts: [],
+  }
+}
+
+export function qianfanTokenPlanToSnapshot(
+  status: QianfanStatusDto,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+): SessionQuotaSnapshot | null {
+  return cacheOnlySnapshot(QIANFAN_TOKEN_PLAN_PROVIDER_ID, 'Qianfan', dict, status.cacheStats)
+}
+
+export function longcatToSnapshot(
+  status: LongcatStatusDto,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+): SessionQuotaSnapshot | null {
+  return cacheOnlySnapshot(LONGCAT_PROVIDER_ID, 'LongCat', dict, status.cacheStats)
+}
+
+export function xiaomiMimoToSnapshot(
+  status: XiaomiMimoStatusDto,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+): SessionQuotaSnapshot | null {
+  return cacheOnlySnapshot(XIAOMI_MIMO_PROVIDER_ID, 'MiMo', dict, status.cacheStats)
+}
+
+export function openCodeZenToSnapshot(
+  status: OpenCodeZenStatusDto,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+): SessionQuotaSnapshot | null {
+  return cacheOnlySnapshot(OPENCODE_ZEN_PROVIDER_ID, 'OpenCode Zen', dict, status.cacheStats)
+}
+
 export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any>> = new Map<string, SessionQuotaAdapter<any>>([
   [CODEX_CHATGPT_PROVIDER_ID, {
     providerId: CODEX_CHATGPT_PROVIDER_ID,
@@ -763,6 +1001,55 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
     readStatus: readOpenCodeGoQuota,
     toSnapshot: openCodeGoToSnapshot,
     poll: { intervalMs: 30_000, shouldRefresh: (status: OpenCodeGoWebStatus) => status.authenticated },
+  }],
+  [VOLCENGINE_ARK_PROVIDER_ID, {
+    providerId: VOLCENGINE_ARK_PROVIDER_ID,
+    readStatus: async () => ({
+      status: await arkApi.get<ArkStatusDto>('/status'),
+      quota: await arkApi.get<ArkQuotaDto>('/quota').catch(() => null),
+    }),
+    toSnapshot: arkToSnapshot,
+  }],
+  [TENCENT_TOKENHUB_PROVIDER_ID, {
+    providerId: TENCENT_TOKENHUB_PROVIDER_ID,
+    readStatus: async () => ({
+      status: await tokenHubApi.get<TokenHubStatusDto>('/status'),
+      quota: await tokenHubApi.get<TokenHubQuotaDto>('/quota').catch(() => null),
+    }),
+    toSnapshot: tencentTokenHubToSnapshot,
+  }],
+  [ALIBABA_TOKEN_PLAN_PROVIDER_ID, {
+    providerId: ALIBABA_TOKEN_PLAN_PROVIDER_ID,
+    readStatus: async () => ({
+      status: await atpApi.get<AtpStatusDto>('/status'),
+      quota: await atpApi.get<AtpQuotaDto>('/quota').catch(() => null),
+    }),
+    toSnapshot: alibabaTokenPlanToSnapshot,
+  }],
+  [COPILOT_PROVIDER_ID, {
+    providerId: COPILOT_PROVIDER_ID,
+    readStatus: () => copilotApi.get<CopilotWebStatus>('/status'),
+    toSnapshot: copilotToSnapshot,
+  }],
+  [QIANFAN_TOKEN_PLAN_PROVIDER_ID, {
+    providerId: QIANFAN_TOKEN_PLAN_PROVIDER_ID,
+    readStatus: () => qianfanPlanApi.get<QianfanStatusDto>('/status'),
+    toSnapshot: qianfanTokenPlanToSnapshot,
+  }],
+  [LONGCAT_PROVIDER_ID, {
+    providerId: LONGCAT_PROVIDER_ID,
+    readStatus: () => longcatApi.get<LongcatStatusDto>('/status'),
+    toSnapshot: longcatToSnapshot,
+  }],
+  [XIAOMI_MIMO_PROVIDER_ID, {
+    providerId: XIAOMI_MIMO_PROVIDER_ID,
+    readStatus: () => xiaomiMimoApi.get<XiaomiMimoStatusDto>('/status'),
+    toSnapshot: xiaomiMimoToSnapshot,
+  }],
+  [OPENCODE_ZEN_PROVIDER_ID, {
+    providerId: OPENCODE_ZEN_PROVIDER_ID,
+    readStatus: () => openCodeZenApi.get<OpenCodeZenStatusDto>('/status'),
+    toSnapshot: openCodeZenToSnapshot,
   }],
 ])
 
