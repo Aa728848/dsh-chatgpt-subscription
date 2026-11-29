@@ -9,7 +9,7 @@ import {
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import { ADVISOR_TOOL_DESCRIPTION } from './prompt.ts'
-import { AdvisorSelectionStore, type AdvisorDefaults } from './selection-store.ts'
+import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
 
@@ -40,6 +40,7 @@ interface AdvisorAgent {
   id?: unknown
   session?: {
     id?: unknown
+    header?: AdvisorSessionHeader
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
     requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
   }
@@ -58,6 +59,27 @@ export interface AdvisorHostConfig {
   advisorMaxRetries?: unknown
   advisorContextTokenBudget?: unknown
   advisorSessionTokenBudget?: unknown
+}
+
+/** The one method of the Host Session registry this module reads. */
+interface AdvisorSessionRegistry {
+  get?(id: string): { readonly header?: AdvisorSessionHeader } | undefined
+}
+
+/**
+ * The Session registry answers one hop of the delegation lineage. A registry
+ * that is absent or refuses the id is a missing ancestor, never a failed consult.
+ * @param ctx - host context the Advisor was installed on.
+ * @param sessionId - session whose parent link is wanted.
+ * @returns that session's header, when the registry knows it.
+ */
+function sessionHeaderOf(ctx: Context, sessionId: string): AdvisorSessionHeader | undefined {
+  try {
+    const registry = ctx.get('sessions') as AdvisorSessionRegistry | undefined
+    return registry?.get?.(sessionId)?.header
+  } catch {
+    return undefined
+  }
 }
 
 function value<T>(input: unknown, fallback: T): T {
@@ -95,7 +117,8 @@ export class AdvisorService {
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
       return { status: 'unavailable', advice: '', detail: 'Advisor requires an active agent session.' }
     }
-    const state = await this.selections.state(sessionId)
+    const header = agent?.session?.header
+    const state = await this.selections.state(sessionId, header)
     if (!state.enabled) return { status: 'disabled', advice: '', detail: 'Advisor is disabled for this conversation.' }
     if (state.selection === null) return { status: 'unconfigured', advice: '', detail: 'Choose an advisor model in the conversation model menu first.' }
     if (state.limits.sessionTokenBudget > 0 && spentTokens(state.usage) >= state.limits.sessionTokenBudget) {
@@ -127,7 +150,7 @@ export class AdvisorService {
         cacheReadTokens: result.usage?.cacheReadTokens ?? 0,
         cacheWriteTokens: result.usage?.cacheWriteTokens ?? 0,
         calls: 1,
-      }).catch(() => undefined)
+      }, header).catch(() => undefined)
       if (usage !== undefined && state.limits.sessionTokenBudget > 0 && spentTokens(usage) > state.limits.sessionTokenBudget) {
         return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}This consultation exhausted the conversation's advisor token budget.` }
       }
@@ -147,7 +170,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 300000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
-  }))
+  }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId))
   const service = new AdvisorService(store, ctx.llm)
   const disposeTool = ctx.tools.register(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,

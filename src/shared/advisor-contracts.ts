@@ -35,7 +35,7 @@ export interface AdvisorStateDto {
   selection: AdvisorRoute | null
   defaultEnabled: boolean
   defaultSelection: AdvisorRoute | null
-  /** True when this conversation inherits the user-level default rather than an explicit choice. */
+  /** True when this session has no choice of its own and follows an inherited one (an ancestor session or the user-level default). */
   inherited: boolean
   limits: AdvisorLimits
   usage: AdvisorUsage

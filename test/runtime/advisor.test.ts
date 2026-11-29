@@ -189,6 +189,121 @@ describe('AdvisorService', () => {
   })
 })
 
+describe('delegated sessions follow their conversation', () => {
+  /** Stands in for the Session registry: one literal parent link per session id. */
+  function lineage(parents: Record<string, string | undefined>) {
+    return (sessionId: string) => (parents[sessionId] === undefined ? undefined : { parentSession: parents[sessionId] })
+  }
+  function storeWithLineage(parents: Record<string, string | undefined>, budget?: number): AdvisorSelectionStore {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    return new AdvisorSelectionStore(budget === undefined ? defaults : () => ({ ...defaults(), sessionTokenBudget: budget }), file, lineage(parents))
+  }
+  function childAgent(id: string, parentSession: string) {
+    return {
+      id,
+      session: {
+        id,
+        header: { parentSession },
+        deriveMessages: () => [user('Review the delegated subtask')],
+      },
+    }
+  }
+
+  it('turns a subagent consultation on from the conversation that started it', async () => {
+    const selections = storeWithLineage({ child: 'main' })
+    await selections.update('main', { enabled: true, selection: { provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' } })
+    expect(await selections.state('child', { parentSession: 'main' })).toMatchObject({
+      enabled: true,
+      selection: { provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' },
+    })
+    let request: GenerateOptions<'advisor'> | undefined
+    const llm: AdvisorLlm = { stream: (options) => { request = options; return success() } }
+    const result = await new AdvisorService(selections, llm).consult(
+      { question: 'Is the subtask complete?', focus: 'completion' },
+      childAgent('child', 'main'),
+      new AbortController().signal,
+    )
+    expect(result.status).toBe('ok')
+    expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor' })
+  })
+
+  it('reaches the parent even when the registry no longer holds it', async () => {
+    const selections = storeWithLineage({})
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    // The child's own header carries the parent link, so the walk needs no registry entry.
+    const state = await selections.state('child', { parentSession: 'main' })
+    expect(state.enabled).toBe(true)
+    expect(state.selection).toMatchObject({ provider: 'kimi-code', model: 'k2' })
+  })
+
+  it('charges every consultation to one conversation budget', async () => {
+    const selections = storeWithLineage({ child: 'main' }, 100)
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    const service = new AdvisorService(selections, { stream: () => success() })
+    const first = await service.consult({ question: 'first' }, childAgent('child', 'main'), new AbortController().signal)
+    expect(first.status).toBe('ok')
+    // The spend is the conversation's, visible from the root and from the child alike.
+    expect((await selections.state('main')).usage.calls).toBe(1)
+    expect((await selections.state('child', { parentSession: 'main' })).usage.calls).toBe(1)
+    const second = await service.consult({ question: 'second' }, childAgent('child', 'main'), new AbortController().signal)
+    expect(second.status).toBe('budget-exhausted')
+  })
+
+  it('lets a delegated session override the switch without touching its parent', async () => {
+    const selections = storeWithLineage({ child: 'main' })
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    await selections.update('child', { enabled: false })
+    expect((await selections.state('child', { parentSession: 'main' })).enabled).toBe(false)
+    expect((await selections.state('main')).enabled).toBe(true)
+    await selections.update('child', { enabled: null })
+    expect((await selections.state('child', { parentSession: 'main' })).enabled).toBe(true)
+  })
+
+  it('takes the nearest ancestor choice one field at a time', async () => {
+    const selections = storeWithLineage({ child: 'middle', middle: 'root' })
+    await selections.update('root', { enabled: true, selection: { provider: 'claude-api', model: 'sonnet' } })
+    await selections.update('middle', { selection: { provider: 'kimi-code', model: 'k3' } })
+    const state = await selections.state('child', { parentSession: 'middle' })
+    expect(state.enabled).toBe(true)
+    expect(state.selection).toMatchObject({ provider: 'kimi-code', model: 'k3' })
+  })
+
+  it('stops a cyclic lineage instead of looping', async () => {
+    const selections = storeWithLineage({ a: 'b', b: 'a' })
+    await expect(selections.state('a')).resolves.toMatchObject({ sessionId: 'a', enabled: false })
+  })
+
+  it('adds sibling consultations to one total instead of overwriting each other', async () => {
+    const selections = storeWithLineage({ first: 'main', second: 'main' })
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    const spend = { inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }
+    await Promise.all([
+      selections.addUsage('first', spend, { parentSession: 'main' }),
+      selections.addUsage('second', spend, { parentSession: 'main' }),
+    ])
+    expect((await selections.state('main')).usage).toMatchObject({ inputTokens: 20, calls: 2 })
+  })
+
+  it('folds spend a delegated session saved before this walk existed', async () => {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    // A document written by the previous version: the child carries its own spend.
+    await fs.writeFile(file, JSON.stringify({
+      defaults: {},
+      sessions: {
+        main: { enabled: true, route: { provider: 'kimi-code', model: 'k2' }, usage: { inputTokens: 5, outputTokens: 1, calls: 1 }, updatedAt: 1 },
+        child: { usage: { inputTokens: 50, outputTokens: 4, calls: 1 }, updatedAt: 1 },
+      },
+    }))
+    const selections = new AdvisorSelectionStore(defaults, file, lineage({ child: 'main' }))
+    const merged = await selections.addUsage('child', { inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }, { parentSession: 'main' })
+    expect(merged).toMatchObject({ inputTokens: 65, outputTokens: 5, calls: 3 })
+    // Folded once: the next read reports the same conversation total, not twice it.
+    expect((await selections.state('main', { parentSession: undefined })).usage).toMatchObject({ inputTokens: 65, calls: 3 })
+  })
+})
+
 describe('AdvisorService result shape', () => {
   it('returns a consultation the harness can accept as JSON', async () => {
     const selections = store()
