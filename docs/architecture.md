@@ -128,7 +128,7 @@
    - 与 Agent Teams 的关系：现行运行时只追加共享任务板 `team_task_*` 并复用 `list_agents` / `send_message` / `wait_agent`，与调度模式并行运行；旧代运行时（注册 `spawn_teammate` 并顶替协调工具）已在 harness 0.2.1-rc.2 整体移除，因此调度模式以该代为下限，persona 不再按代检测（原 `R0.5` 闸门已删除）。开关打开时分工固定：`dispatch_ledger` 仍是派发权威、R5 任务书仍是任务契约，任务板只公开跨代理依赖与写作用域（一条 brief 一条 task，由子代理 claim/complete，ready 不等于开工，不得用 `reassign` 绕开 R6）。
 
 2. **子代理模型授权守卫（`subagent-model-authorization.ts` + 客户端增强卡片）**
-   - 修补 DSH 默认允许省略 `provider`/`model` 静默继承主模型绕过白名单的缺口：记录了白名单的会话调用 `subagent` 时必须成对显式传入合法 `{ provider, model }`（连 PTC `run_code` 内通过 SDK 发起的调用一并拦截）；调用 `subagent_fork` 等继承类工具时则校验父会话当前实际路由是否在白名单内（或对当前主模型显式开启了允许同路由 `subagent_fork` 自继承）。
+   - 修补 DSH 默认允许省略 `provider`/`model` 静默继承主模型绕过白名单的缺口：记录了白名单的会话调用 `subagent` 时必须成对显式传入合法 `{ provider, model }`（连 PTC `run_code` 内通过 SDK 发起的调用一并拦截）；`subagent_fork` 只由「同源分叉」开关决定：关闭时一律拒绝，开启时仅主代理可调用并继承主模型路由，子代理不能再分叉；`list_subagent_models` 输出末尾写明当前 Agent 能否使用 `subagent_fork`；`spawn_teammate` 等其余继承类工具校验调用者当前实际路由是否在白名单内。
    - 客户端在插件设置页提供支持「全局默认 + 按主代理模型分别绑定白名单与 `subagent_fork` 自继承开关」的增强子代理设置卡，并在运行时重写误导性英文工具描述、在 `list_subagent_models` 输出末尾直接附加拆解好的 `{ provider, model }` 列表。
 
 3. **前缀缓存零漂移守卫群**

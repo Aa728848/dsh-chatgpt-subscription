@@ -333,7 +333,11 @@ function routeAllowed(
 }
 
 export interface AuditChildRoutesOptions {
-  /** Whether same-route `fork`-provider children are authorized on the parent route. */
+  /**
+   * The Session's same-route fork switch. `true` also authorizes `fork`
+   * children on the parent route; `false` reports every `fork` child, because
+   * the live guard denies the tool outright; omitted judges forks by route alone.
+   */
   readonly allowParentFork?: boolean
   /** An effective policy with no matching routes denies every known child route. */
   readonly enforceEmptyAllowlist?: boolean
@@ -359,7 +363,8 @@ export function auditChildRoutes(
   const violations: RouteViolation[] = []
   for (const finding of childRoutesOf(parent, sessions)) {
     const effective = effectiveRouteOf(finding, sessions)
-    if (routeAllowed(allowed, effective)) continue
+    const forkDisabled = options?.allowParentFork === false && finding.provider === 'fork'
+    if (!forkDisabled && routeAllowed(allowed, effective)) continue
     if (options?.allowParentFork === true && finding.provider === 'fork' && effective.sameAsParent) continue
     violations.push({
       finding,

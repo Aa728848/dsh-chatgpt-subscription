@@ -448,6 +448,37 @@ describe('subagent settings card', () => {
     controller.dispose()
   })
 
+  it('summarizes each configured main agent and flags a default model outside its list', async () => {
+    const { controller, face } = await renderCard({
+      defaults: [ROUTES[0]!, ROUTES[1]!],
+      overrides: { 'kimi-code/kimi-for-coding': [ROUTES[2]!] },
+    })
+    const chips = () => [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="subagent-chips"] button')]
+    // 全局默认 + 已单独配置的主代理，各带「N 个模型 · 分叉状态」。
+    expect(chips().map(chip => chip.textContent)).toEqual([
+      zh.subagentChipGlobal + zh.subagentChipModels.replace('{count}', '2') + ' · ' + zh.subagentChipForkOff,
+      'Kimi For Coding' + zh.subagentChipModels.replace('{count}', '1') + ' · ' + zh.subagentChipForkOff,
+    ])
+    expect(container.querySelector('[data-dsh-part="subagent-selected-count"]')?.textContent)
+      .toBe(zh.subagentSelectedCount.replace('{count}', '2'))
+
+    // 正在编辑但仍跟随全局的主代理也出现在标签里。
+    await act(async () => { face.setActiveTarget('codex-chatgpt/gpt-5.6-mini') })
+    expect(chips()).toHaveLength(3)
+
+    // 默认模型只在全局列表里：Kimi 的专属列表不含它，界面要点名提醒，对应行带「默认」标记。
+    expect(container.querySelector('[data-dsh-part="subagent-default-uncovered"]')).toBeNull()
+    await act(async () => { face.selectDefaultModel('codex-chatgpt/gpt-5.6-sol') })
+    expect(face.store.getSnapshot().defaultModelUncovered).toEqual(['kimi-code/kimi-for-coding'])
+    expect(container.querySelector('[data-dsh-part="subagent-default-uncovered"]')?.textContent).toContain('Kimi For Coding')
+    await act(async () => { face.setActiveTarget(GLOBAL_TARGET) })
+    const tagged = [...container.querySelectorAll('[data-dsh-part="subagent-model"]')]
+      .filter(row => row.querySelector('.dsh-subagent-model-tag') !== null)
+    expect(tagged).toHaveLength(1)
+    expect(tagged[0]!.textContent).toContain('5.6 Sol')
+    controller.dispose()
+  })
+
   it('omits defaultModel op on save when defaultModel was never modified (legacy host compatibility)', async () => {
     const { controller, face, models } = await renderCard({ enabled: true })
     await act(async () => { face.toggleEnabled() })

@@ -54,7 +54,8 @@ export const DEFAULT_SUBAGENT_INHERIT_TOOLS: readonly string[] = ['subagent_fork
 /**
  * Inherit-mode tools that fork the caller's own conversation context on the
  * caller's own route (as opposed to multi-agent team spawning such as
- * `spawn_teammate`). Only these tools are unlocked by `allowParentFork`.
+ * `spawn_teammate`). These are governed by the same-route fork switch alone:
+ * disabled denies them outright, enabled lets them keep the main route.
  */
 export const DEFAULT_PARENT_FORK_TOOLS: readonly string[] = ['subagent_fork']
 
@@ -951,13 +952,17 @@ function mainModelRoutesFor(
 }
 
 /**
- * Resolve whether `subagent_fork` is authorized to inherit the root main model's
- * own route even when that route is absent from the cold-spawn allowlist.
+ * Resolve whether same-route forking is enabled for this Session's main model.
+ *
+ * This is the only switch for parent-fork tools: while a routing policy is in
+ * force, a disabled posture denies every fork, whether or not the main model is
+ * also on the cold-spawn list. The posture is locked per root Session together
+ * with its route filter, so one Session is governed by one policy.
  * @param agent - Calling agent.
  * @param preference - Current Host preference, when composed.
  * @param sessions - Session registry used for ancestor lookup.
  * @param lockSnapshot - Freeze the resolved posture for this Session now.
- * @returns whether same-route parent forking is authorized for the Session's main model.
+ * @returns whether same-route forking is enabled for the Session's main model.
  */
 export function effectiveAllowParentFork(
   agent: AuthorizationAgent | undefined,
@@ -982,9 +987,111 @@ export function effectiveAllowParentFork(
         }
         return resolved
       })()
-  if (!allowedForMain) return false
-  if (inherited.provider === undefined || inherited.model === undefined || mainRoute === undefined) return false
-  return inherited.provider === mainRoute.provider && inherited.model === mainRoute.model
+  return allowedForMain
+}
+
+/**
+ * Whether the calling agent is a subagent rather than the Session's main agent.
+ * @param agent - Calling agent.
+ * @returns true when the caller's Session was started by a delegation.
+ */
+function isSubagentCaller(agent: AuthorizationAgent | undefined): boolean {
+  return agent?.session?.header?.origin === 'subagent'
+}
+
+/**
+ * Judge one parent-fork call (`subagent_fork`) once a routing policy is in force.
+ *
+ * The fork switch decides first: disabled means the tool is unavailable for the
+ * whole Session. Enabled, only the main agent may fork, and only on its main
+ * route: a fork of a fork would stack one inherited context on another.
+ * @param agent - Calling agent.
+ * @param toolName - The fork tool the model called.
+ * @param allowed - Routes the calling Session authorizes.
+ * @param preference - Current Host preference.
+ * @param sessions - Session registry used for ancestor lookup.
+ * @param explicitTools - Delegation tools that expose provider and model.
+ * @param lockSnapshot - Freeze the resolved posture for this Session now.
+ * @returns a denial reason, or undefined when the fork may start.
+ */
+function parentForkDenial(
+  agent: AuthorizationAgent | undefined,
+  toolName: string,
+  allowed: readonly AllowedModelRoute[],
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  explicitTools: readonly string[],
+  lockSnapshot: boolean,
+): string | undefined {
+  if (!effectiveAllowParentFork(agent, preference, sessions, lockSnapshot)) {
+    return parentForkDisabledReason(toolName, explicitTools, allowed)
+  }
+  if (isSubagentCaller(agent)) return subagentForkReason(toolName, explicitTools, allowed)
+  const inherited = inheritedRouteOf(agent)
+  const { mainRoute } = resolveRootSessionAndMainRoute(agent, sessions, inherited, lockSnapshot)
+  if (inherited.provider !== undefined && inherited.model !== undefined && mainRoute !== undefined
+    && inherited.provider === mainRoute.provider && inherited.model === mainRoute.model) {
+    return undefined
+  }
+  return allowed.length === 0 ? NO_COMPATIBLE_ROUTES_REASON : inheritedRouteDenial(agent, toolName, allowed)
+}
+
+/**
+ * Build the denial reason for a parent-fork call made by a subagent.
+ * @param toolName - The fork tool the model called.
+ * @param explicitTools - Delegation tools that expose provider and model.
+ * @param allowed - Routes the calling Session authorizes.
+ * @returns the corrective reason handed back to the model.
+ */
+export function subagentForkReason(
+  toolName: string,
+  explicitTools: readonly string[],
+  allowed: readonly AllowedModelRoute[],
+): string {
+  const head = `subagent model selection: "${toolName}" is available only to the main agent; a subagent cannot fork again.`
+  if (allowed.length === 0) return head + ' ' + NO_COMPATIBLE_ROUTES_REASON
+  return `${head} Delegate through ${explicitToolsText(explicitTools)} instead, passing one of ${authorizedRoutesText(allowed)} as separate provider and model fields.`
+}
+
+/** The explicit delegation tools named in a corrective reason. */
+function explicitToolsText(explicitTools: readonly string[]): string {
+  return explicitTools.length > 0
+    ? explicitTools.map(name => '"' + name + '"').join(' or ')
+    : 'a delegation tool that exposes provider and model'
+}
+
+/**
+ * Whether one agent may call a parent-fork tool under the current policy.
+ * @param agent - Calling agent.
+ * @param preference - Current Host preference.
+ * @param sessions - Session registry used for ancestor lookup.
+ * @param lockSnapshot - Freeze the resolved posture for this Session now.
+ * @returns whether the switch is on and the caller is the main agent.
+ */
+export function parentForkAvailable(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+  lockSnapshot = false,
+): boolean {
+  return effectiveAllowParentFork(agent, preference, sessions, lockSnapshot) && !isSubagentCaller(agent)
+}
+
+/**
+ * Build the denial reason for a parent-fork call while forking is disabled.
+ * @param toolName - The fork tool the model called.
+ * @param explicitTools - Delegation tools that expose provider and model.
+ * @param allowed - Routes the calling Session authorizes.
+ * @returns the corrective reason handed back to the model.
+ */
+export function parentForkDisabledReason(
+  toolName: string,
+  explicitTools: readonly string[],
+  allowed: readonly AllowedModelRoute[],
+): string {
+  const head = `subagent model selection: same-route forking is disabled in this Session, so "${toolName}" is unavailable.`
+  if (allowed.length === 0) return head + ' ' + NO_COMPATIBLE_ROUTES_REASON
+  return `${head} Delegate through ${explicitToolsText(explicitTools)} instead, passing one of ${authorizedRoutesText(allowed)} as separate provider and model fields.`
 }
 
 /**
@@ -1009,6 +1116,7 @@ export function enrichListSubagentModelsOutput(
   output: string,
   allowed: readonly AllowedModelRoute[] | undefined,
   defaultModel?: AllowedModelRoute,
+  fork?: ParentForkPosture,
 ): string {
   if (allowed === undefined) {
     if (output.includes(NO_ALLOWLIST_ROUTING_NOTICE)) return output
@@ -1031,8 +1139,27 @@ export function enrichListSubagentModelsOutput(
   const lines = allowed.map(
     route => `- ${route.provider}/${route.model} -> provider: "${route.provider}", model: "${route.model}"`,
   )
+  if (fork !== undefined) lines.push(parentForkPostureLine(fork))
   const suffix = `${header}\n${lines.join('\n')}`
   return filtered.trim().length === 0 ? suffix : `${filtered}\n\n${suffix}`
+}
+
+/** Whether the calling agent may use the parent-fork tool, as stated in discovery. */
+export interface ParentForkPosture {
+  readonly tool: string
+  readonly available: boolean
+}
+
+/**
+ * State the parent-fork posture next to the authorized routes, so the model can
+ * choose between a cold spawn and a fork before it dispatches.
+ * @param fork - The fork tool and whether the calling agent may use it.
+ * @returns one line for the `list_subagent_models` suffix.
+ */
+export function parentForkPostureLine(fork: ParentForkPosture): string {
+  return fork.available
+    ? `Same-route fork: "${fork.tool}" is available to the main agent. It keeps the main agent's model and inherits this conversation, takes no provider/model, and a subagent cannot fork again.`
+    : `Same-route fork: "${fork.tool}" is unavailable to this agent; delegate with one of the routes above.`
 }
 
 /** One rendered `provider — Name` line of the upstream provider list. */
@@ -1270,6 +1397,22 @@ export function inheritRouteNoticeSentence(
 }
 
 /**
+ * The sentence that tells the model a parent-fork tool is unavailable to it.
+ * @param forkTools - Parent-fork tools the calling agent cannot use.
+ * @param explicitTools - Tools that expose a `provider`/`model` pair.
+ * @returns one sentence, or '' when no fork tool is disabled.
+ */
+export function parentForkDisabledNotice(
+  forkTools: readonly string[],
+  explicitTools: readonly string[],
+): string {
+  if (forkTools.length === 0) return ''
+  const fork = forkTools.map(name => '"' + name + '"').join(' or ')
+  return 'Same-route forking is unavailable to this agent: ' + fork + ' is rejected; delegate through '
+    + explicitToolsText(explicitTools) + ' with an authorized provider and model.'
+}
+
+/**
  * Rewrite one assembled prompt's `tools:sdk` section and native tool schemas
  * when the target Agent's Session enforces a subagent model allowlist.
  * @param assembly - Assembled prompt from `system-prompt/assemble`.
@@ -1277,6 +1420,8 @@ export function inheritRouteNoticeSentence(
  * @param toolNames - Explicit-route delegation tool names.
  * @param inheritToolNames - Tools whose child keeps the caller's route; their
  *   descriptions gain the matching route notice.
+ * @param defaultModel - Host default child route, when configured.
+ * @param disabledForkTools - Parent-fork tools this Session denies outright.
  * @returns the updated assembly, or the original object when nothing changed.
  */
 export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>(
@@ -1285,9 +1430,12 @@ export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>
   toolNames: readonly string[] = DEFAULT_DELEGATION_TOOLS,
   inheritToolNames: readonly string[] = DEFAULT_SUBAGENT_INHERIT_TOOLS,
   defaultModel?: AllowedModelRoute,
+  disabledForkTools: readonly string[] = [],
 ): T {
   if (allowed === undefined) return assembly
   const noCompatibleRoutes = allowed.length === 0
+  const forkNotice = parentForkDisabledNotice(
+    disabledForkTools.filter(name => inheritToolNames.includes(name)), toolNames)
   let sectionsChanged = false
   const sections = Array.isArray(assembly.sections)
     ? assembly.sections.map((section) => {
@@ -1297,7 +1445,8 @@ export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>
         // end reaches the same reader the per-tool description reaches in Native mode.
         const notice = noCompatibleRoutes
           ? NO_COMPATIBLE_ROUTES_REASON
-          : inheritRouteNoticeSentence(toolNames, inheritToolNames, 'explicit')
+          : [inheritRouteNoticeSentence(toolNames, inheritToolNames, 'explicit'), forkNotice]
+              .filter(sentence => sentence.length > 0).join(' ')
         const text = notice.length > 0 && !rewritten.includes(notice)
           ? rewritten + '\n\n' + notice
           : rewritten
@@ -1323,6 +1472,8 @@ export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>
         let notice = ''
         if (noCompatibleRoutes) {
           notice = isInherit ? '' : NO_COMPATIBLE_ROUTES_REASON
+        } else if (isInherit && forkNotice.length > 0 && disabledForkTools.includes(name)) {
+          notice = forkNotice
         } else if (isExplicit || isInherit) {
           notice = inheritRouteNoticeSentence(toolNames, inheritToolNames, isExplicit ? 'explicit' : 'inherit')
         }
@@ -1420,9 +1571,8 @@ export function delegationDenialReason(
       return inheritOverrideReason(
         toolName, requestedProvider ?? '', requestedModel ?? '', toolNames)
     }
-    if (parentForkToolNames.includes(toolName)
-      && effectiveAllowParentFork(agent, preference, sessions, lockSnapshot)) {
-      return undefined
+    if (parentForkToolNames.includes(toolName)) {
+      return parentForkDenial(agent, toolName, allowed, preference, sessions, toolNames, lockSnapshot)
     }
     return allowed.length === 0 ? NO_COMPATIBLE_ROUTES_REASON : inheritedRouteDenial(agent, toolName, allowed)
   }
@@ -1810,9 +1960,13 @@ export function installSubagentModelAuthorization(
       )
       // Both postures are stated: a governed Session gets its routes, and one
       // without a recorded allowlist gets that fact plus the host-policy caveat.
+      const forkTool = DEFAULT_PARENT_FORK_TOOLS.find(name => inheritToolNames.includes(name))
+      const fork = allowed !== undefined && forkTool !== undefined
+        ? { tool: forkTool, available: parentForkAvailable(exec.agent as AuthorizationAgent | undefined, pref, sessions, true) }
+        : undefined
       const currentValue = decision.value !== undefined ? decision.value : result.value
       if (typeof currentValue === 'string') {
-        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel)
+        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel, fork)
         if (enriched === currentValue) return decision
         return {
           kind: 'accept' as const,
@@ -1823,7 +1977,7 @@ export function installSubagentModelAuthorization(
       const currentContent = decision.content ?? result.content
       const firstBlock = Array.isArray(currentContent) ? currentContent[0] : undefined
       if (firstBlock?.type === 'text' && typeof firstBlock.text === 'string') {
-        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel)
+        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel, fork)
         if (enriched === firstBlock.text) return decision
         return {
           kind: 'accept' as const,
@@ -1846,7 +2000,13 @@ export function installSubagentModelAuthorization(
       const agent = (context?.agent ?? context?.scope) as AuthorizationAgent | undefined
       const pref = currentPreference()
       const allowed = effectiveAllowedRoutes(agent, pref, sessions, scope, true)
-      return rewriteAuthorizedPromptAssembly(assembled, allowed, toolNames, inheritToolNames, pref?.defaultModel)
+      // The fork posture is locked per root Session like the route filter, so the
+      // notice stays byte-stable for the Session's whole life.
+      const disabledForkTools = allowed !== undefined && !parentForkAvailable(agent, pref, sessions, true)
+        ? DEFAULT_PARENT_FORK_TOOLS
+        : []
+      return rewriteAuthorizedPromptAssembly(
+        assembled, allowed, toolNames, inheritToolNames, pref?.defaultModel, disabledForkTools)
     },
   )
 

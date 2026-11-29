@@ -127,6 +127,11 @@ export interface SubagentSettingsState {
   activeTargetAllowParentFork: boolean
   /** 当前目标是否已单独覆盖同源分叉策略。 */
   activeTargetForkOverridden: boolean
+  /**
+   * 可选列表里不含默认模型的配置目标（`default` 或主代理模型键）。
+   * 这些主代理派发时省略模型会被守卫拒绝，界面据此提醒。
+   */
+  defaultModelUncovered: readonly string[]
   /** 偏好文档读取状态。 */
   preferencesStatus: 'idle' | 'loading' | 'ready' | 'error'
 }
@@ -1259,6 +1264,16 @@ export class SubagentSettingsController {
     const invalid = maxDepth.invalid || maxActive.invalid
       || (enabled && (desiredDefault.length === 0 || emptyOverride))
 
+    const defaultModelUncovered: string[] = []
+    if (enabled && desiredDefaultModel !== undefined) {
+      const defaultKey = routeKey(desiredDefaultModel)
+      const covers = (list: readonly SubagentModelRoute[]): boolean => list.some(route => routeKey(route) === defaultKey)
+      if (!covers(desiredDefault)) defaultModelUncovered.push(GLOBAL_TARGET)
+      for (const [target, list] of Object.entries(desiredOverrides)) {
+        if (!covers(list)) defaultModelUncovered.push(target)
+      }
+    }
+
     const activeOverridden = this.activeTarget !== GLOBAL_TARGET && desiredOverrides[this.activeTarget] !== undefined
     const activeForkOverridden = this.activeTarget !== GLOBAL_TARGET && desiredForkOverrides[this.activeTarget] !== undefined
     return {
@@ -1287,6 +1302,7 @@ export class SubagentSettingsController {
       forkOverridesByMainModel: desiredForkOverrides,
       activeTargetAllowParentFork: this.activeAllowParentFork(),
       activeTargetForkOverridden: activeForkOverridden,
+      defaultModelUncovered,
       preferencesStatus: this.preferencesStatus,
     }
   }
