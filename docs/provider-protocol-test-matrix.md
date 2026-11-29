@@ -5,5 +5,13 @@
 | Provider | 认证 | 目录 | 流式文本 | 推理 | 工具闭环 | 图片 | 额度/会话 | 离线验证 | 实测 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI SSE，文本与 `[DONE]` | `reasoning_content` / `reasoning`、按目录档位 | 流式工具调用与 tool result 续轮 | 按目录声明内联，12 MiB 预算 | rolling / weekly / monthly；稳定 `x-opencode-session` | 26 项专项测试 | `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |
+| `copilot` | GitHub 设备码 OAuth，Host 加密池 | 官方 live catalog + 落盘快照 + 随包兜底 | OpenAI Chat/Responses SSE，文本与图片 | 设备码轮询状态机、会话令牌重换、目录 codec、胶囊评级方向 |
+| `volcengine-ark` | 套餐 Key + 可选 AccessKey（签名仅本机） | 随包套餐目录（两套端点） | OpenAI Chat/Responses + Anthropic SSE | 两套餐端点、窗口解析、AccessKey 缺省时的占位 |
+| `qianfan-token-plan` | 套餐 Key（个人版/团队版） | 随包 12 模型静态表 | OpenAI Chat SSE | 双部署端点、无额度接口的显式态、codec 往返 |
+| `longcat` | 单一 API Key | 实时 listing + 快照 + 随包兜底 | OpenAI Chat SSE | 快照冷启动、缓存命中率分母为 0 的占位 |
+| `xiaomi-mimo` | Token Plan Key | 随包区域表 | OpenAI Chat SSE | 三区域端点、无思考字段的逐字段断言 |
+| `tencent-tokenhub` | 套餐 Key + 可选 SecretId/SecretKey | 随包双站表 | OpenAI Chat SSE | TC3 签名结构、企业版窗口解析、个人版无接口态 |
+| `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 |
+| `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 |
 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。

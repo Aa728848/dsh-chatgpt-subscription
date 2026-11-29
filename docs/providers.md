@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **18 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **26 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -28,6 +28,14 @@
 18. [Claude API：`claude-api`](#18-claude-apiclaude-api)
 19. [AWS Quick：`aws-quick`](#19-aws-quickaws-quick)
 20. [OpenCode Go：`opencode-go`](#20-opencode-goopencode-go)
+21. [GitHub Copilot（订阅）：`copilot`](#21-github-copilotcopilot)
+22. [火山方舟（Ark 套餐）：`volcengine-ark`](#22-火山方舟ark-套餐volcengine-ark)
+23. [千帆 Token Plan（百度）：`qianfan-token-plan`](#23-千帆-token-plan百度qianfan-token-plan)
+24. [LongCat：`longcat`](#24-longcatlongcat)
+25. [小米 MiMo Token Plan：`xiaomi-mimo`](#25-小米-mimo-token-planxiaomi-mimo)
+26. [腾讯 TokenHub（Token Plan）：`tencent-tokenhub`](#26-腾讯-tokenhubtoken-plantencent-tokenhub)
+27. [百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`](#27-百炼--阿里云--qwen-cloudtoken-planalibaba-token-plan)
+28. [OpenCode Zen：`opencode-zen`](#28-opencode-zenopencode-zen)
 
 ---
 
@@ -54,6 +62,14 @@
 | `relayone` | RelayOne | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
 | `claude-api` | Claude API | Anthropic Messages（官方 Claude Code 形态） | 加密账号池；每账号独立 API Key + 端点，主备/轮询/粘性调度 | 主账号 live listing + 随包能力表 + 凭据隔离快照 | `/claude-api/api` |
 | `opencode-go` | OpenCode Go（订阅） | OpenAI Chat Completions（Console gateway 转换） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
+| `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions / Responses | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
+| `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat / Responses + Anthropic Messages | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
+| `qianfan-token-plan` | 千帆 Token Plan（百度） | OpenAI Chat Completions | 套餐专属 API Key（个人版 / 企业版） | 随包 12 模型表（套餐无 listing） | `/qianfan-token-plan/api` |
+| `longcat` | LongCat | OpenAI Chat Completions | 单一 API Key | 实时 `/models` + 落盘快照 + 随包兜底 | `/longcat/api` |
+| `xiaomi-mimo` | Xiaomi MiMo Token Plan（小米） | OpenAI Chat Completions | Token Plan API Key（三区域站点） | 随包区域模型表 | `/xiaomi-mimo/api` |
+| `tencent-tokenhub` | 腾讯 TokenHub（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-tp-`；额度可选账号 SecretId/SecretKey | 随包双站模型表（中国 / 全球） | `/tencent-tokenhub/api` |
+| `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
+| `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -428,3 +444,56 @@
 - **界面**：账号池复用共享卡片和 Kimi 额度壳，包含 API Key 表单、账号操作、三窗额度、模型勾选、默认思考档位、上下文覆盖与 Composer 胶囊。五线谱静止，OPENCODE 字母在账号卡悬停或额度条聚焦时按 80ms 间隔逐字上升；按钮为账号卡同款 14px 圆角，额度条保留 Kimi 原始圆角。中英俄三语与官方 OpenCode favicon 均已注册。
 - **路由**：`GET status|settings|models` · `POST accounts|accounts/action|settings|models/refresh|quota/refresh|connection/test`；所有写操作执行 Origin + Host 同源校验。
 - **验证边界**：真实 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 已验证文本、工具、续轮、会话头和三窗额度；未验证缓存命中率、Go Teams 套餐名和 `dispatch` 行为基准。详见 [线路设计与证据](opencode-go-line-plan.md)。
+
+## 21. GitHub Copilot（订阅）：`copilot`
+
+- **登录**：GitHub 设备码流程，OAuth App 与 Copilot 编辑器同款；令牌只存本机加密凭据库，会话令牌按请求换取，过期重换而不是刷新。
+- **协议**：OpenAI Chat Completions 与 Responses，模型目录来自官方 `/models`，冷启动先读落盘快照再后台刷新。
+- **额度**：按账号读取订阅权益（套餐 / SKU），未读到时不显示数字，不伪造百分比。
+- **风险**：按官方客户端身份发送请求，可能违反 GitHub 服务条款。
+
+## 22. 火山方舟（Ark 套餐）：`volcengine-ark`
+
+- **登录**：套餐专属推理 Key（Coding Plan 或 Agent Plan），系统加密存储，无账号池。
+- **协议**：同一把 Key 同时走 OpenAI Chat / Responses 与 Anthropic Messages，两个套餐各自的专属端点。
+- **额度**：套餐的 5 小时 / 周 / 月窗口只对账号 AccessKey 开放；未配置 AccessKey 时明确显示「未配置」而不是 0。签名在本机完成，AccessKey 不出本机。
+
+## 23. 千帆 Token Plan（百度）：`qianfan-token-plan`
+
+- **登录**：套餐专属 Key，个人版与团队版是两个部署（`…/v2/tokenplan/personal`、`…/team`），系统加密存储，无账号池。
+- **协议**：OpenAI Chat Completions；Anthropic 端点已记录但本轮未接线。
+- **额度**：百度只把用量给控制台会话，推理 Key 拿不到，所以卡片直接说明原因，不画空进度条、不显示 0%。
+- **目录**：套餐不提供 listing，随包 12 个模型的静态表即目录；快照 codec 成对。
+
+## 24. LongCat：`longcat`
+
+- **登录**：单一 API Key，系统加密存储。
+- **协议**：OpenAI Chat Completions；Anthropic 端点已记录但本轮未接线。
+- **目录**：实时 `/models` → 落盘快照 → 随包兜底三级；冷启动先读快照。
+- **额度**：上游没有接口，卡片明说；输入框胶囊只显示实测缓存命中率。
+
+## 25. 小米 MiMo Token Plan：`xiaomi-mimo`
+
+- **一条线路、三个区域站点**：中国 / 新加坡 / 欧洲，在设置里切换，端点由区域推导。
+- **模型**：每个区域两款，1,048,576 上下文、131,072 输出，支持图片；上游未公开思考档位，因此**不发送任何思考字段**。
+- **额度**：Token Plan 没有可读接口，卡片明说。
+
+## 26. 腾讯 TokenHub（Token Plan）：`tencent-tokenhub`
+
+- **部署**：中国站与新加坡站，Key `sk-tp-` 形态，部署在设置里选。
+- **额度**：只有企业版有控制面接口（`DescribeTokenPlanList` / `DescribeTokenPlan`，TC3-HMAC-SHA256 签名，用账号 SecretId/SecretKey）；个人版没有接口，卡片明说。SecretId/SecretKey 只发往控制面，不进任何 web 响应。
+- **目录**：随包双站静态表（中国站与全球站模型不同）。
+
+## 27. 百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`
+
+- **一条线路、三个部署**：百炼、阿里云 Model Studio、Qwen Cloud，表驱动切换，不写三条分支。
+- **额度**：账号 AccessKey → ACS3 签名换 console token → 控制台网关读 5 小时 / 周 / 月窗口；Qwen Cloud 部署没有控制面路由，卡片明说。
+- **缓存**：只保留客户端侧统计（稳定前缀、命中率），不向上游发送缓存字段。
+
+## 28. OpenCode Zen：`opencode-zen`
+
+- **可无凭据使用**：免费模型不需要 Key，付费模型才用 Key——这是全仓库唯一一条「未配置也能用」的线路。
+- **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜；形状被拒时回退 chat，上下文超限一类 400 一律上抛。
+- **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。
+
+- **缓存**：方舟不公布套餐缓存 TTL，本地 5 分钟仅用于预热启发式与输入框提示，不发送给上游。
