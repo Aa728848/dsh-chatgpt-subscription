@@ -234,11 +234,11 @@ describe('the dispatch definition', () => {
       name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
       config: {
         nativeToolsOnly: true,
-        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output'],
+        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
       },
     })
     const yml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).toContain("    nativeToolsOnly: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output")
+    expect(yml).toContain("    nativeToolsOnly: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output\n      - consult_advisor")
     expect(yml).not.toContain('      - win_bash')
     const personaPrefix = (rowById('persona').config as { prefix: string }).prefix
     expect(personaPrefix).toContain('including shell tools')
@@ -341,7 +341,7 @@ describe('the dispatch definition', () => {
         name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
         config: {
           nativeToolsOnly: true,
-          nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output'],
+          nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
         },
       })
       expect(codemode.plugins.find(row => row.id === 'tool-executor-ptc')).toBeUndefined()
