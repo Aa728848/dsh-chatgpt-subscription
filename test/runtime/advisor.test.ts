@@ -8,7 +8,7 @@ import { AdvisorService } from '../../src/host/runtime/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
 import { projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from '../../src/host/runtime/advisor/request.ts'
-import { ADVISOR_TOOL_DESCRIPTION } from '../../src/host/runtime/advisor/prompt.ts'
+import { ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION } from '../../src/host/runtime/advisor/prompt.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
@@ -53,11 +53,47 @@ function success(text = 'Check the completion criteria.'): AsyncIterable<StreamC
 // ask_user_question is a contract rather than prose: a second opinion on the model's own
 // reading, never an answer to what the user wants.
 describe('ADVISOR_TOOL_DESCRIPTION', () => {
+  it('covers the official early-review, completion, stuck, and approach-change triggers', () => {
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/BEFORE substantive work/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/orientation.*not substantive work/i)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/task is complete/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/errors recur|stops converging/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/before changing approach/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/short reactive tasks.*skip/i)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/conversation is forwarded automatically/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/make the deliverable durable first/)
+  })
+
+  it('requires explicit evidence-based resolution when advice conflicts with reality', () => {
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/Give the advice serious weight/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/fails empirically|primary-source evidence contradicts/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/state the conflict and call advisor once more/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/instead of silently switching/)
+  })
+
   it('sends user-owned decisions to the user instead of the advisor', () => {
     expect(ADVISOR_TOOL_DESCRIPTION).toContain('Ask the user instead')
     expect(ADVISOR_TOOL_DESCRIPTION).toContain('never grants a decision the user owns')
     expect(ADVISOR_TOOL_DESCRIPTION).toContain('Never put the same question to both')
     expect(ADVISOR_TOOL_DESCRIPTION).not.toMatch(/abandon/i)
+  })
+})
+
+describe('ADVISOR_SYSTEM_PROMPT', () => {
+  it('requires evidence-based requirement, risk, and prior-advice review sections', () => {
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/1\. Requirements/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/2\. Risks/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/3\. Earlier advice/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/Quote the key words/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/actionable check/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/acted on, rejected with a reason, or dropped/)
+  })
+
+  it('lets the advisor recommend a clarifying question without owning the decision', () => {
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/Suggest asking the user only when/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/transcript shows the agent can ask/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/user-owned choice open/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/specific missing choice/)
   })
 })
 
