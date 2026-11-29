@@ -731,6 +731,9 @@ describe('the team definition', () => {
       expect(persona).toContain(section)
     }
     expect(persona).toContain('## R-T · Team Topology Rules')
+    // A subagent runs the same persona; the R-T rules are coordinator-only and
+    // must be named in the role split, or a worker reads them as its own job.
+    expect(persona).toContain('R0, R-G, R1, R2, R4, R5, R-T, and R-W do not apply')
     for (const rule of ['- T1 Board:', '- T2 Address:', '- T3 Park:', '- T4 Size:', '- T5 Reduce:']) {
       expect(persona).toContain(rule)
     }
