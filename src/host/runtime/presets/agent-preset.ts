@@ -480,10 +480,7 @@ function insertPersonaSection(text: string, before: string, section: string): st
  * Both arrive with 0.2.1-rc.2 and are dropped from the definition on a
  * generation that cannot resolve them (see `resolvePreset`).
  */
-const TEAM_BOARD_ROWS: readonly PresetRow[] = [
-  { id: 'agent-team', name: TEAM_BOARD_PACKAGE, config: { maxTasks: 256, defaultEnabled: true } },
-  { id: 'tool-agent-team', name: TEAM_BOARD_TOOL_PACKAGE },
-]
+const TEAM_BOARD_ROWS: readonly PresetRow[] = []
 
 /** The R1 bullet that introduces the Team topology without moving R5 or R6. */
 const TEAM_TOPOLOGY_BULLET = "- Team: >=3 orthogonal subtasks that must also exchange information while they run (A's product is B's input, and B has to ask A mid-flight), on a host that mounts send_message and wait_agent. Size the crew from the pool, not from ambition: list_agents reports limit and running (the root is not counted), so keep the last slot for the verifier and never let the tree exceed limit - running - 1; with no capacity left a piece waits its turn instead of adding a worker. Team changes who talks to whom, never who accepts — R5 briefs and R6 acceptance stay with the Lead."
@@ -492,8 +489,8 @@ const TEAM_TOPOLOGY_BULLET = "- Team: >=3 orthogonal subtasks that must also exc
 const TEAM_TOPOLOGY_SECTION = [
   "## R-T · Team Topology Rules (only when R1 chose Team)",
   "The Team topology adds a shared board and lateral address; R5, R6 and R-W apply unchanged.",
-  "- T1 Board: two artifacts. Work and conclusions live on the shared team board (team_task_create / team_task_update: owner, revision, write scopes). Narration lives in ONE board.jsonl under <DSH home>/team/<run>/ — the home that holds sessions/ — one JSON object {seq, agent, text, time} per line; append with a shell redirect only, never write or edit it, and take #seq from the line number you appended. The Lead states the path in every brief. The board outlives the run for review; the host prunes boards older than 30 days. If the sandbox denies the path, keep narration in the task descriptions, no fake board.",
-  "- T2 Address: send_message({agent}) is the doorbell, not a courtesy copy: name the one member who acts next, one target per message. Completing a task wakes nobody — the host policy says task changes end no wait and add no inbox message — so whoever finishes names the next actor itself.",
+  "- T1 Board: one append-only board.jsonl under <DSH home>/team/<run>/, one JSON object {seq, agent, text, time} per line; append with a shell redirect only, never write or edit it, and take #seq from the line number you appended. The Lead states the path in every brief; the board outlives the run for review and the host prunes boards older than 30 days. When the session has the host's team task board on (team_task_* tools exist), mirror each worker's task there so ownership and write scopes survive a restart; without it the board carries the work list alone. If the sandbox denies the path, keep narration in your reports, no fake board.",
+  "- T2 Address: send_message({agent}) is the doorbell, not a courtesy copy: name the one member who acts next, one target per message. Completing a task wakes nobody, so whoever finishes names the next actor itself.",
   "- T3 Park: a worker with nothing to do calls wait_agent (10s-1h bound) instead of ending its turn, then reads the board from its last #seq and decides. This is an inbox wait, not the polling R-W forbids.",
   "- T4 Size: read the pool before adding anyone. list_agents returns limit and running, so resident workers <= limit - running - 1 and the last slot belongs to the verifier; when running already meets limit, add nobody and post what is queued, and where the host has no list_agents fall back to 4. Scale by splitting the task, never by raising the count.",
   "- T5 Reduce: one verifier per 2-4 workers; it reports to the author and never fixes — two workers in one file is the failure this avoids. Deliverables still return to the Lead for R6; the board is process evidence, never acceptance evidence."
@@ -527,17 +524,13 @@ export const TEAM_PRESET: PresetDefinition = {
   name: '班组模式',
   description: '调度模式之上加 Team 拓扑：常驻工人共享一块 append-only 公告板，按名字点名唤醒、有界挂起，验证者只报不修；分诊、任务书与 Lead 验收与调度模式一致。',
   order: 6,
-  plugins: DISPATCH_PRESET.plugins.flatMap((row) => {
-    let base = row
+  plugins: DISPATCH_PRESET.plugins.map((row) => {
     if (row.id === 'persona' && typeof row.config === 'object' && row.config !== null) {
       const persona = row.config as { prefix?: unknown }
       if (typeof persona.prefix !== 'string') throw new Error('the dispatch persona carries no prefix to extend')
-      base = { ...row, config: { ...row.config, prefix: applyTeamDelta(persona.prefix) } }
+      return { ...row, config: { ...row.config, prefix: applyTeamDelta(persona.prefix) } }
     }
-    // The board rows go right after the delegation group: they are the only rows
-    // the dispatch preset must not mount, and their position keeps both copies
-    // of the roster readable side by side.
-    return row.id === 'delegation' ? [base, ...TEAM_BOARD_ROWS] : [base]
+    return row
   }),
 }
 /**
@@ -592,10 +585,17 @@ function resolvePreset(definition: PresetDefinition, resolves: SpecifierResolver
   // A generation before 0.2.1-rc.2 ships no team domain; dropping the two rows
   // keeps the preset selectable there instead of broken, and a root Session that
   // never mounts them simply uses the ordered subagent tree it always had.
-  const carriesBoard = definition.plugins.some(row => TEAM_BOARD_ROWS.some(board => board.id === row.id))
+  const boardIds = new Set(TEAM_BOARD_ROWS.map(board => board.id))
+  const stripBoard = (rows: readonly PresetRow[]): PresetRow[] => rows
+    .filter(row => !boardIds.has(row.id))
+    .map(row => (Array.isArray(row.config) ? { ...row, config: stripBoard(row.config as PresetRow[]) } : row))
+  const carriesBoard = definition.plugins.some(row =>
+    Array.isArray(row.config)
+      ? (row.config as PresetRow[]).some(nested => boardIds.has(nested.id))
+      : boardIds.has(row.id))
   const withoutBoard = !carriesBoard || (resolves(TEAM_BOARD_PACKAGE) && resolves(TEAM_BOARD_TOOL_PACKAGE))
     ? definition
-    : { ...definition, plugins: definition.plugins.filter(row => !TEAM_BOARD_ROWS.some(board => board.id === row.id)) }
+    : { ...definition, plugins: stripBoard(definition.plugins) }
   const hasWorkingDirectory = resolves(WORKING_DIRECTORY_PACKAGE)
   const hasLegacyListAgents = resolves('@deepseek-ai/dsh-tool-subagent-control/list-agents')
   const hasPtcRegistry = resolves(PTC_REGISTRY_PACKAGE)

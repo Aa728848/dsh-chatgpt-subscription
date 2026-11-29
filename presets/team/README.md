@@ -44,25 +44,29 @@ persona 只有一份增量，写在 `src/host/runtime/presets/agent-preset.ts` �
 本目录的 `agent.cordis.yml` 是「调度模式那份 + 同一份增量」的展开结果，改调度模式后要重新展开；
 测试会比对 YAML 去缩进后的 persona 与 `TEAM_PRESET` 的 persona 是否逐字相等，漂移会直接失败。
 
-## 团队任务板（agent-team）
+## 团队任务板：宿主提供，预设不挂
 
-本预设比调度模式多挂两行：`agent-team`（`maxTasks` 256、`defaultEnabled: true`）与
-`tool-agent-team`。前者让任务归属、修订号、写作用域进会话存储并在重启后仍在，后者把
-`team_task_create / list / get / update` 交到模型手里。
+试过让本预设挂上 `agent-team` + `tool-agent-team`，宿主直接报：
 
-Team 模式打开后，宿主会给每个成员注入一段 `team:policy` 系统段落（`tool-agent-team` 提供），
-里面三句话直接决定我们的规则怎么写：
+```
+agent-team (@deepseek-ai/dsh-agent-team): service "agentTeams" has been registered at <TeamService>
+```
 
-- 所有成员**共享同一个工作目录**，编辑立刻互相可见；写作用域只是**建议**，不是锁。
-- 标准流程是 list → get → 用当前 revision claim → 干活 → complete；任务就绪**不会**自动启动拥有者。
-- **"Task changes do not end wait_agent calls, add inbox messages, or start idle agents"**——
-  也就是说**完成任务不会叫醒任何人**，必须自己 `send_message` 点名下一个动作人。T2 记的就是这一条。
-- 根代理"必须等到所需队友完成"才能给最终答复。
+也就是说 **`agentTeams` 这个 provider 属于宿主 base 组合**，预设再挂一份就是重复注册，整份预设会变成"加载失败"、在选择器里不可用。
+所以本预设**一行板子都不挂**，挂载形状与调度模式完全一致（这一点有测试钉住）。
 
-注意它**没有**说"完成后向 Lead 报告"——那个说法不成立。所以"谁来报告"仍然由我们的任务书决定，
-而"完成任务不等于通过验收"仍然由 R6 与 T5 决定。
+要用任务板，就在根会话的模型菜单里打开 **Agent teamwork**。打开后宿主会注入 `team:policy`
+段并下发 `team_task_*` 工具；关闭时本预设退化为"只有 `board.jsonl` 一份工作清单"。
+T1 写的就是这两态：**有板就镜像过去，没有就只用板文件**。
 
-面板不用我们写：DSH 的 Web 客户端自带 `dsh-client-ui-agent-team`，在会话面板的 Shared tasks 段落里
-按"进行中 → 待办 → 已完成"列出当前会话的任务板，Team 模式一开就出现。叙事文件不在面板里。
+宿主 `team:policy` 里三句与本预设相关的话：
+
+- 所有成员共享同一个工作目录，`write_scopes` 只是建议、不是锁。
+- 流程是 list → get → 用当前 revision claim → 干活 → complete；任务就绪不会自动启动拥有者。
+- **"Task changes do not end wait_agent calls, add inbox messages, or start idle agents"**：
+  完成任务不叫醒任何人，所以干完的人要自己 `send_message` 点名下一个动作人（T2 记的就是这条）。
+
+面板不用我们写：Web 客户端自带 `dsh-client-ui-agent-team`，在会话面板的 Shared tasks 段落里
+按"进行中 → 待办 → 已完成"列出任务板，Team 模式一开就出现。叙事文件不在面板里。
 
 上限：单板 256 个任务、`description` 16384 字符、`subject` 200 字符。

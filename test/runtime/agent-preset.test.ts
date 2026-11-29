@@ -700,40 +700,29 @@ describe('the team definition', () => {
     expect(TEAM_PRESET.description?.trim().length).toBeGreaterThan(0)
   })
 
-  it('mounts the dispatch rows plus the two team-domain rows, in order', () => {
-    const dispatchIds = DISPATCH_PRESET.plugins.map(row => row.id)
-    const delegationAt = dispatchIds.indexOf('delegation')
-    expect(TEAM_PRESET.plugins.map(row => row.id)).toEqual([
-      ...dispatchIds.slice(0, delegationAt + 1),
-      'agent-team',
-      'tool-agent-team',
-      ...dispatchIds.slice(delegationAt + 1),
-    ])
+  it('mounts exactly the dispatch rows: the host already provides the team domain', () => {
+    // Mounting @deepseek-ai/dsh-agent-team from a preset fails with 'service
+    // "agentTeams" has been registered': the base composition owns that provider.
+    // The preset therefore ships no board row and only uses the board when the
+    // session has Team mode on.
+    expect(TEAM_PRESET.plugins.map(row => row.id)).toEqual(DISPATCH_PRESET.plugins.map(row => row.id))
+    const delegation = TEAM_PRESET.plugins.find(row => row.id === 'delegation')
+    const nested = (delegation?.config as PresetRow[]).map(row => row.id)
+    expect(nested).not.toContain('agent-team')
+    expect(nested).not.toContain('tool-agent-team')
   })
 
-  it('saves Team mode on and keeps the board rows in agent.cordis.yml', () => {
-    const board = TEAM_PRESET.plugins.find(row => row.id === 'agent-team')
-    expect(board?.name).toBe('@deepseek-ai/dsh-agent-team')
-    expect(board?.config).toEqual({ maxTasks: 256, defaultEnabled: true })
-    expect(TEAM_PRESET.plugins.find(row => row.id === 'tool-agent-team')?.name)
-      .toBe('@deepseek-ai/dsh-tool-agent-team')
-
+  it('names no board row in either copy, and keeps the board optional in the persona', () => {
     const yml = readFileSync(join(bundledPresetsRoot(), TEAM_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).toContain("- id: agent-team\n  name: '@deepseek-ai/dsh-agent-team'")
-    expect(yml).toContain("- id: tool-agent-team\n  name: '@deepseek-ai/dsh-tool-agent-team'")
-    // The dispatch preset stays bookkeeping-only: no team domain there.
+    expect(yml).not.toContain('- id: agent-team')
+    expect(yml).not.toContain('- id: tool-agent-team')
+    // The work list is a plain board unless the host's team board is on.
+    expect(teamPrefix()).toContain("When the session has the host's team task board on")
     expect(DISPATCH_PRESET.plugins.some(row => row.id === 'agent-team')).toBe(false)
   })
 
-  it('drops the board pair on a generation that cannot resolve it', () => {
-    // A 0.2.1-alpha.5 host has subagent control but no team domain.
-    const noTeam = (specifier: string): boolean => !specifier.includes('agent-team')
-    const resolved = resolveTeamPreset(noTeam)
-    expect(resolved.plugins.some(row => row.id === 'agent-team')).toBe(false)
-    expect(resolved.plugins.some(row => row.id === 'tool-agent-team')).toBe(false)
-    // Everything else still mounts, and the persona keeps the topology.
-    expect(resolved.plugins.some(row => row.id === 'delegation')).toBe(true)
-  })
+
+
 
   it('keeps the dispatch pipeline and adds only the Team delta', () => {
     const persona = teamPrefix()
