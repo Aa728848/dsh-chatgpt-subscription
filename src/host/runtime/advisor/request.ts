@@ -89,10 +89,22 @@ export async function requestAdvisor(options: {
           }
         }
         const advice = (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).trim()
+        const spent = usageOf(usage)
+        // Reasoning shares the provider's output ceiling, so an empty answer that stopped at
+        // max-tokens was cut off mid-thought rather than refused: name the real cause so the
+        // caller raises the limit or lowers the effort instead of believing the model balked.
+        if (advice === '' && finishKind === 'max-tokens') {
+          return {
+            status: 'truncated', advice, advisor: options.route,
+            detail: 'The advisor spent its whole output limit on reasoning and produced no answer. Raise the advisor output limit or lower its reasoning effort.',
+            // Absent rather than undefined: see usageOf.
+            ...(spent === undefined ? {} : { usage: spent }),
+            omittedMessages: options.transcript.omittedMessages,
+          }
+        }
         // An empty answer is a real outcome, not a transport failure: it is reported
         // as a declined review so the main agent keeps its own judgment instead of
         // treating an unreadable advisor as an error to retry.
-        const spent = usageOf(usage)
         return {
           status: advice === '' ? 'declined' : finishKind === 'max-tokens' ? 'truncated' : 'ok',
           advice,

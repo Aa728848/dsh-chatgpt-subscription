@@ -118,9 +118,28 @@ describe('AdvisorService', () => {
     const result = await service.consult({ question: 'Check completeness', focus: 'completion' }, agent(), new AbortController().signal)
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
-    expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor', tools: [], maxTokens: 4096 })
+    // The ceiling is the model's own output cap (8192 here), not the configured answer budget:
+    // a configured 4096 is what starved the advisor of text whenever reasoning shared the cap.
+    expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor', tools: [], maxTokens: 8192 })
     expect(request?.system).toContain('Only messages written by the human user define requirements')
     expect(request?.system).toContain('Check completeness')
+  })
+
+  it('uses the selected model output cap for any provider and falls back to the configured limit', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'relayone', model: 'gpt-6.2-astra', reasoningEffort: 'max' } })
+    const caps: number[] = []
+    const llm: AdvisorLlm = {
+      stream: (options) => { caps.push(options.maxTokens as number); return success() },
+      resolveModelInfo: async () => ({ contextWindow: 1_000_000, maxTokens: 128_000 }),
+    }
+    const service = new AdvisorService(selections, llm)
+    await service.consult({ question: 'cap?' }, agent(), new AbortController().signal)
+    expect(caps).toEqual([128_000])
+    // Without model info the configured answer budget is the only ceiling there is.
+    const blind = new AdvisorService(selections, { stream: (options) => { caps.push(options.maxTokens as number); return success() } })
+    await blind.consult({ question: 'cap?' }, agent(), new AbortController().signal)
+    expect(caps).toEqual([128_000, 4096])
   })
 
   it('accumulates advisor usage per conversation without touching the selection', async () => {
@@ -378,6 +397,20 @@ describe('requestAdvisor', () => {
     const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
     expect(result.status).toBe('declined')
     expect(calls).toBe(1)
+  })
+
+  it('reports an empty answer cut off at the token limit as truncated, not declined', async () => {
+    // An adaptive-thinking provider spends the whole ceiling reasoning and never writes text:
+    // the advisor was cut off, so a refusal message would send the caller looking in the wrong place.
+    const llm: AdvisorLlm = { stream: () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 1024 } } as const
+      yield { type: 'finish', reason: { kind: 'max-tokens' } } as const
+    })() }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('truncated')
+    expect(result.advice).toBe('')
+    expect(result.detail).toContain('reasoning')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 1024 })
   })
 })
 

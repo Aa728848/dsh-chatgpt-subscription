@@ -20,12 +20,15 @@ function describeResult(result: AdvisorResult): string {
     || result.status === 'cancelled' || result.status === 'budget-exhausted') {
     return `${result.detail ?? `Advisor ${result.status}`}${route}`
   }
-  if (result.status === 'declined') return `Advisor declined to advise on this request.${result.detail === undefined ? '' : `\n${result.detail}`}${route}`
   const usage = result.usage === undefined
     ? ''
     : `\nUsage: ${result.usage.inputTokens ?? 0} input, ${result.usage.outputTokens ?? 0} output tokens.`
-  const truncated = result.status === 'truncated' ? '\n[Advisor output was truncated at its token limit.]' : ''
-  return `${result.advice}${truncated}${route}${usage}`
+  // A declined or truncated consultation spent tokens too: showing them is the only way to
+  // see that the output limit, and not the model's judgment, ended the answer.
+  if (result.status === 'declined') return `Advisor declined to advise on this request.${result.detail === undefined ? '' : `\n${result.detail}`}${route}${usage}`
+  const silent = result.advice.trim() === ''
+  const truncated = result.status === 'truncated' && !silent ? '\n[Advisor output was truncated at its token limit.]' : ''
+  return `${silent ? result.detail ?? 'The advisor returned no advice.' : result.advice}${truncated}${route}${usage}`
 }
 
 const ADVISOR_OUTPUT = {
@@ -128,13 +131,19 @@ export class AdvisorService {
       }
     }
     const info = await this.llm.resolveModelInfo?.(state.selection.provider, state.selection.model, signal).catch(() => undefined)
-    const maxTokens = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
+    // The provider reports its own output cap, and that is the only ceiling a model whose
+    // reasoning shares max_tokens can be trusted with: a configured answer budget smaller than
+    // the room its thinking needs buys a silent empty answer (the claude-api case: 4096 token
+    // ceiling, all of it spent reasoning). The projection below still reserves only the answer
+    // budget, so a wide ceiling never squeezes the transcript out of the window.
+    const answerBudget = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
+    const maxTokens = info?.maxTokens ?? state.limits.maxTokens
     // An unknown window is treated as the smaller one: a request sized for the configured
     // budget reaches an advisor model whose real window is narrower than that, and the
     // consultation is lost to an upstream context error before it says anything.
     const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
     const transcript = projectAdvisorTranscript(agent.session.deriveMessages(), {
-      contextTokenBudget, maxTokens, includeImages: info?.inputModalities?.includes('image') ?? true,
+      contextTokenBudget, maxTokens: answerBudget, includeImages: info?.inputModalities?.includes('image') ?? true,
     })
     const question = `Review focus: ${args.focus ?? 'other'}\nQuestion: ${args.question}`
     const result = await requestAdvisor({
