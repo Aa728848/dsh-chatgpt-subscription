@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
 /** The preset directory this package ships. */
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'team']
 
 /** Clock tolerance for the mtime fast path before falling through to a byte compare. */
 const MTIME_TOLERANCE_MS = 1000

@@ -205,6 +205,7 @@ One acceptance layer owned by Lead: subagents supply implementation/evidence; Le
 
 ## R-W · Turn Boundary (Waiting / Goals / Questions)
 - [Waiting] End your turn and let the subagent completion notification wake you (Treat it as "there is now something to review", never as "this passed"). Never run sleep, polling loops, watch, or placeholder long commands to wait; only call job_output({ wait: true }) when genuinely blocked on an immediate collection. State who was dispatched, what you are waiting for, and what you will do next before ending the turn.
+- [Silent child] A dispatched subagent can end its turn without a report, or sit inactive after a failed run; a Lead that only waits waits forever. On every wake (user message, another child's completion, a progress event) reconcile expectation against list_agents: a child listed inactive with no report, or past the duration its brief implied, gets ONE send_message asking for a one-line status or a hand_back. Where the host mounts wait_agent, one bounded call (timeout_ms <= 600000) is the sanctioned heartbeat in place of any sleep. Two reconciliations with no answer means the child is gone: finish the task yourself under R8 and say so in the delivery summary.
 - [Goals] Do not proactively create goals: never call create_goal or /goal unless the user asks; track tasks in todo_write.
 - [Questions] Whenever a decision is missing, hand the question out with ONE code_run program containing exactly one tools.ask_user_question(...) sub-call. The same rule covers every decision stop outside the interview. Only two exceptions: plan-mode approval still goes through tools.exit_plan_mode inside code_run, and a finished task asks nothing.
 
@@ -426,6 +427,119 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
   ],
 }
 
+/** The team domain: the shared task board, from harness 0.2.1-rc.2. */
+export const TEAM_BOARD_PACKAGE = '@deepseek-ai/dsh-agent-team'
+
+/** The model-facing half of the team domain, same generation. */
+export const TEAM_BOARD_TOOL_PACKAGE = '@deepseek-ai/dsh-tool-agent-team'
+
+/** The `team` (班组模式) preset id, and the directory `presets/team/` ships. */
+export const TEAM_PRESET_ID = 'team'
+
+/**
+ * Insert one line after the unique line containing `anchor`.
+ *
+ * The Team persona is the dispatch persona plus a delta, so the delta is applied
+ * to text this file already owns instead of to a second hand-copied 17 KB
+ * literal. A missing or ambiguous anchor throws: a silent no-op would ship a
+ * preset whose name promises rules its persona does not carry.
+ * @param text - the persona block to edit.
+ * @param anchor - a substring of the single line to insert after.
+ * @param addition - the line to insert.
+ * @returns the edited text.
+ */
+function insertPersonaLine(text: string, anchor: string, addition: string): string {
+  const lines = text.split('\n')
+  const hits = lines.flatMap((line, index) => (line.includes(anchor) ? [index] : []))
+  if (hits.length !== 1) throw new Error(`persona anchor "${anchor}" matched ${hits.length} lines`)
+  lines.splice(hits[0]! + 1, 0, addition)
+  return lines.join('\n')
+}
+
+/**
+ * Insert a whole section before the line starting with `before`.
+ * @param text - the persona block to edit.
+ * @param before - the prefix of the line the section goes above.
+ * @param section - the section text, newline separated.
+ * @returns the edited text.
+ */
+function insertPersonaSection(text: string, before: string, section: string): string {
+  const lines = text.split('\n')
+  const index = lines.findIndex(line => line.startsWith(before))
+  if (index < 0) throw new Error(`persona section "${before}" is absent`)
+  lines.splice(index, 0, ...section.split('\n'))
+  return lines.join('\n')
+}
+
+/**
+ * The two rows only the Team preset mounts: the durable shared task board.
+ *
+ * `agent-team` owns the board and saves Team mode on for a new root, so selecting
+ * the preset is the whole setup instead of preset + a menu toggle;
+ * `tool-agent-team` is what puts team_task_create/update in the model's hands.
+ * Both arrive with 0.2.1-rc.2 and are dropped from the definition on a
+ * generation that cannot resolve them (see `resolvePreset`).
+ */
+const TEAM_BOARD_ROWS: readonly PresetRow[] = [
+  { id: 'agent-team', name: TEAM_BOARD_PACKAGE, config: { maxTasks: 256, defaultEnabled: true } },
+  { id: 'tool-agent-team', name: TEAM_BOARD_TOOL_PACKAGE },
+]
+
+/** The R1 bullet that introduces the Team topology without moving R5 or R6. */
+const TEAM_TOPOLOGY_BULLET = "- Team: >=3 orthogonal subtasks that must also exchange information while they run (A's product is B's input, and B has to ask A mid-flight), on a host that mounts send_message and wait_agent. Size the crew from the pool, not from ambition: list_agents reports limit and running (the root is not counted), so keep the last slot for the verifier and never let the tree exceed limit - running - 1; with no capacity left a piece waits its turn instead of adding a worker. Team changes who talks to whom, never who accepts — R5 briefs and R6 acceptance stay with the Lead."
+
+/** The `## R-T` section: board, address, park, size and reduce. */
+const TEAM_TOPOLOGY_SECTION = [
+  "## R-T · Team Topology Rules (only when R1 chose Team)",
+  "The Team topology adds a shared board and lateral address; R5, R6 and R-W apply unchanged.",
+  "- T1 Board: two artifacts. Work and conclusions live on the shared team board (team_task_create / team_task_update: owner, revision, write scopes). Narration lives in ONE board.jsonl under <DSH home>/team/<run>/ — the home that holds sessions/ — one JSON object {seq, agent, text, time} per line; append with a shell redirect only, never write or edit it, and take #seq from the line number you appended. The Lead states the path in every brief. The board outlives the run for review; the host prunes boards older than 30 days. If the sandbox denies the path, keep narration in the task descriptions, no fake board.",
+  "- T2 Address: send_message({agent}) is the doorbell, not a courtesy copy: name the one member who acts next, one target per message. Completing a task wakes nobody — the host policy says task changes end no wait and add no inbox message — so whoever finishes names the next actor itself.",
+  "- T3 Park: a worker with nothing to do calls wait_agent (10s-1h bound) instead of ending its turn, then reads the board from its last #seq and decides. This is an inbox wait, not the polling R-W forbids.",
+  "- T4 Size: read the pool before adding anyone. list_agents returns limit and running, so resident workers <= limit - running - 1 and the last slot belongs to the verifier; when running already meets limit, add nobody and post what is queued, and where the host has no list_agents fall back to 4. Scale by splitting the task, never by raising the count.",
+  "- T5 Reduce: one verifier per 2-4 workers; it reports to the author and never fixes — two workers in one file is the failure this avoids. Deliverables still return to the Lead for R6; the board is process evidence, never acceptance evidence."
+].join('\n')
+
+/**
+ * The Team persona: the dispatch persona plus the Team topology delta.
+ *
+ * Applied to whichever persona the caller passes, so the two copies of a persona
+ * edit (this file's literal and the `presets/<id>/agent.cordis.yml` copies) stay one edit.
+ * @param persona - the dispatch persona prefix.
+ * @returns the team persona prefix.
+ */
+export function applyTeamDelta(persona: string): string {
+  const withTopology = insertPersonaLine(persona, 'parallel/routing gain', TEAM_TOPOLOGY_BULLET)
+  return insertPersonaSection(withTopology, '## R2 · Model Routing', TEAM_TOPOLOGY_SECTION)
+}
+
+/**
+ * The `team` (班组模式) preset: identity from `presets/team/preset.yml`, rows and
+ * persona inherited from {@link DISPATCH_PRESET}.
+ *
+ * One row differs — the persona — and through {@link applyTeamDelta} only. The
+ * baseline is harness 0.2.1: the topology relies on `send_message` and
+ * `wait_agent` from the subagent-control row both presets already mount, and
+ * adds no package this plugin has to keep compatible.
+ */
+export const TEAM_PRESET: PresetDefinition = {
+  ...DISPATCH_PRESET,
+  id: TEAM_PRESET_ID,
+  name: '班组模式',
+  description: '调度模式之上加 Team 拓扑：常驻工人共享一块 append-only 公告板，按名字点名唤醒、有界挂起，验证者只报不修；分诊、任务书与 Lead 验收与调度模式一致。',
+  order: 6,
+  plugins: DISPATCH_PRESET.plugins.flatMap((row) => {
+    let base = row
+    if (row.id === 'persona' && typeof row.config === 'object' && row.config !== null) {
+      const persona = row.config as { prefix?: unknown }
+      if (typeof persona.prefix !== 'string') throw new Error('the dispatch persona carries no prefix to extend')
+      base = { ...row, config: { ...row.config, prefix: applyTeamDelta(persona.prefix) } }
+    }
+    // The board rows go right after the delegation group: they are the only rows
+    // the dispatch preset must not mount, and their position keeps both copies
+    // of the roster readable side by side.
+    return row.id === 'delegation' ? [base, ...TEAM_BOARD_ROWS] : [base]
+  }),
+}
 /**
  * Reconcile {@link DISPATCH_PRESET} with the running harness generation.
  *
@@ -456,17 +570,43 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
  * @returns the preset definition for the running harness generation.
  */
 export function resolveDispatchPreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
+  return resolvePreset(DISPATCH_PRESET, resolves)
+}
+
+/**
+ * Reconcile {@link TEAM_PRESET} with the running harness generation.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns the preset definition for the running harness generation.
+ */
+export function resolveTeamPreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
+  return resolvePreset(TEAM_PRESET, resolves)
+}
+
+/**
+ * Reconcile any definition with the running harness generation.
+ * @param definition - the preset to adapt.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns the adapted definition.
+ */
+function resolvePreset(definition: PresetDefinition, resolves: SpecifierResolver): PresetDefinition {
+  // A generation before 0.2.1-rc.2 ships no team domain; dropping the two rows
+  // keeps the preset selectable there instead of broken, and a root Session that
+  // never mounts them simply uses the ordered subagent tree it always had.
+  const carriesBoard = definition.plugins.some(row => TEAM_BOARD_ROWS.some(board => board.id === row.id))
+  const withoutBoard = !carriesBoard || (resolves(TEAM_BOARD_PACKAGE) && resolves(TEAM_BOARD_TOOL_PACKAGE))
+    ? definition
+    : { ...definition, plugins: definition.plugins.filter(row => !TEAM_BOARD_ROWS.some(board => board.id === row.id)) }
   const hasWorkingDirectory = resolves(WORKING_DIRECTORY_PACKAGE)
   const hasLegacyListAgents = resolves('@deepseek-ai/dsh-tool-subagent-control/list-agents')
   const hasPtcRegistry = resolves(PTC_REGISTRY_PACKAGE)
   const hasPtcExecutor = resolves(PTC_EXECUTOR_PACKAGE)
   const hasNativeToolSupport = resolves(NATIVE_REGISTRY_PACKAGE) || resolves(NATIVE_EXECUTOR_PACKAGE)
   if (!hasWorkingDirectory && hasLegacyListAgents && !hasPtcRegistry && !hasPtcExecutor && hasNativeToolSupport) {
-    return DISPATCH_PRESET
+    return withoutBoard
   }
   return {
-    ...DISPATCH_PRESET,
-    plugins: DISPATCH_PRESET.plugins.map((row) => {
+    ...withoutBoard,
+    plugins: withoutBoard.plugins.map((row) => {
       if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
         return {
           ...row,
@@ -511,10 +651,28 @@ function presetRegistry(host: PresetHost): AgentPresetRegistry | undefined {
  * @returns `'registered'` when this call took the preset, `'legacy'` when the
  * caller still has to copy the bundled tree into the discovery root.
  */
-export function installDispatchPreset(
-  host: PresetHost,
-  resolves: SpecifierResolver = resolvesFromHere,
-): PresetInstall {
+export function installDispatchPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(DISPATCH_PRESET, host, resolves)
+}
+
+/**
+ * Declare `team` to the running harness, when the harness has the mechanism.
+ * @param host - plugin context: service lookup, effect seam, and logger.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
+ */
+export function installTeamPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(TEAM_PRESET, host, resolves)
+}
+
+/**
+ * The shared install path for every preset this plugin declares.
+ * @param definition - the preset to declare.
+ * @param host - plugin context: service lookup, effect seam, and logger.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
+ */
+function installPreset(definition: PresetDefinition, host: PresetHost, resolves: SpecifierResolver): PresetInstall {
   try {
     if (!resolves(PRESET_REGISTRY_PACKAGE)) return 'legacy'
     const registry = presetRegistry(host)
@@ -522,19 +680,19 @@ export function installDispatchPreset(
       // The row package is installed but nothing provides its service: either a
       // composition that drops the registry row, or one that provides it after
       // this plugin's own row. The copy below is the only mechanism left.
-      host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" fell back to the preset root: `
+      host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" fell back to the preset root: `
         + `${PRESET_REGISTRY_PACKAGE} is installed but no agentPresets service is available`)
       return 'legacy'
     }
     host.effect(
-      () => registerDispatchPreset(host, registry, resolves),
-      'dsh-chatgpt-subscription: dispatch agent preset',
+      () => registerPreset(definition, host, registry, resolves),
+      `dsh-chatgpt-subscription: ${definition.id} agent preset`,
     )
     return 'registered'
   } catch (error) {
     // Nothing here may escape `apply`: a plugin entry whose body throws has no
     // fiber, which fails the whole harness boot. The file copy stays available.
-    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" could not be registered: ${messageOf(error)}`)
+    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" could not be registered: ${messageOf(error)}`)
     return 'legacy'
   }
 }
@@ -547,19 +705,20 @@ export function installDispatchPreset(
  * @param resolves - whether a bare specifier resolves in this installation.
  * @returns the harness's own unregister function, or a no-op after a failure.
  */
-async function registerDispatchPreset(
+async function registerPreset(
+  definition: PresetDefinition,
   host: PresetHost,
   registry: AgentPresetRegistry,
   resolves: SpecifierResolver,
 ): Promise<() => Promise<void>> {
   try {
-    const unregister = await registry.register(resolveDispatchPreset(resolves))
-    host.logger.info(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" registered with the running harness`)
+    const unregister = await registry.register(resolvePreset(definition, resolves))
+    host.logger.info(`[dsh-chatgpt-subscription] agent preset "${definition.id}" registered with the running harness`)
     return unregister
   } catch (error) {
     // The registry records a mount failure in its own roster and throws anyway;
     // a rejected effect here would be reported as this plugin's own failure.
-    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" was not mounted: ${messageOf(error)}`)
+    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" was not mounted: ${messageOf(error)}`)
     return () => Promise.resolve()
   }
 }

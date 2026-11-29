@@ -1,0 +1,3 @@
+name: 班组模式
+description: 调度模式之上加 Team 拓扑：常驻工人共享一块 append-only 公告板，按名字点名唤醒、有界挂起，验证者只报不修；分诊、任务书与 Lead 验收与调度模式一致。
+order: 6

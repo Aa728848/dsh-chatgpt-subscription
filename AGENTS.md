@@ -17,6 +17,7 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `assets/`: package SVG icons (`icon.svg`, `progress-updates.svg`).
 - `config/`: split TypeScript configs (`tsconfig.host.json`, `tsconfig.client.json`) referenced by root `tsconfig.json`.
 - `presets/dispatch/`: bundled `dispatch` orchestrator agent preset.
+- `presets/team/`: bundled `team` (班组模式) preset — the dispatch pipeline plus the `Team` topology and the `agent-team` task board.
 - `widgets/line-flip/`: bundled `dsh-widget-board` quota & account-pool flip card.
 - `test/`: offline Vitest suite grouped into `providers/<line>/`, `runtime/`, `client/`, and `infra/`.
 - `docs/`: core reference docs (`README.md`, `providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `CHANGELOG.md`) and historical engineering archives (`docs/archive/`).
@@ -25,7 +26,7 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 
 ## Harness Compatibility
 
-One codebase supports every DSH harness generation from `0.1.2-alpha.5` through `0.2.3-alpha.3` (`peerDependencies` in `package.json`), because users are distributed across npm's `latest`, `next`, and `alpha` dist-tags. Never simplify an adapter, tool guard, or client slot by assuming only the newest generation's shape. Read `.dsh/skills/dsh-harness-upgrade/SKILL.md` before modifying version-sensitive boundaries, and `.dsh/skills/add-subscription-line/SKILL.md` when adding or extending a provider line.
+One codebase supports every DSH harness generation from `0.2.1-alpha.5` through `0.2.3-alpha.3` (`peerDependencies` in `package.json`), because users are distributed across npm's `latest`, `next`, and `alpha` dist-tags. The `0.1.x` line is no longer supported: its shims remain in the tree but are unreachable, and a new feature may assume the `0.2.1` row/probe surface. Never simplify an adapter, tool guard, or client slot by assuming only the newest generation's shape. Read `.dsh/skills/dsh-harness-upgrade/SKILL.md` before modifying version-sensitive boundaries, and `.dsh/skills/add-subscription-line/SKILL.md` when adding or extending a provider line.
 
 ## Build, Test, and Development Commands
 

@@ -263,7 +263,8 @@ import { canonicalPromptSourceText, installDispatchLedger } from './host/runtime
 import { promptRefDescriptor } from './host/runtime/dispatch-ledger/policy.ts'
 import type { DispatchLedgerSessions } from './host/runtime/dispatch-ledger/guard.ts'
 import { installBundledPresets } from './host/runtime/presets/preset-sync.ts'
-import { DISPATCH_PRESET, installDispatchPreset } from './host/runtime/presets/agent-preset.ts'
+import { sweepTeamBoards } from './host/runtime/presets/team-board-sweep.ts'
+import { DISPATCH_PRESET, installDispatchPreset, installTeamPreset } from './host/runtime/presets/agent-preset.ts'
 import { auditChildRoutes, type AuditedSessions } from './host/runtime/guards/subagent-route-audit.ts'
 import type { PoolStorageMode, SubagentRouteAuditDto } from './shared/contracts.ts'
 import {
@@ -813,9 +814,30 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // generation before it — or the fallback when the declaration is unavailable.
   if (pluginConfig.syncAgentPresets !== false) {
     ctx.effect(
-      () => installBundledPresets(ctx, installDispatchPreset(ctx)),
+      () => {
+        // Both presets go through the same probe: a generation that cannot take
+        // one declaratively cannot take the other, so 'registered' means both
+        // landed and anything else falls back to the bundled tree copy.
+        const dispatchInstall = installDispatchPreset(ctx)
+        const teamInstall = installTeamPreset(ctx)
+        const install = dispatchInstall === 'registered' && teamInstall === 'registered' ? 'registered' : 'legacy'
+        return installBundledPresets(ctx, install)
+      },
       'dsh-chatgpt-subscription: agent preset sync',
     )
+  }
+
+  // A board is a runtime draft the team preset deletes on delivery, so one that
+  // survives belongs to a run that crashed. Sweep the plugin's own temp
+  // namespace on load: by file name, never recursively, never through a link.
+  try {
+    const swept = sweepTeamBoards()
+    if (swept.removedFiles > 0 || swept.removedDirs > 0) {
+      ctx.logger.info('[dsh-chatgpt-subscription] removed ' + String(swept.removedFiles)
+        + ' stale team board file(s) and ' + String(swept.removedDirs) + ' empty director(ies)')
+    }
+  } catch (error) {
+    ctx.logger.warn('[dsh-chatgpt-subscription] team board sweep skipped: ' + String(error))
   }
 
   // 进展更新的实现跑在自己的 loader 行上，设置却声明在这里（见 Config）。

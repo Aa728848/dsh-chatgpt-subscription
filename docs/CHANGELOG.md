@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.95.0 - 2026-11-30
+
+- **[preset] 班组板的机械清扫**：叙事板在交付时由 Lead 删除，但崩溃、关窗或上下文压缩会让路径丢失，残留在临时目录里。插件加载时扫一次自己的命名空间 `<tmp>/dsh-team/`：只删 `board.jsonl` 这一个文件名、目录空了才 `rmdir`、超过 24 小时的才动、遇到符号链接/junction 或非目录一律跳过——不递归，因此不会顺着链接删掉别处的真实目录。
+- **[compat] 支持的 harness 下限抬到 `0.2.1`**：`peerDependencies` 的 18 条版本串去掉 `0.1.x` 与 `0.2.0-*`，最低为 `0.2.1-alpha.5`。仓库里 `0.1.x` 的 shim 不再被走到，但这一轮不删除——它们仍被测试覆盖，清理留作独立改动。
+- **[preset] 新增「班组模式」预设，并给调度链补上静默子代理的兜底**：`/swarm` 那类横向协作真正缺的不是 persona，而是"板 + 点名 + 挂起"三件原语——宿主侧 `send_message`、`wait_agent` 与常驻 continuable 子代理都已具备，于是新增 `presets/team/`：完全沿用调度模式的 R0–R9、R5 任务书与 R6 验收，只多一个 R1 `Team` 拓扑与五条 R-T 规则（任务板管工作与归属、`<tmp>/dsh-team/<run>/board.jsonl` 管叙事（只能 shell 追加，禁用 write/edit）、交付时删除并由插件加载时清扫超期残留、按名字点名唤醒、`wait_agent` 有界挂起而非轮询、规模按宿主槽位池现算（`limit - running - 1`，最后一席留验证者，读不到回落 4）、验证者只报不修），不新增任何包依赖。persona 以增量形式落在 `applyTeamDelta()`，锚点缺失即抛错，测试比对 YAML 去缩进后的文本与声明逐字相等。班组模式额外挂上团队域两行（`agent-team` 配 `maxTasks: 256` + `defaultEnabled: true`，以及 `tool-agent-team`），于是纪律留在 persona、持久任务板交给宿主：任务归属、修订号与 `write_scopes` 跨重启存活，新根会话也不需要再手动打开 Team 模式；解析不到这两行的代次由 `resolvePreset` 整对丢弃，预设照常可选。同时给 R-W 增加 `[Silent child]`：子代理静默收场时，任何一次唤醒都先拿 `list_agents` 对账、一次 `send_message` 要状态，必要时用 `wait_agent` 做有界心跳，两轮无回音按 R8 接手——此前这种静默死亡只能靠无限等待。
+
 - **[advisor] 子代理跟随主对话的顾问设置**：此前顾问开关与顾问模型按会话保存，而子代理是独立会话，查不到自己的记录只能回落到用户级默认，于是主对话开着顾问、子代理却一直是关的。现在子代理会话沿 `header.parentSession` 向上取最近一次显式选择，主对话开着它派出的子代理就能直接咨询；子代理自己的显式选择仍然优先，清除后重新跟随。子代理的咨询用量记在这次对话的根会话上，整棵委派树共用同一个 `advisorSessionTokenBudget`。
 
 - **[advisor] 顾问不再把「思考吃满输出上限」误报成拒绝**：`claude-api` 的 adaptive 思考不单独分配预算，思考与正文共用 `max_tokens`，而顾问默认上限是 4096：高思考档复盘长对话时思考就把上限吃满，正文一个字没有，于是被按「空回答」记成 `declined`，界面显示 `Advisor declined to advise on this request.`，看起来像上游拒答或账号问题。现在请求上限一律取所选模型自报的输出上限（顾问走 `resolveModelInfo().maxTokens`，任何供应商都按该模型自己的窗口发请求；claude-api 的 adaptive 思考同样按模型上限，opus-5-5 即 128000，与官方 2.1.330 抓包的请求一致），配置里的输出上限只在拿不到模型信息时兜底、并继续用于对话投影预留；`max_tokens` 是上限不是开销，模型不用这段余量就不产生费用，并新增一条判定：空正文且 `finishKind` 为 `max-tokens` 记为 `truncated` 并附明细，提示抬上限或降思考档；`declined` 与 `truncated` 的结果也补上用量行，花掉多少输出 token 不再无迹可寻。

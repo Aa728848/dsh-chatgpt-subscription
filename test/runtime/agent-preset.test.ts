@@ -6,6 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DISPATCH_PRESET,
   DISPATCH_PRESET_ID,
+  TEAM_PRESET,
+  TEAM_PRESET_ID,
+  applyTeamDelta,
+  installTeamPreset,
+  resolveTeamPreset,
   PRESET_REGISTRY_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
   installDispatchPreset,
@@ -618,7 +623,9 @@ describe('the persona block the declaration transcribes', () => {
     const prefix = declaredPrefix()
     const section = declaredPlanModeSection()
     expect(prefix.length).toBeGreaterThan(1000)
-    expect(prefix.length).toBeLessThan(15500)
+    // The documented persona budget is 18500 characters; this ceiling keeps the
+    // dispatch prefix well inside it while leaving the team preset its delta.
+    expect(prefix.length).toBeLessThan(17200)
     expect(prefix).toBe(personaBlockOf(yml))
     expect(section).toBe(blockOf(yml, 'section: |', 14))
   })
@@ -662,3 +669,114 @@ describe('the bundled files the declaration transcribes', () => {
   })
 })
 
+
+describe('the team definition', () => {
+  /** Dedent the YAML `prefix: |` block scalar into the text the runtime mounts. */
+  function personaBlockOf(yml: string): string {
+    const lines = yml.split('\n')
+    const start = lines.findIndex(line => line.trim() === 'prefix: |')
+    if (start < 0) throw new Error('the team preset carries no "prefix: |" block')
+    const block: string[] = []
+    for (const line of lines.slice(start + 1)) {
+      if (line.trim() === '') { block.push(''); continue }
+      if (!line.startsWith('      ')) break
+      block.push(line.slice(6))
+    }
+    return block.join('\n').replace(/\n+$/, '')
+  }
+
+  function teamPrefix(): string {
+    const row = TEAM_PRESET.plugins.find(entry => entry.id === 'persona')
+    const prefix = (row?.config as { prefix?: unknown } | undefined)?.prefix
+    if (typeof prefix !== 'string') throw new Error('the team definition carries no persona prefix')
+    return prefix.replace(/\n+$/, '')
+  }
+
+  it('carries the identity presets/team/preset.yml declares', () => {
+    expect(TEAM_PRESET.id).toBe('team')
+    expect(TEAM_PRESET_ID).toBe(TEAM_PRESET.id)
+    expect(TEAM_PRESET.name?.trim().length).toBeGreaterThan(0)
+    expect(TEAM_PRESET.order).toBe(6)
+    expect(TEAM_PRESET.description?.trim().length).toBeGreaterThan(0)
+  })
+
+  it('mounts the dispatch rows plus the two team-domain rows, in order', () => {
+    const dispatchIds = DISPATCH_PRESET.plugins.map(row => row.id)
+    const delegationAt = dispatchIds.indexOf('delegation')
+    expect(TEAM_PRESET.plugins.map(row => row.id)).toEqual([
+      ...dispatchIds.slice(0, delegationAt + 1),
+      'agent-team',
+      'tool-agent-team',
+      ...dispatchIds.slice(delegationAt + 1),
+    ])
+  })
+
+  it('saves Team mode on and keeps the board rows in agent.cordis.yml', () => {
+    const board = TEAM_PRESET.plugins.find(row => row.id === 'agent-team')
+    expect(board?.name).toBe('@deepseek-ai/dsh-agent-team')
+    expect(board?.config).toEqual({ maxTasks: 256, defaultEnabled: true })
+    expect(TEAM_PRESET.plugins.find(row => row.id === 'tool-agent-team')?.name)
+      .toBe('@deepseek-ai/dsh-tool-agent-team')
+
+    const yml = readFileSync(join(bundledPresetsRoot(), TEAM_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(yml).toContain("- id: agent-team\n  name: '@deepseek-ai/dsh-agent-team'")
+    expect(yml).toContain("- id: tool-agent-team\n  name: '@deepseek-ai/dsh-tool-agent-team'")
+    // The dispatch preset stays bookkeeping-only: no team domain there.
+    expect(DISPATCH_PRESET.plugins.some(row => row.id === 'agent-team')).toBe(false)
+  })
+
+  it('drops the board pair on a generation that cannot resolve it', () => {
+    // A 0.2.1-alpha.5 host has subagent control but no team domain.
+    const noTeam = (specifier: string): boolean => !specifier.includes('agent-team')
+    const resolved = resolveTeamPreset(noTeam)
+    expect(resolved.plugins.some(row => row.id === 'agent-team')).toBe(false)
+    expect(resolved.plugins.some(row => row.id === 'tool-agent-team')).toBe(false)
+    // Everything else still mounts, and the persona keeps the topology.
+    expect(resolved.plugins.some(row => row.id === 'delegation')).toBe(true)
+  })
+
+  it('keeps the dispatch pipeline and adds only the Team delta', () => {
+    const persona = teamPrefix()
+    // The whole dispatch pipeline survives: the topology is an addition, not a fork.
+    for (const section of ['## R0 · Complexity Triage', '## R-G · Clarification Interview', '## R1 · Execution Topology', '## R5 · Dispatch Discipline', '## R6 · Lead Acceptance', '## R-W · Turn Boundary', '## R9 · Plan Pipeline']) {
+      expect(persona).toContain(section)
+    }
+    expect(persona).toContain('## R-T · Team Topology Rules')
+    for (const rule of ['- T1 Board:', '- T2 Address:', '- T3 Park:', '- T4 Size:', '- T5 Reduce:']) {
+      expect(persona).toContain(rule)
+    }
+    // Two artifacts, and the narrative one is an archive with a horizon: it is
+    // kept for review and pruned by the host, not deleted on delivery.
+    expect(persona).toContain('board.jsonl')
+    expect(persona).toContain('outlives the run for review')
+    // Concurrent writers must append, not overwrite: write/edit would lose lines
+    // and duplicate #seq across workers.
+    expect(persona).toContain('append with a shell redirect only')
+    expect(persona).toContain('no fake board')
+    // The host's team policy is the source: completing a task wakes nobody.
+    expect(persona).toContain('Completing a task wakes nobody')
+    // Sizing is read from the host's pool, not hard-coded to a headcount.
+    expect(persona).toContain('limit - running - 1')
+    expect(persona).not.toContain('At most 4 resident workers')
+    // The silent-child bullet is inherited from the dispatch persona, not repeated here.
+    expect(persona.split('[Silent child]').length).toBe(2)
+    expect(persona.length).toBeLessThan(18500)
+  })
+
+  it('keeps agent.cordis.yml byte-identical to the declared persona', () => {
+    const yml = readFileSync(join(bundledPresetsRoot(), TEAM_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(personaBlockOf(yml)).toBe(teamPrefix())
+  })
+
+  it('applies the delta to whatever persona it is given, and refuses a missing anchor', () => {
+    expect(applyTeamDelta('## R1 · Execution Topology\n- Fan-out: x with parallel/routing gain.\n\n## R2 · Model Routing\n- y'))
+      .toContain('## R-T · Team Topology Rules')
+    expect(() => applyTeamDelta('no anchors here')).toThrow(/parallel\/routing gain/)
+  })
+
+  it('declares through the same probe as the dispatch preset', () => {
+    const { host } = fakeHost({ agentPresets: fakeRegistry().registry })
+    expect(installTeamPreset(host, () => true)).toBe('registered')
+    expect(installTeamPreset(fakeHost().host, () => false)).toBe('legacy')
+  })
+})
