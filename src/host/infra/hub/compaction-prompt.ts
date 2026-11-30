@@ -127,6 +127,8 @@ export interface PromptContext {
     listener: PromptStreamListener,
     options?: { readonly global?: boolean },
   ): unknown
+  /** Service lookup, so a frozen request can be re-dispatched through `llm.stream`. */
+  get?(name: string): unknown
   logger?: { warn(message: string): void } | undefined
 }
 
@@ -135,19 +137,28 @@ export interface PromptHandle {
   dispose(): void
 }
 
+/** Resolve the `llm` service from a structural context, when the host exposes one. */
+function resolveLlm(ctx: PromptContext): { stream?: (options: unknown) => AsyncIterable<PromptChunk> } | undefined {
+  const get = ctx.get
+  if (typeof get !== 'function') return undefined
+  try {
+    const service = get.call(ctx, 'llm')
+    return typeof service === 'object' && service !== null
+      ? service as { stream?: (options: unknown) => AsyncIterable<PromptChunk> }
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Install the `llm/stream` listener that swaps the directive in place.
  *
  * The rewrite happens on the request object the waterfall already carries,
- * because `next()` takes no arguments: there is no way to hand a modified
- * request downstream, and re-entering `stream()` to pass one would put this
- * listener back in its own path. Assigning `messages` is therefore the only
- * seam that leaves every other field — provider, model, tools, session — exactly
- * as the harness built them.
- *
- * A frozen request is skipped rather than forced: a host that freezes its
- * options is telling callers not to rewrite them, and keeping the shipped
- * directive is a correct outcome, not a failure.
+ * because `next()` takes no arguments. When the loop has already frozen that
+ * object (it does so before dispatch), the spliced copy is re-dispatched through
+ * `llm.stream` instead; the second pass finds no shipped directive, so the
+ * listener cannot wrap the replacement in itself.
  * @param ctx - structural context: the event bus and a logger.
  * @returns the live handle, or undefined on a host with no event bus.
  */
@@ -167,10 +178,17 @@ export function installCompactionPrompt(ctx: PromptContext): PromptHandle | unde
     // call shape we know. Leaving it alone keeps the harness's own text.
     if (replaced === messages) return yield* next()
     if (Object.isFrozen(options)) {
-      ctx.logger?.warn(
-        '[dsh-chatgpt-subscription] compaction prompt kept as shipped: the request options are frozen',
-      )
-      return yield* next()
+      // The loop freezes the request before dispatch, so the spliced copy has to
+      // be re-dispatched rather than assigned onto the frozen original.
+      const service = resolveLlm(ctx)
+      if (service === undefined || typeof service.stream !== 'function') {
+        ctx.logger?.warn(
+          '[dsh-chatgpt-subscription] compaction prompt kept as shipped: the request is frozen and no llm service is reachable',
+        )
+        return yield* next()
+      }
+      yield* service.stream({ ...options, messages: replaced })
+      return
     }
     spliced.add(options)
     options.messages = replaced

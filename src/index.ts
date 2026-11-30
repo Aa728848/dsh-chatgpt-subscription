@@ -912,6 +912,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => {
     const handle = installCompactionPrompt({
       on: (event, listener, options) => (ctx as unknown as CompactionPromptContext).on?.(event, listener, options),
+      // A frozen request is re-dispatched through the llm service instead of keeping the shipped directive.
+      get: (name) => ctx.get(name),
       logger: ctx.logger,
     })
     return () => handle?.dispose()
