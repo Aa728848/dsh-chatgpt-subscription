@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[harness] 恢复 DSH 0.2.2-rc.5 兼容**：此前启动预检逐个检查可选 peer，两个 native 包的范围分别只覆盖旧代或 `0.2.3-alpha.3`，会把 rc.5 误判为不兼容。现在插件用整体 `engines.dsh` 范围 `>=0.2.1-alpha.5 <0.2.4-0` 声明支持面，rc.5 与 0.2.3-alpha.3 都按同一份范围判断。
 - **[step-code][relayone] 补上 Step 5 正式版支持**：运行时目录发现 `step-5` 时，按官方模型页补齐 1M 上下文、64K 输出、文本/图片/视频输入与 `low`/`medium`/`high`/`xhigh`/`max` 五档推理，用户未显式选档时默认 `high`；`step-5-preview` 保持三档、默认同为 `high`。`step-5` 同时走现有 Step 运行画像（前缀缓存守卫、状态锚点、工具结果裁剪保护）。端点显式声明的字段仍优先，未发现的模型不会因这张事实表而凭空出现。
 
 - **[grok] 新增 Grok 线路**：支持 SuperGrok / X Premium+ 的官方 Grok Build 设备码 OAuth、只读导入 `~/.grok/auth.json`，以及 xAI API Key；复用现有设置卡、模型选择器与输入框徽标。线路带模型目录快照、`x-grok-conv-id` 缓存亲和、`cached_tokens` 命中统计、并发/诊断/两个缓存守卫/工具结果裁剪保护，以及中英俄三语文案。
