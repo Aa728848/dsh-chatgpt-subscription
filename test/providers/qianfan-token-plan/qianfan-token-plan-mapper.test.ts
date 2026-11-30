@@ -41,6 +41,20 @@ describe('qianfan chat request', () => {
     expect(on.body.reasoning_effort).toBe('high')
   })
 
+  it('sends images for both V4.1 Flash ids and drops them for a text-only model', () => {
+    const image = { role: 'user', content: [{ type: 'image', data: 'aGVsbG8=', mediaType: 'image/png' }] } as never
+    const detailed = { ...settings, imageDetail: 'high' as const }
+    for (const model of ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-1017']) {
+      const built = buildQianfanChatRequest(baseOptions({ model, messages: [image] }), undefined, detailed)
+      const block = ((built.body.messages as Array<Record<string, any>>)[1]!.content as Array<Record<string, any>>)[0]!
+      expect(block, model).toMatchObject({ type: 'image_url', image_url: { detail: 'high' } })
+    }
+    const textOnly = buildQianfanChatRequest(baseOptions({ model: 'deepseek-v4-pro', messages: [image] }), undefined, detailed)
+    const dropped = ((textOnly.body.messages as Array<Record<string, any>>)[1]!.content as Array<Record<string, any>>)[0]!
+    expect(dropped.type).toBe('text')
+    expect(String(dropped.text)).toContain('image omitted')
+  })
+
   it('maps tools onto the OpenAI function shape', () => {
     const { body } = buildQianfanChatRequest(baseOptions({ tools: [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: {} } }] }), undefined, settings)
     const tools = body.tools as Array<Record<string, any>>

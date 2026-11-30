@@ -64,7 +64,7 @@
 | `opencode-go` | OpenCode Go（订阅） | OpenAI Chat Completions（Console gateway 转换） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
 | `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions / Responses | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
 | `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat / Responses + Anthropic Messages | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
-| `qianfan-token-plan` | 千帆 Token Plan（百度） | OpenAI Chat Completions | 套餐专属 API Key（个人版 / 企业版） | 随包 12 模型表（套餐无 listing） | `/qianfan-token-plan/api` |
+| `qianfan-token-plan` | 千帆 Token Plan（百度） | OpenAI Chat Completions | 套餐专属 API Key（个人版 / 企业版） | 随包 13 模型表（套餐无 listing） | `/qianfan-token-plan/api` |
 | `longcat` | LongCat | OpenAI Chat Completions | 单一 API Key | 实时 `/models` + 落盘快照 + 随包兜底 | `/longcat/api` |
 | `xiaomi-mimo` | Xiaomi MiMo Token Plan（小米） | OpenAI Chat Completions | Token Plan API Key（三区域站点） | 随包区域模型表 | `/xiaomi-mimo/api` |
 | `tencent-tokenhub` | 腾讯 TokenHub（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-tp-`；额度可选账号 SecretId/SecretKey | 随包双站模型表（中国 / 全球） | `/tencent-tokenhub/api` |
@@ -466,7 +466,7 @@
 - **登录**：套餐专属 Key，个人版与团队版是两个部署（`…/v2/tokenplan/personal`、`…/team`），系统加密存储，无账号池。
 - **协议**：OpenAI Chat Completions；Anthropic 端点已记录但本轮未接线。
 - **额度**：百度只把用量给控制台会话，推理 Key 拿不到，所以卡片直接说明原因，不画空进度条、不显示 0%。
-- **目录**：套餐不提供 listing，随包 12 个模型的静态表即目录；快照 codec 成对。
+- **目录**：套餐不提供 listing，随包 13 个模型的静态表即目录；DeepSeek V4.1 Flash 与其 1017 快照支持图片，V4 Pro / Flash 上游只收文本；快照 codec 成对。
 
 ## 24. LongCat：`longcat`
 

@@ -21,6 +21,19 @@ describe('qianfan token plan catalog', () => {
     expect(catalogModelOptions({ enabledModelIds: [] }).some(model => model.enabled)).toBe(false)
   })
 
+  it('ships the 1017 snapshot with the same budget and image support as the undated id', () => {
+    const flash = resolveQianfanModel('deepseek-v4.1-flash')
+    const snapshot = resolveQianfanModel('deepseek-v4.1-flash-1017')
+    expect(snapshot.id).toBe('deepseek-v4.1-flash-1017')
+    expect(snapshot.defaultContextWindow).toBe(flash.defaultContextWindow)
+    expect(snapshot.maxOutputTokens).toBe(flash.maxOutputTokens)
+    expect([flash.supportsImages, snapshot.supportsImages]).toEqual([true, true])
+    expect(catalogModelOptions({}).find(model => model.id === 'deepseek-v4.1-flash-1017')?.hint).toContain('图像')
+    for (const id of ['deepseek-v4-pro', 'deepseek-v4-pro-0813', 'deepseek-v4-flash', 'deepseek-v4-flash-0731']) {
+      expect(resolveQianfanModel(id).supportsImages, id).toBe(false)
+    }
+  })
+
   it('falls back to a conservative text-only entry for an unknown model', () => {
     const entry = resolveQianfanModel('not-a-plan-model')
     expect(entry.supportsImages).toBe(false)
