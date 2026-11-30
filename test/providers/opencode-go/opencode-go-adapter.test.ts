@@ -111,4 +111,20 @@ describe('OpenCodeGoAdapter', () => {
     expect(keys).toEqual(['Bearer oc_sk_first', 'Bearer oc_sk_second'])
     expect(chunks.some(chunk => (chunk as { type?: string; text?: string }).type === 'text-delta' && (chunk as { text?: string }).text === 'OK')).toBe(true)
   })
+
+  it('leaves the pool alone when a 429 reports a shared upstream overload', async () => {
+    const pool = new OpenCodeGoAccountPool({ backend: memoryBackend() })
+    await pool.addAccount(credential('oc_sk_first'), '第一个')
+    await pool.addAccount(credential('oc_sk_second'), '第二个')
+    let requests = 0
+    const fetchFn: typeof fetch = async () => {
+      requests += 1
+      return jsonResponse({ error: { type: 'server_error', message: 'The inference service is overloaded. Please try again later.' } }, 429)
+    }
+    const adapter = new OpenCodeGoAdapter(store(), catalog(), { accountPool: pool, fetchFn })
+    const call = await adapter.prepareCall('opencode-go', 'deepseek-v4.1-flash')
+    await expect(collect(call.stream(options()))).rejects.toMatchObject({ code: 'SERVER' })
+    expect(requests).toBe(1)
+    expect((await pool.read()).accounts.every((account) => account.cooldownUntil === undefined)).toBe(true)
+  })
 })

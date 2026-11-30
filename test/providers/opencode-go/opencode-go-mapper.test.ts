@@ -135,5 +135,8 @@ describe('OpenCode Go request and stream mapping', () => {
     expect(classifyOpenCodeGoFailure(403, 'region').code).toBe('PROVIDER_ERROR')
     expect(classifyOpenCodeGoFailure(429, 'limited').code).toBe('RATE_LIMIT')
     expect(classifyOpenCodeGoFailure(503, 'down').code).toBe('SERVER')
+    const overloaded = classifyOpenCodeGoFailure(429, JSON.stringify({ error: { type: 'server_error', message: 'The inference service is overloaded. Please try again later.' } }))
+    expect(overloaded.code).toBe('SERVER')
+    expect(overloaded.message).toMatch(/overloaded/i)
   })
 })
