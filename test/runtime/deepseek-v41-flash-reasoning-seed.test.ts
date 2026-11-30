@@ -42,13 +42,14 @@ async function* once(): AsyncIterable<ReasoningSeedChunk> {
   yield { type: 'finish' }
 }
 
-function harness(enabled: () => boolean): () => ReasoningSeedStreamListener {
+function harness(enabled: () => boolean, services: Record<string, unknown> = {}): () => ReasoningSeedStreamListener {
   let listener: ReasoningSeedStreamListener | undefined
   installDeepSeekV41FlashReasoningSeed({
     on: (_event: string, registered: ReasoningSeedStreamListener) => {
       listener = registered
       return () => { listener = undefined }
     },
+    get: (name: string) => services[name],
   }, { enabled })
   return () => {
     if (listener === undefined) throw new Error('no llm/stream listener was registered')
@@ -263,11 +264,30 @@ describe('reasoning seed listener', () => {
     expect(JSON.stringify(first.messages)).toBe(JSON.stringify(second.messages))
   })
 
-  it('does not force a frozen request', async () => {
-    const listener = harness(() => true)()
+  it('re-dispatches a frozen request through llm.stream instead of dropping the seed', async () => {
+    const dispatched: ReasoningSeedStreamOptions[] = []
+    const services = { llm: {
+      stream: (options: ReasoningSeedStreamOptions) => {
+        dispatched.push(options)
+        return once()
+      },
+    } }
+    const listener = harness(() => true, services)()
     const options = Object.freeze(request())
     const before = options.messages
     await drain(listener, options)
+    // The frozen original stays untouched, and the copy carries the seed.
     expect(options.messages).toBe(before)
+    expect(dispatched).toHaveLength(1)
+    expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_EXCHANGES.length * 2)
+  })
+
+  it('does not loop when the re-dispatched request already carries the seed', async () => {
+    let calls = 0
+    const services = { llm: { stream: () => { calls += 1; return once() } } }
+    const listener = harness(() => true, services)()
+    const frozen = Object.freeze(request({ messages: insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash') }))
+    await drain(listener, frozen)
+    expect(calls).toBe(0)
   })
 })

@@ -196,6 +196,8 @@ export interface ReasoningSeedContext {
     listener: ReasoningSeedStreamListener,
     options?: { readonly global?: boolean },
   ): unknown
+  /** Service lookup, so a frozen request can be re-dispatched through `llm.stream`. */
+  get?(name: string): unknown
 }
 
 /** 安装选项。 */
@@ -258,13 +260,34 @@ export function installDeepSeekV41FlashReasoningSeed(
     }
   }
 
+  const llm = (): { stream?: (options: unknown) => AsyncIterable<ReasoningSeedChunk> } | undefined => {
+    const get = (host as { get?: (name: string) => unknown } | undefined)?.get
+    if (typeof get !== 'function') return undefined
+    try {
+      const service = get.call(host, 'llm')
+      return service !== null && typeof service === 'object' ? service as { stream?: (options: unknown) => AsyncIterable<ReasoningSeedChunk> } : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
-    if (!enabled() || !shouldSeedRequest(request, allowProvider) || Object.isFrozen(request)) return yield* next()
+    if (!enabled() || !shouldSeedRequest(request, allowProvider)) return yield* next()
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
     const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)
-    if (seeded !== messages) request.messages = seeded
-    yield* next()
+    // Already seeded, or a leading shape this module leaves alone.
+    if (seeded === messages) return yield* next()
+    if (!Object.isFrozen(request)) {
+      request.messages = seeded
+      return yield* next()
+    }
+    // The loop freezes the request before dispatch, so the seeded copy has to be
+    // re-dispatched instead of assigned. Re-entry terminates because the seeded
+    // messages make insertReasoningSeed a no-op on the second pass.
+    const service = llm()
+    if (service === undefined || typeof service.stream !== 'function') return yield* next()
+    yield* service.stream({ ...request, messages: seeded })
   }
 
   const dispose = on.call(host, 'llm/stream', listener, { global: true })
