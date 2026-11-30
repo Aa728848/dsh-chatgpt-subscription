@@ -80,13 +80,31 @@ describe('OpenCode Go native protocols', () => {
     expect(body).toMatchObject({ systemInstruction: { parts: [{ text: 'Be precise' }] }, generationConfig: { maxOutputTokens: 123 } })
     expect(body.generationConfig).not.toHaveProperty('thinkingConfig')
     const response = Response.json({
-      candidates: [{ finishReason: 'STOP', content: { parts: [{ functionCall: { id: 'call_1', name: 'probe', args: { x: 1 } } }] } }],
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'checking' }, { functionCall: { id: 'call_1', name: 'probe', args: { x: 1 } }, thoughtSignature: 'sig-1' }] } }],
       usageMetadata: { promptTokenCount: 10, cachedContentTokenCount: 4, candidatesTokenCount: 1, thoughtsTokenCount: 2, opencode: { billing_source: 'go', allowance: 0.5 } },
     })
     const result = await readOpenCodeGoGeminiResponse(response)
     expect(result.metadata).toEqual({ billingSource: 'go', allowance: 0.5 })
     expect(result.chunks.find(chunk => chunk.type === 'usage')).toMatchObject({ usage: { inputTokens: 6, outputTokens: 3, cacheReadTokens: 4, reasoningTokens: 2 } })
-    expect(result.chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'tool-calls' }, replayState: { response: { provider: 'opencode-go', protocol: 'generate-content', allowance: 0.5 } } })
+    const finish = result.chunks.find((chunk): chunk is Extract<StreamChunk, { type: 'finish' }> => chunk.type === 'finish')
+    expect(finish).toMatchObject({ reason: { kind: 'tool-calls' }, replayState: { response: { provider: 'opencode-go', protocol: 'generate-content', allowance: 0.5 }, blocks: [{ type: 'text' }, { type: 'tool-call', thoughtSignature: 'sig-1' }] } })
+
+    const replay = buildOpenCodeGoGeminiRequest({
+      ...options('gemini-4-argon'),
+      messages: [
+        { role: 'assistant', content: [{ type: 'text', text: 'checking' }, { type: 'tool-call', id: 'call_1', name: 'probe', arguments: JSON.stringify({ x: 1 }) }], source: { kind: 'model', provider: 'opencode-go', model: 'gemini-4-argon', replayState: finish?.replayState } },
+      ],
+    } as never, new Map(), modelEntry({ protocol: 'generate-content' }), settings())
+    const contents = replay.contents as Array<{ parts: Array<Record<string, unknown>> }>
+    expect(contents[0]?.parts[1]).toMatchObject({ functionCall: { name: 'probe', args: { x: 1 } }, thoughtSignature: 'sig-1' })
+
+    const unsigned = buildOpenCodeGoGeminiRequest({
+      ...options('gemini-4-argon'),
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool-call', id: 'call_1', name: 'probe', arguments: '{}' }] },
+      ],
+    } as never, new Map(), modelEntry({ protocol: 'generate-content' }), settings())
+    expect((unsigned.contents as typeof contents)[0]?.parts[0]).toMatchObject({ thoughtSignature: 'skip_thought_signature_validator' })
   })
 
   it('streams Gemini with activity pulses and rejects an empty candidate set', async () => {

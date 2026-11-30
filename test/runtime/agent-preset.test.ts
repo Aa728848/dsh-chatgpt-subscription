@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { parse as parseYaml } from 'yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DISPATCH_PRESET,
@@ -663,6 +664,16 @@ describe('the persona block the declaration transcribes', () => {
 })
 
 describe('the bundled files the declaration transcribes', () => {
+  it('parses every shipped agent.cordis.yml as YAML', () => {
+    // The harness-only `!!js` tag is stripped exactly as a YAML consumer must;
+    // duplicate or orphaned keys then fail the parse instead of hiding behind
+    // the persona block-slicing assertions above.
+    for (const id of [DISPATCH_PRESET_ID, TEAM_PRESET_ID]) {
+      const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
+      expect(() => parseYaml(yml.replace(/!!js\s+/g, '')), id).not.toThrow()
+    }
+  })
+
   it('still ships the preset the declaration stands in for', () => {
     expect(existsSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'preset.yml'))).toBe(true)

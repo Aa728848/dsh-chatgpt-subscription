@@ -370,7 +370,6 @@
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 
-      name: '@deepseek-ai/dsh-tool-agent-team'
 - id: tool-ask-user
   name: '@deepseek-ai/dsh-tool-ask-user'
 
