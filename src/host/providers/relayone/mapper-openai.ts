@@ -4,6 +4,7 @@ import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
+import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { isRelayOneOpenAIModel, type RelayOneModelEntry } from './model-catalog.ts'
 import type { RelayOneSettings } from './token-store.ts'
 import { latestRelayOneCompaction } from './remote-compaction.ts'
@@ -226,7 +227,9 @@ export function buildRelayOneChatRequest(
         return { id, type: 'function', function: { name: block.name, arguments: relayOneArgsText(block.arguments) } }
       })
       const content = chatContent(message, images, false)
-      if (content !== '' || toolCalls.length > 0) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}) })
+      // new-api keeps `reasoning_content` on chat messages.
+      const seedReasoning = chatReasoningReplayText(message, options.provider, options.model)
+      if (content !== '' || toolCalls.length > 0) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
       continue
     }
     messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })

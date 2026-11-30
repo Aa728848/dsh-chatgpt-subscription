@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-compaction-basic'
-import { CommandCodeAdapter, isCommandCodeCredentialInvalid, isCommandCodeModelAccessDenied, resolveZeroDataRetention } from '../../../src/host/providers/command-code/adapter.ts'
+import { CommandCodeAdapter, isCommandCodeCredentialInvalid, isCommandCodeModelAccessDenied, isZeroDataRetentionLocked, resolveZeroDataRetention } from '../../../src/host/providers/command-code/adapter.ts'
 import { CommandCodeAccountPool, parseCommandCodePoolData } from '../../../src/host/providers/command-code/account-pool.ts'
 import { FileCredentialStore, FileModelSettingsStore, type CommandCodeCredentials } from '../../../src/host/providers/command-code/token-store.ts'
 import { clearCachedCatalog } from '../../../src/host/providers/command-code/client.ts'
@@ -65,6 +65,7 @@ function buildAdapter(
     contextWindowOverrides?: Record<string, number>
     defaultReasoningEffort?: 'low' | 'medium' | 'high' | 'max' | null
     zeroDataRetention?: boolean
+    settingZeroDataRetention?: boolean
   } = {},
   accountPool?: CommandCodeAccountPool,
 ) {
@@ -76,6 +77,7 @@ function buildAdapter(
     catalogModels: [],
     contextWindowOverrides: overrides.contextWindowOverrides ?? {},
     defaultReasoningEffort: overrides.defaultReasoningEffort ?? null,
+    zeroDataRetention: overrides.settingZeroDataRetention ?? false,
   })
   const adapter = new CommandCodeAdapter(store, modelSettings, undefined, {
     loadCatalog: async () => CATALOG,
@@ -574,7 +576,67 @@ describe('CommandCodeAdapter streaming', () => {
   })
 })
 
+/** Remove both ZDR variables for one test; vi.unstubAllEnvs() restores them. */
+function clearZdrEnv(): void {
+  vi.stubEnv('DSH_COMMAND_CODE_ZDR', '')
+  vi.stubEnv('CMD_ZDR', '')
+  delete process.env.DSH_COMMAND_CODE_ZDR
+  delete process.env.CMD_ZDR
+}
+
 describe('CommandCodeAdapter ZDR routing and header enforcement', () => {
+  it('defaults to ZDR, follows the switch, and lets a set environment variable decide', () => {
+    clearZdrEnv()
+    try {
+      expect(resolveZeroDataRetention()).toBe(true)
+      expect(resolveZeroDataRetention(undefined, false)).toBe(false)
+      expect(isZeroDataRetentionLocked()).toBe(false)
+      expect(resolveZeroDataRetention(false, true)).toBe(false)
+      expect(isZeroDataRetentionLocked(false)).toBe(true)
+      vi.stubEnv('DSH_COMMAND_CODE_ZDR', '0')
+      expect(resolveZeroDataRetention(undefined, true)).toBe(false)
+      expect(isZeroDataRetentionLocked()).toBe(true)
+      vi.stubEnv('DSH_COMMAND_CODE_ZDR', '1')
+      expect(resolveZeroDataRetention(undefined, false)).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('sends x-cmd-zdr from the settings switch and omits it when the switch is off', async () => {
+    clearZdrEnv()
+    const headers: Array<Record<string, string>> = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      headers.push((init?.headers ?? {}) as Record<string, string>)
+      return sseResponse([{ choices: [{ delta: { content: 'ok' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, '[DONE]'])
+    }) as typeof fetch
+    try {
+      for (const settingZeroDataRetention of [true, false]) {
+        const { adapter, store } = buildAdapter({ settingZeroDataRetention })
+        vi.spyOn(store, 'read').mockResolvedValue({ apiKey: 'cmd_key' })
+        const sink = new BlockAssembler()
+        for await (const chunk of adapter.stream({
+          provider: 'command-code', model: OPENAI_MODEL,
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        } as unknown as GenerateOptions)) sink.push(chunk)
+      }
+      expect(headers[0]!['x-cmd-zdr']).toBe('1')
+      expect(headers[1]!['x-cmd-zdr']).toBeUndefined()
+    } finally {
+      globalThis.fetch = originalFetch
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('persists the switch in the fallback settings file, on by default', async () => {
+    const settings = new FileModelSettingsStore(tmp('cc-zdr'))
+    expect((await settings.read()).zeroDataRetention).toBe(true)
+    await settings.updateSettings({ zeroDataRetention: false })
+    expect((await settings.read()).zeroDataRetention).toBe(false)
+    await settings.updateSettings({ defaultReasoningEffort: 'high' })
+    expect((await settings.read()).zeroDataRetention).toBe(false)
+  })
   it('attaches x-cmd-zdr: 1 on all wires when zeroDataRetention: true is configured', async () => {
     const { adapter, store } = buildAdapter({ zeroDataRetention: true })
     vi.spyOn(store, 'read').mockResolvedValue({ apiKey: 'cmd_key' })

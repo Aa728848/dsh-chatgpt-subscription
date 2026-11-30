@@ -2,6 +2,7 @@ import { extractSystemText, formatMidConversationSystemReminder, LlmError, type 
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { attachmentLabel, imageBlockToInline, offloadOldestRequestImages, unavailableImageText, type ResolvedRequestImages } from '../../common/request-images.ts'
+import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { isOpenCodeZenReasoningEffort } from '../../../shared/opencode-zen-contracts.ts'
 import { OPENCODE_ZEN_MAX_REQUEST_IMAGE_BYTES } from './types.ts'
 import type { OpenCodeZenModelEntry } from './model-catalog.ts'
@@ -132,7 +133,9 @@ export function buildOpenCodeZenChatRequest(options: GenerateOptions, images: Re
         return { id, type: 'function', function: { name: block.name, arguments: argsText(block.arguments) } }
       })
       const content = chatContent(message, images, false)
-      if (content !== '' || toolCalls.length > 0) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}) })
+      // Zen's DeepSeek chat route reads `reasoning_content` (models.dev `interleaved`).
+      const seedReasoning = chatReasoningReplayText(message, options.provider, options.model)
+      if (content !== '' || toolCalls.length > 0) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
       continue
     }
     messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })

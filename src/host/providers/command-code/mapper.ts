@@ -26,6 +26,7 @@ import {
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
+import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { anthropicThinkingBudget, declaredMaxOutputTokens, wireReasoningEffort } from './types.ts'
 import type { CommandCodeWire } from '../../../shared/command-code-contracts.ts'
 
@@ -475,8 +476,8 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
         function: { name: block.name, arguments: toolCallArguments(block.arguments) },
       })
     }
-    // Reasoning blocks are never replayed: none of the served upstreams accept
-    // a thinking block without the provider signature that produced it.
+    // Reasoning is attached by the chat wire only (see buildOpenAIRequest); the
+    // Responses wire never replays it.
   }
   return { content: textParts.join(''), toolCalls }
 }
@@ -534,6 +535,10 @@ export function buildOpenAIRequest(
       const { content, toolCalls } = openAIAssistantContent(message)
       const entry: OpenAIMessage = { role: 'assistant', content }
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
+      // DeepSeek's own reasoning goes back as `reasoning_content`. The default route
+      // still drops it for V4.1 Flash (ZDR forwards it); sending it there is harmless.
+      const seedReasoning = chatReasoningReplayText(message, options.provider, options.model)
+      if (seedReasoning !== null) entry.reasoning_content = seedReasoning
       // An assistant turn with neither text nor calls carries nothing on this wire.
       if (content !== '' || toolCalls.length > 0) messages.push(entry)
       continue

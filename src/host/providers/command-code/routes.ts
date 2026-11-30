@@ -4,7 +4,7 @@ import { QuotaRefresh } from '../../common/quota-refresh.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { FALLBACK_MODELS, PROVIDER_ID, PROVIDER_NAME, QUOTA_CACHE_TTL_MS, resolveApiEnv } from './types.ts'
 import { SHIPPED_DEFAULT_MIGRATIONS } from './model-catalog.ts'
-import { resolveZeroDataRetention } from './adapter.ts'
+import { isZeroDataRetentionLocked, resolveZeroDataRetention } from './adapter.ts'
 import {
   FileCredentialStore,
   FileModelSettingsStore,
@@ -233,9 +233,9 @@ export async function getCommandCodeWebStatus(
     lastFetchedAt: quota?.fetchedAt ?? null,
     catalogFetchedAt: getCachedCatalogFetchedAt(),
     catalogStale: isCatalogStale(),
-    ...(resolveZeroDataRetention(options.zeroDataRetention)
-      ? { zeroDataRetention: true }
-      : (options.zeroDataRetention !== undefined ? { zeroDataRetention: false } : {})),
+    zeroDataRetention: resolveZeroDataRetention(options.zeroDataRetention, settings.zeroDataRetention),
+    // An explicit option or the environment decides on its own; the switch cannot override it.
+    ...(isZeroDataRetentionLocked(options.zeroDataRetention) ? { zeroDataRetentionLocked: true } : {}),
     models,
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
@@ -406,6 +406,9 @@ export function registerCommandCodeRoutes(
             if (effort === null || isCommandCodeReasoningEffort(effort)) {
               patch.defaultReasoningEffort = effort
             }
+          }
+          if (typeof body.zeroDataRetention === 'boolean') {
+            patch.zeroDataRetention = body.zeroDataRetention
           }
           if (preferences) await preferences.update(patch)
           else await modelSettings.updateSettings(patch)

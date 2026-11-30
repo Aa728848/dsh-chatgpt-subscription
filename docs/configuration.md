@@ -259,7 +259,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | | `DSH_MINIMAX_CODE_MAX_BODY_BYTES` | 覆盖单次请求体字节上限（默认 64 MB） |
 | | `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` | 覆盖单次请求图片负载上限（默认 16 MB） |
 | | `DSH_MINIMAX_CODE_BASE_URL` / `_ACCOUNT_HOST` / `_QUOTA_HOST` | 覆盖模型、账户或配额主机地址 |
-| **Command Code** | `DSH_COMMAND_CODE_ZDR` / `CMD_ZDR` | 设为 `1` 强制发送 `x-cmd-zdr: 1` 零数据保留头（无可用渠道时闭锁报错） |
+| **Command Code** | `DSH_COMMAND_CODE_ZDR` / `CMD_ZDR` | 设置后以环境变量为准：`1` 发送 `x-cmd-zdr: 1` 零数据保留头（无可用渠道时闭锁报错），其他值关闭；未设置时由设置页开关决定（默认开启） |
 | | `DSH_COMMAND_CODE_ENV` / `DSH_COMMAND_CODE_ENDPOINT` | 切换 API 环境或覆盖端点地址 |
 | **GLM** | `ZCODE_DATA_BASE_DIR` | 覆盖本机 ZCode 数据目录（默认 `~/.zcode`） |
 | | `DSH_GLM_CN_BUSINESS_HOST` / `DSH_GLM_INTL_BUSINESS_HOST` | 覆盖国区 / 国际区业务与配额主机 |
