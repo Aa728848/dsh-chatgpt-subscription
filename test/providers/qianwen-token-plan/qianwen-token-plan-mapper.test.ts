@@ -44,6 +44,14 @@ describe('Qwen Token Plan full model catalog', () => {
     expect(ids).not.toContain('decision-model-preview')
     expect(QIANWEN_MODEL_CATALOG.find(model => model.id === 'kimi-k2.7-code')?.availability).toBe('team-only')
   })
+  it('declares a thinking ladder for every general-chat row, with none only where thinking can be switched off', () => {
+    const rows = QIANWEN_MODEL_CATALOG.filter(model => !model.automaticRouting)
+    for (const row of rows) {
+      expect(row.reasoningEfforts.length).toBeGreaterThan(0)
+      expect(row.reasoningEfforts.includes('none')).toBe(row.thinkingDisableable)
+    }
+    expect(QIANWEN_MODEL_CATALOG.find(model => model.id === 'auto')?.reasoningEfforts).toEqual([])
+  })
   it('keeps auto free of tool_choice and third-party requests free of Qwen4-only fields', () => {
     const tools = [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>
     const auto = buildQianwenChatRequest(options({ model: 'auto', tools, reasoningEffort: effort('max') }))
@@ -65,6 +73,12 @@ describe('Qwen reasoning and cache request controls', () => {
       expect(built.body.reasoning_effort).toBe(value)
       expect(built.body).not.toHaveProperty('thinking_budget')
     }
+  })
+  it('offers the ladder to a third-party plan model and never switches an always-on row off', () => {
+    expect(buildQianwenChatRequest(options({ model: 'deepseek-v4.1-flash', reasoningEffort: effort('high') })).body.reasoning_effort).toBe('high')
+    expect(buildQianwenChatRequest(options({ model: 'deepseek-v4.1-flash', reasoningEffort: effort('none') })).body.reasoning_effort).toBe('none')
+    expect(buildQianwenChatRequest(options({ model: 'glm-5.3', reasoningEffort: effort('high') })).body.reasoning_effort).toBe('high')
+    expect(buildQianwenChatRequest(options({ model: 'glm-5.3', reasoningEffort: effort('none') })).body).not.toHaveProperty('reasoning_effort')
   })
   it('uses the configured default only when the call has no effort, and a per-call effort wins', () => {
     const settings = { ...defaultQianwenSettings(), defaultReasoningEffort: 'max' as const }

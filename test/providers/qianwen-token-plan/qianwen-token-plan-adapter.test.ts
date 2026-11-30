@@ -54,6 +54,12 @@ describe('Qwen adapter real stream path',()=>{
     }) as typeof fetch
     const adapter=new QianwenTokenPlanAdapter(credentials,settings,{fetchFn})
     expect((await adapter.listModels()).map(model=>model.id)).toContain('qwen4-max')
+    const effortIds=async(model:string)=>((await adapter.resolveModel(PROVIDER_ID,model)).reasoning?.efforts ?? []).map(entry=>String(entry.id))
+    expect(await effortIds('deepseek-v4.1-flash')).toContain('high')
+    expect(await effortIds('deepseek-v4.1-flash')).toContain('none')
+    expect(await effortIds('glm-5.3')).toContain('high')
+    expect(await effortIds('glm-5.3')).not.toContain('none')
+    expect(await effortIds('auto')).toEqual([])
     const chunks:StreamChunk[]=[]
     for await(const chunk of adapter.stream(requestOptions({sessionId:'qwen-session',reasoningEffort:'max',maxTokens:8192}))) chunks.push(chunk)
     expect(authorization).toBe('Bearer sk-sp-secret')
