@@ -59,6 +59,7 @@ export const DIAGNOSTIC_PROVIDERS = [
   'tencent-tokenhub',
   'alibaba-token-plan',
   'opencode-zen',
+  'grok',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

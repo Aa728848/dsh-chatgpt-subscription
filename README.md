@@ -42,6 +42,7 @@
 | 腾讯 TokenHub（Token Plan） | `tencent-tokenhub` | 套餐 Key（额度可选账号 SecretId/SecretKey） |
 | 阿里云百炼（Token Plan） | `alibaba-token-plan` | 套餐 Key（额度可选账号 AccessKey） |
 | OpenCode Zen | `opencode-zen` | 可免 Key（免费模型）；付费模型用 Key |
+| Grok | `grok` | SuperGrok / X Premium+ 订阅 OAuth / 导入 Grok Build / xAI API Key；多账号池、Responses、Imagine 图片/视频 |
 
 > 部分订阅线路与非公开接口（如 `claude-subscription`、`antigravity-acp`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更，详见[供应线路指南](docs/providers.md)。
 

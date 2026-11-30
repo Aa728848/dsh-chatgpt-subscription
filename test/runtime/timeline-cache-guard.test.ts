@@ -127,6 +127,7 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'tencent-tokenhub',
       'alibaba-token-plan',
       'opencode-zen',
+      'grok',
     ])
   })
 })

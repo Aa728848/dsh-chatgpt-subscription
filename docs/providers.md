@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **26 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **27 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -36,6 +36,7 @@
 26. [腾讯 TokenHub（Token Plan）：`tencent-tokenhub`](#26-腾讯-tokenhubtoken-plantencent-tokenhub)
 27. [百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`](#27-百炼--阿里云--qwen-cloudtoken-planalibaba-token-plan)
 28. [OpenCode Zen：`opencode-zen`](#28-opencode-zenopencode-zen)
+29. [Grok：`grok`](#29-grokgrok)
 
 ---
 
@@ -70,6 +71,7 @@
 | `tencent-tokenhub` | 腾讯 TokenHub（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-tp-`；额度可选账号 SecretId/SecretKey | 随包双站模型表（中国 / 全球） | `/tencent-tokenhub/api` |
 | `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
 | `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
+| `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.6/4.5 | `/grok/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -500,3 +502,15 @@
 - **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。
 
 - **缓存**：方舟不公布套餐缓存 TTL，本地 5 分钟仅用于预热启发式与输入框提示，不发送给上游。
+
+## 29. Grok：`grok`
+
+- **两条上游、一个入口**：SuperGrok / X Premium+ 使用官方 Grok Build 订阅代理 `cli-chat-proxy.grok.com/v1`；xAI API Key 使用 `api.x.ai/v1`，两者计费独立。
+- **登录**：官方 `auth.x.ai` OAuth 设备码（RFC 8628），设置页显示验证码和链接；也可只读导入本机 `~/.grok/auth.json`。刷新后的 token 只写本插件加密存储，不回写官方文件。
+- **协议**：按模型目录的 `apiBackend` 选择 Responses 或 Chat Completions SSE；Grok 4.6 / 4.5 默认走官方推荐的 Responses，工具调用、图片输入和 `reasoning.effort` 按目录声明发送。Chat Completions 保留给声明 legacy 形状的目录条目。
+- **缓存**：xAI 自动做前缀缓存；DSH 会话 id 作为 `x-grok-conv-id` 固定服务器亲和性，命中量读 `cached_tokens`，输入框徽标只在有分母时显示。
+- **目录与额度**：实时 `/v1/models` → 快照 → 随包兜底；订阅额度尽力读取 CLI 代理 `/v1/billing?format=credits`，有 `creditUsagePercent` 才显示，失败或缺失时保持未知，不画假进度条。该 billing 契约非公开，可能随上游变化。
+- **多账号**：复用共享 `AccountPoolCore`，旧单账号凭据自动成为主账号；支持主账号、轮换策略、单账号删除和冷却清理。
+- **Imagine**：注册 `grok_imagine_image` 与 `grok_imagine_video` 工具，使用 xAI 官方 `/v1/images/generations`、`/v1/images/edits`、`/v1/videos/generations` 和异步 `/v1/videos/{id}`；受全局 `mediaTools` 控制。
+- **Cookie 与团队额度**：设置页可粘贴 grok.com 的 Cookie 头作为额度回退，Cookie 只进宿主加密存储、不参与推理；团队账号保留 `teamName`，gRPC 返回 `No personal team` 时显示团队额度不可用，不伪造个人数值。
+- **验证边界**：官方常量来自 xai-org/grok-build 源码；设备码/刷新/订阅推理/Imagine/Cookie 计费尚未用真实订阅账号实机验收。详见 [线路设计与证据](grok-line-plan.md)。

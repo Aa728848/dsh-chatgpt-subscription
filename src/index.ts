@@ -119,6 +119,13 @@ import { XiaomiMimoCredentialStore, XiaomiMimoSettingsStore } from './host/provi
 import { XIAOMI_MIMO_MODEL_CATALOG, catalogModelOptions as xiaomiMimoCatalogModelOptions } from './host/providers/xiaomi-mimo/model-catalog.ts'
 import { registerXiaomiMimoTokenPlanRoutes } from './host/providers/xiaomi-mimo/routes.ts'
 import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_PROVIDER_NAME } from './shared/xiaomi-mimo-contracts.ts'
+import { GrokAdapter } from './host/providers/grok/adapter.ts'
+import { GrokCredentialStore, GrokSettingsStore } from './host/providers/grok/token-store.ts'
+import { GrokCatalogManager, GROK_MODEL_CATALOG, grokModelOptions } from './host/providers/grok/model-catalog.ts'
+import { registerGrokRoutes } from './host/providers/grok/routes.ts'
+import { GrokLoginManager } from './host/providers/grok/oauth.ts'
+import { GrokAccountPool } from './host/providers/grok/pool.ts'
+import { GROK_PROVIDER_ID, GROK_PROVIDER_NAME } from './shared/grok-contracts.ts'
 import { TencentTokenHubAdapter } from './host/providers/tencent-tokenhub/adapter.ts'
 import { TokenHubCredentialStore, TokenHubSettingsStore } from './host/providers/tencent-tokenhub/token-store.ts'
 import { TOKENHUB_MODEL_CATALOG, catalogModelOptions as tokenHubCatalogModelOptions } from './host/providers/tencent-tokenhub/model-catalog.ts'
@@ -363,6 +370,8 @@ import { relayOneModelOptions } from './host/providers/relayone/model-catalog.ts
 import { PROVIDER_ID as RELAYONE_PROVIDER_ID, PROVIDER_NAME as RELAYONE_PROVIDER_NAME } from './host/providers/relayone/types.ts'
 import { createRelayOneImageTool } from './host/providers/relayone/image-tool.ts'
 import { createRelayOneVideoTool } from './host/providers/relayone/video-tool.ts'
+import { createGrokImageTool } from './host/providers/grok/image-tool.ts'
+import { createGrokVideoTool } from './host/providers/grok/video-tool.ts'
 import { RelayOneQuotaReader } from './host/providers/relayone/quota.ts'
 import { ClaudeApiAdapter } from './host/providers/claude-api/adapter.ts'
 import { ClaudeApiAccountPool } from './host/providers/claude-api/account-pool.ts'
@@ -2058,6 +2067,27 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(XIAOMI_MIMO_PROVIDER_ID), serving: () => xiaomiMimoClaim.serving(), conflict: () => xiaomiMimoClaim.conflict(),
     })
 
+    // Grok: official Grok Build OAuth for SuperGrok/X Premium+, or an xAI API key.
+    const grokStore = new GrokCredentialStore()
+    const grokSettings = new GrokSettingsStore()
+    const grokCatalog = new GrokCatalogManager()
+    const grokPool = new GrokAccountPool({ store: grokStore })
+    const grokLogin = new GrokLoginManager(grokStore, (credentials) => grokPool.addAccount(credentials).then(() => undefined))
+    const grokAdapter = new GrokAdapter(grokStore, grokSettings, grokCatalog, {
+      fetchFn: modelFetch[GROK_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[GROK_PROVIDER_ID],
+      login: grokLogin,
+      pool: grokPool,
+    })
+    const grokClaim = claimProviderRoute(ctx, {
+      providerId: GROK_PROVIDER_ID, label: GROK_PROVIDER_NAME, adapter: grokAdapter,
+    })
+    const disposeGrokRoutes = registerGrokRoutes(ctx, grokStore, grokSettings, grokCatalog, grokLogin, grokPool, {
+      fetchFn: proxyFetchFor(GROK_PROVIDER_ID), serving: () => grokClaim.serving(), conflict: () => grokClaim.conflict(),
+    })
+    void grokCatalog.restore().catch(() => undefined)
+
     // Tencent TokenHub: the plan key for inference, an optional SecretId/SecretKey for the
     // enterprise plan's windows. The pair never enters a DTO.
     const tokenHubStore = new TokenHubCredentialStore()
@@ -2769,6 +2799,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         },
       },
       {
+        id: 'grok', providerId: GROK_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, credentials] = await Promise.all([grokSettings.read(), grokStore.read()])
+          const snapshot = grokCatalog.snapshot()
+          return planLineSummary(current, credentials, grokModelOptions(snapshot.entries, current, snapshot.source), GROK_MODEL_CATALOG.length)
+        },
+      },
+      {
         id: 'tencent-tokenhub', providerId: TENCENT_TOKENHUB_PROVIDER_ID, canToggle: true,
         read: async () => {
           const [current, credentials] = await Promise.all([tokenHubSettings.read(), tokenHubStore.read()])
@@ -2852,6 +2890,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       : () => undefined
     const disposeRelayOneVideoTool = mediaToolsEnabled
       ? ctx.tools.register(createRelayOneVideoTool(ctx, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }))
+      : () => undefined
+    const disposeGrokImageTool = mediaToolsEnabled
+      ? ctx.tools.register(createGrokImageTool(ctx.attachments, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }))
+      : () => undefined
+    const disposeGrokVideoTool = mediaToolsEnabled
+      ? ctx.tools.register(createGrokVideoTool(ctx, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }))
       : () => undefined
 
     // Rebind providers when web reloads    // Rebind providers when web reloads without resetting the saved default provider selection.
@@ -2948,6 +2992,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       relayOneClaim.dispose()
       disposeRelayOneImageTool()
       disposeRelayOneVideoTool()
+      disposeGrokImageTool()
+      disposeGrokVideoTool()
       disposeClaudeApiRoutes()
       claudeApiClaim.dispose()
       stopClaudeApiVersion()
@@ -2966,6 +3012,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       longcatClaim.dispose()
       disposeXiaomiMimoRoutes()
       xiaomiMimoClaim.dispose()
+      disposeGrokRoutes()
+      grokClaim.dispose()
       disposeTokenHubRoutes()
       tokenHubClaim.dispose()
       disposeAtpRoutes()
@@ -3918,6 +3966,8 @@ export { RelayOneQuotaReader } from './host/providers/relayone/quota.ts'
 export * from './shared/relayone-contracts.ts'
 export { createRelayOneImageTool } from './host/providers/relayone/image-tool.ts'
 export { createRelayOneVideoTool } from './host/providers/relayone/video-tool.ts'
+export { createGrokImageTool } from './host/providers/grok/image-tool.ts'
+export { createGrokVideoTool } from './host/providers/grok/video-tool.ts'
 export { ClaudeApiAdapter } from './host/providers/claude-api/adapter.ts'
 export { ClaudeApiAccountPool, claudeApiPoolPath } from './host/providers/claude-api/account-pool.ts'
 export { registerClaudeApiRoutes, getClaudeApiWebStatus, warmClaudeApiCatalogOnStartup } from './host/providers/claude-api/routes.ts'
@@ -3958,6 +4008,13 @@ export { XiaomiMimoTokenPlanAdapter } from './host/providers/xiaomi-mimo/adapter
 export { XiaomiMimoCredentialStore, XiaomiMimoSettingsStore } from './host/providers/xiaomi-mimo/token-store.ts'
 export { registerXiaomiMimoTokenPlanRoutes } from './host/providers/xiaomi-mimo/routes.ts'
 export * from './shared/xiaomi-mimo-contracts.ts'
+export { GrokAdapter } from './host/providers/grok/adapter.ts'
+export { GrokCredentialStore, GrokSettingsStore } from './host/providers/grok/token-store.ts'
+export { GrokCatalogManager } from './host/providers/grok/model-catalog.ts'
+export { GrokLoginManager } from './host/providers/grok/oauth.ts'
+export { GrokAccountPool } from './host/providers/grok/pool.ts'
+export { registerGrokRoutes } from './host/providers/grok/routes.ts'
+export * from './shared/grok-contracts.ts'
 export { TencentTokenHubAdapter } from './host/providers/tencent-tokenhub/adapter.ts'
 export { TokenHubCredentialStore, TokenHubSettingsStore } from './host/providers/tencent-tokenhub/token-store.ts'
 export { registerTencentTokenHubRoutes } from './host/providers/tencent-tokenhub/routes.ts'

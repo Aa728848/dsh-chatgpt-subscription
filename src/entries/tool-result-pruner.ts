@@ -82,6 +82,7 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   'tencent-tokenhub',
   'alibaba-token-plan',
   'opencode-zen',
+  'grok',
 ])
 
 // ── 配置 ───────────────────────────────────────────────────────────────────

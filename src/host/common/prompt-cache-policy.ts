@@ -142,6 +142,13 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   'tencent-tokenhub': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
   'alibaba-token-plan': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
   'opencode-zen': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  // Grok: xAI caches identical prefixes automatically and recommends a stable conversation id
+  // (`x-grok-conv-id`) for server affinity. No TTL or write API is documented.
+  grok: policy({
+    mode: 'automatic', scope: 'account', ttlMs: 5 * MINUTE_MS,
+    staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
+    affinity: true, waitWarmup: false, hint: true,
+  }),
 })
 
 const OVERRIDE_KEYS = new Set([

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **[grok] 新增 Grok 线路**：支持 SuperGrok / X Premium+ 的官方 Grok Build 设备码 OAuth、只读导入 `~/.grok/auth.json`，以及 xAI API Key；复用现有设置卡、模型选择器与输入框徽标。线路带模型目录快照、`x-grok-conv-id` 缓存亲和、`cached_tokens` 命中统计、并发/诊断/两个缓存守卫/工具结果裁剪保护，以及中英俄三语文案。
+- **[grok] 多账号、Imagine 与浏览器 Cookie**：Grok 线路改为共享账号池（旧单账号自动迁移为主账号），新增 Grok Imagine 图片/视频工具、grok.com Cookie 额度回退和团队额度降级；订阅额度优先读 CLI 代理，失败后走 gRPC-web，`No personal team` 不伪造个人数值。
+- **[grok] 协议与额度对齐现有实现**：Grok 4.6 / 4.5 默认改用官方推荐的 Responses API，按目录 `apiBackend` 选择 Responses / Chat，工具调用与图片输入分别映射为 Responses 项；客户端版本对齐官方 `1.0.45`，连接测试验证当前真实协议。订阅额度尽力读取 CLI 代理 `/v1/billing?format=credits`，拿到百分比才显示，失败或缺失保持未知，不画假 0%。
+
 ## 0.97.3 - 2026-11-30
 
 - **[deepseek-v41-flash] 精简思考示范改为可持续的固定间隔注入**：原先两段整理式计划不足以改变模型自身的推理写法。现改为十段包含自我核对、犹豫与修正过程的笔记式示范，首步先加入五组，之后每两条原始消息补一组；插入位置不随历史增长移动，既有前缀缓存保持稳定。实测新会话从头开启后，后续步骤会延续精简思考；已有长思考的会话中途开启仍可能受近期历史影响。

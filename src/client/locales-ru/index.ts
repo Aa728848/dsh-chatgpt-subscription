@@ -40,6 +40,7 @@ import { NS_COPILOT } from '../providers/copilot/locales.ts'
 import { NS_ARK } from '../providers/volcengine-ark/locales.ts'
 import { NS_QIANFAN } from '../providers/qianfan-token-plan/locales.ts'
 import { NS_LONGCAT } from '../providers/longcat/locales.ts'
+import { NS_GROK } from '../providers/grok/locales.ts'
 import { NS_XIAOMI_MIMO } from '../providers/xiaomi-mimo/locales.ts'
 import { NS_TOKENHUB } from '../providers/tencent-tokenhub/locales.ts'
 import { NS_ATP } from '../providers/alibaba-token-plan/locales.ts'
@@ -73,6 +74,7 @@ import { dictionary as volcengineArk } from './volcengine-ark.ts'
 import { dictionary as advisor } from './advisor.ts'
 import { dictionary as qianfan } from './qianfan-token-plan.ts'
 import { dictionary as longcat } from './longcat.ts'
+import { dictionary as grok } from './grok.ts'
 import { dictionary as xiaomiMimo } from './xiaomi-mimo.ts'
 import { dictionary as tencentTokenHub } from './tencent-tokenhub.ts'
 import { dictionary as alibabaTokenPlan } from './alibaba-token-plan.ts'
@@ -148,6 +150,7 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_TOKENHUB, tencentTokenHub],
     [NS_ATP, alibabaTokenPlan],
     [NS_ZEN, openCodeZen],
+    [NS_GROK, grok],
   ]
 
   for (const [ns, dictionary] of dictionaries) {

@@ -22,6 +22,7 @@ import {
 } from '../../../shared/alibaba-token-plan-contracts.ts'
 import { COPILOT_PROVIDER_ID, COPILOT_ROUTE_PREFIX, type CopilotWebStatus } from '../../../shared/copilot-contracts.ts'
 import { LONGCAT_PROVIDER_ID, LONGCAT_ROUTE_PREFIX, type LongcatStatusDto } from '../../../shared/longcat-contracts.ts'
+import { GROK_PROVIDER_ID, GROK_ROUTE_PREFIX, type GrokStatusDto } from '../../../shared/grok-contracts.ts'
 import { OPENCODE_ZEN_PROVIDER_ID, OPENCODE_ZEN_ROUTE_PREFIX, type OpenCodeZenStatusDto } from '../../../shared/opencode-zen-contracts.ts'
 import {
   QIANFAN_TOKEN_PLAN_PROVIDER_ID,
@@ -718,6 +719,7 @@ const arkApi = createLineApi(VOLCENGINE_ARK_ROUTE_PREFIX, '火山方舟')
 const copilotApi = createLineApi(COPILOT_ROUTE_PREFIX, 'GitHub Copilot')
 const qianfanPlanApi = createLineApi(QIANFAN_TOKEN_PLAN_ROUTE_PREFIX, '千帆 Token Plan')
 const longcatApi = createLineApi(LONGCAT_ROUTE_PREFIX, 'LongCat')
+const grokApi = createLineApi(GROK_ROUTE_PREFIX, 'Grok')
 const xiaomiMimoApi = createLineApi(XIAOMI_MIMO_ROUTE_PREFIX, '小米 MiMo')
 const tokenHubApi = createLineApi(TENCENT_TOKENHUB_ROUTE_PREFIX, '腾讯 TokenHub')
 const atpApi = createLineApi(ALIBABA_TOKEN_PLAN_ROUTE_PREFIX, '阿里云百炼')
@@ -909,6 +911,14 @@ export function longcatToSnapshot(
   return cacheOnlySnapshot(LONGCAT_PROVIDER_ID, 'LongCat', dict, status.cacheStats)
 }
 
+export function grokToSnapshot(
+  status: GrokStatusDto,
+  _modelId: string | undefined,
+  dict: SessionQuotaDict,
+): SessionQuotaSnapshot | null {
+  return cacheOnlySnapshot(GROK_PROVIDER_ID, 'Grok', dict, status.cacheStats)
+}
+
 export function xiaomiMimoToSnapshot(
   status: XiaomiMimoStatusDto,
   _modelId: string | undefined,
@@ -1050,6 +1060,11 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
     providerId: OPENCODE_ZEN_PROVIDER_ID,
     readStatus: () => openCodeZenApi.get<OpenCodeZenStatusDto>('/status'),
     toSnapshot: openCodeZenToSnapshot,
+  }],
+  [GROK_PROVIDER_ID, {
+    providerId: GROK_PROVIDER_ID,
+    readStatus: () => grokApi.get<GrokStatusDto>('/status'),
+    toSnapshot: grokToSnapshot,
   }],
 ])
 

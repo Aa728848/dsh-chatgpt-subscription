@@ -115,6 +115,7 @@ export const en: Record<HostLocaleKey, string> = {
   'sc.credentialFieldInvalid': '{provider} credential field is invalid: {key}',
   'sc.credentialPayloadInvalid': 'The {provider} credential payload is invalid',
   'sc.credentialNoApiKey': 'The {provider} credential has no apiKey',
+  'sc.credentialNoToken': 'The {provider} credential has no accessToken',
   'sc.credentialProfileInvalid': 'The {provider} credential profile is invalid',
   'sc.storeUnsupportedPlatform': '{label} credential storage supports Windows, macOS and Linux only.',
   'sc.encryptedWriteVerifyFailed': 'Writing the encrypted {provider} credential failed verification',

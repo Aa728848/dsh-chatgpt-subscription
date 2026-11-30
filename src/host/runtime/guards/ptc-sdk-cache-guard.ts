@@ -33,6 +33,7 @@ export const DEFAULT_PTC_SDK_CACHE_PROVIDERS: readonly string[] = Object.freeze(
   'tencent-tokenhub',
   'alibaba-token-plan',
   'opencode-zen',
+  'grok',
 ])
 
 /** PTC 生成的 SDK 段名。 */

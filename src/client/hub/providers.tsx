@@ -60,6 +60,8 @@ import { TENCENT_TOKENHUB_PROVIDER_NAME, TENCENT_TOKENHUB_ROUTE_PREFIX } from '.
 import { AlibabaTokenPlanSection } from '../providers/alibaba-token-plan/AtpSection.tsx'
 import { ALIBABA_TOKEN_PLAN_PROVIDER_NAME, ALIBABA_TOKEN_PLAN_ROUTE_PREFIX } from '../../shared/alibaba-token-plan-contracts.ts'
 import { OpenCodeZenSection } from '../providers/opencode-zen/OpenCodeZenSection.tsx'
+import { GrokSection } from '../providers/grok/GrokSection.tsx'
+import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contracts.ts'
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
 import type { HubProviderId } from './brand-icons.tsx'
 
@@ -342,6 +344,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(ALIBABA_TOKEN_PLAN_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <AlibabaTokenPlanSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'grok',
+    proxyLine: 'grok',
+    name: GROK_PROVIDER_NAME,
+    category: 'subscription',
+    setEnabled: (enabled) => postLineSettings(GROK_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <GrokSection onModelChange={onModelChange} />,
   },
   {
     id: 'opencode-zen',

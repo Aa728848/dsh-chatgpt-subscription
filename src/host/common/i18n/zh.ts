@@ -125,6 +125,7 @@ export const zh = {
   'sc.credentialFieldInvalid': '{provider} 凭据字段无效：{key}',
   'sc.credentialPayloadInvalid': '{provider} 凭据载荷无效',
   'sc.credentialNoApiKey': '{provider} 凭据缺少 apiKey',
+  'sc.credentialNoToken': '{provider} 凭据缺少 accessToken',
   'sc.credentialProfileInvalid': '{provider} 凭据的 profile 无效',
   'sc.storeUnsupportedPlatform': '{label} 凭据存储只支持 Windows、macOS 或 Linux。',
   'sc.encryptedWriteVerifyFailed': '{provider} 加密凭据写入校验失败',

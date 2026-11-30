@@ -116,6 +116,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'sc.credentialFieldInvalid': '{provider}: недопустимое поле учётных данных: {key}',
   'sc.credentialPayloadInvalid': 'Недопустимые данные учётных данных {provider}',
   'sc.credentialNoApiKey': 'В учётных данных {provider} нет apiKey',
+  'sc.credentialNoToken': 'В учётных данных {provider} нет accessToken',
   'sc.credentialProfileInvalid': 'Недопустимый профиль учётных данных {provider}',
   'sc.storeUnsupportedPlatform': 'Хранилище учётных данных {label} поддерживает только Windows, macOS и Linux.',
   'sc.encryptedWriteVerifyFailed': 'Запись зашифрованных учётных данных {provider} не прошла проверку',

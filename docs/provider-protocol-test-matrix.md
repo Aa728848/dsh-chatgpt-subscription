@@ -13,5 +13,6 @@
 | `tencent-tokenhub` | 套餐 Key + 可选 SecretId/SecretKey | 随包双站表 | OpenAI Chat SSE | TC3 签名结构、企业版窗口解析、个人版无接口态 |
 | `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 |
 | `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 |
+| `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE; Imagine Images/Videos | 设备码凭据解析、两种 cached_tokens、订阅头与 conv-id、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 |
 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。

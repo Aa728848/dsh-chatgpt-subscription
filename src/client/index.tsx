@@ -80,6 +80,9 @@ import { installQianfanStyles } from './providers/qianfan-token-plan/styles.ts'
 import { LongcatComposerQuota } from './providers/longcat/LongcatComposerQuota.tsx'
 import { dictionaries as longcatDicts, NS_LONGCAT, type LongcatLocaleKey } from './providers/longcat/locales.ts'
 import { installLongcatStyles } from './providers/longcat/styles.ts'
+import { GrokComposerQuota } from './providers/grok/GrokComposerQuota.tsx'
+import { dictionaries as grokDicts, NS_GROK, type GrokLocaleKey } from './providers/grok/locales.ts'
+import { installGrokStyles } from './providers/grok/styles.ts'
 import { XiaomiMimoComposerQuota } from './providers/xiaomi-mimo/MimoComposerQuota.tsx'
 import { dictionaries as xiaomiMimoDicts, NS_XIAOMI_MIMO, type XiaomiMimoLocaleKey } from './providers/xiaomi-mimo/locales.ts'
 import { installXiaomiMimoStyles } from './providers/xiaomi-mimo/styles.ts'
@@ -158,6 +161,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-volcengine-ark': ArkLocaleKey
     'dsh-qianfan-token-plan': QianfanLocaleKey
     'dsh-longcat': LongcatLocaleKey
+    'dsh-grok': GrokLocaleKey
     'dsh-xiaomi-mimo': XiaomiMimoLocaleKey
     'dsh-tencent-tokenhub': TokenHubLocaleKey
     'dsh-alibaba-token-plan': AtpLocaleKey
@@ -290,6 +294,8 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installQianfanStyles(); return () => {} }, 'dsh-qianfan-token-plan: styles')
   ctx.effect(() => ctx.locale.register(NS_LONGCAT, longcatDicts), 'dsh-longcat: dictionaries')
   ctx.effect(() => { installLongcatStyles(); return () => {} }, 'dsh-longcat: styles')
+  ctx.effect(() => ctx.locale.register(NS_GROK, grokDicts), 'dsh-grok: dictionaries')
+  ctx.effect(() => { installGrokStyles(); return () => {} }, 'dsh-grok: styles')
   ctx.effect(() => ctx.locale.register(NS_XIAOMI_MIMO, xiaomiMimoDicts), 'dsh-xiaomi-mimo: dictionaries')
   ctx.effect(() => { installXiaomiMimoStyles(); return () => {} }, 'dsh-xiaomi-mimo: styles')
   ctx.effect(() => ctx.locale.register(NS_TOKENHUB, tokenHubDicts), 'dsh-tencent-tokenhub: dictionaries')
@@ -485,6 +491,10 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'opencode-zen-quota', order: 61, locale: NS_ZEN,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, OpenCodeZenComposerQuota))
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'grok-quota', order: 62, locale: NS_GROK,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, GrokComposerQuota))
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: CODEX_IMAGE_TOOL_NAME,
