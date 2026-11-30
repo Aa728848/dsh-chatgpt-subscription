@@ -23,6 +23,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
+import { ADVISOR_TOOL_TIMEOUT_MS } from '../../../shared/advisor-contracts.ts'
 import { NESTED_CALL_ID_MARKER, markNested } from './executor.ts'
 import type { CodemodeRules } from './rules.ts'
 
@@ -49,6 +50,10 @@ export function currentCatalogSnapshot(): readonly CatalogEntry[] | undefined {
 
 /** 传输工具名（与 {@link DEFAULT_RUN_TOOL_NAME} 一致，导出方便测试引用）。 */
 export const TRANSPORT_TOOL_NAME = 'code_run'
+
+// The outer tool must permit every explicit PTC budget; ordinary programs keep the runtime default.
+const TRANSPORT_TOOL_TIMEOUT_MS = 600_000
+const ADVISOR_CALL_PATTERN = /\btools\s*\.\s*consult_advisor\s*\(/
 
 /** 进展汇报工具名：融合参数里救回来的简报用它补发。 */
 const PROGRESS_UPDATE_TOOL = 'progress_update'
@@ -647,6 +652,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
     name: runToolName,
     description: buildTransportDescription(undefined),
     parameters: buildTransportParameters(undefined),
+    timeoutMs: TRANSPORT_TOOL_TIMEOUT_MS,
     output: {
       schema: {
         type: 'object',
@@ -980,6 +986,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
               mode: runMode,
             }) ?? untrackRun
           }
+          const timeoutMs = input.timeoutMs ?? (ADVISOR_CALL_PATTERN.test(sanitizedCode) ? ADVISOR_TOOL_TIMEOUT_MS : undefined)
           const request: PtcRunRequestLike = {
             program: sanitizedCode,
             bindings: [{
@@ -990,7 +997,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             ...(escalated ? {} : { stateOwner: owner }),
             ...(authority?.cwd === undefined ? {} : { cwd: authority.cwd }),
             ...(effectivePolicy === undefined ? {} : { sandboxPolicy: effectivePolicy }),
-            ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+            ...(timeoutMs === undefined ? {} : { timeoutMs }),
             signal: nestedSignal,
           }
           const spec = typeof runtime.resolve === 'function' ? runtime.resolve(request) : request

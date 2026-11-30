@@ -556,6 +556,31 @@ describe('程序传输', () => {
     expect(output.result).toBe('legacy')
   })
 
+  it('只自动延长顾问程序，普通程序和显式期限保持原行为', async () => {
+    const specs: Record<string, unknown>[] = []
+    const host = {
+      catalog: () => [...catalog, { name: 'consult_advisor', description: 'advise', parameters: {} }],
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      callTool: async () => ({ value: 'v' }),
+      runtime: () => ({
+        resolve: (request: Record<string, unknown>) => ({ ...request, timeoutMs: request['timeoutMs'] ?? 120_000 }),
+        async run(spec: Record<string, unknown>) {
+          specs.push(spec)
+          return { value: 'ok', logs: [] }
+        },
+      }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    const execute = definition.execute as (args: unknown, exec: unknown) => Promise<unknown>
+    const exec = { callId: 'outer', signal: new AbortController().signal }
+    await execute({ code: "await tools.consult_advisor({ question: 'review' })", description: 'advisor' }, exec)
+    await execute({ code: 'return 1', description: 'ordinary' }, exec)
+    await execute({ code: "await tools.consult_advisor({ question: 'review' })", description: 'explicit', timeoutMs: 45_000 }, exec)
+    expect(definition.timeoutMs).toBe(600_000)
+    expect(specs.map(spec => spec['timeoutMs'])).toEqual([305_000, 120_000, 45_000])
+  })
+
   it('常驻环境拒绝换策略时释放 owner 并按新策略重跑一次', async () => {
     let runs = 0
     let released = 0

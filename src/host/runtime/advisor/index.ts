@@ -5,7 +5,7 @@ import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import {
-  CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH,
+  CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import { ADVISOR_TOOL_DESCRIPTION } from './prompt.ts'
@@ -188,7 +188,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
       question: { type: 'string', required: true, description: 'The specific decision, risk, or completion question for the advisor.' },
       focus: { type: 'string', enum: ['plan', 'stuck', 'direction', 'completion', 'other'] },
     },
-    output: ADVISOR_OUTPUT, timeoutMs: 305000, isConcurrencySafe: () => false,
+    output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, isConcurrencySafe: () => false,
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
     execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
