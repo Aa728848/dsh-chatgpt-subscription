@@ -172,6 +172,16 @@ function CacheAffinityMark(): ReactNode {
   )
 }
 
+/** 精简思考示范那一行的标记：一个灯泡（示范一段更短的思考先例）。 */
+function ReasoningSeedMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 2.8a5 5 0 0 0-3 9v1.4h6V11.8a5 5 0 0 0-3-9Z" />
+      <path d="M8 16.4h4" />
+    </svg>
+  )
+}
+
 /** 计划模式管线那一行的标记：一份带勾的计划（计划先出、再交审批）。 */
 function PlanModeMark(): ReactNode {
   return (
@@ -356,7 +366,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   )
 
   /** 写入被拒/失败时落在哪一行、说什么。 */
-  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
 
   const value = snapshot.value ?? {}
   // 没有表单通道，或宿主还没答上来/明确说这份文档不收写入：都只能只读。
@@ -378,6 +388,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const toolRunawayGuard = value.toolRunawayGuard !== false
   // 缺键 = 开：与宿主注册期开关一致，老配置升级后不会意外失去媒体工具。
   const mediaTools = value.mediaTools !== false
+  // 缺键 = 关：宿主 schema 上是 default(false)，缺键时界面必须同样读成关。
+  const reasoningSeed = value.deepseekV41FlashReasoningSeed === true
   // 缺键 = 开：宿主 schema 上是 default(true)，缺键时界面必须同样读成开。
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // 顾问这一组：缺键一律落回宿主 schema 的默认值，界面读数与运行时一致。
@@ -450,7 +462,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
    * @param field - 字段名（本插件 Config 的根字段）。
    * @param next - 新值。
    */
-  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
+  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
@@ -700,8 +712,29 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
         </CardRow>
 
         <CardRow
-          part="settings-row-media-tools"
-          brand="#9b6a43"
+          part="settings-row-reasoning-seed"
+          brand="#7a5cc4"
+          mark={<ReasoningSeedMark />}
+          name={translate('settingsReasoningSeedName')}
+          note={unavailable
+            ?? (failure?.row === 'reasoningSeed' ? failure.text : translate('settingsReasoningSeedNote'))}
+          danger={failure?.row === 'reasoningSeed' || unavailable !== undefined}
+          enabled={reasoningSeed}
+        >
+          <button
+            type="button"
+            role="switch"
+            aria-checked={reasoningSeed}
+            aria-label={translate('settingsReasoningSeedName')}
+            className="dsh-progress-switch"
+            data-dsh-part="settings-reasoning-seed-switch"
+            disabled={!writable}
+            onClick={() => { write('reasoningSeed', 'deepseekV41FlashReasoningSeed', !reasoningSeed) }}
+          />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-media-tools"          brand="#9b6a43"
           mark={<MediaToolsMark />}
           name={translate('settingsMediaToolsName')}
           note={unavailable
