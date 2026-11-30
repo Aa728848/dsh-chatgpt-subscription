@@ -174,6 +174,7 @@ describe('开源模型精准识别与隔离矩阵', () => {
 
     // Step 3.5 / 3.7 / 5 与 step-code 运行时发现模型
     expect(matchOpenModelProfile('stepfun/Step-5-Preview', 'command-code')?.family).toBe('step-open')
+    expect(matchOpenModelProfile('step-5', 'step-code')?.family).toBe('step-open')
     expect(matchOpenModelProfile('stepfun/Step-3.7-Flash', 'command-code')?.family).toBe('step-open')
     expect(matchOpenModelProfile('step-next-custom', 'step-code')?.family).toBe('step-open')
 
@@ -584,6 +585,7 @@ describe('前缀缓存三件套（glm-coding-plan / step-code / ollama + 跨线�
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'zai-org/GLM-5.3'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('workbuddy-subscription', 'minimax-m3.1-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'stepfun/Step-5-Preview'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('step-code', 'step-5'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'xiaomi/mimo-v2.6-pro'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'inclusionai/ling-3.1-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('deepseek', 'deepseek-v4-pro'))).toBe(true)

@@ -75,6 +75,7 @@ import {
   catalogSize,
   declaredMaxOutputTokensFor,
   defaultContextWindowFor,
+  defaultStepCodeReasoningEffort,
   parseStepCodeModelListing,
   resolveStepCodeModel,
   type StepCodeModelEntry,
@@ -151,8 +152,8 @@ export function stepCodeModelCatalogFrom(
     ...(entry.maxInputTokens === undefined ? {} : { max_input_tokens: entry.maxInputTokens }),
     // 真实输出上限：端点报了就带走，没报就没有（窗口不是上限）。
     ...(entry.maxOutputTokens === undefined ? {} : { max_output_tokens: entry.maxOutputTokens }),
-    enable_reason: entry.reasoning,
-    enable_vision_input: entry.vision,
+    ...(entry.reasoning === undefined ? {} : { enable_reason: entry.reasoning }),
+    ...(entry.vision === undefined ? {} : { enable_vision_input: entry.vision }),
     reasoning_effort_support_list: entry.efforts,
     description: entry.description,
   })))
@@ -414,8 +415,9 @@ export class StepCodeAdapter extends LlmAdapter {
       ? override
       : defaultContextWindowFor(model, catalog)
     const efforts = entry.reasoningEfforts
-    // 用户配置的那一档优先；模型不认就交回上游自己的默认（发一个上游拒收的值更糟）。
-    const configured = settings.defaultReasoningEffort
+    // 用户配置的那一档优先；未配置时用模型自己的默认（Step 5 系列是 high）。
+    // 模型不认就交回上游自己的默认——发一个上游拒收的值更糟。
+    const configured = settings.defaultReasoningEffort ?? defaultStepCodeReasoningEffort(model)
     const defaultEffortId = configured !== null && configured !== undefined && efforts.includes(configured)
       ? ReasoningEffortId(configured)
       : undefined

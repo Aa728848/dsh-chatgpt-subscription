@@ -12,7 +12,7 @@
  *    MiniMax-M3 / M3.1-Flash（MSA 块稀疏 Bk=128 Top-16）、Hunyuan Hy4（Gated DSA + IndexCache）、
  *    LongCat-2.0（LSA）。
  * 3. **交错短窗 SWA / 深窄网 / 本地稠密**（`swa-short` / `swa-deep` / `dense-local`）：
- *    Step-3.5/3.7-Flash（3:1 SWA W=512）、Step-5-Preview（92 层窄深网络）、
+ *    Step-3.5/3.7-Flash（3:1 SWA W=512）、Step 5 / Preview（92 层窄深网络）、
  *    MiMo-V2.6（SWA W=128）、MiniMax-M2.7（200K GQA）、Ollama 本地推理模型（DeepSeek-R1 / QwQ / gpt-oss）。
  *
  * ## 绝对隔离不变量
@@ -406,7 +406,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  // Step-3.5 / 3.7 Flash（3:1 Gated SWA W=512 + Full）与 Step-5（交错 Gated SWA，1M）：
+  // Step-3.5 / 3.7 Flash（3:1 Gated SWA W=512 + Full）与 Step 5 / Preview（交错 Gated SWA，1M）：
   'step-open': Object.freeze({
     family: 'step-open',
     label: 'Step',

@@ -110,6 +110,7 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'free/deepseek-v4.1-flash-1017', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'DeepSeek-V4-Pro', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'glm-5.3-flash', contextWindow: 1048576, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'step-5', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'step-5-preview', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'swe-2', contextWindow: 128000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: ['medium', 'high', 'max'] },
     { id: 'swe-2-flash', contextWindow: 128000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: ['medium', 'high', 'max'] },
@@ -241,7 +242,7 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(body).toMatchObject({ stream_options: { include_usage: true }, tool_choice: 'auto', parallel_tool_calls: true, reasoning_effort: 'low' })
     expect(JSON.stringify(body.tools)).toContain('"function"')
   })
-  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
+  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
     const body = buildRelayOneChatRequest(options({ model, maxTokens: 4096 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
     expect(body.max_tokens).toBe(4096)
     expect(body).not.toHaveProperty('max_completion_tokens')

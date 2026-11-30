@@ -276,8 +276,10 @@ export interface StepCodeCatalogEntry {
    * 就是拿一个自己编的数去限制上游（端点不报输出上限时官方客户端压根不发这个字段）。
    */
   readonly maxOutputTokens?: number
-  readonly reasoning: boolean
-  readonly vision: boolean
+  /** 端点显式声明的 `enable_reason`；端点没报时缺失，不能压成 false。 */
+  readonly reasoning?: boolean
+  /** 端点显式声明的 `enable_vision_input`；端点没报时缺失。 */
+  readonly vision?: boolean
   /** reasoning_effort_support_list；空数组表示端点没声明或一个都不支持。 */
   readonly efforts: readonly string[]
   readonly description: string | null
@@ -325,14 +327,16 @@ export function parseStepModelCatalog(payload: unknown): StepCodeCatalogEntry[] 
     const maxOutputTokens = declaredOutput !== undefined && declaredOutput > 0
       ? Math.round(declaredOutput)
       : undefined
+    const reasoning = asBoolean(record.enable_reason)
+    const vision = asBoolean(record.enable_vision_input)
     entries.push({
       id,
       name: asText(record.name) ?? id,
       ...(modelType === undefined ? {} : { modelType }),
       ...(maxInputTokens === undefined ? {} : { maxInputTokens }),
       ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
-      reasoning: asBoolean(record.enable_reason) === true,
-      vision: asBoolean(record.enable_vision_input) === true,
+      ...(reasoning === undefined ? {} : { reasoning }),
+      ...(vision === undefined ? {} : { vision }),
       efforts: asTextArray(record.reasoning_effort_support_list),
       description: asText(record.description) ?? null,
     })

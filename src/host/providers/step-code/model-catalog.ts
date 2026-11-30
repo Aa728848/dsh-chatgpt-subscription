@@ -146,6 +146,50 @@ export interface StepCodeModelEntry {
 /** 一行能力去掉 `hint` 的样子：hint 由 {@link withHint} 从其余字段生成，不手写。 */
 export type StepCodeModelFacts = Omit<StepCodeModelEntry, 'hint'>
 
+/** 已知模型的官方事实；只补端点没报的字段，不声明模型在哪个 profile 可用。 */
+type StepCodeKnownModelFacts = Pick<
+  StepCodeModelFacts,
+  'name' | 'defaultContextWindow' | 'reasoningEfforts' | 'thinkingDisableable' | 'supportsImages' | 'description'
+> & {
+  readonly maxOutputTokens: number
+  /** 用户未显式选择时本线路采用的档位；官方评测使用 High。 */
+  readonly defaultReasoningEffort?: StepCodeReasoningEffort
+}
+
+/**
+ * Step 5 系列的官方规格（2026-11-30 读取）。
+ *
+ * 官方模型页：
+ * - Step 5：1M 上下文、64K 输出、text/image/video 输入、low/medium/high/xhigh/max。
+ * - Step 5 Preview：1M 上下文、64K 输出、text/image/video 输入、low/medium/high。
+ * - 两者都未声明可关闭思考；`max_tokens` 的官方默认值是 INF。
+ *
+ * 这张表**不是**随包目录：它只给运行时目录补能力，是否出现仍由 `/models` 决定。
+ * 端点显式报出的值永远优先，包括显式 `enable_reason: false`。
+ */
+const KNOWN_STEP_MODEL_FACTS: Readonly<Record<string, StepCodeKnownModelFacts>> = {
+  'step-5': {
+    name: 'Step 5',
+    defaultContextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultReasoningEffort: 'high',
+    thinkingDisableable: false,
+    supportsImages: true,
+    description: '面向 Agentic Work 的旗舰模型，支持编程、专业办公、网页设计、多步骤 Agent 与多模态理解。',
+  },
+  'step-5-preview': {
+    name: 'Step 5 Preview',
+    defaultContextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    reasoningEfforts: ['low', 'medium', 'high'],
+    defaultReasoningEffort: 'high',
+    thinkingDisableable: false,
+    supportsImages: true,
+    description: '面向真实任务的新一代旗舰基模，重点覆盖编程与专业知识工作。',
+  },
+}
+
 /**
  * 给一行能力补上生成的 hint。
  *
@@ -293,33 +337,38 @@ const STEP_CODE_EFFORT_NAMES: ReadonlyMap<string, StepCodeReasoningEffort> = new
 function entryFromUpstream(record: UpstreamModelRecord): StepCodeModelEntry | null {
   const id = nonEmptyString(record.id)
   if (id === null || id === undefined) return null
+  const known = KNOWN_STEP_MODEL_FACTS[id]
   const ladder = readEffortLadder(record)
   const hasEfforts = ladder.efforts.length > 0
-  const contextWindow = positiveInt(record.max_input_tokens) ?? MODEL_DEFAULTS.contextWindow
+  const contextWindow = positiveInt(record.max_input_tokens)
+    ?? known?.defaultContextWindow
+    ?? MODEL_DEFAULTS.contextWindow
   const reasoning = typeof record.enable_reason === 'boolean'
     ? record.enable_reason
-    : hasEfforts || MODEL_DEFAULTS.reasoning
+    : hasEfforts || known !== undefined || MODEL_DEFAULTS.reasoning
   const vision = typeof record.enable_vision_input === 'boolean'
     ? record.enable_vision_input
-    : false
+    : known?.supportsImages ?? false
   // 真实输出上限：**端点报才有**。没报就是 undefined（= 没有 cap），
   // 不拿上下文窗口顶替——那会把 host 窗口元数据当成 wire 上限发出去。
-  const declaredOutput = positiveInt(record.max_output_tokens) ?? positiveInt(record.maxOutputTokens)
+  const declaredOutput = positiveInt(record.max_output_tokens)
+    ?? positiveInt(record.maxOutputTokens)
+    ?? known?.maxOutputTokens
   const facts: StepCodeModelFacts = {
     id,
-    name: nonEmptyString(record.name) ?? id,
+    name: nonEmptyString(record.name) ?? known?.name ?? id,
     // 目录发现本身没有「这条 profile 独占」的证据：同一个 id 通常四条 profile 都有，
     // 逐 profile 收窄要靠模型选择器拿到的真实列表，不在这里编。
     profiles: ALL_PROFILES,
     // 端点报了 enable_reason=false 时即使给了档位列表也不发档位——它明说自己不推理，
     // 这比一个可能残留的列表更权威。
-    reasoningEfforts: reasoning ? ladder.efforts : [],
-    thinkingDisableable: reasoning ? ladder.thinkingDisableable : true,
+    reasoningEfforts: reasoning ? (hasEfforts ? ladder.efforts : known?.reasoningEfforts ?? []) : [],
+    thinkingDisableable: reasoning ? (hasEfforts ? ladder.thinkingDisableable : known?.thinkingDisableable ?? true) : true,
     supportsImages: vision,
     defaultContextWindow: contextWindow,
     defaultMaxTokens: defaultMaxTokens(contextWindow),
     ...(declaredOutput === undefined ? {} : { maxOutputTokens: declaredOutput }),
-    description: nonEmptyString(record.description) ?? null,
+    description: nonEmptyString(record.description) ?? known?.description ?? null,
   }
   return withHint(facts)
 }
@@ -439,6 +488,18 @@ export function resolveStepCodeModel(
   return catalog.find((model) => model.id === wanted)
     ?? catalog.find((model) => model.id.toLowerCase() === wanted.toLowerCase())
     ?? undeclaredStepCodeModelEntry(wanted)
+}
+
+/**
+ * 用户没有显式选择档位时，这个模型自己的默认档位。
+ *
+ * 只来自 {@link KNOWN_STEP_MODEL_FACTS}：运行时目录没有「默认档位」字段，
+ * 未知模型返回 undefined，让上游按自己的默认处理。
+ */
+export function defaultStepCodeReasoningEffort(id: string): StepCodeReasoningEffort | undefined {
+  const known = KNOWN_STEP_MODEL_FACTS[id.trim().toLowerCase()]
+  const effort = known?.defaultReasoningEffort
+  return effort !== undefined && known?.reasoningEfforts.includes(effort) ? effort : undefined
 }
 
 /** 该模型真实接受的思考档位；不在目录里时是空数组（即「不发任何思考控制字段」）。 */

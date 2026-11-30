@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **[step-code][relayone] 补上 Step 5 正式版支持**：运行时目录发现 `step-5` 时，按官方模型页补齐 1M 上下文、64K 输出、文本/图片/视频输入与 `low`/`medium`/`high`/`xhigh`/`max` 五档推理，用户未显式选档时默认 `high`；`step-5-preview` 保持三档、默认同为 `high`。`step-5` 同时走现有 Step 运行画像（前缀缓存守卫、状态锚点、工具结果裁剪保护）。端点显式声明的字段仍优先，未发现的模型不会因这张事实表而凭空出现。
+
 - **[grok] 新增 Grok 线路**：支持 SuperGrok / X Premium+ 的官方 Grok Build 设备码 OAuth、只读导入 `~/.grok/auth.json`，以及 xAI API Key；复用现有设置卡、模型选择器与输入框徽标。线路带模型目录快照、`x-grok-conv-id` 缓存亲和、`cached_tokens` 命中统计、并发/诊断/两个缓存守卫/工具结果裁剪保护，以及中英俄三语文案。
 - **[grok] 多账号、Imagine 与浏览器 Cookie**：Grok 线路改为共享账号池（旧单账号自动迁移为主账号），新增 Grok Imagine 图片/视频工具、grok.com Cookie 额度回退和团队额度降级；订阅额度优先读 CLI 代理，失败后走 gRPC-web，`No personal team` 不伪造个人数值。
 - **[grok] 协议与额度对齐现有实现**：Grok 4.6 / 4.5 默认改用官方推荐的 Responses API，按目录 `apiBackend` 选择 Responses / Chat，工具调用与图片输入分别映射为 Responses 项；客户端版本对齐官方 `1.0.45`，连接测试验证当前真实协议。订阅额度尽力读取 CLI 代理 `/v1/billing?format=credits`，拿到百分比才显示，失败或缺失保持未知，不画假 0%。

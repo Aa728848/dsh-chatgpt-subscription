@@ -190,6 +190,9 @@ function modelFacts(id: string, protocol: RelayOneProtocol | null): Pick<RelayOn
   if (model === 'glm-5.3-flash') {
     return { contextWindow: 1_048_576, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
   }
+  if (model === 'step-5') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts: ADAPTIVE_REASONING }
+  }
   if (model === 'step-5-preview') {
     return { contextWindow: 1_000_000, maxOutputTokens: 64_000, supportsImages: true, reasoningEfforts: DEFAULT_REASONING }
   }
