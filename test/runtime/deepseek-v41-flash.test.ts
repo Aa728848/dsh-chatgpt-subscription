@@ -197,6 +197,11 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).toContain('### Readable final responses')
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).toContain('without reducing internal reasoning depth')
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).not.toMatch(/^- \*\*[^*]+\*\*:/m)
+    // 否定结论、破坏性改动影响面与事后提醒三类核对纪律都在执行段内
+    const execution = DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT.split('### Readable final responses')[0]!
+    expect(execution).toMatch(/absent, unused, unaffected/)
+    expect(execution).toMatch(/find what depends on the target/)
+    expect(execution).toMatch(/arrive only after an action/)
 
     // 2. 同线路非 V4.1 Flash 模型（deepseek-v4-pro）与其他线路模型：零改动，原引用返回
     for (const other of [
