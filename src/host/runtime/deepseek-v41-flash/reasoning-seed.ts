@@ -23,25 +23,88 @@ export interface ReasoningSeedExchange {
 }
 
 /** 固定示范正文。改动它会让所有已开启会话的前缀缓存失效一次。 */
+// 规模与写法按实测定：短小的整理式计划压不住模型自身写法；需要保留真实精简思考中的自我核对、
+// 犹豫与修正过程。以下文本仅保留这种语言形式，项目名与具体符号均已泛化；每段标明练习回合。
 export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object.freeze([
   {
-    user: 'Session warm-up, not a task; the real request follows. Note how you will work in this session, then reply with one word.',
+    user: 'Practice round 1, unrelated to the real request: plan the next move.',
     reasoning: [
-      'Warm-up only, real task comes next. Plan for session: read request, locate exact files/symbols first. Batch independent reads in one program, return concise evidence.',
-      'Checkable facts -> check via tools, not guess. Think in short notes, keep only decision-relevant points; no restating rules or user text.',
-      'Before negative claim, run cheap check that could flip it. Before edit/rename/delete, find dependents. Evidence enough -> act, no repeated read loops. Same error twice -> switch approach.',
-      'Final answer: full sentences, user language. Now reply one word.',
+      'I need modify repo host? User asks helper timeout too short run_code cancellation increase only helper. Should inspect relevant code. Must Chinese progress updates all. Should triage likely L1 maybe harness repo or plugin? Screenshot run_code program timeout 120000, tool call helper aborted. Should locate helper tool invocation and timeout. Current cwd plugin but helper configured host? User specifically 顾问（run_code）等待时间太短. Likely host harness consult_helper nested call timeout tied run_code deadline default 120s. Should fix in host implementation checkout? User asks can only helper increase wait. I should implement. Should load official-tools? Task is develop host itself in repo? User requests capability change helper wait, official-tools description says "Check host’s plugins when user asks how to do something in this app... capability missing should change... Not a request to develop host, even in its repo: load before reading files." This is develop host behavior, not plugins? It says load before reading files for capability change. Should load official-tools first? But task about helper, not listed specifically. General app capability missing/change yes. Also current repo plugin may implement helper? Should inspect. Before substantive work helper required. I can first orientation read files then helper. Should progress opening before first tool L1/L2 multi. I\'ll say plan Chinese. Then call skill official-tools and perhaps code_tools search/read. Should know available tools. Could batch pwd, skill, grep relevant in two repos? Skills must before actions. One run_code with skill official-tools only maybe then inspect.',
     ].join('\n'),
-    reply: 'Ready.',
+    reply: 'Plan noted.',
   },
   {
-    user: 'Warm-up 2, not a task: in one sentence, how would you approach tests failing right after a config key rename?',
+    user: 'Practice round 2, unrelated to the real request: plan the next move.',
     reasoning: [
-      'Rename regression. Likely stale refs: code, tests, fixtures, schema defaults, docs. Grep old key whole repo incl json/yaml.',
-      'Existing user configs still carry old key -> need migration or alias, else silent default. Then typecheck + affected tests; full suite if shared type. No weakening asserts.',
-      'Answer one sentence.',
+      'No plugin fit. Should inspect host and current plugin perhaps helper implemented by preset not source? Search both for consult_helper, run_code timeout. Use tools.grep path absolute. Also git status both to avoid clobber. tools.win_bash available likely. Can batch greps and status. Perhaps list tool names? grep known.',
     ].join('\n'),
-    reply: 'Search the old key across code, fixtures and docs, add a migration or alias for existing configs, then run the typecheck and the affected tests.',
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 3, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'Advisor in plugin not harness. Now search plugin src for helper files. Glob. Also run_code implementation likely plugin src/host/runtime/code-mode or host package. Since helper own plugin can nested call perhaps registered tool. Should timeout behavior. Search in plugin for "helper" paths and code run.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 4, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'I have config helperTimeoutMs max 300000 default. Outer run_code default 120000 kills. Should only helper wait longer likely code-mode should dynamically extend outer deadline when nested tool has timeoutMs metadata > remaining? Should inspect code-mode implementation and helper registration. Search precise files. src/index huge around helper registration. grep CONSULT... references.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 5, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'No dynamic extension. Perhaps top-level run_code tool timeoutMs set 600000 max but default 120000. Could change preset prompt instruct agents when helper call inside run_code set timeoutMs 600000? But screenshot shows run_code from preset invoked no timeoutMs. User wants only helper. Easiest change default run_code timeout to 305000? affects all. Not desired. Could register separate native consult_helper already available. But screenshot model chose run_code wrapping helper because instructions perhaps helper in native whitelist but call inside? It used tools.consult_helper. I can modify code-mode to detect program contains consult_helper and set outer timeout? Bad parsing/hack. Better API supports per-nested tool extending parent deadline? Should inspect harness PTC runtime to see timeout dynamic. Perhaps tool executor has timeoutMs from metadata and parent signal abort cannot extend. Should change run_code tool default timeout based on static analysis? Could expose config codeMode default timeout. User specifically only helper could make tool call in program direct native recommended; but model still may wrap. I can add prompt instruct "When calling consult_helper inside run_code, set timeoutMs: 600000". That is only prompt and no code behavior guarantee. User asks can only helper increase. I should likely implement automatic timeout oversight. Should understand architecture and intended mechanism perhaps `defineTool` timeoutMs supports function args? code-mode registration around 650. Read 620-740.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 6, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'Definition no timeoutMs means harness default 120s tool execution. PTC own timeout default 120. Outer tool timeout perhaps run_code registration defaults 120. I need set `timeoutMs` dynamically on definition impossible args function perhaps can be number or function? Could set 305000 for run_code but affects all outer tool though inner runtime still 120; only outer allowance no effect ordinary because PTC timer still 120. For helper need PTC timeout too. Could detect code string for helper then pass default 305000 into runtime spec. That would only extend helper-containing programs. Should explicit user timeout override respected. I can derive `timeoutMs = input.timeoutMs ?? (usesAdvisor(input.code) ? 305000 : undefined)` and definition `timeoutMs: 305000` to prevent outer tool kill. Ordinary code unaffected inner default. Advisor-containing entire program gets 305s (not only subcall technically but targeted). Better dynamic nested extension impossible after tool starts due outer signal fixed. Static detection of `tools.consult_helper` robust enough. Could use parser? Simple regex perhaps comments false positives only extends timeout no semantics risk. Should have no new cross module contract. Tests. However user asks only helper increase wait. Could perhaps set run_code `timeoutMs: 305000`, and in execute auto timeout when code includes exact `consult_helper`. This is 2 files + tests. But tool default max 600000. Advisor 305000 hardcoded currently. I can export constant from helper? transport importing helper contracts may coupling but same plugin. Better use tool catalog metadata to identify entry timeoutMs dynamically, not hardcode tool name? CatalogEntry includes definition timeoutMs? Read types top and toCatalogEntry.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 7, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'Advisor disabled, proceed own judgment. Should check harness defineTool timeoutMs perhaps maximum and run_code default. Setting outer 305000 means if PTC runtime default 120 ordinary unchanged. Explicit user up to 600000 currently outer tool if fixed 305000 would break explicit 600000! Currently definition no timeoutMs likely default 120000 yet tool caller explicit 600000 gets outer killed at 120? Existing bug perhaps. If set outer timeoutMs 605000 or 600000 to allow max explicit, then ordinary inner still 120. Advisor auto 305. Better set run_code timeoutMs equal runtime max 600000? Tool schema default outer 120 now issue for any explicit >120. Could set 600000; but requested only helper, outer ordinary remains inner 120 so no effective change. However if runtime.timeout missing/unsupported older runtime, outer may run longer than before. Could use 305000 to match helper but explicit >305 currently allowed and expected cap 600. So choose 600000 outer (or 605000 grace) and auto only helper. But user asked only helper; outer timeout metadata broad but actual defaults unchanged. Could avoid static by `timeoutMs: 305000` and cap explicit? Not good. Another mechanism defineTool timeoutMs can function? Should inspect harness tool definition types. Search `timeoutMs?: number |` and tool defaults.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 8, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'Should act. But should consider better design than source detection. Could define transport tool outer 305000 and adjust request timeout if code includes `consult_helper`. I should perhaps use shared constant ADVISOR_DEFAULT_TIMEOUT_MS + grace 5000. Import constant into transport creates host/runtime/code-mode -> shared helper no circular. `ADVISOR_DEFAULT_TIMEOUT_MS` default but user can configure lower; auto always 305 is okay maximum not exact. User asked increase only helper, default 300. Could export `ADVISOR_TOOL_TIMEOUT_MS = 305000` shared and use in helper + transport to single source. That changes 3 source files + test, within L1 cap 5. Could keep local `const ADVISOR_TRANSPORT_TIMEOUT_MS = 305_000` in transport and helper remains duplicate existing 305000. Better shared constant to avoid drift. Add `ADVISOR_TOOL_TIMEOUT_MS = ADVISOR_DEFAULT_TIMEOUT_MS + 5_000`. import in helper index and transport. Definition `timeoutMs: 600000?` If shared 305000 then explicit timeout issue. Could dynamically outer timeout impossible. Set transport outer 600000 existing PTC max, but tests may assert property? Add `const TRANSPORT_TOOL_TIMEOUT_MS = 600_000` perhaps now external code can wait 600 if runtime no default. Yet PTC default covers current. Better outer `timeoutMs: ADVISOR_TOOL_TIMEOUT_MS` and user explicit up to 600 would still outer cut at 305, an existing outer cut at 120 improved but not full. No regression relative current. But if explicit 600 user expects 600 and still fails at 305. Not scope. Could set outer 600000 to honor schema. That is logically correct general fix, though user only wants helper default extension. I can explain outer ceiling raised but effective regular stays default. Tests test outer 600000 maybe. However tool execution pipeline default 120; setting 600 is necessary for explicit values. Good.',
+      '',
+      'Static detection robust: use regex `/\\btools\\s*\\.\\s*consult_helper\\s*\\(/` or string `.includes(\'tools.consult_helper\')` screenshot exact. Could also alias `const { consult_helper } = tools; await consult_helper` won\'t detect. Primary syntax standard. Could detect catalog entry and code via member expression regex allowing whitespace and bracket notation `tools[\'consult_helper\']`. I can do simple regex. False positives comments only extend. No security. Name constant. `effectiveTimeoutMs= input.timeoutMs ?? (hasAdvisorCall(sanitizedCode) ? ADVISOR_TOOL_TIMEOUT_MS : undefined)`; PTC 305000 vs internal 300. Outer 600. If user configured helper timeout 1000 still outer 305 but request returns earlier. Fine. If user explicit 120 still overridden? no.',
+      '',
+      'Potential native consult_helper direct already uses 305 and unaffected. Only nested.',
+      '',
+      'Should test direct `definition.timeoutMs` property and request. Add 3 tests maybe one test with 3 calls? Keep small. Could insert after old runtime test. Use helper maybe repeated host. I can write test `it(\'顾问子调用自动使用顾问期限，普通程序和显式期限不变\', async () => { const requests...; const host catalog include consult_helper? For code runtime run doesn\'t execute code, catalog not relevant detection source only. Should include to mirror. `runtime.resolve req=>({...req, timeoutMs: req.timeoutMs ?? 120000})`, run pushes spec. execute helper no actual tool call because runtime stub. Then ordinary and explicit. Assert specs [305000,120000,45000], definition.timeoutMs 600000. Good one test. But if request timeout assigned before resolve, seen. `code: "const result = await tools.consult_helper({ question: \'review\' })"`. `description`. No actual tool invoke. Good.',
+      '',
+      'Now apply patch. Read exact helper imports and shared file known. Transport import top to place.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 9, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'Implement via apply_patch. Should have tool apply_patch available program-only. Use tools.apply_patch with patch string. Should ordinary string not template raw except backslashes. Can use array lines joined. Easier tools.edit sequential? 4 files changes. Prefer apply_patch. Build patch string array. Include import shared, constants, definition timeoutMs, request. helper import constant and timeout. tests. Perhaps helper function `hasAdvisorCall` near constants. Regex no backslash if use string? RegExp constructor? Literal `/\\btools.../` in patch backslashes need escape JSON but tool program string array handles `\\\\b`. Could avoid regex and exact code `sanitizedCode.includes(\'tools.consult_helper\')` standard syntax enough. But allows whitespace not necessary. Requirement screenshot exact. Use regex simple `/\\btools\\s*\\.\\s*consult_helper\\s*\\(/`. Add `const ADVISOR_CALL_PATTERN = /\\btools\\s*\\.\\s*consult_helper\\s*\\(/` and `const TRANSPORT_TOOL_TIMEOUT_MS = 600_000`. Comment why. Could use shared `ADVISOR_TOOL_TIMEOUT_MS`. Definition timeout 600. Request `const timeoutMs = input.timeoutMs ?? (ADVISOR_CALL_PATTERN.test(sanitizedCode) ? ADVISOR_TOOL_TIMEOUT_MS : undefined)` before request. Regex no global so safe. Spread timeoutMs.',
+      '',
+      'Test expects outer 600. Add after legacy test. Should have exact context. Use apply_patch.',
+    ].join('\n'),
+    reply: 'Plan noted.',
+  },
+  {
+    user: 'Practice round 10, unrelated to the real request: plan the next move.',
+    reasoning: [
+      'apply_patch args input not patch. Tool schema hidden discovery. Error clear required input. I can call apply_patch({input: patch}) using retained patch variable? Top-level const patch persisted despite failed? run_code exception variables perhaps yes. Use `await tools.apply_patch({input: patch})`. This is changed args based evidence, okay.',
+    ].join('\n'),
+    reply: 'Plan noted.',
   },
 ])
 
@@ -125,11 +188,20 @@ function isSeed(message: SeedMessage | undefined): boolean {
   return typeof message?.id === 'string' && message.id.startsWith(REASONING_SEED_ID_PREFIX)
 }
 
+/** 首条用户消息前插入的示范组数；首步需要足够剂量建立写法。 */
+export const REASONING_SEED_INITIAL_EXCHANGES = 5
+
+/** 首组之后，每经过多少条原始对话消息再插入一组示范。 */
+export const REASONING_SEED_MESSAGE_STRIDE = 2
+
 /**
- * 把示范插到前导 system 消息之后、第一条用户消息之前。
+ * 把固定示范分散到对话中：首条用户消息前插入
+ * {@link REASONING_SEED_INITIAL_EXCHANGES} 组，之后每隔
+ * {@link REASONING_SEED_MESSAGE_STRIDE} 条原始消息再插入一组，最多用完示范列表。
  *
- * 前导段之后若不是用户消息（例如开头就有 developer 工具变更），按原样返回：
- * 这类请求的顺序约束因适配器而异，宁可不插也不改变既有语义。
+ * 插入位置只由原始消息序号决定。历史增长不会移动旧示范，因此已有前缀缓存保持命中；
+ * 同时较近的示范能对抗模型近期长思考的自我强化。工具调用与其结果之间不插入。
+ * 前导段之后若不是用户消息（例如开头就有 developer 工具变更），按原样返回。
  * @param messages - 本次请求的消息。
  * @param provider - 线路 id。
  * @param model - 模型 id。
@@ -146,7 +218,33 @@ export function insertReasoningSeed<M extends SeedMessage>(
   if (messages[index]?.role !== 'user') return messages
   const seed = buildReasoningSeedMessages(provider, model)
   if (seed.length === 0) return messages
-  return [...messages.slice(0, index), ...(seed as unknown as M[]), ...messages.slice(index)]
+  const out: M[] = [...messages.slice(0, index)]
+  const exchanges = REASONING_SEED_EXCHANGES.length
+  let exchange = 0
+  const insertNext = (): void => {
+    if (exchange >= exchanges) return
+    out.push(...(seed.slice(exchange * 2, exchange * 2 + 2) as unknown as M[]))
+    exchange += 1
+  }
+  for (let initial = 0; initial < REASONING_SEED_INITIAL_EXCHANGES; initial += 1) insertNext()
+  let sinceSeed = 0
+  for (; index < messages.length; index += 1) {
+    const message = messages[index]!
+    // 工具结果必须紧跟声明它的助手消息；延后到结果之后再插。
+    if (message.role === 'tool') {
+      out.push(message)
+      continue
+    }
+    sinceSeed += 1
+    if (sinceSeed >= REASONING_SEED_MESSAGE_STRIDE) {
+      insertNext()
+      sinceSeed = 0
+    }
+    out.push(message)
+  }
+  // 尾部是工具结果时，允许把下一组放在它后面；否则保持尾部原样。
+  if (sinceSeed >= REASONING_SEED_MESSAGE_STRIDE && messages.at(-1)?.role === 'tool') insertNext()
+  return out
 }
 
 /** 插件配置中实验开关的 volatile 字段形状。 */

@@ -3,6 +3,7 @@ import type { GenerateOptions, Message } from '../../src/host/common/llm-compat.
 import {
   REASONING_SEED_EXCHANGES,
   REASONING_SEED_ID_PREFIX,
+  REASONING_SEED_INITIAL_EXCHANGES,
   buildReasoningSeedMessages,
   insertReasoningSeed,
   installDeepSeekV41FlashReasoningSeed,
@@ -115,15 +116,37 @@ describe('reasoning seed gating', () => {
 })
 
 describe('reasoning seed placement', () => {
-  it('goes after the leading system message and before the first user turn', () => {
+  it('front-loads enough examples after the system message and before the first user turn', () => {
     const seeded = insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash')
-    const seedCount = REASONING_SEED_EXCHANGES.length * 2
+    const seedCount = REASONING_SEED_INITIAL_EXCHANGES * 2
     expect(seeded).toHaveLength(2 + seedCount)
     expect(seeded[0]?.role).toBe('system')
     expect(seeded.slice(1, 1 + seedCount).map(message => message.role)).toEqual(
-      REASONING_SEED_EXCHANGES.flatMap(() => ['user', 'assistant']),
+      REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).flatMap(() => ['user', 'assistant']),
     )
     expect(seeded.at(-1)?.content).toEqual([{ type: 'text', text: 'fix the failing test' }])
+  })
+
+  it('keeps earlier seeded prefixes stable as history grows and never splits tool calls from results', () => {
+    const history: SeedMessage[] = [conversation()[0]!]
+    for (let index = 0; index < 8; index += 1) {
+      history.push(
+        { role: 'user', content: [{ type: 'text', text: `request ${index}` }] },
+        { role: 'assistant', content: [{ type: 'tool-call', id: `call-${index}`, name: 'code_run', arguments: '{}' }] },
+        { role: 'tool', content: [{ type: 'text', text: 'ok' }] },
+        { role: 'assistant', content: [{ type: 'text', text: `answer ${index}` }] },
+      )
+    }
+    const longest = insertReasoningSeed(history, 'deepseek-account', 'deepseek-flash')
+    for (let length = 2; length < history.length; length += 1) {
+      const shorter = insertReasoningSeed(history.slice(0, length), 'deepseek-account', 'deepseek-flash')
+      expect(longest.slice(0, shorter.length)).toEqual(shorter)
+    }
+    for (let index = 1; index < longest.length; index += 1) {
+      if (longest[index]?.role !== 'tool') continue
+      expect(longest[index - 1]?.role).toBe('assistant')
+      expect(longest[index - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).not.toBe(true)
+    }
   })
 
   it('is inserted once and leaves unusual leading shapes alone', () => {
@@ -171,14 +194,14 @@ describe('reasoning seed on real line serializers', () => {
   it('reaches Ark as reasoning_content on the seed assistant turns', () => {
     const body = buildArkChatRequest(seededOptions('volcengine-ark', 'deepseek-v4.1-flash')).body
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
-    expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.map(exchange => exchange.reasoning))
+    expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
     expect(JSON.stringify(assistants.map(message => message.content))).not.toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
   })
 
   function seedReasoningOf(messages: unknown): unknown[] {
     return (messages as Record<string, unknown>[]).filter(message => message.role === 'assistant').map(message => message.reasoning_content)
   }
-  const SEED_REASONING = REASONING_SEED_EXCHANGES.map(exchange => exchange.reasoning)
+  const SEED_REASONING = REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning)
 
   it('reaches OpenCode Zen chat as reasoning_content', () => {
     const entry = {
@@ -241,7 +264,7 @@ describe('reasoning seed on real line serializers', () => {
   it('reaches Qianwen as reasoning_content on the seed assistant turns', () => {
     const body = buildQianwenChatRequest(seededOptions('qianwen-token-plan', 'deepseek-v4.1-flash')).body
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
-    expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.map(exchange => exchange.reasoning))
+    expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
   })
 })
 
@@ -260,7 +283,7 @@ describe('reasoning seed listener', () => {
     const second = request()
     await drain(listener, first)
     await drain(listener, second)
-    expect(first.messages).toHaveLength(2 + REASONING_SEED_EXCHANGES.length * 2)
+    expect(first.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2)
     expect(JSON.stringify(first.messages)).toBe(JSON.stringify(second.messages))
   })
 
@@ -279,7 +302,7 @@ describe('reasoning seed listener', () => {
     // The frozen original stays untouched, and the copy carries the seed.
     expect(options.messages).toBe(before)
     expect(dispatched).toHaveLength(1)
-    expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_EXCHANGES.length * 2)
+    expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2)
   })
 
   it('does not loop when the re-dispatched request already carries the seed', async () => {

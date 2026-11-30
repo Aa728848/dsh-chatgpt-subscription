@@ -758,7 +758,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   deepseekV41FlashOptimization: z.boolean().default(true).volatile()
     .description('启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
-    .description('实验性：让 DeepSeek V4.1 Flash 改用更精简的笔记式思考。部分线路不支持；在会话中途切换会让一次缓存失效。'),
+    .description('实验性：让 DeepSeek V4.1 Flash 改用更精简的笔记式思考。新会话从头开启最稳定；部分线路不支持，中途切换会让一次缓存失效。'),
   openModelsOptimization: z.boolean().default(true).volatile()
     .description('启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型）。'),
   cacheWarmup: z.boolean().default(true).volatile()
