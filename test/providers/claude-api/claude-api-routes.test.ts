@@ -166,7 +166,9 @@ describe('Claude API HTTP routes', () => {
     expect(f.catalog.snapshot().live).toBe(true)
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
-    const slow = new Promise<Response>(resolve => { setTimeout(() => { resolve(Response.json(LISTING)); release() }, 20) })
+    // Released explicitly: a millisecond budget would race the handler on a slow
+    // runner and turn a fixed behaviour into a flaky assertion.
+    const slow = gate.then(() => Response.json(LISTING))
     ;(f.fetchFn as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL) => {
       f.urls.push(String(input))
       return String(input).startsWith('https://gw.example') ? slow : Response.json(LISTING)
@@ -188,9 +190,7 @@ describe('Claude API HTTP routes', () => {
     let listingDone = false
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
-    const slow = new Promise<Response>(resolve => {
-      setTimeout(() => { listingDone = true; resolve(Response.json(LISTING)); release() }, 150)
-    })
+    const slow = gate.then(() => { listingDone = true; return Response.json(LISTING) })
     ;(f.fetchFn as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => slow)
     const response = await f.invoke('GET', '/status')
     expect(response.status).toBe(200)
@@ -198,6 +198,7 @@ describe('Claude API HTTP routes', () => {
     expect(response.json.value.authenticated).toBe(true)
     expect(response.json.value.catalog.state).toBe('idle')
     expect(response.json.value.models.map((model: { id: string }) => model.id)).toEqual(FALLBACK_IDS)
+    release()
     await gate
     f.dispose()
   })
