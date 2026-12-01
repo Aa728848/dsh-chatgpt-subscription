@@ -504,6 +504,14 @@ export class RelayOneAdapter extends LlmAdapter {
       if (error instanceof LlmError && /Codex|ChatGPT/.test(error.message)) {
         throw new LlmError(error.message.replace(/Codex|ChatGPT/g, 'RelayOne'), error.code, { cause: error })
       }
+      // The shared Responses parser keeps an unrecognized wire code as-is, so a
+      // gateway's in-band `upstream_error` arrives here as UPSTREAM_ERROR. It is
+      // the same transient upstream condition this line files as SERVER_ERROR on
+      // an HTTP 5xx; leaving it raw puts it outside retryableCodes and ends the
+      // whole step on the first blip.
+      if (error instanceof LlmError && (error.code === 'UPSTREAM_ERROR' || error.code === 'UPSTREAM')) {
+        throw new LlmError(error.message, 'SERVER_ERROR', { cause: error })
+      }
       throw error
     } finally {
       await response.body?.cancel().catch(() => undefined)

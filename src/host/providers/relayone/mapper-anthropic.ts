@@ -267,7 +267,7 @@ export function feedRelayOneAnthropicPayload(state: RelayOneAnthropicStreamState
       state.tools.set(contentIndex, { index, id, name, arguments: seed })
       return [
         { type: 'block-start', index, blockType: 'tool-call' },
-        { type: 'tool-call-delta', index, id: toToolCallId(id), name: name || undefined, argumentsDelta: seed },
+        { type: 'tool-call-delta', index, id: toToolCallId(id), ...(name === '' ? {} : { name }), argumentsDelta: seed },
       ]
     }
     if (kind === 'thinking' || kind === 'redacted_thinking') {
@@ -300,7 +300,7 @@ export function feedRelayOneAnthropicPayload(state: RelayOneAnthropicStreamState
       const part = relayOneString(delta.partial_json) ?? ''
       if (tool === undefined || part === '') return []
       tool.arguments += part
-      return [{ type: 'tool-call-delta', index: tool.index, id: toToolCallId(tool.id), name: tool.name || undefined, argumentsDelta: part }]
+      return [{ type: 'tool-call-delta', index: tool.index, id: toToolCallId(tool.id), ...(tool.name === '' ? {} : { name: tool.name }), argumentsDelta: part }]
     }
     if (kind === 'thinking_delta') {
       const thinking = state.thinking.get(contentIndex)

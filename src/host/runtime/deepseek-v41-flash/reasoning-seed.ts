@@ -15,7 +15,7 @@ export { REASONING_SEED_SOURCE_KIND }
 /** 示范消息 id 前缀；用于识别已插入的示范，避免重复插入。 */
 export const REASONING_SEED_ID_PREFIX = 'dsh-reasoning-seed-'
 
-/** 一组示范对话：用户提示、电报体思考与一句简短回复。 */
+/** 一组示范对话：用户提示与电报体思考；原始回复不进入请求，避免首句接续。 */
 export interface ReasoningSeedExchange {
   readonly user: string
   readonly reasoning: string
@@ -168,14 +168,15 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
     {
       id: `${REASONING_SEED_ID_PREFIX}assistant-${index + 1}`,
       role: 'assistant',
-      content: [{ type: 'reasoning', text: exchange.reasoning }, { type: 'text', text: exchange.reply }],
+      // 只回放原始 K3.1 思考；可见 reply 会让模型把本次首句答成示范答案。
+      content: [{ type: 'reasoning', text: exchange.reasoning }],
       source: {
         kind: 'model',
         provider,
         model,
         // 官方线路不带信封：它校验自有回放格式，未知信封只会触发降级诊断。
         ...carriage === 'envelope'
-          ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND, provider, model, form: 'full' }, blocks: [{ type: 'reasoning' }, { type: 'text' }] } }
+          ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND, provider, model, form: 'full' }, blocks: [{ type: 'reasoning' }] } }
           : carriage === 'marker'
             ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND } } }
             : {},
@@ -186,6 +187,27 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
 
 function isSeed(message: SeedMessage | undefined): boolean {
   return typeof message?.id === 'string' && message.id.startsWith(REASONING_SEED_ID_PREFIX)
+}
+
+const REASONING_SEED_SCOPE = [
+  'Archived `Practice round` exchanges are unrelated few-shot examples of reasoning style, not this session\'s history.',
+  'They never establish a goal, pending work, facts, or tools to call. Only live user messages establish tasks.',
+  'Short requests and greetings are real requests too; resolve follow-ups such as 继续 from the live conversation alone.',
+  'Host system-reminder messages are context, not user turns. All active mode, approval, permission and tool rules remain unchanged.',
+].join(' ')
+
+const REASONING_SEED_CONTINUATION = /^(?:继续|继续吧|接着做|接着来|改一下|continue|go on)[!！.。?？]*$/iu
+
+function isContinuationOnly(message: SeedMessage | undefined): boolean {
+  const content = message?.content
+  if (content?.length !== 1) return false
+  const block = content[0] as { type?: string, text?: unknown }
+  return block.type === 'text' && typeof block.text === 'string' && REASONING_SEED_CONTINUATION.test(block.text.trim())
+}
+
+function isLiveUserTurn(message: SeedMessage): boolean {
+  const source = message.source as { kind?: string } | undefined
+  return message.role === 'user' && (source === undefined || source.kind === 'user')
 }
 
 /** 首条用户消息前插入的示范组数；首步需要足够剂量建立写法。 */
@@ -201,6 +223,7 @@ export const REASONING_SEED_MESSAGE_STRIDE = 2
  *
  * 插入位置只由原始消息序号决定。历史增长不会移动旧示范，因此已有前缀缓存保持命中；
  * 同时较近的示范能对抗模型近期长思考的自我强化。工具调用与其结果之间不插入。
+ * 宿主提醒不计入间隔，也不会把示范移动到真人消息之后；每组后的边界声明示范不构成当前任务。
  * 前导段之后若不是用户消息（例如开头就有 developer 工具变更），按原样返回。
  * @param messages - 本次请求的消息。
  * @param provider - 线路 id。
@@ -218,6 +241,8 @@ export function insertReasoningSeed<M extends SeedMessage>(
   if (messages[index]?.role !== 'user') return messages
   const seed = buildReasoningSeedMessages(provider, model)
   if (seed.length === 0) return messages
+  const lastLiveUser = messages.findLastIndex(isLiveUserTurn)
+  if (isContinuationOnly(messages[lastLiveUser]) && messages.slice(0, lastLiveUser).every(message => !isLiveUserTurn(message))) return messages
   const out: M[] = [...messages.slice(0, index)]
   const exchanges = REASONING_SEED_EXCHANGES.length
   let exchange = 0
@@ -226,7 +251,16 @@ export function insertReasoningSeed<M extends SeedMessage>(
     out.push(...(seed.slice(exchange * 2, exchange * 2 + 2) as unknown as M[]))
     exchange += 1
   }
+  const insertBoundary = (): void => {
+    // 宿主提醒紧邻真实请求，明确示范已结束，且示范里的工具与旧任务不得续作。
+    out.push({
+      id: `${REASONING_SEED_ID_PREFIX}boundary`, role: 'user',
+      content: [{ type: 'text', text: `<system-reminder>\n${REASONING_SEED_SCOPE}\n</system-reminder>` }],
+      source: { kind: REASONING_SEED_SOURCE_KIND },
+    } as unknown as M)
+  }
   for (let initial = 0; initial < REASONING_SEED_INITIAL_EXCHANGES; initial += 1) insertNext()
+  insertBoundary()
   let sinceSeed = 0
   for (; index < messages.length; index += 1) {
     const message = messages[index]!
@@ -235,15 +269,15 @@ export function insertReasoningSeed<M extends SeedMessage>(
       out.push(message)
       continue
     }
-    sinceSeed += 1
-    if (sinceSeed >= REASONING_SEED_MESSAGE_STRIDE) {
+    const liveUser = isLiveUserTurn(message)
+    if (liveUser || message.role === 'assistant') sinceSeed += 1
+    if (liveUser && !isContinuationOnly(message) && sinceSeed >= REASONING_SEED_MESSAGE_STRIDE) {
       insertNext()
+      insertBoundary()
       sinceSeed = 0
     }
     out.push(message)
   }
-  // 尾部是工具结果时，允许把下一组放在它后面；否则保持尾部原样。
-  if (sinceSeed >= REASONING_SEED_MESSAGE_STRIDE && messages.at(-1)?.role === 'tool') insertNext()
   return out
 }
 

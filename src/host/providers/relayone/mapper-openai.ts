@@ -229,7 +229,7 @@ export function buildRelayOneChatRequest(
       const content = chatContent(message, images, false)
       // new-api keeps `reasoning_content` on chat messages.
       const seedReasoning = chatReasoningReplayText(message, options.provider, options.model)
-      if (content !== '' || toolCalls.length > 0) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
+      if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
       continue
     }
     messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })
@@ -357,7 +357,10 @@ export function feedRelayOneChatPayload(state: RelayOneChatStreamState, payload:
         out.push({ type: 'block-start', index: tool.index, blockType: 'tool-call' })
       }
       tool.arguments += args
-      out.push({ type: 'tool-call-delta', index: tool.index, id: toToolCallId(tool.id), name: tool.name || undefined, argumentsDelta: args })
+      // A chunk carrying an explicit `undefined` property is rejected by DSH's
+      // lossless-JSON stream guard. Step can open a tool call before its name
+      // arrives, so omit the field entirely until there is a name to send.
+      out.push({ type: 'tool-call-delta', index: tool.index, id: toToolCallId(tool.id), ...(tool.name === '' ? {} : { name: tool.name }), argumentsDelta: args })
     })
   }
   const finish = relayOneString(choice.finish_reason)

@@ -198,18 +198,14 @@ function classifyProgress(state: GovernorState, name: string, args: unknown, res
   return true
 }
 
-function formatChars(chars: number): string {
-  return chars >= 1000 ? `${Math.round(chars / 1000)}k` : String(chars)
-}
-
 /** 渲染进展检查通知。 */
 export function renderProgressNotice(input: {
   readonly level: 1 | 2 | 3
   readonly steps: number
-  readonly reasoningChars: number
   readonly interrupted: boolean
 }): string {
-  const header = `${DEEPSEEK_V41_FLASH_PROGRESS_PREFIX} | level=${input.level} | steps=${input.steps} | reasoning~${formatChars(input.reasoningChars)} chars${input.interrupted ? ' | interrupted' : ''}]`
+  // 推理字符数只用于内部分级，不暴露给模型，避免被误读为推理或上下文额度。
+  const header = `${DEEPSEEK_V41_FLASH_PROGRESS_PREFIX} | level=${input.level} | steps=${input.steps}${input.interrupted ? ' | interrupted' : ''}]`
   const lead = input.interrupted
     ? 'Your previous reasoning was stopped because the task has made no progress since the last check. '
     : 'No new evidence, edit, or completed task since the recent steps. '
@@ -334,7 +330,6 @@ export function installDeepSeekV41FlashProgressGovernor(
     const text = renderProgressNotice({
       level: state.level as 1 | 2 | 3,
       steps: state.stepsSinceProgress,
-      reasoningChars: state.reasoningSinceProgress,
       interrupted: false,
     })
     const existing = Array.isArray(decision.messages) ? decision.messages : []
@@ -365,7 +360,7 @@ export function installDeepSeekV41FlashProgressGovernor(
     state.level = level
     state.deliveredLevel = level
     state.noticesThisRequest += 1
-    const text = renderProgressNotice({ level, steps: state.stepsSinceProgress, reasoningChars: state.reasoningSinceProgress, interrupted: true })
+    const text = renderProgressNotice({ level, steps: state.stepsSinceProgress, interrupted: true })
     warn(`DeepSeek V4.1 Flash progress governor stopped no-progress reasoning at level ${level} (cut ${state.cutsThisRequest}/${maxCuts}, session ${sessionId})`)
     agent.cancel?.({ kind: 'hook', reason: 'deepseek-v41-flash-progress-governor' }, { keepInbox: true })
     queueMicrotask(() => {

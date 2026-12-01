@@ -426,7 +426,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
   it('keeps the whole anchor within budget, dropping files before tasks and never the alert or goal', () => {
     const text = renderStateAnchorText({
       step: 12,
-      approxTokens: 400_000,
       reason: 'consecutive-errors',
       goal: 'g'.repeat(120),
       tasks: `3/9 done | NOW: ${'n'.repeat(48)} | NEXT: ${'p'.repeat(48)}`,
@@ -435,6 +434,8 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
       lastErrorTool: 'bash',
     })
     expect(text.length).toBeLessThanOrEqual(640)
+    expect(text).toContain(`${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=12`)
+    expect(text).not.toContain('ctx~')
     expect(text).toContain(`GOAL: ${'g'.repeat(120)}`)
     expect(text).toContain('ALERT: 3 consecutive tool failures (bash)')
     expect(text).toContain('TASKS: 3/9 done')

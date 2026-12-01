@@ -465,6 +465,23 @@ describe('RelayOne adapter protocol integration', () => {
     expect(latestRelayOneCompaction(messages, 'gpt-6-astra', 'key-b')).toBeNull()
     expect(latestRelayOneCompaction(messages, 'gpt-6-other', 'key-a')).toBeNull()
   })
+
+  it('turns an in-band upstream failure into the retryable server class', async () => {
+    const fetchFn = catalogFetch(async () => new Response('data: ' + JSON.stringify({
+      type: 'response.failed',
+      response: { error: { code: 'upstream_error', message: 'Upstream service temporarily unavailable' } },
+    }) + '\n\n'))
+    const stores = fakeStores()
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    await expect(collect(adapter.stream(options('gpt-6-astra')))).rejects.toMatchObject({
+      code: 'SERVER_ERROR',
+      message: 'Upstream service temporarily unavailable',
+    })
+    const policy = adapter.providerRetryPolicy()
+    expect(policy.mode === 'normal' ? policy.retryableCodes : []).toContain('SERVER_ERROR')
+  })
 })
 
 describe('RelayOne catalog manager credential scope', () => {

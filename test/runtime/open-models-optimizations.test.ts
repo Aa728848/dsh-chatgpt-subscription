@@ -350,6 +350,7 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
     expect(watermarkRes.messages).toHaveLength(1)
     expect(watermarkRes.messages?.[0]?.content?.[0]?.text).toContain('model=Kimi-K3.1')
     expect(watermarkRes.messages?.[0]?.content?.[0]?.text).toContain('trigger=watermark')
+    expect(watermarkRes.messages?.[0]?.content?.[0]?.text).not.toContain('ctx~')
 
     // 3) 检索意图分类器必须跳过 `[Open-Model State Anchor]`
     const navAgent = createFakeAgent({

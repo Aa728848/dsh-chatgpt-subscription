@@ -539,8 +539,8 @@ export function buildOpenAIRequest(
       // still drops it for V4.1 Flash (ZDR forwards it); sending it there is harmless.
       const seedReasoning = chatReasoningReplayText(message, options.provider, options.model)
       if (seedReasoning !== null) entry.reasoning_content = seedReasoning
-      // An assistant turn with neither text nor calls carries nothing on this wire.
-      if (content !== '' || toolCalls.length > 0) messages.push(entry)
+      // An assistant turn with neither text, calls nor replayable reasoning carries nothing on this wire.
+      if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push(entry)
       continue
     }
     const content = openAIUserContent(message, images)

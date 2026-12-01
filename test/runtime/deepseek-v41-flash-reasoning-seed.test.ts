@@ -119,12 +119,35 @@ describe('reasoning seed placement', () => {
   it('front-loads enough examples after the system message and before the first user turn', () => {
     const seeded = insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash')
     const seedCount = REASONING_SEED_INITIAL_EXCHANGES * 2
-    expect(seeded).toHaveLength(2 + seedCount)
+    expect(seeded).toHaveLength(2 + seedCount + 1)
     expect(seeded[0]?.role).toBe('system')
     expect(seeded.slice(1, 1 + seedCount).map(message => message.role)).toEqual(
       REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).flatMap(() => ['user', 'assistant']),
     )
     expect(seeded.at(-1)?.content).toEqual([{ type: 'text', text: 'fix the failing test' }])
+  })
+
+  it('keeps short live requests ahead of supplemental seeds and host reminders out of the stride', () => {
+    const reminder = (kind: string): SeedMessage => ({
+      role: 'user', source: { kind }, content: [{ type: 'text', text: '<system-reminder>host context</system-reminder>' }],
+    })
+    const short = (text: string): SeedMessage => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    const history: SeedMessage[] = [conversation()[0]!, short('你好'), ...['agent-instructions', 'runtime-context', 'skill-catalog', 'progress-updates-language'].map(reminder)]
+    const seeded = insertReasoningSeed(history, 'deepseek-account', 'deepseek-flash')
+    expect(seeded.filter(message => /-(?:user|assistant)-/.test(message.id ?? ''))).toHaveLength(REASONING_SEED_INITIAL_EXCHANGES * 2)
+    expect(seeded.filter(message => message.role !== 'system' && !message.id?.startsWith(REASONING_SEED_ID_PREFIX))).toEqual(history.slice(1))
+    expect(seeded.at(-1)).toBe(history.at(-1))
+    expect(JSON.stringify(seeded[seeded.indexOf(history[1]!) - 1]?.content)).toContain('not this session\'s history')
+    expect(REASONING_SEED_EXCHANGES[0]!.user).toContain('Practice round 1')
+
+    const followUp = short('继续')
+    const followed = [...history, { role: 'assistant', content: [{ type: 'text', text: '你好' }] }, followUp, ...history.slice(2)] as SeedMessage[]
+    const next = insertReasoningSeed(followed, 'deepseek-account', 'deepseek-flash')
+    const current = next.indexOf(followUp)
+    expect(next[current - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).not.toBe(true)
+    expect(next.at(-1)).toBe(followed.at(-1))
+    const orphaned = [conversation()[0]!, short('继续'), ...history.slice(2)]
+    expect(insertReasoningSeed(orphaned, 'deepseek-account', 'deepseek-flash')).toBe(orphaned)
   })
 
   it('keeps earlier seeded prefixes stable as history grows and never splits tool calls from results', () => {
@@ -161,8 +184,8 @@ describe('reasoning seed placement', () => {
       expect(message.id?.startsWith(REASONING_SEED_ID_PREFIX)).toBe(true)
       if (message.role !== 'assistant') continue
       const blocks = message.content as { type: string, text: string }[]
-      expect(blocks.map(block => block.type)).toEqual(['reasoning', 'text'])
-      expect(blocks[1]!.text.length).toBeLessThan(blocks[0]!.text.length)
+      expect(blocks.map(block => block.type)).toEqual(['reasoning'])
+      expect(blocks[0]!.text.length).toBeGreaterThan(80)
     }
   })
 
@@ -265,6 +288,7 @@ describe('reasoning seed on real line serializers', () => {
     const body = buildQianwenChatRequest(seededOptions('qianwen-token-plan', 'deepseek-v4.1-flash')).body
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
     expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
+    expect(assistants.map(message => message.content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(() => ''))
   })
 })
 
@@ -283,7 +307,7 @@ describe('reasoning seed listener', () => {
     const second = request()
     await drain(listener, first)
     await drain(listener, second)
-    expect(first.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2)
+    expect(first.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
     expect(JSON.stringify(first.messages)).toBe(JSON.stringify(second.messages))
   })
 
@@ -302,7 +326,7 @@ describe('reasoning seed listener', () => {
     // The frozen original stays untouched, and the copy carries the seed.
     expect(options.messages).toBe(before)
     expect(dispatched).toHaveLength(1)
-    expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2)
+    expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
   })
 
   it('does not loop when the re-dispatched request already carries the seed', async () => {

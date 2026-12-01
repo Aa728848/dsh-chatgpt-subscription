@@ -110,7 +110,7 @@ export function buildOpenCodeGoChatRequest(options: GenerateOptions, images: Res
       const content = chatContent(message, images, false)
       // Go's DeepSeek chat route reads `reasoning_content` (models.dev `interleaved`).
       const seedReasoning = chatReasoningReplayText(message, options.provider, options.model)
-      if (content !== '' || toolCalls.length > 0) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
+      if (content !== '' || toolCalls.length > 0 || seedReasoning !== null) messages.push({ role: 'assistant', content, ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}), ...(seedReasoning === null ? {} : { reasoning_content: seedReasoning }) })
       continue
     }
     messages.push({ role: 'user', content: chatContent(message, images, entry.supportsImages) })

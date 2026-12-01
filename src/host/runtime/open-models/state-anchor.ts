@@ -180,16 +180,10 @@ function recordActiveFile(state: AnchorSessionState, file: string): void {
   }
 }
 
-function formatApproxTokens(tokens: number): string {
-  if (tokens >= 1000) return `${Math.round(tokens / 1000)}k`
-  return String(tokens)
-}
-
 /** 渲染紧凑尾部状态锚文本（保持简短以减少噪声与 token 开销）。 */
 export function renderOpenModelStateAnchorText(input: {
   readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine'>
   readonly step: number
-  readonly approxTokens: number
   readonly reason: 'periodic' | 'watermark' | 'consecutive-errors'
   readonly goal: string
   readonly goalMerged?: boolean | undefined
@@ -199,7 +193,8 @@ export function renderOpenModelStateAnchorText(input: {
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string
 }): string {
-  const header = `${OPEN_MODEL_ANCHOR_PREFIX} | model=${input.profile.label} | step=${input.step} | ctx~${formatApproxTokens(input.approxTokens)} | trigger=${input.reason}]`
+  // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
+  const header = `${OPEN_MODEL_ANCHOR_PREFIX} | model=${input.profile.label} | step=${input.step} | trigger=${input.reason}]`
   const lines = [header]
   if (input.goal.length > 0) lines.push(`${input.goalMerged === true ? 'GOAL (later parts override earlier)' : 'GOAL'}: ${input.goal}`)
   const hasTasks = input.tasks !== undefined && input.tasks.length > 0
@@ -390,7 +385,6 @@ export function installOpenModelStateAnchor(
     const text = renderOpenModelStateAnchorText({
       profile,
       step: state.stepsInTurn,
-      approxTokens,
       reason: trigger,
       goal,
       goalMerged: state.goals.turns[state.goals.turns.length - 1]?.merged === true,

@@ -356,7 +356,6 @@ export type StateAnchorTrigger = 'periodic' | 'watermark' | 'compaction' | 'cons
  */
 export function renderStateAnchorText(input: {
   readonly step: number
-  readonly approxTokens: number
   readonly reason: StateAnchorTrigger
   readonly goal: string
   readonly earlierGoal?: string | undefined
@@ -365,7 +364,8 @@ export function renderStateAnchorText(input: {
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string | undefined
 }): string {
-  const header = `${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=${input.step} | ctx~${formatApproxTokens(input.approxTokens)} | trigger=${input.reason}]`
+  // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
+  const header = `${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=${input.step} | trigger=${input.reason}]`
   const goalLine = input.goal.length > 0 ? `GOAL: ${input.goal}` : undefined
   const toolLabel = input.lastErrorTool ? ` (${input.lastErrorTool})` : ''
   const alertLine = input.reason === 'consecutive-errors'
@@ -620,7 +620,6 @@ export function installDeepSeekV41FlashStateAnchor(
     state.lastAnchoredStep = state.stepsInTurn
     const text = renderStateAnchorText({
       step: state.stepsInTurn,
-      approxTokens,
       reason: trigger,
       goal,
       earlierGoal: earlierGoals(state.goals),
