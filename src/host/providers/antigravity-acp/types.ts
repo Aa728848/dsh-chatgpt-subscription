@@ -171,14 +171,6 @@ const SHIPPED_CONTEXT_WINDOWS: ReadonlyArray<readonly [string, number]> = [
 ]
 
 /**
- * Context window declared to DSH so compaction happens before the server's
- * request budget is exhausted. The model may be able to hold more, but the ACP
- * prompt is cut well before that; declaring the larger number would make DSH
- * wait too long and lose the oldest history at the upstream cut instead.
- */
-export const ACP_DECLARED_CONTEXT_WINDOW = 110_000
-
-/**
  * Window declared for an id the shipped table does not know.
  *
  * Deliberately the small end: a window that is too small compacts earlier than
@@ -233,10 +225,7 @@ export function toResolvedModelInfo(
   observedContextWindow?: number,
 ): LlmResolvedModelInfo {
   const base = toModelInfo(provider, model)
-  const contextWindow = Math.min(
-    observedContextWindow ?? model.contextWindow ?? defaultContextWindow(model.id),
-    ACP_DECLARED_CONTEXT_WINDOW,
-  )
+  const contextWindow = observedContextWindow ?? model.contextWindow ?? defaultContextWindow(model.id)
   return {
     ...base,
     context: { contextWindow },

@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AntigravityAcpAdapter } from '../../../src/host/providers/antigravity-acp/adapter.ts'
 import { AntigravityAcpSettingsStore } from '../../../src/host/providers/antigravity-acp/settings.ts'
-import { ACP_DECLARED_CONTEXT_WINDOW } from '../../../src/host/providers/antigravity-acp/types.ts'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
 
@@ -264,11 +263,11 @@ describe('AntigravityAcpAdapter', () => {
     })
     try {
       const resolved = await harness.adapter.resolveModel('antigravity-acp', 'gemini-4-argon')
-      expect(resolved.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
+      expect(resolved.context).toEqual({ contextWindow: 1_048_576 })
       // An id nothing has ever listed still gets the conservative fallback rather
       // than no capacity at all.
       const unlisted = await harness.adapter.resolveModel('antigravity-acp', 'acme-1')
-      expect(unlisted.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
+      expect(unlisted.context).toEqual({ contextWindow: 131_072 })
     } finally {
       await harness.adapter.dispose()
       harness.dispose()
@@ -282,7 +281,7 @@ describe('AntigravityAcpAdapter', () => {
       // for it in a live turn. The live number is the only capacity the line can
       // measure, so it must win over the shipped table.
       expect((await harness.adapter.resolveModel('antigravity-acp', 'gpt-oss-120b-medium')).context).toEqual({
-        contextWindow: ACP_DECLARED_CONTEXT_WINDOW,
+        contextWindow: 131_072,
       })
       const chunks = await collect(
         harness.adapter.stream(
@@ -295,7 +294,7 @@ describe('AntigravityAcpAdapter', () => {
       expect(chunks.some((chunk) => chunk.type === 'usage')).toBe(true)
       expect(harness.adapter.occupancy()?.size).toBe(262_144)
       expect((await harness.adapter.resolveModel('antigravity-acp', 'gpt-oss-120b-medium')).context).toEqual({
-        contextWindow: ACP_DECLARED_CONTEXT_WINDOW,
+        contextWindow: 262_144,
       })
     } finally {
       await harness.adapter.dispose()
