@@ -14,5 +14,6 @@
 | `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 |
 | `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 |
 | `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE; Imagine Images/Videos | 设备码凭据解析、两种 cached_tokens、订阅头与 conv-id、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 |
+| `sub2api` | 自托管 Base URL + API Key，Host 加密池 | 实时 `/v1/models` 多形状解析 + 账号隔离快照；按账号选原生协议 | Responses / Anthropic Messages / Gemini / Chat SSE；remote-v2 加密压缩 | 缓存读写分计、稳定前缀、账号粘性、401/429 换号、压缩检查点作用域 | 目录三形状、协议检测、四协议 mapper、remote-v2 压缩、回退、账号池与设置卡；未做真实部署调用 |
 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。

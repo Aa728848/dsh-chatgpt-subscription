@@ -37,6 +37,7 @@
 27. [百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`](#27-百炼--阿里云--qwen-cloudtoken-planalibaba-token-plan)
 28. [OpenCode Zen：`opencode-zen`](#28-opencode-zenopencode-zen)
 29. [Grok：`grok`](#29-grokgrok)
+30. [Sub2API：`sub2api`](#30-sub2apisub2api)
 
 ---
 
@@ -72,6 +73,7 @@
 | `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
 | `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
 | `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.6/4.5 | `/grok/api` |
+| `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（按账号协议选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -517,3 +519,13 @@
 - **Imagine**：注册 `grok_imagine_image` 与 `grok_imagine_video` 工具，使用 xAI 官方 `/v1/images/generations`、`/v1/images/edits`、`/v1/videos/generations` 和异步 `/v1/videos/{id}`；受全局 `mediaTools` 控制。
 - **Cookie 与团队额度**：设置页可粘贴 grok.com 的 Cookie 头作为额度回退，Cookie 只进宿主加密存储、不参与推理；团队账号保留 `teamName`，gRPC 返回 `No personal team` 时显示团队额度不可用，不伪造个人数值。
 - **验证边界**：官方常量来自 xai-org/grok-build 源码；设备码/刷新/订阅推理/Imagine/Cookie 计费尚未用真实订阅账号实机验收。详见 [线路设计与证据](grok-line-plan.md)。
+
+## 30. Sub2API：`sub2api`
+
+- **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度。
+- **协议**：账号可选自动识别或显式指定 Responses、Chat、Anthropic Messages、Gemini。自动模式按 `/v1/models` 形状选择；原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
+- **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
+- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；只采用上游显式给出的上下文、输出与图片能力，并按账号持久化快照。
+- **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
+- **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。
+- **验证边界**：目录、四种协议 mapper、remote-v2 压缩、协议回退、账号池和设置卡有离线测试；尚未对真实 Sub2API 部署做线上探测，原生入口是否被某部署的转换层完整支持以实际部署为准。详见 [线路设计与证据](sub2api-line-plan.md)。

@@ -8,6 +8,7 @@ import { codexRemoteCompactionEnabled } from '../../providers/codex-chatgpt/code
 import { kimiCodeModelDef } from '../../providers/kimi-code/model-catalog.ts'
 import { MINIMAX_CODE_MODELS } from '../../providers/minimax-code/model-catalog.ts'
 import { relayOneRemoteCompactionOwns } from '../../providers/relayone/remote-compaction.ts'
+import { sub2ApiRemoteCompactionOwns } from '../../providers/sub2api/remote-compaction.ts'
 
 /** 压缩服务的名字（`ctx.reflect.store` 与 `ctx.get` 都用它）。 */
 export const COMPACTION_SERVICE_NAME = 'compaction'
@@ -17,6 +18,7 @@ export const KIMI_COMPACTION_PROVIDER = 'kimi-code'
 export const MINIMAX_COMPACTION_PROVIDER = 'minimax-code'
 export const CODEX_COMPACTION_PROVIDER = 'codex-chatgpt'
 export const RELAYONE_COMPACTION_PROVIDER = 'relayone'
+export const SUB2API_COMPACTION_PROVIDER = 'sub2api'
 
 /** 判定为 1M 长上下文档位的生效窗口阈值（>= 512K）。 */
 export const KIMI_LONG_CONTEXT_WINDOW_THRESHOLD = 524_288
@@ -457,9 +459,12 @@ export function installCompactionPolicyGuard(
         if (name === 'compactPressure' || (name === 'compactIfNeeded' && args[1] !== 'context-overflow')) {
           const targetProvider = providerFrom(args[0])
           if (codexRemoteCompactionEnabled() && targetProvider === CODEX_COMPACTION_PROVIDER) return null
-          const relayTarget = targetProvider === RELAYONE_COMPACTION_PROVIDER ? relayOneTargetFrom(args[0]) : undefined
-          if (relayTarget !== undefined
-            && relayOneRemoteCompactionOwns(relayTarget.sessionId, relayTarget.model)) return null
+          const nativeTarget = targetProvider === RELAYONE_COMPACTION_PROVIDER || targetProvider === SUB2API_COMPACTION_PROVIDER
+            ? relayOneTargetFrom(args[0]) : undefined
+          if (targetProvider === RELAYONE_COMPACTION_PROVIDER && nativeTarget !== undefined
+            && relayOneRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
+          if (targetProvider === SUB2API_COMPACTION_PROVIDER && nativeTarget !== undefined
+            && sub2ApiRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
         }
         let nextArgs = args
         if (name === 'summarize') {

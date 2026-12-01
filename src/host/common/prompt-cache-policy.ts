@@ -149,6 +149,12 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
     staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
     affinity: true, waitWarmup: false, hint: true,
   }),
+  // Sub2API documents a stable prompt_cache_key and X-Session-Affinity header, but
+  // no client-side TTL or warmup contract. Keep the account-scoped prefix and
+  // affinity; leave TTL/warmup/hint off rather than inventing them.
+  sub2api: policy({
+    ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
+  }),
 })
 
 const OVERRIDE_KEYS = new Set([

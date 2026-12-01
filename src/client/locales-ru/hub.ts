@@ -292,6 +292,7 @@ export const dictionary: Record<LocaleKey, string> = {
   'cardName.claude-api': 'Claude API',
   'cardName.aws-quick': 'AWS Quick',
   'cardName.opencode-go': 'OpenCode Go (подписка)',
+  'cardName.sub2api': 'Sub2API',
   modelChecklistCount: 'Включено {count}/{total}',
   codeRunTitle: 'Код',
   codeRunOutput: 'Вывод',

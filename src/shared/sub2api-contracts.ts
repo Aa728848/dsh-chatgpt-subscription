@@ -1,0 +1,121 @@
+import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-pool-contracts.ts'
+
+/** Public host/client contract for the self-hosted Sub2API gateway line. No API key crosses this boundary. */
+export const SUB2API_PROVIDER_ID = 'sub2api'
+export const SUB2API_PROVIDER_NAME = 'Sub2API'
+export const SUB2API_ROUTE_PREFIX = '/sub2api/api'
+/** Sub2API's documented local default; every deployment can point elsewhere. */
+export const SUB2API_DEFAULT_BASE_URL = 'http://127.0.0.1:8080'
+
+/** How one deployment serves its model group. `auto` resolves from the model listing at save time. */
+export type Sub2ApiProtocol = 'auto' | 'responses' | 'chat' | 'messages' | 'gemini'
+export type Sub2ApiResolvedProtocol = Exclude<Sub2ApiProtocol, 'auto'>
+
+export type Sub2ApiBaseUrlError = 'empty' | 'invalid' | 'scheme' | 'credentials' | 'query'
+export type Sub2ApiBaseUrlResult = { ok: true; value: string } | { ok: false; reason: Sub2ApiBaseUrlError }
+
+/**
+ * Normalize a Sub2API deployment URL to an origin plus optional path prefix.
+ *
+ * Sub2API exposes its OpenAI-compatible gateway under `/v1`, so a user who copies
+ * that base URL is accepted and the trailing `/v1` is dropped: every request this
+ * line builds appends the documented path itself. Plain HTTP is allowed because a
+ * self-hosted LAN deployment is a legitimate setup; credentials, query strings
+ * and fragments are refused because they would silently rewrite the request.
+ */
+export function normalizeSub2ApiBaseUrl(input: unknown): Sub2ApiBaseUrlResult {
+  if (typeof input !== 'string' || input.trim() === '') return { ok: false, reason: 'empty' }
+  let url: URL
+  try { url = new URL(input.trim()) } catch { return { ok: false, reason: 'invalid' } }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, reason: 'scheme' }
+  if (url.username !== '' || url.password !== '') return { ok: false, reason: 'credentials' }
+  if (url.search !== '' || url.hash !== '') return { ok: false, reason: 'query' }
+  let pathname = url.pathname.replace(/\/+$/, '')
+  if (/\/v1$/i.test(pathname)) pathname = pathname.slice(0, -3).replace(/\/+$/, '')
+  return { ok: true, value: url.origin + pathname }
+}
+
+/** Join a normalized deployment URL with one documented gateway path. */
+export function sub2ApiUrl(baseUrl: string, pathname: string): string {
+  return baseUrl.replace(/\/+$/, '') + pathname
+}
+
+/** One model as the settings card renders it. */
+export interface Sub2ApiModelDto {
+  id: string
+  name: string
+  /** One quiet line: context, image support and the serving vendor. */
+  hint: string
+  enabled: boolean
+  contextWindow: number
+  defaultContextWindow: number
+  maxOutputTokens: number
+  supportsImages: boolean
+  vendor: string | null
+}
+
+export interface Sub2ApiCatalogDto {
+  state: 'idle' | 'ready' | 'stale' | 'error'
+  fetchedAt: number | null
+  error: string | null
+  count: number
+}
+
+/** Process-local accounting; cache writes stay separate from cache reads. */
+export interface Sub2ApiCacheStatsDto {
+  requests: number
+  inputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  outputTokens: number
+  lastAt: number | null
+}
+
+/** One pooled key and the deployment it belongs to. Never carries the key. */
+export interface Sub2ApiAccountSummaryDto extends PoolAccountSummaryDto {
+  baseUrl: string
+  /** Effective protocol after auto resolution. */
+  protocol: Sub2ApiResolvedProtocol
+  /** What the user selected; `auto` keeps the detected protocol visible after a save. */
+  protocolMode: Sub2ApiProtocol
+}
+
+export interface Sub2ApiStatusDto {
+  providerId: typeof SUB2API_PROVIDER_ID
+  enabled: boolean
+  authenticated: boolean
+  storagePath: string
+  accounts: Sub2ApiAccountSummaryDto[]
+  activeAccountId?: string
+  rotationStrategy: AccountRotationStrategy
+  models: readonly Sub2ApiModelDto[]
+  contextWindowOverrides: Readonly<Record<string, number>>
+  catalog: Sub2ApiCatalogDto
+  cacheStats: Sub2ApiCacheStatsDto
+  serving: boolean
+  conflict: string | null
+}
+
+export interface Sub2ApiSettingsUpdateDto {
+  enabled?: boolean
+  /** An empty array is an explicit all-off selection; null is not accepted by a patch. */
+  enabledModelIds?: string[]
+  contextWindowOverrides?: Record<string, number | null>
+}
+
+export interface Sub2ApiConnectionDto {
+  connected: boolean
+  latencyMs: number
+  checkedAt: number
+  modelCount: number
+  error?: string
+}
+
+export interface Sub2ApiAccountInputDto {
+  accountId?: string
+  alias?: string
+  baseUrl: string
+  /** Required for a new account; omitted preserves the current key when editing. */
+  apiKey?: string
+  protocol?: Sub2ApiProtocol
+}

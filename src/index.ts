@@ -93,6 +93,12 @@ import { OpenCodeGoCatalogManager, openCodeGoModelOptions } from './host/provide
 import { OpenCodeGoSettingsStore } from './host/providers/opencode-go/token-store.ts'
 import { registerOpenCodeGoRoutes } from './host/providers/opencode-go/routes.ts'
 import { OPENCODE_GO_PROVIDER_ID, OPENCODE_GO_PROVIDER_NAME } from './shared/opencode-go-contracts.ts'
+import { Sub2ApiAdapter } from './host/providers/sub2api/adapter.ts'
+import { Sub2ApiAccountPool } from './host/providers/sub2api/account-pool.ts'
+import { Sub2ApiCatalogManager, sub2ApiModelOptions } from './host/providers/sub2api/model-catalog.ts'
+import { Sub2ApiSettingsStore } from './host/providers/sub2api/token-store.ts'
+import { registerSub2ApiRoutes } from './host/providers/sub2api/routes.ts'
+import { SUB2API_PROVIDER_ID, SUB2API_PROVIDER_NAME } from './shared/sub2api-contracts.ts'
 import { CopilotAdapter } from './host/providers/copilot/adapter.ts'
 import { CopilotAccountPool } from './host/providers/copilot/account-pool.ts'
 import { CopilotCatalogManager } from './host/providers/copilot/catalog-manager.ts'
@@ -1989,6 +1995,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(OPENCODE_GO_PROVIDER_ID), serving: () => openCodeGoClaim.serving(), conflict: () => openCodeGoClaim.conflict(),
     })
 
+    const sub2ApiSettings = new Sub2ApiSettingsStore()
+    const sub2ApiPool = new Sub2ApiAccountPool()
+    const sub2ApiCatalog = new Sub2ApiCatalogManager()
+    const sub2ApiAdapter = new Sub2ApiAdapter(sub2ApiPool, sub2ApiSettings, sub2ApiCatalog, {
+      fetchFn: modelFetch[SUB2API_PROVIDER_ID], attachments: ctx.attachments, accountPool: sub2ApiPool,
+      promptCache: promptCacheOverrides[SUB2API_PROVIDER_ID],
+    })
+    const sub2ApiClaim = claimProviderRoute(ctx, { providerId: SUB2API_PROVIDER_ID, label: SUB2API_PROVIDER_NAME, adapter: sub2ApiAdapter })
+    const disposeSub2ApiRoutes = registerSub2ApiRoutes(ctx, sub2ApiPool, sub2ApiSettings, sub2ApiCatalog, {
+      fetchFn: proxyFetchFor(SUB2API_PROVIDER_ID), serving: () => sub2ApiClaim.serving(), conflict: () => sub2ApiClaim.conflict(),
+    })
+
     // GitHub Copilot: GitHub device-flow sign-in, a pooled subscription account and a
     // session token exchanged per request. The catalog is fetched with that session token
     // and persisted, so a cold start lists models without waiting on the network.
@@ -2769,6 +2787,24 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         },
       },
       {
+        id: 'sub2api', providerId: SUB2API_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, data] = await Promise.all([sub2ApiSettings.read(), sub2ApiPool.read()])
+          const activeId = data.activeAccountId ?? data.accounts.find(account => account.isPrimary)?.id ?? data.accounts[0]?.id
+          if (activeId !== undefined) await sub2ApiCatalog.restore(activeId)
+          const accounts = sub2ApiPool.summariesOf(data)
+          const models = sub2ApiModelOptions(sub2ApiCatalog.snapshot().entries, current)
+          const enabledModels = models.filter(model => model.enabled)
+          const accountHint = accountHintOf(accounts)
+          return {
+            enabled: current.enabled, accountCount: accounts.length, authenticated: accounts.length > 0,
+            enabledModelCount: enabledModels.length, totalModelCount: catalogTotal(models.length),
+            ...(accountHint ? { accountHint } : {}),
+            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
+          }
+        },
+      },
+      {
         id: 'copilot', providerId: COPILOT_PROVIDER_ID, canToggle: true,
         read: async () => {
           const [current, data] = await Promise.all([copilotSettings.read(), copilotPool.read()])
@@ -3027,6 +3063,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       void awsQuickAdapter.dispose().catch(() => undefined)
       disposeOpenCodeGoRoutes()
       openCodeGoClaim.dispose()
+      disposeSub2ApiRoutes()
+      sub2ApiClaim.dispose()
       disposeCopilotRoutes()
       copilotClaim.dispose()
       disposeArkRoutes()
@@ -4007,6 +4045,12 @@ export { OpenCodeGoCatalogManager } from './host/providers/opencode-go/model-cat
 export { OpenCodeGoSettingsStore } from './host/providers/opencode-go/token-store.ts'
 export { registerOpenCodeGoRoutes, getOpenCodeGoWebStatus } from './host/providers/opencode-go/routes.ts'
 export * from './shared/opencode-go-contracts.ts'
+export { Sub2ApiAdapter, classifySub2ApiResponse } from './host/providers/sub2api/adapter.ts'
+export { Sub2ApiAccountPool, parseSub2ApiPoolData, sub2ApiPoolPath } from './host/providers/sub2api/account-pool.ts'
+export { Sub2ApiCatalogManager, parseSub2ApiModelListing, parsePersistedSub2ApiModelEntries } from './host/providers/sub2api/model-catalog.ts'
+export { Sub2ApiSettingsStore, parseSub2ApiSettings } from './host/providers/sub2api/token-store.ts'
+export { registerSub2ApiRoutes, getSub2ApiWebStatus, warmSub2ApiCatalogOnStartup } from './host/providers/sub2api/routes.ts'
+export * from './shared/sub2api-contracts.ts'
 export { CopilotAdapter } from './host/providers/copilot/adapter.ts'
 export { CopilotAccountPool, copilotPoolPath } from './host/providers/copilot/account-pool.ts'
 export { CopilotCatalogManager } from './host/providers/copilot/catalog-manager.ts'

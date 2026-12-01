@@ -74,9 +74,11 @@ import { dictionary as modelChecklistRu } from '../../src/client/locales-ru/mode
 import { dictionaries as openCodeGoDicts, NS_OPENCODE_GO } from '../../src/client/providers/opencode-go/locales.ts'
 import { dictionaries as openCodeZenDicts, NS_ZEN } from '../../src/client/providers/opencode-zen/locales.ts'
 import { dictionaries as grokDicts, NS_GROK } from '../../src/client/providers/grok/locales.ts'
+import { dictionaries as sub2ApiDicts, NS_SUB2API } from '../../src/client/providers/sub2api/locales.ts'
 import { dictionary as openCodeGoRu } from '../../src/client/locales-ru/opencode-go.ts'
 import { dictionary as openCodeZenRu } from '../../src/client/locales-ru/opencode-zen.ts'
 import { dictionary as grokRu } from '../../src/client/locales-ru/grok.ts'
+import { dictionary as sub2ApiRu } from '../../src/client/locales-ru/sub2api.ts'
 import { dictionaries as advisorDicts, NS_ADVISOR } from '../../src/client/features/advisor/locales.ts'
 import { dictionary as advisorRu } from '../../src/client/locales-ru/advisor.ts'
 import { dictionaries as copilotDicts, NS_COPILOT } from '../../src/client/providers/copilot/locales.ts'
@@ -122,6 +124,7 @@ const NAMESPACES = [
   { ns: NS_ATP, zh: alibabaTokenPlanDicts.zh as Record<string, string>, en: alibabaTokenPlanDicts.en as Record<string, string>, ru: alibabaTokenPlanRu },
   { ns: NS_ZEN, zh: openCodeZenDicts.zh as Record<string, string>, en: openCodeZenDicts.en as Record<string, string>, ru: openCodeZenRu },
   { ns: NS_GROK, zh: grokDicts.zh as Record<string, string>, en: grokDicts.en as Record<string, string>, ru: grokRu },
+  { ns: NS_SUB2API, zh: sub2ApiDicts.zh as Record<string, string>, en: sub2ApiDicts.en as Record<string, string>, ru: sub2ApiRu },
 ]
 
 /** `{name}` placeholders in a template, in the order they appear. */

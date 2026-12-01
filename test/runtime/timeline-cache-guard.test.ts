@@ -128,6 +128,7 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'alibaba-token-plan',
       'opencode-zen',
       'grok',
+      'sub2api',
     ])
   })
 })

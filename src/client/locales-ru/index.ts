@@ -36,6 +36,7 @@ import { NS_SESSION_QUOTA } from '../features/session-quota/locales.ts'
 import { NS } from '../providers/codex-chatgpt/locales.ts'
 import { NS_MODEL_CHECKLIST } from '../common/model-checklist-labels.ts'
 import { NS_OPENCODE_GO } from '../providers/opencode-go/locales.ts'
+import { NS_SUB2API } from '../providers/sub2api/locales.ts'
 import { NS_COPILOT } from '../providers/copilot/locales.ts'
 import { NS_ARK } from '../providers/volcengine-ark/locales.ts'
 import { NS_QIANFAN } from '../providers/qianfan-token-plan/locales.ts'
@@ -69,6 +70,7 @@ import { dictionary as compactAfterTurn } from './compact-after-turn.ts'
 import { dictionary as sessionQuota } from './session-quota.ts'
 import { dictionary as modelChecklist } from './model-checklist.ts'
 import { dictionary as openCodeGo } from './opencode-go.ts'
+import { dictionary as sub2Api } from './sub2api.ts'
 import { dictionary as copilot } from './copilot.ts'
 import { dictionary as volcengineArk } from './volcengine-ark.ts'
 import { dictionary as advisor } from './advisor.ts'
@@ -151,6 +153,8 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_ATP, alibabaTokenPlan],
     [NS_ZEN, openCodeZen],
     [NS_GROK, grok],
+    // Sub2API: appended at the end, preserving every earlier registration order.
+    [NS_SUB2API, sub2Api],
   ]
 
   for (const [ns, dictionary] of dictionaries) {

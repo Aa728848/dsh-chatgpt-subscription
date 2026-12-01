@@ -35,6 +35,7 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'alibaba-token-plan',
   'opencode-zen',
   'grok',
+  'sub2api',
 ])
 
 /** 尾部通知的来源 kind（本包自有）。 */

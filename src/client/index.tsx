@@ -111,6 +111,8 @@ import { installAwsQuickStyles } from './providers/aws-quick/styles.ts'
 import { OpenCodeGoComposerQuota } from './providers/opencode-go/OpenCodeGoComposerQuota.tsx'
 import { dictionaries as openCodeGoDicts, NS_OPENCODE_GO, type OpenCodeGoLocaleKey } from './providers/opencode-go/locales.ts'
 import { installOpenCodeGoStyles } from './providers/opencode-go/styles.ts'
+import { dictionaries as sub2ApiDicts, NS_SUB2API, type Sub2ApiLocaleKey } from './providers/sub2api/locales.ts'
+import { installSub2ApiStyles } from './providers/sub2api/styles.ts'
 import { installSubagentSettingsCard } from './features/subagent/index.ts'
 import { installSubagentStyles } from './features/subagent/styles.ts'
 import { dictionaries as subagentDicts, NS_SUBAGENT, type SubagentLocaleKey } from './features/subagent/locales.ts'
@@ -157,6 +159,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-aws-quick': AwsQuickLocaleKey
     'dsh-advisor': AdvisorLocaleKey
     'dsh-opencode-go': OpenCodeGoLocaleKey
+    'dsh-sub2api': Sub2ApiLocaleKey
     'dsh-copilot': CopilotLocaleKey
     'dsh-volcengine-ark': ArkLocaleKey
     'dsh-qianfan-token-plan': QianfanLocaleKey
@@ -286,6 +289,8 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installAwsQuickStyles(); return () => {} }, 'dsh-aws-quick: styles')
   ctx.effect(() => ctx.locale.register(NS_OPENCODE_GO, openCodeGoDicts), 'dsh-opencode-go: dictionaries')
   ctx.effect(() => { installOpenCodeGoStyles(); return () => {} }, 'dsh-opencode-go: styles')
+  ctx.effect(() => ctx.locale.register(NS_SUB2API, sub2ApiDicts), 'dsh-sub2api: dictionaries')
+  ctx.effect(() => { installSub2ApiStyles(); return () => {} }, 'dsh-sub2api: styles')
   ctx.effect(() => ctx.locale.register(NS_COPILOT, copilotDicts), 'dsh-copilot: dictionaries')
   ctx.effect(() => { installCopilotStyles(); return () => {} }, 'dsh-copilot: styles')
   ctx.effect(() => ctx.locale.register(NS_ARK, arkDicts), 'dsh-volcengine-ark: dictionaries')
@@ -791,4 +796,3 @@ function installVideoDocumentPreview(ctx: ClientContext): void {
     locale: NS_MINIMAX_CODE,
   }, MinimaxVideoDocumentBody))
 }
-

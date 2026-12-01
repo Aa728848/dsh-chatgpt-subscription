@@ -60,6 +60,7 @@ export const DIAGNOSTIC_PROVIDERS = [
   'alibaba-token-plan',
   'opencode-zen',
   'grok',
+  'sub2api',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

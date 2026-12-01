@@ -60,6 +60,8 @@ import { TENCENT_TOKENHUB_PROVIDER_NAME, TENCENT_TOKENHUB_ROUTE_PREFIX } from '.
 import { AlibabaTokenPlanSection } from '../providers/alibaba-token-plan/AtpSection.tsx'
 import { ALIBABA_TOKEN_PLAN_PROVIDER_NAME, ALIBABA_TOKEN_PLAN_ROUTE_PREFIX } from '../../shared/alibaba-token-plan-contracts.ts'
 import { OpenCodeZenSection } from '../providers/opencode-zen/OpenCodeZenSection.tsx'
+import { Sub2ApiSection } from '../providers/sub2api/Sub2ApiSection.tsx'
+import { SUB2API_PROVIDER_NAME, SUB2API_ROUTE_PREFIX } from '../../shared/sub2api-contracts.ts'
 import { GrokSection } from '../providers/grok/GrokSection.tsx'
 import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contracts.ts'
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
@@ -360,6 +362,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(OPENCODE_ZEN_ROUTE_PREFIX, { enabled }),
     renderDetail: () => <OpenCodeZenSection />,
+  },
+  {
+    id: 'sub2api',
+    proxyLine: 'sub2api',
+    name: SUB2API_PROVIDER_NAME,
+    category: 'api-key',
+    setEnabled: (enabled) => postLineSettings(SUB2API_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <Sub2ApiSection onModelChange={onModelChange} />,
   },
 ]
 

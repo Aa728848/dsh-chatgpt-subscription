@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **[sub2api] 新增 Sub2API 自托管网关线路**：账号绑定部署地址与 API Key，支持多 Key 轮换、实时模型目录与本地快照；按账号自动或显式选择 Responses、Anthropic Messages、Gemini、Chat 四种入口，并接入稳定前缀、账号粘性、缓存读写分计、并发/诊断/缓存守卫与工具结果保护。
+- **[sub2api] Responses 接入 GPT 服务端压缩**：GPT/Codex 模型走 remote compaction v2，按 Key+部署隔离加密检查点并在下一轮替换旧输入；上游拒绝时回到完整 transcript 并释放本地压缩。原生端点不可用时回退 Chat。设置卡补协议选择与三语文案。
+
 ## 0.99.1 - 2026-12-01
 
 - **[opendesign] 提高不稳定网络下的恢复能力**：短断流与临时网关错误会自动退避重试，代理连接固定使用 HTTP/1.1 以避开 HTTP/2 重置；DeepSeek 历史思考改用网关接受的字段回放。
