@@ -116,6 +116,33 @@ describe('RelayOne settings section', () => {
     expect(switches).toHaveLength(1)
   })
 
+  it('draws the active key quota as a bar inside its card instead of a separate row', async () => {
+    mockFetch(status({
+      accounts: [
+        { id: 'acc_a', alias: '主号', isPrimary: true },
+        { id: 'acc_b', alias: '备号', isPrimary: false },
+      ],
+      activeAccountId: 'acc_a',
+      quota: {
+        state: 'ready', totalGranted: 100_000_000, totalUsed: 42_225_000, totalAvailable: 57_775_000,
+        remainingPercent: 87, quotaPerUnit: 500_000, expiresAt: null, fetchedAt: 1, error: null,
+      },
+    }))
+    await render()
+    // The old line-level row above the pool is gone.
+    expect(container.querySelector('.dshro-quota-row')).toBeNull()
+    const cards = [...container.querySelectorAll<HTMLElement>('.dsha-account-card')]
+    const active = cards.find(card => card.textContent?.includes('主号'))!
+    const inactive = cards.find(card => card.textContent?.includes('备号'))!
+    expect(active.querySelector('.dshro-key-quota')).not.toBeNull()
+    expect(active.textContent).toContain('87% · $115.55')
+    expect(active.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('87')
+    expect((active.querySelector('.dsha-account-quota-fill') as HTMLElement).style.width).toBe('87%')
+    // The line-level snapshot belongs only to the key every request uses.
+    expect(inactive.querySelector('.dshro-key-quota')).toBeNull()
+    expect(container.querySelectorAll('[role="progressbar"]')).toHaveLength(1)
+  })
+
   it('switches the active key through the pool route', async () => {
     const calls = mockFetch(status({
       accounts: [
