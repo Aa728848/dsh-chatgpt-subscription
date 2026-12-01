@@ -97,6 +97,19 @@ describe('provider hub overview styles', () => {
     expect(css).toContain('[data-level=danger]')
   })
 
+  it('dresses the shared quota block and account shell in the Kimi card language', () => {
+    installPoolStyles()
+    const css = sheetText(POOL_SELECTOR)
+    // Every non-Kimi line renders this shared block, so the staff-like head, the
+    // wide meter and the reset note under it must live here rather than only in
+    // the Kimi-specific sheet.
+    expect(css).toContain('.dsha-account-quota-head::after{')
+    expect(ruleBody(css, '.dsha-account-quota-track')).toContain('height:12px')
+    expect(ruleBody(css, '.dsha-account-quota-meta')).toContain('grid-row:3')
+    expect(ruleBody(css, '.dsha-account-card')).toContain('border-radius:14px')
+    expect(css).toContain('.dsha-account-card:hover{')
+  })
+
   it('ships the shared account-pool card skeleton every line depends on', () => {
     // The roster rendered by AccountPoolSection across all providers (list, card,
     // header, identity, title, badges, details, actions) gets its layout from
