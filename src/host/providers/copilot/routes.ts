@@ -17,7 +17,7 @@ import { CopilotLoginManager, idleFlow } from './oauth.ts'
 import { readCopilotAccountFacts } from './session-token.ts'
 import { CopilotSettingsStore } from './token-store.ts'
 import { convergeCopilotSelection, type CopilotCatalogSource, type CopilotModelRecord } from './model-catalog.ts'
-import type { CopilotAccountAction, CopilotAuthResult, CopilotWebStatus } from '../../../shared/copilot-contracts.ts'
+import type { CopilotAccountAction, CopilotWebStatus } from '../../../shared/copilot-contracts.ts'
 import { PROVIDER_ID, PROVIDER_NAME, ROUTE_PREFIX } from './types.ts'
 
 /** The routes this line serves; mirrors the client's route table by hand. */
@@ -168,7 +168,7 @@ export function registerCopilotRoutes(ctx: Context, options: CopilotRouteOptions
           if (method !== 'POST') return sendMethodNotAllowed(response)
           if (!isSameOriginMutation(request)) return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
           login.cancel()
-          return sendJson(response, 200, { ok: true, value: login.status() })
+          return sendJson(response, 200, { ok: true, value: await statusOf() })
         }
         if (path === 'settings') {
           if (method !== 'POST') return sendMethodNotAllowed(response)
@@ -187,9 +187,9 @@ export function registerCopilotRoutes(ctx: Context, options: CopilotRouteOptions
           if (typeof body.contextWindowOverrides === 'object' && body.contextWindowOverrides !== null) {
             patch.contextWindowOverrides = body.contextWindowOverrides
           }
-          const next = await settings.update(patch)
+          await settings.update(patch)
           ctx.emit?.('llm/adapters-updated')
-          return sendJson(response, 200, { ok: true, value: next })
+          return sendJson(response, 200, { ok: true, value: await statusOf() })
         }
         if (path === 'accounts') {
           if (method !== 'POST' && method !== 'DELETE') return sendMethodNotAllowed(response)
@@ -203,8 +203,7 @@ export function registerCopilotRoutes(ctx: Context, options: CopilotRouteOptions
             return sendJson(response, 400, { ok: false, error: 'Unknown account action.' })
           }
           await accountAction(action as CopilotAccountAction, accountId)
-          const result: CopilotAuthResult = { ok: true }
-          return sendJson(response, 200, { ok: true, value: result })
+          return sendJson(response, 200, { ok: true, value: await statusOf() })
         }
         if (path === 'accounts/refresh') {
           if (method !== 'POST') return sendMethodNotAllowed(response)

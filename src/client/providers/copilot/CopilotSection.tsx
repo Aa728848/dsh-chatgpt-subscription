@@ -18,6 +18,8 @@ import {
 import { NS_COPILOT, zh } from './locales.ts'
 
 const api = createLineApi('/copilot/api', 'GitHub Copilot')
+/** Device-flow polling cadence; GitHub's device grant uses a five-second interval. */
+const LOGIN_POLL_MS = 5_000
 
 export interface CopilotSectionProps {
   onModelChange?: () => void
@@ -56,6 +58,34 @@ export function CopilotSection(props: CopilotSectionProps = {}): React.JSX.Eleme
   }, [applyStatus, props.load])
 
   useEffect(() => { void load() }, [load])
+
+  const loginStatus = status?.login.status
+  useEffect(() => {
+    if (loginStatus !== 'pending') return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = async (): Promise<void> => {
+      try {
+        const next = await api.post<CopilotWebStatus['login']>('/login/poll', {})
+        if (disposed) return
+        setError(null)
+        if (next.status === 'pending') {
+          timer = setTimeout(() => void poll(), LOGIN_POLL_MS)
+        } else {
+          await load()
+        }
+      } catch (cause) {
+        if (disposed) return
+        setError(cause instanceof Error ? cause.message : String(cause))
+        timer = setTimeout(() => void poll(), LOGIN_POLL_MS)
+      }
+    }
+    void poll()
+    return () => {
+      disposed = true
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [loginStatus, load])
 
   const commit = useCallback(async (kind: string, action: () => Promise<CopilotWebStatus>, notify = true) => {
     try {
