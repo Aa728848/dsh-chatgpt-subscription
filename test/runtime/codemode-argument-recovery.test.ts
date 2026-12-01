@@ -145,6 +145,80 @@ describe('参数容错：别名与纯文本', () => {
   })
 })
 
+describe('参数容错：直接 Shell 调用', () => {
+  it('win_bash 参数被误发成 code_run 时，自动包成嵌套 Shell 调用', async () => {
+    const catalog = [{
+      name: 'win_bash',
+      description: 'shell',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string' }, workdir: { type: 'string' }, timeoutMs: { type: 'number' } },
+        required: ['command'],
+      },
+    }]
+    const calls: { name: string; args: unknown }[] = []
+    const programs: string[] = []
+    const host = {
+      catalog: () => catalog,
+      runtime: () => ({
+        language: 'typescript',
+        programFormat: 'function-body',
+        async run(request: {
+          program: string
+          bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[]
+        }) {
+          programs.push(request.program)
+          const value = await request.bindings[0]!.functions['win_bash']!({
+            command: 'gh pr view 152 --json title',
+            workdir: 'C:/repo',
+            timeoutMs: 120000,
+          })
+          return { value, logs: [] }
+        },
+      }),
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      async callTool(request: { name: string; args: unknown }) {
+        calls.push({ name: request.name, args: request.args })
+        return { value: { stdout: 'ok', stderr: '', exitCode: 0 } }
+      },
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    const args = {
+      description: 'Read PR details',
+      command: 'gh pr view 152 --json title',
+      workdir: 'C:/repo',
+      timeoutMs: 120000,
+    }
+    const title = (definition as { presentCall?: (value: unknown) => { title?: string } | undefined })
+      .presentCall?.(args)?.title
+    const output = await (definition.execute as (args: unknown, exec: unknown) => Promise<{ result?: unknown }>)(args, {
+      callId: 'outer', signal: new AbortController().signal,
+    })
+    expect(title).toBe('Read PR details')
+    expect(programs).toEqual([
+      'return await tools.win_bash('
+        + JSON.stringify({ command: 'gh pr view 152 --json title', workdir: 'C:/repo', timeoutMs: 120000 }) + ')',
+    ])
+    expect(calls).toEqual([{
+      name: 'win_bash',
+      args: { command: 'gh pr view 152 --json title', workdir: 'C:/repo', timeoutMs: 120000 },
+    }])
+    expect(output.result).toEqual({ stdout: 'ok', stderr: '', exitCode: 0 })
+  })
+
+  it('没有 Shell 工具或混入陌生键时不猜测，仍按原错误拒绝', async () => {
+    await expect(runTransport(
+      { description: 'run it', command: 'echo hi' },
+      { catalog: [{ name: 'read' }] },
+    )).rejects.toThrow(/invalid code: expected a non-empty string/)
+    await expect(runTransport(
+      { description: 'run it', command: 'echo hi', scratch: 'x' },
+      { catalog: [{ name: 'win_bash' }] },
+    )).rejects.toThrow(/invalid code: expected a non-empty string/)
+  })
+})
+
 describe('参数容错：损坏负载', () => {
   it('对象头被 DSML 残留污染时，补读 "code" 并照常执行', async () => {
     // 真实形态（session-b3b7b035 turn3/step15）：网关把对象头切坏，`"code"` 的值仍是完整程序。

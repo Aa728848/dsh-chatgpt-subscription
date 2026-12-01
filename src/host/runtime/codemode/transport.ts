@@ -720,6 +720,15 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       return [...inspection.blocks]
     },
     presentCall(args: unknown) {
+      const directShell = directShellCallOf(args)
+      if (directShell !== undefined) {
+        const command = stringOf(directShell.record['command']) ?? ''
+        return {
+          card: 'generic' as const,
+          title: directShell.description ?? descriptionFromCode(command),
+          kind: 'execute' as const,
+        }
+      }
       // 卡片标题走与执行同一条解析路径：融合参数、别名键、纯程序文本都能显示正确标题。
       try {
         const input = readArguments(args)
@@ -734,7 +743,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       }
     },
     async execute(args: unknown, exec: TransportExecution): Promise<TransportOutput> {
-      const input = readArguments(args)
+      const directShell = directShellCallOf(args)
+      const input = directShell === undefined ? readArguments(args) : readShellArguments(directShell)
       const runtime = host.runtime()
       if (runtime === undefined) {
         throw new CodemodeContextUnavailableError('codemode: no PTC runtime is mounted (ctx.ptcRuntime); the program transport is unavailable')
@@ -751,6 +761,14 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         : undefined
       await host.awaitPredecessors?.(exec.agent, exec.signal)
       const catalog = host.catalog(exec.agent, exec.toolStep ?? exec.toolSet)
+      // 严格匹配到 Shell 外形时才合成程序：仍走完整嵌套执行管线（策略/审批/落盘），
+      // 不直接调用 host.callTool，也不把 command 当程序源码送进求值器。
+      let code = input.code
+      if (directShell !== undefined) {
+        const shell = shellToolOf(catalog)
+        if (shell === undefined) throw missingCodeError(directShell.record, directShell.raw)
+        code = shellProgramFor(shell, directShell.record)
+      }
       const runController = new AbortController()
       const onOuterAbort = (): void => { runController.abort(exec.signal.reason) }
       if (exec.signal.aborted) runController.abort(exec.signal.reason)
@@ -937,7 +955,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           controller: runController,
           signal: nestedSignal,
         }) ?? (() => {})
-        const sanitizedCode = sanitizeReplTopLevelReturn(input.code, runtime.programFormat, runtime.language)
+        const sanitizedCode = sanitizeReplTopLevelReturn(code, runtime.programFormat, runtime.language)
         const attempt = async (): Promise<PtcRunResultLike> => {
           deferredProgramImages.length = 0
           const authority = await host.runAuthority?.(exec.agent, nestedSignal)
@@ -1481,6 +1499,18 @@ const CODE_KEYS: readonly string[] = Object.freeze([
   'code', 'program', 'source', 'script', 'code_run', 'codecode', 'program_source', 'programSource',
 ])
 
+/** 模型把 Shell 工具入参直接发给 `code_run` 时可能出现的键。 */
+const SHELL_ARG_KEYS: ReadonlySet<string> = new Set([
+  'command',
+  'workdir', 'cwd', 'workingDirectory', 'working_directory',
+  'timeoutMs', 'timeout_ms',
+  'run_in_background', 'runInBackground',
+  'description', 'desc', 'summary',
+])
+
+/** 可接住直接 Shell 调用的工具名；顺序即同场竞争时的优先级。 */
+const SHELL_TOOL_NAMES: readonly string[] = Object.freeze(['win_bash', 'bash', 'pwsh'])
+
 /** 模型把「先汇报再执行」写成一次调用时，简报落在 `progress_update` 的那两个键上。 */
 const NARRATION_TITLE_KEY = 'title'
 
@@ -1527,6 +1557,16 @@ interface TransportInput {
   rawJustification?: unknown
   /** 需要补发的进展简报。 */
   narration?: Narration
+}
+
+/** 一次「把 Shell 工具参数误发成 code_run」的入参。 */
+interface DirectShellCall {
+  /** 已解析的参数对象。 */
+  readonly record: Record<string, unknown>
+  /** 从 `description` / `desc` / `summary` 里读到的卡片标题。 */
+  readonly description?: string
+  /** 原始参数的文本形态，只用于拒绝时回显。 */
+  readonly raw: string
 }
 
 /** 一个值是不是普通对象。 */
@@ -1634,6 +1674,79 @@ function missingCodeError(record: Record<string, unknown>, raw: string): Error {
       + (raw.trim().length > 0 ? '; raw: ' + excerpt(raw) : '')
       + '; pass program source in "code")'
   return new CodemodeArgsError('codemode: invalid code: expected a non-empty string' + note)
+}
+
+/**
+ * 认出「Shell 工具参数被直接发进 code_run」的形态。
+ *
+ * 审计（session-4ad29c19 turn 后期，约 37 万 token）：模型连续 11 次把
+ * `description`/`command`/`workdir` 直接发给 `code_run`，即使错误已要求程序源码，
+ * 下一步仍重复同一形状。这里只接受字段集合完全吻合、且可选键类型正确的壳状参数；
+ * 多一个陌生键就交给原来的拒绝路径，绝不把畸形对象猜成命令。
+ *
+ * @param args - 工具收到的原始参数。
+ * @returns 壳状调用；不像时返回 `undefined`。
+ */
+function directShellCallOf(args: unknown): DirectShellCall | undefined {
+  let parsed: ParsedArguments
+  try {
+    parsed = parseArguments(args)
+  } catch {
+    return undefined
+  }
+  const record = parsed.record
+  if (codeOf(record) !== undefined) return undefined
+  if (stringOf(record['command']) === undefined) return undefined
+  const keys = Object.keys(record)
+  if (keys.length === 0 || keys.some((key) => !SHELL_ARG_KEYS.has(key))) return undefined
+  for (const key of ['workdir', 'cwd', 'workingDirectory', 'working_directory']) {
+    if (record[key] !== undefined && typeof record[key] !== 'string') return undefined
+  }
+  for (const key of ['timeoutMs', 'timeout_ms']) {
+    const value = record[key]
+    if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) return undefined
+  }
+  for (const key of ['run_in_background', 'runInBackground']) {
+    if (record[key] !== undefined && typeof record[key] !== 'boolean') return undefined
+  }
+  const description = stringOf(record['description'])?.trim()
+    ?? stringOf(record['desc'])?.trim()
+    ?? stringOf(record['summary'])?.trim()
+  return {
+    record,
+    ...description === undefined ? {} : { description },
+    raw: parsed.raw,
+  }
+}
+
+/** 在工具清单里挑一个能承接 Shell 参数的工具。 */
+function shellToolOf(catalog: readonly CatalogEntry[]): CatalogEntry | undefined {
+  for (const name of SHELL_TOOL_NAMES) {
+    const entry = catalog.find((candidate) => candidate.name === name)
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
+/** 把壳状参数包成一条调用真实 Shell 工具的程序。 */
+function shellProgramFor(entry: CatalogEntry, record: Record<string, unknown>): string {
+  const workdir = record['workdir'] ?? record['cwd'] ?? record['workingDirectory'] ?? record['working_directory']
+  const timeoutMs = record['timeoutMs'] ?? record['timeout_ms']
+  const runInBackground = record['run_in_background'] ?? record['runInBackground']
+  const args: Record<string, unknown> = { command: record['command'] }
+  if (workdir !== undefined) args['workdir'] = workdir
+  if (timeoutMs !== undefined) args['timeoutMs'] = timeoutMs
+  if (runInBackground !== undefined) args['run_in_background'] = runInBackground
+  return 'return await tools.' + entry.name + '(' + JSON.stringify(args) + ')'
+}
+
+/** 把壳状调用读成程序传输的标题（真正源码要等工具清单才能生成）。 */
+function readShellArguments(direct: DirectShellCall): TransportInput {
+  const command = stringOf(direct.record['command']) ?? ''
+  return {
+    code: '',
+    description: direct.description ?? descriptionFromCode(command),
+  }
 }
 
 /** 一段文本像不像程序源码（模型把源码直接发成字符串时判这个）。 */
