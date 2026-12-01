@@ -148,14 +148,15 @@ export class AdvisorSelectionStore {
     // An explicit session/ancestor route always wins. Only a session that has
     // never selected a model follows the most recent user choice, then the
     // configured default, and finally the first model the registry can serve.
-    const selection = route
-      ?? (effectiveEnabled ? userDefault.recentRoute ?? userDefault.route ?? await this.firstAvailableRoute() : userDefault.route)
+    const userRoute = userDefault.recentRoute ?? userDefault.route
+    const catalogRoute = effectiveEnabled && userRoute === null ? await this.firstAvailableRoute() : null
+    const selection = route ?? (effectiveEnabled ? userRoute ?? catalogRoute : userDefault.route)
     return {
       sessionId,
       enabled: effectiveEnabled,
       selection,
       defaultEnabled: userDefault.enabled,
-      defaultSelection: userDefault.recentRoute ?? userDefault.route,
+      defaultSelection: userRoute ?? catalogRoute,
       inherited: enabled === undefined && route === undefined,
       limits: {
         maxTokens: fallback.maxTokens, timeoutMs: fallback.timeoutMs,
