@@ -21,7 +21,7 @@ export const zh = {
   // 账号池卡片与其配额条是共享组件，文案统一由 account-pool-labels 提供，本文件不重复硬编码。
   ...accountPoolZh,
   title: 'Qoder（订阅）',
-  pageDesc: '用 Qoder 订阅接入（全球区 qoder.com / 中国站 qoder.com.cn），管理账号池、套餐额度、缓存用量与模型勾选。区域是凭据的属性，两区凭据互不通用，因此号池里可以同时存在两区账号。',
+  pageDesc: '用 Qoder 订阅接入，管理账号池、额度、缓存与模型。',
   loading: '加载中...',
   /** 折叠区的标题：标题下只留一句，其余原句收在这里（折叠不是删除）。 */
   moreNotes: '更多说明',
@@ -114,7 +114,7 @@ export const zh = {
   invalidCapacity: '无效的容量：{value}',
 
   quotaSection: '额度',
-  quotaDesc: '额度来自 Qoder 的账号额度接口（非公开的个人端点，上游可能改版）。它按账号周期给出个人额度、加购 Credits 与组织资源包三只桶的总量 / 已用 / 剩余。',
+  quotaDesc: '额度来自 Qoder 账号接口；含个人额度、加购 Credits 与组织资源包。',
   quotaBucketPersonal: '个人额度',
   /** 输入框胶囊上的排队提示（后面跟上游给的位置，如「排队中 3」）。 */
   queuePosition: '排队中',
@@ -144,7 +144,7 @@ export const zh = {
   quotaNoUnit: '',
   /** 上游明说额度用尽：它是账号层面的事实，三只桶全是 0 时只有它能说清为什么被拒。 */
   quotaExceeded: '额度已用尽',
-  quotaExceededHint: '上游说这个账号的额度已经用尽，请求会被拒。额度恢复之前发消息会失败：可以等周期重置，或在额度页升级套餐。',
+  quotaExceededHint: '该账号额度已用尽；等周期重置或升级套餐后再试。',
   quotaUpgradeLink: '打开升级页面',
 
   cacheSection: '缓存用量',
@@ -170,7 +170,7 @@ export const en: Record<QoderLocaleKey, string> = {
   modelRowOutput: 'out {cap}',
   ...accountPoolEn,
   title: 'Qoder (Subscription)',
-  pageDesc: 'Connect your Qoder subscription (Global qoder.com / China qoder.com.cn): manage the account pool, plan quota, cache usage and model selection. Region is a property of the credential; the two regions do not accept each other\'s tokens, so the pool may hold accounts from both.',
+  pageDesc: 'Connect a Qoder subscription and manage accounts, quota, cache, and models.',
   loading: 'Loading...',
   moreNotes: 'More notes',
 
@@ -261,7 +261,7 @@ export const en: Record<QoderLocaleKey, string> = {
   invalidCapacity: 'Invalid capacity: {value}',
 
   quotaSection: 'Quota',
-  quotaDesc: 'Quota is read from Qoder\'s account usage endpoint (a non-public personal endpoint; it may change upstream). It reports three buckets per account period: personal quota, add-on Credits, and the organization resource package.',
+  quotaDesc: 'Quota comes from the Qoder account endpoint: personal allowance, credits, and org packs.',
   quotaBucketPersonal: 'Personal quota',
   queuePosition: 'Queued',
   checkinTitle: 'Daily check-in',
@@ -289,7 +289,7 @@ export const en: Record<QoderLocaleKey, string> = {
   quotaErrorLabel: 'Quota read failed',
   quotaNoUnit: '',
   quotaExceeded: 'Quota exhausted',
-  quotaExceededHint: 'Upstream says this account\'s quota is exhausted, so requests get rejected. Sending a message fails until the quota resets: wait for the period to reset, or upgrade the plan on the quota page.',
+  quotaExceededHint: 'This account is out of quota; wait for the reset or upgrade the plan.',
   quotaUpgradeLink: 'Open the upgrade page',
 
   cacheSection: 'Cache usage',

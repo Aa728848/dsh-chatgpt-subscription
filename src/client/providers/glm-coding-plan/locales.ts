@@ -17,13 +17,13 @@ export const zh = {
   // 自行本地化（5 小时 / 1 周 / 1 月），本文件只提供兜底名。
   ...accountPoolZh,
   title: 'GLM（ZCode 账号）',
-  pageDesc: '用 ZCode 账号授权接入 GLM Coding Plan（国区 bigmodel.cn / 国际区 z.ai），管理账号池、套餐额度与模型勾选。两个区域的凭据各自独立，池内可以同时存在两区账号。',
+  pageDesc: 'ZCode 授权接入 GLM Coding Plan，管理账号池、额度与模型。',
   loading: '加载中...',
 
   region: '区域',
   regionCn: '国区（bigmodel.cn）',
   regionIntl: '国际区（z.ai）',
-  regionHint: '下方账号区的全部登录入口都按这里选定的区域发起：「添加账号」按它打开授权页，「导入本机登录态」与「手工粘贴授权码」也落在它那一区。区域是凭据的属性，一区铸造的 Key 会被另一区拒绝，所以两区账号互不串用。',
+  regionHint: '登录与凭据都按所选区域处理，两区账号不能混用。',
 
   authorizing: '授权中…',
 
@@ -94,7 +94,7 @@ export const zh = {
   modelChecklistCount: '{count}/{total}',
 
   contextWindowSection: '模型上下文窗口',
-  contextWindowHint: '默认值来自随包目录（每个模型的真实上下文上限）；可覆盖为自定义容量，该值用于 DSH 的压缩与溢出判断，可输入 1M、512K、200K 等容量。',
+  contextWindowHint: '默认取随包目录上限；可覆盖 DSH 用于压缩和溢出的容量。',
   contextWindowNoneEnabled: '还没有勾选任何模型。在上方勾选后，这里会出现该模型的上下文窗口设置。',
   contextWindowReset: '恢复默认',
   contextWindowResetAll: '全部恢复默认',
@@ -123,19 +123,19 @@ export const zh = {
   quotaAllowancePlan: '付费套餐',
   quotaAllowanceFreeTrial: '免费体验额度',
   quotaAllowanceUnknown: '未判定',
-  quotaAllowanceHint: '登录时探活认定的额度来源。「免费体验额度」指新用户注册后自动获得、首次使用起 5 天内每天 800 万 token 的体验额度。',
+  quotaAllowanceHint: '登录探活认定的额度来源；免费体验为 5 天每天 800 万 token。',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
   ...accountPoolEn,
   title: 'GLM (ZCode account)',
-  pageDesc: 'Sign in with a ZCode account to reach GLM Coding Plan (China bigmodel.cn / International z.ai), and manage the account pool, plan quota and model selection. The two regions hold independent credentials, so a pool can carry accounts from both.',
+  pageDesc: 'Sign in with ZCode for GLM Coding Plan, with account pool, quota, and models.',
   loading: 'Loading...',
 
   region: 'Region',
   regionCn: 'China (bigmodel.cn)',
   regionIntl: 'International (z.ai)',
-  regionHint: 'Every sign-in entry point in the account section below starts on the region chosen here: “Add Account” opens its authorization page there, and “Import the local sign-in” and the manual code paste both land in that region. A region is a property of the credential — a key minted in one region is refused by the other — so the two never share.',
+  regionHint: 'Sign-in and credentials follow the selected region; the two regions never mix.',
 
   authorizing: 'Authorizing…',
 
@@ -204,7 +204,7 @@ export const en: Record<keyof typeof zh, string> = {
   modelChecklistCount: '{count}/{total}',
 
   contextWindowSection: 'Model context windows',
-  contextWindowHint: 'Defaults come from the bundled directory (each model\'s real context cap). Override one with the capacity DSH should use for compaction and overflow decisions; 1M, 512K, 200K and similar are accepted.',
+  contextWindowHint: 'Uses the bundled catalog limit; override the capacity DSH uses for compaction and overflow.',
   contextWindowNoneEnabled: 'No model is checked yet. Check one above and its context window setting appears here.',
   contextWindowReset: 'Restore default',
   contextWindowResetAll: 'Restore all defaults',
@@ -233,7 +233,7 @@ export const en: Record<keyof typeof zh, string> = {
   quotaAllowancePlan: 'Paid plan',
   quotaAllowanceFreeTrial: 'Free trial allowance',
   quotaAllowanceUnknown: 'Undetermined',
-  quotaAllowanceHint: 'The allowance source established by the sign-in probe. \u201cFree trial allowance\u201d means 8M tokens per day for 5 days from first use, granted automatically to new accounts.',
+  quotaAllowanceHint: 'The allowance source found at sign-in; the trial gives 8M tokens daily for 5 days.',
 }
 
 export const dictionaries = {

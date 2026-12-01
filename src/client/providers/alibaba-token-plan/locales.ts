@@ -79,7 +79,7 @@ export const zh = {
   cacheHitRatio: '缓存命中率',
   cacheNoData: '暂无数据',
   explicitCache: '复用固定前缀',
-  explicitCacheHint: '开启后会在请求里标记可复用的固定内容，命中时不再重复计费。套餐端点是否支持尚未实测，因此默认关闭。',
+  explicitCacheHint: '开启后会标记可复用内容；端点支持情况未实测，默认关闭。',
   composerLabel: '套餐用量',
 } as const
 export type AtpLocaleKey = keyof typeof zh
@@ -163,7 +163,7 @@ export const en: Record<AtpLocaleKey, string> = {
   cacheHitRatio: 'Cache hit rate',
   cacheNoData: 'No data yet',
   explicitCache: 'Reuse stable prefixes',
-  explicitCacheHint: 'Marks the repeated leading content so a hit is not paid for twice. The plan endpoint has not been verified to honour it, so this stays off by default.',
+  explicitCacheHint: 'Marks reusable content when enabled; endpoint support is untested, so it is off by default.',
   composerLabel: 'Plan usage',
 }
 
