@@ -1381,6 +1381,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         fetchForLine = proxyManager.createFetch({
           line,
           ...(line === 'kimi-code' ? { headersTimeoutMs: KIMI_CODE_TRANSPORT_HEADERS_TIMEOUT_MS } : {}),
+          // OpenDesign sits behind Cloudflare and is often reached through a
+          // local proxy. Both may reset an h2 stream mid-flight with
+          // NGHTTP2_PROTOCOL_ERROR; HTTP/1.1 is the protocol every hop accepts.
+          ...(line === 'opendesign' ? { allowH2: false } : {}),
         })
         lineProxyFetches.set(line, fetchForLine)
       }

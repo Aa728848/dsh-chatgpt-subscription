@@ -117,6 +117,23 @@ describe('serializeMessages', () => {
     expect(wire[2]).toMatchObject({ role: 'tool', tool_call_id: 'c2' })
   })
 
+  it('replays DeepSeek reasoning in the field the gateway accepts', () => {
+    const body = buildOpenDesignBody(options({
+      model: 'deepseek-v4.1-flash-eco',
+      messages: [
+        { role: 'assistant', content: [
+          { type: 'reasoning', text: 'plan after the tool call' },
+          { type: 'text', text: 'calling' },
+          { type: 'tool-call', id: 'c1', name: 'run', arguments: '{}' },
+        ] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [{ type: 'text', text: 'ok' }] }] },
+      ] as never,
+    }), { maxTokens: 64_000 }, NO_RESOLVED_IMAGES)
+    const assistant = body.messages.find((message) => message.role === 'assistant')!
+    expect(assistant.reasoning_content).toBe('plan after the tool call')
+    expect(assistant).not.toHaveProperty('reasoning')
+  })
+
   it('turns a developer message into the system spelling every gateway accepts', () => {
     const wire = serializeMessages([
       { role: 'developer', content: [{ type: 'text', text: 'rules' }] },

@@ -77,6 +77,18 @@ describe('OpenDesignAdapter', () => {
     expect(await adapter.listModels('opendesign')).toEqual([])
   })
 
+  it('retries a truncated SSE body and an opaque gateway error frame', async () => {
+    const adapter = new OpenDesignAdapter(settings, {
+      fetchFn: (async () => new Response('{}')) as typeof fetch,
+      accountPool: pool,
+    })
+    const policy = adapter.providerRetryPolicy()
+    if (policy.mode !== 'normal') throw new Error('OpenDesign must use the bounded normal retry policy')
+    // Both failures kill one attempt but say nothing about the conversation:
+    // without these entries a short drop ends the whole turn with no retry.
+    expect(policy.retryableCodes).toEqual(expect.arrayContaining(['STREAM_CLOSED', 'UPSTREAM']))
+  })
+
   it('resolves a model with its published window and effort ladder', async () => {
     const adapter = new OpenDesignAdapter(settings, { fetchFn: (async () => new Response('{}')) as typeof fetch, accountPool: pool })
     const resolved = await adapter.resolveModel('opendesign', 'gpt-6-luna')
@@ -299,6 +311,25 @@ describe('OpenDesignAdapter', () => {
     // A transport failure must not mark the account.
     const accounts = await pool.listAccounts()
     expect(accounts[0]!.authStatus).toBeUndefined()
+  })
+
+  it('names an HTTP/2 reset instead of claiming TLS never connected', async () => {
+    await pool.addAccount({ kind: 'api-key', apiKey: 'od_h2' }, 'h2')
+    const fetchFn = (async () => {
+      throw new Error('fetch failed: Stream closed with error code NGHTTP2_PROTOCOL_ERROR')
+    }) as unknown as typeof fetch
+    const adapter = new OpenDesignAdapter(settings, { fetchFn, accountPool: pool })
+    let caught: unknown
+    try {
+      await collect(adapter, options())
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ code: 'TRANSPORT' })
+    const message = (caught as Error).message
+    expect(message).toContain('NGHTTP2_PROTOCOL_ERROR')
+    expect(message).toContain('before response headers')
+    expect(message).not.toContain('never reached the gateway')
   })
 
   it('refuses plainly when the line is disabled', async () => {

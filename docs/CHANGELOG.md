@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **[opendesign] 短断流不再第一次就判死**：SSE 在 `[DONE]` 前关闭（`STREAM_CLOSED`）或 200 响应携带通用网关错误帧（`UPSTREAM`）此前不在重试码表里，一次短断流就结束整轮。现在两类失败进入线路既有的 3 次退避重试；鉴权、额度、模型权益与上下文溢出仍不重试。
+- **[opendesign] 代理下的 HTTP/2 重置改走 HTTP/1.1**：本地代理或 Cloudflare 边缘可能用 `NGHTTP2_PROTOCOL_ERROR` 重置 OpenDesign 的 h2 流。线路现在在建代理连接时固定 HTTP/1.1，避开这类握手/流重置；适配器也把“响应头到达前失败”与“TLS 根本没连上”分开描述，不再误报为未到达网关。
+- **[opendesign] DeepSeek 思考回放改用网关真正接受的字段**：网关把思考流在 `reasoning`，但 DeepSeek 续轮只认 `reasoning_content`（[上游实测 #9618](https://github.com/nexu-io/open-design/issues/9618)）。此前按“看到什么回什么”回传 `reasoning`，工具调用后的计划会丢失；现在 DeepSeek 的历史 assistant 固定回传 `reasoning_content`，其他模型仍按观察到的方言回放。
+
 ## 0.99.0 - 2026-12-01
 
 - **[qianfan-token-plan] 思考强度扩展为五档**：新增 `low` / `medium` / `max`，设置卡可直接选择，中间档和最高档不再被静默丢弃。
