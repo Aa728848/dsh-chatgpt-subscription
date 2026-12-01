@@ -59,9 +59,9 @@ export interface RelayOneCatalogManagerOptions {
 
 async function responseJson(response: Response, apiKey: string): Promise<unknown> {
   const raw = await response.text()
-  if (!response.ok) throw new Error('RelayOne catalog request failed (' + response.status + ')' + (raw ? ': ' + relayOneSafeDetail(raw, apiKey, 500) : '.'))
+  if (!response.ok) throw new Error('MOSBRIDGE catalog request failed (' + response.status + ')' + (raw ? ': ' + relayOneSafeDetail(raw, apiKey, 500) : '.'))
   try { return JSON.parse(raw) as unknown }
-  catch { throw new Error('RelayOne catalog returned malformed JSON.') }
+  catch { throw new Error('MOSBRIDGE catalog returned malformed JSON.') }
 }
 
 /** Live, credential-scoped model catalog with local-first rehydration. */
@@ -201,7 +201,7 @@ export class RelayOneCatalogManager {
         if (modelsResult.status === 'rejected') throw modelsResult.reason
         const listing = await responseJson(modelsResult.value, credentials.apiKey)
         if (typeof listing !== 'object' || listing === null || !Array.isArray((listing as { data?: unknown }).data)) {
-          throw new Error('RelayOne model listing is missing its data array.')
+          throw new Error('MOSBRIDGE model listing is missing its data array.')
         }
         let pricing: unknown = undefined
         if (pricingResult.status === 'fulfilled' && pricingResult.value.ok) {

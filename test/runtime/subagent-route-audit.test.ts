@@ -211,4 +211,15 @@ describe('subagent route audit', () => {
     expect(auditChildRoutes(parent, resolver, ALLOWED).map(v => v.finding.childId)).toEqual(['fork-1', 'spawn-1'])
     expect(auditChildRoutes(parent, resolver, ALLOWED, { allowParentFork: true }).map(v => v.finding.childId)).toEqual(['spawn-1'])
   })
+
+  it('reports every fork child while the fork switch is off, even on an authorized route', () => {
+    const parent = session('p', [{ type: 'subagent/catalog', data: { childId: 'fork-1' } }], {},
+      { config: { provider: 'claude', model: 'claude-sonnet-4-6' } })
+    const forkChild = session('fork-1', [descriptorEvent({ provider: 'fork' })], { parentSession: 'p', origin: 'subagent' })
+    const sessions = registry([parent, forkChild])
+    expect(auditChildRoutes(parent, sessions, ALLOWED)).toEqual([])
+    expect(auditChildRoutes(parent, sessions, ALLOWED, { allowParentFork: true })).toEqual([])
+    expect(auditChildRoutes(parent, sessions, ALLOWED, { allowParentFork: false }).map(v => v.finding.childId))
+      .toEqual(['fork-1'])
+  })
 })

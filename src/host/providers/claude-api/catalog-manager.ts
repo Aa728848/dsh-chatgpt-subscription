@@ -20,7 +20,7 @@ import {
   type ClaudeApiSettingsStore,
 } from './token-store.ts'
 import { CLAUDE_API_CATALOG_TTL_MS, claudeApiSafeDetail } from './types.ts'
-import { ClaudeApiAccountPool } from './account-pool.ts'
+import { ClaudeApiAccountPool, claudeApiPoolFor } from './account-pool.ts'
 
 export interface ClaudeApiCatalogSnapshot {
   entries: readonly ClaudeApiModelEntry[]
@@ -76,7 +76,7 @@ export class ClaudeApiCatalogManager {
     private readonly settingsStore: ClaudeApiSettingsStore,
     options: ClaudeApiCatalogManagerOptions,
   ) {
-    this.pool = store instanceof ClaudeApiAccountPool ? store : new ClaudeApiAccountPool({ store, settingsStore })
+    this.pool = claudeApiPoolFor(store, settingsStore)
     this.version = options.version
     this.fetchFn = options.fetchFn ?? fetch
     this.now = options.now ?? Date.now

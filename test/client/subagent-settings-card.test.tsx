@@ -420,4 +420,71 @@ describe('subagent settings card', () => {
     expect(cleared.subagentAllowParentForkByMainModel['kimi-code/kimi-for-coding']).toBeNull()
     controller.dispose()
   })
+
+  it('supports selecting, saving, and clearing the 0.2.3-alpha.3 defaultModel even when allowlist selection is off', async () => {
+    const { controller, face, models } = await renderCard({ enabled: false, allowed: [] })
+    const defaultSelect = () => container.querySelector('[data-dsh-part="subagent-default-model"]') as HTMLSelectElement
+    expect(defaultSelect()).not.toBeNull()
+    expect(defaultSelect().value).toBe('')
+    expect(defaultSelect().options[0]!.textContent).toBe(zh.subagentDefaultModelInherit)
+
+    // 选择默认子智能体模型 -> 即使开关关着也能合法保存，并且只发出 defaultModel set 操作
+    await act(async () => { face.selectDefaultModel('kimi-code/kimi-for-coding') })
+    expect(defaultSelect().value).toBe('kimi-code/kimi-for-coding')
+    expect((container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => { (container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).click() })
+    expect(models.writes).toHaveLength(1)
+    expect(models.writes[0]!.ops).toContainEqual({
+      op: 'set',
+      path: ['defaultModel'],
+      value: { provider: 'kimi-code', model: 'kimi-for-coding' },
+    })
+
+    // 切回「与父 Agent 相同」-> 发送 unset defaultModel
+    await act(async () => { face.selectDefaultModel(undefined) })
+    await act(async () => { (container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).click() })
+    expect(models.writes).toHaveLength(2)
+    expect(models.writes[1]!.ops).toContainEqual({ op: 'unset', path: ['defaultModel'] })
+    controller.dispose()
+  })
+
+  it('summarizes each configured main agent and flags a default model outside its list', async () => {
+    const { controller, face } = await renderCard({
+      defaults: [ROUTES[0]!, ROUTES[1]!],
+      overrides: { 'kimi-code/kimi-for-coding': [ROUTES[2]!] },
+    })
+    const chips = () => [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="subagent-chips"] button')]
+    // 全局默认 + 已单独配置的主代理，各带「N 个模型 · 分叉状态」。
+    expect(chips().map(chip => chip.textContent)).toEqual([
+      zh.subagentChipGlobal + zh.subagentChipModels.replace('{count}', '2') + ' · ' + zh.subagentChipForkOff,
+      'Kimi For Coding' + zh.subagentChipModels.replace('{count}', '1') + ' · ' + zh.subagentChipForkOff,
+    ])
+    expect(container.querySelector('[data-dsh-part="subagent-selected-count"]')?.textContent)
+      .toBe(zh.subagentSelectedCount.replace('{count}', '2'))
+
+    // 正在编辑但仍跟随全局的主代理也出现在标签里。
+    await act(async () => { face.setActiveTarget('codex-chatgpt/gpt-5.6-mini') })
+    expect(chips()).toHaveLength(3)
+
+    // 默认模型只在全局列表里：Kimi 的专属列表不含它，界面要点名提醒，对应行带「默认」标记。
+    expect(container.querySelector('[data-dsh-part="subagent-default-uncovered"]')).toBeNull()
+    await act(async () => { face.selectDefaultModel('codex-chatgpt/gpt-5.6-sol') })
+    expect(face.store.getSnapshot().defaultModelUncovered).toEqual(['kimi-code/kimi-for-coding'])
+    expect(container.querySelector('[data-dsh-part="subagent-default-uncovered"]')?.textContent).toContain('Kimi For Coding')
+    await act(async () => { face.setActiveTarget(GLOBAL_TARGET) })
+    const tagged = [...container.querySelectorAll('[data-dsh-part="subagent-model"]')]
+      .filter(row => row.querySelector('.dsh-subagent-model-tag') !== null)
+    expect(tagged).toHaveLength(1)
+    expect(tagged[0]!.textContent).toContain('5.6 Sol')
+    controller.dispose()
+  })
+
+  it('omits defaultModel op on save when defaultModel was never modified (legacy host compatibility)', async () => {
+    const { controller, face, models } = await renderCard({ enabled: true })
+    await act(async () => { face.toggleEnabled() })
+    await act(async () => { (container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).click() })
+    expect(models.writes).toHaveLength(1)
+    expect(models.writes[0]!.ops.some(op => op.path[0] === 'defaultModel')).toBe(false)
+    controller.dispose()
+  })
 })

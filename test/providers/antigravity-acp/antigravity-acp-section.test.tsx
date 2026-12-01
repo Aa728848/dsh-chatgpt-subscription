@@ -68,7 +68,7 @@ describe('AntigravityAcpSection', () => {
     expect(text).toContain('已登录')
   })
 
-  it('offers the built-in-tool policy with the permissive option selected', async () => {
+  it('offers the built-in-tool policy with the strict option selected', async () => {
     await act(async () => root.render(createElement(AntigravityAcpSection, {})))
     const labels = [...container.querySelectorAll('select')]
       .map((select) => select.getAttribute('aria-label'))
@@ -79,10 +79,10 @@ describe('AntigravityAcpSection', () => {
     expect(labels).toContain('工具权限')
     const native = [...container.querySelectorAll('select')]
       .find((select) => select.getAttribute('aria-label') === '自带工具')
-    expect(native?.value).toBe('allow')
+    expect(native?.value).toBe('cancel')
     const text = container.textContent ?? ''
-    expect(text).toContain('记录并继续')
-    expect(text).toContain('立即取消整轮')
+    expect(text).toContain('允许并记录')
+    expect(text).toContain('拒绝该次调用并继续')
   })
 
   it('does not claim a sign-in state it never checked while the line is off', async () => {

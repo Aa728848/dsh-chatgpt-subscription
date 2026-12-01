@@ -38,6 +38,7 @@ import { adoptReasonText, quotaBucketText, regionText, zh, type QoderLocaleKey, 
 import { useQoderSection, type QoderSectionProps } from './useQoderSection.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
+import { QoderCheckin } from './QoderCheckin.tsx'
 
 /** 百分比，最多一位小数；调用方已经排除了非有限值。 */
 function percentText(ratio: number): string {
@@ -593,6 +594,11 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
         {moreNotes(t.moreNotes, [t.quotaDesc])}
       </section>
 
+      <QoderCheckin
+        enabled={status?.checkinEnabled === true}
+        onToggle={(next) => { void actions.setCheckinEnabled(next) }}
+        t={t}
+      />
       <LineProxySection line="qoder" />
 
       {error !== null && (

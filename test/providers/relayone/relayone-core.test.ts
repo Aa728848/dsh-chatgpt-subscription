@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, StreamChunk } from '../../../src/host/common/llm-compat.ts'
 import { NO_RESOLVED_IMAGES } from '../../../src/host/common/request-images.ts'
 import { GPT_ENGINEERING_GUIDANCE, GPT_PROGRESS_GUIDANCE } from '../../../src/host/common/gpt-engineering-guidance.ts'
@@ -110,6 +111,7 @@ describe('RelayOne live catalog and protocol policy', () => {
     { id: 'free/deepseek-v4.1-flash-1017', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'DeepSeek-V4-Pro', contextWindow: 1000000, maxOutputTokens: 393216, supportsImages: false, reasoningEfforts: ['none', 'low', 'high', 'max'] },
     { id: 'glm-5.3-flash', contextWindow: 1048576, maxOutputTokens: 128000, supportsImages: true, reasoningEfforts: ['low', 'high', 'max'] },
+    { id: 'step-5', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { id: 'step-5-preview', contextWindow: 1000000, maxOutputTokens: 64000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] },
     { id: 'swe-2', contextWindow: 128000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: ['medium', 'high', 'max'] },
     { id: 'swe-2-flash', contextWindow: 128000, maxOutputTokens: 8192, supportsImages: false, reasoningEfforts: ['medium', 'high', 'max'] },
@@ -241,7 +243,7 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(body).toMatchObject({ stream_options: { include_usage: true }, tool_choice: 'auto', parallel_tool_calls: true, reasoning_effort: 'low' })
     expect(JSON.stringify(body.tools)).toContain('"function"')
   })
-  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
+  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
     const body = buildRelayOneChatRequest(options({ model, maxTokens: 4096 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
     expect(body.max_tokens).toBe(4096)
     expect(body).not.toHaveProperty('max_completion_tokens')
@@ -283,6 +285,27 @@ describe('RelayOne Chat streaming tools', () => {
     expect(chunks).toContainEqual({ type: 'usage', usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 8, cacheWriteTokens: 2 } })
     expect(finishOf(chunks)).toMatchObject({ type: 'finish', reason: { kind: 'tool-calls' } })
   })
+
+  it('omits an absent tool name so the stream chunk stays lossless JSON', () => {
+    const state = createRelayOneChatStreamState()
+    const first = feedRelayOneChatPayload(state, { choices: [{ delta: { tool_calls: [
+      { index: 0, id: 'step-call', function: { arguments: '{"x":' } },
+    ] }, finish_reason: null }] })
+    const opening = first.find(chunk => chunk.type === 'tool-call-delta')
+    if (opening === undefined) throw new Error('missing opening tool delta')
+    expect(opening).toMatchObject({ type: 'tool-call-delta', index: 0, argumentsDelta: '{"x":' })
+    expect(opening).not.toHaveProperty('name')
+    expect(() => new AssistantStreamAccumulator().push({ time: 1, chunk: opening })).not.toThrow()
+
+    const second = feedRelayOneChatPayload(state, { choices: [{ delta: { tool_calls: [
+      { index: 0, function: { name: 'lookup', arguments: '1}' } },
+    ] }, finish_reason: 'tool_calls' }] })
+    expect(second.find(chunk => chunk.type === 'tool-call-delta')).toMatchObject({ name: 'lookup' })
+    const id = opening?.type === 'tool-call-delta' ? opening.id : undefined
+    expect(id).toBeDefined()
+    expect(closeRelayOneChatStream(state)).toContainEqual({ type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'lookup', arguments: '{"x":1}' } })
+  })
+
   it('refuses malformed tool JSON instead of executing a guessed call', () => {
     const state = createRelayOneChatStreamState()
     feedRelayOneChatPayload(state, { choices: [{ delta: { tool_calls: [{ index: 0, id: 'bad', function: { name: 'bad', arguments: '{broken' } }] }, finish_reason: 'tool_calls' }] })

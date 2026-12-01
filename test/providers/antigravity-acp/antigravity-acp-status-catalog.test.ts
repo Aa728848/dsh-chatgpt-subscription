@@ -32,6 +32,7 @@ function harness(enabledModelIds: string[] | null) {
     },
     resolveBinary: async () => ({ binary: { path: '/usr/local/bin/agy', kind: 'local-cli' as const, version: '1.5.3' } }),
     login: async () => ({ started: true }),
+    logout: async () => ({ ok: true }),
     auth: async () => ({ authenticated: true }),
     usage: () => undefined,
     conflict: () => null,

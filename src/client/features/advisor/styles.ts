@@ -1,11 +1,20 @@
 import { installPluginStyle } from '../../common/plugin-style.ts'
 const CSS = `
-.dshadv-trigger{align-items:center;background:transparent;border:0;border-radius:14px;color:var(--dsw-alias-label-secondary,#b8b8b8);cursor:pointer;display:inline-flex;font:inherit;font-size:13px;gap:0;height:28px;max-width:200px;padding:0 4px;white-space:nowrap}
-.dshadv-trigger:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18));color:var(--dsw-alias-label-primary,#e8e8e8)}
-.dshadv-trigger:disabled{cursor:default;opacity:.5}
+/* One type for the composer's bottom line, shared with the seats beside it:
+   13px at the page's own interface scale, weight 500, the primary ink receded
+   through the skin's footer strength when a skin supplies one. The advisor's
+   two seats are the model seat and the level seat drawn again, so they read
+   from the same numbers rather than a look of their own. */
+.dshadv-trigger,.dshadv-effort-trigger{align-items:center;background:transparent;border:0;border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);cursor:pointer;display:inline-flex;font:inherit;font-family:var(--dsw-font-family,inherit);font-size:calc(13px * var(--dsh-claude-interface-font-scale,1));font-weight:500;gap:0;height:var(--dsh-claude-footer-control-height,28px);letter-spacing:normal;line-height:20px;max-width:200px;opacity:var(--dsh-claude-footer-ink-opacity,1);padding:0 4px;transition:background 120ms ease,color 120ms ease,opacity 120ms ease;white-space:nowrap}
+.dshadv-trigger:hover,.dshadv-effort-trigger:hover{background:var(--dsh-claude-hover-bg,var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18)));color:var(--dsw-alias-label-primary,#e8e8e8);opacity:var(--dsh-claude-footer-ink-hover-opacity,1)}
+.dshadv-trigger:disabled,.dshadv-effort-trigger:disabled{cursor:default;opacity:.5}
 .dshadv-trigger-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dshadv-trigger[data-enabled=true]{color:var(--dsw-alias-brand-primary,#397ee8)}
-.dshadv-effort-trigger{background:transparent;border:0;border-radius:14px;color:var(--dsw-alias-label-secondary,#b8b8b8);cursor:pointer;font:inherit;font-size:13px;height:28px;padding:0 4px;white-space:nowrap}.dshadv-effort-trigger:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18));color:var(--dsw-alias-label-primary,#e8e8e8)}.dshadv-effort-trigger:disabled{cursor:default;opacity:.5}.dshadv-effort-popover{padding:8px 6px 6px}.dshadv-popover{background:var(--dsw-alias-bg-overlay,#242422);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.32);box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;transform-origin:bottom right;z-index:2147482000;animation:dshadv-pop-in 160ms cubic-bezier(.22,.61,.36,1)}@keyframes dshadv-pop-in{from{opacity:0;transform:scale(.96) translateY(4px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.dshadv-effort-fill,.dshadv-effort-knob{transition:none}.dshadv-popover{animation:none}}
+/* Advisor off: the seat keeps its shape and recedes to the secondary ink. */
+.dshadv-trigger[data-enabled=false]{color:var(--dsw-alias-label-secondary,#b8b8b8)}
+/* The level's rung takes the skin's effort ramp on its own trigger, the same
+   two marks the skin writes on the composer's level seat: no skin, no tint. */
+body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigger[data-tint]{--dshadv-seat-ramp:color-mix(in oklch,var(--dsh-claude-effort-low,var(--dsw-alias-brand-primary,#397ee8)),var(--dsh-claude-effort-high,var(--dsw-alias-brand-primary,#397ee8)) calc(var(--dshadv-effort-tint,0)*1%));color:hsl(from var(--dshadv-seat-ramp) calc(h + (359 * clamp(0,(h - 180)*1000,1) - h) * var(--dshadv-effort-tint,0) * 0.0025) s l)}
+.dshadv-effort-popover{padding:8px 6px 6px}.dshadv-skin-effort{display:block}.dshadv-skin-effort [data-disabled]{opacity:.55;pointer-events:none}.dshadv-popover{background:var(--dsw-alias-bg-overlay,#242422);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.32);box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;transform-origin:bottom right;z-index:2147482000;animation:dshadv-pop-in 160ms cubic-bezier(.22,.61,.36,1)}@keyframes dshadv-pop-in{from{opacity:0;transform:scale(.96) translateY(4px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.dshadv-effort-fill,.dshadv-effort-knob{transition:none}.dshadv-popover{animation:none}}
 .dshadv-off-hint{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;margin:10px 12px;text-align:center}.dshadv-popover-head{align-items:center;border-bottom:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));display:flex;flex:none;gap:8px;justify-content:space-between;padding:9px 12px}
 .dshadv-popover-title{color:var(--dsw-alias-label-primary,#e8e8e8);font-size:13px;font-weight:500}
 .dshadv-popover-foot{border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));flex:none;padding:2px 4px 8px}

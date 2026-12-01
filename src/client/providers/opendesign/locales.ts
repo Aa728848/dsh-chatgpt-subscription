@@ -12,7 +12,7 @@ export const zh = {
   noAccounts: '暂无账号。点「登录 OpenDesign 账号」完成浏览器授权，或用「添加 API Key」粘贴控制台签发的 Key。',
 
   title: 'OpenDesign',
-  pageDesc: '接入 OpenDesign 订阅：浏览器授权登录（推荐，可同时读余额）或粘贴 Cloud 控制台的 API Key，即可用订阅额度调用其模型网关。多账号自动轮换。',
+  pageDesc: '用浏览器授权或 API Key 接入 OpenDesign，多账号自动轮换。',
 
   login: '登录 OpenDesign 账号',
   loggingIn: '登录中...',
@@ -53,7 +53,7 @@ export const zh = {
   testSavedKey: '测试',
 
   modelsSection: '模型',
-  modelsHint: '模型目录来自随包内置列表；添加 Key 后自动同步一次该 Key 可见的实时目录，也可手动刷新。未勾选的模型不会出现在模型选择器中。',
+  modelsHint: '目录随包内置；添加 Key 后自动同步，仅勾选模型进入选择器。',
   modelChecklistCount: '已选 {count} / 共 {total} 个模型',
   selectAll: '全选',
   unselectAll: '全不选',
@@ -69,7 +69,7 @@ export const zh = {
   unservedHint: '当前套餐不提供的模型默认隐藏，勾选后会强制显示。',
 
   contextSection: '上下文窗口',
-  contextHint: '官方未公布各模型的上下文窗口：默认按 128k 处理，可在这里按模型修正。留空或保存无效值会提示错误；恢复默认会清掉覆盖值。',
+  contextHint: '官方未公布窗口，默认按 128K；可逐模型覆盖或恢复默认。',
   tokens: 'tokens',
   contextSave: '保存',
   contextOverridden: '已覆盖',
@@ -89,7 +89,7 @@ export const zh = {
 
   limitsSection: '说明',
   usageSection: '套餐与额度',
-  usageHint: '套餐档位和额度来自账号的账单摘要；浏览器授权登录的账号带控制 Key，可直接读，打开本页会自动读一次。粘贴的 API Key 没有控制 Key，请在控制台查看。',
+  usageHint: '浏览器登录可直接读额度；粘贴的 Key 需在控制台查看。',
   usageRefresh: '刷新额度',
   usageRefreshing: '刷新中...',
   usageEmpty: '尚未读取额度。',
@@ -131,7 +131,7 @@ export const en = {
   noAccounts: 'No accounts yet. Click "Add API key" and paste a key created in the OpenDesign Cloud console.',
 
   title: 'OpenDesign',
-  pageDesc: 'Connect an OpenDesign subscription: create an API key in the Cloud console and paste it here to call its model gateway on plan credits. Pooled accounts rotate automatically.',
+  pageDesc: 'Connect OpenDesign by browser sign-in or API key, with automatic account rotation.',
   login: 'Sign in to OpenDesign',
   loggingIn: 'Signing in...',
   loginHint: 'Open the activation page in your browser and confirm the code below; the account joins the pool automatically, with no key to paste.',
@@ -172,7 +172,7 @@ export const en = {
   testSavedKey: 'Test',
 
   modelsSection: 'Models',
-  modelsHint: 'The list starts from the bundled table; adding a key syncs the live catalog that key can see, and a manual refresh syncs it again. Unchecked models do not appear in the model picker.',
+  modelsHint: 'The catalog is bundled; adding a key syncs it, and only checked models reach the picker.',
   modelChecklistCount: '{count} of {total} selected',
   selectAll: 'Select all',
   unselectAll: 'Clear all',
@@ -186,7 +186,7 @@ export const en = {
   unservedHint: 'Models the current plan does not serve stay hidden by default; checking one here forces it to show.',
 
   contextSection: 'Context windows',
-  contextHint: 'The vendor publishes no per-model context windows, so models default to 128k; correct any model here. An invalid value is reported rather than saved; restoring clears the override.',
+  contextHint: 'Upstream publishes no windows, so the default is 128K; override or restore per model.',
   tokens: 'tokens',
   contextSave: 'Save',
   contextOverridden: 'overridden',
@@ -206,7 +206,7 @@ export const en = {
 
   limitsSection: 'Notes',
   usageSection: 'Plan and credits',
-  usageHint: 'The plan tier and credits come from the account\'s billing summary. Browser-signed-in accounts carry a control key and are read here automatically when this page opens; a pasted API key has none — check the console for it.',
+  usageHint: 'Browser sign-in can read usage; keys added by paste must be checked in the console.',
   usageRefresh: 'Refresh plan & credits',
   usageRefreshing: 'Refreshing...',
   usageEmpty: 'No plan or credit reading yet.',

@@ -64,7 +64,7 @@ async function verifyRelayOneKey(apiKey: string): Promise<void> {
     return
   }
   const detail = relayOneSafeDetail(await response.text().catch(() => ''), apiKey, 300)
-  throw new Error('RelayOne 拒绝了这个 API Key（' + response.status + '）' + (detail ? '：' + detail : '。'))
+  throw new Error('MOSBRIDGE 拒绝了这个 API Key（' + response.status + '）' + (detail ? '：' + detail : '。'))
 }
 
 export interface RelayOneRouteOptions {
@@ -205,14 +205,14 @@ export function registerRelayOneRoutes(
    * agree about what a usable key is.
    */
   async function accountAction(body: Record<string, unknown>): Promise<void> {
-    if (pool === null) throw new Error('RelayOne 号池未启用。')
+    if (pool === null) throw new Error('MOSBRIDGE 号池未启用。')
     const action = typeof body.action === 'string' ? body.action as RelayOneAccountAction : undefined
     if (action === undefined || !ACCOUNT_ACTIONS.has(action)) throw new Error('Unsupported account action.')
     const accountId = typeof body.accountId === 'string' && body.accountId.trim() !== '' ? body.accountId.trim() : undefined
     const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
-    if (apiKey !== '' && apiKey.length > 4096) throw new Error('A valid RelayOne API key is required.')
+    if (apiKey !== '' && apiKey.length > 4096) throw new Error('A valid MOSBRIDGE API key is required.')
     if (action === 'add') {
-      if (apiKey === '') throw new Error('A valid RelayOne API key is required.')
+      if (apiKey === '') throw new Error('A valid MOSBRIDGE API key is required.')
       await verifyRelayOneKey(apiKey)
       const alias = typeof body.alias === 'string' && body.alias.trim() !== '' ? body.alias.trim() : undefined
       await pool.addAccount({ apiKey, authenticatedAt: Date.now() }, alias)
@@ -223,7 +223,7 @@ export function registerRelayOneRoutes(
       return
     }
     if (action === 'test') {
-      if (apiKey === '') throw new Error('A valid RelayOne API key is required.')
+      if (apiKey === '') throw new Error('A valid MOSBRIDGE API key is required.')
       await verifyRelayOneKey(apiKey)
       return
     }
@@ -299,7 +299,7 @@ export function registerRelayOneRoutes(
           if (!isSameOriginMutation(request)) return crossOrigin(response)
           const body = await readJson(request)
           const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
-          if (apiKey === '' || apiKey.length > 4096) throw new Error('A valid RelayOne API key is required.')
+          if (apiKey === '' || apiKey.length > 4096) throw new Error('A valid MOSBRIDGE API key is required.')
           // With a pool, this IS "add a key": the old route is what a card built
           // before the pool still calls, and it must not write a second copy of
           // the secret that the rotation then ignores.

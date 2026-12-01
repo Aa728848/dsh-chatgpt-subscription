@@ -115,7 +115,7 @@ export const GLM_CODING_PLAN_RETRY_POLICY_CONFIG: {
 } = {
   mode: 'normal',
   maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
   backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
 }
 
@@ -456,6 +456,7 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
       id: model,
       name: entry.name,
       inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
+      toolUpdate: 'in-history',
       context: { contextWindow: contextWindow > 0 ? contextWindow : entry.defaultContextWindow },
       ...outputReservation(contextWindow > 0 ? contextWindow : entry.defaultContextWindow, entry.defaultMaxTokens),
       // 空梯子 = 该模型不接受 reasoning_effort，这时**不**声明 reasoning 段，

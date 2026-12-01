@@ -47,15 +47,17 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-/** 同一自主回合每隔多少步追加一次周期状态锚。 */
-export const ANCHOR_STEP_INTERVAL = 10
+/** 同一自主回合每隔多少步追加一次周期状态锚（匹配 CSA2 + FP4 890B/tok 压缩后的长链路节奏）。 */
+export const ANCHOR_STEP_INTERVAL = 14
+
+/** 周期状态锚的低上下文静默门槛（低于该值且无未完成待办时跳过周期锚，达到 2× 步数仍兜底）。 */
+export const ANCHOR_MIN_PERIODIC_TOKENS = 64_000
 
 /** 触发上下文水位锚定的估算 token 门槛（对应 CSA2 候选池竞争开始加剧的区间）。 */
 export const ANCHOR_CONTEXT_WATERMARKS: readonly number[] = Object.freeze([
-  180_000,
-  350_000,
-  550_000,
-  750_000,
+  200_000,
+  400_000,
+  650_000,
 ])
 
 /** 连续工具失败达到该次数时，立即注入一次防自反馈重试死循环锚点。 */
@@ -115,6 +117,7 @@ interface ToolExecutionResultLike {
 interface EventHostLike {
   on?(name: string, listener: (...args: never[]) => unknown, options?: unknown): unknown
   off?(name: string, listener: (...args: never[]) => unknown): unknown
+  get?(name: string): unknown
   logger?: { warn?(message: string, ...rest: unknown[]): void }
 }
 
@@ -141,8 +144,10 @@ interface AnchorSessionState {
 export interface StateAnchorOptions {
   /** 活引用读取器；返回 false 时彻底旁路。默认 true。 */
   readonly enabled?: () => boolean
-  /** 可选自定义步数周期（测试用，默认 10）。 */
+  /** 可选自定义步数周期（测试用，默认 14）。 */
   readonly stepInterval?: number
+  /** 可选自定义低上下文周期静默门槛（测试用，默认 64_000；0 表示不静默）。 */
+  readonly minPeriodicTokens?: number
   /** 可选自定义水位表（测试用）。 */
   readonly contextWatermarks?: readonly number[]
   /** 可选自定义连败阈值（测试用，默认 2）。 */
@@ -182,10 +187,9 @@ function createSessionState(): AnchorSessionState {
   }
 }
 
-/** 把 `todo_write` 参数归纳成紧凑进度行：完成数/总数、进行中与下一项。 */
-export function summarizeTodos(args: unknown): string | undefined {
-  if (!isRecord(args) || !Array.isArray(args['todos'])) return undefined
-  const todos = args['todos'].filter(isRecord)
+/** 把原始 `TodoItem[]` 归纳成紧凑进度行：完成数/总数、进行中与下一项。 */
+export function summarizeTodoItems(rawTodos: readonly unknown[]): string {
+  const todos = rawTodos.filter(isRecord)
   if (todos.length === 0) return ''
   const label = (todo: Record<string, unknown>): string => {
     const text = typeof todo['content'] === 'string' ? todo['content'].replace(/\s+/g, ' ').trim() : ''
@@ -198,6 +202,71 @@ export function summarizeTodos(args: unknown): string | undefined {
   if (now !== undefined && label(now).length > 0) parts.push(`NOW: ${label(now)}`)
   if (pending !== undefined && label(pending).length > 0) parts.push(`NEXT: ${label(pending)}`)
   return parts.join(' | ')
+}
+
+/** 把 `todo_write` 参数归纳成紧凑进度行：完成数/总数、进行中与下一项。 */
+export function summarizeTodos(args: unknown): string | undefined {
+  if (!isRecord(args) || !Array.isArray(args['todos'])) return undefined
+  return summarizeTodoItems(args['todos'])
+}
+
+/**
+ * 从持久化会话投影（优先 `todos`，次选 DSH 0.2.3-alpha.3+ `todoReminder.unfinishedTodos`）
+ * 或历史 `todo/write` 事件读取当前紧凑任务进度。
+ *
+ * 解决会话冷恢复与跨回合未完成待办无法从进程内内存恢复的问题；无投影且无 `todo/write`
+ * 事件时返回 `undefined`，让调用方保留内存态（向后兼容老代宿主与精简单测）。
+ */
+export function readSessionTaskLine(ctx: unknown, agent: unknown): string | undefined {
+  if (!isRecord(agent) || !isRecord(agent['session'])) return undefined
+  const session = agent['session']
+  if (isRecord(ctx) && typeof ctx['get'] === 'function') {
+    let projections: unknown
+    try {
+      projections = (ctx['get'] as (name: string) => unknown).call(ctx, 'sessionProjections')
+    } catch {
+      projections = undefined
+    }
+    if (isRecord(projections) && typeof projections['stateOf'] === 'function') {
+      const stateOf = projections['stateOf'] as (target: unknown, key: string) => unknown
+      try {
+        const currentTodos = stateOf.call(projections, session, 'todos')
+        if (Array.isArray(currentTodos)) return summarizeTodoItems(currentTodos)
+      } catch {
+        // 未注册 `todos` 投影时静默回退。
+      }
+      try {
+        const reminder = stateOf.call(projections, session, 'todoReminder')
+        if (isRecord(reminder) && Array.isArray(reminder['unfinishedTodos']) && reminder['unfinishedTodos'].length > 0) {
+          return summarizeTodoItems(reminder['unfinishedTodos'])
+        }
+      } catch {
+        // 老代宿主没有 `todoReminder` 投影时静默回退。
+      }
+    }
+  }
+  const sessionLike = session as { events?: readonly SessionEventLike[]; snapshotEvents?: () => readonly SessionEventLike[] }
+  let events: readonly SessionEventLike[] | undefined
+  if (Array.isArray(sessionLike.events)) {
+    events = sessionLike.events
+  } else if (typeof sessionLike.snapshotEvents === 'function') {
+    try {
+      const snap = sessionLike.snapshotEvents()
+      if (Array.isArray(snap)) events = snap
+    } catch {
+      events = undefined
+    }
+  }
+  if (events !== undefined) {
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event?.type !== 'todo/write') continue
+      if (isRecord(event.data) && Array.isArray(event.data['todos'])) {
+        return summarizeTodoItems(event.data['todos'])
+      }
+    }
+  }
+  return undefined
 }
 
 function shortFileLabel(rawPath: string): string {
@@ -287,7 +356,6 @@ export type StateAnchorTrigger = 'periodic' | 'watermark' | 'compaction' | 'cons
  */
 export function renderStateAnchorText(input: {
   readonly step: number
-  readonly approxTokens: number
   readonly reason: StateAnchorTrigger
   readonly goal: string
   readonly earlierGoal?: string | undefined
@@ -296,7 +364,8 @@ export function renderStateAnchorText(input: {
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string | undefined
 }): string {
-  const header = `${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=${input.step} | ctx~${formatApproxTokens(input.approxTokens)} | trigger=${input.reason}]`
+  // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
+  const header = `${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=${input.step} | trigger=${input.reason}]`
   const goalLine = input.goal.length > 0 ? `GOAL: ${input.goal}` : undefined
   const toolLabel = input.lastErrorTool ? ` (${input.lastErrorTool})` : ''
   const alertLine = input.reason === 'consecutive-errors'
@@ -397,6 +466,7 @@ export function installDeepSeekV41FlashStateAnchor(
 ): () => void {
   const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
   const stepInterval = Math.max(1, options.stepInterval ?? ANCHOR_STEP_INTERVAL)
+  const minPeriodicTokens = Math.max(0, options.minPeriodicTokens ?? ANCHOR_MIN_PERIODIC_TOKENS)
   const watermarks = options.contextWatermarks ?? ANCHOR_CONTEXT_WATERMARKS
   const errorThreshold = Math.max(1, options.consecutiveErrorThreshold ?? ANCHOR_CONSECUTIVE_ERROR_THRESHOLD)
   const estimateTokens = options.estimateContextTokens ?? defaultEstimateContextTokens
@@ -502,12 +572,22 @@ export function installDeepSeekV41FlashStateAnchor(
       if (events !== undefined) recoverGoalFromEvents(state.goals, events, currentTurn)
     }
 
-    // 3. 检查三大克制触发条件（优先级：连败防卡死 > 水位首次跨越 > 步数周期）。
+    // 先同步持久化 todo 投影，供低上下文周期门控与锚点正文共用。
+    const projectedTasks = readSessionTaskLine(host, payload?.agent)
+    if (projectedTasks !== undefined) state.taskLine = projectedTasks
+    const hasOpenTasks = state.taskLine.length > 0 && !/^\d+\/\d+\s+done$/.test(state.taskLine)
+
+    // 3. 检查三大克制触发条件（优先级：连败防卡死 > 压缩恢复 > 水位首次跨越 > 步数周期）。
     let trigger: StateAnchorTrigger | undefined
     let nextWatermarkIndex = state.crossedWatermarkIndex
     for (let i = state.crossedWatermarkIndex + 1; i < watermarks.length; i += 1) {
       if (approxTokens >= watermarks[i]!) nextWatermarkIndex = i
     }
+
+    const stepsSinceAnchor = state.stepsInTurn - state.lastAnchoredStep
+    const periodicEligible = approxTokens >= minPeriodicTokens
+      || hasOpenTasks
+      || stepsSinceAnchor >= stepInterval * 2
 
     if (state.errorAnchorPending && state.consecutiveToolErrors >= errorThreshold) {
       trigger = 'consecutive-errors'
@@ -521,7 +601,8 @@ export function installDeepSeekV41FlashStateAnchor(
       state.crossedWatermarkIndex = nextWatermarkIndex
     } else if (
       state.stepsInTurn >= stepInterval
-      && state.stepsInTurn - state.lastAnchoredStep >= stepInterval
+      && stepsSinceAnchor >= stepInterval
+      && periodicEligible
     ) {
       trigger = 'periodic'
     }
@@ -539,7 +620,6 @@ export function installDeepSeekV41FlashStateAnchor(
     state.lastAnchoredStep = state.stepsInTurn
     const text = renderStateAnchorText({
       step: state.stepsInTurn,
-      approxTokens,
       reason: trigger,
       goal,
       earlierGoal: earlierGoals(state.goals),

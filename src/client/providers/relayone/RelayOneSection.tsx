@@ -3,20 +3,47 @@ import {
   RELAYONE_REASONING_EFFORTS,
   isRelayOneReasoningEffort,
   type RelayOneReasoningEffort,
+  type RelayOneQuotaDto,
 } from '../../../shared/relayone-contracts.ts'
 import { AccountPoolSection } from '../../common/AccountPoolSection.tsx'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
 import { ContextWindowEditor } from '../../common/ContextWindowEditor.tsx'
+import { quotaLevel } from '../../common/ComposerQuotaBadge.tsx'
 import { formatCapacity } from '../../common/format.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
 import { useLineDict } from '../../common/line-locale.ts'
 import { NS_RELAYONE, zh, type RelayOneLocaleKey } from './locales.ts'
 import { useRelayOneSection, type RelayOneSectionProps } from './useRelayOneSection.ts'
-import { relayOneQuotaAccountText } from './quota-format.ts'
+import { relayOneQuotaAccountText, relayOneQuotaIsUnlimited } from './quota-format.ts'
 
 const EFFORT_KEYS: Record<RelayOneReasoningEffort, RelayOneLocaleKey> = {
   none: 'effortNone', minimal: 'effortMinimal', low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax',
 }
+
+/** The active key's quota, drawn in the same card language as every other line. */
+function RelayOneKeyQuota({ quota, labels }: { quota: RelayOneQuotaDto; labels: typeof zh }): React.JSX.Element | null {
+  const text = relayOneQuotaAccountText(quota)
+  if (text === null) return null
+  const unlimited = relayOneQuotaIsUnlimited(quota)
+  const remaining = quota.remainingPercent === null ? null : Math.max(0, Math.min(100, quota.remainingPercent))
+  const level = quotaLevel(remaining ?? 100)
+  const stale = quota.state === 'stale'
+  return <div className="dsha-account-quota dshro-key-quota" title={quota.error ?? undefined}>
+    <div className="dsha-account-quota-head">
+      <span>{labels.quotaLabel}</span>
+      {stale && <em>{labels.quotaStale}</em>}
+    </div>
+    <div className="dsha-account-quota-row" data-level={level}>
+      <span className="dsha-account-quota-name">{labels.quotaAvailable}</span>
+      {remaining !== null && <span className="dsha-account-quota-track" role="progressbar" aria-label={labels.quotaLabel + ': ' + text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-valuetext={text}>
+        <i className="dsha-account-quota-fill" style={{ width: `${remaining}%` }} />
+      </span>}
+      <span className="dsha-account-quota-value">{text}</span>
+      {unlimited && <span className="dsha-account-quota-meta">{labels.quotaUnlimited}</span>}
+    </div>
+  </div>
+}
+
 export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Element {
   const t = useLineDict(NS_RELAYONE, zh)
   const view = useRelayOneSection(props)
@@ -28,31 +55,20 @@ export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Ele
   const videos = media.filter(model => model.kind === 'video')
   const enabledModels = models.filter(model => model.enabled)
   return <div className="dsha-page dshro-page" data-provider="relayone">
-    <section className="dsha-group dshro-account">
-      <div className="dsha-grouphead"><h3>{t.title}</h3><div className="dsha-actions">
-        <button className="dsha-btn" disabled={busy !== null || !status?.authenticated} onClick={() => void view.testConnection()}>{busy === 'connection' ? t.testingConnection : t.testConnection}</button>
-        {status?.authenticated && <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.removeKey()}>{busy === 'remove-key' ? t.removingKey : t.removeKey}</button>}
-      </div></div>
-      <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.enabled}</strong></div><input type="checkbox" aria-label={t.enabled} checked={status?.enabled !== false} disabled={busy !== null} onChange={event => void view.update({ enabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
-      {status?.authenticated && status.quota !== undefined && status.quota.state !== 'idle' && <div className="dsha-row dshro-quota-row" title={status.quota.error ?? undefined}><span className="dsha-label">{t.quotaLabel}</span><span className="dsha-value">{relayOneQuotaAccountText(status.quota) ?? '—'}</span></div>}
-      <p className="dsha-muted">{status?.serving === false && status.conflict ? t.routeConflict.replace('{detail}', status.conflict) : t.routeOwned}</p>
-      {view.connection !== null && <p className={view.connection.connected ? 'dsha-muted' : 'dsha-notice'}>{view.connection.connected
-        ? t.connectionOk + ' · ' + t.latency.replace('{ms}', String(view.connection.latencyMs)) + ' · ' + t.modelCount.replace('{count}', String(view.connection.modelCount))
-        : t.connectionFailed + ': ' + (view.connection.error ?? '—')}</p>}
-
-      {/* The shared account card every pooled line renders. The extra children
-          are this line's own: the paste-a-key form that feeds the rotation, and
-          the encrypted-storage sentence the pool path replaces. */}
+    <div className="dshro-account">
       <AccountPoolSection
         accounts={status?.accounts ?? []}
         activeAccountId={status?.activeAccountId}
         rotationStrategy={status?.rotationStrategy ?? 'sequential'}
         labels={t}
+        description={t.pageDesc}
         busy={busy}
         onLogin={() => undefined}
         renderLoginActions={() => (
-          <span className="dsha-muted">{status?.authenticated ? t.keyConfigured : t.keyMissing}</span>
+          <div className="dsha-actions">
+            <button className="dsha-btn" disabled={busy !== null || !status?.authenticated} onClick={() => void view.testConnection()}>{busy === 'connection' ? t.testingConnection : t.testConnection}</button>
+            {status?.authenticated && <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.removeKey()}>{busy === 'remove-key' ? t.removingKey : t.removeKey}</button>}
+          </div>
         )}
         onSetPrimary={id => void view.accountAction('set-primary', 'set-primary', { accountId: id })}
         onDelete={id => void view.accountAction('delete', 'delete', { accountId: id })}
@@ -60,6 +76,12 @@ export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Ele
         onSetStrategy={() => undefined}
         showStrategy={false}
         omitDetails={['email', 'expires']}
+        renderQuota={account => {
+          const quota = status?.quota
+          const activeId = status?.activeAccountId ?? status?.accounts.find(candidate => candidate.isPrimary)?.id
+          if (account.id !== activeId || quota === undefined) return null
+          return <RelayOneKeyQuota quota={quota} labels={t} />
+        }}
         renderAccountActions={account => (
           // Switching keys is the feature: this line never rotates on its own,
           // so the chosen key is what every request uses until it is changed.
@@ -74,14 +96,19 @@ export function RelayOneSection(props: RelayOneSectionProps = {}): React.JSX.Ele
           )
         )}
       >
+        <p className="dsha-muted">{status?.authenticated ? t.keyConfigured : t.keyMissing}</p>
         <div className="dshro-key-row">
           <input className="dsha-select" type="password" autoComplete="off" aria-label={t.keySection} placeholder={t.keyPlaceholder} value={view.keyValue} disabled={busy !== null} onChange={event => view.setKeyValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') void view.saveKey() }} />
           <button className="dsha-btn" disabled={busy !== null || view.keyValue.trim() === ''} onClick={() => void view.testKey()}>{busy === 'test-key' ? t.testingConnection : t.testConnection}</button>
           <button className="dsha-btn dsha-btn-primary" disabled={busy !== null || view.keyValue.trim() === ''} onClick={() => void view.saveKey()}>{busy === 'key' ? t.savingKey : t.saveKey}</button>
         </div>
+        <p className="dsha-muted">{status?.serving === false && status.conflict ? t.routeConflict.replace('{detail}', status.conflict) : t.routeOwned}</p>
+        {view.connection !== null && <p className={view.connection.connected ? 'dsha-muted' : 'dsha-notice'}>{view.connection.connected
+          ? t.connectionOk + ' · ' + t.latency.replace('{ms}', String(view.connection.latencyMs)) + ' · ' + t.modelCount.replace('{count}', String(view.connection.modelCount))
+          : t.connectionFailed + ': ' + (view.connection.error ?? '—')}</p>}
         {status?.authenticated && <div className="dsha-row"><span className="dsha-label">{t.storagePath}</span><span className="dsha-value">{status.storagePath}</span></div>}
       </AccountPoolSection>
-    </section>
+    </div>
 
     <section className="dsha-group dshro-models">
       <div className="dsha-grouphead"><h3>{t.modelsSection}</h3><div className="dsha-actions"><button className="dsha-btn" disabled={busy !== null || !status?.authenticated} onClick={() => void view.refreshCatalog()}>{busy === 'catalog' ? t.refreshingCatalog : t.refreshCatalog}</button></div></div>

@@ -16,6 +16,8 @@ export interface AccountPoolSectionProps<
   accounts: TAccount[]
   /** Label set of the hosting tab; see {@link AccountPoolLabels}. */
   labels: AccountPoolLabels
+  /** One short description under the heading, before the account rows. */
+  description?: ReactNode
   /** Action currently in flight, used to disable every control at once. */
   busy: string | null
   /** Overrides the login button text while a sign-in flow is running. */
@@ -186,6 +188,7 @@ export function AccountPoolSection<TAccount extends PoolAccountSummaryDto = Pool
           </button>
         )}
       </div>
+      {props.description !== undefined && <p className="dsha-muted">{props.description}</p>}
 
       {props.showStrategy !== false && accounts.length > 1 && (
         <div className="dsha-pref-row">

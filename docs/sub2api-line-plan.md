@@ -1,0 +1,52 @@
+# Sub2API 线路设计与证据
+
+## 范围
+
+- Provider id：`sub2api`，路由前缀 `/sub2api/api`。只连接用户自己的 Sub2API 部署，不代理某个固定运营方的账号。
+- 账号：`Base URL + API Key` 绑定为一个账号，可加入共享 `AccountPoolCore`；URL 允许自托管 HTTP/HTTPS，拒绝内嵌凭据、query 与 hash。
+- 协议：账号可选 `auto` / `responses` / `chat` / `messages` / `gemini`。`auto` 在保存时按 `/v1/models` 形状解析：`models[]` 为 Gemini，`data[]` 带 `display_name` 为 Anthropic Messages，其余 `data[]` 为 OpenAI Responses；用户可显式覆盖。原生入口不可用时回退到 `/v1/chat/completions`，并记住回退结果。
+- 目录：读取当前 Key 的 `/v1/models`，兼容 OpenAI `data[].id`、Anthropic `data[].id/display_name`、Gemini `models[].name` 三种形态；只使用响应里显式声明的上下文、输出和图片能力。
+- 额度：Sub2API 的公开推理网关不提供套餐用量接口；本线路不显示额度条，也不把未知写成 0。
+
+## 官方依据
+
+- 项目与协议说明：https://github.com/Wei-Shaw/sub2api
+- 路由表：`backend/internal/server/routes/gateway.go` —— `/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/messages`、Gemini 兼容入口和 `/v1/sub2api/billing`。
+- 模型列表：`backend/internal/handler/gateway_handler.go` 的 `Models` 与 `writeModelsList`；不同平台返回 OpenAI、Anthropic 或 Gemini 形状，模型能力并不总是附带。
+- Anthropic 缓存断点：`backend/internal/service/gateway_messages_cache.go`。该功能是可选的网关设置，本线路不依赖它重写历史。
+- 官方标记：`assets/logo.svg`，2026-12-01 获取，HTTP 200，2010 字节，SHA-256 `ce1f2ac07efcfff80904a9582578b5db8fdd14a3118a5c7b58f408ed06df18e1`。
+
+## 实现接缝
+
+- `src/shared/sub2api-contracts.ts`：公开 DTO、URL 规范化、provider id 与路由前缀；不含 Key。
+- `src/host/providers/sub2api/`：账号池、设置、目录快照、目录客户端、Chat/Responses/Messages/Gemini mapper、remote-v2 压缩、adapter、同源路由、进程内缓存统计。
+- `src/client/providers/sub2api/`：共享 `AccountPoolSection`、`ModelChecklist`、`ContextWindowEditor`、`LineProxySection` 与简洁的部署/模型/缓存分区。
+- 共享注册：`LINE_PROXY_PROVIDER_IDS`、`CONTROLLED_PROVIDERS`、`DIAGNOSTIC_PROVIDERS`、`PROMPT_CACHE_POLICIES`、PTC/Timeline 缓存守卫、工具结果修剪跳过名单、Hub 卡片与三语字典。
+
+## 缓存与优化保护
+
+- `PROMPT_CACHE_POLICIES.sub2api` 声明 `mode: automatic`、`scope: account`、`staticPrefix: true`、`affinity: true`。所有主请求发送稳定、匿名的 `X-Session-Affinity`；Responses 与 OpenAI Chat 发送 `prompt_cache_key`，Messages 发送 `metadata.user_id`。这些标识来自 DSH 会话、Key+部署与模型，不包含原始会话名。
+- Sub2API 明确读取 `session_id` / `conversation_id` / `X-Session-Affinity` 作为会话信号；Sub2API 的账号粘性 TTL 由部署侧的 `sticky_session_ttl_seconds` 管理，插件不伪造 TTL。
+- `prompt_cache_retention` 与 request-side `prompt_cache_options` 在部分模型会直接返回 400，`cache_control` 又由部署侧按策略剥离并重写，因此本线路不发送客户端 TTL 或预热字段；`DSH_SUB2API_REMOTE_COMPACTION` 只控制 Responses 的服务端压缩，不是缓存 TTL。
+- Responses 在 GPT/Codex 模型上启用 remote compaction v2：请求带 `x-codex-beta-features: remote_compaction_v2`，正文追加 `compaction_trigger`，只接受恰好一个 `encrypted_content` 检查点。检查点按 Key+部署作用域写入 assistant replay，下一轮用加密项替换更早的 wire 输入；DSH 继续保留完整本地记录用于展示和编辑。
+- `DSH_SUB2API_REMOTE_COMPACTION=0` 可整体关闭该路径，回到完整 transcript 与 DSH 压缩。
+- 压缩检查点被上游拒绝时，删除该轮检查点、按完整 transcript 重试一次，并释放本会话的本地压缩；跨 Key、跨模型或跨部署的检查点不会重放。
+- 同一个 DSH 会话优先回到上次服务它的账号；这保住了该账号上的前缀缓存，也避免轮换在会话中途把前缀搬到冷账号。
+- 新增 Key 必须覆盖当前账号池目录里已经可见的模型；少一个模型就拒绝加入，避免轮换到一个没有所选模型的账号。运行期若仍遇到目录漂移，adapter 会在未产出前排除该账号并尝试下一个。
+- 缓存读取与缓存写入分开统计；没有分母时 UI 显示占位，不把未知命中率写成 `0%`。
+- mapper 使用上游显式返回的 `prompt_tokens_details.cached_tokens`、`cache_write_tokens`/`cache_creation_input_tokens`；不根据响应 ID 或 HTTP 200 推断命中。
+- 401/403/429 只在尚未产生输出时换号；上下文溢出和普通请求错误不会跨账号重试。
+
+## 已知边界
+
+- 原生入口按账号协议生效；同一池可以混用不同协议，但模型目录仍来自稳定账号。协议端点返回 404/405/415 或不支持字样时回退 Chat，不会把普通参数错误伪装成协议回退。
+- 账号池的模型目录来自当前稳定账号。新增 Key 已做覆盖校验；目录在两次同步之间漂移时，仍可能短暂出现某账号缺少模型，请求会在未产出前返回明确的 NOT_FOUND，而不是静默换模型。
+- 未对真实 Sub2API 部署做线上探测；Responses 压缩、Messages SSE 和 Gemini SSE 目前由离线夹具验证，若某部署的转换层拒绝这些原生入口，运行时会回退 Chat。
+- 未验证真实缓存命中率、网关对 `max_tokens`/`max_completion_tokens` 的接受差异，以及自托管服务的限流头；这些都不在 UI 中宣称。
+
+## 验证
+
+- `npx tsc -b --pretty false`
+- `npx tsc -p test/tsconfig.json --pretty false`
+- `npx vitest run test/providers/sub2api`
+- `npm test`；`npm run build`；`npm pack --dry-run`

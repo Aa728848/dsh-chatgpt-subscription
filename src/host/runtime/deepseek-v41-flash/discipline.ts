@@ -5,6 +5,9 @@
  * Anthropic Claude Code 的输出可读性工程实践设计：
  * - Decode（含 `<think>`）激活 16B 参数且输出单价为缓存命中的 200x：鼓励“以查代想”，
  *   避免把可 1 秒实证的事实拖成冗长的脑内推演；
+ * - 1017 能预见风险却不推演规则未写明的连锁后果，凭心算下的否定判断错误率偏高，
+ *   且会把事后才到的提醒当作事前保护（karminski/deepseek-v4.1-flash-1017-issue-pov）：
+ *   把否定结论和破坏性改动的影响面转成一次廉价工具核对，并声明核对不必节省；
  * - CSA2 分层稀疏索引的粗排候选池上限固定（2,048 块 = 16,384 位置）：鼓励用
  *   PTC / Code Mode / 并行只读批量收束噪声，保持 1M 上下文的高信噪比；
  * - 1017 自反馈 RL 在约束模糊时容易反复推翻自己：明确退出条件与连败切换纪律，
@@ -35,7 +38,7 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION = 'plugin:deepseek-v41-flash-
 export const DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER = 20_000
 
 /**
- * 逐字节恒定的 V4.1 Flash 执行、思考与输出可读性纪律文本（~310 tokens）。
+ * 逐字节恒定的 V4.1 Flash 执行、思考与输出可读性纪律文本（~770 tokens）。
  *
  * 刻意避免在规则正文里使用密集的 `- **加粗**:` 列表，防止模型通过格式镜像把高噪声
  * 加粗列表复制到面向用户的回复中；不随时间、步数或工具列表变化。
@@ -45,6 +48,10 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
   '',
   '### Execution and reasoning',
   'Verify locally checkable facts—file contents, line numbers, types, schemas, error traces, and test outcomes—through tools instead of speculating across long internal deliberation. Reserve deep reasoning for architecture trade-offs, root-cause synthesis, and edge-case checks.',
+  '',
+  'Before concluding that something is absent, unused, unaffected, impossible, or already handled, run the cheap check that would change your decision if you were wrong; confident shortcuts are where errors concentrate. A search with no hits only shows that no direct reference was found: registrations, configuration, string lookups, and generated code can still depend on the target.',
+  '',
+  'Before a change that other code or data may rely on (deleting, renaming, overwriting, or altering a signature, schema, or configuration), use tools to find what depends on the target and confirm those dependents still work afterward. Read-only checks are cheap here, so do not ration them. Runtime notices, guards, and failing tests arrive only after an action has happened; they are not a reason to skip a check before it.',
   '',
   'When inspecting multiple files, searching symbols, or reading large logs, prefer one programmatic batch (`code_run` / `run_code`) or parallel read-only calls that return concise structured evidence rather than raw log dumps.',
   '',

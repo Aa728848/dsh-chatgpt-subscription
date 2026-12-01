@@ -51,7 +51,7 @@ export const zh = {
   testSavedKey: '测试',
 
   modelsSection: '模型',
-  modelsHint: '只列出随包内置模型、官方订阅目录和手动添加的模型；首次使用前先刷新一次。其他网关模型在下方按需搜索添加，未勾选的模型不会出现在模型选择器中。',
+  modelsHint: '仅内置、官方目录和手动添加的模型；首次使用前先刷新。',
   modelCount: '{count} 个模型',
   modelChecklistCount: '已选 {count} / 共 {total} 个模型',
   selectAll: '全选',
@@ -186,7 +186,7 @@ export const en = {
   testSavedKey: 'Test',
 
   modelsSection: 'Models',
-  modelsHint: 'Only bundled models, the official subscription catalog, and manually added models are listed; sync once before first use. Search below to add any other gateway model on demand. Unchecked models do not appear in the model picker.',
+  modelsHint: 'Only bundled, official-catalog, and manually added models; refresh once before first use.',
   modelCount: '{count} model(s)',
   modelChecklistCount: '{count} of {total} selected',
   selectAll: 'Select all',

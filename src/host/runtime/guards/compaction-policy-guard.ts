@@ -7,6 +7,8 @@ import { replaceCompactionInstruction, type PromptMessage } from '../../infra/hu
 import { codexRemoteCompactionEnabled } from '../../providers/codex-chatgpt/codex-remote-compaction.ts'
 import { kimiCodeModelDef } from '../../providers/kimi-code/model-catalog.ts'
 import { MINIMAX_CODE_MODELS } from '../../providers/minimax-code/model-catalog.ts'
+import { relayOneRemoteCompactionOwns } from '../../providers/relayone/remote-compaction.ts'
+import { sub2ApiRemoteCompactionOwns } from '../../providers/sub2api/remote-compaction.ts'
 
 /** 压缩服务的名字（`ctx.reflect.store` 与 `ctx.get` 都用它）。 */
 export const COMPACTION_SERVICE_NAME = 'compaction'
@@ -15,6 +17,8 @@ export const COMPACTION_SERVICE_NAME = 'compaction'
 export const KIMI_COMPACTION_PROVIDER = 'kimi-code'
 export const MINIMAX_COMPACTION_PROVIDER = 'minimax-code'
 export const CODEX_COMPACTION_PROVIDER = 'codex-chatgpt'
+export const RELAYONE_COMPACTION_PROVIDER = 'relayone'
+export const SUB2API_COMPACTION_PROVIDER = 'sub2api'
 
 /** 判定为 1M 长上下文档位的生效窗口阈值（>= 512K）。 */
 export const KIMI_LONG_CONTEXT_WINDOW_THRESHOLD = 524_288
@@ -283,6 +287,11 @@ export function installCompactionPolicyGuard(
     if (isRecord(config)) {
       observe(readString(config['provider']), readString(config['model']))
     }
+    // DSH 0.2.3-alpha.3+：`agent/pre-step` 载荷直接携带当步 `modelSelection`（切模型压缩先于请求发生）。
+    const modelSelection = source['modelSelection']
+    if (isRecord(modelSelection)) {
+      observe(readString(modelSelection['provider']), readString(modelSelection['model']))
+    }
     // `agent.model?.current?.()` 在首轮或切模型尚未写入 requestHeader 时提供最新选择。
     const modelField = source['model']
     if (isRecord(modelField) && typeof modelField['current'] === 'function') {
@@ -444,13 +453,18 @@ export function installCompactionPolicyGuard(
         // 观测：这些方法的入参里一定带着 agent 或 header。
         observeFrom(args[0])
         observeFrom(args[1])
-        // Native Codex compaction owns ordinary pressure and model-switch
-        // compaction. Context-overflow remains available as a safety fallback
-        // after a native refusal or an unexpectedly large request.
-        if (codexRemoteCompactionEnabled()
-          && providerFrom(args[0]) === CODEX_COMPACTION_PROVIDER
-          && (name === 'compactPressure' || (name === 'compactIfNeeded' && args[1] !== 'context-overflow'))) {
-          return null
+        // Native Codex/RelayOne compaction owns ordinary pressure and model-switch
+        // compaction while the session supports it. Context-overflow remains the
+        // safety fallback after a native refusal or an unexpectedly large request.
+        if (name === 'compactPressure' || (name === 'compactIfNeeded' && args[1] !== 'context-overflow')) {
+          const targetProvider = providerFrom(args[0])
+          if (codexRemoteCompactionEnabled() && targetProvider === CODEX_COMPACTION_PROVIDER) return null
+          const nativeTarget = targetProvider === RELAYONE_COMPACTION_PROVIDER || targetProvider === SUB2API_COMPACTION_PROVIDER
+            ? relayOneTargetFrom(args[0]) : undefined
+          if (targetProvider === RELAYONE_COMPACTION_PROVIDER && nativeTarget !== undefined
+            && relayOneRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
+          if (targetProvider === SUB2API_COMPACTION_PROVIDER && nativeTarget !== undefined
+            && sub2ApiRemoteCompactionOwns(nativeTarget.sessionId, nativeTarget.model)) return null
         }
         let nextArgs = args
         if (name === 'summarize') {
@@ -664,6 +678,38 @@ function providerFrom(source: unknown): string | undefined {
     try {
       const current = (model['current'] as () => unknown).call(model)
       if (isRecord(current) && typeof current['provider'] === 'string') return current['provider']
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+/** Read the session/model pair needed to release a failed RelayOne native route back to DSH. */
+function relayOneTargetFrom(source: unknown): { sessionId: string | undefined; model: string } | undefined {
+  if (!isRecord(source)) return undefined
+  const session = isRecord(source['session']) ? source['session'] as Record<string, unknown> : undefined
+  const sessionId = typeof session?.['id'] === 'string' ? session['id'] : undefined
+  const direct = isRecord(source['config']) ? source['config'] as Record<string, unknown> : undefined
+  if (typeof direct?.['model'] === 'string') return { sessionId, model: direct['model'] }
+  const options = isRecord(source['options']) ? source['options'] as Record<string, unknown> : undefined
+  if (typeof options?.['model'] === 'string') return { sessionId, model: options['model'] }
+  const requestHeader = session?.['requestHeader']
+  if (typeof requestHeader === 'function') {
+    try {
+      const header = requestHeader.call(session)
+      if (isRecord(header) && isRecord(header['config']) && typeof header['config']['model'] === 'string') {
+        return { sessionId, model: header['config']['model'] }
+      }
+    } catch {
+      return undefined
+    }
+  }
+  const model = isRecord(source['model']) ? source['model'] as Record<string, unknown> : undefined
+  if (typeof model?.['current'] === 'function') {
+    try {
+      const current = (model['current'] as () => unknown).call(model)
+      if (isRecord(current) && typeof current['model'] === 'string') return { sessionId, model: current['model'] }
     } catch {
       return undefined
     }

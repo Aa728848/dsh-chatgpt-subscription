@@ -1,0 +1,155 @@
+/**
+ * Qoder 的推理回放门：记录来源、按来源回放、跳过并计数。
+ *
+ * 钉的三件事：
+ *   1. 流结束写出的 replayState 与消息内容按索引对齐（推理块 {}、其余 null）；
+ *   2. 只有同一 provider + 同一上行模型的思考才回放 —— 换模型后上一轮的思考不能当
+ *      当前模型的思考回传（既是错误上下文，也白花 token）；
+ *   3. 跳过的每一类都可观测（跨来源 / 标记缺位 / 空文本），否则「功能没被改没」与
+ *      「判定过严」在表现上无法区分。
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+  buildQoderChatRequest,
+  closeQoderStream,
+  createQoderReplayDiagnostics,
+  createQoderStreamState,
+  processQoderStreamLine,
+} from '../../../src/host/providers/qoder/mapper.ts'
+import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
+
+const CTX = { modelKey: 'kmodel_latest', entry: undefined, cosyVersion: '1.1.72' } as const
+
+function options(messages: unknown[]): GenerateOptions {
+  return { provider: 'qoder', model: 'Kimi-K3', messages } as unknown as GenerateOptions
+}
+
+function assistant(replayState: unknown, blocks: unknown[] = [{ type: 'reasoning', text: '上一轮的思考' }, { type: 'text', text: '答案' }]) {
+  return {
+    role: 'assistant',
+    content: blocks,
+    ...(replayState === undefined ? {} : { source: { replayState } }),
+  }
+}
+
+const SAME_ORIGIN = { response: { provider: 'qoder', model: 'kmodel_latest', form: 'plaintext' }, blocks: [{}, null] }
+
+function assistantWireMessage(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = body.messages as Array<Record<string, unknown>>
+  const found = messages.find((message) => message.role === 'assistant')
+  expect(found).toBeDefined()
+  return found!
+}
+
+function build(messages: unknown[], ctx: Record<string, unknown> = CTX) {
+  const replay = createQoderReplayDiagnostics()
+  const body = buildQoderChatRequest(
+    options(messages),
+    undefined as never,
+    DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+    { ...ctx, replay } as never,
+  )
+  return { body, replay }
+}
+
+describe('推理回放门', () => {
+  it('同 provider 同模型：思考照旧回放', () => {
+    const { body, replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(SAME_ORIGIN),
+    ])
+    const wire = assistantWireMessage(body)
+    expect(JSON.stringify(wire)).toContain('上一轮的思考')
+    expect(replay).toEqual({ skippedForeignReasoning: 0, skippedUnmarkedReasoning: 0, skippedEmptyReasoning: 0 })
+  })
+
+  it('换过模型：前一轮的思考不回放，且计一次跨来源跳过', () => {
+    const { body, replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant({ response: { provider: 'qoder', model: 'dmodel', form: 'plaintext' }, blocks: [{}, null] }),
+    ])
+    expect(JSON.stringify(assistantWireMessage(body))).not.toContain('上一轮的思考')
+    expect(replay.skippedForeignReasoning).toBe(1)
+  })
+
+  it('没有来源标记的历史消息（旧版本或别的客户端）：不回放', () => {
+    const { body, replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(undefined),
+    ])
+    expect(JSON.stringify(assistantWireMessage(body))).not.toContain('上一轮的思考')
+    expect(replay.skippedForeignReasoning).toBe(1)
+  })
+
+  it('别的 provider 写的来源标记：不回放', () => {
+    const { replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant({ response: { provider: 'longcat', model: 'kmodel_latest' }, blocks: [{}, null] }),
+    ])
+    expect(replay.skippedForeignReasoning).toBe(1)
+  })
+
+  it('空文本的推理块：不回放，也不产生空的 reasoning 字段', () => {
+    const { body, replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(SAME_ORIGIN, [{ type: 'reasoning', text: '   ' }, { type: 'text', text: '答案' }]),
+    ])
+    const wire = assistantWireMessage(body)
+    expect(JSON.stringify(wire)).not.toContain('reasoning')
+    expect(replay.skippedEmptyReasoning).toBe(1)
+    expect(replay.skippedForeignReasoning).toBe(0)
+  })
+
+  it('来源标记里没有这一块的位置：跳过并单独计数', () => {
+    const { body, replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'reasoning', text: '旧的思考' }, { type: 'text', text: '答案' }],
+        source: { replayState: { response: { provider: 'qoder', model: 'kmodel_latest' }, blocks: [null, null] } },
+      },
+    ])
+    expect(JSON.stringify(assistantWireMessage(body))).not.toContain('旧的思考')
+    expect(replay.skippedUnmarkedReasoning).toBe(1)
+    expect(replay.skippedForeignReasoning).toBe(0)
+  })
+})
+
+function envelope(inner: unknown): string {
+  return 'data:' + JSON.stringify({
+    headers: { 'Content-Type': ['application/json'] },
+    body: JSON.stringify(inner),
+    statusCodeValue: 200,
+    statusCode: 'OK',
+  })
+}
+
+describe('回放来源的写入', () => {
+  it('有推理块时，finish 带上与内容对齐的来源标记', () => {
+    const state = createQoderStreamState('kmodel_latest')
+    const out: unknown[] = []
+    for (const chunk of processQoderStreamLine(envelope({ choices: [{ delta: { reasoning_content: '想一想' } }] }), state)) out.push(chunk)
+    for (const chunk of processQoderStreamLine(envelope({ choices: [{ delta: { content: '答' } }] }), state)) out.push(chunk)
+    for (const chunk of closeQoderStream(state)) out.push(chunk)
+    const finish = out.find((chunk) => (chunk as { type: string }).type === 'finish') as Record<string, unknown>
+    expect(finish.replayState).toEqual({
+      response: { provider: 'qoder', model: 'kmodel_latest', form: 'plaintext' },
+      blocks: [{}, null],
+    })
+  })
+
+  it('没有推理块时不写来源标记（不写空数组）', () => {
+    const state = createQoderStreamState('kmodel_latest')
+    for (const chunk of processQoderStreamLine(envelope({ choices: [{ delta: { content: '答' } }] }), state)) void chunk
+    const finish = closeQoderStream(state).find((chunk) => (chunk as { type: string }).type === 'finish') as Record<string, unknown>
+    expect(finish).not.toHaveProperty('replayState')
+  })
+
+  it('不知道上行模型时不写来源标记（宁可跳过，也不写一个会被误匹配的标记）', () => {
+    const state = createQoderStreamState()
+    for (const chunk of processQoderStreamLine(envelope({ choices: [{ delta: { reasoning_content: '想一想' } }] }), state)) void chunk
+    const finish = closeQoderStream(state).find((chunk) => (chunk as { type: string }).type === 'finish') as Record<string, unknown>
+    expect(finish).not.toHaveProperty('replayState')
+  })
+})

@@ -110,10 +110,8 @@ const BASE = `
 /* ---------- Kimi Code 账号卡片里的额度区（KimiQuotaCard） ----------
    档位名用 Georgia 字标，右侧压一条五线谱；音符按档位换插图，悬停时逐笔浮入。
    总使用量是 Kimi 池与 Code 池的堆叠条，5 小时与 7 天各一条单行进度。 */
-/* ---------- 卡面：圆角、细边与顶部一道极淡的高光 ----------
-   形状与层次照搬 index.html 里那张卡；颜色仍走 dsw 令牌，浅色主题下同一套规则也成立。 */
-.dsha-account-card.dsha-account-card--kimi{border-radius:14px;border-width:1px;background-image:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent),transparent 46%);transition:border-color .3s ease,box-shadow .3s ease}
-.dsha-account-card.dsha-account-card--kimi:hover{border-color:color-mix(in srgb,var(--dsw-alias-label-primary) 22%,var(--dsw-alias-border-l2));box-shadow:0 8px 24px rgba(0,0,0,.16)}
+/* 卡壳（圆角、细边、顶部高光与悬停阴影）由共享 .dsha-account-card 提供，
+   不再让 Kimi 单独覆盖；--kimi 仍作为 OpenCode Go 复用者的语义标记保留。 */
 
 .dsha-kq{--kq-fg:var(--dsw-alias-label-primary);--kq-fg-2:var(--dsw-alias-label-secondary);--kq-fg-3:var(--dsw-alias-label-tertiary);--kq-line:var(--dsw-alias-border-l2);--kq-track:color-mix(in srgb,var(--dsw-alias-label-primary) 9%,transparent);--kq-rest:var(--dsw-alias-label-primary,#1a1a19);--kq-code:var(--dsw-alias-button-info-fill,#397ee8);--kq-tip-bg:var(--dsw-alias-label-primary,#2f2f2d);color:var(--kq-fg);display:flex;flex-direction:column;min-width:0}
 .dsha-kq-head{align-items:center;display:flex;gap:6px}

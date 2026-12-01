@@ -99,16 +99,16 @@ async function pollVideoTask(
     const state = videoState(payload)
     if (['completed', 'complete', 'succeeded', 'success', 'done'].includes(state)) {
       const url = videoUrl(payload)
-      if (url === undefined) throw new HarnessError('RelayOne video task completed without a video URL.', 'RELAYONE_VIDEO_TASK_EMPTY')
+      if (url === undefined) throw new HarnessError('MOSBRIDGE video task completed without a video URL.', 'RELAYONE_VIDEO_TASK_EMPTY')
       return url
     }
     if (['failed', 'failure', 'error', 'cancelled', 'canceled'].includes(state)) {
-      throw new HarnessError(relayOneSafeDetail(videoFailure(payload) ?? 'RelayOne video task failed.', apiKey), 'RELAYONE_VIDEO_TASK_FAILED')
+      throw new HarnessError(relayOneSafeDetail(videoFailure(payload) ?? 'MOSBRIDGE video task failed.', apiKey), 'RELAYONE_VIDEO_TASK_FAILED')
     }
     if (Date.now() + intervalMs > deadline) break
     await relayOneSleep(intervalMs, signal)
   }
-  throw new HarnessError('RelayOne video task did not finish before the local deadline; the task was not resubmitted.', 'RELAYONE_VIDEO_TASK_TIMEOUT')
+  throw new HarnessError('MOSBRIDGE video task did not finish before the local deadline; the task was not resubmitted.', 'RELAYONE_VIDEO_TASK_TIMEOUT')
 }
 async function downloadVideo(url: string, fetchFn: typeof fetch, signal?: AbortSignal): Promise<{ data: Uint8Array; mediaType: string }> {
   let current = new URL(url)
@@ -148,7 +148,7 @@ async function workspaceRoot(ctx: Context, exec: { agent?: unknown; signal?: Abo
     const cwd = agent.session?.header?.cwd
     if (typeof cwd === 'string' && cwd.trim() !== '') return path.resolve(cwd)
   }
-  throw new HarnessError('RelayOne video generation needs a session working directory so the resulting file can be opened.', 'RELAYONE_VIDEO_NO_WORKSPACE')
+  throw new HarnessError('MOSBRIDGE video generation needs a session working directory so the resulting file can be opened.', 'RELAYONE_VIDEO_NO_WORKSPACE')
 }
 async function saveVideo(
   ctx: Context,
@@ -175,10 +175,10 @@ export function createRelayOneVideoTool(ctx: Context, stores: RelayOneMediaStore
   const now = options.now ?? Date.now
   return defineTool({
     name: RELAYONE_VIDEO_TOOL_NAME,
-    description: 'Generate a video through the configured RelayOne key. Submit once, poll the asynchronous task until it completes, then save the video into the session workspace. Use the accessible default video model or another model shown in RelayOne settings.',
+    description: 'Generate a video through the configured MOSBRIDGE key. Submit once, poll the asynchronous task until it completes, then save the video into the session workspace. Use the accessible default video model or another model shown in MOSBRIDGE settings.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Detailed video prompt including subject, action, camera and style.' },
-      model: { type: 'string', description: 'Optional accessible RelayOne video model; defaults to the line setting.' },
+      model: { type: 'string', description: 'Optional accessible MOSBRIDGE video model; defaults to the line setting.' },
       durationSeconds: { type: 'integer', description: 'Requested duration in seconds; validated by the upstream model.' },
       size: { type: 'string', description: 'Resolution or aspect ratio accepted by the selected model, for example 1280x720 or 16:9.' },
       options: { type: 'object', additionalProperties: true, description: 'Additional model-specific JSON fields; dedicated arguments cannot be overridden.' },
@@ -202,8 +202,8 @@ export function createRelayOneVideoTool(ctx: Context, stores: RelayOneMediaStore
     },
     timeoutMs: 15 * 60_000,
     isConcurrencySafe: () => true,
-    presentCall: args => ({ card: 'generic', kind: 'other', title: 'Generate video with RelayOne', rawInput: args }),
-    presentResult: (_args, result) => ({ card: 'generic', title: result.isError ? 'RelayOne video generation failed' : 'RelayOne video generated', content: result.content }),
+    presentCall: args => ({ card: 'generic', kind: 'other', title: 'Generate video with MOSBRIDGE', rawInput: args }),
+    presentResult: (_args, result) => ({ card: 'generic', title: result.isError ? 'MOSBRIDGE video generation failed' : 'MOSBRIDGE video generated', content: result.content }),
     async execute(args, exec) {
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
       if (prompt === '') throw new HarnessError('Video prompt cannot be empty.', 'RELAYONE_VIDEO_PROMPT_EMPTY')
@@ -221,7 +221,7 @@ export function createRelayOneVideoTool(ctx: Context, stores: RelayOneMediaStore
       const taskId = videoTaskId(payload, submitted.headers.get('x-newapi-task-id'))
       let url = videoUrl(payload)
       if (url === undefined) {
-        if (taskId === undefined) throw new HarnessError('RelayOne video submission returned neither a task id nor a video URL.', 'RELAYONE_VIDEO_RESPONSE_EMPTY')
+        if (taskId === undefined) throw new HarnessError('MOSBRIDGE video submission returned neither a task id nor a video URL.', 'RELAYONE_VIDEO_RESPONSE_EMPTY')
         url = await pollVideoTask(taskId, apiKey, fetchFn, exec.signal, options.pollIntervalMs ?? 5000, options.generationBudgetMs ?? 600_000)
       }
       const downloaded = await downloadVideo(url, fetchFn, exec.signal)

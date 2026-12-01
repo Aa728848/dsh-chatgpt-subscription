@@ -70,6 +70,20 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   'claude-api',
   'claude',
   'claude-subscription',
+  // Copilot caches its prompt server-side and Ark plans cache automatically: rewriting an
+  // earlier tool result invalidates the prefix from that point on both.
+  'copilot',
+  'volcengine-ark',
+  // The plan and relay lines cache their prompt server-side the same way: rewriting an earlier
+  // tool result invalidates the prefix from that point.
+  'qianfan-token-plan',
+  'longcat',
+  'xiaomi-mimo',
+  'tencent-tokenhub',
+  'alibaba-token-plan',
+  'opencode-zen',
+  'grok',
+  'sub2api',
 ])
 
 // ── 配置 ───────────────────────────────────────────────────────────────────

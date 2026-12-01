@@ -1,0 +1,340 @@
+import { describe, expect, it } from 'vitest'
+import type { GenerateOptions, Message } from '../../src/host/common/llm-compat.ts'
+import {
+  REASONING_SEED_EXCHANGES,
+  REASONING_SEED_ID_PREFIX,
+  REASONING_SEED_INITIAL_EXCHANGES,
+  buildReasoningSeedMessages,
+  insertReasoningSeed,
+  installDeepSeekV41FlashReasoningSeed,
+  reasoningSeedCarriage,
+  resolveDeepSeekV41FlashReasoningSeedEnabled,
+  shouldSeedRequest,
+  type ReasoningSeedChunk,
+  type ReasoningSeedStreamListener,
+  type ReasoningSeedStreamOptions,
+  type SeedMessage,
+} from '../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
+import { buildArkChatRequest } from '../../src/host/providers/volcengine-ark/mapper.ts'
+import { buildQianwenChatRequest } from '../../src/host/providers/qianwen-token-plan/mapper.ts'
+import { buildOpenCodeZenChatRequest } from '../../src/host/providers/opencode-zen/mapper.ts'
+import { buildOpenCodeGoChatRequest } from '../../src/host/providers/opencode-go/mapper.ts'
+import { buildRelayOneChatRequest } from '../../src/host/providers/relayone/mapper-openai.ts'
+import { mergeRelayOneCatalog } from '../../src/host/providers/relayone/model-catalog.ts'
+import { defaultRelayOneSettings } from '../../src/host/providers/relayone/token-store.ts'
+import { buildOpenAIRequest as buildCommandCodeChatRequest } from '../../src/host/providers/command-code/mapper.ts'
+import type { OpenCodeZenModelEntry } from '../../src/host/providers/opencode-zen/model-catalog.ts'
+import { reasoningSeedReplayText } from '../../src/host/common/reasoning-seed-replay.ts'
+
+const TOOLS = [{ name: 'code_run', description: 'run', parameters: { type: 'object' } }]
+
+function conversation(): SeedMessage[] {
+  return [
+    { role: 'system', content: [{ type: 'text', text: 'You are an assistant.' }] },
+    { role: 'user', content: [{ type: 'text', text: 'fix the failing test' }] },
+  ]
+}
+
+function request(overrides: Partial<ReasoningSeedStreamOptions> = {}): ReasoningSeedStreamOptions {
+  return { provider: 'deepseek-account', model: 'deepseek-flash', tools: TOOLS, messages: conversation(), ...overrides }
+}
+
+async function* once(): AsyncIterable<ReasoningSeedChunk> {
+  yield { type: 'finish' }
+}
+
+function harness(enabled: () => boolean, services: Record<string, unknown> = {}): () => ReasoningSeedStreamListener {
+  let listener: ReasoningSeedStreamListener | undefined
+  installDeepSeekV41FlashReasoningSeed({
+    on: (_event: string, registered: ReasoningSeedStreamListener) => {
+      listener = registered
+      return () => { listener = undefined }
+    },
+    get: (name: string) => services[name],
+  }, { enabled })
+  return () => {
+    if (listener === undefined) throw new Error('no llm/stream listener was registered')
+    return listener
+  }
+}
+
+async function drain(listener: ReasoningSeedStreamListener, options: ReasoningSeedStreamOptions): Promise<void> {
+  for await (const _chunk of listener(options, once)) { /* consume */ }
+}
+
+describe('reasoning seed gating', () => {
+  it('is off unless the setting is explicitly true', () => {
+    expect(resolveDeepSeekV41FlashReasoningSeedEnabled()).toBe(false)
+    expect(resolveDeepSeekV41FlashReasoningSeedEnabled({ deepseekV41FlashReasoningSeed: true })).toBe(true)
+    let live: boolean | undefined
+    const config = { deepseekV41FlashReasoningSeed: { get: () => live } }
+    expect(resolveDeepSeekV41FlashReasoningSeedEnabled(config)).toBe(false)
+    live = true
+    expect(resolveDeepSeekV41FlashReasoningSeedEnabled(config)).toBe(true)
+  })
+
+  it('covers V4.1 Flash on every line that can carry the seed reasoning', () => {
+    for (const [provider, model] of [
+      ['deepseek-account', 'deepseek-flash'],
+      ['deepseek-official', 'deepseek-v4.1-flash'],
+      ['cline-pass', 'cline-pass/deepseek-v4.1-flash-1017'],
+      ['opendesign', 'deepseek-v4.1-flash-eco'],
+      ['volcengine-ark', 'deepseek-v4.1-flash'],
+      ['tencent-tokenhub', 'deepseek-v4.1-flash-1017'],
+      ['qianfan-token-plan', 'deepseek-v4.1-flash'],
+      ['alibaba-token-plan', 'deepseek-v4.1-flash'],
+      ['qianwen-token-plan', 'deepseek-v4.1-flash'],
+      ['opencode-zen', 'deepseek-v4.1-flash-free'],
+      ['opencode-go', 'deepseek-v4.1-flash'],
+      ['relayone', 'deepseek-v4.1-flash-1017'],
+      ['command-code', 'deepseek/deepseek-v4.1-flash'],
+    ]) expect(shouldSeedRequest(request({ provider, model })), `${provider}/${model}`).toBe(true)
+  })
+
+  it('skips lines measured or expected to drop historical reasoning', () => {
+    for (const provider of ['workbuddy-subscription', 'some-pi-ai-route']) {
+      expect(reasoningSeedCarriage(provider)).toBeUndefined()
+      expect(shouldSeedRequest(request({ provider, model: 'deepseek-v4.1-flash' }))).toBe(false)
+    }
+  })
+
+  it('lets the host veto a line at request time', () => {
+    const zdrOff = (provider: string) => provider !== 'command-code'
+    expect(shouldSeedRequest(request({ provider: 'command-code', model: 'deepseek/deepseek-v4.1-flash' }), zdrOff)).toBe(false)
+    expect(shouldSeedRequest(request({ provider: 'opencode-zen', model: 'deepseek-v4.1-flash' }), zdrOff)).toBe(true)
+  })
+
+  it('skips other models, auxiliary calls, tool-less requests and disabled thinking', () => {
+    expect(shouldSeedRequest(request({ model: 'deepseek-v4-pro' }))).toBe(false)
+    expect(shouldSeedRequest(request({ provider: 'kimi-code', model: 'k3.1-pro' }))).toBe(false)
+    expect(shouldSeedRequest(request({ purpose: 'compaction' }))).toBe(false)
+    expect(shouldSeedRequest(request({ tools: [] }))).toBe(false)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'off' }))).toBe(false)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'none' }))).toBe(false)
+    expect(shouldSeedRequest(request({ reasoningEffort: 'high' }))).toBe(true)
+  })
+})
+
+describe('reasoning seed placement', () => {
+  it('front-loads enough examples after the system message and before the first user turn', () => {
+    const seeded = insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash')
+    const seedCount = REASONING_SEED_INITIAL_EXCHANGES * 2
+    expect(seeded).toHaveLength(2 + seedCount + 1)
+    expect(seeded[0]?.role).toBe('system')
+    expect(seeded.slice(1, 1 + seedCount).map(message => message.role)).toEqual(
+      REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).flatMap(() => ['user', 'assistant']),
+    )
+    expect(seeded.at(-1)?.content).toEqual([{ type: 'text', text: 'fix the failing test' }])
+  })
+
+  it('keeps short live requests ahead of supplemental seeds and host reminders out of the stride', () => {
+    const reminder = (kind: string): SeedMessage => ({
+      role: 'user', source: { kind }, content: [{ type: 'text', text: '<system-reminder>host context</system-reminder>' }],
+    })
+    const short = (text: string): SeedMessage => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    const history: SeedMessage[] = [conversation()[0]!, short('你好'), ...['agent-instructions', 'runtime-context', 'skill-catalog', 'progress-updates-language'].map(reminder)]
+    const seeded = insertReasoningSeed(history, 'deepseek-account', 'deepseek-flash')
+    expect(seeded.filter(message => /-(?:user|assistant)-/.test(message.id ?? ''))).toHaveLength(REASONING_SEED_INITIAL_EXCHANGES * 2)
+    expect(seeded.filter(message => message.role !== 'system' && !message.id?.startsWith(REASONING_SEED_ID_PREFIX))).toEqual(history.slice(1))
+    expect(seeded.at(-1)).toBe(history.at(-1))
+    expect(JSON.stringify(seeded[seeded.indexOf(history[1]!) - 1]?.content)).toContain('not this session\'s history')
+    expect(REASONING_SEED_EXCHANGES[0]!.user).toContain('Practice round 1')
+
+    const followUp = short('继续')
+    const followed = [...history, { role: 'assistant', content: [{ type: 'text', text: '你好' }] }, followUp, ...history.slice(2)] as SeedMessage[]
+    const next = insertReasoningSeed(followed, 'deepseek-account', 'deepseek-flash')
+    const current = next.indexOf(followUp)
+    expect(next[current - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).not.toBe(true)
+    expect(next.at(-1)).toBe(followed.at(-1))
+    const orphaned = [conversation()[0]!, short('继续'), ...history.slice(2)]
+    expect(insertReasoningSeed(orphaned, 'deepseek-account', 'deepseek-flash')).toBe(orphaned)
+  })
+
+  it('keeps earlier seeded prefixes stable as history grows and never splits tool calls from results', () => {
+    const history: SeedMessage[] = [conversation()[0]!]
+    for (let index = 0; index < 8; index += 1) {
+      history.push(
+        { role: 'user', content: [{ type: 'text', text: `request ${index}` }] },
+        { role: 'assistant', content: [{ type: 'tool-call', id: `call-${index}`, name: 'code_run', arguments: '{}' }] },
+        { role: 'tool', content: [{ type: 'text', text: 'ok' }] },
+        { role: 'assistant', content: [{ type: 'text', text: `answer ${index}` }] },
+      )
+    }
+    const longest = insertReasoningSeed(history, 'deepseek-account', 'deepseek-flash')
+    for (let length = 2; length < history.length; length += 1) {
+      const shorter = insertReasoningSeed(history.slice(0, length), 'deepseek-account', 'deepseek-flash')
+      expect(longest.slice(0, shorter.length)).toEqual(shorter)
+    }
+    for (let index = 1; index < longest.length; index += 1) {
+      if (longest[index]?.role !== 'tool') continue
+      expect(longest[index - 1]?.role).toBe('assistant')
+      expect(longest[index - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).not.toBe(true)
+    }
+  })
+
+  it('is inserted once and leaves unusual leading shapes alone', () => {
+    const seeded = insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash')
+    expect(insertReasoningSeed(seeded, 'deepseek-account', 'deepseek-flash')).toBe(seeded)
+    const developerFirst: SeedMessage[] = [conversation()[0]!, { role: 'developer', content: [] }, conversation()[1]!]
+    expect(insertReasoningSeed(developerFirst, 'deepseek-account', 'deepseek-flash')).toBe(developerFirst)
+  })
+
+  it('carries telegraphic reasoning as a reasoning block, not as visible text', () => {
+    for (const message of buildReasoningSeedMessages('deepseek-account', 'deepseek-flash')) {
+      expect(message.id?.startsWith(REASONING_SEED_ID_PREFIX)).toBe(true)
+      if (message.role !== 'assistant') continue
+      const blocks = message.content as { type: string, text: string }[]
+      expect(blocks.map(block => block.type)).toEqual(['reasoning'])
+      expect(blocks[0]!.text.length).toBeGreaterThan(80)
+    }
+  })
+
+  it('omits the replay envelope on official lines and adds a matching one elsewhere', () => {
+    const official = buildReasoningSeedMessages('deepseek-account', 'deepseek-flash').find(message => message.role === 'assistant')
+    expect(official?.source).toEqual({ kind: 'model', provider: 'deepseek-account', model: 'deepseek-flash' })
+    const ark = buildReasoningSeedMessages('volcengine-ark', 'deepseek-v4.1-flash').find(message => message.role === 'assistant')
+    const state = (ark?.source as { replayState: { response: Record<string, unknown>, blocks: unknown[] } }).replayState
+    expect(state.response).toMatchObject({ provider: 'volcengine-ark', model: 'deepseek-v4.1-flash', form: 'full' })
+    expect(state.blocks).toHaveLength((ark?.content ?? []).length)
+  })
+
+  it('marks chat-wire seed turns without a line or blocks that signed replay readers would pick up', () => {
+    for (const provider of ['opencode-zen', 'opencode-go', 'relayone', 'command-code']) {
+      const seed = buildReasoningSeedMessages(provider, 'deepseek-v4.1-flash').find(message => message.role === 'assistant')
+      expect((seed?.source as { replayState: unknown }).replayState).toEqual({ response: { kind: 'reasoning-seed' } })
+      expect(reasoningSeedReplayText(seed)).toBe(REASONING_SEED_EXCHANGES[0]!.reasoning)
+    }
+    expect(reasoningSeedReplayText({ role: 'assistant', content: [{ type: 'reasoning', text: 'own' }], source: { kind: 'model' } })).toBeNull()
+  })
+})
+
+describe('reasoning seed on real line serializers', () => {
+  function seededOptions(provider: string, model: string): GenerateOptions {
+    const messages = insertReasoningSeed(conversation(), provider, model)
+    return { provider, model, tools: TOOLS, messages: messages as unknown as Message[] } as unknown as GenerateOptions
+  }
+
+  it('reaches Ark as reasoning_content on the seed assistant turns', () => {
+    const body = buildArkChatRequest(seededOptions('volcengine-ark', 'deepseek-v4.1-flash')).body
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
+    expect(JSON.stringify(assistants.map(message => message.content))).not.toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
+  })
+
+  function seedReasoningOf(messages: unknown): unknown[] {
+    return (messages as Record<string, unknown>[]).filter(message => message.role === 'assistant').map(message => message.reasoning_content)
+  }
+  const SEED_REASONING = REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning)
+
+  it('reaches OpenCode Zen chat as reasoning_content', () => {
+    const entry = {
+      id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', description: null, canonicalId: null, contextWindow: 1_000_000,
+      maxOutputTokens: 384_000, reasoningEfforts: [], supportsTools: true, supportsImages: false, free: false, protocol: 'chat',
+    } as unknown as OpenCodeZenModelEntry
+    const settings = { enabled: true, enabledModelIds: null, selectionVersion: 2, contextWindowOverrides: {}, defaultReasoningEffort: null }
+    const body = buildOpenCodeZenChatRequest(seededOptions('opencode-zen', 'deepseek-v4.1-flash'), new Map() as never, entry, settings as never)
+    expect(seedReasoningOf(body.messages)).toEqual(SEED_REASONING)
+  })
+
+  it('reaches OpenCode Go chat as reasoning_content', () => {
+    const entry = { id: 'deepseek-v4.1-flash', supportsTools: true, supportsImages: false, reasoningEfforts: [] } as never
+    const settings = { defaultReasoningEffort: null } as never
+    const body = buildOpenCodeGoChatRequest(seededOptions('opencode-go', 'deepseek-v4.1-flash'), new Map() as never, entry, settings)
+    expect(seedReasoningOf(body.messages)).toEqual(SEED_REASONING)
+  })
+
+  it('reaches RelayOne chat as reasoning_content', () => {
+    const entry = mergeRelayOneCatalog({ data: [{ id: 'deepseek-v4.1-flash-1017', supported_endpoint_types: ['openai'] }] })[0]!
+    const body = buildRelayOneChatRequest(seededOptions('relayone', 'deepseek-v4.1-flash-1017'), new Map() as never, entry, defaultRelayOneSettings())
+    expect(seedReasoningOf(body.messages)).toEqual(SEED_REASONING)
+  })
+
+  it('reaches Command Code chat as reasoning_content', () => {
+    const body = buildCommandCodeChatRequest(seededOptions('command-code', 'deepseek/deepseek-v4.1-flash'))
+    expect(seedReasoningOf(body.messages)).toEqual(SEED_REASONING)
+  })
+
+  function ownHistory(provider: string, model: string, reasoningSource: { provider: string, model: string }): GenerateOptions {
+    return { provider, model, tools: TOOLS, messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'own-trace' }, { type: 'text', text: 'hello' }], source: { kind: 'model', ...reasoningSource } },
+      { role: 'user', content: [{ type: 'text', text: 'again' }], source: { kind: 'user' } },
+    ] } as unknown as GenerateOptions
+  }
+
+  it('replays the same line and DeepSeek model\'s own reasoning on every chat wire', () => {
+    const zenEntry = { id: 'deepseek-v4.1-flash', supportsTools: true, supportsImages: false, reasoningEfforts: [] } as never
+    const zenSettings = { defaultReasoningEffort: null } as never
+    const relayEntry = mergeRelayOneCatalog({ data: [{ id: 'deepseek-v4.1-flash-1017', supported_endpoint_types: ['openai'] }] })[0]!
+    const bodies: [string, Record<string, unknown>][] = [
+      ['command-code', buildCommandCodeChatRequest(ownHistory('command-code', 'deepseek/deepseek-v4.1-flash', { provider: 'command-code', model: 'deepseek/deepseek-v4.1-flash' }))],
+      ['opencode-zen', buildOpenCodeZenChatRequest(ownHistory('opencode-zen', 'deepseek-v4.1-flash', { provider: 'opencode-zen', model: 'deepseek-v4.1-flash' }), new Map() as never, zenEntry, zenSettings)],
+      ['opencode-go', buildOpenCodeGoChatRequest(ownHistory('opencode-go', 'deepseek-v4.1-flash', { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }), new Map() as never, zenEntry, zenSettings)],
+      ['relayone', buildRelayOneChatRequest(ownHistory('relayone', 'deepseek-v4.1-flash-1017', { provider: 'relayone', model: 'deepseek-v4.1-flash-1017' }), new Map() as never, relayEntry, defaultRelayOneSettings())],
+    ]
+    for (const [line, body] of bodies) expect(seedReasoningOf(body.messages), line).toEqual(['own-trace'])
+  })
+
+  it('never replays another model\'s reasoning or a non-DeepSeek model\'s', () => {
+    const foreign = buildCommandCodeChatRequest(ownHistory('command-code', 'deepseek/deepseek-v4.1-flash', { provider: 'kimi-code', model: 'k3.1-pro' }))
+    expect(JSON.stringify(foreign)).not.toContain('own-trace')
+    const otherModel = buildCommandCodeChatRequest(ownHistory('command-code', 'deepseek/deepseek-v4.1-flash', { provider: 'command-code', model: 'deepseek/deepseek-v4-pro' }))
+    expect(JSON.stringify(otherModel)).not.toContain('own-trace')
+    const glm = buildCommandCodeChatRequest(ownHistory('command-code', 'z-ai/glm-5.3-flash', { provider: 'command-code', model: 'z-ai/glm-5.3-flash' }))
+    expect(JSON.stringify(glm)).not.toContain('own-trace')
+  })
+
+  it('reaches Qianwen as reasoning_content on the seed assistant turns', () => {
+    const body = buildQianwenChatRequest(seededOptions('qianwen-token-plan', 'deepseek-v4.1-flash')).body
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
+    expect(assistants.map(message => message.content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(() => ''))
+  })
+})
+
+describe('reasoning seed listener', () => {
+  it('leaves the request untouched while the switch is off', async () => {
+    const listener = harness(() => false)()
+    const options = request()
+    const before = options.messages
+    await drain(listener, options)
+    expect(options.messages).toBe(before)
+  })
+
+  it('seeds with byte-identical content on every step', async () => {
+    const listener = harness(() => true)()
+    const first = request()
+    const second = request()
+    await drain(listener, first)
+    await drain(listener, second)
+    expect(first.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
+    expect(JSON.stringify(first.messages)).toBe(JSON.stringify(second.messages))
+  })
+
+  it('re-dispatches a frozen request through llm.stream instead of dropping the seed', async () => {
+    const dispatched: ReasoningSeedStreamOptions[] = []
+    const services = { llm: {
+      stream: (options: ReasoningSeedStreamOptions) => {
+        dispatched.push(options)
+        return once()
+      },
+    } }
+    const listener = harness(() => true, services)()
+    const options = Object.freeze(request())
+    const before = options.messages
+    await drain(listener, options)
+    // The frozen original stays untouched, and the copy carries the seed.
+    expect(options.messages).toBe(before)
+    expect(dispatched).toHaveLength(1)
+    expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
+  })
+
+  it('does not loop when the re-dispatched request already carries the seed', async () => {
+    let calls = 0
+    const services = { llm: { stream: () => { calls += 1; return once() } } }
+    const listener = harness(() => true, services)()
+    const frozen = Object.freeze(request({ messages: insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash') }))
+    await drain(listener, frozen)
+    expect(calls).toBe(0)
+  })
+})

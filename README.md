@@ -29,13 +29,23 @@
 | OpenDesign | `opendesign` | 浏览器授权 / API Key |
 | WorkBuddy | `workbuddy-subscription` | 浏览器授权 / 复用桌面端登录 |
 | Qwen Token Plan | `qianwen-token-plan` | API Key |
-| RelayOne | `relayone` | API Key |
+| MOSBRIDGE 个人空间 | `relayone` | API Key |
+| Sub2API | `sub2api` | 自托管部署地址 + API Key（可多账号池；原生 Responses / Messages / Gemini / Chat） |
 | Ollama Cloud | `ollama` | API Key |
 | Google Antigravity | `antigravity-acp` | 复用本机官方 `agy` 登录态 |
 | AWS Quick | `aws-quick` | 复用本机 Quick Desktop 登录态 |
 | OpenCode Go | `opencode-go` | OpenCode Console API Key |
+| GitHub Copilot（订阅） | `copilot` | GitHub 设备码 OAuth |
+| 火山方舟（Ark 套餐） | `volcengine-ark` | 套餐专属 API Key（额度需账号 AccessKey） |
+| 千帆 Token Plan（百度） | `qianfan-token-plan` | 套餐专属 API Key（个人版 / 企业版） |
+| LongCat | `longcat` | 单一 API Key |
+| 小米 MiMo Token Plan | `xiaomi-mimo` | Token Plan API Key（三区域站点） |
+| 腾讯 TokenHub（Token Plan） | `tencent-tokenhub` | 套餐 Key（额度可选账号 SecretId/SecretKey） |
+| 阿里云百炼（Token Plan） | `alibaba-token-plan` | 套餐 Key（额度可选账号 AccessKey） |
+| OpenCode Zen | `opencode-zen` | 可免 Key（免费模型）；付费模型用 Key |
+| Grok | `grok` | SuperGrok / X Premium+ 订阅 OAuth / 导入 Grok Build / xAI API Key；多账号池、Responses、Imagine 图片/视频 |
 
-> 部分订阅线路与非公开接口（如 `claude-subscription`、`antigravity-acp`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更，详见[供应线路指南](docs/providers.md)。
+ > 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
 
 ## 主要能力
 

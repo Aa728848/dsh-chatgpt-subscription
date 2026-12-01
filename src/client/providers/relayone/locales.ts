@@ -1,8 +1,8 @@
 export const NS_RELAYONE = 'dsh-relayone'
 export const zh = {
-  title: 'RelayOne', pageDesc: '一个 API Key，动态接入当前分组可用的对话与媒体模型。',
-  enabled: '启用 RelayOne', keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
-  keyConfigured: '密钥已安全保存；不会显示在页面或日志中。', keyMissing: '尚未配置 API Key。请在 RelayOne 控制台创建令牌后粘贴到这里。',
+  title: 'MOSBRIDGE 个人空间', pageDesc: '一个 MOSBRIDGE API Key，接入当前分组的对话与媒体模型。',
+  keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
+  keyConfigured: '密钥已安全保存；不会显示在页面或日志中。', keyMissing: '尚未配置 API Key。请在 MOSBRIDGE 控制台创建令牌后粘贴到这里。',
   storagePath: '加密存储', testConnection: '测试连接', testingConnection: '测试中…', refreshCatalog: '刷新目录', refreshingCatalog: '刷新中…',
   connectionOk: '连接正常', connectionFailed: '连接失败', latency: '{ms} ms', modelCount: '{count} 个对话模型',
   routeOwned: 'provider 路由由本插件接管。', routeConflict: 'provider 路由冲突：{detail}',
@@ -14,9 +14,9 @@ export const zh = {
   mediaSection: '媒体生成', mediaHint: '生图与视频使用同一个 Key，并受插件“媒体工具”总开关控制；修改开关后重载插件生效。',
   imageModel: '默认生图模型', videoModel: '默认视频模型', mediaAuto: '自动选择第一个可用模型', mediaEmpty: '当前 Key 没有可用媒体模型。',
   moreNotes: '协议与接入说明', protocolNote: 'OpenAI 优先 Responses，Claude 优先 Anthropic Messages，其余模型使用 Chat Completions。只有上游明确拒绝协议时才回退。',
-  mediaNote: '支持 URL/base64 生图、参考图编辑及异步任务；视频轮询可取消，失败不会重复提交任务。', docs: 'RelayOne 文档', dashboard: '打开控制台',
+  mediaNote: '支持 URL/base64 生图、参考图编辑及异步任务；视频轮询可取消，失败不会重复提交任务。', docs: 'MOSBRIDGE 文档', dashboard: '打开控制台',
   composerLabel: '额度', quotaLabel: '当前 Key 剩余额度', quotaAvailable: '剩余', quotaUsed: '已用', quotaGranted: '授予', quotaUnlimited: '当前 Key 为无限额度', quotaStale: '额度数据可能已过期', composerTooltip: '{count} 个当前可用对话模型{groups}', composerGroups: ' · 分组：', unknownGroup: '自动分组',
-  invalidCapacity: '上下文窗口必须是正整数。', errorGeneric: 'RelayOne 操作失败。',
+  invalidCapacity: '上下文窗口必须是正整数。', errorGeneric: 'MOSBRIDGE 操作失败。',
   // Shared account-pool card labels. The card is the same one every other line
   // renders, so only the wording that mentions "key" is this line's own.
   accountPool: 'API Key 号池', addAccount: '添加 Key', accountCount: '已添加 {count} 个 Key',
@@ -27,7 +27,7 @@ export const zh = {
   needsRelogin: 'Key 已被拒绝', relogin: '更换 Key',
   rotationStrategy: '调度策略', strategySequential: '顺序耗尽（主 Key 优先，遇限流自动切换）',
   strategyRoundRobin: '轮询调度（按 Key 循环均匀分摊）', strategySticky: '粘性会话（保持当前 Key，遇限流才切换）',
-  noAccounts: '暂无 Key，粘贴一个 RelayOne 令牌即可加入轮换。',
+  noAccounts: '暂无 Key，粘贴一个 MOSBRIDGE 令牌即可加入轮换。',
   email: '邮箱', expires: '令牌到期', lastUsed: '上次调用', accountId: 'Key ID',
   accountQuota: '额度', quotaNone: '尚无额度数据', quotaSnapshot: '快照 {time}', quotaResets: '重置',
   quotaExhausted: '已用尽', quotaWindow: '额度窗口',
@@ -35,9 +35,9 @@ export const zh = {
 } as const
 export type RelayOneLocaleKey = keyof typeof zh
 export const en: Record<RelayOneLocaleKey, string> = {
-  title: 'RelayOne', pageDesc: 'One API key for the chat and media models visible to its current upstream group.',
-  enabled: 'Enable RelayOne', keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
-  keyConfigured: 'The key is stored securely and never rendered or logged.', keyMissing: 'No API key is configured. Create a token in the RelayOne console and paste it here.',
+  title: 'MOSBRIDGE Personal Space', pageDesc: 'One MOSBRIDGE API key for the chat and media models in its current group.',
+  keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
+  keyConfigured: 'The key is stored securely and never rendered or logged.', keyMissing: 'No API key is configured. Create a token in the MOSBRIDGE console and paste it here.',
   storagePath: 'Encrypted storage', testConnection: 'Test connection', testingConnection: 'Testing…', refreshCatalog: 'Refresh catalog', refreshingCatalog: 'Refreshing…',
   connectionOk: 'Connected', connectionFailed: 'Connection failed', latency: '{ms} ms', modelCount: '{count} chat models',
   routeOwned: 'This plugin owns the provider route.', routeConflict: 'Provider route conflict: {detail}',
@@ -49,9 +49,9 @@ export const en: Record<RelayOneLocaleKey, string> = {
   mediaSection: 'Media generation', mediaHint: 'Images and video use the same key and obey the plugin\'s Media tools switch; reload the plugin after changing that switch.',
   imageModel: 'Default image model', videoModel: 'Default video model', mediaAuto: 'First available model', mediaEmpty: 'This key has no accessible media models.',
   moreNotes: 'Protocol and integration notes', protocolNote: 'OpenAI prefers Responses, Claude prefers Anthropic Messages, and other models use Chat Completions. Fallback occurs only after an explicit protocol refusal.',
-  mediaNote: 'URL/base64 images, reference-image edits and asynchronous tasks are supported. Video polling is cancellable and failures never resubmit a task.', docs: 'RelayOne documentation', dashboard: 'Open console',
+  mediaNote: 'URL/base64 images, reference-image edits and asynchronous tasks are supported. Video polling is cancellable and failures never resubmit a task.', docs: 'MOSBRIDGE documentation', dashboard: 'Open console',
   composerLabel: 'Quota', quotaLabel: 'Effective quota remaining on this key', quotaAvailable: 'Available', quotaUsed: 'Used', quotaGranted: 'Granted', quotaUnlimited: 'This key has unlimited quota', quotaStale: 'Quota data may be stale', composerTooltip: '{count} accessible chat models{groups}', composerGroups: ' · Groups: ', unknownGroup: 'Automatic group',
-  invalidCapacity: 'Context window must be a positive integer.', errorGeneric: 'RelayOne operation failed.',
+  invalidCapacity: 'Context window must be a positive integer.', errorGeneric: 'MOSBRIDGE operation failed.',
   accountPool: 'API Key pool', addAccount: 'Add key', accountCount: '{count} key(s) added',
   useKey: 'Use this key', switchingKey: 'Switching…',
   primaryAccount: 'Primary', activeAccount: 'In Use', setPrimary: 'Set as primary', deleteAccount: 'Delete',
@@ -60,7 +60,7 @@ export const en: Record<RelayOneLocaleKey, string> = {
   needsRelogin: 'Key rejected', relogin: 'Replace key',
   rotationStrategy: 'Scheduling strategy', strategySequential: 'Sequential drain (primary first, fail over on 429)',
   strategyRoundRobin: 'Round-robin (spread evenly across keys)', strategySticky: 'Sticky session (keep the current key until limited)',
-  noAccounts: 'No keys yet. Paste a RelayOne token to add it to the rotation.',
+  noAccounts: 'No keys yet. Paste a MOSBRIDGE token to add it to the rotation.',
   email: 'Email', expires: 'Token expires', lastUsed: 'Last used', accountId: 'Key ID',
   accountQuota: 'Quota', quotaNone: 'No quota read yet', quotaSnapshot: 'Snapshot {time}', quotaResets: 'Resets',
   quotaExhausted: 'Exhausted', quotaWindow: 'Limit window',

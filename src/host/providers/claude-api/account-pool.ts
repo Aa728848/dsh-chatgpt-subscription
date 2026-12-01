@@ -207,3 +207,24 @@ export class ClaudeApiAccountPool extends AccountPoolCore<
     return this.legacyStore
   }
 }
+
+/**
+ * Wrap a standalone single-credential store in an in-memory pool adapter so legacy
+ * callers and tests never read or mutate the host's on-disk encrypted pool file.
+ */
+export function claudeApiPoolFor(
+  store: ClaudeApiCredentialStore | ClaudeApiAccountPool,
+  settingsStore: ClaudeApiSettingsStore,
+): ClaudeApiAccountPool {
+  if (store instanceof ClaudeApiAccountPool) return store
+  let memory: PoolData<ClaudeApiPoolAccount> | null = null
+  return new ClaudeApiAccountPool({
+    store,
+    settingsStore,
+    backend: {
+      load: async () => memory === null ? null : structuredClone(memory),
+      save: async value => { memory = structuredClone(value) },
+      clear: async () => { memory = null },
+    },
+  })
+}

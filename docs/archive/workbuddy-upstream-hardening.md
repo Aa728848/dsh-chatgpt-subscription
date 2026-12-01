@@ -135,6 +135,7 @@ framingCode,0x00,0x00  三字节尾                     atrest.ts:83
 ## 4. 已知未完成
 
 - ~~`reasoning_content` 回填~~ —— **已实测并删除（2026-10-18）**。`scripts/probe-workbuddy-assumptions.probe.ts` 把「assistant 带 tool_calls、无推理文本」的同一段历史分别**带与不带** `reasoning_content: ""`，对**国际版与国内版两套后端**各发一次：四次全部 200。回复里的 reasoning 长度两边都大幅波动（带字段 0/31/0/34，不带 7/45/18/31），所以这个字段既非必需、也不是影响项。既然不是必需的，就不往线上请求里塞自造字段——`backfillReasoningContent` 及其两个私有谓词已删除，`test/workbuddy-message-shape.test.ts` 改成钉住「绝不凭空添加该字段」并把这次测量写进了测试注释。
+- **历史思考不会进入模型输入（2026-11-30 实测，国区）**：`scripts/probes/probe-workbuddy-reasoning-replay.probe.ts` 在带工具的同一段历史上给助手消息附约 4 KB 思考：`reasoning_content` 与 `reasoning` 都只让 `prompt_tokens` 变化 +2/+1，同文放进 `content` 则 +1042。字段被接受但被丢弃，所以本线路不回放思考，实验性精简思考示范也跳过本线路。国际区因额度耗尽未测（未验证）。
 - **prompt 模式降级未实现**：全仓 `promptMode` / `prompt-mode` 零命中，本线路没有「上游不支持某能力时退化为提示词实现」的路径，这一项**未实现**。
 - **按模型冷却只活在内存里**：`markModelCooldown` 写的是 `private readonly modelCooldowns` 这个 `Map`（`account-pool.ts:333, 605-615`），读取侧 `getEffectiveCredential` 会按模型排除被停的账号（`account-pool.ts:568-574`），但没有任何序列化路径，所以 host 重启后所有模型级冷却都会丢失（账号级 `cooldownUntil` 有持久化，模型级没有）。
 - **「成长任务」在本线路不存在**：`src/host/workbuddy/` 内 `成长` / `growth` 零命中，没有任何相关代码或契约，属于尚未开始的能力。

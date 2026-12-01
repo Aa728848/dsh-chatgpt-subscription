@@ -36,6 +36,16 @@ import { NS_SESSION_QUOTA } from '../features/session-quota/locales.ts'
 import { NS } from '../providers/codex-chatgpt/locales.ts'
 import { NS_MODEL_CHECKLIST } from '../common/model-checklist-labels.ts'
 import { NS_OPENCODE_GO } from '../providers/opencode-go/locales.ts'
+import { NS_SUB2API } from '../providers/sub2api/locales.ts'
+import { NS_COPILOT } from '../providers/copilot/locales.ts'
+import { NS_ARK } from '../providers/volcengine-ark/locales.ts'
+import { NS_QIANFAN } from '../providers/qianfan-token-plan/locales.ts'
+import { NS_LONGCAT } from '../providers/longcat/locales.ts'
+import { NS_GROK } from '../providers/grok/locales.ts'
+import { NS_XIAOMI_MIMO } from '../providers/xiaomi-mimo/locales.ts'
+import { NS_TOKENHUB } from '../providers/tencent-tokenhub/locales.ts'
+import { NS_ATP } from '../providers/alibaba-token-plan/locales.ts'
+import { NS_ZEN } from '../providers/opencode-zen/locales.ts'
 import { NS_ADVISOR } from '../features/advisor/locales.ts'
 import { dictionary as claude } from './claude.ts'
 import { dictionary as clinePass } from './cline-pass.ts'
@@ -60,7 +70,17 @@ import { dictionary as compactAfterTurn } from './compact-after-turn.ts'
 import { dictionary as sessionQuota } from './session-quota.ts'
 import { dictionary as modelChecklist } from './model-checklist.ts'
 import { dictionary as openCodeGo } from './opencode-go.ts'
+import { dictionary as sub2Api } from './sub2api.ts'
+import { dictionary as copilot } from './copilot.ts'
+import { dictionary as volcengineArk } from './volcengine-ark.ts'
 import { dictionary as advisor } from './advisor.ts'
+import { dictionary as qianfan } from './qianfan-token-plan.ts'
+import { dictionary as longcat } from './longcat.ts'
+import { dictionary as grok } from './grok.ts'
+import { dictionary as xiaomiMimo } from './xiaomi-mimo.ts'
+import { dictionary as tencentTokenHub } from './tencent-tokenhub.ts'
+import { dictionary as alibabaTokenPlan } from './alibaba-token-plan.ts'
+import { dictionary as openCodeZen } from './opencode-zen.ts'
 
 /** Language id of this pack: the value stored as `locale.preference`. */
 export const RU_LOCALE = 'ru'
@@ -122,7 +142,19 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_SESSION_QUOTA, sessionQuota],
     [NS_MODEL_CHECKLIST, modelChecklist],
     [NS_OPENCODE_GO, openCodeGo],
+    [NS_COPILOT, copilot],
+    [NS_ARK, volcengineArk],
     [NS_ADVISOR, advisor],
+    // The plan and relay lines, appended at the end like every line before them.
+    [NS_QIANFAN, qianfan],
+    [NS_LONGCAT, longcat],
+    [NS_XIAOMI_MIMO, xiaomiMimo],
+    [NS_TOKENHUB, tencentTokenHub],
+    [NS_ATP, alibabaTokenPlan],
+    [NS_ZEN, openCodeZen],
+    [NS_GROK, grok],
+    // Sub2API: appended at the end, preserving every earlier registration order.
+    [NS_SUB2API, sub2Api],
   ]
 
   for (const [ns, dictionary] of dictionaries) {

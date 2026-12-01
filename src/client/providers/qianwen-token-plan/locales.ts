@@ -1,10 +1,9 @@
 export const NS_QIANWEN = 'dsh-qianwen-token-plan'
 export const zh = {
   title: 'Qwen Token Plan（千问）',
-  pageDesc: '使用千问 Token Plan 专属 API Key 调用 Qwen4，管理显式缓存、思考回放、推理档位、模型和视觉预算。',
+  pageDesc: '用套餐专属 Key 调用 Qwen，支持缓存、思考与视觉预算。',
   loading: '加载中...',
   moreNotes: '更多说明',
-  enabled: '启用此线路',
   keySection: 'API Key',
   keyConfigured: '已配置套餐专属 API Key；凭据只保存在主机加密存储中。',
   keyMissing: '尚未配置 API Key。请在千问 Token Plan 控制台创建套餐专属 Key。',
@@ -74,7 +73,7 @@ export const zh = {
 } as const
 export type QianwenLocaleKey = keyof typeof zh
 export const en: Record<QianwenLocaleKey, string> = {
-  title: 'Qwen Token Plan', pageDesc: 'Use a dedicated Qianwen Token Plan API key with Qwen4, explicit caching, thinking replay, all reasoning levels, models and visual budgets.', loading: 'Loading...', moreNotes: 'More details', enabled: 'Enable this line',
+  title: 'Qwen Token Plan', pageDesc: 'Use a plan key for Qwen, with caching, thinking, and visual budgets.', loading: 'Loading...', moreNotes: 'More details',
   keySection: 'API key', keyConfigured: 'A dedicated plan key is configured and stored only in host encrypted storage.', keyMissing: 'No API key yet. Create a dedicated key in the Qianwen Token Plan console.', keyPlaceholder: 'Paste Token Plan API key (sk-sp-…)', saveKey: 'Save key', savingKey: 'Saving...', removeKey: 'Remove key', removingKey: 'Removing...', storagePath: 'Encrypted storage',
   testConnection: 'Test connection', testingConnection: 'Testing...', connectionOk: 'Connection OK', connectionFailed: 'Connection failed', latency: '{ms} ms round trip', routeOwned: 'This plugin serves the model route.', routeConflict: 'Another provider owns the model route: {detail}',
   cacheSection: 'Explicit cache', cacheDesc: 'Qwen4 automatic and stable-prefix breakpoints reuse input; usage figures live in DSH built-in usage stats and the Qianwen usage console.', cacheEnabled: 'Enable explicit cache', cacheTtl: 'Cache TTL', ttl5m: '5 minutes (5m)', ttl1h: '1 hour (1h)', cacheHitRatio: 'Cache hit ratio', cacheHint: 'The cache may be cold: about {minutes} minutes since the latest request.',

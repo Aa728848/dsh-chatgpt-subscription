@@ -56,8 +56,15 @@ import {
   inferenceBaseForRegion,
   openapiBaseForRegion,
   COSY_CLIENT_TYPE,
+  COSY_CLIENT_TYPE_LEGACY,
 } from './types.ts'
 import { buildQoderCosyHeaders, resolveQoderMachineId, type QoderCosyIdentity } from './cosy.ts'
+import {
+  markQoderLegacyProbeDone,
+  qoderActiveClientType,
+  qoderLegacyProbeDone,
+  qoderRememberClientType,
+} from './client-type.ts'
 import {
   parsePersistedQoderModelEntries,
   parseQoderModelListing,
@@ -165,7 +172,7 @@ export function qoderOpenapiHeaders(credentials: { accessToken: string }): Recor
     accept: 'application/json',
     authorization: 'Bearer ' + credentials.accessToken,
     'cosy-version': QODER_OPENAPI_COSY_VERSION,
-    'cosy-clienttype': COSY_CLIENT_TYPE,
+    'cosy-clienttype': qoderActiveClientType(),
     'user-agent': USER_AGENT,
   }
 }
@@ -303,17 +310,19 @@ export function qoderChatUrl(region: QoderRegion, env: NodeJS.ProcessEnv = proce
  */
 export type QoderCatalogEntry = QoderModelEntry
 
-/** 一次目录读取的失败必须变成空目录，而不是异常。 */
-async function requestQoderModelCatalog(
+/**
+ * 按 (clienttype, cosy-version) 取一次目录，失败一律变成空目录。
+ *
+ * 单次探测：探测本身不决定用哪一族，取舍在 {@link resolveQoderCatalog}。
+ */
+async function probeQoderModelCatalog(
   credentials: QoderUpstreamCredential,
   options: QoderRequestOptions,
-): Promise<QoderCatalogEntry[]> {
+  clientType: string,
+): Promise<{ ok: boolean; entries: QoderCatalogEntry[] }> {
   const fetchFn = options.fetchFn ?? fetch
   const env = options.env ?? process.env
-  if (credentials.accessToken.trim() === '') return []
   try {
-    // 先跟随 COSY 版本（节流在函数内）：版本落后会拿到缩减目录（types.ts 的注释）。
-    await refreshQoderCosyVersion({ fetchFn, signal: options.signal, env })
     const url = qoderModelListUrl(credentials.region, env)
     const identity = qoderCosyIdentityOf(credentials, env)
     const headers = buildQoderCosyHeaders(identity, {
@@ -321,19 +330,67 @@ async function requestQoderModelCatalog(
       url,
       accept: 'application/json',
       withContentType: false,
+      clientType,
     })
     const response = await fetchFn(url, {
       method: 'GET',
       headers,
       signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
     })
-    if (!response.ok) return []
+    if (!response.ok) return { ok: false, entries: [] }
     const payload = (await response.json().catch(() => undefined)) as unknown
-    return parseQoderModelListing(payload, credentials.region)
+    return { ok: true, entries: parseQoderModelListing(payload, credentials.region) }
   } catch {
     // 离线、鉴权失败、端点改版：目录是可降级的（取不到时选择器走随包兜底表）。
-    return []
+    return { ok: false, entries: [] }
   }
+}
+
+/**
+ * 决定本进程用哪一族协议取目录（判定逻辑独立成函数，好直接测试）。
+ *
+ * clienttype=10 是我们相信能拿到完整清单的那一族，但**没有真凭据验证过**（见 client-type.ts），
+ * 所以观察一次结果再定：拿到任何目录就安心用 10；只有拿到**空目录**时才用 5 再探一次，
+ * 谁有目录用谁。判定结果记在进程内存里，一个进程最多多花一次请求。
+ */
+export async function resolveQoderCatalog(
+  probe: (clientType: string) => Promise<{ ok: boolean; entries: QoderCatalogEntry[] }>,
+): Promise<QoderCatalogEntry[]> {
+  const active = qoderActiveClientType()
+  const primary = await probe(active)
+  // 请求本身失败（离线 / 鉴权 / 端点改版）不是「这一族没目录」的证据：直接交给随包兜底，
+  // 不要为一个网络故障再多打一次上游。
+  if (!primary.ok) return primary.entries
+  // 拿到目录就不回探：**「比旧族少」与「这个账号本来就只有这些模型」从外部无法区分**，
+  // 按条数回落会让每个目录较小的账号每次刷新都多打一次请求（打包好的这份目录也才十几条）。
+  // 只有**空目录**才是明确信号：这一族什么都没给，才值得换旧族再问一次。
+  if (primary.entries.length > 0) return primary.entries
+  // 本来就在旧协议族上，或本进程已经探过一次：不再重复试探。
+  if (active === COSY_CLIENT_TYPE_LEGACY || qoderLegacyProbeDone()) return primary.entries
+
+  markQoderLegacyProbeDone()
+  const legacy = await probe(COSY_CLIENT_TYPE_LEGACY)
+  if (legacy.entries.length > 0) {
+    qoderRememberClientType(COSY_CLIENT_TYPE_LEGACY)
+    return legacy.entries
+  }
+  // 旧协议族也没有：钉住新协议族，避免每次目录刷新都多打一次。
+  qoderRememberClientType(COSY_CLIENT_TYPE)
+  return []
+}
+
+/** 一次目录读取：跟随 COSY 版本 → 按协议族探测 → 取到空就交给调用方回落随包表。 */
+async function requestQoderModelCatalog(
+  credentials: QoderUpstreamCredential,
+  options: QoderRequestOptions,
+): Promise<QoderCatalogEntry[]> {
+  const fetchFn = options.fetchFn ?? fetch
+  const env = options.env ?? process.env
+  if (credentials.accessToken.trim() === '') return []
+  // 先跟随 COSY 版本（节流在函数内）：版本落后会拿到缩减目录（types.ts 的注释）。
+  // 版本跟随失败不影响目录：用缓存/随包版本签名，下一个刷新窗口再试。
+  await refreshQoderCosyVersion({ fetchFn, signal: options.signal, env }).catch(() => undefined)
+  return resolveQoderCatalog((clientType) => probeQoderModelCatalog(credentials, options, clientType))
 }
 
 /** 无凭据 / 失败 / 离线时目录为空：调用方回落随包表，而不是抛错。 */
@@ -717,7 +774,7 @@ export async function exchangeQoderJobToken(
       'content-type': 'application/json',
       accept: 'application/json',
       'cosy-version': QODER_OPENAPI_COSY_VERSION,
-      'cosy-clienttype': COSY_CLIENT_TYPE,
+      'cosy-clienttype': qoderActiveClientType(),
       'user-agent': USER_AGENT,
     },
     body: JSON.stringify({ personal_token: personalToken, machine_id: resolveQoderMachineId(env) }),

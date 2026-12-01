@@ -62,15 +62,32 @@ Miss one and the feature is silently absent — there is no error, just a line t
 | File | What to add | If missed |
 |---|---|---|
 | `src/index.ts` | imports; store/pool construction; adapter + `claimProviderRoute` + `register<Line>Routes`; hub summary entry; dispose; export tail | the line does not exist at all |
+| `src/shared/contracts.ts` | the provider id in the id vocabulary **and** in `LINE_PROXY_PROVIDER_IDS` | the shared proxy section cannot be used by the line; ids drift from the vocabulary |
 | `src/host/common/model-request-control.ts` | one id in `CONTROLLED_PROVIDERS` | no concurrency gate / queueing |
 | `src/host/common/request-diagnostics.ts` | one id in `DIAGNOSTIC_PROVIDERS` | no `[provider-diagnostics]` logs |
+| `src/host/common/prompt-cache-policy.ts` | one `PROMPT_CACHE_POLICIES` entry (mode, scope, TTL, static prefix, affinity, hint) | the line silently loses prefix-cache protection: no warmup, no hint, no affinity — and nothing errors |
+| `src/host/runtime/guards/ptc-sdk-cache-guard.ts`, `timeline-cache-guard.ts` | the id in each guard's provider list | cache-mutating tool results are no longer protected on this line |
+| `src/entries/tool-result-pruner.ts` | the id in the pruner's skip list | pruned tool results break the line's replay / stable-prefix assumptions |
 | `src/client/hub/providers.tsx` | one `HUB_PROVIDERS` entry | no card, no settings page |
 | `src/client/hub/brand-icons.tsx` | `HubProviderId` union + `PROVIDER_BRANDS` entry carrying the vendor's **official** mark (§6.7) | blank/generic tile, or a monogram next to real vendor artwork |
+| `src/client/features/session-quota/adapters.ts` | the line's quota sources (what the session panel may read) | the line contributes nothing to the session quota panel |
 | `src/client/index.tsx` | import, `LocaleNamespaceMap`, `locale.register`, style install, `conversation.input.right` slot | no badge, untyped locale keys |
-| existing count assertions | append one item (`TAB_IDS`, card-name array, slot order, prefix poll list) | the suite goes red |
+| `src/client/locales-ru/<line>.ts` + `locales-ru/index.ts` + `locales-ru/hub.ts` | the Russian dictionary **and both registrations** | the Russian UI falls back to English for this line |
+| `src/host/common/i18n/zh.ts`, `en.ts`, `ru.ts` | host-side user-visible message keys (`zh` is the compile-time source of truth) | host messages stay hard-coded English, outside the type check |
+| existing count assertions | one item in each: `test/client/client-registration.test.ts`, `test/client/russian-locale.test.tsx`, `test/runtime/dsh-023-compat.test.ts`, `test/runtime/timeline-cache-guard.test.ts`, `test/runtime/ptc-sdk-cache-guard.test.ts`, `test/runtime/open-models-optimizations.test.ts`, `test/runtime/tool-result-pruner.test.ts` | the suite stays green while the line is half-registered |
 
 Route mounting is **unconditional** even when the line loses the route claim: the card is how a user
 signs in the first time, so gating it on winning the route leaves a contested id unconfigurable.
+
+**Find the list for your own line instead of trusting this table.** Run
+
+```bash
+grep -rn '<existing-line-id>' src test docs --include=*.ts --include=*.tsx \
+  | grep -v '/providers/<existing-line-id>/' | cut -d: -f1 | sort | uniq -c | sort -rn
+```
+
+Every file that comes back and that you have not appended to is a registration point you missed. This
+command is how the rows above were found; the next line will add rows this table does not have yet.
 
 ## 4. Reuse map: what to take, not rebuild
 
@@ -230,6 +247,29 @@ One more thing worth copying: have the warm-up **return the post-rehydration fin
 caller computes its own baseline first, it gets the pre-rehydration (empty) catalog, concludes the
 catalog always changed, and emits unconditionally on every start.
 
+### 5.13 A snapshot codec with no caller is an empty catalog
+
+§5.9 says the writer and the reader must be one pair. It is not enough: the pair must also have a
+**production caller**. A line can ship `serialize<Line>CatalogSnapshot` / `parse<Line>CatalogSnapshot`,
+test them green against each other, and still hand the adapter an empty catalog, because nothing ever
+calls the writer at startup and nothing feeds the parser's output back into the adapter's model list.
+Every unit test passes; the line appears in the picker with zero models.
+
+The guard is a caller, not a test: at plugin setup, rehydrate (local read, never awaited behind a
+network fetch — §5.12) and assert in a test that the adapter's catalog is non-empty after
+rehydration, using a snapshot the production writer produced.
+
+### 5.14 A shared widget's number can be the complement of yours
+
+`common/ComposerQuotaBadge.tsx`'s `quotaLevel()` judges the **remaining** percentage. A line that
+tracks **used** percentages passes them straight through and gets the polarity exactly backwards: 96%
+used renders `normal` while 3% used renders `danger`. Nothing throws, and a reader who only looks at
+the finished card sees plausible colours.
+
+When a line feeds a shared widget, state in the line which quantity the widget expects, convert at the
+boundary, and assert **both** ends of the scale (3% used → normal, 96% used → danger). Do not "fix" the
+shared widget's semantics to match one caller.
+
 ## 6. UI coherence: a new line must look like it belongs to the set
 
 A line whose card has its own layout language reads as a different product bolted on. Every card in
@@ -349,3 +389,104 @@ reintroduce it silently.
 - `CHANGELOG.md` — one entry under `## Unreleased`.
 - `docs/provider-protocol-test-matrix.md` — a row for the line.
 - The plan's "left unverified" list is the first thing the next person should read. Keep it honest.
+
+## 10. Cache parameters are per-vendor facts, not a house style
+
+Every OpenAI-compatible gateway looks the same in a `curl` and differs entirely in how it caches. Do
+not reason from "they are all OpenAI-compatible" — a line that sends the wrong shape is silently
+ignored at best and a 400 at worst, and neither shows up in a unit test you wrote from memory.
+
+Check the vendor's own documentation before choosing, and record the URL and date in the line plan:
+
+| vendor | what its docs actually say |
+|---|---|
+| Volcengine Ark | implicit cache is automatic; Chat/Responses take an optional `prompt_cache_key` that only adds **routing affinity** (≤15 req/min per value, must be an unreadable internal id). Explicit cache exists **only** on the Responses API (`caching.type`, needs pricing enabled). Read hits from `usage.prompt_tokens_details.cached_tokens`; an HTTP 200 or a response id is **not** evidence of a hit. |
+| Tencent TokenHub | OpenAI protocol: **top-level** `prompt_cache_options: {mode:"implicit", ttl:"5m"\|"1h"}`. Anthropic protocol: **top-level** `cache_control`. The same marker placed inside a `messages` content block is **ignored** — the most common silent failure on this vendor. Write/read counts live in `prompt_tokens_details.cache_write_tokens` and `cached_tokens`. |
+| Alibaba Bailian | explicit cache via `cache_control: {type:"ephemeral"}` in content blocks: at most **4 markers**, each cache block ≥ **1024 tokens**, TTL 5 minutes and reset on hit; explicit and implicit are mutually exclusive. |
+| Baidu Qianfan | prefix cache is a **separate endpoint** (`POST /v2/caching`, `mode: common_prefix`, `ttl` 3600–604800s), returning a cache id — not a request field. Whether a plan/package endpoint offers it at all is a different question from whether the public API does. |
+
+Rules that follow:
+
+1. **A cache switch behind `mode === 'explicit'` is dead code unless something can set that mode.** If
+   the only surface is a plugin config file, the feature exists for nobody: put the toggle on the card
+   (default off for anything unverified) *and* honour the config override.
+2. **Report writes separately from hits.** A vendor that returns `cache_write_tokens` (or
+   `cache_creation_input_tokens`) is telling you about a cost, not a win; folding writes into the hit
+   rate makes the number meaningless.
+3. **Degrade on an explicit rejection, not on a guess.** When a plan endpoint may not share the public
+   API's field support, send the field, and on a 400/422 that names *that field* retry once without it
+   and remember the answer for the process. Match on the field name only — a context-overflow 400 must
+   never be mistaken for a cache disagreement.
+4. **"Not verified" is a legitimate deliverable.** A plan endpoint that documents no cache parameters
+   gets prefix stability and hit accounting only, and the line plan says so in one sentence. Inventing a
+   plausible field is the one option that is always wrong.
+
+## 9. Line shapes beyond the first template
+
+Most new lines are one of five shapes. Pick the shape first: it decides the credential model and the
+quota card, which are the two things that are expensive to change later.
+
+### 9.1 The quota lives on the account's cloud control plane
+
+Several plan products never tell the inference key what the plan has used; they answer only the
+account's own cloud credentials (an AccessKey pair, a SecretId/SecretKey, an AK/Secret), over a signed
+control-plane call:
+
+| vendor | control plane | action / shape |
+|---|---|---|
+| Volcengine Ark | `open.volcengineapi.com`, `ark`, `2024-01-01` | `GetCodingPlanUsage` / `GetAFPUsage`, HMAC-SHA256 signed request |
+| Tencent TokenHub | `tokenhub.tencentcloudapi.com`, `2026-03-22` | `DescribeTokenPlanList` / `DescribeTokenPlan`, TC3-HMAC-SHA256 |
+| Alibaba / Bailian | `GenerateCLIAccessToken` then the console gateway | ACS3-HMAC-SHA256, then a bearer console token |
+
+Rules: the inference key and the account key are **separate credential fields**; the account key never
+enters a DTO, a status payload or a log. Without it the quota route returns `null` and the card shows a
+placeholder — never `0`. Put the signing in a pure function and test its **structure** (canonical
+request, signed headers, derived scope, determinism, a changed key changes the signature); without an
+official test vector, do not claim the signature matches the vendor's. Cache any exchange token by
+(credential, region) with an expiry.
+
+### 9.2 There is no quota API at all
+
+Some products publish usage only inside a web console session (Baidu Qianfan is one). Do **not** invent
+a meter: ship `quotaSupported: false` as a literal, render one sentence saying where the number lives
+instead, and pin it with a test asserting the progress-bar class is absent. A bar at 0% is a lie; a
+sentence is not.
+
+### 9.3 The line works with no credential
+
+A keyless line (free tier with an optional key) must be expressible in the credential store, or the
+adapter will demand a key it does not need. Model it as "usable, zero credentials" rather than storing a
+fake empty string, and let the card say so. Its catalog may still be live: a keyless `/models` route is
+the cheapest way to keep a fallback table honest.
+
+### 9.4 One vendor, several deployments
+
+Two regions, two plans, three consoles — one provider id, one settings enum, one **table** of
+deployments. Switching a deployment changes a table lookup, never a branch: if you find yourself writing
+`if (deployment === 'cn') … else …` in three files, the table is in the wrong place. Keys usually carry
+no deployment, so the deployment is user state, not credential state — and the quota card follows it.
+
+### 9.5 One line, several wire protocols
+
+A catalog that names the shape per model (`chat-completions` / `responses` / `messages`) is the only
+correct source of that decision — never the model name, never a hard-coded family list. Route by the
+**declared shape**, reuse the parsers already in the tree (`codex-chatgpt`'s Responses stream,
+`relayone`'s Anthropic state machine) instead of writing a third SSE reader, and fall back to another
+shape only on an explicit "this shape is not served here" answer (`404`/`405`/`415`/`400`/`422` with
+that meaning) — a context-overflow `400` must never be retried on another protocol.
+
+### 9.6 Parallel fan-out: workers own directories, the Lead owns the append points
+
+When several lines land at once: each worker owns `src/host/providers/<id>/**`,
+`src/shared/<id>-contracts.ts`, `src/client/providers/<id>/**`, `test/providers/<id>/**` and its plan
+doc — and nothing else. Shared files (§3) are edited in **one** integration pass by the Lead after the
+workers finish. Give N workers the shared files and they serialize on the same append points, every diff
+conflicts, and the count assertions end up appended twice.
+
+Two consequences worth planning for:
+
+- A worker cannot prove its line works end-to-end; it proves the unit surface (mapper, catalog codec,
+  settings migration, card rendering) and hands over a **registration list**. The integration pass is
+  where "it runs" first becomes true.
+- The integration pass runs the full suite against the recorded baseline (`test files / tests passed`).
+  A line that adds features while the total drops is a regression that looks like progress.

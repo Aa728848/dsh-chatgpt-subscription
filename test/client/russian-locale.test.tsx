@@ -37,12 +37,22 @@ import { ClaudeSection } from '../../src/client/providers/claude/ClaudeSection.t
 import { installLineLocale } from '../../src/client/common/line-locale.ts'
 import { RU_LOCALE, installRussianLocale } from '../../src/client/locales-ru/index.ts'
 import { dictionary as antigravityAcpRu } from '../../src/client/locales-ru/antigravity-acp.ts'
+import { dictionaries as qianfanTokenPlanDicts, NS_QIANFAN } from '../../src/client/providers/qianfan-token-plan/locales.ts'
+import { dictionaries as longcatDicts, NS_LONGCAT } from '../../src/client/providers/longcat/locales.ts'
+import { dictionaries as xiaomiMimoDicts, NS_XIAOMI_MIMO } from '../../src/client/providers/xiaomi-mimo/locales.ts'
+import { dictionaries as tencentTokenhubDicts, NS_TOKENHUB } from '../../src/client/providers/tencent-tokenhub/locales.ts'
+import { dictionaries as alibabaTokenPlanDicts, NS_ATP } from '../../src/client/providers/alibaba-token-plan/locales.ts'
 import { dictionary as claudeRu } from '../../src/client/locales-ru/claude.ts'
 import { dictionary as clinePassRu } from '../../src/client/locales-ru/cline-pass.ts'
 import { dictionary as commandCodeRu } from '../../src/client/locales-ru/command-code.ts'
 import { dictionary as dispatchLedgerRu } from '../../src/client/locales-ru/dispatch-ledger.ts'
 import { dictionary as glmRu } from '../../src/client/locales-ru/glm-coding-plan.ts'
 import { dictionary as hubRu } from '../../src/client/locales-ru/hub.ts'
+import { dictionary as qianfanRu } from '../../src/client/locales-ru/qianfan-token-plan.ts'
+import { dictionary as longcatRu } from '../../src/client/locales-ru/longcat.ts'
+import { dictionary as xiaomiMimoRu } from '../../src/client/locales-ru/xiaomi-mimo.ts'
+import { dictionary as tencentTokenHubRu } from '../../src/client/locales-ru/tencent-tokenhub.ts'
+import { dictionary as alibabaTokenPlanRu } from '../../src/client/locales-ru/alibaba-token-plan.ts'
 import { dictionary as kimiRu } from '../../src/client/locales-ru/kimi-code.ts'
 import { dictionary as minimaxRu } from '../../src/client/locales-ru/minimax-code.ts'
 import { dictionary as ollamaRu } from '../../src/client/locales-ru/ollama.ts'
@@ -62,9 +72,19 @@ import { dictionary as sessionQuotaRu } from '../../src/client/locales-ru/sessio
 import { dictionaries as modelChecklistDicts, NS_MODEL_CHECKLIST } from '../../src/client/common/model-checklist-labels.ts'
 import { dictionary as modelChecklistRu } from '../../src/client/locales-ru/model-checklist.ts'
 import { dictionaries as openCodeGoDicts, NS_OPENCODE_GO } from '../../src/client/providers/opencode-go/locales.ts'
+import { dictionaries as openCodeZenDicts, NS_ZEN } from '../../src/client/providers/opencode-zen/locales.ts'
+import { dictionaries as grokDicts, NS_GROK } from '../../src/client/providers/grok/locales.ts'
+import { dictionaries as sub2ApiDicts, NS_SUB2API } from '../../src/client/providers/sub2api/locales.ts'
 import { dictionary as openCodeGoRu } from '../../src/client/locales-ru/opencode-go.ts'
+import { dictionary as openCodeZenRu } from '../../src/client/locales-ru/opencode-zen.ts'
+import { dictionary as grokRu } from '../../src/client/locales-ru/grok.ts'
+import { dictionary as sub2ApiRu } from '../../src/client/locales-ru/sub2api.ts'
 import { dictionaries as advisorDicts, NS_ADVISOR } from '../../src/client/features/advisor/locales.ts'
 import { dictionary as advisorRu } from '../../src/client/locales-ru/advisor.ts'
+import { dictionaries as copilotDicts, NS_COPILOT } from '../../src/client/providers/copilot/locales.ts'
+import { dictionary as copilotRu } from '../../src/client/locales-ru/copilot.ts'
+import { dictionaries as arkDicts, NS_ARK } from '../../src/client/providers/volcengine-ark/locales.ts'
+import { dictionary as arkRu } from '../../src/client/locales-ru/volcengine-ark.ts'
 
 /** Every namespace this pack covers, with all three dictionaries beside each other. */
 const NAMESPACES = [
@@ -95,6 +115,16 @@ const NAMESPACES = [
   { ns: NS_MODEL_CHECKLIST, zh: modelChecklistDicts.zh as Record<string, string>, en: modelChecklistDicts.en as Record<string, string>, ru: modelChecklistRu },
   { ns: NS_OPENCODE_GO, zh: openCodeGoDicts.zh as Record<string, string>, en: openCodeGoDicts.en as Record<string, string>, ru: openCodeGoRu },
   { ns: NS_ADVISOR, zh: advisorDicts.zh as Record<string, string>, en: advisorDicts.en as Record<string, string>, ru: advisorRu },
+  { ns: NS_COPILOT, zh: copilotDicts.zh as Record<string, string>, en: copilotDicts.en as Record<string, string>, ru: copilotRu },
+  { ns: NS_ARK, zh: arkDicts.zh as Record<string, string>, en: arkDicts.en as Record<string, string>, ru: arkRu },
+  { ns: NS_QIANFAN, zh: qianfanTokenPlanDicts.zh as Record<string, string>, en: qianfanTokenPlanDicts.en as Record<string, string>, ru: qianfanRu },
+  { ns: NS_LONGCAT, zh: longcatDicts.zh as Record<string, string>, en: longcatDicts.en as Record<string, string>, ru: longcatRu },
+  { ns: NS_XIAOMI_MIMO, zh: xiaomiMimoDicts.zh as Record<string, string>, en: xiaomiMimoDicts.en as Record<string, string>, ru: xiaomiMimoRu },
+  { ns: NS_TOKENHUB, zh: tencentTokenhubDicts.zh as Record<string, string>, en: tencentTokenhubDicts.en as Record<string, string>, ru: tencentTokenHubRu },
+  { ns: NS_ATP, zh: alibabaTokenPlanDicts.zh as Record<string, string>, en: alibabaTokenPlanDicts.en as Record<string, string>, ru: alibabaTokenPlanRu },
+  { ns: NS_ZEN, zh: openCodeZenDicts.zh as Record<string, string>, en: openCodeZenDicts.en as Record<string, string>, ru: openCodeZenRu },
+  { ns: NS_GROK, zh: grokDicts.zh as Record<string, string>, en: grokDicts.en as Record<string, string>, ru: grokRu },
+  { ns: NS_SUB2API, zh: sub2ApiDicts.zh as Record<string, string>, en: sub2ApiDicts.en as Record<string, string>, ru: sub2ApiRu },
 ]
 
 /** `{name}` placeholders in a template, in the order they appear. */

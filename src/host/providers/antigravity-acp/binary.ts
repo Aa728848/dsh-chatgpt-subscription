@@ -44,48 +44,48 @@ export interface AcpBinaryRelease {
  * The registry entry this build was verified against.
  *
  * Source: `https://github.com/agentclientprotocol/registry` →
- * `antigravity-acp/agent.json`, fetched 2026-11-12. `license: proprietary`;
+ * `antigravity-acp/agent.json`, latest entry checked against the official Registry.
  * the archive is fetched from `dl.google.com` at install time and is never
  * redistributed with this package.
  */
-export const ACP_BINARY_VERSION = '1.5.0'
+export const ACP_BINARY_VERSION = '1.5.2'
 
 /** Platform archives, keyed by `process.platform` + `process.arch`. */
 export const ACP_BINARY_RELEASES: Readonly<Record<string, AcpBinaryRelease>> = {
   'win32-x64': {
     version: ACP_BINARY_VERSION,
-    url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.0-windows-x86_64.zip',
-    sha256: '6163f6b59b381bae419652dbae167bc8cda0ef29d665c0ba8af3d8c7fddd8867',
+    url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-x86_64.zip',
+    sha256: '5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6',
     executable: 'agy_acp_server.exe',
   },
   'win32-arm64': {
     version: ACP_BINARY_VERSION,
-    url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.0-windows-arm64.zip',
-    sha256: '340092b8af6dafc71eb15f4a8ec54b4d1f0bce16d1fa4d163b562c50b905f8f4',
+    url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-arm64.zip',
+    sha256: '8a4b2ea8df2ffefae33309348752e9119d21a6d36090c0eb48631c2e8f5781ab',
     executable: 'agy_acp_server.exe',
   },
   'darwin-arm64': {
     version: ACP_BINARY_VERSION,
-    url: 'https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.0-darwin-arm64.zip',
-    sha256: 'c82ecb4ef476bfc35cbe5b2745cdddef873b99c9f5bd7fd11e5ca1fc1667a3fc',
+    url: 'https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-arm64.zip',
+    sha256: '123a16d5c40a8ac99e20f01a62b68dd860fd96b1c528dfb8eaa37ca8733d4845',
     executable: 'agy_acp_server.par',
   },
   'darwin-x64': {
     version: ACP_BINARY_VERSION,
-    url: 'https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.0-darwin-x86_64.zip',
-    sha256: '86a94e33b25d4a38ff30526ad844546860aa9ed98698498d9e87d30eb794426e',
+    url: 'https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-x86_64.zip',
+    sha256: '92addb5580577b5356d35484d72d1a113d9c5312ad766bcb304983aa8e3fbb06',
     executable: 'agy_acp_server.par',
   },
   'linux-x64': {
     version: ACP_BINARY_VERSION,
-    url: 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.0-linux-x86_64.zip',
-    sha256: '36f373e8948edf1727b39c7d62b5722d6a4474bdfd72b04ad3d6def571808c9f',
+    url: 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip',
+    sha256: '99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852',
     executable: 'agy_acp_server.par',
   },
   'linux-arm64': {
     version: ACP_BINARY_VERSION,
-    url: 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.0-linux-arm64.zip',
-    sha256: '1e184f439477b54138e94440056b26a78c0a8075a8fd2ffda637ec31267c6459',
+    url: 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-arm64.zip',
+    sha256: 'e729e05ef54ef0763e48900032466b47fa7c9939cde257f93ba49410ab577acb',
     executable: 'agy_acp_server.par',
   },
 }

@@ -1,8 +1,8 @@
 import type { AccountPoolStatusDto, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 
-/** Public host/client contract for RelayOne. No API key crosses this boundary. */
+/** Public host/client contract for the MOSBRIDGE line. No API key crosses this boundary. */
 export const RELAYONE_PROVIDER_ID = 'relayone'
-export const RELAYONE_PROVIDER_NAME = 'RelayOne'
+export const RELAYONE_PROVIDER_NAME = 'MOSBRIDGE'
 export const RELAYONE_ROUTE_PREFIX = '/relayone/api'
 
 export type RelayOneProtocol = 'openai-responses' | 'openai-chat' | 'anthropic'

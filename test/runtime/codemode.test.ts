@@ -556,6 +556,31 @@ describe('程序传输', () => {
     expect(output.result).toBe('legacy')
   })
 
+  it('只自动延长顾问程序，普通程序和显式期限保持原行为', async () => {
+    const specs: Record<string, unknown>[] = []
+    const host = {
+      catalog: () => [...catalog, { name: 'consult_advisor', description: 'advise', parameters: {} }],
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      callTool: async () => ({ value: 'v' }),
+      runtime: () => ({
+        resolve: (request: Record<string, unknown>) => ({ ...request, timeoutMs: request['timeoutMs'] ?? 120_000 }),
+        async run(spec: Record<string, unknown>) {
+          specs.push(spec)
+          return { value: 'ok', logs: [] }
+        },
+      }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    const execute = definition.execute as (args: unknown, exec: unknown) => Promise<unknown>
+    const exec = { callId: 'outer', signal: new AbortController().signal }
+    await execute({ code: "await tools.consult_advisor({ question: 'review' })", description: 'advisor' }, exec)
+    await execute({ code: 'return 1', description: 'ordinary' }, exec)
+    await execute({ code: "await tools.consult_advisor({ question: 'review' })", description: 'explicit', timeoutMs: 45_000 }, exec)
+    expect(definition.timeoutMs).toBe(600_000)
+    expect(specs.map(spec => spec['timeoutMs'])).toEqual([305_000, 120_000, 45_000])
+  })
+
   it('常驻环境拒绝换策略时释放 owner 并按新策略重跑一次', async () => {
     let runs = 0
     let released = 0
@@ -1227,7 +1252,7 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
 
   it('entry-codemode：按调用方 agent+toolSet 动态枚举工具清单，并暴露 executor.reset(agent)', async () => {
     const registered: { name: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }[] = []
-    let capturedExecutor: { reset?: (agent: unknown) => Promise<void> } | undefined
+    let capturedRoot: { reset?: (agent: unknown) => Promise<void>; include?(source: unknown): () => void } | undefined
     const seenToolNames: string[][] = []
     const runtime = {
       language: 'typescript',
@@ -1240,26 +1265,31 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
         return { value: 'ok', logs: [] }
       },
     }
+    const defsFor = (scope?: { id?: string }) => {
+      if (scope?.id === 'agent-sub') {
+        return [{ name: 'read', description: 'r', parameters: {} }]
+      }
+      return [
+        { name: 'read', description: 'r', parameters: {} },
+        { name: 'subagent', description: 's', parameters: {} },
+      ]
+    }
     const ctx = {
       tools: {
         register(def: { name: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }) {
           registered.push(def)
           return () => undefined
         },
-        setExecutor(exec: { reset?: (agent: unknown) => Promise<void> }) {
-          capturedExecutor = exec
+        setRoot(registry: { reset?: (agent: unknown) => Promise<void>; include?(source: unknown): () => void }) {
+          capturedRoot = registry
+          registry.include?.({
+            get: (name: string, scope?: { id?: string }) => defsFor(scope).find((d) => d.name === name),
+            getAll: (scope?: { id?: string }) => defsFor(scope),
+          })
           return () => undefined
         },
         get: () => undefined,
-        definitions(scope?: { id?: string }) {
-          if (scope?.id === 'agent-sub') {
-            return [{ name: 'read', description: 'r', parameters: {} }]
-          }
-          return [
-            { name: 'read', description: 'r', parameters: {} },
-            { name: 'subagent', description: 's', parameters: {} },
-          ]
-        },
+        definitions: defsFor,
         execute: async () => ({ results: [] }),
       },
       get: (name: string) => (name === 'ptcRuntime' ? runtime : undefined),
@@ -1277,14 +1307,14 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     expect(seenToolNames).toEqual([['read', 'subagent'], ['read']])
 
     const injected: unknown[] = []
-    await capturedExecutor!.reset!({
+    await capturedRoot!.reset!({
       session: { id: 's1' },
       inject(msg: unknown) { injected.push(msg) },
     })
     expect(injected).toHaveLength(1)
 
     runtime.retainsState = false
-    await expect(capturedExecutor!.reset!({ session: { id: 's1' } })).rejects.toBeInstanceOf(CodeResetFailedError)
+    await expect(capturedRoot!.reset!({ session: { id: 's1' } })).rejects.toBeInstanceOf(CodeResetFailedError)
   })
 
   it('DSH 0.2.2-rc.2 scoped-repl：说明段采用 REPL 形态，且传输层自动剥离末尾顶层 return', async () => {

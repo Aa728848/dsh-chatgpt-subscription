@@ -217,6 +217,7 @@ export interface QoderSectionView {
     resetAllContextWindows(): Promise<void>
     updateContextDraft(modelId: string, draft: string): void
     setDefaultReasoningEffort(effort: QoderReasoningEffort | null): Promise<void>
+    setCheckinEnabled(enabled: boolean): Promise<void>
     refreshQuota(): Promise<void>
     refreshCatalog(): Promise<void>
     testConnection(): Promise<void>
@@ -548,6 +549,18 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
     }
   }
 
+  const setCheckinEnabled = async (enabled: boolean): Promise<void> => {
+    try {
+      setBusy('checkin')
+      setError(null)
+      setStatus(await post<QoderStatusDto>('/settings', { checkinEnabled: enabled }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const setDefaultReasoningEffort = async (effort: QoderReasoningEffort | null): Promise<void> => {
     try {
       setBusy('effort')
@@ -649,6 +662,7 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
         setContextDrafts((previous) => ({ ...previous, [modelId]: draft }))
       },
       setDefaultReasoningEffort,
+      setCheckinEnabled,
       refreshQuota,
       refreshCatalog,
       testConnection,

@@ -5,7 +5,7 @@
  * - `.dsh-subagent-section` / `.dsh-subagent-heading` 对应 `SubagentCard.module.css`
  * - `.dsh-subagent-limits-grid` / `.dsh-subagent-field` / `.dsh-subagent-input` 对应 `SubagentLimitsFields.module.css` + `fields.module.css`
  * - `.dsh-subagent-switch` 对应 `Switch.module.css`
- * - `.dsh-subagent-models` / `.dsh-subagent-group` / `.dsh-subagent-model` 对应 `SubagentModelSelectionFields.module.css`
+ * - `.dsh-subagent-scope` / `.dsh-subagent-block`：按主代理配置的面板，冷启动列表与同源分叉同属当前目标
  * - `.dsh-subagent-footer` / `.dsh-subagent-save` 对应 `SettingsForm.module.css`
  */
 
@@ -221,25 +221,38 @@ export const SUBAGENT_CSS = `
   border-color: var(--dsw-alias-state-error-primary);
 }
 
-.dsh-subagent-permission {
-  display: grid;
-  gap: 6px;
-  padding: 12px 0;
-}
-
-.dsh-subagent-toggle-row {
+/* 一行设置：左侧标题与说明，右侧开关或下拉。 */
+.dsh-subagent-setting-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-primary);
+  gap: 24px;
+  padding: 12px 0;
+  min-width: 0;
 }
 
-.dsh-subagent-toggle-label {
+.dsh-subagent-setting-meta {
+  display: grid;
+  gap: 2px;
   flex: 1;
   min-width: 0;
+}
+
+.dsh-subagent-setting-select {
+  flex: 0 1 340px;
+  width: auto;
+  min-width: 180px;
+  max-width: 55%;
+}
+
+.dsh-subagent-warning {
+  margin: 0 0 4px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d29922) 12%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .dsh-subagent-switch {
@@ -286,28 +299,23 @@ export const SUBAGENT_CSS = `
   transform: translateX(16px);
 }
 
-.dsh-subagent-selection {
+/* 按主代理配置：选目标、看状态、再改下面两块。 */
+.dsh-subagent-scope {
   display: grid;
   gap: 12px;
   min-width: 0;
-}
-
-.dsh-subagent-target-bar {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 10px;
+  margin-top: 8px;
+  padding: 14px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-lg, 10px);
-  background: transparent;
 }
 
-.dsh-subagent-target-bar > legend {
-  padding: 0 4px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
+.dsh-subagent-scope-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
 }
 
 .dsh-subagent-select {
@@ -357,7 +365,11 @@ export const SUBAGENT_CSS = `
 }
 
 .dsh-subagent-chip {
-  padding: 3px 10px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: 999px;
   background: transparent;
@@ -366,6 +378,18 @@ export const SUBAGENT_CSS = `
   font-size: 12px;
   line-height: 1.4;
   cursor: pointer;
+}
+
+.dsh-subagent-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-subagent-chip-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 @media (hover: hover) {
@@ -382,6 +406,11 @@ export const SUBAGENT_CSS = `
   font-weight: 500;
 }
 
+.dsh-subagent-chip[aria-pressed='true'] .dsh-subagent-chip-meta {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+}
+
 .dsh-subagent-chip:disabled {
   cursor: default;
   opacity: 0.5;
@@ -394,8 +423,9 @@ export const SUBAGENT_CSS = `
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  padding-top: 6px;
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .dsh-subagent-reset {
@@ -457,41 +487,16 @@ export const SUBAGENT_CSS = `
   cursor: pointer;
 }
 
-.dsh-subagent-models {
+/* 作用于当前主代理的一块设置（冷启动列表 / 同源分叉）。 */
+.dsh-subagent-block {
   display: grid;
-  align-content: start;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
-  min-height: 180px;
-  max-height: clamp(220px, calc(100dvh - 620px), 440px);
-  resize: vertical;
-  margin: 0;
-  padding: 10px;
-  overflow: auto;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-lg, 10px);
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
 
-.dsh-subagent-models > legend,
-.dsh-subagent-fork-card > legend {
-  padding: 0 4px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.dsh-subagent-fork-card {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-  min-width: 0;
-  margin: 0;
-  padding: 10px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-lg, 10px);
-  background: transparent;
-}
-
-.dsh-subagent-fork-head {
+.dsh-subagent-block-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -499,31 +504,57 @@ export const SUBAGENT_CSS = `
   min-width: 0;
 }
 
-.dsh-subagent-fork-title-group {
+.dsh-subagent-block-title-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex: 1;
   min-width: 0;
 }
 
-.dsh-subagent-fork-label {
+.dsh-subagent-block-title {
   font-size: 13px;
   font-weight: 500;
   line-height: 1.5;
   color: var(--dsw-alias-label-primary);
 }
 
+.dsh-subagent-count,
+.dsh-subagent-follow-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-4);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-subagent-fork-card {
+  min-width: 0;
+}
+
+.dsh-subagent-models {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  max-height: clamp(220px, calc(100dvh - 560px), 420px);
+  padding: 8px;
+  overflow: auto;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
 .dsh-subagent-group {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
 .dsh-subagent-group + .dsh-subagent-group {
-  margin-top: 4px;
-  padding-top: 10px;
+  padding-top: 8px;
   border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
 
@@ -532,6 +563,13 @@ export const SUBAGENT_CSS = `
   font-size: 11px;
   font-weight: 500;
   color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-subagent-group-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 2px 8px;
+  min-width: 0;
 }
 
 .dsh-subagent-model {
@@ -568,6 +606,22 @@ export const SUBAGENT_CSS = `
   margin-top: 2px;
   font-size: 11px;
   color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-subagent-model-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsh-subagent-model-tag {
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #e06c3b) 18%, transparent);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
 }
 
 .dsh-subagent-model-unavailable {

@@ -2,10 +2,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { parse as parseYaml } from 'yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DISPATCH_PRESET,
   DISPATCH_PRESET_ID,
+  REVERSE_PRESET,
+  REVERSE_PRESET_ID,
+  installReversePreset,
+  resolveReversePreset,
   PRESET_REGISTRY_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
   installDispatchPreset,
@@ -234,11 +239,11 @@ describe('the dispatch definition', () => {
       name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
       config: {
         nativeToolsOnly: true,
-        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output'],
+        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
       },
     })
     const yml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).toContain("    nativeToolsOnly: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output")
+    expect(yml).toContain("    nativeToolsOnly: true\n    nativeTools:\n      - cache_warmup_result\n      - dispatch_ledger\n      - progress_update\n      - structured_output\n      - consult_advisor")
     expect(yml).not.toContain('      - win_bash')
     const personaPrefix = (rowById('persona').config as { prefix: string }).prefix
     expect(personaPrefix).toContain('including shell tools')
@@ -332,19 +337,30 @@ describe('the dispatch definition', () => {
     expect(ptc.plugins.find(row => row.id === 'tool-presentation')).toBeUndefined()
     expect(ptc.plugins.find(row => row.id === 'code-mode')).toBeUndefined()
 
-    // Native executor present: the declaration is used as written, with no PTC
-    // executor row mounted beside the Code Mode row.
-    const codemode = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-executor-native')
-    expect(codemode.plugins.find(row => row.id === 'code-mode')).toEqual({
-      id: 'code-mode',
-      name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
-      config: {
-        nativeToolsOnly: true,
-        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output'],
-      },
+    // Native executor or 0.2.3-alpha.3 native registry present: the declaration is
+    // used as written, with no PTC row mounted beside the Code Mode row.
+    for (const nativePkg of ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-tool-registry-native']) {
+      const codemode = resolveDispatchPreset(specifier => specifier === nativePkg)
+      expect(codemode.plugins.find(row => row.id === 'code-mode')).toEqual({
+        id: 'code-mode',
+        name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
+        config: {
+          nativeToolsOnly: true,
+          nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
+        },
+      })
+      expect(codemode.plugins.find(row => row.id === 'tool-executor-ptc')).toBeUndefined()
+      expect(codemode.plugins.find(row => row.id === 'tool-registry-ptc')).toBeUndefined()
+      expect(codemode.plugins.find(row => row.id === 'tool-presentation')).toBeUndefined()
+    }
+
+    // 0.2.3-alpha.3: native registry absent but PTC registry present -> falls back to tool-registry-ptc.
+    const ptcRegistry = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-registry-ptc')
+    expect(ptcRegistry.plugins.find(row => row.id === 'tool-registry-ptc')).toEqual({
+      id: 'tool-registry-ptc',
+      name: '@deepseek-ai/dsh-tool-registry-ptc',
     })
-    expect(codemode.plugins.find(row => row.id === 'tool-executor-ptc')).toBeUndefined()
-    expect(codemode.plugins.find(row => row.id === 'tool-presentation')).toBeUndefined()
+    expect(ptcRegistry.plugins.find(row => row.id === 'code-mode')).toBeUndefined()
   })
 
   it('mounts the harness 0.1.7 spelling of the renamed workflow package', () => {
@@ -607,7 +623,9 @@ describe('the persona block the declaration transcribes', () => {
     const prefix = declaredPrefix()
     const section = declaredPlanModeSection()
     expect(prefix.length).toBeGreaterThan(1000)
-    expect(prefix.length).toBeLessThan(15500)
+    // The documented persona budget is 18500 characters; this ceiling keeps the
+    // dispatch prefix well inside it while leaving the team preset its delta.
+    expect(prefix.length).toBeLessThan(17200)
     expect(prefix).toBe(personaBlockOf(yml))
     expect(section).toBe(blockOf(yml, 'section: |', 14))
   })
@@ -645,9 +663,114 @@ describe('the persona block the declaration transcribes', () => {
 })
 
 describe('the bundled files the declaration transcribes', () => {
+  it('parses every shipped agent.cordis.yml as YAML', () => {
+    // The harness-only `!!js` tag is stripped exactly as a YAML consumer must;
+    // duplicate or orphaned keys then fail the parse instead of hiding behind
+    // the persona block-slicing assertions above.
+    for (const id of [DISPATCH_PRESET_ID, REVERSE_PRESET_ID]) {
+      const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
+      expect(() => parseYaml(yml.replace(/!!js\s+/g, '')), id).not.toThrow()
+    }
+  })
+
   it('still ships the preset the declaration stands in for', () => {
     expect(existsSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'preset.yml'))).toBe(true)
   })
 })
 
+
+describe('the reverse definition', () => {
+  /** Dedent the YAML `prefix: |` block scalar into the text the runtime mounts. */
+  function personaBlockOf(yml: string): string {
+    const lines = yml.split('\n')
+    const start = lines.findIndex(line => line.trim() === 'prefix: |')
+    if (start < 0) throw new Error('the reverse preset carries no "prefix: |" block')
+    const block: string[] = []
+    for (const line of lines.slice(start + 1)) {
+      if (line.trim() === '') { block.push(''); continue }
+      if (!line.startsWith('      ')) break
+      block.push(line.slice(6))
+    }
+    return block.join('\n').replace(/\n+$/, '')
+  }
+
+  function reversePrefix(): string {
+    const row = REVERSE_PRESET.plugins.find(entry => entry.id === 'persona')
+    const prefix = (row?.config as { prefix?: unknown } | undefined)?.prefix
+    if (typeof prefix !== 'string') throw new Error('the reverse definition carries no persona prefix')
+    return prefix.replace(/\n+$/, '')
+  }
+
+  it('carries the identity presets/reverse/preset.yml declares', () => {
+    expect(REVERSE_PRESET.id).toBe('reverse')
+    expect(REVERSE_PRESET_ID).toBe(REVERSE_PRESET.id)
+    expect(REVERSE_PRESET.name?.trim().length).toBeGreaterThan(0)
+    expect(REVERSE_PRESET.order).toBe(6)
+    expect(REVERSE_PRESET.description?.trim().length).toBeGreaterThan(0)
+  })
+
+  it('mounts the reverse rows and only the reverse-board tool', () => {
+    expect(REVERSE_PRESET.plugins.map(row => row.id)).toEqual([
+      'persona',
+      'agent-instructions',
+      'tool-bash',
+      'tool-pwsh',
+      'tool-fs',
+      'tool-fs-search',
+      'tool-jobs',
+      'skill-filesystem',
+      'tool-skill',
+      'compaction',
+      'delegation',
+      'tool-ask-user',
+      'tool-todo',
+      'tool-web',
+      'reverse-board',
+    ])
+    expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.name)
+      .toBe('@eddyskywalker/dsh-chatgpt-subscription/reverse-board')
+    expect(DISPATCH_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)
+    const delegation = REVERSE_PRESET.plugins.find(row => row.id === 'delegation')
+    expect((delegation?.config as Array<{ id: string }>).map(row => row.id)).toEqual([
+      'tool-subagent-control',
+      'tool-subagent-list-agents',
+      'tool-subagent',
+      'tool-subagent-fork',
+    ])
+  })
+
+  it('ships the reverse row in the bundled YAML and keeps it out of dispatch', () => {
+    const reverseYml = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(reverseYml).toContain('- id: reverse-board')
+    const dispatchYml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(dispatchYml).not.toContain('- id: reverse-board')
+  })
+
+  it('uses a standalone reverse persona, not the dispatch pipeline', () => {
+    const persona = reversePrefix()
+    for (const section of ['## R-0 · Human Boundary', '## R-1 · Planes', '## R-2 · Graph', '## R-3 · Frontier and Claims', '## R-4 · Route Islands', '## R-5 · Evidence Gate', '## R-6 · Locks, Handoff and Watchdog', '## R-7 · Report']) {
+      expect(persona).toContain(section)
+    }
+    for (const forbidden of ['## R0 · Complexity Triage', '## R1 · Execution Topology', '## R-T · Blackboard Protocol', '## R9 · Plan Pipeline']) {
+      expect(persona).not.toContain(forbidden)
+    }
+    for (const marker of ['reverse_board', 'frontier', 'claimToken', 'fencing', 'evidence', 'finish intent', 'Steward', 'Cell', 'Worker', 'Subworker', 'lease']) {
+      expect(persona).toContain(marker)
+    }
+    expect(persona).toContain('Do not edit graph.jsonl')
+    expect(persona.length).toBeLessThan(12000)
+  })
+
+  it('keeps agent.cordis.yml byte-identical to the declared persona', () => {
+    const yml = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(personaBlockOf(yml)).toBe(reversePrefix())
+  })
+
+  it('declares through the same probe as the dispatch preset', () => {
+    const { host } = fakeHost({ agentPresets: fakeRegistry().registry })
+    expect(installReversePreset(host, () => true)).toBe('registered')
+    expect(installReversePreset(fakeHost().host, () => false)).toBe('legacy')
+    expect(resolveReversePreset(() => true).id).toBe('reverse')
+  })
+})

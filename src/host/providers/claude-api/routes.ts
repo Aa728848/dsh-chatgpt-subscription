@@ -16,7 +16,7 @@ import type { ClaudeApiCatalogManager } from './catalog-manager.ts'
 import { testClaudeApiConnection } from './client.ts'
 import type { ClaudeApiClientVersionResolver } from './client-version.ts'
 import { claudeApiModelOptions } from './model-catalog.ts'
-import { ClaudeApiAccountPool } from './account-pool.ts'
+import { ClaudeApiAccountPool, claudeApiPoolFor } from './account-pool.ts'
 import type {
   ClaudeApiCredentialStore,
   ClaudeApiSettingsPatch,
@@ -58,10 +58,6 @@ export interface ClaudeApiRouteDeps {
   fetchFn?: typeof fetch
 }
 
-function poolFor(store: ClaudeApiCredentialStore | ClaudeApiAccountPool, settingsStore: ClaudeApiSettingsStore): ClaudeApiAccountPool {
-  return store instanceof ClaudeApiAccountPool ? store : new ClaudeApiAccountPool({ store, settingsStore })
-}
-
 /** Local-first status; the network refresh begins behind the answer. */
 export async function getClaudeApiWebStatus(
   store: ClaudeApiCredentialStore | ClaudeApiAccountPool,
@@ -69,7 +65,7 @@ export async function getClaudeApiWebStatus(
   catalog: ClaudeApiCatalogManager,
   deps: ClaudeApiRouteDeps,
 ): Promise<ClaudeApiStatusDto> {
-  const pool = poolFor(store, settingsStore)
+  const pool = claudeApiPoolFor(store, settingsStore)
   const [data, settings] = await Promise.all([
     pool.read().catch(() => null),
     settingsStore.read(),
@@ -171,7 +167,7 @@ export function registerClaudeApiRoutes(
   catalog: ClaudeApiCatalogManager,
   deps: ClaudeApiRouteDeps,
 ): () => void {
-  const pool = poolFor(store, settingsStore)
+  const pool = claudeApiPoolFor(store, settingsStore)
   const status = () => getClaudeApiWebStatus(pool, settingsStore, catalog, deps)
   const changed = async (catalogChanged = true) => {
     if (catalogChanged) {
@@ -198,6 +194,7 @@ export function registerClaudeApiRoutes(
           const patch = parseSettingsPatch(await readJson(request), catalog)
           const before = await settingsStore.read()
           const primary = await pool.stableAccount()
+          const beforeBaseUrl = primary?.credentials.baseUrl ?? before.baseUrl
           if (patch.baseUrl !== undefined && primary !== null) {
             await pool.saveAccount({
               accountId: primary.id,
@@ -206,12 +203,15 @@ export function registerClaudeApiRoutes(
           }
           const settingsPatch = patch.baseUrl !== undefined && primary !== null ? { ...patch, baseUrl: undefined } : patch
           const next = await settingsStore.update(settingsPatch)
-          if (next.baseUrl !== before.baseUrl) {
+          const afterPrimary = await pool.stableAccount()
+          const afterBaseUrl = afterPrimary?.credentials.baseUrl ?? next.baseUrl
+          const baseUrlChanged = afterBaseUrl !== beforeBaseUrl
+          if (baseUrlChanged) {
             catalog.reset()
             catalog.startRefresh(true)
           }
           if (patch.enabled !== undefined || patch.enabledModelIds !== undefined || patch.contextWindowOverrides !== undefined
-            || patch.defaultReasoningEffort !== undefined || next.baseUrl !== before.baseUrl) ctx.emit?.('llm/adapters-updated')
+            || patch.defaultReasoningEffort !== undefined || baseUrlChanged) ctx.emit?.('llm/adapters-updated')
           return sendJson(response, 200, { ok: true, value: await status() })
         }
         if (path === 'accounts') {
@@ -220,6 +220,7 @@ export function registerClaudeApiRoutes(
           const body = await readJson(request)
           const action = typeof body.action === 'string' ? body.action : 'save'
           const accountId = typeof body.accountId === 'string' ? body.accountId : undefined
+          const beforePrimary = await pool.stableAccount()
           if (action === 'save') {
             const baseUrl = normalizeClaudeApiBaseUrl(body.baseUrl)
             if (!baseUrl.ok) throw new Error('Invalid baseUrl (' + baseUrl.reason + ').')
@@ -241,8 +242,11 @@ export function registerClaudeApiRoutes(
             else if (action === 'clear-auth') await pool.clearAuthFailed(accountId)
             else throw new Error('Unsupported account action.')
           }
-          const catalogChanged = action === 'save' || action === 'set-primary' || action === 'delete'
-          return sendJson(response, 200, { ok: true, value: await changed(catalogChanged) })
+          const afterPrimary = await pool.stableAccount()
+          const primaryChanged = beforePrimary?.id !== afterPrimary?.id
+            || beforePrimary?.credentials.apiKey !== afterPrimary?.credentials.apiKey
+            || beforePrimary?.credentials.baseUrl !== afterPrimary?.credentials.baseUrl
+          return sendJson(response, 200, { ok: true, value: await changed(primaryChanged) })
         }
         if (path === 'key') {
           if (method === 'DELETE') {

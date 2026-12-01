@@ -47,7 +47,7 @@ interface Harness {
   readonly warnings: string[]
 }
 
-function harness(): Harness {
+function harness(services: Record<string, unknown> = {}): Harness {
   let listener: PromptStreamListener | undefined
   const warnings: string[] = []
   installCompactionPrompt({
@@ -55,6 +55,7 @@ function harness(): Harness {
       listener = registered
       return () => { listener = undefined }
     },
+    get: (name: string) => services[name],
     logger: { warn: (message) => warnings.push(message) },
   })
   return {
@@ -140,7 +141,19 @@ describe('the llm/stream listener', () => {
     expect((options.messages![3]!.content![0] as { text: string }).text).toBe(SHIPPED)
   })
 
-  it('keeps the shipped directive when the request options are frozen', async () => {
+  it('re-dispatches a frozen request instead of keeping the shipped directive', async () => {
+    const dispatched: PromptStreamOptions[] = []
+    const { listener } = harness({ llm: { stream: (options: PromptStreamOptions) => { dispatched.push(options); return once() } } })
+    const messages = compactionMessages()
+    const options: PromptStreamOptions = Object.freeze({ purpose: 'compaction', messages })
+    for await (const _chunk of listener()(options, once)) { /* drain */ }
+    // The frozen original keeps the shipped text; the copy carries the replacement.
+    expect((messages[3]!.content![0] as { text: string }).text).toBe(SHIPPED)
+    expect(dispatched).toHaveLength(1)
+    expect((dispatched[0]!.messages![3]!.content![0] as { text: string }).text).toBe(COMPACTION_INSTRUCTION)
+  })
+
+  it('warns and keeps the shipped directive when nothing can re-dispatch it', async () => {
     const { listener, warnings } = harness()
     const messages = compactionMessages()
     const options: PromptStreamOptions = Object.freeze({ purpose: 'compaction', messages })

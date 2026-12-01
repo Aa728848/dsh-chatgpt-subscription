@@ -113,6 +113,7 @@ describe('DeepSeek V4.1 Flash progress governor', () => {
     }
     expect(seen).toHaveLength(3)
     expect(seen[0]).toContain('level=1 | steps=6')
+    expect(seen[0]).not.toContain('reasoning~')
     expect(seen[0]).toContain('minimal tool call')
     expect(seen[1]).toContain('level=2')
     expect(seen[1]).toContain('single next action')

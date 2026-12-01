@@ -7,6 +7,7 @@ interface AdvisorDirectoryStore {
   getSnapshot(): ModelDirectoryState
 }
 import { ADVISOR_STATE_PATH, type AdvisorRoute, type AdvisorStateDto } from '../../../shared/advisor-contracts.ts'
+import { canMountSkinEffortCard, mountSkinEffortCard, setSkinEffortDisabled, type AdvisorEffortDrive, type AdvisorEffortSource } from './skin-effort-card.ts'
 import type { AdvisorLocaleKey } from './locales.ts'
 
 type ProviderGroup = ModelDirectoryState['groups'][number]
@@ -278,12 +279,37 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   </>
 }
 
+/**
+ * The resting rung's place on the skin's accent ramp (0-100), or null while the
+ * seat rests in its own ink. Mirrors the skin's own ladder rule: the switch-off
+ * levels carry no strength, so they take no colour.
+ */
+function restingTint(efforts: ReasoningEffort[], id: string | undefined): number | null {
+  if (id === undefined || id === 'none' || id === 'off') return null
+  const at = efforts.findIndex((effort: ReasoningEffort) => effort.id === id)
+  if (at < 0 || efforts.length < 2) return null
+  return Math.round((at / (efforts.length - 1)) * 100)
+}
+
 /** Reasoning seat: the same effort ladder as the main model, for the advisor model. */
 export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
   const { sessionId, locked, reportFailure, t } = props
   const api = props.api ?? advisorApi
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
+  /** Whether the skin's own effort card can host this seat (skin-effort-card.ts). */
+  const [skinFailed, setSkinFailed] = useState(false)
+  const skin = !skinFailed && canMountSkinEffortCard()
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  const driveRef = useRef<AdvisorEffortDrive | null>(null)
+  const sourceRef = useRef<AdvisorEffortSource | null>(null)
+  const pickRef = useRef<(levelId: string | undefined) => void>(() => undefined)
+  const tintRef = useRef<number | null>(null)
+  /** The seat's own gate: the skin's slider takes no disabled state of its own. */
+  const lockedRef = useRef(locked)
+  const pendingRef = useRef(pending)
+  lockedRef.current = locked
+  pendingRef.current = pending
   useEffect(() => { props.load() }, [props.load])
   useEffect(() => {
     if (!open) return
@@ -302,6 +328,30 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
     }
   }, [open])
   const snapshot = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
+  // The skin's card is mounted once per opening and repainted on every seat
+  // change: remounting it would restart its entrance and its top-rung field.
+  useEffect(() => {
+    if (!open || !skin) return
+    const card = cardRef.current
+    if (card === null) return
+    const stop = mountSkinEffortCard({
+      card,
+      read: () => sourceRef.current,
+      onPick: (levelId) => { pickRef.current(levelId) },
+      disabled: locked || pending,
+      tint: () => tintRef.current,
+      onReady: (drive) => { driveRef.current = drive; drive.update(); drive.wake() },
+    })
+    if (stop === null) { setSkinFailed(true); return }
+    return () => { driveRef.current = null; stop() }
+  }, [open, skin, sessionId])
+  useEffect(() => {
+    if (!open || !skin) return
+    driveRef.current?.update()
+    driveRef.current?.wake()
+    const card = cardRef.current
+    if (card !== null) setSkinEffortDisabled(card, locked || pending)
+  }, [open, skin, snapshot, state?.selection, locked, pending])
   if (state === null || state.sessionId !== sessionId || !state.enabled || state.selection === null) return null
   const selected = state.selection
   const model = snapshot.groups.find((group) => group.id === selected.provider)?.models.find((item: CatalogModel) => item.id === selected.model)
@@ -309,24 +359,42 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   if (efforts.length === 0) return null
   const currentId = selected.reasoningEffort ?? model?.reasoning?.defaultEffort ?? efforts[0]!.id
   const currentEffort = efforts.find((effort: ReasoningEffort) => effort.id === currentId) ?? efforts[0]!
+  const tint = restingTint(efforts, currentId)
+  sourceRef.current = {
+    reasoning: { defaultEffort: model?.reasoning?.defaultEffort, efforts: efforts.map((effort: ReasoningEffort) => ({ id: effort.id, name: effort.name })) },
+    effective: currentId,
+    label: currentEffort.name,
+  }
+  pickRef.current = (levelId) => {
+    if (lockedRef.current || pendingRef.current) return
+    if (levelId === selected.reasoningEffort) return
+    update({ selection: { ...selected, reasoningEffort: levelId } })
+  }
+  tintRef.current = tint
+  const width = skin ? 264 : 232
   return <>
     <button
       ref={anchor}
       type="button"
       className="dshadv-effort-trigger"
+      data-tint={tint === null ? undefined : ''}
+      style={tint === null ? undefined : ({ '--dshadv-effort-tint': String(tint) } as React.CSSProperties)}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={`${t('reasoning')} ${currentEffort.name}`}
       disabled={locked}
-      onPointerEnter={(event) => openPanel(event.currentTarget, 232)}
-      onMouseEnter={(event) => openPanel(event.currentTarget, 232)}
-      onFocus={(event) => openPanel(event.currentTarget, 232)}
-      onClick={(event) => openPanel(event.currentTarget, 232)}
+      onPointerEnter={(event) => openPanel(event.currentTarget, width)}
+      onMouseEnter={(event) => openPanel(event.currentTarget, width)}
+      onFocus={(event) => openPanel(event.currentTarget, width)}
+      onClick={(event) => openPanel(event.currentTarget, width)}
       onPointerLeave={scheduleClose}
     >{currentEffort.name}</button>
-    {open && createPortal(<div id="dshadv-effort-popover" className="dshadv-popover dshadv-effort-popover" role="dialog" aria-label={t('reasoning')} style={style}
+    {open && createPortal(<div id="dshadv-effort-popover" role="dialog" aria-label={t('reasoning')} style={style} data-open={skin ? 'true' : undefined}
+      className={skin ? 'dshadv-popover dshadv-effort-popover dsh-claude-popover-card dsh-claude-effort-popover' : 'dshadv-popover dshadv-effort-popover'}
       onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
-      <AdvisorReasoningSlider selection={selected} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />
+      {skin
+        ? <div ref={cardRef} className="dshadv-skin-effort" />
+        : <AdvisorReasoningSlider selection={selected} directory={props.directory} pending={pending} locked={locked} update={update} t={t} />}
     </div>, document.body)}
   </>
 }

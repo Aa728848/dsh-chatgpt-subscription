@@ -9,12 +9,12 @@
  *
  * Two behaviours are covered here, because both are shipped:
  *
- * - `nativeToolPolicy: 'allow'` (the default) writes one visible note into the
+ * - `nativeToolPolicy: 'allow'` (opt-in) writes one visible note into the
  *   answer and lets the turn continue. This is the fix for the failure that made
  *   a working multi-step task look like an empty round: the model reached for
  *   `run_command`, the client cancelled, and nothing was ever executed.
- * - `nativeToolPolicy: 'cancel'` keeps the older strict behaviour and fails the
- *   turn at the first such call.
+ * - `nativeToolPolicy: 'cancel'` (the default) rejects that call at the ACP
+ *   permission boundary and keeps the turn alive.
  *
  * The permission request is the other half. A bridge call is a DSH tool call and
  * must reach the harness whatever `permissionPolicy` says; a built-in tool is
@@ -145,9 +145,10 @@ const REQUEST = {
 }
 
 describe('native tool policy', () => {
-  it('records a native call in the answer and lets the turn continue by default', async () => {
+  it('records a native call in the answer when permissive mode is selected', async () => {
     const h = harness()
     try {
+      await h.settings.update({ nativeToolPolicy: 'allow' })
       const chunks = await collect(h.adapter.stream(REQUEST as never))
       const note = chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
@@ -167,6 +168,7 @@ describe('native tool policy', () => {
   it('mentions the call once, not once per status update', async () => {
     const h = harness()
     try {
+      await h.settings.update({ nativeToolPolicy: 'allow' })
       const chunks = await collect(h.adapter.stream(REQUEST as never))
       const notes = chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
@@ -178,13 +180,16 @@ describe('native tool policy', () => {
     }
   })
 
-  it('cancels the turn when the strict policy is set', async () => {
-    const h = harness()
+  it('denies the native permission and lets the turn continue by default', async () => {
+    const h = harness(permissionServer('run_command'))
     try {
-      await h.settings.update({ nativeToolPolicy: 'cancel' })
-      const run = collect(h.adapter.stream(REQUEST as never))
-      await expect(run).rejects.toMatchObject({ failure: { code: 'ACP_NATIVE_TOOLS_UNSUPPORTED' } })
-      await expect(run).rejects.toThrow(/run_command/)
+      const chunks = await collect(h.adapter.stream(REQUEST as never))
+      const text = chunks
+        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+        .map((chunk) => chunk.text)
+        .join('')
+      expect(text).toContain('PERMISSION=selected:deny-1')
+      expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
     } finally {
       await h.adapter.dispose()
       h.dispose()
@@ -217,11 +222,11 @@ describe('permission requests', () => {
     }
   })
 
-  it('leaves a built-in tool call to the policy: allowed by default, refused when set to reject', async () => {
-    // The default is "allow" so a multi-step task finishes; the strict answer is
-    // one setting away and must still be reachable.
+  it('routes a built-in tool through the explicit policy: allow or reject', async () => {
+    // Native tools are strict by default; permissive mode is an explicit choice.
     const allowed = harness(permissionServer('run_command'))
     try {
+      await allowed.settings.update({ nativeToolPolicy: 'allow' })
       const text = await collect(allowed.adapter.stream(REQUEST as never)).then((chunks) => chunks
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
@@ -238,7 +243,7 @@ describe('permission requests', () => {
         .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
         .map((chunk) => chunk.text)
         .join(''))
-      expect(text).toContain('PERMISSION=cancelled')
+      expect(text).toContain('PERMISSION=selected:deny-1')
     } finally {
       await refused.adapter.dispose()
       refused.dispose()

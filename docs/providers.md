@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **18 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **27 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -24,10 +24,20 @@
 14. [Ollama：`ollama`](#14-ollamaollama)
 15. [Antigravity（ACP）：`antigravity-acp`](#15-antigravityacpantigravity-acp)
 16. [Qwen Token Plan（千问）：`qianwen-token-plan`](#16-qwen-token-plan千问qianwen-token-plan)
-17. [RelayOne：`relayone`](#17-relayonerelayone)
+17. [MOSBRIDGE 个人空间：`relayone`](#17-mossbridge-个人空间relayone)
 18. [Claude API：`claude-api`](#18-claude-apiclaude-api)
 19. [AWS Quick：`aws-quick`](#19-aws-quickaws-quick)
 20. [OpenCode Go：`opencode-go`](#20-opencode-goopencode-go)
+21. [GitHub Copilot（订阅）：`copilot`](#21-github-copilotcopilot)
+22. [火山方舟（Ark 套餐）：`volcengine-ark`](#22-火山方舟ark-套餐volcengine-ark)
+23. [千帆 Token Plan（百度）：`qianfan-token-plan`](#23-千帆-token-plan百度qianfan-token-plan)
+24. [LongCat：`longcat`](#24-longcatlongcat)
+25. [小米 MiMo Token Plan：`xiaomi-mimo`](#25-小米-mimo-token-planxiaomi-mimo)
+26. [腾讯 TokenHub（Token Plan）：`tencent-tokenhub`](#26-腾讯-tokenhubtoken-plantencent-tokenhub)
+27. [百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`](#27-百炼--阿里云--qwen-cloudtoken-planalibaba-token-plan)
+28. [OpenCode Zen：`opencode-zen`](#28-opencode-zenopencode-zen)
+29. [Grok：`grok`](#29-grokgrok)
+30. [Sub2API：`sub2api`](#30-sub2apisub2api)
 
 ---
 
@@ -51,15 +61,25 @@
 | `ollama` | Ollama | Ollama Native `/api/chat` + OpenAI `/v1/chat/completions` | 粘贴 Ollama Cloud API Key | 实时 `/api/tags` + `/api/show` 按模型元数据探测 | `/ollama/api` |
 | `antigravity-acp` | Antigravity（ACP） | ACP v1 / stdio JSON-RPC（官方 `agy acp` 服务端） | 复用官方 CLI 自己的登录态（`agy acp --login`）；插件不读取、不保存凭据 | 实时 ACP `session/new` 目录 + 本地快照 | `/antigravity-acp/api` |
 | `qianwen-token-plan` | Qwen Token Plan（千问） | OpenAI Chat Completions | 单个 Token Plan 专属 API Key，系统加密存储；无账号池 | 官方个人版/团队版 23 个文本与视觉理解模型静态能力表 | `/qianwen-token-plan/api` |
-| `relayone` | RelayOne | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
+| `relayone` | MOSBRIDGE 个人空间 | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
 | `claude-api` | Claude API | Anthropic Messages（官方 Claude Code 形态） | 加密账号池；每账号独立 API Key + 端点，主备/轮询/粘性调度 | 主账号 live listing + 随包能力表 + 凭据隔离快照 | `/claude-api/api` |
 | `opencode-go` | OpenCode Go（订阅） | OpenAI Chat Completions（Console gateway 转换） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
+| `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions / Responses | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
+| `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat / Responses + Anthropic Messages | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
+| `qianfan-token-plan` | 千帆 Token Plan（百度） | OpenAI Chat Completions | 套餐专属 API Key（个人版 / 企业版） | 随包 13 模型表（套餐无 listing） | `/qianfan-token-plan/api` |
+| `longcat` | LongCat | OpenAI Chat Completions | 单一 API Key | 实时 `/models` + 落盘快照 + 随包兜底 | `/longcat/api` |
+| `xiaomi-mimo` | Xiaomi MiMo Token Plan（小米） | OpenAI Chat Completions | Token Plan API Key（三区域站点） | 随包区域模型表 | `/xiaomi-mimo/api` |
+| `tencent-tokenhub` | 腾讯 TokenHub（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-tp-`；额度可选账号 SecretId/SecretKey | 随包双站模型表（中国 / 全球） | `/tencent-tokenhub/api` |
+| `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
+| `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
+| `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.6/4.5 | `/grok/api` |
+| `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（按账号协议选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
 > - `workbuddy-subscription`、`qoder` 等线路依赖非公开或逆向协议契约，上游可能随时收紧渠道校验或风控策略。
 > - `step-code` 的额度查询使用非公开开发者中心接口（与模型请求完全隔离，失败不影响对话）。
-> - **`antigravity-acp`：条款风险高于技术风险。** 该线路运行 Google 官方 `agy` CLI 与其官方 ACP 服务器（协议、凭据、网络全部由官方程序负责，不逆向任何协议），但 Google Antigravity FAQ 有两段直接相关的表述：①「使用第三方软件、工具或服务访问 Antigravity 违反本服务条款，可能导致账号被暂停或终止」；②「把 `agy` 包装进第三方编码 Agent/应用、或自动化账号轮换，在消费者套餐下不受支持」。Google 同时公开发布了 ACP 接入 Zed/JetBrains 的官方文档，因此「编辑器插件」与「第三方应用」的边界存在解释空间。本插件采取的降低风险措施：**默认启用但可一键关闭**（总览卡片上的开关；关闭后不再启动 `agy`、不再探测登录、子代理拒绝委派）、单账号（不做账号轮换）、不读取或搬运任何 Google 凭据、不伪装客户端身份；但**这些措施不能消除条款风险**。需要零争议时请改用 Gemini Enterprise 或 Google AI Studio API Key。
+> - **`antigravity-acp`：Google 已明确允许官方 harness 的受支持接入。** 更新后的 Antigravity Additional Terms 允许通过受支持接口运行**未经修改**的 Antigravity harness，包括以 ACP 嵌入第三方 UI、从其他 harness 作为工具或子代理调用、使用 CLI headless，以及通过 MCP、skills、rules、hooks、plugins 等受支持扩展进行配置。违规通常导致 Antigravity 访问被暂停并提供申诉恢复，不影响其他 Google 账号功能。本线路运行 Google 官方 `agy` / 官方 ACP 服务端（协议、凭据、网络由官方程序负责，不逆向协议）、单账号不轮换、不读取或搬运任何 Google 凭据；但**修改官方二进制、抽取或代理 OAuth、账号轮换、绕过配额及滥用仍不在允许范围**。自定义可执行文件路径时必须确保仍指向官方未修改版本；需要零争议时请改用 Gemini Enterprise 或 Google AI Studio API Key。
 > 请在使用前自行评估账号与合规风险。
 
 ---
@@ -219,7 +239,7 @@
   - 按模型 ID 自动分流：`claude-*` 走 Anthropic Messages（`/provider/v1/messages`，`system` 使用带 `ephemeral` 缓存断点的块数组，缺省 `max_tokens: 64000`），其余模型走 OpenAI Chat Completions（`/provider/v1/chat/completions`）。
 - **模型目录与隐私控制**：
   - 实时目录取自公开 `/provider/v1/models`，多模态与思考档位查随包完整转录的官方 `command-code@1.88.4` 注册表（109 条模型记录，不做模型名前缀猜测），单次请求图片预算 **12 MiB**；
-  - 支持零数据保留（Zero Data Retention）：设置 `DSH_COMMAND_CODE_ZDR=1`（或 `CMD_ZDR=1`）时强制附加 `x-cmd-zdr: 1`，若上游无满足 ZDR 的渠道（422 `cmd_zdr_no_providers`）则严格闭锁报错，绝不静默剥离隐私头重试；
+  - 支持零数据保留（Zero Data Retention）：默认开启，可在 Command Code 设置页用「零数据保留（ZDR）」开关关闭；设置了 `DSH_COMMAND_CODE_ZDR`（或 `CMD_ZDR`）时以环境变量为准（`1` 开启、其他值关闭），开关锁定。开启时强制附加 `x-cmd-zdr: 1`，若上游无满足 ZDR 的渠道（422 `cmd_zdr_no_providers`）则严格闭锁报错，绝不静默剥离隐私头重试；
   - 若 `command-code` 路由被内置 `llm-pi-ai` 同名配置占用，设置卡会清晰提示冲突并在移除占用后自动接管。
 
 ### 宿主路由（`/command-code/api`）
@@ -235,7 +255,7 @@
   - 通过 ZCode CLI OAuth 控制面（`zcode.z.ai/api/v1/oauth/cli/*`）轮询授权并自动兑换套餐专用 Coding Plan Key，也可只读导入 `~/.zcode/v2/credentials.json`；上游无 `refresh_token` 接口，令牌过期需重新发起登录（国际区业务 JWT 自动提前续期）。
 - **协议与目录**：
   - 走套餐专用 Anthropic Messages 端点 `{apiHost}/api/anthropic/v1/messages`（绝不误走扣充值余额的通用开放平台 `/api/paas/v4`）；
-  - 随包目录转录自官方 `zai-org/ZCode` 的 `zcode-builtin.json`（`GLM-5.3`、`GLM-5.3-Flash`、`GLM-5.2`、`GLM-5-Turbo`），思考档位走 `output_config.effort`，`system` 与末条非 system 消息自动布置 `ephemeral` 缓存断点；
+  - 随包目录收录 GLM Coding Plan 主力模型（`GLM-5.4`、`GLM-5.3`、`GLM-5.3-Flash`、`GLM-5.2`、`GLM-5-Turbo`；其中 `GLM-5.3`/`GLM-5.2`/`GLM-5-Turbo` 逐字转录自 `zai-org/ZCode` 的 `zcode-builtin.json`，`GLM-5.4` 按官方 1M/128K 原生多模态强制思考规格补齐），思考档位走 `output_config.effort`，`system` 与末条非 system 消息自动布置 `ephemeral` 缓存断点；
   - 全部兑换与业务端点均支持 `DSH_GLM_*` 环境变量覆盖。
 - **验证边界**：本线路基于官方开源仓库与契约构建并通过完整 mock 回归验收，尚未在生产环境用真实付费/体验账号完成端到端实机联调，首次接入建议先结合设置卡「测试连接」验证。
 
@@ -287,6 +307,9 @@
 - **协议与目录**：
   - 对接 Qoder 自有 `RemoteChatAsk` 信封 + 自定义 body codec + COSY 请求头签名 + 信封 SSE；生成请求纳入共享并发闸门，会话亲和 `session_id` 按账号 `uid + model` 隔离；
   - 模型目录通过 COSY 签名实时发现并结合随包能力兜底表解析 `context_config`、`is_vl`、`thinking_config`。
+  - 上游报容量不足时按报文给出的建议秒数等待后重试（单次封顶 45 秒、单回合累计 90 秒、最多 3 次，只认上游给的数字）；服务整体无容量时**不**轮换模型，只有在真的排进队列（有人排队）时才换到不排队的模型，并在输入框胶囊上显示「排队中 N」。等待与看门狗共用同一取消信号，可随时中断。
+  - 目录请求优先使用较新的客户端协议族，仅在返回空目录时回落到旧协议族并在进程内记住；请求失败不触发探测，直接用随包目录。
+  - 每日签到领取 Credits 为可选项，**默认关闭**；关闭时不会向上游发出任何请求。
 - **验证边界**：协议编解码、COSY 签名与流解析由官方 CLI v1.1.34 frozen fixtures 逐字节锁定测试，尚未做真实付费账号线上联调。
 
 ### 宿主路由（`/qoder/api`）
@@ -347,14 +370,17 @@
   - 走 **Google 官方 Antigravity CLI 的 Agent Client Protocol（ACP v1）**：本插件把一次模型调用翻译成一次 ACP `session/prompt`，模型联网、登录、思考签名与提示缓存全部由官方 `agy` 进程负责；
   - **单账号**：ACP 服务端只持有一套凭据，插件**不读取、不复制、不保存**任何 Google token；登录由 `agy acp --login` 或设置卡的「登录 Google 账号」发起，浏览器**只由官方进程打开一次**；
   - 与已移除的旧 `antigravity` 线路（Cloud Code Assist `streamGenerateContent` 逆向实现，v0.70.0 删除）**没有任何代码或凭据迁移关系**。
-- **可执行文件**：`配置的路径` → `DSH_ANTIGRAVITY_ACP_BIN` → `~/.gemini/bin/agy` → 官方 ACP Registry 归档（版本与 sha256 随包固定，仅缺失时下载到 `<DSH_HOME>/cache/antigravity-acp/`）。下载拒绝重定向、校验哈希、失败按名删除半成品；**不随包分发 Google 二进制**。
+- **可执行文件**：`配置的路径` → `DSH_ANTIGRAVITY_ACP_BIN` → `~/.gemini/bin/agy` → 官方 ACP Registry 归档（当前固定 `1.5.2` 与六平台 sha256，仅缺失时下载到 `<DSH_HOME>/cache/antigravity-acp/`）。下载拒绝重定向、校验哈希、失败按名删除半成品；**不随包分发 Google 二进制**。
   - **被动读取不下载**：卡片渲染、订阅总览与输入框胶囊的轮询只报告本地已有的事实，不会因为一次页面刷新就静默安装；只有发起对话、点「刷新」、改可执行文件路径或运行自检才允许下载。解析结果（含 `--version`）缓存 5 分钟，避免每次轮询都拉起一个进程。
 - **工具由 DSH 执行并把关**：会话创建时带一个回环 MCP 桥描述符（127.0.0.1 + 每次会话新签发的 256-bit bearer token、校验 Host、拒绝浏览器 Origin、仅 `POST /mcp`、body ≤ 1 MiB）。agent 的 `tools/call` 被挂起并转成 DSH 工具调用，由 DSH 的权限预设执行；拒绝以 `isError` 回传，**永不绕过**。桥工具的权限请求**恒定放行**（它交回 DSH 后由 DSH 把关）；「工具权限」设置只作用于 agent 自己的工具，默认「自动批准」，可选「拒绝」。
-- **自带工具策略（`nativeToolPolicy`）**：ACP 无法在协议层卸载 agent 的内置 shell/文件工具。默认 `allow`：模型一旦使用自带工具，对话里出现一条可见记录（工具名 + 参数），本轮继续；`cancel` 保留旧的严格行为，遇到即报 `ACP_NATIVE_TOOLS_UNSUPPORTED` 并取消整轮。
+- **自带工具策略（`nativeToolPolicy`）**：ACP 无法在协议层卸载 agent 的内置 shell/文件工具。默认 `cancel`：在 `session/request_permission` 上拒绝该次原生调用并让本轮继续，Agent 可以改走 DSH bridge；不再为了一个工具调用中断整轮。显式切到 `allow` 后，模型一旦使用自带工具，对话里出现一条可见记录（工具名 + 参数），该调用绕过 DSH 权限。若服务端不先请求权限就直接执行原生工具，客户端无法在不中断本轮的前提下拦截，会保留一条可见提示。
 - **模型与思考档位**：目录来自实时 ACP `session/new`（`models.availableModels` 的档位 id 与 `configOptions[model].options` 的基名归一），思考档位走 DSH 的 reasoning effort → ACP `thought_level`；模型不接受的档位被丢弃而不是让整轮失败。
-- **会话复用（跨轮）**：以 DSH 会话为键**停放**刚结束的 ACP 会话（连同跑它的进程与 MCP 桥，默认 2 个、闲置 5 分钟回收）；下一条用户消息若「前缀指纹未变 + 工具目录未变 + 进程存活」就只发送增量 prompt，换模型/思考档位用 `session/set_config_option` 在同一 conversation 内切。历史被压缩或改写、工具集变化、进程死亡、重配置被拒时一律新建会话冷重放，且重放 prompt 末尾追加 history-boundary 锚点（当前任务=最后一条用户消息、不重跑已完成请求）。会话标题与压缩这类辅助请求用同一个 `sessionId` 但历史独立，不消费也不覆盖停放的会话，**也不碰正在流式生成的主回合**：它们不注册 live 条目、不关闭用户正在读的那一轮（首次提问时标题请求与主回答是并发发出的）。复用同一进程时，`session/update` 按 `sessionId` 过滤，旧会话的尾帧不会混进新回答。
+- **官方登录管理**：登录由官方进程完成；官方 ACP server 声明 `agentCapabilities.auth.logout` 时，设置卡提供「退出登录」并通过 ACP `logout` 让官方进程清理凭据，否则回退为终端 `/logout` 提示。退出成功会同时丢弃内存中的停放会话并清空持久化指针，避免换号后误恢复旧账号的会话。
+- **会话复用（跨轮与跨进程）**：以 DSH 会话为键**停放**刚结束的 ACP 会话（连同跑它的进程与 MCP 桥，默认 2 个、闲置 5 分钟回收；闲置或容量回收只释放进程并保留持久化指针，只有历史/工具/目录不匹配、同一会话被替换或显式清理时才发 `session/close` 并删除指针）；下一条用户消息若「前缀指纹未变 + 工具目录未变 + 进程存活」就只发送增量 prompt，换模型/思考档位用 `session/set_config_option` 在同一 conversation 内切。正常关闭适配器时保留持久化指针（`<DSH_HOME>/storages/antigravity-acp-sessions.json`，7 天过期、最多 64 条）；新进程启动后若官方声明 `sessionCapabilities.resume` 且工作目录、工具目录、历史前缀都匹配，就先发 `session/resume` 恢复上下文并只发送增量。历史被压缩或改写、工具集变化、工作目录变化、恢复失败或重配置被拒时才新建会话冷重放，且重放 prompt 末尾追加 history-boundary 锚点（当前任务=最后一条用户消息、不重跑已完成请求）。会话标题与压缩这类辅助请求用同一个 `sessionId` 但历史独立，不消费也不覆盖停放的会话，**也不碰正在流式生成的主回合**。复用同一进程时，`session/update` 按 `sessionId` 过滤，旧会话的尾帧不会混进新回答。
+- **请求预算与上下文声明**：单次 prompt 的文本块按 **UTF-8 字节**限制在 180KB 以内（官方服务端约在 192KB 静默截断尾部；图片字节走 ACP 单独的图片上限，不计入文本预算）。向 DSH 声明模型真实上下文窗口，不再人为压到 110K；ACP 会话的上下文主要由 Antigravity 自己管理，DSH 自动压缩只在 DSH 侧历史按真实窗口达到压力阈值时作为兜底，不作为常规路径。
+- **上游拒绝冷却**：`ACP_UPSTREAM_BLOCKED`（429/403、配额、策略或验证拒绝）会写入 `<DSH_HOME>/storages/antigravity-acp-upstream-cooldown.json`，60 秒内不再发新 prompt；冷却只存时间戳，不含凭据或对话内容。
 - **子代理形态**：同时注册 `antigravity-acp` 子代理后端（`ctx.get('subagents')` 存在时才注册）；子代理子进程使用官方 Agent 自己的工具集，这是与主模型形态的已知不对称。后端声明了 `agentOptions` 能力：调用方选的模型与思考档位会以 `session/set_config_option` 下发到子会话（模型被拒即让该次委派失败，档位被拒则按官方默认继续），`maxTokens` 因 ACP 无法表达被丢弃。委派有**独立的并发预算**（默认 4），超出返回 `ACP_SESSION_LIMIT`，不与主对话的 `maxActiveTurns` 争抢。
-- **明确的能力边界**：ACP 没有独立 system 提示槽位，也没有 `temperature` / `stop`（显式拒绝为 `ACP_UNSUPPORTED_OPTION`）；`maxTokens` 会被丢弃而不是拒绝，因为标题生成等辅助调用固定带一个上限。官方服务端**不公布剩余额度**，因此设置卡与额度胶囊只显示套餐档位与真实返回的 token 用量，不显示任何百分比或余额。
+- **明确的能力边界**：标准 ACP 没有独立 system 提示槽位，本线路把 DSH 系统提示作为提示首段发送，不依赖厂商扩展，也没有 `temperature` / `stop`（显式拒绝为 `ACP_UNSUPPORTED_OPTION`）；`maxTokens` 会被丢弃而不是拒绝，因为标题生成等辅助调用固定带一个上限。官方服务端**不公布剩余额度**，因此设置卡与额度胶囊只显示套餐档位与真实返回的 token 用量，不显示任何百分比或余额。
 
 ### 宿主路由（`/antigravity-acp/api`）
 
@@ -368,7 +394,7 @@
 
 - **官方公开接入**：Token Plan 专属 API Key + `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1`，OpenAI Chat Completions。单 Key、无 OAuth、无账号池；Key 只存于 Windows DPAPI / macOS Keychain / Linux Secret Service，状态 DTO 不回传。
 - **模型**：个人版/团队版共 23 个文本与视觉理解条目：Qwen4、Qwen3.8/3.7/3.6、DeepSeek V4、GLM 5.x、团队版 Kimi K2 与 MiniMax-M2.5，以及 Auto 动态路由；图像/语音/视频生成专用模型不混入 Chat Completions。stable Qwen4 输出上限 262,144，preview 采用官方 DSH 指南的保守 131,072。旧三模型默认选择经版本化迁移扩展到全目录，显式用户选择不变。
-- **思考与缓存**：七档 `none/minimal/low/medium/high/xhigh/max` 原样透传，绝不自动降档或同时发送 `thinking_budget`；`max_completion_tokens` 限制思考与回答总量。Qwen4-Max 默认启用 CoT 摘要和 encrypted_content 同模型回放，跨模型不复用密文。
+- **思考与缓存**：通用条目（含 DeepSeek、GLM、Kimi、MiniMax 与 Qwen3.7/3.6）都带思考档位：可关闭思考的模型七档 `none/minimal/low/medium/high/xhigh/max` 直选，思考恒开的模型六档（不含 `none`），Auto 与目录外 id 不主张档位。所选档位原样透传，绝不自动降档或同时发送 `thinking_budget`；`max_completion_tokens` 限制思考与回答总量。Qwen4-Max 默认启用 CoT 摘要和 encrypted_content 同模型回放，跨模型不复用密文。
 - **显式缓存**：自动断点加最多三个手动 `prompt_cache_breakpoint`，用户选 5m/1h；不混用 `cache_control`。冷启动 singleflight、静态前缀、PTC/Timeline 冻结、历史修剪跳过和动态 TTL 结果投影全部接入。
 - **视觉与统计**：图片 `detail=low/auto/high` 和可选 `max_pixels`；展示本机缓存读、未命中、5m/1h 写、思考 Token 和密文回放诊断。没有公开可验证的剩余 Credits API，所以不显示余额、金额或伪造的 0%。
 - **边界**：主链路不使用 Responses 服务端历史，不挂载上游内置工具、Batch 或 Prime；个人版真实 Key 已完成 28 次生成调用验收：个人版通用模型、5m/1h 缓存、CoT 密文回放、工具、视觉和实际 Adapter 均通过；团队版模型与自然 TTL 到期仍未实测。decision-model-preview 经 HTTP 400 证实不属于通用 Chat Completions，已排除。详见 [实机验收记录](qianwen-token-plan-live-acceptance.md)。
@@ -377,11 +403,12 @@
 
 `GET /status` · `PUT|POST /credentials` · `DELETE /credentials` · `GET|POST|PATCH /settings` · `POST /connection`（别名 `/connection/test`）· `POST /cache/reset`。所有写操作校验 Origin + Host 同源。
 
-## 17. RelayOne：`relayone`
+## 17. MOSBRIDGE 个人空间：`relayone`
 
-- **鉴权与多 Key**：可添加多个 RelayOne `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只标记该 Key 失效、429 只记 60 秒冷却，两者都不会偷偷换号——请求照常失败并提示切换，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
+- **鉴权与多 Key**：可添加多个 MOSBRIDGE `sk-` API Key，Bearer 鉴权；号池文档走 Windows DPAPI / macOS Keychain / Linux Secret Service。**不自动轮询**：设置卡里手动「切换到此 Key」，选中的 Key 服务所有请求，直到再次切换，选择会持久化并在重启后生效。401/403 只标记该 Key 失效、429 只记 60 秒冷却，两者都不会偷偷换号——请求照常失败并提示切换，避免消耗用户没选的账号。新增的 Key 先向 `/v1/models` 验证再入库。升级前保存的单 Key 文件会被投影为主账号，并继续作为镜像回写目标，无需重新粘贴。
 - **目录**：当前选中的 Key 的 `GET /v1/models` 决定可用 id；公开 `/api/pricing` 只补充分组、端点、vendor 与媒体元数据。快照按 Key 指纹隔离，后台 TTL 刷新，内容变化才通知模型选择器。
 - **协议**：OpenAI 优先 `/v1/responses`，Claude 优先 `/v1/messages`，其他对话模型使用 `/v1/chat/completions`。仅明确协议不支持且在流输出前回退。
+- **原生 remote-v2 上下文压缩**：GPT/Codex/o 系列模型的原生 Responses 主回合在窗口 90% 处先发送带 `x-codex-beta-features: remote_compaction_v2` 的 `compaction_trigger`，加密 checkpoint 按 Key 指纹与模型隔离回放。上游忽略/拒绝 trigger 或 checkpoint 时恢复完整历史并交还 DSH 压力/溢出压缩；设 `DSH_RELAYONE_REMOTE_COMPACTION=0` 可关闭。
 - **额度**：通过官方 `GET /api/usage/token` 读取当前选中 Key 的授予/已用/剩余额度，结合 `/api/status` 的 `quota_per_unit` 显示百分比与美元；无限令牌与有限账户余额并存时取有效较小值。切换 Key 会重新读取。
 - **会话粘性**：同一 Key、模型和 DSH 会话使用稳定的匿名标识：Responses 及 GPT 的 Chat 回退发送 `prompt_cache_key`，Anthropic Messages 发送 `metadata.user_id`。身份不明或辅助请求不共用主会话键。是否复用渠道取决于网关配置；缓存读取量以实际 `usage` 为准。
 - **GPT 本地策略**：默认上下文 272K，可覆盖 500K；完整推理档位原值透传，覆盖值作为独立元数据显示，不改变模型名。
@@ -423,7 +450,82 @@
 - **协议与模型**：统一走 `https://opencode.ai/inference/go/openai/v1/chat/completions`。官方 gateway 负责把 OpenAI 兼容请求转换为各模型的原生协议。实时 `GET /v1/models` 决定聊天模型、上下文、输出、模态、推理档位与隐私标记，目录快照按账号隔离；不显示 decision / embedding 模型。
 - **会话与缓存**：每次推理携带稳定的 `x-opencode-session`（由 DSH 会话和账号共同派生）及独立 `dsh-opencode-go` User-Agent，符合官方对其他 coding agents 的要求。同一账号同一会话稳定，换账号时隔离，未提供宿主会话 id 的辅助请求使用独立 id；不把接受头字段等同于缓存命中。
 - **额度与套餐**：`GET /inference/go/v1/usage` 展示 rolling（5 小时）、weekly、monthly 三窗和重置时间。官方用量接口未返回套餐名时不编造；仅在响应的 `opencode.billing_source` 明确时显示 Go / Go Plus / Go Teams。
-- **失败处理**：401 标记当前 Key 失效；403 表示工作区、地区或套餐权限问题，不误判为 Key 失效；429 冷却并可换到未尝试账号，已有输出后绝不换号。DeepSeek 等托管在 Global 地区的模型需要用户在工作区自行允许 Regions，插件不修改隐私设置。
+- **失败处理**：401 标记当前 Key 失效；403 表示工作区、地区或套餐权限问题，不误判为 Key 失效；429 分两种：真正的账号限流会冷却当前 Key 并可换到未尝试账号，正文说明上游引擎过载时按共享上游故障退避重试，既不冷却也不换号；已有输出后绝不换号。DeepSeek 等托管在 Global 地区的模型需要用户在工作区自行允许 Regions，插件不修改隐私设置。
 - **界面**：账号池复用共享卡片和 Kimi 额度壳，包含 API Key 表单、账号操作、三窗额度、模型勾选、默认思考档位、上下文覆盖与 Composer 胶囊。五线谱静止，OPENCODE 字母在账号卡悬停或额度条聚焦时按 80ms 间隔逐字上升；按钮为账号卡同款 14px 圆角，额度条保留 Kimi 原始圆角。中英俄三语与官方 OpenCode favicon 均已注册。
 - **路由**：`GET status|settings|models` · `POST accounts|accounts/action|settings|models/refresh|quota/refresh|connection/test`；所有写操作执行 Origin + Host 同源校验。
 - **验证边界**：真实 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 已验证文本、工具、续轮、会话头和三窗额度；未验证缓存命中率、Go Teams 套餐名和 `dispatch` 行为基准。详见 [线路设计与证据](opencode-go-line-plan.md)。
+
+## 21. GitHub Copilot（订阅）：`copilot`
+
+- **登录**：GitHub 设备码流程，OAuth App 与 Copilot 编辑器同款；令牌只存本机加密凭据库，会话令牌按请求换取，过期重换而不是刷新。
+- **协议**：OpenAI Chat Completions 与 Responses，模型目录来自官方 `/models`，冷启动先读落盘快照再后台刷新。
+- **额度**：按账号读取订阅权益（套餐 / SKU），未读到时不显示数字，不伪造百分比。
+- **风险**：按官方客户端身份发送请求，可能违反 GitHub 服务条款。
+
+## 22. 火山方舟（Ark 套餐）：`volcengine-ark`
+
+- **登录**：套餐专属推理 Key（Coding Plan 或 Agent Plan），系统加密存储，无账号池。
+- **协议**：同一把 Key 同时走 OpenAI Chat / Responses 与 Anthropic Messages，两个套餐各自的专属端点。
+- **额度**：套餐的 5 小时 / 周 / 月窗口只对账号 AccessKey 开放；未配置 AccessKey 时明确显示「未配置」而不是 0。签名在本机完成，AccessKey 不出本机。
+
+## 23. 千帆 Token Plan（百度）：`qianfan-token-plan`
+
+- **登录**：套餐专属 Key，个人版与团队版是两个部署（`…/v2/tokenplan/personal`、`…/team`），系统加密存储，无账号池。
+- **协议**：OpenAI Chat Completions；Anthropic 端点已记录但本轮未接线。
+- **额度**：百度只把用量给控制台会话，推理 Key 拿不到，所以卡片直接说明原因，不画空进度条、不显示 0%。
+- **目录**：套餐不提供 listing，随包 13 个模型的静态表即目录；DeepSeek V4.1 Flash 与其 1017 快照支持图片，V4 Pro / Flash 上游只收文本；快照 codec 成对。
+
+## 24. LongCat：`longcat`
+
+- **登录**：单一 API Key，系统加密存储。
+- **协议**：OpenAI Chat Completions；Anthropic 端点已记录但本轮未接线。
+- **目录**：实时 `/models` → 落盘快照 → 随包兜底三级；冷启动先读快照。
+- **额度**：上游没有接口，卡片明说；输入框胶囊只显示实测缓存命中率。
+
+## 25. 小米 MiMo Token Plan：`xiaomi-mimo`
+
+- **一条线路、三个区域站点**：中国 / 新加坡 / 欧洲，在设置里切换，端点由区域推导。
+- **模型**：每个区域两款，1,048,576 上下文、131,072 输出，支持图片；上游未公开思考档位，因此**不发送任何思考字段**。
+- **额度**：Token Plan 没有可读接口，卡片明说。
+
+## 26. 腾讯 TokenHub（Token Plan）：`tencent-tokenhub`
+
+- **部署**：中国站与新加坡站，Key `sk-tp-` 形态，部署在设置里选。
+- **额度**：只有企业版有控制面接口（`DescribeTokenPlanList` / `DescribeTokenPlan`，TC3-HMAC-SHA256 签名，用账号 SecretId/SecretKey）；个人版没有接口，卡片明说。SecretId/SecretKey 只发往控制面，不进任何 web 响应。
+- **目录**：随包双站静态表（中国站与全球站模型不同）。
+
+## 27. 百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`
+
+- **一条线路、三个部署**：百炼、阿里云 Model Studio、Qwen Cloud，表驱动切换，不写三条分支。
+- **额度**：账号 AccessKey → ACS3 签名换 console token → 控制台网关读 5 小时 / 周 / 月窗口；Qwen Cloud 部署没有控制面路由，卡片明说。
+- **缓存**：只保留客户端侧统计（稳定前缀、命中率），不向上游发送缓存字段。
+
+## 28. OpenCode Zen：`opencode-zen`
+
+- **可无凭据使用**：免费模型不需要 Key，付费模型才用 Key——这是全仓库唯一一条「未配置也能用」的线路。
+- **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜；形状被拒时回退 chat，上下文超限一类 400 一律上抛。
+- **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。
+
+- **缓存**：方舟不公布套餐缓存 TTL，本地 5 分钟仅用于预热启发式与输入框提示，不发送给上游。
+
+## 29. Grok：`grok`
+
+- **两条上游、一个入口**：SuperGrok / X Premium+ 使用官方 Grok Build 订阅代理 `cli-chat-proxy.grok.com/v1`；xAI API Key 使用 `api.x.ai/v1`，两者计费独立。
+- **登录**：官方 `auth.x.ai` OAuth 设备码（RFC 8628），设置页显示验证码和链接；也可只读导入本机 `~/.grok/auth.json`。刷新后的 token 只写本插件加密存储，不回写官方文件。
+- **协议**：按模型目录的 `apiBackend` 选择 Responses 或 Chat Completions SSE；Grok 4.6 / 4.5 默认走官方推荐的 Responses，工具调用、图片输入和 `reasoning.effort` 按目录声明发送。Chat Completions 保留给声明 legacy 形状的目录条目。
+- **缓存**：xAI 自动做前缀缓存；DSH 会话 id 作为 `x-grok-conv-id` 固定服务器亲和性，命中量读 `cached_tokens`，输入框徽标只在有分母时显示。
+- **目录与额度**：实时 `/v1/models` → 快照 → 随包兜底；订阅额度尽力读取 CLI 代理 `/v1/billing?format=credits`，有 `creditUsagePercent` 才显示，失败或缺失时保持未知，不画假进度条。该 billing 契约非公开，可能随上游变化。
+- **多账号**：复用共享 `AccountPoolCore`，旧单账号凭据自动成为主账号；支持主账号、轮换策略、单账号删除和冷却清理。
+- **Imagine**：注册 `grok_imagine_image` 与 `grok_imagine_video` 工具，使用 xAI 官方 `/v1/images/generations`、`/v1/images/edits`、`/v1/videos/generations` 和异步 `/v1/videos/{id}`；受全局 `mediaTools` 控制。
+- **Cookie 与团队额度**：设置页可粘贴 grok.com 的 Cookie 头作为额度回退，Cookie 只进宿主加密存储、不参与推理；团队账号保留 `teamName`，gRPC 返回 `No personal team` 时显示团队额度不可用，不伪造个人数值。
+- **验证边界**：官方常量来自 xai-org/grok-build 源码；设备码/刷新/订阅推理/Imagine/Cookie 计费尚未用真实订阅账号实机验收。详见 [线路设计与证据](grok-line-plan.md)。
+
+## 30. Sub2API：`sub2api`
+
+- **自托管入口**：每个账号绑定一个 Sub2API 部署 URL 和 API Key；URL 可带 `/v1`，宿主会规范化。账号池复用共享加密存储与主备/轮询/粘性调度。
+- **协议**：账号可选自动识别或显式指定 Responses、Chat、Anthropic Messages、Gemini。自动模式按 `/v1/models` 形状选择；原生入口不可用时回退 `/v1/chat/completions` 并记住结果。
+- **GPT 服务端压缩**：Responses 在 GPT/Codex 模型上启用 remote compaction v2，检查点按 Key+部署作用域随 assistant 回放；上游拒绝检查点时删除该轮检查点、按完整 transcript 重试，并释放本地压缩。
+- **目录**：读取当前 Key 的 `/v1/models`，兼容 OpenAI、Anthropic、Gemini 三种 listing 形状；只采用上游显式给出的上下文、输出与图片能力，并按账号持久化快照。
+- **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
+- **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。
+- **验证边界**：目录、四种协议 mapper、remote-v2 压缩、协议回退、账号池和设置卡有离线测试；尚未对真实 Sub2API 部署做线上探测，原生入口是否被某部署的转换层完整支持以实际部署为准。详见 [线路设计与证据](sub2api-line-plan.md)。

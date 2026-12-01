@@ -308,6 +308,24 @@ export interface QoderCacheStatsDto {
   cacheWriteTokens: number
   /** 这些数字覆盖了几次请求；样本未知时为 null。 */
   requests: number | null
+  /** 历史消息里被跳过的推理回放（本进程累计）。 */
+  replay?: QoderReplayDiagnosticsDto
+}
+
+/**
+ * 被跳过的推理回放。
+ *
+ * 跳过是正确行为（跨模型回放本来就不该发生），所以它不是错误；但它必须是可观测的：
+ * 「回放正常工作」与「判定过严把同模型的思考也拦掉了」在表现上一模一样，
+ * 只有这三个数字能把两者分开。
+ */
+export interface QoderReplayDiagnosticsDto {
+  /** 整条消息的推理来自别的 provider/模型，或没有来源标记：按消息计。 */
+  skippedForeignReasoning: number
+  /** 来源标记在，但该块在标记里没有位置：按块计。 */
+  skippedUnmarkedReasoning: number
+  /** 推理块没有可见文本（密文或空串形态）：按块计。 */
+  skippedEmptyReasoning: number
 }
 
 /**
@@ -315,9 +333,21 @@ export interface QoderCacheStatsDto {
  *
  * 继承共享的号池切片，因此每条元素只带非机密展示信息；令牌永远不过这条边界。
  */
+/** 一次排队观察（见 host/providers/qoder/queue-state.ts）。 */
+export interface QoderQueueStatusDto {
+  /** 上游说的队列位置（1 起）。 */
+  position: number
+  /** 上游建议的重试秒数；上游没给就不出现。 */
+  retryAfterSeconds?: number
+  /** 观察时刻（Unix 毫秒），供客户端判断新鲜度。 */
+  observedAt: number
+}
+
 export interface QoderStatusDto extends Partial<AccountPoolStatusDto> {
   /** 线路总开关；关闭时适配器不暴露任何模型。 */
   enabled?: boolean
+  /** 每日签到开关（默认关闭；关闭时一个上游请求都不发）。 */
+  checkinEnabled?: boolean
   authenticated: boolean
   hasCredentials: boolean
   providerId: typeof QODER_PROVIDER_ID
@@ -333,6 +363,13 @@ export interface QoderStatusDto extends Partial<AccountPoolStatusDto> {
   quotaRefreshing?: boolean
   /** 额度读取失败的原因；与快照并列给出，而不是互相取代。 */
   quotaError?: string | null
+  /**
+   * 最近一次观察到的上游排队位置（本进程内有效，几分钟后自动过期）。
+   *
+   * 排队只在失败报文里出现一次，而 `/status` 不经过对话请求——不在这里带出来，用户就只在
+   * 报错里见过一次「排在第 N 位」。位置为 0 或没有排队时为 null（0 不是位置）。
+   */
+  queue?: QoderQueueStatusDto | null
   /**
    * 本次应答背后是否正在刷新**模型目录**。
    *

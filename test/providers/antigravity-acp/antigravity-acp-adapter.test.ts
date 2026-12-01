@@ -424,6 +424,35 @@ describe('AntigravityAcpAdapter', () => {
     }
   })
 
+  it('suppresses a new prompt while the upstream cooldown is active', async () => {
+    let remaining = 0
+    let blocks = 0
+    const cooldown = {
+      remaining: async () => remaining,
+      block: async () => {
+        blocks += 1
+        remaining = 60_000
+      },
+    }
+    const harness = adapterHarness({ cooldown })
+    try {
+      await expect(collect(harness.adapter.stream(optionsOf({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'QUOTA please' }] }],
+      }) as never))).rejects.toMatchObject({ failure: { code: 'ACP_UPSTREAM_BLOCKED' } })
+      expect(blocks).toBe(1)
+
+      const next = collect(harness.adapter.stream(optionsOf({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'try again' }] }],
+      }) as never))
+      await expect(next).rejects.toMatchObject({ failure: { code: 'ACP_UPSTREAM_BLOCKED' } })
+      await expect(next).rejects.toThrow(/cooling down/)
+      expect(blocks).toBe(1)
+    } finally {
+      await harness.adapter.dispose()
+      harness.dispose()
+    }
+  })
+
   it('does not automatically replay a prompt when the agent disconnects mid-turn', async () => {
     const harness = adapterHarness()
     try {

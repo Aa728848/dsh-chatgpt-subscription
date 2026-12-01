@@ -71,4 +71,35 @@ describe('selectBadgeFacts（Qoder 胶囊）', () => {
       region: 'global',
     }))).toBeNull()
   })
+
+  it('排队位置优先于额度：显示上游给的位置，等级是 warning', () => {
+    const facts = selectBadgeFacts({
+      ...status({
+        buckets: [{ kind: 'personal', total: 1000, used: 200, remaining: 800, unit: 'Credits' }],
+        expiresAt: null,
+        quotaExceeded: false,
+        upgradeUrl: null,
+        fetchedAt: 1,
+        region: 'global',
+      }),
+      queue: { position: 3, retryAfterSeconds: 30, observedAt: 1 },
+    })
+    expect(facts).toMatchObject({ text: '排队中 3', level: 'warning' })
+    expect(facts?.tooltip).toContain('30')
+  })
+
+  it('位置为 0 不是「排在第 0 位」：照常回落到额度口径', () => {
+    const facts = selectBadgeFacts({
+      ...status({
+        buckets: [{ kind: 'personal', total: 1000, used: 200, remaining: 800, unit: 'Credits' }],
+        expiresAt: null,
+        quotaExceeded: false,
+        upgradeUrl: null,
+        fetchedAt: 1,
+        region: 'global',
+      }),
+      queue: { position: 0, observedAt: 1 },
+    })
+    expect(facts).toMatchObject({ text: '80%' })
+  })
 })

@@ -66,6 +66,8 @@ export interface CommandCodeModelSettings {
   catalogModels: CommandCodeCatalogModel[]
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: CommandCodeReasoningEffort | null
+  /** Zero Data Retention routing chosen in the settings card (on by default); a set environment variable decides instead. */
+  zeroDataRetention?: boolean
 }
 
 export interface CommandCodePreferenceStore {
@@ -76,6 +78,7 @@ export interface CommandCodePreferenceStore {
     /** `null` deletes one override and falls back to the catalog default. */
     contextWindowOverrides?: ContextWindowOverridePatch
     defaultReasoningEffort?: CommandCodeReasoningEffort | null
+    zeroDataRetention?: boolean
   }): Promise<CommandCodeModelSettings>
 }
 
@@ -100,6 +103,7 @@ export function registerCommandCodePreferenceStore(
       catalogModels: [],
       contextWindowOverrides: {},
       defaultReasoningEffort: null,
+      zeroDataRetention: true,
     }
     void fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
     return {
@@ -121,11 +125,13 @@ export function registerCommandCodePreferenceStore(
         z.const(null),
       ])
       .default(null),
+    zeroDataRetention: z.boolean().default(true),
   })) as SettingsScope<{
     enabled: boolean
     enabledModelIds: string[]
     contextWindowOverrides: Record<string, number>
     defaultReasoningEffort: CommandCodeReasoningEffort | null
+    zeroDataRetention?: boolean
   }>
 
   return {
@@ -137,6 +143,7 @@ export function registerCommandCodePreferenceStore(
         catalogModels: [],
         contextWindowOverrides: value.contextWindowOverrides,
         defaultReasoningEffort: value.defaultReasoningEffort,
+        zeroDataRetention: value.zeroDataRetention !== false,
       }
     },
     update: async (patch) => {
@@ -150,6 +157,9 @@ export function registerCommandCodePreferenceStore(
         defaultReasoningEffort: patch.defaultReasoningEffort !== undefined
           ? patch.defaultReasoningEffort
           : current.defaultReasoningEffort,
+        zeroDataRetention: patch.zeroDataRetention !== undefined
+          ? patch.zeroDataRetention
+          : current.zeroDataRetention !== false,
       }
       await scope.update(normalized)
       void fallbackStore.updateSettings(patch).catch(() => undefined)
@@ -338,7 +348,8 @@ export class FileModelSettingsStore {
           ? record.defaultReasoningEffort
           : null
         const enabled = record.enabled !== false
-        return { enabled, enabledModelIds, catalogModels, contextWindowOverrides, defaultReasoningEffort }
+        const zeroDataRetention = record.zeroDataRetention !== false
+        return { enabled, enabledModelIds, catalogModels, contextWindowOverrides, defaultReasoningEffort, zeroDataRetention }
       }
     } catch {
       // A missing or unreadable settings file falls back to the shipped defaults.
@@ -349,6 +360,7 @@ export class FileModelSettingsStore {
       catalogModels: [],
       contextWindowOverrides: {},
       defaultReasoningEffort: null,
+      zeroDataRetention: true,
     }
   }
 
@@ -365,6 +377,7 @@ export class FileModelSettingsStore {
     /** `null` deletes one override and falls back to the catalog default. */
     contextWindowOverrides?: ContextWindowOverridePatch
     defaultReasoningEffort?: CommandCodeReasoningEffort | null
+    zeroDataRetention?: boolean
   }): Promise<CommandCodeModelSettings> {
     const current = await this.read()
     const next: CommandCodeModelSettings = {
@@ -377,6 +390,7 @@ export class FileModelSettingsStore {
       ...(patch.defaultReasoningEffort !== undefined
         ? { defaultReasoningEffort: patch.defaultReasoningEffort }
         : {}),
+      ...(patch.zeroDataRetention !== undefined ? { zeroDataRetention: patch.zeroDataRetention } : {}),
     }
     await this.write(next)
     return next

@@ -119,7 +119,7 @@ export const MINIMAX_CODE_RETRY_POLICY_CONFIG: {
 } = {
   mode: 'normal',
   maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
   backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
 }
 
@@ -928,6 +928,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       id: modelId,
       name: entry?.name ?? modelId,
       inputModalities: modalitiesForModel(modelId),
+      toolUpdate: 'in-history',
       context: { contextWindow },
       // Do not materialize the wire ceiling as a fixed DSH output reservation:
       // on M2.7 it leaves too little budget for compaction. requestStream applies

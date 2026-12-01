@@ -45,7 +45,7 @@
     reasoningCollapseGuard: false         # 推理复读塌缩熔断（默认关闭；传 {} 或参数对象开启）
     codexStreamIdleTimeoutMs: 120000      # Codex 流式传输空闲超时毫秒数
     progressUpdates: true                 # 启用 progress_update 进展汇报（热生效）
-    progressUpdatesNudgeThreshold: 8      # 连续多少步工具调用未汇报时温和提醒（1–50，热生效）
+    progressUpdatesNudgeThreshold: 24     # 连续多少步工具调用未汇报时温和提醒（1–50，热生效）
     progressUpdatesLanguage: auto         # auto | zh | en | ru（热生效）
     advisorEnabled: false                 # 新对话默认关闭顾问；对话模型菜单可单独覆盖
     advisorProvider: ''                   # 新对话默认顾问 Provider
@@ -86,14 +86,14 @@
 | `reasoningCollapseGuard` | `GuardOptions \| false` | `false`（关闭） | 重载插件 | 字面 + 语义双信号连续越线时切断退化推理流并续跑 |
 | `codexStreamIdleTimeoutMs` | 正整数（ms） | `120000` | 重载插件 | Codex Responses 流式传输活动空闲超时 |
 | `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 是否启用 `progress_update` 工具与提示引导 |
-| `progressUpdatesNudgeThreshold` | `1..50` 整数 | `8` | **热生效（volatile）** | 连续未汇报工具步数的提醒阈值 |
+| `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 连续未汇报工具步数的提醒阈值 |
 | `progressUpdatesLanguage` | `'auto' \| 'zh' \| 'en' \| 'ru'` | `'auto'` | **热生效（volatile）** | 进展汇报输出语言 |
 | `planModePipeline` | `boolean` | `true` | **热生效（volatile）** | 是否在 `dispatch` 预设下开放 `enter_plan_mode` / `leave_plan_mode` |
 | `dispatchExecutionGuard` | `boolean` | `true` | **热生效（volatile）** | 执行期拦截子代理越权调用主控专用工具、拦截空 `sleep` 及校验 Mandate v2 账本 |
 | `teamPolicyCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 把内置 Agent Teams 的 `team:policy` 段从 system prompt 摘掉，改为开关切换时以尾部用户消息投递一次，避免中途开团队协作刷掉整段前缀缓存 |
 | `timelineCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 冻结实验性 Timeline 插件的 `timeline:planning` 系统段与 `timeline_tasks` 工具描述，变更改为尾部用户消息投递一次；避免中途改显示语言/写作提示词时刷掉 Kimi/MiniMax 的整段前缀缓存。未安装 Timeline 时静默 |
 | `toolRunawayGuard` | `boolean` | `true` | **热生效（volatile）** | 各线路重复工具调用分级提醒；只有 Kimi 保留第 12 次强停，MiniMax 保留自己的官方失控规则 |
-| `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频工具、RelayOne 生图/编辑与视频生成；`false` 时 14 个工具均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
+| `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频工具、MOSBRIDGE 生图/编辑与视频生成；`false` 时 14 个工具均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
@@ -103,7 +103,7 @@
 
 #### 顾问（Advisor）
 
-在输入框的模型选择弹层中开启 **顾问**，再进入 **顾问模型** 选择任意已配置线路及推理强度。开关和选择按当前对话保存；未单独设置的对话继承用户级默认值。主模型负责执行，顾问只在主模型判断需要第二意见时通过 `consult_advisor` 审阅对话。渠道分工是固定的：顾问只回答「我对这份对话的理解和执行是否自洽」，需要用户授权的选择（范围、优先级、破坏性操作、产品行为）仍由用户回答，顾问的回复不能替代用户的决定，同一个问题也不要既问顾问又问用户。
+在输入框的模型选择弹层中开启 **顾问**，再进入 **顾问模型** 选择任意已配置线路及推理强度。开关和选择按当前对话保存；未单独设置的对话继承用户级默认值，子代理会话则跟随派出它的那次对话——沿会话血缘向上找最近一次显式选择，所以主对话开着顾问，它派出的子代理也能直接咨询，子代理自己的显式选择仍然优先。主模型负责执行，顾问只在主模型判断需要第二意见时通过 `consult_advisor` 审阅对话。渠道分工是固定的：顾问只回答「我对这份对话的理解和执行是否自洽」，需要用户授权的选择（范围、优先级、破坏性操作、产品行为）仍由用户回答，顾问的回复不能替代用户的决定，同一个问题也不要既问顾问又问用户。
 
 这几项也可以在「设置 → 进展更新」里改（顾问开关、对话顾问预算、单次输出上限、上下文预算、超时、重试次数），保存即生效。
 
@@ -113,7 +113,7 @@
 
 顾问没有工具，不读取或修改文件、不执行命令。长历史按顾问自己的上下文窗口裁剪，保留首条任务与最近证据；超长单条消息按头尾摘录压缩，工具调用与工具结果始终成对发送（结果被裁掉时补一条显式占位结果），避免上游拒收或顾问看到自相矛盾的历史。主对话只增加正常工具结果。模型不可用、超时、取消或输出截断都不会阻断主任务。
 
-顾问用量按对话单独累计（输入 / 输出 / 缓存 token 与咨询次数），不并入主模型用量；累计超过 `advisorSessionTokenBudget` 后本次对话不再发起咨询，需要提高上限或新开对话。顾问与主模型是同一个模型时，结果里会附带提示。工具声明保持稳定，开关变化不重建主模型工具表或系统前缀。
+顾问用量按对话单独累计（输入 / 输出 / 缓存 token 与咨询次数），不并入主模型用量；子代理在本次对话里的咨询记在同一份用量上，整棵委派树共用一个上限。累计超过 `advisorSessionTokenBudget` 后本次对话不再发起咨询，需要提高上限或新开对话。顾问与主模型是同一个模型时，结果里会附带提示。工具声明保持稳定，开关变化不重建主模型工具表或系统前缀。
 
 #### `promptCacheOverrides` 示例
 
@@ -259,7 +259,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | | `DSH_MINIMAX_CODE_MAX_BODY_BYTES` | 覆盖单次请求体字节上限（默认 64 MB） |
 | | `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` | 覆盖单次请求图片负载上限（默认 16 MB） |
 | | `DSH_MINIMAX_CODE_BASE_URL` / `_ACCOUNT_HOST` / `_QUOTA_HOST` | 覆盖模型、账户或配额主机地址 |
-| **Command Code** | `DSH_COMMAND_CODE_ZDR` / `CMD_ZDR` | 设为 `1` 强制发送 `x-cmd-zdr: 1` 零数据保留头（无可用渠道时闭锁报错） |
+| **Command Code** | `DSH_COMMAND_CODE_ZDR` / `CMD_ZDR` | 设置后以环境变量为准：`1` 发送 `x-cmd-zdr: 1` 零数据保留头（无可用渠道时闭锁报错），其他值关闭；未设置时由设置页开关决定（默认开启） |
 | | `DSH_COMMAND_CODE_ENV` / `DSH_COMMAND_CODE_ENDPOINT` | 切换 API 环境或覆盖端点地址 |
 | **GLM** | `ZCODE_DATA_BASE_DIR` | 覆盖本机 ZCode 数据目录（默认 `~/.zcode`） |
 | | `DSH_GLM_CN_BUSINESS_HOST` / `DSH_GLM_INTL_BUSINESS_HOST` | 覆盖国区 / 国际区业务与配额主机 |
@@ -274,6 +274,8 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **OpenDesign** | `OPENDESIGN_API_KEY` | 号池为空时自动投射为首要账号的静态 API Key（不落盘） |
 | **WorkBuddy** | `CODEBUDDY_AUTH_DIR` / `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` | 覆盖本机 CodeBuddy / WorkBuddy 桌面端凭据与密钥目录 |
 | **Antigravity (ACP)** | `DSH_ANTIGRAVITY_ACP_BIN` | 显式覆盖官方 `agy` / `agy_acp_server` 可执行文件路径 |
+| **MOSBRIDGE 个人空间** | `DSH_RELAYONE_REMOTE_COMPACTION` | 默认开启 GPT/OpenAI Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩 |
+| **Sub2API** | `DSH_SUB2API_REMOTE_COMPACTION` | 默认开启 GPT/Codex Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩。原生端点不可用时自动回退 Chat |
 | **Claude API** | `DSH_CLAUDE_API_CLI_VERSION` | 两条 Claude 线路共享版本的兼容别名；与订阅变量冲突会报错。仅自动采用已有 cch 种子的 npm 版本，双方均超过各自缓存 TTL 后切换 |
 | | `DSH_CLAUDE_CCH_SEED` | 与未知版本的显式 pin 成对提供 cch 种子（64 位 hex）；没有种子的 pin 不会发出可能错误的签名 |
 
@@ -287,11 +289,11 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 4. **多模态本地文件获取仅限回环**：工具结果中的本地图片链接（`/describe-image/raw/...`）与工作区视频仅通过受控的回环/宿主附件通道读取，拒绝任意外部私网探测。
 5. **写入后回读校验与原子替换**：凭据与偏好落盘均采用临时文件原子替换或加密后立刻回读校验，校验不通过立即抛错，绝不破坏既有有效凭据。
 
-## RelayOne
+## MOSBRIDGE 个人空间
 
-RelayOne 在设置卡粘贴 API Key，可添加多个并在账号卡片里手动切换当前使用的那个（不自动轮询）；每个 Key 在入库前先向 `/v1/models` 验证。保存后自动读取主 Key 当前分组可用的模型；无需手工填写分组或协议。可配置对话模型勾选、上下文窗口覆盖、默认推理等级、默认生图/视频模型和独立代理。
+MOSBRIDGE 在设置卡粘贴 API Key，可添加多个并在账号卡片里手动切换当前使用的那个（不自动轮询）；每个 Key 在入库前先向 `/v1/models` 验证。保存后自动读取主 Key 当前分组可用的模型；无需手工填写分组或协议。可配置对话模型勾选、上下文窗口覆盖、默认推理等级、默认生图/视频模型和独立代理。
 
-`mediaTools: false` 会同时关闭 RelayOne 生图与视频工具；线路自身的启用开关在执行时仍会再次检查。目录快照只用于同一 Key 的冷启动，不会跨 Key 复用。
+`mediaTools: false` 会同时关闭 MOSBRIDGE 生图与视频工具；线路自身的启用开关在执行时仍会再次检查。目录快照只用于同一 Key 的冷启动，不会跨 Key 复用。
 
 ## Claude API
 

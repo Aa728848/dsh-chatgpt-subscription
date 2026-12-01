@@ -11,7 +11,13 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 let root: Root
 let container: HTMLDivElement
 beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container) })
-afterEach(() => { act(() => root.unmount()); container.remove(); document.getElementById('dshadv-model-popover')?.remove() })
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  document.getElementById('dshadv-model-popover')?.remove()
+  document.getElementById('dshadv-effort-popover')?.remove()
+  delete (window as unknown as { __DSH_CLAUDE_STYLE_CONTROLS__?: unknown }).__DSH_CLAUDE_STYLE_CONTROLS__
+})
 
 function state(): AdvisorStateDto {
   return {
@@ -99,5 +105,111 @@ describe('Advisor composer entry', () => {
     expect(slider.getAttribute('aria-valuetext')).toBe('High')
     await act(async () => { slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
     expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
+  })
+})
+
+describe('Advisor effort seat under the Claude skin', () => {
+  interface MountedCard {
+    options: {
+      card: HTMLElement
+      read: () => unknown
+      onPick: (levelId: string | undefined) => void
+      disabled?: boolean
+      onReady?: (drive: { update: () => void, wake: () => void, measure: () => void }) => void
+    }
+    drive: { update: ReturnType<typeof vi.fn>, wake: ReturnType<typeof vi.fn>, measure: ReturnType<typeof vi.fn> }
+    stop: ReturnType<typeof vi.fn>
+  }
+
+  function installSkin(): MountedCard[] {
+    const mounted: MountedCard[] = []
+    const controls = {
+      has: (id: string) => id === 'effort-card',
+      mount: (_id: string, options: MountedCard['options']) => {
+        const drive = { update: vi.fn(), wake: vi.fn(), measure: vi.fn() }
+        options.onReady?.(drive)
+        const stop = vi.fn()
+        mounted.push({ options, drive, stop })
+        return stop
+      },
+    }
+    ;(window as unknown as { __DSH_CLAUDE_STYLE_CONTROLS__?: unknown }).__DSH_CLAUDE_STYLE_CONTROLS__ = controls
+    return mounted
+  }
+
+  function selected(): AdvisorStateDto {
+    return { ...state(), enabled: true, selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } }
+  }
+
+  it('hands the seat to the skin card, reads the same ladder and commits through the advisor api', async () => {
+    const current = selected()
+    const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
+    const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
+    const mounted = installSkin()
+    await act(async () => {
+      root.render(<AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    const trigger = container.querySelector<HTMLButtonElement>('.dshadv-effort-trigger')!
+    // The rung's place on the skin's accent ramp travels with the seat, so the
+    // skin's stylesheet can colour it without owning the state.
+    expect(trigger.getAttribute('data-tint')).toBe('')
+    expect(trigger.style.getPropertyValue('--dshadv-effort-tint')).toBe('0')
+    await act(async () => { trigger.click() })
+    const card = document.getElementById('dshadv-effort-popover')!
+    expect(card.className).toContain('dsh-claude-effort-popover')
+    expect(card.getAttribute('data-open')).toBe('true')
+    expect(card.querySelector('.dshadv-skin-effort')).not.toBeNull()
+    expect(mounted).toHaveLength(1)
+    expect(mounted[0].options.read()).toEqual({
+      reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] },
+      effective: 'high',
+      label: 'High',
+    })
+    await act(async () => { mounted[0].options.onPick('max') })
+    expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'max' } })
+    await act(async () => { root.unmount() })
+    expect(mounted[0].stop).toHaveBeenCalled()
+  })
+
+  it('repaints the mounted card when the level changes under it', async () => {
+    const current = selected()
+    const write = vi.fn(async (_session: string, patch: { selection?: AdvisorRoute }) => ({ ...current, selection: patch.selection ?? null }))
+    const api: AdvisorApi = { read: async () => current, write: write as AdvisorApi['write'] }
+    const mounted = installSkin()
+    await act(async () => {
+      root.render(<AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-effort-trigger')!.click() })
+    const before = mounted[0].drive.update.mock.calls.length
+    await act(async () => { mounted[0].options.onPick('max') })
+    expect(mounted[0].drive.update.mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it('keeps its own slider when the skin is absent or older than the control', async () => {
+    const current = selected()
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    ;(window as unknown as { __DSH_CLAUDE_STYLE_CONTROLS__?: unknown }).__DSH_CLAUDE_STYLE_CONTROLS__ = { has: () => false, mount: vi.fn() }
+    await act(async () => {
+      root.render(<AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-effort-trigger')!.click() })
+    const slider = document.querySelector<HTMLElement>('#dshadv-effort-popover [role=slider]')!
+    expect(slider.getAttribute('aria-valuetext')).toBe('High')
+    expect(document.querySelector('#dshadv-effort-popover .dshadv-skin-effort')).toBeNull()
+  })
+
+  it('falls back to its own slider when the skin control cannot build', async () => {
+    const current = selected()
+    const api: AdvisorApi = { read: async () => current, write: vi.fn(async () => current) }
+    ;(window as unknown as { __DSH_CLAUDE_STYLE_CONTROLS__?: unknown }).__DSH_CLAUDE_STYLE_CONTROLS__ = {
+      has: () => true,
+      mount: () => { throw new Error('the skin control cannot build here') },
+    }
+    await act(async () => {
+      root.render(<AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('.dshadv-effort-trigger')!.click() })
+    const slider = document.querySelector<HTMLElement>('#dshadv-effort-popover [role=slider]')!
+    expect(slider.getAttribute('aria-valuetext')).toBe('High')
   })
 })

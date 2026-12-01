@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ACTIVE_REQUEST_HEADING,
+  ACP_MAX_PROMPT_TEXT_BYTES,
   CURRENT_REQUEST_HEADING,
   REPLAY_ANCHOR_INSTRUCTION,
   REPLAY_ARCHIVE_HEADING,
@@ -55,6 +56,23 @@ describe('buildPrompt', () => {
     // being handed a transcript it has to pick a request out of.
     expect(prompt.blocks).toEqual([{ type: 'text', text: 'again' }])
     expect(prompt.coveredMessages).toBe(3)
+  })
+
+  it('keeps a CJK replay under the UTF-8 text budget and preserves the current request', () => {
+    const huge = '中'.repeat(120_000)
+    const messages: Message[] = [
+      { role: 'system', content: [{ type: 'text', text: 'system instructions' }] },
+      { role: 'assistant', content: [{ type: 'text', text: huge }] },
+      { role: 'user', content: [{ type: 'text', text: huge }] },
+      { role: 'user', content: [{ type: 'text', text: '最终请求：保留这一句' }] },
+    ]
+    const prompt = buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0)
+    const textBytes = prompt.blocks.reduce(
+      (total, block) => total + (block.type === 'text' ? Buffer.byteLength(JSON.stringify(block), 'utf8') : 0),
+      0,
+    )
+    expect(textBytes).toBeLessThanOrEqual(ACP_MAX_PROMPT_TEXT_BYTES)
+    expect(prompt.blocks.some((block) => block.type === 'text' && block.text.includes('最终请求'))).toBe(true)
   })
 
   it('keeps reasoning out of the prompt and states a tool result as text', () => {

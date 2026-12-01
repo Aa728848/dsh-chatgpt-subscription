@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import {
+  ATP_CATALOG_SNAPSHOT_VERSION,
+  ATP_MODEL_CATALOG,
+  catalogFromSnapshot,
+  catalogModelOptions,
+  parseAtpCatalogSnapshot,
+  serializeAtpCatalogSnapshot,
+  snapshotFromCatalog,
+} from '../../../src/host/providers/alibaba-token-plan/model-catalog.ts'
+
+describe('Atp catalog snapshot codec', () => {
+  it('round-trips through the production writer and reader as a pair', () => {
+    const written = serializeAtpCatalogSnapshot(snapshotFromCatalog(1_700_000_000_000, ['qwen3.8-flash', 'not-a-deployment-model']))
+    const read = parseAtpCatalogSnapshot(written)
+    expect(read).not.toBeNull()
+    expect(read).toEqual({
+      version: ATP_CATALOG_SNAPSHOT_VERSION,
+      capturedAt: 1_700_000_000_000,
+      // Acknowledged ids are narrowed to the bundled table by the same codec.
+      acknowledgedIds: ['qwen3.8-flash'],
+      models: ATP_MODEL_CATALOG.map(model => ({
+        id: model.id,
+        name: model.name,
+        supportsImages: model.supportsImages,
+        contextWindow: model.defaultContextWindow,
+        maxOutputTokens: model.maxOutputTokens,
+      })),
+    })
+    expect(serializeAtpCatalogSnapshot(read!)).toBe(written)
+  })
+  it('refuses every shape its writer cannot emit', () => {
+    const good = JSON.parse(serializeAtpCatalogSnapshot(snapshotFromCatalog(1))) as Record<string, unknown>
+    expect(parseAtpCatalogSnapshot('')).toBeNull()
+    expect(parseAtpCatalogSnapshot('not json')).toBeNull()
+    expect(parseAtpCatalogSnapshot(JSON.stringify({ ...good, version: 99 }))).toBeNull()
+    expect(parseAtpCatalogSnapshot(JSON.stringify({ ...good, capturedAt: 'soon' }))).toBeNull()
+    expect(parseAtpCatalogSnapshot(JSON.stringify({ ...good, models: [{ id: 'qwen3.8-flash' }] }))).toBeNull()
+    expect(parseAtpCatalogSnapshot(JSON.stringify({ ...good, acknowledgedIds: [1] }))).toBeNull()
+  })
+  it('never adds a model the bundled table has dropped', () => {
+    const snapshot = snapshotFromCatalog(1)
+    const trimmed = { ...snapshot, models: snapshot.models.map(model => model.id === 'glm-5.2' ? { ...model, id: 'retired-model' } : model) }
+    const entries = catalogFromSnapshot(trimmed)
+    expect(entries).not.toBeNull()
+    expect(entries?.map(entry => entry.id)).not.toContain('retired-model')
+    expect(entries).toHaveLength(ATP_MODEL_CATALOG.length - 1)
+  })
+  it('keeps the fallback table unfiltered when the selection is explicitly empty', () => {
+    // The user's checked list and the bundled table share one id vocabulary here, so
+    // the cold start can never be emptied by a filter: the rows survive, unchecked.
+    const options = catalogModelOptions({ enabledModelIds: [] })
+    expect(options).toHaveLength(ATP_MODEL_CATALOG.length)
+    expect(options.every(option => option.enabled === false)).toBe(true)
+  })
+})

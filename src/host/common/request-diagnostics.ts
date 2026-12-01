@@ -49,6 +49,18 @@ export const DIAGNOSTIC_PROVIDERS = [
   'aws-quick',
   // OpenCode Go: same registration point, appended at the end.
   'opencode-go',
+  // GitHub Copilot and Volcengine Ark: same registration point, appended at the end.
+  'copilot',
+  'volcengine-ark',
+  // The plan and relay lines: same registration point, appended at the end.
+  'qianfan-token-plan',
+  'longcat',
+  'xiaomi-mimo',
+  'tencent-tokenhub',
+  'alibaba-token-plan',
+  'opencode-zen',
+  'grok',
+  'sub2api',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

@@ -51,6 +51,7 @@ export function ClaudeApiSection(props: ClaudeApiSectionProps = {}): React.JSX.E
       rotationStrategy={status?.rotationStrategy ?? 'sequential'}
       busy={busy}
       labels={{ ...t, accountPool: t.title }}
+      description={t.pageDesc}
       onLogin={view.openAddAccount}
       onSetPrimary={id => void view.accountAction('set-primary', id)}
       onDelete={id => void view.accountAction('delete', id)}
@@ -64,17 +65,15 @@ export function ClaudeApiSection(props: ClaudeApiSectionProps = {}): React.JSX.E
         <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.testConnection(entry.id)}>{busy === 'connection-' + entry.id ? t.testingConnection : t.testConnection}</button>
       </>}
     >
-      <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.enabled}</strong></div><input type="checkbox" aria-label={t.enabled} checked={status?.enabled !== false} disabled={busy !== null} onChange={event => void view.update({ enabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
       {view.accountFormOpen && <div className="dshca-account-form">
-        <div className="dsha-pref-row"><div><strong>{t.accountAlias}</strong></div><input className="dsha-select" type="text" aria-label={t.accountAlias} value={view.aliasValue} disabled={busy !== null} onChange={event => view.setAliasValue(event.currentTarget.value)} /></div>
+        <div className="dsha-pref-row"><div><strong>{t.accountAlias}</strong></div><input className="dsha-select" type="text" aria-label={t.accountAlias} value={view.aliasValue} disabled={busy !== null} onChange={event => view.setAliasValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') void view.saveAccount() }} /></div>
         <div className="dsha-pref-row dshca-endpoint-row"><div><strong>{t.endpoint}</strong></div><div className="dshca-endpoint-control">
-          <input className="dsha-select" type="text" inputMode="url" autoComplete="off" spellCheck={false} aria-label={t.endpoint} aria-invalid={view.endpointError !== null} placeholder={status?.defaultBaseUrl ?? CLAUDE_API_DEFAULT_BASE_URL} value={view.endpointDraft} disabled={busy !== null} onChange={event => view.setEndpointDraft(event.currentTarget.value)} />
+          <input className="dsha-select" type="text" inputMode="url" autoComplete="off" spellCheck={false} aria-label={t.endpoint} aria-invalid={view.endpointError !== null} placeholder={status?.defaultBaseUrl ?? CLAUDE_API_DEFAULT_BASE_URL} value={view.endpointDraft} disabled={busy !== null} onChange={event => view.setEndpointDraft(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') void view.saveAccount() }} />
           <button className="dsha-btn" disabled={busy !== null} onClick={() => view.setEndpointDraft(status?.defaultBaseUrl ?? CLAUDE_API_DEFAULT_BASE_URL)}>{t.restoreEndpoint}</button>
         </div></div>
         {view.endpointError !== null && <p className="dsha-error dshca-endpoint-error" role="alert">{t[ENDPOINT_ERROR_KEYS[view.endpointError]]}</p>}
         <div className="dshca-key-row">
-          <input className="dsha-select" type="password" autoComplete="off" aria-label={t.keySection} placeholder={view.editingAccountId === null ? t.keyPlaceholder : t.keyKeepPlaceholder} value={view.keyValue} disabled={busy !== null} onChange={event => view.setKeyValue(event.currentTarget.value)} />
+          <input className="dsha-select" type="password" autoComplete="off" aria-label={t.keySection} placeholder={view.editingAccountId === null ? t.keyPlaceholder : t.keyKeepPlaceholder} value={view.keyValue} disabled={busy !== null} onChange={event => view.setKeyValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') void view.saveAccount() }} />
           <button className="dsha-btn dsha-btn-primary" disabled={busy !== null || (view.editingAccountId === null && view.keyValue.trim() === '')} onClick={() => void view.saveAccount()}>{busy === 'account' ? t.savingKey : t.saveAccount}</button>
           <button className="dsha-btn" disabled={busy !== null} onClick={view.cancelAccountForm}>{t.cancel}</button>
         </div>

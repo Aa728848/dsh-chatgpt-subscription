@@ -24,6 +24,7 @@ import {
   inheritRouteDenialReason,
   inheritedRouteOf,
   installSubagentModelAuthorization,
+  liveSubagentModelSelectionPreference,
   normalizeDelegationToolNames,
   normalizeInheritToolNames,
   parseAllowedRoutes,
@@ -309,10 +310,10 @@ describe('subagent model authorization', () => {
   it('denies an inherit-mode delegation whose inherited route is not authorized', () => {
     const agent = { session: routedSession([SONNET], { provider: 'kimi-code', model: 'k3' }) }
     const reason = delegationDenialReason(
-      agent, 'subagent_fork', {}, PREFERENCE, NO_SESSIONS,
-      ['subagent'], 'session', ['subagent_fork'],
+      agent, 'spawn_teammate', {}, PREFERENCE, NO_SESSIONS,
+      ['subagent'], 'session', ['spawn_teammate'],
     )
-    expect(reason).toContain('subagent_fork')
+    expect(reason).toContain('spawn_teammate')
     expect(reason).toContain('"kimi-code/k3"')
     // The Session recorded SONNET alone, so that — not the wider preference —
     // is the list the denial must name.
@@ -322,9 +323,71 @@ describe('subagent model authorization', () => {
   it('allows an inherit-mode delegation when the inherited route is authorized', () => {
     const agent = { session: routedSession([SONNET], { provider: 'claude', model: 'claude-sonnet-4-6' }) }
     expect(delegationDenialReason(
-      agent, 'subagent_fork', {}, PREFERENCE, NO_SESSIONS,
-      ['subagent'], 'session', ['subagent_fork'],
+      agent, 'spawn_teammate', {}, PREFERENCE, NO_SESSIONS,
+      ['subagent'], 'session', ['spawn_teammate'],
     )).toBeUndefined()
+  })
+
+  it('denies subagent_fork while the fork switch is off, even when the main model is on the list', () => {
+    // Regression: the main route being authorized for cold spawns used to let the
+    // fork through regardless of the switch.
+    const agent = { session: routedSession([SONNET], SONNET) }
+    const reason = delegationDenialReason(
+      agent, 'subagent_fork', {}, PREFERENCE, NO_SESSIONS,
+      ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
+    )
+    expect(reason).toContain('same-route forking is disabled')
+    expect(reason).toContain('"subagent"')
+    expect(reason).toContain('claude/claude-sonnet-4-6')
+    // The same Session still cold-spawns on that route.
+    expect(delegationDenialReason(agent, 'subagent', SONNET, PREFERENCE, NO_SESSIONS)).toBeUndefined()
+
+    const enabled = { ...PREFERENCE, defaultAllowParentFork: true }
+    const forkAgent = { session: routedSession([SONNET], SONNET) }
+    expect(delegationDenialReason(
+      forkAgent, 'subagent_fork', {}, enabled, NO_SESSIONS,
+      ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
+    )).toBeUndefined()
+  })
+
+  it('lets only the main agent fork, even while the fork switch is on', () => {
+    const KIMI: AllowedModelRoute = { provider: 'kimi-code', model: 'k3' }
+    const build = () => {
+      const root = routedSession([SONNET], KIMI)
+      const child = routedSession([SONNET], SONNET, { origin: 'subagent', parentSession: 'root' })
+      return { sessions: registry({ root, child }), agent: { session: child } }
+    }
+    const off = build()
+    expect(delegationDenialReason(
+      off.agent, 'subagent_fork', {}, PREFERENCE, off.sessions,
+      ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
+    )).toContain('same-route forking is disabled')
+    const on = build()
+    const enabled = { ...PREFERENCE, allowParentForkByMainModel: { 'kimi-code/k3': true } }
+    const nested = delegationDenialReason(
+      on.agent, 'subagent_fork', {}, enabled, on.sessions,
+      ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
+    )
+    expect(nested).toContain('available only to the main agent')
+    expect(nested).toContain('claude/claude-sonnet-4-6')
+    // The main agent of the same lineage still forks on its main route.
+    const main = { session: routedSession([SONNET], KIMI) }
+    expect(delegationDenialReason(
+      main, 'subagent_fork', {}, enabled, NO_SESSIONS,
+      ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
+    )).toBeUndefined()
+  })
+
+  it('states the fork posture in model discovery', () => {
+    const on = enrichListSubagentModelsOutput('', [SONNET], undefined, { tool: 'subagent_fork', available: true })
+    expect(on).toContain('"subagent_fork" is available to the main agent')
+    const off = enrichListSubagentModelsOutput('', [SONNET], undefined, { tool: 'subagent_fork', available: false })
+    expect(off).toContain('"subagent_fork" is unavailable to this agent')
+    // Without a policy the posture is not stated: the tool follows its built-in behavior.
+    expect(enrichListSubagentModelsOutput('', undefined, undefined, { tool: 'subagent_fork', available: false }))
+      .not.toContain('Same-route fork')
+    // Enriching twice keeps one statement.
+    expect(enrichListSubagentModelsOutput(on, [SONNET], undefined, { tool: 'subagent_fork', available: true })).toBe(on)
   })
 
   it('denies an inherit-mode delegation that tries to name a route it cannot accept', () => {
@@ -1138,6 +1201,21 @@ describe('路由约束写进工具描述', () => {
     expect(rewriteAuthorizedPromptAssembly(assembly, undefined, ['subagent'], ['subagent_fork'])).toBe(assembly)
   })
 
+  it('同源分叉关闭时，fork 工具与 SDK 正文写明不可用，且只写一次', () => {
+    const rewritten = rewriteAuthorizedPromptAssembly(
+      assembly, [MINIMAX], ['subagent'], ['subagent_fork'], undefined, ['subagent_fork'],
+    )
+    expect(rewritten.tools[1]!.description).toContain('Same-route forking is unavailable')
+    expect(rewritten.tools[1]!.description).not.toContain('This tool takes no provider/model')
+    expect(rewritten.tools[0]!.description).not.toContain('Same-route forking is unavailable')
+    expect(rewritten.sections[0]!.text).toContain('Same-route forking is unavailable')
+    const twice = rewriteAuthorizedPromptAssembly(
+      rewritten, [MINIMAX], ['subagent'], ['subagent_fork'], undefined, ['subagent_fork'],
+    )
+    expect(twice.sections[0]!.text.split('Same-route forking is unavailable').length - 1).toBe(1)
+    expect(twice.tools[1]!.description.split('Same-route forking is unavailable').length - 1).toBe(1)
+  })
+
   it('拒绝文案点名可以换用的显式工具，并提示保留父路由的另一种做法', () => {
     const named = inheritOverrideReason('subagent_fork', 'opendesign', 'deepseek-v4.1-flash-eco', ['subagent'])
     expect(named).toContain('delegate through "subagent" with provider and model')
@@ -1145,6 +1223,60 @@ describe('路由约束写进工具描述', () => {
     // 未给显式工具名时退回旧说法，不产生半截句子。
     expect(inheritOverrideReason('subagent_fork', 'a', 'b'))
       .toContain('a tool that supports explicit child model selection')
+  })
+
+  it('0.2.3-alpha.3：defaultModel 落在当前会话白名单内时允许省略，并改写新版 provider 参数描述', () => {
+    const CODEX: AllowedModelRoute = { provider: 'codex-chatgpt', model: 'gpt-6-astra' }
+    const upstream023ProviderDesc = 'LLM provider id for the subagent. Set it with `model` only when the task requires a specific model. Use a provider id listed by `list_subagent_models`.'
+    // 1. 未配 defaultModel 时：新版 provider 描述被改写为显式必选
+    const strict = rewriteAuthorizedToolDescriptions(upstream023ProviderDesc, [MINIMAX, CODEX])
+    expect(strict).toContain('Required in this Session: pass an authorized provider id')
+    expect(strict).not.toContain('only when the task requires a specific model')
+
+    // 2. 0.2.3-alpha.3 活服务配置了 defaultRoute() 且落在白名单内 -> 读取到 defaultModel
+    const pref = liveSubagentModelSelectionPreference({
+      allowedRoutes: () => [MINIMAX, CODEX],
+      defaultRoute: () => MINIMAX,
+    })
+    expect(pref?.defaultModel).toEqual(MINIMAX)
+
+    const agent = { session: routedSession([MINIMAX, CODEX], OPUS) }
+    // 三者全省略 -> 放行走 defaultModel
+    expect(delegationDenialReason(agent, 'subagent', { prompt: 'work' }, pref, NO_SESSIONS)).toBeUndefined()
+    // 仅传 reasoning_effort 省略 provider/model -> 仍拦截（上游不会走 defaultRoute）
+    expect(delegationDenialReason(agent, 'subagent', { prompt: 'work', reasoning_effort: 'high' }, pref, NO_SESSIONS))
+      .toContain('requires an explicit child model')
+    // 显式传白名单外模型 -> 仍拦截
+    expect(delegationDenialReason(agent, 'subagent', { provider: 'claude', model: 'claude-opus-4-6' }, pref, NO_SESSIONS))
+      .toContain('is not on the Session allowlist')
+    // inherit 工具不受 defaultModel 影响
+    expect(delegationDenialReason(
+      agent, 'subagent_fork', {}, pref, NO_SESSIONS, ['subagent'], 'session', ['subagent_fork'],
+    )).toContain('subagent_fork')
+
+    // 3. defaultModel 在全局白名单但被按主模型路由覆盖排除 -> 拒绝省略（新会话以按主模型规则锁定）
+    const narrowed = mergePreferenceOverrides(pref, {
+      byMainModel: { 'claude/claude-opus-4-6': [CODEX] },
+    })
+    const narrowedAgent = { session: routedSession([MINIMAX, CODEX], OPUS) }
+    expect(delegationDenialReason(narrowedAgent, 'subagent', { prompt: 'work' }, narrowed, NO_SESSIONS))
+      .toContain('requires an explicit child model')
+
+    // 4. defaultModel 不在白名单内 -> 拒绝省略
+    const outsidePref = liveSubagentModelSelectionPreference({
+      allowedRoutes: () => [CODEX],
+      defaultRoute: () => MINIMAX,
+    })
+    expect(delegationDenialReason(
+      { session: routedSession([CODEX], OPUS) }, 'subagent', { prompt: 'work' }, outsidePref, NO_SESSIONS,
+    )).toContain('requires an explicit child model')
+
+    // 5. 文案与 list_subagent_models 输出在有已授权 defaultModel 时明确告知可省略直走默认模型
+    const defaultRewritten = rewriteAuthorizedToolDescriptions(upstream023ProviderDesc, [MINIMAX, CODEX], MINIMAX)
+    expect(defaultRewritten).toContain('Omit provider, model, and reasoning_effort together')
+    expect(defaultRewritten).toContain('minimax-code/MiniMax-M3.1-Flash')
+    expect(enrichListSubagentModelsOutput('minimax-code — MiniMax Code', [MINIMAX, CODEX], MINIMAX))
+      .toContain('use the authorized default minimax-code/MiniMax-M3.1-Flash')
   })
 })
 

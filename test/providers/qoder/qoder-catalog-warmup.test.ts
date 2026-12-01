@@ -256,7 +256,7 @@ describe('Qoder 目录的启动预热', () => {
    */
   it('预热让目录变化时发出 llm/adapters-updated（变化由后台刷新带来）', async () => {
     // 过期的快照里是一条旧目录，上游答的是另一批 id：这是一次真实的变化。
-    await writeCatalogSnapshot(SNAPSHOT, snapshotRecords('Qwen3.7-Max'), staleAt())
+    await writeCatalogSnapshot(SNAPSHOT, snapshotRecords('Qwen4-Max'), staleAt())
     const gated = gatedCatalogFetch(() => ['Lite', 'Ultimate'])
     const ctx = fakeContext()
     const pool = newPool()
@@ -264,7 +264,7 @@ describe('Qoder 目录的启动预热', () => {
 
     // 预热本身不等网络：它返回时缓存里还是快照那一份，事件也还没发。
     await warmQoderCatalogOnStartup(ctx, { fetchFn: gated.fetchFn, accountPool: pool })
-    expect(getCachedQoderModelCatalog(REGION).map((entry) => entry.id)).toEqual(['Qwen3.7-Max'])
+    expect(getCachedQoderModelCatalog(REGION).map((entry) => entry.id)).toEqual(['Qwen4-Max'])
     expect(gated.catalogSettled()).toBe(0)
     expect(emitCount(ctx)).toBe(0)
 

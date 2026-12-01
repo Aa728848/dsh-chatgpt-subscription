@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ClaudeApiSection } from '../../../src/client/providers/claude-api/ClaudeApiSection.tsx'
+import { formatCapacity } from '../../../src/client/common/format.ts'
 import { dictionaries, en, NS_CLAUDE_API, zh } from '../../../src/client/providers/claude-api/locales.ts'
 import { installClaudeApiStyles, STYLE_ID } from '../../../src/client/providers/claude-api/styles.ts'
 import { dictionary as ru } from '../../../src/client/locales-ru/claude-api.ts'
 import {
   CLAUDE_API_DEFAULT_BASE_URL,
   CLAUDE_API_PROVIDER_ID,
+  type ClaudeApiClientVersionSource,
   type ClaudeApiModelDto,
   type ClaudeApiStatusDto,
 } from '../../../src/shared/claude-api-contracts.ts'
@@ -70,6 +72,14 @@ function mockFetch(initial: ClaudeApiStatusDto, options: MockOptions = {}) {
         const selected = patch.enabledModelIds as string[]
         current = { ...current, models: current.models.map(entry => ({ ...entry, enabled: selected.includes(entry.id) })) }
       }
+      if (typeof patch.contextWindowOverrides === 'object' && patch.contextWindowOverrides !== null) {
+        const overrides = { ...current.contextWindowOverrides }
+        for (const [id, value] of Object.entries(patch.contextWindowOverrides as Record<string, number | null>)) {
+          if (value === null) delete overrides[id]
+          else overrides[id] = value
+        }
+        current = { ...current, contextWindowOverrides: overrides }
+      }
       return Response.json({ ok: true, value: current })
     }
     if (url.endsWith('/accounts') && typeof body === 'object' && body !== null) {
@@ -89,6 +99,11 @@ function mockFetch(initial: ClaudeApiStatusDto, options: MockOptions = {}) {
       } else if (patch.action === 'set-primary') {
         const accounts = current.accounts.map(account => ({ ...account, isPrimary: account.id === patch.accountId }))
         current = { ...current, accounts, activeAccountId: String(patch.accountId), baseUrl: accounts.find(account => account.isPrimary)?.baseUrl ?? current.baseUrl }
+      } else if (patch.action === 'delete') {
+        const accounts = current.accounts.filter(account => account.id !== patch.accountId)
+        if (accounts.length > 0 && !accounts.some(account => account.isPrimary)) accounts[0] = { ...accounts[0]!, isPrimary: true }
+        const primary = accounts.find(entry => entry.isPrimary) ?? accounts[0]
+        current = { ...current, accounts, authenticated: accounts.length > 0, activeAccountId: primary?.id, baseUrl: primary?.baseUrl ?? current.defaultBaseUrl }
       } else if (patch.action === 'strategy') {
         current = { ...current, rotationStrategy: patch.strategy as ClaudeApiStatusDto['rotationStrategy'] }
       }
@@ -154,7 +169,7 @@ describe('Claude API account-pool settings section', () => {
     expect(container.querySelector('input[type="password"]')).toBeNull()
   })
 
-  it('edits an account without resending its key and rejects an invalid endpoint locally', async () => {
+  it('edits an account without resending its key, closes the form if that account is deleted, and validates invalid endpoints locally', async () => {
     const calls = mockFetch(status())
     await render()
     await click(buttonNamed(container, zh.editAccount))
@@ -164,14 +179,25 @@ describe('Claude API account-pool settings section', () => {
     await click(buttonNamed(container, zh.saveAccount))
     expect(calls.find(call => call.url.endsWith('/accounts'))?.body).not.toHaveProperty('apiKey')
     await click(buttonNamed(container, zh.editAccount))
-    await type(container.querySelector<HTMLInputElement>('input[aria-label="' + zh.endpoint + '"]')!, 'nonsense')
+    const endpoint = container.querySelector<HTMLInputElement>('input[aria-label="' + zh.endpoint + '"]')!
     const before = calls.filter(call => call.url.endsWith('/accounts')).length
-    await click(buttonNamed(container, zh.saveAccount))
+    for (const [value, message] of [
+      ['nonsense', zh.endpointErrorInvalid],
+      ['ftp://gateway.example', zh.endpointErrorScheme],
+      ['https://user:pw@gateway.example', zh.endpointErrorCredentials],
+      ['https://gateway.example?a=1', zh.endpointErrorQuery],
+      ['', zh.endpointErrorEmpty],
+    ] as const) {
+      await type(endpoint, value)
+      await click(buttonNamed(container, zh.saveAccount))
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(message)
+    }
     expect(calls.filter(call => call.url.endsWith('/accounts'))).toHaveLength(before)
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(zh.endpointErrorInvalid)
+    await click(buttonNamed(container, zh.deleteAccount))
+    expect(container.querySelector('.dshca-account-form')).toBeNull()
   })
 
-  it('submits all five request options independently, including both cache tiers', async () => {
+  it('submits all five request options independently, including both cache tiers and pricing notes', async () => {
     const calls = mockFetch(status())
     await render()
     const selects = container.querySelectorAll<HTMLSelectElement>('.dshca-options select')
@@ -183,26 +209,37 @@ describe('Claude API account-pool settings section', () => {
     expect(settingsBodies(calls)).toEqual([
       '{"cacheTtl":"1h"}', '{"subagentCacheTtl":"1h"}', '{"fastMode":true}', '{"serverCompaction":false}', '{"autoCompactSubagents":false}',
     ])
+    const details = container.querySelector<HTMLDetailsElement>('.dshca-options details.dshca-details')!
+    expect(details.open).toBe(false)
+    expect([...details.querySelectorAll('p')].map(note => note.textContent)).toEqual([zh.cacheTtlNote, zh.fastModeNote, zh.serverCompactionNote])
   })
 
-  it('re-reads after account saves and catalog refreshes without waiting for the minute poll', async () => {
+  it('re-reads about 2 s and 6 s after account saves and catalog refreshes without waiting for the minute poll', async () => {
     useCardFakeTimers()
-    const calls = mockFetch(status({ authenticated: false, accounts: [], activeAccountId: undefined }))
+    let landed = false
+    const calls = mockFetch(status({ authenticated: false, accounts: [], activeAccountId: undefined }), {
+      background: () => landed ? { models: [...status().models, model('claude-opus-5', 'Claude Opus 5')] } : {},
+    })
     await render()
     expect(statusReads(calls)).toBe(1)
     await click(buttonNamed(container, zh.addAccount))
     await type(container.querySelector<HTMLInputElement>('input[type="password"]')!, 'sk-ant-test')
     await click(buttonNamed(container, zh.saveAccount))
-    await advance(400)
+    expect(statusReads(calls)).toBe(1)
+    landed = true
+    await advance(1_999)
+    expect(statusReads(calls)).toBe(1)
+    await advance(1)
     expect(statusReads(calls)).toBe(2)
-    await advance(1600)
+    expect(container.textContent).toContain('Claude Opus 5')
+    await advance(4_000)
     expect(statusReads(calls)).toBe(3)
     await click(buttonNamed(container, zh.refreshCatalog))
-    await advance(400)
+    await advance(2_000)
     expect(statusReads(calls)).toBe(4)
   })
 
-  it('drops a stale follow-up status that started before a newer option change', async () => {
+  it('drops a stale follow-up status that started before a newer option change and skips follow-ups while in flight', async () => {
     useCardFakeTimers()
     let release!: () => void
     let holdReads = false
@@ -215,7 +252,7 @@ describe('Claude API account-pool settings section', () => {
     await type(container.querySelector<HTMLInputElement>('input[type="password"]')!, 'sk-ant-test')
     await click(buttonNamed(container, zh.saveAccount))
     holdReads = true
-    await advance(400)
+    await advance(2_000)
     expect(statusReads(calls)).toBe(2)
     await click(container.querySelector<HTMLInputElement>('input[aria-label="' + zh.fastMode + '"]'))
     holdReads = false
@@ -224,14 +261,41 @@ describe('Claude API account-pool settings section', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="' + zh.fastMode + '"]')?.checked).toBe(true)
   })
 
-  it('keeps an unsaved context draft across a quiet status read', async () => {
-    const calls = mockFetch(status())
+  it('keeps an unsaved context draft across follow-up reads while adopting newly listed models', async () => {
+    useCardFakeTimers()
+    let landed = false
+    const calls = mockFetch(status(), {
+      background: () => landed ? { models: [...status().models, model('claude-opus-5', 'Claude Opus 5')] } : {},
+    })
     await render()
-    const input = container.querySelector<HTMLInputElement>('.dshca-context input')!
-    await type(input, '256K')
-    await act(async () => { await globalThis.fetch('/claude-api/api/status') })
-    expect(calls.some(call => call.url.endsWith('/status'))).toBe(true)
-    expect(input.value).toBe('256K')
+    await click(buttonNamed(container.querySelector('.dshca-models')!, zh.refreshCatalog))
+    const contextInputs = () => [...container.querySelectorAll<HTMLInputElement>('.dshca-context .dsha-context-row input')]
+    await type(contextInputs()[0]!, '640K')
+    landed = true
+    await advance(2_000)
+    expect(statusReads(calls)).toBe(2)
+    expect(container.textContent).toContain('Claude Opus 5')
+    expect(contextInputs().map(input => input.value)).toEqual(['640K', formatCapacity(1_000_000), formatCapacity(1_000_000)])
+  })
+
+  it('renders the client version, its source, and any pending update on one single line', async () => {
+    const labels: Record<ClaudeApiClientVersionSource, string> = {
+      env: zh.versionSourceEnv, npm: zh.versionSourceNpm, cached: zh.versionSourceCached, default: zh.versionSourceDefault,
+    }
+    for (const source of Object.keys(labels) as ClaudeApiClientVersionSource[]) {
+      mockFetch(status({ clientVersion: { value: '2.1.330', source, fetchedAt: null, pending: null } }))
+      await render()
+      const value = container.querySelector('.dsha-row.dshca-version-row > .dsha-value')
+      expect(value?.textContent).toBe('2.1.330 \u00b7 ' + labels[source])
+      expect(value?.childElementCount).toBe(0)
+      expect(value?.classList.contains('dshca-version')).toBe(true)
+      await act(async () => root.unmount())
+      root = createRoot(container)
+    }
+    mockFetch(status({ clientVersion: { value: '2.1.330', source: 'npm', fetchedAt: 1, pending: '2.2.0' } }))
+    await render()
+    expect(container.querySelector('.dsha-row.dshca-version-row > .dsha-value')?.textContent)
+      .toBe('2.1.330 \u00b7 ' + zh.versionSourceNpm + ' \u00b7 ' + zh.versionPending.replace('{version}', '2.2.0'))
   })
 
   it('commits an explicit all-off model selection through the shared checklist', async () => {
@@ -241,11 +305,15 @@ describe('Claude API account-pool settings section', () => {
     expect(settingsBodies(calls)).toContain('{"enabledModelIds":[]}')
   })
 
-  it('keeps zh, en and ru on one key set under the line namespace', () => {
-    expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
-    expect(Object.keys(ru).sort()).toEqual(Object.keys(zh).sort())
+  it('keeps zh, en and ru on one non-empty key set under the line namespace', () => {
+    const keys = Object.keys(zh).sort()
+    expect(Object.keys(en).sort()).toEqual(keys)
+    expect(Object.keys(ru).sort()).toEqual(keys)
     expect(dictionaries).toEqual({ zh, en })
     expect(NS_CLAUDE_API).toBe('dsh-claude-api')
+    for (const dict of [zh, en, ru] as Record<string, string>[]) {
+      for (const key of keys) expect(dict[key]!.trim()).not.toBe('')
+    }
   })
 
   it('pins the account form grid, style ownership and shared-class boundary', () => {
@@ -253,6 +321,24 @@ describe('Claude API account-pool settings section', () => {
     const style = document.getElementById(STYLE_ID)
     expect(style?.textContent).toContain('grid-template-columns:minmax(0,1fr) auto auto')
     expect(style?.textContent).toContain('.dshca-account-form')
-    expect(style?.textContent).not.toMatch(/^.dsha-/m)
+    expect(style?.textContent).not.toMatch(/(^|[},])\s*\.dsha-/m)
+    expect(style?.getAttribute('data-plugin-css')).toBe('@eddyskywalker/dsh-chatgpt-subscription/claude-api')
+  })
+})
+
+describe('Claude API cache-duration keepalive wording', () => {
+  it('explains the 1h wait keepalive in zh, en and ru', () => {
+    expect(zh.cacheTtlNote).toContain('55')
+    expect(zh.cacheTtlNote).toContain('\u5b50\u4ee3\u7406')
+    expect(zh.cacheTtlNote).toContain('\u540e\u53f0')
+    expect(zh.cacheTtlNote).toContain('5 \u5206\u949f')
+    expect(zh.cacheTtlNote).toContain('2 \u500d')
+    expect(en.cacheTtlNote).toContain('55-minute')
+    expect(en.cacheTtlNote).toContain('subagents')
+    expect(en.cacheTtlNote).toContain('2x')
+    expect(ru.cacheTtlNote).toContain('55')
+    expect(ru.cacheTtlNote).toContain('\u0441\u0443\u0431\u0430\u0433\u0435\u043d\u0442')
+    expect(ru.cacheTtlNote).toContain('5 \u043c\u0438\u043d\u0443\u0442')
+    expect(ru.cacheTtlNote).toContain('2x')
   })
 })

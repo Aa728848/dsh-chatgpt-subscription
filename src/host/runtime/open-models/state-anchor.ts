@@ -16,7 +16,7 @@
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/state-anchor
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import { defaultEstimateContextTokens } from '../deepseek-v41-flash/state-anchor.ts'
+import { defaultEstimateContextTokens, readSessionTaskLine, summarizeTodos } from '../deepseek-v41-flash/state-anchor.ts'
 import {
   absorbGoalMessages,
   createGoalLedger,
@@ -88,6 +88,7 @@ interface ToolExecutionResultLike {
 interface EventHostLike {
   on?(name: string, listener: (...args: never[]) => unknown, options?: unknown): unknown
   off?(name: string, listener: (...args: never[]) => unknown): unknown
+  get?(name: string): unknown
 }
 
 interface AnchorSessionState {
@@ -100,6 +101,8 @@ interface AnchorSessionState {
   lastErrorTool: string | undefined
   errorAnchorPending: boolean
   activeFiles: string[]
+  /** 最近一次 `todo_write` 或持久化 `todos` / `todoReminder` 投影归纳出的紧凑任务进度。 */
+  taskLine: string
   observedChars: number
 }
 
@@ -108,6 +111,8 @@ export interface OpenModelStateAnchorOptions {
   readonly enabled?: () => boolean
   /** 可选自定义步数周期覆盖（测试用）。 */
   readonly stepIntervalOverride?: number
+  /** 可选自定义低上下文周期静默门槛覆盖（测试用；0 表示不静默）。 */
+  readonly minPeriodicTokensOverride?: number
   /** 可选自定义水位表覆盖（测试用）。 */
   readonly contextWatermarksOverride?: readonly number[]
   /** 可选连续工具报错阈值（默认 2）。 */
@@ -139,6 +144,7 @@ function createSessionState(): AnchorSessionState {
     lastErrorTool: undefined,
     errorAnchorPending: false,
     activeFiles: [],
+    taskLine: '',
     observedChars: 0,
   }
 }
@@ -174,28 +180,26 @@ function recordActiveFile(state: AnchorSessionState, file: string): void {
   }
 }
 
-function formatApproxTokens(tokens: number): string {
-  if (tokens >= 1000) return `${Math.round(tokens / 1000)}k`
-  return String(tokens)
-}
-
 /** 渲染紧凑尾部状态锚文本（保持简短以减少噪声与 token 开销）。 */
 export function renderOpenModelStateAnchorText(input: {
   readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine'>
   readonly step: number
-  readonly approxTokens: number
   readonly reason: 'periodic' | 'watermark' | 'consecutive-errors'
   readonly goal: string
   readonly goalMerged?: boolean | undefined
   readonly earlierGoal?: string | undefined
+  readonly tasks?: string | undefined
   readonly activeFiles: readonly string[]
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string
 }): string {
-  const header = `${OPEN_MODEL_ANCHOR_PREFIX} | model=${input.profile.label} | step=${input.step} | ctx~${formatApproxTokens(input.approxTokens)} | trigger=${input.reason}]`
+  // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
+  const header = `${OPEN_MODEL_ANCHOR_PREFIX} | model=${input.profile.label} | step=${input.step} | trigger=${input.reason}]`
   const lines = [header]
   if (input.goal.length > 0) lines.push(`${input.goalMerged === true ? 'GOAL (later parts override earlier)' : 'GOAL'}: ${input.goal}`)
-  if (input.goal.length > 0 && input.earlierGoal !== undefined && input.earlierGoal.length > 0) {
+  const hasTasks = input.tasks !== undefined && input.tasks.length > 0
+  if (hasTasks) lines.push(`TASKS: ${input.tasks}`)
+  if (!hasTasks && input.goal.length > 0 && input.earlierGoal !== undefined && input.earlierGoal.length > 0) {
     lines.push(`EARLIER (context only; GOAL wins on conflict): ${input.earlierGoal}`)
   }
   if (input.activeFiles.length > 0) lines.push(`FILES: ${input.activeFiles.join(', ')}`)
@@ -335,13 +339,24 @@ export function installOpenModelStateAnchor(
     }
 
     const stepInterval = Math.max(1, options.stepIntervalOverride ?? profile.anchorStepInterval)
+    const minPeriodicTokens = Math.max(0, options.minPeriodicTokensOverride ?? profile.anchorMinPeriodicTokens)
     const watermarks = options.contextWatermarksOverride ?? profile.anchorWatermarks
+
+    // 先同步持久化 todo 投影，供低上下文周期门控与锚点正文共用。
+    const projectedTasks = readSessionTaskLine(host, payload?.agent)
+    if (projectedTasks !== undefined) state.taskLine = projectedTasks
+    const hasOpenTasks = state.taskLine.length > 0 && !/^\d+\/\d+\s+done$/.test(state.taskLine)
 
     let trigger: 'periodic' | 'watermark' | 'consecutive-errors' | undefined
     let nextWatermarkIndex = state.crossedWatermarkIndex
     for (let i = state.crossedWatermarkIndex + 1; i < watermarks.length; i += 1) {
       if (approxTokens >= watermarks[i]!) nextWatermarkIndex = i
     }
+
+    const stepsSinceAnchor = state.stepsInTurn - state.lastAnchoredStep
+    const periodicEligible = approxTokens >= minPeriodicTokens
+      || hasOpenTasks
+      || stepsSinceAnchor >= stepInterval * 2
 
     if (state.errorAnchorPending && state.consecutiveToolErrors >= errorThreshold) {
       trigger = 'consecutive-errors'
@@ -351,15 +366,16 @@ export function installOpenModelStateAnchor(
       state.crossedWatermarkIndex = nextWatermarkIndex
     } else if (
       state.stepsInTurn >= stepInterval
-      && state.stepsInTurn - state.lastAnchoredStep >= stepInterval
+      && stepsSinceAnchor >= stepInterval
+      && periodicEligible
     ) {
       trigger = 'periodic'
     }
 
     if (trigger === undefined) return decision
     const goal = currentGoal(state.goals)
-    // 周期锚只是重申；没有目标时没有可重申的内容。
-    if (trigger === 'periodic' && goal.length === 0) return decision
+    // 周期锚只是重申；既无目标也无待办任务时没有可重申的内容。
+    if (trigger === 'periodic' && goal.length === 0 && state.taskLine.length === 0) return decision
 
     if (incoming.some(msg => isRecord(msg) && isRecord(msg['source']) && msg['source']['kind'] === OPEN_MODEL_ANCHOR_SOURCE_KIND)) {
       return decision
@@ -369,11 +385,11 @@ export function installOpenModelStateAnchor(
     const text = renderOpenModelStateAnchorText({
       profile,
       step: state.stepsInTurn,
-      approxTokens,
       reason: trigger,
       goal,
       goalMerged: state.goals.turns[state.goals.turns.length - 1]?.merged === true,
       earlierGoal: earlierGoals(state.goals),
+      tasks: state.taskLine,
       activeFiles: state.activeFiles,
       consecutiveErrors: state.consecutiveToolErrors,
       lastErrorTool: state.lastErrorTool,
@@ -392,17 +408,23 @@ export function installOpenModelStateAnchor(
   ): Promise<unknown> => {
     const decision = await next()
     if (disposed || !isEnabled(options.enabled)) return decision
-    if (exec?.parent !== undefined) return decision
     const matched = matchOpenModelScope(exec?.agent)
     if (matched === undefined || !matched.profile.stateAnchor) return decision
 
     const state = stateFor(exec?.agent, matched.route.sessionId)
     if (state === undefined) return decision
 
+    // Code Mode 中 `todo_write` 以嵌套调用出现，任务进度同样需要实时采集。
+    const isError = result?.isError === true || (isRecord(decision) && decision['kind'] === 'block')
+    if (!isError && exec?.name === 'todo_write') {
+      const tasks = summarizeTodos(exec.arguments)
+      if (tasks !== undefined) state.taskLine = tasks
+    }
+    if (exec?.parent !== undefined) return decision
+
     const targetFile = extractTargetFile(exec?.arguments)
     if (targetFile !== undefined) recordActiveFile(state, targetFile)
 
-    const isError = result?.isError === true || (isRecord(decision) && decision['kind'] === 'block')
     if (isError) {
       state.consecutiveToolErrors += 1
       state.lastErrorTool = typeof exec?.name === 'string' ? exec.name : undefined

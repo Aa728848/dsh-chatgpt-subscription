@@ -22,6 +22,7 @@ import {
   catalogModelOptions,
   catalogSize,
   catalogTotal,
+  defaultStepCodeReasoningEffort,
   normalizeStepCodeApiBaseUrl,
   parseStepCodeModelListing,
   resolveStepCodeModel,
@@ -268,6 +269,49 @@ describe('能力回落：端点说了算，缺了就走兜底', () => {
     for (const entry of entries) {
       expect(entry.defaultContextWindow).toBe(DEFAULT_CONTEXT_WINDOW)
     }
+  })
+})
+
+describe('Step 5 官方事实层', () => {
+  it('step-5 补上正式规格：1M 上下文、64K 输出、视觉输入与五档推理', () => {
+    const [entry] = parseStepCodeModelListing({ data: [{ id: 'step-5' }] })
+    expect(entry?.name).toBe('Step 5')
+    expect(entry?.defaultContextWindow).toBe(1_000_000)
+    expect(entry?.maxOutputTokens).toBe(64_000)
+    expect([...entry?.reasoningEfforts ?? []]).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(entry?.thinkingDisableable).toBe(false)
+    expect(entry?.supportsImages).toBe(true)
+    expect(entry?.hint).toContain('档位 low/medium/high/xhigh/max')
+    expect(defaultStepCodeReasoningEffort('step-5')).toBe('high')
+  })
+
+  it('step-5-preview 与正式版规格不同：只有三档推理', () => {
+    const [entry] = parseStepCodeModelListing({ data: [{ id: 'step-5-preview' }] })
+    expect(entry?.name).toBe('Step 5 Preview')
+    expect(entry?.defaultContextWindow).toBe(1_000_000)
+    expect([...entry?.reasoningEfforts ?? []]).toEqual(['low', 'medium', 'high'])
+    expect(defaultStepCodeReasoningEffort('STEP-5-PREVIEW')).toBe('high')
+    expect(defaultStepCodeReasoningEffort('step-3')).toBeUndefined()
+  })
+
+  it('端点显式声明的字段覆盖官方事实层', () => {
+    const [entry] = parseStepCodeModelListing({
+      data: [{
+        id: 'step-5',
+        name: '自定义名称',
+        max_input_tokens: 512_000,
+        max_output_tokens: 32_768,
+        enable_reason: false,
+        enable_vision_input: false,
+        description: '端点描述',
+      }],
+    })
+    expect(entry?.name).toBe('自定义名称')
+    expect(entry?.defaultContextWindow).toBe(512_000)
+    expect(entry?.maxOutputTokens).toBe(32_768)
+    expect(entry?.reasoningEfforts).toEqual([])
+    expect(entry?.supportsImages).toBe(false)
+    expect(entry?.description).toBe('端点描述')
   })
 })
 

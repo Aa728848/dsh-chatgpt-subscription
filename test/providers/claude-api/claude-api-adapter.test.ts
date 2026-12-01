@@ -317,6 +317,69 @@ describe('Claude API account failover and cache tiers', () => {
     expect(JSON.stringify(bodyOf(s.calls[0]!))).toContain('"ttl":"1h"')
     expect(JSON.stringify(bodyOf(s.calls[1]!))).not.toContain('"ttl":"1h"')
   })
+
+  it('aborts cleanly before first output without cooling down or failing over', async () => {
+    const controller = new AbortController()
+    const s = setup(async () => new Response(new ReadableStream<Uint8Array>({
+      pull(streamController) {
+        controller.abort()
+        streamController.error(new DOMException('Aborted', 'AbortError'))
+      },
+    }), { status: 200 }))
+    await s.pool.addAccount({ apiKey: 'sk-backup', authenticatedAt: 2, baseUrl: 'https://backup.example' })
+    await expect(collect(s.adapter.stream(options({ sessionId: 'abort-before-first', signal: controller.signal }))))
+      .rejects.toMatchObject({ code: 'ABORTED' })
+    expect(s.calls).toHaveLength(1)
+    const primary = (await s.pool.read()).accounts.find(account => account.isPrimary)!
+    expect(primary.cooldownUntil).toBeUndefined()
+  })
+
+  it('does not lock a single account into cooldown on transient 500 or network failure', async () => {
+    let attempt = 0
+    const s = setup(async () => {
+      attempt += 1
+      if (attempt === 1) return Response.json({ error: { message: 'temporary 502' } }, { status: 502 })
+      return textStream('recovered')
+    })
+    await expect(collect(s.adapter.stream(options({ sessionId: 'single-retry' }))))
+      .rejects.toMatchObject({ code: 'SERVER_ERROR' })
+    const primary = (await s.pool.read()).accounts.find(account => account.isPrimary)!
+    expect(primary.cooldownUntil).toBeUndefined()
+    // Next retry attempt hits upstream immediately instead of failing with local cooldown RATE_LIMIT.
+    await collect(s.adapter.stream(options({ sessionId: 'single-retry' })))
+    expect(s.calls).toHaveLength(2)
+  })
+
+  it('classifies 408 as TIMEOUT, forwards 429 Retry-After, and scopes capability memory per account baseUrl', async () => {
+    const s = setup(async callIndex => {
+      if (callIndex === 0) return Response.json({ error: { message: 'request timeout' } }, { status: 408 })
+      if (callIndex === 1) return Response.json({ error: { message: 'rate limited' } }, { status: 429, headers: { 'retry-after': '12' } })
+      return textStream()
+    })
+    await expect(collect(s.adapter.stream(options({ sessionId: 'timeout-408' })))).rejects.toMatchObject({ code: 'TIMEOUT' })
+    await expect(collect(s.adapter.stream(options({ sessionId: 'rate-429' })))).rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 12_000 } })
+
+    // Backup endpoint remembers its own system-role refusal instead of reading the primary endpoint's memory.
+    const memory = new ClaudeApiCapabilityMemory()
+    await memory.setSystemRoleUnsupported('https://backup-cap.example', MODEL)
+    const s2 = setup(async (_i, url) => {
+      if (url.startsWith(CLAUDE_API_DEFAULT_BASE_URL)) return Response.json({ error: { message: 'primary down' } }, { status: 503 })
+      return textStream()
+    }, KEY, undefined, memory)
+    await s2.pool.addAccount({ apiKey: 'sk-backup', authenticatedAt: 2, baseUrl: 'https://backup-cap.example' })
+    await collect(s2.adapter.stream(options({
+      sessionId: 'backup-cap',
+      messages: [
+        { role: 'system', content: 'sys head' },
+        { role: 'user', content: 'hi' },
+        { role: 'system', content: 'mid reminder' },
+        { role: 'user', content: 'next' },
+      ] as unknown as GenerateOptions['messages'],
+    })))
+    expect(s2.calls).toHaveLength(2)
+    const backupBody = bodyOf(s2.calls[1]!)
+    expect((backupBody.messages as Array<{ role: string }>).some(m => m.role === 'system')).toBe(false)
+  })
 })
 
 describe('Claude API adapter model listing', () => {

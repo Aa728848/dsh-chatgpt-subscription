@@ -27,6 +27,7 @@ import {
   OPEN_MODEL_ANCHOR_SOURCE_KIND,
   OPEN_MODEL_DISCIPLINE_ORDER,
   OPEN_MODEL_GUARD_NOTICE_SOURCE_KIND,
+  OPEN_MODEL_PROFILES,
   installOpenModelDiscipline,
   installOpenModelObservationGuard,
   installOpenModelStateAnchor,
@@ -145,7 +146,10 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('moonshotai/Kimi-K3.1-Pro', 'command-code')?.family).toBe('kimi-k31')
     expect(matchOpenModelProfile('kimi-k3-1', 'workbuddy-subscription')?.family).toBe('kimi-k31')
 
-    // GLM-5.x
+    // GLM-5.4（Loop Transformer 独立画像）与 GLM-5.x 精准分家族
+    expect(matchOpenModelProfile('GLM-5.4', 'glm-coding-plan')?.family).toBe('glm-54')
+    expect(matchOpenModelProfile('glm-5.4[1m]', 'glm-coding-plan')?.family).toBe('glm-54')
+    expect(matchOpenModelProfile('zai-org/GLM-5.4', 'command-code')?.family).toBe('glm-54')
     expect(matchOpenModelProfile('GLM-5.3', 'glm-coding-plan')?.family).toBe('glm-5')
     expect(matchOpenModelProfile('GLM-5.3-Flash', 'glm-coding-plan')?.family).toBe('glm-5')
     expect(matchOpenModelProfile('z-ai/glm-5.3-flashx', 'command-code')?.family).toBe('glm-5')
@@ -170,6 +174,7 @@ describe('开源模型精准识别与隔离矩阵', () => {
 
     // Step 3.5 / 3.7 / 5 与 step-code 运行时发现模型
     expect(matchOpenModelProfile('stepfun/Step-5-Preview', 'command-code')?.family).toBe('step-open')
+    expect(matchOpenModelProfile('step-5', 'step-code')?.family).toBe('step-open')
     expect(matchOpenModelProfile('stepfun/Step-3.7-Flash', 'command-code')?.family).toBe('step-open')
     expect(matchOpenModelProfile('step-next-custom', 'step-code')?.family).toBe('step-open')
 
@@ -247,6 +252,16 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(String(k3Only.sections[1]?.text)).toContain('plain valid JavaScript')
     expect(String(k3Only.sections[1]?.text)).not.toContain('hardcoding expected outputs')
 
+    // GLM-5.4：专属 Loop Transformer / 防 marathon thinking 纪律段，与 GLM-5.3 独立隔离
+    const glm54Agent = createFakeAgent({ provider: 'glm-coding-plan', model: 'GLM-5.4' })
+    const glm54 = await host.runWaterfall('system-prompt/assemble', [{}, { scope: glm54Agent }], () => ({
+      sections: [{ name: 'persona', text: 'P' }],
+    }))
+    expect(glm54.sections).toHaveLength(2)
+    expect(glm54.sections[1]?.name).toBe('plugin:open-model-discipline:glm-54')
+    expect(String(glm54.sections[1]?.text)).toContain('GLM-5.4 Execution Guidance')
+    expect(String(glm54.sections[1]?.text)).toContain('prolonged self-correction loops')
+
     // DeepSeek-V4 Pro：有轻量执行纪律，但没有 V4.1-Flash 的强输出排版段
     const v4ProAgent = createFakeAgent({ provider: 'deepseek', model: 'deepseek-v4-pro' })
     const v4Pro = await host.runWaterfall('system-prompt/assemble', [{}, { scope: v4ProAgent }], () => ({
@@ -311,7 +326,7 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
     expect(anchorText).toContain('GOAL: Fix parser edge case in auth.ts')
     expect(anchorText).toContain('FILES: src/auth.ts')
 
-    // 2) Kimi K3.1：跨越 160K 水位线触发水位锚点
+    // 2) Kimi K3.1 Pro：170K 低中水位不再过早打断，跨越 256K 首道水位线精准触发水位锚点
     const kimiAgent = createFakeAgent({ provider: 'kimi-code', model: 'k3.1-pro', sessionId: 'kimi-1' })
     await host.runWaterfall(
       'agent/pre-step',
@@ -319,6 +334,14 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
       () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }),
     )
     currentTokens = 170_000
+    const belowWatermarkRes = await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: kimiAgent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] }),
+    ) as { messages?: Array<{ content?: Array<{ text?: string }> }> }
+    expect(belowWatermarkRes.messages).toHaveLength(0)
+
+    currentTokens = 260_000
     const watermarkRes = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: kimiAgent, messages: [] }],
@@ -327,6 +350,7 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
     expect(watermarkRes.messages).toHaveLength(1)
     expect(watermarkRes.messages?.[0]?.content?.[0]?.text).toContain('model=Kimi-K3.1')
     expect(watermarkRes.messages?.[0]?.content?.[0]?.text).toContain('trigger=watermark')
+    expect(watermarkRes.messages?.[0]?.content?.[0]?.text).not.toContain('ctx~')
 
     // 3) 检索意图分类器必须跳过 `[Open-Model State Anchor]`
     const navAgent = createFakeAgent({
@@ -518,6 +542,31 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
     expect(ababGuard.observe({ toolName: 'a', arguments: { x: 1 } })).toBeUndefined()
     expect(ababGuard.observe({ toolName: 'b', arguments: { x: 2 } })?.kind).toBe('abab_action_cycle')
 
+    // DSH 0.2.3-alpha.3 todo-reminder（form: 'snapshot'）不应重置 A-B-A-B 计数器
+    const v4SnapAgent = createFakeAgent({ provider: 'deepseek', model: 'deepseek-v4-pro', sessionId: 'v4-abab-snap' })
+    for (const [name, args] of calls.slice(0, 2)) {
+      await host.runWaterfall(
+        'tools/post-execute',
+        [{ name, arguments: args, agent: v4SnapAgent }, { content: [{ type: 'text', text: 'ok' }], isError: false }],
+        () => ({ kind: 'accept' }),
+      )
+    }
+    const todoSnapshot = [{
+      role: 'user',
+      content: [{ type: 'text', text: '<system-reminder>\nCurrent todo list:\n1. [pending] "check"\n</system-reminder>' }],
+      source: { kind: 'todo-reminder', form: 'snapshot' },
+    }]
+    await host.runWaterfall('agent/pre-step', [{ agent: v4SnapAgent, messages: todoSnapshot }], () => ({ kind: 'enter', messages: todoSnapshot }))
+    let afterSnapshotDecision: { additionalContexts?: Array<{ content?: Array<{ text?: string }> }> } | undefined
+    for (const [name, args] of calls.slice(2)) {
+      afterSnapshotDecision = await host.runWaterfall(
+        'tools/post-execute',
+        [{ name, arguments: args, agent: v4SnapAgent }, { content: [{ type: 'text', text: 'ok' }], isError: false }],
+        () => ({ kind: 'accept' }),
+      ) as { additionalContexts?: Array<{ content?: Array<{ text?: string }> }> }
+    }
+    expect(afterSnapshotDecision?.additionalContexts?.[0]?.content?.[0]?.text).toContain('A-B-A-B tool loop')
+
     dispose()
   })
 })
@@ -537,6 +586,7 @@ describe('前缀缓存三件套（glm-coding-plan / step-code / ollama + 跨线�
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'zai-org/GLM-5.3'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('workbuddy-subscription', 'minimax-m3.1-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'stepfun/Step-5-Preview'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('step-code', 'step-5'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'xiaomi/mimo-v2.6-pro'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'inclusionai/ling-3.1-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('deepseek', 'deepseek-v4-pro'))).toBe(true)
@@ -761,5 +811,102 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(bypassed).toBe(baseline)
 
     handle.dispose()
+  })
+
+  it('开源模型共享状态锚采集嵌套 todo_write 并联动 todoReminder 持久化投影输出 TASKS', async () => {
+    const host = createFakeHost()
+    let projectedReminder: unknown = {
+      unfinishedTodos: [
+        { content: 'Patch mapper', status: 'completed' },
+        { content: 'Run vitest', status: 'in_progress' },
+      ],
+    }
+    ;(host.ctx as Record<string, unknown>)['get'] = (name: string) => name === 'sessionProjections'
+      ? {
+          stateOf: (_session: unknown, key: string) => (key === 'todoReminder' ? projectedReminder : null),
+        }
+      : undefined
+    const dispose = installOpenModelStateAnchor(host.ctx, {
+      stepIntervalOverride: 2,
+      contextWatermarksOverride: [],
+      estimateContextTokens: () => 0,
+    })
+    const kimiAgent = createFakeAgent({ provider: 'kimi-code', model: 'k3.1-pro', sessionId: 'kimi-todo' })
+    const userMsg = { role: 'user', content: [{ type: 'text', text: 'Finish provider upgrade' }] }
+    await host.runWaterfall('agent/pre-step', [{ agent: kimiAgent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
+    await host.runWaterfall('agent/pre-step', [{ agent: kimiAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const anchored = await host.runWaterfall('agent/pre-step', [{ agent: kimiAgent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as {
+      messages: Array<{ content: Array<{ text: string }> }>
+    }
+    expect(anchored.messages).toHaveLength(1)
+    expect(anchored.messages[0]!.content[0]!.text).toContain('TASKS: 1/2 done | NOW: Run vitest')
+
+    // 无投影时，Code Mode 嵌套 todo_write（parent !== undefined）同样被实时采集
+    projectedReminder = undefined
+    await host.runWaterfall(
+      'tools/post-execute',
+      [
+        {
+          name: 'todo_write',
+          parent: { name: 'code_run' },
+          agent: kimiAgent,
+          arguments: { todos: [{ content: 'Run vitest', status: 'completed' }, { content: 'Push branch', status: 'pending' }] },
+        },
+        { isError: false },
+      ],
+      () => ({ kind: 'accept' }),
+    )
+    await host.runWaterfall('agent/pre-step', [{ agent: kimiAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const afterNested = await host.runWaterfall('agent/pre-step', [{ agent: kimiAgent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as {
+      messages: Array<{ content: Array<{ text: string }> }>
+    }
+    expect(afterNested.messages[0]!.content[0]!.text).toContain('TASKS: 1/2 done | NEXT: Push branch')
+    dispose()
+  })
+
+  it('按公开技术报告注意力架构分档：Kimi K3.1 Pro 低上下文静默至 2x 步数兜底，高上下文按 24 步周期触发', async () => {
+    expect(OPEN_MODEL_PROFILES['mimo-open'].anchorStepInterval).toBe(8)
+    expect(OPEN_MODEL_PROFILES['mimo-open'].anchorMinPeriodicTokens).toBe(0)
+    expect(OPEN_MODEL_PROFILES['step-open'].anchorStepInterval).toBe(12)
+    expect(OPEN_MODEL_PROFILES['long-sparse-open'].anchorStepInterval).toBe(16)
+    expect(OPEN_MODEL_PROFILES['kimi-k3'].anchorStepInterval).toBe(18)
+    expect(OPEN_MODEL_PROFILES['glm-5'].anchorStepInterval).toBe(18)
+    expect(OPEN_MODEL_PROFILES['glm-54'].anchorStepInterval).toBe(20)
+    expect(OPEN_MODEL_PROFILES['glm-54'].anchorMinPeriodicTokens).toBe(128_000)
+    expect(OPEN_MODEL_PROFILES['glm-54'].anchorWatermarks[0]).toBe(240_000)
+    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorStepInterval).toBe(18)
+    expect(OPEN_MODEL_PROFILES['qwen-open'].anchorStepInterval).toBe(18)
+    expect(OPEN_MODEL_PROFILES['deepseek-v4'].anchorStepInterval).toBe(20)
+    expect(OPEN_MODEL_PROFILES['kimi-k31'].anchorStepInterval).toBe(24)
+    expect(OPEN_MODEL_PROFILES['kimi-k31'].anchorMinPeriodicTokens).toBe(128_000)
+    expect(OPEN_MODEL_PROFILES['kimi-k31'].anchorWatermarks[0]).toBe(256_000)
+
+    const host = createFakeHost()
+    let tokens = 60_000
+    const dispose = installOpenModelStateAnchor(host.ctx, {
+      contextWatermarksOverride: [],
+      estimateContextTokens: () => tokens,
+    })
+    const k31Agent = createFakeAgent({ provider: 'kimi-code', model: 'k3.1-pro', sessionId: 'k31-quiet' })
+    const userMsg = { role: 'user', content: [{ type: 'text', text: 'Refactor router carefully' }] }
+    await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
+
+    // 低上下文（60K < 128K）且无未完成 todo：跑满 47 步都不打断，第 48 步（2×24）才兜底锚一次
+    for (let step = 1; step <= 47; step += 1) {
+      const res = await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      expect(res.messages).toHaveLength(0)
+    }
+    const fallback48 = await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(fallback48.messages).toHaveLength(1)
+
+    // 跨过 128K 后按 24 步周期准时触发
+    tokens = 140_000
+    for (let step = 1; step <= 23; step += 1) {
+      const res = await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      expect(res.messages).toHaveLength(0)
+    }
+    const periodic24 = await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(periodic24.messages).toHaveLength(1)
+    dispose()
   })
 })

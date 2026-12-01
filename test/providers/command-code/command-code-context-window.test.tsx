@@ -39,6 +39,8 @@ const CATALOG: CatalogEntry[] = [
 interface ServerState {
   enabledModelIds: string[]
   overrides: Record<string, number>
+  zdr?: boolean
+  zdrLocked?: boolean
 }
 
 function statusPayload(server: ServerState): CommandCodeWebStatus {
@@ -46,7 +48,8 @@ function statusPayload(server: ServerState): CommandCodeWebStatus {
     enabled: true,
     catalogStale: true,
     catalogFetchedAt: 1700000000000,
-    zeroDataRetention: true,
+    zeroDataRetention: server.zdr ?? true,
+    ...(server.zdrLocked === true ? { zeroDataRetentionLocked: true } : {}),
     authenticated: true,
     hasCredentials: true,
     storagePath: '/home/me/command-code-credentials.json',
@@ -108,6 +111,7 @@ function installFetch(): void {
         server.enabledModelIds = body?.enabledModelIds as string[]
       }
       if (method === 'POST' && path === '/settings') {
+        if (typeof body?.zeroDataRetention === 'boolean') server.zdr = body.zeroDataRetention
         for (const [key, value] of Object.entries((body?.contextWindowOverrides ?? {}) as Record<string, unknown>)) {
           if (value === null) delete server.overrides[key]
           else server.overrides[key] = value as number
@@ -202,6 +206,24 @@ describe('Command Code context window section', () => {
     await mount({ enabledModelIds: [], overrides: {} })
     expect(container.querySelector('[data-testid="command-code-catalog-freshness"]')?.textContent).toContain(zh.catalogStale)
     expect(container.querySelector('[data-testid="command-code-zdr"]')?.textContent).toContain(zh.zdrEnabled)
+  })
+
+  it('turns ZDR off from the settings switch', async () => {
+    await mount({ enabledModelIds: [], overrides: {}, zdr: true })
+    const toggle = container.querySelector<HTMLInputElement>('[data-testid="command-code-zdr-toggle"]')!
+    expect(toggle.checked).toBe(true)
+    expect(toggle.disabled).toBe(false)
+    await act(async () => { toggle.click() })
+    expect(callsTo('/settings').at(-1)?.body).toEqual({ zeroDataRetention: false })
+    expect(container.querySelector<HTMLInputElement>('[data-testid="command-code-zdr-toggle"]')!.checked).toBe(false)
+    expect(container.querySelector('[data-testid="command-code-zdr"]')).toBeNull()
+  })
+
+  it('locks the switch when the environment fixes ZDR', async () => {
+    await mount({ enabledModelIds: [], overrides: {}, zdr: true, zdrLocked: true })
+    const toggle = container.querySelector<HTMLInputElement>('[data-testid="command-code-zdr-toggle"]')!
+    expect(toggle.disabled).toBe(true)
+    expect(container.textContent).toContain(zh.zdrLocked)
   })
 
   it('renders a row only for checked models, in catalog order', async () => {

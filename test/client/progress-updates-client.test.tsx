@@ -37,7 +37,7 @@ import { PROGRESS_UPDATES_PATH, createHostProgressSource } from '../../src/clien
 import { PROGRESS_UPDATE_TOOL_NAME } from '../../src/client/features/progress-updates/tool-name.ts'
 import { NS_PROGRESS_UPDATES, en, zh } from '../../src/client/features/progress-updates/locales.ts'
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
-import type { ProgressUpdate as HostProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
+import { NUDGE_THRESHOLD, type ProgressUpdate as HostProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
 import type { ProgressUpdate } from '../../src/client/features/progress-updates/contracts.ts'
 
 declare global {
@@ -373,6 +373,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-dispatch-execution-guard"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-tool-runaway-guard"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-team-policy-cache-guard"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-media-tools"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor-budget"]')).not.toBeNull()
@@ -393,6 +394,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsDispatchExecutionGuardName)
     expect(container.textContent).toContain(zh.settingsToolRunawayGuardName)
     expect(container.textContent).toContain(zh.settingsTeamPolicyCacheGuardName)
+    expect(container.textContent).toContain(zh.settingsReasoningSeedName)
     expect(container.textContent).toContain(zh.settingsMediaToolsName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
     expect(container.textContent).toContain(zh.settingsAdvisorSessionBudgetName)
@@ -405,7 +407,19 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
     // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(19)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(20)
+  })
+
+  it('精简思考示范默认关，点开写入的是宿主 Config 的根字段', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-switch"]')!
+    // 缺键 = 关：宿主 schema 是 default(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toContainEqual(['deepseekV41FlashReasoningSeed', true])
   })
 
   it('顾问设置行写入的是本插件 Config 的 advisor 字段', async () => {
@@ -495,6 +509,17 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     })
     // Then 阈值同样落到本插件 Config 的字段上
     expect(form.writes).toEqual([['progressUpdates', true], ['progressUpdatesNudgeThreshold', 12]])
+  })
+
+  it('阈值缺键时的回退值与宿主 schema 的默认值同一个数（防再次漂移）', async () => {
+    // Given 一份老配置：根本没有写过阈值这个字段
+    const form = fakeForm({})
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    // Then 输入框显示的就是宿主真正会用的那个默认值
+    const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')!
+    expect(input.value).toBe(String(NUDGE_THRESHOLD))
   })
 
   it('缓存开关分别写 cacheWarmup、cacheWarmupRetrieval 与 cacheWaitWarmup，显式关闭时回显关闭', async () => {

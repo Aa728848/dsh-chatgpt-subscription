@@ -99,6 +99,18 @@ export const REPLAY_MESSAGE_CHARS = 12_000
 /** Ceiling for one copy of the request the replay answers. */
 export const REPLAY_REQUEST_CHARS = 30_000
 
+/**
+ * UTF-8 byte budget for the text blocks in one ACP prompt.
+ *
+ * The official server silently drops the tail of an oversized prompt at about
+ * 192 KB, so the client keeps a margin below that line. Inline image bytes are
+ * governed by ACP's separate image ceiling and are not counted here.
+ */
+export const ACP_MAX_PROMPT_TEXT_BYTES = 180_000
+
+/** Notice used when an old prompt block has to be shortened. */
+const PROMPT_TRUNCATION_MARKER = '\n…[truncated to fit the Antigravity request budget]…\n'
+
 /** Content handed to `session/prompt` for one generation. */
 export interface AcpPrompt {
   blocks: AcpPromptBlock[]
@@ -131,10 +143,106 @@ export function buildPrompt(
     ? replayBlocks(messages, images)
     : renderMessages(messages, messageRange(messages.length, start), images)
   return {
-    blocks,
+    blocks: capPromptTextBytes(blocks),
     coveredMessages: messages.length,
     fingerprint: fingerprintMessages(messages, 0, messages.length),
   }
+}
+
+/**
+ * Keep the UTF-8 text budget below the official server's silent cut-off.
+ *
+ * The first block and the request tail are protected while older middle blocks
+ * are discarded. If a protected block is still too large, it is shortened from
+ * the middle so the newest request remains identifiable. Images are left alone:
+ * ACP has a separate image ceiling for them.
+ */
+export function capPromptTextBytes(
+  blocks: readonly AcpPromptBlock[],
+  maxBytes = ACP_MAX_PROMPT_TEXT_BYTES,
+): AcpPromptBlock[] {
+  const next = blocks.map((block) => block.type === 'text' ? { ...block } : block)
+  let total = promptTextBytes(next)
+  if (total <= maxBytes) return next
+
+  let protectedFrom = next.length - 1
+  for (let index = next.length - 1; index >= 0; index -= 1) {
+    const block = next[index]
+    if (block?.type !== 'text') continue
+    if (block.text.includes(CURRENT_REQUEST_HEADING) || block.text === REPLAY_ANCHOR_INSTRUCTION) {
+      protectedFrom = index
+      break
+    }
+  }
+
+  // Drop old middle text first. The system preamble (index 0) and the current
+  // request/anchor tail survive this pass.
+  const keep = next.map(() => true)
+  for (let index = 1; index < protectedFrom && total > maxBytes; index += 1) {
+    const block = next[index]
+    if (block?.type !== 'text') continue
+    total -= promptBlockBytes(block)
+    keep[index] = false
+  }
+  let result = next.filter((_, index) => keep[index])
+
+  // If a single protected block is still too large, trim the largest text block
+  // first. This is the last-resort path for a huge system prompt or request.
+  total = promptTextBytes(result)
+  while (total > maxBytes) {
+    let largestIndex = -1
+    let largestBytes = -1
+    for (let index = 0; index < result.length; index += 1) {
+      const block = result[index]
+      if (block?.type !== 'text') continue
+      const bytes = promptBlockBytes(block)
+      if (bytes > largestBytes) {
+        largestBytes = bytes
+        largestIndex = index
+      }
+    }
+    if (largestIndex < 0) break
+    const block = result[largestIndex]
+    if (block?.type !== 'text') break
+    const target = Math.max(0, largestBytes - (total - maxBytes))
+    block.text = truncateUtf8(block.text, target)
+    total = promptTextBytes(result)
+  }
+  result = result.filter((block) => block.type !== 'text' || block.text !== '')
+  return result
+}
+
+function promptTextBytes(blocks: readonly AcpPromptBlock[]): number {
+  let total = 0
+  for (const block of blocks) {
+    if (block.type !== 'text') continue
+    total += promptBlockBytes(block)
+  }
+  return total
+}
+
+function promptBlockBytes(block: Extract<AcpPromptBlock, { type: 'text' }>): number {
+  return Buffer.byteLength(JSON.stringify(block), 'utf8')
+}
+
+/** Shorten one UTF-8 string from the middle without crossing the byte budget. */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return ''
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= maxBytes) return text
+  const markerBytes = Buffer.byteLength(PROMPT_TRUNCATION_MARKER, 'utf8')
+  if (maxBytes <= markerBytes) return ''
+  let body = maxBytes - markerBytes
+  let result = ''
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const head = Math.floor(body * 0.6)
+    const tail = Math.max(0, body - head)
+    result = `${bytes.subarray(0, head).toString('utf8')}${PROMPT_TRUNCATION_MARKER}${bytes.subarray(bytes.length - tail).toString('utf8')}`
+    const over = Buffer.byteLength(result, 'utf8') - maxBytes
+    if (over <= 0) return result
+    body = Math.max(0, body - Math.max(16, over))
+  }
+  return ''
 }
 
 /**

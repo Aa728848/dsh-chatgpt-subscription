@@ -68,7 +68,11 @@ import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
   maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+  // A truncated SSE body (`STREAM_CLOSED`) and an opaque 200 error frame
+  // (`UPSTREAM`) are both one failed attempt, not a verdict about the request.
+  // The host's bounded retry re-runs the step; AUTH/QUOTA are handled by the
+  // pool instead, and deterministic refusals stay outside this set.
+  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS', 'STREAM_CLOSED', 'UPSTREAM'],
   backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
 }, 'dsh-chatgpt-subscription.opendesign.retry')
 
@@ -219,6 +223,7 @@ export class OpenDesignAdapter extends LlmAdapter {
       id: modelId,
       name: info.displayName,
       inputModalities: info.input as LlmResolvedModelInfo['inputModalities'],
+      systemPromptUpdate: 'in-history',
       ...(toolUpdateMode() === undefined ? {} : { toolUpdate: toolUpdateMode() }),
       context: { contextWindow: info.contextWindow },
       ...outputReservation(info.contextWindow, info.maxTokens),
@@ -368,8 +373,11 @@ export class OpenDesignAdapter extends LlmAdapter {
         }
         if (response === undefined) {
           const note = errorChain(transportError)
+          const preConnection = isPreConnectionFailure(transportError)
           lastError = new LlmError(
-            `${note} The request never reached the gateway: ${baseURL} failed during TLS/connect. Check the network or proxy.`,
+            preConnection
+              ? `${note} The request never reached the gateway: ${baseURL} failed during TLS/connect. Check the network or proxy.`
+              : `${note} The gateway connection failed before response headers (HTTP/2 or proxy reset): ${baseURL}. Check the proxy path.`,
             'TRANSPORT',
             { cause: transportError },
           )

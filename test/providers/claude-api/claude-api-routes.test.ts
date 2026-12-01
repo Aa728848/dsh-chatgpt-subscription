@@ -166,7 +166,9 @@ describe('Claude API HTTP routes', () => {
     expect(f.catalog.snapshot().live).toBe(true)
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
-    const slow = new Promise<Response>(resolve => { setTimeout(() => { resolve(Response.json(LISTING)); release() }, 20) })
+    // Released explicitly: a millisecond budget would race the handler on a slow
+    // runner and turn a fixed behaviour into a flaky assertion.
+    const slow = gate.then(() => Response.json(LISTING))
     ;(f.fetchFn as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (input: RequestInfo | URL) => {
       f.urls.push(String(input))
       return String(input).startsWith('https://gw.example') ? slow : Response.json(LISTING)
@@ -188,9 +190,7 @@ describe('Claude API HTTP routes', () => {
     let listingDone = false
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
-    const slow = new Promise<Response>(resolve => {
-      setTimeout(() => { listingDone = true; resolve(Response.json(LISTING)); release() }, 150)
-    })
+    const slow = gate.then(() => { listingDone = true; return Response.json(LISTING) })
     ;(f.fetchFn as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => slow)
     const response = await f.invoke('GET', '/status')
     expect(response.status).toBe(200)
@@ -198,6 +198,7 @@ describe('Claude API HTTP routes', () => {
     expect(response.json.value.authenticated).toBe(true)
     expect(response.json.value.catalog.state).toBe('idle')
     expect(response.json.value.models.map((model: { id: string }) => model.id)).toEqual(FALLBACK_IDS)
+    release()
     await gate
     f.dispose()
   })
@@ -253,13 +254,17 @@ describe('Claude API HTTP routes', () => {
     expect(primary.status).toBe(200)
     expect(primary.json.value.accounts).toHaveLength(1)
     expect(primary.json.value.accounts[0]).toMatchObject({ alias: 'Main', baseUrl: 'https://main.example', isPrimary: true })
+    const emitCountAfterPrimary = f.emit.mock.calls.length
     const backup = await f.invoke('POST', '/accounts', { action: 'save', alias: 'Backup', baseUrl: 'https://backup.example', apiKey: 'sk-backup' })
     expect(backup.json.value.accounts).toHaveLength(2)
     expect(backup.body).not.toContain('sk-main')
     expect(backup.body).not.toContain('sk-backup')
+    // Adding a backup account leaves the primary-scoped catalog untouched.
+    expect(f.emit.mock.calls.length).toBe(emitCountAfterPrimary)
     const backupId = backup.json.value.accounts.find((account: any) => account.alias === 'Backup').id
     const promoted = await f.invoke('POST', '/accounts', { action: 'set-primary', accountId: backupId })
     expect(promoted.json.value.baseUrl).toBe('https://backup.example')
+    expect(f.emit.mock.calls.length).toBe(emitCountAfterPrimary + 1)
     await f.invoke('POST', '/test', { accountId: backupId })
     expect(f.urls.at(-1)).toContain('https://backup.example/v1/models')
     const strategy = await f.invoke('POST', '/accounts', { action: 'strategy', strategy: 'sticky' })

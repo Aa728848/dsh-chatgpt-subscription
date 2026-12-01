@@ -197,6 +197,11 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).toContain('### Readable final responses')
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).toContain('without reducing internal reasoning depth')
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).not.toMatch(/^- \*\*[^*]+\*\*:/m)
+    // 否定结论、破坏性改动影响面与事后提醒三类核对纪律都在执行段内
+    const execution = DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT.split('### Readable final responses')[0]!
+    expect(execution).toMatch(/absent, unused, unaffected/)
+    expect(execution).toMatch(/find what depends on the target/)
+    expect(execution).toMatch(/arrive only after an action/)
 
     // 2. 同线路非 V4.1 Flash 模型（deepseek-v4-pro）与其他线路模型：零改动，原引用返回
     for (const other of [
@@ -224,6 +229,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     let mockTokens = 50_000
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
       stepInterval: 3,
+      minPeriodicTokens: 0,
       contextWatermarks: [180_000, 350_000],
       consecutiveErrorThreshold: 2,
       estimateContextTokens: () => mockTokens,
@@ -317,6 +323,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     const { ctx, emitWaterfall } = createEventHost()
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
       stepInterval: 1,
+      minPeriodicTokens: 0,
       contextWatermarks: [],
       estimateContextTokens: () => 0,
     })
@@ -358,7 +365,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
 
   it('lets the latest turn override a contradicting earlier one, and drops EARLIER once tasks exist', async () => {
     const { ctx, emitWaterfall } = createEventHost()
-    const dispose = installDeepSeekV41FlashStateAnchor(ctx, { stepInterval: 1, contextWatermarks: [], estimateContextTokens: () => 0 })
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, { stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
     const flashAgent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-override', 'high')
     const user = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
     const run = async (turn: number, messages: unknown[]) => await emitWaterfall(
@@ -419,7 +426,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
   it('keeps the whole anchor within budget, dropping files before tasks and never the alert or goal', () => {
     const text = renderStateAnchorText({
       step: 12,
-      approxTokens: 400_000,
       reason: 'consecutive-errors',
       goal: 'g'.repeat(120),
       tasks: `3/9 done | NOW: ${'n'.repeat(48)} | NEXT: ${'p'.repeat(48)}`,
@@ -428,6 +434,8 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
       lastErrorTool: 'bash',
     })
     expect(text.length).toBeLessThanOrEqual(640)
+    expect(text).toContain(`${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=12`)
+    expect(text).not.toContain('ctx~')
     expect(text).toContain(`GOAL: ${'g'.repeat(120)}`)
     expect(text).toContain('ALERT: 3 consecutive tool failures (bash)')
     expect(text).toContain('TASKS: 3/9 done')
@@ -529,6 +537,52 @@ describe('DeepSeek V4.1 Flash pre-write observation tagger & official runaway re
       }
     }
     expect(opendesignReminded).toBe(false)
+
+    dispose()
+  })
+
+  it('does not reset official V4.1 Flash runaway counter on todo-reminder or runtime-context snapshot messages', async () => {
+    const { ctx, emitWaterfall } = createEventHost()
+    const dispose = installDeepSeekV41FlashObservationTagger(ctx)
+    const officialFlash = makeAgent('deepseek-official', 'deepseek-flash', 'sess-snapshot-reset')
+
+    const callOnce = async (i: number) => await emitWaterfall<PostToolDecision>(
+      'tools/post-execute',
+      [
+        { name: 'bash', callId: `s${i}`, arguments: { command: 'npm test' }, agent: officialFlash } as unknown as ToolExecution,
+        { isError: false, content: [{ type: 'text', text: 'short' }] } as unknown as Readonly<ToolExecutionResult>,
+      ],
+      () => ({ kind: 'accept' }),
+    )
+
+    // 先累计 2 次相同工具调用
+    await callOnce(1)
+    await callOnce(2)
+
+    // 注入 DSH 0.2.3-alpha.3 todo-reminder（form: 'snapshot'）与 runtime-context：不应重置计数器
+    const snapshotMsgs = [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '<system-reminder>\nCurrent todo list:\n1. [in_progress] "fix"\n</system-reminder>' }],
+        source: { kind: 'todo-reminder', form: 'snapshot' },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '<system-reminder>\nCurrent time: 2026-11-28\n</system-reminder>' }],
+        source: { kind: 'runtime-context', form: 'snapshot' },
+      },
+    ]
+    await emitWaterfall('agent/pre-step', [{ agent: officialFlash, messages: snapshotMsgs }], () => ({ kind: 'enter', messages: snapshotMsgs }))
+
+    // 再连续调用 2 次仍触发失控提醒（证明没有被 snapshot 重置）
+    let reminded = false
+    for (let i = 3; i <= 5; i++) {
+      const r = await callOnce(i)
+      if (r.additionalContexts?.some(m => (m.source as { kind?: string } | undefined)?.kind === DEEPSEEK_V41_FLASH_RUNAWAY_SOURCE_KIND)) {
+        reminded = true
+      }
+    }
+    expect(reminded).toBe(true)
 
     dispose()
   })
@@ -705,5 +759,105 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     }, { agent: { provider: 'deepseek-official', model: 'deepseek-v4-pro', id: 's2' } })
     expect(proDenied.ok).toBe(false)
     expect(proDenied.error?.code).toBe('WRONG_PROVIDER')
+  })
+
+  it('recovers unfinished todos from sessionProjections (todos -> todoReminder -> todo/write events) for V4.1 Flash state anchor', async () => {
+    let projectedTodos: unknown = null
+    let projectedReminder: unknown = {
+      unfinishedTodos: [
+        { content: 'Run full test suite', status: 'in_progress' },
+        { content: 'Update changelog', status: 'pending' },
+      ],
+      assistantMessagesSinceAnchor: 5,
+    }
+    const { ctx, emitWaterfall } = createEventHost()
+    ;(ctx as Record<string, unknown>)['get'] = (name: string) => name === 'sessionProjections'
+      ? {
+          stateOf: (_session: unknown, key: string) => {
+            if (key === 'todos') return projectedTodos
+            if (key === 'todoReminder') return projectedReminder
+            return undefined
+          },
+        }
+      : undefined
+
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      stepInterval: 2,
+      contextWatermarks: [],
+      estimateContextTokens: () => 0,
+    })
+    const agent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-todo-proj', 'high')
+    // 冷恢复场景：没有经历过 todo_write 内存事件，第 1 步目标 + 2 步后触发周期锚
+    const goal = { role: 'user', content: [{ type: 'text', text: 'Ship release safely' }] }
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const anchored = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as {
+      messages: Array<{ content: Array<{ text: string }> }>
+    }
+    expect(anchored.messages).toHaveLength(1)
+    expect(anchored.messages[0]!.content[0]!.text).toContain('TASKS: 0/2 done | NOW: Run full test suite | NEXT: Update changelog')
+
+    // 当 todos 投影本身有更新时优先于 todoReminder
+    projectedTodos = [
+      { content: 'Run full test suite', status: 'completed' },
+      { content: 'Update changelog', status: 'in_progress' },
+    ]
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const updated = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as {
+      messages: Array<{ content: Array<{ text: string }> }>
+    }
+    expect(updated.messages[0]!.content[0]!.text).toContain('TASKS: 1/2 done | NOW: Update changelog')
+
+    // 清空投影后若历史事件仍有 todo/write，老代无投影路径也能从 events 恢复
+    projectedTodos = undefined
+    projectedReminder = undefined
+    const eventAgent = {
+      id: 'sess-todo-events',
+      options: { provider: 'opendesign', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
+      session: {
+        header: { id: 'sess-todo-events' },
+        events: [
+          { type: 'todo/write', data: { todos: [{ content: 'Verify build', status: 'pending' }] } },
+        ],
+      },
+    }
+    await emitWaterfall('agent/pre-step', [{ agent: eventAgent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+    await emitWaterfall('agent/pre-step', [{ agent: eventAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const fromEvents = await emitWaterfall('agent/pre-step', [{ agent: eventAgent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as {
+      messages: Array<{ content: Array<{ text: string }> }>
+    }
+    expect(fromEvents.messages[0]!.content[0]!.text).toContain('TASKS: 0/1 done | NEXT: Verify build')
+    dispose()
+  })
+
+  it('defers periodic anchors in low-context sessions without open tasks until 2x interval or token threshold', async () => {
+    const { ctx, emitWaterfall } = createEventHost()
+    let approx = 20_000
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      stepInterval: 3,
+      minPeriodicTokens: 64_000,
+      contextWatermarks: [],
+      estimateContextTokens: () => approx,
+    })
+    const agent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-low-ctx-quiet', 'high')
+    const goal = { role: 'user', content: [{ type: 'text', text: 'Polish docs' }] }
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+    // 第 1..5 步（低上下文且无未完成 todo）：第 3 步被静默跳过，直到 2×stepInterval = 第 6 步兜底触发
+    for (let step = 1; step <= 5; step += 1) {
+      const res = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      expect(res.messages).toHaveLength(0)
+    }
+    const fallback = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(fallback.messages).toHaveLength(1)
+
+    // 跨过 64K 门槛后，下一次 3 步即正常触发
+    approx = 70_000
+    for (let step = 1; step <= 2; step += 1) {
+      const res = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      expect(res.messages).toHaveLength(0)
+    }
+    const highCtx = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(highCtx.messages).toHaveLength(1)
+    dispose()
   })
 })

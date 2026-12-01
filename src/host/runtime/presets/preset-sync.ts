@@ -11,7 +11,10 @@ import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
 /** The preset directory this package ships. */
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse']
+
+/** Previously bundled preset ids retired from the discovery root. */
+export const RETIRED_PRESET_IDS: readonly string[] = ['team']
 
 /** Clock tolerance for the mtime fast path before falling through to a byte compare. */
 const MTIME_TOLERANCE_MS = 1000
@@ -66,6 +69,7 @@ const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
   // the forked plan-mode service or the forked pruner.
   '@eddyskywalker/dsh-chatgpt-subscription/plan-mode',
   '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner',
+  '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
 ]
 
 /**
@@ -610,7 +614,7 @@ export function installBundledPresets(host: PresetHost, install: PresetInstall):
   if (install === 'registered') return () => undefined
   try {
     const target = presetTargetRoot(dshHomeDir())
-    const result = syncPresetTrees(bundledPresetsRoot(), target, [...BUNDLED_PRESET_IDS], rewritePresetFile)
+    const result = syncPresetTrees(bundledPresetsRoot(), target, [...RETIRED_PRESET_IDS], rewritePresetFile)
     for (const { id, error } of result.failed) {
       host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${id}" sync failed: ${error}`)
     }

@@ -17,21 +17,25 @@ export function installPoolStyles(): void {
 /* Quota inside one account row. It follows the account, so it sits with the
    account's identity, badges and timestamps rather than in a page-level block
    that could only ever describe whichever account was active when it was read. */
-.dsha-account-quota{display:flex;flex-direction:column;gap:5px;margin-top:9px}
-.dsha-account-quota-head{align-items:baseline;color:var(--dsw-alias-label-secondary);display:flex;font-size:11px;font-weight:600;gap:8px;letter-spacing:.02em}
+/* The shared quota block uses the same card language as Kimi's provider-specific
+   block: a quiet section head ruled like a staff, a wide 12px meter, and the
+   reset note under the bar instead of squeezed between label and value. */
+.dsha-account-quota{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.dsha-account-quota-head{align-items:center;color:var(--dsw-alias-label-secondary);display:flex;font-size:12px;font-weight:600;gap:10px;letter-spacing:.02em}
+.dsha-account-quota-head::after{background:repeating-linear-gradient(to bottom,var(--dsw-alias-border-l2) 0 1px,transparent 1px 5px);content:"";flex:1;height:21px;min-width:48px}
 .dsha-account-quota-head em{color:var(--dsw-alias-label-tertiary);font-style:normal;font-weight:400}
 .dsha-account-quota-empty{color:var(--dsw-alias-label-tertiary);font-size:12px}
-.dsha-account-quota-row{align-items:center;display:flex;font-size:12px;gap:8px}
-.dsha-account-quota-name{color:var(--dsw-alias-label-secondary);flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsha-account-quota-row{column-gap:10px;display:grid;font-size:14px;grid-template-columns:minmax(0,1fr) auto;row-gap:7px}
+.dsha-account-quota-row+.dsha-account-quota-row{border-top:0.5px solid var(--dsw-alias-border-l2);padding-top:14px}
+.dsha-account-quota-name{color:var(--dsw-alias-label-primary);grid-column:1;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* The track is drawn even when nothing is used: an empty bar nobody can see
    leaves the row reading as a stray label next to a number. */
-.dsha-account-quota-track{background:color-mix(in srgb,var(--dsw-alias-label-tertiary,#8a8a8a) 16%,transparent);border-radius:999px;box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l2);flex:1;height:6px;min-width:56px;overflow:hidden}
-.dsha-account-quota-fill{background:var(--dsw-alias-button-info-fill,#397ee8);border-radius:999px;display:block;height:100%;min-width:2px;transition:width .2s ease}
+.dsha-account-quota-track{background:color-mix(in srgb,var(--dsw-alias-label-primary) 9%,transparent);border-radius:4px;grid-column:1/-1;grid-row:2;height:12px;min-width:56px;overflow:hidden}
+.dsha-account-quota-fill{background:var(--dsw-alias-label-primary,#1a1a19);border-radius:2px;display:block;height:100%;min-width:0;transition:width .9s cubic-bezier(.22,.61,.36,1)}
 .dsha-account-quota-row[data-level=warning] .dsha-account-quota-fill{background:var(--dsw-alias-label-warning,#d9913b)}
 .dsha-account-quota-row[data-level=danger] .dsha-account-quota-fill{background:var(--dsw-alias-label-danger,#d94b4b)}
-.dsha-account-quota-value{color:var(--dsw-alias-label-primary);flex:none;font-variant-numeric:tabular-nums;min-width:40px;text-align:right}
-.dsha-account-quota-meta{color:var(--dsw-alias-label-tertiary);flex:none;font-size:11px;font-variant-numeric:tabular-nums}
-@media(max-width:560px){.dsha-account-quota-meta{display:none}}
+.dsha-account-quota-value{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;grid-column:2;grid-row:1;white-space:nowrap}
+.dsha-account-quota-meta{color:var(--dsw-alias-label-tertiary);font-size:12px;font-variant-numeric:tabular-nums;grid-column:1/-1;grid-row:3;line-height:1.4}
 /* ---------- Shared account-pool card skeleton ----------
    The roster every provider's AccountPoolSection renders (list, card, header,
    identity, title, badges, details, actions). These rules used to live in the
@@ -44,7 +48,10 @@ export function installPoolStyles(): void {
    (kimi/sibling); only the shared variant fills are kept here, and
    .dsha-badge.danger stays defined above in this same sheet. */
 .dsha-accounts-list{display:flex;flex-direction:column;gap:10px;margin-top:10px}
-.dsha-account-card{background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;transition:border-color .15s ease}
+/* The rounded shell and top sheen are shared so every line's quota card reads
+   as one family; Kimi and OpenCode Go no longer override this skeleton. */
+.dsha-account-card{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background-image:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent),transparent 46%);transition:border-color .3s ease,box-shadow .3s ease}
+.dsha-account-card:hover{border-color:color-mix(in srgb,var(--dsw-alias-label-primary) 22%,var(--dsw-alias-border-l2));box-shadow:0 8px 24px rgba(0,0,0,.16)}
 .dsha-account-card.active{border-color:color-mix(in srgb,var(--dsw-alias-button-info-fill,#397ee8) 60%,var(--dsw-alias-border-l2))}
 .dsha-account-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dsha-account-identity{display:flex;align-items:center;gap:8px;min-width:0}

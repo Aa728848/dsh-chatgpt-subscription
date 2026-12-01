@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import {
+  OPENCODE_ZEN_MODEL_CATALOG,
+  parseOpenCodeZenModelEntries,
+  parsePersistedOpenCodeZenModelEntries,
+  persistedOpenCodeZenModelEntries,
+} from '../../../src/host/providers/opencode-zen/model-catalog.ts'
+
+describe('opencode-zen catalog codec', () => {
+  it('round-trips through the production serializer and parser', () => {
+    const written = JSON.stringify(persistedOpenCodeZenModelEntries(OPENCODE_ZEN_MODEL_CATALOG))
+    const read = parsePersistedOpenCodeZenModelEntries(JSON.parse(written) as unknown)
+    expect(read).not.toBeUndefined()
+    expect(read).toHaveLength(OPENCODE_ZEN_MODEL_CATALOG.length)
+    expect(read?.[0]).toEqual(OPENCODE_ZEN_MODEL_CATALOG[0])
+  })
+
+  it('keeps a free model free and its protocol across the snapshot', () => {
+    const written = JSON.stringify(persistedOpenCodeZenModelEntries(OPENCODE_ZEN_MODEL_CATALOG.filter(entry => entry.free)))
+    const read = parsePersistedOpenCodeZenModelEntries(JSON.parse(written) as unknown) ?? []
+    expect(read.length).toBeGreaterThan(0)
+    expect(read.every(entry => entry.free)).toBe(true)
+    expect(read.every(entry => entry.protocol === 'chat-completions')).toBe(true)
+  })
+
+  it('rejects a record written by a different shape', () => {
+    expect(parsePersistedOpenCodeZenModelEntries([{ id: 'x' }])).toEqual([])
+    expect(parsePersistedOpenCodeZenModelEntries({ data: [] })).toBeUndefined()
+  })
+
+  it('reads the live listing: free by price, images by modality, tools by capability', () => {
+    const live = parseOpenCodeZenModelEntries([{
+      id: 'free-model',
+      name: 'Free Model',
+      type: 'chat',
+      cost: { text: { input: { price: 0 } } },
+      modalities: { input: ['text', 'image/png'] },
+      capabilities: { tools: { supported: true }, reasoning: { supported: true, effort: ['low', 'high', 'bogus'] } },
+      limit: { context: 200_000, output: 32_000 },
+      api: { 'chat-completions': { base_url: 'https://opencode.ai/zen/v1' } },
+    }]) ?? []
+    expect(live).toHaveLength(1)
+    expect(live[0]).toMatchObject({ id: 'free-model', free: true, supportsImages: true, supportsTools: true, protocol: 'chat-completions' })
+    expect(live[0]?.reasoningEfforts).toEqual(['low', 'high'])
+  })
+
+  it('keeps a model whose listing names only the Messages shape', () => {
+    // This assertion used to read "leaves out": the line carried the chat shape alone, so a
+    // model that only spoke Messages was advertised nowhere. Both native shapes are carried now.
+    const live = parseOpenCodeZenModelEntries([{
+      id: 'messages-only', type: 'chat',
+      api: { messages: { base_url: 'https://opencode.ai/zen' } },
+    }]) ?? []
+    expect(live).toHaveLength(1)
+    expect(live[0]).toMatchObject({ id: 'messages-only', protocol: 'messages' })
+  })
+
+  it('still leaves out a model that names no shape this line speaks', () => {
+    const live = parseOpenCodeZenModelEntries([{
+      id: 'embedding-only', type: 'chat',
+      api: { embeddings: { base_url: 'https://opencode.ai/zen/v1' } },
+    }]) ?? []
+    expect(live).toEqual([])
+  })
+})

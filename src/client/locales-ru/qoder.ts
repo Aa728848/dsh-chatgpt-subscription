@@ -17,7 +17,7 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   // The account-pool card and its quota bar are shared components.
   ...accountPoolRu,
   title: 'Qoder (подписка)',
-  pageDesc: 'Подключение подписки Qoder (глобальная зона qoder.com / китайский сайт qoder.com.cn): пул аккаунтов, квота тарифа, расход кеша и выбор моделей. Регион — свойство учётных данных, токены двух регионов не взаимозаменяемы, поэтому в пуле могут быть аккаунты обоих.',
+  pageDesc: 'Подключение подписки Qoder: аккаунты, квота, кеш и модели.',
   loading: 'Загрузка…',
   moreNotes: 'Подробнее',
 
@@ -108,8 +108,18 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   invalidCapacity: 'Недопустимая ёмкость: {value}',
 
   quotaSection: 'Квота',
-  quotaDesc: 'Квота читается из аккаунтного эндпоинта Qoder (непубличный личный эндпоинт, апстрим может его изменить). За период аккаунта он отдаёт три ёмкости: личная квота, докупленные Credits и ресурсный пакет организации.',
+  quotaDesc: 'Квота из эндпоинта аккаунта Qoder: личный лимит, кредиты и пакеты организации.',
   quotaBucketPersonal: 'Личная квота',
+  queuePosition: 'В очереди',
+  checkinTitle: 'Ежедневная отметка',
+  checkinHint: 'Пока включено, текущий аккаунт используется для поиска и получения наград.',
+  checkinToggle: 'Включить отметку',
+  campaignsEmpty: 'Сейчас нет доступных кампаний',
+  claim: 'Получить',
+  claiming: 'Получение…',
+  claimSucceeded: 'Запрос отправлен',
+  checkinFailed: 'Не удалось выполнить запрос, повторите позже',
+  campaignClaimed: 'Получено',
   quotaBucketAddOn: 'Докупленные Credits',
   quotaBucketOrg: 'Пакет организации',
   quotaRemaining: 'остаток',
@@ -126,7 +136,7 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   quotaErrorLabel: 'Не удалось прочитать квоту',
   quotaNoUnit: '',
   quotaExceeded: 'Квота исчерпана',
-  quotaExceededHint: 'Апстрим сообщает, что квота этого аккаунта исчерпана, поэтому запросы отклоняются. Отправка сообщения не удастся, пока квота не восстановится: дождитесь сброса периода или смените тариф на странице квоты.',
+  quotaExceededHint: 'Лимит аккаунта исчерпан; дождитесь сброса или смените тариф.',
   quotaUpgradeLink: 'Открыть страницу тарифа',
 
   cacheSection: 'Расход кеша',

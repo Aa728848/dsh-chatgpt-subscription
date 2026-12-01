@@ -38,6 +38,7 @@ import {
   QODER_STD_ALPHABET,
 } from './types.ts'
 import { machineIdPath } from './token-store.ts'
+import { qoderActiveClientType } from './client-type.ts'
 
 // ---------------------------------------------------------------------------
 // 密钥材料
@@ -267,6 +268,13 @@ export interface QoderCosyHeadersOptions {
   modelSource?: string
   /** 测试缝：时钟（Unix 毫秒）。 */
   now?: number
+  /**
+   * 覆盖 `Cosy-ClientType`（只给「按协议族探测目录」用）。
+   *
+   * 上游按 (clienttype, cosy-version) 这一对决定下发哪套模型清单，探测时必须能指定用哪一族；
+   * 缺省用本进程当前选定的那一族（`client-type.ts`）。
+   */
+  clientType?: string
   /** 测试缝：runtime fields 的熵（fixture 驱动）。 */
   entropy?: () => Buffer
   /** 测试缝：request UUID 的熵（fixture 驱动）。缺省与 runtime fields 共用一段。 */
@@ -312,7 +320,7 @@ export function buildQoderCosyHeaders(
     Connection: 'keep-alive',
     'Cosy-Business-Product': COSY_SCENE.businessProduct,
     'Cosy-Business-Type': COSY_SCENE.businessType,
-    'Cosy-ClientType': COSY_SCENE.clientType,
+    'Cosy-ClientType': options.clientType ?? qoderActiveClientType(),
     'Cosy-Data-Policy': identity.dataPolicyAgreed ? 'agree' : 'disagree',
     'Cosy-Date': unixSeconds,
     'Cosy-Key': runtime.key,

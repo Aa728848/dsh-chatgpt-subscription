@@ -1,0 +1,3 @@
+name: 逆向模式
+description: 图/frontier 驱动的去中心化逆向班组：Goal/Step/Fact 黑板、Cell 自治、Worker 自取 action、证据门与资源租约；只挂载 reverse_board。
+order: 6

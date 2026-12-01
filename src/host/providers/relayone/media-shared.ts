@@ -21,11 +21,11 @@ export interface RelayOneMediaStores {
 }
 export async function relayOneMediaCredential(stores: RelayOneMediaStores): Promise<string> {
   const settings = await stores.settingsStore.read()
-  if (!settings.enabled) throw new HarnessError('RelayOne is disabled. Enable the line before using its media tools.', 'RELAYONE_LINE_DISABLED')
+  if (!settings.enabled) throw new HarnessError('MOSBRIDGE is disabled. Enable the line before using its media tools.', 'RELAYONE_LINE_DISABLED')
   const credentials = stores.pool != null
     ? await stores.pool.anyCredential().catch(() => null)
     : await stores.store.read()
-  if (credentials === null) throw new HarnessError('Configure a RelayOne API key in the subscription hub first.', 'RELAYONE_NOT_CONFIGURED')
+  if (credentials === null) throw new HarnessError('Configure a MOSBRIDGE API key in the subscription hub first.', 'RELAYONE_NOT_CONFIGURED')
   return credentials.apiKey
 }
 export async function resolveRelayOneMediaModel(
@@ -40,8 +40,8 @@ export async function resolveRelayOneMediaModel(
   const selected = wanted ? available.find(entry => entry.id === wanted) : available[0]
   if (selected === undefined) {
     throw new HarnessError(
-      wanted ? 'RelayOne ' + kind + ' model "' + wanted + '" is not available to this key. Refresh the catalog or choose another model.'
-        : 'This RelayOne key has no accessible ' + kind + ' model. Refresh the catalog after checking its token group.',
+      wanted ? 'MOSBRIDGE ' + kind + ' model "' + wanted + '" is not available to this key. Refresh the catalog or choose another model.'
+        : 'This MOSBRIDGE key has no accessible ' + kind + ' model. Refresh the catalog after checking its token group.',
       'RELAYONE_MEDIA_MODEL_UNAVAILABLE',
     )
   }
@@ -59,7 +59,7 @@ export function relayOneMediaOptions(value: unknown, reserved: readonly string[]
 }
 export async function relayOneMediaError(response: Response, operation: string, apiKey?: string): Promise<HarnessError> {
   const detail = relayOneSafeDetail(await response.text().catch(() => ''), apiKey, 600)
-  return new HarnessError('RelayOne ' + operation + ' failed (' + response.status + ')' + (detail ? ': ' + detail : '.'), 'RELAYONE_MEDIA_HTTP_' + response.status)
+  return new HarnessError('MOSBRIDGE ' + operation + ' failed (' + response.status + ')' + (detail ? ': ' + detail : '.'), 'RELAYONE_MEDIA_HTTP_' + response.status)
 }
 export function relayOneRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -67,9 +67,9 @@ export function relayOneRecord(value: unknown): Record<string, unknown> | null {
 export const relayOneText = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 export function relayOneSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(new HarnessError('RelayOne media operation was cancelled.', 'RELAYONE_MEDIA_ABORTED')); return }
+    if (signal?.aborted) { reject(new HarnessError('MOSBRIDGE media operation was cancelled.', 'RELAYONE_MEDIA_ABORTED')); return }
     const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve() }, ms)
-    const abort = (): void => { clearTimeout(timer); reject(new HarnessError('RelayOne media operation was cancelled.', 'RELAYONE_MEDIA_ABORTED')) }
+    const abort = (): void => { clearTimeout(timer); reject(new HarnessError('MOSBRIDGE media operation was cancelled.', 'RELAYONE_MEDIA_ABORTED')) }
     signal?.addEventListener('abort', abort, { once: true })
   })
 }

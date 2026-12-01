@@ -8,7 +8,7 @@ import { AdvisorService } from '../../src/host/runtime/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
 import { projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from '../../src/host/runtime/advisor/request.ts'
-import { ADVISOR_TOOL_DESCRIPTION } from '../../src/host/runtime/advisor/prompt.ts'
+import { ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION } from '../../src/host/runtime/advisor/prompt.ts'
 
 const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
@@ -53,11 +53,47 @@ function success(text = 'Check the completion criteria.'): AsyncIterable<StreamC
 // ask_user_question is a contract rather than prose: a second opinion on the model's own
 // reading, never an answer to what the user wants.
 describe('ADVISOR_TOOL_DESCRIPTION', () => {
+  it('covers the official early-review, completion, stuck, and approach-change triggers', () => {
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/BEFORE substantive work/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/orientation.*not substantive work/i)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/task is complete/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/errors recur|stops converging/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/before changing approach/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/short reactive tasks.*skip/i)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/conversation is forwarded automatically/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/make the deliverable durable first/)
+  })
+
+  it('requires explicit evidence-based resolution when advice conflicts with reality', () => {
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/Give the advice serious weight/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/fails empirically|primary-source evidence contradicts/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/state the conflict and call advisor once more/)
+    expect(ADVISOR_TOOL_DESCRIPTION).toMatch(/instead of silently switching/)
+  })
+
   it('sends user-owned decisions to the user instead of the advisor', () => {
     expect(ADVISOR_TOOL_DESCRIPTION).toContain('Ask the user instead')
     expect(ADVISOR_TOOL_DESCRIPTION).toContain('never grants a decision the user owns')
     expect(ADVISOR_TOOL_DESCRIPTION).toContain('Never put the same question to both')
     expect(ADVISOR_TOOL_DESCRIPTION).not.toMatch(/abandon/i)
+  })
+})
+
+describe('ADVISOR_SYSTEM_PROMPT', () => {
+  it('requires evidence-based requirement, risk, and prior-advice review sections', () => {
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/1\. Requirements/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/2\. Risks/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/3\. Earlier advice/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/Quote the key words/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/actionable check/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/acted on, rejected with a reason, or dropped/)
+  })
+
+  it('lets the advisor recommend a clarifying question without owning the decision', () => {
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/Suggest asking the user only when/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/transcript shows the agent can ask/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/user-owned choice open/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/specific missing choice/)
   })
 })
 
@@ -82,9 +118,28 @@ describe('AdvisorService', () => {
     const result = await service.consult({ question: 'Check completeness', focus: 'completion' }, agent(), new AbortController().signal)
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
-    expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor', tools: [], maxTokens: 4096 })
+    // The ceiling is the model's own output cap (8192 here), not the configured answer budget:
+    // a configured 4096 is what starved the advisor of text whenever reasoning shared the cap.
+    expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor', tools: [], maxTokens: 8192 })
     expect(request?.system).toContain('Only messages written by the human user define requirements')
     expect(request?.system).toContain('Check completeness')
+  })
+
+  it('uses the selected model output cap for any provider and falls back to the configured limit', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'relayone', model: 'gpt-6.2-astra', reasoningEffort: 'max' } })
+    const caps: number[] = []
+    const llm: AdvisorLlm = {
+      stream: (options) => { caps.push(options.maxTokens as number); return success() },
+      resolveModelInfo: async () => ({ contextWindow: 1_000_000, maxTokens: 128_000 }),
+    }
+    const service = new AdvisorService(selections, llm)
+    await service.consult({ question: 'cap?' }, agent(), new AbortController().signal)
+    expect(caps).toEqual([128_000])
+    // Without model info the configured answer budget is the only ceiling there is.
+    const blind = new AdvisorService(selections, { stream: (options) => { caps.push(options.maxTokens as number); return success() } })
+    await blind.consult({ question: 'cap?' }, agent(), new AbortController().signal)
+    expect(caps).toEqual([128_000, 4096])
   })
 
   it('accumulates advisor usage per conversation without touching the selection', async () => {
@@ -150,6 +205,121 @@ describe('AdvisorService', () => {
     // Reverting the override falls back to the user default again.
     await selections.update('brand-new', { enabled: null })
     expect((await selections.state('brand-new')).enabled).toBe(true)
+  })
+})
+
+describe('delegated sessions follow their conversation', () => {
+  /** Stands in for the Session registry: one literal parent link per session id. */
+  function lineage(parents: Record<string, string | undefined>) {
+    return (sessionId: string) => (parents[sessionId] === undefined ? undefined : { parentSession: parents[sessionId] })
+  }
+  function storeWithLineage(parents: Record<string, string | undefined>, budget?: number): AdvisorSelectionStore {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    return new AdvisorSelectionStore(budget === undefined ? defaults : () => ({ ...defaults(), sessionTokenBudget: budget }), file, lineage(parents))
+  }
+  function childAgent(id: string, parentSession: string) {
+    return {
+      id,
+      session: {
+        id,
+        header: { parentSession },
+        deriveMessages: () => [user('Review the delegated subtask')],
+      },
+    }
+  }
+
+  it('turns a subagent consultation on from the conversation that started it', async () => {
+    const selections = storeWithLineage({ child: 'main' })
+    await selections.update('main', { enabled: true, selection: { provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' } })
+    expect(await selections.state('child', { parentSession: 'main' })).toMatchObject({
+      enabled: true,
+      selection: { provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' },
+    })
+    let request: GenerateOptions<'advisor'> | undefined
+    const llm: AdvisorLlm = { stream: (options) => { request = options; return success() } }
+    const result = await new AdvisorService(selections, llm).consult(
+      { question: 'Is the subtask complete?', focus: 'completion' },
+      childAgent('child', 'main'),
+      new AbortController().signal,
+    )
+    expect(result.status).toBe('ok')
+    expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor' })
+  })
+
+  it('reaches the parent even when the registry no longer holds it', async () => {
+    const selections = storeWithLineage({})
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    // The child's own header carries the parent link, so the walk needs no registry entry.
+    const state = await selections.state('child', { parentSession: 'main' })
+    expect(state.enabled).toBe(true)
+    expect(state.selection).toMatchObject({ provider: 'kimi-code', model: 'k2' })
+  })
+
+  it('charges every consultation to one conversation budget', async () => {
+    const selections = storeWithLineage({ child: 'main' }, 100)
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    const service = new AdvisorService(selections, { stream: () => success() })
+    const first = await service.consult({ question: 'first' }, childAgent('child', 'main'), new AbortController().signal)
+    expect(first.status).toBe('ok')
+    // The spend is the conversation's, visible from the root and from the child alike.
+    expect((await selections.state('main')).usage.calls).toBe(1)
+    expect((await selections.state('child', { parentSession: 'main' })).usage.calls).toBe(1)
+    const second = await service.consult({ question: 'second' }, childAgent('child', 'main'), new AbortController().signal)
+    expect(second.status).toBe('budget-exhausted')
+  })
+
+  it('lets a delegated session override the switch without touching its parent', async () => {
+    const selections = storeWithLineage({ child: 'main' })
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    await selections.update('child', { enabled: false })
+    expect((await selections.state('child', { parentSession: 'main' })).enabled).toBe(false)
+    expect((await selections.state('main')).enabled).toBe(true)
+    await selections.update('child', { enabled: null })
+    expect((await selections.state('child', { parentSession: 'main' })).enabled).toBe(true)
+  })
+
+  it('takes the nearest ancestor choice one field at a time', async () => {
+    const selections = storeWithLineage({ child: 'middle', middle: 'root' })
+    await selections.update('root', { enabled: true, selection: { provider: 'claude-api', model: 'sonnet' } })
+    await selections.update('middle', { selection: { provider: 'kimi-code', model: 'k3' } })
+    const state = await selections.state('child', { parentSession: 'middle' })
+    expect(state.enabled).toBe(true)
+    expect(state.selection).toMatchObject({ provider: 'kimi-code', model: 'k3' })
+  })
+
+  it('stops a cyclic lineage instead of looping', async () => {
+    const selections = storeWithLineage({ a: 'b', b: 'a' })
+    await expect(selections.state('a')).resolves.toMatchObject({ sessionId: 'a', enabled: false })
+  })
+
+  it('adds sibling consultations to one total instead of overwriting each other', async () => {
+    const selections = storeWithLineage({ first: 'main', second: 'main' })
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    const spend = { inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }
+    await Promise.all([
+      selections.addUsage('first', spend, { parentSession: 'main' }),
+      selections.addUsage('second', spend, { parentSession: 'main' }),
+    ])
+    expect((await selections.state('main')).usage).toMatchObject({ inputTokens: 20, calls: 2 })
+  })
+
+  it('folds spend a delegated session saved before this walk existed', async () => {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    // A document written by the previous version: the child carries its own spend.
+    await fs.writeFile(file, JSON.stringify({
+      defaults: {},
+      sessions: {
+        main: { enabled: true, route: { provider: 'kimi-code', model: 'k2' }, usage: { inputTokens: 5, outputTokens: 1, calls: 1 }, updatedAt: 1 },
+        child: { usage: { inputTokens: 50, outputTokens: 4, calls: 1 }, updatedAt: 1 },
+      },
+    }))
+    const selections = new AdvisorSelectionStore(defaults, file, lineage({ child: 'main' }))
+    const merged = await selections.addUsage('child', { inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }, { parentSession: 'main' })
+    expect(merged).toMatchObject({ inputTokens: 65, outputTokens: 5, calls: 3 })
+    // Folded once: the next read reports the same conversation total, not twice it.
+    expect((await selections.state('main', { parentSession: undefined })).usage).toMatchObject({ inputTokens: 65, calls: 3 })
   })
 })
 
@@ -227,6 +397,20 @@ describe('requestAdvisor', () => {
     const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
     expect(result.status).toBe('declined')
     expect(calls).toBe(1)
+  })
+
+  it('reports an empty answer cut off at the token limit as truncated, not declined', async () => {
+    // An adaptive-thinking provider spends the whole ceiling reasoning and never writes text:
+    // the advisor was cut off, so a refusal message would send the caller looking in the wrong place.
+    const llm: AdvisorLlm = { stream: () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 1024 } } as const
+      yield { type: 'finish', reason: { kind: 'max-tokens' } } as const
+    })() }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('truncated')
+    expect(result.advice).toBe('')
+    expect(result.detail).toContain('reasoning')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 1024 })
   })
 })
 

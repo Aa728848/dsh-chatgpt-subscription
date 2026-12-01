@@ -20,7 +20,7 @@ import { streamOpenCodeGoResponses } from './mapper-responses.ts'
 import { streamOpenCodeGoGeminiResponse } from './mapper-gemini.ts'
 import { createOpenCodeGoLineDriver, isOpenCodeGoProtocolUnsupported, openCodeGoProtocolTarget } from './protocol.ts'
 
-const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.opencode-go.retry')
+const RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'], backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 } }, 'dsh-chatgpt-subscription.opencode-go.retry')
 
 export interface OpenCodeGoAdapterOptions {
   fetchFn?: typeof fetch
@@ -29,13 +29,29 @@ export interface OpenCodeGoAdapterOptions {
   promptCache?: PromptCacheOverride
 }
 
+/**
+ * Body wording that marks a 429 as a shared upstream overload rather than an
+ * account's own rate limit. OpenCode Go answers both with 429, so only the body
+ * separates them; cooling an account for an overload would take it out of
+ * rotation for a condition no local action can change.
+ */
+const UPSTREAM_OVERLOAD_PATTERNS = [
+  /\binference service is overloaded\b/i,
+  /\bengine is (?:currently )?overloaded\b/i,
+  /\bservice is (?:currently )?overloaded\b/i,
+  /\bcurrently overloaded\b/i,
+]
+
 export function classifyOpenCodeGoFailure(status: number, detail: string): LlmError {
   const options = { status }
   if (isHttpContextOverflow(status, detail)) return new LlmError('OpenCode Go context window exceeded: ' + detail, CONTEXT_OVERFLOW_CODE, options)
   if (status === 401) return new LlmError('OpenCode Go rejected the API key: ' + detail, 'INVALID_CREDENTIAL', options)
   if (status === 403) return new LlmError('OpenCode Go workspace, region or plan permission denied: ' + detail, 'PROVIDER_ERROR', options)
   if (status === 404) return new LlmError('OpenCode Go model or endpoint was not found: ' + detail, 'NOT_FOUND', options)
-  if (status === 429) return new LlmError('OpenCode Go rate limit reached: ' + detail, 'RATE_LIMIT', options)
+  if (status === 429) {
+    if (UPSTREAM_OVERLOAD_PATTERNS.some((pattern) => pattern.test(detail))) return new LlmError('OpenCode Go upstream engine is overloaded (429): ' + detail + '. This is a temporary upstream condition shared by every account, so no account is taken out of rotation; retrying with backoff.', 'SERVER', options)
+    return new LlmError('OpenCode Go rate limit reached: ' + detail, 'RATE_LIMIT', options)
+  }
   if (status >= 500) return new LlmError('OpenCode Go upstream service error (' + status + '): ' + detail, 'SERVER', options)
   return new LlmError('OpenCode Go request failed (' + status + '): ' + detail, 'PROVIDER_ERROR', options)
 }
@@ -151,7 +167,9 @@ export class OpenCodeGoAdapter extends LlmAdapter {
           await this.pool.markAuthFailed(picked.account.id, failure.message).catch(() => undefined)
           if (!produced && await this.pool.hasAnotherAvailableAccount(tried)) continue
         }
-        if (response.status === 429) {
+        // A shared upstream overload arrives as 429 too, but it is not this
+        // account's own limit: cooling it down or rotating cannot change it.
+        if (failure.code === 'RATE_LIMIT') {
           await this.pool.markCooldown(picked.account.id, retryAfterMs(response.headers) ?? OPENCODE_GO_COOLDOWN_MS, failure.message).catch(() => undefined)
           if (!produced && await this.pool.hasAnotherAvailableAccount(tried)) continue
         }

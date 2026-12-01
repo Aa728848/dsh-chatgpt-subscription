@@ -5,11 +5,11 @@ import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import {
-  CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH,
+  CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import { ADVISOR_TOOL_DESCRIPTION } from './prompt.ts'
-import { AdvisorSelectionStore, type AdvisorDefaults } from './selection-store.ts'
+import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
 
@@ -20,12 +20,15 @@ function describeResult(result: AdvisorResult): string {
     || result.status === 'cancelled' || result.status === 'budget-exhausted') {
     return `${result.detail ?? `Advisor ${result.status}`}${route}`
   }
-  if (result.status === 'declined') return `Advisor declined to advise on this request.${result.detail === undefined ? '' : `\n${result.detail}`}${route}`
   const usage = result.usage === undefined
     ? ''
     : `\nUsage: ${result.usage.inputTokens ?? 0} input, ${result.usage.outputTokens ?? 0} output tokens.`
-  const truncated = result.status === 'truncated' ? '\n[Advisor output was truncated at its token limit.]' : ''
-  return `${result.advice}${truncated}${route}${usage}`
+  // A declined or truncated consultation spent tokens too: showing them is the only way to
+  // see that the output limit, and not the model's judgment, ended the answer.
+  if (result.status === 'declined') return `Advisor declined to advise on this request.${result.detail === undefined ? '' : `\n${result.detail}`}${route}${usage}`
+  const silent = result.advice.trim() === ''
+  const truncated = result.status === 'truncated' && !silent ? '\n[Advisor output was truncated at its token limit.]' : ''
+  return `${silent ? result.detail ?? 'The advisor returned no advice.' : result.advice}${truncated}${route}${usage}`
 }
 
 const ADVISOR_OUTPUT = {
@@ -40,6 +43,7 @@ interface AdvisorAgent {
   id?: unknown
   session?: {
     id?: unknown
+    header?: AdvisorSessionHeader
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
     requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
   }
@@ -58,6 +62,27 @@ export interface AdvisorHostConfig {
   advisorMaxRetries?: unknown
   advisorContextTokenBudget?: unknown
   advisorSessionTokenBudget?: unknown
+}
+
+/** The one method of the Host Session registry this module reads. */
+interface AdvisorSessionRegistry {
+  get?(id: string): { readonly header?: AdvisorSessionHeader } | undefined
+}
+
+/**
+ * The Session registry answers one hop of the delegation lineage. A registry
+ * that is absent or refuses the id is a missing ancestor, never a failed consult.
+ * @param ctx - host context the Advisor was installed on.
+ * @param sessionId - session whose parent link is wanted.
+ * @returns that session's header, when the registry knows it.
+ */
+function sessionHeaderOf(ctx: Context, sessionId: string): AdvisorSessionHeader | undefined {
+  try {
+    const registry = ctx.get('sessions') as AdvisorSessionRegistry | undefined
+    return registry?.get?.(sessionId)?.header
+  } catch {
+    return undefined
+  }
 }
 
 function value<T>(input: unknown, fallback: T): T {
@@ -95,7 +120,8 @@ export class AdvisorService {
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
       return { status: 'unavailable', advice: '', detail: 'Advisor requires an active agent session.' }
     }
-    const state = await this.selections.state(sessionId)
+    const header = agent?.session?.header
+    const state = await this.selections.state(sessionId, header)
     if (!state.enabled) return { status: 'disabled', advice: '', detail: 'Advisor is disabled for this conversation.' }
     if (state.selection === null) return { status: 'unconfigured', advice: '', detail: 'Choose an advisor model in the conversation model menu first.' }
     if (state.limits.sessionTokenBudget > 0 && spentTokens(state.usage) >= state.limits.sessionTokenBudget) {
@@ -105,13 +131,19 @@ export class AdvisorService {
       }
     }
     const info = await this.llm.resolveModelInfo?.(state.selection.provider, state.selection.model, signal).catch(() => undefined)
-    const maxTokens = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
+    // The provider reports its own output cap, and that is the only ceiling a model whose
+    // reasoning shares max_tokens can be trusted with: a configured answer budget smaller than
+    // the room its thinking needs buys a silent empty answer (the claude-api case: 4096 token
+    // ceiling, all of it spent reasoning). The projection below still reserves only the answer
+    // budget, so a wide ceiling never squeezes the transcript out of the window.
+    const answerBudget = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
+    const maxTokens = info?.maxTokens ?? state.limits.maxTokens
     // An unknown window is treated as the smaller one: a request sized for the configured
     // budget reaches an advisor model whose real window is narrower than that, and the
     // consultation is lost to an upstream context error before it says anything.
     const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
     const transcript = projectAdvisorTranscript(agent.session.deriveMessages(), {
-      contextTokenBudget, maxTokens, includeImages: info?.inputModalities?.includes('image') ?? true,
+      contextTokenBudget, maxTokens: answerBudget, includeImages: info?.inputModalities?.includes('image') ?? true,
     })
     const question = `Review focus: ${args.focus ?? 'other'}\nQuestion: ${args.question}`
     const result = await requestAdvisor({
@@ -127,7 +159,7 @@ export class AdvisorService {
         cacheReadTokens: result.usage?.cacheReadTokens ?? 0,
         cacheWriteTokens: result.usage?.cacheWriteTokens ?? 0,
         calls: 1,
-      }).catch(() => undefined)
+      }, header).catch(() => undefined)
       if (usage !== undefined && state.limits.sessionTokenBudget > 0 && spentTokens(usage) > state.limits.sessionTokenBudget) {
         return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}This consultation exhausted the conversation's advisor token budget.` }
       }
@@ -147,7 +179,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 300000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
-  }))
+  }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId))
   const service = new AdvisorService(store, ctx.llm)
   const disposeTool = ctx.tools.register(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
@@ -156,7 +188,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
       question: { type: 'string', required: true, description: 'The specific decision, risk, or completion question for the advisor.' },
       focus: { type: 'string', enum: ['plan', 'stuck', 'direction', 'completion', 'other'] },
     },
-    output: ADVISOR_OUTPUT, timeoutMs: 305000, isConcurrencySafe: () => false,
+    output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, isConcurrencySafe: () => false,
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
     execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,

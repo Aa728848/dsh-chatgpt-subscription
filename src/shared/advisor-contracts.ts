@@ -2,6 +2,7 @@
 export const CONSULT_ADVISOR_TOOL_NAME = 'consult_advisor'
 export const ADVISOR_STATE_PATH = '/advisor/state'
 export const ADVISOR_DEFAULT_TIMEOUT_MS = 300_000
+export const ADVISOR_TOOL_TIMEOUT_MS = ADVISOR_DEFAULT_TIMEOUT_MS + 5_000
 export const ADVISOR_DEFAULT_MAX_TOKENS = 4_096
 export const ADVISOR_DEFAULT_CONTEXT_TOKENS = 100_000
 export const ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET = 200_000
@@ -35,7 +36,7 @@ export interface AdvisorStateDto {
   selection: AdvisorRoute | null
   defaultEnabled: boolean
   defaultSelection: AdvisorRoute | null
-  /** True when this conversation inherits the user-level default rather than an explicit choice. */
+  /** True when this session has no choice of its own and follows an inherited one (an ancestor session or the user-level default). */
   inherited: boolean
   limits: AdvisorLimits
   usage: AdvisorUsage
@@ -55,4 +56,3 @@ export interface AdvisorResult {
   omittedMessages?: number
   detail?: string
 }
-

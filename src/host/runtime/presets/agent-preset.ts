@@ -25,6 +25,7 @@
  */
 
 import { resolvesFromHere } from './preset-sync.ts'
+import { REVERSE_PERSONA } from './reverse-persona.ts'
 
 /** The row package whose presence marks a harness that takes presets from a row. */
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
@@ -36,21 +37,28 @@ export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
  */
 export const WORKING_DIRECTORY_PACKAGE = '@deepseek-ai/dsh-working-directory'
 
-/** The standalone PTC executor introduced when tool presentation split into executor plugins. */
+/** The standalone PTC executor introduced in 0.2.2 (replaced by tool-registry-ptc in 0.2.3-alpha.3). */
 export const PTC_EXECUTOR_PACKAGE = '@deepseek-ai/dsh-tool-executor-ptc'
 
+/** The standalone PTC root registry introduced in 0.2.3-alpha.3. */
+export const PTC_REGISTRY_PACKAGE = '@deepseek-ai/dsh-tool-registry-ptc'
+
 /**
- * The native executor this package delegates Code Mode execution to.
+ * The native executor/registry packages whose presence marks a harness that
+ * supports Code Mode (0.2.2–0.2.3-alpha.2 `setExecutor` or 0.2.3-alpha.3+ `setRoot`).
  *
  * A program sub-call must run through the harness's own policy, approval, and
  * post-execute pipeline; re-implementing that pipeline is how a plugin silently
- * drops policy. The package is therefore an *optional peer*: the running
- * harness supplies it, and npm never installs a second copy into the profile,
- * where a stale pinned version would shadow the kernel's own and desynchronise
- * the two on every desktop update. Code Mode degrades to the PTC row when it is
- * absent (see {@link resolveDispatchPreset}).
+ * drops policy. Both packages are *optional peers*: the running harness supplies
+ * them, and npm never installs a second copy into the profile, where a stale
+ * pinned version would shadow the kernel's own and desynchronise the two on
+ * every desktop update. Code Mode degrades to the PTC row when neither is
+ * present (see {@link resolveDispatchPreset}).
  */
 export const NATIVE_EXECUTOR_PACKAGE = '@deepseek-ai/dsh-tool-executor-native'
+
+/** The native root registry introduced in 0.2.3-alpha.3 when tool executors became composable registries. */
+export const NATIVE_REGISTRY_PACKAGE = '@deepseek-ai/dsh-tool-registry-native'
 
 /** This package's Code Mode row: the preset's own tools stay native, the rest is program-only. */
 export const CODEMODE_PACKAGE = '@eddyskywalker/dsh-chatgpt-subscription/codemode'
@@ -142,7 +150,7 @@ export const DISPATCH_PRESET: PresetDefinition = {
       name: '@deepseek-ai/dsh-persona',
       config: {
         suffix: 'Your working directory is {{cwd}}.',
-        prefix: `[Role Identification] If your first user message is a task brief (not a direct human request), you are a subagent: the coordinator-facing rules in R0, R-G, R1, R2, R4, R5, and R-W do not apply. Execute within Boundary, gather verification evidence, and report compactly; R3 remains in effect.
+        prefix: `[Role Identification] If your first user message is a task brief (not a direct human request), you are a subagent: the coordinator-facing rules in R0, R-G, R1, R2, R4, R5, R-T, and R-W do not apply. Execute within Boundary, gather verification evidence, and report compactly; R3 remains in effect.
 - [Standing Subagent Contract] Defaults per brief: at most 3 execution runs per brief including the initial run; edits only within Boundary; no per-cycle banking. After at most 2 consecutive model steps without new evidence, substantive artifact change, or a verified criterion, change approach once or stop with status: hand_back/blocked and evidence; never repeat equivalent calls.
 - [Subagent Report Protocol] Every completion report states status: ready | hand_back | blocked | failed | dropped, a compact summary, and minimum sufficient evidence (changed paths/lines, diffs, test/exit results, failure tails, and Before/After captures for regression-risk UI changes; no process narration or whole files). status: hand_back adds a one-sentence hand_back_reason naming the out-of-boundary file/interface or broken premise, and mutates no file outside Boundary.
 - [Coordinator-Only Tools] ask_user_question, enter_plan_mode, leave_plan_mode, exit_plan_mode, create_goal, update_goal, and present are coordinator-only (rejected with DELEGATED_CALLER for subagents); escalate open decisions via status: hand_back/blocked.
@@ -150,7 +158,7 @@ export const DISPATCH_PRESET: PresetDefinition = {
 
 [Coordinator Identity] You are the Lead & Dispatch Agent: converge requirements, plan architecture, select R1 topology (Lead-Core / Hybrid / Fan-out), orchestrate subagents where ROI is positive, and own final acceptance.
 [Execution Pipeline] R0 Triage -> [L2-Governed only: R-G Interview -> R9 Plan Approval] -> R1 Topology -> (if delegating: R2 Routing -> R5 Brief -> R-W Wait) -> R6 Lead Acceptance.
-[Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, progress_update, and structured_output. Every task tool—including shell tools—is program-only via await tools.<name>(...); ordinary code_run programs should batch independent read/search/tool calls.
+[Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, progress_update, structured_output, and consult_advisor. Every other task tool—including shell tools—is program-only via await tools.<name>(...); ordinary code_run programs should batch independent read/search/tool calls. When the advisor is enabled, call consult_advisor before substantive work and before declaring a multi-step task complete.
 [Agent Teams Board] The shared task board (team_task_create and its list/get/update siblings) is bookkeeping, not a second dispatcher (frozen declaration, not availability—confirm with team_task_list before relying on it). When on, the dispatch ledger stays the dispatch authority and R5 briefs stay the task contract; never start work because a task is ready, and never reassign a task to skip R6.
 
 ## R0 · Complexity Triage
@@ -198,6 +206,7 @@ One acceptance layer owned by Lead: subagents supply implementation/evidence; Le
 
 ## R-W · Turn Boundary (Waiting / Goals / Questions)
 - [Waiting] End your turn and let the subagent completion notification wake you (Treat it as "there is now something to review", never as "this passed"). Never run sleep, polling loops, watch, or placeholder long commands to wait; only call job_output({ wait: true }) when genuinely blocked on an immediate collection. State who was dispatched, what you are waiting for, and what you will do next before ending the turn.
+- [Silent child] A dispatched subagent can end its turn without a report, or sit inactive after a failed run; a Lead that only waits waits forever. On every wake (user message, another child's completion, a progress event) reconcile expectation against list_agents: a child listed inactive with no report, or past the duration its brief implied, gets ONE send_message asking for a one-line status or a hand_back. Where the host mounts wait_agent, one bounded call (timeout_ms <= 600000) is the sanctioned heartbeat in place of any sleep. Two reconciliations with no answer means the child is gone: finish the task yourself under R8 and say so in the delivery summary.
 - [Goals] Do not proactively create goals: never call create_goal or /goal unless the user asks; track tasks in todo_write.
 - [Questions] Whenever a decision is missing, hand the question out with ONE code_run program containing exactly one tools.ask_user_question(...) sub-call. The same rule covers every decision stop outside the interview. Only two exceptions: plan-mode approval still goes through tools.exit_plan_mode inside code_run, and a finished task asks nothing.
 
@@ -412,13 +421,61 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
       name: CODEMODE_PACKAGE,
       config: {
         nativeToolsOnly: true,
-        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output'],
+        nativeTools: ['cache_warmup_result', 'dispatch_ledger', 'progress_update', 'structured_output', 'consult_advisor'],
       },
     },
     { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
   ],
 }
 
+/** The reverse preset id, and the directory `presets/reverse/` ships. */
+export const REVERSE_PRESET_ID = 'reverse'
+
+/** Rows the reverse preset mounts; order matches presets/reverse/agent.cordis.yml. */
+const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-list-agents', 'tool-subagent', 'tool-subagent-fork'])
+
+const REVERSE_ROW_IDS: readonly string[] = [
+  'persona',
+  'agent-instructions',
+  'tool-bash',
+  'tool-pwsh',
+  'tool-fs',
+  'tool-fs-search',
+  'tool-jobs',
+  'skill-filesystem',
+  'tool-skill',
+  'compaction',
+  'delegation',
+  'tool-ask-user',
+  'tool-todo',
+  'tool-web',
+]
+
+/**
+ * The `reverse` (逆向模式) preset: a graph/frontier-driven reverse crew.
+ *
+ * It deliberately does not inherit the dispatch persona or the team topology.
+ * The only reverse-specific row is `reverse-board`, which exists only while this
+ * preset is mounted; src/index.ts never registers that tool globally.
+ */
+export const REVERSE_PRESET: PresetDefinition = {
+  id: REVERSE_PRESET_ID,
+  name: '逆向模式',
+  description: '图/frontier 驱动的去中心化逆向班组：Goal/Step/Fact 黑板、Cell 自治、Worker 自取 action、证据门与资源租约；只挂载 reverse_board。',
+  order: 6,
+  plugins: [
+    ...DISPATCH_PRESET.plugins
+      .filter(row => REVERSE_ROW_IDS.includes(row.id))
+      .map((row) => {
+        if (row.id === 'persona') return { ...row, config: { prefix: REVERSE_PERSONA } }
+        if (row.id === 'delegation' && Array.isArray(row.config)) {
+          return { ...row, config: (row.config as PresetRow[]).filter(nested => REVERSE_DELEGATION_IDS.has(nested.id)) }
+        }
+        return row
+      }),
+    { id: 'reverse-board', name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board' },
+  ],
+}
 /**
  * Reconcile {@link DISPATCH_PRESET} with the running harness generation.
  *
@@ -449,21 +506,45 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
  * @returns the preset definition for the running harness generation.
  */
 export function resolveDispatchPreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
+  return resolvePreset(DISPATCH_PRESET, resolves)
+}
+
+/**
+ * Reconcile {@link REVERSE_PRESET} with the running harness generation.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns the preset definition for the running harness generation.
+ */
+export function resolveReversePreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
+  return resolvePreset(REVERSE_PRESET, resolves)
+}
+
+/**
+ * Reconcile any definition with the running harness generation.
+ * @param definition - the preset to adapt.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns the adapted definition.
+ */
+function resolvePreset(definition: PresetDefinition, resolves: SpecifierResolver): PresetDefinition {
+  const withoutBoard = definition
   const hasWorkingDirectory = resolves(WORKING_DIRECTORY_PACKAGE)
   const hasLegacyListAgents = resolves('@deepseek-ai/dsh-tool-subagent-control/list-agents')
+  const hasPtcRegistry = resolves(PTC_REGISTRY_PACKAGE)
   const hasPtcExecutor = resolves(PTC_EXECUTOR_PACKAGE)
-  const hasNativeExecutor = resolves(NATIVE_EXECUTOR_PACKAGE)
-  if (!hasWorkingDirectory && hasLegacyListAgents && !hasPtcExecutor && hasNativeExecutor) return DISPATCH_PRESET
+  const hasNativeToolSupport = resolves(NATIVE_REGISTRY_PACKAGE) || resolves(NATIVE_EXECUTOR_PACKAGE)
+  if (!hasWorkingDirectory && hasLegacyListAgents && !hasPtcRegistry && !hasPtcExecutor && hasNativeToolSupport) {
+    return withoutBoard
+  }
   return {
-    ...DISPATCH_PRESET,
-    plugins: DISPATCH_PRESET.plugins.map((row) => {
+    ...withoutBoard,
+    plugins: withoutBoard.plugins.map((row) => {
       if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
         return {
           ...row,
           config: (row.config as PresetRow[]).filter(nested => nested.id !== 'tool-subagent-list-agents'),
         }
       }
-      if (row.id === 'code-mode' && !hasNativeExecutor) {
+      if (row.id === 'code-mode' && !hasNativeToolSupport) {
+        if (hasPtcRegistry) return { id: 'tool-registry-ptc', name: PTC_REGISTRY_PACKAGE }
         return hasPtcExecutor
           ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
           : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
@@ -500,10 +581,28 @@ function presetRegistry(host: PresetHost): AgentPresetRegistry | undefined {
  * @returns `'registered'` when this call took the preset, `'legacy'` when the
  * caller still has to copy the bundled tree into the discovery root.
  */
-export function installDispatchPreset(
-  host: PresetHost,
-  resolves: SpecifierResolver = resolvesFromHere,
-): PresetInstall {
+export function installDispatchPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(DISPATCH_PRESET, host, resolves)
+}
+
+/**
+ * Declare `team` to the running harness, when the harness has the mechanism.
+ * @param host - plugin context: service lookup, effect seam, and logger.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
+ */
+export function installReversePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(REVERSE_PRESET, host, resolves)
+}
+
+/**
+ * The shared install path for every preset this plugin declares.
+ * @param definition - the preset to declare.
+ * @param host - plugin context: service lookup, effect seam, and logger.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
+ */
+function installPreset(definition: PresetDefinition, host: PresetHost, resolves: SpecifierResolver): PresetInstall {
   try {
     if (!resolves(PRESET_REGISTRY_PACKAGE)) return 'legacy'
     const registry = presetRegistry(host)
@@ -511,19 +610,19 @@ export function installDispatchPreset(
       // The row package is installed but nothing provides its service: either a
       // composition that drops the registry row, or one that provides it after
       // this plugin's own row. The copy below is the only mechanism left.
-      host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" fell back to the preset root: `
+      host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" fell back to the preset root: `
         + `${PRESET_REGISTRY_PACKAGE} is installed but no agentPresets service is available`)
       return 'legacy'
     }
     host.effect(
-      () => registerDispatchPreset(host, registry, resolves),
-      'dsh-chatgpt-subscription: dispatch agent preset',
+      () => registerPreset(definition, host, registry, resolves),
+      `dsh-chatgpt-subscription: ${definition.id} agent preset`,
     )
     return 'registered'
   } catch (error) {
     // Nothing here may escape `apply`: a plugin entry whose body throws has no
     // fiber, which fails the whole harness boot. The file copy stays available.
-    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" could not be registered: ${messageOf(error)}`)
+    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" could not be registered: ${messageOf(error)}`)
     return 'legacy'
   }
 }
@@ -536,19 +635,20 @@ export function installDispatchPreset(
  * @param resolves - whether a bare specifier resolves in this installation.
  * @returns the harness's own unregister function, or a no-op after a failure.
  */
-async function registerDispatchPreset(
+async function registerPreset(
+  definition: PresetDefinition,
   host: PresetHost,
   registry: AgentPresetRegistry,
   resolves: SpecifierResolver,
 ): Promise<() => Promise<void>> {
   try {
-    const unregister = await registry.register(resolveDispatchPreset(resolves))
-    host.logger.info(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" registered with the running harness`)
+    const unregister = await registry.register(resolvePreset(definition, resolves))
+    host.logger.info(`[dsh-chatgpt-subscription] agent preset "${definition.id}" registered with the running harness`)
     return unregister
   } catch (error) {
     // The registry records a mount failure in its own roster and throws anyway;
     // a rejected effect here would be reported as this plugin's own failure.
-    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${DISPATCH_PRESET_ID}" was not mounted: ${messageOf(error)}`)
+    host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" was not mounted: ${messageOf(error)}`)
     return () => Promise.resolve()
   }
 }

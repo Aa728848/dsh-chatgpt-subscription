@@ -25,7 +25,7 @@ export function selectRelayOneBadgeFacts(status: RelayOneStatusDto | null, looku
       granted === null ? null : lookup('quotaGranted') + ' ' + granted].filter(Boolean).join(' · ')
   return {
     text,
-    tooltip: '[RelayOne] ' + detail + (quota.state === 'stale' ? ' · ' + lookup('quotaStale') : ''),
+    tooltip: '[MOSBRIDGE] ' + detail + (quota.state === 'stale' ? ' · ' + lookup('quotaStale') : ''),
     level: quotaLevel(quota.remainingPercent ?? 100),
   }
 }

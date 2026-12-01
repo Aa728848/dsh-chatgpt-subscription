@@ -658,6 +658,13 @@ export function buildClaudeApiRequest(
     const budget = Math.min(fields.budget, maxTokens - 1024)
     thinking = budget >= 1024 ? { type: 'enabled', budget_tokens: budget } : undefined
   }
+  if (entry.thinkingMode === 'adaptive' && fields.enabled) {
+    // Adaptive thinking is not budgeted separately: it spends the request ceiling, so any
+    // ceiling below the model's own output cap can end the turn mid-thought (the advisor's
+    // 4096 spent two consultations on thinking and never wrote text). The canonical 2.1.330
+    // request sends the full cap for these models, and max_tokens is a ceiling, not a spend.
+    maxTokens = entry.maxOutputTokens
+  }
   const thinkingEnabled = thinking !== undefined && thinking.type !== 'disabled'
   const tools = wireTools(options)
 

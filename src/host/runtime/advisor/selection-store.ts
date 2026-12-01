@@ -51,14 +51,44 @@ export interface AdvisorDefaults extends AdvisorLimits {
 
 const ZERO_USAGE: AdvisorUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
 
+/** The one part of a Session header the lineage walk reads. */
+export interface AdvisorSessionHeader {
+  readonly parentSession?: unknown
+}
+
+/**
+ * Resolve one session's header by id. The host passes the Session registry;
+ * without it (tests, a rosterless deployment) every session stands alone.
+ */
+export type AdvisorLineage = (sessionId: string) => AdvisorSessionHeader | undefined
+
+/** Bound on the ancestor walk: lineage is finite, this only stops a corrupt log. */
+const LINEAGE_DEPTH_LIMIT = 16
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function spentTokens(usage: AdvisorUsage): number {
+  return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
+}
+
 /**
  * Per-session Advisor choices plus the user-level default and the cumulative
- * advisor spend. The JSON document contains routes, booleans and token counts
- * only: never credentials and never transcript content.
+ * advisor spend. A session with no choice of its own follows its nearest
+ * ancestor, so enabling the advisor in a conversation also enables it for the
+ * subagents that conversation delegates to. The JSON document contains routes,
+ * booleans and token counts only: never credentials and never transcript content.
  */
 export class AdvisorSelectionStore {
   private readonly store: FilePreferencesStore<AdvisorDocument>
-  constructor(private readonly defaults: () => AdvisorDefaults, filePath?: string) {
+  /** Usage writes queue here: they share one conversation total. */
+  private pendingUsage: Promise<unknown> = Promise.resolve()
+  constructor(
+    private readonly defaults: () => AdvisorDefaults,
+    filePath?: string,
+    private readonly lineage?: AdvisorLineage,
+  ) {
     this.store = new FilePreferencesStore(validateDocument, filePath ?? path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-advisor.json'))
   }
 
@@ -68,24 +98,44 @@ export class AdvisorSelectionStore {
     return { enabled: saved.enabled ?? fallback.enabled, route: saved.route ?? fallback.selection }
   }
 
-  async state(sessionId: string): Promise<AdvisorStateDto> {
+  /**
+   * The effective state for one session: its own choice first, then each
+   * ancestor's, field by field, and finally the user-level default.
+   * @param sessionId - the session whose seats are being read.
+   * @param header - that session's own header when the caller already holds it.
+   */
+  async state(sessionId: string, header?: AdvisorSessionHeader): Promise<AdvisorStateDto> {
     await this.store.hydrate()
     const fallback = this.defaults()
     const userDefault = this.base(fallback)
-    const saved = this.store.get().sessions[sessionId]
+    const saved = this.store.get().sessions
+    const chain = this.chain(sessionId, header)
+    // Nearest explicit choice wins, one field at a time: a session that turned
+    // only the switch on still takes its advisor model from its parent.
+    let enabled: boolean | undefined
+    let route: AdvisorRoute | undefined
+    for (const id of chain) {
+      const entry = saved[id]
+      if (entry === undefined) continue
+      if (enabled === undefined) enabled = entry.enabled
+      if (route === undefined) route = entry.route
+      if (enabled !== undefined && route !== undefined) break
+    }
     return {
       sessionId,
-      enabled: saved?.enabled ?? userDefault.enabled,
-      selection: saved?.route ?? userDefault.route,
+      enabled: enabled ?? userDefault.enabled,
+      selection: route ?? userDefault.route,
       defaultEnabled: userDefault.enabled,
       defaultSelection: userDefault.route,
-      inherited: saved?.enabled === undefined && saved?.route === undefined,
+      inherited: enabled === undefined && route === undefined,
       limits: {
         maxTokens: fallback.maxTokens, timeoutMs: fallback.timeoutMs,
         maxRetries: fallback.maxRetries, contextTokenBudget: fallback.contextTokenBudget,
         sessionTokenBudget: fallback.sessionTokenBudget,
       },
-      usage: saved?.usage ?? { ...ZERO_USAGE },
+      // One budget per conversation: a delegated session reports the spend of the
+      // conversation it belongs to, so a fan-out cannot multiply the allowance.
+      usage: saved[chain[chain.length - 1]!]?.usage ?? { ...ZERO_USAGE },
     }
   }
 
@@ -124,21 +174,69 @@ export class AdvisorSelectionStore {
     await this.store.update({ defaults })
   }
 
-  /** Add one consultation's spend and return the new running total. */
-  async addUsage(sessionId: string, usage: AdvisorUsage): Promise<AdvisorUsage> {
-    const state = await this.state(sessionId)
-    const merged: AdvisorUsage = {
-      inputTokens: state.usage.inputTokens + usage.inputTokens,
-      outputTokens: state.usage.outputTokens + usage.outputTokens,
-      cacheReadTokens: state.usage.cacheReadTokens + usage.cacheReadTokens,
-      cacheWriteTokens: state.usage.cacheWriteTokens + usage.cacheWriteTokens,
-      calls: state.usage.calls + usage.calls,
-    }
+  /**
+   * Add one consultation's spend and return the conversation's new running total.
+   * The spend lands on the lineage root whichever member of the tree consulted.
+   */
+  async addUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader): Promise<AdvisorUsage> {
+    // Siblings can consult at the same instant, and the total they share is a
+    // read-modify-write: queue it so one consultation cannot overwrite another.
+    const operation = this.pendingUsage.then(() => this.recordUsage(sessionId, usage, header))
+    this.pendingUsage = operation.then(() => undefined, () => undefined)
+    return operation
+  }
+
+  private async recordUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader): Promise<AdvisorUsage> {
+    const state = await this.state(sessionId, header)
+    const chain = this.chain(sessionId, header)
+    const budgetSessionId = chain[chain.length - 1]!
     const sessions = { ...this.store.get().sessions }
-    const previous: SessionDocument = sessions[sessionId] ?? { usage: { ...ZERO_USAGE }, updatedAt: 0 }
-    sessions[sessionId] = { ...previous, usage: merged, updatedAt: Date.now() }
+    // Spend saved on a delegated session before this lineage walk existed still
+    // belongs to the conversation: fold it in once and zero that record.
+    const own = budgetSessionId === sessionId ? undefined : sessions[sessionId]?.usage
+    const folded = own !== undefined && spentTokens(own) > 0 ? own : undefined
+    const merged: AdvisorUsage = {
+      inputTokens: state.usage.inputTokens + (folded?.inputTokens ?? 0) + usage.inputTokens,
+      outputTokens: state.usage.outputTokens + (folded?.outputTokens ?? 0) + usage.outputTokens,
+      cacheReadTokens: state.usage.cacheReadTokens + (folded?.cacheReadTokens ?? 0) + usage.cacheReadTokens,
+      cacheWriteTokens: state.usage.cacheWriteTokens + (folded?.cacheWriteTokens ?? 0) + usage.cacheWriteTokens,
+      calls: state.usage.calls + (folded?.calls ?? 0) + usage.calls,
+    }
+    if (folded !== undefined) {
+      sessions[sessionId] = { ...sessions[sessionId]!, usage: { ...ZERO_USAGE }, updatedAt: Date.now() }
+    }
+    const previous: SessionDocument = sessions[budgetSessionId] ?? { usage: { ...ZERO_USAGE }, updatedAt: 0 }
+    sessions[budgetSessionId] = { ...previous, usage: merged, updatedAt: Date.now() }
     await this.commit(sessions)
     return merged
+  }
+
+  /**
+   * This session's id followed by each resolvable ancestor. The caller-supplied
+   * header seeds the walk, so a delegated session still reaches its parent when
+   * the registry no longer holds that session.
+   */
+  private chain(sessionId: string, header?: AdvisorSessionHeader): string[] {
+    const chain = [sessionId]
+    const seen = new Set(chain)
+    let resolved = header ?? this.headerOf(sessionId)
+    for (let depth = 0; depth < LINEAGE_DEPTH_LIMIT; depth += 1) {
+      const parent = stringOf(resolved?.parentSession)
+      if (parent === undefined || seen.has(parent)) return chain
+      seen.add(parent)
+      chain.push(parent)
+      resolved = this.headerOf(parent)
+    }
+    return chain
+  }
+
+  private headerOf(sessionId: string): AdvisorSessionHeader | undefined {
+    try {
+      return this.lineage?.(sessionId)
+    } catch {
+      // A registry that cannot answer is a missing ancestor, never a failure.
+      return undefined
+    }
   }
 
   /** Bounded map: the 512 most recently touched sessions survive. */

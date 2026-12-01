@@ -75,6 +75,10 @@ const CATALOG = {
 }
 
 /** 目录里**报了**真实输出上限的那一行。 */
+const CATALOG_STEP_5 = {
+  data: [{ id: 'step-5' }],
+}
+
 const CATALOG_WITH_CAP = {
   data: [
     {
@@ -312,6 +316,17 @@ describe('StepCodeAdapter：wire 上的输出上限', () => {
     // 但输出上限**不**发布：这份元数据会一路走到 wire（宿主在调用方没指定时
     // 用它填请求的 maxTokens），窗口派生值放进来就是每个请求都带着一个编出来的上限。
     expect(resolved.defaultMaxTokens).toBeUndefined()
+  })
+
+  it('Step 5 正式版发布 1M 窗口、64K 输出预留与五档推理，默认 high', async () => {
+    const { adapter } = await rig({ catalog: CATALOG_STEP_5 })
+
+    const resolved = await adapter.resolveModel('step-code', 'step-5')
+
+    expect(resolved.context?.contextWindow).toBe(1_000_000)
+    expect(resolved.defaultMaxTokens).toBe(64_000)
+    expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(resolved.reasoning?.defaultEffort).toBe('high')
   })
 
   it('目录报了真实 cap 时，host 侧发布的输出预留就是那个 cap', async () => {

@@ -57,6 +57,8 @@ import {
   type AcpPromptBlock,
 } from './history.ts'
 import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
+import type { AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
+import type { AcpUpstreamCooldownStore } from './cooldown.ts'
 import {
   AUTH_REQUIRED_MESSAGE,
   ACP_AUTH_REQUIRED_CODE,
@@ -171,6 +173,10 @@ export interface AntigravityAcpAdapterOptions {
   dormantSessionLimit?: number
   /** How long one parked session may sit unused. */
   dormantSessionTimeoutMs?: number
+  /** Durable pointers for resuming across process restarts; omitted disables it. */
+  sessionState?: AcpSessionStateStore
+  /** Durable cooldown after an upstream refusal; omitted disables it. */
+  cooldown?: AcpUpstreamCooldownStore
   /** Clock seam. */
   now?(): number
 }
@@ -399,9 +405,23 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     )
   }
 
+  /**
+   * Drop every parked conversation without interrupting a live answer.
+   *
+   * Used after an account change or sign-out: the old ACP session must not be
+   * reused by the next message. In-flight turns finish but are no longer
+   * parkable, so they cannot write a fresh pointer behind the reset.
+   */
+  async forgetConversations(): Promise<void> {
+    for (const entry of [...this.dormant.values()]) await this.closeDormant(entry)
+    for (const turn of this.live.values()) turn.parkable = false
+  }
+
   /** Close every process this adapter owns. */
   async dispose(): Promise<void> {
-    for (const entry of [...this.dormant.values()]) await this.closeDormant(entry)
+    // Keep the durable pointers: a normal host restart is exactly when resume is
+    // most useful. The processes still go away with the adapter.
+    for (const entry of [...this.dormant.values()]) await this.closeDormant(entry, true)
     for (const turn of [...this.live.values()]) {
       if (this.live.get(turn.dshSessionId) === turn) this.live.delete(turn.dshSessionId)
       // A pump that is still running exits through `closeTurn`; marking the turn
@@ -434,7 +454,20 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     signal: AbortSignal,
     activity: { pulse(): void },
   ): AsyncGenerator<StreamChunk> {
-    yield* await this.run(options, signal, activity)
+    const cooldown = this.options.cooldown
+    if (cooldown !== undefined) {
+      const remaining = await cooldown.remaining().catch(() => 0)
+      if (remaining > 0) {
+        throw acpError('ACP_UPSTREAM_BLOCKED',
+          `A previous upstream refusal is cooling down for another ${Math.ceil(remaining / 1_000)}s.`)
+      }
+    }
+    try {
+      yield* await this.run(options, signal, activity)
+    } catch (error) {
+      if (isUpstreamBlocked(error)) await cooldown?.block().catch(() => undefined)
+      throw error
+    }
   }
 
   private async run(
@@ -484,14 +517,30 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // so only what the harness appended since is sent. It is used only while the
     // two transcripts still agree - see `usableDormant`.
     const dormant = auxiliary ? undefined : this.dormant.get(dshSessionId)
+    let dormantAttemptFailed = false
     if (dormant !== undefined) {
       if (this.usableDormant(dormant, options)) {
         const resumed = await this.resumeDormant(dormant, options, settings, effort, images, signal, activity)
         if (resumed !== undefined) return resumed
         // A session that could not be reconfigured or prompted has already been
         // handed back inside `resumeDormant`; the turn falls through to a cold one.
+        dormantAttemptFailed = true
       } else {
         await this.closeDormant(dormant)
+      }
+    }
+    // The process is gone or this DSH session was not parked in this host run.
+    // Ask the durable pointer next; the official server can restore the context
+    // without replaying it, which is much cheaper than rebuilding from history.
+    const persisted = auxiliary || dormantAttemptFailed
+      ? undefined
+      : await this.options.sessionState?.read(dshSessionId).catch(() => undefined)
+    if (persisted !== undefined) {
+      if (this.usablePersisted(persisted, options)) {
+        const resumed = await this.resumePersisted(persisted, dshSessionId, options, settings, effort, images, signal, activity)
+        if (resumed !== undefined) return resumed
+      } else {
+        await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
       }
     }
     return this.startTurn(dshSessionId, options, settings, images, effort, signal, activity, !auxiliary)
@@ -582,7 +631,98 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
   }
 
-  /** Continue the live turn after the harness executed its tools. */
+  /** Whether a durable pointer still describes this conversation. */
+  private usablePersisted(entry: AcpSessionRef, options: GenerateOptions): boolean {
+    if (entry.cwd !== this.cwd()) return false
+    if (entry.tools !== fingerprintTools(options.tools)) return false
+    return canContinue(options.messages, entry.covered, entry.fingerprint)
+  }
+
+  /**
+   * Reconnect to a session that outlived the process which created it.
+   *
+   * Officially this is `session/resume`: the server restores the conversation
+   * without replaying it, then the new bridge is attached and only the delta is
+   * sent. Any failure falls back to a cold session; the stale pointer is removed
+   * so the next turn does not retry a conversation the server no longer has.
+   */
+  private async resumePersisted(
+    entry: AcpSessionRef,
+    dshSessionId: string,
+    options: GenerateOptions,
+    settings: AntigravityAcpSettings,
+    effort: string | undefined,
+    images: ResolvedRequestImages,
+    signal: AbortSignal,
+    activity: { pulse(): void },
+  ): Promise<AsyncGenerator<StreamChunk> | undefined> {
+    const limit = this.options.maxActiveTurns ?? DEFAULT_MAX_ACTIVE_TURNS
+    if (this.activeTurns >= limit) return undefined
+    this.activeTurns += 1
+    const queue = new UpdateQueue()
+    const bridge = new McpBridge(options.tools ?? [])
+    const binding: SessionBinding = {}
+    let client: AcpClient | undefined
+    try {
+      const launch = await this.options.resolveLaunch()
+      client = this.spawn(launch, queue, activity, binding)
+      const descriptor = await bridge.start()
+      const init = asRecord(await client.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
+      }, signal))
+      client.noteAgentCapabilities?.(init)
+      if (client.supportsSessionResume !== true) {
+        throw new Error('The Antigravity ACP server does not advertise session resume.')
+      }
+      const result = asRecord(await client.request('session/resume', {
+        sessionId: entry.acpSessionId,
+        cwd: this.cwd(),
+        mcpServers: [descriptor],
+      }, signal))
+      const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : entry.acpSessionId
+      binding.acpSessionId = sessionId
+      await this.applyModelAndEffort(client, sessionId, options.model, effort)
+      const prompt = buildPrompt(options, images, entry.covered)
+      if ((options.tools ?? []).length > 0) {
+        prompt.blocks.unshift({ type: 'text', text: BRIDGE_ONLY_INSTRUCTION })
+      }
+      const turn: LiveTurn = {
+        dshSessionId,
+        client,
+        bridge,
+        acpSessionId: sessionId,
+        covered: prompt.coveredMessages,
+        fingerprint: prompt.fingerprint,
+        model: options.model,
+        effort,
+        queue,
+        settled: undefined,
+        surfaced: new Set(),
+        notedNative: new Set(),
+        nativeToolPolicy: settings.nativeToolPolicy,
+        startedAt: this.now(),
+        awaitingHarness: false,
+        sessionsUsed: 1,
+        tools: fingerprintTools(options.tools),
+        parkable: true,
+        closed: false,
+      }
+      this.live.set(dshSessionId, turn)
+      void this.sendPrompt(turn, prompt.blocks)
+      return this.pump(turn, signal, activity)
+    } catch {
+      this.activeTurns = Math.max(0, this.activeTurns - 1)
+      await bridge.close().catch(() => undefined)
+      await client?.dispose().catch(() => undefined)
+      await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
+      return undefined
+    }
+  }
+
+  /**
+   * Continue the live turn after the harness executed its tools. */
   private continueTurn(
     turn: LiveTurn,
     options: GenerateOptions,
@@ -691,24 +831,26 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           // DSH's permission presets, sandbox policy and durable tool records.
           //
           // ACP cannot unload those tools, so the client has two honest options and
-          // this line offers both (see `nativeToolPolicy`). The strict one fails
-          // the turn the moment one is reported. The default one records the call
-          // in the transcript and lets the turn continue, because a cancelled turn
-          // is what made a working multi-step task look like an empty answer: the
-          // model reaches for `run_command`, the client refuses, and the agent has
-          // nothing left to say.
+          // this line offers both (see `nativeToolPolicy`). The strict one rejects
+          // that call at the permission boundary and keeps the turn alive; the
+          // permissive one records the call and lets it bypass DSH permissions.
           if (type === 'tool_call' || type === 'tool_call_update') {
             const native = readNativeToolCall(update)
             if (native !== undefined) {
-              if (turn.nativeToolPolicy === 'cancel') {
-                throw acpError('ACP_NATIVE_TOOLS_UNSUPPORTED', `Tool: ${native.name}.`)
-              }
+              // Strict mode denies the call at the ACP permission boundary; it
+              // deliberately does not throw here, because killing the turn leaves
+              // the user with an interrupted answer and no tool result. A server
+              // that executes a native tool without asking for permission cannot
+              // be stopped without cancelling the turn, so the note makes that
+              // residual boundary visible instead of pretending it was blocked.
               // One note per call: an update reports the same call's progress, and
               // repeating the sentence for every status change would drown the
               // answer it is attached to.
               if (type === 'tool_call' && !turn.notedNative.has(native.callId)) {
                 turn.notedNative.add(native.callId)
-                const note = nativeToolNote(native, readNativeToolArguments(update))
+                const note = turn.nativeToolPolicy === 'cancel'
+                  ? nativeToolDeniedNote(native, readNativeToolArguments(update))
+                  : nativeToolNote(native, readNativeToolArguments(update))
                 if (textIndex === undefined) {
                   textIndex = nextIndex
                   nextIndex += 1
@@ -802,6 +944,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const answer = (): string | undefined =>
       options.find((option) => option.kind === 'allow_once')?.optionId
         ?? options.find((option) => option.kind === 'allow_always')?.optionId
+    // Prefer an explicit reject option over a bare cancellation: a rejected call
+    // lets the agent adapt and continue, while a cancelled permission often ends
+    // the whole prompt.
+    const deny = (): string | undefined =>
+      options.find((option) => option.kind === 'reject_once')?.optionId
+        ?? options.find((option) => option.kind === 'reject_always')?.optionId
     const toolCall = asRecord(params.toolCall)
     const name = typeof toolCall?.name === 'string' ? toolCall.name : ''
     // A bridge call is a DSH tool call wearing an MCP name: the harness applies its
@@ -810,7 +958,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // what decides; a request that does not name its tool keeps the strict answer.
     if (name.startsWith(`mcp_${BRIDGE_SERVER_NAME}_`)) return answer()
     const settings = await this.options.settings.read()
-    return settings.permissionPolicy === 'allow' ? answer() : undefined
+    if (settings.nativeToolPolicy === 'cancel') return deny()
+    return settings.permissionPolicy === 'allow' ? answer() : deny()
   }
 
   private spawn(
@@ -849,12 +998,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     mcpServers: BridgeDescriptor[],
     settings: AntigravityAcpSettings,
   ): Promise<string> {
-    void settings
     const init = asRecord(await client.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
     }, options.signal))
+    client.noteAgentCapabilities?.(init)
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
@@ -1112,6 +1261,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    */
   private async park(turn: LiveTurn): Promise<void> {
     turn.queue.close()
+    await this.rememberSession(turn)
     const limit = this.options.dormantSessionLimit ?? DEFAULT_DORMANT_SESSION_LIMIT
     if (limit <= 0 || !turn.client.alive) {
       await this.release(turn)
@@ -1133,7 +1283,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       timer: undefined,
     }
     const timer = setTimeout(() => {
-      void this.closeDormant(entry)
+      // Release the process but keep the durable pointer: the next message may
+      // arrive long after this host run, which is exactly what resume is for.
+      void this.closeDormant(entry, true)
     }, this.options.dormantSessionTimeoutMs ?? DEFAULT_DORMANT_SESSION_TIMEOUT_MS)
     timer.unref?.()
     entry.timer = timer
@@ -1143,23 +1295,68 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     while (this.dormant.size > limit) {
       const oldest = this.dormant.values().next().value
       if (oldest === undefined) break
-      await this.closeDormant(oldest)
+      await this.closeDormant(oldest, true)
     }
+  }
+
+  /**
+   * Remember the completed conversation for the next host process.
+   *
+   * Only a parkable turn is stored: auxiliary title/compaction requests carry a
+   * different history and must never replace the user's conversation pointer.
+   */
+  private async rememberSession(turn: LiveTurn): Promise<void> {
+    if (!turn.parkable || turn.client.supportsSessionResume !== true) return
+    await this.options.sessionState?.write(turn.dshSessionId, {
+      acpSessionId: turn.acpSessionId,
+      cwd: this.cwd(),
+      covered: turn.covered,
+      fingerprint: turn.fingerprint,
+      tools: turn.tools,
+      model: turn.model,
+      ...(turn.effort === undefined ? {} : { effort: turn.effort }),
+    }).catch(() => undefined)
   }
 
   /**
    * Drop a parked session and hand its process back to the pool.
    *
-   * The conversation itself is abandoned rather than closed with `session/close`:
-   * not every agent version this line supports answers that request, and a request
-   * that never settles would occupy one of the client's protocol slots for the
-   * life of the process. The next turn opens a fresh conversation on the same warm
+   * The conversation is closed with `session/close` when the agent advertises
+   * that capability, then its process is pooled or disposed. The optional request
+   * is bounded so an older or wedged server cannot hold a protocol slot open; the
+   * next turn opens a fresh conversation on the same warm process. `preserve` is
+   * used only by adapter shutdown, where the durable pointer must outlive this
    * process.
    */
-  private async closeDormant(entry: DormantTurn): Promise<void> {
+  private async closeDormant(entry: DormantTurn, preserve = false): Promise<void> {
     if (this.dormant.get(entry.dshSessionId) === entry) this.dormant.delete(entry.dshSessionId)
     if (entry.timer !== undefined) clearTimeout(entry.timer)
+    if (!preserve) {
+      await this.closeAcpSession(entry.client, entry.acpSessionId)
+      await this.options.sessionState?.delete(entry.dshSessionId).catch(() => undefined)
+    }
     await this.release({ client: entry.client, bridge: entry.bridge, sessionsUsed: entry.sessionsUsed })
+  }
+
+  /**
+   * Release one ACP session before its process is pooled or disposed.
+   *
+   * Official servers advertise `sessionCapabilities.close`; older ones do not,
+   * and the ACP specification forbids calling the method without that bit. The
+   * short abort keeps a wedged optional request from occupying a protocol slot.
+   */
+  private async closeAcpSession(client: AcpClient, acpSessionId: string): Promise<void> {
+    if (!client.alive || !client.supportsSessionClose) return
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), 2_000)
+    timer.unref?.()
+    try {
+      await client.request('session/close', { sessionId: acpSessionId }, abort.signal)
+    } catch {
+      // Disposal still owns the process; failure to close is not worth failing a turn.
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /**
@@ -1379,6 +1576,12 @@ function nativeToolNote(native: { name: string }, args: string): string {
   return t('antigravityAcp.nativeTool', { call })
 }
 
+/** One visible note for a native call this client will reject, without ending the turn. */
+function nativeToolDeniedNote(native: { name: string }, args: string): string {
+  const call = args === '' ? native.name : `${native.name} ${args}`
+  return t('antigravityAcp.nativeToolDenied', { call })
+}
+
 /**
  * The raw argument text one native call was reported with.
  *
@@ -1537,6 +1740,12 @@ function ownsSession(binding: SessionBinding, sessionId: string): boolean {
   if (sessionId === '') return true
   if (binding.acpSessionId === undefined) return false
   return sessionId === binding.acpSessionId
+}
+
+function isUpstreamBlocked(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && (error as { code?: unknown }).code === 'ACP_UPSTREAM_BLOCKED'
 }
 
 function asLlmError(error: unknown): LlmError {

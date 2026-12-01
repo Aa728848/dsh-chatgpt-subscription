@@ -113,6 +113,48 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   }),
   // OpenCode documents session-based prompt-cache routing, but no local TTL or prewarm contract.
   'opencode-go': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  // Copilot caches prompts server-side; it publishes no local TTL, prewarm or hint contract.
+  copilot: policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  // Ark plans cache automatically and publish no TTL; 5m only drives the local warmup
+  // heuristic and the composer hint, matching the adapter's ASSUMED_CACHE_TTL_MS.
+  'volcengine-ark': policy({
+    mode: 'automatic', scope: 'unknown', ttlMs: 5 * MINUTE_MS,
+    staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
+    affinity: false, waitWarmup: false, hint: true,
+  }),
+  // Qianfan Token Plan publishes no cache TTL; 5m drives the local warmup heuristic and the
+  // composer hint only, matching the adapter's ASSUMED_CACHE_TTL_MS.
+  'qianfan-token-plan': policy({
+    mode: 'automatic', scope: 'unknown', ttlMs: 5 * MINUTE_MS,
+    staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
+    affinity: false, waitWarmup: false, hint: true,
+  }),
+  // LongCat: same shape as Qianfan, for the same reason.
+  longcat: policy({
+    mode: 'automatic', scope: 'unknown', ttlMs: 5 * MINUTE_MS,
+    staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
+    affinity: false, waitWarmup: false, hint: true,
+  }),
+  // Xiaomi MiMo, Tencent TokenHub, Alibaba Token Plan and OpenCode Zen publish no local
+  // cache TTL, prewarm or hint contract, so only the automatic mode and a static prefix are
+  // claimed here.
+  'xiaomi-mimo': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  'tencent-tokenhub': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  'alibaba-token-plan': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  'opencode-zen': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
+  // Grok: xAI caches identical prefixes automatically and recommends a stable conversation id
+  // (`x-grok-conv-id`) for server affinity. No TTL or write API is documented.
+  grok: policy({
+    mode: 'automatic', scope: 'account', ttlMs: 5 * MINUTE_MS,
+    staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
+    affinity: true, waitWarmup: false, hint: true,
+  }),
+  // Sub2API documents a stable prompt_cache_key and X-Session-Affinity header, but
+  // no client-side TTL or warmup contract. Keep the account-scoped prefix and
+  // affinity; leave TTL/warmup/hint off rather than inventing them.
+  sub2api: policy({
+    ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
+  }),
 })
 
 const OVERRIDE_KEYS = new Set([

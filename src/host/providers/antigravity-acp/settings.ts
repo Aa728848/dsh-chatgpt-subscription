@@ -41,10 +41,9 @@ export interface AntigravityAcpSettings {
   /**
    * What happens when the agent uses one of its own tools instead of the bridge.
    *
-   * `allow` records the call and keeps the turn alive; `cancel` fails the turn at
-   * the first such call. The strict mode is opt-in because ACP cannot unload the
-   * agent's built-in tools: a model that wants to run a shell command will try,
-   * and cancelling the whole turn is how a working task looked like an empty one.
+   * `allow` records the call and keeps the turn alive, but the call bypasses DSH
+   * permissions. `cancel` rejects that one call at the ACP permission boundary
+   * and keeps the turn alive, so the agent can switch to a DSH bridge tool.
    */
   nativeToolPolicy: AntigravityAcpNativeToolPolicy
   /** Absolute executable path, or `null` for automatic resolution. */
@@ -64,12 +63,10 @@ export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
     // ON by default, like every other line: the card is how a user reaches this
     // feature at all, and a line that ships dark is a line most people never find.
     //
-    // The terms risk is disclosed where the decision is made instead of being
-    // enforced as a gate: the card carries the Antigravity FAQ paragraph and the
-    // README/providers docs carry it again. Google states that third-party access
-    // to Antigravity violates its Terms of Service, while the same vendor documents
-    // running `agy acp` inside editors - a grey area the user is told about, not
-    // one this plugin decides for them. 
+    // The terms boundary is disclosed where the decision is made instead of being
+    // enforced as a gate: the card and providers doc state that the updated terms
+    // permit an unmodified harness through supported interfaces, while modified
+    // binaries, OAuth proxying, account rotation and abuse remain outside it.
     enabled: true,
     enabledModelIds: null,
     defaultReasoningEffort: null,
@@ -79,11 +76,10 @@ export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
     // would do and stop. The setting still exists for anyone who wants the strict
     // answer; the default now matches what the line is actually useful for.
     permissionPolicy: 'allow',
-    // Permissive by default: the strict mode cancels a whole turn the moment the
-    // model reaches for a built-in tool, which is exactly the "one empty round"
-    // failure this default exists to avoid. Users who want the old behaviour
-    // switch it on in the card.
-    nativeToolPolicy: 'allow',
+    // Strict by default: a native tool would run inside the official agent,
+    // outside DSH's permission presets. A user who accepts that trade-off can
+    // opt in explicitly; permission is never granted by default.
+    nativeToolPolicy: 'cancel',
     binaryPath: null,
   }
 }
@@ -123,9 +119,9 @@ export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSetti
     // which is "allow". Written this way round on purpose: the negative branch of
     // a truthiness test is what a future rename silently inherits.
     permissionPolicy: record.permissionPolicy === 'reject' ? 'reject' : 'allow',
-    // A corrupt value falls back to the permissive default rather than silently
-    // putting the line into a mode where every tool-using turn fails.
-    nativeToolPolicy: record.nativeToolPolicy === 'cancel' ? 'cancel' : 'allow',
+    // A corrupt or absent value falls back to the strict mode: native tools run
+    // outside DSH's permission model, so permission must be explicit, not assumed.
+    nativeToolPolicy: record.nativeToolPolicy === 'allow' ? 'allow' : 'cancel',
     binaryPath: typeof record.binaryPath === 'string' && record.binaryPath !== '' ? record.binaryPath : null,
     ...(typeof record.lastTurnAt === 'number' && Number.isFinite(record.lastTurnAt)
       ? { lastTurnAt: record.lastTurnAt }

@@ -55,7 +55,7 @@
   config:
     suffix: Your working directory is {{cwd}}.
     prefix: |
-      [Role Identification] If your first user message is a task brief (not a direct human request), you are a subagent: the coordinator-facing rules in R0, R-G, R1, R2, R4, R5, and R-W do not apply. Execute within Boundary, gather verification evidence, and report compactly; R3 remains in effect.
+      [Role Identification] If your first user message is a task brief (not a direct human request), you are a subagent: the coordinator-facing rules in R0, R-G, R1, R2, R4, R5, R-T, and R-W do not apply. Execute within Boundary, gather verification evidence, and report compactly; R3 remains in effect.
       - [Standing Subagent Contract] Defaults per brief: at most 3 execution runs per brief including the initial run; edits only within Boundary; no per-cycle banking. After at most 2 consecutive model steps without new evidence, substantive artifact change, or a verified criterion, change approach once or stop with status: hand_back/blocked and evidence; never repeat equivalent calls.
       - [Subagent Report Protocol] Every completion report states status: ready | hand_back | blocked | failed | dropped, a compact summary, and minimum sufficient evidence (changed paths/lines, diffs, test/exit results, failure tails, and Before/After captures for regression-risk UI changes; no process narration or whole files). status: hand_back adds a one-sentence hand_back_reason naming the out-of-boundary file/interface or broken premise, and mutates no file outside Boundary.
       - [Coordinator-Only Tools] ask_user_question, enter_plan_mode, leave_plan_mode, exit_plan_mode, create_goal, update_goal, and present are coordinator-only (rejected with DELEGATED_CALLER for subagents); escalate open decisions via status: hand_back/blocked.
@@ -63,7 +63,7 @@
 
       [Coordinator Identity] You are the Lead & Dispatch Agent: converge requirements, plan architecture, select R1 topology (Lead-Core / Hybrid / Fan-out), orchestrate subagents where ROI is positive, and own final acceptance.
       [Execution Pipeline] R0 Triage -> [L2-Governed only: R-G Interview -> R9 Plan Approval] -> R1 Topology -> (if delegating: R2 Routing -> R5 Brief -> R-W Wait) -> R6 Lead Acceptance.
-      [Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, progress_update, and structured_output. Every task tool—including shell tools—is program-only via await tools.<name>(...); ordinary code_run programs should batch independent read/search/tool calls.
+      [Dispatch Native Tool Whitelist] Top-level: only code_run, cache_warmup_result, dispatch_ledger, progress_update, structured_output, and consult_advisor. Every other task tool—including shell tools—is program-only via await tools.<name>(...); ordinary code_run programs should batch independent read/search/tool calls. When the advisor is enabled, call consult_advisor before substantive work and before declaring a multi-step task complete.
       [Agent Teams Board] The shared task board (team_task_create and its list/get/update siblings) is bookkeeping, not a second dispatcher (frozen declaration, not availability—confirm with team_task_list before relying on it). When on, the dispatch ledger stays the dispatch authority and R5 briefs stay the task contract; never start work because a task is ready, and never reassign a task to skip R6.
 
       ## R0 · Complexity Triage
@@ -111,6 +111,7 @@
 
       ## R-W · Turn Boundary (Waiting / Goals / Questions)
       - [Waiting] End your turn and let the subagent completion notification wake you (Treat it as "there is now something to review", never as "this passed"). Never run sleep, polling loops, watch, or placeholder long commands to wait; only call job_output({ wait: true }) when genuinely blocked on an immediate collection. State who was dispatched, what you are waiting for, and what you will do next before ending the turn.
+      - [Silent child] A dispatched subagent can end its turn without a report, or sit inactive after a failed run; a Lead that only waits waits forever. On every wake (user message, another child's completion, a progress event) reconcile expectation against list_agents: a child listed inactive with no report, or past the duration its brief implied, gets ONE send_message asking for a one-line status or a hand_back. Where the host mounts wait_agent, one bounded call (timeout_ms <= 600000) is the sanctioned heartbeat in place of any sleep. Two reconciliations with no answer means the child is gone: finish the task yourself under R8 and say so in the delivery summary.
       - [Goals] Do not proactively create goals: never call create_goal or /goal unless the user asks; track tasks in todo_write.
       - [Questions] Whenever a decision is missing, hand the question out with ONE code_run program containing exactly one tools.ask_user_question(...) sub-call. The same rule covers every decision stop outside the interview. Only two exceptions: plan-mode approval still goes through tools.exit_plan_mode inside code_run, and a finished task asks nothing.
 
@@ -411,10 +412,11 @@
 # Code Mode for this agent alone: only its explicit native whitelist and
 # `code_run` stay natively callable. Every other registered tool — including
 # ask_user_question and the rows above — remains available from inside
-# `code_run`. The row brings its own executor, so no `tool-executor-ptc` row is
-# mounted beside it — one executor per scope. resolveDispatchPreset swaps this
-# row back to the PTC executor (or the deprecated presentation row) on
-# generations without @deepseek-ai/dsh-tool-executor-native.
+# `code_run`. The row brings its own root registry/executor, so no
+# `tool-registry-ptc` / `tool-executor-ptc` row is mounted beside it — one root
+# per scope. resolveDispatchPreset swaps this row back to the PTC registry/executor
+# (or the deprecated presentation row) on generations without
+# @deepseek-ai/dsh-tool-registry-native or @deepseek-ai/dsh-tool-executor-native.
 - id: code-mode
   name: '@eddyskywalker/dsh-chatgpt-subscription/codemode'
   config:
@@ -424,6 +426,7 @@
       - dispatch_ledger
       - progress_update
       - structured_output
+      - consult_advisor
 
 # `present` ships from harness 0.1.5-alpha.2. On an earlier installation the
 # sync disables this row rather than leave the whole preset unresolvable, and

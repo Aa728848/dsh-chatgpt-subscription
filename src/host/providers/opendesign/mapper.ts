@@ -88,8 +88,14 @@ function flattenText(blocks: readonly CompatContentBlock[] | undefined): string 
   return (blocks ?? []).filter((block) => block.type === 'text').map((block) => block.text).join('')
 }
 
-/** Convert one assistant message, keeping tool calls and reasoning. */
-function serializeAssistant(message: Message): OpenDesignWireMessage {
+/**
+ * Convert one assistant message, keeping tool calls and reasoning.
+ *
+ * The gateway streams reasoning as `reasoning`, but DeepSeek replays it only
+ * when the same text arrives as `reasoning_content` (upstream #9618). Echoing
+ * the observed field therefore loses the plan after every tool call.
+ */
+function serializeAssistant(message: Message, reasoningField: string): OpenDesignWireMessage {
   const content = message.content ?? []
   const text = flattenText(content)
   const reasoning = content.filter((block) => block.type === 'reasoning').map((block) => block.text).join('')
@@ -101,7 +107,7 @@ function serializeAssistant(message: Message): OpenDesignWireMessage {
   return {
     role: 'assistant',
     content: text,
-    ...(reasoning.length > 0 ? { [openDesignReasoningDialect.outboundKey()]: reasoning } : {}),
+    ...(reasoning.length > 0 ? { [reasoningField]: reasoning } : {}),
     ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
   }
 }
@@ -200,7 +206,11 @@ function removalNotice(names: readonly string[]): string {
  * chat request, so it is dropped too; a pure tool-result message never took that
  * path, because its answers travel as `tool` messages.
  */
-export function serializeMessages(messages: readonly Message[], images: ResolvedRequestImages): OpenDesignWireMessage[] {
+export function serializeMessages(
+  messages: readonly Message[],
+  images: ResolvedRequestImages,
+  reasoningField: string = openDesignReasoningDialect.outboundKey(),
+): OpenDesignWireMessage[] {
   const wire: OpenDesignWireMessage[] = []
   let pendingToolImages: Array<Record<string, unknown>> = []
   /** Call ids of the most recent assistant tool_calls still awaiting an answer. */
@@ -263,7 +273,7 @@ export function serializeMessages(messages: readonly Message[], images: Resolved
       // A turn boundary. Anything still held belongs before the new turn, and an
       // unanswered group from the previous turn can no longer be answered.
       flushDeferred()
-      wire.push(serializeAssistant(message))
+      wire.push(serializeAssistant(message, reasoningField))
       awaiting = (message.content ?? []).filter((block) => block.type === 'tool-call').map((block) => block.id)
       continue
     }
@@ -379,7 +389,11 @@ export function buildOpenDesignBody(
 ): OpenDesignWireBody {
   const messages: OpenDesignWireMessage[] = []
   if (options.system !== undefined && options.system !== '') messages.push({ role: 'system', content: options.system })
-  messages.push(...serializeMessages(options.messages, images))
+  // DeepSeek's documented replay field is `reasoning_content`, even though
+  // this gateway streams the text as `reasoning` (#9618). Other model families
+  // keep the dialect they actually were observed speaking.
+  const reasoningField = isDeepSeekModel(options.model) ? 'reasoning_content' : openDesignReasoningDialect.outboundKey()
+  messages.push(...serializeMessages(options.messages, images, reasoningField))
   const tools = (options.tools ?? []).map((tool) => ({
     type: 'function' as const,
     function: { name: tool.name, description: tool.description, parameters: openDesignToolParameters(tool.parameters) },

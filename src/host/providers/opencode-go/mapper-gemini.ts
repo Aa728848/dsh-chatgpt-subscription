@@ -8,7 +8,10 @@ import { relayOneArgsText, relayOneInstructionText, relayOneLeadingInstructionEn
 import { formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
 import type { OpenCodeGoModelEntry } from './model-catalog.ts'
 import type { OpenCodeGoSettings } from './token-store.ts'
-import { isOpenCodeGoRecord, openCodeGoFinishMetadata, openCodeGoImageParts, openCodeGoNumber, openCodeGoString, readOpenCodeGoUsageMetadata, type OpenCodeGoUsageMetadata } from './native-shared.ts'
+import { isOpenCodeGoRecord, openCodeGoFinishMetadata, openCodeGoImageParts, openCodeGoNumber, openCodeGoReplayBlocks, openCodeGoString, readOpenCodeGoUsageMetadata, type OpenCodeGoUsageMetadata } from './native-shared.ts'
+
+/** Google accepts this placeholder when a historical function call has no captured signature. */
+const GEMINI_SKIP_THOUGHT_SIGNATURE = 'skip_thought_signature_validator'
 
 export function buildOpenCodeGoGeminiRequest(options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeGoModelEntry, _settings: OpenCodeGoSettings): Record<string, unknown> {
   const contents: Record<string, unknown>[] = []
@@ -38,12 +41,18 @@ export function buildOpenCodeGoGeminiRequest(options: GenerateOptions, images: R
       else parts.push({ inline_data: { mime_type: image.mediaType, data: image.data } })
     }
     if (message.role === 'assistant') {
-      for (const block of message.content) {
+      const replayBlocks = openCodeGoReplayBlocks(message)
+      for (const [blockIndex, block] of message.content.entries()) {
         if (block.type !== 'tool-call') continue
         const id = String(block.id)
         knownCalls.set(id, block.name)
         const args = relayOneSafeJson(relayOneArgsText(block.arguments))
-        parts.push({ functionCall: { name: block.name, args: isOpenCodeGoRecord(args) ? args : {} } })
+        const replay = replayBlocks?.[blockIndex]
+        const captured = isOpenCodeGoRecord(replay) ? openCodeGoString(replay.thoughtSignature) : undefined
+        parts.push({
+          functionCall: { name: block.name, args: isOpenCodeGoRecord(args) ? args : {} },
+          thoughtSignature: captured === undefined || captured === '' ? GEMINI_SKIP_THOUGHT_SIGNATURE : captured,
+        })
       }
     }
     if (parts.length > 0) contents.push({ role: message.role === 'assistant' ? 'model' : 'user', parts })
@@ -77,6 +86,8 @@ function usage(raw: unknown): TokenUsage | null {
 
 interface GeminiState {
   chunks: StreamChunk[]
+  /** Adapter-private replay metadata, one entry per emitted block in stream order. */
+  replayBlocks: Record<string, unknown>[]
   index: number
   toolCalls: number
   candidates: number
@@ -84,7 +95,7 @@ interface GeminiState {
   metadata: OpenCodeGoUsageMetadata | null
   tokenUsage: TokenUsage | null
 }
-function createGeminiState(): GeminiState { return { chunks: [], index: 0, toolCalls: 0, candidates: 0, metadata: null, tokenUsage: null } }
+function createGeminiState(): GeminiState { return { chunks: [], replayBlocks: [], index: 0, toolCalls: 0, candidates: 0, metadata: null, tokenUsage: null } }
 
 function consumeGeminiPayload(state: GeminiState, payload: unknown): void {
   if (!isOpenCodeGoRecord(payload)) throw new LlmError('OpenCode Go returned an invalid Gemini response.', 'PROTOCOL_ERROR')
@@ -107,6 +118,7 @@ function consumeGeminiPayload(state: GeminiState, payload: unknown): void {
         state.chunks.push({ type: 'block-start', index: state.index, blockType: reasoning ? 'reasoning' : 'text' })
         state.chunks.push({ type: reasoning ? 'reasoning-delta' : 'text-delta', index: state.index, text } as StreamChunk)
         state.chunks.push({ type: 'block-end', index: state.index, block: { type: reasoning ? 'reasoning' : 'text', text } })
+        state.replayBlocks.push({ type: reasoning ? 'reasoning' : 'text' })
         state.index += 1
       }
       const call = isOpenCodeGoRecord(part.functionCall) ? part.functionCall : undefined
@@ -118,6 +130,8 @@ function consumeGeminiPayload(state: GeminiState, payload: unknown): void {
         state.chunks.push({ type: 'block-start', index: state.index, blockType: 'tool-call' })
         state.chunks.push({ type: 'tool-call-delta', index: state.index, id: toToolCallId(id), name, argumentsDelta: args })
         state.chunks.push({ type: 'block-end', index: state.index, block: { type: 'tool-call', id: toToolCallId(id), name, arguments: args } })
+        const signature = openCodeGoString(part.thoughtSignature)
+        state.replayBlocks.push({ type: 'tool-call', ...(signature === undefined || signature === '' ? {} : { thoughtSignature: signature }) })
         state.index += 1
         state.toolCalls += 1
       }
@@ -132,7 +146,8 @@ function finishGemini(state: GeminiState): StreamChunk[] {
   const reason = state.finishReason === 'MAX_TOKENS' ? { kind: 'max-tokens' as const }
     : state.finishReason !== undefined && state.finishReason !== 'STOP' ? { kind: 'error' as const, failure: { message: 'OpenCode Go Gemini stopped with ' + state.finishReason + '.', code: 'PROVIDER_ERROR' } }
       : state.toolCalls > 0 ? { kind: 'tool-calls' as const } : { kind: 'stop' as const }
-  return openCodeGoFinishMetadata([...chunks, { type: 'finish', reason, replayState: { response: {} } }], 'generate-content', state.metadata)
+  const replayState = state.toolCalls > 0 ? { response: {}, blocks: state.replayBlocks } : { response: {} }
+  return openCodeGoFinishMetadata([...chunks, { type: 'finish', reason, replayState }], 'generate-content', state.metadata)
 }
 
 export async function readOpenCodeGoGeminiResponse(response: Response): Promise<{ chunks: StreamChunk[]; metadata: OpenCodeGoUsageMetadata | null }> {

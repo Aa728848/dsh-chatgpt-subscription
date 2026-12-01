@@ -119,9 +119,9 @@ export type AntigravityAcpPermissionPolicy = 'reject' | 'allow'
  * What happens when the agent uses one of its *own* tools instead of the bridge.
  *
  * ACP has no way to unload the agent's built-in tools, so a model that decides to
- * run `run_command` will do so whatever this client says. `allow` (the default)
- * records the call in the transcript and lets the turn continue; `cancel` keeps
- * the older, stricter behaviour of failing the whole turn at the first such call.
+ * run `run_command` will do so whatever this client says. `cancel` (the default)
+ * rejects that call at the permission boundary and lets the turn continue;
+ * `allow` records the call in the transcript and lets it bypass DSH permissions.
  */
 export type AntigravityAcpNativeToolPolicy = 'allow' | 'cancel'
 

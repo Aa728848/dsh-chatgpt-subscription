@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  CLAUDE_API_DEFAULT_BASE_URL,
   CLAUDE_API_PROVIDER_ID,
   normalizeClaudeApiBaseUrl,
   type ClaudeApiAccountSummaryDto,
@@ -19,12 +20,16 @@ export interface ClaudeApiSectionProps {
   onModelChange?: () => void
 }
 
-const FOLLOW_UP_READ_DELAYS_MS = [400, 1600]
+// The host answers an account save or catalog refresh with the current table and
+// refreshes the real catalog in the background while the regular poll is 60 s apart.
+const FOLLOW_UP_READ_DELAYS_MS = [2_000, 6_000] as const
 function isStatus(value: unknown): value is ClaudeApiStatusDto {
-  return typeof value === 'object' && value !== null && (value as { providerId?: unknown }).providerId === CLAUDE_API_PROVIDER_ID
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as { providerId?: unknown; models?: unknown }
+  return record.providerId === CLAUDE_API_PROVIDER_ID && Array.isArray(record.models)
 }
 
-export function useClaudeApiSection({ onModelChange }: ClaudeApiSectionProps) {
+export function useClaudeApiSection({ onModelChange }: ClaudeApiSectionProps = {}) {
   const [status, setStatus] = useState<ClaudeApiStatusDto | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
@@ -106,7 +111,7 @@ export function useClaudeApiSection({ onModelChange }: ClaudeApiSectionProps) {
   }, [adopt, change, onModelChange])
   const openAddAccount = useCallback(() => {
     setAccountFormOpen(true); setEditingAccountId(null); setAliasValue(''); setKeyValue('')
-    setEndpointDraftState(status?.defaultBaseUrl ?? ''); setEndpointError(null); setConnection(null)
+    setEndpointDraftState(status?.defaultBaseUrl ?? CLAUDE_API_DEFAULT_BASE_URL); setEndpointError(null); setConnection(null)
   }, [status?.defaultBaseUrl])
   const openEditAccount = useCallback((account: ClaudeApiAccountSummaryDto) => {
     setAccountFormOpen(true); setEditingAccountId(account.id); setAliasValue(account.alias); setKeyValue('')
@@ -136,10 +141,15 @@ export function useClaudeApiSection({ onModelChange }: ClaudeApiSectionProps) {
     setBusy(action + '-' + accountId); setError(null)
     try {
       await change(() => post<unknown>(ROUTES.accounts, { action, accountId }), settle)
-      setConnection(null); onModelChange?.(); scheduleFollowUps()
+      if (action === 'delete' && editingAccountId === accountId) cancelAccountForm()
+      setConnection(null)
+      if (action === 'set-primary' || action === 'delete') {
+        onModelChange?.()
+        scheduleFollowUps()
+      }
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(null) }
-  }, [change, onModelChange, scheduleFollowUps, settle])
+  }, [cancelAccountForm, change, editingAccountId, onModelChange, scheduleFollowUps, settle])
   const setStrategy = useCallback(async (rotationStrategy: AccountRotationStrategy) => {
     setBusy('strategy'); setError(null)
     try { await change(() => post<unknown>(ROUTES.accounts, { action: 'strategy', strategy: rotationStrategy }), settle) }
