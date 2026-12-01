@@ -211,7 +211,7 @@ const KIMI_SHARED_DISCIPLINE_PARAGRAPHS = [
   '',
   'Keep context high-signal by batching multi-file inspections and returning concise structured summaries rather than raw log dumps. Reference exact file paths and symbol names so long-context sparse retrieval stays anchored.',
   '',
-  'Transition promptly from inspection to action: once you have located the target lines and verified the contract, execute the edit or deliver the final answer instead of issuing repeated read-only calls. Never emit stray terminal ANSI escape codes (`[0m`, `[1m`) in responses or tool arguments, and follow `[Open-Model State Anchor]` notices to stay on the primary goal.',
+  'Transition promptly from inspection to action: once you have located the target lines and verified the contract, execute the edit or deliver the final answer instead of issuing repeated read-only calls. Never emit stray terminal ANSI escape codes (`[0m`, `[1m`) in responses or tool arguments.',
 ] as const
 
 const KIMI_BASE_PROFILE_FIELDS = {
@@ -219,7 +219,8 @@ const KIMI_BASE_PROFILE_FIELDS = {
   prefixCacheGuard: true,
   cacheWarmup: true,
   observationHeader: true,
-  stateAnchor: true,
+  // Kimi 系列已有自己的上下文与缓存机制，不再注入共享尾部状态锚。
+  stateAnchor: false,
   anchorStepInterval: 18,
   anchorMinPeriodicTokens: 96_000,
   anchorWatermarks: Object.freeze([200_000, 400_000, 650_000]),
@@ -246,8 +247,8 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   }),
 
   // Kimi K3.1 Pro（93 层 = 69 KDA + 24 Gated DSA top-k=2048 + AttnRes，1M）：
-  // 相比 K3 升级了 Gated DSA 与跨层 AttnRes，RULER@1M / MRCR 极强；仅在高水位候选池
-  // 拥挤（≥256K）或超长自主步数（24 步 / 有未完成待办）时锚定，避免低上下文打断。
+  // 相比 K3 升级了 Gated DSA 与跨层 AttnRes，RULER@1M / MRCR 极强；该系列不注入共享状态锚，
+  // 保留画像中的周期与水位字段仅用于兼容读取。
   'kimi-k31': Object.freeze({
     ...KIMI_BASE_PROFILE_FIELDS,
     family: 'kimi-k31',

@@ -98,7 +98,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
   it('开源模型：继续、目标续跑与子代理汇报都不会顶掉原目标', async () => {
     const host = createHost()
     installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
-    const agent = agentOf('kimi-code', 'k3.1-pro', 'open-goal')
+    const agent = agentOf('opendesign', 'glm-5', 'open-goal')
     const goal = 'GOAL: 把 auth.ts 的解析器边界问题修好并补测试'
 
     expect((await anchorLines(host, agent, 1, [user('把 auth.ts 的解析器边界问题修好并补测试')])).goal).toBe(goal)
@@ -110,6 +110,20 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     const reported = await anchorLines(host, agent, 5, [agentMessage('继续，按上面的方案改')])
     expect(reported.goal).toBe(goal)
     expect(reported.anchor).not.toContain('Continue working')
+  })
+
+  it('开源模型保留最近三个目标回合并把更早目标合并到 EARLIER', async () => {
+    const host = createHost()
+    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+    const agent = agentOf('opendesign', 'glm-5', 'open-goal-history')
+
+    await anchorLines(host, agent, 1, [user('First goal')])
+    await anchorLines(host, agent, 2, [user('Second goal')])
+    await anchorLines(host, agent, 3, [user('Third goal')])
+    const fourth = await anchorLines(host, agent, 4, [user('Fourth goal')])
+
+    expect(fourth.goal).toBe('GOAL: Fourth goal')
+    expect(fourth.earlier).toBe('EARLIER (context only): Second goal | Third goal')
   })
 
   it('V4.1 Flash：目标续跑不会把用户目标挤出，子代理以任务说明为目标', async () => {

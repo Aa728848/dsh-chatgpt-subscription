@@ -363,19 +363,31 @@ export function renderStateAnchorText(input: {
   readonly activeFiles: readonly string[]
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string | undefined
+  /** 共享渲染器时覆盖锚点头部前缀。 */
+  readonly prefix?: string | undefined
+  /** 共享渲染器时显示模型标签。 */
+  readonly modelLabel?: string | undefined
+  /** 同一回合内插话合并后的 GOAL 标注。 */
+  readonly goalMerged?: boolean | undefined
+  /** 共享渲染器时覆盖默认规则行。 */
+  readonly ruleLine?: string | undefined
 }): string {
   // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
-  const header = `${DEEPSEEK_V41_FLASH_ANCHOR_PREFIX} | step=${input.step} | trigger=${input.reason}]`
-  const goalLine = input.goal.length > 0 ? `GOAL: ${input.goal}` : undefined
+  const header = `${input.prefix ?? DEEPSEEK_V41_FLASH_ANCHOR_PREFIX}${input.modelLabel === undefined ? '' : ` | model=${input.modelLabel}`} | step=${input.step} | trigger=${input.reason}]`
+  const goalLine = input.goal.length > 0 ? `${input.goalMerged === true ? 'GOAL (later parts override earlier)' : 'GOAL'}: ${input.goal}` : undefined
   const toolLabel = input.lastErrorTool ? ` (${input.lastErrorTool})` : ''
   const alertLine = input.reason === 'consecutive-errors'
     ? `ALERT: ${input.consecutiveErrors} consecutive tool failures${toolLabel}. Do NOT retry the same approach; switch to minimal verification or inspect the root definition.`
     : undefined
   const hasTasks = input.tasks !== undefined && input.tasks.length > 0
   const earlier = !hasTasks && input.earlierGoal !== undefined ? input.earlierGoal : ''
-  const ruleLine = earlier.length > 0
-    ? 'RULE: GOAL is the latest request and later parts override earlier ones; EARLIER is context only and loses on any conflict; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.'
-    : 'RULE: GOAL is the latest request and later parts override earlier ones; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.'
+  const ruleLine = input.ruleLine === undefined
+    ? (earlier.length > 0
+      ? 'RULE: GOAL is the latest request and later parts override earlier ones; EARLIER is context only and loses on any conflict; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.'
+      : 'RULE: GOAL is the latest request and later parts override earlier ones; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.')
+    : earlier.length > 0 && !input.ruleLine.includes('EARLIER')
+      ? `${input.ruleLine} EARLIER is context only and loses on any conflict.`
+      : input.ruleLine
 
   const fixed = [header, goalLine, alertLine, ruleLine].filter((line): line is string => line !== undefined)
   let remaining = MAX_ANCHOR_CHARS - fixed.reduce((sum, line) => sum + line.length + 1, 0)

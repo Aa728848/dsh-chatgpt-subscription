@@ -16,7 +16,7 @@
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/state-anchor
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import { defaultEstimateContextTokens, readSessionTaskLine, summarizeTodos } from '../deepseek-v41-flash/state-anchor.ts'
+import { defaultEstimateContextTokens, readSessionTaskLine, renderStateAnchorText, summarizeTodos } from '../deepseek-v41-flash/state-anchor.ts'
 import {
   absorbGoalMessages,
   createGoalLedger,
@@ -193,22 +193,20 @@ export function renderOpenModelStateAnchorText(input: {
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string
 }): string {
-  // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
-  const header = `${OPEN_MODEL_ANCHOR_PREFIX} | model=${input.profile.label} | step=${input.step} | trigger=${input.reason}]`
-  const lines = [header]
-  if (input.goal.length > 0) lines.push(`${input.goalMerged === true ? 'GOAL (later parts override earlier)' : 'GOAL'}: ${input.goal}`)
-  const hasTasks = input.tasks !== undefined && input.tasks.length > 0
-  if (hasTasks) lines.push(`TASKS: ${input.tasks}`)
-  if (!hasTasks && input.goal.length > 0 && input.earlierGoal !== undefined && input.earlierGoal.length > 0) {
-    lines.push(`EARLIER (context only; GOAL wins on conflict): ${input.earlierGoal}`)
-  }
-  if (input.activeFiles.length > 0) lines.push(`FILES: ${input.activeFiles.join(', ')}`)
-  if (input.reason === 'consecutive-errors') {
-    const toolLabel = input.lastErrorTool ? ` (${input.lastErrorTool})` : ''
-    lines.push(`ALERT: ${input.consecutiveErrors} consecutive tool failures${toolLabel}. Switch strategy or inspect the root definition instead of retrying unchanged.`)
-  }
-  lines.push(input.profile.anchorRuleLine)
-  return lines.join('\n')
+  return renderStateAnchorText({
+    prefix: OPEN_MODEL_ANCHOR_PREFIX,
+    modelLabel: input.profile.label,
+    goalMerged: input.goalMerged,
+    ruleLine: input.profile.anchorRuleLine,
+    step: input.step,
+    reason: input.reason,
+    goal: input.goal,
+    earlierGoal: input.earlierGoal,
+    tasks: input.tasks,
+    activeFiles: input.activeFiles,
+    consecutiveErrors: input.consecutiveErrors,
+    lastErrorTool: input.lastErrorTool,
+  })
 }
 
 function createAnchorMessage(text: string, label: string): unknown {
