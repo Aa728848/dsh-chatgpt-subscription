@@ -64,12 +64,10 @@ export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
     // ON by default, like every other line: the card is how a user reaches this
     // feature at all, and a line that ships dark is a line most people never find.
     //
-    // The terms risk is disclosed where the decision is made instead of being
-    // enforced as a gate: the card carries the Antigravity FAQ paragraph and the
-    // README/providers docs carry it again. Google states that third-party access
-    // to Antigravity violates its Terms of Service, while the same vendor documents
-    // running `agy acp` inside editors - a grey area the user is told about, not
-    // one this plugin decides for them. 
+    // The terms boundary is disclosed where the decision is made instead of being
+    // enforced as a gate: the card and providers doc state that the updated terms
+    // permit an unmodified harness through supported interfaces, while modified
+    // binaries, OAuth proxying, account rotation and abuse remain outside it.
     enabled: true,
     enabledModelIds: null,
     defaultReasoningEffort: null,

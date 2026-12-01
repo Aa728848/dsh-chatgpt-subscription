@@ -58,6 +58,8 @@ export interface AntigravityAcpRouteOptions {
   invalidateBinary?(): void
   /** Start the official sign-in. */
   login(): Promise<{ started: boolean; error?: string }>
+  /** End the official sign-in over ACP, when the server advertises it. */
+  logout(): Promise<{ ok: boolean; error?: string }>
   /** Read the auth state; `force` bypasses any cache the line keeps around it. */
   auth(options?: { force?: boolean }): Promise<AntigravityAcpStatusDto['auth']>
   /** Last completed turn's token counts. */
@@ -238,12 +240,12 @@ export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityA
           if (!isSameOriginMutation(request)) {
             return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
           }
-          // Signing out is the official CLI's own operation; this host cannot
-          // perform it and says so rather than pretending the state changed.
-          return sendJson(response, 400, {
-            ok: false,
-            error: 'Sign-out belongs to the Antigravity CLI. Run `agy` and use /logout there; this card will then show the new state.',
-          })
+          const result = await options.logout()
+          if (!result.ok) {
+            return sendJson(response, 400, { ok: false, error: result.error ?? 'Sign-out could not be completed.' })
+          }
+          options.catalog.invalidate()
+          return sendJson(response, 200, { ok: true, value: await readStatus(options, { fresh: true }) })
         }
 
         if (path === 'usage') {

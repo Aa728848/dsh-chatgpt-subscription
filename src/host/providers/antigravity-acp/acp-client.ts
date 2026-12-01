@@ -123,6 +123,8 @@ export class AcpClient {
   private closed = false
   private stderrTail = ''
   private handlers: AcpClientHandlers
+  /** Whether the last initialize result advertised `sessionCapabilities.close`. */
+  private sessionClose = false
   private readonly disposeEofGraceMs: number
   private readonly disposeGraceMs: number
   private readonly temp: AcpProcessTemp
@@ -180,6 +182,25 @@ export class AcpClient {
   /** Whether the underlying process is still running. */
   get alive(): boolean {
     return !this.closed
+  }
+
+  /**
+   * Remember the capabilities an `initialize` result advertised.
+   *
+   * ACP requires clients to check a session capability before using its method;
+   * a warm process reused across turns therefore keeps this bit alongside the
+   * connection rather than letting each turn guess from the server version.
+   *
+   * @param value - The raw `initialize` result.
+   */
+  noteAgentCapabilities(value: unknown): void {
+    const root = value as { agentCapabilities?: { sessionCapabilities?: { close?: unknown } } } | undefined
+    this.sessionClose = root?.agentCapabilities?.sessionCapabilities?.close !== undefined
+  }
+
+  /** Whether this connection may be asked to close a session explicitly. */
+  get supportsSessionClose(): boolean {
+    return this.sessionClose
   }
 
   /**

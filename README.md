@@ -44,7 +44,7 @@
 | OpenCode Zen | `opencode-zen` | 可免 Key（免费模型）；付费模型用 Key |
 | Grok | `grok` | SuperGrok / X Premium+ 订阅 OAuth / 导入 Grok Build / xAI API Key；多账号池、Responses、Imagine 图片/视频 |
 
-> 部分订阅线路与非公开接口（如 `claude-subscription`、`antigravity-acp`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更，详见[供应线路指南](docs/providers.md)。
+ > 部分订阅线路与非公开接口（如 `claude-subscription`、`aws-quick`、`workbuddy-subscription`、`qoder`）可能涉及第三方服务条款限制或上游协议变更；`antigravity-acp` 走 Google 官方 ACP，更新后的条款明确允许在受支持接口内调用未经修改的官方 harness，但仍须遵守其边界，详见[供应线路指南](docs/providers.md)。
 
 ## 主要能力
 

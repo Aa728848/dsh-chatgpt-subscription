@@ -39,6 +39,11 @@ export class AntigravityAcpApi {
     return post<{ started: boolean }>(`${API}/login/start`, {})
   }
 
+  /** End the official sign-in over ACP and return the refreshed status. */
+  logout(): Promise<AntigravityAcpStatusDto> {
+    return post<AntigravityAcpStatusDto>(`${API}/logout`, {})
+  }
+
   /** Re-read the auth state after a sign-in attempt. */
   loginStatus(): Promise<AntigravityAcpStatusDto['auth']> {
     return request<AntigravityAcpStatusDto['auth']>(`${API}/login/status`)

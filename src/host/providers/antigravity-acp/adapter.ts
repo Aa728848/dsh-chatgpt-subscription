@@ -855,6 +855,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
     }, options.signal))
+    client.noteAgentCapabilities?.(init)
     const authMethods = Array.isArray(init?.authMethods)
       ? init.authMethods
         .map((entry) => String((entry as Record<string, unknown>).id ?? ''))
@@ -1150,16 +1151,37 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /**
    * Drop a parked session and hand its process back to the pool.
    *
-   * The conversation itself is abandoned rather than closed with `session/close`:
-   * not every agent version this line supports answers that request, and a request
-   * that never settles would occupy one of the client's protocol slots for the
-   * life of the process. The next turn opens a fresh conversation on the same warm
-   * process.
+   * The conversation is closed with `session/close` when the agent advertises
+   * that capability, then its process is pooled or disposed. The optional request
+   * is bounded so an older or wedged server cannot hold a protocol slot open; the
+   * next turn opens a fresh conversation on the same warm process.
    */
   private async closeDormant(entry: DormantTurn): Promise<void> {
     if (this.dormant.get(entry.dshSessionId) === entry) this.dormant.delete(entry.dshSessionId)
     if (entry.timer !== undefined) clearTimeout(entry.timer)
+    await this.closeAcpSession(entry.client, entry.acpSessionId)
     await this.release({ client: entry.client, bridge: entry.bridge, sessionsUsed: entry.sessionsUsed })
+  }
+
+  /**
+   * Release one ACP session before its process is pooled or disposed.
+   *
+   * Official servers advertise `sessionCapabilities.close`; older ones do not,
+   * and the ACP specification forbids calling the method without that bit. The
+   * short abort keeps a wedged optional request from occupying a protocol slot.
+   */
+  private async closeAcpSession(client: AcpClient, acpSessionId: string): Promise<void> {
+    if (!client.alive || !client.supportsSessionClose) return
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), 2_000)
+    timer.unref?.()
+    try {
+      await client.request('session/close', { sessionId: acpSessionId }, abort.signal)
+    } catch {
+      // Disposal still owns the process; failure to close is not worth failing a turn.
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /**

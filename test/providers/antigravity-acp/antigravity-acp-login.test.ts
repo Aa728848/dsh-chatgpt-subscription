@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { startLogin } from '../../../src/host/providers/antigravity-acp/login.ts'
+import { logout, startLogin } from '../../../src/host/providers/antigravity-acp/login.ts'
 
 function workspace(): { dir: string; dispose(): void } {
   const dir = mkdtempSync(join(tmpdir(), 'acp-login-test-'))
@@ -36,6 +36,29 @@ const PENDING_OAUTH_SERVER = OAUTH_SERVER.replace(
   "process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n')",
   "setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n'), 2500)",
 )
+
+const LOGOUT_SERVER = [
+  "import { appendFileSync } from 'node:fs'",
+  'const log = process.argv[2]',
+  "let buffer = ''",
+  "process.stdin.on('data', (chunk) => {",
+  '  buffer += chunk.toString()',
+  '  let index',
+  "  while ((index = buffer.indexOf('\\n')) >= 0) {",
+  '    const line = buffer.slice(0, index)',
+  '    buffer = buffer.slice(index + 1)',
+  "    if (line === '') continue",
+  '    const message = JSON.parse(line)',
+  "    appendFileSync(log, JSON.stringify(message) + '\\n')",
+  "    if (message.method === 'initialize') {",
+  "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1, agentCapabilities: { auth: { logout: {} } }, authMethods: [{ id: 'oauth-personal' }] } }) + '\\n')",
+  "    } else if (message.method === 'logout') {",
+  "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n')",
+  '    }',
+  '  }',
+  '})',
+  "process.stdin.on('end', () => process.exit(0))",
+].join('\n')
 
 const TERMINAL_SERVER = [
   "import { writeFileSync } from 'node:fs'",
@@ -99,6 +122,34 @@ describe('startLogin', () => {
       expect(childEnv.temp).toContain('antigravity-acp')
       expect(childEnv.temp).not.toBe(process.env.TEMP)
       expect(existsSync(childEnv.temp)).toBe(false)
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('uses the advertised ACP logout method only when supported', async () => {
+    const space = workspace()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      const log = join(space.dir, 'requests.ndjson')
+      writeFileSync(script, LOGOUT_SERVER, 'utf8')
+      const result = await logout({ command: process.execPath, args: [script, log] })
+      expect(result).toEqual({ ok: true })
+      const requests = readFileSync(log, 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line))
+      expect(requests.map((request) => request.method)).toEqual(['initialize', 'logout'])
+    } finally {
+      space.dispose()
+    }
+  })
+
+  it('refuses ACP logout when the server does not advertise it', async () => {
+    const space = workspace()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      writeFileSync(script, OAUTH_SERVER, 'utf8')
+      const result = await logout({ command: process.execPath, args: [script, join(space.dir, 'requests.ndjson')] })
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain('does not advertise ACP sign-out')
     } finally {
       space.dispose()
     }

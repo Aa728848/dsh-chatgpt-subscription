@@ -128,6 +128,12 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
       .finally(() => setBusy(null))
   }, [reload, t])
 
+  const signOut = useCallback(() => {
+    if (typeof window !== 'undefined' && !window.confirm(t.signOutConfirm)) return
+    setLoginNotice(null)
+    void run('logout', () => API.logout())
+  }, [run, t])
+
   const saveBinaryPath = useCallback(() => {
     void run('binary', () => API.update({ binaryPath: binaryPath.trim() === '' ? null : binaryPath.trim() }))
   }, [run, binaryPath])
@@ -253,13 +259,20 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
       <div className="dsha-group">
         <div className="dsha-grouphead">
           <h3>{t.authSection}</h3>
-          <button
-            className="dsha-btn dsha-btn-primary"
-            disabled={busy !== null}
-            onClick={signIn}
-          >
-            {busy === 'login' ? t.signInStarting : auth?.authenticated === true ? t.signInAgain : t.signIn}
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {auth?.authenticated === true && (
+              <button className="dsha-btn" disabled={busy !== null} onClick={signOut}>
+                {busy === 'logout' ? t.signOutRunning : t.signOut}
+              </button>
+            )}
+            <button
+              className="dsha-btn dsha-btn-primary"
+              disabled={busy !== null}
+              onClick={signIn}
+            >
+              {busy === 'login' ? t.signInStarting : auth?.authenticated === true ? t.signInAgain : t.signIn}
+            </button>
+          </div>
         </div>
         <div className="dsha-row">
           <span className="dsha-label">{t.statusLabel}</span>

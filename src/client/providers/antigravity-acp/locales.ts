@@ -32,6 +32,9 @@ export const zh = {
   signInHintSummary: '登录是怎么完成的？',
   signInHint: '登录由 Antigravity CLI 完成；本插件不读取 Google 凭据。',
   signInHeadless: '无界面环境请在终端执行 agy acp --login，然后回到此页刷新。',
+  signOut: '退出登录',
+  signOutRunning: '正在退出…',
+  signOutConfirm: '退出 Antigravity 登录？这会让本机官方 CLI 共用的登录状态失效。',
   authDisabled: '线路已停用，未查询登录状态',
   tierLabel: '订阅档位',
   tierUnknown: '官方进程未报告',
@@ -86,7 +89,7 @@ export const zh = {
   scopeSummary: '包含系统提示拼接、会话复用条件、子代理工具集、额度与代理五项说明。',
   scopeHintSummary: '查看能力边界说明',
   scopeHint: '由官方 ACP 协议与 CLI 决定的行为边界：',
-  scopePrompt: 'ACP 没有独立的 system 提示槽位：DSH 的系统提示会作为提示首段随会话发送，官方 Agent 自身的系统提示无法移除。',
+  scopePrompt: '标准 ACP 没有独立的 system 提示槽位：本线路把 DSH 的系统提示作为提示首段发送，不修改官方 Agent 自身的系统提示。',
   scopeHistory: '正常结束后会话随进程一起停放供下次复用：下一条消息若前缀指纹与工具目录未变，只发送增量；历史被压缩或改写、工具集变化或进程死亡时才重建会话并重放带锚点的历史。',
   scopeTools: '作为主模型时工具由 DSH 执行并把关；作为子代理时子进程使用官方 Agent 自己的工具集。',
   scopeQuota: '官方服务端不公布剩余额度，因此本卡片不显示任何百分比或余额。',
@@ -96,9 +99,9 @@ export const zh = {
 
   // 条款风险：这张卡必须在自己身上说清楚，而不是只写在文档里——但一句摘要放在
   // 折叠标题上，完整段落展开可见，避免整屏被免责声明占满。
-  complianceSummary: '条款风险（点开查看）',
+  complianceSummary: '使用条款与边界（点开查看）',
   complianceNotice:
-    '⚠️ 条款风险：Google Antigravity 官方 FAQ 明确写着「使用第三方软件、工具或服务访问 Antigravity 违反其服务条款」，且「把 agy 包装进第三方编码 Agent 或应用、或自动化账号轮换，在消费者套餐下不受支持」，可能导致账号被暂停或终止。本插件运行的是 Google 官方 agy 与官方 ACP 服务器（不逆向协议、不读取凭据、单账号不轮换），但这些措施不能消除条款风险。是否继续使用请自行判断；需要零争议时请改用 Gemini Enterprise 或 Google AI Studio API Key。',
+    'Google 更新后的 Antigravity Additional Terms 明确允许通过受支持接口运行未经修改的 Antigravity harness，包括以 ACP 嵌入第三方 UI、从其他 harness 作为工具或子代理调用、CLI headless，以及 MCP、skills、rules、hooks、plugins 等受支持扩展。违规通常只暂停 Antigravity 访问并提供申诉恢复，不影响其他 Google 账号功能。本插件运行 Google 官方 agy / ACP 服务端，不逆向协议、不读取凭据、单账号不轮换；但修改官方二进制、抽取或代理 OAuth、账号轮换、绕过配额及滥用仍不在允许范围。自定义可执行文件路径时必须确保仍是官方未修改版本。',
   disabledHint: '该线路当前已停用；在上方订阅总览打开开关后才会出现在模型选择器中。',
   enabledHint: '该线路当前已启用。',
   toggleHint: '可在「订阅服务」总览页的该线路卡片上随时停用。',
@@ -136,6 +139,9 @@ export const en = {
   signInHintSummary: 'How does sign-in work?',
   signInHint: 'Antigravity CLI handles sign-in; this plugin never reads Google credentials.',
   signInHeadless: 'On a headless host run agy acp --login in a terminal, then refresh here.',
+  signOut: 'Sign out',
+  signOutRunning: 'Signing out...',
+  signOutConfirm: 'Sign out of Antigravity? This clears the sign-in shared by the official CLI on this machine.',
   authDisabled: 'Line is off - sign-in was not checked',
   tierLabel: 'Plan',
   tierUnknown: 'Not reported by the official process',
@@ -190,7 +196,7 @@ export const en = {
   scopeSummary: 'Notes on system prompt handling, session reuse, subagent tools, quota, and proxy behavior.',
   scopeHintSummary: 'Show capability notes',
   scopeHint: 'Behavior defined by the official ACP protocol and CLI:',
-  scopePrompt: "ACP has no separate system-prompt slot: the DSH system prompt travels as the head of the prompt, and the official agent's own system prompt cannot be removed.",
+  scopePrompt: "Standard ACP has no separate system-prompt slot: the DSH system prompt travels as the head of the prompt, and the official agent's own system prompt is left unchanged.",
   scopeHistory: 'After a normal finish the session parks with its process for reuse: the next message sends only the increment if the prefix fingerprint and tool catalogue are unchanged, and only a compacted or rewritten history, a changed tool set, or a dead process triggers a rebuild with an anchored replay.',
   scopeTools: "As a main model its tool calls are executed and gated by DSH; as a subagent the child runs the official agent's own tools.",
   scopeQuota: 'The official server publishes no remaining quota, so this card shows no percentage and no balance.',
@@ -198,9 +204,9 @@ export const en = {
 
   error: 'Action failed: {detail}',
 
-  complianceSummary: 'Terms risk (click to read)',
+  complianceSummary: 'Terms and boundaries (click to read)',
   complianceNotice:
-    'Terms risk: Google Antigravity\'s official FAQ states that accessing Antigravity through third-party software, tools, or services violates its Terms of Service, and that wrapping agy inside third-party coding agents or applications, or automating account rotation, is not supported under consumer plans - either can result in suspension or termination of your account. This plugin runs Google\'s own agy CLI and official ACP server (no protocol reverse-engineering, no credential access, single account, no rotation), but those measures do not remove the risk. Whether to keep using it is your decision; where a zero-controversy setup is required, use a Gemini Enterprise or Google AI Studio API key instead.',
+    'Google\'s updated Antigravity Additional Terms expressly permit running an unmodified Antigravity harness through supported interfaces, including ACP in a third-party UI, calling it as a tool or subagent from another harness, CLI headless use, and supported MCP, skills, rules, hooks and plugin extensions. Violations normally suspend Antigravity access with an appeal path and do not affect the rest of your Google account. This plugin runs the official agy / ACP server, does not reverse-engineer the protocol, does not read credentials, and uses one account without rotation. Modified binaries, OAuth extraction or proxying, account rotation, quota bypass and abuse remain outside the permitted scope. A custom executable path must still point at an unmodified official build.',
   disabledHint: 'This line is switched off. Turn it on from its card in the subscription overview to make it appear in the model picker.',
   enabledHint: 'This line is enabled.',
   toggleHint: 'You can switch it off at any time from its card in the subscription overview.',

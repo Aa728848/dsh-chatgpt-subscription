@@ -44,11 +44,22 @@ const LOGIN_STDERR_CAP = 2_000
 /** Budget for one auth probe. */
 export const AUTH_PROBE_BUDGET_MS = 30_000
 
+/** Budget for the official ACP logout request. */
+export const LOGOUT_BUDGET_MS = 15_000
+
 /** What starting a sign-in produced. */
 export interface LoginStartResult {
   /** True when a sign-in process was started. */
   started: boolean
   /** Why it could not start, when it could not. */
+  error?: string
+}
+
+/** What ending the official sign-in produced. */
+export interface LogoutResult {
+  /** True when the agent confirmed the sign-out. */
+  ok: boolean
+  /** Why it did not, when it did not. */
   error?: string
 }
 
@@ -86,6 +97,51 @@ export async function startLogin(launch: AcpLaunch): Promise<LoginStartResult> {
   } catch (error) {
     if (client !== undefined) await client.dispose().catch(() => undefined)
     return { started: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * End the official sign-in through the ACP `logout` method.
+ *
+ * The ACP specification allows this only after the agent advertises
+ * `agentCapabilities.auth.logout`; older servers simply keep the terminal
+ * instruction on the card. As with sign-in, the official process owns the
+ * credential store and performs the erase itself.
+ *
+ * @param launch - The resolved executable.
+ * @param createClient - Test seam for the ACP connection.
+ * @returns whether the agent confirmed sign-out, and why it did not.
+ */
+export async function logout(
+  launch: AcpLaunch,
+  createClient?: (launch: AcpLaunch) => AcpClient,
+): Promise<LogoutResult> {
+  let client: AcpClient | undefined
+  try {
+    client = createClient?.(launch) ?? new AcpClient({ command: launch.command, args: launch.args, cwd: process.cwd() })
+    const init = asRecord(await client.request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
+    }))
+    const capabilities = asRecord(init?.agentCapabilities)
+    const auth = asRecord(capabilities?.auth)
+    if (auth?.logout === undefined) {
+      return { ok: false, error: 'This Antigravity ACP server does not advertise ACP sign-out. Run `agy` and use /logout there.' }
+    }
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), LOGOUT_BUDGET_MS)
+    timer.unref?.()
+    try {
+      await client.request('logout', {}, abort.signal)
+      return { ok: true }
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    await client?.dispose().catch(() => undefined)
   }
 }
 

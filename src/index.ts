@@ -72,7 +72,7 @@ import { AntigravityAcpSettingsStore } from './host/providers/antigravity-acp/se
 import { AcpCatalog } from './host/providers/antigravity-acp/catalog.ts'
 import { AcpClient } from './host/providers/antigravity-acp/acp-client.ts'
 import { AcpBinaryCache, acpLaunchArgs, resolveAcpBinary } from './host/providers/antigravity-acp/binary.ts'
-import { AUTH_PROBE_BUDGET_MS, probeAuth, startLogin } from './host/providers/antigravity-acp/login.ts'
+import { AUTH_PROBE_BUDGET_MS, logout as logoutAntigravity, probeAuth, startLogin } from './host/providers/antigravity-acp/login.ts'
 import { registerAntigravityAcpRoutes } from './host/providers/antigravity-acp/routes.ts'
 import { AcpAuthCache } from './host/providers/antigravity-acp/auth-cache.ts'
 import { runDoctor } from './host/providers/antigravity-acp/doctor.ts'
@@ -1564,6 +1564,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           return started
         } catch (error) {
           return { started: false, error: error instanceof Error ? error.message : String(error) }
+        }
+      },
+      logout: async () => {
+        try {
+          const launch = await resolveAntigravityLaunch()
+          const result = await logoutAntigravity(launch)
+          if (result.ok) {
+            antigravityAcpAuth.invalidate()
+            antigravityAcpCatalog.invalidate()
+          }
+          return result
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) }
         }
       },
       auth: (options?: { force?: boolean }) => antigravityAcpAuth.read(options),
