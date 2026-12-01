@@ -65,7 +65,7 @@ export function GrokSection(props: GrokSectionProps = {}): React.JSX.Element {
           <button className="dsha-btn dsha-btn-primary" disabled={busy !== null || view.keyValue.trim() === ''} onClick={() => void view.saveKey()}>{busy === 'key' ? t.savingKey : t.saveKey}</button>
         </div>
       </details>}
-      <div className="dsha-actions">
+      <div className="dshg-account-tools">
         <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.importLogin()}>{busy === 'import' ? t.loading : t.loginImport}</button>
         <button className="dsha-btn" disabled={busy !== null || !status?.authenticated} onClick={() => void view.testConnection()}>{busy === 'connection' ? t.testingConnection : t.testConnection}</button>
       </div>
@@ -84,8 +84,16 @@ export function GrokSection(props: GrokSectionProps = {}): React.JSX.Element {
       {status?.authenticated && status.enabled === false && <p className="dsha-notice">{t.catalogDisabled}</p>}
       <div className="dsha-row"><span className="dsha-label">{t.catalogSection}</span><span className="dsha-value">{(catalog?.source === 'live' ? t.catalogLive : t.catalogBundled) + ' · ' + t.catalogCount.replace('{count}', String(catalog?.count ?? models.length))}</span></div>
       {catalog?.fetchedAt != null && <div className="dsha-row"><span className="dsha-label">{t.catalogFetchedAt.replace('{time}', '')}</span><span className="dsha-value">{new Date(catalog.fetchedAt).toLocaleString()}</span></div>}
-      {more(t.moreNotes, [t.catalogRefreshHint])}
-      <div className="dsha-actions"><a href="https://console.x.ai" target="_blank" rel="noreferrer">{t.dashboard}</a> · <a href="https://docs.x.ai/developers" target="_blank" rel="noreferrer">{t.docsLink}</a> · <a href="https://x.ai/cli" target="_blank" rel="noreferrer">{t.buildDocs}</a></div>
+      <div className="dshg-notes-row">
+        {more(t.moreNotes, [t.catalogRefreshHint])}
+        <div className="dshg-doc-links">
+          <a href="https://console.x.ai" target="_blank" rel="noreferrer">{t.dashboard}</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://docs.x.ai/developers" target="_blank" rel="noreferrer">{t.docsLink}</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://x.ai/cli" target="_blank" rel="noreferrer">{t.buildDocs}</a>
+        </div>
+      </div>
     </section>
 
     <section className="dsha-group dshg-thinking">
