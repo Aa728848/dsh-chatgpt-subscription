@@ -51,7 +51,7 @@ describe('RelayOne legacy single-key migration', () => {
     // An install that pasted one key before the pool existed sees that key as
     // the primary account, so nothing it configured has to be re-entered.
     expect(accounts).toHaveLength(1)
-    expect(accounts[0]).toMatchObject({ alias: 'RelayOne 账号 1', isPrimary: true })
+    expect(accounts[0]).toMatchObject({ alias: 'MOSBRIDGE 账号 1', isPrimary: true })
     // Reading must not persist the projection: the legacy file stays the
     // authority until the user actually changes something.
     expect(legacy.current()?.apiKey).toBe('sk-legacy')
@@ -65,7 +65,7 @@ describe('RelayOne legacy single-key migration', () => {
     const listed = await pool.listAccounts()
     // Adding a key to a migrated install must not drop the key that was already
     // there: the legacy entry becomes account 1 and the new one joins it.
-    expect(listed.map((account) => account.alias)).toEqual(['RelayOne 账号 1', '池内 Key'])
+    expect(listed.map((account) => account.alias)).toEqual(['MOSBRIDGE 账号 1', '池内 Key'])
     // The migrated key stays selected until the user switches: adding a key is
     // not a rotation, and nothing moves the active account on its own.
     expect((await pool.getEffectiveCredential()).credentials.apiKey).toBe('sk-legacy')

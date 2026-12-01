@@ -130,28 +130,28 @@ async function pollImageTask(
     const state = taskState(payload)
     if (['completed', 'complete', 'succeeded', 'success', 'done'].includes(state)) {
       const urls = imageUrlsFromTask(payload)
-      if (urls.length === 0) throw new HarnessError('RelayOne image task completed without an image URL.', 'RELAYONE_IMAGE_TASK_EMPTY')
+      if (urls.length === 0) throw new HarnessError('MOSBRIDGE image task completed without an image URL.', 'RELAYONE_IMAGE_TASK_EMPTY')
       return urls
     }
     if (['failed', 'failure', 'error', 'cancelled', 'canceled'].includes(state)) {
       const root = relayOneRecord(payload)
       const data = relayOneRecord(root?.data) ?? root
-      throw new HarnessError(relayOneSafeDetail(relayOneText(data?.error_message) ?? relayOneText(data?.error) ?? 'RelayOne image task failed.', apiKey), 'RELAYONE_IMAGE_TASK_FAILED')
+      throw new HarnessError(relayOneSafeDetail(relayOneText(data?.error_message) ?? relayOneText(data?.error) ?? 'MOSBRIDGE image task failed.', apiKey), 'RELAYONE_IMAGE_TASK_FAILED')
     }
     if (Date.now() + intervalMs > deadline) break
     await relayOneSleep(intervalMs, signal)
   }
-  throw new HarnessError('RelayOne image task did not finish before the local deadline; the task was not resubmitted.', 'RELAYONE_IMAGE_TASK_TIMEOUT')
+  throw new HarnessError('MOSBRIDGE image task did not finish before the local deadline; the task was not resubmitted.', 'RELAYONE_IMAGE_TASK_TIMEOUT')
 }
 
 export function createRelayOneImageTool(attachments: AttachmentStore, stores: RelayOneMediaStores, options: RelayOneImageToolOptions = {}) {
   const fetchFn = options.fetchFn ?? fetch
   return defineTool({
     name: RELAYONE_IMAGE_TOOL_NAME,
-    description: 'Generate or edit images through the configured RelayOne key. Use the accessible default image model or name another from the RelayOne settings. Supports PNG/JPEG/WebP reference images, URL/base64 results and asynchronous image tasks. Do not create a subagent for a bare image generation call.',
+    description: 'Generate or edit images through the configured MOSBRIDGE key. Use the accessible default image model or name another from the MOSBRIDGE settings. Supports PNG/JPEG/WebP reference images, URL/base64 results and asynchronous image tasks. Do not create a subagent for a bare image generation call.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Detailed image prompt or edit instruction.' },
-      model: { type: 'string', description: 'Optional accessible RelayOne image model; defaults to the line setting.' },
+      model: { type: 'string', description: 'Optional accessible MOSBRIDGE image model; defaults to the line setting.' },
       size: { type: 'string', description: 'Output size or aspect ratio accepted by the selected model, for example 1024x1024 or 16:9.' },
       quality: { type: 'string', description: 'Optional model-specific quality string; sent verbatim.' },
       n: { type: 'integer', description: 'Number of images, from 1 through 4. Midjourney may still return its fixed four-image grid.' },
@@ -169,15 +169,15 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
       render: (_args, value): ContentBlock[] => {
         const output = value as unknown as { prompt: string; images: GeneratedImageOutput[] }
         return [
-          { type: 'text', text: 'Generated ' + output.images.length + ' image(s) with RelayOne for: ' + output.prompt },
+          { type: 'text', text: 'Generated ' + output.images.length + ' image(s) with MOSBRIDGE for: ' + output.prompt },
           ...output.images.map(image => ({ type: 'image', attachment: image as unknown as ImageAttachmentRef } as ContentBlock)),
         ]
       },
     },
     timeoutMs: 15 * 60_000,
     isConcurrencySafe: () => true,
-    presentCall: args => ({ card: 'generic', kind: 'other', title: 'Generate image with RelayOne', rawInput: args }),
-    presentResult: (_args, result) => ({ card: 'generic', title: result.isError ? 'RelayOne image generation failed' : 'RelayOne image generated', content: result.content }),
+    presentCall: args => ({ card: 'generic', kind: 'other', title: 'Generate image with MOSBRIDGE', rawInput: args }),
+    presentResult: (_args, result) => ({ card: 'generic', title: result.isError ? 'MOSBRIDGE image generation failed' : 'MOSBRIDGE image generated', content: result.content }),
     async execute(args, exec) {
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
       if (prompt === '') throw new HarnessError('Image prompt cannot be empty.', 'RELAYONE_IMAGE_PROMPT_EMPTY')
@@ -213,7 +213,7 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
         const base64 = relayOneText(item?.b64_json)
         if (base64 !== undefined) {
           const data = new Uint8Array(Buffer.from(base64, 'base64'))
-          if (sniffImage(data) === undefined) throw new HarnessError('RelayOne returned invalid base64 image data.', 'RELAYONE_IMAGE_RESPONSE_TYPE')
+          if (sniffImage(data) === undefined) throw new HarnessError('MOSBRIDGE returned invalid base64 image data.', 'RELAYONE_IMAGE_RESPONSE_TYPE')
           rawImages.push(data)
         }
         const url = relayOneText(item?.url)
@@ -223,7 +223,7 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
         remoteUrls.push(...await pollImageTask(taskId, apiKey, fetchFn, exec.signal, options.pollIntervalMs ?? 3000, options.generationBudgetMs ?? 600_000))
       }
       for (const url of remoteUrls) rawImages.push(await fetchPublicImage(url, fetchFn, exec.signal))
-      if (rawImages.length === 0) throw new HarnessError('RelayOne returned neither image data nor an asynchronous task id.', 'RELAYONE_IMAGE_RESPONSE_EMPTY')
+      if (rawImages.length === 0) throw new HarnessError('MOSBRIDGE returned neither image data nor an asynchronous task id.', 'RELAYONE_IMAGE_RESPONSE_EMPTY')
       const maxBytes = Math.min(attachments.imageLimits.maxImageBytes, attachments.imageLimits.maxMessageImageBytes)
       const images: GeneratedImageOutput[] = []
       for (const data of rawImages) {
@@ -235,7 +235,7 @@ export function createRelayOneImageTool(attachments: AttachmentStore, stores: Re
       }
       if (exec.parent !== undefined) exec.deferContext(createUserMessage({
         content: images.map(image => ({ type: 'image', attachment: image as unknown as ImageAttachmentRef } as ContentBlock)),
-        source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: 'Generated images from RelayOne.' },
+        source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: 'Generated images from MOSBRIDGE.' },
       }))
       return { prompt, model: model.id, images }
     },

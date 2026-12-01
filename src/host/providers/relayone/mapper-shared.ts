@@ -93,7 +93,7 @@ export function relayOneImageParts(
   for (const block of content) {
     if (block.type !== 'image') continue
     if (!accepted) {
-      result.push({ unavailable: '[image omitted: the selected RelayOne model does not declare image input]' })
+      result.push({ unavailable: '[image omitted: the selected MOSBRIDGE model does not declare image input]' })
       continue
     }
     const inline = imageBlockToInline(block as unknown as Record<string, unknown>, images)

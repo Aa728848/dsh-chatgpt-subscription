@@ -175,7 +175,7 @@ export const en: Record<HostLocaleKey, string> = {
   'provider.tencent-tokenhub': 'Tencent TokenHub',
   'provider.alibaba-token-plan': 'Alibaba Token Plan',
   'provider.opencode-zen': 'OpenCode Zen',
-  'provider.relayone': 'RelayOne',
+  'provider.relayone': 'MOSBRIDGE',
   'provider.claude-api': 'Claude API',
   'provider.aws-quick': 'AWS Quick',
   'qwen.notConfigured': 'Configure a Qwen Token Plan API key in settings first.',

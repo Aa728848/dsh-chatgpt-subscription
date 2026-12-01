@@ -180,7 +180,7 @@ describe('RelayOne settings section', () => {
     mockFetch(legacy)
     await render()
     expect(container.querySelector('.dshro-account')).not.toBeNull()
-    expect(container.textContent).toContain('RelayOne')
+    expect(container.textContent).toContain('MOSBRIDGE')
   })
   it('renders a 500K override as separate metadata instead of renaming the model', async () => {
     const base = status()
@@ -211,7 +211,7 @@ describe('RelayOne settings section', () => {
     expect(style?.textContent).toContain('.dshro-model-meta')
     expect(style?.getAttribute('data-plugin-css')).toBe('@eddyskywalker/dsh-chatgpt-subscription/relayone')
   })
-  it('renders the official RelayOne artwork rather than a monogram', () => {
+  it('renders the MOSBRIDGE artwork rather than a monogram', () => {
     const markup = renderToStaticMarkup(<BrandTile id="relayone" />)
     expect(markup).toContain('data:image/svg+xml;base64,')
     expect(markup).toContain('dsh-hub-brand-image')

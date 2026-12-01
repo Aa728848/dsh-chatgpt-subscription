@@ -145,7 +145,7 @@ describe('RelayOne manual key switching', () => {
     expect(f.presented).toEqual(['sk-dead'])
     // The refusal is still recorded, so the card can explain what happened.
     const accounts = await f.pool.listAccounts()
-    expect(accounts.find(account => account.alias === 'RelayOne 账号 1')?.authStatus).toBe('invalid')
+    expect(accounts.find(account => account.alias === 'MOSBRIDGE 账号 1')?.authStatus).toBe('invalid')
   })
 
   it('serves the next request from the key the user switched to', async () => {
@@ -154,7 +154,7 @@ describe('RelayOne manual key switching', () => {
       ['sk-dead', 'sk-good'],
     )
     await expect(collect(f.adapter.stream(turn()))).rejects.toThrow()
-    const good = (await f.pool.listAccounts()).find(account => account.alias === 'RelayOne 账号 2')!
+    const good = (await f.pool.listAccounts()).find(account => account.alias === 'MOSBRIDGE 账号 2')!
     await f.pool.switchTo(good.id)
     // The route's `use` action re-scopes the catalog, because a snapshot is
     // keyed by credential. Reproduce that here so the test exercises the switch
@@ -177,7 +177,7 @@ describe('RelayOne manual key switching', () => {
     await expect(collect(f.adapter.stream(turn()))).rejects.toThrow()
     expect(f.presented).toEqual(['sk-busy'])
     const accounts = await f.pool.listAccounts()
-    const busy = accounts.find(account => account.alias === 'RelayOne 账号 1')!
+    const busy = accounts.find(account => account.alias === 'MOSBRIDGE 账号 1')!
     // The card draws the cooldown; the selection does not move by itself.
     expect(busy.cooldownUntil).toBeGreaterThan(Date.now())
     f.presented.length = 0

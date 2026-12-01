@@ -87,24 +87,24 @@ export class RelayOneQuotaReader {
           this.fetchFn(RELAYONE_TOKEN_USAGE_URL, { headers: relayOneHeaders(credentials.apiKey, false) }),
           this.fetchFn(RELAYONE_STATUS_URL, { headers: { accept: 'application/json', 'user-agent': 'dsh-chatgpt-subscription' } }),
         ])
-        if (!usageResponse.ok) throw new Error('RelayOne token usage query failed (' + usageResponse.status + ').')
+        if (!usageResponse.ok) throw new Error('MOSBRIDGE token usage query failed (' + usageResponse.status + ').')
         const usage = await usageResponse.json() as unknown
         const root = record(usage)
         const data = record(root?.data)
         if (root?.code === false || root?.success === false || data === null) {
-          throw new Error(typeof root?.message === 'string' ? root.message : 'RelayOne token usage payload is invalid.')
+          throw new Error(typeof root?.message === 'string' ? root.message : 'MOSBRIDGE token usage payload is invalid.')
         }
         const granted = finite(data.total_granted)
         const used = finite(data.total_used)
         const tokenAvailable = finite(data.total_available)
         const unlimitedToken = data.unlimited_quota === true
-        if (tokenAvailable === null && !unlimitedToken) throw new Error('RelayOne token usage omitted total_available.')
+        if (tokenAvailable === null && !unlimitedToken) throw new Error('MOSBRIDGE token usage omitted total_available.')
         const userAvailable = finite(record(data.user_quota)?.total_available)
         const unlimited = unlimitedToken && userAvailable === null
         const available = unlimited ? null : unlimitedToken
           ? userAvailable
           : Math.min(tokenAvailable ?? Number.POSITIVE_INFINITY, userAvailable ?? Number.POSITIVE_INFINITY)
-        if (available !== null && !Number.isFinite(available)) throw new Error('RelayOne returned no finite effective quota.')
+        if (available !== null && !Number.isFinite(available)) throw new Error('MOSBRIDGE returned no finite effective quota.')
         let quotaPerUnit: number | null = null
         if (statusResponse.ok) {
           const status = await statusResponse.json().catch(() => undefined) as unknown

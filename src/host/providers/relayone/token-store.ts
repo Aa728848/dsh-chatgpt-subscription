@@ -43,9 +43,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function parseRelayOneCredentials(value: unknown): RelayOneCredentials {
-  if (!isRecord(value)) throw new Error('RelayOne credential payload is invalid.')
+  if (!isRecord(value)) throw new Error('MOSBRIDGE credential payload is invalid.')
   const apiKey = typeof value.apiKey === 'string' ? value.apiKey.trim() : ''
-  if (apiKey === '') throw new Error('RelayOne credential contains no API key.')
+  if (apiKey === '') throw new Error('MOSBRIDGE credential contains no API key.')
   return {
     apiKey,
     authenticatedAt: typeof value.authenticatedAt === 'number' && Number.isFinite(value.authenticatedAt)
@@ -69,7 +69,7 @@ function createCredentialBackend(filePath: string): CredentialStore<RelayOneCred
   if (process.platform === 'win32') return new WindowsDpapiCredentialStore(filePath + '.dpapi', parseRelayOneCredentials)
   if (process.platform === 'darwin') return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseRelayOneCredentials)
   if (process.platform === 'linux') return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseRelayOneCredentials)
-  throw new Error('RelayOne credential storage is unsupported on this platform.')
+  throw new Error('MOSBRIDGE credential storage is unsupported on this platform.')
 }
 
 const operations = new Map<string, Promise<void>>()
@@ -99,7 +99,7 @@ export class RelayOneCredentialStore {
       const normalized = parseRelayOneCredentials(credentials)
       await this.backend.save(normalized)
       const restored = await this.backend.load()
-      if (!isDeepStrictEqual(restored, normalized)) throw new Error('RelayOne encrypted credential write verification failed.')
+      if (!isDeepStrictEqual(restored, normalized)) throw new Error('MOSBRIDGE encrypted credential write verification failed.')
     })
   }
   delete(): Promise<void> {
@@ -170,7 +170,7 @@ export class RelayOneSettingsStore {
       await fs.writeFile(temporary, JSON.stringify(normalized, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
       await fs.rename(temporary, this.filePath)
       const restored = parseRelayOneSettings(JSON.parse(await fs.readFile(this.filePath, 'utf8')) as unknown)
-      if (!isDeepStrictEqual(restored, normalized)) throw new Error('RelayOne settings write verification failed.')
+      if (!isDeepStrictEqual(restored, normalized)) throw new Error('MOSBRIDGE settings write verification failed.')
     } finally {
       await fs.unlink(temporary).catch(() => undefined)
     }

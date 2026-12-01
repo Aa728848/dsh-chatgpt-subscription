@@ -663,7 +663,7 @@ export function relayOneToSnapshot(
     : { summaryText: text, summaryLevel: 'normal' as const, summaryPercent: null }
   return {
     providerId: RELAYONE_PROVIDER_ID,
-    providerName: 'RelayOne',
+    providerName: 'MOSBRIDGE',
     ...summary,
     bars,
     facts,

@@ -69,7 +69,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function optionalString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key]
   if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') throw new Error('RelayOne pool account field is invalid: ' + key)
+  if (typeof value !== 'string') throw new Error('MOSBRIDGE pool account field is invalid: ' + key)
   return value
 }
 
@@ -81,7 +81,7 @@ function optionalString(record: Record<string, unknown>, key: string): string | 
  * the row is re-addable by pasting the key again.
  */
 export function parseRelayOnePoolData(value: unknown): PoolData<RelayOnePoolAccount> {
-  if (!isRecord(value)) throw new Error('RelayOne pool payload is invalid.')
+  if (!isRecord(value)) throw new Error('MOSBRIDGE pool payload is invalid.')
   const accounts: RelayOnePoolAccount[] = []
   for (const item of Array.isArray(value.accounts) ? value.accounts : []) {
     if (!isRecord(item) || typeof item.id !== 'string' || item.id === '') continue
@@ -90,7 +90,7 @@ export function parseRelayOnePoolData(value: unknown): PoolData<RelayOnePoolAcco
     if (apiKey === '') continue
     const account: RelayOnePoolAccount = {
       id: item.id,
-      alias: typeof item.alias === 'string' && item.alias.trim() !== '' ? item.alias.trim() : 'RelayOne 账号',
+      alias: typeof item.alias === 'string' && item.alias.trim() !== '' ? item.alias.trim() : 'MOSBRIDGE 账号',
       credentials: {
         apiKey,
         authenticatedAt: typeof raw?.authenticatedAt === 'number' && Number.isFinite(raw.authenticatedAt)
@@ -155,7 +155,7 @@ export class RelayOneAccountPool extends AccountPoolCore<
       keychainService: 'dsh-relayone-pool',
       parsePoolData: parseRelayOnePoolData,
       dedupeKey: relayOneAccountKey,
-      defaultAlias: (_credentials, position) => 'RelayOne 账号 ' + position,
+      defaultAlias: (_credentials, position) => 'MOSBRIDGE 账号 ' + position,
       createAccount: ({ id, alias, credentials, addedAt, isPrimary }) => ({
         id,
         alias,
@@ -166,7 +166,7 @@ export class RelayOneAccountPool extends AccountPoolCore<
       // The pool's own rotation state is the routing record; a key the upstream
       // refused stays in the pool with `authStatus` set so the card can offer a
       // replacement instead of deleting the row and losing its alias.
-      emptyMessage: '还没有配置任何 RelayOne API Key。请在设置里添加一个。',
+      emptyMessage: '还没有配置任何 MOSBRIDGE API Key。请在设置里添加一个。',
       extendSummary: (account, base) => {
         const summary: RelayOneAccountSummaryDto = { ...base }
         if (account.lastModelId !== undefined) summary.planLabel = account.lastModelId
@@ -181,7 +181,7 @@ export class RelayOneAccountPool extends AccountPoolCore<
           if (legacy === null) return null
           return {
             id: 'acc_primary',
-            alias: 'RelayOne 账号 1',
+            alias: 'MOSBRIDGE 账号 1',
             credentials: legacy,
             addedAt: legacy.authenticatedAt,
             isPrimary: true,
@@ -225,14 +225,14 @@ export class RelayOneAccountPool extends AccountPoolCore<
   ): Promise<{ account: RelayOnePoolAccount; credentials: RelayOneCredentials }> {
     const data = await this.read()
     if (data.accounts.length === 0) {
-      throw new LlmError(this.hooks.emptyMessage ?? '还没有配置任何 RelayOne API Key。', 'AUTH', { status: 401 })
+      throw new LlmError(this.hooks.emptyMessage ?? '还没有配置任何 MOSBRIDGE API Key。', 'AUTH', { status: 401 })
     }
     const selected = data.accounts.find((account) => account.id === data.activeAccountId)
       ?? data.accounts.find((account) => account.isPrimary)
       ?? data.accounts[0]!
     if (selected.authStatus !== undefined && selected.authStatus !== 'ok') {
       throw new LlmError(
-        '当前 RelayOne Key 已被上游拒绝。请在设置里切换到另一个 Key，或更换这个 Key。',
+        '当前 MOSBRIDGE Key 已被上游拒绝。请在设置里切换到另一个 Key，或更换这个 Key。',
         'AUTH',
         { status: 401 },
       )
@@ -259,7 +259,7 @@ export class RelayOneAccountPool extends AccountPoolCore<
   async switchTo(accountId: string): Promise<void> {
     await this.updatePool((data) => {
       if (!data.accounts.some((account) => account.id === accountId)) {
-        throw new Error('这个 RelayOne Key 不在号池里。')
+        throw new Error('这个 MOSBRIDGE Key 不在号池里。')
       }
       data.activeAccountId = accountId
     })

@@ -187,7 +187,7 @@ export const zh = {
   'provider.tencent-tokenhub': '腾讯 TokenHub（Token Plan）',
   'provider.alibaba-token-plan': '阿里云百炼（Token Plan）',
   'provider.opencode-zen': 'OpenCode Zen',
-  'provider.relayone': 'RelayOne',
+  'provider.relayone': 'MOSBRIDGE',
   'provider.claude-api': 'Claude API',
   'provider.aws-quick': 'AWS Quick',
   'qwen.notConfigured': '请先在设置页配置 Qwen Token Plan API Key。',
