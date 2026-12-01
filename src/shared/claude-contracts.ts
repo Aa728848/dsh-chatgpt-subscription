@@ -244,6 +244,8 @@ export interface ClaudeWebStatus extends Partial<AccountPoolStatusDto> {
   cacheKeepalive?: boolean
   /** Compact each delegated session after its completed run. Defaults to true. */
   autoCompactSubagents?: boolean
+  /** Compact the main conversation once its delegated work has finished. Defaults to false. */
+  autoCompactAfterTasks?: boolean
   /** Account selected for catalog, quota and all requests; null means automatic. */
   selectedAccountId: string | null
   /** Signed-in accounts; empty or absent when no pool is installed. */
@@ -269,6 +271,7 @@ export interface ClaudeSettingsUpdateDto {
   fastMode?: boolean
   cacheKeepalive?: boolean
   autoCompactSubagents?: boolean
+  autoCompactAfterTasks?: boolean
   selectedAccountId?: string | null
 }
 

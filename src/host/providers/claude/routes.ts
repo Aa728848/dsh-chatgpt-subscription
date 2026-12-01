@@ -386,6 +386,7 @@ export async function getClaudeWebStatus(
     fastMode: settings.fastMode,
     cacheKeepalive: settings.cacheKeepalive,
     autoCompactSubagents: settings.autoCompactSubagents,
+    autoCompactAfterTasks: settings.autoCompactAfterTasks,
     selectedAccountId: settings.selectedAccountId,
     accounts: poolAccounts.map((summary): PoolClaudeAccountSummaryDto => summary),
     rotationStrategy: poolData?.rotationStrategy ?? 'sequential',
@@ -785,6 +786,10 @@ export function registerClaudeRoutes(
           if (body.autoCompactSubagents !== undefined) {
             if (typeof body.autoCompactSubagents !== 'boolean') return sendJson(response, 400, { ok: false, error: 'autoCompactSubagents must be boolean.' })
             patch.autoCompactSubagents = body.autoCompactSubagents
+          }
+          if (body.autoCompactAfterTasks !== undefined) {
+            if (typeof body.autoCompactAfterTasks !== 'boolean') return sendJson(response, 400, { ok: false, error: 'autoCompactAfterTasks must be boolean.' })
+            patch.autoCompactAfterTasks = body.autoCompactAfterTasks
           }
           if (body.selectedAccountId !== undefined) {
             const selected = body.selectedAccountId

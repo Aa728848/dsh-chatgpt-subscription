@@ -96,6 +96,7 @@ describe('ClaudeApiSettings', () => {
       fastMode: false,
       serverCompaction: true,
       autoCompactSubagents: true,
+      autoCompactAfterTasks: false,
       deviceId: '',
     })
   })

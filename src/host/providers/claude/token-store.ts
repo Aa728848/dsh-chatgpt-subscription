@@ -110,6 +110,8 @@ export interface ClaudeModelSettings {
   cacheKeepalive: boolean
   /** Compact a delegated session after each completed run. Default on. */
   autoCompactSubagents: boolean
+  /** Compact the main conversation once its delegated work has finished. Default off. */
+  autoCompactAfterTasks: boolean
   /** Host-only install id used in metadata.user_id; never included in ClaudeWebStatus. */
   deviceId: string
   /**
@@ -143,6 +145,7 @@ export interface ClaudeSettingsPatch {
   fastMode?: boolean
   cacheKeepalive?: boolean
   autoCompactSubagents?: boolean
+  autoCompactAfterTasks?: boolean
   /** `null` restores the subscription default (the one-hour tier). */
   cacheTtl?: ClaudeCacheTtl | null
   /** `null` restores the official default for work outside the main conversation (five minutes). */
@@ -169,6 +172,7 @@ export function defaultClaudeSettings(): ClaudeModelSettings {
     fastMode: false,
     cacheKeepalive: false,
     autoCompactSubagents: true,
+    autoCompactAfterTasks: false,
     deviceId: '',
     cacheTtl: null,
     subagentCacheTtl: null,
@@ -471,6 +475,7 @@ export function parseClaudeModelSettings(value: unknown): ClaudeModelSettings {
   const fastMode = record.fastMode === true
   const cacheKeepalive = record.cacheKeepalive === true
   const autoCompactSubagents = record.autoCompactSubagents !== false
+  const autoCompactAfterTasks = record.autoCompactAfterTasks === true
   const deviceId = typeof record.deviceId === 'string' && /^[0-9a-f]{64}$/.test(record.deviceId) ? record.deviceId : ''
   // An unrecognised tier is read as "not set" rather than passed through: a
   // value the wire would reject must not become a stored preference.
@@ -486,6 +491,7 @@ export function parseClaudeModelSettings(value: unknown): ClaudeModelSettings {
     fastMode,
     cacheKeepalive,
     autoCompactSubagents,
+    autoCompactAfterTasks,
     deviceId,
     cacheTtl,
     subagentCacheTtl,
@@ -510,6 +516,7 @@ function mergeClaudeSettings(current: ClaudeModelSettings, patch: ClaudeSettings
     fastMode: patch.fastMode ?? current.fastMode,
     cacheKeepalive: patch.cacheKeepalive ?? current.cacheKeepalive,
     autoCompactSubagents: patch.autoCompactSubagents ?? current.autoCompactSubagents,
+    autoCompactAfterTasks: patch.autoCompactAfterTasks ?? current.autoCompactAfterTasks,
     deviceId: current.deviceId,
     cacheTtl: patch.cacheTtl !== undefined ? patch.cacheTtl : current.cacheTtl,
     subagentCacheTtl: patch.subagentCacheTtl !== undefined ? patch.subagentCacheTtl : current.subagentCacheTtl,
@@ -854,6 +861,7 @@ export function registerClaudePreferenceStore(
     fastMode: z.boolean().default(false),
     cacheKeepalive: z.boolean().default(false),
     autoCompactSubagents: z.boolean().default(true),
+    autoCompactAfterTasks: z.boolean().default(false),
     deviceId: z.string().default(''),
     cacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
     subagentCacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
@@ -867,6 +875,7 @@ export function registerClaudePreferenceStore(
     fastMode: boolean
     cacheKeepalive: boolean
     autoCompactSubagents: boolean
+    autoCompactAfterTasks: boolean
     deviceId: string
     cacheTtl: ClaudeCacheTtl | null
     subagentCacheTtl: ClaudeCacheTtl | null
@@ -885,6 +894,7 @@ export function registerClaudePreferenceStore(
         fastMode: value.fastMode === true,
         cacheKeepalive: value.cacheKeepalive === true,
         autoCompactSubagents: value.autoCompactSubagents !== false,
+        autoCompactAfterTasks: value.autoCompactAfterTasks === true,
         deviceId: typeof value.deviceId === 'string' && /^[0-9a-f]{64}$/.test(value.deviceId) ? value.deviceId : '',
         cacheTtl: isClaudeCacheTtl(value.cacheTtl) ? value.cacheTtl : null,
         subagentCacheTtl: isClaudeCacheTtl(value.subagentCacheTtl) ? value.subagentCacheTtl : null,

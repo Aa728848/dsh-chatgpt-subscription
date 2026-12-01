@@ -27,6 +27,22 @@ export function parsePositiveCapacity(value: string): number | null {
 }
 
 /** Render a token capacity the way the capacity field seeds itself. */
+/**
+ * Parse a size field that also accepts `0` as "no limit".
+ *
+ * The capacity field proper refuses 0 (no model has a zero window), but a
+ * threshold's 0 is a real setting: it means the gate is off. Every other shape
+ * goes through the same parser, so `1M`, `512K` and `1000000` mean on every card
+ * exactly what they mean here.
+ */
+export function parseCapacityOrZero(value: string): number | null {
+  const normalized = value.trim().toLowerCase().replace(/[,_\s]/g, '')
+  // Only a typed 0 is the explicit "no limit"; an empty field is mid-edit.
+  if (normalized === '0') return 0
+  return parsePositiveCapacity(value)
+}
+
+/** Render a token capacity the way the capacity field seeds itself. */
 export function formatCapacity(value: number): string {
   if (value >= 1_000_000 && value % 100_000 === 0) return `${value / 1_000_000}M`
   if (value >= 1_000 && value % 1_000 === 0) return `${value / 1_000}K`

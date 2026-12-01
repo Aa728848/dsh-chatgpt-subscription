@@ -79,6 +79,14 @@ export interface CacheWaitLogger {
 export interface CacheWaitOptions {
   /** Whether wait-time cache warmup is enabled (boolean or live getter). Enabled by default. */
   readonly warmup?: boolean | (() => boolean)
+  /**
+   * Called once per delegation batch, right after the last tracked child or
+   * background job of a session settles: from that moment no keepalive is
+   * scheduled for the session, because the work it was protecting is done.
+   */
+  readonly onWorkSettled?: (sessionId: string) => void
+  /** Handed the live controller, so an integrator can query pending work later. */
+  readonly onController?: (controller: KimiCacheWaitController) => void
   /** Provider-specific cache touch. True consumes the event; false falls back to steer. */
   readonly keepalive?: (sessionId: string, provider: string) => Promise<boolean>
   readonly now?: () => number
@@ -378,6 +386,12 @@ export class KimiCacheWaitController {
     this.providerBySession.delete(id)
   }
 
+  /** Whether any tracked child or background job still runs for this session. */
+  pendingWork(sessionId: string): boolean {
+    const state = this.states.get(sessionId)
+    return state !== undefined && (state.children.size > 0 || state.jobs.size > 0)
+  }
+
   /** Test/diagnostic view; no mutable state escapes. */
   snapshot(sessionId: string): CacheWaitSnapshot {
     const state = this.states.get(sessionId)
@@ -492,8 +506,14 @@ export class KimiCacheWaitController {
     this.parentByChild.delete(childId)
     const state = this.states.get(parent)
     if (state === undefined) return
+    // Announced only on the real >0 -> 0 transition: a repeated settle notice for
+    // an id that is already gone must not look like a fresh batch finishing.
+    const hadWork = state.children.size + state.jobs.size > 0
     state.children.delete(childId)
-    if (state.children.size === 0 && state.jobs.size === 0) this.clearTimer(state)
+    if (hadWork && state.children.size === 0 && state.jobs.size === 0) {
+      this.clearTimer(state)
+      this.notifyWorkSettled(parent)
+    }
   }
 
   /** Forget a settled background job; an unknown id or session is simply ignored. */
@@ -501,8 +521,23 @@ export class KimiCacheWaitController {
     if (jobId === undefined) return
     const state = this.states.get(sessionId)
     if (state === undefined) return
+    const hadWork = state.children.size + state.jobs.size > 0
     state.jobs.delete(jobId)
-    if (state.jobs.size === 0 && state.children.size === 0) this.clearTimer(state)
+    if (hadWork && state.jobs.size === 0 && state.children.size === 0) {
+      this.clearTimer(state)
+      this.notifyWorkSettled(sessionId)
+    }
+  }
+
+  /** Tell the integrator this session's delegation batch just drained. */
+  private notifyWorkSettled(sessionId: string): void {
+    const notify = this.options.onWorkSettled
+    if (notify === undefined) return
+    try {
+      notify(sessionId)
+    } catch (error) {
+      this.logger?.warn(`kimi-cache-wait: work-settled hook failed for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private clearTimer(state: WaitState): void {
@@ -660,6 +695,11 @@ export function installKimiCacheWait(
   if (typeof ctx.on !== 'function') return undefined
   const agents = options.agents ?? agentRegistry(ctx)
   const controller = new KimiCacheWaitController({ ...options, agents })
+  try {
+    options.onController?.(controller)
+  } catch {
+    // A faulty integrator hook must not keep the keepalive from mounting.
+  }
   const disposers = [
     ctx.on('session/event', (session: CacheWaitSession, event: CacheWaitEvent) => controller.observe(session, event)),
     ctx.on('subagent/end', (info: { readonly id?: unknown }) => controller.settleChild(info)),

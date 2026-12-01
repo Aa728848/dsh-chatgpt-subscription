@@ -168,16 +168,17 @@ describe('claude card with nothing held back', () => {
     expect(modelInput?.disabled).toBe(false)
   })
 
-  it('keeps all three toggles in the existing preference-row vocabulary and posts their settings', async () => {
+  it('keeps every toggle in the existing preference-row vocabulary and posts their settings', async () => {
     const { node, fetchMock } = await mountSection(status())
     const enhanced = [...node.querySelectorAll('.dsha-group')]
       .find(section => section.querySelector('h3')?.textContent === zh.enhanced)
     expect(enhanced).not.toBeUndefined()
     const rows = [...enhanced!.querySelectorAll(':scope > .dsha-pref-row')]
-    expect(rows).toHaveLength(6)
+    expect(rows).toHaveLength(7)
     const fast = enhanced!.querySelector<HTMLInputElement>(`input[aria-label="${zh.fastMode}"]`)
     const keepalive = enhanced!.querySelector<HTMLInputElement>(`input[aria-label="${zh.cacheKeepalive}"]`)
     const autoCompact = enhanced!.querySelector<HTMLInputElement>(`input[aria-label="${zh.autoCompactSubagents}"]`)
+    const autoTasks = enhanced!.querySelector<HTMLInputElement>(`input[aria-label="${zh.autoCompactAfterTasks}"]`)
     expect(fast?.type).toBe('checkbox')
     expect(keepalive?.type).toBe('checkbox')
     expect(fast?.disabled).toBe(false)
@@ -185,6 +186,8 @@ describe('claude card with nothing held back', () => {
     expect(fast?.checked).toBe(false)
     expect(keepalive?.checked).toBe(false)
     expect(autoCompact?.checked).toBe(true)
+    // 新增开关默认关：主对话只在用户显式打开后才在全任务完成后压缩一次。
+    expect(autoTasks?.checked).toBe(false)
     expect(fast?.closest('.dsha-pref-row')?.querySelector('strong')?.textContent).toBe(zh.fastMode)
     expect(keepalive?.closest('.dsha-pref-row')?.querySelector('strong')?.textContent).toBe(zh.cacheKeepalive)
     expect(enhanced!.querySelector('.dsha-grouphead')?.querySelectorAll('button')).toHaveLength(0)
@@ -192,8 +195,9 @@ describe('claude card with nothing held back', () => {
     await act(async () => { fast?.click() })
     await act(async () => { keepalive?.click() })
     await act(async () => { autoCompact?.click() })
+    await act(async () => { autoTasks?.click() })
     const writes = fetchMock.mock.calls.filter(entry => String(entry[0]).endsWith('/claude/api/settings'))
-    expect(writes.map(entry => JSON.parse(String(entry[1]?.body)))).toEqual([{ fastMode: true }, { cacheKeepalive: true }, { autoCompactSubagents: false }])
+    expect(writes.map(entry => JSON.parse(String(entry[1]?.body)))).toEqual([{ fastMode: true }, { cacheKeepalive: true }, { autoCompactSubagents: false }, { autoCompactAfterTasks: true }])
   })
 
   it('sets the main-conversation and subagent cache tiers separately', async () => {

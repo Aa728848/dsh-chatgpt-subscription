@@ -87,6 +87,8 @@ interface SessionState {
   autoTurnEnd: string | null
   /** True while a deferred `autoCompact` policy check is pending for this session. */
   autoChecking: boolean
+  /** A delegation batch drained and the trigger is waiting for the agent to go idle. */
+  pendingTaskComplete: boolean
   /** Bumped on turn start, non-idle status, armed state change, or dispose to cancel stale auto checks. */
   epoch: number
   abort: AbortController | null
@@ -112,6 +114,12 @@ export class CompactAfterTurnController {
   private readonly sessions = new Map<string, SessionState>()
   /** The latest agent seen per session; its scope is where the engine lives. */
   private readonly agents = new Map<string, CompactAfterTurnAgent>()
+  /**
+   * Latest `agent/status` per session, kept outside {@link SessionState} because
+   * the state is pruned as soon as it carries nothing, while a drained delegation
+   * batch still needs to know whether the agent is idle right now.
+   */
+  private readonly statusById = new Map<string, unknown>()
   private readonly now: () => number
   private readonly defer: (task: () => void) => void
   private disposed = false
@@ -152,6 +160,7 @@ export class CompactAfterTurnController {
       state.phase = 'armed'
       state.lastTurnEnd = null
       state.autoTurnEnd = null
+      state.pendingTaskComplete = false
       state.epoch += 1
     } else if (current !== undefined) {
       current.phase = 'off'
@@ -184,6 +193,9 @@ export class CompactAfterTurnController {
       case 'turn/start':
         state.epoch += 1
         state.autoTurnEnd = null
+        // A new turn means the session went back to work: a trigger that was
+        // waiting for the agent to go quiet describes a finished batch, not this one.
+        state.pendingTaskComplete = false
         if (state.phase === 'compacting') state.contended = true
         return
       case 'turn/end':
@@ -206,6 +218,12 @@ export class CompactAfterTurnController {
     const id = sessionIdOf(agent.session)
     if (id === undefined) return
     this.agents.set(id, agent)
+    this.statusById.delete(id)
+    this.statusById.set(id, status)
+    if (this.statusById.size > MAX_TRACKED_SESSIONS) {
+      const oldest = this.statusById.keys().next()
+      if (oldest.done !== true && oldest.value !== id) this.statusById.delete(oldest.value)
+    }
     const state = this.sessions.get(id)
     if (status !== 'idle') {
       if (state !== undefined) {
@@ -233,15 +251,29 @@ export class CompactAfterTurnController {
       state.phase = 'compacting'
       state.lastTurnEnd = null
       state.autoTurnEnd = null
+      // This compaction already covers a batch that drained: one attempt per trigger.
+      state.pendingTaskComplete = false
       state.contended = false
       const abort = new AbortController()
       state.abort = abort
       this.defer(() => { void this.run(id, state, agent, compactNow, abort, false) })
       return
     }
-    if (state.phase !== 'off' || this.deps.autoCompact === undefined || state.autoTurnEnd === null || state.autoChecking) return
+    if (state.phase !== 'off' || this.deps.autoCompact === undefined) return
+    // A delegation batch drained while the agent was still busy: there is no
+    // turn end left to re-arm this session, so the pending trigger runs here.
+    if (state.pendingTaskComplete && state.autoTurnEnd === null && !state.autoChecking) {
+      state.pendingTaskComplete = false
+      state.autoChecking = true
+      const drainedEpoch = state.epoch
+      this.defer(() => { void this.runAuto(id, state, agent, drainedEpoch) })
+      return
+    }
+    if (state.autoTurnEnd === null || state.autoChecking) return
     const turnEnd = state.autoTurnEnd
     state.autoTurnEnd = null
+    // A drained batch that was waiting for this idle is answered by the same attempt.
+    state.pendingTaskComplete = false
     // Automatic child compaction runs only after a completed turn; aborted/error turns stay untouched.
     if (turnEnd !== 'completed') {
       this.pruneIdleState(id, state)
@@ -254,6 +286,26 @@ export class CompactAfterTurnController {
     this.defer(() => { void this.runAuto(id, state, agent, expectedEpoch) })
   }
 
+  /**
+   * External trigger: every delegated child and background job of this session
+   * has settled, so the wait-time keepalive no longer applies. The session
+   * compacts once at its next idle, or straight away when it already is.
+   * @param sessionId - the session whose delegation batch just drained.
+   */
+  requestTaskComplete(sessionId: string): void {
+    if (this.disposed || sessionId === '' || this.deps.autoCompact === undefined) return
+    const agent = this.agents.get(sessionId)
+    if (agent === undefined) return
+    const state = this.ensure(sessionId)
+    if (state.phase !== 'off' || state.autoChecking || this.statusById.get(sessionId) !== 'idle') {
+      state.pendingTaskComplete = true
+      return
+    }
+    state.autoChecking = true
+    const expectedEpoch = state.epoch
+    this.defer(() => { void this.runAuto(sessionId, state, agent, expectedEpoch) })
+  }
+
   /** `agent/disposed` listener: a compaction must not outlive its agent. */
   onDisposed(agent: CompactAfterTurnAgent | undefined): void {
     const id = sessionIdOf(agent?.session)
@@ -263,7 +315,10 @@ export class CompactAfterTurnController {
       state.epoch += 1
       state.abort?.abort(new Error('agent disposed'))
     }
-    if (this.agents.get(id) === agent) this.agents.delete(id)
+    if (this.agents.get(id) === agent) {
+      this.agents.delete(id)
+      this.statusById.delete(id)
+    }
   }
 
   dispose(): void {
@@ -274,6 +329,7 @@ export class CompactAfterTurnController {
     }
     this.sessions.clear()
     this.agents.clear()
+    this.statusById.clear()
   }
 
   private async runAuto(
@@ -350,7 +406,8 @@ export class CompactAfterTurnController {
 
   private pruneIdleState(id: string, state: SessionState): void {
     if (this.sessions.get(id) === state && state.phase === 'off' && state.last === null
-      && state.lastTurnEnd === null && state.autoTurnEnd === null && !state.autoChecking && !state.compactionOpen) {
+      && state.lastTurnEnd === null && state.autoTurnEnd === null && !state.autoChecking
+      && !state.pendingTaskComplete && !state.compactionOpen) {
       this.sessions.delete(id)
     }
   }
@@ -365,7 +422,7 @@ export class CompactAfterTurnController {
     }
     state = {
       phase: 'off', last: null, lastTurnEnd: null, autoTurnEnd: null,
-      autoChecking: false, epoch: 0, abort: null, contended: false, compactionOpen: false,
+      autoChecking: false, pendingTaskComplete: false, epoch: 0, abort: null, contended: false, compactionOpen: false,
     }
     this.sessions.set(sessionId, state)
     if (this.sessions.size > MAX_TRACKED_SESSIONS) {
@@ -409,6 +466,8 @@ export interface CompactAfterTurnOptions {
    * plain `get`, so the entry point tracks it and hands it over here.
    */
   readonly engine?: () => unknown
+  /** Handed the live controller, so a sibling subsystem can raise the task-complete trigger. */
+  readonly onController?: (controller: CompactAfterTurnController) => void
 }
 
 interface CompactCommandRuntime {
@@ -469,6 +528,11 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
     autoCompact: options.autoCompact,
     logger: host.logger,
   })
+  try {
+    options.onController?.(controller)
+  } catch {
+    // A faulty integrator hook must not keep the route and listeners from mounting.
+  }
   const handles = [
     host.on('session/event', (session: { id?: unknown }, event: CompactAfterTurnEvent) => controller.observe(session, event)),
     host.on('agent/status', (payload: { agent?: CompactAfterTurnAgent; status?: unknown } | undefined) => controller.onStatus(payload?.agent, payload?.status)),

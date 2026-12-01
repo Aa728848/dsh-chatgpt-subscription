@@ -368,6 +368,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-retrieval"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-cache-wait-warmup"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-compact-threshold"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-cache-affinity"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-plan-mode-pipeline"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-dispatch-execution-guard"]')).not.toBeNull()
@@ -389,6 +390,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsCacheWarmupName)
     expect(container.textContent).toContain(zh.settingsRetrievalName)
     expect(container.textContent).toContain(zh.settingsCacheWaitWarmupName)
+    expect(container.textContent).toContain(zh.settingsCompactThresholdName)
     expect(container.textContent).toContain(zh.settingsCacheAffinityName)
     expect(container.textContent).toContain(zh.settingsPlanModePipelineName)
     expect(container.textContent).toContain(zh.settingsDispatchExecutionGuardName)
@@ -407,7 +409,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
     // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(20)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(21)
   })
 
   it('精简思考示范默认关，点开写入的是宿主 Config 的根字段', async () => {

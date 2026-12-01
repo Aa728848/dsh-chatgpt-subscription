@@ -29,6 +29,7 @@
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
+import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import type {
   ConfigFormSnapshot,
   ProgressSettingsForm,
@@ -60,6 +61,9 @@ export const NUDGE_THRESHOLD_MIN = 1
 export const NUDGE_THRESHOLD_MAX = 50
 /** 宿主 schema 里的默认阈值（`NUDGE_THRESHOLD`，两处同一个数）。 */
 export const NUDGE_THRESHOLD_DEFAULT = 24
+
+/** 压缩阈值默认值：0 表示不限制，与宿主 schema 的默认一致。 */
+export const COMPACT_THRESHOLD_DEFAULT = 0
 
 /** 顾问数字字段的范围与默认值，逐项照抄宿主 `Config` schema。 */
 export const ADVISOR_LIMITS = {
@@ -157,6 +161,17 @@ function CacheWaitWarmupMark(): ReactNode {
       <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6" />
       <path d="M16.5 3.8v2.8h-2.8" />
       <path d="M10 6.8V10l2.2 1.4" />
+    </svg>
+  )
+}
+
+/** 压缩阈值那一行的标记：一条被两侧箭头压向中间的横线（上下文够长才压）。 */
+function CompactThresholdMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 10h12" />
+      <path d="m7.4 6.4 2.6-2.6 2.6 2.6" />
+      <path d="m7.4 13.6 2.6 2.6 2.6-2.6" />
     </svg>
   )
 }
@@ -366,7 +381,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   )
 
   /** 写入被拒/失败时落在哪一行、说什么。 */
-  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
 
   const value = snapshot.value ?? {}
   // 没有表单通道，或宿主还没答上来/明确说这份文档不收写入：都只能只读。
@@ -419,6 +434,13 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const [draft, setDraft] = useState(() => String(threshold))
   useEffect(() => { setDraft(String(threshold)) }, [threshold])
 
+  // 压缩阈值：缺键落回宿主默认的 0（不限制）。输入接受 1000000 / 100K / 1M。
+  const compactThreshold = typeof value.compactAfterTasksThreshold === 'number'
+    ? value.compactAfterTasksThreshold
+    : COMPACT_THRESHOLD_DEFAULT
+  const [compactThresholdDraft, setCompactThresholdDraft] = useState(() => formatCapacity(compactThreshold))
+  useEffect(() => { setCompactThresholdDraft(formatCapacity(compactThreshold)) }, [compactThreshold])
+
   /**
    * 顾问的五个数字字段各有一份草稿文本：与催促阈值同一条策略——只有落进
    * 宿主 schema 范围的整数才提交，半截输入留在框里不打扰宿主。
@@ -462,7 +484,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
    * @param field - 字段名（本插件 Config 的根字段）。
    * @param next - 新值。
    */
-  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
+  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
@@ -498,6 +520,17 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     const parsed = Number(raw)
     if (!Number.isSafeInteger(parsed) || parsed < NUDGE_THRESHOLD_MIN || parsed > NUDGE_THRESHOLD_MAX) return
     write('threshold', 'progressUpdatesNudgeThreshold', parsed)
+  }
+
+  /**
+   * 压缩阈值输入：0 与 K/M 写法都接受，半截或非法输入留在框里不打扰宿主。
+   * @param raw - 输入框的原始文本。
+   */
+  const editCompactThreshold = (raw: string): void => {
+    setCompactThresholdDraft(raw)
+    const parsed = parseCapacityOrZero(raw)
+    if (parsed === null) return
+    write('compactThreshold', 'compactAfterTasksThreshold', parsed)
   }
 
   /** 打开面板再收起设置。 */
@@ -603,6 +636,28 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             data-dsh-part="settings-cache-wait-warmup-switch"
             disabled={!writable}
             onClick={() => { write('cacheWaitWarmup', 'cacheWaitWarmup', !cacheWaitWarmup) }}
+          />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-compact-threshold"
+          brand="#a15c34"
+          mark={<CompactThresholdMark />}
+          name={translate('settingsCompactThresholdName')}
+          note={failure?.row === 'compactThreshold' ? failure.text : translate('settingsCompactThresholdNote')}
+          danger={failure?.row === 'compactThreshold'}
+        >
+          <input
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            className="dsh-progress-number dsh-progress-number-wide"
+            data-dsh-part="settings-compact-threshold"
+            aria-label={translate('settingsCompactThresholdName')}
+            value={compactThresholdDraft}
+            disabled={!writable}
+            onChange={(event) => { editCompactThreshold(event.target.value) }}
+            onBlur={() => { setCompactThresholdDraft(formatCapacity(compactThreshold)) }}
           />
         </CardRow>
 

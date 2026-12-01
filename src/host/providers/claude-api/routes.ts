@@ -94,6 +94,7 @@ export async function getClaudeApiWebStatus(
     fastMode: settings.fastMode,
     serverCompaction: settings.serverCompaction,
     autoCompactSubagents: settings.autoCompactSubagents,
+    autoCompactAfterTasks: settings.autoCompactAfterTasks,
     clientVersion: deps.version.current(),
     catalog: primary === undefined ? { state: 'idle', fetchedAt: null, error: null } : catalog.dto(),
     serving: readOption(deps.serving, true),
@@ -156,6 +157,10 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: ClaudeApiCat
   if (body.autoCompactSubagents !== undefined) {
     if (typeof body.autoCompactSubagents !== 'boolean') throw new Error('autoCompactSubagents must be boolean')
     patch.autoCompactSubagents = body.autoCompactSubagents
+  }
+  if (body.autoCompactAfterTasks !== undefined) {
+    if (typeof body.autoCompactAfterTasks !== 'boolean') throw new Error('autoCompactAfterTasks must be boolean')
+    patch.autoCompactAfterTasks = body.autoCompactAfterTasks
   }
   return patch
 }

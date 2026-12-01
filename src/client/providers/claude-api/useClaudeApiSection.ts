@@ -208,5 +208,6 @@ export function useClaudeApiSection({ onModelChange }: ClaudeApiSectionProps = {
     setFastMode: (fastMode: boolean) => update({ fastMode }, 'options'),
     setServerCompaction: (serverCompaction: boolean) => update({ serverCompaction }, 'options'),
     setAutoCompactSubagents: (autoCompactSubagents: boolean) => update({ autoCompactSubagents }, 'options'),
+    setAutoCompactAfterTasks: (autoCompactAfterTasks: boolean) => update({ autoCompactAfterTasks }, 'options'),
   }
 }

@@ -263,6 +263,7 @@ export async function getKimiCodeWebStatus(
     models,
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
+    autoCompactAfterTasks: settings.autoCompactAfterTasks === true,
     loginRegion: region,
     serving: readOption(options.serving, true),
     conflict: readOption(options.conflict, null),
@@ -927,6 +928,9 @@ export function registerKimiCodeRoutes(
             if (effort === null || isKimiCodeEffort(effort)) {
               patch.defaultReasoningEffort = effort
             }
+          }
+          if (typeof body.autoCompactAfterTasks === 'boolean') {
+            patch.autoCompactAfterTasks = body.autoCompactAfterTasks
           }
           if (preferences) await preferences.update(patch)
           else await modelSettings.updateSettings(patch)

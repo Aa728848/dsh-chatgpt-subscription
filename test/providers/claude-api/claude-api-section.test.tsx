@@ -29,7 +29,7 @@ function status(overrides: Partial<ClaudeApiStatusDto> = {}): ClaudeApiStatusDto
     activeAccountId: 'acc_primary', rotationStrategy: 'sequential',
     models: [model('claude-fable-5-2', 'Claude Fable 5.2'), model('claude-haiku-5-5', 'Claude Haiku 5.5')],
     contextWindowOverrides: {}, defaultReasoningEffort: null, cacheTtl: '5m', subagentCacheTtl: '5m',
-    fastMode: false, serverCompaction: true, autoCompactSubagents: true,
+    fastMode: false, serverCompaction: true, autoCompactSubagents: true, autoCompactAfterTasks: false,
     clientVersion: { value: '2.1.330', source: 'npm', fetchedAt: 1, pending: null },
     catalog: { state: 'ready', fetchedAt: 1, error: null }, serving: true, conflict: null,
     ...overrides,
