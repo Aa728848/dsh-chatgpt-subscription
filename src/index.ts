@@ -69,6 +69,7 @@ import { PROVIDER_ID as OLLAMA_PROVIDER_ID, PROVIDER_NAME as OLLAMA_PROVIDER_NAM
 import { FileCredentialStore as OllamaCredentialStore, FileModelSettingsStore as OllamaModelSettingsStore } from './host/providers/ollama/token-store.ts'
 import { AntigravityAcpAdapter } from './host/providers/antigravity-acp/adapter.ts'
 import { AntigravityAcpSettingsStore } from './host/providers/antigravity-acp/settings.ts'
+import { AntigravityAcpSessionStateStore } from './host/providers/antigravity-acp/session-state.ts'
 import { AcpCatalog } from './host/providers/antigravity-acp/catalog.ts'
 import { AcpClient } from './host/providers/antigravity-acp/acp-client.ts'
 import { AcpBinaryCache, acpLaunchArgs, resolveAcpBinary } from './host/providers/antigravity-acp/binary.ts'
@@ -1435,6 +1436,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // and this line neither reads nor copies it. A pool here would be a promise
     // the protocol cannot keep.
     const antigravityAcpSettings = new AntigravityAcpSettingsStore()
+    const antigravityAcpSessionState = new AntigravityAcpSessionStateStore()
     // One resolution, shared by every reader. Finding the executable reads the
     // disk and spawns `agy --version`; the card, the composer badge and the
     // self-check all ask, so the answer is cached and the download is only
@@ -1463,6 +1465,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         return read === undefined ? undefined : { models: read.models, synced: !read.fromSnapshot }
       },
       attachments: ctx.attachments,
+      sessionState: antigravityAcpSessionState,
     })
     // Cold start reads the persisted snapshot (milliseconds); the live refresh runs
     // behind it, exactly like every other line's catalog.
@@ -1573,6 +1576,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           if (result.ok) {
             antigravityAcpAuth.invalidate()
             antigravityAcpCatalog.invalidate()
+            await antigravityAcpAdapter.forgetConversations().catch(() => undefined)
+            await antigravityAcpSessionState.clear().catch(() => undefined)
           }
           return result
         } catch (error) {

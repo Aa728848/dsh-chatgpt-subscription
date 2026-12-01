@@ -57,6 +57,7 @@ import {
   type AcpPromptBlock,
 } from './history.ts'
 import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
+import type { AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
 import {
   AUTH_REQUIRED_MESSAGE,
   ACP_AUTH_REQUIRED_CODE,
@@ -171,6 +172,8 @@ export interface AntigravityAcpAdapterOptions {
   dormantSessionLimit?: number
   /** How long one parked session may sit unused. */
   dormantSessionTimeoutMs?: number
+  /** Durable pointers for resuming across process restarts; omitted disables it. */
+  sessionState?: AcpSessionStateStore
   /** Clock seam. */
   now?(): number
 }
@@ -399,9 +402,23 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     )
   }
 
+  /**
+   * Drop every parked conversation without interrupting a live answer.
+   *
+   * Used after an account change or sign-out: the old ACP session must not be
+   * reused by the next message. In-flight turns finish but are no longer
+   * parkable, so they cannot write a fresh pointer behind the reset.
+   */
+  async forgetConversations(): Promise<void> {
+    for (const entry of [...this.dormant.values()]) await this.closeDormant(entry)
+    for (const turn of this.live.values()) turn.parkable = false
+  }
+
   /** Close every process this adapter owns. */
   async dispose(): Promise<void> {
-    for (const entry of [...this.dormant.values()]) await this.closeDormant(entry)
+    // Keep the durable pointers: a normal host restart is exactly when resume is
+    // most useful. The processes still go away with the adapter.
+    for (const entry of [...this.dormant.values()]) await this.closeDormant(entry, true)
     for (const turn of [...this.live.values()]) {
       if (this.live.get(turn.dshSessionId) === turn) this.live.delete(turn.dshSessionId)
       // A pump that is still running exits through `closeTurn`; marking the turn
@@ -484,14 +501,30 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // so only what the harness appended since is sent. It is used only while the
     // two transcripts still agree - see `usableDormant`.
     const dormant = auxiliary ? undefined : this.dormant.get(dshSessionId)
+    let dormantAttemptFailed = false
     if (dormant !== undefined) {
       if (this.usableDormant(dormant, options)) {
         const resumed = await this.resumeDormant(dormant, options, settings, effort, images, signal, activity)
         if (resumed !== undefined) return resumed
         // A session that could not be reconfigured or prompted has already been
         // handed back inside `resumeDormant`; the turn falls through to a cold one.
+        dormantAttemptFailed = true
       } else {
         await this.closeDormant(dormant)
+      }
+    }
+    // The process is gone or this DSH session was not parked in this host run.
+    // Ask the durable pointer next; the official server can restore the context
+    // without replaying it, which is much cheaper than rebuilding from history.
+    const persisted = auxiliary || dormantAttemptFailed
+      ? undefined
+      : await this.options.sessionState?.read(dshSessionId).catch(() => undefined)
+    if (persisted !== undefined) {
+      if (this.usablePersisted(persisted, options)) {
+        const resumed = await this.resumePersisted(persisted, dshSessionId, options, settings, effort, images, signal, activity)
+        if (resumed !== undefined) return resumed
+      } else {
+        await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
       }
     }
     return this.startTurn(dshSessionId, options, settings, images, effort, signal, activity, !auxiliary)
@@ -582,7 +615,98 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     }
   }
 
-  /** Continue the live turn after the harness executed its tools. */
+  /** Whether a durable pointer still describes this conversation. */
+  private usablePersisted(entry: AcpSessionRef, options: GenerateOptions): boolean {
+    if (entry.cwd !== this.cwd()) return false
+    if (entry.tools !== fingerprintTools(options.tools)) return false
+    return canContinue(options.messages, entry.covered, entry.fingerprint)
+  }
+
+  /**
+   * Reconnect to a session that outlived the process which created it.
+   *
+   * Officially this is `session/resume`: the server restores the conversation
+   * without replaying it, then the new bridge is attached and only the delta is
+   * sent. Any failure falls back to a cold session; the stale pointer is removed
+   * so the next turn does not retry a conversation the server no longer has.
+   */
+  private async resumePersisted(
+    entry: AcpSessionRef,
+    dshSessionId: string,
+    options: GenerateOptions,
+    settings: AntigravityAcpSettings,
+    effort: string | undefined,
+    images: ResolvedRequestImages,
+    signal: AbortSignal,
+    activity: { pulse(): void },
+  ): Promise<AsyncGenerator<StreamChunk> | undefined> {
+    const limit = this.options.maxActiveTurns ?? DEFAULT_MAX_ACTIVE_TURNS
+    if (this.activeTurns >= limit) return undefined
+    this.activeTurns += 1
+    const queue = new UpdateQueue()
+    const bridge = new McpBridge(options.tools ?? [])
+    const binding: SessionBinding = {}
+    let client: AcpClient | undefined
+    try {
+      const launch = await this.options.resolveLaunch()
+      client = this.spawn(launch, queue, activity, binding)
+      const descriptor = await bridge.start()
+      const init = asRecord(await client.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
+      }, signal))
+      client.noteAgentCapabilities?.(init)
+      if (client.supportsSessionResume !== true) {
+        throw new Error('The Antigravity ACP server does not advertise session resume.')
+      }
+      const result = asRecord(await client.request('session/resume', {
+        sessionId: entry.acpSessionId,
+        cwd: this.cwd(),
+        mcpServers: [descriptor],
+      }, signal))
+      const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : entry.acpSessionId
+      binding.acpSessionId = sessionId
+      await this.applyModelAndEffort(client, sessionId, options.model, effort)
+      const prompt = buildPrompt(options, images, entry.covered)
+      if ((options.tools ?? []).length > 0) {
+        prompt.blocks.unshift({ type: 'text', text: BRIDGE_ONLY_INSTRUCTION })
+      }
+      const turn: LiveTurn = {
+        dshSessionId,
+        client,
+        bridge,
+        acpSessionId: sessionId,
+        covered: prompt.coveredMessages,
+        fingerprint: prompt.fingerprint,
+        model: options.model,
+        effort,
+        queue,
+        settled: undefined,
+        surfaced: new Set(),
+        notedNative: new Set(),
+        nativeToolPolicy: settings.nativeToolPolicy,
+        startedAt: this.now(),
+        awaitingHarness: false,
+        sessionsUsed: 1,
+        tools: fingerprintTools(options.tools),
+        parkable: true,
+        closed: false,
+      }
+      this.live.set(dshSessionId, turn)
+      void this.sendPrompt(turn, prompt.blocks)
+      return this.pump(turn, signal, activity)
+    } catch {
+      this.activeTurns = Math.max(0, this.activeTurns - 1)
+      await bridge.close().catch(() => undefined)
+      await client?.dispose().catch(() => undefined)
+      await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
+      return undefined
+    }
+  }
+
+  /**
+   * Continue the live turn after the harness executed its tools. */
   private continueTurn(
     turn: LiveTurn,
     options: GenerateOptions,
@@ -1113,6 +1237,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    */
   private async park(turn: LiveTurn): Promise<void> {
     turn.queue.close()
+    await this.rememberSession(turn)
     const limit = this.options.dormantSessionLimit ?? DEFAULT_DORMANT_SESSION_LIMIT
     if (limit <= 0 || !turn.client.alive) {
       await this.release(turn)
@@ -1134,7 +1259,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       timer: undefined,
     }
     const timer = setTimeout(() => {
-      void this.closeDormant(entry)
+      // Release the process but keep the durable pointer: the next message may
+      // arrive long after this host run, which is exactly what resume is for.
+      void this.closeDormant(entry, true)
     }, this.options.dormantSessionTimeoutMs ?? DEFAULT_DORMANT_SESSION_TIMEOUT_MS)
     timer.unref?.()
     entry.timer = timer
@@ -1144,8 +1271,27 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     while (this.dormant.size > limit) {
       const oldest = this.dormant.values().next().value
       if (oldest === undefined) break
-      await this.closeDormant(oldest)
+      await this.closeDormant(oldest, true)
     }
+  }
+
+  /**
+   * Remember the completed conversation for the next host process.
+   *
+   * Only a parkable turn is stored: auxiliary title/compaction requests carry a
+   * different history and must never replace the user's conversation pointer.
+   */
+  private async rememberSession(turn: LiveTurn): Promise<void> {
+    if (!turn.parkable || turn.client.supportsSessionResume !== true) return
+    await this.options.sessionState?.write(turn.dshSessionId, {
+      acpSessionId: turn.acpSessionId,
+      cwd: this.cwd(),
+      covered: turn.covered,
+      fingerprint: turn.fingerprint,
+      tools: turn.tools,
+      model: turn.model,
+      ...(turn.effort === undefined ? {} : { effort: turn.effort }),
+    }).catch(() => undefined)
   }
 
   /**
@@ -1154,12 +1300,17 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    * The conversation is closed with `session/close` when the agent advertises
    * that capability, then its process is pooled or disposed. The optional request
    * is bounded so an older or wedged server cannot hold a protocol slot open; the
-   * next turn opens a fresh conversation on the same warm process.
+   * next turn opens a fresh conversation on the same warm process. `preserve` is
+   * used only by adapter shutdown, where the durable pointer must outlive this
+   * process.
    */
-  private async closeDormant(entry: DormantTurn): Promise<void> {
+  private async closeDormant(entry: DormantTurn, preserve = false): Promise<void> {
     if (this.dormant.get(entry.dshSessionId) === entry) this.dormant.delete(entry.dshSessionId)
     if (entry.timer !== undefined) clearTimeout(entry.timer)
-    await this.closeAcpSession(entry.client, entry.acpSessionId)
+    if (!preserve) {
+      await this.closeAcpSession(entry.client, entry.acpSessionId)
+      await this.options.sessionState?.delete(entry.dshSessionId).catch(() => undefined)
+    }
     await this.release({ client: entry.client, bridge: entry.bridge, sessionsUsed: entry.sessionsUsed })
   }
 

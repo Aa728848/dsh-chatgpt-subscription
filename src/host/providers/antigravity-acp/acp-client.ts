@@ -125,6 +125,8 @@ export class AcpClient {
   private handlers: AcpClientHandlers
   /** Whether the last initialize result advertised `sessionCapabilities.close`. */
   private sessionClose = false
+  /** Whether the last initialize result advertised `sessionCapabilities.resume`. */
+  private sessionResume = false
   private readonly disposeEofGraceMs: number
   private readonly disposeGraceMs: number
   private readonly temp: AcpProcessTemp
@@ -194,13 +196,22 @@ export class AcpClient {
    * @param value - The raw `initialize` result.
    */
   noteAgentCapabilities(value: unknown): void {
-    const root = value as { agentCapabilities?: { sessionCapabilities?: { close?: unknown } } } | undefined
-    this.sessionClose = root?.agentCapabilities?.sessionCapabilities?.close !== undefined
+    const root = value as {
+      agentCapabilities?: { sessionCapabilities?: { close?: unknown; resume?: unknown } }
+    } | undefined
+    const capabilities = root?.agentCapabilities?.sessionCapabilities
+    this.sessionClose = capabilities?.close !== undefined
+    this.sessionResume = capabilities?.resume !== undefined
   }
 
   /** Whether this connection may be asked to close a session explicitly. */
   get supportsSessionClose(): boolean {
     return this.sessionClose
+  }
+
+  /** Whether this connection may reconnect to an existing session without replay. */
+  get supportsSessionResume(): boolean {
+    return this.sessionResume
   }
 
   /**
