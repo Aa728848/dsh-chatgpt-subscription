@@ -400,15 +400,15 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
           <select
             className="dsha-select"
             aria-label={t.nativeTools}
-            value={status?.nativeToolPolicy ?? 'allow'}
+            value={status?.nativeToolPolicy ?? 'cancel'}
             disabled={busy !== null}
             onChange={(event) => {
               const value = event.currentTarget.value === 'cancel' ? 'cancel' : 'allow'
               void run('nativeTools', () => API.update({ nativeToolPolicy: value }))
             }}
           >
-            <option value="allow">{t.nativeToolsAllow}</option>
             <option value="cancel">{t.nativeToolsCancel}</option>
+            <option value="allow">{t.nativeToolsAllow}</option>
           </select>
         </div>
       </div>

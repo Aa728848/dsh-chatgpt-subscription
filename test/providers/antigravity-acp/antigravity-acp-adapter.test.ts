@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AntigravityAcpAdapter } from '../../../src/host/providers/antigravity-acp/adapter.ts'
 import { AntigravityAcpSettingsStore } from '../../../src/host/providers/antigravity-acp/settings.ts'
+import { ACP_DECLARED_CONTEXT_WINDOW } from '../../../src/host/providers/antigravity-acp/types.ts'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
 
@@ -263,11 +264,11 @@ describe('AntigravityAcpAdapter', () => {
     })
     try {
       const resolved = await harness.adapter.resolveModel('antigravity-acp', 'gemini-4-argon')
-      expect(resolved.context).toEqual({ contextWindow: 1_048_576 })
+      expect(resolved.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
       // An id nothing has ever listed still gets the conservative fallback rather
       // than no capacity at all.
       const unlisted = await harness.adapter.resolveModel('antigravity-acp', 'acme-1')
-      expect(unlisted.context).toEqual({ contextWindow: 131_072 })
+      expect(unlisted.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
     } finally {
       await harness.adapter.dispose()
       harness.dispose()
@@ -281,7 +282,7 @@ describe('AntigravityAcpAdapter', () => {
       // for it in a live turn. The live number is the only capacity the line can
       // measure, so it must win over the shipped table.
       expect((await harness.adapter.resolveModel('antigravity-acp', 'gpt-oss-120b-medium')).context).toEqual({
-        contextWindow: 131_072,
+        contextWindow: ACP_DECLARED_CONTEXT_WINDOW,
       })
       const chunks = await collect(
         harness.adapter.stream(
@@ -294,7 +295,7 @@ describe('AntigravityAcpAdapter', () => {
       expect(chunks.some((chunk) => chunk.type === 'usage')).toBe(true)
       expect(harness.adapter.occupancy()?.size).toBe(262_144)
       expect((await harness.adapter.resolveModel('antigravity-acp', 'gpt-oss-120b-medium')).context).toEqual({
-        contextWindow: 262_144,
+        contextWindow: ACP_DECLARED_CONTEXT_WINDOW,
       })
     } finally {
       await harness.adapter.dispose()
@@ -418,6 +419,35 @@ describe('AntigravityAcpAdapter', () => {
       const policy = harness.adapter.providerRetryPolicy() as { retryableCodes: readonly string[] }
       expect(policy.retryableCodes).not.toContain('ACP_UPSTREAM_BLOCKED')
       expect(policy.retryableCodes).toContain('ACP_DISCONNECTED')
+    } finally {
+      await harness.adapter.dispose()
+      harness.dispose()
+    }
+  })
+
+  it('suppresses a new prompt while the upstream cooldown is active', async () => {
+    let remaining = 0
+    let blocks = 0
+    const cooldown = {
+      remaining: async () => remaining,
+      block: async () => {
+        blocks += 1
+        remaining = 60_000
+      },
+    }
+    const harness = adapterHarness({ cooldown })
+    try {
+      await expect(collect(harness.adapter.stream(optionsOf({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'QUOTA please' }] }],
+      }) as never))).rejects.toMatchObject({ failure: { code: 'ACP_UPSTREAM_BLOCKED' } })
+      expect(blocks).toBe(1)
+
+      const next = collect(harness.adapter.stream(optionsOf({
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'try again' }] }],
+      }) as never))
+      await expect(next).rejects.toMatchObject({ failure: { code: 'ACP_UPSTREAM_BLOCKED' } })
+      await expect(next).rejects.toThrow(/cooling down/)
+      expect(blocks).toBe(1)
     } finally {
       await harness.adapter.dispose()
       harness.dispose()

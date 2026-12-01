@@ -58,6 +58,7 @@ import {
 } from './history.ts'
 import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
 import type { AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
+import type { AcpUpstreamCooldownStore } from './cooldown.ts'
 import {
   AUTH_REQUIRED_MESSAGE,
   ACP_AUTH_REQUIRED_CODE,
@@ -174,6 +175,8 @@ export interface AntigravityAcpAdapterOptions {
   dormantSessionTimeoutMs?: number
   /** Durable pointers for resuming across process restarts; omitted disables it. */
   sessionState?: AcpSessionStateStore
+  /** Durable cooldown after an upstream refusal; omitted disables it. */
+  cooldown?: AcpUpstreamCooldownStore
   /** Clock seam. */
   now?(): number
 }
@@ -451,7 +454,20 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     signal: AbortSignal,
     activity: { pulse(): void },
   ): AsyncGenerator<StreamChunk> {
-    yield* await this.run(options, signal, activity)
+    const cooldown = this.options.cooldown
+    if (cooldown !== undefined) {
+      const remaining = await cooldown.remaining().catch(() => 0)
+      if (remaining > 0) {
+        throw acpError('ACP_UPSTREAM_BLOCKED',
+          `A previous upstream refusal is cooling down for another ${Math.ceil(remaining / 1_000)}s.`)
+      }
+    }
+    try {
+      yield* await this.run(options, signal, activity)
+    } catch (error) {
+      if (isUpstreamBlocked(error)) await cooldown?.block().catch(() => undefined)
+      throw error
+    }
   }
 
   private async run(
@@ -815,24 +831,26 @@ export class AntigravityAcpAdapter extends LlmAdapter {
           // DSH's permission presets, sandbox policy and durable tool records.
           //
           // ACP cannot unload those tools, so the client has two honest options and
-          // this line offers both (see `nativeToolPolicy`). The strict one fails
-          // the turn the moment one is reported. The default one records the call
-          // in the transcript and lets the turn continue, because a cancelled turn
-          // is what made a working multi-step task look like an empty answer: the
-          // model reaches for `run_command`, the client refuses, and the agent has
-          // nothing left to say.
+          // this line offers both (see `nativeToolPolicy`). The strict one rejects
+          // that call at the permission boundary and keeps the turn alive; the
+          // permissive one records the call and lets it bypass DSH permissions.
           if (type === 'tool_call' || type === 'tool_call_update') {
             const native = readNativeToolCall(update)
             if (native !== undefined) {
-              if (turn.nativeToolPolicy === 'cancel') {
-                throw acpError('ACP_NATIVE_TOOLS_UNSUPPORTED', `Tool: ${native.name}.`)
-              }
+              // Strict mode denies the call at the ACP permission boundary; it
+              // deliberately does not throw here, because killing the turn leaves
+              // the user with an interrupted answer and no tool result. A server
+              // that executes a native tool without asking for permission cannot
+              // be stopped without cancelling the turn, so the note makes that
+              // residual boundary visible instead of pretending it was blocked.
               // One note per call: an update reports the same call's progress, and
               // repeating the sentence for every status change would drown the
               // answer it is attached to.
               if (type === 'tool_call' && !turn.notedNative.has(native.callId)) {
                 turn.notedNative.add(native.callId)
-                const note = nativeToolNote(native, readNativeToolArguments(update))
+                const note = turn.nativeToolPolicy === 'cancel'
+                  ? nativeToolDeniedNote(native, readNativeToolArguments(update))
+                  : nativeToolNote(native, readNativeToolArguments(update))
                 if (textIndex === undefined) {
                   textIndex = nextIndex
                   nextIndex += 1
@@ -926,6 +944,12 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const answer = (): string | undefined =>
       options.find((option) => option.kind === 'allow_once')?.optionId
         ?? options.find((option) => option.kind === 'allow_always')?.optionId
+    // Prefer an explicit reject option over a bare cancellation: a rejected call
+    // lets the agent adapt and continue, while a cancelled permission often ends
+    // the whole prompt.
+    const deny = (): string | undefined =>
+      options.find((option) => option.kind === 'reject_once')?.optionId
+        ?? options.find((option) => option.kind === 'reject_always')?.optionId
     const toolCall = asRecord(params.toolCall)
     const name = typeof toolCall?.name === 'string' ? toolCall.name : ''
     // A bridge call is a DSH tool call wearing an MCP name: the harness applies its
@@ -934,7 +958,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // what decides; a request that does not name its tool keeps the strict answer.
     if (name.startsWith(`mcp_${BRIDGE_SERVER_NAME}_`)) return answer()
     const settings = await this.options.settings.read()
-    return settings.permissionPolicy === 'allow' ? answer() : undefined
+    if (settings.nativeToolPolicy === 'cancel') return deny()
+    return settings.permissionPolicy === 'allow' ? answer() : deny()
   }
 
   private spawn(
@@ -973,7 +998,6 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     mcpServers: BridgeDescriptor[],
     settings: AntigravityAcpSettings,
   ): Promise<string> {
-    void settings
     const init = asRecord(await client.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -1552,6 +1576,12 @@ function nativeToolNote(native: { name: string }, args: string): string {
   return t('antigravityAcp.nativeTool', { call })
 }
 
+/** One visible note for a native call this client will reject, without ending the turn. */
+function nativeToolDeniedNote(native: { name: string }, args: string): string {
+  const call = args === '' ? native.name : `${native.name} ${args}`
+  return t('antigravityAcp.nativeToolDenied', { call })
+}
+
 /**
  * The raw argument text one native call was reported with.
  *
@@ -1710,6 +1740,12 @@ function ownsSession(binding: SessionBinding, sessionId: string): boolean {
   if (sessionId === '') return true
   if (binding.acpSessionId === undefined) return false
   return sessionId === binding.acpSessionId
+}
+
+function isUpstreamBlocked(error: unknown): boolean {
+  return typeof error === 'object'
+    && error !== null
+    && (error as { code?: unknown }).code === 'ACP_UPSTREAM_BLOCKED'
 }
 
 function asLlmError(error: unknown): LlmError {

@@ -165,6 +165,7 @@ export const en: Record<HostLocaleKey, string> = {
   'antigravityAcp.notSignedIn': 'Antigravity is not signed in. Start the sign-in from this card, or run agy acp --login in a terminal.',
   'antigravityAcp.noBinary': 'No usable Antigravity CLI (agy) was found and the official ACP server has not been downloaded.',
   'antigravityAcp.nativeTool': '[Antigravity ran its own tool outside DSH permissions: {call}]\n',
+  'antigravityAcp.nativeToolDenied': '[Antigravity requested its own tool; this call will be denied and the turn continues. Use the tools DSH provides: {call}]\n',
   'provider.qianwen-token-plan': 'Qwen Token Plan',
   'provider.copilot': 'GitHub Copilot',
   'provider.volcengine-ark': 'Volcengine Ark',

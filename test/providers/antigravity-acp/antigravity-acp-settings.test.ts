@@ -36,14 +36,14 @@ describe('parseAntigravityAcpSettings', () => {
     expect(defaultAntigravityAcpSettings().permissionPolicy).toBe('allow')
   })
 
-  it('defaults the native-tool policy to allow and treats a corrupt value as the default', () => {
-    // The strict mode cancels a whole turn at the first built-in tool call, so a
-    // document that cannot be read must not be able to switch a line into it.
-    expect(defaultAntigravityAcpSettings().nativeToolPolicy).toBe('allow')
+  it('defaults the native-tool policy to strict and treats a corrupt value as strict', () => {
+    // Native tools run outside DSH's permission presets, so the permissive mode
+    // is opt-in and a corrupt document must never switch a line into it.
+    expect(defaultAntigravityAcpSettings().nativeToolPolicy).toBe('cancel')
     expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'allow' }).nativeToolPolicy).toBe('allow')
     expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'cancel' }).nativeToolPolicy).toBe('cancel')
-    expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'sometimes' }).nativeToolPolicy).toBe('allow')
-    expect(parseAntigravityAcpSettings({}).nativeToolPolicy).toBe('allow')
+    expect(parseAntigravityAcpSettings({ nativeToolPolicy: 'sometimes' }).nativeToolPolicy).toBe('cancel')
+    expect(parseAntigravityAcpSettings({}).nativeToolPolicy).toBe('cancel')
   })
 
   it('uses the default for a missing enabled field but keeps a corrupt document off', () => {

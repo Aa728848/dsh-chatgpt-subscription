@@ -70,6 +70,7 @@ import { FileCredentialStore as OllamaCredentialStore, FileModelSettingsStore as
 import { AntigravityAcpAdapter } from './host/providers/antigravity-acp/adapter.ts'
 import { AntigravityAcpSettingsStore } from './host/providers/antigravity-acp/settings.ts'
 import { AntigravityAcpSessionStateStore } from './host/providers/antigravity-acp/session-state.ts'
+import { AntigravityAcpUpstreamCooldownStore } from './host/providers/antigravity-acp/cooldown.ts'
 import { AcpCatalog } from './host/providers/antigravity-acp/catalog.ts'
 import { AcpClient } from './host/providers/antigravity-acp/acp-client.ts'
 import { AcpBinaryCache, acpLaunchArgs, resolveAcpBinary } from './host/providers/antigravity-acp/binary.ts'
@@ -1437,6 +1438,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // the protocol cannot keep.
     const antigravityAcpSettings = new AntigravityAcpSettingsStore()
     const antigravityAcpSessionState = new AntigravityAcpSessionStateStore()
+    const antigravityAcpCooldown = new AntigravityAcpUpstreamCooldownStore()
     // One resolution, shared by every reader. Finding the executable reads the
     // disk and spawns `agy --version`; the card, the composer badge and the
     // self-check all ask, so the answer is cached and the download is only
@@ -1466,6 +1468,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
       attachments: ctx.attachments,
       sessionState: antigravityAcpSessionState,
+      cooldown: antigravityAcpCooldown,
     })
     // Cold start reads the persisted snapshot (milliseconds); the live refresh runs
     // behind it, exactly like every other line's catalog.

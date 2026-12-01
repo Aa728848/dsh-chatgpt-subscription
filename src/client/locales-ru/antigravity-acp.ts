@@ -73,9 +73,9 @@ export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   permissionPolicyAllow: 'Автоматически разрешать (рекомендуется)',
   permissionPolicyHint: 'Управляет запросами разрешений для встроенных инструментов Antigravity и автоодобрением субагентов.',
   nativeTools: 'Встроенные инструменты',
-  nativeToolsAllow: 'Записать и продолжить (рекомендуется)',
-  nativeToolsCancel: 'Немедленно отменить ход',
-  nativeToolsHint: 'Встроенные инструменты не отключить; можно записать и продолжить или отменить ход при первом вызове.',
+  nativeToolsAllow: 'Разрешить и записать (нужно включить)',
+  nativeToolsCancel: 'Отклонить вызов и продолжить (рекомендуется)',
+  nativeToolsHint: 'По умолчанию отклоняется только встроенный вызов, поэтому агент может перейти на инструмент DSH и продолжить. Разрешение открывает обход разрешений DSH.',
 
   usageSection: 'Расход последнего хода',
   usageInputLabel: 'Вход',

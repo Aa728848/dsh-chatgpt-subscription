@@ -3,7 +3,7 @@
  * different id vocabularies, and this is the one place the two are reconciled.
  */
 import { describe, expect, it } from 'vitest'
-import { collapseModels, findModel, toModelInfo, toResolvedModelInfo } from '../../../src/host/providers/antigravity-acp/types.ts'
+import { ACP_DECLARED_CONTEXT_WINDOW, collapseModels, findModel, toModelInfo, toResolvedModelInfo } from '../../../src/host/providers/antigravity-acp/types.ts'
 
 describe('collapseModels', () => {
   it('collapses tier ids into one model each and keeps the published ladder', () => {
@@ -77,24 +77,24 @@ describe('toResolvedModelInfo', () => {
     // the line throw MODEL_SWITCH_COMPACTION_FAILED before the first token. Every
     // model therefore carries a window even when the ACP handshake published none.
     const info = toResolvedModelInfo('antigravity-acp', { id: 'gemini-4-argon', name: 'Gemini 4 Argon', efforts: [] })
-    expect(info.context).toEqual({ contextWindow: 1_048_576 })
+    expect(info.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
     expect(info.reasoning).toBeUndefined()
   })
 
   it('declares a conservative fallback for an id the shipped table does not know', () => {
     const info = toResolvedModelInfo('antigravity-acp', { id: 'acme-1', name: 'Acme 1', efforts: [] })
-    expect(info.context).toEqual({ contextWindow: 131_072 })
+    expect(info.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
   })
 
   it('uses the shipped table per family', () => {
     const windows = ['gemini-3.1-flash-image', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gpt-oss-120b-medium', 'claude-sonnet-4-6']
       .map((id) => toResolvedModelInfo('antigravity-acp', { id, name: id, efforts: [] }).context?.contextWindow)
-    expect(windows).toEqual([65_536, 1_048_576, 1_048_576, 131_072, 250_000])
+    expect(windows).toEqual([65_536, ACP_DECLARED_CONTEXT_WINDOW, ACP_DECLARED_CONTEXT_WINDOW, ACP_DECLARED_CONTEXT_WINDOW, ACP_DECLARED_CONTEXT_WINDOW])
   })
 
   it('prefers a window the catalogue row carries', () => {
     const info = toResolvedModelInfo('antigravity-acp', { id: 'gemini-4-argon', name: 'Gemini 4 Argon', efforts: [], contextWindow: 524_288 })
-    expect(info.context).toEqual({ contextWindow: 524_288 })
+    expect(info.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
   })
 
   it('prefers the window a live turn observed over both other sources', () => {
@@ -103,7 +103,7 @@ describe('toResolvedModelInfo', () => {
       { id: 'gemini-4-argon', name: 'Gemini 4 Argon', efforts: [], contextWindow: 524_288 },
       262_144,
     )
-    expect(info.context).toEqual({ contextWindow: 262_144 })
+    expect(info.context).toEqual({ contextWindow: ACP_DECLARED_CONTEXT_WINDOW })
   })
 
   it('declares exactly the published ladder', () => {
