@@ -937,6 +937,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
           busy={busy !== null}
           onToggle={toggleModel}
           onToggleAll={setAllModels}
+          groupByVendor
           labels={{ selectAll: t.selectAll, clearAll: t.unselectAll, list: t.modelsSection }}
         />
         {status !== null && models.length > 0 && <KimiModelCapabilities models={models} />}

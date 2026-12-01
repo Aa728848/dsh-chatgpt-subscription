@@ -183,6 +183,7 @@ afterEach(async () => {
 describe('WorkBuddy context window section', () => {
   it('lists checked models only, in catalog order', async () => {
     await render()
+    await act(async () => container.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
 
     const section = contextSection()
     expect(rowNames(section)).toEqual(['GLM-5.3', 'GLM-4.6'])
@@ -205,6 +206,7 @@ describe('WorkBuddy context window section', () => {
 
   it('gives a freshly checked model a row seeded with its own default', async () => {
     await render()
+    await act(async () => container.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     expect(contextInput(contextSection(), 'Hunyuan T1')).toBeNull()
 
     const row = [...container.querySelectorAll<HTMLElement>('.dsh-mcl-option')].find(

@@ -206,6 +206,7 @@ describe('WorkBuddy settings card', () => {
       ],
     })
 
+    await act(async () => container.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     const hints = [...container.querySelectorAll<HTMLElement>('.dsh-mcl-option')].map((row) => [
       row.querySelector('.dsh-mcl-name')?.textContent ?? '',
       row.querySelector('.dsh-mcl-hint')?.textContent ?? '',
@@ -257,6 +258,7 @@ describe('WorkBuddy settings card', () => {
       ],
     })
 
+    await act(async () => container.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     const hints = [...container.querySelectorAll<HTMLElement>('.dsh-mcl-option')].map(
       (row) => row.querySelector('.dsh-mcl-hint')?.textContent ?? '',
     )

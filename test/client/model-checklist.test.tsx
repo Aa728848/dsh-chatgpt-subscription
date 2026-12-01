@@ -198,22 +198,28 @@ describe('ModelChecklist', () => {
     expect(container.querySelector('.dsh-mcl-search')?.getAttribute('placeholder')).toBe('搜索模型或厂商…')
   })
 
-  it('keeps a short mixed catalog flat under the default size threshold', async () => {
+  it('uses the split view for a short mixed catalog too', async () => {
     await render({ groupByVendor: true })
-    expect(container.querySelector('.dsh-mcl-split')).toBeNull()
-    expect(rows()).toHaveLength(ITEMS.length)
+    expect(container.querySelector('.dsh-mcl-split')).not.toBeNull()
+    // Default tab is the first vendor in catalog order, not a size-dependent flat list.
+    expect(rows().map((row) => row.title)).toEqual(['gpt-5.6-sol'])
+    expect(container.querySelectorAll('.dsh-mcl-vendor[data-vendor]')).toHaveLength(4)
   })
 
-  it('keeps a single-vendor catalog flat even under groupByVendor', async () => {
-    await render({
+  it('keeps the split view for a single-vendor catalog and reuses select-all for its group action', async () => {
+    const { onToggleAll } = await render({
       items: [
         { id: 'claude-opus-5', name: 'Claude Opus 5', enabled: true },
         { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', enabled: false },
       ],
       groupByVendor: { minItems: 0 },
     })
-    expect(container.querySelector('.dsh-mcl-split')).toBeNull()
+    expect(container.querySelector('.dsh-mcl-split')).not.toBeNull()
     expect(rows()).toHaveLength(2)
+    expect(container.querySelector('.dsh-mcl-vendor[data-vendor="anthropic"]')).not.toBeNull()
+    const groupClear = container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-pane-head .dsh-mcl-action')[1]!
+    await act(async () => groupClear.click())
+    expect(onToggleAll).toHaveBeenCalledWith(false)
   })
 })
 

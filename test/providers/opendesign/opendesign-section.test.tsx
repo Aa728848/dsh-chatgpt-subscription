@@ -177,6 +177,7 @@ describe('OpenDesignSection', () => {
   it('renders the checklist from the status models and toggles post the selection', async () => {
     const posts: Array<{ url: string; body: Record<string, unknown> }> = []
     const node = await render({}, (url, body) => posts.push({ url, body: body as Record<string, unknown> }))
+    await act(async () => node.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     expect(node.textContent).toContain('GPT-6 Luna')
     expect(node.textContent).toContain('Kimi K3')
     // Not synced yet: the card says the bundled table is what it shows.
@@ -507,6 +508,7 @@ describe('OpenDesignSection models the plan withholds', () => {
 
   it('labels the withheld row and leaves the served and unmarked rows verbatim', async () => {
     const node = await render({ models: [SERVED, UNMARKED, WITHHELD] })
+    await act(async () => node.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     // The badge is appended behind the same separator the hint itself uses.
     expect(hintOf(node, 'Llama Unserved')).toBe('128k · text · ' + zh.unservedBadge)
     // A row stating served: true and a row stating nothing keep their hint.

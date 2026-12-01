@@ -567,6 +567,7 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
               busy={busy !== null}
               onToggle={toggleModel}
               onToggleAll={setAllModels}
+              groupByVendor
               labels={{
                 selectAll: t.selectAll,
                 clearAll: t.unselectAll,

@@ -152,6 +152,10 @@ describe('claude card with nothing held back', () => {
     expect(node.querySelector('[class*="consent"]')).toBeNull()
     // The sections that must survive the removal are all still rendered.
     expect(node.querySelector('.dsh-mcl')).not.toBeNull()
+    // Claude is a single-vendor catalog and still gets the split picker.
+    expect(node.querySelector('.dsh-mcl-split')).not.toBeNull()
+    expect(node.querySelector('.dsh-mcl-vendors')).not.toBeNull()
+    expect(node.querySelector('.dsh-mcl-search')).not.toBeNull()
     expect(node.querySelector('.dsha-quota-card')).not.toBeNull()
 
     // The controls the gate used to disable are live, which is the property the

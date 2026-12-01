@@ -2,10 +2,10 @@
  * The shared "which models appear in the picker" list every provider section
  * renders.
  *
- * When items carry a `group` (vendor) and at least two groups exist, the list
- * switches to a left-vendor + right-model split view with cross-vendor search
- * and per-vendor batch toggle, keeping large catalogs (100+ models) scannable.
- * Single-vendor and ungrouped callers continue to render a compact flat list.
+ * With `groupByVendor` on, the list switches to a left-vendor + right-model split
+ * view with cross-vendor search and per-vendor batch toggle. The split stays on for
+ * one-vendor and short catalogs too, so every line reads as the same picker; only
+ * callers that skip grouping render the compact flat list.
  * A line whose catalog mixes vendors can pass `groupByVendor` instead of
  * resolving groups itself; the split view's copy comes from this component's
  * own locale namespace unless the caller overrides it.
@@ -65,8 +65,8 @@ interface Props {
   onToggleGroup?(ids: string[], enabled: boolean): void
   /**
    * Resolve each item's vendor from its id (items that already carry a `group`
-   * keep it). Two or more vendors switch the list to the split view, but only
-   * once the catalog reaches `minItems` (default 10): a short list reads better flat.
+   * keep it). The split view is used for every vendor count, including one vendor;
+   * `minItems` stays as an optional caller override (default 0).
    */
   groupByVendor?: boolean | ModelChecklistGrouping
   labels: ModelChecklistLabels
@@ -77,7 +77,7 @@ export interface ModelChecklistGrouping extends ModelVendorOptions {
   minItems?: number
 }
 
-export const DEFAULT_GROUP_MIN_ITEMS = 10
+export const DEFAULT_GROUP_MIN_ITEMS = 0
 
 interface VendorBucket {
   key: string
@@ -164,7 +164,7 @@ export function ModelChecklist({ items: rawItems, busy, onToggle, onToggleAll, o
     return [...buckets.filter((b) => b.key !== 'other'), ...buckets.filter((b) => b.key === 'other')]
   }, [items])
 
-  const splitMode = vendors.length >= 2
+  const splitMode = vendors.length >= 1
   const [selectedTab, setSelectedTab] = useState<string | null>(null)
   const [query, setQuery] = useState('')
 
@@ -231,7 +231,12 @@ export function ModelChecklist({ items: rawItems, busy, onToggle, onToggleAll, o
         ? enabledLabel
         : activeVendor?.label ?? allLabel
   const paneEnabledCount = visibleItems.filter((item) => item.enabled).length
-  const showGroupActions = onToggleGroup !== undefined && !searching && activeVendor !== null && activeVendor.items.length > 0
+  // A single-vendor pane is the whole catalog, so its batch action is exactly
+  // the existing select-all/clear-all; no provider needs a second write path.
+  const groupToggle = onToggleGroup ?? (vendors.length === 1
+    ? (_ids: string[], enabled: boolean) => onToggleAll(enabled)
+    : undefined)
+  const showGroupActions = groupToggle !== undefined && !searching && activeVendor !== null && activeVendor.items.length > 0
 
   return <div className="dsh-mcl dsh-mcl-is-split">
     <div className="dsh-mcl-head">
@@ -309,7 +314,7 @@ export function ModelChecklist({ items: rawItems, busy, onToggle, onToggleAll, o
                 type="button"
                 className="dsh-mcl-action"
                 disabled={busy || activeVendor.enabledCount === activeVendor.items.length}
-                onClick={() => onToggleGroup(activeVendor.items.map((item) => item.id), true)}
+                onClick={() => groupToggle?.(activeVendor.items.map((item) => item.id), true)}
               >
                 {labels.selectAll}
               </button>
@@ -317,7 +322,7 @@ export function ModelChecklist({ items: rawItems, busy, onToggle, onToggleAll, o
                 type="button"
                 className="dsh-mcl-action"
                 disabled={busy || activeVendor.enabledCount === 0}
-                onClick={() => onToggleGroup(activeVendor.items.map((item) => item.id), false)}
+                onClick={() => groupToggle?.(activeVendor.items.map((item) => item.id), false)}
               >
                 {labels.clearAll}
               </button>

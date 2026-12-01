@@ -1,6 +1,6 @@
 import type { RelayOneLocaleKey } from '../providers/relayone/locales.ts'
 export const dictionary: Record<RelayOneLocaleKey, string> = {
-  title: 'MOSBRIDGE Личное пространство', pageDesc: 'Один API-ключ MOSBRIDGE для диалоговых и медиамоделей текущей группы.',
+  title: 'MOSBRIDGE', pageDesc: 'Один API-ключ MOSBRIDGE для диалоговых и медиамоделей текущей группы.',
   keySection: 'API-ключ', keyPlaceholder: 'sk-…', saveKey: 'Сохранить ключ', savingKey: 'Сохранение…', removeKey: 'Удалить ключ', removingKey: 'Удаление…',
   keyConfigured: 'Ключ хранится в зашифрованном виде и не показывается на странице или в журналах.', keyMissing: 'API-ключ не настроен. Создайте токен в консоли MOSBRIDGE и вставьте его здесь.',
   storagePath: 'Зашифрованное хранилище', testConnection: 'Проверить соединение', testingConnection: 'Проверка…', refreshCatalog: 'Обновить каталог', refreshingCatalog: 'Обновление…',

@@ -6,6 +6,7 @@ import type {
   OpenCodeZenSettingsPatchDto,
   OpenCodeZenStatusDto,
 } from '../../../shared/opencode-zen-contracts.ts'
+import { nextGroupSelection } from '../../common/model-vendors.ts'
 import { get, messageOf, post, request } from './api.ts'
 
 export interface ZenSectionProps {
@@ -32,6 +33,7 @@ export interface ZenSectionView {
   setDefaultEffort: (effort: OpenCodeZenReasoningEffort | null) => Promise<void>
   toggleModel: (id: string) => void
   setAllModels: (enabled: boolean) => void
+  setModelGroup: (ids: string[], enabled: boolean) => void
   saveContextWindow: (id: string) => Promise<void>
   resetContextWindow: (id: string) => Promise<void>
   resetAllContextWindows: () => Promise<void>
@@ -130,6 +132,11 @@ export function useZenSection(props: ZenSectionProps = {}): ZenSectionView {
     void update({ enabledModelIds: enabled ? models.map(model => model.id) : [] })
   }, [status, update])
 
+  const setModelGroup = useCallback((ids: string[], enabled: boolean) => {
+    const current = (status?.models ?? []).filter(model => model.enabled).map(model => model.id)
+    void update({ enabledModelIds: nextGroupSelection(current, ids, enabled) })
+  }, [status, update])
+
   const saveContextWindow = useCallback(async (id: string) => {
     const draft = (contextDrafts[id] ?? '').trim()
     const value = Number.parseInt(draft, 10)
@@ -170,10 +177,10 @@ export function useZenSection(props: ZenSectionProps = {}): ZenSectionView {
   return useMemo(() => ({
     status, loading, busy, error, connection, keyValue, contextDrafts, savingModel,
     setKeyValue, setContextDraft, refresh, update, saveKey, removeKey, testConnection,
-    refreshModels, setDefaultEffort, toggleModel, setAllModels, saveContextWindow,
+    refreshModels, setDefaultEffort, toggleModel, setAllModels, setModelGroup, saveContextWindow,
     resetContextWindow, resetAllContextWindows, resetCache,
   }), [status, loading, busy, error, connection, keyValue, contextDrafts, savingModel,
     setContextDraft, refresh, update, saveKey, removeKey, testConnection, refreshModels,
-    setDefaultEffort, toggleModel, setAllModels, saveContextWindow, resetContextWindow,
+    setDefaultEffort, toggleModel, setAllModels, setModelGroup, saveContextWindow, resetContextWindow,
     resetAllContextWindows, resetCache])
 }

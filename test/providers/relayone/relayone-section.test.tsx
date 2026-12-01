@@ -66,6 +66,10 @@ describe('RelayOne settings section', () => {
     mockFetch(status())
     await render()
     expect(container.querySelector('.dsha-page[data-provider="relayone"]')).not.toBeNull()
+    // The single-vendor catalog still uses the same split picker as mixed lines.
+    expect(container.querySelector('.dsh-mcl-split')).not.toBeNull()
+    expect(container.querySelector('.dsh-mcl-vendors')).not.toBeNull()
+    expect(container.querySelector('.dsh-mcl-search')).not.toBeNull()
     expect(container.querySelectorAll('.dsha-group').length).toBeGreaterThanOrEqual(6)
     expect(container.querySelectorAll('.dshro-account .dsha-grouphead button')).toHaveLength(2)
     expect(container.textContent).toContain('gpt-6-astra')

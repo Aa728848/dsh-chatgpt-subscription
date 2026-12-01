@@ -796,6 +796,7 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
           busy={busy !== null}
           onToggle={(id, enabled) => void toggleVisibleModel(id, enabled)}
           onToggleAll={(enabled) => void setAllVisibleModels(enabled)}
+          groupByVendor
           labels={{ selectAll: t('selectAll'), clearAll: t('unselectAll'), countTemplate: t('modelChecklistCount'), list: t('models') }}
         />
         <div className="dsha-actions">

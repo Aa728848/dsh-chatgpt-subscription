@@ -55,7 +55,7 @@ export function OpenCodeZenSection(props: ZenSectionProps = {}): React.JSX.Eleme
       </div></div>
       <p className="dsha-muted">{t.modelsHint}</p>
       <p className="dsha-muted dshzen-free">{t.freeModelCount.replace('{count}', String(status?.freeModelCount ?? 0))}</p>
-      <ModelChecklist items={models.map(model => ({ id: model.id, name: model.name, hint: model.hint, enabled: model.enabled }))} busy={busy !== null} onToggle={view.toggleModel} onToggleAll={view.setAllModels} labels={{ selectAll: t.selectAll, clearAll: t.clearAll, list: t.modelsSection }} />
+      <ModelChecklist items={models.map(model => ({ id: model.id, name: model.name, hint: model.hint, enabled: model.enabled }))} busy={busy !== null} onToggle={view.toggleModel} onToggleAll={view.setAllModels} onToggleGroup={view.setModelGroup} groupByVendor labels={{ selectAll: t.selectAll, clearAll: t.clearAll, list: t.modelsSection }} />
       <p className="dsha-muted">{t.selectionHint}</p>
       {more(t.moreNotes, [t.catalogNote])}
     </section>

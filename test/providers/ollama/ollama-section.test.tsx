@@ -134,6 +134,7 @@ describe('OllamaSection', () => {
 
   it('offers a checkbox per model, so the line can be switched off', async () => {
     const el = await render()
+    await act(async () => el.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     // Every other line lets the user turn its models off; without this the
     // Ollama models always appear in the picker with no way to hide them.
     const boxes = el.querySelectorAll('.dsh-mcl-option[role="checkbox"]')
@@ -200,6 +201,7 @@ describe('OllamaSection', () => {
     // Checking every box by hand must collapse back to null: an explicit
     // all-ids list would hide any model the service adds tomorrow.
     const el = await render()
+    await act(async () => el.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     const posts: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
       // Only the '/models' write is a post; the status re-read behind it is a

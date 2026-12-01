@@ -342,6 +342,7 @@ export function GlmCodingPlanSection({ onModelChange }: GlmCodingPlanSectionProp
               busy={busy !== null}
               onToggle={toggleModel}
               onToggleAll={setAllModels}
+              groupByVendor
               labels={{
                 selectAll: t.selectAll,
                 clearAll: t.unselectAll,

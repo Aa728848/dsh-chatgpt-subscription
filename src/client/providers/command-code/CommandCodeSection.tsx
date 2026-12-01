@@ -509,6 +509,7 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
           onToggle={toggleModel}
           onToggleAll={setAllModels}
           onToggleGroup={toggleModelGroup}
+          groupByVendor
           labels={{
             selectAll: t.selectAll,
             clearAll: t.unselectAll,

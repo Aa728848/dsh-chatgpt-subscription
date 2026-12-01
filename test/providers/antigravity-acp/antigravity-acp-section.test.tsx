@@ -54,6 +54,7 @@ describe('AntigravityAcpSection', () => {
 
   it('shows the published model ladder and no fabricated quota percentage', async () => {
     await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+    await act(async () => container.querySelector<HTMLButtonElement>('.dsh-mcl-vendor')!.click())
     expect(container.querySelectorAll('.dsh-mcl-option')).toHaveLength(2)
     expect(container.textContent).toContain('low / medium / high')
     expect(container.textContent).not.toMatch(/\d+\s*%/)

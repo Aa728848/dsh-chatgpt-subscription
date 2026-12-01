@@ -288,7 +288,7 @@ export const dictionary: Record<LocaleKey, string> = {
   'cardName.alibaba-token-plan': 'Alibaba Token Plan',
   'cardName.opencode-zen': 'OpenCode Zen',
   'cardName.grok': 'Grok',
-  'cardName.relayone': 'MOSBRIDGE Личное пространство',
+  'cardName.relayone': 'MOSBRIDGE',
   'cardName.claude-api': 'Claude API',
   'cardName.aws-quick': 'AWS Quick',
   'cardName.opencode-go': 'OpenCode Go (подписка)',
