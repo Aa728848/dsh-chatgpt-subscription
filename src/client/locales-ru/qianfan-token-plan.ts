@@ -3,10 +3,9 @@ import type { QianfanLocaleKey } from '../providers/qianfan-token-plan/locales.t
 /** Russian dictionary for the Qianfan Token Plan card. */
 export const dictionary: Record<QianfanLocaleKey, string> = {
   title: "Qianfan Token Plan (Baidu)",
-  pageDesc: "Модели плана вызываются его собственным ключом. Расход плана Baidu показывает только в консоли Baidu Cloud, поэтому линия его не читает.",
+  pageDesc: "Ключ тарифа для моделей Qianfan; расход смотрите в Baidu Cloud.",
   loading: "Загрузка…",
   moreNotes: "Подробнее",
-  enabled: "Включить линию",
   keySection: "Ключ плана",
   keyConfigured: "Ключ плана сохранён; учётные данные лежат только в шифрованном хранилище хоста.",
   keyMissing: "Ключа пока нет. Создайте ключ Token Plan в консоли Qianfan.",

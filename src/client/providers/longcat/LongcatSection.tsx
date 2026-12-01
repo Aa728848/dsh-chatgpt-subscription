@@ -36,7 +36,6 @@ export function LongcatSection(props: LongcatSectionProps = {}): React.JSX.Eleme
         {status?.authenticated && <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.removeKey()}>{busy === 'remove-key' ? t.removingKey : t.removeKey}</button>}
       </div></div>
       <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.enabled}</strong></div><input type="checkbox" aria-label={t.enabled} checked={status?.enabled !== false} disabled={busy !== null} onChange={event => void view.update({ enabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
       <div className="dsha-empty">{status?.authenticated ? t.keyConfigured : t.keyMissing}</div>
       {status?.authenticated && <div className="dsha-row"><span className="dsha-label">{t.storagePath}</span><span className="dsha-value">{status.storagePath}</span></div>}
       <div className="dshlc-key-row">

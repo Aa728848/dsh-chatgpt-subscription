@@ -3,10 +3,9 @@ import type { LongcatLocaleKey } from '../providers/longcat/locales.ts'
 /** Russian dictionary for the LongCat card. */
 export const dictionary: Record<LongcatLocaleKey, string> = {
   title: 'LongCat',
-  pageDesc: 'Модели LongCat по ключу API платформы LongCat. У провайдера нет эндпоинта расхода тарифа, поэтому полосы квоты здесь нет.',
+  pageDesc: 'API-ключ платформы LongCat для моделей LongCat.',
   loading: 'Загрузка...',
   moreNotes: 'Подробнее',
-  enabled: 'Включить линию',
   keySection: 'Ключ API',
   keyConfigured: 'Ключ сохранён и хранится только в зашифрованном хранилище хоста.',
   keyMissing: 'Ключа пока нет. Создайте его в консоли LongCat.',

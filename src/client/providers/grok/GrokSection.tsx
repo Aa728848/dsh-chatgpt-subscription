@@ -27,17 +27,12 @@ export function GrokSection(props: GrokSectionProps = {}): React.JSX.Element {
   const login = status?.login
   const activeAccount = selectGrokActiveAccount(status)
   return <div className="dsha-page dshg-page" data-provider="grok">
-    <section className="dsha-group dshg-account">
-      <div className="dsha-grouphead"><h3>{t.title}</h3></div>
-      <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.enabled}</strong></div><input type="checkbox" aria-label={t.enabled} checked={status?.enabled !== false} disabled={busy !== null} onChange={event => void view.update({ enabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
-    </section>
-
     <AccountPoolSection
       accounts={status?.accounts ?? []}
       activeAccountId={status?.activeAccountId}
       rotationStrategy={status?.rotationStrategy ?? 'sequential'}
       labels={t}
+      description={t.pageDesc}
       busy={busy}
       loginBusyLabel={login?.state === 'pending' ? t.loginPending : t.loginStart}
       onLogin={() => void view.startLogin()}

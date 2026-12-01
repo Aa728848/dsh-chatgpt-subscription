@@ -2,10 +2,9 @@ export const NS_ARK = 'dsh-volcengine-ark'
 
 export const zh = {
   title: '火山方舟（Ark 套餐）',
-  pageDesc: '用 Ark Coding Plan / Agent Plan 的套餐专属 Key 调用方舟套餐模型；账号 AccessKey 只用于读取套餐用量。',
+  pageDesc: '用套餐专属 Key 调用方舟模型，额度另需 AccessKey。',
   loading: '加载中...',
   moreNotes: '更多说明',
-  enabled: '启用此线路',
   keySection: '套餐 API Key',
   keyConfigured: '已配置套餐专属 API Key；凭据只保存在主机加密存储中。',
   keyMissing: '尚未配置 API Key。请在方舟控制台创建套餐专属 Key。',
@@ -88,10 +87,9 @@ export type ArkLocaleKey = keyof typeof zh
 
 export const en: Record<ArkLocaleKey, string> = {
   title: 'Volcengine Ark (plan)',
-  pageDesc: 'Drive the Ark plan models with a Coding Plan or Agent Plan key; the account AccessKey is used only to read the plan windows.',
+  pageDesc: 'Use a plan key for Ark models; usage needs an AccessKey.',
   loading: 'Loading...',
   moreNotes: 'More details',
-  enabled: 'Enable this line',
   keySection: 'Plan API key',
   keyConfigured: 'A plan key is configured and stored only in host encrypted storage.',
   keyMissing: 'No API key yet. Create a plan key in the Ark console.',

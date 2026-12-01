@@ -1,7 +1,7 @@
 /** Russian dictionary for the Xiaomi MiMo Token Plan card. */
 import type { XiaomiMimoLocaleKey } from '../providers/xiaomi-mimo/locales.ts'
 export const dictionary: Record<XiaomiMimoLocaleKey, string> = {
-  title: 'Xiaomi MiMo Token Plan', pageDesc: 'Подключение MiMo V2.6 по выделенному API-ключу XiaomiMimo Token Plan: явный кеш, воспроизведение размышлений, уровни reasoning, модели и визуальный бюджет.', loading: 'Загрузка…', moreNotes: 'Подробнее', enabled: 'Включить линию',
+  title: 'Xiaomi MiMo Token Plan', pageDesc: 'Ключ тарифа для MiMo: кеш, размышления и визуальный бюджет.', loading: 'Загрузка…', moreNotes: 'Подробнее',
   keySection: 'API-ключ', keyConfigured: 'Выделенный ключ настроен и хранится только в зашифрованном хранилище host.', keyMissing: 'API-ключ не настроен. Создайте выделенный ключ в консоли XiaomiMimo Token Plan.', keyPlaceholder: 'Вставьте API-ключ Token Plan (sk-sp-…)', saveKey: 'Сохранить ключ', savingKey: 'Сохранение…', removeKey: 'Удалить ключ', removingKey: 'Удаление…', storagePath: 'Зашифрованное хранилище',
   testConnection: 'Проверить соединение', testingConnection: 'Проверка…', connectionOk: 'Соединение работает', connectionFailed: 'Ошибка соединения', latency: '{ms} мс', routeOwned: 'Этот плагин обслуживает маршрут модели.', routeConflict: 'Маршрут занят другим провайдером: {detail}',
   cacheSection: 'Явный кеш', cacheDesc: 'Автоматические и стабильные точки кеширования MiMo V2.6 повторно используют ввод; статистика использования — во встроенной статистике DSH и консоли XiaomiMimo.', cacheEnabled: 'Включить явный кеш', cacheTtl: 'TTL кеша', ttl5m: '5 минут (5m)', ttl1h: '1 час (1h)', cacheHitRatio: 'Доля попаданий', cacheHint: 'Кеш мог остыть: с последнего запроса прошло около {minutes} мин.',

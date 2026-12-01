@@ -2,10 +2,9 @@ export const NS_TOKENHUB = 'dsh-tencent-tokenhub'
 
 export const zh = {
   title: '腾讯 TokenHub（Token Plan）',
-  pageDesc: '用 TokenHub Token Plan 的套餐专属 Key 调用套餐模型；账号 SecretId/SecretKey 只用于读取企业版套餐用量。',
+  pageDesc: '用套餐专属 Key 调用 TokenHub 模型，企业额度另需 SecretKey。',
   loading: '加载中...',
   moreNotes: '更多说明',
-  enabled: '启用此线路',
   keySection: '套餐 API Key',
   keyConfigured: '已配置套餐专属 API Key；凭据只保存在主机加密存储中。',
   keyMissing: '尚未配置 API Key。请在腾讯云 TokenHub 控制台创建套餐专属 Key。',
@@ -88,10 +87,9 @@ export type TokenHubLocaleKey = keyof typeof zh
 
 export const en: Record<TokenHubLocaleKey, string> = {
   title: 'Tencent TokenHub (Token Plan)',
-  pageDesc: 'Drive the TokenHub plan models with the plan key; the account SecretId/SecretKey are used only to read the enterprise plan usage.',
+  pageDesc: 'Use a plan key for TokenHub models; enterprise usage needs a SecretKey.',
   loading: 'Loading...',
   moreNotes: 'More details',
-  enabled: 'Enable this line',
   keySection: 'Plan API key',
   keyConfigured: 'A deployment key is configured and stored only in host encrypted storage.',
   keyMissing: 'No API key yet. Create a deployment key in the TokenHub console.',

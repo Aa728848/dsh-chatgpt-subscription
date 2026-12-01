@@ -1,7 +1,7 @@
 export const NS_RELAYONE = 'dsh-relayone'
 export const zh = {
-  title: 'RelayOne', pageDesc: '一个 API Key，动态接入当前分组可用的对话与媒体模型。',
-  enabled: '启用 RelayOne', keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
+  title: 'RelayOne', pageDesc: '一个 RelayOne API Key，接入当前分组的对话与媒体模型。',
+  keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
   keyConfigured: '密钥已安全保存；不会显示在页面或日志中。', keyMissing: '尚未配置 API Key。请在 RelayOne 控制台创建令牌后粘贴到这里。',
   storagePath: '加密存储', testConnection: '测试连接', testingConnection: '测试中…', refreshCatalog: '刷新目录', refreshingCatalog: '刷新中…',
   connectionOk: '连接正常', connectionFailed: '连接失败', latency: '{ms} ms', modelCount: '{count} 个对话模型',
@@ -35,8 +35,8 @@ export const zh = {
 } as const
 export type RelayOneLocaleKey = keyof typeof zh
 export const en: Record<RelayOneLocaleKey, string> = {
-  title: 'RelayOne', pageDesc: 'One API key for the chat and media models visible to its current upstream group.',
-  enabled: 'Enable RelayOne', keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
+  title: 'RelayOne', pageDesc: 'One RelayOne API key for the chat and media models in its current group.',
+  keySection: 'API Key', keyPlaceholder: 'sk-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
   keyConfigured: 'The key is stored securely and never rendered or logged.', keyMissing: 'No API key is configured. Create a token in the RelayOne console and paste it here.',
   storagePath: 'Encrypted storage', testConnection: 'Test connection', testingConnection: 'Testing…', refreshCatalog: 'Refresh catalog', refreshingCatalog: 'Refreshing…',
   connectionOk: 'Connected', connectionFailed: 'Connection failed', latency: '{ms} ms', modelCount: '{count} chat models',

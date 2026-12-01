@@ -5,10 +5,9 @@ export const NS_GROK = 'dsh-grok'
 export const zh = {
   ...accountPoolZh,
   title: 'Grok',
-  pageDesc: '使用 SuperGrok / X Premium+ 订阅或 xAI API Key 调用 Grok；订阅登录走官方 Grok Build 设备码流程。',
+  pageDesc: '用 Grok 订阅或 xAI API Key 调用模型。',
   loading: '加载中...',
   moreNotes: '更多说明',
-  enabled: '启用本线路',
   subscription: 'Grok 订阅',
   apiKeyMode: 'xAI API Key',
   signedInAs: '登录账号',
@@ -103,10 +102,9 @@ export type GrokLocaleKey = keyof typeof zh
 export const en: Record<GrokLocaleKey, string> = {
   ...accountPoolEn,
   title: 'Grok',
-  pageDesc: 'Use a SuperGrok / X Premium+ subscription or an xAI API key. Subscription sign-in uses the official Grok Build device flow.',
+  pageDesc: 'Use a Grok subscription or an xAI API key.',
   loading: 'Loading...',
   moreNotes: 'More details',
-  enabled: 'Enable this line',
   subscription: 'Grok subscription',
   apiKeyMode: 'xAI API key',
   signedInAs: 'Signed in as',

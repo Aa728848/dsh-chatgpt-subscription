@@ -2,10 +2,9 @@ export const NS_QIANFAN = 'dsh-qianfan-token-plan'
 
 export const zh = {
   title: "千帆 Token Plan（百度）",
-  pageDesc: "用千帆 Token Plan 的套餐专属 Key 调用套餐模型。套餐用量只在百度云控制台可见，本线路不读取。",
+  pageDesc: "用套餐专属 Key 调用千帆模型，额度请在百度云查看。",
   loading: "加载中...",
   moreNotes: "更多说明",
-  enabled: "启用此线路",
   keySection: "套餐 API Key",
   keyConfigured: "已配置套餐专属 API Key；凭据只保存在主机加密存储中。",
   keyMissing: "尚未配置 API Key。请在千帆控制台创建 Token Plan 专属 Key。",
@@ -65,10 +64,9 @@ export type QianfanLocaleKey = keyof typeof zh
 
 export const en: Record<QianfanLocaleKey, string> = {
   title: "Qianfan Token Plan (Baidu)",
-  pageDesc: "Call the plan's models with its own key. Qianfan shows plan usage only to a Baidu Cloud console session, so this line never reads it.",
+  pageDesc: "Use a plan key for Qianfan models; check usage in Baidu Cloud.",
   loading: "Loading…",
   moreNotes: "More",
-  enabled: "Enable this line",
   keySection: "Plan API key",
   keyConfigured: "A plan key is stored; credentials live only in the host's encrypted store.",
   keyMissing: "No API key yet. Create a Token Plan key in the Qianfan console.",

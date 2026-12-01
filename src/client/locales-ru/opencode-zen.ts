@@ -3,9 +3,8 @@ import type { ZenLocaleKey } from '../providers/opencode-zen/locales.ts'
 /** Russian dictionary for the OpenCode Zen card. */
 export const dictionary: Record<ZenLocaleKey, string> = {
   title: 'OpenCode Zen',
-  pageDesc: 'В одном каталоге и бесплатные модели без ключа, и платные, которым ключ нужен.',
+  pageDesc: 'Бесплатные модели без ключа, платные — после ввода ключа.',
   loading: 'Чтение состояния линии…',
-  enabled: 'Включить линию',
   keySection: 'API-ключ',
   keyPlaceholder: 'Вставьте API-ключ OpenCode Zen (необязательно)',
   saveKey: 'Сохранить ключ',

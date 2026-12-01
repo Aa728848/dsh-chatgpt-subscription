@@ -4,9 +4,8 @@ export const NS_ZEN = 'dsh-opencode-zen' as const
 
 export const zh = {
   title: 'OpenCode Zen',
-  pageDesc: '同一份目录里既有免 Key 的免费模型，也有需要 Key 的付费模型。',
+  pageDesc: '免费模型免 Key 可用，付费模型填入 Key 后启用。',
   loading: '正在读取线路状态…',
-  enabled: '启用线路',
   keySection: 'API Key',
   keyPlaceholder: '粘贴 OpenCode Zen 的 API Key（可选）',
   saveKey: '保存 Key',
@@ -64,9 +63,8 @@ export type ZenLocaleKey = keyof typeof zh
 
 export const en: Record<ZenLocaleKey, string> = {
   title: 'OpenCode Zen',
-  pageDesc: 'One catalog holds both keyless free models and keyed paid ones.',
+  pageDesc: 'Free models need no key; paid models unlock with one.',
   loading: 'Reading line status…',
-  enabled: 'Enable line',
   keySection: 'API key',
   keyPlaceholder: 'Paste an OpenCode Zen API key (optional)',
   saveKey: 'Save key',

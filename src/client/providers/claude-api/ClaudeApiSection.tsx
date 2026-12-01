@@ -51,6 +51,7 @@ export function ClaudeApiSection(props: ClaudeApiSectionProps = {}): React.JSX.E
       rotationStrategy={status?.rotationStrategy ?? 'sequential'}
       busy={busy}
       labels={{ ...t, accountPool: t.title }}
+      description={t.pageDesc}
       onLogin={view.openAddAccount}
       onSetPrimary={id => void view.accountAction('set-primary', id)}
       onDelete={id => void view.accountAction('delete', id)}
@@ -64,8 +65,6 @@ export function ClaudeApiSection(props: ClaudeApiSectionProps = {}): React.JSX.E
         <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.testConnection(entry.id)}>{busy === 'connection-' + entry.id ? t.testingConnection : t.testConnection}</button>
       </>}
     >
-      <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.enabled}</strong></div><input type="checkbox" aria-label={t.enabled} checked={status?.enabled !== false} disabled={busy !== null} onChange={event => void view.update({ enabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
       {view.accountFormOpen && <div className="dshca-account-form">
         <div className="dsha-pref-row"><div><strong>{t.accountAlias}</strong></div><input className="dsha-select" type="text" aria-label={t.accountAlias} value={view.aliasValue} disabled={busy !== null} onChange={event => view.setAliasValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') void view.saveAccount() }} /></div>
         <div className="dsha-pref-row dshca-endpoint-row"><div><strong>{t.endpoint}</strong></div><div className="dshca-endpoint-control">

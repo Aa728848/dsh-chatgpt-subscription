@@ -3,10 +3,9 @@ import type { ArkLocaleKey } from '../providers/volcengine-ark/locales.ts'
 /** Russian dictionary for the Volcengine Ark card. */
 export const dictionary: Record<ArkLocaleKey, string> = {
   title: 'Volcengine Ark (тариф)',
-  pageDesc: 'Модели тарифа Ark через ключ Coding Plan или Agent Plan; AccessKey аккаунта нужен только для чтения окон тарифа.',
+  pageDesc: 'Ключ тарифа для моделей Ark; расход — через AccessKey.',
   loading: 'Загрузка...',
   moreNotes: 'Подробнее',
-  enabled: 'Включить линию',
   keySection: 'Ключ тарифа',
   keyConfigured: 'Ключ тарифа настроен и хранится только в шифрованном хранилище хоста.',
   keyMissing: 'Ключа пока нет. Создайте ключ тарифа в консоли Ark.',

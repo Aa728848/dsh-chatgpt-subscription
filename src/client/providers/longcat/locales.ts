@@ -3,10 +3,9 @@ import type { LongcatImageDetail, LongcatReasoningEffort } from '../../../shared
 export const NS_LONGCAT = 'dsh-longcat'
 export const zh = {
   title: 'LongCat',
-  pageDesc: '用 LongCat 开放平台的 API Key 调用 LongCat 模型；上游未提供套餐用量接口，因此本线路不显示额度条。',
+  pageDesc: '用开放平台 API Key 调用 LongCat 模型。',
   loading: '加载中...',
   moreNotes: '更多说明',
-  enabled: '启用本线路',
   keySection: 'API Key',
   keyConfigured: '已保存 API Key，只存在于宿主加密存储。',
   keyMissing: '还没有 API Key。可以在 LongCat 开放平台创建一个。',
@@ -74,10 +73,9 @@ export type LongcatLocaleKey = keyof typeof zh
 
 export const en: Record<LongcatLocaleKey, string> = {
   title: 'LongCat',
-  pageDesc: 'Drive LongCat models with a LongCat platform API key. The upstream publishes no plan-usage endpoint, so this line shows no quota bar.',
+  pageDesc: 'Use a LongCat platform API key for LongCat models.',
   loading: 'Loading...',
   moreNotes: 'More details',
-  enabled: 'Enable this line',
   keySection: 'API key',
   keyConfigured: 'An API key is configured and stored only in host encrypted storage.',
   keyMissing: 'No API key yet. Create one in the LongCat console.',

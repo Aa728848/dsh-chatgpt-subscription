@@ -2,10 +2,9 @@ export const NS_ATP = 'dsh-alibaba-token-plan'
 
 export const zh = {
   title: '阿里云百炼（Token Plan）',
-  pageDesc: '用百炼 / 阿里云 / Qwen Cloud 的 Token Plan 专属 Key 调用套餐模型；账号 AccessKey 只用于读取套餐用量。',
+  pageDesc: '用套餐专属 Key 调用百炼、阿里云与 Qwen Cloud 模型。',
   loading: '加载中...',
   moreNotes: '更多说明',
-  enabled: '启用此线路',
   keySection: '套餐 API Key',
   keyConfigured: '已配置套餐专属 API Key；凭据只保存在主机加密存储中。',
   keyMissing: '尚未配置 API Key。请在控制台的 Token Plan 页面创建套餐专属 Key（sk-sp- 开头）。',
@@ -87,10 +86,9 @@ export type AtpLocaleKey = keyof typeof zh
 
 export const en: Record<AtpLocaleKey, string> = {
   title: 'Alibaba Bailian (Token Plan)',
-  pageDesc: 'Use a Bailian, Alibaba Cloud or Qwen Cloud Token Plan key for the plan models; the account AccessKey is only used to read the plan usage.',
+  pageDesc: 'Use a plan key for Bailian, Alibaba Cloud, and Qwen Cloud plan models.',
   loading: 'Loading...',
   moreNotes: 'More notes',
-  enabled: 'Enable this line',
   keySection: 'Plan API key',
   keyConfigured: 'A plan key is stored; the credential never leaves the host encrypted store.',
   keyMissing: 'No API key yet. Create a plan key (sk-sp-…) on the console Token Plan page.',

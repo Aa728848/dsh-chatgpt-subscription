@@ -1,7 +1,7 @@
 import type { RelayOneLocaleKey } from '../providers/relayone/locales.ts'
 export const dictionary: Record<RelayOneLocaleKey, string> = {
-  title: 'RelayOne', pageDesc: 'Один API-ключ для диалоговых и медиамоделей, доступных в его текущей группе.',
-  enabled: 'Включить RelayOne', keySection: 'API-ключ', keyPlaceholder: 'sk-…', saveKey: 'Сохранить ключ', savingKey: 'Сохранение…', removeKey: 'Удалить ключ', removingKey: 'Удаление…',
+  title: 'RelayOne', pageDesc: 'Один API-ключ RelayOne для диалоговых и медиамоделей текущей группы.',
+  keySection: 'API-ключ', keyPlaceholder: 'sk-…', saveKey: 'Сохранить ключ', savingKey: 'Сохранение…', removeKey: 'Удалить ключ', removingKey: 'Удаление…',
   keyConfigured: 'Ключ хранится в зашифрованном виде и не показывается на странице или в журналах.', keyMissing: 'API-ключ не настроен. Создайте токен в консоли RelayOne и вставьте его здесь.',
   storagePath: 'Зашифрованное хранилище', testConnection: 'Проверить соединение', testingConnection: 'Проверка…', refreshCatalog: 'Обновить каталог', refreshingCatalog: 'Обновление…',
   connectionOk: 'Соединение работает', connectionFailed: 'Ошибка соединения', latency: '{ms} мс', modelCount: 'Диалоговых моделей: {count}',

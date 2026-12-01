@@ -4,10 +4,9 @@ import { accountPoolRu } from './account-pool.ts'
 export const dictionary: Record<GrokLocaleKey, string> = {
   ...accountPoolRu,
   title: 'Grok',
-  pageDesc: 'Работа с Grok через подписку SuperGrok / X Premium+ или API-ключ xAI. Вход по подписке использует официальный device-flow Grok Build.',
+  pageDesc: 'Подписка Grok или API-ключ xAI.',
   loading: 'Загрузка...',
   moreNotes: 'Подробнее',
-  enabled: 'Включить линию',
   subscription: 'Подписка Grok',
   apiKeyMode: 'API-ключ xAI',
   signedInAs: 'Аккаунт',

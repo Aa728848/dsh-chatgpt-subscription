@@ -40,7 +40,6 @@ export function XiaomiMimoTokenPlanSection(props: XiaomiMimoSectionProps = {}): 
         {status?.authenticated && <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.removeKey()}>{busy === 'remove-key' ? t.removingKey : t.removeKey}</button>}
       </div></div>
       <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.enabled}</strong></div><input type="checkbox" aria-label={t.enabled} checked={status?.enabled !== false} disabled={busy !== null} onChange={event => void view.update({ enabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
       <div className="dsha-pref-row"><div><strong>{t.region}</strong><p className="dsha-muted">{t.regionHint}</p></div><select className="dsha-select" aria-label={t.region} value={status?.region ?? 'cn'} disabled={busy !== null} onChange={event => { const value = event.currentTarget.value; if (isXiaomiMimoRegion(value)) void view.setRegion(value).catch(() => undefined) }}>{XIAOMI_MIMO_REGIONS.map(region => <option key={region} value={region}>{region === 'cn' ? '中国站' : region === 'sgp' ? '新加坡站' : '欧洲站'}</option>)}</select></div>
       <div className="dsha-empty">{status?.authenticated ? t.keyConfigured : t.keyMissing}</div>
       {status?.authenticated && <p className="dsha-muted">{t.quotaUnsupported}</p>}

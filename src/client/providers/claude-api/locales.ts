@@ -3,9 +3,9 @@ import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.t
 export const NS_CLAUDE_API = 'dsh-claude-api'
 export const zh = {
   ...accountPoolZh,
-  title: 'Claude API', pageDesc: '每个账号可配置独立 API Key 与 Anthropic Messages 兼容端点；默认主账号优先，故障时自动切换。', loading: '正在读取线路状态…',
+  title: 'Claude API', pageDesc: '独立 API Key 与 Anthropic 兼容端点，主账号优先、故障自动切换。', loading: '正在读取线路状态…',
   accountAlias: '账号名称', editAccount: '编辑', saveAccount: '保存账号', cancel: '取消', keyKeepPlaceholder: '留空则保留当前 Key',
-  enabled: '启用 Claude API', keySection: 'API Key', keyPlaceholder: 'sk-ant-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
+  keySection: 'API Key', keyPlaceholder: 'sk-ant-…', saveKey: '保存密钥', savingKey: '保存中…', removeKey: '移除密钥', removingKey: '移除中…',
   keyConfigured: '密钥已安全保存；不会显示在页面或日志中。', keyMissing: '尚未配置 API Key。请粘贴 Anthropic 控制台或兼容网关签发的密钥。',
   storagePath: '加密存储', clientVersion: 'Claude Code 版本', versionSourceEnv: '环境变量指定', versionSourceNpm: '来自 npm', versionSourceCached: '上次获取', versionSourceDefault: '内置默认', versionPending: '空闲后更新为 {version}',
   endpoint: '端点', restoreEndpoint: '恢复默认',
@@ -28,9 +28,9 @@ export const zh = {
 export type ClaudeApiLocaleKey = keyof typeof zh
 export const en: Record<ClaudeApiLocaleKey, string> = {
   ...accountPoolEn,
-  title: 'Claude API', pageDesc: 'Each account has its own API key and compatible Messages endpoint. The primary account serves first, with automatic failover.', loading: 'Reading the line status…',
+  title: 'Claude API', pageDesc: 'Independent API keys and Anthropic-compatible endpoints, with automatic failover.', loading: 'Reading the line status…',
   accountAlias: 'Account name', editAccount: 'Edit', saveAccount: 'Save account', cancel: 'Cancel', keyKeepPlaceholder: 'Leave blank to keep the current key',
-  enabled: 'Enable Claude API', keySection: 'API Key', keyPlaceholder: 'sk-ant-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
+  keySection: 'API Key', keyPlaceholder: 'sk-ant-…', saveKey: 'Save key', savingKey: 'Saving…', removeKey: 'Remove key', removingKey: 'Removing…',
   keyConfigured: 'The key is stored securely and never rendered or logged.', keyMissing: 'No API key is configured. Paste a key issued by the Anthropic console or by your compatible gateway.',
   storagePath: 'Encrypted storage', clientVersion: 'Claude Code version', versionSourceEnv: 'pinned by environment', versionSourceNpm: 'from npm', versionSourceCached: 'last fetched', versionSourceDefault: 'built-in default', versionPending: 'updates to {version} when idle',
   endpoint: 'Endpoint', restoreEndpoint: 'Restore default',
