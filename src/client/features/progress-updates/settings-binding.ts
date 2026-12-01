@@ -64,6 +64,8 @@ export interface ProgressUpdatesSettingsValues {
   cacheWarmupRetrieval?: boolean
   /** 等待子代理期间的缓存持续续热开关（缺键 = 开）。 */
   cacheWaitWarmup?: boolean
+  /** 会话完成后压缩的阈值（token）；0 表示不限制（缺键 = 0）。 */
+  compactAfterTasksThreshold?: number
   /**
    * 号池的账号缓存亲和开关（缺键 = 开）。
    *
@@ -131,6 +133,7 @@ export type ProgressUpdatesField =
   | 'cacheWarmup'
   | 'cacheWarmupRetrieval'
   | 'cacheWaitWarmup'
+  | 'compactAfterTasksThreshold'
   | 'cacheAffinity'
   | 'planModePipeline'
   | 'dispatchExecutionGuard'

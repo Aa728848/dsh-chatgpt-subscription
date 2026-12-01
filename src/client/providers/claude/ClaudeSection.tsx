@@ -62,7 +62,7 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
   const {
     login, cancelLogin, submitPaste, adopt, stopImporting, accountAction, setStrategy, relogin,
     refreshQuota, refreshCatalog, testConnection, toggleModel, setAllModels, updateEffort,
-    updateCacheTtl, updateSubagentCacheTtl, updateFastMode, updateCacheKeepalive, updateAutoCompactSubagents, saveContextWindow, resetContextWindow, resetAllContextWindows,
+    updateCacheTtl, updateSubagentCacheTtl, updateFastMode, updateCacheKeepalive, updateAutoCompactSubagents, updateAutoCompactAfterTasks, saveContextWindow, resetContextWindow, resetAllContextWindows,
     updateMaxTokensDraft, saveMaxTokens, resetMaxTokens, resetAllMaxTokens,
     updateContextDraft, setPasteValue,
   } = actions
@@ -363,6 +363,10 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
         <div className="dsha-pref-row">
           <div><strong>{t.autoCompactSubagents}</strong><p className="dsha-muted">{t.autoCompactSubagentsHint}</p></div>
           <input type="checkbox" aria-label={t.autoCompactSubagents} checked={status?.autoCompactSubagents !== false} disabled={busy !== null || status === null} onChange={event => { void updateAutoCompactSubagents(event.currentTarget.checked) }} />
+        </div>
+        <div className="dsha-pref-row">
+          <div><strong>{t.autoCompactAfterTasks}</strong><p className="dsha-muted">{t.autoCompactAfterTasksHint}</p></div>
+          <input type="checkbox" aria-label={t.autoCompactAfterTasks} checked={status?.autoCompactAfterTasks === true} disabled={busy !== null || status === null} onChange={event => { void updateAutoCompactAfterTasks(event.currentTarget.checked) }} />
         </div>
         <p className="dsha-muted" style={{ paddingTop: 10 }}>{t.modelLadders}</p>
         {status?.models.map((model) => (

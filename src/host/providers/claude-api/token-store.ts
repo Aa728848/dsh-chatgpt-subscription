@@ -36,6 +36,8 @@ export interface ClaudeApiSettings {
   fastMode: boolean
   serverCompaction: boolean
   autoCompactSubagents: boolean
+  /** Compact the main conversation once its delegated work has finished. Default off. */
+  autoCompactAfterTasks: boolean
   /** 64 hex chars, generated once per install; '' until ensureDeviceId ran. Never sent to the client. */
   deviceId: string
 }
@@ -52,6 +54,7 @@ export interface ClaudeApiSettingsPatch {
   fastMode?: boolean
   serverCompaction?: boolean
   autoCompactSubagents?: boolean
+  autoCompactAfterTasks?: boolean
 }
 
 const DEVICE_ID_PATTERN = /^[0-9a-f]{64}$/
@@ -138,6 +141,7 @@ export function defaultClaudeApiSettings(): ClaudeApiSettings {
     fastMode: false,
     serverCompaction: true,
     autoCompactSubagents: true,
+    autoCompactAfterTasks: false,
     deviceId: '',
   }
 }
@@ -165,6 +169,7 @@ export function parseClaudeApiSettings(value: unknown): ClaudeApiSettings {
     fastMode: value.fastMode === true,
     serverCompaction: value.serverCompaction !== false,
     autoCompactSubagents: value.autoCompactSubagents !== false,
+    autoCompactAfterTasks: value.autoCompactAfterTasks === true,
     deviceId: typeof value.deviceId === 'string' && DEVICE_ID_PATTERN.test(value.deviceId) ? value.deviceId : '',
   }
 }

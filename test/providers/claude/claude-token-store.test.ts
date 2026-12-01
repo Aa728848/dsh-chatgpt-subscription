@@ -603,6 +603,8 @@ describe('claude model settings', () => {
     expect(defaults.cacheKeepalive).toBe(false)
     expect(defaults.autoCompactSubagents).toBe(true)
     expect(parseClaudeModelSettings({ autoCompactSubagents: false }).autoCompactSubagents).toBe(false)
+    expect(defaults.autoCompactAfterTasks).toBe(false)
+    expect(parseClaudeModelSettings({ autoCompactAfterTasks: true }).autoCompactAfterTasks).toBe(true)
     expect(defaults.deviceId).toBe('')
   })
 
@@ -634,6 +636,7 @@ describe('claude model settings', () => {
       fastMode: false,
       cacheKeepalive: false,
       autoCompactSubagents: true,
+      autoCompactAfterTasks: false,
       deviceId: '',
       selectedAccountId: 'cl_0123456789abcdef0123',
     })

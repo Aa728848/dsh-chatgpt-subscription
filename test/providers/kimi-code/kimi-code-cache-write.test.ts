@@ -161,6 +161,7 @@ async function buildAdapter(options: {
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   const adapter = new KimiCodeAdapter(store, modelSettings, undefined, {
     loadCatalog: async () => options.catalog ?? CATALOG,

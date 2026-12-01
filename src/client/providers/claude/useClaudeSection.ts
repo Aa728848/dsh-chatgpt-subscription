@@ -130,6 +130,7 @@ export interface ClaudeSectionView {
     updateFastMode(checked: boolean): Promise<void>
     updateCacheKeepalive(checked: boolean): Promise<void>
     updateAutoCompactSubagents(checked: boolean): Promise<void>
+  updateAutoCompactAfterTasks(checked: boolean): Promise<void>
     saveContextWindow(modelId: string): Promise<void>
     resetContextWindow(modelId: string): Promise<void>
     resetAllContextWindows(): Promise<void>
@@ -517,7 +518,7 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     }
   }
 
-  const updateBooleanSetting = async (field: 'fastMode' | 'cacheKeepalive' | 'autoCompactSubagents', checked: boolean) => {
+  const updateBooleanSetting = async (field: 'fastMode' | 'cacheKeepalive' | 'autoCompactSubagents' | 'autoCompactAfterTasks', checked: boolean) => {
     try {
       const updated = await api.request<ClaudeWebStatus>('/settings', {
         method: 'POST', body: JSON.stringify({ [field]: checked }),
@@ -531,6 +532,7 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
   const updateFastMode = (checked: boolean) => updateBooleanSetting('fastMode', checked)
   const updateCacheKeepalive = (checked: boolean) => updateBooleanSetting('cacheKeepalive', checked)
   const updateAutoCompactSubagents = (checked: boolean) => updateBooleanSetting('autoCompactSubagents', checked)
+  const updateAutoCompactAfterTasks = (checked: boolean) => updateBooleanSetting('autoCompactAfterTasks', checked)
 
   const saveContextWindow = async (modelId: string) => {
     const raw = contextDrafts[modelId] || ''
@@ -702,7 +704,7 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
       updateCacheTtl,
       updateSubagentCacheTtl,
       updateFastMode,
-      updateCacheKeepalive, updateAutoCompactSubagents,
+      updateCacheKeepalive, updateAutoCompactSubagents, updateAutoCompactAfterTasks,
       saveContextWindow,
       resetContextWindow,
       resetAllContextWindows,

@@ -498,6 +498,19 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     }
   }
 
+  const handleUpdateAutoCompactAfterTasks = async (enabled: boolean) => {
+    try {
+      const updated = await api.request<KimiCodeWebStatus>('/settings', {
+        method: 'POST',
+        body: JSON.stringify({ autoCompactAfterTasks: enabled }),
+      })
+      applyStatus(updated)
+      notifyChange()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const handleSaveContextWindow = async (modelId: string) => {
     const raw = contextDrafts[modelId] || ''
     const parsed = parsePositiveCapacity(raw)
@@ -981,6 +994,19 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             {t.effortThinkingOnlyNote.replace('{models}', thinkingOnly.map((model) => model.name).join(' · '))}
           </p>
         )}
+        <div className="dsha-pref-row">
+          <div>
+            <strong>{t.autoCompactAfterTasks}</strong>
+            <p className="dsha-muted">{t.autoCompactAfterTasksHint}</p>
+          </div>
+          <input
+            type="checkbox"
+            aria-label={t.autoCompactAfterTasks}
+            checked={status?.autoCompactAfterTasks === true}
+            disabled={busy !== null || status === null}
+            onChange={(event) => { void handleUpdateAutoCompactAfterTasks(event.currentTarget.checked) }}
+          />
+        </div>
         <div className="dsha-pref-row">
           <div>
             <strong>{t.cacheNote}</strong>

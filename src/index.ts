@@ -30,6 +30,14 @@ import { CONTROLLED_PROVIDERS, createControlledModelFetch, readModelRequestLimit
 import { resolveToolRunawayGuardEnabled } from './host/common/tool-runaway.ts'
 import { parsePromptCacheOverrides } from './host/common/prompt-cache-policy.ts'
 import type { PromptCacheOverride } from './host/common/prompt-cache-policy.ts'
+import { promptCachePolicyOf } from './host/common/prompt-cache-policy.ts'
+import { promptCacheActivityStore } from './host/common/cache-activity.ts'
+import {
+  COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT,
+  belowThreshold,
+  resolveCompactThreshold,
+  taskCompleteSkipReason,
+} from './host/runtime/compaction-gate.ts'
 import { claimProviderRoute } from './host/common/provider-route.ts'
 import { catalogTotal } from './host/common/catalog-snapshot.ts'
 import { createDiagnosticFetch } from './host/common/request-diagnostics.ts'
@@ -551,6 +559,13 @@ export interface Config {
    * 的账号，前提是该账号剩余额度不低于 20%。默认开启；关闭后完全按原轮换策略。
    */
   cacheAffinity?: Volatile<boolean>
+  /**
+   * 会话「全部任务完成后压缩」的阈值：上下文不足这个 token 数就不压缩。
+   *
+   * 0 表示不限制。三条线路各自的开关决定是否启用，这个值只决定够不够格；
+   * 同一份阈值也门控子代理完成后的自动压缩。
+   */
+  compactAfterTasksThreshold?: Volatile<number>
   /** 部署级缓存语义覆盖；非 volatile，修改后重载插件。 */
   promptCacheOverrides?: Record<string, PromptCacheOverride>
   /** Independent web fetch selection; auto preserves proxy/search-driven selection.
@@ -790,6 +805,9 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description(CACHE_WAIT_WARMUP_SETTING_DESCRIPTION),
   cacheAffinity: z.boolean().default(true).volatile()
     .description(CACHE_AFFINITY_SETTING_DESCRIPTION),
+  compactAfterTasksThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1)
+    .default(COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT).volatile()
+    .description('会话完成后上下文不足该 token 数就不压缩；0 表示不限制。'),
   promptCacheOverrides: z.object({}).default({})
     .description('按线路覆盖缓存策略参数（修改后需重载插件生效）。'),
   codexStreamIdleTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
@@ -1300,6 +1318,56 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // and continuously warms the parent cache every 20 minutes while children run.
   let claudeAdapter: ClaudeAdapter | undefined
   let claudeApiPreferences: ClaudeApiSettingsStore | undefined
+  // 「全部任务完成后压缩」的两个把手：续热控制器回答「还有委托任务在跑吗」，
+  // 压缩控制器接住「委托批次刚刚清空」。两个安装块互相引用，所以先声明后接线。
+  let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
+  let requestTaskComplete: ((sessionId: string) => void) | undefined
+
+  /** 主对话上一次请求的规模与写入的缓存档，取自该线路自己的活动记录。 */
+  const sessionActivity = (provider: string, sessionId: string | undefined): { totalTokens?: number; ttlMs?: number } => {
+    if (sessionId === undefined || sessionId === '') return {}
+    if (provider === KIMI_CODE_PROVIDER_ID) {
+      const record = sessionCacheState.read(sessionId)
+      return record === undefined ? {} : { totalTokens: record.totalTokens }
+    }
+    const activity = promptCacheActivityStore(provider).read(sessionId)
+    return activity === undefined
+      ? {}
+      : { totalTokens: activity.totalTokens, ...(activity.ttlMs === undefined ? {} : { ttlMs: activity.ttlMs }) }
+  }
+
+  /** 该线路自动续热所用的缓存档；线路没有续热时 undefined。 */
+  const keepaliveTierMs = (provider: string): number | undefined => {
+    try {
+      const policy = promptCachePolicyOf(provider)
+      return policy.waitWarmup ? policy.ttlMs : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 主对话实际请求的缓存档：先看记录，再看线路设置。 */
+  const mainTierMs = async (provider: string, sessionId: string | undefined): Promise<number | undefined> => {
+    const recorded = sessionActivity(provider, sessionId).ttlMs
+    if (recorded !== undefined) return recorded
+    if (provider === CLAUDE_PROVIDER_ID || provider === 'claude') {
+      // `null` 是官方订阅默认值，也就是 1 小时档。
+      return claudePreferences.status().cacheTtl === '5m' ? 5 * 60_000 : 60 * 60_000
+    }
+    if (provider === CLAUDE_API_PROVIDER_ID) {
+      return (await claudeApiPreferences?.read())?.cacheTtl === '5m' ? 5 * 60_000 : 60 * 60_000
+    }
+    return undefined
+  }
+
+  /** 该线路「全部任务完成后压缩」开关。 */
+  const autoCompactAfterTasksOf = async (provider: string): Promise<boolean> => {
+    if (provider === KIMI_CODE_PROVIDER_ID) return kimiCodePreferences.status().autoCompactAfterTasks === true
+    if (provider === CLAUDE_PROVIDER_ID || provider === 'claude') return claudePreferences.status().autoCompactAfterTasks === true
+    if (provider === CLAUDE_API_PROVIDER_ID) return (await claudeApiPreferences?.read())?.autoCompactAfterTasks === true
+    return false
+  }
+
   ctx.effect(() => {
     const dispose = installKimiCacheWait(ctx as unknown as KimiCacheWaitContext, {
       warmup: () => resolveCacheWaitWarmupEnabled(pluginConfig, process.env),
@@ -1308,6 +1376,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         if (provider !== 'claude' && provider !== 'claude-subscription') return false
         return await claudeAdapter?.tryCacheTouch(sessionId) ?? false
       },
+      onController: (controller) => {
+        cacheWaitPendingWork = (sessionId) => controller.pendingWork(sessionId)
+      },
+      onWorkSettled: (sessionId) => { requestTaskComplete?.(sessionId) },
     })
     if (dispose === undefined) {
       ctx.logger.warn('[dsh-chatgpt-subscription] Kimi cache wait skipped: this harness exposes no event bus')
@@ -1332,17 +1404,38 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       engine: () => compactionEngine,
       autoCompact: async (agent) => {
         const sessionId = agent.session?.id
+        const provider = resolveCompactAgentProvider(agent)
         const delegated = isDelegatedCaller(agent, ctx)
           || (typeof sessionId === 'string' && isDelegatedSession(sessionId, ctx))
-        if (!delegated) return false
-        const provider = resolveCompactAgentProvider(agent)
-        if (provider === CLAUDE_PROVIDER_ID || provider === 'claude' || provider === 'claude-subscription') {
-          return claudePreferences.status().autoCompactSubagents
+        const threshold = resolveCompactThreshold(pluginConfig)
+        const contextTokens = typeof sessionId === 'string' && provider !== undefined
+          ? sessionActivity(provider, sessionId).totalTokens
+          : undefined
+        if (delegated) {
+          // 子代理沿用各自线路的开关；阈值对它们同样生效（未到阈值就不压）。
+          if (provider === CLAUDE_PROVIDER_ID || provider === 'claude' || provider === 'claude-subscription') {
+            return claudePreferences.status().autoCompactSubagents && !belowThreshold(threshold, contextTokens)
+          }
+          if (provider === CLAUDE_API_PROVIDER_ID) {
+            const settings = await claudeApiPreferences?.read()
+            return settings?.autoCompactSubagents === true && !belowThreshold(threshold, contextTokens)
+          }
+          return false
         }
-        if (provider === CLAUDE_API_PROVIDER_ID) {
-          return (await claudeApiPreferences?.read())?.autoCompactSubagents === true
-        }
-        return false
+        // 主对话只在整批委托任务结束之后压缩：还有子代理或后台任务在跑时，
+        // 续热正在保护一条前缀，这时候重写历史等于把那段时间白续了。
+        if (provider === undefined || !(await autoCompactAfterTasksOf(provider))) return false
+        return taskCompleteSkipReason({
+          enabled: true,
+          threshold,
+          pendingWork: typeof sessionId === 'string' && (cacheWaitPendingWork?.(sessionId) ?? false),
+          contextTokens,
+          writtenTtlMs: await mainTierMs(provider, typeof sessionId === 'string' ? sessionId : undefined),
+          keepaliveTtlMs: keepaliveTierMs(provider),
+        }) === undefined
+      },
+      onController: (controller) => {
+        requestTaskComplete = (sessionId) => controller.requestTaskComplete(sessionId)
       },
     })
     if (dispose === undefined) {

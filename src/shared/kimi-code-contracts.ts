@@ -233,6 +233,8 @@ export interface KimiCodeWebStatus {
   models: KimiCodeModelOption[]
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: KimiCodeReasoningEffort | null
+  /** Compact the main conversation once its delegated work has finished. Defaults to false. */
+  autoCompactAfterTasks?: boolean
   /** Signed-in accounts; empty or absent when no pool is installed. */
   accounts?: KimiCodeAccountSummaryDto[]
   /** Account the next request would use. */
@@ -432,6 +434,7 @@ export interface KimiCodeSettingsUpdateDto {
   /** A number sets an override for that model; `null` restores the catalog default. */
   contextWindowOverrides?: Record<string, number | null>
   defaultReasoningEffort?: KimiCodeReasoningEffort | null
+  autoCompactAfterTasks?: boolean
 }
 
 /** One pooled Kimi Code account as the settings card renders it; never carries a token. */

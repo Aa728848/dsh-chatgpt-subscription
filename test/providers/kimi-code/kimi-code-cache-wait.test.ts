@@ -74,6 +74,7 @@ function harness(options: {
   enablePolicy?: boolean
   steerError?: Error
   keepalive?: (sessionId: string, provider: string) => Promise<boolean>
+  onWorkSettled?: (sessionId: string) => void
 } = {}) {
   const clock = new ManualClock()
   const activity = {
@@ -91,6 +92,7 @@ function harness(options: {
     timer: clock.timer,
     warmup: options.warmup,
     ...(options.keepalive === undefined ? {} : { keepalive: options.keepalive }),
+    ...(options.onWorkSettled === undefined ? {} : { onWorkSettled: options.onWorkSettled }),
     agents: { get: id => id === PARENT ? agent : undefined },
     activity: () => activity,
     ...(options.enablePolicy === true && options.provider !== undefined
@@ -232,6 +234,16 @@ describe('KimiCacheWaitController', () => {
     h.clock.advance(300_000)
     expect(h.agent.steer).toHaveBeenCalledTimes(1)
     expect(h.controller.snapshot(PARENT).lastDecision).toBe('warmup')
+  })
+
+  it('announces one drained batch when the last child settles', () => {
+    const onWorkSettled = vi.fn()
+    const h = harness({ onWorkSettled })
+    h.controller.observe(h.parent, catalog())
+    h.controller.settleChild({ id: CHILD })
+    expect(onWorkSettled).toHaveBeenCalledWith(PARENT)
+    h.controller.settleChild({ id: CHILD })
+    expect(onWorkSettled).toHaveBeenCalledTimes(1)
   })
 
   it('cancels waiting when the child settles, including a durable settlement notice', () => {

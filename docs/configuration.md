@@ -98,6 +98,7 @@
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
 | `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：默认用于 Kimi（空闲 20 分钟 / TTL 25 分钟）、Claude 订阅与 Claude API 的 1 小时缓存档（空闲 55 分钟 / TTL 60 分钟，5m 档不做）；其他线路需 TTL 与显式策略 |
+| `compactAfterTasksThreshold` | `number` | `0` | **热生效（volatile）** | 会话完成时的压缩阈值（token）：上下文不足该值就跳过压缩，0 表示不限制；同时约束子代理完成后的自动压缩。是否启用由三条线路各自的「全部任务完成后压缩」开关决定 |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
 

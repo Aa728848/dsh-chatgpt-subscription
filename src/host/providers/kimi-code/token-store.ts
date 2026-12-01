@@ -139,6 +139,8 @@ export interface KimiCodeModelSettings {
   catalogModels: KimiCodeCatalogModel[]
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: KimiCodeReasoningEffort | null
+  /** Compact the main conversation once its delegated work has finished. Default off. */
+  autoCompactAfterTasks: boolean
 }
 
 export interface KimiCodePreferenceStore {
@@ -149,6 +151,7 @@ export interface KimiCodePreferenceStore {
     /** `null` deletes one override and falls back to the catalog default. */
     contextWindowOverrides?: ContextWindowOverridePatch
     defaultReasoningEffort?: KimiCodeReasoningEffort | null
+    autoCompactAfterTasks?: boolean
   }): Promise<KimiCodeModelSettings>
 }
 
@@ -173,6 +176,7 @@ export function registerKimiCodePreferenceStore(
       catalogModels: [],
       contextWindowOverrides: {},
       defaultReasoningEffort: null,
+      autoCompactAfterTasks: false,
     }
     void fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
     return {
@@ -194,11 +198,13 @@ export function registerKimiCodePreferenceStore(
         z.const(null),
       ])
       .default(null),
+    autoCompactAfterTasks: z.boolean().default(false),
   })) as SettingsScope<{
     enabled: boolean
     enabledModelIds: string[]
     contextWindowOverrides: Record<string, number>
     defaultReasoningEffort: KimiCodeReasoningEffort | null
+    autoCompactAfterTasks: boolean
   }>
 
   return {
@@ -210,6 +216,7 @@ export function registerKimiCodePreferenceStore(
         catalogModels: [],
         contextWindowOverrides: value.contextWindowOverrides,
         defaultReasoningEffort: value.defaultReasoningEffort,
+        autoCompactAfterTasks: value.autoCompactAfterTasks === true,
       }
     },
     update: async (patch) => {
@@ -223,6 +230,9 @@ export function registerKimiCodePreferenceStore(
         defaultReasoningEffort: patch.defaultReasoningEffort !== undefined
           ? patch.defaultReasoningEffort
           : current.defaultReasoningEffort,
+        autoCompactAfterTasks: patch.autoCompactAfterTasks !== undefined
+          ? patch.autoCompactAfterTasks
+          : current.autoCompactAfterTasks,
       }
       await scope.update(normalized)
       void fallbackStore.updateSettings(patch).catch(() => undefined)
@@ -460,7 +470,8 @@ export class FileModelSettingsStore {
           ? record.defaultReasoningEffort
           : null
         const enabled = record.enabled !== false
-        return { enabled, enabledModelIds, catalogModels, contextWindowOverrides, defaultReasoningEffort }
+        const autoCompactAfterTasks = record.autoCompactAfterTasks === true
+        return { enabled, enabledModelIds, catalogModels, contextWindowOverrides, defaultReasoningEffort, autoCompactAfterTasks }
       }
     } catch {
       // A missing or unreadable settings file falls back to the shipped defaults.
@@ -471,6 +482,7 @@ export class FileModelSettingsStore {
       catalogModels: [],
       contextWindowOverrides: {},
       defaultReasoningEffort: null,
+      autoCompactAfterTasks: false,
     }
   }
 
@@ -487,6 +499,7 @@ export class FileModelSettingsStore {
     /** `null` deletes one override and falls back to the catalog default. */
     contextWindowOverrides?: ContextWindowOverridePatch
     defaultReasoningEffort?: KimiCodeReasoningEffort | null
+    autoCompactAfterTasks?: boolean
   }): Promise<KimiCodeModelSettings> {
     const current = await this.read()
     const next: KimiCodeModelSettings = {
@@ -498,6 +511,9 @@ export class FileModelSettingsStore {
         : {}),
       ...(patch.defaultReasoningEffort !== undefined
         ? { defaultReasoningEffort: patch.defaultReasoningEffort }
+        : {}),
+      ...(patch.autoCompactAfterTasks !== undefined
+        ? { autoCompactAfterTasks: patch.autoCompactAfterTasks }
         : {}),
     }
     await this.write(next)

@@ -84,6 +84,7 @@ export interface ClaudeApiStatusDto {
   fastMode: boolean
   serverCompaction: boolean
   autoCompactSubagents: boolean
+  autoCompactAfterTasks: boolean
   clientVersion: ClaudeApiClientVersionDto
   catalog: ClaudeApiCatalogDto
   serving: boolean
@@ -103,6 +104,7 @@ export interface ClaudeApiSettingsUpdateDto {
   fastMode?: boolean
   serverCompaction?: boolean
   autoCompactSubagents?: boolean
+  autoCompactAfterTasks?: boolean
 }
 
 export interface ClaudeApiConnectionDto {

@@ -100,6 +100,8 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   cacheKeepaliveHint: 'По умолчанию выключено; для диалога 1 ч сначала cache_touch, при ошибке — прежний keepalive. Реальная подписка напрямую ещё не проверена.',
   autoCompactSubagents: 'Автоматически сжимать субагентов после завершения',
   autoCompactSubagentsHint: 'Включено по умолчанию; сжимает только контекст субагента, ошибка не влияет на результат.',
+  autoCompactAfterTasks: 'Сжатие после завершения всех задач',
+  autoCompactAfterTasksHint: 'Выключено по умолчанию; сжимает только основной диалог, только на часовом кеше, ниже порога сжатия пропускается.',
   effortLow: 'Низкий (low)',
   effortMedium: 'Средний (medium)',
   effortHigh: 'Высокий (high)',

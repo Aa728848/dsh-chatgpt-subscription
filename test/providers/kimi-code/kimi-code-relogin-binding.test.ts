@@ -136,6 +136,7 @@ function modelSettingsStore(): FileModelSettingsStore {
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   return store
 }

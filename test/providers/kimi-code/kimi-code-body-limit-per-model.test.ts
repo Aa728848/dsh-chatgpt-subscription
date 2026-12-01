@@ -91,6 +91,7 @@ async function buildAdapter(options: { fetchFn?: typeof fetch; videoBytes?: numb
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   const videoBytes = options.videoBytes
   const videos = videoBytes === undefined
