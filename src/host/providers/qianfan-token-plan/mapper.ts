@@ -24,6 +24,7 @@ import {
   type AttachmentImageReader,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
+import { isQianfanReasoningEffort } from '../../../shared/qianfan-token-plan-contracts.ts'
 import type { QianfanSettings } from './token-store.ts'
 import { defaultQianfanSettings } from './token-store.ts'
 import { resolveQianfanModel } from './model-catalog.ts'
@@ -199,9 +200,9 @@ export function buildQianfanChatRequest(
   const requested = typeof options.reasoningEffort === 'string' && options.reasoningEffort.trim() !== ''
     ? options.reasoningEffort.trim()
     : settings.defaultReasoningEffort
-  // Qianfan answers an OpenAI-compatible `reasoning_effort`; the plans' docs do not
-  // enumerate its values, so only the two unambiguous ends are ever sent.
-  const effort = requested !== null && (requested === 'none' || requested === 'high') ? requested : null
+  // Qianfan answers an OpenAI-compatible `reasoning_effort`; these are the levels
+  // measured against the plan endpoint, so an unknown value is never sent.
+  const effort = requested !== null && isQianfanReasoningEffort(requested) ? requested : null
   const thinkingSent = effort !== null && entry.reasoningEfforts.length > 0
   const body: Record<string, unknown> = {
     model: options.model,

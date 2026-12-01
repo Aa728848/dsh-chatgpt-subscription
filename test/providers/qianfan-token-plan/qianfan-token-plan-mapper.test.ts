@@ -8,6 +8,7 @@ import {
   closeQianfanStream,
 } from '../../../src/host/providers/qianfan-token-plan/mapper.ts'
 import { defaultQianfanSettings } from '../../../src/host/providers/qianfan-token-plan/token-store.ts'
+import { QIANFAN_REASONING_EFFORTS, type QianfanReasoningEffort } from '../../../src/shared/qianfan-token-plan-contracts.ts'
 
 const settings = defaultQianfanSettings()
 
@@ -34,11 +35,15 @@ describe('qianfan chat request', () => {
     expect('reasoning_effort' in built.body).toBe(false)
   })
 
-  it('sends reasoning_effort only for the two unambiguous ends', () => {
-    const off = buildQianfanChatRequest(baseOptions(), undefined, { ...settings, defaultReasoningEffort: 'none' })
-    expect(off.body.reasoning_effort).toBe('none')
-    const on = buildQianfanChatRequest(baseOptions(), undefined, { ...settings, defaultReasoningEffort: 'high' })
-    expect(on.body.reasoning_effort).toBe('high')
+  it('sends every declared reasoning effort and drops an unknown value', () => {
+    for (const effort of QIANFAN_REASONING_EFFORTS) {
+      const built = buildQianfanChatRequest(baseOptions(), undefined, { ...settings, defaultReasoningEffort: effort })
+      expect(built.thinkingSent).toBe(true)
+      expect(built.body.reasoning_effort).toBe(effort)
+    }
+    const unknown = buildQianfanChatRequest(baseOptions(), undefined, { ...settings, defaultReasoningEffort: 'xhigh' as QianfanReasoningEffort })
+    expect(unknown.thinkingSent).toBe(false)
+    expect('reasoning_effort' in unknown.body).toBe(false)
   })
 
   it('sends images for both V4.1 Flash ids and drops them for a text-only model', () => {

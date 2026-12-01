@@ -17,7 +17,7 @@ import { LineProxySection } from '../../common/LineProxySection.tsx'
 import { NS_QIANFAN, zh, type QianfanLocaleKey } from './locales.ts'
 import { qianfanCacheHitRatio, useQianfanSection, type QianfanSectionProps } from './useQianfanSection.ts'
 
-const EFFORT_KEYS: Record<QianfanReasoningEffort, QianfanLocaleKey> = { none: 'effortNone', high: 'effortHigh' }
+const EFFORT_KEYS: Record<QianfanReasoningEffort, QianfanLocaleKey> = { none: 'effortNone', low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', max: 'effortMax' }
 const DEPLOYMENT_KEYS: Record<QianfanDeploymentId, QianfanLocaleKey> = { personal: 'deploymentPersonal', team: 'deploymentTeam' }
 
 export function QianfanTokenPlanSection(props: QianfanSectionProps = {}): React.JSX.Element {

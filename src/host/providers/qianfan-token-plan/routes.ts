@@ -105,7 +105,7 @@ function parseSettingsPatch(body: Record<string, unknown>): QianfanSettingsPatch
     patch.contextWindowOverrides = overrides
   }
   if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !isQianfanReasoningEffort(body.defaultReasoningEffort)) throw new Error('defaultReasoningEffort must be none, high or null')
+    if (body.defaultReasoningEffort !== null && !isQianfanReasoningEffort(body.defaultReasoningEffort)) throw new Error('defaultReasoningEffort must be none, low, medium, high, max or null')
     patch.defaultReasoningEffort = body.defaultReasoningEffort
   }
   if (body.imageDetail !== undefined) {

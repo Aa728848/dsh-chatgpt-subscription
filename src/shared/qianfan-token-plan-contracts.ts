@@ -21,13 +21,14 @@ export function isQianfanDeploymentId(value: unknown): value is QianfanDeploymen
 
 /**
  * The plans answer an OpenAI-compatible `reasoning_effort`; the plans' own docs do
- * not restate the accepted values, so only the two unambiguous ends are sent and
- * anything else leaves the field off entirely (upstream default).
+ * not enumerate the accepted values. Direct probes of the personal plan endpoint
+ * accepted all five levels below and `max` produced deeper thinking than `high`.
+ * Values outside this table still leave the field off entirely (upstream default).
  */
-export type QianfanReasoningEffort = 'none' | 'high'
-export const QIANFAN_REASONING_EFFORTS: readonly QianfanReasoningEffort[] = ['none', 'high']
+export type QianfanReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'max'
+export const QIANFAN_REASONING_EFFORTS: readonly QianfanReasoningEffort[] = ['none', 'low', 'medium', 'high', 'max']
 export function isQianfanReasoningEffort(value: unknown): value is QianfanReasoningEffort {
-  return value === 'none' || value === 'high'
+  return value === 'none' || value === 'low' || value === 'medium' || value === 'high' || value === 'max'
 }
 
 export type QianfanImageDetail = 'low' | 'auto' | 'high'

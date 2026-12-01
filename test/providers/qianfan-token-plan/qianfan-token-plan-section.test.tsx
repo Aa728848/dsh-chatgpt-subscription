@@ -74,6 +74,13 @@ describe('qianfan settings card', () => {
     expect(container.querySelector('[data-line-proxy-active="qianfan-token-plan"]')).not.toBeNull()
   })
 
+  it('offers every measured reasoning effort in the settings card', async () => {
+    await renderCard()
+    const select = container.querySelector('.dshqfp-thinking select')
+    expect(select).not.toBeNull()
+    expect(Array.from(select!.querySelectorAll('option')).map(option => option.value)).toEqual(['', 'none', 'low', 'medium', 'high', 'max'])
+  })
+
   it('keeps the account heading to two actions', async () => {
     await renderCard()
     const head = container.querySelector('.dshqfp-account .dsha-grouphead')
