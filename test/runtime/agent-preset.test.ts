@@ -7,11 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DISPATCH_PRESET,
   DISPATCH_PRESET_ID,
-  TEAM_PRESET,
-  TEAM_PRESET_ID,
-  applyTeamDelta,
-  installTeamPreset,
-  resolveTeamPreset,
+  REVERSE_PRESET,
+  REVERSE_PRESET_ID,
+  installReversePreset,
+  resolveReversePreset,
   PRESET_REGISTRY_PACKAGE,
   WORKING_DIRECTORY_PACKAGE,
   installDispatchPreset,
@@ -668,7 +667,7 @@ describe('the bundled files the declaration transcribes', () => {
     // The harness-only `!!js` tag is stripped exactly as a YAML consumer must;
     // duplicate or orphaned keys then fail the parse instead of hiding behind
     // the persona block-slicing assertions above.
-    for (const id of [DISPATCH_PRESET_ID, TEAM_PRESET_ID]) {
+    for (const id of [DISPATCH_PRESET_ID, REVERSE_PRESET_ID]) {
       const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
       expect(() => parseYaml(yml.replace(/!!js\s+/g, '')), id).not.toThrow()
     }
@@ -681,12 +680,12 @@ describe('the bundled files the declaration transcribes', () => {
 })
 
 
-describe('the team definition', () => {
+describe('the reverse definition', () => {
   /** Dedent the YAML `prefix: |` block scalar into the text the runtime mounts. */
   function personaBlockOf(yml: string): string {
     const lines = yml.split('\n')
     const start = lines.findIndex(line => line.trim() === 'prefix: |')
-    if (start < 0) throw new Error('the team preset carries no "prefix: |" block')
+    if (start < 0) throw new Error('the reverse preset carries no "prefix: |" block')
     const block: string[] = []
     for (const line of lines.slice(start + 1)) {
       if (line.trim() === '') { block.push(''); continue }
@@ -696,90 +695,82 @@ describe('the team definition', () => {
     return block.join('\n').replace(/\n+$/, '')
   }
 
-  function teamPrefix(): string {
-    const row = TEAM_PRESET.plugins.find(entry => entry.id === 'persona')
+  function reversePrefix(): string {
+    const row = REVERSE_PRESET.plugins.find(entry => entry.id === 'persona')
     const prefix = (row?.config as { prefix?: unknown } | undefined)?.prefix
-    if (typeof prefix !== 'string') throw new Error('the team definition carries no persona prefix')
+    if (typeof prefix !== 'string') throw new Error('the reverse definition carries no persona prefix')
     return prefix.replace(/\n+$/, '')
   }
 
-  it('carries the identity presets/team/preset.yml declares', () => {
-    expect(TEAM_PRESET.id).toBe('team')
-    expect(TEAM_PRESET_ID).toBe(TEAM_PRESET.id)
-    expect(TEAM_PRESET.name?.trim().length).toBeGreaterThan(0)
-    expect(TEAM_PRESET.order).toBe(6)
-    expect(TEAM_PRESET.description?.trim().length).toBeGreaterThan(0)
+  it('carries the identity presets/reverse/preset.yml declares', () => {
+    expect(REVERSE_PRESET.id).toBe('reverse')
+    expect(REVERSE_PRESET_ID).toBe(REVERSE_PRESET.id)
+    expect(REVERSE_PRESET.name?.trim().length).toBeGreaterThan(0)
+    expect(REVERSE_PRESET.order).toBe(6)
+    expect(REVERSE_PRESET.description?.trim().length).toBeGreaterThan(0)
   })
 
-  it('mounts exactly the dispatch rows: the host already provides the team domain', () => {
-    // Mounting @deepseek-ai/dsh-agent-team from a preset fails with 'service
-    // "agentTeams" has been registered': the base composition owns that provider.
-    // The preset therefore ships no board row and only uses the board when the
-    // session has Team mode on.
-    expect(TEAM_PRESET.plugins.map(row => row.id)).toEqual(DISPATCH_PRESET.plugins.map(row => row.id))
-    const delegation = TEAM_PRESET.plugins.find(row => row.id === 'delegation')
-    const nested = (delegation?.config as PresetRow[]).map(row => row.id)
-    expect(nested).not.toContain('agent-team')
-    expect(nested).not.toContain('tool-agent-team')
+  it('mounts the reverse rows and only the reverse-board tool', () => {
+    expect(REVERSE_PRESET.plugins.map(row => row.id)).toEqual([
+      'persona',
+      'agent-instructions',
+      'tool-bash',
+      'tool-pwsh',
+      'tool-fs',
+      'tool-fs-search',
+      'tool-jobs',
+      'skill-filesystem',
+      'tool-skill',
+      'compaction',
+      'delegation',
+      'tool-ask-user',
+      'tool-todo',
+      'tool-web',
+      'reverse-board',
+    ])
+    expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.name)
+      .toBe('@eddyskywalker/dsh-chatgpt-subscription/reverse-board')
+    expect(DISPATCH_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)
+    const delegation = REVERSE_PRESET.plugins.find(row => row.id === 'delegation')
+    expect((delegation?.config as Array<{ id: string }>).map(row => row.id)).toEqual([
+      'tool-subagent-control',
+      'tool-subagent-list-agents',
+      'tool-subagent',
+      'tool-subagent-fork',
+    ])
   })
 
-  it('names no board row in either copy, and keeps the board optional in the persona', () => {
-    const yml = readFileSync(join(bundledPresetsRoot(), TEAM_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(yml).not.toContain('- id: agent-team')
-    expect(yml).not.toContain('- id: tool-agent-team')
-    // The work list is a plain board unless the host's team board is on.
-    expect(teamPrefix()).toContain("When the session has the host's team task board on")
-    expect(DISPATCH_PRESET.plugins.some(row => row.id === 'agent-team')).toBe(false)
+  it('ships the reverse row in the bundled YAML and keeps it out of dispatch', () => {
+    const reverseYml = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(reverseYml).toContain('- id: reverse-board')
+    const dispatchYml = readFileSync(join(bundledPresetsRoot(), DISPATCH_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(dispatchYml).not.toContain('- id: reverse-board')
   })
 
-
-
-
-  it('keeps the dispatch pipeline and adds only the Team delta', () => {
-    const persona = teamPrefix()
-    // The whole dispatch pipeline survives: the topology is an addition, not a fork.
-    for (const section of ['## R0 · Complexity Triage', '## R-G · Clarification Interview', '## R1 · Execution Topology', '## R5 · Dispatch Discipline', '## R6 · Lead Acceptance', '## R-W · Turn Boundary', '## R9 · Plan Pipeline']) {
+  it('uses a standalone reverse persona, not the dispatch pipeline', () => {
+    const persona = reversePrefix()
+    for (const section of ['## R-0 · Human Boundary', '## R-1 · Planes', '## R-2 · Graph', '## R-3 · Frontier and Claims', '## R-4 · Route Islands', '## R-5 · Evidence Gate', '## R-6 · Locks, Handoff and Watchdog', '## R-7 · Report']) {
       expect(persona).toContain(section)
     }
-    expect(persona).toContain('## R-T · Team Topology Rules')
-    // A subagent runs the same persona; the R-T rules are coordinator-only and
-    // must be named in the role split, or a worker reads them as its own job.
-    expect(persona).toContain('R0, R-G, R1, R2, R4, R5, R-T, and R-W do not apply')
-    for (const rule of ['- T1 Board:', '- T2 Address:', '- T3 Park:', '- T4 Size:', '- T5 Reduce:']) {
-      expect(persona).toContain(rule)
+    for (const forbidden of ['## R0 · Complexity Triage', '## R1 · Execution Topology', '## R-T · Blackboard Protocol', '## R9 · Plan Pipeline']) {
+      expect(persona).not.toContain(forbidden)
     }
-    // Two artifacts, and the narrative one is an archive with a horizon: it is
-    // kept for review and pruned by the host, not deleted on delivery.
-    expect(persona).toContain('board.jsonl')
-    expect(persona).toContain('outlives the run for review')
-    // Concurrent writers must append, not overwrite: write/edit would lose lines
-    // and duplicate #seq across workers.
-    expect(persona).toContain('append with a shell redirect only')
-    expect(persona).toContain('no fake board')
-    // The host's team policy is the source: completing a task wakes nobody.
-    expect(persona).toContain('Completing a task wakes nobody')
-    // Sizing is read from the host's pool, not hard-coded to a headcount.
-    expect(persona).toContain('limit - running - 1')
-    expect(persona).not.toContain('At most 4 resident workers')
-    // The silent-child bullet is inherited from the dispatch persona, not repeated here.
-    expect(persona.split('[Silent child]').length).toBe(2)
-    expect(persona.length).toBeLessThan(18500)
+    for (const marker of ['reverse_board', 'frontier', 'claimToken', 'fencing', 'evidence', 'finish intent', 'Steward', 'Cell', 'Worker', 'Subworker', 'lease']) {
+      expect(persona).toContain(marker)
+    }
+    expect(persona).toContain('Do not edit graph.jsonl')
+    expect(persona.length).toBeLessThan(12000)
   })
 
   it('keeps agent.cordis.yml byte-identical to the declared persona', () => {
-    const yml = readFileSync(join(bundledPresetsRoot(), TEAM_PRESET_ID, 'agent.cordis.yml'), 'utf8')
-    expect(personaBlockOf(yml)).toBe(teamPrefix())
-  })
-
-  it('applies the delta to whatever persona it is given, and refuses a missing anchor', () => {
-    expect(applyTeamDelta('## R1 · Execution Topology\n- Fan-out: x with parallel/routing gain.\n\n## R2 · Model Routing\n- y'))
-      .toContain('## R-T · Team Topology Rules')
-    expect(() => applyTeamDelta('no anchors here')).toThrow(/parallel\/routing gain/)
+    const yml = readFileSync(join(bundledPresetsRoot(), REVERSE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(personaBlockOf(yml)).toBe(reversePrefix())
   })
 
   it('declares through the same probe as the dispatch preset', () => {
     const { host } = fakeHost({ agentPresets: fakeRegistry().registry })
-    expect(installTeamPreset(host, () => true)).toBe('registered')
-    expect(installTeamPreset(fakeHost().host, () => false)).toBe('legacy')
+    expect(installReversePreset(host, () => true)).toBe('registered')
+    expect(installReversePreset(fakeHost().host, () => false)).toBe('legacy')
+    expect(resolveReversePreset(() => true).id).toBe('reverse')
   })
 })

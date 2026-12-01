@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   BUNDLED_PRESET_IDS,
+  RETIRED_PRESET_IDS,
   bundledPresetsRoot,
   candidatePackageRoots,
   packageInstalled,
@@ -49,6 +50,11 @@ describe('bundled preset location', () => {
     expect(existsSync(join(root, 'dispatch', 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(root, 'dispatch', 'preset.yml'))).toBe(true)
     expect(BUNDLED_PRESET_IDS).toContain('dispatch')
+    expect(BUNDLED_PRESET_IDS).toContain('reverse')
+    expect(RETIRED_PRESET_IDS).toContain('team')
+    expect(existsSync(join(root, 'reverse', 'agent.cordis.yml'))).toBe(true)
+    expect(existsSync(join(root, 'reverse', 'preset.yml'))).toBe(true)
+    expect(existsSync(join(root, 'team'))).toBe(false)
   })
 
   it('derives the target root from the harness home', () => {

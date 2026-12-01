@@ -63,6 +63,10 @@
       "types": "./lib/types/entries/tool-result-pruner.d.ts",
       "default": "./lib/tool-result-pruner.js"
     },
+    "./reverse-board": {
+      "types": "./lib/types/entries/reverse-board.d.ts",
+      "default": "./lib/reverse-board.js"
+    },
     "./codemode": {
       "types": "./lib/types/entries/codemode.d.ts",
       "default": "./lib/codemode.js"

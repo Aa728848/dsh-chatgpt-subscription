@@ -23,6 +23,7 @@ const host: UserConfig = {
     'tool-result-pruner': 'src/entries/tool-result-pruner.ts',
     codemode: 'src/entries/codemode.ts',
     'aws-quick-mcp': 'src/entries/aws-quick-mcp.ts',
+    'reverse-board': 'src/entries/reverse-board.ts',
   },
   outDir: 'lib',
   format: ['esm'],

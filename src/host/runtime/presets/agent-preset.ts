@@ -25,6 +25,7 @@
  */
 
 import { resolvesFromHere } from './preset-sync.ts'
+import { REVERSE_PERSONA } from './reverse-persona.ts'
 
 /** The row package whose presence marks a harness that takes presets from a row. */
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
@@ -427,111 +428,53 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
   ],
 }
 
-/** The team domain: the shared task board, from harness 0.2.1-rc.2. */
-export const TEAM_BOARD_PACKAGE = '@deepseek-ai/dsh-agent-team'
+/** The reverse preset id, and the directory `presets/reverse/` ships. */
+export const REVERSE_PRESET_ID = 'reverse'
 
-/** The model-facing half of the team domain, same generation. */
-export const TEAM_BOARD_TOOL_PACKAGE = '@deepseek-ai/dsh-tool-agent-team'
+/** Rows the reverse preset mounts; order matches presets/reverse/agent.cordis.yml. */
+const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-list-agents', 'tool-subagent', 'tool-subagent-fork'])
 
-/** The `team` (班组模式) preset id, and the directory `presets/team/` ships. */
-export const TEAM_PRESET_ID = 'team'
+const REVERSE_ROW_IDS: readonly string[] = [
+  'persona',
+  'agent-instructions',
+  'tool-bash',
+  'tool-pwsh',
+  'tool-fs',
+  'tool-fs-search',
+  'tool-jobs',
+  'skill-filesystem',
+  'tool-skill',
+  'compaction',
+  'delegation',
+  'tool-ask-user',
+  'tool-todo',
+  'tool-web',
+]
 
 /**
- * Insert one line after the unique line containing `anchor`.
+ * The `reverse` (逆向模式) preset: a graph/frontier-driven reverse crew.
  *
- * The Team persona is the dispatch persona plus a delta, so the delta is applied
- * to text this file already owns instead of to a second hand-copied 17 KB
- * literal. A missing or ambiguous anchor throws: a silent no-op would ship a
- * preset whose name promises rules its persona does not carry.
- * @param text - the persona block to edit.
- * @param anchor - a substring of the single line to insert after.
- * @param addition - the line to insert.
- * @returns the edited text.
+ * It deliberately does not inherit the dispatch persona or the team topology.
+ * The only reverse-specific row is `reverse-board`, which exists only while this
+ * preset is mounted; src/index.ts never registers that tool globally.
  */
-function insertPersonaLine(text: string, anchor: string, addition: string): string {
-  const lines = text.split('\n')
-  const hits = lines.flatMap((line, index) => (line.includes(anchor) ? [index] : []))
-  if (hits.length !== 1) throw new Error(`persona anchor "${anchor}" matched ${hits.length} lines`)
-  lines.splice(hits[0]! + 1, 0, addition)
-  return lines.join('\n')
-}
-
-/**
- * Insert a whole section before the line starting with `before`.
- * @param text - the persona block to edit.
- * @param before - the prefix of the line the section goes above.
- * @param section - the section text, newline separated.
- * @returns the edited text.
- */
-function insertPersonaSection(text: string, before: string, section: string): string {
-  const lines = text.split('\n')
-  const index = lines.findIndex(line => line.startsWith(before))
-  if (index < 0) throw new Error(`persona section "${before}" is absent`)
-  lines.splice(index, 0, ...section.split('\n'))
-  return lines.join('\n')
-}
-
-/**
- * The two rows only the Team preset mounts: the durable shared task board.
- *
- * `agent-team` owns the board and saves Team mode on for a new root, so selecting
- * the preset is the whole setup instead of preset + a menu toggle;
- * `tool-agent-team` is what puts team_task_create/update in the model's hands.
- * Both arrive with 0.2.1-rc.2 and are dropped from the definition on a
- * generation that cannot resolve them (see `resolvePreset`).
- */
-const TEAM_BOARD_ROWS: readonly PresetRow[] = []
-
-/** The R1 bullet that introduces the Team topology without moving R5 or R6. */
-const TEAM_TOPOLOGY_BULLET = "- Team: >=3 orthogonal subtasks that must also exchange information while they run (A's product is B's input, and B has to ask A mid-flight), on a host that mounts send_message and wait_agent. Size the crew from the pool, not from ambition: list_agents reports limit and running (the root is not counted), so keep the last slot for the verifier and never let the tree exceed limit - running - 1; with no capacity left a piece waits its turn instead of adding a worker. Team changes who talks to whom, never who accepts — R5 briefs and R6 acceptance stay with the Lead."
-
-/** The `## R-T` section: board, address, park, size and reduce. */
-const TEAM_TOPOLOGY_SECTION = [
-  "## R-T · Team Topology Rules (only when R1 chose Team)",
-  "The Team topology adds a shared board and lateral address; R5, R6 and R-W apply unchanged.",
-  "- T1 Board: one append-only board.jsonl under <DSH home>/team/<run>/, one JSON object {seq, agent, text, time} per line; append with a shell redirect only, never write or edit it, and take #seq from the line number you appended. The Lead states the path in every brief; the board outlives the run for review and the host prunes boards older than 30 days. When the session has the host's team task board on (team_task_* tools exist), mirror each worker's task there so ownership and write scopes survive a restart; without it the board carries the work list alone. If the sandbox denies the path, keep narration in your reports, no fake board.",
-  "- T2 Address: send_message({agent}) is the doorbell, not a courtesy copy: name the one member who acts next, one target per message. Completing a task wakes nobody, so whoever finishes names the next actor itself.",
-  "- T3 Park: a worker with nothing to do calls wait_agent (10s-1h bound) instead of ending its turn, then reads the board from its last #seq and decides. This is an inbox wait, not the polling R-W forbids.",
-  "- T4 Size: read the pool before adding anyone. list_agents returns limit and running, so resident workers <= limit - running - 1 and the last slot belongs to the verifier; when running already meets limit, add nobody and post what is queued, and where the host has no list_agents fall back to 4. Scale by splitting the task, never by raising the count.",
-  "- T5 Reduce: one verifier per 2-4 workers; it reports to the author and never fixes — two workers in one file is the failure this avoids. Deliverables still return to the Lead for R6; the board is process evidence, never acceptance evidence."
-].join('\n')
-
-/**
- * The Team persona: the dispatch persona plus the Team topology delta.
- *
- * Applied to whichever persona the caller passes, so the two copies of a persona
- * edit (this file's literal and the `presets/<id>/agent.cordis.yml` copies) stay one edit.
- * @param persona - the dispatch persona prefix.
- * @returns the team persona prefix.
- */
-export function applyTeamDelta(persona: string): string {
-  const withTopology = insertPersonaLine(persona, 'parallel/routing gain', TEAM_TOPOLOGY_BULLET)
-  return insertPersonaSection(withTopology, '## R2 · Model Routing', TEAM_TOPOLOGY_SECTION)
-}
-
-/**
- * The `team` (班组模式) preset: identity from `presets/team/preset.yml`, rows and
- * persona inherited from {@link DISPATCH_PRESET}.
- *
- * One row differs — the persona — and through {@link applyTeamDelta} only. The
- * baseline is harness 0.2.1: the topology relies on `send_message` and
- * `wait_agent` from the subagent-control row both presets already mount, and
- * adds no package this plugin has to keep compatible.
- */
-export const TEAM_PRESET: PresetDefinition = {
-  ...DISPATCH_PRESET,
-  id: TEAM_PRESET_ID,
-  name: '班组模式',
-  description: '调度模式之上加 Team 拓扑：常驻工人共享一块 append-only 公告板，按名字点名唤醒、有界挂起，验证者只报不修；分诊、任务书与 Lead 验收与调度模式一致。',
+export const REVERSE_PRESET: PresetDefinition = {
+  id: REVERSE_PRESET_ID,
+  name: '逆向模式',
+  description: '图/frontier 驱动的去中心化逆向班组：Goal/Step/Fact 黑板、Cell 自治、Worker 自取 action、证据门与资源租约；只挂载 reverse_board。',
   order: 6,
-  plugins: DISPATCH_PRESET.plugins.map((row) => {
-    if (row.id === 'persona' && typeof row.config === 'object' && row.config !== null) {
-      const persona = row.config as { prefix?: unknown }
-      if (typeof persona.prefix !== 'string') throw new Error('the dispatch persona carries no prefix to extend')
-      return { ...row, config: { ...row.config, prefix: applyTeamDelta(persona.prefix) } }
-    }
-    return row
-  }),
+  plugins: [
+    ...DISPATCH_PRESET.plugins
+      .filter(row => REVERSE_ROW_IDS.includes(row.id))
+      .map((row) => {
+        if (row.id === 'persona') return { ...row, config: { prefix: REVERSE_PERSONA } }
+        if (row.id === 'delegation' && Array.isArray(row.config)) {
+          return { ...row, config: (row.config as PresetRow[]).filter(nested => REVERSE_DELEGATION_IDS.has(nested.id)) }
+        }
+        return row
+      }),
+    { id: 'reverse-board', name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board' },
+  ],
 }
 /**
  * Reconcile {@link DISPATCH_PRESET} with the running harness generation.
@@ -567,12 +510,12 @@ export function resolveDispatchPreset(resolves: SpecifierResolver = resolvesFrom
 }
 
 /**
- * Reconcile {@link TEAM_PRESET} with the running harness generation.
+ * Reconcile {@link REVERSE_PRESET} with the running harness generation.
  * @param resolves - whether a bare specifier resolves in this installation.
  * @returns the preset definition for the running harness generation.
  */
-export function resolveTeamPreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
-  return resolvePreset(TEAM_PRESET, resolves)
+export function resolveReversePreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
+  return resolvePreset(REVERSE_PRESET, resolves)
 }
 
 /**
@@ -582,20 +525,7 @@ export function resolveTeamPreset(resolves: SpecifierResolver = resolvesFromHere
  * @returns the adapted definition.
  */
 function resolvePreset(definition: PresetDefinition, resolves: SpecifierResolver): PresetDefinition {
-  // A generation before 0.2.1-rc.2 ships no team domain; dropping the two rows
-  // keeps the preset selectable there instead of broken, and a root Session that
-  // never mounts them simply uses the ordered subagent tree it always had.
-  const boardIds = new Set(TEAM_BOARD_ROWS.map(board => board.id))
-  const stripBoard = (rows: readonly PresetRow[]): PresetRow[] => rows
-    .filter(row => !boardIds.has(row.id))
-    .map(row => (Array.isArray(row.config) ? { ...row, config: stripBoard(row.config as PresetRow[]) } : row))
-  const carriesBoard = definition.plugins.some(row =>
-    Array.isArray(row.config)
-      ? (row.config as PresetRow[]).some(nested => boardIds.has(nested.id))
-      : boardIds.has(row.id))
-  const withoutBoard = !carriesBoard || (resolves(TEAM_BOARD_PACKAGE) && resolves(TEAM_BOARD_TOOL_PACKAGE))
-    ? definition
-    : { ...definition, plugins: stripBoard(definition.plugins) }
+  const withoutBoard = definition
   const hasWorkingDirectory = resolves(WORKING_DIRECTORY_PACKAGE)
   const hasLegacyListAgents = resolves('@deepseek-ai/dsh-tool-subagent-control/list-agents')
   const hasPtcRegistry = resolves(PTC_REGISTRY_PACKAGE)
@@ -661,8 +591,8 @@ export function installDispatchPreset(host: PresetHost, resolves: SpecifierResol
  * @param resolves - whether a bare specifier resolves in this installation.
  * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
  */
-export function installTeamPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
-  return installPreset(TEAM_PRESET, host, resolves)
+export function installReversePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(REVERSE_PRESET, host, resolves)
 }
 
 /**

@@ -7,9 +7,9 @@ This repository (`@eddyskywalker/dsh-chatgpt-subscription`) is a multi-provider 
 Source lives in `src/`; generated package output lives in `lib/` (git-ignored) and must be refreshed via build rather than edited by hand.
 
 - `src/index.ts`: core host plugin entry, `Config` schema (including `volatile()` settings), provider wiring, global guards, and tool registrations.
-- `src/entries/`: sub-entry exports (`progress-updates`, `plan-mode-pipeline`, `plan-mode`, `tool-result-pruner`, `codemode`, `aws-quick-mcp`).
+- `src/entries/`: sub-entry exports (`progress-updates`, `plan-mode-pipeline`, `plan-mode`, `tool-result-pruner`, `codemode`, `aws-quick-mcp`, `reverse-board`).
 - `src/host/providers/`: all 26 provider lines (`codex-chatgpt/`, `claude/`, `claude-api/`, `kimi-code/`, etc.) plus `_claude-shared/`.
-- `src/host/runtime/`: host runtime subsystems (`cache-warmup/`, `codemode/`, `dispatch-ledger/`, `progress-updates/`, `widget-board/`, `guards/`, `presets/`, model optimizations).
+- `src/host/runtime/`: host runtime subsystems (`cache-warmup/`, `codemode/`, `dispatch-ledger/`, `progress-updates/`, `widget-board/`, `guards/`, `presets/`, `reverse/`, model optimizations).
 - `src/host/infra/`: shared host infrastructure (`storage/`, `network/`, `hub/`).
 - `src/host/common/`: shared kernel — account pool, catalog snapshots, context-overflow / image-budget helpers, and 3-language (`zh` / `en` / `ru`) host i18n runtime.
 - `src/client/`: Web GUI entry (`src/client/index.tsx`), `providers/` (per-line tabs & composer badges), `features/` (Mermaid, progress updates, subagent settings, codemode), `hub/`, `common/`, and `locales-ru/`.
@@ -17,7 +17,7 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `assets/`: package SVG icons (`icon.svg`, `progress-updates.svg`).
 - `config/`: split TypeScript configs (`tsconfig.host.json`, `tsconfig.client.json`) referenced by root `tsconfig.json`.
 - `presets/dispatch/`: bundled `dispatch` orchestrator agent preset.
-- `presets/team/`: bundled `team` (班组模式) preset — the dispatch pipeline plus the `Team` topology and the `agent-team` task board.
+- `presets/reverse/`: bundled `reverse` (逆向模式) preset — a graph/frontier-driven reverse crew; `reverse_board` is mounted only by this preset.
 - `widgets/line-flip/`: bundled `dsh-widget-board` quota & account-pool flip card.
 - `test/`: offline Vitest suite grouped into `providers/<line>/`, `runtime/`, `client/`, and `infra/`.
 - `docs/`: core reference docs (`README.md`, `providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `CHANGELOG.md`) and historical engineering archives (`docs/archive/`).

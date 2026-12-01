@@ -1,0 +1,302 @@
+/** Model-facing reverse_board tool, mounted only by the reverse preset. @module */
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { openReverseStore, type ReverseStore } from './store.ts'
+import { ReverseError, type ReversePlane } from './types.ts'
+
+export const REVERSE_BOARD_TOOL = 'reverse_board'
+export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier, claim/renew/release, record, evidence, cells, leases, handoff, watchdog, finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
+
+interface SessionLike {
+  readonly id?: unknown
+  readonly header?: { readonly parentSession?: unknown; readonly delegationDepth?: unknown }
+}
+
+interface SessionsLike { get(id: string): SessionLike | undefined }
+
+export interface ReverseToolDeps {
+  readonly sessions?: () => SessionsLike | undefined
+  readonly storeFor?: (runId: string) => Promise<ReverseStore>
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function asJson(value: unknown): JsonValue {
+  return JSON.parse(JSON.stringify(value)) as JsonValue
+}
+
+function reply(data: Record<string, unknown>): { ok: true; data: Record<string, JsonValue> } {
+  return { ok: true, data: asJson(data) as Record<string, JsonValue> }
+}
+
+function sessionOf(agent: unknown): SessionLike | undefined {
+  if (!isRecord(agent)) return undefined
+  return isRecord(agent.session) ? agent.session as SessionLike : undefined
+}
+
+export function sessionDepth(session: SessionLike, sessions?: SessionsLike): number {
+  const declared = session.header?.delegationDepth
+  if (typeof declared === 'number' && Number.isFinite(declared) && declared >= 0) return Math.trunc(declared)
+  let depth = 0
+  let current: SessionLike | undefined = session
+  const seen = new Set<string>()
+  while (current !== undefined && depth < 8) {
+    const parent = asString(current.header?.parentSession)
+    if (parent === undefined || seen.has(parent)) break
+    seen.add(parent)
+    depth += 1
+    current = sessions?.get(parent)
+  }
+  return depth
+}
+
+export function rootSessionId(session: SessionLike, sessions?: SessionsLike): string {
+  let current = session
+  const seen = new Set<string>()
+  while (true) {
+    const parent = asString(current.header?.parentSession)
+    if (parent === undefined || seen.has(parent)) break
+    seen.add(parent)
+    const next = sessions?.get(parent)
+    if (next === undefined) return parent
+    current = next
+  }
+  return asString(current.id) ?? asString(session.id) ?? ''
+}
+
+export function planeOfDepth(depth: number): ReversePlane {
+  if (depth <= 0) return 'steward'
+  if (depth === 1) return 'cell'
+  if (depth === 2) return 'worker'
+  return 'subworker'
+}
+
+function requirePlane(plane: ReversePlane, allowed: readonly ReversePlane[]): void {
+  if (!allowed.includes(plane)) throw new ReverseError('PLANE_DENIED', `the ${plane} plane cannot run this action`)
+}
+
+function arrayOfRecords(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.filter(isRecord) : []
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+const workerPlanes: readonly ReversePlane[] = ['cell', 'worker', 'subworker']
+
+export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
+  const storeFor = deps.storeFor ?? ((runId: string) => openReverseStore(runId))
+  return defineTool({
+    name: REVERSE_BOARD_TOOL,
+    description: REVERSE_BOARD_DESCRIPTION,
+    parameters: {
+      action: {
+        type: 'string', required: true,
+        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'lease', 'handoff', 'watchdog', 'finish', 'report', 'audit'],
+        description: 'Graph operation. Claim supports acquire/renew/release through operation.',
+      },
+      goal: { type: 'string', description: 'init: goal.' },
+      acceptance: { type: 'string', description: 'init: acceptance criteria; Jeopardy gets a flag/reproduction default.' },
+      engagement: { type: 'string', enum: ['reverse', 'jeopardy'], description: 'init: engagement template.' },
+      flagFormat: { type: 'string', description: 'init: Jeopardy flag format.' },
+      authorization: { type: 'string', description: 'init: required authorization reference.' },
+      roots: { type: 'array', items: { type: 'string' }, description: 'init: allowed artifact roots; paths outside are rejected.' },
+      resources: { type: 'array', items: { type: 'string' }, description: 'init: allowed resource keys or prefix* patterns; empty denies all leases.' },
+      deny: { type: 'array', items: { type: 'string' }, description: 'init: denied path roots.' },
+      artifacts: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: artifact descriptors; attrs.path is indexed and scope checked.' },
+      budget: { type: 'object', additionalProperties: true, description: 'init: deadline/maxActions/maxAgents.' },
+      cell: { type: 'string', description: 'Cell id; a Cell binds on first use and workers inherit the parent Cell.' },
+      targetCell: { type: 'string', description: 'cell merge: open destination Cell.' },
+      brief: { type: 'string', description: 'cell: Markdown brief persisted under briefs/<cell>.md.' },
+      posture: { type: 'string', description: 'frontier: posture filter.' },
+      island: { type: 'string', description: 'frontier: route-island filter.' },
+      limit: { type: 'number', description: 'frontier/audit: result cap.' },
+      actionId: { type: 'string', description: 'claim/handoff: action id.' },
+      ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400.' },
+      operation: { type: 'string', enum: ['acquire', 'renew', 'release', 'open', 'close', 'merge', 'request', 'complete', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation.' },
+      claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token.' },
+      token: { type: 'string', description: 'lease renew/release token; claimToken is preferred for claims.' },
+      node: { type: 'object', additionalProperties: true, description: 'record: node; Function/Finding ids are deterministic when omitted.' },
+      edge: { type: 'object', additionalProperties: true, description: 'record: edge; both endpoints must exist.' },
+      findingId: { type: 'string', description: 'evidence: Finding node id.' },
+      evidence: { type: 'object', additionalProperties: true, description: 'evidence: tool/command/inputHash plus outputHash or content; optional reproduction/artifactPath.' },
+      resource: { type: 'string', description: 'lease: resource key, checked against scope.resources.' },
+      findingIds: { type: 'array', items: { type: 'string' }, description: 'finish propose: independently verified finding ids.' },
+      note: { type: 'string', description: 'finish/handoff note.' },
+      factsWritten: { type: 'array', items: { type: 'string' }, description: 'handoff complete: fact/finding ids written.' },
+      leases: { type: 'array', items: { type: 'string' }, description: 'handoff complete: resource leases still held.' },
+      nextStep: { type: 'string', description: 'handoff complete: next safe action.' },
+      safeToStop: { type: 'boolean', description: 'handoff complete: whether the actor can stop safely.' },
+      format: { type: 'string', enum: ['markdown', 'json'], description: 'report: output format.' },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: { ok: { type: 'boolean', required: true }, data: { type: 'object', additionalProperties: true } },
+      },
+      render(_args, value): ContentBlock[] { return [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
+    },
+    async execute(args, exec) {
+      const session = sessionOf(exec.agent)
+      if (session === undefined) throw new ReverseError('NO_SESSION', 'tool call has no session')
+      const actor = asString(session.id)
+      if (actor === undefined) throw new ReverseError('NO_SESSION', 'calling session has no id')
+      const sessions = deps.sessions?.()
+      const plane = planeOfDepth(sessionDepth(session, sessions))
+      const runId = rootSessionId(session, sessions)
+      if (runId.length === 0) throw new ReverseError('NO_SESSION', 'cannot find root session')
+      const store = await storeFor(runId)
+      const action = String(args.action ?? '')
+      const parentActor = asString(session.header?.parentSession)
+      const requestedCell = typeof args.cell === 'string' ? args.cell : undefined
+      const bind = () => store.bindMember(actor, plane, parentActor, requestedCell)
+      try {
+        if (action === 'init') {
+          requirePlane(plane, ['steward'])
+          const goal = String(args.goal ?? '').trim()
+          if (!goal) throw new ReverseError('INVALID_INPUT', 'init needs a goal')
+          const state = await store.init({
+            goal, acceptance: typeof args.acceptance === 'string' ? args.acceptance : '',
+            engagement: args.engagement === 'jeopardy' ? 'jeopardy' : 'reverse',
+            flagFormat: typeof args.flagFormat === 'string' ? args.flagFormat : undefined,
+            authorization: typeof args.authorization === 'string' ? args.authorization : '',
+            roots: stringArray(args.roots), resources: stringArray(args.resources), deny: stringArray(args.deny),
+            artifacts: arrayOfRecords(args.artifacts) as never,
+            budget: isRecord(args.budget) ? args.budget as never : undefined,
+          }, actor)
+          return reply({ runId, seq: state.seq, frontier: store.frontier({ limit: 20 }) })
+        }
+
+        if (action === 'frontier') {
+          requirePlane(plane, workerPlanes)
+          const member = await bind()
+          return reply({ runId, cell: member.cell, actions: store.frontier({
+            cell: member.cell, posture: typeof args.posture === 'string' ? args.posture : undefined,
+            island: typeof args.island === 'string' ? args.island : undefined,
+            limit: typeof args.limit === 'number' ? args.limit : undefined,
+          }) })
+        }
+
+        if (action === 'claim') {
+          requirePlane(plane, workerPlanes)
+          await bind()
+          const actionId = String(args.actionId ?? '')
+          if (!actionId) throw new ReverseError('INVALID_INPUT', 'claim needs actionId')
+          const operation = args.operation === 'renew' || args.operation === 'release' ? args.operation : 'acquire'
+          const claim = await store.claim(actionId, actor, typeof args.ttlSeconds === 'number' ? args.ttlSeconds : 900, operation,
+            typeof args.claimToken === 'string' ? args.claimToken : typeof args.token === 'string' ? args.token : undefined)
+          return reply({ runId, claim })
+        }
+
+        if (action === 'record') {
+          requirePlane(plane, workerPlanes)
+          await bind()
+          const token = String(args.claimToken ?? '')
+          const node = isRecord(args.node) ? args.node : undefined
+          const edge = isRecord(args.edge) ? args.edge : undefined
+          if (!token || (!node && !edge)) throw new ReverseError('INVALID_INPUT', 'record needs claimToken and node/edge')
+          const state = await store.record(token, actor, { node: node as never, edge: edge as never })
+          return reply({ runId, seq: state.seq })
+        }
+
+        if (action === 'evidence') {
+          requirePlane(plane, workerPlanes)
+          await bind()
+          const token = String(args.claimToken ?? '')
+          if (!token || !isRecord(args.evidence) || typeof args.findingId !== 'string') throw new ReverseError('INVALID_INPUT', 'evidence needs claimToken, findingId and evidence')
+          const evidence = args.evidence
+          const item = await store.evidence(token, actor, {
+            findingId: args.findingId, tool: String(evidence.tool ?? ''), command: String(evidence.command ?? ''),
+            toolVersion: String(evidence.toolVersion ?? ''), inputHash: String(evidence.inputHash ?? ''),
+            outputHash: typeof evidence.outputHash === 'string' ? evidence.outputHash : undefined,
+            offset: typeof evidence.offset === 'string' ? evidence.offset : undefined,
+            artifactPath: typeof evidence.artifactPath === 'string' ? evidence.artifactPath : undefined,
+            content: typeof evidence.content === 'string' ? evidence.content : undefined,
+            reproduction: stringArray(evidence.reproduction),
+          })
+          return reply({ runId, evidence: item })
+        }
+
+        if (action === 'cell') {
+          requirePlane(plane, ['steward', 'cell'])
+          if (plane === 'cell') await bind()
+          const operation = String(args.operation ?? '')
+          if (!['open', 'close', 'merge'].includes(operation) || !requestedCell) throw new ReverseError('INVALID_INPUT', 'cell needs cell and open/close/merge')
+          const state = await store.cell(operation as 'open' | 'close' | 'merge', requestedCell, actor,
+            typeof args.targetCell === 'string' ? args.targetCell : undefined, typeof args.brief === 'string' ? args.brief : undefined)
+          return reply({ runId, seq: state.seq })
+        }
+
+        if (action === 'lease') {
+          requirePlane(plane, workerPlanes)
+          await bind()
+          const operation = String(args.operation ?? '')
+          const resource = String(args.resource ?? '')
+          if (!['acquire', 'renew', 'release'].includes(operation) || !resource) throw new ReverseError('INVALID_INPUT', 'lease needs resource and acquire/renew/release')
+          const lease = await store.lease(operation as 'acquire' | 'renew' | 'release', resource, actor,
+            typeof args.ttlSeconds === 'number' ? args.ttlSeconds : 600, typeof args.token === 'string' ? args.token : undefined)
+          return reply({ runId, lease })
+        }
+
+        if (action === 'handoff') {
+          const operation = String(args.operation ?? '')
+          if (operation === 'request') {
+            requirePlane(plane, ['steward'])
+            const handoff = await store.requestHandoff(String(args.actionId ?? ''), actor, typeof args.note === 'string' ? args.note : '')
+            return reply({ runId, handoff })
+          }
+          requirePlane(plane, workerPlanes)
+          await bind()
+          if (operation !== 'complete') throw new ReverseError('INVALID_INPUT', 'handoff needs request/complete')
+          const handoff = await store.completeHandoff(String(args.claimToken ?? ''), actor, {
+            note: typeof args.note === 'string' ? args.note : undefined, factsWritten: stringArray(args.factsWritten),
+            leases: stringArray(args.leases), nextStep: typeof args.nextStep === 'string' ? args.nextStep : '',
+            safeToStop: args.safeToStop === true,
+          })
+          return reply({ runId, handoff })
+        }
+
+        if (action === 'watchdog') {
+          requirePlane(plane, ['steward'])
+          return reply({ runId, ...(await store.watchdog(actor)) })
+        }
+
+        if (action === 'finish') {
+          const operation = String(args.operation ?? '')
+          if (operation === 'settle') {
+            requirePlane(plane, ['steward'])
+            return reply({ runId, finish: await store.finish('settle', actor) })
+          }
+          requirePlane(plane, workerPlanes)
+          await bind()
+          if (operation !== 'propose') throw new ReverseError('INVALID_INPUT', 'finish needs propose/settle')
+          return reply({ runId, finish: await store.finish('propose', actor, stringArray(args.findingIds), typeof args.note === 'string' ? args.note : '') })
+        }
+
+        if (action === 'report') {
+          requirePlane(plane, ['steward'])
+          const format = args.format === 'json' ? 'json' : 'markdown'
+          return reply({ runId, format, report: store.report(format) })
+        }
+
+        if (action === 'audit') {
+          requirePlane(plane, ['steward'])
+          return reply({ runId, events: store.audit(typeof args.limit === 'number' ? args.limit : 50) })
+        }
+        throw new ReverseError('INVALID_INPUT', `unknown action ${action}`)
+      } catch (error) {
+        if (error instanceof ReverseError) await store.denied(actor, action, error.code, error.message).catch(() => undefined)
+        throw error
+      }
+    },
+  })
+}
