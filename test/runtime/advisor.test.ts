@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AdvisorService } from '../../src/host/runtime/advisor/index.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
+import { firstAvailableAdvisorRoute } from '../../src/host/runtime/advisor/catalog-route.ts'
 import { projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from '../../src/host/runtime/advisor/request.ts'
 import { ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION } from '../../src/host/runtime/advisor/prompt.ts'
@@ -205,6 +206,67 @@ describe('AdvisorService', () => {
     // Reverting the override falls back to the user default again.
     await selections.update('brand-new', { enabled: null })
     expect((await selections.state('brand-new')).enabled).toBe(true)
+  })
+})
+
+describe('advisor defaults for new conversations', () => {
+  it('turns new conversations on from the project switch even over a saved off default', async () => {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    await fs.writeFile(file, JSON.stringify({ defaults: { enabled: false }, sessions: {} }))
+    const selections = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true }), file)
+    expect((await selections.state('brand-new')).enabled).toBe(true)
+  })
+
+  it('gives an unconfigured new conversation the most recently selected model', async () => {
+    const selections = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true }), (() => {
+      const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+      files.push(file)
+      return file
+    })())
+    await selections.update('first', { selection: { provider: 'kimi-code', model: 'k2' } })
+    await selections.update('second', { selection: { provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' } })
+    const fresh = await selections.state('brand-new')
+    expect(fresh.enabled).toBe(true)
+    expect(fresh.selection).toEqual({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' })
+    expect(fresh.defaultSelection).toEqual(fresh.selection)
+    // The conversation that made its own choice keeps it.
+    expect((await selections.state('first')).selection).toEqual({ provider: 'kimi-code', model: 'k2' })
+  })
+
+  it('falls back to the first model the live registry can serve', async () => {
+    const firstRoute = vi.fn(async () => ({ provider: 'first-provider', model: 'first-model' }))
+    const selections = new AdvisorSelectionStore(() => ({ ...defaults(), enabled: true }), (() => {
+      const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+      files.push(file)
+      return file
+    })(), undefined, firstRoute)
+    const fresh = await selections.state('brand-new')
+    expect(fresh.selection).toEqual({ provider: 'first-provider', model: 'first-model' })
+    expect(fresh.defaultSelection).toEqual(fresh.selection)
+    expect((await selections.state('another')).selection).toEqual({ provider: 'first-provider', model: 'first-model' })
+    expect(firstRoute).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('firstAvailableAdvisorRoute', () => {
+  it('scans providers in selector order and skips empty or failing catalogs', async () => {
+    const seen: string[] = []
+    const route = await firstAvailableAdvisorRoute({
+      listProviders: () => [{ id: 'empty' }, { id: 'broken' }, { id: 'ready' }],
+      listModels: async (provider) => {
+        seen.push(provider)
+        if (provider === 'broken') throw new Error('catalog unavailable')
+        return provider === 'ready' ? [{ id: 'm1' }] : []
+      },
+    })
+    expect(route).toEqual({ provider: 'ready', model: 'm1' })
+    expect(seen).toEqual(['empty', 'broken', 'ready'])
+  })
+
+  it('returns null when the registry is absent or lists no models', async () => {
+    await expect(firstAvailableAdvisorRoute(undefined)).resolves.toBeNull()
+    await expect(firstAvailableAdvisorRoute({ listProviders: () => [], listModels: async () => [] })).resolves.toBeNull()
   })
 })
 

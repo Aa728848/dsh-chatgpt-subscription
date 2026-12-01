@@ -9,6 +9,7 @@ import {
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import { ADVISOR_TOOL_DESCRIPTION } from './prompt.ts'
+import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
@@ -179,7 +180,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 300000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
-  }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId))
+  }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
   const service = new AdvisorService(store, ctx.llm)
   const disposeTool = ctx.tools.register(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,

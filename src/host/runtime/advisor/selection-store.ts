@@ -28,6 +28,9 @@ const DOCUMENT_SCHEMA = zod.object({
   defaults: zod.object({
     enabled: zod.boolean().optional(),
     route: ROUTE_SCHEMA.optional(),
+    // The model the user picked most recently, shared by every conversation
+    // that has not made a selection of its own.
+    recentRoute: ROUTE_SCHEMA.optional(),
   }).default({}),
   sessions: zod.record(zod.string(), SESSION_SCHEMA).default({}),
 })
@@ -40,7 +43,7 @@ interface SessionDocument {
   updatedAt: number
 }
 interface AdvisorDocument {
-  defaults: { enabled?: boolean; route?: AdvisorRoute }
+  defaults: { enabled?: boolean; route?: AdvisorRoute; recentRoute?: AdvisorRoute }
   sessions: Record<string, SessionDocument>
 }
 
@@ -84,18 +87,38 @@ export class AdvisorSelectionStore {
   private readonly store: FilePreferencesStore<AdvisorDocument>
   /** Usage writes queue here: they share one conversation total. */
   private pendingUsage: Promise<unknown> = Promise.resolve()
+  /** A catalog fallback is a seed, not a user choice: resolve it once per process. */
+  private catalogRoute: AdvisorRoute | null | undefined
   constructor(
     private readonly defaults: () => AdvisorDefaults,
     filePath?: string,
     private readonly lineage?: AdvisorLineage,
+    /** The first model the live LLM registry can serve, used only when no route was ever chosen. */
+    private readonly firstRoute?: () => Promise<AdvisorRoute | null>,
   ) {
     this.store = new FilePreferencesStore(validateDocument, filePath ?? path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-advisor.json'))
   }
 
   /** The user-level default: an explicit saved choice, else the configured seed. */
-  private base(fallback: AdvisorDefaults): { enabled: boolean; route: AdvisorRoute | null } {
+  private base(fallback: AdvisorDefaults): { enabled: boolean; route: AdvisorRoute | null; recentRoute: AdvisorRoute | null } {
     const saved = this.store.get().defaults
-    return { enabled: saved.enabled ?? fallback.enabled, route: saved.route ?? fallback.selection }
+    return {
+      // The project-wide switch is authoritative for new conversations. A
+      // stale "off" saved by an older default must not outlive it.
+      enabled: fallback.enabled || (saved.enabled ?? false),
+      route: saved.route ?? fallback.selection,
+      recentRoute: saved.recentRoute ?? null,
+    }
+  }
+
+  /** Resolve the first routable model only when an enabled session has no selection. */
+  private async firstAvailableRoute(): Promise<AdvisorRoute | null> {
+    if (this.catalogRoute !== undefined) return this.catalogRoute
+    const route = await this.firstRoute?.().catch(() => null) ?? null
+    // A successful answer is stable enough for this process. An empty catalog
+    // is not cached: providers may still be registering when the first read lands.
+    if (route !== null) this.catalogRoute = route
+    return route
   }
 
   /**
@@ -121,12 +144,18 @@ export class AdvisorSelectionStore {
       if (route === undefined) route = entry.route
       if (enabled !== undefined && route !== undefined) break
     }
+    const effectiveEnabled = enabled ?? userDefault.enabled
+    // An explicit session/ancestor route always wins. Only a session that has
+    // never selected a model follows the most recent user choice, then the
+    // configured default, and finally the first model the registry can serve.
+    const selection = route
+      ?? (effectiveEnabled ? userDefault.recentRoute ?? userDefault.route ?? await this.firstAvailableRoute() : userDefault.route)
     return {
       sessionId,
-      enabled: enabled ?? userDefault.enabled,
-      selection: route ?? userDefault.route,
+      enabled: effectiveEnabled,
+      selection,
       defaultEnabled: userDefault.enabled,
-      defaultSelection: userDefault.route,
+      defaultSelection: userDefault.recentRoute ?? userDefault.route,
       inherited: enabled === undefined && route === undefined,
       limits: {
         maxTokens: fallback.maxTokens, timeoutMs: fallback.timeoutMs,
@@ -160,7 +189,12 @@ export class AdvisorSelectionStore {
       else next.route = patch.selection
     }
     sessions[sessionId] = next
-    await this.commit(sessions)
+    // Remember the most recent model choice at user level as well, so a new
+    // conversation starts on the model the user just used.
+    const recent = patch.selection === undefined || patch.selection === null
+      ? undefined
+      : { ...this.store.get().defaults, recentRoute: patch.selection }
+    await this.commit(sessions, recent)
     return this.state(sessionId)
   }
 
@@ -168,8 +202,13 @@ export class AdvisorSelectionStore {
   async setDefault(route: AdvisorRoute | null, enabled?: boolean): Promise<void> {
     await this.store.hydrate()
     const defaults: AdvisorDocument['defaults'] = { ...this.store.get().defaults }
-    if (route === null) delete defaults.route
-    else defaults.route = route
+    if (route === null) {
+      delete defaults.route
+      delete defaults.recentRoute
+    } else {
+      defaults.route = route
+      defaults.recentRoute = route
+    }
     if (enabled !== undefined) defaults.enabled = enabled
     await this.store.update({ defaults })
   }
@@ -240,8 +279,10 @@ export class AdvisorSelectionStore {
   }
 
   /** Bounded map: the 512 most recently touched sessions survive. */
-  private async commit(sessions: Record<string, SessionDocument>): Promise<void> {
+  private async commit(sessions: Record<string, SessionDocument>, defaults?: AdvisorDocument['defaults']): Promise<void> {
     const retained = Object.entries(sessions).sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 512)
-    await this.store.update({ sessions: Object.fromEntries(retained) })
+    await this.store.update(defaults === undefined
+      ? { sessions: Object.fromEntries(retained) }
+      : { sessions: Object.fromEntries(retained), defaults })
   }
 }

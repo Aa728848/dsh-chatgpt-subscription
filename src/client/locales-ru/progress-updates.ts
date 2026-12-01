@@ -80,7 +80,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsPanelName: 'Панель хода работы',
   settingsPanelNote: 'Показывать все записи этой сессии в правой панели',
   settingsAdvisorEnabledName: 'Советник',
-  settingsAdvisorEnabledNote: 'Включать советника по умолчанию в новых диалогах, чтобы основная модель могла попросить другую модель проверить диалог перед решением, при повторной ошибке и перед завершением',
+  settingsAdvisorEnabledNote: 'Включать советника по умолчанию в новых диалогах; он использует последнюю выбранную модель советника, а если выбора ещё не было — первую доступную',
   settingsAdvisorSessionBudgetName: 'Бюджет советника на диалог',
   settingsAdvisorSessionBudgetNote: 'Суммарный лимит токенов советника на один диалог; после исчерпания консультации прекращаются, 0 означает без ограничения',
   settingsAdvisorMaxTokensName: 'Лимит ответа советника',
