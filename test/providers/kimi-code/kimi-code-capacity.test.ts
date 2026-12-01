@@ -98,6 +98,7 @@ async function buildAdapter(options: {
     catalogModels: [],
     contextWindowOverrides: options.contextWindowOverrides ?? {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   const adapter = new KimiCodeAdapter(store, modelSettings, undefined, {
     fetchFn: options.fetchFn,

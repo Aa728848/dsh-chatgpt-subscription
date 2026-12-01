@@ -231,6 +231,7 @@ function adapterFor(options: { fetchFn: typeof fetch; pool?: KimiCodeAccountPool
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   const adapter = new KimiCodeAdapter(store, modelSettings, undefined, {
     fetchFn: options.fetchFn,

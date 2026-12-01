@@ -60,6 +60,7 @@ function buildAdapter(bodies: Array<Record<string, unknown>>): KimiCodeAdapter {
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: 'max',
+    autoCompactAfterTasks: false,
   })
   const fetchFn = (async (_url: string, init: RequestInit) => {
     bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)

@@ -80,6 +80,7 @@ async function buildAdapter(options: {
     catalogModels: [],
     contextWindowOverrides: options.contextWindowOverrides ?? {},
     defaultReasoningEffort: options.defaultReasoningEffort ?? null,
+    autoCompactAfterTasks: false,
   })
   const adapter = new KimiCodeAdapter(store, modelSettings, undefined, {
     loadCatalog: async () => options.catalog ?? CATALOG,
@@ -391,6 +392,7 @@ describe('KimiCodeAdapter upstream failures', () => {
       catalogModels: [],
       contextWindowOverrides: {},
       defaultReasoningEffort: null,
+      autoCompactAfterTasks: false,
     })
 
     const stream = failing.stream(generateOptions('k3'))
@@ -406,7 +408,7 @@ describe('KimiCodeAdapter upstream failures', () => {
     vi.spyOn(store, 'read').mockResolvedValue(credentials())
     const modelSettings = new FileModelSettingsStore(tmp('kc-models-429'))
     vi.spyOn(modelSettings, 'read').mockResolvedValue({
-      enabledModelIds: ['k3'], catalogModels: [], contextWindowOverrides: {}, defaultReasoningEffort: null,
+      enabledModelIds: ['k3'], catalogModels: [], contextWindowOverrides: {}, defaultReasoningEffort: null, autoCompactAfterTasks: false,
     })
     const adapter = new KimiCodeAdapter(store, modelSettings, undefined, {
       fetchFn: fetchMock,
@@ -560,6 +562,7 @@ async function adapterFor(
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   const calls: string[] = []
   const fetchFn = vi.fn(async (input: RequestInfo | URL) => {

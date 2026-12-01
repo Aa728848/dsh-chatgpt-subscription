@@ -337,6 +337,43 @@ describe('CompactAfterTurnController automatic subagent policy', () => {
       options: { provider: 'claude-subscription' },
     })).toBe('claude-subscription')
   })
+
+  it('compacts immediately when a drained delegation batch arrives on an idle agent', async () => {
+    const { controller, compactNow, flush } = automatic(() => true)
+    controller.onStatus(AGENT, 'idle')
+    controller.requestTaskComplete('s1')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+  })
+
+  it('queues a drained batch until a busy agent goes idle, and a new turn cancels it', async () => {
+    const { controller, compactNow, flush } = automatic(() => true)
+    controller.onStatus(AGENT, 'running')
+    controller.requestTaskComplete('s1')
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+
+    controller.onStatus(AGENT, 'running')
+    controller.requestTaskComplete('s1')
+    controller.observe(SESSION, { type: 'turn/start', data: { turn: 2 } })
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not repeat a task-complete compaction on duplicate idle notices', async () => {
+    const { controller, compactNow, flush } = automatic(() => true)
+    controller.onStatus(AGENT, 'idle')
+    controller.requestTaskComplete('s1')
+    await flush()
+    controller.onStatus(AGENT, 'idle')
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+  })
 })
 
 function request(method: string, url: string, body?: unknown, headers: Record<string, string> = { host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080' }) {

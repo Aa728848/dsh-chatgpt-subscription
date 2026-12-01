@@ -111,6 +111,7 @@ function modelSettingsStore() {
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   return store
 }

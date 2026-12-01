@@ -58,6 +58,7 @@ function buildAdapter(fetchFn: typeof fetch): KimiCodeAdapter {
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   return new KimiCodeAdapter(store, modelSettings, undefined, {
     fetchFn,

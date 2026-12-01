@@ -107,6 +107,7 @@ async function buildAdapter(fetchFn: typeof fetch) {
     catalogModels: [],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
+    autoCompactAfterTasks: false,
   })
   return new KimiCodeAdapter(store, modelSettings, undefined, {
     loadCatalog: async () => CATALOG,
