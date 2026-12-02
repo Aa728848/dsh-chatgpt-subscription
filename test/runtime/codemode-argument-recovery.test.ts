@@ -129,6 +129,13 @@ describe('参数容错：别名与纯文本', () => {
     expect(output.result).toBe('ok')
   })
 
+  it('源码写在 content 且明显是程序时照常执行（session-ab95c9b5 高频形态）', async () => {
+    const program = 'const base = "C:/repo"\nconst r = await tools.read({ file_path: base })\nreturn r'
+    const { output, probe } = await runTransport({ description: 'read repo', content: program })
+    expect(probe.programs).toEqual([program])
+    expect(output.result).toBe('ok')
+  })
+
   it('源码写在 content 上时照常执行（Qoder 真机形态）', async () => {
     const { output, probe } = await runTransport({ content: 'return 1', description: 'content key' })
     expect(probe.programs).toEqual(['return 1'])
@@ -277,6 +284,12 @@ describe('参数容错：拒绝时给回显', () => {
     const message = await fail({ description: '检查 proxy-manager 现状' })
     expect(message).toContain('codemode: invalid code')
     expect(message).toContain('received keys: description')
+    expect(message).toContain('pass program source in "code"')
+  })
+
+  it('content 只是普通文本时不会被误当源码执行', async () => {
+    const message = await fail({ description: 'write notes', content: 'plain text body' })
+    expect(message).toContain('received keys: description, content')
     expect(message).toContain('pass program source in "code"')
   })
 

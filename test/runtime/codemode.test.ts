@@ -1086,13 +1086,13 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
   })
 
   it('子调用入参容错：Shell 必填标题、apply_patch 字符串与 web_search 单查询', () => {
+    // DSH 真实形态：属性名 → 参数规格，必填写在属性上。
     const pwshEntry = {
       name: 'pwsh',
       description: 'powershell',
       parameters: {
-        type: 'object',
-        properties: { description: { type: 'string' }, command: { type: 'string' } },
-        required: ['description', 'command'],
+        description: { type: 'string', required: true },
+        command: { type: 'string', required: true },
       },
     }
     expect(normalizeSubCallArgs(pwshEntry, { command: 'git status --short' }))

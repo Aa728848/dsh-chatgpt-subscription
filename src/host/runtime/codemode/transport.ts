@@ -1497,7 +1497,7 @@ export function validateEscalationArgs(
 
 /** 程序源码可能出现的键名。模型偶尔把源码写进 `program` / `source` / `script`。 */
 const CODE_KEYS: readonly string[] = Object.freeze([
-  'code', 'program', 'source', 'script', 'code_run', 'codecode', 'program_source', 'programSource', 'content',
+  'code', 'program', 'source', 'script', 'code_run', 'codecode', 'program_source', 'programSource',
 ])
 
 /** 模型把 Shell 工具入参直接发给 `code_run` 时可能出现的键。 */
@@ -1627,11 +1627,26 @@ function topLevelJsonObjects(text: string): string[] {
   return fragments
 }
 
-/** 从一个参数对象里读出程序源码。 */
+/**
+ * 从一个参数对象里读出程序源码。
+ *
+ * `content` 是模型把「写文件」参数误发进 `code_run` 时最常见的键，但也可能真的是
+ * 文件正文。只有它明显像一段程序时才当源码，否则留给调用方报参数错误，绝不执行
+ * 一段普通文本。
+ */
 function codeOf(record: Record<string, unknown>): string | undefined {
   for (const key of CODE_KEYS) {
     const value = record[key]
     if (typeof value === 'string' && value.trim().length > 0) return value
+  }
+  const content = record['content']
+  if (
+    typeof content === 'string'
+    && content.trim().length > 0
+    && looksLikeProgram(content)
+    && /\b(?:tools\.|await\s|inspect\s*\(|return\b|const\b|let\b|import\s)/.test(content)
+  ) {
+    return content
   }
   return undefined
 }
@@ -2244,12 +2259,27 @@ const SEARCH_PATH_TOOLS: ReadonlySet<string> = new Set(['glob', 'grep'])
  * @returns 归一化后的参数值。
  */
 export function normalizeSubCallArgs(entry: CatalogEntry | undefined, value: unknown): unknown {
+  if (entry?.name === 'apply_patch' && typeof value === 'string' && value.trim().length > 0) {
+    return { input: value }
+  }
   if (!isRecord(value)) return value
   const name = entry?.name ?? ''
-  const schemaProps = isRecord(entry?.parameters) && isRecord((entry.parameters as { properties?: unknown }).properties)
-    ? ((entry.parameters as { properties: Record<string, unknown> }).properties)
-    : undefined
+  // DSH 工具定义给的是「属性名 → 参数规格」对象（必填写在属性上）；测试与旧代也可能
+  // 直接给 JSON Schema。两种形态都要认，否则 Shell 的 description 补全会静默失效。
+  const rawParameters = isRecord(entry?.parameters) ? entry.parameters : undefined
+  const nestedProperties = isRecord(rawParameters?.['properties']) ? rawParameters['properties'] : undefined
+  const schemaProps = nestedProperties ?? rawParameters
+  const required = nestedProperties !== undefined
+    ? Array.isArray(rawParameters?.['required'])
+      ? rawParameters['required'].filter((key): key is string => typeof key === 'string')
+      : undefined
+    : schemaProps === undefined
+      ? undefined
+      : Object.entries(schemaProps)
+        .filter(([, spec]) => isRecord(spec) && spec['required'] === true)
+        .map(([key]) => key)
   const declares = (key: string): boolean => schemaProps !== undefined && Object.prototype.hasOwnProperty.call(schemaProps, key)
+  const requires = (key: string): boolean => required?.includes(key) === true
 
   const out: Record<string, unknown> = { ...value }
   const remap = (target: string, aliases: readonly string[], predicate: (v: unknown) => boolean): void => {
@@ -2281,6 +2311,23 @@ export function normalizeSubCallArgs(entry: CatalogEntry | undefined, value: unk
     remap('replace_all', ['replaceAll'], isBoolean)
   }
 
+  if (name === 'apply_patch' || declares('input')) {
+    remap('input', ['patch', 'diff'], isString)
+  }
+
+  if (name === 'web_search' || declares('queries')) {
+    if (out['queries'] === undefined && !declares('query')) {
+      const query = out['query']
+      if (typeof query === 'string' && query.trim().length > 0) {
+        out['queries'] = [query]
+        delete out['query']
+      } else if (Array.isArray(query) && query.every((item) => typeof item === 'string')) {
+        out['queries'] = query
+        delete out['query']
+      }
+    }
+  }
+
   if (name === 'win_bash' || declares('workdir')) {
     remap('workdir', ['cwd', 'workingDirectory', 'working_directory'], isString)
     remap('timeoutMs', ['timeout_ms'], isNumber)
@@ -2292,6 +2339,12 @@ export function normalizeSubCallArgs(entry: CatalogEntry | undefined, value: unk
     if (name === 'job_output' || declares('timeout_ms')) {
       remap('timeout_ms', ['timeoutMs'], isNumber)
     }
+  }
+
+  // Shell 工具的 `description` 是卡片标题，不是执行语义；模型偶尔只给 command。
+  // 仅在该参数确实被 schema 标为必填时补，避免给其它工具塞无用字段。
+  if (requires('description') && out['description'] === undefined && typeof out['command'] === 'string') {
+    out['description'] = descriptionFromCode(out['command'])
   }
 
   return out
