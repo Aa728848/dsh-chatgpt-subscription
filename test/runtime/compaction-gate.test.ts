@@ -4,6 +4,7 @@ import {
   belowThreshold,
   resolveCompactThreshold,
   taskCompleteSkipReason,
+  armedTaskDecision,
 } from '../../src/host/runtime/compaction-gate.ts'
 
 const MINUTE = 60_000
@@ -65,5 +66,19 @@ describe('belowThreshold', () => {
     expect(belowThreshold(0, 0)).toBe(false)
     expect(belowThreshold(0, undefined)).toBe(false)
     expect(belowThreshold(1, 0)).toBe(true)
+  })
+})
+
+describe('armedTaskDecision', () => {
+  it('leaves the one-shot behavior alone when the line switch is off or absent', () => {
+    expect(armedTaskDecision(undefined)).toBe('normal')
+    expect(armedTaskDecision({ enabled: false, pendingWork: true, eligible: false })).toBe('normal')
+  })
+
+  it('holds while tasks run, then compacts only when the context is eligible', () => {
+    expect(armedTaskDecision({ enabled: true, pendingWork: true, eligible: true })).toBe('hold')
+    expect(armedTaskDecision({ enabled: true, pendingWork: true, eligible: false })).toBe('hold')
+    expect(armedTaskDecision({ enabled: true, pendingWork: false, eligible: true })).toBe('compact')
+    expect(armedTaskDecision({ enabled: true, pendingWork: false, eligible: false })).toBe('skip')
   })
 })

@@ -36,7 +36,7 @@ import {
   COMPACT_AFTER_TASKS_THRESHOLD_DEFAULT,
   belowThreshold,
   resolveCompactThreshold,
-  taskCompleteSkipReason,
+  type ArmedTaskFacts,
 } from './host/runtime/compaction-gate.ts'
 import { claimProviderRoute } from './host/common/provider-route.ts'
 import { catalogTotal } from './host/common/catalog-snapshot.ts'
@@ -1431,17 +1431,35 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
           return false
         }
-        // 主对话只在整批委托任务结束之后压缩：还有子代理或后台任务在跑时，
-        // 续热正在保护一条前缀，这时候重写历史等于把那段时间白续了。
-        if (provider === undefined || !(await autoCompactAfterTasksOf(provider))) return false
-        return taskCompleteSkipReason({
+        // 主对话的压缩意图只来自一次性的「本轮结束后压缩」。线路开关只决定
+        // 这次压缩要不要等到委托批次结束，不再自己触发压缩。
+        return false
+      },
+      taskPolicy: async (agent): Promise<ArmedTaskFacts | undefined> => {
+        const sessionId = agent.session?.id
+        const provider = resolveCompactAgentProvider(agent)
+        if (provider === undefined) return undefined
+        const delegated = isDelegatedCaller(agent, ctx)
+          || (typeof sessionId === 'string' && isDelegatedSession(sessionId, ctx))
+        if (delegated) return { enabled: false, pendingWork: false, eligible: true }
+        if (!(await autoCompactAfterTasksOf(provider))) {
+          return { enabled: false, pendingWork: false, eligible: true }
+        }
+        // 5 分钟档没有续热窗口：线路开关失效，回到一次性开关原本的时点。
+        const writtenTtlMs = await mainTierMs(provider, typeof sessionId === 'string' ? sessionId : undefined)
+        const keepaliveTtlMs = keepaliveTierMs(provider)
+        if (writtenTtlMs !== undefined && keepaliveTtlMs !== undefined && writtenTtlMs !== keepaliveTtlMs) {
+          return { enabled: false, pendingWork: false, eligible: true }
+        }
+        const threshold = resolveCompactThreshold(pluginConfig)
+        const contextTokens = typeof sessionId === 'string'
+          ? sessionActivity(provider, sessionId).totalTokens
+          : undefined
+        return {
           enabled: true,
-          threshold,
           pendingWork: typeof sessionId === 'string' && (cacheWaitPendingWork?.(sessionId) ?? false),
-          contextTokens,
-          writtenTtlMs: await mainTierMs(provider, typeof sessionId === 'string' ? sessionId : undefined),
-          keepaliveTtlMs: keepaliveTierMs(provider),
-        }) === undefined
+          eligible: !belowThreshold(threshold, contextTokens),
+        }
       },
       onController: (controller) => {
         requestTaskComplete = (sessionId) => controller.requestTaskComplete(sessionId)

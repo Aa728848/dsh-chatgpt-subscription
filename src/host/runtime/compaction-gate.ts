@@ -9,6 +9,9 @@
  * - **全部任务完成** = 自动续热不再生效，即该会话没有在跑的子代理或后台任务；
  * - **两条 Claude 线路**只在主对话 1 小时档（自动续热生效的那一档）上生效。
  *
+ * 线路开关不是独立的压缩触发器：一次性的「本轮结束后压缩」才是压缩意图，
+ * 线路开关只决定要不要把这次压缩推迟到全部任务结束。
+ *
  * 阈值 0 表示不限制；上下文长度未知时按「够得着」处理——开关是用户显式打开的，
  * 缺一个测量值就静默失效比多压一次更难排查。
  *
@@ -94,4 +97,29 @@ export function taskCompleteSkipReason(facts: TaskCompleteFacts): CompactionSkip
   }
   if (belowThreshold(facts.threshold, facts.contextTokens)) return 'below-threshold'
   return undefined
+}
+
+/** 一次性开关在任务完成策略下应当走哪条路径。 */
+export type ArmedTaskDecision = 'normal' | 'hold' | 'compact' | 'skip'
+
+/** 判定一次性开关所需的线路事实；全部由调用方观测而来。 */
+export interface ArmedTaskFacts {
+  /** 该线路的「全部任务完成后压缩」是否生效。 */
+  readonly enabled: boolean
+  /** 该会话还有在跑的子代理或后台任务。 */
+  readonly pendingWork: boolean
+  /** 线路与阈值是否允许现在压缩；与 pendingWork 分开，避免把「等」误判成「跳过」。 */
+  readonly eligible: boolean
+}
+
+/**
+ * 一次性「本轮结束后压缩」的线路策略。
+ * @param facts - 线路开关、任务与阈值事实；undefined 表示没有线路策略。
+ * @returns normal 表示按一次性开关原本的规则压缩；hold 表示继续等待任务；
+ * compact 表示现在压缩并关闭；skip 表示关闭开关但不压缩。
+ */
+export function armedTaskDecision(facts: ArmedTaskFacts | undefined): ArmedTaskDecision {
+  if (facts === undefined || !facts.enabled) return 'normal'
+  if (facts.pendingWork) return 'hold'
+  return facts.eligible ? 'compact' : 'skip'
 }

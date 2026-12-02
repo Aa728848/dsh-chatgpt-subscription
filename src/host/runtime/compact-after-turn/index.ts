@@ -12,6 +12,7 @@ import {
   type CompactAfterTurnStateDto,
 } from '../../../shared/compact-after-turn.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
+import { armedTaskDecision, type ArmedTaskFacts } from '../compaction-gate.ts'
 
 /** Sessions remembered at once; the oldest settled ones are dropped first. */
 const MAX_TRACKED_SESSIONS = 256
@@ -70,6 +71,12 @@ export interface CompactAfterTurnDeps {
   readonly compactor: (agent: CompactAfterTurnAgent | undefined) => CompactNow | undefined
   /** Persistent per-line policy for an eligible delegated session. */
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
+  /**
+   * Per-line policy for a manually armed main session. The one-shot switch
+   * remains the only compaction intent; this policy says whether it should wait
+   * for the delegation batch to drain, compact now, or switch off without one.
+   */
+  readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
   readonly now?: () => number
   readonly logger?: { warn(message: string): void; info?(message: string): void } | undefined
   /** Defers the compaction out of the status listener; tests run it inline. */
@@ -85,7 +92,7 @@ interface SessionState {
   lastTurnEnd: string | null
   /** Reason kind of the latest `turn/end` seen while `off` for automatic policy evaluation. */
   autoTurnEnd: string | null
-  /** True while a deferred `autoCompact` policy check is pending for this session. */
+  /** True while a deferred automatic or armed policy check is pending for this session. */
   autoChecking: boolean
   /** A delegation batch drained and the trigger is waiting for the agent to go idle. */
   pendingTaskComplete: boolean
@@ -234,29 +241,21 @@ export class CompactAfterTurnController {
     }
     if (state === undefined) return
     if (state.phase === 'armed') {
+      if (state.autoChecking) return
       // No turn has ended since the switch was armed: arming while idle waits for
-      // the next turn instead of compacting on the spot.
+      // the next turn instead of compacting on the spot. A drained batch alone is
+      // not a turn end, so it cannot trigger the one-shot switch.
       if (state.lastTurnEnd === null) return
       if (state.lastTurnEnd === 'aborted') {
         state.lastTurnEnd = null
         return
       }
-      const compactNow = this.deps.compactor(agent)
-      if (compactNow === undefined) {
-        state.phase = 'off'
-        state.lastTurnEnd = null
-        state.last = { kind: 'failed', detail: 'This session has no compaction engine.', at: this.now() }
+      if (this.deps.taskPolicy === undefined) {
+        state.pendingTaskComplete = false
+        this.startArmedCompaction(id, state, agent)
         return
       }
-      state.phase = 'compacting'
-      state.lastTurnEnd = null
-      state.autoTurnEnd = null
-      // This compaction already covers a batch that drained: one attempt per trigger.
-      state.pendingTaskComplete = false
-      state.contended = false
-      const abort = new AbortController()
-      state.abort = abort
-      this.defer(() => { void this.run(id, state, agent, compactNow, abort, false) })
+      this.scheduleArmedCheck(id, state, agent)
       return
     }
     if (state.phase !== 'off' || this.deps.autoCompact === undefined) return
@@ -288,19 +287,37 @@ export class CompactAfterTurnController {
 
   /**
    * External trigger: every delegated child and background job of this session
-   * has settled, so the wait-time keepalive no longer applies. The session
-   * compacts once at its next idle, or straight away when it already is.
+   * has settled, so the wait-time keepalive no longer applies. Automatic child
+   * compaction runs at the next idle; a manually armed main session is
+   * re-evaluated only after a turn has already ended.
    * @param sessionId - the session whose delegation batch just drained.
    */
   requestTaskComplete(sessionId: string): void {
-    if (this.disposed || sessionId === '' || this.deps.autoCompact === undefined) return
+    if (this.disposed || sessionId === '' || (this.deps.autoCompact === undefined && this.deps.taskPolicy === undefined)) return
     const agent = this.agents.get(sessionId)
     if (agent === undefined) return
     const state = this.ensure(sessionId)
+    if (state.phase === 'armed') {
+      state.pendingTaskComplete = true
+      if (state.autoChecking || this.statusById.get(sessionId) !== 'idle' || state.lastTurnEnd === null) return
+      if (state.lastTurnEnd === 'aborted') {
+        state.lastTurnEnd = null
+        state.pendingTaskComplete = false
+        return
+      }
+      if (this.deps.taskPolicy === undefined) {
+        state.pendingTaskComplete = false
+        this.startArmedCompaction(sessionId, state, agent)
+        return
+      }
+      this.scheduleArmedCheck(sessionId, state, agent)
+      return
+    }
     if (state.phase !== 'off' || state.autoChecking || this.statusById.get(sessionId) !== 'idle') {
       state.pendingTaskComplete = true
       return
     }
+    if (this.deps.autoCompact === undefined) return
     state.autoChecking = true
     const expectedEpoch = state.epoch
     this.defer(() => { void this.runAuto(sessionId, state, agent, expectedEpoch) })
@@ -330,6 +347,79 @@ export class CompactAfterTurnController {
     this.sessions.clear()
     this.agents.clear()
     this.statusById.clear()
+  }
+
+  /** Take the manual one-shot path immediately; shared by normal and held triggers. */
+  private startArmedCompaction(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
+    const compactNow = this.deps.compactor(agent)
+    if (compactNow === undefined) {
+      state.phase = 'off'
+      state.lastTurnEnd = null
+      state.last = { kind: 'failed', detail: 'This session has no compaction engine.', at: this.now() }
+      return
+    }
+    state.phase = 'compacting'
+    state.lastTurnEnd = null
+    state.autoTurnEnd = null
+    // This compaction already covers a batch that drained: one attempt per trigger.
+    state.pendingTaskComplete = false
+    state.contended = false
+    const abort = new AbortController()
+    state.abort = abort
+    this.defer(() => { void this.run(id, state, agent, compactNow, abort, false) })
+  }
+
+  /** Defer the armed policy read out of the status listener. */
+  private scheduleArmedCheck(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
+    if (this.disposed || state.autoChecking) return
+    state.pendingTaskComplete = false
+    state.autoChecking = true
+    const expectedEpoch = state.epoch
+    this.defer(() => { void this.runArmedPolicy(id, state, agent, expectedEpoch) })
+  }
+
+  /**
+   * Ask the line policy whether the armed switch should wait, compact, or skip.
+   * A request that arrives while this read is in flight sets pendingTaskComplete
+   * and is picked up again in the finally block instead of being lost.
+   */
+  private async runArmedPolicy(
+    id: string,
+    state: SessionState,
+    agent: CompactAfterTurnAgent,
+    expectedEpoch: number,
+  ): Promise<void> {
+    try {
+      if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'armed' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
+        return
+      }
+      let facts: ArmedTaskFacts | undefined
+      try {
+        facts = await this.deps.taskPolicy?.(agent)
+      } catch {
+        return
+      }
+      if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'armed' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
+        return
+      }
+      const decision = armedTaskDecision(facts)
+      if (decision === 'hold') return
+      if (decision === 'skip') {
+        state.phase = 'off'
+        state.lastTurnEnd = null
+        state.autoTurnEnd = null
+        state.pendingTaskComplete = false
+        return
+      }
+      this.startArmedCompaction(id, state, agent)
+    } finally {
+      state.autoChecking = false
+      const again = state.phase === 'armed' && state.pendingTaskComplete
+        && state.lastTurnEnd !== null && state.lastTurnEnd !== 'aborted'
+        && this.statusById.get(id) === 'idle' && !this.disposed && this.sessions.get(id) === state
+      this.pruneIdleState(id, state)
+      if (again) this.scheduleArmedCheck(id, state, agent)
+    }
   }
 
   private async runAuto(
@@ -460,6 +550,8 @@ export interface CompactAfterTurnHost {
 export interface CompactAfterTurnOptions {
   /** Persistent per-line policy for delegated sessions. */
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
+  /** Per-line policy for a manually armed main session. */
+  readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
   /**
    * The compaction engine as the caller's `inject(['compaction'])` scope holds
    * it. A plugin that does not declare the service cannot read it through a
@@ -526,6 +618,7 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
   const controller = new CompactAfterTurnController({
     compactor: (agent) => compactorOf(host, options, agent),
     autoCompact: options.autoCompact,
+    taskPolicy: options.taskPolicy,
     logger: host.logger,
   })
   try {
