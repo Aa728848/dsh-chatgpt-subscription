@@ -39,6 +39,12 @@ describe('结果形状索引', () => {
     expect(text).toContain('`job_list` and `list_agents` are the only bare arrays')
   })
 
+  it('截断结果不能被当成完整 JSON 负载', () => {
+    const text = section()
+    expect(text).toContain('`truncated: true`')
+    expect(text).toContain('do not `JSON.parse` it as a complete payload')
+  })
+
   it('清单外的一律指向 describe，而不是让模型猜', () => {
     const text = section()
     expect(text).toContain('Anything not listed above (MCP tools, hidden plugin tools)')
