@@ -33,7 +33,7 @@ import { t } from '../../common/i18n/index.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { QuotaRefresh } from '../../common/quota-refresh.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import { claimQoderCampaign, listQoderCampaigns } from './checkin.ts'
+import { claimQoderCampaign, listQoderCampaigns, qoderCheckinCampaignDto } from './checkin.ts'
 import { currentQoderQueuePosition } from './queue-state.ts'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
 import {
@@ -44,6 +44,7 @@ import {
   type QoderAccountSummaryDto,
   type QoderAdoptResultDto,
   type QoderCacheStatsDto,
+  type QoderCheckinListDto,
   type QoderConnectionDto,
   type QoderQuotaSnapshotDto,
   type QoderRegion,
@@ -337,6 +338,7 @@ function patchFromBody(body: Record<string, unknown>): QoderSettingsPatch {
   if (body.selectedAccountId !== undefined) {
     patch.selectedAccountId = typeof body.selectedAccountId === 'string' ? body.selectedAccountId : null
   }
+  if (typeof body.checkinEnabled === 'boolean') patch.checkinEnabled = body.checkinEnabled
   return patch
 }
 
@@ -625,15 +627,16 @@ export function registerQoderRoutes(
         const target = await accountPool.getEffectiveCredential().catch(() => null)
         if (target === null) return sendJson(response, 400, { ok: false, error: 'Sign in an account first.' })
         if (method === 'GET') {
-          const campaigns = await listQoderCampaigns(target.credentials)
-          return sendJson(response, 200, { ok: true, value: { campaigns } })
+          const campaigns = await listQoderCampaigns(target.credentials, { fetchFn })
+          const value: QoderCheckinListDto = { enabled: true, campaigns: campaigns.map(qoderCheckinCampaignDto) }
+          return sendJson(response, 200, { ok: true, value })
         }
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
         const body = await readRequestJson(request)
         const campaignId = typeof body.campaignId === 'string' ? body.campaignId : ''
         if (campaignId === '') return sendJson(response, 400, { ok: false, error: 'campaignId is required.' })
-        const claimed = await claimQoderCampaign(target.credentials, campaignId)
+        const claimed = await claimQoderCampaign(target.credentials, campaignId, { fetchFn })
         return sendJson(response, 200, { ok: true, value: claimed })
       }
 

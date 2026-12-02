@@ -6,6 +6,7 @@ import {
   claimQoderCampaign,
   listQoderCampaigns,
   parseQoderCampaigns,
+  qoderCheckinCampaignDto,
   qoderCheckinHeaders,
   qoderCheckinUrl,
 } from '../../../src/host/providers/qoder/checkin.ts'
@@ -30,6 +31,9 @@ describe('Qoder 签到', () => {
     const payload = { data: { results: [{ id: 'c-1', name: '每日签到', credits: 100 }, { name: '没有 id' }] } }
     expect(parseQoderCampaigns(payload)).toEqual([{ id: 'c-1', name: '每日签到', rewardCredits: 100 }])
     expect(parseQoderCampaigns(null)).toEqual([])
+    expect(qoderCheckinCampaignDto({ id: 'c-1', name: '每日签到', state: 'available', rewardCredits: 100 }))
+      .toEqual({ id: 'c-1', title: '每日签到', claimed: false, rewardCredits: 100 })
+    expect(qoderCheckinCampaignDto({ id: 'c-2', state: 'claimed' })).toMatchObject({ title: 'c-2', claimed: true })
   })
 
   it('领取：POST 到 claim 路径并带回 grantId', async () => {

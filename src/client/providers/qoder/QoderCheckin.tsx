@@ -8,20 +8,8 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { get, post } from './api.ts'
+import type { QoderCheckinCampaignDto, QoderCheckinListDto } from '../../../shared/qoder-contracts.ts'
 import type { zh } from './locales.ts'
-
-/** 上游一个签到活动（字段按上游口径，缺的不编）。 */
-interface QoderCampaignView {
-  id: string
-  title: string
-  /** 已领取 / 未领取；上游没给就按未领取呈现，按钮仍由用户点。 */
-  claimed: boolean
-}
-
-interface CheckinListDto {
-  enabled: boolean
-  campaigns: QoderCampaignView[]
-}
 
 type Props = {
   enabled: boolean
@@ -30,7 +18,7 @@ type Props = {
 }
 
 export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element {
-  const [campaigns, setCampaigns] = useState<QoderCampaignView[]>([])
+  const [campaigns, setCampaigns] = useState<QoderCheckinCampaignDto[]>([])
   const [result, setResult] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -38,7 +26,7 @@ export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element
     setBusy(true)
     setResult(null)
     try {
-      const answer = await get<CheckinListDto>('/checkin')
+      const answer = await get<QoderCheckinListDto>('/checkin')
       const list = answer.campaigns ?? []
       setCampaigns(list)
       setResult(list.length === 0 ? t.campaignsEmpty : null)

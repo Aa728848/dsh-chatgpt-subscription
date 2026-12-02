@@ -249,6 +249,22 @@ export interface QoderSettingsUpdateDto {
   defaultReasoningEffort?: QoderReasoningEffort | null
   /** 手动指定下一个请求使用的账号；`null` 交回号池调度。 */
   selectedAccountId?: string | null
+  /** 每日签到开关。 */
+  checkinEnabled?: boolean
+}
+
+/** 签到活动在客户端上的稳定形状。 */
+export interface QoderCheckinCampaignDto {
+  id: string
+  title: string
+  claimed: boolean
+  rewardCredits?: number
+}
+
+/** `GET /checkin` 的公开结果；关闭时是 `{ enabled: false, campaigns: [] }`。 */
+export interface QoderCheckinListDto {
+  enabled: boolean
+  campaigns: QoderCheckinCampaignDto[]
 }
 
 /** 显式连通性测试的结果。 */

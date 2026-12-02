@@ -48,18 +48,16 @@ function fakeRequest(input: { url: string; method?: string; body?: unknown; orig
       const list = listeners.get(event) ?? []
       list.push(listener)
       listeners.set(event, list)
+      // 请求体必须在监听器注册时送达：handler 在 readRequestJson 之前有多个
+      // await，queueMicrotask 会在那些 await 的续体之前把 data/end 冲掉。
+      if (event === 'data' && input.method === 'POST' && input.body !== undefined) {
+        listener(Buffer.from(JSON.stringify(input.body)))
+      }
+      if (event === 'end' && input.method === 'POST') listener()
       return request
     },
     destroy() {},
   } as unknown as IncomingMessage
-  if (input.method === 'POST') {
-    queueMicrotask(() => {
-      if (input.body !== undefined) {
-        listeners.get('data')?.forEach((listener) => listener(Buffer.from(JSON.stringify(input.body))))
-      }
-      listeners.get('end')?.forEach((listener) => listener())
-    })
-  }
   return request
 }
 
@@ -500,6 +498,44 @@ describe('Qoder 路由', () => {
  * 签到会以用户账号真的调上游并领取奖励，属于「没被要求就不该做」的动作：关闭时路由必须
  * 在**读账号之前**返回，一个上游请求都不发——这两条断言就是那个保证。
  */
+describe('签到路由：开启后可用', () => {
+  it('保存开关、列活动并领取，且请求走线路 fetch', async () => {
+    const calls: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push((init?.method ?? 'GET') + ' ' + url)
+      if (url.endsWith('/campaigns')) {
+        return Response.json({ data: { campaigns: [{ id: 'c-1', name: '每日签到', state: 'available', credits: 100 }] } })
+      }
+      if (url.endsWith('/campaigns/c-1/claim')) return Response.json({ grantId: 'g-1', credits: 100 })
+      return Response.json({})
+    }) as unknown as typeof fetch
+    const { pool, call, dispose } = setup({ fetchFn })
+    try {
+      await pool.addAccount(credentials())
+      const enabled = await call({
+        url: QODER_ROUTE_PREFIX + '/settings', method: 'POST', body: { checkinEnabled: true },
+      })
+      expect((enabled.body.value as QoderStatusDto).checkinEnabled).toBe(true)
+      const listed = await call({ url: QODER_ROUTE_PREFIX + '/checkin' })
+      expect(listed.body.value).toMatchObject({
+        enabled: true,
+        campaigns: [{ id: 'c-1', title: '每日签到', claimed: false, rewardCredits: 100 }],
+      })
+      const claimed = await call({
+        url: QODER_ROUTE_PREFIX + '/checkin', method: 'POST', body: { campaignId: 'c-1' },
+      })
+      expect((claimed.body.value as { grantId?: string }).grantId).toBe('g-1')
+      expect(calls).toEqual([
+        'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',
+        'POST https://openapi.qoder.sh/sash/api/v1/me/campaigns/c-1/claim',
+      ])
+    } finally {
+      dispose()
+    }
+  })
+})
+
 describe('签到路由：默认关闭', () => {
   function spyingFetch(): { fetchFn: typeof fetch; urls: string[] } {
     const urls: string[] = []

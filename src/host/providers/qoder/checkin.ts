@@ -14,6 +14,7 @@
 import { COSY_CLIENT_TYPE, REGION_HOSTS, USER_AGENT } from './types.ts'
 import { getQoderCosyVersion } from './client.ts'
 import { qoderActiveClientType } from './client-type.ts'
+import type { QoderCheckinCampaignDto } from '../../../shared/qoder-contracts.ts'
 
 /** 上游一个签到活动（字段按上游口径，缺的不编）。 */
 export interface QoderCampaign {
@@ -52,6 +53,22 @@ export function qoderCheckinUrl(
   return path === 'campaigns'
     ? base + '/sash/api/v1/me/campaigns'
     : base + '/sash/api/v1/me/campaigns/' + encodeURIComponent(path.claim) + '/claim'
+}
+
+/** 活动状态来自上游自由文本；只把明确的已领取词形判为已领取。 */
+function campaignClaimed(state: string | undefined): boolean {
+  if (state === undefined) return false
+  return /^(claimed|completed|done|received|used)$/i.test(state.trim())
+}
+
+/** 把上游活动转成客户端稳定的 title/claimed 形状。 */
+export function qoderCheckinCampaignDto(campaign: QoderCampaign): QoderCheckinCampaignDto {
+  return {
+    id: campaign.id,
+    title: campaign.name?.trim() || campaign.id,
+    claimed: campaignClaimed(campaign.state),
+    ...(campaign.rewardCredits === undefined ? {} : { rewardCredits: campaign.rewardCredits }),
+  }
 }
 
 /** 从任意信封里找出"带 id 的对象数组"；找不到就是空数组（不编活动）。 */
