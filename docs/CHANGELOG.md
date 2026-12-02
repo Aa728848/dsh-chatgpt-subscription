@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **[qoder] 修复模型选择与设置页卡顿**：目录构建会为每个模型调用一次 `resolveModelInfo`，原实现每次都走号池轮转取凭据并更新 `lastUsedAt`，Windows 上每次落盘要启动三次 DPAPI 辅助进程，6 个模型即可拖慢数秒。现在元数据读取改用不写轮转状态的 `getCredentialAccount`，目录构建不再改写号池；回归测试锁住 `listModels` / `resolveModel` 零落盘。
+## 1.2.1 - 2026-12-02
+
+- **[qoder] 修复模型选择与订阅设置页卡顿**：读取模型目录时不再反复更新账号轮转状态，避免 Windows 上多次加密落盘把一次目录加载拖慢到数秒。
 
 ## 1.2.0 - 2026-12-02
 
