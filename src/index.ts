@@ -236,6 +236,7 @@ import {
 import { PROVIDER_ID as STEP_CODE_PROVIDER_ID, PROVIDER_NAME as STEP_CODE_PROVIDER_NAME } from './host/providers/step-code/types.ts'
 import { createClinePassLine } from './host/providers/cline-pass/line.ts'
 import { QoderAdapter, cachedQoderModelCatalog, convergeQoderSelection } from './host/providers/qoder/adapter.ts'
+import { createQoderTrafficGuardFetch } from './host/providers/qoder/traffic-guard.ts'
 import { QoderAccountPool } from './host/providers/qoder/account-pool.ts'
 import { registerQoderRoutes, qoderSettingsSource, warmQoderCatalogOnStartup } from './host/providers/qoder/routes.ts'
 import {
@@ -1888,7 +1889,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       qoderModelSettings,
       qoderPreferences,
       {
-        fetchFn: modelFetch[QODER_PROVIDER_ID],
+        fetchFn: createQoderTrafficGuardFetch(modelFetch[QODER_PROVIDER_ID]),
         attachments: ctx.attachments,
         accountPool: qoderAccountPool,
         cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
