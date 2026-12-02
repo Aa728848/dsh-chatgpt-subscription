@@ -285,6 +285,7 @@ describe('修剪配置', () => {
       'opencode-zen',
       'grok',
       'sub2api',
+      'qoder',
     ])
     expect(Object.isFrozen(DEFAULT_SKIP_PROVIDERS)).toBe(true)
     expect(PRUNER_SERVICE_NAME).toBe('toolResultPruner')
@@ -501,7 +502,7 @@ describe('provider 感知的会话修剪', () => {
     expect(mock.appended.map(event => event.type)).toEqual(['compaction/prune', 'tool/result'])
   })
 
-  it.each(['claude', 'claude-subscription', 'claude-api'])('%s 的缓存前缀与 thinking 重放保持原样', (provider) => {
+  it.each(['claude', 'claude-subscription', 'claude-api', 'qoder'])('%s 的缓存前缀与 thinking 重放保持原样', (provider) => {
     const pruner = createPruner()
     const mock = createMockSession({
       provider,

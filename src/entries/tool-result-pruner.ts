@@ -84,6 +84,10 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   'opencode-zen',
   'grok',
   'sub2api',
+  // Qoder caches the prompt prefix server-side (cached_tokens) and replays thinking
+  // only from the same provider/model. Rewriting an earlier tool result would
+  // invalidate the cached prefix from that point and drop the reasoning cache.
+  'qoder',
 ])
 
 // ── 配置 ───────────────────────────────────────────────────────────────────
