@@ -15,8 +15,10 @@
  *
  * 三处刻意如此：
  *
- * 1. **凭据只在 \`credentialFor()\` 一处取。** 有号池时轮转（核心自己处理刷新），
- *    没有池时读单凭据存储（无头 host 与测试的形态）。
+ * 1. **请求凭据只从 \`credentialFor()\` 取，目录元数据只从 \`metadataCredential()\` 取。**
+ *    前者有号池时轮转（核心自己处理刷新），后者刻意走非轮转读取：DSH 会为每个模型
+ *    调用一次元数据解析，元数据读取更新轮转状态就会把一次目录构建放大成多次加密落盘。
+ *    没有池时两者都读单凭据存储（无头 host 与测试的形态）。
  * 2. **请求路径不联网。** 目录只读 \`client.ts\` 的进程内缓存，随包目录兜底；
  *    实时目录是 \`/catalog/refresh\` 与登录/adopt 的产物。
  * 3. **缓存用量在本进程累计。** 累计器住在本文件（流的末端是唯一知道用量帧的地方），
@@ -499,14 +501,39 @@ export class QoderAdapter extends LlmAdapter {
     return { accountId: null, credentials: upstreamCredentialOf(stored) }
   }
 
+  /**
+   * 元数据读取用的凭据：只回答区域，不参与轮转记账。
+   *
+   * `listModels` / `resolveModel` 会被 DSH 的目录构建对每个模型调用一次。
+   * 它们若走 {@link credentialFor}，`getEffectiveAccount` 就会为每次调用更新
+   * `lastUsedAt` 并落盘；Windows 上一次落盘要三次 DPAPI 子进程，目录构建因此
+   * 从毫秒级变成秒级。这里改用号池的非轮转读取入口（`getCredentialAccount`），
+   * 它仍会在凭据临近过期时刷新，但不会改写轮转状态。
+   */
+  private async metadataCredential(): Promise<QoderUpstreamCredential> {
+    if (this.accountPool !== null) {
+      const effective = await this.accountPool.getCredentialAccount(this.options.fetchFn ?? fetch)
+      return upstreamCredentialOf(effective.credentials)
+    }
+    const stored = await this.store.read()
+    if (stored === null) {
+      throw new LlmError(
+        '还没有登录 ' + PROVIDER_NAME
+        + ' 账号。请在设置页点击登录（全球区）、粘贴 PAT，或在本机 qodercli 登录后使用导入。',
+        'MISSING_CREDENTIAL',
+      )
+    }
+    return upstreamCredentialOf(stored)
+  }
+
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const prov = provider || PROVIDER_ID
     const settings = await this.settings()
     // 总开关关掉后本线路在选择器里一个模型都不出现（与兄弟线路逐字一致）。
     if (settings.enabled === false) return []
-    const picked = await this.credentialFor().catch(() => null)
-    if (picked === null) return []
-    const region = picked.credentials.region
+    const credentials = await this.metadataCredential().catch(() => null)
+    if (credentials === null) return []
+    const region = credentials.region
     const available = this.catalog(region)
     // 三态：null / undefined = 不过滤（全选），[] = 用户全关，非空 = 白名单。
     //
@@ -543,8 +570,8 @@ export class QoderAdapter extends LlmAdapter {
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     if (signal?.aborted) throw new LlmError(t('qo.modelResolveAborted', { provider: PROVIDER_NAME }), 'ABORTED')
     const settings = await this.settings()
-    const picked = await this.credentialFor().catch(() => null)
-    const region = picked?.credentials.region ?? 'global'
+    const credentials = await this.metadataCredential().catch(() => null)
+    const region = credentials?.region ?? 'global'
     const catalog = this.catalog(region)
     const entry = resolveQoderModel(model, catalog, region)
     const override = settings.contextWindowOverrides[model]

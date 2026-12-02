@@ -24,8 +24,10 @@ import path from 'node:path'
 
 class MemoryBackend<T> {
   private data: unknown = null
+  /** 写次数：目录读取的回归断言用它证明自己没有碰号池。 */
+  saveCount = 0
   async load(): Promise<T | null> { return this.data === null ? null : JSON.parse(JSON.stringify(this.data)) as T }
-  async save(data: T): Promise<void> { this.data = JSON.parse(JSON.stringify(data)) }
+  async save(data: T): Promise<void> { this.saveCount += 1; this.data = JSON.parse(JSON.stringify(data)) }
   async clear(): Promise<void> { this.data = null }
 }
 
@@ -692,5 +694,25 @@ describe('QoderAdapter.listModels：白名单只在实时目录上收敛', () =>
     // 出厂值就是 null。
     expect((await settingsStore.read()).enabledModelIds).toBeNull()
     expect((await adapter.listModels('qoder')).length).toBe(bundledQoderCatalog('global').length)
+  })
+
+  it('目录读取不更新号池轮转状态（listModels / resolveModel 都不落盘）', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-readonly-'))
+    const backend = new MemoryBackend<unknown>()
+    const pool = new QoderAccountPool({ backend: backend as never })
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool },
+    )
+    await pool.addAccount(credentials())
+    const savesAfterLogin = backend.saveCount
+
+    await adapter.listModels('qoder')
+    await adapter.resolveModel('qoder', 'Lite')
+
+    // 旧实现会为每次读取更新 lastUsedAt，因此这里会多出写次数。
+    expect(backend.saveCount).toBe(savesAfterLogin)
   })
 })
