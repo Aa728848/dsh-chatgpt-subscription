@@ -442,13 +442,31 @@ export class QoderAdapter extends LlmAdapter {
     return this.options.cacheAffinity?.() !== false
   }
 
+  /** 当前目录里这个公开模型 id 只存在于哪些区域；两区都有时返回两个。 */
+  private modelRegions(model: string): QoderRegion[] {
+    const regions: QoderRegion[] = []
+    for (const region of ['global', 'cn'] as const) {
+      if (this.catalog(region).some((entry) => entry.id === model)) regions.push(region)
+    }
+    return regions
+  }
+
   private async credentialFor(
     excludeIds?: ReadonlySet<string>,
     sessionId?: string,
+    model?: string,
   ): Promise<QoderPickedCredential> {
     const fetchFn = this.options.fetchFn ?? fetch
     if (this.accountPool !== null) {
-      const selection = this.cacheAffinityEnabled() ? qoderAffinityHint(sessionId) : undefined
+      const affinity = this.cacheAffinityEnabled() ? qoderAffinityHint(sessionId) : undefined
+      // 模型只在一个区域存在时，先把该区域账号排在前面；两区都有或目录没这个 id
+      // 时保持原来的亲和/轮转顺序，绝不按猜测硬过滤。
+      const modelRegions = model === undefined ? [] : this.modelRegions(model)
+      const regionIds = modelRegions.length === 1
+        ? await this.accountPool.accountIdsInRegions(modelRegions)
+        : []
+      const preferred = [...new Set([...regionIds, ...(affinity?.preferAccountIds ?? [])])]
+      const selection = preferred.length === 0 ? undefined : { preferAccountIds: preferred }
       const effective = await this.accountPool.getEffectiveCredential(excludeIds, fetchFn, selection)
       rememberQoderAffinity(sessionId, effective.account.id)
       return {
@@ -636,7 +654,7 @@ export class QoderAdapter extends LlmAdapter {
     const triedAccounts = new Set<string>()
     const triedModels = new Set<string>([options.model])
     let currentModel = options.model
-    let picked = await this.credentialFor(triedAccounts, options.sessionId)
+    let picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
     // 排队等待的本回合记账：次数与累计毫秒，两者都有上限（见 qoderQueueWaitMs）。
     let queueWaits = 0
     let queueWaitedMs = 0
@@ -670,7 +688,7 @@ export class QoderAdapter extends LlmAdapter {
           }
           if (picked.accountId !== null && this.accountPool !== null) {
             if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-              picked = await this.credentialFor(triedAccounts, options.sessionId)
+              picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
               return true
             }
           }
@@ -704,14 +722,14 @@ export class QoderAdapter extends LlmAdapter {
             .markCooldown(picked.accountId, after ?? QODER_POOL_COOLDOWN_MS, reason)
             .catch(() => undefined)
           if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts, options.sessionId)
+            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
             return true
           }
         } else if (failure.code === 'AUTH') {
           // 凭据被拒是**这个账号**的事：保留它（重新授权才恢复），把它移出本次请求。
           await this.accountPool.markAuthFailed(picked.accountId, failure.message).catch(() => undefined)
           if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts, options.sessionId)
+            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
             return true
           }
         }

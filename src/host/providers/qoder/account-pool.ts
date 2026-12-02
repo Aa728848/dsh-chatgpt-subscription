@@ -316,6 +316,14 @@ export class QoderAccountPool extends AccountPoolCore<
     return this.getEffectiveAccount(excludeIds, fetchFn, false, undefined, selection)
   }
 
+  /** 指定区域的账号 id（只做偏好，不做硬过滤；核心仍会跳过冷却/已试账号）。 */
+  async accountIdsInRegions(regions: readonly QoderRegion[]): Promise<string[]> {
+    if (regions.length === 0) return []
+    const wanted = new Set(regions)
+    const data = await this.read()
+    return data.accounts.filter((account) => wanted.has(account.region)).map((account) => account.id)
+  }
+
   /**
    * 一次额度读属于哪个账号，连同读它用的凭据。
    *

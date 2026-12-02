@@ -103,6 +103,15 @@ describe('刷新钩子（这条线路的凭据会过期）', () => {
     await pool.deleteAccount(account.id)
     await expect(pool.getEffectiveCredential()).rejects.toThrow(/还没有登录/)
   })
+
+  it('按区域给出账号偏好：只返回该区域的 id', async () => {
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    const global = await pool.addAccount(credentials({ uid: 'g-1' }))
+    const cn = await pool.addAccount(credentials({ uid: 'c-1', region: 'cn' }))
+    expect(await pool.accountIdsInRegions(['cn'])).toEqual([cn.id])
+    expect((await pool.accountIdsInRegions(['global', 'cn'])).sort()).toEqual([global.id, cn.id].sort())
+    expect(await pool.accountIdsInRegions([])).toEqual([])
+  })
 })
 
 describe('qoderPoolQuota（账号卡的进度条只装个人桶）', () => {
