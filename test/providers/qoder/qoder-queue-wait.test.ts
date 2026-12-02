@@ -128,7 +128,7 @@ async function harness(options: HarnessOptions) {
 const THREE_MODELS = ['DeepSeek-Flash', 'Qwen3.8-Flash', 'Lite']
 
 describe('上游排队的等待策略', () => {
-  it('服务无容量（队列 0 人）也先轮询下一个已启用模型：换模型成功就不等待', async () => {
+  it('服务无容量（队列 0 人）不换模型：同账号等待 30 秒后重试并成功', async () => {
     const h = await harness({
       enabledModelIds: THREE_MODELS,
       respond: (attempt) => attempt === 0
@@ -137,9 +137,9 @@ describe('上游排队的等待策略', () => {
     })
     const result = await h.run()
     expect(result.error).toBeUndefined()
-    expect(h.sleeps).toEqual([])
+    expect(h.sleeps).toEqual([30_000])
     expect(h.requestedModels).toHaveLength(2)
-    expect(h.requestedModels[1]).not.toBe(h.requestedModels[0])
+    expect(h.requestedModels[1]).toBe(h.requestedModels[0])
   })
 
   it('真在队列里（3239 人）：保留轮询到下一个不排队的模型，且不等待', async () => {
@@ -178,15 +178,15 @@ describe('上游排队的等待策略', () => {
     expect(h.requestedModels).toHaveLength(1)
   })
 
-  it('服务持续无容量：只按建议等待一次，随后以终态失败结束，不再被 DSH 默认策略外层重试', async () => {
+  it('服务持续无容量：同账号等到 5 分钟预算耗尽后才终态失败', async () => {
     const h = await harness({
       respond: () => queueSse({ queueCount: 0, serviceAvailable: false, retryAfterSeconds: 30 }),
     })
     const result = await h.run()
     expect(result.error?.code).toBe('PROVIDER_ERROR')
     expect(result.error?.message).toContain('已按上游建议等待')
-    expect(h.sleeps).toEqual([30_000])
-    expect(h.requestedModels).toHaveLength(2)
+    expect(h.sleeps).toEqual(Array(10).fill(30_000))
+    expect(h.requestedModels).toHaveLength(11)
   })
 
   it('真实队列等满三次仍无容量：文案说明已经等过，且不再让 harness 按同样提示重等一遍', async () => {

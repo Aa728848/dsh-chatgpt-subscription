@@ -56,8 +56,8 @@ describe('buildQoderChatRequest', () => {
     expect(body.task_id).toBe('common')
     expect(body.chat_task).toBe('FREE_INPUT')
     expect(body.custom_model).toBeNull()
-    // system 两处都填（官方 CLI 的形状；服务端实测忽略顶层字段，消息里那条才生效）。
-    expect(body.system).toBe('be helpful')
+    // 顶层 system 只保留字段形状；正文只在领头消息里发一份，避免大提示把请求体翻倍。
+    expect(body.system).toBe('')
     const messages = body.messages as Array<Record<string, unknown>>
     expect(messages[0]).toEqual({ role: 'system', content: 'be helpful' })
     expect(messages[1]).toEqual({ role: 'user', content: '你好' })

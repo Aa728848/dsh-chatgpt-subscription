@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **[qoder] 对齐 1.1.74 最终发送层并修正 32K 输出上限**：此前用 `machine_id` 冒充 `Cosy-MachineToken`、还发了官方在无 UMID 时明确移除的 `Cosy-MachineType`；现在按 1.1.74 发送层移除这两个头并补 `Cosy-MachineOS`。同时把 `max_tokens` 钳到上游校验的 32768（实机 65536/131072 会得到 400 `Range of max_tokens should be [1, 32768]`），包含 DSH 传入的超额值。排队失败仍先轮换同线路模型，所有候选失败后才等待一次。
+- **[qoder] 修复上游 403 排队：身份头、32K 上限、系统提示去重与同账号等待**：按 1.1.74 最终发送层移除 `Cosy-MachineToken`/`Cosy-MachineType` 并补 `Cosy-MachineOS`；`max_tokens` 在发送前钳到 32768（65536/131072 会被上游 400 拒绝）；顶层 `system` 字段不再重复整段提示（33K 提示的 encoded body 从约 106KB 降到约 62KB）。`serviceAvailable=false + queueCount=0` 是账号级托管队列，现在同模型继续等待，总预算 5 分钟并保活看门狗，不再连续切换多个模型制造更多排队条目。
 
 ## 1.0.1 - 2026-12-02
 

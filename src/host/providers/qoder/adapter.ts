@@ -289,6 +289,16 @@ export const QODER_QUEUE_WAIT_CAP_MS = 45_000
  */
 export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
 /**
+ * `serviceAvailable=false` + `queueCount=0` 的服务级排队总预算。
+ *
+ * 这组字段说明当前模型没有分到容量，换模型只会制造更多排队条目；参考实现
+ * （qoder2api / Liki4）都是同账号继续等，默认总预算可达 30 分钟。这里取 5 分钟：
+ * 足够跨过常见的 30–120 秒拥塞，又不把一个请求无限挂起。
+ */
+export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 5 * 60_000
+/** 服务级排队最多等待次数（5 分钟 / 30 秒）。 */
+export const QODER_OUTAGE_WAITS_MAX = 10
+/**
  * 一个回合内最多等几次。
  *
  * 保持 2：单次上限 45 秒 × 2 已经吃掉 60 秒累计上限，再放宽次数只会被累计上限直接
@@ -307,14 +317,15 @@ export function qoderQueueWaitMs(
   waitsSoFar: number,
   waitedSoFar: number,
 ): number {
-  // serviceAvailable=false 且队列为空不是一条会逐步前进的队伍：按上游建议重试一次即可。
-  // 真正在队列里的请求仍保留三次 / 90 秒的总预算。
+  // serviceAvailable=false 且队列为空：当前模型没有分到容量，但换模型只会把账号
+  // 推进更长的队列。按上游建议持续等同一模型，预算由 QODER_OUTAGE_WAIT_TOTAL_CAP_MS 封顶。
   const serviceUnavailable = hint?.serviceAvailable === false && (hint.queueCount ?? 0) === 0
-  const maxWaits = serviceUnavailable ? 1 : QODER_QUEUE_WAITS_MAX
+  const maxWaits = serviceUnavailable ? QODER_OUTAGE_WAITS_MAX : QODER_QUEUE_WAITS_MAX
   if (waitsSoFar >= maxWaits) return 0
   const seconds = hint?.retryAfterSeconds
   if (seconds === undefined || !(seconds > 0)) return 0
-  const remaining = QODER_QUEUE_WAIT_TOTAL_CAP_MS - waitedSoFar
+  const totalCap = serviceUnavailable ? QODER_OUTAGE_WAIT_TOTAL_CAP_MS : QODER_QUEUE_WAIT_TOTAL_CAP_MS
+  const remaining = totalCap - waitedSoFar
   if (remaining <= 0) return 0
   return Math.min(seconds * 1000, QODER_QUEUE_WAIT_CAP_MS, remaining)
 }
@@ -625,37 +636,41 @@ export class QoderAdapter extends LlmAdapter {
         const hint = qoderQueueHintOf(failure)
         // 让输入框胶囊能看到「排在第 N 位」：只在真的排进队列时记（见 queue-state.ts）。
         recordQoderQueuePosition(hint)
-        // 上游报「当前模型排队」时先换模型，而不是直接等同一个模型：真机证据是
-        // Step-5(jmodel) 返回 queueCount 0 / serviceAvailable false，而用户侧 Qoder
-        // 同一模型正常。这两个字段只能说明**当前这个模型**没有分到容量，不能证明整条
-        // 线路都没容量。所有候选都试过之后才按上游建议等待一次。
+        // serviceAvailable=false + queueCount=0 是**账号级托管队列**，不是单模型容量：
+        // 换模型/换账号只会制造更多排队条目，必须留在同一模型上等。
+        // 只有真的排进队列（queueCount > 0）时，换一个不排队的模型才有意义。
         const serviceOutage = hint !== undefined
           && hint.serviceAvailable === false
           && (hint.queueCount ?? 0) === 0
-        const nextModel = this.nextQueuedFallbackModel(
-          currentModel,
-          triedModels,
-          picked.credentials.region,
-          settings,
-        )
-        if (nextModel !== undefined) {
-          triedModels.add(nextModel)
-          currentModel = nextModel
-          return true
-        }
-        // 服务整体不可用时换账号无意义；只有非整体故障才轮换账号。
-        if (!serviceOutage && picked.accountId !== null && this.accountPool !== null) {
-          if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts)
+        if (!serviceOutage) {
+          const nextModel = this.nextQueuedFallbackModel(
+            currentModel,
+            triedModels,
+            picked.credentials.region,
+            settings,
+          )
+          if (nextModel !== undefined) {
+            triedModels.add(nextModel)
+            currentModel = nextModel
             return true
+          }
+          if (picked.accountId !== null && this.accountPool !== null) {
+            if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
+              picked = await this.credentialFor(triedAccounts)
+              return true
+            }
           }
         }
         // 没有可换的候选：照上游自己给的秒数等一次，而不是用 1.5s/3s/6s 的退避硬撞。
         // 等待有界且可取消（signal 与看门狗共用），期间不 pulse activity。
         const waitMs = qoderQueueWaitMs(hint, queueWaits, queueWaitedMs)
         if (waitMs > 0) {
+          // 排队等待是上游仍在正常应答的真实活动，不能让 120 秒空闲看门狗
+          // 把一次 5 分钟的同账号等待误判成静默。等待本身仍受预算与取消约束。
+          activity?.pulse()
           await queueSleep(waitMs, signal)
           if (signal.aborted) throw new LlmError(t('qo.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED')
+          activity?.pulse()
           queueWaits += 1
           queueWaitedMs += waitMs
           return true

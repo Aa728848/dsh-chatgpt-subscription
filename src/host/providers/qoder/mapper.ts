@@ -686,7 +686,11 @@ export function buildQoderChatRequest(
     session_type: 'qodercli',
     source: 1,
     stream: true,
-    system: system ?? '',
+    // 顶层 `system` 服务端实测忽略，真正生效的是领头 `role:system` 消息。
+    // 两份都发会让大系统提示的请求体接近翻倍，把请求推进上游的托管排队通道
+    // （2026-12 真机：33K 提示 + 工具时 encoded body 约 106KB，稳定 10605/p1；
+    // 只留消息里那份后恢复）。保留字段形状，但不再重复正文。
+    system: '',
     task_id: 'common',
     tools,
     version: '3',
