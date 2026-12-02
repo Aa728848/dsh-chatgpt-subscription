@@ -605,6 +605,7 @@ function buildTransportDescription(runtime: PtcRuntimeLike | undefined): string 
     : ''
   return flavor.description
     + instructions
+    + " Every call must include a non-empty `code` program; `description` is metadata and never a substitute."
     + " Each program starts in the Session's current directory. Running programs keep their initial directory."
     + escalationGuidance(runtime?.sandboxMode)
 }

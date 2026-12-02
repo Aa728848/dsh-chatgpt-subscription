@@ -776,6 +776,7 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     }
     const definition = createTransportDefinition(host as never, rules)
     expect(definition.description).toContain('Execute a TypeScript program')
+    expect(definition.description).toContain('Every call must include a non-empty `code` program')
     expect(definition.description).toContain('sandbox escalation approves this complete program')
     const tsProps = (definition.parameters as { properties: Record<string, { description?: string; enum?: string[] }> }).properties
     expect(tsProps['timeoutMs']?.description).toContain('Default 120000; capped at 600000.')
