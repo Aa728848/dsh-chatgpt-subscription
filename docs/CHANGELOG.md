@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[progress-updates] 修复压缩阈值无法逐字输入**：输入期间不再每次按键都写回并触发 K/M 格式化，改为失焦或 Enter 时解析提交一次；`0`、`100K`、`1M` 等写法保持可用。
 - **[reverse] 修复同 Cell 多 Worker 抢同一 claim 卡死**：`frontier` 现在隐藏仍被有效 claim 的动作，返回 `ready`/`blocked`/`empty`、可领取数量与持有人；`CLAIM_CONFLICT` 明确要求换动作或停止，不再等待租约到期。逆向 preset 同步改为按可领取 action 而不是 Cell 决定并发，新 Cell 的单个 `plan` 动作不再被并行 Worker 争抢。
 - **[reverse] 原子领工与收尾门禁**：新增 `claim` 的 `next` 操作，在同一把 store 锁内选择并 claim 未领取动作，消除 `frontier` 与 `claim` 之间的竞态；`frontierView` 返回不受展示上限截断的 `available`，并按动作 ID 统计 claim。`finish settle` 拒绝仍有效的 claim，watchdog 报告 claim 年龄并在 10 分钟后请求交接。
 

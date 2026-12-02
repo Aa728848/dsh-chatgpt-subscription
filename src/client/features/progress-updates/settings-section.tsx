@@ -523,13 +523,25 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   }
 
   /**
-   * 压缩阈值输入：0 与 K/M 写法都接受，半截或非法输入留在框里不打扰宿主。
+   * 压缩阈值输入：输入期间只改草稿，避免每次按键都写入并触发 K/M 回显。
    * @param raw - 输入框的原始文本。
    */
   const editCompactThreshold = (raw: string): void => {
     setCompactThresholdDraft(raw)
+  }
+
+  /**
+   * 提交压缩阈值：失焦或 Enter 时解析一次；非法输入回到宿主当前值。
+   */
+  const commitCompactThreshold = (): void => {
+    const raw = compactThresholdDraft
     const parsed = parseCapacityOrZero(raw)
-    if (parsed === null) return
+    if (parsed === null) {
+      setCompactThresholdDraft(formatCapacity(compactThreshold))
+      return
+    }
+    setCompactThresholdDraft(formatCapacity(parsed))
+    if (parsed === compactThreshold) return
     write('compactThreshold', 'compactAfterTasksThreshold', parsed)
   }
 
@@ -657,7 +669,12 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             value={compactThresholdDraft}
             disabled={!writable}
             onChange={(event) => { editCompactThreshold(event.target.value) }}
-            onBlur={() => { setCompactThresholdDraft(formatCapacity(compactThreshold)) }}
+            onBlur={commitCompactThreshold}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              commitCompactThreshold()
+            }}
           />
         </CardRow>
 

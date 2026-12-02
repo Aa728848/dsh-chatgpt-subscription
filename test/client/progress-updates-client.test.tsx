@@ -524,6 +524,49 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(input.value).toBe(String(NUDGE_THRESHOLD))
   })
 
+  it('压缩阈值逐字输入期间不回写，失焦时才提交一次', async () => {
+    const form = fakeForm({ compactAfterTasksThreshold: 1 })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-compact-threshold"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+
+    for (const raw of ['10', '100', '1000']) {
+      await act(async () => {
+        setter.call(input, raw)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(input.value).toBe(raw)
+      expect(form.writes).toHaveLength(0)
+    }
+
+    await act(async () => {
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(form.writes).toEqual([['compactAfterTasksThreshold', 1000]])
+    expect(input.value).toBe('1K')
+  })
+
+  it('压缩阈值按 Enter 提交一次，不需要等失焦', async () => {
+    const form = fakeForm({ compactAfterTasksThreshold: 1 })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-compact-threshold"]')!
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '2000000')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(form.writes).toHaveLength(0)
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(form.writes).toEqual([['compactAfterTasksThreshold', 2_000_000]])
+    expect(input.value).toBe('2M')
+  })
+
   it('缓存开关分别写 cacheWarmup、cacheWarmupRetrieval 与 cacheWaitWarmup，显式关闭时回显关闭', async () => {
     const form = fakeForm({ cacheWarmup: true, cacheWarmupRetrieval: false, cacheWaitWarmup: true })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
