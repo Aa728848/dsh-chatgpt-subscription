@@ -16,7 +16,7 @@
 
 | 上游事实 | 结论 | 行为 |
 |---|---|---|
-| `serviceAvailable === false` 且 `queueCount` 缺失或为 0 | 整台服务没有容量 | **不轮询模型**（换模型绕不开），按 `retryAfterSeconds` 等待后重试同一模型 |
+| `serviceAvailable === false` 且 `queueCount` 缺失或为 0 | 当前模型没有分到容量（**不能据此推断整条线路无容量**） | 先环序轮询其它已启用模型；全部候选都失败后才按 `retryAfterSeconds` 等待一次。真机证据：Step-5(`jmodel`) 报该形状，而 Qoder 客户端同一模型正常 |
 | `queueCount > 0`（真的在队列里） | 有排队位置，别的模型可能不排队 | 保留既有的已启用模型环序轮询；没有候选才转为等待 |
 
 ### 等待的上限与取消
@@ -72,7 +72,7 @@
 - 上游报文（真机）：HTTP 403，内层 `code: 10605`、`subCode: RESOURCE_LIMIT`，body 里
   `isQueued: true`、`queueCount: 0`、`serviceAvailable: false`、`retryAfterSeconds: 30`。
 - 判据（全部来自上游字段，不由文案猜）：
-  - `serviceAvailable === false` 且队列里没人 → 整台服务没容量，**不轮换模型**，按建议秒数等同一模型；
+  - `serviceAvailable === false` 且队列里没人 → **先换模型**：该字段只说明当前模型没分到容量，Qoder 客户端同一模型仍可正常使用；所有候选都失败后才按建议秒数等待一次；
   - `queueCount > 0` → 真的排进队列，环序换一个不排队的模型才绕得开。
 - 上限：单次 45 秒、累计 **90 秒**、最多 **3 次**。三个数必须同时成立：3 × 30 = 90 正好用满，
   只改其中两个会得到「次数够了但累计早已耗尽」这种自相矛盾的行为（本轮真实踩过一次）。
@@ -171,6 +171,23 @@ replayState = {
 
 - 上游是否对同一条消息返回多个推理块（当前按块序对齐，多块也能工作，但没有真机样本确认过形态）。
 - 若上游改名某个模型 key，旧对话的回放会因为 model 不匹配而被跳过——这是刻意的保守取舍，不影响新对话。
+
+## 2026-12 上游 403 再排查（1.1.74 最终发送层）
+
+真机失败报文：`Step-5` / `Qwen4-Max` 返回 `10605 / RESOURCE_LIMIT`，`queueCount: 0`、
+`queueType: p1`，而同一账号在 Qoder 客户端正常。对照 `Liki4/qodercli2api` 的 1.1.74
+分析后修正两处：
+
+1. **机器身份头**：pinned WASM 核心仍产出 `Cosy-MachineToken` / `Cosy-MachineType`，但官方
+   1.1.74 的最终发送层在无真实 UMID 时会移除两者（不能用 `machine_id` 冒充 machine token），
+   并补 `Cosy-MachineOS`。我们的 `buildQoderCosyHeaders()` 是最终网络头，必须按这一层做。
+2. **输出上限**：目录不报上限，上游参数校验实际只接受 `max_tokens ∈ [1, 32768]`。
+   实机把 65536 / 131072 发给 `Step-5` 会返回 400 `Range of max_tokens should be [1, 32768]`；
+   现在目录默认值与 DSH 传入值都在发送前钳到 32768。
+
+**验证**：同一账号、同一模型，`api2` / `api3` 均返回 200；`max_tokens` 传 32768、65536、
+131072 三种输入也都返回 200（后两者已钳制）。排队轮换仍保留：先试其它已启用模型，
+全部候选失败后才按上游建议等待一次。
 
 ## 仍未做
 

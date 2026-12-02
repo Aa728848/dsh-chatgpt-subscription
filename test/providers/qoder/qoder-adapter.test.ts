@@ -324,6 +324,71 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(text).toBe('你好，世界')
   })
 
+  it('HTTP 403 报告当前模型暂时不可用时，自动切换下一个已启用模型而不是判账号失效', async () => {
+    clearCachedQoderModelCatalog()
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-model-unavailable-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const settingsStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    await settingsStore.updateSettings({
+      enabledModelIds: ['DeepSeek-Flash', 'Qwen3.8-Flash', 'Lite'],
+    })
+
+    const requestedModelKeys: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/model/list')) {
+        return Response.json({
+          chat: [
+            { key: 'dfmodel', display_name: 'DeepSeek-Flash', enable: true },
+            { key: 'qfmodel', display_name: 'Qwen3.8-Flash', enable: true },
+            { key: 'lite', display_name: 'Lite', enable: true },
+          ],
+        })
+      }
+      if (!url.includes('agent_chat_generation')) return new Response('', { status: 404 })
+      const headers = Object.fromEntries(new Headers(init?.headers).entries())
+      const modelKey = headers['x-model-key'] ?? ''
+      requestedModelKeys.push(modelKey)
+      if (modelKey === 'dfmodel') {
+        return new Response(JSON.stringify({
+          code: 403,
+          message: 'The current model is temporarily unavailable. Please try again later.',
+          requestId: 'req-model-unavailable',
+        }), { status: 403, headers: { 'content-type': 'application/json' } })
+      }
+      return sseResponse(ANSWER_SSE)
+    }) as unknown as typeof fetch
+
+    await loadQoderModelCatalog(
+      { accessToken: 'jt-test', region: 'global', uid: 'u-1', email: null, accountName: null },
+      { fetchFn },
+    )
+
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      settingsStore,
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'DeepSeek-Flash')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder',
+      model: 'DeepSeek-Flash',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+    } as never)) {
+      chunks.push(chunk as Record<string, unknown>)
+    }
+
+    expect(requestedModelKeys).toEqual(['dfmodel', 'qfmodel'])
+    const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
+    expect(text).toBe('你好，世界')
+    const accounts = await pool.listAccounts()
+    expect(accounts.every((account) => account.authStatus !== 'expired')).toBe(true)
+  })
+
   it('流内首帧信封返回 AUTH / QUOTA 时支持号池自动轮询切换到下一个可用账号', async () => {
     clearCachedQoderModelCatalog()
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-pool-rotate-'))

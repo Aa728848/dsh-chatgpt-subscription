@@ -26,7 +26,7 @@
 
 import { randomUUID, createHash } from 'node:crypto'
 import type { QoderModelEntry } from './model-catalog.ts'
-import { PROVIDER_ID, PROVIDER_NAME, convergeQoderEffort } from './types.ts'
+import { PROVIDER_ID, PROVIDER_NAME, QODER_MAX_OUTPUT_TOKENS, convergeQoderEffort } from './types.ts'
 import type { QoderReasoningEffort } from '../../../shared/qoder-contracts.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -607,7 +607,13 @@ export function buildQoderChatRequest(
 
   const entry = context.entry
   const modelKey = context.modelKey
-  const maxTokens = options.maxTokens ?? request.defaultMaxTokens ?? entry?.defaultMaxTokens ?? 131_072
+  // 上游参数校验的硬上限：DSH 按旧模型元数据可能传 131072，这里必须钳回 32768，
+  // 否则请求在到达模型前就被 400 拒绝；比上限小得多的请求保持原值。
+  const outputLimit = Math.min(
+    request.defaultMaxTokens ?? entry?.defaultMaxTokens ?? QODER_MAX_OUTPUT_TOKENS,
+    QODER_MAX_OUTPUT_TOKENS,
+  )
+  const maxTokens = Math.max(1, Math.min(options.maxTokens ?? outputLimit, outputLimit))
   const tools = options.tools && options.tools.length > 0
     ? options.tools.map((tool) => ({
         type: 'function',
@@ -1377,6 +1383,19 @@ function collectQoderFailureFacts(
   }
 }
 
+/**
+ * 文本里是否明确指出了「当前模型暂时不可用」。
+ *
+ * 上游还有一类未带 `RESOURCE_LIMIT` 结构字段的 403：文案只说模型暂时不可用、
+ * 请稍后重试。它是容量 / 模型可用性问题，不是凭据被拒——归 AUTH 会让有额度的
+ * 账号被提示重新登录，也失去切换到同线路其它模型的机会。
+ *
+ * 只认带 model / service / upstream 或「模型 / 服务 / 上游」限定的措辞，
+ * 不拿一句泛泛的 `try again later` 改写普通 403（登录失效的文案也可能这么说）。
+ */
+const QODER_MODEL_UNAVAILABLE_WORDING =
+  /\bmodel\b[^"\\\n]{0,48}\b(?:temporarily\s+)?(?:unavailable|not\s+available|busy)\b|\b(?:service|upstream)\b[^"\\\n]{0,32}\b(?:temporarily\s+)?unavailable\b|(?:模型|服务|上游)[^"\\\n]{0,24}(?:暂不可用|暂时不可用|不可用|繁忙|暂忙)/i
+
 /** 文本里是否明确指出了排队 / 资源不足（不含笼统的 rate limit，免得改写普通 429）。 */
 function hasQoderQueueWording(text: string): boolean {
   return /RESO?URCE_LIMIT|REOSURCE_LIMIT|\b10605\b|queueCount|queue_count|isQueued|is_queued|正在排队|排队等待|模型排队|queue(?:d|ing)\b/i.test(text)
@@ -1401,11 +1420,23 @@ export function isQoderResourceLimited(
   if (facts.codes.includes(QODER_ERROR_RESOURCE_LIMIT)) return true
   const combinedText = [detail, ...(facts.messages ?? [])].join(' ')
   if (/RESO?URCE_LIMIT|REOSURCE_LIMIT|\b10605\b/i.test(combinedText)) return true
+  if (isQoderModelUnavailable(facts, status, detail)) return true
   if (status !== undefined && status !== 403) return false
   return facts.serviceAvailable === false
     || facts.isQueued === true
     || (facts.queueCount !== undefined && facts.queueCount > 0)
     || hasQoderQueueWording(combinedText)
+}
+
+/** 上游是否明确报告「当前模型暂时不可用」（403 且带模型级措辞）。 */
+export function isQoderModelUnavailable(
+  facts: QoderFailureFacts,
+  status: number | undefined,
+  detail = '',
+): boolean {
+  if (status !== 403) return false
+  const combinedText = [detail, ...(facts.messages ?? [])].join(' ')
+  return QODER_MODEL_UNAVAILABLE_WORDING.test(combinedText)
 }
 
 const QODER_QUEUE_FAILURE_MARKER = new WeakSet<LlmError>()
@@ -1508,6 +1539,18 @@ function qoderResourceLimitMessage(facts: QoderFailureFacts, status: number | un
     + '。这是上游容量问题，不是凭据问题——账号仍是登录状态，不需要重新登录；稍后重试即可。'
 }
 
+/** 上游模型级暂时不可用的文案：说清与额度 / 凭据无关，并说明会自动换模型。 */
+function qoderModelUnavailableMessage(facts: QoderFailureFacts, status: number | undefined): string {
+  const details: string[] = []
+  const codes = [...facts.subCodes, ...facts.codes]
+    .filter((code) => code !== '' && code !== String(status))
+  if (codes.length > 0) details.push('code ' + codes.join(' / '))
+  if (facts.modelKey !== undefined) details.push('modelKey ' + facts.modelKey)
+  const tail = details.length === 0 ? '' : '：' + details.join('，')
+  return PROVIDER_NAME + ' 当前模型暂时不可用' + tail
+    + '。这不是账号或额度问题，不需要重新登录；本线路会先切换到其它已启用模型，稍后也可以重试。'
+}
+
 /** 上游额度用尽的文案：额度恢复前这一请求不会成功，并给出上游给的购买/升级页。 */
 function qoderQuotaExhaustedMessage(facts: QoderFailureFacts, status: number | undefined): string {
   const details: string[] = []
@@ -1578,6 +1621,19 @@ function classifyQoderFailureFacts(
   }
   if (isQoderQuotaExhausted(facts, status)) {
     return new LlmError(qoderQuotaExhaustedMessage(facts, status) + suffix, 'QUOTA', options)
+  }
+  if (isQoderModelUnavailable(facts, status, detail)) {
+    const after = facts.retryAfterSeconds
+    const err = new LlmError(
+      qoderModelUnavailableMessage(facts, status) + suffix,
+      'SERVER',
+      after === undefined || after <= 0
+        ? options
+        : { ...options, providerRetryAfterMs: after * 1000 },
+    )
+    QODER_QUEUE_FAILURE_MARKER.add(err)
+    QODER_QUEUE_FACTS.set(err, facts)
+    return err
   }
   if (isQoderResourceLimited(facts, status, detail)) {
     // 上游自己给了等待秒数就照它说：交给 harness 的重试策略（超过本线路的

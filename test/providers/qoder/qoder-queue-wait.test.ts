@@ -128,7 +128,7 @@ async function harness(options: HarnessOptions) {
 const THREE_MODELS = ['DeepSeek-Flash', 'Qwen3.8-Flash', 'Lite']
 
 describe('上游排队的等待策略', () => {
-  it('服务无容量（队列 0 人）：按上游建议等 30 秒后重试**同一模型**，不轮询到别的模型', async () => {
+  it('服务无容量（队列 0 人）也先轮询下一个已启用模型：换模型成功就不等待', async () => {
     const h = await harness({
       enabledModelIds: THREE_MODELS,
       respond: (attempt) => attempt === 0
@@ -137,9 +137,9 @@ describe('上游排队的等待策略', () => {
     })
     const result = await h.run()
     expect(result.error).toBeUndefined()
-    expect(h.sleeps).toEqual([30_000])
+    expect(h.sleeps).toEqual([])
     expect(h.requestedModels).toHaveLength(2)
-    expect(h.requestedModels[1]).toBe(h.requestedModels[0])
+    expect(h.requestedModels[1]).not.toBe(h.requestedModels[0])
   })
 
   it('真在队列里（3239 人）：保留轮询到下一个不排队的模型，且不等待', async () => {

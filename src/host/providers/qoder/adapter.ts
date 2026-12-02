@@ -625,31 +625,29 @@ export class QoderAdapter extends LlmAdapter {
         const hint = qoderQueueHintOf(failure)
         // 让输入框胶囊能看到「排在第 N 位」：只在真的排进队列时记（见 queue-state.ts）。
         recordQoderQueuePosition(hint)
-        // 判据（两者都由上游自己的字段判定，不由文案猜）：
-        //   serviceAvailable === false 且队列里**没有人**（queueCount 缺失或为 0）
-        //     → 整台服务没有容量。换模型、换账号都绕不开，等待后重试同一模型才有意义。
-        //   上游报「你在队列第 N 位」（queueCount > 0）
-        //     → 换到一个不排队的模型是真绕得开的，保留既有的环序轮询。
+        // 上游报「当前模型排队」时先换模型，而不是直接等同一个模型：真机证据是
+        // Step-5(jmodel) 返回 queueCount 0 / serviceAvailable false，而用户侧 Qoder
+        // 同一模型正常。这两个字段只能说明**当前这个模型**没有分到容量，不能证明整条
+        // 线路都没容量。所有候选都试过之后才按上游建议等待一次。
         const serviceOutage = hint !== undefined
           && hint.serviceAvailable === false
           && (hint.queueCount ?? 0) === 0
-        if (!serviceOutage) {
-          const nextModel = this.nextQueuedFallbackModel(
-            currentModel,
-            triedModels,
-            picked.credentials.region,
-            settings,
-          )
-          if (nextModel !== undefined) {
-            triedModels.add(nextModel)
-            currentModel = nextModel
+        const nextModel = this.nextQueuedFallbackModel(
+          currentModel,
+          triedModels,
+          picked.credentials.region,
+          settings,
+        )
+        if (nextModel !== undefined) {
+          triedModels.add(nextModel)
+          currentModel = nextModel
+          return true
+        }
+        // 服务整体不可用时换账号无意义；只有非整体故障才轮换账号。
+        if (!serviceOutage && picked.accountId !== null && this.accountPool !== null) {
+          if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
+            picked = await this.credentialFor(triedAccounts)
             return true
-          }
-          if (picked.accountId !== null && this.accountPool !== null) {
-            if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-              picked = await this.credentialFor(triedAccounts)
-              return true
-            }
           }
         }
         // 没有可换的候选：照上游自己给的秒数等一次，而不是用 1.5s/3s/6s 的退避硬撞。

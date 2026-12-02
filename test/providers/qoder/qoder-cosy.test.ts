@@ -21,6 +21,7 @@ import {
   encodeQoderBody,
   generateQoderRuntimeAuthFields,
   qoderCosySignature,
+  qoderMachineOS,
   qoderMaskedBytes,
   qoderRequestUuid,
 } from '../../../src/host/providers/qoder/cosy.ts'
@@ -139,20 +140,24 @@ describe('qoder cosy: 头的条件 presence 矩阵', () => {
     withContentType: true,
   } as const
 
-  it('组织字段为空时省略对应的头（fixture 的 18 头形态）', () => {
+  it('组织字段为空时省略对应的头（1.1.74 无 UMID 的最终 17 头形态）', () => {
     const headers = buildQoderCosyHeaders(identity, base)
     expect(headers['Cosy-Organization-Id']).toBeUndefined()
     expect(headers['Cosy-Organization-Tags']).toBeUndefined()
     expect(headers['X-Model-Key']).toBeUndefined()
     expect(headers['X-Model-Source']).toBeUndefined()
-    // 18 个固定头 + Content-Type（本函数对带 body 的 POST 补上它）。
-    expect(Object.keys(headers)).toHaveLength(18)
+    // 官方最终发送层：不能用 machine_id 冒充 token，补 MachineOS。
+    expect(headers['Cosy-MachineToken']).toBeUndefined()
+    expect(headers['Cosy-MachineType']).toBeUndefined()
+    expect(headers['Cosy-MachineOS']).toBe(qoderMachineOS())
+    // 17 个固定头 + Content-Type（本函数对带 body 的 POST 补上它）。
+    expect(Object.keys(headers)).toHaveLength(17)
     expect(headers['Cosy-Data-Policy']).toBe('disagree')
     expect(headers['Cosy-User']).toBe('u-1')
     expect(headers['Authorization']).toMatch(/^Bearer COSY\.[A-Za-z0-9+/=]+\.[0-9a-f]{32}$/)
   })
 
-  it('组织与模型字段非空时各补两个头（22 头形态）', () => {
+  it('组织与模型字段非空时各补两个头（最终 21 头形态）', () => {
     const headers = buildQoderCosyHeaders(
       { ...identity, organizationId: 'org-1', organizationTags: ['a', 'b'], dataPolicyAgreed: true },
       { ...base, modelKey: 'qmodel', modelSource: 'system' },
@@ -162,7 +167,10 @@ describe('qoder cosy: 头的条件 presence 矩阵', () => {
     expect(headers['X-Model-Key']).toBe('qmodel')
     expect(headers['X-Model-Source']).toBe('system')
     expect(headers['Cosy-Data-Policy']).toBe('agree')
-    expect(Object.keys(headers)).toHaveLength(22)
+    expect(headers['Cosy-MachineToken']).toBeUndefined()
+    expect(headers['Cosy-MachineType']).toBeUndefined()
+    expect(headers['Cosy-MachineOS']).toBe(qoderMachineOS())
+    expect(Object.keys(headers)).toHaveLength(21)
   })
 
   it('签名路径剥掉 /algo 前缀且不含 query', () => {

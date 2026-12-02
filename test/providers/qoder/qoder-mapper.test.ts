@@ -112,7 +112,15 @@ describe('buildQoderChatRequest', () => {
     )
     expect(withTemp.parameters).toEqual({ max_tokens: 1000, temperature: 0.5 })
     const plain = buildQoderChatRequest(options(), undefined as never, DEFAULT_QODER_WIRE_REQUEST_OPTIONS, CTX)
-    expect(plain.parameters).toEqual({ max_tokens: 131072 })
+    expect(plain.parameters).toEqual({ max_tokens: 32768 })
+    // DSH 的模型元数据仍可能给 131072：发送前必须钳到上游接受的 [1, 32768]。
+    const oversized = buildQoderChatRequest(
+      options({ maxTokens: 131_072 }),
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      CTX,
+    )
+    expect(oversized.parameters).toEqual({ max_tokens: 32768 })
   })
 })
 
@@ -359,6 +367,29 @@ describe('classifyQoderFailure', () => {
   })
 
   it('认不出原因的 403 仍然是 AUTH（保守：凭据被拒是上游最常见的那一种）', () => {
+    expect(classifyQoderFailure(403, '{"message":"forbidden"}').code).toBe('AUTH')
+  })
+
+  it('403 明确说当前模型暂时不可用时归 SERVER：账号有额度，不能提示重新登录', () => {
+    const failure = classifyQoderFailure(403, JSON.stringify({
+      code: 403,
+      message: 'The current model is temporarily unavailable. Please try again later.',
+      requestId: 'req-model-unavailable',
+    }))
+    expect(failure.code).toBe('SERVER')
+    expect(failure.message).toContain('当前模型暂时不可用')
+    expect(failure.message).toContain('不需要重新登录')
+    expect(failure.message).not.toContain('Sign the account in again')
+    expect(failure.failure.providerRetryAfterMs).toBeUndefined()
+  })
+
+  it('中文「模型暂不可用」的 403 同样按容量失败处理，且不吞掉真正的 forbidden', () => {
+    const failure = classifyQoderFailure(403, JSON.stringify({
+      code: 403,
+      message: '当前模型暂不可用，请稍后重试',
+    }))
+    expect(failure.code).toBe('SERVER')
+    expect(failure.message).toContain('当前模型暂时不可用')
     expect(classifyQoderFailure(403, '{"message":"forbidden"}').code).toBe('AUTH')
   })
 

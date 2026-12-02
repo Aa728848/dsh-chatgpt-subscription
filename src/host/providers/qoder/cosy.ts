@@ -9,12 +9,12 @@
  * - {@link generateQoderRuntimeAuthFields} —— runtime-fields.json；
  * - {@link decryptQoderAdoptPayload} —— credential.json；
  * - {@link encodeQoderBody} —— infer-user-no-org.json 的 `body_string`；
- * - {@link buildQoderCosyHeaders} —— infer-user-no-org.json 的 18 头集合与签名。
+ * - {@link buildQoderCosyHeaders} —— 最终发送头集合与签名。
  *
- * 与 pi-provider-qoder `src/cosy.ts` 的分歧（它多发 `Cosy-Machineos` /
- * `Cosy-Clientip` / `Cosy-Bodyhash` / `Cosy-Bodylength` / `Cosy-Sigpath` /
- * `X-Request-Id` 六个头）以 **fixture 为准**：那是官方 pinned WASM 的头集合，
- * pi 的超集只是「被服务端容忍」，不是协议的一部分（计划 §9 风险 3）。
+ * 官方 1.1.74 的**最终发送层**会在无真实 UMID 时移除 `Cosy-MachineToken` /
+ * `Cosy-MachineType`（不能用 machine_id 冒充 machine token），再补
+ * `Cosy-MachineOS`；这一层不在 pinned WASM 的 18/22-header 核心向量里，
+ * 所以 fixture 只能锁核心，不能锁最终网络头。
  *
  * 本文件不做任何网络 I/O，也不持有凭据：它吃的是调用方递进来的材料，吐出的是
  * 头与 body。machine id 的读取顺序（qodercli 原配 → 本线路自己的文件 → 内存生成）
@@ -29,7 +29,6 @@ import path from 'node:path'
 import {
   COSY_CLIENT_TYPE,
   COSY_LOGIN_VERSION,
-  COSY_MACHINE_TYPE,
   COSY_SCENE,
   QODER_BODY_ALPHABET,
   QODER_BODY_PADDING_CHAR,
@@ -287,6 +286,20 @@ export interface QoderCosyHeadersOptions {
  * payload 的字段顺序固定（`version, requestId, info, cosyVersion, ideVersion`——
  * 它参与签名，散装键序就是一次签名漂移），所以这里按字面量顺序写键而不是用 Map。
  */
+/**
+ * 官方最终发送层的 `Cosy-MachineOS`：`{arch}_{platform}`。
+ *
+ * Linux x64 的 `x86_64_linux` 已由 qodercli2api 对照 1.1.74 样本核实；
+ * 其余平台按同一规则生成。
+ */
+export function qoderMachineOS(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  const archToken = arch === 'x64' ? 'x86_64' : arch === 'arm64' ? 'aarch64' : arch === 'ia32' ? 'x86' : arch
+  return archToken + '_' + platform
+}
+
 export function buildQoderCosyHeaders(
   identity: QoderCosyIdentity,
   options: QoderCosyHeadersOptions,
@@ -325,8 +338,7 @@ export function buildQoderCosyHeaders(
     'Cosy-Date': unixSeconds,
     'Cosy-Key': runtime.key,
     'Cosy-MachineId': identity.machineId,
-    'Cosy-MachineToken': identity.machineId,
-    'Cosy-MachineType': COSY_MACHINE_TYPE,
+    'Cosy-MachineOS': qoderMachineOS(),
     'Cosy-Scene': COSY_SCENE.scene,
     'Cosy-User': identity.uid,
     'Cosy-Version': identity.cosyVersion,

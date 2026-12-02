@@ -167,7 +167,6 @@ export const QODER_OPENAPI_COSY_VERSION = '1.0.1'
 export const COSY_CLIENT_TYPE = '10'
 /** 旧协议族：目录更少，但确认可用。运行时的取舍见 `client-type.ts`（本进程记住一次判定）。 */
 export const COSY_CLIENT_TYPE_LEGACY = '5'
-export const COSY_MACHINE_TYPE = '5'
 
 /** 场景四元组（逐字 inference-protocol.md §2 的默认值与 fixture 的 scene 块）。 */
 export const COSY_SCENE = {
@@ -283,13 +282,14 @@ export const QODER_ADOPT_KEY_LENGTH = 16
 // ---------------------------------------------------------------------------
 
 /**
- * 输出上限兜底：131072。
+ * 输出上限兜底：32768。
  *
- * 目录不报输出上限；逐字 pi-provider `catalog.ts` 的 `MAX_OUTPUT_TOKENS`（依据：
- * Aliyun Model Studio——Qoder CN 目录背后的上游——文档对 qwen3.8/3.7 全系给出
- * Max Output Length = 131072；qodercli 自带的 32K 默认过于保守）。
+ * 目录不报输出上限，而上游的参数校验明确要求 `max_tokens ∈ [1, 32768]`：
+ * 实机把 65536 / 131072 发给 Step-5 会直接得到 400
+ * `Range of max_tokens should be [1, 32768]`。Liki4/qodercli2api 与 qoder2api
+ * 的桥接层也都把上限压在 32768；发得更大不会换来更长输出，只会在模型之前被拒。
  */
-export const QODER_MAX_OUTPUT_TOKENS = 131_072
+export const QODER_MAX_OUTPUT_TOKENS = 32_768
 
 /**
  * 上下文窗口兜底（目录缺 `context_config` 时）。
