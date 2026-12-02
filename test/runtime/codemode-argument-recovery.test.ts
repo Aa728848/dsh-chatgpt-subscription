@@ -129,6 +129,12 @@ describe('参数容错：别名与纯文本', () => {
     expect(output.result).toBe('ok')
   })
 
+  it('源码写在 content 上时照常执行（Qoder 真机形态）', async () => {
+    const { output, probe } = await runTransport({ content: 'return 1', description: 'content key' })
+    expect(probe.programs).toEqual(['return 1'])
+    expect(output.result).toBe('ok')
+  })
+
   it('只有一段纯程序文本时当源码执行，标题从首行兜底', async () => {
     const program = '// count TODO markers\nconst r = await tools.read({ file_path: "a.ts" })\nreturn r.lines.length'
     const { output, probe } = await runTransport(program)

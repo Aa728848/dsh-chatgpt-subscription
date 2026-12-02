@@ -1496,7 +1496,7 @@ export function validateEscalationArgs(
 
 /** 程序源码可能出现的键名。模型偶尔把源码写进 `program` / `source` / `script`。 */
 const CODE_KEYS: readonly string[] = Object.freeze([
-  'code', 'program', 'source', 'script', 'code_run', 'codecode', 'program_source', 'programSource',
+  'code', 'program', 'source', 'script', 'code_run', 'codecode', 'program_source', 'programSource', 'content',
 ])
 
 /** 模型把 Shell 工具入参直接发给 `code_run` 时可能出现的键。 */
