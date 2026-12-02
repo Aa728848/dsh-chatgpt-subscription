@@ -357,6 +357,17 @@ export function createQoderReplayDiagnostics(): QoderReplayDiagnostics {
 }
 
 /**
+ * Qoder 的 V4.1 Flash 在模型选择器里叫 `DeepSeek-Flash`，上行 key 是 `dfmodel`。
+ * 自有回放标记按上行 key 生成，示范信封按可见 id 生成；两者必须视为同一模型，
+ * 但仍只放行这一对已知别名，换到 Qwen/GLM/Kimi 时继续拒绝。
+ */
+function qoderReplayModelMatches(responseModel: unknown, model: string): boolean {
+  return responseModel === model
+    || (responseModel === 'DeepSeek-Flash' && model === 'dfmodel')
+    || (responseModel === 'dfmodel' && model === 'DeepSeek-Flash')
+}
+
+/**
  * 把助手消息拆成上游要的三段，并决定**这条消息的推理能不能回放**。
  *
  * 回放的前提是 `message.source.replayState` 记着同一 provider、同一模型：Qoder 这条线路
@@ -372,7 +383,9 @@ function qoderAssistantContent(
 ): { content: string; toolCalls: QoderWireMessage[]; reasoning: string } {
   const state = isRecord(message.source?.replayState) ? message.source.replayState : undefined
   const response = isRecord(state?.response) ? state.response : undefined
-  const marked = response?.provider === PROVIDER_ID && response.model === model && Array.isArray(state?.blocks)
+  const marked = response?.provider === PROVIDER_ID
+    && qoderReplayModelMatches(response.model, model)
+    && Array.isArray(state?.blocks)
   const markedBlocks: unknown[] | undefined = marked ? (state!.blocks as unknown[]) : undefined
   const textParts: string[] = []
   const toolCalls: QoderWireMessage[] = []

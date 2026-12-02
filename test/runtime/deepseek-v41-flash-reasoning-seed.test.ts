@@ -23,6 +23,7 @@ import { buildRelayOneChatRequest } from '../../src/host/providers/relayone/mapp
 import { mergeRelayOneCatalog } from '../../src/host/providers/relayone/model-catalog.ts'
 import { defaultRelayOneSettings } from '../../src/host/providers/relayone/token-store.ts'
 import { buildOpenAIRequest as buildCommandCodeChatRequest } from '../../src/host/providers/command-code/mapper.ts'
+import { buildQoderChatRequest, DEFAULT_QODER_WIRE_REQUEST_OPTIONS } from '../../src/host/providers/qoder/mapper.ts'
 import type { OpenCodeZenModelEntry } from '../../src/host/providers/opencode-zen/model-catalog.ts'
 import { reasoningSeedReplayText } from '../../src/host/common/reasoning-seed-replay.ts'
 
@@ -88,6 +89,7 @@ describe('reasoning seed gating', () => {
       ['opencode-go', 'deepseek-v4.1-flash'],
       ['relayone', 'deepseek-v4.1-flash-1017'],
       ['command-code', 'deepseek/deepseek-v4.1-flash'],
+      ['qoder', 'DeepSeek-Flash'],
     ]) expect(shouldSeedRequest(request({ provider, model })), `${provider}/${model}`).toBe(true)
   })
 
@@ -225,6 +227,17 @@ describe('reasoning seed on real line serializers', () => {
     return (messages as Record<string, unknown>[]).filter(message => message.role === 'assistant').map(message => message.reasoning_content)
   }
   const SEED_REASONING = REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning)
+
+  it('reaches Qoder through its DeepSeek-Flash V4.1 alias', () => {
+    const body = buildQoderChatRequest(
+      seededOptions('qoder', 'DeepSeek-Flash'),
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { modelKey: 'dfmodel', cosyVersion: '1.1.74' } as never,
+    )
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
+  })
 
   it('reaches OpenCode Zen chat as reasoning_content', () => {
     const entry = {

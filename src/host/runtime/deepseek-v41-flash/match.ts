@@ -2,10 +2,11 @@
  * DeepSeek V4.1 Flash 模型精准识别与跨代路由提取。
  *
  * 本模块是所有 DeepSeek V4.1 Flash 专属优化的唯一准入门：
- * 只有真正在跑 DeepSeek V4.1 Flash（含 1017 快照、eco / fast 变体，以及
- * 官方线路的 `deepseek-flash` 别名）的请求/会话才会返回 `true`；其余任何线路、
- * 任何其他模型（包括 `deepseek-v4-pro`、`deepseek-v4-flash`、Qoder 下的老
- * `DeepSeek-Flash`、Claude、GPT、Kimi、MiniMax、GLM、Qwen 等）一律返回 `false`。
+ * 只有真正在跑 DeepSeek V4.1 Flash（含 1017 快照、eco / fast 变体，官方线路的
+ * `deepseek-flash` 别名，以及 Qoder 显示为 `DeepSeek-Flash` 的 V4.1-1017）的请求/
+ * 会话才会返回 `true`；其余任何线路、任何其他模型（包括 `deepseek-v4-pro`、
+ * `deepseek-v4-flash`、Qoder 的其它模型、Claude、GPT、Kimi、MiniMax、GLM、Qwen 等）
+ * 一律返回 `false`。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/match
  */
@@ -30,6 +31,12 @@ const EXPLICIT_V41_FLASH_PATTERN = /^(?:public[-_.]model[-_.])?deepseek[-_.]?v4(
 /** 官方第一方线路上代表 DeepSeek-V4.1-Flash 的标准别名。 */
 const OFFICIAL_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash(?:[-_.]1017)?$/i
 
+/**
+ * Qoder 把 DeepSeek-V4.1-Flash-1017 显示为 `DeepSeek-Flash`，上行 key 为 `dfmodel`。
+ * 这两个名字都只属于 Qoder；不能把它当成官方线路的裸别名放行。
+ */
+const QODER_V41_FLASH_ALIAS_PATTERN = /^(?:deepseek[-_.]?flash|dfmodel)$/i
+
 /** 从可能带命名空间前缀的模型 ID 中取出最后一段裸名。 */
 function bareModelId(model: string): string {
   const trimmed = model.trim()
@@ -41,8 +48,9 @@ function bareModelId(model: string): string {
  * 判断一次请求或会话是否运行在 DeepSeek V4.1 Flash 上。
  *
  * - 任意 provider 下，显式 V4.1 Flash 模型 ID 均命中；
+ * - Qoder 的 `DeepSeek-Flash` / `dfmodel` 是官方目录里的 V4.1-1017 别名；
  * - 裸别名 `deepseek-flash` 仅在 DeepSeek 官方第一方线路上命中，避免误伤
- *   第三方线路里仍指向旧代 `DeepSeek-V4-Flash` 的同名别名（例如 Qoder）。
+ *   第三方线路里指向其它模型的同名别名。
  *
  * @param model - 模型 ID。
  * @param provider - 可选的 provider ID。
@@ -53,7 +61,9 @@ export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean 
   const bare = bareModelId(model)
   if (bare.length === 0) return false
   if (EXPLICIT_V41_FLASH_PATTERN.test(bare)) return true
-  if (typeof provider === 'string' && DEEPSEEK_OFFICIAL_PROVIDERS.has(provider.trim().toLowerCase())) {
+  const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : undefined
+  if (providerId === 'qoder' && QODER_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
+  if (providerId !== undefined && DEEPSEEK_OFFICIAL_PROVIDERS.has(providerId)) {
     return OFFICIAL_FLASH_ALIAS_PATTERN.test(bare)
   }
   return false

@@ -15,6 +15,15 @@ describe('opencode-zen catalog codec', () => {
     expect(read?.[0]).toEqual(OPENCODE_ZEN_MODEL_CATALOG[0])
   })
 
+  it('bundled fallback carries the live thinking ladders instead of hiding every effort', () => {
+    const byId = new Map(OPENCODE_ZEN_MODEL_CATALOG.map(entry => [entry.id, entry]))
+    expect(byId.get('deepseek-v4.1-flash-free')?.reasoningEfforts).toEqual(['low', 'high'])
+    expect(byId.get('deepseek-v4.1-flash')?.reasoningEfforts).toEqual(['low', 'high'])
+    expect(byId.get('deepseek-v4-pro')?.reasoningEfforts).toEqual(['high'])
+    expect(byId.get('glm-5.3')?.reasoningEfforts).toEqual(['low', 'high'])
+    expect(byId.get('glm-5.3-flash')?.reasoningEfforts).toEqual(['low', 'high'])
+  })
+
   it('keeps a free model free and its protocol across the snapshot', () => {
     const written = JSON.stringify(persistedOpenCodeZenModelEntries(OPENCODE_ZEN_MODEL_CATALOG.filter(entry => entry.free)))
     const read = parsePersistedOpenCodeZenModelEntries(JSON.parse(written) as unknown) ?? []

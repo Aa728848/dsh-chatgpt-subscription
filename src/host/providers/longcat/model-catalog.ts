@@ -6,10 +6,11 @@
  * live listing as its catalog and a small bundled table for the capabilities the
  * listing does not carry.
  *
- * Capability source: models.dev's `longcat` provider (LongCat-2.5 sees text, image and
- * video input; LongCat-2.0 sees text only; both declare reasoning and tool calls, and
- * both publish a 1M context window). Everything else is a conservative local budget
- * and is overridable per model in the settings card.
+ * Capability source: models.dev's `longcat` provider (LongCat-2.5 lists text, image and
+ * video input; LongCat-2.0 text only; both declare reasoning and tool calls, and both
+ * publish a 1M context window). This line maps image input only, so it advertises
+ * text+image until a video wire path is verified; everything else is a conservative
+ * local budget and is overridable per model in the settings card.
  */
 import { catalogSnapshotName, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import {
@@ -218,4 +219,3 @@ export class LongcatCatalogManager {
     return this.inFlight.finally(() => { this.inFlight = null })
   }
 }
-

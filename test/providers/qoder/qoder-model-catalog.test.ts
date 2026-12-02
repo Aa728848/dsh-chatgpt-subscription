@@ -149,6 +149,29 @@ describe('随包兜底表与未声明行', () => {
     expect(bundledQoderCatalog('cn')).toBe(QODER_MODEL_CATALOG_CN)
   })
 
+  it('兜底表的已知思考模型不再被标成不推理，跨区域不再自相矛盾', () => {
+    const global = QODER_MODEL_CATALOG_GLOBAL
+    expect(global.find((entry) => entry.id === 'Auto')!.reasoning).toBe(false)
+    expect(global.find((entry) => entry.id === 'Efficient')!.defaultContextWindow).toBe(200_000)
+    expect(global.find((entry) => entry.id === 'Qwen3.7Plus')!.reasoning).toBe(true)
+    expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoning).toBe(true)
+    expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.reasoning).toBe(true)
+    expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    expect(global.find((entry) => entry.id === 'MiniMax-M3')!.reasoning).toBe(true)
+    expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoning).toBe(true)
+    expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    expect(global.find((entry) => entry.id === 'Qwen4-Max')!.reasoningEfforts).toEqual(['low', 'high', 'xhigh'])
+
+    const cn = QODER_MODEL_CATALOG_CN
+    expect(cn.find((entry) => entry.id === 'Auto')!.reasoning).toBe(false)
+    expect(cn.find((entry) => entry.id === 'MiniMax-M2.7')!.reasoning).toBe(true)
+    const flash = cn.find((entry) => entry.id === 'DeepSeek-V4-Flash')!
+    expect(flash.reasoning).toBe(true)
+    expect(flash.reasoningEfforts).toEqual(['low', 'high', 'max'])
+    expect(flash.supportsImages).toBe(true)
+  })
+
   it('未声明行什么都不主张：不发档位、不认图、窗口走区域兜底', () => {
     const entry = undeclaredQoderModelEntry('future-model', { region: 'cn' })
     expect(entry).toMatchObject({

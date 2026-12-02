@@ -95,6 +95,25 @@ describe('ClaudeApiCatalogManager cold start', () => {
   })
 })
 
+describe('Claude API 1m aliases', () => {
+  it('inherits the base row instead of the CURRENT template', () => {
+    const entries = parseClaudeApiModelListing({ data: [
+      { id: 'claude-opus-4-6[1m]', display_name: 'claude-opus-4-6[1m]' },
+      { id: 'claude-opus-4-5-20251101[1m]' },
+    ] })
+    const opus = entries.find(entry => entry.id === 'claude-opus-4-6[1m]')!
+    expect(opus).toMatchObject({
+      known: true, contextWindow: 1_000_000, supportsTemperature: true, canDisableThinking: true,
+      midConversationSystem: false, preservedThinking: false, reasoningEfforts: ['low', 'medium', 'high', 'max'],
+    })
+    const legacy = entries.find(entry => entry.id === 'claude-opus-4-5-20251101[1m]')!
+    expect(legacy).toMatchObject({
+      known: true, contextWindow: 1_000_000, supportsTemperature: true, thinkingMode: 'budget',
+      reasoningEfforts: ['low', 'medium', 'high'], canDisableThinking: true, midConversationSystem: false,
+    })
+  })
+})
+
 describe('ClaudeApiCatalogManager snapshot scope', () => {
   it('rehydrates a snapshot written by the production writer', async () => {
     const f = fixture()

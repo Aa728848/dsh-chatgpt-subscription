@@ -22,8 +22,9 @@
  * ## 绝对隔离保证
  *
  * 全部四个子能力均通过 {@link isDeepSeekV41Flash} 严格门控：任何其它线路与任何其它
- * 模型（包括 `deepseek-v4-pro`、`deepseek-v4-flash`、Qoder `DeepSeek-Flash`、
+ * 模型（包括 `deepseek-v4-pro`、`deepseek-v4-flash`、Qoder 的其它模型、
  * Claude、GPT、Kimi、MiniMax、GLM、Qwen 等）均 100% 旁路，零字节改动、零行为变化。
+ * Qoder 的 `DeepSeek-Flash` 是同一 V4.1-1017，属于本总成的正常命中范围。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash
  */

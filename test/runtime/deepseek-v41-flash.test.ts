@@ -120,6 +120,8 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
       ['deepseek-flash', 'deepseek-official'],
       ['deepseek-flash', 'deepseek-account'],
       ['deepseek/deepseek-flash', 'deepseek'],
+      ['DeepSeek-Flash', 'qoder'],
+      ['dfmodel', 'qoder'],
     ]
     for (const [model, provider] of positive) {
       expect(isDeepSeekV41Flash(model, provider), `${provider ?? '*'}:${model}`).toBe(true)
@@ -131,7 +133,6 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
       ['deepseek-v4-flash', 'opendesign'],
       ['deepseek-v4-flash-vision-exp', 'opendesign'],
       ['cline-pass/deepseek-v4-flash', 'cline-pass'],
-      ['DeepSeek-Flash', 'qoder'],
       ['deepseek-flash', 'opendesign'],
       ['deepseek-flash', undefined],
       ['deepseek-chat', 'deepseek-official'],
@@ -203,11 +204,16 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(execution).toMatch(/find what depends on the target/)
     expect(execution).toMatch(/arrive only after an action/)
 
+    // Qoder 把同一 V4.1-1017 显示为 DeepSeek-Flash：应命中同一纪律段。
+    const qoderAgent = makeAgent('qoder', 'DeepSeek-Flash')
+    const qoderOut = await emitWaterfall('system-prompt/assemble', [base, { scope: qoderAgent }], () => base)
+    expect(qoderOut.sections.at(-1)?.name).toBe(DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION)
+
     // 2. 同线路非 V4.1 Flash 模型（deepseek-v4-pro）与其他线路模型：零改动，原引用返回
     for (const other of [
       makeAgent('deepseek-official', 'deepseek-v4-pro'),
       makeAgent('opendesign', 'gpt-6.1-sol'),
-      makeAgent('qoder', 'DeepSeek-Flash'),
+      makeAgent('qoder', 'Qwen4-Max'),
       makeAgent('kimi-code', 'k3.1-pro'),
     ]) {
       const untouched = await emitWaterfall('system-prompt/assemble', [base, { scope: other }], () => base)

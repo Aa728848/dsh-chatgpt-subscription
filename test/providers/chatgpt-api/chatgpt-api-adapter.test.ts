@@ -78,7 +78,7 @@ describe('ChatGPT API adapter', () => {
     expect(body.model).toBe(MODEL)
     expect(body.stream).toBe(true)
     expect(body.store).toBe(false)
-    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 450_000 }])
+    expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 945_000 }])
   })
 
   it('answers a role-tool result with function_call_output instead of forwarding the role', async () => {

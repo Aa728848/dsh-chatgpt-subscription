@@ -53,11 +53,16 @@ describe('ChatGPT API contracts and catalog', () => {
       { id: 'gpt-6.2-sol', object: 'model' },
       { id: 'gpt-new-family', object: 'model' },
       { id: 'text-embedding-3-large', object: 'model' },
+      { id: 'gpt-audio', object: 'model' },
       { id: 'gpt-6.2-sol', object: 'model' },
     ] })
     expect(entries?.map(entry => entry.id)).toEqual(['gpt-6.2-sol', 'gpt-new-family'])
     expect(entries?.[0]?.name).toBe('6.2 Sol')
     expect(entries?.[1]?.supportsServerCompaction).toBe(true)
+    const fallback = chatGptApiFallbackEntries()
+    expect(fallback.find(entry => entry.id === 'gpt-6.2-sol')?.contextWindow).toBe(1_050_000)
+    expect(fallback.find(entry => entry.id === 'gpt-5.6-sol')?.contextWindow).toBe(1_050_000)
+    expect(fallback.find(entry => entry.id === 'gpt-5.4')?.contextWindow).toBe(272_000)
   })
 
   it('round-trips the production snapshot codec', () => {

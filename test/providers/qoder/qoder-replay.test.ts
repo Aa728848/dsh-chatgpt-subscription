@@ -114,6 +114,23 @@ describe('推理回放门', () => {
     expect(replay.skippedUnmarkedReasoning).toBe(1)
     expect(replay.skippedForeignReasoning).toBe(0)
   })
+
+  it('DeepSeek-Flash 可见名与 dfmodel 上行 key 视为同一模型，换到其它模型仍拒绝', () => {
+    const seedState = { response: { provider: 'qoder', model: 'DeepSeek-Flash', form: 'full' }, blocks: [{}, null] }
+    const same = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(seedState),
+    ], { ...CTX, modelKey: 'dfmodel' })
+    expect(JSON.stringify(assistantWireMessage(same.body))).toContain('上一轮的思考')
+    expect(same.replay.skippedForeignReasoning).toBe(0)
+
+    const other = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(seedState),
+    ], { ...CTX, modelKey: 'qmodel_latest' })
+    expect(JSON.stringify(assistantWireMessage(other.body))).not.toContain('上一轮的思考')
+    expect(other.replay.skippedForeignReasoning).toBe(1)
+  })
 })
 
 function envelope(inner: unknown): string {

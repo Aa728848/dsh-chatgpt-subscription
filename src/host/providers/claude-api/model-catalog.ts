@@ -99,11 +99,29 @@ function templateFor(id: string, name: string): ClaudeApiModelEntry {
   }
 }
 
+/** `[1m]` 是同一模型的 1M 上下文别名；能力必须继承基名行，不能套 CURRENT 模板。 */
+function longContextBaseId(id: string): string | undefined {
+  return id.endsWith('[1m]') ? id.slice(0, -'[1m]'.length) : undefined
+}
+
+function knownModelEntry(id: string, catalog?: readonly ClaudeApiModelEntry[]): ClaudeApiModelEntry | undefined {
+  const exact = catalog?.find(entry => entry.id === id) ?? CLAUDE_API_MODELS.find(entry => entry.id === id)
+  if (exact !== undefined) return exact
+  const baseId = longContextBaseId(id)
+  if (baseId === undefined) return undefined
+  const base = catalog?.find(entry => entry.id === baseId) ?? CLAUDE_API_MODELS.find(entry => entry.id === baseId)
+  if (base === undefined) return undefined
+  return {
+    ...base,
+    id,
+    name: base.name + ' [1m]',
+    contextWindow: Math.max(base.contextWindow, 1_000_000),
+  }
+}
+
 /** Facts for one model id: the caller's catalog first, then the shipped table, then a template. */
 export function resolveClaudeApiModel(id: string, catalog?: readonly ClaudeApiModelEntry[]): ClaudeApiModelEntry {
-  return catalog?.find(entry => entry.id === id)
-    ?? CLAUDE_API_MODELS.find(entry => entry.id === id)
-    ?? templateFor(id, id)
+  return knownModelEntry(id, catalog) ?? templateFor(id, id)
 }
 
 /** The shipped table as a fresh array; the cold-start placeholder before any live listing. */
@@ -115,7 +133,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 function entryFor(id: string, displayName: string | undefined): ClaudeApiModelEntry {
-  const known = CLAUDE_API_MODELS.find(entry => entry.id === id)
+  const known = knownModelEntry(id)
   if (known !== undefined) return { ...known }
   return templateFor(id, displayName !== undefined && displayName !== '' ? displayName : id)
 }

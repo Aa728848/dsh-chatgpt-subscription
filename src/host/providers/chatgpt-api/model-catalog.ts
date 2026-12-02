@@ -27,6 +27,8 @@ export interface ChatGptApiModelEntry {
 
 const FALLBACK_CONTEXT_WINDOW = 128_000
 const FALLBACK_MAX_OUTPUT_TOKENS = 16_384
+/** Public API advertises 1.05M for the GPT-6 / GPT-5.6 families; Codex subscription rows carry smaller plan windows. */
+const PUBLIC_API_GPT_CONTEXT_WINDOW = 1_050_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -42,7 +44,9 @@ export function chatGptApiFallbackEntries(): ChatGptApiModelEntry[] {
     id: entry.id,
     name: entry.name,
     hint: hintFor({ supportsImages: (entry.inputModalities as readonly string[]).includes('image'), supportsVerbosity: 'supportsOutputVerbosity' in entry && entry.supportsOutputVerbosity === true }),
-    contextWindow: entry.contextWindow,
+    contextWindow: entry.reasoningProfile === 'gpt-6' || entry.reasoningProfile === 'gpt-5.6'
+      ? PUBLIC_API_GPT_CONTEXT_WINDOW
+      : entry.contextWindow,
     maxOutputTokens: 'maxTokens' in entry && entry.maxTokens !== undefined ? entry.maxTokens : (entry.reasoningProfile === 'gpt-6' ? GPT_6_MAX_TOKENS : CODEX_DEFAULT_MAX_TOKENS),
     reasoningEfforts: reasoningEffortsForModel(entry.id).filter(isChatGptApiReasoningEffort),
     supportsImages: (entry.inputModalities as readonly string[]).includes('image'),
@@ -76,7 +80,7 @@ function defaultLiveEntry(id: string, name?: string): ChatGptApiModelEntry {
 export function isChatGptApiChatModel(id: string): boolean {
   const normalized = id.trim().toLowerCase()
   if (normalized === '') return false
-  if (/(embedding|whisper|tts|dall-e|moderation|transcribe|realtime|image-|audio-|sora|babbage|davinci)/.test(normalized)) return false
+  if (/(embedding|whisper|tts|dall-e|moderation|transcribe|realtime|image-|audio|sora|babbage|davinci)/.test(normalized)) return false
   return /^(gpt|chatgpt|o\d|codex)/.test(normalized)
 }
 

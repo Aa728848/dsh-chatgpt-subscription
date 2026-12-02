@@ -124,6 +124,7 @@ const NATIVE_PROVIDERS: ReadonlySet<string> = new Set([
 ])
 const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
   'volcengine-ark', 'tencent-tokenhub', 'qianfan-token-plan', 'alibaba-token-plan', 'qianwen-token-plan',
+  'qoder',
 ])
 const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code'])
 

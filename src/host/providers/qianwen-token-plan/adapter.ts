@@ -48,6 +48,14 @@ const prefixRequests = new PrefixRequestCoordinator({ waitMs: 2500 })
 const activityStore = promptCacheActivityStore(PROVIDER_ID)
 const ttlMs = (ttl: '5m' | '1h'): number => ttl === '1h' ? 60 * 60_000 : 5 * 60_000
 
+/** 目录的图片/视频布尔值必须完整投影到 DSH 的输入模态，否则视频附件会在准入层被拒。 */
+function qianwenInputModalities(entry: { supportsImages: boolean; supportsVideo: boolean }): Array<'text' | 'image' | 'video'> {
+  const modalities: Array<'text' | 'image' | 'video'> = ['text']
+  if (entry.supportsImages) modalities.push('image')
+  if (entry.supportsVideo) modalities.push('video')
+  return modalities
+}
+
 export interface QianwenAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
@@ -86,7 +94,7 @@ export class QianwenTokenPlanAdapter extends LlmAdapter {
       provider: provider || PROVIDER_ID,
       id: model.id,
       name: model.name,
-      inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
+      inputModalities: qianwenInputModalities(model),
     }))
   }
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
@@ -99,7 +107,7 @@ export class QianwenTokenPlanAdapter extends LlmAdapter {
       ? ReasoningEffortId(configured) : undefined
     return {
       provider, id: model, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
+      inputModalities: qianwenInputModalities(entry),
       toolUpdate: 'in-history',
       context: { contextWindow },
       ...outputReservation(contextWindow, entry.maxOutputTokens),
