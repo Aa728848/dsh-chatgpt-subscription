@@ -36,7 +36,7 @@ interface Probe {
  */
 async function runTransport(
   args: unknown,
-  options: { catalog?: readonly { name: string }[]; failProgress?: boolean } = {},
+  options: { catalog?: readonly { name: string; description?: string; parameters?: unknown }[]; failProgress?: boolean } = {},
 ): Promise<{ output: { result?: unknown; logs: string[] }; probe: Probe }> {
   const probe: Probe = { programs: [], progress: [], titles: [] }
   const host = {
@@ -229,6 +229,128 @@ describe('参数容错：直接 Shell 调用', () => {
       { description: 'run it', command: 'echo hi', scratch: 'x' },
       { catalog: [{ name: 'win_bash' }] },
     )).rejects.toThrow(/invalid code: expected a non-empty string/)
+  })
+})
+
+describe('参数容错：直接文件工具调用', () => {
+  const editCatalog = [{
+    name: 'edit',
+    description: 'edit a file',
+    parameters: {
+      type: 'object',
+      properties: {
+        file_path: { type: 'string' },
+        old_string: { type: 'string' },
+        new_string: { type: 'string' },
+      },
+      required: ['file_path', 'old_string', 'new_string'],
+    },
+  }]
+
+  it('edit 参数被误发成 code_run 时，自动包成 tools.edit 调用', async () => {
+    const args = {
+      description: 'Measure newly rendered blocks',
+      file_path: 'packages/client/src/feature.ts',
+      old_string: 'const a = 1',
+      new_string: 'const a = 2',
+    }
+    const { output, probe } = await runTransport(args, { catalog: editCatalog })
+    expect(probe.titles[0]).toBe('Measure newly rendered blocks')
+    expect(probe.programs).toEqual([
+      'return await tools.edit(' + JSON.stringify({
+        file_path: args.file_path,
+        old_string: args.old_string,
+        new_string: args.new_string,
+      }) + ')',
+    ])
+    expect(output.result).toBe('ok')
+  })
+
+  it('write 的 file_path + content 被误发成 code_run 时，自动包成 tools.write 调用', async () => {
+    const catalog = [{
+      name: 'write',
+      description: 'write a file',
+      parameters: {
+        type: 'object',
+        properties: { file_path: { type: 'string' }, content: { type: 'string' } },
+        required: ['file_path', 'content'],
+      },
+    }]
+    const args = { description: 'Write notes', file_path: 'notes.md', content: 'plain text' }
+    const { probe } = await runTransport(args, { catalog })
+    expect(probe.programs).toEqual([
+      'return await tools.write(' + JSON.stringify({ file_path: 'notes.md', content: 'plain text' }) + ')',
+    ])
+  })
+
+  it('write 的 content 即使看起来像程序，也按写文件处理而不是执行', async () => {
+    const catalog = [{
+      name: 'write',
+      description: 'write a file',
+      parameters: {
+        type: 'object',
+        properties: { file_path: { type: 'string' }, content: { type: 'string' } },
+        required: ['file_path', 'content'],
+      },
+    }]
+    const { probe } = await runTransport({
+      description: 'Write a script',
+      file_path: 'scripts/probe.mjs',
+      content: 'const answer = 42\nawait tools.read({ file_path: "a" })',
+    }, { catalog })
+    expect(probe.programs).toEqual([
+      'return await tools.write(' + JSON.stringify({
+        file_path: 'scripts/probe.mjs',
+        content: 'const answer = 42\nawait tools.read({ file_path: "a" })',
+      }) + ')',
+    ])
+  })
+
+  it('DSH 扁平参数 schema（必填写在属性上）也能识别 edit', async () => {
+    const catalog = [{
+      name: 'edit',
+      description: 'edit a file',
+      parameters: {
+        file_path: { type: 'string', required: true },
+        old_string: { type: 'string', required: true },
+        new_string: { type: 'string', required: true },
+      },
+    }]
+    const { probe } = await runTransport({
+      description: 'Edit a file',
+      file_path: 'src/a.ts',
+      old_string: 'a',
+      new_string: 'b',
+    }, { catalog })
+    expect(probe.programs).toEqual([
+      'return await tools.edit(' + JSON.stringify({
+        file_path: 'src/a.ts', old_string: 'a', new_string: 'b',
+      }) + ')',
+    ])
+  })
+
+  it('文件工具参数使用 path / oldString 等别名时，先归一化再执行', async () => {
+    const { probe } = await runTransport({
+      description: 'Edit a file',
+      path: 'src/a.ts',
+      oldString: 'a',
+      newString: 'b',
+    }, { catalog: editCatalog })
+    expect(probe.programs).toEqual([
+      'return await tools.edit(' + JSON.stringify({
+        file_path: 'src/a.ts', old_string: 'a', new_string: 'b',
+      }) + ')',
+    ])
+  })
+
+  it('参数里混入目标工具不认识的键时不猜测，仍按原错误拒绝', async () => {
+    await expect(runTransport({
+      description: 'Edit a file',
+      file_path: 'src/a.ts',
+      old_string: 'a',
+      new_string: 'b',
+      scratch: 'x',
+    }, { catalog: editCatalog })).rejects.toThrow(/invalid code: expected a non-empty string/)
   })
 })
 

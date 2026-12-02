@@ -731,6 +731,14 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           kind: 'execute' as const,
         }
       }
+      const directFile = directFileCallOf(args)
+      if (directFile !== undefined) {
+        return {
+          card: 'generic' as const,
+          title: directFile.description ?? 'Run a file tool',
+          kind: 'execute' as const,
+        }
+      }
       // 卡片标题走与执行同一条解析路径：融合参数、别名键、纯程序文本都能显示正确标题。
       try {
         const input = readArguments(args)
@@ -746,7 +754,10 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
     },
     async execute(args: unknown, exec: TransportExecution): Promise<TransportOutput> {
       const directShell = directShellCallOf(args)
-      const input = directShell === undefined ? readArguments(args) : readShellArguments(directShell)
+      const directFile = directShell === undefined ? directFileCallOf(args) : undefined
+      const input = directShell !== undefined
+        ? readShellArguments(directShell)
+        : directFile !== undefined ? readFileArguments(directFile) : readArguments(args)
       const runtime = host.runtime()
       if (runtime === undefined) {
         throw new CodemodeContextUnavailableError('codemode: no PTC runtime is mounted (ctx.ptcRuntime); the program transport is unavailable')
@@ -770,6 +781,10 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         const shell = shellToolOf(catalog)
         if (shell === undefined) throw missingCodeError(directShell.record, directShell.raw)
         code = shellProgramFor(shell, directShell.record)
+      } else if (directFile !== undefined) {
+        const target = directFileToolOf(catalog, directFile)
+        if (target === undefined) throw missingCodeError(directFile.record, directFile.raw)
+        code = fileProgramFor(target.entry, target.args)
       }
       const runController = new AbortController()
       const onOuterAbort = (): void => { runController.abort(exec.signal.reason) }
@@ -1513,6 +1528,20 @@ const SHELL_ARG_KEYS: ReadonlySet<string> = new Set([
 /** 可接住直接 Shell 调用的工具名；顺序即同场竞争时的优先级。 */
 const SHELL_TOOL_NAMES: readonly string[] = Object.freeze(['win_bash', 'bash', 'pwsh'])
 
+/** 模型把文件工具入参直接发给 `code_run` 时可能出现的键。 */
+const FILE_ARG_KEYS: ReadonlySet<string> = new Set([
+  'file_path', 'path', 'pattern', 'include',
+  'old_string', 'new_string', 'content', 'input',
+])
+
+/** 可接住直接文件工具调用的工具名；顺序即同场竞争时的优先级。 */
+const FILE_TOOL_NAMES: readonly string[] = Object.freeze([
+  'edit', 'write', 'read', 'read_image', 'apply_patch', 'grep', 'glob',
+])
+
+/** `code_run` 自己用于卡片标题、不属于目标文件工具的键。 */
+const DIRECT_META_KEYS: ReadonlySet<string> = new Set(['description', 'desc', 'summary'])
+
 /** 模型把「先汇报再执行」写成一次调用时，简报落在 `progress_update` 的那两个键上。 */
 const NARRATION_TITLE_KEY = 'title'
 
@@ -1569,6 +1598,18 @@ interface DirectShellCall {
   readonly description?: string
   /** 原始参数的文本形态，只用于拒绝时回显。 */
   readonly raw: string
+}
+
+/** 一次「把文件工具参数误发成 code_run」的入参。 */
+interface DirectFileCall {
+  /** 已解析的参数对象。 */
+  readonly record: Record<string, unknown>
+  /** 从 `description` / `desc` / `summary` 里读到的卡片标题。 */
+  readonly description?: string
+  /** 原始参数的文本形态，只用于拒绝时回显。 */
+  readonly raw: string
+  /** 参数里顺手夹带的进展简报。 */
+  readonly narration?: Narration
 }
 
 /** 一个值是不是普通对象。 */
@@ -1763,6 +1804,121 @@ function readShellArguments(direct: DirectShellCall): TransportInput {
   return {
     code: '',
     description: direct.description ?? descriptionFromCode(command),
+  }
+}
+
+/**
+ * 认出「文件工具参数被直接发进 code_run」的形态。
+ *
+ * 与 Shell 兜底同一条审计线：模型经常把 `edit` / `write` / `read` 的参数直接发给
+ * `code_run`，此时它已经表达了完整意图，只差一层 `tools.<name>(...)` 包装。这里只收
+ * 可识别的文件参数字段；是否真的执行由清单里的目标工具与严格形状共同决定。
+ */
+function directFileCallOf(args: unknown): DirectFileCall | undefined {
+  let parsed: ParsedArguments
+  try {
+    parsed = parseArguments(args)
+  } catch {
+    return undefined
+  }
+  const record = parsed.record
+  // 显式 `code` / `program` 等源码键优先；`content` 只有同时带着文件路径时才是
+  // write 的正文，否则仍可能是模型把程序源码写进了 content（旧兼容路径）。
+  const explicitCode = CODE_KEYS.some((key) => stringOf(record[key]) !== undefined)
+  if (explicitCode) return undefined
+  const fileTarget = stringOf(record['file_path']) ?? stringOf(record['path'])
+  const content = stringOf(record['content'])
+  if (codeOf(record) !== undefined && !(fileTarget !== undefined && content !== undefined)) return undefined
+  // Shell 有独立的严格兜底；带 command 的对象不在文件工具这条线上猜。
+  if (stringOf(record['command']) !== undefined) return undefined
+  const keys = Object.keys(record).filter((key) => !DIRECT_META_KEYS.has(key))
+  if (!keys.some((key) => FILE_ARG_KEYS.has(key))) return undefined
+  const description = stringOf(record['description'])?.trim()
+    ?? stringOf(record['desc'])?.trim()
+    ?? stringOf(record['summary'])?.trim()
+  return {
+    record,
+    ...description === undefined ? {} : { description },
+    raw: parsed.raw,
+    ...parsed.narration === undefined ? {} : { narration: parsed.narration },
+  }
+}
+
+/** 参数 schema 里不属于工具参数的元键（扁平 schema 形态下需要排除）。 */
+const SCHEMA_META_KEYS: ReadonlySet<string> = new Set([
+  'type', 'properties', 'required', 'additionalProperties', '$schema', 'title', 'description',
+])
+
+/**
+ * 对象参数 schema 的顶层属性与必填项。
+ *
+ * 兼容宿主的两种真实形态：标准 JSON Schema 的 `{ type, properties, required }`，
+ * 以及 DSH 工具定义常用的「属性名 → 参数规格」扁平对象（必填写在属性上）。
+ */
+function objectShapeOf(parameters: unknown): { properties: ReadonlySet<string>; required: ReadonlySet<string> } | undefined {
+  if (!isRecord(parameters)) return undefined
+  const nested = isRecord(parameters['properties']) ? parameters['properties'] : undefined
+  const specs = nested ?? parameters
+  const properties = new Set(Object.keys(specs).filter((key) => !SCHEMA_META_KEYS.has(key)))
+  const required = new Set<string>()
+  if (nested !== undefined && Array.isArray(parameters['required'])) {
+    for (const key of parameters['required']) {
+      if (typeof key === 'string') required.add(key)
+    }
+  }
+  for (const [key, spec] of Object.entries(specs)) {
+    if (isRecord(spec) && spec['required'] === true) required.add(key)
+  }
+  return { properties, required }
+}
+
+/** 一次文件工具兜底要执行的目标与已归一化的参数。 */
+interface DirectFileTarget {
+  /** 承接这次调用的文件工具。 */
+  readonly entry: CatalogEntry
+  /** 已按目标工具 schema 归一化别名的参数。 */
+  readonly args: Record<string, unknown>
+}
+
+/**
+ * 找出唯一的文件工具承接者。
+ *
+ * 不允许「看起来像」就猜：参数里每个非标题键都必须出现在该工具的 properties 中，
+ * 且该工具声明的 required 必须齐全；多个候选同时成立时按 {@link FILE_TOOL_NAMES}
+ * 的优先级取第一个（例如只有 `file_path` 时优先 `read`，不是 `read_image`）。
+ */
+function directFileToolOf(catalog: readonly CatalogEntry[], direct: DirectFileCall): DirectFileTarget | undefined {
+  for (const name of FILE_TOOL_NAMES) {
+    const entry = catalog.find((candidate) => candidate.name === name)
+    if (entry === undefined) continue
+    const shape = objectShapeOf(entry.parameters)
+    if (shape === undefined) continue
+    const normalized = normalizeSubCallArgs(entry, direct.record)
+    if (!isRecord(normalized)) continue
+    const keys = Object.keys(normalized).filter((key) => !DIRECT_META_KEYS.has(key))
+    if (keys.length === 0) continue
+    if (!keys.every((key) => shape.properties.has(key))) continue
+    if ([...shape.required].some((key) => normalized[key] === undefined)) continue
+    return { entry, args: normalized }
+  }
+  return undefined
+}
+
+/** 把文件工具参数包成一条调用真实工具的程序。 */
+function fileProgramFor(entry: CatalogEntry, record: Record<string, unknown>): string {
+  const args: Record<string, unknown> = {}
+  for (const key of Object.keys(record)) {
+    if (!DIRECT_META_KEYS.has(key)) args[key] = record[key]
+  }
+  return 'return await tools.' + entry.name + '(' + JSON.stringify(args) + ')'
+}
+
+/** 把文件工具调用读成程序传输的标题（真正源码要等工具清单才能生成）。 */
+function readFileArguments(direct: DirectFileCall): TransportInput {
+  return {
+    code: '',
+    description: direct.description ?? 'Run a file tool',
+    ...direct.narration === undefined ? {} : { narration: direct.narration },
   }
 }
 
