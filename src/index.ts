@@ -767,7 +767,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('顾问模型的推理强度；auto 使用模型默认值。'),
   advisorMaxTokens: z.number().min(256).max(32768).step(1).default(4096).volatile()
     .description('顾问单次回复的最大 token 数。'),
-  advisorTimeoutMs: z.number().min(1000).max(300000).step(1).default(300000).volatile()
+  advisorTimeoutMs: z.number().min(1000).max(540000).step(1).default(540000).volatile()
     .description('顾问单次咨询的总超时毫秒数。'),
   advisorMaxRetries: z.number().min(0).max(3).step(1).default(1).volatile()
     .description('顾问遇到临时错误时的最大追加重试次数。'),

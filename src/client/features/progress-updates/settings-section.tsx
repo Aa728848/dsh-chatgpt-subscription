@@ -70,7 +70,7 @@ export const ADVISOR_LIMITS = {
   budget: { min: 0, max: 10_000_000, step: 1, fallback: 200_000 },
   output: { min: 256, max: 32_768, step: 1, fallback: 4_096 },
   context: { min: 8_000, max: 1_000_000, step: 1, fallback: 100_000 },
-  timeout: { min: 1_000, max: 300_000, step: 1, fallback: 300_000 },
+  timeout: { min: 1_000, max: 540_000, step: 1, fallback: 540_000 },
   retries: { min: 0, max: 3, step: 1, fallback: 1 },
 } as const
 

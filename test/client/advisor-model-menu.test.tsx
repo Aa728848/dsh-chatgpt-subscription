@@ -22,7 +22,7 @@ afterEach(() => {
 function state(): AdvisorStateDto {
   return {
     sessionId: 's1', enabled: false, selection: null, defaultEnabled: false, defaultSelection: null,
-    limits: { maxTokens: 4096, timeoutMs: 300000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: 200000 },
+    limits: { maxTokens: 4096, timeoutMs: 540000, maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: 200000 },
     inherited: true, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 },
   }
 }

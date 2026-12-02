@@ -15,7 +15,7 @@ const files: string[] = []
 afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
 function defaults(): AdvisorDefaults {
   return {
-    enabled: false, selection: null, maxTokens: 4096, timeoutMs: 300000,
+    enabled: false, selection: null, maxTokens: 4096, timeoutMs: 540000,
     maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: 200000,
   }
 }

@@ -575,10 +575,11 @@ describe('程序传输', () => {
     const execute = definition.execute as (args: unknown, exec: unknown) => Promise<unknown>
     const exec = { callId: 'outer', signal: new AbortController().signal }
     await execute({ code: "await tools.consult_advisor({ question: 'review' })", description: 'advisor' }, exec)
+    await execute({ code: "const advisor = tools['consult_advisor']; await advisor({ question: 'review' })", description: 'aliased advisor' }, exec)
     await execute({ code: 'return 1', description: 'ordinary' }, exec)
     await execute({ code: "await tools.consult_advisor({ question: 'review' })", description: 'explicit', timeoutMs: 45_000 }, exec)
     expect(definition.timeoutMs).toBe(600_000)
-    expect(specs.map(spec => spec['timeoutMs'])).toEqual([305_000, 120_000, 45_000])
+    expect(specs.map(spec => spec['timeoutMs'])).toEqual([600_000, 600_000, 120_000, 45_000])
   })
 
   it('常驻环境拒绝换策略时释放 owner 并按新策略重跑一次', async () => {
@@ -1082,6 +1083,38 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       file_path: 'canonical.ts',
       path: 'ignored.ts',
     })
+  })
+
+  it('子调用入参容错：Shell 必填标题、apply_patch 字符串与 web_search 单查询', () => {
+    const pwshEntry = {
+      name: 'pwsh',
+      description: 'powershell',
+      parameters: {
+        type: 'object',
+        properties: { description: { type: 'string' }, command: { type: 'string' } },
+        required: ['description', 'command'],
+      },
+    }
+    expect(normalizeSubCallArgs(pwshEntry, { command: 'git status --short' }))
+      .toEqual({ command: 'git status --short', description: 'git status --short' })
+
+    const patchEntry = {
+      name: 'apply_patch',
+      description: 'patch',
+      parameters: {
+        type: 'object',
+        properties: { input: { type: 'string' } },
+        required: ['input'],
+      },
+    }
+    const patch = '*** Begin Patch\n*** End Patch'
+    expect(normalizeSubCallArgs(patchEntry, patch)).toEqual({ input: patch })
+    expect(normalizeSubCallArgs(patchEntry, { patch })).toEqual({ input: patch })
+
+    expect(normalizeSubCallArgs(
+      { name: 'web_search', description: 'search', parameters: { type: 'object', properties: { queries: { type: 'array' } } } },
+      { query: 'Qoder 10605' },
+    )).toEqual({ queries: ['Qoder 10605'] })
   })
 
   it('子调用配额超限：抛 ToolCallLimitExceededError 并在常驻模式覆盖 abort 文本时保留真实超限原因', async () => {

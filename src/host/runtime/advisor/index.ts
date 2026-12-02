@@ -177,7 +177,7 @@ export class AdvisorService {
 export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => void {
   const store = new AdvisorSelectionStore((): AdvisorDefaults => ({
     enabled: value(config.advisorEnabled, false), selection: routeOf(config),
-    maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 300000),
+    maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 540000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
   }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))

@@ -53,7 +53,8 @@ export const TRANSPORT_TOOL_NAME = 'code_run'
 
 // The outer tool must permit every explicit PTC budget; ordinary programs keep the runtime default.
 const TRANSPORT_TOOL_TIMEOUT_MS = 600_000
-const ADVISOR_CALL_PATTERN = /\btools\s*\.\s*consult_advisor\s*\(/
+// 放宽到任意 consult_advisor 引用：解构、方括号或换行调用也要触发延长。
+const ADVISOR_CALL_PATTERN = /\bconsult_advisor\b/
 
 /** 进展汇报工具名：融合参数里救回来的简报用它补发。 */
 const PROGRESS_UPDATE_TOOL = 'progress_update'
