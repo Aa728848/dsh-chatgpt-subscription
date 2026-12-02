@@ -88,6 +88,15 @@ describe('selectBadgeFacts（Qoder 胶囊）', () => {
     expect(facts?.tooltip).toContain('30')
   })
 
+  it('队列 0 人但上游确认在排队：显示「排队中」，不编名次', () => {
+    const facts = selectBadgeFacts({
+      ...status(null),
+      queue: { position: 0, waiting: true, retryAfterSeconds: 30, observedAt: 1 },
+    })
+    expect(facts).toMatchObject({ text: '排队中', level: 'warning' })
+    expect(facts?.tooltip).toContain('30')
+  })
+
   it('位置为 0 不是「排在第 0 位」：照常回落到额度口径', () => {
     const facts = selectBadgeFacts({
       ...status({

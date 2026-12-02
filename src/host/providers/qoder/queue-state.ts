@@ -21,8 +21,10 @@ export const QODER_QUEUE_SNAPSHOT_TTL_MS = 5 * 60_000
 
 /** 一次排队观察。 */
 export interface QoderQueueSnapshot {
-  /** 上游说的队列位置（1 起）。 */
+  /** 上游说的队列位置（1 起）；`waiting` 为真但无位置时是 0。 */
   position: number
+  /** `queueCount=0` 但上游明确把请求放进队列：没有名次，只能显示「排队中」。 */
+  waiting?: boolean
   /** 上游建议的重试秒数（有就带上，没有就不编）。 */
   retryAfterSeconds?: number
   /** 观察时刻（Unix 毫秒）。 */
@@ -62,6 +64,25 @@ export function currentQoderQueuePosition(now: number = Date.now()): QoderQueueS
 }
 
 /** 请求真的拿到内容时清掉：队列已经过去，胶囊不该继续显示旧位置。 */
+/**
+ * `queueCount=0` + `serviceAvailable=false`：没有位置可显示，但上游确实在排队。
+ * 不能复用 {@link recordQoderQueuePosition} 的「0 不是位置」规则，否则界面一直空白。
+ */
+export function recordQoderQueueWait(
+  hint: QoderQueueHint | undefined,
+  now: number = Date.now(),
+): QoderQueueSnapshot | undefined {
+  if (hint === undefined || hint.isQueued !== true) return undefined
+  const snapshot: QoderQueueSnapshot = {
+    position: 0,
+    waiting: true,
+    observedAt: now,
+    ...(hint.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: hint.retryAfterSeconds }),
+  }
+  lastObserved = snapshot
+  return snapshot
+}
+
 export function clearQoderQueuePosition(): void {
   lastObserved = undefined
 }

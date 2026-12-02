@@ -363,8 +363,10 @@ export interface QoderReplayDiagnosticsDto {
  */
 /** 一次排队观察（见 host/providers/qoder/queue-state.ts）。 */
 export interface QoderQueueStatusDto {
-  /** 上游说的队列位置（1 起）。 */
+  /** 上游说的队列位置（1 起）；没有名次但上游确认在排队时为 0。 */
   position: number
+  /** `queueCount=0` 但上游把请求放进队列：胶囊显示「排队中」而不是空白。 */
+  waiting?: boolean
   /** 上游建议的重试秒数；上游没给就不出现。 */
   retryAfterSeconds?: number
   /** 观察时刻（Unix 毫秒），供客户端判断新鲜度。 */

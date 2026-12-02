@@ -88,7 +88,7 @@ import {
   qoderRequestOptionsFor,
   resolveRequestImages,
 } from './mapper.ts'
-import { clearQoderQueuePosition, recordQoderQueuePosition } from './queue-state.ts'
+import { clearQoderQueuePosition, recordQoderQueuePosition, recordQoderQueueWait } from './queue-state.ts'
 import {
   QoderCredentialStore,
   QoderModelSettingsStore,
@@ -301,6 +301,18 @@ export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
 export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 90_000
 /** 服务级排队最多等待次数（90 秒 / 30 秒）。 */
 export const QODER_OUTAGE_WAITS_MAX = 3
+
+/** 环境开关：fast = 不等待，立即把排队错误交给宿主；wait = 按预算等待。 */
+function qoderQueueMode(): 'fast' | 'wait' {
+  return process.env.DSH_QODER_QUEUE_MODE === 'fast' ? 'fast' : 'wait'
+}
+
+/** 服务级排队预算（默认 90 秒；环境可调到 10 分钟，PTC/宿主的上限之外不无限延长）。 */
+function qoderQueueBudgetMs(): number {
+  const raw = Number(process.env.DSH_QODER_QUEUE_BUDGET_MS)
+  if (!Number.isFinite(raw) || raw <= 0) return QODER_QUEUE_WAIT_TOTAL_CAP_MS
+  return Math.min(600_000, Math.max(30_000, Math.floor(raw)))
+}
 /**
  * 一个回合内最多等几次。
  *
@@ -323,11 +335,13 @@ export function qoderQueueWaitMs(
   // serviceAvailable=false 且队列为空：当前模型没有分到容量，但换模型只会把账号
   // 推进更长的队列。按上游建议持续等同一模型，预算由 QODER_OUTAGE_WAIT_TOTAL_CAP_MS 封顶。
   const serviceUnavailable = hint?.serviceAvailable === false && (hint.queueCount ?? 0) === 0
-  const maxWaits = serviceUnavailable ? QODER_OUTAGE_WAITS_MAX : QODER_QUEUE_WAITS_MAX
+  const totalCap = serviceUnavailable ? qoderQueueBudgetMs() : QODER_QUEUE_WAIT_TOTAL_CAP_MS
+  const maxWaits = serviceUnavailable
+    ? Math.max(1, Math.ceil(totalCap / 30_000))
+    : QODER_QUEUE_WAITS_MAX
   if (waitsSoFar >= maxWaits) return 0
   const seconds = hint?.retryAfterSeconds
   if (seconds === undefined || !(seconds > 0)) return 0
-  const totalCap = serviceUnavailable ? QODER_OUTAGE_WAIT_TOTAL_CAP_MS : QODER_QUEUE_WAIT_TOTAL_CAP_MS
   const remaining = totalCap - waitedSoFar
   if (remaining <= 0) return 0
   return Math.min(seconds * 1000, QODER_QUEUE_WAIT_CAP_MS, remaining)
@@ -667,13 +681,14 @@ export class QoderAdapter extends LlmAdapter {
       if (isQoderQueueFailure(failure)) {
         const hint = qoderQueueHintOf(failure)
         // 让输入框胶囊能看到「排在第 N 位」：只在真的排进队列时记（见 queue-state.ts）。
-        recordQoderQueuePosition(hint)
+        if (recordQoderQueuePosition(hint) === undefined) recordQoderQueueWait(hint)
         // serviceAvailable=false + queueCount=0 是**账号级托管队列**，不是单模型容量：
         // 换模型/换账号只会制造更多排队条目，必须留在同一模型上等。
         // 只有真的排进队列（queueCount > 0）时，换一个不排队的模型才有意义。
         const serviceOutage = hint !== undefined
           && hint.serviceAvailable === false
           && (hint.queueCount ?? 0) === 0
+        if (qoderQueueMode() === 'fast') throw failure
         if (!serviceOutage) {
           const nextModel = this.nextQueuedFallbackModel(
             currentModel,

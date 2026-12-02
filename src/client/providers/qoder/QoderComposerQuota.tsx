@@ -39,13 +39,15 @@ export function selectBadgeFacts(
 ): ComposerQuotaFacts | null {
   // 排队位置优先于额度：用户此刻真正被卡住的是队列，而不是剩余百分比。
   // 只显示上游给的真实位置（1 起）；没有位置时什么都不加，绝不显示 0。
-  const queuePosition = status?.queue?.position
-  if (queuePosition !== undefined && queuePosition > 0) {
-    const wait = status?.queue?.retryAfterSeconds
+  const queue = status?.queue
+  const queuePosition = queue?.position
+  if (queue !== null && queue !== undefined && (queue.waiting === true || (queuePosition ?? 0) > 0)) {
+    const wait = queue.retryAfterSeconds
     const label = lookup('queuePosition')
+    const detail = queue.waiting === true ? label : label + ' ' + queuePosition
     return {
-      text: label + ' ' + queuePosition,
-      tooltip: '[' + lookup('title') + '] ' + label + ' ' + queuePosition
+      text: detail,
+      tooltip: '[' + lookup('title') + '] ' + detail
         + (wait === undefined ? '' : ' · ' + wait + 's'),
       // 排队不是「快用完了」，用 warning 提示注意但不必用 danger 吓人。
       level: 'warning',

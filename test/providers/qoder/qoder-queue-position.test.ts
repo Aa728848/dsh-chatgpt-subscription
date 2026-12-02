@@ -9,6 +9,7 @@ import {
   clearQoderQueuePosition,
   currentQoderQueuePosition,
   recordQoderQueuePosition,
+  recordQoderQueueWait,
   resetQoderQueuePositionForTests,
 } from '../../../src/host/providers/qoder/queue-state.ts'
 
@@ -27,6 +28,13 @@ describe('Qoder 排队位置观察', () => {
     expect(recordQoderQueuePosition({ queueCount: 0, serviceAvailable: false }, 1_000)).toBeUndefined()
     expect(recordQoderQueuePosition({ serviceAvailable: false }, 1_000)).toBeUndefined()
     expect(currentQoderQueuePosition(1_000)).toBeUndefined()
+  })
+
+  it('队列 0 人但上游确认在排队：记一条 waiting，显示「排队中」而不是空白', () => {
+    const snapshot = recordQoderQueueWait({ queueCount: 0, isQueued: true, serviceAvailable: false, retryAfterSeconds: 30 }, 1_000)
+    expect(snapshot).toMatchObject({ position: 0, waiting: true, retryAfterSeconds: 30 })
+    expect(currentQoderQueuePosition(1_500)).toMatchObject({ waiting: true })
+    expect(recordQoderQueueWait({ queueCount: 0, serviceAvailable: false }, 1_000)).toBeUndefined()
   })
 
   it('过期后不再报告（避免拥塞过后胶囊上还挂着旧位置）', () => {
