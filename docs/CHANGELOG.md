@@ -2,17 +2,14 @@
 
 ## Unreleased
 
-- **[antigravity-acp] 兼容 agy 1.5.20 缺少 `toolCall.name` 的权限请求**：权限与原生工具分类不再只看 `name`，依次检查 `name`、`title`、`_meta`、`rawInput.ServerName`；空名字按桥工具处理，避免桥调用被 `nativeToolPolicy: cancel` 误拒。原生工具的 `rawInput` 里仅出现 `dsh-bridge` 字样不会误判。
-- **[qoder] 排队可见与模式开关**：`queueCount=0` 但上游确认排队时，现有输入框胶囊显示「排队中」；`DSH_QODER_QUEUE_MODE=fast` 立即失败，默认 `wait` 按预算等待；`DSH_QODER_QUEUE_BUDGET_MS` 可把服务级预算调到最多 10 分钟。
-- **[qoder] 按模型区域偏好选号**：当前模型只在一个区域存在时，先把该区域账号排到前面；两区都有或目录没有这个 id 时保持亲和/轮转顺序，不做硬过滤。
-- **[qoder] 每账号生成请求守卫**：生成路径按账号串行（默认并发 1、最小间隔 400ms、等待 30 秒 fail-open），占用持续到响应体关闭；目录/额度等旁路请求不排队。对照 qoder2api-hub 的本地整形语义，减少自己制造的上游并发。
-- **[qoder] 模型行展示上游倍率与错峰活动**：从目录的 `price_factor` / `original_price_factor` / `promotion` 读取信息，追加到现有模型 hint（`倍率 ×0.2`、`错峰 4 折（22:00–08:00）`；`0` 显示为免费）。没有新增一套 UI，沿用模型清单现有的一行描述。
-- **[qoder] 缓存亲和与逐请求诊断**：同一会话优先回到上一轮账号，避免多账号轮换把前缀缓存整段换掉；缓存卡片新增最近请求明细（模型、账号/会话短哈希、system/tools 哈希、本轮命中），低命中时可直接区分换号、换模型和前缀头变化。
-- **[advisor] 延长顾问时限**：普通 `consult_advisor` 与 Code Run 里的 `tools.consult_advisor` 的请求预算从 5 分钟提高到 9 分钟，工具/Code Run 外层时限提高到 10 分钟（PTC 上限）。Code Run 的检测不再要求 `tools.` 前缀，解构或方括号调用也能自动延长。
-- **[qoder] 中和品牌身份句，绕过 p1 硬拒绝**：上游会把 `You are <Brand>,` / `powered by <Brand>.` 判成第三方客户端，返回 `10605 / queueType:p1 / queueCount:0` 的排队假象；DSH 的 `You are an AI agent powered by DeepSeek Harness.` 正好命中。现在出站前在品牌名后的逗号/句号前插一个空格，语义不变且幂等，自家 Qoder 身份句豁免。完整 33K 系统提示 + 5 工具实测从持续排队变为直接 200 出字。另保留 1.1.74 身份头、32K 输出上限和同账号 90 秒有限等待。
-- **[codemode] 修复 `code_run` 高频参数失败并收紧 `content` 恢复**：会话审计中 63 次顶层失败有 54 次是 `{description, content}`；`content` 现在只在内容明显是程序时按源码执行，普通文本仍按参数错误拒绝。另补齐 Shell 必填 `description`、`apply_patch` 字符串补成 `{input}`、`web_search` 的 `query` 转 `queries`，避免可恢复的子调用因别名或形状差异整段失败。
-- **[qoder] 缓存保护补齐**：Qoder 已支持思维回放门与 `cached_tokens` 统计，但工具结果裁剪器此前没有把 `qoder` 列入默认跳过名单，改写历史工具结果会使服务端前缀缓存从改写点失效。现在 `qoder` 与 Kimi/Claude/Step 同组整场跳过裁剪，并补了回归测试。
-- **[qoder] 修复流式工具调用写成空 name / 空 callId 导致会话 v4 校验失败**：某些 `tool_call` 的 `name`/`id` 晚于参数到达，适配器此前会先发 `block-start`，宿主把空 name 固化进 `tool/call`，随后工具结果无法匹配 `toolCallId`，整轮失败（真机表现为 `progress_update` 调用显示 `unknown tool ""`）。现在参数先缓存，`name` 到达后才开块；整条流都没有 name 就丢弃该调用，不再写坏事件。
+## 1.1.0 - 2026-12-02
+
+- **[qoder] 稳定性与缓存**：修复上游身份句导致的 10605 排队、空工具名导致的整轮失败，并把输出上限钳到上游接受的 32K；同一会话优先复用账号，缓存卡片新增逐请求命中明细，工具结果裁剪不再破坏前缀缓存。
+- **[qoder] 模型与调度**：模型行显示倍率、免费与错峰活动；模型只在一个区域可用时优先该区域账号；生成请求按账号串行，减少自己制造的上游并发。
+- **[qoder] 排队体验**：队列为空但上游确认排队时，输入框胶囊显示「排队中」；支持立即失败与可调等待预算。
+- **[codemode] 参数恢复**：更可靠地识别 `content` / `program` 等源码字段以及常见工具参数形状，减少可恢复子调用整段失败。
+- **[advisor] 时限延长**：普通顾问和 Code Run 内的顾问请求预算提升到 9 分钟，工具/Code Run 外层上限 10 分钟。
+- **[antigravity-acp] 兼容 agy 1.5.20**：权限请求缺少 `toolCall.name` 时仍能识别桥工具，不再被原生工具策略误拒。
 
 ## 1.0.1 - 2026-12-02
 

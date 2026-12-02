@@ -644,7 +644,8 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-v4-pro'), undefined, true, false)).toBe(false)
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-chat'))).toBe(false)
     expect(shouldSkipPruningForSession(mkSession('opendesign', 'gpt-6.1-sol'))).toBe(false)
-    expect(shouldSkipPruningForSession(mkSession('qoder', 'DeepSeek-Flash'))).toBe(false)
+    // qoder 是 provider 级前缀缓存跳过（1.1.0 起），与 V4.1 Flash 门控无关。
+    expect(shouldSkipPruningForSession(mkSession('qoder', 'DeepSeek-Flash'))).toBe(true)
 
     // Explicit empty skip list still forces pruning everywhere
     expect(shouldSkipPruningForSession(mkSession('opendesign', 'deepseek-v4.1-flash'), new Set())).toBe(false)
