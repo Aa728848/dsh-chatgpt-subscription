@@ -247,6 +247,46 @@ describe('processQoderStreamLine（信封 SSE）', () => {
     ])
   })
 
+  it('参数先到、name 后到：等 name 到了才发 block-start，不写空名调用', () => {
+    const state = createQoderStreamState()
+    const out: unknown[] = []
+    for (const chunk of processQoderStreamLine(envelope({
+      choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"message":"hi"' } }] } }],
+    }), state)) out.push(chunk)
+    // name 还没到：参数只能先缓存，不能先开一个空名调用。
+    expect(out.filter((chunk) => (chunk as { type: string }).type === 'block-start')).toHaveLength(0)
+    for (const chunk of processQoderStreamLine(envelope({
+      choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'progress_update', arguments: '}' } }] } }],
+    }), state)) out.push(chunk)
+    for (const chunk of processQoderStreamLine(envelope({
+      choices: [{ delta: {}, finish_reason: 'tool_calls' }],
+    }), state)) out.push(chunk)
+
+    const blocks = out
+      .filter((chunk) => (chunk as { type: string }).type === 'block-end')
+      .map((chunk) => (chunk as { block: Record<string, unknown> }).block)
+      .filter((block) => block.type === 'tool-call')
+    expect(blocks).toEqual([
+      { type: 'tool-call', id: 'call_1', name: 'progress_update', arguments: '{"message":"hi"}' },
+    ])
+  })
+
+  it('name 一直缺失：丢弃调用，不把空 name 写进会话', () => {
+    const state = createQoderStreamState()
+    const out: unknown[] = []
+    for (const chunk of processQoderStreamLine(envelope({
+      choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"message":"hi"}' } }] } }],
+    }), state)) out.push(chunk)
+    for (const chunk of processQoderStreamLine(envelope({
+      choices: [{ delta: {}, finish_reason: 'tool_calls' }],
+    }), state)) out.push(chunk)
+    const blocks = out
+      .filter((chunk) => (chunk as { type: string }).type === 'block-end')
+      .map((chunk) => (chunk as { block: Record<string, unknown> }).block)
+      .filter((block) => block.type === 'tool-call')
+    expect(blocks).toEqual([])
+  })
+
   it('content / reasoning / tool_calls / usage / finish 全链路', () => {
     const state = createQoderStreamState()
     const out: unknown[] = []

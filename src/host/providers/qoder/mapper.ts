@@ -871,6 +871,11 @@ function closeCurrent(state: QoderStreamState): StreamChunk[] {
 function closeToolCalls(state: QoderStreamState): StreamChunk[] {
   const out: StreamChunk[] = []
   for (const [wireIndex, call] of [...state.toolCalls.entries()].sort((a, b) => a[0] - b[0])) {
+    if (!call.started || call.name === '') {
+      // 整条流都没给 name：丢弃这次调用，绝不把空 name 写进会话。
+      state.toolCalls.delete(wireIndex)
+      continue
+    }
     const block: OutboundContentBlock = {
       type: 'tool-call',
       id: toToolCallId(call.id),
@@ -951,14 +956,18 @@ function applyToolDelta(entry: Record<string, unknown>, state: QoderStreamState)
   // 已经定下的 id 之后又来了不同的非空 id，就是一次新调用：这里先把被顶掉的那次
   // 结清（与 closeToolCalls 同一套 id 归一化），新调用再另开自己的块。
   if (call !== undefined && incomingId !== undefined && call.id !== 'call_' + wireIndex && incomingId !== call.id) {
-    const closedBlock: OutboundContentBlock = {
-      type: 'tool-call',
-      id: toToolCallId(call.id),
-      name: call.name,
-      arguments: call.arguments === '' ? '{}' : call.arguments,
+    // 没有 name 的调用从未对宿主可见（见下方延迟 block-start）；被顶掉时也不要
+    // 补一个空名 block-end，否则会写出一条无法匹配工具结果的 tool/call。
+    if (call.started && call.name !== '') {
+      const closedBlock: OutboundContentBlock = {
+        type: 'tool-call',
+        id: toToolCallId(call.id),
+        name: call.name,
+        arguments: call.arguments === '' ? '{}' : call.arguments,
+      }
+      state.blocks[call.blockIndex] = closedBlock
+      out.push({ type: 'block-end', index: call.blockIndex, block: closedBlock })
     }
-    state.blocks[call.blockIndex] = closedBlock
-    out.push({ type: 'block-end', index: call.blockIndex, block: closedBlock })
     state.toolCalls.delete(wireIndex)
     call = undefined
   }
@@ -979,12 +988,30 @@ function applyToolDelta(entry: Record<string, unknown>, state: QoderStreamState)
   const argsDelta = asString(fn?.arguments) ?? ''
   if (argsDelta !== '') call.arguments += argsDelta
 
-  // 调用一可辨识就算开始（无参数工具不会等到第一个参数字节）。
+  // name 未到就不要先发 block-start：宿主会把空 name 固化成一条 `tool/call`，
+  // 之后即使补到 name 也改不回那条会话事件（真机：progress_update 重试被写成
+  // name=""、callId=""，随后 v4 校验因工具结果无法匹配而整轮失败）。
+  // 先缓存参数，等 name 到了再把完整参数一次发出去。
   if (!call.started) {
+    if (call.name === '') return out
     call.started = true
     state.hasToolCall = true
     state.hasContent = true
+    state.blocks[call.blockIndex] = {
+      type: 'tool-call',
+      id: toToolCallId(call.id),
+      name: call.name,
+      arguments: call.arguments === '' ? '{}' : call.arguments,
+    }
     out.push({ type: 'block-start', index: call.blockIndex, blockType: 'tool-call' })
+    out.push({
+      type: 'tool-call-delta',
+      index: call.blockIndex,
+      id: toToolCallId(call.id),
+      name: call.name,
+      argumentsDelta: call.arguments,
+    })
+    return out
   }
   if (argsDelta !== '' || out.length > 0) {
     out.push({

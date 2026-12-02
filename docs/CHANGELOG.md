@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **[qoder] 中和品牌身份句，绕过 p1 硬拒绝**：上游会把 `You are <Brand>,` / `powered by <Brand>.` 判成第三方客户端，返回 `10605 / queueType:p1 / queueCount:0` 的排队假象；DSH 的 `You are an AI agent powered by DeepSeek Harness.` 正好命中。现在出站前在品牌名后的逗号/句号前插一个空格，语义不变且幂等，自家 Qoder 身份句豁免。完整 33K 系统提示 + 5 工具实测从持续排队变为直接 200 出字。另保留 1.1.74 身份头、32K 输出上限和同账号 90 秒有限等待。
+- **[qoder] 修复流式工具调用写成空 name / 空 callId 导致会话 v4 校验失败**：某些 `tool_call` 的 `name`/`id` 晚于参数到达，适配器此前会先发 `block-start`，宿主把空 name 固化进 `tool/call`，随后工具结果无法匹配 `toolCallId`，整轮失败（真机表现为 `progress_update` 调用显示 `unknown tool ""`）。现在参数先缓存，`name` 到达后才开块；整条流都没有 name 就丢弃该调用，不再写坏事件。
 
 ## 1.0.1 - 2026-12-02
 
