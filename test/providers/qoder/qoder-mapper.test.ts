@@ -18,6 +18,7 @@ import {
   classifyQoderFailure,
   closeQoderStream,
   createQoderStreamState,
+  neutralizeQoderIdentityPhrases,
   parseQoderUsage,
   processQoderStreamLine,
   qoderSessionId,
@@ -101,6 +102,25 @@ describe('buildQoderChatRequest', () => {
     expect(qoderWireToolCallId('call_abc-123_XYZ')).toBe('call_abc-123_XYZ')
     expect(qoderWireToolCallId('call|with:chars.生')).toBe('call-with-chars')
     expect(qoderWireToolCallId('x'.repeat(80))).toHaveLength(64)
+  })
+
+  it('中和品牌身份句：上游 p1 硬拒绝的触发句不进入出站文本', () => {
+    const system = 'You are an AI agent powered by DeepSeek Harness. You are ZCode, and you help. You are Qoder, an assistant.'
+    const body = buildQoderChatRequest(
+      options({ system }),
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      CTX,
+    )
+    const messages = body.messages as Array<Record<string, unknown>>
+    const guarded = String(messages[0]!.content)
+    expect(guarded).toContain('powered by DeepSeek Harness .')
+    expect(guarded).toContain('You are ZCode ,')
+    // 自家品牌豁免，普通 Qoder 请求的前缀缓存不被无谓扰动。
+    expect(guarded).toContain('You are Qoder,')
+    expect(body.system).toBe('')
+    // 幂等：再次经过守卫不会继续插空格。
+    expect(neutralizeQoderIdentityPhrases(guarded)).toBe(guarded)
   })
 
   it('参数：max_tokens 永远在；temperature 只在调用方给的时候发', () => {

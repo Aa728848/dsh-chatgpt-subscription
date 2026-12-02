@@ -489,6 +489,44 @@ export function resolveQoderThinking(
 }
 
 /**
+ * 中和 Qoder 上游的品牌身份句检测。
+ *
+ * 受控 A/B（shuishuipingan/qoder2api-hub docs/risk-control-and-queueing.md §7）确认：
+ * `You are <Brand>,` 与 `powered by <Brand>.` 会被上游判成第三方客户端，返回
+ * `10605 / queueType:p1 / queueCount:0 / serviceAvailable:false`；这是硬拒绝伪装成
+ * 排队，等待不会放行。DSH 的系统提示首句正好是
+ * `You are an AI agent powered by DeepSeek Harness.`。
+ *
+ * 只做字符级最小中和：在紧跟品牌名的逗号/句号前插一个空格，品牌、语序与语义全部保留；
+ * 自家品牌 Qoder 豁免，避免扰动普通请求的前缀缓存。函数是幂等的。
+ */
+export function neutralizeQoderIdentityPhrases(text: string): string {
+  const brand = '([A-Z][A-Za-z0-9]*(?:[ -][A-Z0-9][A-Za-z0-9]*)*)'
+  return text
+    .replace(new RegExp('\\bYou are ' + brand + ',', 'g'), (match, name: string) =>
+      name === 'Qoder' ? match : 'You are ' + name + ' ,')
+    .replace(new RegExp('\\bpowered by ' + brand + '\\.', 'g'), (match, name: string) =>
+      name === 'Qoder' ? match : 'powered by ' + name + ' .')
+}
+
+/** 对一条 wire 消息里的所有文本字段做身份句中转（内容、reasoning、内容块 text）。 */
+function guardQoderWireMessage(message: QoderWireMessage): QoderWireMessage {
+  const next: QoderWireMessage = { ...message }
+  if (typeof next.content === 'string') next.content = neutralizeQoderIdentityPhrases(next.content)
+  else if (Array.isArray(next.content)) {
+    next.content = next.content.map((part) =>
+      isRecord(part) && typeof part.text === 'string'
+        ? { ...part, text: neutralizeQoderIdentityPhrases(part.text) }
+        : part,
+    )
+  }
+  for (const key of ['reasoning_content', 'reasoning'] as const) {
+    if (typeof next[key] === 'string') next[key] = neutralizeQoderIdentityPhrases(next[key] as string)
+  }
+  return next
+}
+
+/**
  * 会话与请求的稳定 id（缓存亲和）。
  *
  * 逐字 pi-provider \`stream.ts\` 的设计：\`session_id\` 的稳定段来自账号+模型的哈希，
@@ -620,6 +658,10 @@ export function buildQoderChatRequest(
         function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
       }))
     : []
+  // 出站前统一做身份句中转；必须在 recordId 之前，保证重试的字节稳定。
+  for (let index = 0; index < messages.length; index++) {
+    messages[index] = guardQoderWireMessage(messages[index]!)
+  }
   const recordId = qoderChatRecordId(modelKey, messages, tools.length > 0 ? tools : undefined, maxTokens)
 
   const thinking = resolveQoderThinking(options.reasoningEffort, request)

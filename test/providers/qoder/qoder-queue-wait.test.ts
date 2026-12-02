@@ -178,15 +178,15 @@ describe('上游排队的等待策略', () => {
     expect(h.requestedModels).toHaveLength(1)
   })
 
-  it('服务持续无容量：同账号等到 5 分钟预算耗尽后才终态失败', async () => {
+  it('服务持续无容量：同账号等到 90 秒预算耗尽后才终态失败', async () => {
     const h = await harness({
       respond: () => queueSse({ queueCount: 0, serviceAvailable: false, retryAfterSeconds: 30 }),
     })
     const result = await h.run()
     expect(result.error?.code).toBe('PROVIDER_ERROR')
     expect(result.error?.message).toContain('已按上游建议等待')
-    expect(h.sleeps).toEqual(Array(10).fill(30_000))
-    expect(h.requestedModels).toHaveLength(11)
+    expect(h.sleeps).toEqual(Array(3).fill(30_000))
+    expect(h.requestedModels).toHaveLength(4)
   })
 
   it('真实队列等满三次仍无容量：文案说明已经等过，且不再让 harness 按同样提示重等一遍', async () => {

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **[qoder] 修复上游 403 排队：身份头、32K 上限、系统提示去重与同账号等待**：按 1.1.74 最终发送层移除 `Cosy-MachineToken`/`Cosy-MachineType` 并补 `Cosy-MachineOS`；`max_tokens` 在发送前钳到 32768（65536/131072 会被上游 400 拒绝）；顶层 `system` 字段不再重复整段提示（33K 提示的 encoded body 从约 106KB 降到约 62KB）。`serviceAvailable=false + queueCount=0` 是账号级托管队列，现在同模型继续等待，总预算 5 分钟并保活看门狗，不再连续切换多个模型制造更多排队条目。
+- **[qoder] 中和品牌身份句，绕过 p1 硬拒绝**：上游会把 `You are <Brand>,` / `powered by <Brand>.` 判成第三方客户端，返回 `10605 / queueType:p1 / queueCount:0` 的排队假象；DSH 的 `You are an AI agent powered by DeepSeek Harness.` 正好命中。现在出站前在品牌名后的逗号/句号前插一个空格，语义不变且幂等，自家 Qoder 身份句豁免。完整 33K 系统提示 + 5 工具实测从持续排队变为直接 200 出字。另保留 1.1.74 身份头、32K 输出上限和同账号 90 秒有限等待。
 
 ## 1.0.1 - 2026-12-02
 

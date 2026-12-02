@@ -292,12 +292,12 @@ export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
  * `serviceAvailable=false` + `queueCount=0` 的服务级排队总预算。
  *
  * 这组字段说明当前模型没有分到容量，换模型只会制造更多排队条目；参考实现
- * （qoder2api / Liki4）都是同账号继续等，默认总预算可达 30 分钟。这里取 5 分钟：
- * 足够跨过常见的 30–120 秒拥塞，又不把一个请求无限挂起。
+ * （qoder2api / Liki4）都是同账号继续等。这里取 90 秒：足够跨过一次瞬时拥塞，
+ * 又不会让用户在没有反馈的情况下被挂几分钟。
  */
-export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 5 * 60_000
-/** 服务级排队最多等待次数（5 分钟 / 30 秒）。 */
-export const QODER_OUTAGE_WAITS_MAX = 10
+export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 90_000
+/** 服务级排队最多等待次数（90 秒 / 30 秒）。 */
+export const QODER_OUTAGE_WAITS_MAX = 3
 /**
  * 一个回合内最多等几次。
  *

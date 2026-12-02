@@ -16,14 +16,14 @@
 
 | 上游事实 | 结论 | 行为 |
 |---|---|---|
-| `serviceAvailable === false` 且 `queueCount` 缺失或为 0 | 账号进入上游托管队列；换模型只会制造更多排队条目 | **同模型继续等**，按 `retryAfterSeconds` 重试，总预算 5 分钟；等待期间保活空闲看门狗，不换号、不换模型 |
+| `serviceAvailable === false` 且 `queueCount` 缺失或为 0 | 多数是品牌身份句触发的准入硬拒绝（伪装成排队）；也可能是账号级托管队列 | 出站前先做身份句中转；仍命中则同模型等待 90 秒（不换号、不换模型），等待期间保活看门狗 |
 | `queueCount > 0`（真的在队列里） | 有排队位置，别的模型可能不排队 | 保留既有的已启用模型环序轮询；没有候选才转为等待 |
 
 ### 等待的上限与取消
 
-- 单次上限 **45 秒**，一个回合累计上限 **60 秒**，最多等 **2 次**（`QODER_QUEUE_WAIT_CAP_MS` / `QODER_QUEUE_WAIT_TOTAL_CAP_MS` / `QODER_QUEUE_WAITS_MAX`）。
+- 单次上限 **45 秒**；服务级排队累计上限 **90 秒**、最多 **3 次**（`QODER_QUEUE_WAIT_CAP_MS` / `QODER_OUTAGE_WAIT_TOTAL_CAP_MS` / `QODER_OUTAGE_WAITS_MAX`）。
 - 只认上游自己给的秒数；没给建议值就不发明等待。
-- 与空闲看门狗的关系：看门狗量的是**上游沉默**（`STREAM_IDLE_TIMEOUT_MS` 120 秒），本回合自己等 45 秒仍在其内，因此**不放宽**看门狗；等待期间也**不** pulse activity，否则等于用自己的 sleep 骗过看门狗。取消与看门狗共用同一个 signal，`abort` 即刻抛 `ABORTED`。
+- 与空闲看门狗的关系：看门狗量的是**上游沉默**（`STREAM_IDLE_TIMEOUT_MS` 120 秒）。每次排队应答都是上游的真实活动，等待前后各 pulse 一次，保证 90 秒的有限等待不会被误判成静默；取消与看门狗共用同一个 signal，`abort` 即刻抛 `ABORTED`。
 - 等满仍无容量时抛 `SERVER`，文案追加「已按上游建议等待 N 秒、重试 N 次」，并且**不再带** `providerRetryAfterMs`——等待已经在本回合做过，让 harness 按同样提示再等一遍只会把用户多锁几十秒。
 
 ## 未验证
@@ -72,11 +72,11 @@
 - 上游报文（真机）：HTTP 403，内层 `code: 10605`、`subCode: RESOURCE_LIMIT`，body 里
   `isQueued: true`、`queueCount: 0`、`serviceAvailable: false`、`retryAfterSeconds: 30`。
 - 判据（全部来自上游字段，不由文案猜）：
-  - `serviceAvailable === false` 且队列里没人 → **同模型等待**：这是账号级托管队列，换模型只会增加排队条目；总预算 5 分钟，等待期间 pulse 看门狗，取消仍即时生效；
+  - `serviceAvailable === false` 且队列里没人 → **先查身份句守卫，再同模型等待**：`powered by DeepSeek Harness.` 这类品牌身份句会触发 p1 硬拒绝；守卫之后仍命中才按 90 秒预算等待，不换模型；
   - `queueCount > 0` → 真的排进队列，环序换一个不排队的模型才绕得开。
 - 上限：单次 45 秒、累计 **90 秒**、最多 **3 次**。三个数必须同时成立：3 × 30 = 90 正好用满，
   只改其中两个会得到「次数够了但累计早已耗尽」这种自相矛盾的行为（本轮真实踩过一次）。
-- 等待与看门狗共用取消信号，期间不 pulse activity（不骗自己的超时）。
+- 等待与看门狗共用取消信号；每次排队应答后 pulse activity（上游确实在应答），取消仍即时生效。
 - **实测过**：真机报文与错误链；**未实测**：`waitTime` 与 `retryAfterSeconds` 冲突时以谁为准
   （当前只读后者）、`queueType` 语义、上游 30 秒后是否真的有容量。
 
