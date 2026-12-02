@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rmdir, unlink, writeFile, readFile } from 'node:fs/pr
 import type { Dirent } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearReverseStoreRegistry, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
 
 async function cleanup(base: string): Promise<void> {
@@ -77,6 +77,7 @@ describe('reverse graph store', () => {
     expect(results.filter(item => item.status === 'fulfilled')).toHaveLength(1)
     const rejected = results.find(item => item.status === 'rejected') as PromiseRejectedResult
     expect(rejected.reason.code).toBe('CLAIM_CONFLICT')
+    expect(rejected.reason.message).toContain('do not wait for expiry')
   })
 
   it('renews and releases claims and rejects stale fencing', async () => {
@@ -93,9 +94,68 @@ describe('reverse graph store', () => {
       .rejects.toMatchObject({ code: 'STALE_FENCING' })
   })
 
+  it('hides only the claimed action in a Cell and lets another actor take the independent action', async () => {
+    const store = await makeStore('run-multi-action', [{ key: 'a.bin' }, { key: 'b.bin' }])
+    const [first, second] = store.frontier()
+    const open = store.frontierView({ limit: 1 })
+    expect(open.actions).toHaveLength(1)
+    expect(open.available).toBe(2)
+    await store.claim(first!.actionId, 'worker-a')
+
+    const view = store.frontierView({ limit: 1 })
+    expect(view.actions).toHaveLength(1)
+    expect(view.available).toBe(1)
+    expect(view.activeClaims.map(claim => claim.actionId)).toEqual([first!.actionId])
+    expect((await store.claim(second!.actionId, 'worker-b')).actor).toBe('worker-b')
+  })
+
+  it('claims distinct actions atomically for concurrent next requests', async () => {
+    const store = await makeStore('run-next', [{ key: 'a.bin' }, { key: 'b.bin' }])
+    const [first, second] = await Promise.all([store.claimNext('worker-a'), store.claimNext('worker-b')])
+
+    expect(first.actionId).not.toBe(second.actionId)
+    expect(store.frontierView().available).toBe(0)
+    await expect(store.claimNext('worker-c')).rejects.toMatchObject({ code: 'NO_ACTION' })
+  })
+
+  it('keeps a claim visible by action id after its Cell is merged', async () => {
+    const store = await makeStore('run-merge-claim')
+    await store.cell('open', 'apk', 'steward')
+    await store.bindMember('cell-a', 'cell', undefined, 'apk')
+    const plan = store.frontier({ cell: 'apk' })[0]!
+    const planClaim = await store.claim(plan.actionId, 'cell-a')
+    await store.record(planClaim.token, 'cell-a', { node: { kind: 'Artifact', key: 'sample' } })
+    const artifact = Object.values(store.state.nodes).find(node => node.kind === 'Artifact')!
+    const artifactAction = store.frontier({ cell: 'apk' }).find(action => action.targetId === artifact.id)!
+    const artifactClaim = await store.claim(artifactAction.actionId, 'cell-a')
+
+    await store.cell('merge', 'apk', 'steward', 'root')
+    const view = store.frontierView({ cell: 'root' })
+    expect(view.actions.some(action => action.actionId === artifactClaim.actionId)).toBe(false)
+    expect(view.activeClaims.map(claim => claim.actionId)).toContain(artifactClaim.actionId)
+  })
+
+  it('restores an expired action and lets another actor reacquire it', async () => {
+    const store = await makeStore('run-expire', [{ key: 'expire.bin' }])
+    const action = store.frontier()[0]!
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      clock.mockReturnValue(1_000_000)
+      const first = await store.claim(action.actionId, 'worker-a', 10)
+      clock.mockReturnValue(1_000_000 + 10_001)
+
+      expect(store.frontier({ excludeClaimed: true }).map(item => item.actionId)).toEqual([action.actionId])
+      const second = await store.claim(action.actionId, 'worker-b', 10)
+      expect(second.actor).toBe('worker-b')
+      expect(second.fencing).toBe(first.fencing + 1)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('persists evidence and requires independent verification before finish', async () => {
     const store = await makeStore('run-evidence')
-    const { finding } = await verifiedFinding(store)
+    const { finding, verifier } = await verifiedFinding(store)
     expect(store.state.nodes[finding.id]?.status).toBe('verified')
     expect(store.state.nodes[finding.id]?.evidenceIds).toHaveLength(2)
     const evidence = Object.values(store.state.evidence)
@@ -103,6 +163,8 @@ describe('reverse graph store', () => {
     for (const item of evidence) expect(await readFile(join(base, 'run-evidence', item.contentPath!), 'utf8')).toContain('output')
     const proposed = await store.finish('propose', 'verifier', [finding.id])
     expect(proposed.status).toBe('proposed')
+    await expect(store.finish('settle', 'steward')).rejects.toMatchObject({ code: 'CLAIMS_ACTIVE' })
+    await store.claim(verifier.actionId, 'verifier', 900, 'release', verifier.token)
     expect((await store.finish('settle', 'steward')).status).toBe('settled')
     expect(store.report()).toContain(finding.id)
     expect(store.report('json')).toMatchObject({ status: 'settled', findings: [{ id: finding.id }] })
@@ -114,6 +176,7 @@ describe('reverse graph store', () => {
     await store.finish('propose', 'verifier', [finding.id])
     await store.record(verifier.token, 'verifier', { node: { kind: 'Step', key: 'late-step' } })
     expect(store.state.finish?.status).toBe('invalidated')
+    await store.claim(verifier.actionId, 'verifier', 900, 'release', verifier.token)
     await expect(store.finish('settle', 'steward')).rejects.toMatchObject({ code: 'FINISH_NOT_PROPOSED' })
   })
 
@@ -171,6 +234,23 @@ describe('reverse graph store', () => {
     expect(handoff.status).toBe('completed')
     expect(store.state.claims[action.actionId]?.status).toBe('released')
     expect(store.frontier().some(item => item.actionId === action.actionId)).toBe(true)
+  })
+
+  it('requests handoff for a claim older than ten minutes even while graph progress is observed', async () => {
+    const store = await makeStore('run-claim-age')
+    const action = store.frontier()[0]!
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      clock.mockReturnValue(2_000_000)
+      await store.claim(action.actionId, 'worker-a')
+      clock.mockReturnValue(2_000_000 + 10 * 60_000 + 1)
+      const result = await store.watchdog('steward')
+      expect(result.requests).toHaveLength(1)
+      expect(result.claims).toEqual([expect.objectContaining({ actionId: action.actionId, ageSeconds: 600 })])
+      expect(result.watchdog.needsHuman).toBe(false)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('detects evidence content tampering during rebuild', async () => {

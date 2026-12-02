@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **[reverse] 修复同 Cell 多 Worker 抢同一 claim 卡死**：`frontier` 现在隐藏仍被有效 claim 的动作，返回 `ready`/`blocked`/`empty`、可领取数量与持有人；`CLAIM_CONFLICT` 明确要求换动作或停止，不再等待租约到期。逆向 preset 同步改为按可领取 action 而不是 Cell 决定并发，新 Cell 的单个 `plan` 动作不再被并行 Worker 争抢。
+- **[reverse] 原子领工与收尾门禁**：新增 `claim` 的 `next` 操作，在同一把 store 锁内选择并 claim 未领取动作，消除 `frontier` 与 `claim` 之间的竞态；`frontierView` 返回不受展示上限截断的 `available`，并按动作 ID 统计 claim。`finish settle` 拒绝仍有效的 claim，watchdog 报告 claim 年龄并在 10 分钟后请求交接。
+
 ## 1.2.2 - 2026-12-02
 
 - **[chatgpt-api] 修复工具结果导致请求被拒**：使用 ChatGPT API 时，工具执行结果会正确转换为 Responses API 的函数结果项，不再因不受支持的 `tool` 角色导致整轮请求失败。

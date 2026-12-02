@@ -30,23 +30,25 @@ ${DSH_HOME}/reverse/<rootSessionId>/
 | action | 语义 | 权限 |
 |---|---|---|
 | init | Goal、授权、roots/resources/deny、预算、artifact 内容索引 | Steward |
-| frontier | Cell 内的确定性动作、UCB 分数与路线岛 | Cell/Worker/Subworker |
-| claim | acquire/renew/release；TTL、fencing、STALE_FENCING | Cell/Worker/Subworker |
+| frontier | Cell 内可领取的确定性动作、UCB 分数与路线岛；隐藏有效 claim，返回 ready/blocked/empty、available 与 activeClaims | Cell/Worker/Subworker |
+| claim | next/acquire/renew/release；TTL、fencing、STALE_FENCING；next 在同一锁内选动作并建 claim，冲突或 NO_ACTION 直接停止，不等待到期 | Cell/Worker/Subworker |
 | record | Step/Fact/Artifact/Function/Finding 等节点与边 | 持有效 claim |
 | evidence | 命令/hash/复现步骤与证据正文，绑定 Finding | 持有效 claim |
 | cell | open/close/merge，写 brief；Cell 只能操作自己 | Steward/Cell |
 | lease | scope 内资源的 acquire/renew/release | Cell/Worker/Subworker |
 | handoff | request/complete；完成释放 claim，action 保持开放 | Steward 请求，holder 完成 |
-| watchdog | 无进展轮转、最多两次恢复请求、needsHuman | Steward |
-| finish | propose 仅接受 verified Finding；后续事实使 intent 失效 | Worker propose，Steward settle |
+| watchdog | 无进展轮转或 claim 超过 10 分钟时请求 handoff，返回 claim 年龄；最多两次恢复请求、needsHuman | Steward |
+| finish | propose 仅接受 verified Finding；settle 要求无有效 claim；后续事实使 intent 失效 | Worker propose，Steward settle |
 | report | 图派生 Markdown 或 JSON | Steward |
 | audit | 最近事件，包括 denied | Steward |
 
 Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell。最多三个 Cell；`maxAgents` 在 bindMember 强制，`maxActions` 在 acquire 强制。
 
+并发按可领取 action 而不是 Cell 计数。新 Cell 的 frontier 只有一个 `plan` 兜底动作，不要为它同时派多个 Worker；`frontier` 对模型隐藏有效 claim，因此 blocked/empty 表示当前无活可接，不是 Cell 完成。`claim` 的 `next` 操作在同一把锁内完成选动作和建 claim，两个 Worker 不会拿到同一动作；没有可领动作时返回 `NO_ACTION`，不能等 TTL。`frontierView` 的 `available` 是过滤 claim 后的总数，不受展示 `limit` 截断；`activeClaims` 按该 Cell 的动作 ID 匹配，Cell merge 后仍能正确归属。
+
 ## 4. 证据门
 
-Finding 只能从 proposed/queued 开始；evidence 使其 observed；有证据后才能 reproduced。verified 要求 reproduced、不同 actor、以及该 actor 的独立 evidence 和 reproduction 步骤。producer 不能认领自己的 verify action。finish 只接受 verified Finding。
+Finding 只能从 proposed/queued 开始；evidence 使其 observed；有证据后才能 reproduced。verified 要求 reproduced、不同 actor、以及该 actor 的独立 evidence 和 reproduction 步骤。producer 不能认领自己的 verify action；verifier 记录 verified 后释放 verify claim，否则 settle 会被 CLAIMS_ACTIVE 拒绝。finish 只接受 verified Finding。
 
 ## 5. 路由与模板
 

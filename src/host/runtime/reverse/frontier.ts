@@ -9,6 +9,10 @@ export interface FrontierOptions {
   readonly island?: string
   readonly limit?: number
   readonly eliteCap?: number
+  /** Hide actions holding a live claim; claim arbitration still uses the full projection. */
+  readonly excludeClaimed?: boolean
+  /** Clock override for deterministic claim-filter tests. */
+  readonly now?: number
 }
 
 interface Draft {
@@ -78,6 +82,13 @@ export function computeFrontier(state: ReverseState, options: FrontierOptions = 
         why: ['no executable action; choose the next exploration'], expectedEvidence: 'a plan or intake note', params,
       })
     }
+  }
+  if (options.excludeClaimed === true) {
+    const now = options.now ?? Date.now()
+    actions = actions.filter((action) => {
+      const claim = state.claims[action.actionId]
+      return claim === undefined || claim.status !== 'active' || claim.expiresAt <= now
+    })
   }
   const eliteCap = Math.max(1, Math.min(20, Math.trunc(options.eliteCap ?? 2)))
   const byIsland = new Map<string, ReverseAction[]>()

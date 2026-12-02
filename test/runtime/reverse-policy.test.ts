@@ -4,7 +4,7 @@ import { artifactIdFromSha, cellId, findingId, functionId, sha256Hex } from '../
 import { assertPathScope, assertResourceScope } from '../../src/host/runtime/reverse/policy.ts'
 import { scoreRoute } from '../../src/host/runtime/reverse/route-policy.ts'
 import { computeFrontier } from '../../src/host/runtime/reverse/frontier.ts'
-import { emptyReverseState, type ReverseNode } from '../../src/host/runtime/reverse/types.ts'
+import { emptyReverseState, type ReverseClaim, type ReverseNode } from '../../src/host/runtime/reverse/types.ts'
 
 describe('reverse policy and routing', () => {
   const scope = { authorization: 'test', roots: [resolve('/work')], resources: ['device:*'], deny: [resolve('/work/private')] }
@@ -48,5 +48,32 @@ describe('reverse policy and routing', () => {
     expect(actions).toHaveLength(2)
     expect(new Set(actions.map(action => action.island))).toEqual(new Set(['crypto', 'native']))
     expect(computeFrontier(withGraph, { eliteCap: 1, limit: 10 }).map(action => action.actionId)).toEqual(actions.map(action => action.actionId))
+  })
+
+  it('hides live claims without inventing a replacement plan and restores the action after release or expiry', () => {
+    const cell: ReverseNode = {
+      id: 'cell:root', kind: 'Cell', key: 'root', label: 'root cell', status: 'open',
+      attrs: { cell: 'root' }, evidenceIds: [], revision: 1,
+    }
+    const state = {
+      ...emptyReverseState('claims'),
+      goal: { text: 'x', acceptance: 'y', engagement: 'reverse' as const },
+      nodes: { [cell.id]: cell },
+    }
+    const now = Date.now()
+    const action = computeFrontier(state)[0]!
+    const claim: ReverseClaim = {
+      actionId: action.actionId, actor: 'worker-a', cell: 'root', fencing: 1,
+      expiresAt: now + 60_000, createdAt: now, status: 'active', token: 'claim-token',
+    }
+    const claimed = { ...state, claims: { [action.actionId]: claim } }
+
+    expect(computeFrontier(claimed, { excludeClaimed: true, now })).toEqual([])
+    expect(computeFrontier(claimed, { excludeClaimed: false, now })).toHaveLength(1)
+    expect(computeFrontier(claimed, { excludeClaimed: true, now: claim.expiresAt })).toHaveLength(1)
+    expect(computeFrontier({
+      ...claimed,
+      claims: { [action.actionId]: { ...claim, status: 'released' as const } },
+    }, { excludeClaimed: true, now })).toHaveLength(1)
   })
 })

@@ -58,8 +58,16 @@ export interface ReverseHandoffInput {
   readonly safeToStop: boolean
 }
 
-export type ClaimOperation = 'acquire' | 'renew' | 'release'
+export type ClaimOperation = 'acquire' | 'next' | 'renew' | 'release'
 export type LeaseOperation = 'acquire' | 'renew' | 'release'
+
+const CLAIM_HANDOFF_AFTER_MS = 10 * 60_000
+
+interface FrontierView {
+  readonly actions: ReverseAction[]
+  readonly available: number
+  readonly activeClaims: ReverseClaim[]
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -340,12 +348,31 @@ export class ReverseStore {
 
   frontier(options: FrontierOptions = {}): ReverseAction[] { return computeFrontier(this.stateValue, options) }
 
-  async claim(actionId: string, actor: string, ttlSeconds = 900, operation: ClaimOperation = 'acquire', token?: string): Promise<ReverseClaim> {
+  frontierView(options: FrontierOptions = {}): FrontierView {
+    const now = options.now ?? Date.now()
+    const projected = computeFrontier(this.stateValue, { ...options, limit: 1000, eliteCap: 1000, excludeClaimed: false })
+    const actionIds = new Set(projected.map(action => action.actionId))
+    const activeClaims = Object.values(this.stateValue.claims)
+      .filter(claim => actionIds.has(claim.actionId) && claim.status === 'active' && claim.expiresAt > now)
+    const available = projected.filter((action) => {
+      const claim = this.stateValue.claims[action.actionId]
+      return claim === undefined || claim.status !== 'active' || claim.expiresAt <= now
+    })
+    return {
+      actions: computeFrontier(this.stateValue, { ...options, excludeClaimed: true, now }),
+      available: available.length,
+      activeClaims,
+    }
+  }
+
+  async claim(actionId: string | undefined, actor: string, ttlSeconds = 900, operation: ClaimOperation = 'acquire', token?: string,
+    filters: Pick<FrontierOptions, 'posture' | 'island'> = {}): Promise<ReverseClaim> {
     return this.withLock(async () => {
       const cell = this.cellFor(actor)
-      const existing = this.stateValue.claims[actionId]
       const now = Date.now()
       if (operation === 'renew' || operation === 'release') {
+        if (actionId === undefined) throw new ReverseError('INVALID_INPUT', `${operation} needs actionId`)
+        const existing = this.stateValue.claims[actionId]
         if (existing === undefined || existing.token !== token || existing.actor !== actor) throw new ReverseError('CLAIM_NOT_HELD', 'claim token does not match this actor/action')
         if (operation === 'renew' && (existing.status !== 'active' || existing.expiresAt <= now)) throw new ReverseError('CLAIM_EXPIRED', 'expired claims must be reacquired, not renewed')
         const claim: ReverseClaim = operation === 'renew'
@@ -357,23 +384,45 @@ export class ReverseStore {
       const maxActions = this.stateValue.budget?.maxActions
       const usedActions = Object.values(this.stateValue.routes).reduce((sum, route) => sum + route.attempts, 0)
       if (maxActions !== undefined && usedActions >= maxActions) throw new ReverseError('BUDGET_EXHAUSTED', `maxActions=${maxActions} reached`)
-      const action = computeFrontier(this.stateValue, { cell, limit: 1000, eliteCap: 1000 }).find(item => item.actionId === actionId)
+      let targetId = actionId
+      let action: ReverseAction | undefined
+      if (operation === 'next') {
+        const candidates = computeFrontier(this.stateValue, {
+          ...filters, cell, limit: 1000, eliteCap: 1000, excludeClaimed: true, now,
+        })
+        action = candidates.find((item) => {
+          const finding = this.stateValue.nodes[item.targetId]
+          return item.actionType !== 'verify' || finding?.attrs.producedBy !== actor
+        })
+        if (action === undefined) {
+          throw new ReverseError('NO_ACTION', 'no unclaimed action is available; do not poll or wait for a TTL, stop or hand off')
+        }
+        targetId = action.actionId
+      } else {
+        if (targetId === undefined) throw new ReverseError('INVALID_INPUT', `${operation} needs actionId`)
+        action = computeFrontier(this.stateValue, { cell, limit: 1000, eliteCap: 1000 }).find(item => item.actionId === targetId)
+      }
       if (action === undefined) throw new ReverseError('ACTION_NOT_FOUND', `action is not in the frontier for cell ${cell}`)
       if (action.actionType === 'verify') {
         const finding = this.stateValue.nodes[action.targetId]
         if (finding?.attrs.producedBy === actor) throw new ReverseError('VERIFIER_INDEPENDENCE', 'the producer cannot claim verification of its own finding')
       }
+      const existing = this.stateValue.claims[targetId!]
       if (existing?.status === 'active' && existing.expiresAt > now) {
-        throw new ReverseError('CLAIM_CONFLICT', `held by ${existing.actor} until ${new Date(existing.expiresAt).toISOString()}`)
+        throw new ReverseError('CLAIM_CONFLICT', `held by ${existing.actor} until ${new Date(existing.expiresAt).toISOString()}; do not wait for expiry, refresh frontier and choose an unclaimed action, or stop/handoff`)
       }
       const fencing = (existing?.fencing ?? 0) + 1
       const claim: ReverseClaim = {
-        actionId, actor, cell, fencing, expiresAt: now + this.ttl(ttlSeconds), createdAt: now,
-        status: 'active', token: `claim:${actionId}:${fencing}:${actor}`,
+        actionId: targetId!, actor, cell, fencing, expiresAt: now + this.ttl(ttlSeconds), createdAt: now,
+        status: 'active', token: `claim:${targetId}:${fencing}:${actor}`,
       }
-      await this.appendUnlocked('claim', { claim, operation }, actor, cell)
+      await this.appendUnlocked('claim', { claim, operation: operation === 'next' ? 'acquire' : operation }, actor, cell)
       return claim
     })
+  }
+
+  async claimNext(actor: string, ttlSeconds = 900, filters: Pick<FrontierOptions, 'posture' | 'island'> = {}): Promise<ReverseClaim> {
+    return this.claim(undefined, actor, ttlSeconds, 'next', undefined, filters)
   }
 
   private ttl(seconds: number): number {
@@ -567,6 +616,11 @@ export class ReverseStore {
       const current = this.stateValue.finish
       if (current === undefined || current.status !== 'proposed') throw new ReverseError('FINISH_NOT_PROPOSED', `finish is ${current?.status ?? 'absent'}`)
       if (this.stateValue.lastFactSeq > current.proposedSeq) throw new ReverseError('FINISH_INVALIDATED', 'later facts invalidated finish; propose again')
+      const activeClaims = Object.values(this.stateValue.claims)
+        .filter(claim => claim.status === 'active' && claim.expiresAt > Date.now())
+      if (activeClaims.length > 0) {
+        throw new ReverseError('CLAIMS_ACTIVE', `settle needs active claims released or expired: ${activeClaims.map(claim => claim.actionId).join(', ')}`)
+      }
       const finish: ReverseFinish = { ...current, status: 'settled', settledSeq: this.stateValue.seq + 1 }
       await this.appendUnlocked('finish', { finish }, actor)
       return finish
@@ -603,15 +657,24 @@ export class ReverseStore {
     })
   }
 
-  async watchdog(actor: string): Promise<{ watchdog: ReverseWatchdog; requests: ReverseHandoff[] }> {
+  async watchdog(actor: string): Promise<{
+    watchdog: ReverseWatchdog
+    requests: ReverseHandoff[]
+    claims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
+  }> {
     return this.withLock(async () => {
+      const now = Date.now()
       const previous = this.stateValue.watchdog
       const noProgress = this.stateValue.lastFactSeq === previous.lastProgressSeq
       let rotations = noProgress ? previous.rotationsWithoutProgress + 1 : 0
       let attempts = noProgress ? previous.recoveryAttempts : 0
       const requests: ReverseHandoff[] = []
-      if (rotations >= 3 && attempts < 2) {
-        for (const claim of Object.values(this.stateValue.claims)) {
+      const activeClaims = Object.values(this.stateValue.claims)
+        .filter(claim => claim.status === 'active' && claim.expiresAt > now)
+      const staleClaims = activeClaims.filter(claim => now - claim.createdAt >= CLAIM_HANDOFF_AFTER_MS)
+      if ((rotations >= 3 || staleClaims.length > 0) && attempts < 2) {
+        const targets = rotations >= 3 ? activeClaims : staleClaims
+        for (const claim of targets) {
           if (claim.status !== 'active') continue
           const pending = Object.values(this.stateValue.handoffs).some(item => item.actionId === claim.actionId && item.status === 'requested')
           if (pending) continue
@@ -623,15 +686,23 @@ export class ReverseStore {
           await this.appendUnlocked('handoff', { handoff }, actor, claim.cell)
           requests.push(handoff)
         }
-        attempts += 1
-        rotations = 0
+        if (requests.length > 0) {
+          attempts += 1
+          rotations = 0
+        }
       }
       const watchdog: ReverseWatchdog = {
         lastProgressSeq: this.stateValue.lastFactSeq, rotationsWithoutProgress: rotations,
         recoveryAttempts: attempts, needsHuman: noProgress && attempts >= 2,
       }
       await this.appendUnlocked('watchdog', { watchdog, requestIds: requests.map(item => item.id) }, actor)
-      return { watchdog, requests }
+      return {
+        watchdog, requests,
+        claims: activeClaims.map(claim => ({
+          actionId: claim.actionId, actor: claim.actor, cell: claim.cell,
+          ageSeconds: Math.floor((now - claim.createdAt) / 1000), expiresAt: new Date(claim.expiresAt).toISOString(),
+        })),
+      }
     })
   }
 
@@ -648,6 +719,8 @@ export class ReverseStore {
     if (nodes.filter(node => node.kind === 'Finding' && node.status === 'verified').length === 0) residualRisk.push('no independently verified findings')
     if (pendingHandoffs.length > 0) residualRisk.push(`${pendingHandoffs.length} pending handoff(s)`)
     if (openQuestions.length > 0) residualRisk.push(`${openQuestions.length} open question(s)`)
+    const activeClaims = Object.values(state.claims).filter(claim => claim.status === 'active' && claim.expiresAt > Date.now())
+    if (activeClaims.length > 0) residualRisk.push(`${activeClaims.length} active claim(s)`)
     if (state.watchdog.needsHuman) residualRisk.push('watchdog exhausted two recovery attempts')
     return {
       runId: this.runId, goal: state.goal, status: state.finish?.status ?? 'open',

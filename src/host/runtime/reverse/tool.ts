@@ -7,7 +7,7 @@ import { openReverseStore, type ReverseStore } from './store.ts'
 import { ReverseError, type ReversePlane } from './types.ts'
 
 export const REVERSE_BOARD_TOOL = 'reverse_board'
-export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier, claim/renew/release, record, evidence, cells, leases, handoff, watchdog, finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
+export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release, record, evidence, cells, leases, handoff, watchdog, finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
 
 interface SessionLike {
   readonly id?: unknown
@@ -102,7 +102,7 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       action: {
         type: 'string', required: true,
         enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'lease', 'handoff', 'watchdog', 'finish', 'report', 'audit'],
-        description: 'Graph operation. Claim supports acquire/renew/release through operation.',
+        description: 'Graph operation. Claim supports acquire/next/renew/release through operation.',
       },
       goal: { type: 'string', description: 'init: goal.' },
       acceptance: { type: 'string', description: 'init: acceptance criteria; Jeopardy gets a flag/reproduction default.' },
@@ -120,9 +120,9 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       posture: { type: 'string', description: 'frontier: posture filter.' },
       island: { type: 'string', description: 'frontier: route-island filter.' },
       limit: { type: 'number', description: 'frontier/audit: result cap.' },
-      actionId: { type: 'string', description: 'claim/handoff: action id.' },
+      actionId: { type: 'string', description: 'claim/handoff: action id; omit for claim operation next.' },
       ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400.' },
-      operation: { type: 'string', enum: ['acquire', 'renew', 'release', 'open', 'close', 'merge', 'request', 'complete', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation.' },
+      operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'open', 'close', 'merge', 'request', 'complete', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation; claim next atomically selects and claims an unclaimed action.' },
       claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token.' },
       token: { type: 'string', description: 'lease renew/release token; claimToken is preferred for claims.' },
       node: { type: 'object', additionalProperties: true, description: 'record: node; Function/Finding ids are deterministic when omitted.' },
@@ -179,21 +179,41 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
         if (action === 'frontier') {
           requirePlane(plane, workerPlanes)
           const member = await bind()
-          return reply({ runId, cell: member.cell, actions: store.frontier({
+          const view = store.frontierView({
             cell: member.cell, posture: typeof args.posture === 'string' ? args.posture : undefined,
             island: typeof args.island === 'string' ? args.island : undefined,
             limit: typeof args.limit === 'number' ? args.limit : undefined,
-          }) })
+          })
+          const now = Date.now()
+          const activeClaims = view.activeClaims.map(claim => ({
+            actionId: claim.actionId, actor: claim.actor, expiresAt: new Date(claim.expiresAt).toISOString(),
+            heldByYou: claim.actor === actor,
+          }))
+          const status = view.actions.length > 0 ? 'ready' : activeClaims.length > 0 ? 'blocked' : 'empty'
+          const hint = status === 'ready'
+            ? undefined
+            : activeClaims.some(claim => claim.heldByYou)
+              ? 'You already hold a live claim in this Cell; finish, renew, or release it before asking for more work.'
+              : status === 'blocked'
+                ? 'No unclaimed action is available. Do not poll, wait for the TTL, or retry a held claim; stop or hand off until the holder releases it or new actions are recorded.'
+                : 'No action is available yet. Do not poll; report to the Cell/Steward and stop.'
+          return reply({ runId, cell: member.cell, status, actions: view.actions, available: view.available, activeClaims, ...(hint === undefined ? {} : { hint }) })
         }
 
         if (action === 'claim') {
           requirePlane(plane, workerPlanes)
           await bind()
-          const actionId = String(args.actionId ?? '')
-          if (!actionId) throw new ReverseError('INVALID_INPUT', 'claim needs actionId')
-          const operation = args.operation === 'renew' || args.operation === 'release' ? args.operation : 'acquire'
-          const claim = await store.claim(actionId, actor, typeof args.ttlSeconds === 'number' ? args.ttlSeconds : 900, operation,
-            typeof args.claimToken === 'string' ? args.claimToken : typeof args.token === 'string' ? args.token : undefined)
+          const actionId = typeof args.actionId === 'string' ? args.actionId : undefined
+          const operation = args.operation === 'renew' || args.operation === 'release' || args.operation === 'next' ? args.operation : 'acquire'
+          if (operation !== 'next' && !actionId) throw new ReverseError('INVALID_INPUT', 'claim needs actionId unless operation is next')
+          const ttlSeconds = typeof args.ttlSeconds === 'number' ? args.ttlSeconds : 900
+          const claim = operation === 'next'
+            ? await store.claimNext(actor, ttlSeconds, {
+              posture: typeof args.posture === 'string' ? args.posture : undefined,
+              island: typeof args.island === 'string' ? args.island : undefined,
+            })
+            : await store.claim(actionId, actor, ttlSeconds, operation,
+              typeof args.claimToken === 'string' ? args.claimToken : typeof args.token === 'string' ? args.token : undefined)
           return reply({ runId, claim })
         }
 
