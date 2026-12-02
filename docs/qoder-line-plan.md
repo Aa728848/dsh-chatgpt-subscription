@@ -25,6 +25,7 @@
 - 只认上游自己给的秒数；没给建议值就不发明等待。
 - 与空闲看门狗的关系：看门狗量的是**上游沉默**（`STREAM_IDLE_TIMEOUT_MS` 120 秒）。每次排队应答都是上游的真实活动，等待前后各 pulse 一次，保证 90 秒的有限等待不会被误判成静默；取消与看门狗共用同一个 signal，`abort` 即刻抛 `ABORTED`。
 - 等满仍无容量时抛 `SERVER`，文案追加「已按上游建议等待 N 秒、重试 N 次」，并且**不再带** `providerRetryAfterMs`——等待已经在本回合做过，让 harness 按同样提示再等一遍只会把用户多锁几十秒。
+- `DSH_QODER_QUEUE_MODE=fast` 时不等待，直接把排队错误交给宿主；默认 `wait`。`DSH_QODER_QUEUE_BUDGET_MS` 可把服务级总预算调到 30 秒–10 分钟（默认 90 秒）。`queueCount=0` 但 `isQueued=true` 时，胶囊显示「排队中」而不编造名次。
 
 ## 未验证
 
