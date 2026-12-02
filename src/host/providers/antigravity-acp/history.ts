@@ -400,17 +400,23 @@ function renderMessages(
   return blocks
 }
 
+/** Source kind the harness stamps on the user message a compaction leaves behind. */
+const COMPACT_CHECKPOINT_KIND = 'compact-checkpoint'
+
 /**
  * Whether this `user` message was injected by something other than a human.
  *
  * A message without a source kind is treated as human: older harness generations
  * do not stamp one, and mistaking the real request for synthetic context is worse
- * than the reverse.
+ * than the reverse. A compaction checkpoint is the other message that must count:
+ * it replaces the span that carried the task, so after an in-turn compaction it is
+ * the only message left saying what the turn is about. Filtered as noise, the
+ * cold replay carried no request at all and the agent answered that none was given.
  */
 function isSyntheticUserMessage(message: Message): boolean {
   if (message.role !== 'user') return false
   const kind = message.source?.kind
-  return typeof kind === 'string' && kind !== 'user'
+  return typeof kind === 'string' && kind !== 'user' && kind !== COMPACT_CHECKPOINT_KIND
 }
 
 /** Index of the newest message a human actually wrote. */

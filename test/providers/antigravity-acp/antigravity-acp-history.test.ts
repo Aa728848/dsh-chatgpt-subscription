@@ -111,6 +111,15 @@ describe('replay framing', () => {
     content: [{ type: 'text', text: 'Time sampled while preparing turn 2: 12:00' }],
     source: { kind: 'time-context' },
   }
+  /** The message an in-turn compaction leaves in place of the span that held the task. */
+  const CHECKPOINT_TEXT = [
+    'This is an automatically generated checkpoint condensing an earlier span of the conversation.',
+    'Continue the task directly from the messages that follow, without acknowledging this checkpoint.',
+    '<compacted-summary>',
+    '任务目标：重构导出模块，并补齐测试。',
+    '</compacted-summary>',
+  ].join('\n')
+  const CHECKPOINT: Message = { role: 'user', content: [{ type: 'text', text: CHECKPOINT_TEXT }], source: { kind: 'compact-checkpoint' } }
   const SYSTEM = (text: string): Message => ({ role: 'system', content: [{ type: 'text', text }] })
 
   function textsOf(prompt: { blocks: Array<{ type: string; text?: string }> }): string[] {
@@ -196,6 +205,43 @@ describe('replay framing', () => {
     // arrive with the request or the agent cannot answer about it.
     expect(prompt.blocks.at(-1)).toEqual({ type: 'image', mimeType: 'image/png', data: 'QUJD' })
     expect(textsOf(prompt).at(-1)).toBe(`${CURRENT_REQUEST_HEADING}\nlook at this`)
+  })
+
+  it('treats an in-turn compaction checkpoint as the request a replay answers', () => {
+    const prompt = buildPrompt(optionsOf([SYSTEM('replay instructions'), CHECKPOINT, ANSWER, RECALL, TIME]), NO_RESOLVED_IMAGES, 0)
+    // The compaction replaced the span that held the human request; the
+    // checkpoint is the only message left saying what the turn is about.
+    // Classified as synthetic, the replay ended with no request section at all.
+    expect(prompt.blocks.at(-1)).toEqual({ type: 'text', text: `${CURRENT_REQUEST_HEADING}\n${CHECKPOINT_TEXT}` })
+  })
+
+  it('keeps the checkpoint as the request when the replay is archived', () => {
+    // The shape of the real report: a large system prompt, the checkpoint, then
+    // only the turn's tool traffic - enough to archive, nothing to archive.
+    const messages: Message[] = [SYSTEM('i'.repeat(100_000)), CHECKPOINT]
+    for (let turn = 0; turn < 16; turn += 1) {
+      messages.push(
+        { role: 'assistant', content: [{ type: 'tool-call', id: `c${turn}` as never, name: 'read_file', arguments: '{"path":"a"}' }] },
+        {
+          role: 'user',
+          content: [{ type: 'tool-result', toolCallId: `c${turn}`, content: [{ type: 'text', text: 'r'.repeat(8_000) }] }],
+          source: { kind: 'tool' },
+        },
+      )
+    }
+    messages.push(RECALL, TIME)
+    const texts = textsOf(buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0))
+    expect(texts[1]).toBe(`${ACTIVE_REQUEST_HEADING}\n${CHECKPOINT_TEXT}`)
+    expect(texts.at(-1)).toBe(`${CURRENT_REQUEST_HEADING}\n${CHECKPOINT_TEXT}`)
+    expect(texts.join('\n')).not.toContain('r'.repeat(20))
+  })
+
+  it('archives the checkpoint as context when a newer request follows it', () => {
+    const messages = bulkyHistory()
+    messages.splice(messages.length - 1, 0, CHECKPOINT)
+    const texts = textsOf(buildPrompt(optionsOf(messages), NO_RESOLVED_IMAGES, 0))
+    expect(texts.at(-1)).toBe(`${CURRENT_REQUEST_HEADING}\nA。`)
+    expect(texts.join('\n')).toContain(CHECKPOINT_TEXT)
   })
 })
 
