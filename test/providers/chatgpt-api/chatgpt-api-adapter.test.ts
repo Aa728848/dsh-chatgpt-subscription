@@ -81,6 +81,23 @@ describe('ChatGPT API adapter', () => {
     expect(body.context_management).toEqual([{ type: 'compaction', compact_threshold: 450_000 }])
   })
 
+  it('answers a role-tool result with function_call_output instead of forwarding the role', async () => {
+    await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => sse('ok'))
+    const adapter = new ChatGptApiAdapter(pool, settingsStore, catalog, { fetchFn: fetchFn as unknown as typeof fetch })
+    await collect(adapter.stream({
+      ...options(),
+      messages: [
+        { id: 'm1', role: 'user', content: [{ type: 'text', text: 'read a.ts' }] },
+        { id: 'm2', role: 'assistant', content: [{ type: 'tool-call', id: 'call_1', name: 'read_file', arguments: '{}' }], source: { kind: 'model', provider: 'chatgpt-api', model: MODEL } },
+        { id: 'm3', role: 'tool', toolCallId: 'call_1', content: [{ type: 'text', text: 'file body' }], source: { kind: 'tool', callId: 'call_1' } },
+      ],
+    } as unknown as GenerateOptions))
+    const body = JSON.parse(String(fetchFn.mock.calls[0]?.[1]?.body)) as { input: Array<Record<string, unknown>> }
+    expect(body.input).toContainEqual({ type: 'function_call_output', call_id: 'call_1', output: 'file body' })
+    expect(body.input.some(item => item.role === 'tool')).toBe(false)
+  })
+
   it('retries once without context_management when the endpoint refuses compaction', async () => {
     await pool.saveAccount({ baseUrl: 'https://api.openai.com', apiKey: 'sk-one' })
     const fetchFn = vi.fn()

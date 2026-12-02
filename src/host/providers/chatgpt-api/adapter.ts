@@ -12,7 +12,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
-import { LlmError, type GenerateOptions as CommonGenerateOptions } from '../../common/llm-compat.ts'
+import { LlmError, normalizeGenerateOptions, type GenerateOptions as CommonGenerateOptions } from '../../common/llm-compat.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
@@ -199,7 +199,10 @@ export class ChatGptApiAdapter extends LlmAdapter {
     activity?: StreamActivity,
   ): AsyncIterable<StreamChunk> {
     const settings = await this.settingsStore.read()
-    const commonOptions = options as unknown as import('../../common/llm-compat.ts').GenerateOptions
+    // DSH 0.1.7+ delivers each result as a role:'tool' message. Normalize at the
+    // adapter boundary so the mapper answers that call with function_call_output
+    // instead of forwarding an unsupported 'tool' role to the Responses API.
+    const commonOptions = normalizeGenerateOptions(options)
     const images = this.options.attachments === undefined
       ? NO_RESOLVED_IMAGES
       : await resolveRequestImages(commonOptions, this.options.attachments, signal)
