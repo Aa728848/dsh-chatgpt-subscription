@@ -1891,6 +1891,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         fetchFn: modelFetch[QODER_PROVIDER_ID],
         attachments: ctx.attachments,
         accountPool: qoderAccountPool,
+        cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
       },
     )
     const qoderClaim = claimProviderRoute(ctx, {

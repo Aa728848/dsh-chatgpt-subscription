@@ -410,7 +410,25 @@ describe('Qoder 设置卡片', () => {
 
   it('缓存区只有 token 维度：不出现任何金额，没样本就是占位符', async () => {
     const withStats = await mountSection(status({
-      cacheStats: { cacheReadTokens: 600, missedInputTokens: 400, cacheWriteTokens: 0, requests: 3 },
+      cacheStats: {
+        cacheReadTokens: 600,
+        missedInputTokens: 400,
+        cacheWriteTokens: 0,
+        requests: 3,
+        recent: [{
+          at: 1,
+          model: 'Step-5',
+          account: 'acct1234',
+          session: 'sess1234',
+          system: 'sys12345',
+          tools: 'tool1234',
+          messages: 4,
+          bodyChars: 1024,
+          inputTokens: 1000,
+          cacheReadTokens: 600,
+          cacheWriteTokens: 0,
+        }],
+      },
     }))
     const cacheGroup = groupOf(withStats.node, zh.cacheSection)
     const text = cacheGroup.textContent ?? ''
@@ -418,6 +436,9 @@ describe('Qoder 设置卡片', () => {
     expect(text).toContain('600')
     expect(text).toContain('400')
     expect(text).toContain('60%')
+    expect(text).toContain(zh.cacheRecentTitle)
+    expect(text).toContain('Step-5')
+    expect(text).toContain('acct1234')
     // 整页没有金额：订阅没有公开的 token 单价，$ 符号一个都不该出现。
     expect(text).not.toContain('$')
     await act(async () => root!.unmount())

@@ -299,6 +299,32 @@ export interface QoderAdoptResultDto {
  * `prompt_tokens_details.cache_write_tokens` 可能真的报数（pi-provider `stream.ts`
  * 的 usage 解析），所以写侧如实累计，不发「恒零」声明。
  */
+/** 一条逐请求缓存观察；账号/会话只以哈希出现，不能反推凭据。 */
+export interface QoderCacheObservationDto {
+  /** 观察时刻（Unix 毫秒）。 */
+  at: number
+  /** 用户可见模型 id。 */
+  model: string
+  /** 账号标识的短哈希；换号时这里会变。 */
+  account: string
+  /** 会话标识的短哈希。 */
+  session: string
+  /** system 前缀的短哈希；变化即意味着缓存头变了。 */
+  system: string
+  /** 工具定义集合的短哈希。 */
+  tools: string
+  /** 本轮消息条数。 */
+  messages: number
+  /** 编码后的请求体字符数。 */
+  bodyChars: number
+  /** 本轮输入 token（含缓存命中与写入）。 */
+  inputTokens: number
+  /** 缓存读入 token。 */
+  cacheReadTokens: number
+  /** 缓存写入 token。 */
+  cacheWriteTokens: number
+}
+
 export interface QoderCacheStatsDto {
   /** 缓存读入 token（`prompt_tokens_details.cached_tokens`）。 */
   cacheReadTokens: number
@@ -310,6 +336,8 @@ export interface QoderCacheStatsDto {
   requests: number | null
   /** 历史消息里被跳过的推理回放（本进程累计）。 */
   replay?: QoderReplayDiagnosticsDto
+  /** 最近几次请求的明细，最新在后；用于定位换号/换模型/前缀头变化。 */
+  recent?: QoderCacheObservationDto[]
 }
 
 /**

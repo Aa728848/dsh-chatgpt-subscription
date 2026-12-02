@@ -149,6 +149,9 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   cacheMissedTokens: 'Ввод без кеша',
   cacheWriteTokens: 'Запись в кеш',
   cacheRequests: 'Запросов в выборке',
+  cacheRecentTitle: 'Последние запросы',
+  cacheRecentAccount: 'Аккаунт',
+  cacheRecentPrefix: 'Префикс',
 
   composerLabel: 'Остаток квоты',
   quotaWindow: 'Окно лимита',

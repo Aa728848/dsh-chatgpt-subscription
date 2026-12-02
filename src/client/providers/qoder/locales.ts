@@ -157,6 +157,9 @@ export const zh = {
   cacheMissedTokens: '未命中输入',
   cacheWriteTokens: '缓存写入',
   cacheRequests: '样本请求数',
+  cacheRecentTitle: '最近请求',
+  cacheRecentAccount: '账号',
+  cacheRecentPrefix: '前缀',
 
   composerLabel: '剩余额度',
   quotaWindow: '额度窗口',
@@ -302,6 +305,9 @@ export const en: Record<QoderLocaleKey, string> = {
   cacheMissedTokens: 'Uncached input',
   cacheWriteTokens: 'Cache write',
   cacheRequests: 'Sampled requests',
+  cacheRecentTitle: 'Recent requests',
+  cacheRecentAccount: 'Account',
+  cacheRecentPrefix: 'Prefix',
 
   composerLabel: 'quota left',
   quotaWindow: 'Limit window',

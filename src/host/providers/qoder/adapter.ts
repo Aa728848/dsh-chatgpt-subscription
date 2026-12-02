@@ -97,6 +97,8 @@ import {
   type QoderPreferenceStore,
 } from './token-store.ts'
 import type { QoderAccountPool } from './account-pool.ts'
+import { qoderAffinityHint, rememberQoderAffinity } from './account-affinity.ts'
+import { readQoderCacheObservations, recordQoderCacheObservation } from './cache-diagnostics.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import type { QoderCacheStatsDto, QoderRegion } from '../../../shared/qoder-contracts.ts'
 
@@ -254,6 +256,7 @@ export function readQoderCacheStats(): QoderCacheStatsDto | undefined {
     cacheWriteTokens: cacheTotals.cacheWriteTokens,
     requests: cacheTotals.requests,
     replay: { ...replayTotals },
+    recent: readQoderCacheObservations(),
   }
 }
 
@@ -355,6 +358,8 @@ export interface QoderAdapterOptions {
   accountPool?: QoderAccountPool
   /** 排队等待的实现；测试注入以免真等 30 秒。缺省为可取消的真实定时器。 */
   queueSleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** 同一对话优先回到上一轮账号，保护上游前缀缓存；默认开启。 */
+  cacheAffinity?: () => boolean
 }
 
 /** 单凭据存储读出的凭据 → 上游面认得的切片。 */
@@ -433,10 +438,19 @@ export class QoderAdapter extends LlmAdapter {
    *
    * 有池时轮转（核心自己做刷新）；没有池时读单凭据存储（无头 host 与测试的形态）。
    */
-  private async credentialFor(excludeIds?: ReadonlySet<string>): Promise<QoderPickedCredential> {
+  private cacheAffinityEnabled(): boolean {
+    return this.options.cacheAffinity?.() !== false
+  }
+
+  private async credentialFor(
+    excludeIds?: ReadonlySet<string>,
+    sessionId?: string,
+  ): Promise<QoderPickedCredential> {
     const fetchFn = this.options.fetchFn ?? fetch
     if (this.accountPool !== null) {
-      const effective = await this.accountPool.getEffectiveCredential(excludeIds, fetchFn)
+      const selection = this.cacheAffinityEnabled() ? qoderAffinityHint(sessionId) : undefined
+      const effective = await this.accountPool.getEffectiveCredential(excludeIds, fetchFn, selection)
+      rememberQoderAffinity(sessionId, effective.account.id)
       return {
         accountId: effective.account.id,
         credentials: upstreamCredentialOf(effective.credentials),
@@ -622,7 +636,7 @@ export class QoderAdapter extends LlmAdapter {
     const triedAccounts = new Set<string>()
     const triedModels = new Set<string>([options.model])
     let currentModel = options.model
-    let picked = await this.credentialFor(triedAccounts)
+    let picked = await this.credentialFor(triedAccounts, options.sessionId)
     // 排队等待的本回合记账：次数与累计毫秒，两者都有上限（见 qoderQueueWaitMs）。
     let queueWaits = 0
     let queueWaitedMs = 0
@@ -656,7 +670,7 @@ export class QoderAdapter extends LlmAdapter {
           }
           if (picked.accountId !== null && this.accountPool !== null) {
             if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-              picked = await this.credentialFor(triedAccounts)
+              picked = await this.credentialFor(triedAccounts, options.sessionId)
               return true
             }
           }
@@ -690,14 +704,14 @@ export class QoderAdapter extends LlmAdapter {
             .markCooldown(picked.accountId, after ?? QODER_POOL_COOLDOWN_MS, reason)
             .catch(() => undefined)
           if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts)
+            picked = await this.credentialFor(triedAccounts, options.sessionId)
             return true
           }
         } else if (failure.code === 'AUTH') {
           // 凭据被拒是**这个账号**的事：保留它（重新授权才恢复），把它移出本次请求。
           await this.accountPool.markAuthFailed(picked.accountId, failure.message).catch(() => undefined)
           if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts)
+            picked = await this.credentialFor(triedAccounts, options.sessionId)
             return true
           }
         }
@@ -837,6 +851,19 @@ export class QoderAdapter extends LlmAdapter {
           rememberQoderCacheUsage({
             inputTokens: state.inputTokens,
             outputTokens: state.outputTokens,
+            cacheReadTokens: state.cacheReadTokens,
+            cacheWriteTokens: state.cacheWriteTokens,
+          })
+          recordQoderCacheObservation({
+            model: currentModel,
+            accountId: picked.accountId,
+            uid: picked.credentials.uid,
+            sessionId: options.sessionId,
+            system: typeof normalized.system === 'string' ? normalized.system : undefined,
+            tools: normalized.tools,
+            messages: normalized.messages.length,
+            bodyChars: bodyText.length,
+            inputTokens: state.inputTokens,
             cacheReadTokens: state.cacheReadTokens,
             cacheWriteTokens: state.cacheWriteTokens,
           })

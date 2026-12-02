@@ -417,6 +417,25 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
             </div>
           </div>
         )}
+        {cache !== null && (cache.recent ?? []).length > 0 && (
+          <div className="dshq-cache-recent">
+            <div className="dshq-cache-recent-title">{t.cacheRecentTitle}</div>
+            {(cache.recent ?? []).slice(-6).reverse().map((row) => {
+              const ratio = row.inputTokens > 0 ? row.cacheReadTokens / row.inputTokens : null
+              return (
+                <div className="dshq-cache-recent-row" key={row.at + '-' + row.account}>
+                  <span className="dshq-cache-recent-model">{row.model}</span>
+                  <span className="dshq-cache-recent-meta">
+                    {t.cacheRecentAccount} {row.account} · {t.cacheRecentPrefix} {row.system}/{row.tools}
+                  </span>
+                  <span className="dshq-cache-recent-value">
+                    {ratio === null ? t.cacheHitRatioUnavailable : percentText(ratio)} · {tokenText(row.cacheReadTokens)}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
         {moreNotes(t.moreNotes, [t.cacheDesc])}
       </section>
 

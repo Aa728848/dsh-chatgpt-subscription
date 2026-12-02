@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[qoder] 缓存亲和与逐请求诊断**：同一会话优先回到上一轮账号，避免多账号轮换把前缀缓存整段换掉；缓存卡片新增最近请求明细（模型、账号/会话短哈希、system/tools 哈希、本轮命中），低命中时可直接区分换号、换模型和前缀头变化。
 - **[advisor] 延长顾问时限**：普通 `consult_advisor` 与 Code Run 里的 `tools.consult_advisor` 的请求预算从 5 分钟提高到 9 分钟，工具/Code Run 外层时限提高到 10 分钟（PTC 上限）。Code Run 的检测不再要求 `tools.` 前缀，解构或方括号调用也能自动延长。
 - **[qoder] 中和品牌身份句，绕过 p1 硬拒绝**：上游会把 `You are <Brand>,` / `powered by <Brand>.` 判成第三方客户端，返回 `10605 / queueType:p1 / queueCount:0` 的排队假象；DSH 的 `You are an AI agent powered by DeepSeek Harness.` 正好命中。现在出站前在品牌名后的逗号/句号前插一个空格，语义不变且幂等，自家 Qoder 身份句豁免。完整 33K 系统提示 + 5 工具实测从持续排队变为直接 200 出字。另保留 1.1.74 身份头、32K 输出上限和同账号 90 秒有限等待。
 - **[codemode] 修复 `code_run` 高频参数失败并收紧 `content` 恢复**：会话审计中 63 次顶层失败有 54 次是 `{description, content}`；`content` 现在只在内容明显是程序时按源码执行，普通文本仍按参数错误拒绝。另补齐 Shell 必填 `description`、`apply_patch` 字符串补成 `{input}`、`web_search` 的 `query` 转 `queries`，避免可恢复的子调用因别名或形状差异整段失败。

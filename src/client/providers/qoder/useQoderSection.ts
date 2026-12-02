@@ -113,12 +113,28 @@ function qoderAccounts(status: QoderStatusDto | null, fallbackRegion: QoderRegio
  * 三个数都是 token，没有金额：Qoder 订阅没有公开的 token 单价（计划 §5），
  * 拿编的费率算出「省了 N 元」是撒谎。
  */
+export interface QoderCacheObservation {
+  at: number
+  model: string
+  account: string
+  session: string
+  system: string
+  tools: string
+  messages: number
+  bodyChars: number
+  inputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+}
+
 export interface QoderCacheStats {
   cacheReadTokens: number
   missedInputTokens: number
   cacheWriteTokens: number
   /** 这些数字覆盖了几次请求；没有它就不知道样本有多大。 */
   requests: number | null
+  /** 最近几次请求的明细；host 不下发时为空数组。 */
+  recent?: QoderCacheObservation[]
 }
 
 /** 一个有限数字，或 null。host 可能下发字符串或 null，所以逐个校验而不是直接断言。 */
@@ -138,11 +154,35 @@ export function readCacheStats(status: QoderStatusDto | null): QoderCacheStats |
   const read = finiteNumber(carrier.cacheReadTokens)
   const missed = finiteNumber(carrier.missedInputTokens)
   if (read === null || missed === null) return null
+  const recent: QoderCacheObservation[] = []
+  if (Array.isArray(carrier.recent)) {
+    for (const item of carrier.recent) {
+      if (typeof item !== 'object' || item === null) continue
+      const row = item as unknown as Record<string, unknown>
+      const at = finiteNumber(row['at'])
+      const model = typeof row['model'] === 'string' ? row['model'] : undefined
+      if (at === null || model === undefined) continue
+      recent.push({
+        at,
+        model,
+        account: typeof row['account'] === 'string' ? row['account'] : '-',
+        session: typeof row['session'] === 'string' ? row['session'] : '-',
+        system: typeof row['system'] === 'string' ? row['system'] : '-',
+        tools: typeof row['tools'] === 'string' ? row['tools'] : '-',
+        messages: finiteNumber(row['messages']) ?? 0,
+        bodyChars: finiteNumber(row['bodyChars']) ?? 0,
+        inputTokens: finiteNumber(row['inputTokens']) ?? 0,
+        cacheReadTokens: finiteNumber(row['cacheReadTokens']) ?? 0,
+        cacheWriteTokens: finiteNumber(row['cacheWriteTokens']) ?? 0,
+      })
+    }
+  }
   return {
     cacheReadTokens: read,
     missedInputTokens: missed,
     cacheWriteTokens: finiteNumber(carrier.cacheWriteTokens) ?? 0,
     requests: finiteNumber(carrier.requests),
+    recent,
   }
 }
 

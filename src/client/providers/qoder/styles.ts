@@ -48,6 +48,14 @@ export function installQoderStyles(): void {
 .dshq-fact>span:first-child{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.4}
 .dshq-fact>span:last-child{color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.4}
 
+/* 最近请求：与额度桶同一条列表节奏，一行一次请求；哈希只用于对账，不泄露凭据。 */
+.dshq-cache-recent{border-top:0.5px solid var(--dsw-alias-border-l2);display:flex;flex-direction:column;gap:7px;margin-top:12px;padding-top:10px}
+.dshq-cache-recent-title{color:var(--dsw-alias-label-primary);font-size:12px;font-weight:600}
+.dshq-cache-recent-row{align-items:center;display:flex;flex-wrap:wrap;gap:5px 12px}
+.dshq-cache-recent-model{color:var(--dsw-alias-label-primary);font-size:12px;font-weight:600}
+.dshq-cache-recent-meta{color:var(--dsw-alias-label-tertiary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;overflow-wrap:anywhere}
+.dshq-cache-recent-value{color:var(--dsw-alias-label-secondary);font-size:11px;margin-left:auto}
+
 /* 补充说明的折叠区：原句一个不少，只是默认收起。 */
 .dshq-details{border-top:0.5px solid var(--dsw-alias-border-l2);padding:10px 0 2px}
 .dshq-details>summary{color:var(--dsw-alias-label-secondary);cursor:pointer;font-size:12px;line-height:1.5;list-style:none;user-select:none}
