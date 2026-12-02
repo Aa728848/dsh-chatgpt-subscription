@@ -144,6 +144,18 @@ describe('CompactAfterTurnController', () => {
     expect(controller.state('s1').phase).toBe('off')
   })
 
+  it('falls back to the ordinary turn-end compaction when the line policy fails', async () => {
+    const policy = vi.fn(() => Promise.reject(new Error('preferences unavailable')))
+    const { controller, compactNow, flush } = setupWithPolicy(policy)
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(policy).toHaveBeenCalledTimes(1)
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
+  })
+
   it('closes the armed switch without compacting when the context is below the threshold', async () => {
     const { controller, compactNow, flush } = setupWithPolicy(() => ({ enabled: true, pendingWork: false, eligible: false }))
     controller.setArmed('s1', true)

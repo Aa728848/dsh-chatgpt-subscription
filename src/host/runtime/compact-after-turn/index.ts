@@ -397,7 +397,10 @@ export class CompactAfterTurnController {
       try {
         facts = await this.deps.taskPolicy?.(agent)
       } catch {
-        return
+        // The one-shot is the user's explicit intent. A failed optional policy
+        // read must not leave it armed forever: fall back to a normal turn-end
+        // compaction after the staleness check below.
+        facts = undefined
       }
       if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'armed' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
         return
