@@ -106,6 +106,8 @@ import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from 
 import { installAdvisorStyles } from './features/advisor/styles.ts'
 import { dictionaries as claudeApiDicts, NS_CLAUDE_API, type ClaudeApiLocaleKey } from './providers/claude-api/locales.ts'
 import { installClaudeApiStyles } from './providers/claude-api/styles.ts'
+import { dictionaries as chatgptApiDicts, NS_CHATGPT_API, type ChatGptApiLocaleKey } from './providers/chatgpt-api/locales.ts'
+import { installChatGptApiStyles } from './providers/chatgpt-api/styles.ts'
 import { dictionaries as awsQuickDicts, NS_AWS_QUICK, type AwsQuickLocaleKey } from './providers/aws-quick/locales.ts'
 import { installAwsQuickStyles } from './providers/aws-quick/styles.ts'
 import { OpenCodeGoComposerQuota } from './providers/opencode-go/OpenCodeGoComposerQuota.tsx'
@@ -156,6 +158,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-qianwen-token-plan': QianwenLocaleKey
     'dsh-relayone': RelayOneLocaleKey
     'dsh-claude-api': ClaudeApiLocaleKey
+    'dsh-chatgpt-api': ChatGptApiLocaleKey
     'dsh-aws-quick': AwsQuickLocaleKey
     'dsh-advisor': AdvisorLocaleKey
     'dsh-opencode-go': OpenCodeGoLocaleKey
@@ -284,6 +287,9 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     installClaudeApiStyles()
     return () => {}
   }, 'dsh-claude-api: styles')
+  // ChatGPT API: dictionaries and styles only; no quota badge slot.
+  ctx.effect(() => ctx.locale.register(NS_CHATGPT_API, chatgptApiDicts), 'dsh-chatgpt-api: dictionaries')
+  ctx.effect(() => { installChatGptApiStyles(); return () => {} }, 'dsh-chatgpt-api: styles')
   // AWS Quick: no account-pool or quota slot; settings dictionary and styles only.
   ctx.effect(() => ctx.locale.register(NS_AWS_QUICK, awsQuickDicts), 'dsh-aws-quick: dictionaries')
   ctx.effect(() => { installAwsQuickStyles(); return () => {} }, 'dsh-aws-quick: styles')

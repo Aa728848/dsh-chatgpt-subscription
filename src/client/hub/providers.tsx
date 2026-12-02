@@ -49,6 +49,8 @@ import { RelayOneSection } from '../providers/relayone/RelayOneSection.tsx'
 import { RELAYONE_PROVIDER_NAME, RELAYONE_ROUTE_PREFIX } from '../../shared/relayone-contracts.ts'
 import { ClaudeApiSection } from '../providers/claude-api/ClaudeApiSection.tsx'
 import { CLAUDE_API_PROVIDER_NAME, CLAUDE_API_ROUTE_PREFIX } from '../../shared/claude-api-contracts.ts'
+import { ChatGptApiSection } from '../providers/chatgpt-api/ChatGptApiSection.tsx'
+import { CHATGPT_API_PROVIDER_NAME, CHATGPT_API_ROUTE_PREFIX } from '../../shared/chatgpt-api-contracts.ts'
 import { QianfanTokenPlanSection } from '../providers/qianfan-token-plan/QianfanSection.tsx'
 import { QIANFAN_TOKEN_PLAN_PROVIDER_NAME, QIANFAN_TOKEN_PLAN_ROUTE_PREFIX } from '../../shared/qianfan-token-plan-contracts.ts'
 import { LongcatSection } from '../providers/longcat/LongcatSection.tsx'
@@ -370,6 +372,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(SUB2API_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <Sub2ApiSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'chatgpt-api',
+    proxyLine: 'chatgpt-api',
+    name: CHATGPT_API_PROVIDER_NAME,
+    category: 'api-key',
+    setEnabled: (enabled) => postLineSettings(CHATGPT_API_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <ChatGptApiSection onModelChange={onModelChange} />,
   },
 ]
 

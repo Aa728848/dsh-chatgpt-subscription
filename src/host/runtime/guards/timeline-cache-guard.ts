@@ -36,6 +36,7 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'opencode-zen',
   'grok',
   'sub2api',
+  'chatgpt-api',
 ])
 
 /** 尾部通知的来源 kind（本包自有）。 */

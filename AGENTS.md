@@ -2,13 +2,13 @@
 
 ## Project Structure & Module Organization
 
-This repository (`@eddyskywalker/dsh-chatgpt-subscription`) is a multi-provider subscription hub and agent runtime enhancement plugin for **DeepSeek Harness (DSH)**. It registers **26 provider lines** (`codex-chatgpt`, `claude-subscription`, `claude-api`, `kimi-code`, `minimax-code`, `command-code`, `glm-coding-plan`, `step-code`, `cline-pass`, `qoder`, `opendesign`, `workbuddy-subscription`, `qianwen-token-plan`, `relayone`, `ollama`, `antigravity-acp`, `aws-quick`, `opencode-go`, `volcengine-ark`, `copilot`, `qianfan-token-plan`, `longcat`, `xiaomi-mimo`, `tencent-tokenhub`, `alibaba-token-plan`, and `opencode-zen`), bundled agent presets, multimodal tools, prefix-cache guards, and Web UI extensions.
+This repository (`@eddyskywalker/dsh-chatgpt-subscription`) is a multi-provider subscription hub and agent runtime enhancement plugin for **DeepSeek Harness (DSH)**. It registers **27 provider lines** (`codex-chatgpt`, `claude-subscription`, `claude-api`, `chatgpt-api`, `kimi-code`, `minimax-code`, `command-code`, `glm-coding-plan`, `step-code`, `cline-pass`, `qoder`, `opendesign`, `workbuddy-subscription`, `qianwen-token-plan`, `relayone`, `ollama`, `antigravity-acp`, `aws-quick`, `opencode-go`, `volcengine-ark`, `copilot`, `qianfan-token-plan`, `longcat`, `xiaomi-mimo`, `tencent-tokenhub`, `alibaba-token-plan`, and `opencode-zen`), bundled agent presets, multimodal tools, prefix-cache guards, and Web UI extensions.
 
 Source lives in `src/`; generated package output lives in `lib/` (git-ignored) and must be refreshed via build rather than edited by hand.
 
 - `src/index.ts`: core host plugin entry, `Config` schema (including `volatile()` settings), provider wiring, global guards, and tool registrations.
 - `src/entries/`: sub-entry exports (`progress-updates`, `plan-mode-pipeline`, `plan-mode`, `tool-result-pruner`, `codemode`, `aws-quick-mcp`, `reverse-board`).
-- `src/host/providers/`: all 26 provider lines (`codex-chatgpt/`, `claude/`, `claude-api/`, `kimi-code/`, etc.) plus `_claude-shared/`.
+- `src/host/providers/`: all 27 provider lines (`codex-chatgpt/`, `claude/`, `claude-api/`, `chatgpt-api/`, `kimi-code/`, etc.) plus `_claude-shared/`.
 - `src/host/runtime/`: host runtime subsystems (`cache-warmup/`, `codemode/`, `dispatch-ledger/`, `progress-updates/`, `widget-board/`, `guards/`, `presets/`, `reverse/`, model optimizations).
 - `src/host/infra/`: shared host infrastructure (`storage/`, `network/`, `hub/`).
 - `src/host/common/`: shared kernel — account pool, catalog snapshots, context-overflow / image-budget helpers, and 3-language (`zh` / `en` / `ru`) host i18n runtime.

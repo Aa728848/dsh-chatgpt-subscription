@@ -30,6 +30,7 @@ import { NS_WORKBUDDY } from '../providers/workbuddy/locales.ts'
 import { NS_QIANWEN } from '../providers/qianwen-token-plan/locales.ts'
 import { NS_RELAYONE } from '../providers/relayone/locales.ts'
 import { NS_CLAUDE_API } from '../providers/claude-api/locales.ts'
+import { NS_CHATGPT_API } from '../providers/chatgpt-api/locales.ts'
 import { NS_AWS_QUICK } from '../providers/aws-quick/locales.ts'
 import { NS_COMPACT_AFTER_TURN } from '../features/compact-after-turn/locales.ts'
 import { NS_SESSION_QUOTA } from '../features/session-quota/locales.ts'
@@ -65,6 +66,7 @@ import { dictionary as workbuddy } from './workbuddy.ts'
 import { dictionary as qianwen } from './qianwen-token-plan.ts'
 import { dictionary as relayOne } from './relayone.ts'
 import { dictionary as claudeApi } from './claude-api.ts'
+import { dictionary as chatgptApi } from './chatgpt-api.ts'
 import { dictionary as awsQuick } from './aws-quick.ts'
 import { dictionary as compactAfterTurn } from './compact-after-turn.ts'
 import { dictionary as sessionQuota } from './session-quota.ts'
@@ -137,6 +139,7 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_QIANWEN, qianwen],
     [NS_RELAYONE, relayOne],
     [NS_CLAUDE_API, claudeApi],
+    [NS_CHATGPT_API, chatgptApi],
     [NS_AWS_QUICK, awsQuick],
     [NS_COMPACT_AFTER_TURN, compactAfterTurn],
     [NS_SESSION_QUOTA, sessionQuota],

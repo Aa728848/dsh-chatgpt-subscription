@@ -38,6 +38,7 @@
 28. [OpenCode Zen：`opencode-zen`](#28-opencode-zenopencode-zen)
 29. [Grok：`grok`](#29-grokgrok)
 30. [Sub2API：`sub2api`](#30-sub2apisub2api)
+31. [ChatGPT API：`chatgpt-api`](#31-chatgpt-apichatgpt-api)
 
 ---
 
@@ -72,6 +73,7 @@
 | `tencent-tokenhub` | 腾讯 TokenHub（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-tp-`；额度可选账号 SecretId/SecretKey | 随包双站模型表（中国 / 全球） | `/tencent-tokenhub/api` |
 | `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
 | `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
+| `chatgpt-api` | ChatGPT API | OpenAI Responses | 加密账号池；每账号独立 API Key + Base URL，主备/轮询/粘性调度 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | `/chatgpt-api/api` |
 | `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.6/4.5 | `/grok/api` |
 | `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（按账号协议选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 
@@ -456,6 +458,17 @@
 - **界面**：账号池复用共享卡片和 Kimi 额度壳，包含 API Key 表单、账号操作、三窗额度、模型勾选、默认思考档位、上下文覆盖与 Composer 胶囊。五线谱静止，OPENCODE 字母在账号卡悬停或额度条聚焦时按 80ms 间隔逐字上升；按钮为账号卡同款 14px 圆角，额度条保留 Kimi 原始圆角。中英俄三语与官方 OpenCode favicon 均已注册。
 - **路由**：`GET status|settings|models` · `POST accounts|accounts/action|settings|models/refresh|quota/refresh|connection/test`；所有写操作执行 Origin + Host 同源校验。
 - **验证边界**：真实 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 已验证文本、工具、续轮、会话头和三窗额度；未验证缓存命中率、Go Teams 套餐名和 `dispatch` 行为基准。详见 [线路设计与证据](opencode-go-line-plan.md)。
+
+## 31. ChatGPT API：`chatgpt-api`
+
+- **鉴权与端点**：账号池内每个账号独立保存 OpenAI API Key 与 Base URL；默认 `https://api.openai.com`，请求统一走 `/v1/responses`，只发送 Bearer 鉴权，不携带 ChatGPT 订阅的账号头、beta 头或 turn-state。凭据走 Windows DPAPI / macOS Keychain / Linux Secret Service，支持主备、轮询与粘性轮换；401/403 标记该账号失效，408/429/5xx 冷却后换号，400 不跨账号重试。
+- **模型目录**：当前账号的 `GET /v1/models` 决定可用模型；已知 id 继承随包能力表，未知 id 用保守默认值（128K 上下文、16K 输出），用户可在设置页覆盖上下文窗口。快照按 Key+端点指纹隔离，冷启动先读本地快照，网络刷新在后台进行；随包兜底表不被用户白名单过滤，显式空选仍表示全部关闭。
+- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
+- **缓存对齐**：GPT-6.2+ 的可复用指令放在输入首条 `developer` 消息，避免顶层 `instructions` 按未缓存输入计费；GPT-5.6+ 使用 `prompt_cache_options.ttl`（30 分钟 / 12 小时），文档列出的旧模型可显式使用 `prompt_cache_retention: '24h'`；旧模型才发送 `prompt_cache_key`。同一 DSH 会话优先复用上次账号，映射持久化到本机 `storages/chatgpt-api-affinity.json`（只保存会话哈希与账号 id），只有该账号冷却或鉴权失败才换号。设置页可切换保留策略，并用 Responses `usage` 显示缓存读取、写入、可计量请求与读取命中率；没有缓存明细的请求显示为未计量，不伪造 0%。
+- **服务端压缩**：默认开启。请求带 `context_management: [{ type: 'compaction', compact_threshold: 窗口的 90% }]`，响应中的加密 `compaction` 项随输出项保存并在下一轮历史最前回放；只回放本线路 provider 标记的项。端点以 400 明确拒绝该字段时，同一次调用内去掉字段重试并把拒绝结果记忆到进程结束。
+- **不做**：额度/余额显示、输入框徽章、媒体生成工具、Chat Completions 自动回退、订阅端点。
+- **路由**：`GET status`、`POST settings`、`POST accounts`、`POST test`、`POST catalog/refresh`；写操作全部执行 Origin + Host 同源校验。
+- **验证边界**：离线测试覆盖请求体、压缩项回放、压缩拒绝降级、账号切换、目录 codec 与设置页；当前工作区没有真实 OpenAI API Key，未做外网生成调用，真实服务端压缩、优先服务层额度和各模型实际上限需实机确认。详见 [线路设计与证据](chatgpt-api-line-plan.md)。
 
 ## 21. GitHub Copilot（订阅）：`copilot`
 

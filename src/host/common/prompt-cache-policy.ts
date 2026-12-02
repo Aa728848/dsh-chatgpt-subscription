@@ -155,6 +155,12 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   sub2api: policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
+  // OpenAI API caches prefixes automatically. GPT-5.6+ exposes prompt_cache_options.ttl;
+  // older models can use prompt_cache_retention. The adapter pins a session to its last
+  // account so a failover does not silently discard that account's cache.
+  'chatgpt-api': policy({
+    ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
+  }),
 })
 
 const OVERRIDE_KEYS = new Set([

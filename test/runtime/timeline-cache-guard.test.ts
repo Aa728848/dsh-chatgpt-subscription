@@ -129,6 +129,7 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'opencode-zen',
       'grok',
       'sub2api',
+      'chatgpt-api',
     ])
   })
 })

@@ -61,6 +61,7 @@ export const DIAGNOSTIC_PROVIDERS = [
   'opencode-zen',
   'grok',
   'sub2api',
+  'chatgpt-api',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

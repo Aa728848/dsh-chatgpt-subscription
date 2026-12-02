@@ -88,6 +88,9 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   // only from the same provider/model. Rewriting an earlier tool result would
   // invalidate the cached prefix from that point and drop the reasoning cache.
   'qoder',
+  // ChatGPT API replays encrypted reasoning and compaction items; rewriting an earlier
+  // tool result invalidates the cached and compacted prefix from that point.
+  'chatgpt-api',
 ])
 
 // ── 配置 ───────────────────────────────────────────────────────────────────

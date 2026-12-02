@@ -19,6 +19,7 @@
 | ChatGPT / Codex | `codex-chatgpt` | 浏览器登录 / 设备码 / 导入 Codex CLI、CPA / sub2api 文件 |
 | Claude 订阅 | `claude-subscription` | 浏览器授权 / 导入 Claude Code |
 | Claude API | `claude-api` | API Key |
+| ChatGPT API | `chatgpt-api` | API Key（可自定义 Base URL；原生 Responses、服务端压缩、推理强度/摘要与输出详略） |
 | Kimi Code | `kimi-code` | 设备码授权 / API Key |
 | MiniMax Code | `minimax-code` | 设备码授权 / 复用桌面端登录 |
 | GLM Coding Plan | `glm-coding-plan` | 浏览器授权 / 导入 ZCode |

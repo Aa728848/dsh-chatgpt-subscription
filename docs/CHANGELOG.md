@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **[chatgpt-api] 新增独立 ChatGPT API 线路**：账号池内每个账号独立保存 OpenAI API Key 与 Base URL，走原生 `/v1/responses`；模型目录来自实时 `/v1/models` 并按账号与端点隔离快照。请求支持推理强度/摘要、输出详略、工具调用、图片输入、优先服务层、稳定缓存键与 `context_management` 服务端压缩；加密压缩项与推理项只在同一线路内跨轮回放，端点拒绝压缩时自动去掉该字段重试并记住结果。设置页、三语文案、共享模型清单/上下文窗口/账号池与代理组件均已接入。
+- **[chatgpt-api] 缓存对齐**：GPT-6.2+ 将可复用指令移入输入首条 `developer` 消息，避免顶层 `instructions` 按未缓存输入计费；GPT-5.6+ 接入 `prompt_cache_options.ttl`（30 分钟 / 12 小时），文档列出的旧模型接入 `prompt_cache_retention: '24h'`；旧模型才发送 `prompt_cache_key`。同一会话优先复用上次账号，并把映射持久化到本机，减少重启或轮换导致的缓存落空。
+- **[chatgpt-api] GPT-6.2 接入最高推理档 `max`**：共享模型目录本来已有 `max`，但本线路契约只到 `xhigh`，设置页和请求映射会把最高档过滤掉；现在 GPT-6.2 Astra/Sol 可选择并发送 `max`，同时不把这两款不支持的 `none` 塞回目录。
+- **[chatgpt-api] 缓存命中率卡片**：设置页按 Responses `usage.input_tokens_details.cached_tokens` / `cache_write_tokens` 展示读取命中率、读写 token、请求数与可计量请求；没有缓存明细的请求不进入分母，也不显示为 0%。
+- **[chatgpt-api] 验证边界**：离线 mock 覆盖请求体、压缩回放、压缩拒绝降级、401/429 换号与设置页；当前工作区没有真实 OpenAI API Key，未做外网生成调用，真实服务端压缩与优先服务层额度需实机确认。
+
 ## 1.1.1 - 2026-12-02
 
 - **[antigravity-acp] 修复回合内压缩后模型回「本轮没有用户请求」**（#155）：压缩摘要此前在重建会话上下文时被当作无关的合成内容丢弃，模型只看到系统提示；现在压缩摘要会重新作为当前任务送达，压缩后可继续原任务。

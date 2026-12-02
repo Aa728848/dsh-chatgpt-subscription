@@ -399,6 +399,14 @@ import { ClaudeApiClientVersionResolver } from './host/providers/claude-api/clie
 import { ClaudeApiCompactionStore } from './host/providers/claude-api/compaction-store.ts'
 import { claudeApiModelOptions } from './host/providers/claude-api/model-catalog.ts'
 import { PROVIDER_ID as CLAUDE_API_PROVIDER_ID, PROVIDER_NAME as CLAUDE_API_PROVIDER_NAME } from './host/providers/claude-api/types.ts'
+import { ChatGptApiAdapter } from './host/providers/chatgpt-api/adapter.ts'
+import { ChatGptApiAccountPool } from './host/providers/chatgpt-api/account-pool.ts'
+import { registerChatGptApiRoutes, warmChatGptApiCatalogOnStartup } from './host/providers/chatgpt-api/routes.ts'
+import { ChatGptApiSettingsStore } from './host/providers/chatgpt-api/token-store.ts'
+import { ChatGptApiCatalogManager } from './host/providers/chatgpt-api/catalog-manager.ts'
+import { ChatGptApiCacheStats } from './host/providers/chatgpt-api/cache-stats.ts'
+import { chatGptApiModelOptions } from './host/providers/chatgpt-api/model-catalog.ts'
+import { PROVIDER_ID as CHATGPT_API_PROVIDER_ID, PROVIDER_NAME as CHATGPT_API_PROVIDER_NAME } from './host/providers/chatgpt-api/types.ts'
 
 interface Volatile<T> {
   get(): T
@@ -2066,6 +2074,30 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void warmClaudeApiCatalogOnStartup(claudeApiCatalog).catch(() => undefined)
 
+    // ChatGPT API: pooled OpenAI keys with independent endpoints and native Responses.
+    const chatgptApiSettings = new ChatGptApiSettingsStore()
+    const chatgptApiPool = new ChatGptApiAccountPool()
+    const chatgptApiCacheStats = new ChatGptApiCacheStats()
+    const chatgptApiCatalog = new ChatGptApiCatalogManager(chatgptApiPool, chatgptApiSettings, {
+      fetchFn: proxyFetchFor(CHATGPT_API_PROVIDER_ID),
+      onChanged: () => ctx.emit?.('llm/adapters-updated'),
+    })
+    const chatgptApiAdapter = new ChatGptApiAdapter(chatgptApiPool, chatgptApiSettings, chatgptApiCatalog, {
+      fetchFn: modelFetch[CHATGPT_API_PROVIDER_ID],
+      attachments: ctx.attachments,
+      cacheStats: chatgptApiCacheStats,
+    })
+    const chatgptApiClaim = claimProviderRoute(ctx, {
+      providerId: CHATGPT_API_PROVIDER_ID, label: CHATGPT_API_PROVIDER_NAME, adapter: chatgptApiAdapter,
+    })
+    const disposeChatGptApiRoutes = registerChatGptApiRoutes(ctx, chatgptApiPool, chatgptApiSettings, chatgptApiCatalog, {
+      serving: () => chatgptApiClaim.serving(),
+      conflict: () => chatgptApiClaim.conflict(),
+      fetchFn: proxyFetchFor(CHATGPT_API_PROVIDER_ID),
+      cacheStats: chatgptApiCacheStats,
+    })
+    void warmChatGptApiCatalogOnStartup(chatgptApiCatalog).catch(() => undefined)
+
     // AWS Quick: one official outpost and one account. No pool and no invented quota.
     const awsQuickSettings = new AwsQuickSettingsStore()
     const awsQuickOutpost = new AwsQuickOutpost(awsQuickSettings)
@@ -2984,6 +3016,34 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           return { ...planLineSummary(current, credentials, openCodeZenModelOptions(zenCatalog.entriesNow(), current), OPENCODE_ZEN_MODEL_CATALOG.length), authenticated: true }
         },
       },
+      {
+        id: 'chatgpt-api', providerId: CHATGPT_API_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, data] = await Promise.all([chatgptApiSettings.read(), chatgptApiPool.read().catch(() => null)])
+          const accounts = data?.accounts ?? []
+          if (accounts.length === 0) {
+            return {
+              enabled: current.enabled, accountCount: 0, authenticated: false,
+              enabledModelCount: null, totalModelCount: null,
+            }
+          }
+          await chatgptApiCatalog.warm()
+          const snapshot = chatgptApiCatalog.snapshot()
+          const models = chatGptApiModelOptions(snapshot.entries, current, snapshot.live)
+          const enabledModels = models.filter(model => model.enabled)
+          const summaries = data === null ? [] : chatgptApiPool.summariesOf(data)
+          const accountHint = accountHintOf(summaries)
+          return {
+            enabled: current.enabled,
+            accountCount: accounts.length,
+            authenticated: routable(summaries),
+            ...(accountHint ? { accountHint } : {}),
+            enabledModelCount: enabledModels.length,
+            totalModelCount: catalogTotal(models.length),
+            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
+          }
+        },
+      },
     ]
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
     // 概览页右端的「检测更新 / 更新插件」。注册在这里而不是 routes.ts：它不属于任何
@@ -3153,6 +3213,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       disposeClaudeApiRoutes()
       claudeApiClaim.dispose()
       stopClaudeApiVersion()
+      disposeChatGptApiRoutes()
+      chatgptApiClaim.dispose()
       disposeAwsQuickRoutes()
       awsQuickClaim.dispose()
       void awsQuickAdapter.dispose().catch(() => undefined)
@@ -4134,6 +4196,12 @@ export { ClaudeApiCatalogManager } from './host/providers/claude-api/catalog-man
 export { ClaudeApiClientVersionResolver } from './host/providers/claude-api/client-version.ts'
 export { ClaudeApiCompactionStore } from './host/providers/claude-api/compaction-store.ts'
 export * from './shared/claude-api-contracts.ts'
+export { ChatGptApiAdapter } from './host/providers/chatgpt-api/adapter.ts'
+export { ChatGptApiAccountPool, chatGptApiPoolPath, parseChatGptApiPoolData } from './host/providers/chatgpt-api/account-pool.ts'
+export { registerChatGptApiRoutes, getChatGptApiWebStatus, warmChatGptApiCatalogOnStartup } from './host/providers/chatgpt-api/routes.ts'
+export { ChatGptApiSettingsStore } from './host/providers/chatgpt-api/token-store.ts'
+export { ChatGptApiCatalogManager } from './host/providers/chatgpt-api/catalog-manager.ts'
+export * from './shared/chatgpt-api-contracts.ts'
 export { OpenCodeGoAdapter } from './host/providers/opencode-go/adapter.ts'
 export { OpenCodeGoAccountPool, parseOpenCodeGoPoolData } from './host/providers/opencode-go/account-pool.ts'
 export { OpenCodeGoCatalogManager } from './host/providers/opencode-go/model-catalog.ts'

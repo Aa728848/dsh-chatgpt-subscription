@@ -35,6 +35,7 @@ export const DEFAULT_PTC_SDK_CACHE_PROVIDERS: readonly string[] = Object.freeze(
   'opencode-zen',
   'grok',
   'sub2api',
+  'chatgpt-api',
 ])
 
 /** PTC 生成的 SDK 段名。 */
