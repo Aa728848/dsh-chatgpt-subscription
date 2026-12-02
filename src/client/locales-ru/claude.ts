@@ -101,7 +101,7 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   autoCompactSubagents: 'Автоматически сжимать субагентов после завершения',
   autoCompactSubagentsHint: 'Включено по умолчанию; сжимает только контекст субагента, ошибка не влияет на результат.',
   autoCompactAfterTasks: 'Сжатие после завершения всех задач',
-  autoCompactAfterTasksHint: 'Выключено по умолчанию; сжимает только основной диалог, только на часовом кеше, ниже порога сжатия пропускается.',
+  autoCompactAfterTasksHint: 'Требует включённого «Сжать после этого хода»; ждёт завершения всех задач, затем сжимает и выключается. Только на часовом кеше и при достижении порога.',
   effortLow: 'Низкий (low)',
   effortMedium: 'Средний (medium)',
   effortHigh: 'Высокий (high)',

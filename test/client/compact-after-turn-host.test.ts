@@ -10,6 +10,7 @@ import {
   type CompactAfterTurnAgent,
 } from '../../src/host/runtime/compact-after-turn/index.ts'
 import { COMPACT_AFTER_TURN_PATH } from '../../src/shared/compact-after-turn.ts'
+import type { ArmedTaskFacts } from '../../src/host/runtime/compaction-gate.ts'
 
 const SESSION = { id: 's1' }
 const AGENT = { session: SESSION }
@@ -27,8 +28,31 @@ function setup(compactNow: CompactNow | null = vi.fn(async () => ({ id: 'c1' }))
     defer: (task) => { tasks.push(task) },
   })
   const flush = async () => {
-    for (const task of tasks.splice(0)) task()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    for (let round = 0; round < 4; round += 1) {
+      for (const task of tasks.splice(0)) task()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }
+  return { controller, compactNow, flush }
+}
+
+/** An armed main session whose line policy controls whether tasks defer it. */
+function setupWithPolicy(
+  policy: () => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined,
+  compactNow: CompactNow = vi.fn(async () => ({ id: 'c1' })),
+) {
+  const tasks: Array<() => void> = []
+  const controller = new CompactAfterTurnController({
+    compactor: () => compactNow,
+    taskPolicy: policy,
+    now: () => 1000,
+    defer: (task) => { tasks.push(task) },
+  })
+  const flush = async () => {
+    for (let round = 0; round < 4; round += 1) {
+      for (const task of tasks.splice(0)) task()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
   }
   return { controller, compactNow, flush }
 }
@@ -50,6 +74,122 @@ describe('CompactAfterTurnController', () => {
     controller.onStatus(AGENT, 'idle')
     await flush()
     expect(compactNow).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the one-shot behavior when the line switch is off', async () => {
+    const facts: ArmedTaskFacts = { enabled: false, pendingWork: true, eligible: true }
+    const { controller, compactNow, flush } = setupWithPolicy(() => facts)
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1').phase).toBe('off')
+  })
+
+  it('holds an armed switch while tasks run, then compacts when the batch drains', async () => {
+    let facts: ArmedTaskFacts = { enabled: true, pendingWork: true, eligible: true }
+    const { controller, compactNow, flush } = setupWithPolicy(() => facts)
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    expect(controller.state('s1').phase).toBe('armed')
+
+    facts = { enabled: true, pendingWork: false, eligible: true }
+    controller.requestTaskComplete('s1')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
+  })
+
+  it('does not arm or compact from the line switch alone', async () => {
+    const { controller, compactNow, flush } = setupWithPolicy(() => ({ enabled: true, pendingWork: false, eligible: true }))
+    controller.onStatus(AGENT, 'idle')
+    controller.requestTaskComplete('s1')
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    expect(controller.state('s1').phase).toBe('off')
+  })
+
+  it('does not let a drained batch replace the missing turn end', async () => {
+    const { controller, compactNow, flush } = setupWithPolicy(() => ({ enabled: true, pendingWork: false, eligible: true }))
+    controller.setArmed('s1', true)
+    controller.onStatus(AGENT, 'idle')
+    controller.requestTaskComplete('s1')
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    expect(controller.state('s1').phase).toBe('armed')
+
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1').phase).toBe('off')
+  })
+
+  it('cancels an in-flight policy read when the user disarms', async () => {
+    let resolvePolicy!: (facts: ArmedTaskFacts) => void
+    const policy = vi.fn(() => new Promise<ArmedTaskFacts>((resolve) => { resolvePolicy = resolve }))
+    const { controller, compactNow, flush } = setupWithPolicy(policy)
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    controller.setArmed('s1', false)
+    resolvePolicy({ enabled: true, pendingWork: false, eligible: true })
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    expect(controller.state('s1').phase).toBe('off')
+  })
+
+  it('closes the armed switch without compacting when the context is below the threshold', async () => {
+    const { controller, compactNow, flush } = setupWithPolicy(() => ({ enabled: true, pendingWork: false, eligible: false }))
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    expect(controller.state('s1').phase).toBe('off')
+  })
+
+  it('queues a drained batch until a busy held session goes idle', async () => {
+    let facts: ArmedTaskFacts = { enabled: true, pendingWork: true, eligible: true }
+    const { controller, compactNow, flush } = setupWithPolicy(() => facts)
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(controller.state('s1').phase).toBe('armed')
+
+    controller.onStatus(AGENT, 'running')
+    facts = { enabled: true, pendingWork: false, eligible: true }
+    controller.requestTaskComplete('s1')
+    await flush()
+    expect(compactNow).not.toHaveBeenCalled()
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1').phase).toBe('off')
+  })
+
+  it('picks up a batch that drains while the policy check is in flight', async () => {
+    let resolvePolicy!: (facts: ArmedTaskFacts) => void
+    const policy = vi.fn(() => new Promise<ArmedTaskFacts>((resolve) => { resolvePolicy = resolve }))
+    const { controller, compactNow, flush } = setupWithPolicy(policy)
+    controller.setArmed('s1', true)
+    controller.observe(SESSION, turnEnd('completed'))
+    controller.onStatus(AGENT, 'idle')
+    await flush()
+    expect(controller.state('s1').phase).toBe('armed')
+
+    controller.requestTaskComplete('s1')
+    resolvePolicy({ enabled: true, pendingWork: false, eligible: true })
+    await flush()
+    await flush()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(controller.state('s1').phase).toBe('off')
   })
 
   it('waits for a turn to end when armed while already idle', async () => {
