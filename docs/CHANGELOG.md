@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[antigravity-acp] 兼容 agy 1.5.20 缺少 `toolCall.name` 的权限请求**：权限与原生工具分类不再只看 `name`，依次检查 `name`、`title`、`_meta`、`rawInput.ServerName`；空名字按桥工具处理，避免桥调用被 `nativeToolPolicy: cancel` 误拒。原生工具的 `rawInput` 里仅出现 `dsh-bridge` 字样不会误判。
 - **[qoder] 排队可见与模式开关**：`queueCount=0` 但上游确认排队时，现有输入框胶囊显示「排队中」；`DSH_QODER_QUEUE_MODE=fast` 立即失败，默认 `wait` 按预算等待；`DSH_QODER_QUEUE_BUDGET_MS` 可把服务级预算调到最多 10 分钟。
 - **[qoder] 按模型区域偏好选号**：当前模型只在一个区域存在时，先把该区域账号排到前面；两区都有或目录没有这个 id 时保持亲和/轮转顺序，不做硬过滤。
 - **[qoder] 每账号生成请求守卫**：生成路径按账号串行（默认并发 1、最小间隔 400ms、等待 30 秒 fail-open），占用持续到响应体关闭；目录/额度等旁路请求不排队。对照 qoder2api-hub 的本地整形语义，减少自己制造的上游并发。

@@ -65,7 +65,7 @@ process.stdin.on('data', (chunk) => {
  * The answer is echoed back as an agent message chunk because that is the only
  * channel this test can read without reaching into the child's stderr.
  */
-const permissionServer = (toolName: string): string => `
+const permissionServer = (toolName: string, extraFields = '', includeName = true): string => `
 let buffer = ''
 process.stdin.setEncoding('utf8')
 const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n')
@@ -90,7 +90,7 @@ process.stdin.on('data', (chunk) => {
         jsonrpc: '2.0', id: 900, method: 'session/request_permission',
         params: {
           sessionId: 's1',
-          toolCall: { toolCallId: 'c1', name: toolName },
+          toolCall: { toolCallId: 'c1'${includeName ? ', name: ' + JSON.stringify(toolName) : ''}${extraFields} },
           options: [
             { optionId: 'allow-1', kind: 'allow_once' },
             { optionId: 'deny-1', kind: 'reject_once' },
@@ -216,6 +216,48 @@ describe('permission requests', () => {
         .map((chunk) => chunk.text)
         .join(''))
       expect(text).toContain('PERMISSION=selected:allow-1')
+    } finally {
+      await h.adapter.dispose()
+      h.dispose()
+    }
+  })
+
+  it('agy 1.5.20 缺 name：从 title 认出桥工具并放行', async () => {
+    const h = harness(permissionServer('', ", title: 'dsh-bridge: read_file'", false))
+    try {
+      const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
+        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+        .map((chunk) => chunk.text)
+        .join(''))
+      expect(text).toContain('PERMISSION=selected:allow-1')
+    } finally {
+      await h.adapter.dispose()
+      h.dispose()
+    }
+  })
+
+  it('agy 1.5.20 缺 name：从 rawInput.ServerName 认出桥工具并放行', async () => {
+    const h = harness(permissionServer('', ", rawInput: { ServerName: 'dsh-bridge', ToolName: 'read_file' }", false))
+    try {
+      const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
+        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+        .map((chunk) => chunk.text)
+        .join(''))
+      expect(text).toContain('PERMISSION=selected:allow-1')
+    } finally {
+      await h.adapter.dispose()
+      h.dispose()
+    }
+  })
+
+  it('native 工具的 rawInput 里出现 dsh-bridge 字样仍按原生工具处理', async () => {
+    const h = harness(permissionServer('run_command', ", rawInput: { CommandLine: 'echo dsh-bridge' }"))
+    try {
+      const text = await collect(h.adapter.stream(REQUEST as never)).then((chunks) => chunks
+        .filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+        .map((chunk) => chunk.text)
+        .join(''))
+      expect(text).toContain('PERMISSION=selected:deny-1')
     } finally {
       await h.adapter.dispose()
       h.dispose()

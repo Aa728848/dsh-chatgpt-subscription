@@ -951,12 +951,13 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       options.find((option) => option.kind === 'reject_once')?.optionId
         ?? options.find((option) => option.kind === 'reject_always')?.optionId
     const toolCall = asRecord(params.toolCall)
-    const name = typeof toolCall?.name === 'string' ? toolCall.name : ''
-    // A bridge call is a DSH tool call wearing an MCP name: the harness applies its
-    // own permission preset to it after the bridge hands it over, so answering
-    // "cancelled" here would refuse the route instead of governing it. The name is
-    // what decides; a request that does not name its tool keeps the strict answer.
-    if (name.startsWith(`mcp_${BRIDGE_SERVER_NAME}_`)) return answer()
+    // A bridge call is a DSH tool call wearing an MCP identity: the harness applies
+    // its own permission preset after the bridge hands it over, so answering
+    // "cancelled" here would refuse the route instead of governing it. Antigravity
+    // 1.5.20 stopped sending `name` on permission requests; title/_meta/rawInput
+    // still identify the bridge, and a nameless request must not fall through to
+    // `nativeToolPolicy` (that was the issue #153 failure).
+    if (isBridgeToolCall(toolCall)) return answer()
     const settings = await this.options.settings.read()
     if (settings.nativeToolPolicy === 'cancel') return deny()
     return settings.permissionPolicy === 'allow' ? answer() : deny()
@@ -1552,9 +1553,38 @@ function assertNoSamplingControls(options: GenerateOptions): void {
  * @param update - One `session/update` payload.
  * @returns The call's id and name when it is a native call; undefined for the bridge.
  */
+/**
+ * 1.5.20 起权限请求不再带 `name`；桥身份可能落在 `title`、`_meta` 或
+ * `rawInput.ServerName`。任何一处命中 `dsh-bridge` 都按桥处理；空名字也按桥处理，
+ * 因为把它倒向 nativeToolPolicy 会再次触发 #153。
+ */
+function mentionsBridge(value: unknown): boolean {
+  if (typeof value === 'string') return /dsh[-_]bridge/i.test(value)
+  if (Array.isArray(value)) return value.some(mentionsBridge)
+  if (typeof value !== 'object' || value === null) return false
+  return Object.values(value as Record<string, unknown>).some(mentionsBridge)
+}
+
+function rawInputNamesBridgeServer(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(rawInputNamesBridgeServer)
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  for (const key of ['ServerName', 'serverName', 'server_name', 'mcpServerName', 'mcp_server_name']) {
+    if (mentionsBridge(record[key])) return true
+  }
+  return Object.values(record).some(rawInputNamesBridgeServer)
+}
+
+function isBridgeToolCall(record: Record<string, unknown> | undefined): boolean {
+  if (record === undefined) return false
+  const name = typeof record.name === 'string' ? record.name : ''
+  if (name.startsWith(`mcp_${BRIDGE_SERVER_NAME}_`) || name === 'call_mcp_tool' || name === '') return true
+  return mentionsBridge(record.title) || mentionsBridge(record._meta) || rawInputNamesBridgeServer(record.rawInput)
+}
+
 function readNativeToolCall(update: Record<string, unknown>): { callId: string; name: string } | undefined {
+  if (isBridgeToolCall(update)) return undefined
   const name = typeof update.name === 'string' ? update.name : ''
-  if (name === '' || name.startsWith(`mcp_${BRIDGE_SERVER_NAME}_`)) return undefined
   const callId = typeof update.toolCallId === 'string' ? update.toolCallId : ''
   return { callId, name }
 }
