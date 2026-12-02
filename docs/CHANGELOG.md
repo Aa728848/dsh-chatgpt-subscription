@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[qoder] 模型行展示上游倍率与错峰活动**：从目录的 `price_factor` / `original_price_factor` / `promotion` 读取信息，追加到现有模型 hint（`倍率 ×0.2`、`错峰 4 折（22:00–08:00）`；`0` 显示为免费）。没有新增一套 UI，沿用模型清单现有的一行描述。
 - **[qoder] 缓存亲和与逐请求诊断**：同一会话优先回到上一轮账号，避免多账号轮换把前缀缓存整段换掉；缓存卡片新增最近请求明细（模型、账号/会话短哈希、system/tools 哈希、本轮命中），低命中时可直接区分换号、换模型和前缀头变化。
 - **[advisor] 延长顾问时限**：普通 `consult_advisor` 与 Code Run 里的 `tools.consult_advisor` 的请求预算从 5 分钟提高到 9 分钟，工具/Code Run 外层时限提高到 10 分钟（PTC 上限）。Code Run 的检测不再要求 `tools.` 前缀，解构或方括号调用也能自动延长。
 - **[qoder] 中和品牌身份句，绕过 p1 硬拒绝**：上游会把 `You are <Brand>,` / `powered by <Brand>.` 判成第三方客户端，返回 `10605 / queueType:p1 / queueCount:0` 的排队假象；DSH 的 `You are an AI agent powered by DeepSeek Harness.` 正好命中。现在出站前在品牌名后的逗号/句号前插一个空格，语义不变且幂等，自家 Qoder 身份句豁免。完整 33K 系统提示 + 5 工具实测从持续排队变为直接 200 出字。另保留 1.1.74 身份头、32K 输出上限和同账号 90 秒有限等待。

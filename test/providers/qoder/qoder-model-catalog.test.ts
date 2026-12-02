@@ -21,6 +21,7 @@ import {
   catalogModelOptions,
   contextWindowFromRecord,
   convergeQoderEnabledModelIds,
+  entryFromQoderRecord,
   parseQoderModelListing,
   parsePersistedQoderModelEntries,
   persistedQoderModelRecord,
@@ -84,6 +85,29 @@ describe('parseQoderModelListing', () => {
       chat: [{ key: 'qmodel', display_name: 'Qwen3.7 Plus', enable: true }],
     }, 'cn')
     expect(entries[0]).toMatchObject({ id: 'Qwen3.7Plus', name: 'Qwen3.7 Plus', upstreamKey: 'qmodel', regions: ['cn'] })
+  })
+
+  it('目录倍率与错峰活动来自上游字段，0 显示为免费', () => {
+    const entry = entryFromQoderRecord({
+      key: 'qmodel_38max',
+      display_name: 'Qwen3.8-Max',
+      enable: true,
+      price_factor: 0.2,
+      original_price_factor: 0.5,
+      promotion: {
+        active: true,
+        discount_factor: 0.4,
+        before_promotion_price_factor: 0.5,
+        window_start: '22:00',
+        window_end: '08:00',
+      },
+    }, 'global')
+    expect(entry?.hint).toContain('倍率 ×0.2')
+    expect(entry?.hint).toContain('错峰 4 折')
+    expect(entry?.hint).toContain('22:00–08:00')
+
+    const free = entryFromQoderRecord({ key: 'qfmodel', display_name: 'Qwen-Flash', enable: true, price_factor: 0 }, 'global')
+    expect(free?.hint).toContain('免费')
   })
 
   it('context_config 缺省时走区域兜底（global 1M / cn 200K），绝不读 max_input_tokens 那个陈旧地板', () => {

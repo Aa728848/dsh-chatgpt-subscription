@@ -64,6 +64,21 @@ export interface QoderModelEntry {
   defaultMaxTokens: number
   /** 上游描述；没有逐字来源时为 null（不编文案）。 */
   description: string | null
+  /** 目录 `price_factor`；0 是免费而不是缺失。 */
+  priceFactor?: number
+  /** 活动前倍率（`original_price_factor` / `before_promotion_price_factor`）。 */
+  originalPriceFactor?: number
+  /** 错峰活动；字段缺失时整段不出现。 */
+  promotion?: QoderModelPromotion
+}
+
+/** 目录 `promotion` 字段中本卡片会展示的部分。 */
+export interface QoderModelPromotion {
+  active?: boolean
+  discountFactor?: number
+  beforePromotionPriceFactor?: number
+  windowStart?: string
+  windowEnd?: string
 }
 
 /** 一行能力去掉 `hint` 的样子：hint 由 {@link withHint} 从其余字段生成，不手写。 */
@@ -102,6 +117,10 @@ export interface QoderUpstreamModelRecord {
   thinking_config?: unknown
   source?: unknown
   description?: unknown
+  price_factor?: unknown
+  original_price_factor?: unknown
+  before_promotion_price_factor?: unknown
+  promotion?: unknown
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -110,6 +129,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function promotionOf(value: unknown): QoderModelPromotion | undefined {
+  if (!isRecord(value)) return undefined
+  const promotion: QoderModelPromotion = {
+    ...(value.active === true ? { active: true } : {}),
+    ...(nonNegativeNumber(value.discount_factor) === undefined ? {} : { discountFactor: nonNegativeNumber(value.discount_factor) }),
+    ...(nonNegativeNumber(value.before_promotion_price_factor) === undefined
+      ? {}
+      : { beforePromotionPriceFactor: nonNegativeNumber(value.before_promotion_price_factor) }),
+    ...(nonEmptyString(value.window_start) === undefined ? {} : { windowStart: nonEmptyString(value.window_start) }),
+    ...(nonEmptyString(value.window_end) === undefined ? {} : { windowEnd: nonEmptyString(value.window_end) }),
+  }
+  return Object.keys(promotion).length === 0 ? undefined : promotion
 }
 
 /**
@@ -305,6 +342,14 @@ export function entryFromQoderRecord(
     defaultContextWindow: contextWindowFromRecord(record, region),
     defaultMaxTokens: QODER_MAX_OUTPUT_TOKENS,
     description: nonEmptyString(record.description) ?? null,
+    ...(nonNegativeNumber(record.price_factor) === undefined ? {} : { priceFactor: nonNegativeNumber(record.price_factor) }),
+    ...(nonNegativeNumber(record.original_price_factor) === undefined
+      ? {}
+      : { originalPriceFactor: nonNegativeNumber(record.original_price_factor) }),
+    ...(nonNegativeNumber(record.before_promotion_price_factor) === undefined
+      ? {}
+      : { originalPriceFactor: nonNegativeNumber(record.before_promotion_price_factor) }),
+    ...(promotionOf(record.promotion) === undefined ? {} : { promotion: promotionOf(record.promotion) }),
   }
   return withHint(facts)
 }
@@ -580,8 +625,19 @@ export function describeQoderModel(entry: QoderModelEntry, prefix?: string): str
     ? '无档位字段'
     : '档位 ' + entry.reasoningEfforts.join('/')
   const modality = entry.supportsImages ? '输入 text + image' : '输入仅 text'
+  const price = entry.priceFactor === undefined
+    ? undefined
+    : (entry.priceFactor === 0 ? '免费' : '倍率 ×' + entry.priceFactor)
+  const promotion = entry.promotion?.discountFactor === undefined
+    ? undefined
+    : '错峰 ' + Math.round(entry.promotion.discountFactor * 10) + ' 折'
+      + (entry.promotion.windowStart === undefined || entry.promotion.windowEnd === undefined
+        ? ''
+        : '（' + entry.promotion.windowStart + '–' + entry.promotion.windowEnd + '）')
   const head = prefix === undefined || prefix === '' ? '' : prefix + '：'
-  return head + [thinking, effort, modality, '上下文 ' + entry.defaultContextWindow].join('｜')
+  return head + [thinking, effort, modality, '上下文 ' + entry.defaultContextWindow, price, promotion]
+    .filter((part): part is string => part !== undefined)
+    .join('｜')
 }
 
 // ---------------------------------------------------------------------------
