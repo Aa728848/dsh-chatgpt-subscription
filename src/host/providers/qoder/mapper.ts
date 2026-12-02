@@ -1241,6 +1241,14 @@ const RESOURCE_LIMIT_SUB_CODES: ReadonlySet<string> = new Set([
 export const QODER_ERROR_QUOTA_EXCEEDED = '112'
 
 /**
+ * 上游「每日额度用尽」的业务码（403，`Billing daily count exceeded`）。
+ *
+ * 每日额度会按上游的周期重置；它与 112 一样只影响本次请求，不代表凭据失效。
+ * 归 AUTH 会把仍然有效的登录态误标成「需重新登录」。
+ */
+export const QODER_ERROR_DAILY_QUOTA_EXCEEDED = '110'
+
+/**
  * 一次失败里上游报出来的事实（信封层与 body 层都扫，所以字段在哪一层都不丢）。
  *
  * 这些字段是上游自己的词汇：`queueCount` / `retryAfterSeconds` /
@@ -1589,11 +1597,12 @@ export function qoderQueueExhaustedError(base: LlmError, attempts: number, waite
 /**
  * 上游是不是在说「额度用尽」。
  *
- * 认两种凭据：业务码 112，以及 403 搭配的额度信号（`isQuotaExceeded` / 购买页）。
+ * 认三种凭据：业务码 112 / 110，以及 403 搭配的额度信号（`isQuotaExceeded` / 购买页）。
  * 额度用尽不是「这个账号坏了」，所以它归 QUOTA 而不是 AUTH——它只能等周期重置或加购。
  */
 function isQoderQuotaExhausted(facts: QoderFailureFacts, status: number | undefined): boolean {
   if (facts.codes.includes(QODER_ERROR_QUOTA_EXCEEDED)) return true
+  if (facts.codes.includes(QODER_ERROR_DAILY_QUOTA_EXCEEDED)) return true
   if (status !== undefined && status !== 403) return false
   return facts.quotaExceeded === true || facts.pricingUrl !== undefined
 }

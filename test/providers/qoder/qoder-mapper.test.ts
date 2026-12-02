@@ -426,6 +426,18 @@ describe('classifyQoderFailure', () => {
     expect(failure.message).toContain('https://qoder.com/pricing?client=qoder')
   })
 
+  it('每日额度用尽（403 + code 110）归 QUOTA：账号仍然有效，不能提示重新登录', () => {
+    const failure = classifyQoderFailure(403, JSON.stringify({
+      code: 110,
+      message: 'Billing daily count exceeded',
+    }))
+    expect(failure.code).toBe('QUOTA')
+    expect(failure.message).toContain('额度已用尽')
+    expect(failure.message).toContain('code 110')
+    expect(failure.message).not.toContain('重新登录')
+    expect(failure.message).not.toContain('Sign the account in again')
+  })
+
   it('认不出原因的 403 仍然是 AUTH（保守：凭据被拒是上游最常见的那一种）', () => {
     expect(classifyQoderFailure(403, '{"message":"forbidden"}').code).toBe('AUTH')
   })

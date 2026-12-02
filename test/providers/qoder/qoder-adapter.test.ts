@@ -6,7 +6,7 @@
  * 这是把 cosy.ts 与 mapper.ts 缝在一起的那一层测试：请求侧的签名形状与
  * 响应侧的信封解析在同一拍里被看见。
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QoderAdapter } from '../../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
 import { clearCachedQoderModelCatalog, loadQoderModelCatalog } from '../../../src/host/providers/qoder/client.ts'
@@ -391,7 +391,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(accounts.every((account) => account.authStatus !== 'expired')).toBe(true)
   })
 
-  it('流内首帧信封返回 AUTH / QUOTA 时支持号池自动轮询切换到下一个可用账号', async () => {
+  it('每日额度用尽（403 + code 110）不判账号失效，并自动轮询到下一个可用账号', async () => {
     clearCachedQoderModelCatalog()
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-pool-rotate-'))
     const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
@@ -407,7 +407,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
         return new Response(
           'data:' + JSON.stringify({
             headers: { 'Content-Type': ['application/json'] },
-            body: JSON.stringify({ code: 112, pricingUrl: 'https://qoder.com/pricing' }),
+            body: JSON.stringify({ code: 110, message: 'Billing daily count exceeded' }),
             statusCodeValue: 403,
             statusCode: 'FORBIDDEN',
           }) + '\n',
@@ -437,6 +437,71 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(seenUsers).toEqual(['u-1', 'u-2'])
     const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
     expect(text).toBe('你好，世界')
+    // 每日额度只让这个账号冷却，不能把它标成「需重新登录」。
+    const accounts = await pool.listAccounts()
+    expect(accounts.every((account) => account.authStatus !== 'expired')).toBe(true)
+    expect(accounts.some((account) => account.cooldownReason?.includes('额度已用尽'))).toBe(true)
+  })
+
+  it('只有单个账号时，每日额度用尽也只是冷却，冷却后可继续使用同一账号', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-daily-recovery-'))
+      const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+      await pool.addAccount(credentials())
+      let attempts = 0
+      const fetchFn = (async (input: RequestInfo | URL) => {
+        if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+        attempts += 1
+        if (attempts === 1) {
+          return new Response(JSON.stringify({
+            code: 110,
+            message: 'Billing daily count exceeded',
+          }), { status: 403, headers: { 'content-type': 'application/json' } })
+        }
+        return sseResponse(ANSWER_SSE)
+      }) as unknown as typeof fetch
+      const adapter = new QoderAdapter(
+        new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+        new QoderModelSettingsStore(path.join(dir, 'models.json')),
+        undefined,
+        { accountPool: pool, fetchFn },
+      )
+
+      const prepared = await adapter.prepareCall('qoder', 'Lite')
+      let caught: { code?: string; message?: string } | undefined
+      try {
+        for await (const chunk of prepared.stream({
+          provider: 'qoder',
+          model: 'Lite',
+          messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+        } as never)) void chunk
+      } catch (error) {
+        caught = error as { code?: string; message?: string }
+      }
+      expect(caught?.code).toBe('QUOTA')
+      expect(caught?.message).not.toContain('Sign the account in again')
+      const [account] = await pool.listAccounts()
+      expect(account?.authStatus).toBeUndefined()
+      expect(account?.cooldownUntil).toBeGreaterThan(Date.now())
+
+      // 冷却到点后不需要重新登录：同一个账号再次被选中并成功返回。
+      vi.setSystemTime((account?.cooldownUntil ?? Date.now()) + 1)
+      const retry = await adapter.prepareCall('qoder', 'Lite')
+      const chunks: Array<Record<string, unknown>> = []
+      for await (const chunk of retry.stream({
+        provider: 'qoder',
+        model: 'Lite',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+      } as never)) {
+        chunks.push(chunk as Record<string, unknown>)
+      }
+      const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
+      expect(text).toBe('你好，世界')
+      expect(attempts).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
