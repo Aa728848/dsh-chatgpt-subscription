@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-03
+
+- **[advisor / progress-updates] 顾问反馈进入进展更新**：顾问咨询完成后，反馈会作为一条「顾问反馈」出现在进展面板中，重开对话或刷新页面后仍可从会话日志恢复。反馈正文跟随进展更新的输出语言档位（`auto` 跟随最近一条用户消息），面板标题按界面语言显示。
+
 ## 1.3.1 - 2026-12-03
 
 - **[qoder / deepseek-v41-flash] 修正 Qoder 的 V4.1 Flash 识别**：Qoder 的 DeepSeek-Flash 实际是 DeepSeek-V4.1-Flash-1017，现在会正确启用对应优化与思考示范。
