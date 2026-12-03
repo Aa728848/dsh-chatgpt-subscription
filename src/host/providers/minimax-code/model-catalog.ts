@@ -7,13 +7,12 @@
  * (and 401 when queried with `x-api-key`). Nothing in this package may probe it,
  * at startup or otherwise.
  *
- * The first three entries and every number in them are transcribed verbatim
- * from the model table in `~/.minimax/config.yaml` (brief section 2.3). The
- * fourth (M3.1 Flash) no longer is: MiniMax published the GA model on its own
- * Model Invocation page and dropped the `-Preview` suffix there, so it is
- * transcribed from that page's Supported Models table and measured on this
- * subscription endpoint on 2026-10-19. No value here is inferred from another
- * provider's catalog.
+ * The M2.7 pair and M3 entries are transcribed verbatim from the model table in
+ * `~/.minimax/config.yaml` (brief section 2.3). M3.1 Flash and M4 are
+ * transcribed from MiniMax's published Model Invocation / coding-tool
+ * configuration instead: the GA M3.1 name dropped the `-Preview` suffix, and M4
+ * is the current 3T flagship. No value here is inferred from another provider's
+ * catalog.
  */
 
 import type {
@@ -130,12 +129,12 @@ export interface MinimaxCodeCatalogModel {
 }
 
 /**
- * The four ids the subscription serves today.
+ * The five ids the subscription serves today.
  *
- * `MiniMax-M3` is the durable default: it is the flagship the measured request
- * used, and it is the one model whose wire behaviour is directly attested.
+ * `MiniMax-M3` remains the measured baseline, and `MiniMax-M4` is the current
+ * 3T flagship published for the API, M Plan and MiniMax Code.
  *
- * The fourth id used to be `MiniMax-M3.1-Flash-Preview`. MiniMax published
+ * The M3.1 id used to be `MiniMax-M3.1-Flash-Preview`. MiniMax published
  * `MiniMax-M3.1-Flash` (no suffix) and the preview id was measured answering
  * 200 on the same day, so the catalog carries the GA name only. Anything still
  * naming the preview id in a stored selection, a `provider/model` route string
@@ -282,6 +281,36 @@ export const MINIMAX_CODE_MODELS: readonly MinimaxCodeCatalogModel[] = [
     // preview entry: the docs state a 1M context window, not an output cap or a
     // per-model attachment count, and neither is cheap to re-measure.
     description: 'Flash model with a 1M context window. Thinking is forced on with a selectable effort level. Accepts up to 4 attachments.',
+  },
+  {
+    id: 'MiniMax-M4',
+    name: 'MiniMax M4',
+    // The model reaches 1M. Like M3/M3.1, the shipped default is the 512K
+    // everyday window MiniMax recommends for coding tools; a user who needs the
+    // whole repository in context can raise it through the per-model override.
+    contextWindow: 512_000,
+    optionalContextWindow: 1_000_000,
+    // MiniMax's published Oh My Pi configuration states 131072 (128Ki). The
+    // older M3 entries carry the slightly smaller 128000.
+    maxTokens: 131_072,
+    // The model is presented as a coding flagship, not a replacement for the
+    // multimodal M3 line. Official Codex/Oh My Pi configs declare text + image;
+    // no published configuration advertises video input, so this catalog does
+    // not promise a video block the mapper cannot verify.
+    inputModalities: ['text', 'image'],
+    thinking: 'forced-effort',
+    // MiniMax publishes these five levels and says omitting effort means max.
+    // The null default keeps the wire honest: an unset level sends no
+    // output_config and lets that server-side default stand.
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultReasoningEffort: null,
+    // M4's current docs state neither a per-model attachment count nor a Files
+    // API bound. Leave the fields unknown rather than inherit M3.1's numbers.
+    maxAttachments: null,
+    maxImageBytes: null,
+    maxVideoBytes: null,
+    filesApiDocumented: false,
+    description: '3T-parameter flagship with a 1M-token context window. Thinking is always on with a selectable effort level. Accepts text and image input.',
   },
 ]
 
@@ -444,6 +473,18 @@ export function contextWindowForModel(
 }
 
 /**
+ * The "everything enabled" selections shipped before M4.
+ *
+ * A stored list equal to one of these is still an untouched default, not an
+ * explicit choice to keep the new model out. The current default is handled
+ * separately from the live catalog size.
+ */
+const PREVIOUS_DEFAULT_MODEL_IDS: readonly (readonly string[])[] = [
+  ['MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M3'],
+  ['MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M3', 'MiniMax-M3.1-Flash'],
+]
+
+/**
  * The catalog ids the user's stored selection actually resolves to.
  *
  * A stored list that still equals the shipped default has never been edited, so
@@ -464,7 +505,16 @@ export function resolveMinimaxCodeEnabledModelIds(
   // selection made before the rename keeps the model it named instead of being
   // filtered away - which would leave the picker showing nothing at all.
   const resolved = stored.map((id) => resolveMinimaxCodeModelId(id))
-  const isUntouchedDefault = resolved.length === shipped.size && resolved.every((id) => shipped.has(id))
+  // The "everything" list shipped by an earlier build was never edited, even
+  // though it is now one model shorter than the catalog. Remember those exact
+  // sets so adding a model does not hide it from every existing install - the
+  // failure the untouched-default rule exists to prevent.
+  const isPreviousDefault = PREVIOUS_DEFAULT_MODEL_IDS.some((previous) =>
+    previous.length === resolved.length && previous.every((id) => resolved.includes(id)),
+  )
+  const isUntouchedDefault =
+    isPreviousDefault ||
+    (resolved.length === shipped.size && resolved.every((id) => shipped.has(id)))
   if (isUntouchedDefault) return catalogIds
   // De-duplicated: a stored list naming both the old and the new spelling of
   // one model resolves to one entry, and the picker must not list it twice.

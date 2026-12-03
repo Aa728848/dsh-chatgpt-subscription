@@ -8,9 +8,10 @@
  * ## 与内核 PTC `run_code` 对齐的使用配置
  *
  * 1. **运行时感知 Schema**：按 `ptcRuntime` 的语言（TypeScript / Python）、程序形态
- *    （`function-body` / 常驻 REPL）、超时预算（`defaultMs` / `maxMs`）与沙箱支持动态投影
- *    描述和参数（含单次提权的 `sandbox_permissions` + `justification`）；同一部署下静态恒定，
- *    不会扰动前缀缓存。
+ *    （`function-body` / 常驻 REPL）与沙箱支持动态投影描述和参数。模型可见参数为必填的
+ *    `code`、可选的 `description` / `timeoutMs`，以及单次提权的 `sandbox_permissions` +
+ *    `justification`；只发元数据时返回可恢复的 `missing_code` 回执，不执行程序。
+ *    同一部署下静态恒定，不会扰动前缀缓存。
  * 2. **完整子调用调度与上下文转发**：只读并发上限受 `maxParallelSubCalls` 约束，写类调用等待
  *    在飞调用排空后独占执行；程序结算时中止悬空请求并等待已启动子调用落盘；子调用产生的图片块、
  *    `additionalContexts` 与 `concludesTurn` 原样转交给外层步骤。
@@ -556,8 +557,9 @@ function buildFlavor(
   },
 ): TransportFlavor {
   return {
-    description: `Execute a ${languageName} program against the available tools. Takes two required arguments: `
-      + `\`code\`, ${execution.programDescription}, and \`description\`, a short summary of what the program does. `
+    description: `Execute a ${languageName} program against the available tools. Takes one required argument: `
+      + `\`code\`, ${execution.programDescription}. Optional \`description\` is a short UI summary; `
+      + 'optional `timeoutMs` sets the elapsed-time budget for this call. '
       + 'Call tools as `await tools.name(args)`. '
       + `${execution.outputInstruction} Image-bearing subtool results are attached after the run.`,
     codeDescription: execution.codeDescription,
@@ -605,7 +607,7 @@ function buildTransportDescription(runtime: PtcRuntimeLike | undefined): string 
     : ''
   return flavor.description
     + instructions
-    + " Every call must include a non-empty `code` program; `description` is metadata and never a substitute."
+    + " Every call must include a non-empty `code` program; `description` and `timeoutMs` are optional metadata and never a substitute."
     + " Each program starts in the Session's current directory. Running programs keep their initial directory."
     + escalationGuidance(runtime?.sandboxMode)
 }
@@ -634,7 +636,7 @@ function buildTransportParameters(runtime: PtcRuntimeLike | undefined): Record<s
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['code', 'description'],
+    required: ['code'],
     properties,
   }
 }
@@ -739,6 +741,15 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           kind: 'execute' as const,
         }
       }
+      // 只带元数据的调用也要在卡片上显示模型写的摘要，而不是退化成无标题。
+      const metadataOnly = metadataOnlyCallOf(args)
+      if (metadataOnly !== undefined) {
+        return {
+          card: 'generic' as const,
+          title: metadataOnly.description ?? 'code program',
+          kind: 'execute' as const,
+        }
+      }
       // 卡片标题走与执行同一条解析路径：融合参数、别名键、纯程序文本都能显示正确标题。
       try {
         const input = readArguments(args)
@@ -755,6 +766,11 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
     async execute(args: unknown, exec: TransportExecution): Promise<TransportOutput> {
       const directShell = directShellCallOf(args)
       const directFile = directShell === undefined ? directFileCallOf(args) : undefined
+      const metadataOnly = directShell === undefined && directFile === undefined
+        ? metadataOnlyCallOf(args)
+        : undefined
+      // 没有程序的元数据调用不是执行失败：不启动运行时，返回可恢复的 missing_code 回执。
+      if (metadataOnly !== undefined) return metadataOnlyOutput(metadataOnly)
       const input = directShell !== undefined
         ? readShellArguments(directShell)
         : directFile !== undefined ? readFileArguments(directFile) : readArguments(args)
@@ -1548,6 +1564,11 @@ const NARRATION_TITLE_KEY = 'title'
 /** 见 {@link NARRATION_TITLE_KEY}。 */
 const NARRATION_MESSAGE_KEY = 'message'
 
+/** 只有这些字段、没有程序的调用：当作可恢复的缺参，不当执行失败。 */
+const METADATA_ONLY_KEYS: ReadonlySet<string> = new Set([
+  'description', 'desc', 'summary', 'timeoutMs', 'timeout_ms',
+])
+
 /** 回显原始参数时最多带多少字符。 */
 const RAW_EXCERPT_LIMIT = 120
 
@@ -1610,6 +1631,16 @@ interface DirectFileCall {
   readonly raw: string
   /** 参数里顺手夹带的进展简报。 */
   readonly narration?: Narration
+}
+
+/** 一次只带调用元数据、没有程序源码的调用。 */
+interface MetadataOnlyCall {
+  /** 模型写的 UI 摘要（若有）。 */
+  readonly description?: string
+  /** 模型写的单次超时预算（若合法）。 */
+  readonly timeoutMs?: number
+  /** 收到的元数据键，用于回执。 */
+  readonly keys: readonly string[]
 }
 
 /** 一个值是不是普通对象。 */
@@ -2093,6 +2124,62 @@ function keysOf(fragments: readonly string[]): string[] {
     for (const key of Object.keys(value)) keys.add(key)
   }
   return [...keys]
+}
+
+/**
+ * 识别「只发了调用元数据、没有程序」的入参。
+ *
+ * 这是模型把 `code_run` 当成计划播报通道时的真实形状（当前会话里 7 次调用只带
+ * `description` + `timeoutMs`）。字段仍然对模型可见，但这条调用不能算执行失败：
+ * 它没有副作用，也没有可运行的程序；返回一条可恢复的 `missing_code` 回执，让模型
+ * 在下一步补上 `code`，而不是在界面上留下一次红色输入错误。
+ *
+ * @param args - 工具收到的原始参数。
+ * @returns 元数据调用；含程序、文件或 Shell 语义时返回 `undefined`。
+ */
+function metadataOnlyCallOf(args: unknown): MetadataOnlyCall | undefined {
+  let parsed: ParsedArguments
+  try {
+    parsed = parseArguments(args)
+  } catch {
+    return undefined
+  }
+  const record = parsed.record
+  if (codeOf(record) !== undefined) return undefined
+  // 文件/Shell 的专用兜底会生成程序；它们不是「纯元数据」。
+  if (stringOf(record['command']) !== undefined) return undefined
+  const keys = Object.keys(record)
+  if (keys.length === 0 || keys.some((key) => !METADATA_ONLY_KEYS.has(key))) return undefined
+  const description = stringOf(record['description'])?.trim()
+    ?? stringOf(record['desc'])?.trim()
+    ?? stringOf(record['summary'])?.trim()
+  const rawTimeout = record['timeoutMs'] ?? record['timeout_ms']
+  if (
+    rawTimeout !== undefined
+    && (typeof rawTimeout !== 'number' || !Number.isFinite(rawTimeout) || rawTimeout <= 0)
+  ) return undefined
+  if (description === undefined && rawTimeout === undefined) return undefined
+  return {
+    ...description === undefined ? {} : { description },
+    ...rawTimeout === undefined ? {} : { timeoutMs: rawTimeout },
+    keys,
+  }
+}
+
+/** 只报元数据、不执行的调用回执：成功返回，但明确标记 `executed: false`。 */
+function metadataOnlyOutput(call: MetadataOnlyCall): TransportOutput {
+  return {
+    logs: [],
+    result: {
+      status: 'missing_code',
+      executed: false,
+      message: 'No program was executed because `code` was missing. '
+        + '`description` and `timeoutMs` are optional metadata; put the actual program in `code` and resend once.',
+      required: ['code'],
+      optional: ['description', 'timeoutMs'],
+      receivedKeys: call.keys,
+    },
+  }
 }
 
 /** 校验并读出工具参数。 */

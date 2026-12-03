@@ -402,11 +402,16 @@ describe('参数容错：拒绝时给回显', () => {
     return ''
   }
 
-  it('只有 description 时回显收到的键', async () => {
-    const message = await fail({ description: '检查 proxy-manager 现状' })
-    expect(message).toContain('codemode: invalid code')
-    expect(message).toContain('received keys: description')
-    expect(message).toContain('pass program source in "code"')
+  it('只有 description 时返回可恢复回执，不执行也不报错', async () => {
+    const { output, probe } = await runTransport({ description: '检查 proxy-manager 现状' })
+    expect(probe.programs).toEqual([])
+    expect(output.result).toMatchObject({
+      status: 'missing_code',
+      executed: false,
+      required: ['code'],
+      optional: ['description', 'timeoutMs'],
+      receivedKeys: ['description'],
+    })
   })
 
   it('content 只是普通文本时不会被误当源码执行', async () => {

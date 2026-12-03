@@ -692,6 +692,48 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     await expect(run({ code: 'x', description: 'd' }, exec)).rejects.toThrow(/no PTC runtime/)
   })
 
+  it('只发元数据时不执行、不报错，返回可恢复的 missing_code 回执', async () => {
+    let runs = 0
+    const host = {
+      catalog: () => catalog,
+      runtime: () => ({
+        language: 'typescript',
+        programFormat: 'function-body',
+        async run() {
+          runs += 1
+          return { value: 'ok', logs: [] }
+        },
+      }),
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      callTool: async () => ({ value: 'v' }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    const execute = definition.execute as (args: unknown, exec: unknown) => Promise<{
+      result?: { status?: string; executed?: boolean; required?: string[]; optional?: string[]; receivedKeys?: string[] }
+    }>
+    const exec = { callId: 'outer', signal: new AbortController().signal }
+
+    const metadataOnly = await execute({ description: 'Read catalog tests', timeoutMs: 120_000 }, exec)
+    expect(runs).toBe(0)
+    expect(metadataOnly.result).toMatchObject({
+      status: 'missing_code',
+      executed: false,
+      required: ['code'],
+      optional: ['description', 'timeoutMs'],
+      receivedKeys: ['description', 'timeoutMs'],
+    })
+    expect(definition.presentCall({ description: 'Read catalog tests', timeoutMs: 120_000 })).toEqual({
+      card: 'generic',
+      title: 'Read catalog tests',
+      kind: 'execute',
+    })
+
+    const completed = await execute({ code: 'return 1', description: 'Read catalog tests', timeoutMs: 120_000 }, exec)
+    expect(runs).toBe(1)
+    expect(completed.result).toBe('ok')
+  })
+
   it('源码放错字段时：认识的别名键直接执行，不认识的键回显出来', async () => {
     const host = {
       catalog: () => catalog,
@@ -760,7 +802,7 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     expect(normalizeConfig({ maxSubCalls: 64 }).explicitMaxSubCalls).toBe(true)
   })
 
-  it('与内核 PTC run_code 对齐：动态投影运行时语言、超时说明与单次沙箱提权参数', () => {
+  it('与内核 PTC run_code 对齐：code 必填、元数据可选，语言与沙箱参数仍动态投影', () => {
     let currentRuntime: Record<string, unknown> | undefined = {
       language: 'typescript',
       programFormat: 'function-body',
@@ -777,11 +819,19 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     const definition = createTransportDefinition(host as never, rules)
     expect(definition.description).toContain('Execute a TypeScript program')
     expect(definition.description).toContain('Every call must include a non-empty `code` program')
+    expect(definition.description).toContain('optional `timeoutMs` sets the elapsed-time budget')
     expect(definition.description).toContain('sandbox escalation approves this complete program')
-    const tsProps = (definition.parameters as { properties: Record<string, { description?: string; enum?: string[] }> }).properties
-    expect(tsProps['timeoutMs']?.description).toContain('Default 120000; capped at 600000.')
-    expect(tsProps['sandbox_permissions']?.enum).toEqual(['workspace-write', 'danger-full-access'])
-    expect(tsProps['justification']).toBeDefined()
+    const tsSchema = definition.parameters as {
+      properties: Record<string, { description?: string; enum?: string[] }>
+      required: string[]
+    }
+    // 元数据仍然可见，帮助模型知道怎么写说明与超时；只有 code 是必填。
+    expect(tsSchema.required).toEqual(['code'])
+    expect(tsSchema.properties['description']?.description).toContain('5-10 words')
+    expect(tsSchema.properties['timeoutMs']?.description).toContain('Default 120000; capped at 600000.')
+    expect(tsSchema.properties['sandbox_permissions']?.enum).toEqual(['workspace-write', 'danger-full-access'])
+    expect(tsSchema.properties['justification']).toBeDefined()
+    // 旧调用仍在执行端兼容：描述照旧作为卡片标题，不会因 schema 收窄而丢失。
     expect(definition.presentCall({ code: 'return 1', description: 'Check status' })).toEqual({
       card: 'generic',
       title: 'Check status',
@@ -792,8 +842,11 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
 
     currentRuntime = { language: 'python', programFormat: 'repl' }
     expect(definition.description).toContain('Execute a Python program')
-    const pyProps = (definition.parameters as { properties: Record<string, unknown> }).properties
-    expect(pyProps['sandbox_permissions']).toBeUndefined()
+    const pySchema = definition.parameters as { properties: Record<string, unknown>; required: string[] }
+    expect(pySchema.required).toEqual(['code'])
+    expect(pySchema.properties['description']).toBeDefined()
+    expect(pySchema.properties['timeoutMs']).toBeDefined()
+    expect(pySchema.properties['sandbox_permissions']).toBeUndefined()
     expect(definition.output.presentationMeta()).toEqual({ language: 'python' })
   })
 

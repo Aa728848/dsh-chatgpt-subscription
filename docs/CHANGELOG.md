@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **[minimax-code] 接入 MiniMax M4**：随包目录新增 `MiniMax-M4`（MiniMax M4），原生 1M 上下文（默认 512K、可提高）、输出上限 131072，思考强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`，未选档位时不发 `output_config`。输入能力按官方 Codex / Oh My Pi 配置声明为文本与图片，暂不声明视频。
+- **[minimax-code] 旧默认选择自动纳入 M4**：升级前保存的「全部模型启用」列表（3 款或 4 款）仍按未编辑的默认处理，新目录会完整启用；真正手动收窄过的选择保持不变。
+- **[codemode] 消除 `code_run` 缺少程序的输入错误**：模型可见 schema 保留必填的 `code` 与可选的 `description` / `timeoutMs`（后者带默认值和上限说明）；只发元数据、没有程序的调用不再执行也不再报输入错误，而是返回带 `executed: false` 的 `missing_code` 回执，提示模型补上程序后重发。
+
 ## 1.4.0 - 2026-12-03
 
 - **[advisor / progress-updates] 顾问反馈进入进展更新**：顾问咨询完成后，反馈会作为一条「顾问反馈」出现在进展面板中，重开对话或刷新页面后仍可从会话日志恢复。反馈正文跟随进展更新的输出语言档位（`auto` 跟随最近一条用户消息），面板标题按界面语言显示。
