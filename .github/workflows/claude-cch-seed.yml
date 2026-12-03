@@ -37,7 +37,7 @@ jobs:
           $version = if ($requested) { $requested } else { npm view @anthropic-ai/claude-code version }
           if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the npm version' }
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version: $version" }
-          $source = Get-Content src/host/common/claude-code-version.ts -Raw
+          $source = Get-Content src/host/providers/_claude-shared/claude-code-version.ts -Raw
           $match = [regex]::Match($source, "CLAUDE_CODE_DEFAULT_CLI_VERSION = '([^']+)'")
           if (-not $match.Success) { throw 'Unable to read the current Claude Code version' }
           $skip = -not $requested -and $version -eq $match.Groups[1].Value
