@@ -161,10 +161,15 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('deepseek-v4-pro-0813', 'deepseek')?.family).toBe('deepseek-v4')
     expect(matchOpenModelProfile('deepseek-v4-flash-0731', 'qianwen-token-plan')?.family).toBe('deepseek-v4')
 
-    // MiniMax M3 / M3.1 / M2.7
+    // MiniMax M3 / M3.1 / M4 / M2.7
     expect(matchOpenModelProfile('MiniMax-M3', 'minimax-code')?.family).toBe('minimax-m3')
     expect(matchOpenModelProfile('minimax/minimax-m3.1-flash:free', 'command-code')?.family).toBe('minimax-m3')
+    expect(matchOpenModelProfile('MiniMax-M4', 'minimax-code')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('MiniMax-M4[1m]', 'minimax-code')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('MiniMaxAI/MiniMax-M4', 'command-code')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMax-M2.7', 'workbuddy-subscription')?.family).toBe('minimax-m3')
+    // 尚未发布的点版本不预判为已支持，等 M4.1 真实发布后再单独接入。
+    expect(matchOpenModelProfile('MiniMax-M4.1', 'minimax-code')).toBeUndefined()
 
     // Qwen 3/3.6/3.8/4 / QwQ
     expect(matchOpenModelProfile('qwen4-max', 'qianwen-token-plan')?.family).toBe('qwen-open')
@@ -208,6 +213,24 @@ describe('开源模型精准识别与隔离矩阵', () => {
     ] as const) {
       expect(matchOpenModelProfile(closed[0], closed[1])).toBeUndefined()
     }
+  })
+
+  it('MiniMax M4 复用长上下文阈值，但使用自己的标签与纪律段', () => {
+    const profile = matchOpenModelProfile('MiniMax-M4', 'minimax-code')
+    expect(profile).toMatchObject({
+      family: 'minimax-m4',
+      label: 'MiniMax-M4',
+      camp: 'block-sparse',
+      prefixCacheGuard: true,
+      cacheWarmup: true,
+      observationHeader: true,
+      stateAnchor: true,
+      anchorStepInterval: 18,
+      anchorMinPeriodicTokens: 96_000,
+      collapseGuard: true,
+    })
+    expect(profile?.disciplineSectionName).toBe('plugin:open-model-discipline:minimax-m4')
+    expect(profile?.disciplineText).toContain('## MiniMax M4 Execution Guidance')
   })
 })
 
@@ -261,6 +284,16 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(glm54.sections[1]?.name).toBe('plugin:open-model-discipline:glm-54')
     expect(String(glm54.sections[1]?.text)).toContain('GLM-5.4 Execution Guidance')
     expect(String(glm54.sections[1]?.text)).toContain('prolonged self-correction loops')
+
+    // MiniMax-M4：注入 M4 自己的纪律段，不冒充 M3。
+    const m4Agent = createFakeAgent({ provider: 'minimax-code', model: 'MiniMax-M4' })
+    const m4 = await host.runWaterfall('system-prompt/assemble', [{}, { scope: m4Agent }], () => ({
+      sections: [{ name: 'persona', text: 'P' }],
+    }))
+    expect(m4.sections).toHaveLength(2)
+    expect(m4.sections[1]?.name).toBe('plugin:open-model-discipline:minimax-m4')
+    expect(String(m4.sections[1]?.text)).toContain('MiniMax M4 Execution Guidance')
+    expect(String(m4.sections[1]?.text)).not.toContain('MiniMax M3 Execution Guidance')
 
     // DeepSeek-V4 Pro：有轻量执行纪律，但没有 V4.1-Flash 的强输出排版段
     const v4ProAgent = createFakeAgent({ provider: 'deepseek', model: 'deepseek-v4-pro' })

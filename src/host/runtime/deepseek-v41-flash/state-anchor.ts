@@ -68,6 +68,8 @@ export const EFFORT_DRIFT_WARN_MIN_TOKENS = 32_000
 
 /** 整条状态锚最大字符数；超出时依次压缩 FILES、TASKS，ALERT 与 GOAL 始终保留。 */
 const MAX_ANCHOR_CHARS = 640
+/** 未完成任务清单连续多少步没有变化时，在 TASKS 行标注老化。 */
+export const ANCHOR_TASK_STALE_STEP_THRESHOLD = 8
 /** 任务状态中单项描述的最大字符数。 */
 const MAX_TASK_ITEM_CHARS = 48
 /** 活动文件列表最大条目数。 */
@@ -133,6 +135,8 @@ interface AnchorSessionState {
   activeFiles: string[]
   /** 最近一次 `todo_write` 归纳出的紧凑任务进度。 */
   taskLine: string
+  /** 当前未完成任务清单连续未变化的步数（用于提示老化待办）。 */
+  taskLineAgeSteps: number
   /** 上下文压缩完成后，下一步立即重新锚定。 */
   compactionAnchorPending: boolean
   lastEffort: string | undefined
@@ -180,6 +184,7 @@ function createSessionState(): AnchorSessionState {
     errorAnchorPending: false,
     activeFiles: [],
     taskLine: '',
+    taskLineAgeSteps: 0,
     compactionAnchorPending: false,
     lastEffort: undefined,
     lastEffortWarnedTransition: undefined,
@@ -202,6 +207,13 @@ export function summarizeTodoItems(rawTodos: readonly unknown[]): string {
   if (now !== undefined && label(now).length > 0) parts.push(`NOW: ${label(now)}`)
   if (pending !== undefined && label(pending).length > 0) parts.push(`NEXT: ${label(pending)}`)
   return parts.join(' | ')
+}
+
+/** 紧凑任务行里是否仍有未完成项。 */
+function hasOpenTaskLine(taskLine: string): boolean {
+  const match = /^(\d+)\/(\d+)\s+done/.exec(taskLine)
+  if (match === null) return taskLine.length > 0
+  return Number(match[1]) < Number(match[2])
 }
 
 /** 把 `todo_write` 参数归纳成紧凑进度行：完成数/总数、进行中与下一项。 */
@@ -360,6 +372,8 @@ export function renderStateAnchorText(input: {
   readonly goal: string
   readonly earlierGoal?: string | undefined
   readonly tasks?: string | undefined
+  /** 当前未完成任务清单连续未变化的步数；达到阈值时前置 STALE 提示。 */
+  readonly taskStaleSteps?: number | undefined
   readonly activeFiles: readonly string[]
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string | undefined
@@ -394,7 +408,12 @@ export function renderStateAnchorText(input: {
 
   let tasksLine: string | undefined
   if (input.tasks !== undefined && input.tasks.length > 0) {
-    const full = `TASKS: ${input.tasks}`
+    const stale = input.taskStaleSteps !== undefined
+      && input.taskStaleSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
+      && hasOpenTaskLine(input.tasks)
+      ? `STALE ${String(input.taskStaleSteps)} steps; handle/update | `
+      : ''
+    const full = `TASKS: ${stale}${input.tasks}`
     if (full.length + 1 <= remaining) tasksLine = full
     else if (remaining - 1 >= 'TASKS: '.length + 8) tasksLine = full.slice(0, remaining - 4).trimEnd() + '...'
     if (tasksLine !== undefined) remaining -= tasksLine.length + 1
@@ -586,8 +605,14 @@ export function installDeepSeekV41FlashStateAnchor(
 
     // 先同步持久化 todo 投影，供低上下文周期门控与锚点正文共用。
     const projectedTasks = readSessionTaskLine(host, payload?.agent)
-    if (projectedTasks !== undefined) state.taskLine = projectedTasks
-    const hasOpenTasks = state.taskLine.length > 0 && !/^\d+\/\d+\s+done$/.test(state.taskLine)
+    if (projectedTasks !== undefined && projectedTasks !== state.taskLine) {
+      state.taskLine = projectedTasks
+      state.taskLineAgeSteps = 0
+    } else if (hasOpenTaskLine(state.taskLine)) {
+      // 任务行没有变化，才把这一步计入老化；任何实际更新都会清零。
+      state.taskLineAgeSteps += 1
+    }
+    const hasOpenTasks = hasOpenTaskLine(state.taskLine)
 
     // 3. 检查三大克制触发条件（优先级：连败防卡死 > 压缩恢复 > 水位首次跨越 > 步数周期）。
     let trigger: StateAnchorTrigger | undefined
@@ -636,6 +661,7 @@ export function installDeepSeekV41FlashStateAnchor(
       goal,
       earlierGoal: earlierGoals(state.goals),
       tasks: state.taskLine,
+      taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
       activeFiles: state.activeFiles,
       consecutiveErrors: state.consecutiveToolErrors,
       lastErrorTool: state.lastErrorTool,
@@ -664,7 +690,10 @@ export function installDeepSeekV41FlashStateAnchor(
     const failed = result?.isError === true || (isRecord(decision) && decision['kind'] === 'block')
     if (!failed && exec?.name === 'todo_write') {
       const tasks = summarizeTodos(exec.arguments)
-      if (tasks !== undefined) state.taskLine = tasks
+      if (tasks !== undefined) {
+        if (tasks !== state.taskLine) state.taskLineAgeSteps = 0
+        state.taskLine = tasks
+      }
     }
     if (exec?.parent !== undefined) return decision
 

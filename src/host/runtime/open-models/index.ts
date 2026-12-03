@@ -1,6 +1,6 @@
 /**
  * 开源模型运行时专项优化总成（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、
- * MiniMax M3/M3.1/M2.7、Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、
+ * MiniMax M4/M3/M3.1/M2.7、Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、
  * LongCat 2.0 及 Ollama 本地推理模型）。
  *
  * 采用「共享物理架构积木 + 模型手术刀级专属补丁」两层设计：

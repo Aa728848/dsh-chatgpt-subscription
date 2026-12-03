@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
+  ANCHOR_TASK_STALE_STEP_THRESHOLD,
   DEEPSEEK_V41_FLASH_ANCHOR_PREFIX,
   DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
   DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
@@ -203,6 +204,11 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(execution).toMatch(/absent, unused, unaffected/)
     expect(execution).toMatch(/find what depends on the target/)
     expect(execution).toMatch(/arrive only after an action/)
+    expect(execution).toMatch(/one downstream effect it can trigger/)
+    expect(execution).toMatch(/A rule restated from memory is not evidence/)
+    expect(execution).toMatch(/Tool use is free or cheap/)
+    expect(execution).toMatch(/budget is ample/)
+    expect(execution).toMatch(/Do not conserve reads/)
 
     // Qoder 把同一 V4.1-1017 显示为 DeepSeek-Flash：应命中同一纪律段。
     const qoderAgent = makeAgent('qoder', 'DeepSeek-Flash')
@@ -429,6 +435,51 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     dispose()
   })
 
+  it('ages unchanged open tasks and clears the age when todo_write changes them', async () => {
+    const { ctx, emitWaterfall } = createEventHost()
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      stepInterval: 1,
+      minPeriodicTokens: 0,
+      contextWatermarks: [],
+      estimateContextTokens: () => 0,
+    })
+    const agent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-task-aging', 'high')
+    const goal = { role: 'user', content: [{ type: 'text', text: 'Ship the migration' }] }
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+    const writeTodos = async (todos: unknown[]) => await emitWaterfall(
+      'tools/post-execute',
+      [{ name: 'todo_write', agent, arguments: { todos } }, { isError: false, content: [] }],
+      () => ({ kind: 'accept' }),
+    )
+    await writeTodos([
+      { content: 'Write migration', status: 'in_progress' },
+      { content: 'Add tests', status: 'pending' },
+    ])
+    const step = async () => await emitWaterfall(
+      'agent/pre-step',
+      [{ agent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] as unknown[] }),
+    ) as { messages: Array<{ content: Array<{ text: string }> }> }
+
+    let aged: { messages: Array<{ content: Array<{ text: string }> }> } | undefined
+    for (let index = 0; index < ANCHOR_TASK_STALE_STEP_THRESHOLD; index += 1) aged = await step()
+    if (aged === undefined) throw new Error('expected an aged anchor')
+    const agedText = aged.messages[0]!.content[0]!.text
+    expect(agedText).toContain(
+      `TASKS: STALE ${ANCHOR_TASK_STALE_STEP_THRESHOLD} steps; handle/update | 0/2 done | NOW: Write migration | NEXT: Add tests`,
+    )
+
+    await writeTodos([
+      { content: 'Write migration', status: 'completed' },
+      { content: 'Add tests', status: 'in_progress' },
+    ])
+    const refreshed = await step()
+    const refreshedText = refreshed.messages[0]!.content[0]!.text
+    expect(refreshedText).not.toContain('STALE')
+    expect(refreshedText).toContain('TASKS: 1/2 done | NOW: Add tests')
+    dispose()
+  })
+
   it('keeps the whole anchor within budget, dropping files before tasks and never the alert or goal', () => {
     const text = renderStateAnchorText({
       step: 12,
@@ -448,6 +499,43 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     expect(text).toContain('RULE:')
     // 空间不足时优先保留最新的文件。
     if (text.includes('FILES:')) expect(text).toContain('src/d/')
+  })
+
+  it('marks an unchanged open task list as STALE only after the aging threshold', () => {
+    const tasks = '1/3 done | NOW: Write migration | NEXT: Add regression tests'
+    const fresh = renderStateAnchorText({
+      step: 20,
+      reason: 'periodic',
+      goal: 'Finish the migration',
+      tasks,
+      taskStaleSteps: ANCHOR_TASK_STALE_STEP_THRESHOLD - 1,
+      activeFiles: [],
+      consecutiveErrors: 0,
+    })
+    expect(fresh).not.toContain('STALE')
+
+    const stale = renderStateAnchorText({
+      step: 21,
+      reason: 'periodic',
+      goal: 'Finish the migration',
+      tasks,
+      taskStaleSteps: ANCHOR_TASK_STALE_STEP_THRESHOLD,
+      activeFiles: [],
+      consecutiveErrors: 0,
+    })
+    expect(stale).toContain(`TASKS: STALE ${ANCHOR_TASK_STALE_STEP_THRESHOLD} steps; handle/update | ${tasks}`)
+    expect(stale.length).toBeLessThanOrEqual(640)
+
+    const complete = renderStateAnchorText({
+      step: 22,
+      reason: 'periodic',
+      goal: 'Finish the migration',
+      tasks: '3/3 done',
+      taskStaleSteps: ANCHOR_TASK_STALE_STEP_THRESHOLD + 4,
+      activeFiles: [],
+      consecutiveErrors: 0,
+    })
+    expect(complete).not.toContain('STALE')
   })
 
   it('anchor messages are ignored by cache-warmup navigation intent classifier', () => {

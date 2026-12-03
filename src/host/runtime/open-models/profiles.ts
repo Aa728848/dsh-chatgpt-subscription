@@ -9,8 +9,8 @@
  *    Ling-3.1-Flash（7:1 KDA + Gated MLA）。
  * 2. **全层块级 / 压缩稀疏注意力**（`block-sparse`）：
  *    DeepSeek-V4 Pro / Flash（CSA + HCA + mHC）、GLM-5 / 5.2 / 5.3（DSA + 4 层 IndexShare）、
- *    MiniMax-M3 / M3.1-Flash（MSA 块稀疏 Bk=128 Top-16）、Hunyuan Hy4（Gated DSA + IndexCache）、
- *    LongCat-2.0（LSA）。
+ *    MiniMax-M3 / M3.1-Flash（MSA 块稀疏 Bk=128 Top-16）、MiniMax-M4（暂按同族 1M 长上下文
+ *    画像归类；专属模型卡/技术报告尚未发布）、Hunyuan Hy4（Gated DSA + IndexCache）、LongCat-2.0（LSA）。
  * 3. **交错短窗 SWA / 深窄网 / 本地稠密**（`swa-short` / `swa-deep` / `dense-local`）：
  *    Step-3.5/3.7-Flash（3:1 SWA W=512）、Step 5 / Preview（92 层窄深网络）、
  *    MiMo-V2.6（SWA W=128）、MiniMax-M2.7（200K GQA）、Ollama 本地推理模型（DeepSeek-R1 / QwQ / gpt-oss）。
@@ -38,6 +38,7 @@ export type OpenModelFamily =
   | 'glm-54'
   | 'deepseek-v4'
   | 'minimax-m3'
+  | 'minimax-m4'
   | 'qwen-open'
   | 'step-open'
   | 'mimo-open'
@@ -117,6 +118,8 @@ const GLM_54_PATTERN = /^glm[-_.]?5[._-]4(?:$|[-_.a-z0-9\[])/i
 const GLM_5_PATTERN = /^glm[-_.]?5(?:$|[-_.a-z0-9\[])/i
 const DEEPSEEK_V4_NON_V41_PATTERN = /^(?:public[-_.]model[-_.])?deepseek[-_.]?v4[-_.]?(?:pro|flash)(?:$|[-_.])/i
 const MINIMAX_OPEN_PATTERN = /^minimax[-_.]?m(?:3(?:\.1)?|2\.[57])(?:$|[-_.])/i
+/** MiniMax-M4：只匹配已发布的裸 M4 与带后缀的 M4 变体，不预判 M4.x。 */
+const MINIMAX_M4_OPEN_PATTERN = /^minimax[-_.]?m4(?:$|[-_]|\[)/i
 const QWEN_OPEN_PATTERN = /^(?:qwen(?:4(?:\.0)?|3(?:\.[5-9])?)|qwq)(?:$|[-_.])/i
 const STEP_OPEN_PATTERN = /^step[-_.]?(?:3(?:\.[57])?|5)(?:$|[-_.])/i
 const MIMO_OPEN_PATTERN = /^mimo[-_.]?v2\.[56](?:$|[-_.])/i
@@ -150,6 +153,13 @@ export function isMinimaxOpenModel(model: unknown): boolean {
   if (typeof model !== 'string') return false
   const bare = bareOpenModelId(model)
   return bare.length > 0 && MINIMAX_OPEN_PATTERN.test(bare)
+}
+
+/** 精准判断模型名是否属于已发布的 MiniMax M4（任意线路）。 */
+export function isMinimaxM4OpenModel(model: unknown): boolean {
+  if (typeof model !== 'string') return false
+  const bare = bareOpenModelId(model)
+  return bare.length > 0 && MINIMAX_M4_OPEN_PATTERN.test(bare)
 }
 
 /** 精准判断模型名是否属于 GLM-5.4（Loop Transformer）系列（任意线路）。 */
@@ -380,6 +390,35 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
+  // MiniMax-M4：官方文档确认 3T 参数、1M 上下文与长程编码，但权重“to follow”，
+  // 暂无 M4 专属模型卡/技术报告。先复用同族已验证的 1M 长上下文阈值与全部守卫，
+  // 不凭空另造 M4 专属步频/水位；未来 M4 报告发布后可在此独立调整。
+  'minimax-m4': Object.freeze({
+    family: 'minimax-m4',
+    label: 'MiniMax-M4',
+    camp: 'block-sparse',
+    prefixCacheGuard: true,
+    cacheWarmup: true,
+    observationHeader: true,
+    stateAnchor: true,
+    anchorStepInterval: 18,
+    anchorMinPeriodicTokens: 96_000,
+    anchorWatermarks: Object.freeze([200_000, 420_000, 680_000]),
+    anchorRuleLine: 'RULE: Keep exact paths and active edits anchored in recent context; use concise structured outputs to stay within block-sparse attention budget.',
+    collapseGuard: true,
+    readOnlySpinGuard: false,
+    sanitizeEscAnsi: false,
+    unmanagedRunawayGuard: false,
+    disciplineSectionName: 'plugin:open-model-discipline:minimax-m4',
+    disciplineText: [
+      '## MiniMax M4 Execution Guidance',
+      '',
+      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so block-sparse retrieval stays accurate across long contexts.',
+      '',
+      'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans) and follow `[Open-Model State Anchor]` notices to stay aligned on the primary goal.',
+    ].join('\n'),
+  }),
+
   // Qwen 3.5–4（3:1 Gated DeltaNet + 1 Full Gated Attention 检查点，256K–1M）：
   'qwen-open': Object.freeze({
     family: 'qwen-open',
@@ -491,6 +530,7 @@ export function matchOpenModelProfile(model: unknown, provider?: unknown): OpenM
   if (isGlm54OpenModel(model)) return OPEN_MODEL_PROFILES['glm-54']
   if (isGlm5OpenModel(model)) return OPEN_MODEL_PROFILES['glm-5']
   if (isDeepSeekV4NonV41Model(model, provider)) return OPEN_MODEL_PROFILES['deepseek-v4']
+  if (isMinimaxM4OpenModel(model)) return OPEN_MODEL_PROFILES['minimax-m4']
   if (isMinimaxOpenModel(model)) return OPEN_MODEL_PROFILES['minimax-m3']
   if (isQwenOpenModel(model)) return OPEN_MODEL_PROFILES['qwen-open']
   if (isMimoOpenModel(model)) return OPEN_MODEL_PROFILES['mimo-open']
