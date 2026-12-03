@@ -318,13 +318,13 @@ describe('StepCodeAdapter：wire 上的输出上限', () => {
     expect(resolved.defaultMaxTokens).toBeUndefined()
   })
 
-  it('Step 5 正式版发布 1M 窗口、64K 输出预留与五档推理，默认 high', async () => {
+  it('Step 5 正式版发布 1M 窗口、65536 输出预留与五档推理，默认 high', async () => {
     const { adapter } = await rig({ catalog: CATALOG_STEP_5 })
 
     const resolved = await adapter.resolveModel('step-code', 'step-5')
 
     expect(resolved.context?.contextWindow).toBe(1_000_000)
-    expect(resolved.defaultMaxTokens).toBe(64_000)
+    expect(resolved.defaultMaxTokens).toBe(65_536)
     expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(resolved.reasoning?.defaultEffort).toBe('high')
   })

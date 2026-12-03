@@ -20,6 +20,10 @@ describe('Grok wire mapping', () => {
     expect(buildGrokChatRequest(base, undefined, { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: 'high' })).toMatchObject({
       model: 'grok-4.6', stream: true, reasoning_effort: 'high',
     })
+    const xhighBase = { model: 'grok-4.7', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], sessionId: 's1' } as never
+    expect(buildGrokChatRequest(xhighBase, undefined, { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: 'xhigh' })).toMatchObject({
+      model: 'grok-4.7', reasoning_effort: 'xhigh',
+    })
     expect(buildGrokChatRequest(base, undefined, { enabled: true, enabledModelIds: null, contextWindowOverrides: {}, defaultReasoningEffort: null })).not.toHaveProperty('reasoning_effort')
   })
 

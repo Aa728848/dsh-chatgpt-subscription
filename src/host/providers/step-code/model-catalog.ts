@@ -159,9 +159,10 @@ type StepCodeKnownModelFacts = Pick<
 /**
  * Step 5 系列的官方规格（2026-11-30 读取）。
  *
- * 官方模型页：
- * - Step 5：1M 上下文、64K 输出、text/image/video 输入、low/medium/high/xhigh/max。
- * - Step 5 Preview：1M 上下文、64K 输出、text/image/video 输入、low/medium/high。
+ * 官方模型页（托管 API）：
+ * - Step 5 GA：1M 上下文、65536 输出上限、text/image/video 输入、low/medium/high/xhigh/max。
+ * - Step 5 Preview：1M 上下文；托管 API 输出上限 65536 与 low/medium/high。HF 权重卡的
+ *   最大输出 1M 是自托管口径，不得覆盖托管 API 的 65536。
  * - 两者都未声明可关闭思考；`max_tokens` 的官方默认值是 INF。
  *
  * 这张表**不是**随包目录：它只给运行时目录补能力，是否出现仍由 `/models` 决定。
@@ -171,7 +172,7 @@ const KNOWN_STEP_MODEL_FACTS: Readonly<Record<string, StepCodeKnownModelFacts>> 
   'step-5': {
     name: 'Step 5',
     defaultContextWindow: 1_000_000,
-    maxOutputTokens: 64_000,
+    maxOutputTokens: 65_536,
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     defaultReasoningEffort: 'high',
     thinkingDisableable: false,
@@ -181,7 +182,7 @@ const KNOWN_STEP_MODEL_FACTS: Readonly<Record<string, StepCodeKnownModelFacts>> 
   'step-5-preview': {
     name: 'Step 5 Preview',
     defaultContextWindow: 1_000_000,
-    maxOutputTokens: 64_000,
+    maxOutputTokens: 65_536,
     reasoningEfforts: ['low', 'medium', 'high'],
     defaultReasoningEffort: 'high',
     thinkingDisableable: false,

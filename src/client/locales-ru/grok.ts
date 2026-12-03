@@ -59,6 +59,7 @@ export const dictionary: Record<GrokLocaleKey, string> = {
   effortLow: 'Низкий',
   effortMedium: 'Средний',
   effortHigh: 'Высокий',
+  effortXhigh: 'Очень высокий',
   contextSection: 'Контекстное окно',
   contextHint: 'Окно каждой модели можно переопределить; пустое поле использует значение каталога.',
   contextEmpty: 'Сначала отметьте модель, затем настройте контекст.',

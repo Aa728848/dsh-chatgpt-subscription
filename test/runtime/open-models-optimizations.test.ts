@@ -140,7 +140,8 @@ describe('开源模型精准识别与隔离矩阵', () => {
     // Kimi K3 与 K3.1 精准分家族（短别名仅在 kimi-code 线路匹配）
     expect(matchOpenModelProfile('k3', 'kimi-code')?.family).toBe('kimi-k3')
     expect(matchOpenModelProfile('k3-256k', 'kimi-code')?.family).toBe('kimi-k3')
-    expect(matchOpenModelProfile('kimi-for-coding', 'kimi-code')?.family).toBe('kimi-k3')
+    expect(matchOpenModelProfile('kimi-for-coding', 'kimi-code')?.family).toBe('kimi-k28')
+    expect(matchOpenModelProfile('kimi-for-coding-highspeed', 'kimi-code')?.family).toBe('kimi-k2')
     expect(matchOpenModelProfile('k3.1-pro', 'kimi-code')?.family).toBe('kimi-k31')
     expect(matchOpenModelProfile('k3.1-pro-highspeed', 'kimi-code')?.family).toBe('kimi-k31')
     expect(matchOpenModelProfile('moonshotai/Kimi-K3.1-Pro', 'command-code')?.family).toBe('kimi-k31')
@@ -150,16 +151,19 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('GLM-5.4', 'glm-coding-plan')?.family).toBe('glm-54')
     expect(matchOpenModelProfile('glm-5.4[1m]', 'glm-coding-plan')?.family).toBe('glm-54')
     expect(matchOpenModelProfile('zai-org/GLM-5.4', 'command-code')?.family).toBe('glm-54')
-    expect(matchOpenModelProfile('GLM-5.3', 'glm-coding-plan')?.family).toBe('glm-5')
-    expect(matchOpenModelProfile('GLM-5.3-Flash', 'glm-coding-plan')?.family).toBe('glm-5')
-    expect(matchOpenModelProfile('z-ai/glm-5.3-flashx', 'command-code')?.family).toBe('glm-5')
-    expect(matchOpenModelProfile('zai-org/GLM-5.2', 'command-code')?.family).toBe('glm-5')
+    expect(matchOpenModelProfile('GLM-5.3', 'glm-coding-plan')?.family).toBe('glm-52')
+    expect(matchOpenModelProfile('GLM-5.3-Flash', 'glm-coding-plan')?.family).toBe('glm-53-flash')
+    expect(matchOpenModelProfile('z-ai/glm-5.3-flashx', 'command-code')?.family).toBe('glm-53-flash')
+    expect(matchOpenModelProfile('zai-org/GLM-5.2', 'command-code')?.family).toBe('glm-52')
     expect(matchOpenModelProfile('GLM-5-Turbo', 'glm-coding-plan')?.family).toBe('glm-5')
+    expect(matchOpenModelProfile('GLM-4.7', 'workbuddy-subscription')?.family).toBe('glm-4')
 
     // DeepSeek-V4 Pro / V4 Flash（非 V4.1 Flash）
     expect(matchOpenModelProfile('deepseek/deepseek-v4-pro', 'command-code')?.family).toBe('deepseek-v4')
     expect(matchOpenModelProfile('deepseek-v4-pro-0813', 'deepseek')?.family).toBe('deepseek-v4')
     expect(matchOpenModelProfile('deepseek-v4-flash-0731', 'qianwen-token-plan')?.family).toBe('deepseek-v4')
+    expect(matchOpenModelProfile('deepseek-v3.1', 'ollama')?.family).toBe('deepseek-v3')
+    expect(matchOpenModelProfile('deepseek-v3.2', 'workbuddy-subscription')?.family).toBe('deepseek-v32')
 
     // MiniMax M3 / M3.1 / M4 / M2.7
     expect(matchOpenModelProfile('MiniMax-M3', 'minimax-code')?.family).toBe('minimax-m3')
@@ -167,30 +171,52 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('MiniMax-M4', 'minimax-code')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMax-M4[1m]', 'minimax-code')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMaxAI/MiniMax-M4', 'command-code')?.family).toBe('minimax-m4')
-    expect(matchOpenModelProfile('MiniMax-M2.7', 'workbuddy-subscription')?.family).toBe('minimax-m3')
+    expect(matchOpenModelProfile('MiniMax-M2.7', 'workbuddy-subscription')?.family).toBe('minimax-m2')
     // 尚未发布的点版本不预判为已支持，等 M4.1 真实发布后再单独接入。
     expect(matchOpenModelProfile('MiniMax-M4.1', 'minimax-code')).toBeUndefined()
 
     // Qwen 3/3.6/3.8/4 / QwQ
     expect(matchOpenModelProfile('qwen4-max', 'qianwen-token-plan')?.family).toBe('qwen-open')
     expect(matchOpenModelProfile('Qwen/Qwen3.8-27B', 'command-code')?.family).toBe('qwen-open')
-    expect(matchOpenModelProfile('qwen3:32b', 'ollama')?.family).toBe('qwen-open')
-    expect(matchOpenModelProfile('qwq:32b', 'ollama')?.family).toBe('qwen-open')
+    expect(matchOpenModelProfile('qwen3:32b', 'ollama')?.family).toBe('qwen-dense')
+    expect(matchOpenModelProfile('qwq:32b', 'ollama')?.family).toBe('qwen-dense')
 
     // Step 3.5 / 3.7 / 5 与 step-code 运行时发现模型
-    expect(matchOpenModelProfile('stepfun/Step-5-Preview', 'command-code')?.family).toBe('step-open')
-    expect(matchOpenModelProfile('step-5', 'step-code')?.family).toBe('step-open')
-    expect(matchOpenModelProfile('stepfun/Step-3.7-Flash', 'command-code')?.family).toBe('step-open')
-    expect(matchOpenModelProfile('step-next-custom', 'step-code')?.family).toBe('step-open')
+    expect(matchOpenModelProfile('stepfun/Step-5-Preview', 'command-code')?.family).toBe('step-5')
+    expect(matchOpenModelProfile('step-5', 'step-code')?.family).toBe('step-5')
+    expect(matchOpenModelProfile('stepfun/Step-3.7-Flash', 'command-code')?.family).toBe('step-3')
+    expect(matchOpenModelProfile('step-next-custom', 'step-code')).toBeUndefined()
 
     // MiMo / Ling / Hy4 / LongCat / Ollama 本地推理
     expect(matchOpenModelProfile('xiaomi/mimo-v2.6-pro', 'command-code')?.family).toBe('mimo-open')
-    expect(matchOpenModelProfile('inclusionai/ling-3.1-flash-1019', 'command-code')?.family).toBe('long-sparse-open')
-    expect(matchOpenModelProfile('tencent/hy4-preview', 'command-code')?.family).toBe('long-sparse-open')
-    expect(matchOpenModelProfile('hy4flash', 'workbuddy-subscription')?.family).toBe('long-sparse-open')
-    expect(matchOpenModelProfile('meituan/LongCat-2.0', 'command-code')?.family).toBe('long-sparse-open')
-    expect(matchOpenModelProfile('deepseek-r1:70b', 'ollama')?.family).toBe('long-sparse-open')
-    expect(matchOpenModelProfile('gpt-oss:120b', 'ollama')?.family).toBe('long-sparse-open')
+    expect(matchOpenModelProfile('inclusionai/ling-3.1-flash-1019', 'command-code')?.family).toBe('ling-open')
+    expect(matchOpenModelProfile('tencent/hy4-preview', 'command-code')?.family).toBe('hunyuan-hy4')
+    expect(matchOpenModelProfile('hy4-flash', 'tencent-tokenhub')?.family).toBe('hunyuan-hy4')
+    expect(matchOpenModelProfile('tencent/Hy3', 'command-code')?.family).toBe('hunyuan-hy3')
+    expect(matchOpenModelProfile('meituan/LongCat-2.0', 'command-code')?.family).toBe('longcat-open')
+    expect(matchOpenModelProfile('deepseek-r1:70b', 'ollama')?.family).toBe('deepseek-r1')
+    expect(matchOpenModelProfile('gpt-oss:120b', 'ollama')?.family).toBe('gpt-oss')
+  })
+
+  it('未知点版本、伪装后缀和未确认别名不继承画像', () => {
+    for (const [model, provider] of [
+      ['glm-50', 'glm-coding-plan'],
+      ['glm-5.10', 'command-code'],
+      ['qwen3.50', 'ollama'],
+      ['step-5.1', 'step-code'],
+      ['kimi-k3.10', 'command-code'],
+      ['gpt-oss-evil', 'ollama'],
+      ['hy40', 'workbuddy-subscription'],
+      ['hy4-preview-x', 'workbuddy-subscription'],
+      ['hy4std', 'workbuddy-subscription'],
+      ['hy4flash', 'workbuddy-subscription'],
+      ['hy4flash-free', 'workbuddy-subscription'],
+      ['hunyuan-chat', 'workbuddy-subscription'],
+      ['k3', 'command-code'],
+      ['step-next-custom', 'step-code'],
+    ] as const) {
+      expect(matchOpenModelProfile(model, provider)).toBeUndefined()
+    }
   })
 
   it('绝不重叠 DeepSeek V4.1 Flash，且 100% 放行全部闭源模型', () => {
@@ -215,7 +241,7 @@ describe('开源模型精准识别与隔离矩阵', () => {
     }
   })
 
-  it('MiniMax M4 复用长上下文阈值，但使用自己的标签与纪律段', () => {
+  it('MiniMax M4 按技术报告使用 MSA2 块稀疏画像', () => {
     const profile = matchOpenModelProfile('MiniMax-M4', 'minimax-code')
     expect(profile).toMatchObject({
       family: 'minimax-m4',
@@ -359,14 +385,14 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
     expect(anchorText).toContain('GOAL: Fix parser edge case in auth.ts')
     expect(anchorText).toContain('FILES: src/auth.ts')
 
-    // 2) GLM-5：170K 低于首道水位不打断，跨越 220K 后精准触发水位锚点
+    // 2) GLM-5：79K 低于首道水位不打断，跨越 80K 后精准触发水位锚点
     const glmAgent = createFakeAgent({ provider: 'opendesign', model: 'glm-5', sessionId: 'glm-1' })
     await host.runWaterfall(
       'agent/pre-step',
       [{ agent: glmAgent, messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }],
       () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }),
     )
-    currentTokens = 170_000
+    currentTokens = 79_000
     const belowWatermarkRes = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: glmAgent, messages: [] }],
@@ -374,7 +400,7 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
     ) as { messages?: Array<{ content?: Array<{ text?: string }> }> }
     expect(belowWatermarkRes.messages).toHaveLength(0)
 
-    currentTokens = 260_000
+    currentTokens = 90_000
     const watermarkRes = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: glmAgent, messages: [] }],
@@ -915,8 +941,8 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
   it('按公开技术报告注意力架构分档，但 Kimi K3/K3.1 不再注入状态锚', async () => {
     expect(OPEN_MODEL_PROFILES['mimo-open'].anchorStepInterval).toBe(8)
     expect(OPEN_MODEL_PROFILES['mimo-open'].anchorMinPeriodicTokens).toBe(0)
-    expect(OPEN_MODEL_PROFILES['step-open'].anchorStepInterval).toBe(12)
-    expect(OPEN_MODEL_PROFILES['long-sparse-open'].anchorStepInterval).toBe(16)
+    expect(OPEN_MODEL_PROFILES['step-3'].anchorStepInterval).toBe(12)
+    expect(OPEN_MODEL_PROFILES['ling-open'].anchorStepInterval).toBe(16)
     expect(OPEN_MODEL_PROFILES['glm-5'].anchorStepInterval).toBe(18)
     expect(OPEN_MODEL_PROFILES['glm-54'].anchorStepInterval).toBe(20)
     expect(OPEN_MODEL_PROFILES['glm-54'].anchorMinPeriodicTokens).toBe(128_000)

@@ -273,11 +273,11 @@ describe('能力回落：端点说了算，缺了就走兜底', () => {
 })
 
 describe('Step 5 官方事实层', () => {
-  it('step-5 补上正式规格：1M 上下文、64K 输出、视觉输入与五档推理', () => {
+  it('step-5 补上正式规格：1M 上下文、65536 输出、视觉输入与五档推理', () => {
     const [entry] = parseStepCodeModelListing({ data: [{ id: 'step-5' }] })
     expect(entry?.name).toBe('Step 5')
     expect(entry?.defaultContextWindow).toBe(1_000_000)
-    expect(entry?.maxOutputTokens).toBe(64_000)
+    expect(entry?.maxOutputTokens).toBe(65_536)
     expect([...entry?.reasoningEfforts ?? []]).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(entry?.thinkingDisableable).toBe(false)
     expect(entry?.supportsImages).toBe(true)
@@ -285,10 +285,11 @@ describe('Step 5 官方事实层', () => {
     expect(defaultStepCodeReasoningEffort('step-5')).toBe('high')
   })
 
-  it('step-5-preview 与正式版规格不同：只有三档推理', () => {
+  it('step-5-preview 使用 1M 上下文，托管输出保持 65536 而不采用权重卡 1M 输出', () => {
     const [entry] = parseStepCodeModelListing({ data: [{ id: 'step-5-preview' }] })
     expect(entry?.name).toBe('Step 5 Preview')
     expect(entry?.defaultContextWindow).toBe(1_000_000)
+    expect(entry?.maxOutputTokens).toBe(65_536)
     expect([...entry?.reasoningEfforts ?? []]).toEqual(['low', 'medium', 'high'])
     expect(defaultStepCodeReasoningEffort('STEP-5-PREVIEW')).toBe('high')
     expect(defaultStepCodeReasoningEffort('step-3')).toBeUndefined()

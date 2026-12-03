@@ -231,7 +231,7 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     thinkingType: 'only',
     minimumPlan: 'Moderato',
     contextPlan: 'Allegretto',
-    description: 'The K3.1 Pro flagship: 3T parameters, a 256K context window on Plus/Moderato and 1M on Pro/Allegretto and above. Thinking runs at low/high/max, defaults to high, and cannot be disabled.',
+    description: 'The K3.1 Pro flagship: 2.8T parameters, a 256K context window on Plus/Moderato and 1M on Pro/Allegretto and above. Thinking runs at low/high/max, defaults to high, and cannot be disabled.',
     supportsDynamicTools: true,
     // The official pages state no figure for this id. Recorded as 2 by decision:
     // the regular version is treated as consuming what K3 consumes, which the

@@ -83,15 +83,13 @@ const BOTH: readonly GlmRegion[] = ['cn', 'intl']
  * 这两个地址正是本线路 `./types.ts` 的 `CHAT_PATH_ANTHROPIC` 拼在
  * `apiBaseForRegion()` 之后的两个基址，所以**规则集在本线路所打的端点上解析出来的结果**是收图。
  *
- * 为什么必须把这件事写死在这里：基础 `modelRules` 里 `.*glm-5\.3(...)?` 明写
- * `supportsImage: false`，而规则集的叠加顺序（`model` → `model-api` → `provider-site` →
- * `template-model` → `provider-model`，后层覆盖前层）会让后一条站点规则把它改成 true。
- * 计划 §7 那个反例「`glm-5.3-flash` 收图而 `glm-5.3` 不收」描述的是**基础规则那一层**，
- * 在 Coding Plan 面上不成立。日后若有人照基础规则把 `supportsImages` 改回 false，
- * 后果是 DSH 在一个接受图片的端点上拒绝用户发图——不是报错，是功能凭空消失。
+ * 为什么记录它：基础 `modelRules` 里 `.*glm-5\.3(...)?` 明写 `supportsImage: false`，
+ * 而规则集的叠加顺序（`model` → `model-api` → `provider-site` → `template-model` →
+ * `provider-model`，后层覆盖前层）会让站点规则把它改成 true。
  *
- * 所以本表 `supportsImages` 一律读作「**经本线路这两个 Anthropic 端点时**是否收图」，
- * 而不是「模型本身是否多模态」。要拿基础能力，请回官方规则集的 `modelRules`。
+ * 端点桥接与模型原生视觉是两个字段口径：这里的 `supportsImages` 保留端点实际输入能力，
+ * 模型原生模态写入共享事实表。GLM-5.1 / 5.3 标准版 / 5.2 原生纯文本，
+ * 但 Coding Plan 已有的图片桥接能力不因此删除。
  */
 export const GLM_VISION_BRIDGED_BY_PLAN_FACE: readonly string[] = [
   'https://api.z.ai/api/anthropic',
@@ -179,9 +177,10 @@ const GLM5_TURBO_MAX_OUTPUT = 64_000
  * {@link GLM_START_PLAN_EXCLUDED_MODEL_IDS} 的证据表）——所以这份表没有需要「取小值」的
  * 跨区分歧。取小值规则本身记在 the region-min rule，写在这里以备日后两区真的分歧时照做。
  *
- * 每一行只写「本线路这条端点上的能力」：`supportsImages` 含了套餐端的站点规则覆盖
- * （{@link GLM_VISION_BRIDGED_BY_PLAN_FACE}），`defaultMaxTokens` 用的是官方客户端自己在
- * Coding Plan 面上发的那个数。两个口径的来源都写在对应常量的注释里。
+ * 每一行只写本线路已核验的端点能力：`supportsImages` 包含 Coding Plan 已公布的图片桥接，
+ * 不把该字段冒充模型原生模态（{@link GLM_VISION_BRIDGED_BY_PLAN_FACE}）；
+ * `defaultMaxTokens` 用的是官方客户端自己在 Coding Plan 面上发的那个数。
+ * 两个口径的来源都写在对应常量的注释里。
  */
 const GLM_MODEL_FACTS: readonly GlmModelFacts[] = [
   {
@@ -211,12 +210,12 @@ const GLM_MODEL_FACTS: readonly GlmModelFacts[] = [
     // thinking.type: "disabled" 当错误拒绝。
     thinkingDisableable: false,
     wire: 'anthropic',
-    // true，但**不是因为模型多模态**：基础 modelRules 对 glm-5.3 写的是 false，
-    // 是 Coding Plan 端点上的站点规则把它打开的（见 GLM_VISION_BRIDGED_BY_PLAN_FACE）。
+    // 模型原生规格是纯文本；本字段描述 Coding Plan 端点实际可桥接的输入。
+    // 原生模态另存模型事实表，不在此处删除端点已有能力。
     supportsImages: true,
     defaultContextWindow: 1_000_000,
     defaultMaxTokens: GLM5_MAX_OUTPUT,
-    description: '旗舰模型，1M 上下文，强制思考。',
+    description: '旗舰模型，1M 上下文，Coding Plan 端点支持图片输入，强制思考。',
   },
   {
     id: 'GLM-5.3-Flash',
@@ -243,11 +242,26 @@ const GLM_MODEL_FACTS: readonly GlmModelFacts[] = [
     // 官方 map 只发 {"thinking":{"type":"disabled"}}。
     thinkingDisableable: true,
     wire: 'anthropic',
-    // 同 GLM-5.3：基础规则 false，Coding Plan 端点的站点规则打开成 true。
+    // 原生规格与 GLM-5.3 标准版相同；Coding Plan 端点保留图片桥接能力。
     supportsImages: true,
     defaultContextWindow: 1_000_000,
     defaultMaxTokens: GLM5_MAX_OUTPUT,
-    description: '上一代旗舰，1M 上下文（新套餐会把请求路由到 GLM-5.3）。',
+    description: '上一代旗舰，1M 上下文，Coding Plan 端点支持图片输入（新套餐会路由到 GLM-5.3）。',
+  },
+  {
+    id: 'GLM-5.1',
+    name: 'GLM-5.1',
+    regions: BOTH,
+    // 已核验资料只给出窗口、输出上限与纯文本输入，未披露思考档位；
+    // 空梯子表示不向该模型发送任何档位字段，避免把猜测写成能力。
+    reasoningEfforts: [],
+    thinkingDisableable: false,
+    wire: 'anthropic',
+    supportsImages: false,
+    // 官方配置里的实际窗口是 202752，不是四舍五入后的 200000。
+    defaultContextWindow: 202_752,
+    defaultMaxTokens: GLM5_MAX_OUTPUT,
+    description: '上一代 GLM 模型，200K 上下文，纯文本输入。',
   },
   {
     id: 'GLM-5-Turbo',
@@ -285,7 +299,7 @@ const GLM_MODEL_FACTS: readonly GlmModelFacts[] = [
 export const GLM_MODEL_CATALOG: readonly GlmModelEntry[] = GLM_MODEL_FACTS.map(withHint)
 
 /**
- * 本线路四个模型**全部**是 Coding Plan 模型；反倒是 Start Plan 缺 `GLM-5.3`。
+ * 本线路目录中的模型**全部**是 Coding Plan 模型；反倒是 Start Plan 缺 `GLM-5.3`。
  *
  * 逐字证据（`config/provider/zcode-builtin.json` revision 31 的
  * `modelConfigRules.builtinProviderModelRules`，「账号型 provider 的模型启用表」）：
@@ -310,7 +324,7 @@ export const GLM_MODEL_IDS: readonly string[] = GLM_MODEL_CATALOG.map((model) =>
 /**
  * 首次安装默认勾选的模型。
  *
- * 刻意是全部四行：这张表已经是 Coding Plan 面的模型全集（官方 builtin 配置公布的那一份），
+ * 刻意是全部行：这张表已经是 Coding Plan 面的模型全集（官方 builtin 配置公布的那一份），
  * 藏掉任何一行都等于不给用户开启它的办法——与其如此，不如让用户在设置页里自己取消。
  */
 export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = [...GLM_MODEL_IDS]

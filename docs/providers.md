@@ -74,7 +74,7 @@
 | `alibaba-token-plan` | 阿里云百炼（Token Plan） | OpenAI Chat Completions | 套餐 Key `sk-sp-`；额度可选账号 AccessKey | 随包三部署模型表 | `/alibaba-token-plan/api` |
 | `opencode-zen` | OpenCode Zen | OpenAI Chat / Responses + Anthropic Messages | 可无凭据（免费模型免 Key）；付费模型用 Key | 实时公开 `/models` + 落盘快照 | `/opencode-zen/api` |
 | `chatgpt-api` | ChatGPT API | OpenAI Responses | 加密账号池；每账号独立 API Key + Base URL，主备/轮询/粘性调度 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | `/chatgpt-api/api` |
-| `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.6/4.5 | `/grok/api` |
+| `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.7/4.6/4.5 | `/grok/api` |
 | `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（按账号协议选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
 
 > **合规与风险声明**：

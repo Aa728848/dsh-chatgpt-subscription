@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
-import { buildMinimaxRequest } from '../../../src/host/providers/minimax-code/mapper.ts'
+import { buildMinimaxRequest, countMinimaxCacheBreakpoints, maxOutputTokensFor } from '../../../src/host/providers/minimax-code/mapper.ts'
 import {
   MINIMAX_CODE_MODELS,
   minimaxCodeModelDef,
@@ -25,23 +25,25 @@ function options(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
 }
 
 describe('the MiniMax M4 catalog entry', () => {
-  it('publishes the official id, window and output ceiling', () => {
+  it('publishes the official id, window, ceiling and recommended request default', () => {
     const model = minimaxCodeModelDef(M4)
     expect(model).toMatchObject({
       id: M4,
       name: 'MiniMax M4',
       contextWindow: 512_000,
       optionalContextWindow: 1_000_000,
-      maxTokens: 131_072,
+      maxTokens: 262_144,
+      defaultMaxTokens: 131_072,
       thinking: 'forced-effort',
+      supportsExplicitCache: false,
     })
     expect(model?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(model?.defaultReasoningEffort).toBeNull()
+    expect(maxOutputTokensFor(M4, 1_000_000)).toBe(131_072)
   })
 
-  it('advertises the modalities the official coding-tool configs declare', () => {
-    expect(minimaxCodeModelDef(M4)?.inputModalities).toEqual(['text', 'image'])
-    expect(minimaxCodeModelDef(M4)?.inputModalities).not.toContain('video')
+  it('advertises all three modalities the official coding-tool configs declare', () => {
+    expect(minimaxCodeModelDef(M4)?.inputModalities).toEqual(['text', 'image', 'video'])
   })
 
   it('is part of the shipped catalog exactly once', () => {
@@ -71,6 +73,12 @@ describe('MiniMax M4 requests', () => {
     const body = buildMinimaxRequest(options({ reasoningEffort: effort('none') }))
     expect(body.thinking).toBeUndefined()
     expect(body.output_config).toBeUndefined()
+  })
+
+  it('uses automatic caching and sends no explicit cache_control breakpoints', () => {
+    const body = buildMinimaxRequest(options({ system: 'system prompt' }))
+    expect(countMinimaxCacheBreakpoints(body)).toBe(0)
+    expect(body.system).toBe('system prompt')
   })
 })
 

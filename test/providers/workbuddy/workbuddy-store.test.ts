@@ -706,6 +706,46 @@ describe('WorkBuddy fallback catalog', () => {
     expect(unknown.reasoningEfforts).toEqual([])
   })
 
+  it('keeps gateway aliases independent instead of canonicalising them', () => {
+    const unknown = resolveWorkBuddyModel('totally-made-up')
+    for (const id of ['hy4-preview-x', 'hunyuan-chat', 'hy4std', 'hy4flash', 'hy4flash-free']) {
+      const entry = resolveWorkBuddyModel(id)
+      expect(entry).toMatchObject({
+        id,
+        name: id,
+        supportsImage: unknown.supportsImage,
+        reasoningEfforts: unknown.reasoningEfforts,
+        defaultReasoningEffort: unknown.defaultReasoningEffort,
+        canDisableThinking: unknown.canDisableThinking,
+        description: '',
+      })
+    }
+
+    const preview = resolveWorkBuddyModel('hy4-preview')
+    const previewX = resolveWorkBuddyModel('hy4-preview-x')
+    expect(previewX.name).not.toBe(preview.name)
+    expect(previewX.supportsImage).not.toBe(preview.supportsImage)
+    expect(previewX.reasoningEfforts).not.toEqual(preview.reasoningEfforts)
+    // `hunyuan-chat` is an id, not a confirmed TurboS label.
+    expect(resolveWorkBuddyModel('hunyuan-chat').name).not.toBe('Hunyuan-Turbos')
+
+    // A free suffix alone proves nothing about the sibling's shape.
+    const free = resolveWorkBuddyModel('hy4flash-free')
+    expect(free).toMatchObject({
+      supportsImage: false,
+      reasoningEfforts: [],
+      defaultReasoningEffort: null,
+      description: '',
+    })
+  })
+
+  it('describes default-model as Auto routing without borrowing a backend', () => {
+    const auto = resolveWorkBuddyModel('default-model')
+    expect(auto.name).toBe('Auto')
+    expect(auto.description).toContain('动态路由')
+    expect(auto).toMatchObject({ supportsImage: false, reasoningEfforts: [], defaultReasoningEffort: null })
+  })
+
   it('never lists the image-generation tools as chat models', () => {
     expect(FALLBACK_MODELS.some((m) => m.id.includes('image-alpha'))).toBe(false)
   })

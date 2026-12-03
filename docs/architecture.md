@@ -107,6 +107,8 @@
 - **统一多账号池（`account-pool.ts` + `pool-storage.ts`）**：提供 `sequential`（顺序耗尽）、`round-robin`（轮询）、`sticky`（粘性固定）三种轮转策略、429 冷却计时、401 失效标记、主账号指定与备注；支持 `keyring` 与 `credentials` 双存储后端。账号主键必须使用**不可变内部 ID / 记录槽标识**，严禁用会轮换的 `refresh_token` 或其哈希做主键。
 - **路由归属声明（`provider-route.ts`）**：通过 `claimProviderRoute` 安全调用 `ctx.llm.registerAdapter`，遇到 `DUPLICATE_ADAPTER`（如与其他插件撞 Provider ID）时平滑降级为卡片冲突提示，并在占用解除后自动接管，绝不导致整个插件挂载崩溃。
 - **目录快照持久化（`catalog-snapshot.ts`）**：将实时拉取的上游模型清单快照落盘到 `<DSH_HOME>/storages/`，重启后零网络等待即可渲染模型选择器。
+- **模型事实证据表（`model-facts.ts` + `model-facts-data.ts`）**：按 `(provider, wireId)` 精确记录上下文、输出、模态、推理、缓存等字段；每个字段独立携带 `confirmed` / `conflicting` / `not-disclosed` / `not-applicable` 与来源。动态路由不绑定固定后端，未披露不等于不支持。
+- **分代运行时身份（`open-models/identity.ts`）**：只用显式型号和 provider 作用域别名选择运行时画像，不以宽泛前缀继承新点版本能力；DeepSeek V4.1 Flash 仍由专属模块隔离处理。
 - **双阶段流式空闲看门狗（`idle-watchdog.ts`）**：默认 120 秒阈值，并在**收到响应头时脉冲重置一次**，从而将「慢首包预填充」与「流中途卡死」解耦。Kimi 使用 360 秒首帧预算和 420 秒专用响应头传输兜底，首 chunk 后恢复 120 秒；其看门狗 TIMEOUT 不自动重试，避免重复发送长前缀。是否重试由线路策略决定，不再由看门狗隐式保证。
 - **上下文溢出与输出预留（`context-overflow.ts` + `output-reservation.ts`）**：统一识别各网关的 token 超限报错并转为 `CONTEXT_WINDOW_EXCEEDED` 交由宿主压缩恢复；对「输入能放下但输入 + 输出预留超限」的 HTTP 400/422 自动下调单次输出上限重试一次。
 - **实际载荷图片预算（`request-images.ts`）**：遵循 `normalize → resolveRequestImages → offloadOldestRequestImages` 顺序，按实际上线 base64 体积计量并按最旧优先替换为明确文字占位，但每条线路保留各自经实测验证的字节上限。

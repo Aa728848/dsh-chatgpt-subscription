@@ -122,6 +122,7 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
       ['deepseek-flash', 'deepseek-account'],
       ['deepseek/deepseek-flash', 'deepseek'],
       ['DeepSeek-Flash', 'qoder'],
+      ['DeepSeek-V4-Flash', 'qoder'],
       ['dfmodel', 'qoder'],
     ]
     for (const [model, provider] of positive) {
@@ -133,6 +134,9 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
       ['deepseek-v4-pro', 'deepseek-account'],
       ['deepseek-v4-flash', 'opendesign'],
       ['deepseek-v4-flash-vision-exp', 'opendesign'],
+      ['deepseek-v4.1-flash-evil', 'opendesign'],
+      ['deepseek-v4.1-flash-1017-evil', 'relayone'],
+      ['deepseek-v4.10-flash', 'opendesign'],
       ['cline-pass/deepseek-v4-flash', 'cline-pass'],
       ['deepseek-flash', 'opendesign'],
       ['deepseek-flash', undefined],

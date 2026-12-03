@@ -44,6 +44,8 @@ export interface MinimaxCodeCatalogModel {
   optionalContextWindow: number | null
   /** Output cap the model accepts. */
   maxTokens: number
+  /** Recommended request default when the caller states none; defaults to maxTokens. */
+  defaultMaxTokens?: number
   /**
    * Input the model accepts.
    *
@@ -69,6 +71,11 @@ export interface MinimaxCodeCatalogModel {
   inputModalities: readonly ('text' | 'image' | 'video')[]
   /** How thinking behaves on this model. */
   thinking: MinimaxCodeThinkingMode
+  /**
+   * Whether explicit `cache_control` breakpoints are documented for this model.
+   * False means the service caches automatically and the mapper must not mark.
+   */
+  supportsExplicitCache?: boolean
   /**
    * Levels the model accepts, in escalating order.
    *
@@ -220,6 +227,7 @@ export const MINIMAX_CODE_MODELS: readonly MinimaxCodeCatalogModel[] = [
     // spells out `max` and burns the most expensive setting on every turn.
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     defaultReasoningEffort: null,
+    supportsExplicitCache: false,
     // PENDING: this 9 is inherited from the snapshot this entry was transcribed
     // from, and the model's current file-API capability block says
     // `max_attachments_count: 4` — the same 4 M3.1-Flash carries. The value is
@@ -269,6 +277,7 @@ export const MINIMAX_CODE_MODELS: readonly MinimaxCodeCatalogModel[] = [
     // "thinking is on".
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     defaultReasoningEffort: null,
+    supportsExplicitCache: false,
     maxAttachments: 4,
     maxImageBytes: 10 * 1024 * 1024,
     maxVideoBytes: 50 * 1024 * 1024,
@@ -285,32 +294,32 @@ export const MINIMAX_CODE_MODELS: readonly MinimaxCodeCatalogModel[] = [
   {
     id: 'MiniMax-M4',
     name: 'MiniMax M4',
-    // The model reaches 1M. Like M3/M3.1, the shipped default is the 512K
-    // everyday window MiniMax recommends for coding tools; a user who needs the
-    // whole repository in context can raise it through the per-model override.
+    // The M4 report publishes 2.74T total / 66B active parameters, MSA2 on all
+    // attention layers and 1M context. The API publishes a 262144 output ceiling and a
+    // recommended 131072 request default. Keep the default separate from the
+    // ceiling so an ordinary turn does not reserve the full 262144.
     contextWindow: 512_000,
     optionalContextWindow: 1_000_000,
-    // MiniMax's published Oh My Pi configuration states 131072 (128Ki). The
-    // older M3 entries carry the slightly smaller 128000.
-    maxTokens: 131_072,
-    // The model is presented as a coding flagship, not a replacement for the
-    // multimodal M3 line. Official Codex/Oh My Pi configs declare text + image;
-    // no published configuration advertises video input, so this catalog does
-    // not promise a video block the mapper cannot verify.
-    inputModalities: ['text', 'image'],
+    maxTokens: 262_144,
+    defaultMaxTokens: 131_072,
+    // Official M4 coding-tool configs declare text, image and video input.
+    inputModalities: ['text', 'image', 'video'],
     thinking: 'forced-effort',
-    // MiniMax publishes these five levels and says omitting effort means max.
-    // The null default keeps the wire honest: an unset level sends no
-    // output_config and lets that server-side default stand.
+    // MiniMax publishes these five levels. Omitting output_config.effort means
+    // max server-side, so the null default keeps an untouched turn field-free
+    // while the service still applies its documented max default.
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     defaultReasoningEffort: null,
+    // M4 uses automatic prompt caching. No cache_control breakpoint is
+    // documented for this model, so the mapper leaves them off.
+    supportsExplicitCache: false,
     // M4's current docs state neither a per-model attachment count nor a Files
     // API bound. Leave the fields unknown rather than inherit M3.1's numbers.
     maxAttachments: null,
     maxImageBytes: null,
     maxVideoBytes: null,
     filesApiDocumented: false,
-    description: '3T-parameter flagship with a 1M-token context window. Thinking is always on with a selectable effort level. Accepts text and image input.',
+    description: '2.74T-parameter MoE flagship with 66B active parameters, MSA2 and a 1M-token context window. Thinking is always on with a selectable effort level. Accepts text, image and video input.',
   },
 ]
 

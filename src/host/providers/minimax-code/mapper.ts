@@ -731,8 +731,9 @@ export function floorForcedThinkingTokens(modelId: string, requested: number | u
 export function maxOutputTokensFor(modelId: string, contextWindow?: number): number {
   const model = catalogEntry(modelId)
   const declared = model?.maxTokens ?? DEFAULT_MAX_TOKENS
+  const preferred = Math.min(model?.defaultMaxTokens ?? declared, declared)
   const window = contextWindow ?? model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW
-  return Math.max(1, Math.min(declared, window - CONTEXT_HEADROOM_TOKENS))
+  return Math.max(1, Math.min(preferred, window - CONTEXT_HEADROOM_TOKENS))
 }
 
 /** Reduce a requested cap so prompt plus output still fit the window. */
@@ -935,7 +936,7 @@ export function buildMinimaxRequest(
     || thinking?.type === 'adaptive'
     || modelDef?.thinking === 'always-on'
     || modelDef?.thinking === 'forced-effort'
-  const caching = request.cacheControl !== false
+  const caching = request.cacheControl !== false && modelDef?.supportsExplicitCache !== false
 
   const body: Record<string, unknown> = {
     model: options.model,

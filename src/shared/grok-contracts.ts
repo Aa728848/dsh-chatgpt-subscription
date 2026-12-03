@@ -11,10 +11,10 @@ export const GROK_VIDEO_TOOL_NAME = 'grok_imagine_video'
 
 export type GrokAuthMode = 'subscription' | 'api-key'
 export type GrokLoginState = 'idle' | 'pending' | 'complete' | 'error'
-export type GrokReasoningEffort = 'low' | 'medium' | 'high'
-export const GROK_REASONING_EFFORTS: readonly GrokReasoningEffort[] = ['low', 'medium', 'high']
+export type GrokReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh'
+export const GROK_REASONING_EFFORTS: readonly GrokReasoningEffort[] = ['low', 'medium', 'high', 'xhigh']
 export function isGrokReasoningEffort(value: unknown): value is GrokReasoningEffort {
-  return value === 'low' || value === 'medium' || value === 'high'
+  return value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh'
 }
 
 export type GrokCatalogSource = 'live' | 'bundled'

@@ -97,9 +97,7 @@ describe('GLM 目录逐模型能力表', () => {
     expect(flash).toBeDefined()
     expect(flag).toBeDefined()
     expect(flag!.hint ?? describeGlmModel(flag!)).toContain('思考恒开')
-    // 两行都收图：Coding Plan 面上的视觉是**站点规则**桥接出来的（见
-    // GLM_VISION_BRIDGED_BY_PLAN_FACE），不是基础 modelRules 那一层的差异，所以不能在这里
-    // 写回计划 §7 那个反例——那是基础规则的事，在本线路的端点上被覆盖掉了。
+    // Flash 与标准版原生模态不同；本目录字段只描述 Coding Plan 端点实际输入能力。
     expect(flash!.hint ?? describeGlmModel(flash!)).toContain('image')
     expect(flag!.hint ?? describeGlmModel(flag!)).toContain('image')
     expect(flag!.hint ?? describeGlmModel(flag!)).toContain('档位 low/high/max')
@@ -114,11 +112,11 @@ describe('GLM 目录逐模型能力表', () => {
     expect(glmReasoningEfforts('GLM-5-Turbo')).toEqual([])
   })
 
-  it('五个模型全是 Coding Plan 模型；缺的反而是 Start Plan 不含 GLM-5.4 / GLM-5.3', () => {
+  it('随包模型全是 Coding Plan 模型；Start Plan 不含 GLM-5.4 / GLM-5.3', () => {
     // 证据：zcode-builtin.json revision 31 的 builtinProviderModelRules 给
     // account:{zai,bigmodel}-{individual,team}-coding-plan 启用全系主力模型，新旗舰 GLM-5.4 同属 Coding Plan。
     const ids = GLM_MODEL_CATALOG.map((entry) => entry.id)
-    for (const id of ['GLM-5.4', 'GLM-5.3', 'GLM-5.3-Flash', 'GLM-5.2', 'GLM-5-Turbo']) {
+    for (const id of ['GLM-5.4', 'GLM-5.3', 'GLM-5.3-Flash', 'GLM-5.2', 'GLM-5.1', 'GLM-5-Turbo']) {
       expect(ids).toContain(id)
     }
     const glm54 = resolveGlmModel('glm-5.4')
@@ -135,15 +133,17 @@ describe('GLM 目录逐模型能力表', () => {
     expect(GLM_START_PLAN_EXCLUDED_MODEL_IDS).not.toContain('GLM-5-Turbo')
   })
 
-  it('视觉能力随端点桥接：两区 Coding Plan 的 Anthropic 基址上全部收图', () => {
+  it('端点保留图片桥接，原生模态由事实表单列', () => {
     // providerSiteRules 里两条 modelMatch 为 '.*' 的站点规则按 baseUrlMatch 打开 supportsImage，
-    // 而这两个地址正是 CHAT_PATH_ANTHROPIC 拼在 apiBaseForRegion() 之后的基址。
+    // 原生纯文本不删除端点已经支持的图片桥接。
     expect([...GLM_VISION_BRIDGED_BY_PLAN_FACE]).toEqual([
       'https://api.z.ai/api/anthropic',
       'https://open.bigmodel.cn/api/anthropic',
     ])
-    for (const entry of GLM_MODEL_CATALOG) {
-      expect(glmModelSupportsImages(entry.id)).toBe(true)
+    expect(glmModelSupportsImages('GLM-5.1')).toBe(false)
+    for (const id of ['GLM-5.3', 'GLM-5.2']) expect(glmModelSupportsImages(id)).toBe(true)
+    for (const id of ['GLM-5.4', 'GLM-5.3-Flash', 'GLM-5-Turbo']) {
+      expect(glmModelSupportsImages(id)).toBe(true)
     }
   })
 
@@ -625,9 +625,7 @@ describe('GLM 模型目录拉取', () => {
     const flag = entries[0]!
     expect(flag.defaultContextWindow).toBe(1_000_000)
     expect(flag.reasoningEfforts).toEqual(['low', 'high', 'max'])
-    // 能力取随包目录的值，而随包目录里这个值是 true（站点规则把 Coding Plan 两个 Anthropic
-    // 基址上的视觉打开了）。本用例真正要钉的是「实时列表不改动能力」，所以断言的是**目录值**，
-    // 不是某个写死的 false——写死 false 会把能力表改成什么样都测不出来。
+    // 实时列表不改动端点能力，所以同时断言目录引用与目录值。
     expect(flag.supportsImages).toBe(GLM_MODEL_CATALOG.find((entry) => entry.id === 'GLM-5.3')!.supportsImages)
     expect(flag.supportsImages).toBe(true)
     expect(flag.wire).toBe('anthropic')

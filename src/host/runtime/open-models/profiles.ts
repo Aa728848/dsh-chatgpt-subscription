@@ -1,48 +1,41 @@
 /**
- * 开源 / 开放权重模型精准识别与物理架构画像注册表。
+ * 开放权重与显式登记托管模型的精准身份及运行时画像。
  *
- * 将本项目支持的主力开源模型按底层注意力物理架构划分为三大阵营：
+ * 身份只来自精确型号和 provider 作用域别名；架构是事实元数据，不是行为策略的充分证据。
  *
  * 1. **混合线性递推 + 稀疏/MLA**（`hybrid-linear-sparse`）：
  *    Kimi K3（69 KDA + 24 Gated MLA）、Kimi K3.1 Pro（69 KDA + 24 Gated DSA）、
  *    GLM-5.3-Flash（KDA 类线性 + 稀疏/MLA）、Qwen 3.5–4（Gated DeltaNet + QSA）、
  *    Ling-3.1-Flash（7:1 KDA + Gated MLA）。
  * 2. **全层块级 / 压缩稀疏注意力**（`block-sparse`）：
- *    DeepSeek-V4 Pro / Flash（CSA + HCA + mHC）、GLM-5 / 5.2 / 5.3（DSA + 4 层 IndexShare）、
- *    MiniMax-M3 / M3.1-Flash（MSA 块稀疏 Bk=128 Top-16）、MiniMax-M4（暂按同族 1M 长上下文
- *    画像归类；专属模型卡/技术报告尚未发布）、Hunyuan Hy4（Gated DSA + IndexCache）、LongCat-2.0（LSA）。
+ *    DeepSeek-V4、GLM-5.x 标准版、MiniMax-M3/M4、Hunyuan Hy4、LongCat。
  * 3. **交错短窗 SWA / 深窄网 / 本地稠密**（`swa-short` / `swa-deep` / `dense-local`）：
  *    Step-3.5/3.7-Flash（3:1 SWA W=512）、Step 5 / Preview（92 层窄深网络）、
- *    MiMo-V2.6（SWA W=128）、MiniMax-M2.7（200K GQA）、Ollama 本地推理模型（DeepSeek-R1 / QwQ / gpt-oss）。
+ *    MiMo-V2.6（SWA W=128）；M2.7、R1、QwQ 等 dense 模型独立分代。
  *
  * ## 绝对隔离不变量
  *
  * - **绝不重叠 DeepSeek V4.1 Flash**：`isDeepSeekV41Flash(model, provider)` 命中时本表恒返回
  *   `undefined`，交由 `src/host/deepseek-v41-flash/` 专属模块全权处理。
- * - **绝不触碰闭源模型**：Claude / GPT-5 / GPT-6 / Gemini / Grok / o1-o4 一律返回 `undefined`。
+ * - **未登记模型与动态路由返回 `undefined`**；Qwen-Max、GLM-5.4 等只有显式登记才进入画像。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/profiles
  */
 import {
-  isDeepSeekV41Flash,
   readScopeRoute,
   readSessionRoute,
   type DetectedRoute,
 } from '../deepseek-v41-flash/match.ts'
+import {
+  bareOpenModelId,
+  isAnyOpenModelFamily,
+  isOpenModelFamily,
+  matchOpenModelFamily,
+  type OpenModelFamily,
+} from './identity.ts'
 
-/** 开源模型家族标识。 */
-export type OpenModelFamily =
-  | 'kimi-k3'
-  | 'kimi-k31'
-  | 'glm-5'
-  | 'glm-54'
-  | 'deepseek-v4'
-  | 'minimax-m3'
-  | 'minimax-m4'
-  | 'qwen-open'
-  | 'step-open'
-  | 'mimo-open'
-  | 'long-sparse-open'
+export { bareOpenModelId, matchOpenModelFamily } from './identity.ts'
+export type { OpenModelFamily } from './identity.ts'
 
 /** 底层注意力物理架构阵营。 */
 export type AttentionArchitectureCamp =
@@ -50,7 +43,9 @@ export type AttentionArchitectureCamp =
   | 'block-sparse'
   | 'swa-deep'
   | 'swa-short'
+  | 'dense-full'
   | 'dense-local'
+  | 'unknown'
 
 /** 单个开源模型家族的运行时优化画像。 */
 export interface OpenModelProfile {
@@ -97,121 +92,50 @@ export interface OpenModelProfile {
   readonly disciplineText?: string
 }
 
-/** 从带命名空间或 `:tag` / `:free` 的模型 ID 中取出裸模型名。 */
-export function bareOpenModelId(model: string): string {
-  const trimmed = model.trim()
-  const slash = trimmed.lastIndexOf('/')
-  const afterSlash = slash >= 0 ? trimmed.slice(slash + 1) : trimmed
-  const colon = afterSlash.indexOf(':')
-  return (colon >= 0 ? afterSlash.slice(0, colon) : afterSlash).trim()
-}
-
-// ── 精准匹配正则（逐家族严防误匹配闭源模型） ────────────────────────────────
-
-/** 任意线路下显式标明 Kimi K3.1 型号的裸模型名（如 `moonshotai/Kimi-K3.1-Pro`、`kimi-k3.1-pro`、`kimi-k3-1`）。 */
-const KIMI_K31_EXPLICIT_PATTERN = /^kimi[-_.]?k3[._-]1(?:$|[-_.])/i
-/** `kimi-code` 订阅线路下 K3.1 短别名（如 `k3.1-pro`、`k3.1-pro-highspeed`、`k3-1`）。 */
-const KIMI_K31_SHORT_PATTERN = /^k3[._-]1(?:$|[-_.])/i
-/** 任意线路下显式标明 Kimi K 系列型号的裸模型名（如 `moonshotai/Kimi-K3.1-Pro`、`kimi-k3-1`、`kimi-k2.7-code`）。 */
-const KIMI_EXPLICIT_OPEN_PATTERN = /^kimi[-_.]?k(?:3(?:\.1)?|2\.[5-8]|2[-_.]thinking)(?:$|[-_.])/i
-const GLM_54_PATTERN = /^glm[-_.]?5[._-]4(?:$|[-_.a-z0-9\[])/i
-const GLM_5_PATTERN = /^glm[-_.]?5(?:$|[-_.a-z0-9\[])/i
-const DEEPSEEK_V4_NON_V41_PATTERN = /^(?:public[-_.]model[-_.])?deepseek[-_.]?v4[-_.]?(?:pro|flash)(?:$|[-_.])/i
-const MINIMAX_OPEN_PATTERN = /^minimax[-_.]?m(?:3(?:\.1)?|2\.[57])(?:$|[-_.])/i
-/** MiniMax-M4：只匹配已发布的裸 M4 与带后缀的 M4 变体，不预判 M4.x。 */
-const MINIMAX_M4_OPEN_PATTERN = /^minimax[-_.]?m4(?:$|[-_]|\[)/i
-const QWEN_OPEN_PATTERN = /^(?:qwen(?:4(?:\.0)?|3(?:\.[5-9])?)|qwq)(?:$|[-_.])/i
-const STEP_OPEN_PATTERN = /^step[-_.]?(?:3(?:\.[57])?|5)(?:$|[-_.])/i
-const MIMO_OPEN_PATTERN = /^mimo[-_.]?v2\.[56](?:$|[-_.])/i
-const LONG_SPARSE_OPEN_PATTERN = /^(?:ling[-_.]?3\.1|hy[34]|hunyuan|longcat[-_.]?2|deepseek[-_.]?r1|gpt[-_.]?oss)(?:$|[-_.a-z0-9])/i
-
-/** 精准判断模型名是否属于 Kimi K3.1（K3.1 Pro / K3.1 Pro Highspeed）系列。 */
 export function isKimiK31OpenModel(model: unknown, provider?: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  if (bare.length === 0) return false
-  if (KIMI_K31_EXPLICIT_PATTERN.test(bare)) return true
-  // 不带 `kimi-` 前缀的 `k3.1-pro` 等短别名仅在 `kimi-code` 线路有效，防止跨线路占位符误判。
-  return typeof provider === 'string'
-    && provider.trim().toLowerCase() === 'kimi-code'
-    && KIMI_K31_SHORT_PATTERN.test(bare)
+  return isOpenModelFamily(model, 'kimi-k31', provider)
 }
 
-/** 精准判断模型名是否属于 Kimi K3 / K3.1 / Kimi Coding 系列。 */
 export function isKimiOpenModel(model: unknown, provider?: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  if (bare.length === 0) return false
-  if (KIMI_EXPLICIT_OPEN_PATTERN.test(bare)) return true
-  // `k3` / `k3-256k` / `k3.1-pro` 等不带 `kimi-` 前缀的短别名仅在 `kimi-code` 订阅线路上匹配，
-  // 防止其它线路出现同名占位符时被误判。
-  return typeof provider === 'string' && provider.trim().toLowerCase() === 'kimi-code'
+  return isAnyOpenModelFamily(model, ['kimi-k2', 'kimi-k28', 'kimi-k3', 'kimi-k31'], provider)
 }
 
-/** 精准判断模型名是否属于 MiniMax M2.5/M2.7/M3/M3.1 系列（任意线路）。 */
 export function isMinimaxOpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && MINIMAX_OPEN_PATTERN.test(bare)
+  return isAnyOpenModelFamily(model, ['minimax-m2', 'minimax-m3'])
 }
 
-/** 精准判断模型名是否属于已发布的 MiniMax M4（任意线路）。 */
 export function isMinimaxM4OpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && MINIMAX_M4_OPEN_PATTERN.test(bare)
+  return isOpenModelFamily(model, 'minimax-m4')
 }
 
-/** 精准判断模型名是否属于 GLM-5.4（Loop Transformer）系列（任意线路）。 */
 export function isGlm54OpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && GLM_54_PATTERN.test(bare)
+  return isOpenModelFamily(model, 'glm-54')
 }
 
-/** 精准判断模型名是否属于 GLM-5.x 系列（任意线路）。 */
 export function isGlm5OpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && GLM_5_PATTERN.test(bare)
+  return isAnyOpenModelFamily(model, ['glm-5', 'glm-52', 'glm-53-flash', 'glm-54'])
 }
 
-/** 精准判断模型名是否属于 DeepSeek-V4 Pro / V4 Flash（显式排除 V4.1 Flash）。 */
 export function isDeepSeekV4NonV41Model(model: unknown, provider?: unknown): boolean {
-  if (typeof model !== 'string') return false
-  if (isDeepSeekV41Flash(model, provider)) return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && DEEPSEEK_V4_NON_V41_PATTERN.test(bare)
+  return isOpenModelFamily(model, 'deepseek-v4', provider)
 }
 
-/** 精准判断模型名是否属于 Qwen 3/3.5/3.6/3.7/3.8/4 或 QwQ 系列。 */
 export function isQwenOpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && QWEN_OPEN_PATTERN.test(bare)
+  return isAnyOpenModelFamily(model, ['qwen-dense', 'qwen-open'])
 }
 
-/** 精准判断模型名是否属于 Step 3.x / Step 5 系列。 */
 export function isStepOpenModel(model: unknown, provider?: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  if (bare.length === 0) return false
-  if (STEP_OPEN_PATTERN.test(bare)) return true
-  return typeof provider === 'string' && provider.trim().toLowerCase() === 'step-code'
+  return isAnyOpenModelFamily(model, ['step-3', 'step-5'], provider)
 }
 
-/** 精准判断模型名是否属于 Xiaomi MiMo V2.5 / V2.6 系列。 */
 export function isMimoOpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && MIMO_OPEN_PATTERN.test(bare)
+  return isOpenModelFamily(model, 'mimo-open')
 }
 
-/** 精准判断模型名是否属于其余 1M 线性/稀疏及本地开源推理系列（Ling / Hy4 / LongCat / R1 / gpt-oss）。 */
 export function isLongSparseOpenModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const bare = bareOpenModelId(model)
-  return bare.length > 0 && LONG_SPARSE_OPEN_PATTERN.test(bare)
+  return isAnyOpenModelFamily(model, [
+    'deepseek-r1', 'ling-open', 'hunyuan-hy3', 'hunyuan-hy4', 'longcat-open', 'gpt-oss',
+  ])
 }
 
 // ── 各开源模型家族的专属画像表 ────────────────────────────────────────────────
@@ -243,7 +167,44 @@ const KIMI_BASE_PROFILE_FIELDS = {
   unmanagedRunawayGuard: false,
 } as const
 
+function defineProfile(
+  family: OpenModelFamily,
+  label: string,
+  camp: AttentionArchitectureCamp,
+  anchorWatermarks: readonly number[],
+  overrides: Partial<OpenModelProfile> = {},
+): OpenModelProfile {
+  return Object.freeze({
+    family,
+    label,
+    camp,
+    prefixCacheGuard: true,
+    cacheWarmup: true,
+    observationHeader: true,
+    stateAnchor: true,
+    anchorStepInterval: 16,
+    anchorMinPeriodicTokens: 64_000,
+    anchorWatermarks: Object.freeze([...anchorWatermarks]),
+    anchorRuleLine: 'RULE: Keep GOAL and exact file paths anchored; verify via tools and converge once acceptance checks pass.',
+    collapseGuard: true,
+    readOnlySpinGuard: false,
+    sanitizeEscAnsi: false,
+    unmanagedRunawayGuard: false,
+    ...overrides,
+  })
+}
+
 export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProfile>> = Object.freeze({
+  'kimi-k2': defineProfile('kimi-k2', 'Kimi-K2', 'dense-full', [96_000, 180_000, 230_000], {
+    stateAnchor: false,
+    readOnlySpinGuard: false,
+    sanitizeEscAnsi: false,
+  }),
+  'kimi-k28': defineProfile('kimi-k28', 'Kimi-K2.8', 'unknown', [200_000, 400_000, 650_000], {
+    stateAnchor: false,
+    readOnlySpinGuard: false,
+    sanitizeEscAnsi: false,
+  }),
   'kimi-k3': Object.freeze({
     ...KIMI_BASE_PROFILE_FIELDS,
     family: 'kimi-k3',
@@ -276,8 +237,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  // GLM-5 / 5.2 / 5.3（744B/40B MoE，MLA + DSA top-k=2048 + 4 层块 IndexShare，1M）：
-  // 跨 4 层复用稀疏索引在 220K+ 后候选池竞争上升，低上下文检索稳定无需过频打断。
+  // GLM-5 / 5.1 为 200K 级；5.2/5.3 标准版才进入 solid 1M，不能共用高水位。
   'glm-5': Object.freeze({
     family: 'glm-5',
     label: 'GLM-5',
@@ -287,8 +247,8 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     observationHeader: true,
     stateAnchor: true,
     anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 96_000,
-    anchorWatermarks: Object.freeze([220_000, 450_000, 700_000]),
+    anchorMinPeriodicTokens: 48_000,
+    anchorWatermarks: Object.freeze([80_000, 140_000, 180_000]),
     anchorRuleLine: 'RULE: Follow GOAL, the latest request, with explicit file paths; do not restate settled reasoning across long turns; finish once acceptance criteria pass.',
     collapseGuard: true,
     readOnlySpinGuard: false,
@@ -304,9 +264,20 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  // GLM-5.4（~750B Loop Transformer：26 prelude + 28 middle×2 循环 + 24 coda = 106 等效层，
-  // Gated Progressive Updates + Hybrid KV Cache 复用第 1 轮 DSA top-k=2048 索引与第 2 轮
-  // 128-token 局部滑窗，1M 上下文，默认 Preserved Thinking；权重尚待安全评估后开源）：
+  'glm-4': defineProfile('glm-4', 'GLM-4', 'dense-full', [48_000, 88_000, 160_000], {
+    stateAnchor: false,
+  }),
+  'glm-52': defineProfile('glm-52', 'GLM-5.2/5.3', 'block-sparse', [220_000, 450_000, 700_000], {
+    anchorStepInterval: 18,
+    anchorMinPeriodicTokens: 96_000,
+  }),
+  'glm-53-flash': defineProfile('glm-53-flash', 'GLM-5.3-Flash', 'hybrid-linear-sparse', [200_000, 400_000, 650_000], {
+    anchorStepInterval: 18,
+    anchorMinPeriodicTokens: 96_000,
+  }),
+
+  // GLM-5.4 复用 28 层 base block 两次；第二 loop 复用 sparse KV 并保留本 loop 滑窗 KV。
+  // 官方未披露专用 top-k 配置或滑窗 token 数，不能写成 128；默认 Preserved Thinking。
   // 1) 循环深度令中低上下文追踪更稳，周期锚放宽至 20 步 / 128K 静默 / 首档 240K；
   // 2) `[OBS | ...]` 观测头与精确路径引用同时服务第 1 轮选索引与第 2 轮复用；
   // 3) 静态纪律段 + 推理坍塌守卫专门针对官方博客点名的「marathon thinking」过长自纠循环。
@@ -363,6 +334,16 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
+  'deepseek-v3': defineProfile('deepseek-v3', 'DeepSeek-V3', 'dense-full', [48_000, 88_000, 112_000], {
+    stateAnchor: false,
+  }),
+  'deepseek-r1': defineProfile('deepseek-r1', 'DeepSeek-R1', 'dense-full', [48_000, 88_000, 112_000], {
+    stateAnchor: false,
+  }),
+  'deepseek-v32': defineProfile('deepseek-v32', 'DeepSeek-V3.2', 'block-sparse', [48_000, 88_000, 112_000], {
+    stateAnchor: false,
+  }),
+
   // MiniMax-M3 / M3.1 Flash（MSA 分组块稀疏 GQA arXiv:2606.13392，1M）与 M2.7（200K 稠密 GQA）：
   'minimax-m3': Object.freeze({
     family: 'minimax-m3',
@@ -390,9 +371,13 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  // MiniMax-M4：官方文档确认 3T 参数、1M 上下文与长程编码，但权重“to follow”，
-  // 暂无 M4 专属模型卡/技术报告。先复用同族已验证的 1M 长上下文阈值与全部守卫，
-  // 不凭空另造 M4 专属步频/水位；未来 M4 报告发布后可在此独立调整。
+  'minimax-m2': defineProfile('minimax-m2', 'MiniMax-M2', 'dense-full', [80_000, 140_000, 180_000], {
+    anchorStepInterval: 14,
+    anchorMinPeriodicTokens: 48_000,
+  }),
+
+  // MiniMax-M4 技术报告确认 2.74T/66B、1M、多模态，且所有注意力层采用 MSA2。
+  // MFlashKV 的 SSD KV 卸载属于推理系统，不与 DSH prompt-cache 契约混用。
   'minimax-m4': Object.freeze({
     family: 'minimax-m4',
     label: 'MiniMax-M4',
@@ -413,7 +398,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## MiniMax M4 Execution Guidance',
       '',
-      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so block-sparse retrieval stays accurate across long contexts.',
+      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so MSA2 block-sparse retrieval stays accurate across long contexts.',
       '',
       'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans) and follow `[Open-Model State Anchor]` notices to stay aligned on the primary goal.',
     ].join('\n'),
@@ -430,7 +415,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     stateAnchor: true,
     anchorStepInterval: 18,
     anchorMinPeriodicTokens: 96_000,
-    anchorWatermarks: Object.freeze([200_000, 400_000, 650_000]),
+    anchorWatermarks: Object.freeze([96_000, 180_000, 240_000]),
     anchorRuleLine: 'RULE: Act on verified facts instead of re-enumerating already-inspected directories; reference exact symbols and converge once verified.',
     collapseGuard: true,
     readOnlySpinGuard: false,
@@ -446,10 +431,15 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
+  'qwen-dense': defineProfile('qwen-dense', 'Qwen-Dense', 'dense-full', [24_000, 48_000, 96_000], {
+    anchorStepInterval: 12,
+    anchorMinPeriodicTokens: 16_000,
+  }),
+
   // Step-3.5 / 3.7 Flash（3:1 Gated SWA W=512 + Full）与 Step 5 / Preview（交错 Gated SWA，1M）：
-  'step-open': Object.freeze({
-    family: 'step-open',
-    label: 'Step',
+  'step-3': Object.freeze({
+    family: 'step-3',
+    label: 'Step-3',
     camp: 'swa-deep',
     prefixCacheGuard: true,
     cacheWarmup: true,
@@ -457,18 +447,24 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     stateAnchor: true,
     anchorStepInterval: 12,
     anchorMinPeriodicTokens: 48_000,
-    anchorWatermarks: Object.freeze([160_000, 340_000, 580_000]),
+    anchorWatermarks: Object.freeze([96_000, 180_000, 230_000]),
     anchorRuleLine: 'RULE: Follow GOAL, the latest request, and keep FILES in recent context; batch reads cleanly and deliver once acceptance checks pass.',
     collapseGuard: true,
     readOnlySpinGuard: false,
     sanitizeEscAnsi: false,
     unmanagedRunawayGuard: false,
-    disciplineSectionName: 'plugin:open-model-discipline:step-open',
+    disciplineSectionName: 'plugin:open-model-discipline:step-3',
     disciplineText: [
       '## Step Execution Guidance',
       '',
       'Prefer compact, structured tool outputs over raw log dumps and use `[Open-Model State Anchor]` notices to keep the primary goal and active file paths fresh across multi-step workflows.',
     ].join('\n'),
+  }),
+  'step-5': defineProfile('step-5', 'Step-5', 'swa-deep', [200_000, 400_000, 650_000], {
+    anchorStepInterval: 16,
+    anchorMinPeriodicTokens: 96_000,
+    disciplineSectionName: 'plugin:open-model-discipline:step-5',
+    disciplineText: '## Step 5 Execution Guidance\n\nPrefer compact, structured tool outputs over raw log dumps and use `[Open-Model State Anchor]` notices to keep the primary goal and active file paths fresh across multi-step workflows.',
   }),
 
   // MiMo-V2.5 / V2.6（5:1 极窄 SWA W=128，83% 的层局部窗口仅 128 tokens）：
@@ -498,22 +494,14 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   }),
 
   // Ling-3.1（7:1 KDA）、Hunyuan Hy4（Gated DSA + IndexCache）、LongCat-2.0 与本地推理模型：
-  'long-sparse-open': Object.freeze({
-    family: 'long-sparse-open',
-    label: 'Open-Sparse',
-    camp: 'block-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: true,
-    anchorStepInterval: 16,
-    anchorMinPeriodicTokens: 64_000,
-    anchorWatermarks: Object.freeze([180_000, 380_000, 620_000]),
-    anchorRuleLine: 'RULE: Keep GOAL and exact file paths anchored; verify via tools and converge once acceptance checks pass.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
+  'ling-open': defineProfile('ling-open', 'Ling', 'hybrid-linear-sparse', [96_000, 180_000, 230_000]),
+  'hunyuan-hy3': defineProfile('hunyuan-hy3', 'Hunyuan-Hy3', 'dense-full', [96_000, 180_000, 230_000]),
+  'hunyuan-hy4': defineProfile('hunyuan-hy4', 'Hunyuan-Hy4', 'block-sparse', [200_000, 400_000, 650_000]),
+  'longcat-open': defineProfile('longcat-open', 'LongCat', 'block-sparse', [200_000, 400_000, 650_000]),
+  'gpt-oss': defineProfile('gpt-oss', 'gpt-oss', 'swa-short', [48_000, 88_000, 112_000], {
+    prefixCacheGuard: false,
+    anchorStepInterval: 10,
+    anchorMinPeriodicTokens: 32_000,
   }),
 })
 
@@ -524,19 +512,8 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
  * - 所有闭源模型（Claude / GPT-5 / GPT-6 / Gemini / Grok 等）恒返回 `undefined`。
  */
 export function matchOpenModelProfile(model: unknown, provider?: unknown): OpenModelProfile | undefined {
-  if (isDeepSeekV41Flash(model, provider)) return undefined
-  if (isKimiK31OpenModel(model, provider)) return OPEN_MODEL_PROFILES['kimi-k31']
-  if (isKimiOpenModel(model, provider)) return OPEN_MODEL_PROFILES['kimi-k3']
-  if (isGlm54OpenModel(model)) return OPEN_MODEL_PROFILES['glm-54']
-  if (isGlm5OpenModel(model)) return OPEN_MODEL_PROFILES['glm-5']
-  if (isDeepSeekV4NonV41Model(model, provider)) return OPEN_MODEL_PROFILES['deepseek-v4']
-  if (isMinimaxM4OpenModel(model)) return OPEN_MODEL_PROFILES['minimax-m4']
-  if (isMinimaxOpenModel(model)) return OPEN_MODEL_PROFILES['minimax-m3']
-  if (isQwenOpenModel(model)) return OPEN_MODEL_PROFILES['qwen-open']
-  if (isMimoOpenModel(model)) return OPEN_MODEL_PROFILES['mimo-open']
-  if (isLongSparseOpenModel(model)) return OPEN_MODEL_PROFILES['long-sparse-open']
-  if (isStepOpenModel(model, provider)) return OPEN_MODEL_PROFILES['step-open']
-  return undefined
+  const family = matchOpenModelFamily(model, provider)
+  return family === undefined ? undefined : OPEN_MODEL_PROFILES[family]
 }
 
 /** 从 agent / scope / modelSelection 读取路由并匹配开源模型画像。 */

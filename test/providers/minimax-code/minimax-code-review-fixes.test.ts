@@ -250,14 +250,9 @@ describe('MiniMax Code line', () => {
       } as never)
       expect(body.stream).toBe(true)
       expect(body.tools).toBeDefined()
-      // Caching is on by default, and a breakpoint cannot sit on a plain string,
-      // so the system text goes out as a marked block array - carrying the
-      // tool-call preamble rule, because this request has tools.
-      expect(body.system).toEqual([{
-        type: 'text',
-        text: 'be brief\n\n' + TOOL_CALL_PREAMBLE_REMINDER,
-        cache_control: { type: 'ephemeral' },
-      }])
+      // Prefix caching is automatic for M3/M3.1/M4. No explicit breakpoint is
+      // needed on the system text; the tool-call preamble rule remains appended.
+      expect(body.system).toBe('be brief\n\n' + TOOL_CALL_PREAMBLE_REMINDER)
     })
   })
 
@@ -280,7 +275,7 @@ describe('MiniMax Code line', () => {
       // list video only now that a real byte reader exists and the endpoint's
       // block shape has been measured rather than assumed.
       for (const model of MINIMAX_CODE_MODELS) {
-        const expected = model.id === 'MiniMax-M3' || model.id === 'MiniMax-M3.1-Flash'
+        const expected = model.id === 'MiniMax-M3' || model.id === 'MiniMax-M3.1-Flash' || model.id === 'MiniMax-M4'
         expect(model.inputModalities.includes('video')).toBe(expected)
       }
     })

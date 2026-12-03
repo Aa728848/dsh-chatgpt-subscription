@@ -25,6 +25,12 @@ describe('prompt cache policy defaults', () => {
     }
   })
 
+  it('uses MiniMax server-side automatic caching without explicit cache controls', () => {
+    expect(promptCachePolicyOf('minimax-code')).toMatchObject({
+      mode: 'automatic', staticPrefix: true, coldStart: 'in-flight', affinity: false,
+    })
+  })
+
   it('uses Step official TTL for hints only', () => {
     expect(promptCachePolicyOf('step-code')).toMatchObject({ ttlMs: 300_000, hint: true, waitWarmup: false })
   })

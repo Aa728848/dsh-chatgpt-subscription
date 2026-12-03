@@ -1,3 +1,5 @@
+const QODER_V41_FLASH_REPLAY_NAMES: ReadonlySet<string> = new Set(['DeepSeek-Flash', 'DeepSeek-V4-Flash', 'dfmodel'])
+
 /**
  * Qoder（订阅）线路对话端的 wire mapping。
  *
@@ -357,14 +359,13 @@ export function createQoderReplayDiagnostics(): QoderReplayDiagnostics {
 }
 
 /**
- * Qoder 的 V4.1 Flash 在模型选择器里叫 `DeepSeek-Flash`，上行 key 是 `dfmodel`。
+ * Qoder 的 V4.1 Flash 实时目录叫 `DeepSeek-Flash`、兜底表叫 `DeepSeek-V4-Flash`，上行 key 是 `dfmodel`。
  * 自有回放标记按上行 key 生成，示范信封按可见 id 生成；两者必须视为同一模型，
  * 但仍只放行这一对已知别名，换到 Qwen/GLM/Kimi 时继续拒绝。
  */
 function qoderReplayModelMatches(responseModel: unknown, model: string): boolean {
   return responseModel === model
-    || (responseModel === 'DeepSeek-Flash' && model === 'dfmodel')
-    || (responseModel === 'dfmodel' && model === 'DeepSeek-Flash')
+    || (typeof responseModel === 'string' && QODER_V41_FLASH_REPLAY_NAMES.has(responseModel) && QODER_V41_FLASH_REPLAY_NAMES.has(model))
 }
 
 /**

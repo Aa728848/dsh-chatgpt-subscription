@@ -4,7 +4,7 @@
  * 顺应三大开源模型物理阵营的共同约束：
  * - **阵营 A（Kimi K3/K3.1 KDA+Gated DSA、Qwen GDN+QSA、GLM-5.3-Flash、Ling 7:1 KDA）**：
  *   固定递推状态随超长对话发生覆写/混叠，NoPE + 稀疏索引强依赖显式文件路径与符号名；
- * - **阵营 B（GLM-5.2/5.3 IndexShare、MiniMax M3/M3.1 MSA Top-16、MiniMax M4 同族长上下文画像、
+ * - **阵营 B（GLM-5.2/5.3 IndexShare、MiniMax M3/M3.1 MSA、MiniMax M4 MSA2、
  *   DeepSeek V4 CSA+HCA、Hy4）**：
  *   单步精确历史注意力预算约 ~2,048 tokens，高水位易失焦；
  * - **阵营 C（Step-3.5/3.7 SWA W=512、Step-5 深窄网、MiMo-V2.6 SWA W=128）**：

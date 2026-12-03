@@ -63,6 +63,17 @@ Use strict TypeScript and ESM imports. Keep changes small and consistent with ne
 - **i18n**: client namespaces are strongly typed in `src/client/index.tsx` (`LocaleNamespaceMap`); update `zh`, `en`, and `src/client/locales-ru/`. Host-side user-visible messages live in `src/host/common/i18n/{zh,en,ru}.ts` (compile-time checked against `keyof typeof zh`).
 - **BOM-free files**: never save files with a UTF-8 BOM (`test/infra/package-integrity.test.ts` enforces BOM-free files).
 
+## Model Identity & Capability Changes
+
+Use `.dsh/skills/add-subscription-line/SKILL.md` when adding a line, adding a model, or changing model capabilities. The following invariants apply to every provider:
+
+- **Identity is route-scoped.** Resolve `(provider, wireId)` with exact IDs and explicit provider aliases. Never infer capabilities from a broad prefix, strip `:free`/date/highspeed suffixes to inherit a row, or assign a fixed canonical model to `Auto`, `latest`, product tiers, or stealth IDs. A display name and an upstream key may be mapped only when the provider proves they are the same model.
+- **Evidence is per field.** Add route facts in `src/host/common/model-facts-data.ts` with source and `asOf`. Use `confirmed`, `conflicting`, `not-disclosed`, and `not-applicable` honestly: undisclosed is neither supported nor rejected, and an open-weight announcement is not proof that weight files are downloadable. Do not reject a real new model merely because a date looks surprising; verify the live official source.
+- **Budgets stay separate.** Do not conflate model context, provider context, max input, max output, default output, local request caps, input-plus-output totals, or self-hosted weight configs. Keep managed API and local-weight facts in separate notes/records.
+- **Capabilities need contracts.** Reasoning ladders/defaults, thinking disablement, native modalities, tools, structured output, and thinking/signature replay need model-and-route evidence. Native model modality and an endpoint's image/video bridge are different facts; preserve an existing working bridge instead of silently deleting it.
+- **Architecture is not a runtime experiment result.** `open-models/identity.ts` selects a family; state anchors, cache guards, observation headers, collapse/spin guards, and prompt text remain separate tactics. Do not enable a tactic solely because a model has sparse/sliding/linear attention; keep unknown models on the conservative generic path.
+- **Test identity and wire behavior together.** Cover exact/namespace/provider aliases, unknown point versions, adversarial suffixes, free/highspeed variants, live > snapshot > bundled precedence, legal reasoning values, replay equivalence and cross-model rejection. Add positive proof for every newly enabled capability and negative proof for every forbidden inheritance.
+
 ## Testing Guidelines
 
 Tests live under `test/{providers,runtime,client,infra}/`; browser tests declare `// @vitest-environment jsdom`. Test behavior, contracts, and structural invariants rather than exact prose paragraphs, doc wording, or full prompt sentences. Tests must never require live credentials or external network access.

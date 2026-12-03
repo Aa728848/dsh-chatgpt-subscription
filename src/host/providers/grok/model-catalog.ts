@@ -16,6 +16,10 @@ export interface GrokModelEntry {
   apiBackend: GrokApiBackend
   name: string
   contextWindow: number
+  /**
+   * Numeric output reservation. Where xAI publishes a default but no hard text
+   * output limit, this holds the default and is not a claim of a hard ceiling.
+   */
   maxOutputTokens: number
   reasoningEfforts: readonly GrokReasoningEffort[]
   supportsImages: boolean
@@ -39,8 +43,12 @@ function entry(input: Input): GrokModelEntry {
   }
 }
 
-/** Source: xai-org/grok-build xai-grok-models/default_models.json (grok-4.6, grok-4.5). */
+/** Source: xai-org/grok-build xai-grok-models/default_models.json (grok-4.7, grok-4.6, grok-4.5). */
 export const GROK_MODEL_CATALOG: readonly GrokModelEntry[] = [
+  // Grok 4.7 documents 500K context and 128K as the DEFAULT max_output_tokens,
+  // not a hard text-output ceiling; there is no published 64K limit. This DTO is
+  // numeric-only, so record the default rather than inventing a null hard cap.
+  entry({ id: 'grok-4.7', name: 'Grok 4.7', contextWindow: 500_000, maxOutputTokens: 128_000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], described: true, description: 'Grok 4.7 coding and agentic model.' }),
   entry({ id: 'grok-4.6', name: 'Grok 4.6', contextWindow: 500_000, maxOutputTokens: 64_000, reasoningEfforts: ['low', 'medium', 'high'], described: true, description: "SpaceXAI's frontier coding model." }),
   entry({ id: 'grok-4.5', name: 'Grok 4.5', contextWindow: 500_000, maxOutputTokens: 64_000, reasoningEfforts: ['low', 'medium', 'high'], described: true, description: 'Grok 4.5 coding and agentic model.' }),
 ]

@@ -9,7 +9,7 @@ import { AccountPoolSection } from '../../common/AccountPoolSection.tsx'
 import { NS_GROK, zh, type GrokLocaleKey } from './locales.ts'
 import { grokCacheHitRatio, selectGrokActiveAccount, useGrokSection, type GrokSectionProps } from './useGrokSection.ts'
 
-const EFFORT_KEYS: Record<GrokReasoningEffort, GrokLocaleKey> = { low: 'effortLow', medium: 'effortMedium', high: 'effortHigh' }
+const EFFORT_KEYS: Record<GrokReasoningEffort, GrokLocaleKey> = { low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh' }
 function more(title: string, lines: string[]): React.JSX.Element {
   return <details className="dshg-details"><summary>{title}</summary>{lines.map(line => <p key={line}>{line}</p>)}</details>
 }

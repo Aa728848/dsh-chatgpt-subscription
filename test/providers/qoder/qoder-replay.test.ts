@@ -124,6 +124,13 @@ describe('推理回放门', () => {
     expect(JSON.stringify(assistantWireMessage(same.body))).toContain('上一轮的思考')
     expect(same.replay.skippedForeignReasoning).toBe(0)
 
+    const bundledName = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(seedState),
+    ], { ...CTX, modelKey: 'DeepSeek-V4-Flash' })
+    expect(JSON.stringify(assistantWireMessage(bundledName.body))).toContain('上一轮的思考')
+    expect(bundledName.replay.skippedForeignReasoning).toBe(0)
+
     const other = build([
       { role: 'user', content: [{ type: 'text', text: '继续' }] },
       assistant(seedState),

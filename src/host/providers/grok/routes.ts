@@ -99,7 +99,7 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: GrokCatalogM
     patch.contextWindowOverrides = overrides
   }
   if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !isGrokReasoningEffort(body.defaultReasoningEffort)) throw new Error('defaultReasoningEffort must be low, medium, high or null')
+    if (body.defaultReasoningEffort !== null && !isGrokReasoningEffort(body.defaultReasoningEffort)) throw new Error('defaultReasoningEffort must be low, medium, high, xhigh or null')
     patch.defaultReasoningEffort = body.defaultReasoningEffort
   }
   return patch

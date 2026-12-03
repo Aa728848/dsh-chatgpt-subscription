@@ -32,6 +32,70 @@ endpoint). Their planning records are `docs/glm-zcode-line-plan.md` and `docs/st
    file:line in a comment, and a value that was guessed gets marked as such. A wrong constant
    presented as fact costs the next person a debugging round.
 
+## 1A. Adding a model or changing its capabilities
+
+This applies to a whole new line and to a single new model in an existing line. A model ID appearing
+in a live catalog proves availability, not its architecture, modalities, reasoning ladder, cache
+contract, or output ceiling. Verify those fields independently.
+
+### Identity and catalog precedence
+
+1. Use `(provider, wireId)` as the identity key. Classify each row as `exact`, `provider-alias`,
+   `dynamic-route`, `stealth`, or `unknown`; dynamic routes and stealth IDs have `canonicalId: null`.
+2. Resolve **live > snapshot > bundled > conservative fallback**. Keep the wire ID, display name,
+   upstream key, resolved version, source, and `asOf` separate. If a display name and an upstream key
+   are proved equivalent (for example Qoder's DeepSeek names), test both identity matching and
+   reasoning replay across those names.
+3. Never normalize away `:free`, `-free`, `-highspeed`, `-ultraspeed`, `1017`, `1019`, or a point
+   version to inherit another row. `k3` in one provider is not a global alias. Unknown point versions
+   and adversarial suffixes must return unknown rather than inherit the nearest known profile.
+4. A surprising release date is a reason to verify the official source, not to reject a new model.
+   Record the date as metadata; do not treat it as a substitute for the model card or API contract.
+
+### Field evidence checklist
+
+Add the route's facts to `src/host/common/model-facts-data.ts`, using the constructors in
+`model-facts.ts`. Every populated field needs a non-empty source. Use `not-disclosed` when the vendor
+does not publish a contract, `not-applicable` when the field is explicitly not applicable (for example
+"no independent text output limit"), and `conflicting` only when sources genuinely disagree.
+
+| Field group | What must remain separate |
+|---|---|
+| Context | model context, provider/endpoint context, max input, native vs extended context, hosted API vs self-hosted weights |
+| Output | hard ceiling, default/recommended output, local request cap, visible output vs reasoning, input+output shared totals |
+| Reasoning | legal values, route-specific default, whether thinking can be disabled, preserved thinking and signature/encrypted replay |
+| Modalities/tools | native model input vs endpoint bridge, image/video/audio/PDF, tools, structured-output guarantee |
+| Cache | automatic vs explicit, cache key/affinity, TTL, breakpoints, read/write usage; KV offload is not prompt caching |
+| Release status | open-weight positioning vs actual downloadable weight files, GA vs Preview, license and release date |
+
+Do not invent `false` for an unpublished capability when the DTO needs a tri-state. If a legacy DTO
+only has a boolean, fail closed and record the richer fact in the evidence table instead of changing
+the public contract in the middle of a line addition.
+
+### Runtime tactics are a separate opt-in
+
+`src/host/runtime/open-models/identity.ts` selects a family; it does not prove that a prompt or guard
+works. State anchors, cache warmup, observation headers, collapse/spin detection, ANSI cleanup and
+discipline text are independent tactics. Preserve verified existing tactics when correcting an identity
+mapping, but do not enable a new tactic solely from sparse/sliding/linear attention. Keep unknown and
+dynamic models on the generic path. DeepSeek V4.1 Flash remains isolated to its dedicated module.
+
+### Model-specific test gate
+
+Before acceptance, add positive and negative coverage for:
+
+- exact/namespace/provider-scoped IDs, unknown point versions, and adversarial suffixes;
+- free/highspeed/date variants and cross-provider non-inheritance;
+- legal/illegal reasoning values and route-specific defaults;
+- native modalities vs working endpoint bridges;
+- request fields, output reservations, automatic/explicit cache behavior;
+- replay equivalence across proven aliases and rejection after a real model switch;
+- live > snapshot > bundled precedence and an unknown live ID fallback.
+
+Run `test/infra/model-facts.test.ts` and `test/runtime/open-models-optimizations.test.ts` in addition
+to the line's own catalog/mapper tests. A green catalog test alone is not evidence of runtime quality;
+online A/B remains a separate, explicitly reported measurement step.
+
 ## 2. Freeze the contract first, then work in parallel
 
 The single biggest scheduling decision: **types and constants go first, alone, and get frozen**.
@@ -66,6 +130,8 @@ Miss one and the feature is silently absent — there is no error, just a line t
 | `src/host/common/model-request-control.ts` | one id in `CONTROLLED_PROVIDERS` | no concurrency gate / queueing |
 | `src/host/common/request-diagnostics.ts` | one id in `DIAGNOSTIC_PROVIDERS` | no `[provider-diagnostics]` logs |
 | `src/host/common/prompt-cache-policy.ts` | one `PROMPT_CACHE_POLICIES` entry (mode, scope, TTL, static prefix, affinity, hint) | the line silently loses prefix-cache protection: no warmup, no hint, no affinity — and nothing errors |
+| `src/host/common/model-facts-data.ts` | one route-scoped record per model/alias/dynamic route, with per-field evidence | capabilities are guessed from a familiar name, and defaults/limits drift across routes |
+| `src/host/runtime/open-models/identity.ts` | only when a runtime family is intended: exact IDs or provider-scoped aliases | unknown versions inherit tactics, or a real model misses its intended profile |
 | `src/host/runtime/guards/ptc-sdk-cache-guard.ts`, `timeline-cache-guard.ts` | the id in each guard's provider list | cache-mutating tool results are no longer protected on this line |
 | `src/entries/tool-result-pruner.ts` | the id in the pruner's skip list | pruned tool results break the line's replay / stable-prefix assumptions |
 | `src/client/hub/providers.tsx` | one `HUB_PROVIDERS` entry | no card, no settings page |

@@ -82,8 +82,9 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
     stickyImages: true, affinity: false, waitWarmup: true, hint: false,
     ttlMs: 60 * MINUTE_MS, waitJobs: true,
   }),
+  // MiniMax applies prefix caching server-side; M3/M3.1/M4 reject explicit cache_control.
   'minimax-code': policy({
-    mode: 'explicit', scope: 'unknown', staticPrefix: true, coldStart: 'in-flight',
+    mode: 'automatic', scope: 'unknown', staticPrefix: true, coldStart: 'in-flight',
     stickyImages: true, affinity: false, waitWarmup: false, hint: false,
   }),
   'glm-coding-plan': policy({ ...DISABLED, mode: 'automatic' }),

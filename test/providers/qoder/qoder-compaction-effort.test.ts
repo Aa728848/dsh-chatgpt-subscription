@@ -80,7 +80,7 @@ async function buildAdapter(bodies: Array<Record<string, unknown>>): Promise<Qod
 
 async function send(adapter: QoderAdapter, overrides: Record<string, unknown>): Promise<void> {
   const options = {
-    provider: 'qoder', model: 'Ultimate',
+    provider: 'qoder', model: 'DeepSeek-V4-Flash',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }], ...overrides,
   } as never
   for await (const _chunk of adapter.stream(options)) { /* drain */ }

@@ -621,6 +621,7 @@ describe('QoderAdapter：图片预算按真正上线的字节算', () => {
 
   it('★ 真超预算时最旧的先让位（附件图也受预算约束）', async () => {
     const body = await postOnce({
+      model: 'DeepSeek-V4-Flash',
       attachments,
       messages: [{
         role: 'user',
@@ -641,6 +642,7 @@ describe('QoderAdapter：图片预算按真正上线的字节算', () => {
   it('缩放后装得下的图不丢（预算是按请求版本量的）', async () => {
     const scaled = Buffer.from('scaled-request-version')
     const body = await postOnce({
+      model: 'DeepSeek-V4-Flash',
       attachments: {
         readImage: async () => {
           throw new Error('must not read the stored image: the long edge is over the ceiling')

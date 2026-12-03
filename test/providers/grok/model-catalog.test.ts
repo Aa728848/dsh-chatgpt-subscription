@@ -6,7 +6,7 @@ describe('Grok catalog', () => {
     const parsed = parsePersistedGrokModelEntries(persistedGrokModelEntries(GROK_MODEL_CATALOG))
     expect(parsed).not.toBeUndefined()
     expect(parsed?.map(model => model.id)).toEqual(GROK_MODEL_CATALOG.map(model => model.id))
-    expect(parsed?.[0]).toMatchObject({ apiBackend: 'responses', contextWindow: 500_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high'] })
+    expect(parsed?.[0]).toMatchObject({ id: 'grok-4.7', apiBackend: 'responses', contextWindow: 500_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] })
   })
   it('never filters the bundled fallback through a live whitelist', () => {
     const settings = { enabledModelIds: ['a-model-that-is-not-bundled'], contextWindowOverrides: {} }

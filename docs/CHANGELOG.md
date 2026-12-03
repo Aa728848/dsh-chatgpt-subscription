@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- **[minimax-code] 接入 MiniMax M4**：随包目录新增 `MiniMax-M4`（MiniMax M4），原生 1M 上下文（默认 512K、可提高）、输出上限 131072，思考强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`，未选档位时不发 `output_config`。输入能力按官方 Codex / Oh My Pi 配置声明为文本与图片，暂不声明视频。
+- **[维护流程] 完善线路与模型配置门禁**：新增模型现在必须记录 provider 作用域身份、逐字段官方证据、上下文/输出预算、模态/工具/思考回放和缓存契约；动态路由、stealth、free/highspeed/date 变体禁止模糊继承。运行时画像与架构事实分离，并要求正别名、未知版本、跨线路隔离和回放等价测试。
+- **[minimax-code] 接入 MiniMax M4**：随包目录新增 `MiniMax-M4`，原生 1M 上下文（默认 512K、可提高）、输出上限 262144、推荐默认 131072；思考强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`，未选档位时不发 `output_config`（服务端默认 `max`）。输入支持文本、图片与视频；使用官方自动前缀缓存，不发送显式 `cache_control`。
 - **[minimax-code] 旧默认选择自动纳入 M4**：升级前保存的「全部模型启用」列表（3 款或 4 款）仍按未编辑的默认处理，新目录会完整启用；真正手动收窄过的选择保持不变。
-- **[open-models] MiniMax M4 接入长上下文优化画像**：M4 此前不匹配 `MINIMAX_OPEN_PATTERN`，拿不到任何开模型运行时保护。现在新增 `minimax-m4` 画像，复用 M3 系已验证的 1M 长上下文阈值（18 步锚、96K 静默门槛、200K/420K/680K 水位）与缓存保护、入库前预览、观测头、状态锚、推理坍塌守卫，同时使用 M4 自己的标签和纪律段。M4 专属模型卡/技术报告尚未发布，权重仍标注 “to follow”，因此本轮不另造 M4 专属阈值；未来报告发布后可独立调整。
+- **[open-models] MiniMax M4 按技术报告校正架构**：官方技术报告确认 M4 为 2.74T 总参数、66B 激活的 MoE，所有注意力层采用 MSA2，并使用 MFlashKV 支持推理侧 KV/SSD 卸载。运行时画像据此使用 `block-sparse`，保留 1M 长上下文策略；MFlashKV 不与 prompt-cache API 混用。“开放权重”是模型定位，官方 GitHub、Hugging Face 与 ModelScope 当前均未发布权重文件。
+- **[模型能力] 建立分代身份与字段级证据表**：拆分 Kimi K2/K2.8/K3/K3.1、GLM-4/5/5.2/5.3-Flash/5.4、DeepSeek V3/R1/V3.2/V4、MiniMax M2/M3/M4、Qwen dense/混合架构、Step 3/5 及 Ling/Hy3/Hy4/LongCat/gpt-oss 画像；未知点版本、伪装后缀和动态路由不再继承能力。新增按 provider + wire ID 查询的事实表，逐项记录官方来源和冲突。同步修正 Grok 4.7、Step 5、Kimi Code、GLM、Qoder 与 WorkBuddy 的目录契约。
 - **[codemode] 消除 `code_run` 缺少程序的输入错误**：模型可见 schema 保留必填的 `code` 与可选的 `description` / `timeoutMs`（后者带默认值和上限说明）；只发元数据、没有程序的调用不再执行也不再报输入错误，而是返回带 `executed: false` 的 `missing_code` 回执，提示模型补上程序后重发。
 - **[deepseek-v41-flash] 待办老化与二阶后果纪律**：未完成任务清单连续 8 步没有变化时，状态锚在 TASKS 行前标注 `STALE n steps; handle/update`，任何真实 todo 变更清零；静态纪律要求状态变更前说出一个下游后果并做最小验证，无法立即处理的风险写入任务清单，不能把复述规则当作验证。同时明确告知模型工具免费或便宜、本次预算充足，不得为节省预算跳过读取、搜索或验证。
 

@@ -182,11 +182,11 @@ describe('the tool shape on the wire', () => {
       system: 'be brief',
       tools: [{ name: 't', description: 'd', parameters: { type: 'object' } }],
     }))
-    const system = body.system as Array<{ text: string }>
-    expect(system[0]!.text).toContain(TOOL_CALL_PREAMBLE_REMINDER)
+    const system = body.system as string
+    expect(system).toContain(TOOL_CALL_PREAMBLE_REMINDER)
     // The caller's own prompt keeps the head of the system text: it is the
     // cached prefix, and the rule is appended after it.
-    expect(system[0]!.text.startsWith('be brief')).toBe(true)
+    expect(system.startsWith('be brief')).toBe(true)
   })
 
   it('leaves a session with no tools and no prompt without a system block', () => {

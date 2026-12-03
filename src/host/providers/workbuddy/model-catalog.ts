@@ -76,15 +76,17 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
   {
     id: 'default-model',
     name: 'Auto',
-    contextWindow: 200000,
-    maxContextWindow: 200000,
-    maxTokens: 24000,
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxContextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxTokens: FALLBACK_MAX_TOKENS,
     regions: ['intl'],
-    supportsImage: true,
+    // A routing alias, not a model: its target and capabilities are whatever
+    // the subscription serves today, so the catalog claims neither.
+    supportsImage: false,
     reasoningEfforts: [],
     defaultReasoningEffort: null,
     canDisableThinking: false,
-    description: '优秀的编码模型，适合日常使用',
+    description: '动态路由，具体后端由订阅决定',
   },
   {
     id: 'fast-model',
@@ -670,24 +672,29 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
   },
   {
     id: 'hy4-preview-x',
-    name: 'Hy4 preview',
-    contextWindow: 1000000,
-    maxContextWindow: 1000000,
-    maxTokens: 64000,
+    // Independent gateway id. Its identity conflicts with the intl preview row
+    // and is not officially confirmed, so it must not inherit that row's name
+    // or capabilities.
+    name: 'hy4-preview-x',
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxContextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxTokens: FALLBACK_MAX_TOKENS,
     regions: ['cn'],
     credits: { cn: '0.29' },
-    supportsImage: true,
-    reasoningEfforts: ['high'],
-    defaultReasoningEffort: 'high',
+    supportsImage: false,
+    reasoningEfforts: [],
+    defaultReasoningEffort: null,
     canDisableThinking: false,
-    description: '混元思考模型，具有增强的推理能力',
+    description: '',
   },
   {
     id: 'hunyuan-chat',
-    name: 'Hunyuan-Turbos',
-    contextWindow: 200000,
-    maxContextWindow: 200000,
-    maxTokens: 8192,
+    // Gateway id only. It is neither confirmed as TurboS nor safe to map onto
+    // another Hunyuan row.
+    name: 'hunyuan-chat',
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxContextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxTokens: FALLBACK_MAX_TOKENS,
     regions: ['cn'],
     credits: { cn: '0.10' },
     supportsImage: false,
@@ -738,54 +745,51 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     canDisableThinking: false,
     description: 'Xiaomi · 旗舰推理模型，面向专业、复杂长程工作流，兼顾高阶科研与网络安全',
   },
-    // Hunyuan 4 proper, cn-only. The 2026-11-16 read retired `hy4free` and
-    // added the lightweight `hy4flash` pair below; the copy is the refreshed one.
+    // A gateway id (a probable alias at most), not an officially confirmed
+    // model name. Keep it independent and claim no capabilities for it.
   {
     id: 'hy4std',
-    name: 'Hy4',
-    contextWindow: 1000000,
-    maxContextWindow: 1000000,
-    maxTokens: 64000,
+    name: 'hy4std',
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxContextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxTokens: FALLBACK_MAX_TOKENS,
     regions: ['cn'],
     credits: { cn: '0.29' },
-    supportsImage: true,
-    reasoningEfforts: ['high'],
-    defaultReasoningEffort: 'high',
+    supportsImage: false,
+    reasoningEfforts: [],
+    defaultReasoningEffort: null,
     canDisableThinking: false,
-    description: 'Tencent · 最新旗舰模型，擅长智能体任务与多模态理解，最大输入 960K',
+    description: '',
   },
-    // The lightweight Hunyuan 4 tier, cn-only, added on the 2026-11-16 read.
-    // Both ids are spelled `Hy4 flash` on the wire and share one shape (1M
-    // context, 64K output, image input, a lone `high` rung); they differ only
-    // in what they cost, so the free tier's label spells that out — two rows
-    // reading `Hy4 flash` would be indistinguishable in the card.
+    // Gateway ids, cn-only. The free suffix is not evidence that this row shares
+    // its sibling's capability shape, so neither entry inherits from the other.
   {
     id: 'hy4flash-free',
-    name: 'Hy4 Flash Free',
-    contextWindow: 1000000,
-    maxContextWindow: 1000000,
-    maxTokens: 64000,
+    name: 'hy4flash-free',
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxContextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxTokens: FALLBACK_MAX_TOKENS,
     regions: ['cn'],
     credits: { cn: '0.00' },
-    supportsImage: true,
-    reasoningEfforts: ['high'],
-    defaultReasoningEffort: 'high',
+    supportsImage: false,
+    reasoningEfforts: [],
+    defaultReasoningEffort: null,
     canDisableThinking: false,
-    description: '更轻量、更高效的日常主力模型。适合日常办公等高频、规模化场景',
+    description: '',
   },
   {
     id: 'hy4flash',
-    name: 'Hy4 Flash',
-    contextWindow: 1000000,
-    maxContextWindow: 1000000,
-    maxTokens: 64000,
+    name: 'hy4flash',
+    contextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxContextWindow: DEFAULT_CONTEXT_WINDOW,
+    maxTokens: FALLBACK_MAX_TOKENS,
     regions: ['cn'],
     credits: { cn: '0.03' },
-    supportsImage: true,
-    reasoningEfforts: ['high'],
-    defaultReasoningEffort: 'high',
+    supportsImage: false,
+    reasoningEfforts: [],
+    defaultReasoningEffort: null,
     canDisableThinking: false,
-    description: '更轻量、更高效的日常主力模型。适合日常办公等高频、规模化场景',
+    description: '',
   },
 ]
 

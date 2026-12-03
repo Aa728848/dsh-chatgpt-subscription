@@ -157,7 +157,6 @@ describe('随包兜底表与未声明行', () => {
     expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoning).toBe(true)
     expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
     expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.reasoning).toBe(true)
-    expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
     expect(global.find((entry) => entry.id === 'MiniMax-M3')!.reasoning).toBe(true)
     expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoning).toBe(true)
     expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
@@ -427,25 +426,64 @@ describe('落盘快照必须带回档位梯子', () => {
 })
 
 /**
- * 随包兜底表的「上游 key 已轮换」收窄。
+ * 动态档位与轮换网关 key 的证据边界。
  *
- * 兜底表里留一个失效 key 比少一行更糟：客户端会选中上游不认识的模型，请求虽走兜底却**不计
- * quota**，用户只看到「一直在排队」。所以这三条被 2026-11 记录点名过的 key 必须不再作为
- * 独立条目出现，而 `qmodel_latest` 必须挂在不带错误版本号的名字上。
+ * 档位（Auto / Ultimate / Performance / Fast / Efficient）背后是哪个模型由上游决定，
+ * 不能把某一个后端的能力抄给档位；`qmodel_latest` 这类 key 的目标也换过，随包表
+ * 只能把它当 key，不能当官方固定型号名。
  */
-describe('兜底表的 key 收窄', () => {
+describe('动态档位与轮换网关 key', () => {
+  it('Fast 是当前档位，Performance 作为旧档位继续兼容，二者都不主张后端能力', () => {
+    const global = bundledQoderCatalog('global')
+    const fast = global.find((entry) => entry.id === 'Fast')
+    const performance = global.find((entry) => entry.id === 'Performance')
+    expect(fast?.upstreamKey).toBe('fast')
+    expect(performance?.upstreamKey).toBe('performance')
+    for (const entry of [fast, performance]) {
+      expect(entry).toMatchObject({
+        reasoning: false,
+        reasoningEfforts: [],
+        supportsImages: false,
+        defaultContextWindow: 200_000,
+      })
+    }
+  })
+
+  it('所有路由档位都不继承单一后端能力', () => {
+    for (const region of ['global', 'cn'] as const) {
+      const catalog = bundledQoderCatalog(region)
+      const ids = region === 'global'
+        ? ['Auto', 'Ultimate', 'Performance', 'Fast', 'Efficient']
+        : ['Auto']
+      for (const id of ids) {
+        expect(catalog.find((entry) => entry.id === id)).toMatchObject({
+          reasoning: false,
+          reasoningEfforts: [],
+          supportsImages: false,
+          defaultContextWindow: 200_000,
+        })
+      }
+    }
+  })
+
+  it('轮换 key 保留 provider 观察到的模型选项，不暴露原始 key 作为模型名', () => {
+    const global = bundledQoderCatalog('global')
+    const expected = { qmodel_latest: 'Qwen4-Max', gmodel_latest: 'GLM-5.4', kmodel_latest: 'Kimi-K3.1-Pro' } as const
+    for (const [key, id] of Object.entries(expected)) {
+      expect(global.find((row) => row.upstreamKey === key)).toMatchObject({ id, name: id })
+    }
+    const cn = bundledQoderCatalog('cn')
+    for (const key of ['qmodel_latest', 'gmodel_latest']) {
+      expect(cn.find((row) => row.upstreamKey === key)).toMatchObject({ id: expected[key as keyof typeof expected], name: expected[key as keyof typeof expected] })
+    }
+    expect(global.some((entry) => entry.id === 'qmodel_latest')).toBe(false)
+  })
+
   it('下线的 cmodel(Cantus) 与改名的 qmodel_preview 不再作为条目出现', () => {
     const legacy = bundledQoderCatalog('global')
     expect(legacy.some((entry) => entry.upstreamKey === 'cmodel')).toBe(false)
     expect(legacy.some((entry) => entry.upstreamKey === 'qmodel_preview')).toBe(false)
-    // 改名后的 key 才有条目。
     expect(legacy.some((entry) => entry.upstreamKey === 'qmodel_38max')).toBe(true)
-  })
-
-  it('qmodel_latest 服务的是 Qwen4-Max：名字与实物一致，不再叫 Qwen3.7', () => {
-    const entry = bundledQoderCatalog('global').find((row) => row.upstreamKey === 'qmodel_latest')
-    expect(entry?.id).toBe('Qwen4-Max')
-    expect(entry?.name).toBe('Qwen4-Max')
   })
 
   it('删完仍有模型可选：冷启动不会因为收窄而变成 0 个', () => {

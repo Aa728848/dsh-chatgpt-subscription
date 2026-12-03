@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest'
+import {
+  type ModelFact,
+  type ModelFactsRecord,
+  resolveModelFacts,
+} from '../../src/host/common/model-facts.ts'
+import { MODEL_FACT_RECORDS } from '../../src/host/common/model-facts-data.ts'
+
+function requireRecord(provider: string, wireId: string): ModelFactsRecord {
+  const record = resolveModelFacts(provider, wireId)
+  expect(record, `${provider}/${wireId} is missing`).toBeDefined()
+  return record!
+}
+
+function confirmedValue<T>(fact: ModelFact<T> | undefined): T {
+  expect(fact?.status).toBe('confirmed')
+  expect(fact?.value).not.toBeNull()
+  return fact!.value as T
+}
+
+function allFacts(record: ModelFactsRecord): readonly ModelFact<unknown>[] {
+  return Object.values(record.fields) as readonly ModelFact<unknown>[]
+}
+
+describe('model fact records', () => {
+  it('resolves provider case-insensitively and trims provider whitespace', () => {
+    expect(resolveModelFacts(' GroK ', 'grok-4.7')?.id).toBe('grok-4.7')
+    expect(resolveModelFacts('KIMI-CODE', 'k3')?.id).toBe('k3')
+    expect(resolveModelFacts('glm-coding-plan', 'GLM-5.4')?.id).toBe('GLM-5.4')
+  })
+
+  it('never normalises wire ids, strips :free, or strips date suffixes', () => {
+    expect(resolveModelFacts('grok', 'GROK-4.7')).toBeUndefined()
+    expect(resolveModelFacts('grok', 'grok-4.7:free')).toBeUndefined()
+    expect(resolveModelFacts('grok', 'grok-4.7-2026-01-01')).toBeUndefined()
+    expect(resolveModelFacts('longcat', 'longcat-2.5')).toBeUndefined()
+  })
+
+  it('does not fall through across providers', () => {
+    expect(resolveModelFacts('qoder', 'default-model')).toBeUndefined()
+    expect(resolveModelFacts('workbuddy-subscription', 'Auto')).toBeUndefined()
+    expect(resolveModelFacts('step-code', 'grok-4.7')).toBeUndefined()
+  })
+
+  it('carries non-empty source evidence for every populated field', () => {
+    for (const record of MODEL_FACT_RECORDS) {
+      expect(record.asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+      for (const fact of allFacts(record)) {
+        expect(fact.source.trim().length, `${record.id} has an empty source`).toBeGreaterThan(0)
+        if (fact.status === 'not-disclosed') expect(fact.value).toBeNull()
+        if (fact.status === 'confirmed') expect(fact.value).not.toBeNull()
+      }
+    }
+  })
+
+  it('records the Grok 4.7 context, default output and effort facts', () => {
+    const fields = requireRecord('grok', 'grok-4.7').fields
+    expect(confirmedValue(fields.contextWindowTokens)).toBe(500_000)
+    expect(fields.maxOutputTokens?.status).toBe('not-applicable')
+    expect(fields.maxOutputTokens?.value).toBeNull()
+    expect(confirmedValue(fields.defaultMaxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(confirmedValue(fields.defaultReasoningEffort)).toBe('high')
+    expect(confirmedValue(fields.inputModalities)).toEqual(['text', 'image'])
+  })
+
+  it('separates Step 5 GA and Preview hosted facts', () => {
+    const ga = requireRecord('step-code', 'step-5').fields
+    const preview = requireRecord('step-code', 'step-5-preview').fields
+    expect(confirmedValue(ga.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(preview.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(ga.maxOutputTokens)).toBe(65_536)
+    expect(confirmedValue(preview.maxOutputTokens)).toBe(65_536)
+    expect(confirmedValue(ga.reasoningEfforts)).toHaveLength(5)
+    expect(confirmedValue(preview.reasoningEfforts)).toEqual(['low', 'medium', 'high'])
+    expect(confirmedValue(ga.openWeights)).toBe(false)
+    expect(confirmedValue(preview.openWeights)).toBe(true)
+    expect(preview.contextWindowTokens?.notes).toContain('1M')
+    expect(preview.contextWindowTokens?.notes).toContain('65536')
+  })
+
+  it('keeps LongCat hosted output and cache facts distinct from its HF config', () => {
+    const fields = requireRecord('longcat', 'LongCat-2.5').fields
+    expect(confirmedValue(fields.contextWindowTokens)).toBe(1_048_576)
+    expect(fields.contextWindowTokens?.notes).toContain('524288')
+    expect(confirmedValue(fields.maxOutputTokens)).toBe(262_144)
+    expect(confirmedValue(fields.automaticPromptCaching)).toBe(true)
+    expect(fields.explicitCacheControl?.status).toBe('not-disclosed')
+    expect(fields.explicitCacheControl?.notes).toContain('prompt_cache_key')
+  })
+
+  it('records MiniMax-M4 context, output, modalities and caching', () => {
+    const fields = requireRecord('minimax-code', 'MiniMax-M4').fields
+    expect(confirmedValue(fields.architecture)).toContain('MSA2')
+    expect(confirmedValue(fields.openWeights)).toBe(false)
+    expect(confirmedValue(fields.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(fields.maxOutputTokens)).toBe(262_144)
+    expect(confirmedValue(fields.defaultMaxOutputTokens)).toBe(131_072)
+    expect(confirmedValue(fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(fields.defaultReasoningEffort)).toBe('max')
+    expect(confirmedValue(fields.inputModalities)).toEqual(['text', 'image', 'video'])
+    expect(confirmedValue(fields.automaticPromptCaching)).toBe(true)
+    expect(confirmedValue(fields.explicitCacheControl)).toBe(false)
+    expect(fields.structuredOutput?.status).toBe('not-disclosed')
+  })
+
+  it('records the Kimi Code model identities and capabilities', () => {
+    const k3 = requireRecord('kimi-code', 'k3')
+    expect(confirmedValue(k3.fields.contextWindowTokens)).toBe(262_144)
+    expect(k3.fields.contextWindowTokens?.notes).toContain('1048576')
+    expect(confirmedValue(k3.fields.inputModalities)).toEqual(['text', 'image', 'video'])
+    expect(confirmedValue(k3.fields.reasoningEfforts)).toEqual(['low', 'high', 'max'])
+    expect(confirmedValue(k3.fields.defaultReasoningEffort)).toBe('high')
+
+    const small = requireRecord('kimi-code', 'k3-256k')
+    expect(confirmedValue(small.fields.contextWindowTokens)).toBe(262_144)
+    expect(confirmedValue(small.fields.inputModalities)).toEqual(['text', 'image'])
+
+    const alias = requireRecord('kimi-code', 'kimi-for-coding')
+    expect(alias.identity).toBe('provider-alias')
+    expect(alias.canonicalId).toBeNull()
+    expect(alias.resolvedVersion).toBe('K2.8 Preview')
+    expect(confirmedValue(alias.fields.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(alias.fields.defaultReasoningEffort)).toBe('max')
+
+    const highspeed = requireRecord('kimi-code', 'kimi-for-coding-highspeed')
+    expect(highspeed.resolvedVersion).toBe('K2.7 Code HighSpeed')
+    expect(confirmedValue(highspeed.fields.contextWindowTokens)).toBe(262_144)
+    expect(confirmedValue(highspeed.fields.reasoningEfforts)).toEqual(['high'])
+    expect(confirmedValue(highspeed.fields.defaultReasoningEffort)).toBe('high')
+
+    const pro = requireRecord('kimi-code', 'k3.1-pro')
+    expect(confirmedValue(pro.fields.contextWindowTokens)).toBe(262_144)
+    expect(confirmedValue(pro.fields.defaultReasoningEffort)).toBe('high')
+    expect(pro.fields.defaultReasoningEffort?.notes).toContain('max')
+  })
+
+  it('records the GLM 5.1, 5.3 and 5.4 field-level facts', () => {
+    const glm51 = requireRecord('glm-coding-plan', 'GLM-5.1').fields
+    expect(confirmedValue(glm51.contextWindowTokens)).toBe(202_752)
+    expect(glm51.contextWindowTokens?.notes).toContain('200K')
+    expect(confirmedValue(glm51.maxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(glm51.architecture)).toContain('78 layers')
+
+    const glm53 = requireRecord('glm-coding-plan', 'GLM-5.3').fields
+    expect(confirmedValue(glm53.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(glm53.maxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(glm53.architecture)).toContain('GLM-5.2')
+    expect(confirmedValue(glm53.inputModalities)).toEqual(['text'])
+
+    const glm54 = requireRecord('glm-coding-plan', 'GLM-5.4').fields
+    expect(confirmedValue(glm54.contextWindowTokens)).toBe(1_048_576)
+    expect(confirmedValue(glm54.maxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(glm54.architecture)).toContain('28-layer')
+    expect(glm54.architecture?.notes).toContain('Preserved Thinking')
+    expect(glm54.architecture?.notes).toContain('top-k')
+    expect(glm54.architecture?.notes).toContain('2048')
+  })
+
+  it('never binds dynamic or unknown ids to a concrete backend', () => {
+    const dynamicIds = [
+      ['workbuddy-subscription', 'default-model'],
+      ['qoder', 'Auto'],
+      ['qoder', 'Ultimate'],
+      ['qoder', 'Performance'],
+      ['qoder', 'Fast'],
+      ['qoder', 'Efficient'],
+    ] as const
+    for (const [provider, wireId] of dynamicIds) {
+      const record = requireRecord(provider, wireId)
+      expect(record.identity).toBe('dynamic-route')
+      expect(record.canonicalId).toBeNull()
+      expect(allFacts(record)).toEqual([])
+    }
+
+    for (const wireId of ['hy4-preview-x', 'hunyuan-chat']) {
+      const record = requireRecord('workbuddy-subscription', wireId)
+      expect(record.identity).toBe('unknown')
+      expect(record.canonicalId).toBeNull()
+      expect(allFacts(record).some(fact => fact.status === 'confirmed')).toBe(false)
+    }
+    expect(requireRecord('workbuddy-subscription', 'hunyuan-chat').fields.architecture?.status).toBe('conflicting')
+  })
+})

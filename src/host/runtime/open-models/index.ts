@@ -11,8 +11,7 @@
  * 3. **入库前观测头 + Kimi 只读空转提醒 + ESC ANSI 清洗 + 非受控失控提醒**（`observation-guard.ts`）；
  * 4. **按模型精准门控的无损双信号推理坍塌守卫**（复用 `reasoning-collapse-guard`）。
  *
- * 严格排除 DeepSeek V4.1 Flash（由 `src/host/deepseek-v41-flash/` 独立负责）与全部闭源模型
- * （Claude / GPT-5 / GPT-6 / Gemini / Grok）。
+ * 严格排除 DeepSeek V4.1 Flash（由专属模块负责）以及所有未登记或动态未知模型。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models
  */
@@ -52,6 +51,7 @@ import {
   isQwenOpenModel,
   isStepOpenModel,
   matchOpenModelProfile,
+  matchOpenModelFamily,
   matchOpenModelScope,
   matchOpenModelSession,
   type AttentionArchitectureCamp,
@@ -93,6 +93,7 @@ export {
   isQwenOpenModel,
   isStepOpenModel,
   matchOpenModelProfile,
+  matchOpenModelFamily,
   matchOpenModelScope,
   matchOpenModelSession,
   renderOpenModelStateAnchorText,

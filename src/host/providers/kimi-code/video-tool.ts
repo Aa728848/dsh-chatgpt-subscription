@@ -75,7 +75,7 @@ async function assertVideoCapableRoute(ctx: Context, exec: { signal?: AbortSigna
   const active = await llm.resolveModelInfo(provider, model, exec.signal)
   if (active.inputModalities === undefined || !active.inputModalities.includes('video')) {
     throw new HarnessError(
-      `cannot attach "${source}": model "${model}" does not accept video input; switch to k3, k3.1-pro, kimi-for-coding or kimi-for-coding-highspeed`,
+      `cannot attach "${source}": model "${model}" does not accept video input; switch to k3, k3.1-pro, k3.1-pro-highspeed, kimi-for-coding or kimi-for-coding-highspeed`,
       'KIMI_VIDEO_MODEL_UNSUPPORTED',
     )
   }
