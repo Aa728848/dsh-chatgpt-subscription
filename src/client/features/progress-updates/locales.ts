@@ -49,6 +49,8 @@ export const zh = {
   copyUpdate: '复制这条进展',
   copied: '已复制',
   rowPending: '进展更新',
+  /** 顾问反馈在进展面板里的固定标题；正文语言由顾问输出语言档位决定。 */
+  advisorFeedback: '顾问反馈',
   rowRunning: '进行中',
   rowDone: '已汇报',
   rowError: '未发出',
@@ -140,6 +142,7 @@ export const en: Record<ProgressUpdatesLocaleKey, string> = {
   copyUpdate: 'Copy this update',
   copied: 'Copied',
   rowPending: 'Progress update',
+  advisorFeedback: 'Advisor feedback',
   rowRunning: 'Reporting',
   rowDone: 'Reported',
   rowError: 'Not reported',

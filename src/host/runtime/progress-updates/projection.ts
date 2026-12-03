@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod'
+import { CONSULT_ADVISOR_TOOL_NAME } from '../../../shared/advisor-contracts.ts'
 import { MAX_UPDATES, capUpdates, type ProgressUpdate } from './store.ts'
 import { NOTIFY_USER_TOOL } from './tool.ts'
 
@@ -16,7 +17,7 @@ export const PROGRESS_UPDATES_PROJECTION_KEY = 'progressUpdates'
  * 投影缓存按 `(sessionId, key, ver, seq, val)` 落盘。字段结构或折叠语义一变就
  * +1：版本对不上的旧行会被丢弃重折，而不是被续折成一份混着两套语义的垃圾。
  */
-export const PROGRESS_UPDATES_STATE_VERSION = 2
+export const PROGRESS_UPDATES_STATE_VERSION = 3
 
 /**
  * 折叠出来的状态。
@@ -33,6 +34,8 @@ export interface ProgressUpdatesProjectionState {
   updates: ProgressUpdate[]
   /** 这一份折叠所属的会话 id（来自会话头）；拿不到会话头时缺省。 */
   source?: string
+  /** 已发出、还没收到结果的顾问调用 id；原生工具结果本身不带工具名。 */
+  advisorCalls?: Record<string, boolean>
 }
 
 /** `apply` 会读到的会话事件字段（结构化；真实类型是 `SessionEvent` 的可判空子集）。 */
@@ -140,6 +143,7 @@ export interface SessionProjectionServiceLike {
 /** 单条进展的 schema：与 `ProgressUpdate` 逐字同形。 */
 const UPDATE_SCHEMA = z.object({
   id: z.string(),
+  kind: z.literal('advisor').optional(),
   title: z.string().optional(),
   message: z.string(),
   at: z.number(),
@@ -150,6 +154,7 @@ const UPDATE_SCHEMA = z.object({
 export const progressUpdatesStateSchema = z.object({
   updates: z.array(UPDATE_SCHEMA),
   source: z.string().optional(),
+  advisorCalls: z.record(z.string(), z.boolean()).optional(),
 })
 
 /** wire 值的 schema（客户端看到的数组）。 */
@@ -172,6 +177,54 @@ function updateIdOf(seq: number, source: string | undefined): string {
  */
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/** 最多记住多少条尚未结算的顾问调用；坏日志里的悬空调用不该无限增长。 */
+const MAX_PENDING_ADVISOR_CALLS = 32
+
+/**
+ * 把工具结果里的内容块读成正文。
+ * @param content - `tool/result` 或 `tool/ptc-dispatch` 带的内容块。
+ * @returns 拼接后的文本；没有文本块时为空串。
+ */
+function contentTextOf(content: unknown): string {
+  if (typeof content === 'string') return content.trim()
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((block) => (typeof block === 'object' && block !== null && !Array.isArray(block)
+      && (block as { type?: unknown }).type === 'text'
+      && typeof (block as { text?: unknown }).text === 'string'
+      ? (block as { text: string }).text
+      : ''))
+    .filter((text) => text !== '')
+    .join('\n')
+    .trim()
+}
+
+/**
+ * 追加一条顾问反馈进展。
+ * @param state - 当前折叠状态。
+ * @param event - 承载结果的事件；`seq`/`time` 缺一不可。
+ * @param message - 顾问反馈正文。
+ * @returns 新状态；事件缺稳定序号或时间时原样返回。
+ */
+function appendAdvisorUpdate(
+  state: ProgressUpdatesProjectionState,
+  event: ProjectionEventLike,
+  message: string,
+): ProgressUpdatesProjectionState {
+  const seq = event.seq
+  if (typeof seq !== 'number' || !Number.isFinite(seq)) return state
+  const at = event.time
+  if (typeof at !== 'number' || !Number.isFinite(at)) return state
+  const update: ProgressUpdate = {
+    id: updateIdOf(seq, state.source),
+    kind: 'advisor',
+    message,
+    at,
+    ...(state.source === undefined ? {} : { source: state.source }),
+  }
+  return { ...state, updates: capUpdates([...state.updates, update]) }
 }
 
 /**
@@ -242,11 +295,46 @@ export function progressUpdatesProjection(): ProgressUpdatesProjectionDefinition
       // 最常用的这条路径上一条都折不出来 —— 线上真出现过：左栏进展行都在，
       // 右侧面板全空。
       const isNative = event?.type === 'tool/call'
+      const isResult = event?.type === 'tool/result'
       const isDispatch = event?.type === 'tool/ptc-dispatch'
-      if (!isNative && !isDispatch) return state
+      if (!isNative && !isResult && !isDispatch) return state
 
       const data = event.data as { name?: unknown, arguments?: unknown } | null | undefined
       if (typeof data !== 'object' || data === null) return state
+
+      if (isResult) {
+        const message = (data as { message?: unknown }).message
+        if (typeof message !== 'object' || message === null || Array.isArray(message)) return state
+        const result = message as { toolCallId?: unknown, source?: unknown, content?: unknown, isError?: unknown }
+        const source = result.source
+        const sourceCallId = typeof source === 'object' && source !== null && !Array.isArray(source)
+          ? stringOf((source as { callId?: unknown }).callId)
+          : undefined
+        const callId = stringOf(result.toolCallId) ?? sourceCallId
+        if (callId === undefined || state.advisorCalls?.[callId] !== true) return state
+        const advisorCalls = { ...(state.advisorCalls ?? {}) }
+        delete advisorCalls[callId]
+        const next = { ...state, advisorCalls }
+        if (result.isError === true) return next
+        const text = contentTextOf(result.content)
+        return text === '' ? next : appendAdvisorUpdate(next, event, text)
+      }
+
+      if (isDispatch && data.name === CONSULT_ADVISOR_TOOL_NAME) {
+        if ((data as { isError?: unknown }).isError === true) return state
+        const text = contentTextOf((data as { content?: unknown }).content)
+        return text === '' ? state : appendAdvisorUpdate(state, event, text)
+      }
+
+      if (isNative && data.name === CONSULT_ADVISOR_TOOL_NAME) {
+        const callId = stringOf((data as { callId?: unknown }).callId)
+        if (callId === undefined) return state
+        const advisorCalls = { ...(state.advisorCalls ?? {}), [callId]: true }
+        const pending = Object.keys(advisorCalls)
+        if (pending.length > MAX_PENDING_ADVISOR_CALLS) delete advisorCalls[pending[0]!]
+        return { ...state, advisorCalls }
+      }
+
       if (data.name !== NOTIFY_USER_TOOL) return state
 
       // 两代事件的参数形状不同：原生调用是**未解析的 JSON 原文**，PTC 子调用是

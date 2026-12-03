@@ -27,6 +27,8 @@
 export interface ProgressUpdate {
   /** 稳定标识，同一会话内唯一。 */
   id: string
+  /** 条目的来源类别；`advisor` 表示这是顾问反馈，界面用本地化标题显示。 */
+  kind?: 'advisor'
   /** 单行标题，约 60 字以内，用户语言，纯文本，无 Markdown。 */
   title?: string
   /** 详情正文，约 1000 字以内，轻 Markdown。 */

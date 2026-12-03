@@ -10,6 +10,7 @@ import {
 } from '../../src/host/runtime/progress-updates/projection.ts'
 import { MAX_UPDATES, type ProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
+import { CONSULT_ADVISOR_TOOL_NAME } from '../../src/shared/advisor-contracts.ts'
 
 /**
  * 会话投影单元：把日志里的 `progress_update` 调用折叠成进展。
@@ -130,14 +131,75 @@ describe('投影单元：折叠 tool/call 事件', () => {
     }
   })
 
+  it('PTC 形态：顾问反馈折成一条带 advisor 类别的进展', () => {
+    const unit = progressUpdatesProjection()
+    const state = unit.apply(unit.init({ id: 'root' }, 0), {
+      type: 'tool/ptc-dispatch',
+      seq: 9,
+      time: 1_700_000_000_000,
+      data: {
+        name: CONSULT_ADVISOR_TOOL_NAME,
+        isError: false,
+        content: [{ type: 'text', text: '检查完成标准并补一条回归测试。' }],
+      },
+    } as never)
+    expect(state.updates).toHaveLength(1)
+    expect(state.updates[0]).toMatchObject({
+      id: 'pu-9-root',
+      kind: 'advisor',
+      message: '检查完成标准并补一条回归测试。',
+      at: 1_700_000_000_000,
+      source: 'root',
+    })
+  })
+
+  it('原生形态：先记顾问调用 id，再把 tool/result 折成反馈', () => {
+    const state = fold([
+      toolCall(1, CONSULT_ADVISOR_TOOL_NAME, { question: '复核' }),
+      {
+        type: 'tool/result',
+        seq: 2,
+        time: 2_000,
+        data: {
+          message: {
+            toolCallId: 'call-1',
+            source: { kind: 'tool', callId: 'call-1' },
+            content: [{ type: 'text', text: '建议补充边界测试。' }],
+            isError: false,
+          },
+        },
+      },
+    ])
+    expect(state.updates).toHaveLength(1)
+    expect(state.updates[0]).toMatchObject({
+      id: 'pu-2-root', kind: 'advisor', message: '建议补充边界测试。', source: 'root',
+    })
+  })
+
+  it('顾问调用失败或结果没有文本时不产生进展', () => {
+    const state = fold([
+      toolCall(1, CONSULT_ADVISOR_TOOL_NAME, { question: '复核' }),
+      {
+        type: 'tool/result', seq: 2, time: 2_000,
+        data: { message: { toolCallId: 'call-1', content: [{ type: 'text', text: 'boom' }], isError: true } },
+      },
+      toolCall(3, CONSULT_ADVISOR_TOOL_NAME, { question: '再复核' }),
+      {
+        type: 'tool/result', seq: 4, time: 4_000,
+        data: { message: { toolCallId: 'call-3', content: [], isError: false } },
+      },
+    ])
+    expect(state.updates).toEqual([])
+  })
+
   it('投影键与状态版本是冻结契约（缓存按这两个值寻址）', () => {
     const unit = progressUpdatesProjection()
     expect(unit.key).toBe(PROGRESS_UPDATES_PROJECTION_KEY)
     expect(unit.key).toBe('progressUpdates')
     expect(unit.stateVersion).toBe(PROGRESS_UPDATES_STATE_VERSION)
-    // 2：多认了 PTC 的 tool/ptc-dispatch 形状。这个数字只在折叠语义真的变了时
+    // 3：多认了 PTC 的 tool/ptc-dispatch，以及原生/ PTC 的顾问反馈。这个数字只在折叠语义真的变了时
     // 才该动 —— 它同时是缓存里那一行的失效开关（版本不符会被丢弃重折）。
-    expect(unit.stateVersion).toBe(2)
+    expect(unit.stateVersion).toBe(3)
   })
 
   it('init 从会话头取 source；没有会话头时也能折（只是没有 source）', () => {

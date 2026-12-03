@@ -126,6 +126,24 @@ describe('AdvisorService', () => {
     expect(request?.system).toContain('Check completeness')
   })
 
+  it('writes advice in the progress-update language and follows the user in auto mode', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    let language: 'auto' | 'zh' | 'en' | 'ru' = 'auto'
+    const system: string[] = []
+    const service = new AdvisorService(selections, {
+      stream: (options) => { system.push(options.system ?? ''); return success() },
+    }, () => language)
+    await service.consult({ question: 'review' }, agent(), new AbortController().signal)
+    expect(system[0]).toContain('language the human user is writing in')
+    language = 'zh'
+    await service.consult({ question: 'review' }, agent(), new AbortController().signal)
+    expect(system[1]).toContain('Simplified Chinese')
+    language = 'ru'
+    await service.consult({ question: 'review' }, agent(), new AbortController().signal)
+    expect(system[2]).toContain('Russian')
+  })
+
   it('uses the selected model output cap for any provider and falls back to the configured limit', async () => {
     const selections = store()
     await selections.update('session-a', { enabled: true, selection: { provider: 'relayone', model: 'gpt-6.2-astra', reasoningEffort: 'max' } })

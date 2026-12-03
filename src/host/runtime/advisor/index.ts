@@ -9,6 +9,7 @@ import {
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import { ADVISOR_TOOL_DESCRIPTION } from './prompt.ts'
+import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { projectAdvisorTranscript } from './transcript.ts'
@@ -63,6 +64,7 @@ export interface AdvisorHostConfig {
   advisorMaxRetries?: unknown
   advisorContextTokenBudget?: unknown
   advisorSessionTokenBudget?: unknown
+  progressUpdatesLanguage?: unknown
 }
 
 /** The one method of the Host Session registry this module reads. */
@@ -100,6 +102,14 @@ function routeOf(config: AdvisorHostConfig): AdvisorRoute | null {
   return { provider, model, ...(reasoningEffort === '' || reasoningEffort === 'auto' ? {} : { reasoningEffort }) }
 }
 
+/** 顾问回复跟随进展更新的语言档位；配置写错时按 auto 处理。 */
+function progressLanguageOf(config: AdvisorHostConfig): ProgressUpdateLanguage {
+  const language = value(config.progressUpdatesLanguage, 'auto')
+  return typeof language === 'string' && (PROGRESS_UPDATE_LANGUAGES as readonly string[]).includes(language)
+    ? language as ProgressUpdateLanguage
+    : 'auto'
+}
+
 /** Which model the conversation itself runs on, used only for the weaker-advisor warning. */
 function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
   const config = agent?.session?.requestHeader?.()?.config
@@ -113,7 +123,11 @@ function spentTokens(usage: AdvisorUsage): number {
 }
 
 export class AdvisorService {
-  constructor(readonly selections: AdvisorSelectionStore, private readonly llm: AdvisorLlm) {}
+  constructor(
+    readonly selections: AdvisorSelectionStore,
+    private readonly llm: AdvisorLlm,
+    private readonly languageOf: () => ProgressUpdateLanguage = () => 'auto',
+  ) {}
 
   async consult(args: { question: string; focus?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
     const agent = agentInput as AdvisorAgent | undefined
@@ -150,7 +164,7 @@ export class AdvisorService {
     const result = await requestAdvisor({
       llm: this.llm, route: state.selection, transcript, question,
       maxTokens, timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
-      sessionId: sessionId as GenerateOptions['sessionId'], signal,
+      sessionId: sessionId as GenerateOptions['sessionId'], signal, language: this.languageOf(),
     })
     // Only an answered consultation spends budget; a failed or cancelled attempt is free.
     if (result.status === 'ok' || result.status === 'truncated' || result.status === 'declined') {
@@ -181,7 +195,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
   }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
-  const service = new AdvisorService(store, ctx.llm)
+  const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config))
   const disposeTool = ctx.tools.register(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
     description: ADVISOR_TOOL_DESCRIPTION,

@@ -51,7 +51,8 @@ function translator(t: DashboardCopySeat['t']) {
   }
 }
 
-function titleOf(update: ProgressUpdate): string {
+function titleOf(update: ProgressUpdate, t?: (key: ProgressUpdatesLocaleKey) => string): string {
+  if (update.kind === 'advisor') return t === undefined ? zh.advisorFeedback : t('advisorFeedback')
   if (update.title !== undefined && update.title.trim() !== '') return update.title
   return update.message.split('\n').find(line => line.trim() !== '') ?? ''
 }
@@ -157,15 +158,15 @@ function ArchiveView({ updates, t }: { updates: readonly ProgressUpdate[], t: Re
           <div style={{ height: '3px', marginTop: '9px', borderRadius: '2px', background: colors.border, overflow: 'hidden' }}><div style={{ width: `${items.length / max * 100}%`, height: '100%', background: colors.brand }} /></div>
         </summary>
         <ol style={{ listStyle: 'none', margin: 0, padding: '0 11px 10px', display: 'grid', gap: '6px' }}>
-          {items.map(item => <li key={item.id} style={{ fontSize: '11px', color: colors.secondary, overflowWrap: 'anywhere' }}><time style={{ color: colors.tertiary, marginRight: '7px' }}>{clockOf(item.at)}</time>{titleOf(item)}</li>)}
+          {items.map(item => <li key={item.id} style={{ fontSize: '11px', color: colors.secondary, overflowWrap: 'anywhere' }}><time style={{ color: colors.tertiary, marginRight: '7px' }}>{clockOf(item.at)}</time>{titleOf(item, t)}</li>)}
         </ol>
       </details>)}
     </div>
   </section>
 }
 
-function updateMarkdown(update: ProgressUpdate): string {
-  return `### ${titleOf(update)}\n\n${update.message}\n\n— ${dateTimeOf(update.at)}`
+function updateMarkdown(update: ProgressUpdate, t: (key: ProgressUpdatesLocaleKey) => string): string {
+  return `### ${titleOf(update, t)}\n\n${update.message}\n\n— ${dateTimeOf(update.at)}`
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -178,9 +179,9 @@ async function copyText(text: string): Promise<boolean> {
   return false
 }
 
-function exportUpdates(updates: readonly ProgressUpdate[]): void {
+function exportUpdates(updates: readonly ProgressUpdate[], t: (key: ProgressUpdatesLocaleKey) => string): void {
   try {
-    const blob = new Blob([updates.map(updateMarkdown).join('\n\n---\n\n')], { type: 'text/markdown;charset=utf-8' })
+    const blob = new Blob([updates.map(update => updateMarkdown(update, t)).join('\n\n---\n\n')], { type: 'text/markdown;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
@@ -227,7 +228,7 @@ export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDash
         <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: colors.brand }}><Icon name='pulse' size={16} /><strong style={{ fontSize: '13px', letterSpacing: '.02em' }}>{t('workspaceTitle')}</strong></div>
         <span className='pg-overview-meta' data-dsh-part='updates-count' style={{ color: colors.tertiary, fontSize: '10px' }}>{t('progressCount', { n: updates.length })}</span>
       </div>
-      <div style={{ marginTop: '9px', color: latest === undefined ? colors.tertiary : colors.secondary, fontSize: '12px', lineHeight: 1.55, overflowWrap: 'anywhere' }}>{latest === undefined ? t('progressEmptyHint') : titleOf(latest)}</div>
+      <div style={{ marginTop: '9px', color: latest === undefined ? colors.tertiary : colors.secondary, fontSize: '12px', lineHeight: 1.55, overflowWrap: 'anywhere' }}>{latest === undefined ? t('progressEmptyHint') : titleOf(latest, t)}</div>
       {tasks.length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}>
         <div style={{ flex: 1, height: '3px', borderRadius: '2px', overflow: 'hidden', background: colors.border }}><div style={{ width: `${counts.completed / tasks.length * 100}%`, height: '100%', background: `linear-gradient(90deg, ${colors.brand}, ${colors.success})` }} /></div>
         <span style={{ color: colors.tertiary, fontSize: '10px', whiteSpace: 'nowrap' }}>{counts.completed}/{tasks.length}</span>
@@ -240,7 +241,7 @@ export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDash
       <div className='pg-toolbar' style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px', margin: '10px 0' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, padding: '0 8px', border: `1px solid ${colors.border}`, borderRadius: '8px', color: colors.tertiary, background: colors.surface }}><Icon name='search' /><input aria-label={t('filterPlaceholder')} value={query} onChange={event => { setQuery(event.target.value) }} placeholder={t('filterPlaceholder')} style={{ width: '100%', minWidth: 0, height: '30px', border: 0, outline: 0, background: 'transparent', color: colors.primary, fontSize: '11px' }} /></label>
         {sources.length > 0 && <select className='pg-source-filter' aria-label={t('sourceFilter')} value={source} onChange={event => { setSource(event.target.value) }} style={{ maxWidth: '92px', border: `1px solid ${colors.border}`, borderRadius: '8px', background: colors.surface, color: colors.secondary, fontSize: '11px', padding: '0 4px' }}><option value=''>{t('sourceAll')}</option>{sources.map(value => <option key={value} value={value}>{value}</option>)}</select>}
-        <QuietButton part='export-updates' label={t('exportMarkdown')} onClick={() => { exportUpdates(filtered) }}><Icon name='download' /></QuietButton>
+        <QuietButton part='export-updates' label={t('exportMarkdown')} onClick={() => { exportUpdates(filtered, t) }}><Icon name='download' /></QuietButton>
       </div>
       {filtered.length === 0 ? <div data-dsh-part='updates-empty' style={{ padding: '28px 8px', textAlign: 'center', color: colors.tertiary }}><strong style={{ display: 'block', color: colors.secondary, fontWeight: 500, marginBottom: '5px' }}>{updates.length === 0 ? t('progressEmptyTitle') : t('filterEmpty')}</strong><span>{updates.length === 0 ? t('progressEmptyHint') : t('filterEmptyHint')}</span></div> : <ol data-dsh-part='updates-list' style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {filtered.map((update, index) => {
@@ -257,11 +258,11 @@ export function ProgressDashboard({ updates, tasks = [], t: copy }: ProgressDash
               <div style={{ display: 'flex', alignItems: 'flex-start' }}>
                 <button type='button' data-dsh-part='update-header' aria-expanded={expanded} aria-controls={bodyId} aria-label={t(expanded ? 'progressCollapse' : 'progressExpand')} onClick={() => { setExpandedIds(current => { const next = new Set(current); if (next.has(update.id)) next.delete(update.id); else next.add(update.id); return next }) }} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'flex-start', gap: '7px', padding: '10px 4px 10px 10px', border: 0, background: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
                   <span style={{ marginTop: '3px', color: colors.tertiary, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 120ms ease' }}><Icon name='arrow' size={11} /></span>
-                  <span data-dsh-part='update-title' style={{ flex: 1, minWidth: 0, fontWeight: latestRow ? 600 : 500, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{titleOf(update)}</span>
+                  <span data-dsh-part='update-title' style={{ flex: 1, minWidth: 0, fontWeight: latestRow ? 600 : 500, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{titleOf(update, t)}</span>
                   {latestRow && <span data-dsh-part='update-badge' style={{ color: colors.brand, fontSize: '9px', whiteSpace: 'nowrap' }}>{t('progressLatest')}</span>}
                   <time dateTime={dateTimeOf(update.at)} style={{ color: colors.tertiary, fontSize: '10px', whiteSpace: 'nowrap' }}>{clockOf(update.at)}</time>
                 </button>
-                <button type='button' className='pg-quiet-button' data-dsh-part='update-copy' aria-label={t('copyUpdate')} title={t('copyUpdate')} onClick={() => { void copyText(updateMarkdown(update)).then(ok => { if (!ok) return; setCopiedId(update.id); setTimeout(() => { setCopiedId(current => current === update.id ? undefined : current) }, 1200) }) }} style={{ alignSelf: 'center', marginRight: '5px', padding: '5px', border: 0, borderRadius: '6px', background: 'transparent', color: copiedId === update.id ? colors.success : colors.tertiary, cursor: 'pointer' }}>{copiedId === update.id ? <span style={{ fontSize: '10px' }}>{t('copied')}</span> : <Icon name='copy' size={12} />}</button>
+                <button type='button' className='pg-quiet-button' data-dsh-part='update-copy' aria-label={t('copyUpdate')} title={t('copyUpdate')} onClick={() => { void copyText(updateMarkdown(update, t)).then(ok => { if (!ok) return; setCopiedId(update.id); setTimeout(() => { setCopiedId(current => current === update.id ? undefined : current) }, 1200) }) }} style={{ alignSelf: 'center', marginRight: '5px', padding: '5px', border: 0, borderRadius: '6px', background: 'transparent', color: copiedId === update.id ? colors.success : colors.tertiary, cursor: 'pointer' }}>{copiedId === update.id ? <span style={{ fontSize: '10px' }}>{t('copied')}</span> : <Icon name='copy' size={12} />}</button>
               </div>
               {expanded && <div id={bodyId} data-dsh-part='update-message' style={{ padding: '0 12px 11px 30px', color: colors.secondary, fontSize: '12px', lineHeight: 1.65, overflowWrap: 'anywhere' }}><MarkdownLite text={update.message} /></div>}
             </article>

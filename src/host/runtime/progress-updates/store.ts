@@ -18,6 +18,8 @@ export const NUDGE_THRESHOLD = 24
 export interface ProgressUpdate {
   /** 稳定标识，同一会话内唯一（进程内自增 + 时间戳，无外部依赖）。 */
   id: string
+  /** 条目的来源类别；`advisor` 表示这是顾问反馈，客户端按界面语言显示固定标题。 */
+  kind?: 'advisor'
   /** 单行标题，约 60 字以内，用户语言，纯文本，无 Markdown，无结尾句号。 */
   title?: string
   /** 详情正文，约 1000 字以内，轻 Markdown：一段正文 + 少量 bullet。 */

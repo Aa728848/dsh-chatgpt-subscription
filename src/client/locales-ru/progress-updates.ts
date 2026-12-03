@@ -38,6 +38,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   copyUpdate: 'Копировать это обновление',
   copied: 'Скопировано',
   rowPending: 'Ход работы',
+  advisorFeedback: 'Отзыв советника',
   rowRunning: 'Сообщает',
   rowDone: 'Сообщено',
   rowError: 'Не отправлено',

@@ -42,6 +42,15 @@ afterEach(async () => {
 })
 
 describe('进展工作脉络', () => {
+  it('顾问反馈在面板里用界面语言的固定标题显示', async () => {
+    const advisor: ProgressUpdate = {
+      id: 'advisor-1', kind: 'advisor', message: '建议补充一条回归测试。', at: Date.parse('2026-11-26T13:30:00Z'),
+    }
+    await render(<ProgressDashboard updates={[advisor]} t={(key) => key === 'advisorFeedback' ? 'Advisor feedback' : key} />)
+    expect(container?.textContent).toContain('Advisor feedback')
+    expect(container?.textContent).toContain('建议补充一条回归测试。')
+  })
+
   it('任务页使用只读 Todo 计数，归档页按本地时间桶分组', async () => {
     await render(<ProgressDashboard updates={updates} tasks={tasks} />)
     await click('[data-dsh-part="tab-tasks"]')

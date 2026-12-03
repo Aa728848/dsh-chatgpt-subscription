@@ -1,7 +1,8 @@
 import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import { ADVISOR_SYSTEM_PROMPT } from './prompt.ts'
+import { ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorResult, AdvisorRoute, AdvisorTokenUsage } from '../../../shared/advisor-contracts.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
+import type { ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { advisor: true }
@@ -52,6 +53,8 @@ export async function requestAdvisor(options: {
   sessionId: GenerateOptions['sessionId']
   question: string
   signal: AbortSignal
+  /** 顾问反馈使用的语言；缺省跟随用户语言。 */
+  language?: ProgressUpdateLanguage
 }): Promise<AdvisorResult> {
   if (options.signal.aborted) return { status: 'cancelled', advice: '', advisor: options.route, detail: 'Advisor consultation was cancelled.' }
   const controller = new AbortController()
@@ -70,7 +73,7 @@ export async function requestAdvisor(options: {
           options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} middle messages were omitted to fit the advisor context window.` : '',
           options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.` : '',
         ].filter(Boolean)
-        const system = [ADVISOR_SYSTEM_PROMPT, `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps]
+        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps]
           .filter(Boolean).join('\n\n')
         const stream = options.llm.stream({
           provider: options.route.provider, model: options.route.model,
