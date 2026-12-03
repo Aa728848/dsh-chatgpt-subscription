@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-04
+
 - **[minimax-m4] 新增精简思考示范开关（默认关闭）**：开启后在 MiniMax M4 的对话请求前按固定间隔插入笔记式思考示范，Qoder 以 `reasoning_content` 回放、MiniMax Code 以未签名 `thinking` 块回放，其余线路不放行。实测思考整体更短、答案不变。
 
 ## 1.6.0 - 2026-12-04
