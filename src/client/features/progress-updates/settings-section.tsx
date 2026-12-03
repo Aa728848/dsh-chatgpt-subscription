@@ -381,7 +381,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   )
 
   /** 写入被拒/失败时落在哪一行、说什么。 */
-  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'minimaxM4ReasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
 
   const value = snapshot.value ?? {}
   // 没有表单通道，或宿主还没答上来/明确说这份文档不收写入：都只能只读。
@@ -405,6 +405,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const mediaTools = value.mediaTools !== false
   // 缺键 = 关：宿主 schema 上是 default(false)，缺键时界面必须同样读成关。
   const reasoningSeed = value.deepseekV41FlashReasoningSeed === true
+  // 缺键 = 关：宿主 schema 上是 default(false)，缺键时界面必须同样读成关。
+  const minimaxM4ReasoningSeed = value.minimaxM4ReasoningSeed === true
   // 缺键 = 开：宿主 schema 上是 default(true)，缺键时界面必须同样读成开。
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // 顾问这一组：缺键一律落回宿主 schema 的默认值，界面读数与运行时一致。
@@ -484,7 +486,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
    * @param field - 字段名（本插件 Config 的根字段）。
    * @param next - 新值。
    */
-  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
+  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'minimaxM4ReasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
@@ -802,6 +804,28 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             data-dsh-part="settings-reasoning-seed-switch"
             disabled={!writable}
             onClick={() => { write('reasoningSeed', 'deepseekV41FlashReasoningSeed', !reasoningSeed) }}
+          />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-minimax-m4-reasoning-seed"
+          brand="#7a5cc4"
+          mark={<ReasoningSeedMark />}
+          name={translate('settingsMinimaxM4ReasoningSeedName')}
+          note={unavailable
+            ?? (failure?.row === 'minimaxM4ReasoningSeed' ? failure.text : translate('settingsMinimaxM4ReasoningSeedNote'))}
+          danger={failure?.row === 'minimaxM4ReasoningSeed' || unavailable !== undefined}
+          enabled={minimaxM4ReasoningSeed}
+        >
+          <button
+            type="button"
+            role="switch"
+            aria-checked={minimaxM4ReasoningSeed}
+            aria-label={translate('settingsMinimaxM4ReasoningSeedName')}
+            className="dsh-progress-switch"
+            data-dsh-part="settings-minimax-m4-reasoning-seed-switch"
+            disabled={!writable}
+            onClick={() => { write('minimaxM4ReasoningSeed', 'minimaxM4ReasoningSeed', !minimaxM4ReasoningSeed) }}
           />
         </CardRow>
 

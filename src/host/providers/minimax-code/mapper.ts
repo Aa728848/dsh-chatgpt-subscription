@@ -17,6 +17,7 @@ import {
   type TokenUsage,
 } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
+import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { repairMinimaxToolArguments } from './runtime-enhancements.ts'
@@ -540,6 +541,35 @@ function replayedThinkingBlock(
   return structuredClone(candidate)
 }
 
+/**
+ * 推理风格示范的未签名 `thinking` 块。
+ *
+ * 示范不是模型自己的输出，没有签名可回放；端点实测接受历史里的未签名 `thinking`
+ * 块。只认本线路、本次请求模型的示范信封，且信封里的块位必须与内容对齐；其余一律
+ * 交回降级路径（示范正文留在回合里）。
+ */
+function seedThinkingBlock(
+  message: Message,
+  index: number,
+  expectedScope: MinimaxReplayScope | undefined,
+  block: Record<string, unknown>,
+): AnthropicBlock | undefined {
+  if (expectedScope === undefined) return undefined
+  const source = message.source
+  if (source === undefined || source === null || !isRecord(source)) return undefined
+  const state = source.replayState
+  if (!isRecord(state)) return undefined
+  const response = isRecord(state.response) ? state.response : undefined
+  if (response?.kind !== REASONING_SEED_SOURCE_KIND) return undefined
+  if (response.provider !== PROVIDER_ID || response.model !== expectedScope.model) return undefined
+  if (!Array.isArray(state.blocks) || state.blocks.length !== message.content.length) return undefined
+  const marker = state.blocks[index]
+  if (!isRecord(marker) || marker.type !== 'reasoning') return undefined
+  const text = sanitizeText(typeof block.text === 'string' ? block.text : '')
+  if (text.trim() === '') return undefined
+  return { type: 'thinking', thinking: text }
+}
+
 function anthropicAssistantContent(
   message: Message,
   expectedScope?: MinimaxReplayScope,
@@ -570,6 +600,7 @@ function anthropicAssistantContent(
 
     if (block.type === 'reasoning') {
       const replay = replayedThinkingBlock(message, index, expectedScope, block)
+        ?? seedThinkingBlock(message, index, expectedScope, block)
       if (replay !== undefined) {
         blocks.push(replay)
         continue

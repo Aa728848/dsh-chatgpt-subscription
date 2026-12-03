@@ -375,6 +375,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-tool-runaway-guard"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-team-policy-cache-guard"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-minimax-m4-reasoning-seed"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-media-tools"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor-budget"]')).not.toBeNull()
@@ -397,6 +398,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsToolRunawayGuardName)
     expect(container.textContent).toContain(zh.settingsTeamPolicyCacheGuardName)
     expect(container.textContent).toContain(zh.settingsReasoningSeedName)
+    expect(container.textContent).toContain(zh.settingsMinimaxM4ReasoningSeedName)
     expect(container.textContent).toContain(zh.settingsMediaToolsName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
     expect(container.textContent).toContain(zh.settingsAdvisorSessionBudgetName)
@@ -409,7 +411,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
     // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(21)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(22)
   })
 
   it('精简思考示范默认关，点开写入的是宿主 Config 的根字段', async () => {
@@ -422,6 +424,18 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     await act(async () => { toggle.click() })
     expect(form.writes).toContainEqual(['deepseekV41FlashReasoningSeed', true])
+  })
+
+  it('MiniMax M4 精简思考示范默认关，点开写入的是宿主 Config 的根字段', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-minimax-m4-reasoning-seed-switch"]')!
+    // 缺键 = 关：宿主 schema 是 default(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { toggle.click() })
+    expect(form.writes).toContainEqual(['minimaxM4ReasoningSeed', true])
   })
 
   it('顾问设置行写入的是本插件 Config 的 advisor 字段', async () => {

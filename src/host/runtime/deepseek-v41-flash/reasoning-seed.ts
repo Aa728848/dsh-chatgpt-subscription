@@ -5,9 +5,14 @@
  * 对话请求的最前面插入固定的示范对话，让模型把精简的笔记式思考当作自己的先例。
  * 示范只改本次请求、不写入会话；正文逐字节恒定，前缀缓存每步都能命中。
  *
+ * 同一组示范也供 MiniMax-M4 使用（独立开关，默认关闭），但只放行实测能把它作为
+ * 思考送达的两条线路：Qoder（`reasoning_content`）与 minimax-code（未签名
+ * `thinking` 块）。
+ *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/reasoning-seed
  */
 import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
+import { matchOpenModelFamily } from '../open-models/identity.ts'
 import { isDeepSeekV41Flash } from './match.ts'
 
 export { REASONING_SEED_SOURCE_KIND }
@@ -114,10 +119,12 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
  * - `envelope`：适配器只回放本线路本模型的思考，需附上同线路同模型的回放信封；
  * - `marker`：Chat 映射器只认示范标记并补发 `reasoning_content`；标记不带线路与 blocks，
  *   避免被这些线路的签名回放读取器当成原生回放。
+ * - `unsigned-thinking`：Messages 协议线路，种子以未签名 `thinking` 块回放；附与
+ *   `envelope` 相同的信封，只为让映射器认出这是示范而不是模型自己的思考。
  * 其余线路不插入：WorkBuddy 实测会丢弃历史 `reasoning_content`（国区 prompt_tokens +2，
  * 同文放正文 +1042），其他非插件线路可能把无签名思考改写成正文。
  */
-export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker'
+export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'unsigned-thinking'
 
 const NATIVE_PROVIDERS: ReadonlySet<string> = new Set([
   'deepseek-official', 'deepseek-account', 'deepseek', 'cline-pass', 'opendesign',
@@ -127,6 +134,13 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
   'qoder',
 ])
 const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code'])
+const UNSIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
+
+/**
+ * 实测能把示范作为思考送给 MiniMax-M4 的线路：Qoder（`reasoning_content`）与
+ * minimax-code（未签名 `thinking` 块）。其余线路即使目录里有 M4 也不放行。
+ */
+const MINIMAX_M4_SEED_PROVIDERS: ReadonlySet<string> = new Set(['qoder', 'minimax-code'])
 
 /**
  * 读取一条线路的示范承载方式。
@@ -139,6 +153,7 @@ export function reasoningSeedCarriage(provider: unknown): ReasoningSeedCarriage 
   if (NATIVE_PROVIDERS.has(id)) return 'native'
   if (ENVELOPE_PROVIDERS.has(id)) return 'envelope'
   if (MARKER_PROVIDERS.has(id)) return 'marker'
+  if (UNSIGNED_THINKING_PROVIDERS.has(id)) return 'unsigned-thinking'
   return undefined
 }
 
@@ -176,7 +191,7 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
         provider,
         model,
         // 官方线路不带信封：它校验自有回放格式，未知信封只会触发降级诊断。
-        ...carriage === 'envelope'
+        ...carriage === 'envelope' || carriage === 'unsigned-thinking'
           ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND, provider, model, form: 'full' }, blocks: [{ type: 'reasoning' }] } }
           : carriage === 'marker'
             ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND } } }
@@ -285,11 +300,10 @@ export function insertReasoningSeed<M extends SeedMessage>(
 /** 插件配置中实验开关的 volatile 字段形状。 */
 export interface ReasoningSeedConfigFields {
   readonly deepseekV41FlashReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
+  readonly minimaxM4ReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
 }
 
-/** 读取实验开关（兼容 volatile 活引用与普通布尔值）；默认关闭。 */
-export function resolveDeepSeekV41FlashReasoningSeedEnabled(config?: ReasoningSeedConfigFields): boolean {
-  const field = config?.deepseekV41FlashReasoningSeed
+function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefined): boolean {
   if (field !== null && typeof field === 'object') {
     try {
       return field.get() === true
@@ -298,6 +312,16 @@ export function resolveDeepSeekV41FlashReasoningSeedEnabled(config?: ReasoningSe
     }
   }
   return field === true
+}
+
+/** 读取实验开关（兼容 volatile 活引用与普通布尔值）；默认关闭。 */
+export function resolveDeepSeekV41FlashReasoningSeedEnabled(config?: ReasoningSeedConfigFields): boolean {
+  return readSeedSwitch(config?.deepseekV41FlashReasoningSeed)
+}
+
+/** 读取 MiniMax-M4 的独立开关（兼容 volatile 活引用与普通布尔值）；默认关闭。 */
+export function resolveMinimaxM4ReasoningSeedEnabled(config?: ReasoningSeedConfigFields): boolean {
+  return readSeedSwitch(config?.minimaxM4ReasoningSeed)
 }
 
 /** 监听器读取并改写的 `llm/stream` 请求字段。 */
@@ -337,26 +361,40 @@ export interface ReasoningSeedContext {
 export interface ReasoningSeedOptions {
   /** 实验开关（活引用读取器）；默认视为关闭。 */
   readonly enabled?: () => boolean
+  /** MiniMax-M4 的独立开关（活引用读取器）；默认视为关闭。 */
+  readonly minimaxM4Enabled?: () => boolean
   /** 线路运行时附加门控，例如 Command Code 只有 ZDR 路由才转发历史思考。 */
   readonly allowProvider?: (provider: string) => boolean
 }
 
 const THINKING_OFF: ReadonlySet<string> = new Set(['off', 'none', 'disabled'])
 
+/** 一次请求是否运行在 MiniMax-M4 上（精确型号，未登记的变体不算）。 */
+export function isMinimaxM4SeedModel(model: unknown, provider?: unknown): boolean {
+  return matchOpenModelFamily(model, provider) === 'minimax-m4'
+}
+
 /**
  * 判断一次请求是否应插入示范。
  * @param options - `llm/stream` 请求。
+ * @param allowProvider - 线路运行时附加门控。
+ * @param allowMinimaxM4 - 是否放行 MiniMax-M4（由它自己的开关决定）。
  * @returns 应插入时返回 true。
  */
 export function shouldSeedRequest(
   options: ReasoningSeedStreamOptions,
   allowProvider?: (provider: string) => boolean,
+  allowMinimaxM4 = false,
 ): boolean {
   // 摘要、标题等辅助请求不是对话；它们的提示词自成一体。
   if (options.purpose !== undefined) return false
-  if (!isDeepSeekV41Flash(options.model, options.provider)) return false
+  const deepseek = isDeepSeekV41Flash(options.model, options.provider)
+  const minimaxM4 = !deepseek && isMinimaxM4SeedModel(options.model, options.provider)
+  if (!deepseek && !(minimaxM4 && allowMinimaxM4)) return false
   if (reasoningSeedCarriage(options.provider) === undefined) return false
-  if (allowProvider !== undefined && !allowProvider((options.provider as string).trim().toLowerCase())) return false
+  const provider = (options.provider as string).trim().toLowerCase()
+  if (minimaxM4 && !MINIMAX_M4_SEED_PROVIDERS.has(provider)) return false
+  if (allowProvider !== undefined && !allowProvider(provider)) return false
   // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见。
   if (options.tools === undefined || options.tools.length === 0) return false
   // 关闭思考时历史思考块可能被拒收。
@@ -385,6 +423,14 @@ export function installDeepSeekV41FlashReasoningSeed(
     }
   }
 
+  const minimaxM4Enabled = (): boolean => {
+    try {
+      return options.minimaxM4Enabled?.() === true
+    } catch {
+      return false
+    }
+  }
+
   const allowProvider = (provider: string): boolean => {
     try {
       return options.allowProvider === undefined || options.allowProvider(provider)
@@ -405,7 +451,9 @@ export function installDeepSeekV41FlashReasoningSeed(
   }
 
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
-    if (!enabled() || !shouldSeedRequest(request, allowProvider)) return yield* next()
+    // 两个开关各管各的模型：M4 的请求只看 M4 开关，V4.1 Flash 的请求只看 V4.1 开关。
+    const minimaxM4 = isMinimaxM4SeedModel(request.model, request.provider)
+    if (!(minimaxM4 ? minimaxM4Enabled() : enabled()) || !shouldSeedRequest(request, allowProvider, minimaxM4)) return yield* next()
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
     const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)

@@ -9,6 +9,7 @@ import {
   installDeepSeekV41FlashReasoningSeed,
   reasoningSeedCarriage,
   resolveDeepSeekV41FlashReasoningSeedEnabled,
+  resolveMinimaxM4ReasoningSeedEnabled,
   shouldSeedRequest,
   type ReasoningSeedChunk,
   type ReasoningSeedStreamListener,
@@ -24,6 +25,7 @@ import { mergeRelayOneCatalog } from '../../src/host/providers/relayone/model-ca
 import { defaultRelayOneSettings } from '../../src/host/providers/relayone/token-store.ts'
 import { buildOpenAIRequest as buildCommandCodeChatRequest } from '../../src/host/providers/command-code/mapper.ts'
 import { buildQoderChatRequest, DEFAULT_QODER_WIRE_REQUEST_OPTIONS } from '../../src/host/providers/qoder/mapper.ts'
+import { buildMinimaxRequest } from '../../src/host/providers/minimax-code/mapper.ts'
 import type { OpenCodeZenModelEntry } from '../../src/host/providers/opencode-zen/model-catalog.ts'
 import { reasoningSeedReplayText } from '../../src/host/common/reasoning-seed-replay.ts'
 
@@ -44,7 +46,7 @@ async function* once(): AsyncIterable<ReasoningSeedChunk> {
   yield { type: 'finish' }
 }
 
-function harness(enabled: () => boolean, services: Record<string, unknown> = {}): () => ReasoningSeedStreamListener {
+function harness(enabled: () => boolean, services: Record<string, unknown> = {}, minimaxM4Enabled?: () => boolean): () => ReasoningSeedStreamListener {
   let listener: ReasoningSeedStreamListener | undefined
   installDeepSeekV41FlashReasoningSeed({
     on: (_event: string, registered: ReasoningSeedStreamListener) => {
@@ -52,7 +54,7 @@ function harness(enabled: () => boolean, services: Record<string, unknown> = {})
       return () => { listener = undefined }
     },
     get: (name: string) => services[name],
-  }, { enabled })
+  }, { enabled, ...(minimaxM4Enabled === undefined ? {} : { minimaxM4Enabled }) })
   return () => {
     if (listener === undefined) throw new Error('no llm/stream listener was registered')
     return listener
@@ -72,6 +74,28 @@ describe('reasoning seed gating', () => {
     expect(resolveDeepSeekV41FlashReasoningSeedEnabled(config)).toBe(false)
     live = true
     expect(resolveDeepSeekV41FlashReasoningSeedEnabled(config)).toBe(true)
+  })
+
+  it('keeps MiniMax-M4 off unless its own switch is on, and only on measured lines', () => {
+    expect(resolveMinimaxM4ReasoningSeedEnabled()).toBe(false)
+    expect(resolveMinimaxM4ReasoningSeedEnabled({ minimaxM4ReasoningSeed: true })).toBe(true)
+    let live: boolean | undefined
+    const config = { minimaxM4ReasoningSeed: { get: () => live } }
+    expect(resolveMinimaxM4ReasoningSeedEnabled(config)).toBe(false)
+    live = true
+    expect(resolveMinimaxM4ReasoningSeedEnabled(config)).toBe(true)
+
+    for (const [provider, model] of [['qoder', 'MiniMax-M4'], ['minimax-code', 'MiniMax-M4'], ['minimax-code', 'minimax/minimax-m4']]) {
+      expect(shouldSeedRequest(request({ provider, model })), `${provider}/${model} off`).toBe(false)
+      expect(shouldSeedRequest(request({ provider, model }), undefined, true), `${provider}/${model} on`).toBe(true)
+    }
+    for (const provider of ['opendesign', 'tencent-tokenhub', 'qianfan-token-plan']) {
+      expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, true), provider).toBe(false)
+    }
+    for (const model of ['MiniMax-M3', 'minimax-m3.1-flash', 'minimax-m4-highspeed', 'mmodel_latest']) {
+      expect(shouldSeedRequest(request({ provider: 'qoder', model }), undefined, true), model).toBe(false)
+    }
+    expect(reasoningSeedCarriage('minimax-code')).toBe('unsigned-thinking')
   })
 
   it('covers V4.1 Flash on every line that can carry the seed reasoning', () => {
@@ -239,6 +263,29 @@ describe('reasoning seed on real line serializers', () => {
     expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
   })
 
+  it('reaches Qoder for MiniMax-M4 through the requested visible id', () => {
+    const body = buildQoderChatRequest(
+      seededOptions('qoder', 'MiniMax-M4'),
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { modelKey: 'mmodel_latest', cosyVersion: '1.1.74' } as never,
+    )
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
+  })
+
+  it('reaches minimax-code as unsigned thinking blocks, and stays text without a replay scope', () => {
+    const seeded = seededOptions('minimax-code', 'MiniMax-M4')
+    const scoped = buildMinimaxRequest(seeded, undefined, { authOwner: 'owner-hash', route: 'minimax-code' })
+    const thinkingTurns = (scoped.messages as Array<{ role: string; content: unknown[] }>).filter(message => message.role === 'assistant')
+    expect(thinkingTurns.map(message => message.content)).toEqual(SEED_REASONING.map(reasoning => [{ type: 'thinking', thinking: reasoning }]))
+    expect(JSON.stringify(thinkingTurns)).not.toContain('signature')
+
+    const unscoped = buildMinimaxRequest(seeded)
+    const textTurns = (unscoped.messages as Array<{ role: string; content: Array<{ text?: string }> }>).filter(message => message.role === 'assistant')
+    expect(textTurns.map(message => message.content.map(block => block.text))).toEqual(SEED_REASONING.map(reasoning => [reasoning]))
+  })
+
   it('reaches OpenCode Zen chat as reasoning_content', () => {
     const entry = {
       id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', description: null, canonicalId: null, contextWindow: 1_000_000,
@@ -312,6 +359,21 @@ describe('reasoning seed listener', () => {
     const before = options.messages
     await drain(listener, options)
     expect(options.messages).toBe(before)
+  })
+
+  it('seeds MiniMax-M4 only from its own switch, and V4.1 Flash only from its own', async () => {
+    const deepseekOnly = harness(() => true, {}, () => false)()
+    const m4 = request({ provider: 'qoder', model: 'MiniMax-M4' })
+    await drain(deepseekOnly, m4)
+    expect(m4.messages).toHaveLength(2)
+
+    const m4Only = harness(() => false, {}, () => true)()
+    const seeded = request({ provider: 'minimax-code', model: 'MiniMax-M4' })
+    await drain(m4Only, seeded)
+    expect(seeded.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
+    const untouched = request()
+    await drain(m4Only, untouched)
+    expect(untouched.messages).toHaveLength(2)
   })
 
   it('seeds with byte-identical content on every step', async () => {

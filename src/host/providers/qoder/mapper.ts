@@ -58,6 +58,7 @@ import {
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
 import { ReasoningKeyDialect } from '../../common/reasoning-dialect.ts'
+import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
 
 const qoderReasoningDialect = new ReasoningKeyDialect()
 
@@ -376,17 +377,24 @@ function qoderReplayModelMatches(responseModel: unknown, model: string): boolean
  * 的思考就不属于当前模型。把它当作当前模型的思考回传，既是错误上下文，也白花 token，
  * 个别上游还会因此直接报错。没有来源标记的消息（旧版本插件写的、别的客户端写的）同样
  * 不回放 —— 我们不知道它来自谁，就不假装知道。
+ *
+ * 例外只有一种：推理风格示范。它不是模型自己的思考，信封里记的是本次请求的可见 id
+ * （与上行 key 对不上），所以按「示范 + 可见 id 与本次请求一致」放行。
  */
 function qoderAssistantContent(
   message: Message,
   model: string,
   replay: QoderReplayDiagnostics,
+  requestedModel?: string,
 ): { content: string; toolCalls: QoderWireMessage[]; reasoning: string } {
   const state = isRecord(message.source?.replayState) ? message.source.replayState : undefined
   const response = isRecord(state?.response) ? state.response : undefined
   const marked = response?.provider === PROVIDER_ID
-    && qoderReplayModelMatches(response.model, model)
     && Array.isArray(state?.blocks)
+    && (qoderReplayModelMatches(response.model, model)
+      || (response.kind === REASONING_SEED_SOURCE_KIND
+        && typeof requestedModel === 'string'
+        && response.model === requestedModel))
   const markedBlocks: unknown[] | undefined = marked ? (state!.blocks as unknown[]) : undefined
   const textParts: string[] = []
   const toolCalls: QoderWireMessage[] = []
@@ -657,7 +665,7 @@ export function buildQoderChatRequest(
       continue
     }
     if (message.role === 'assistant') {
-      const { content, toolCalls, reasoning } = qoderAssistantContent(message, context.modelKey, replay)
+      const { content, toolCalls, reasoning } = qoderAssistantContent(message, context.modelKey, replay, options.model)
       // 上游会丢掉 content 为 null 的 assistant 消息（pi-provider 注释逐字），
       // 于是后面的 tool 结果变成孤儿。有调用或推理但没可见文本时注入一个空格占位。
       const entry: QoderWireMessage = {

@@ -313,6 +313,7 @@ import {
 import {
   installDeepSeekV41FlashReasoningSeed,
   resolveDeepSeekV41FlashReasoningSeedEnabled,
+  resolveMinimaxM4ReasoningSeedEnabled,
 } from './host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 import {
   installOpenModelsOptimizations,
@@ -525,6 +526,11 @@ export interface Config {
    */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /**
+   * 实验性（默认关闭）：在 MiniMax-M4 对话请求前插入同一组精简思考示范。
+   * 只对实测能把它作为思考送达的线路生效（Qoder 与 MiniMax Code）。
+   */
+  minimaxM4ReasoningSeed?: Volatile<boolean>
+  /**
    * 面向项目内各大开源模型（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、MiniMax M3/M3.1/M2.7、
    * Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、LongCat 2.0 及 Ollama 本地推理模型）
    * 的运行时专项优化总开关：按架构阵营提供尾部静态纪律、零改前缀状态锚、入库前观测头、Kimi 只读空转
@@ -714,6 +720,8 @@ export interface ConfigInput {
   deepseekV41FlashOptimization?: boolean
   /** 实验性：DeepSeek V4.1 Flash 精简思考示范（默认关闭）。 */
   deepseekV41FlashReasoningSeed?: boolean
+  /** 实验性：MiniMax-M4 精简思考示范（默认关闭）。 */
+  minimaxM4ReasoningSeed?: boolean
   /** 面向各主力开源模型家族的运行时专项优化总开关（默认开启，严格按模型隔离，不影响闭源模型）。 */
   openModelsOptimization?: boolean
   /** 「结果预览」总开关（默认开启；只影响之后产生的新结果）。 */
@@ -800,6 +808,8 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
     .description('实验性：让 DeepSeek V4.1 Flash 改用更精简的笔记式思考。新会话从头开启最稳定；部分线路不支持，中途切换会让一次缓存失效。'),
+  minimaxM4ReasoningSeed: z.boolean().default(false).volatile()
+    .description('实验性：让 MiniMax-M4 改用更精简的笔记式思考，仅 Qoder 与 MiniMax Code 线路生效。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
   openModelsOptimization: z.boolean().default(true).volatile()
     .description('启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型）。'),
   cacheWarmup: z.boolean().default(true).volatile()
@@ -1062,6 +1072,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   // 实验性精简思考示范：独立开关，默认关闭；按模型与线路承载能力门控。
   ctx.effect(() => installDeepSeekV41FlashReasoningSeed(ctx, {
     enabled: () => resolveDeepSeekV41FlashReasoningSeedEnabled(pluginConfig),
+    minimaxM4Enabled: () => resolveMinimaxM4ReasoningSeedEnabled(pluginConfig),
     // Command Code's default route drops historical reasoning for V4.1 Flash; ZDR forwards it.
     allowProvider: (provider) => provider !== 'command-code'
       || resolveZeroDataRetention(undefined, commandCodePreferences.status().zeroDataRetention),

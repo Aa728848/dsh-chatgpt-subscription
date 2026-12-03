@@ -99,6 +99,13 @@ export interface ProgressUpdatesSettingsValues {
    * `default(false)`，所以缺键时界面必须同样读成关。
    */
   deepseekV41FlashReasoningSeed?: boolean
+  /**
+   * MiniMax-M4 精简思考示范开关（缺键 = 关）。
+   *
+   * 与宿主 `src/index.ts` 的 `minimaxM4ReasoningSeed` 同名同义；宿主那边是
+   * `default(false)`，所以缺键时界面必须同样读成关。
+   */
+  minimaxM4ReasoningSeed?: boolean
   /** 五个图片/视频工具的注册期总开关（缺键 = 开；重载插件或重启后生效）。 */
   mediaTools?: boolean
   /** 顾问是否作为新对话的默认开启（缺键 = 关）。 */
@@ -139,6 +146,7 @@ export type ProgressUpdatesField =
   | 'dispatchExecutionGuard'
   | 'toolRunawayGuard'
   | 'deepseekV41FlashReasoningSeed'
+  | 'minimaxM4ReasoningSeed'
   | 'mediaTools'
   | 'teamPolicyCacheGuard'
   | 'advisorEnabled'

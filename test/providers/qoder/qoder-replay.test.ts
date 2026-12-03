@@ -21,8 +21,8 @@ import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
 
 const CTX = { modelKey: 'kmodel_latest', entry: undefined, cosyVersion: '1.1.72' } as const
 
-function options(messages: unknown[]): GenerateOptions {
-  return { provider: 'qoder', model: 'Kimi-K3', messages } as unknown as GenerateOptions
+function options(messages: unknown[], model = 'Kimi-K3'): GenerateOptions {
+  return { provider: 'qoder', model, messages } as unknown as GenerateOptions
 }
 
 function assistant(replayState: unknown, blocks: unknown[] = [{ type: 'reasoning', text: '上一轮的思考' }, { type: 'text', text: '答案' }]) {
@@ -42,10 +42,10 @@ function assistantWireMessage(body: Record<string, unknown>): Record<string, unk
   return found!
 }
 
-function build(messages: unknown[], ctx: Record<string, unknown> = CTX) {
+function build(messages: unknown[], ctx: Record<string, unknown> = CTX, model = 'Kimi-K3') {
   const replay = createQoderReplayDiagnostics()
   const body = buildQoderChatRequest(
-    options(messages),
+    options(messages, model),
     undefined as never,
     DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
     { ...ctx, replay } as never,
@@ -137,6 +137,24 @@ describe('推理回放门', () => {
     ], { ...CTX, modelKey: 'qmodel_latest' })
     expect(JSON.stringify(assistantWireMessage(other.body))).not.toContain('上一轮的思考')
     expect(other.replay.skippedForeignReasoning).toBe(1)
+  })
+
+  it('示范信封按本次请求的可见 id 放行，换成别的可见 id 或没有示范标记仍拒绝', () => {
+    const user = { role: 'user', content: [{ type: 'text', text: '继续' }] }
+    const m4 = { ...CTX, modelKey: 'mmodel_latest' }
+    const seedState = { response: { kind: 'reasoning-seed', provider: 'qoder', model: 'MiniMax-M4', form: 'full' }, blocks: [{}, null] }
+
+    const same = build([user, assistant(seedState)], m4, 'MiniMax-M4')
+    expect(JSON.stringify(assistantWireMessage(same.body))).toContain('上一轮的思考')
+    expect(same.replay.skippedForeignReasoning).toBe(0)
+
+    const other = build([user, assistant(seedState)], m4, 'Kimi-K3.1-Pro')
+    expect(JSON.stringify(assistantWireMessage(other.body))).not.toContain('上一轮的思考')
+    expect(other.replay.skippedForeignReasoning).toBe(1)
+
+    const unmarked = build([user, assistant({ ...seedState, response: { provider: 'qoder', model: 'MiniMax-M4', form: 'full' } })], m4, 'MiniMax-M4')
+    expect(JSON.stringify(assistantWireMessage(unmarked.body))).not.toContain('上一轮的思考')
+    expect(unmarked.replay.skippedForeignReasoning).toBe(1)
   })
 })
 
