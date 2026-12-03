@@ -7,7 +7,7 @@
  * 都不发**，只渲染开关本身。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { get, post } from './api.ts'
+import { get, messageOf, post } from './api.ts'
 import type { QoderCheckinCampaignDto, QoderCheckinListDto } from '../../../shared/qoder-contracts.ts'
 import type { zh } from './locales.ts'
 
@@ -17,21 +17,27 @@ type Props = {
   t: typeof zh
 }
 
+/** 结果行：一句话结论 + 上游/主机给的原因（没有就只显示结论）。 */
+type Outcome = { text: string; detail: string | null }
+
 export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element {
   const [campaigns, setCampaigns] = useState<QoderCheckinCampaignDto[]>([])
-  const [result, setResult] = useState<string | null>(null)
+  const [result, setResult] = useState<Outcome | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (): Promise<boolean> => {
     setBusy(true)
     setResult(null)
     try {
       const answer = await get<QoderCheckinListDto>('/checkin')
       const list = answer.campaigns ?? []
       setCampaigns(list)
-      setResult(list.length === 0 ? t.campaignsEmpty : null)
-    } catch {
-      setResult(t.checkinFailed)
+      setResult(list.length === 0 ? { text: t.campaignsEmpty, detail: null } : null)
+      return true
+    } catch (cause) {
+      // 结论与原因分开给：只说「失败了」的话，用户分不清是上游没有活动还是端点本身坏了。
+      setResult({ text: t.checkinFailed, detail: messageOf(cause) })
+      return false
     } finally {
       setBusy(false)
     }
@@ -52,10 +58,11 @@ export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element
     setResult(null)
     try {
       await post('/checkin', { campaignId })
-      setResult(t.claimSucceeded)
-      await load()
-    } catch {
-      setResult(t.checkinFailed)
+      // 领完要重读列表（那一行会变成「已领取」），而重读会把结果行清掉——
+      // 只有重读也成功时才盖上「已提交领取」，否则用户看不到任何确认。
+      if (await load()) setResult({ text: t.claimSucceeded, detail: null })
+    } catch (cause) {
+      setResult({ text: t.checkinFailed, detail: messageOf(cause) })
     } finally {
       setBusy(false)
     }
@@ -83,20 +90,34 @@ export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element
           {campaigns.map((campaign) => (
             <div className="dsha-row" key={campaign.id}>
               <span className="dsha-value">{campaign.title}</span>
+              {campaign.rewardCredits !== undefined && (
+                <span className="dsha-muted">
+                  {t.campaignReward.replace('{count}', String(campaign.rewardCredits))}
+                </span>
+              )}
               {campaign.claimed
                 ? <span className="dsha-muted">{t.campaignClaimed}</span>
-                : (
-                  <button
-                    className="dsha-btn"
-                    disabled={busy}
-                    onClick={() => { void claim(campaign.id) }}
-                  >
-                    {busy ? t.claiming : t.claim}
-                  </button>
-                )}
+                : campaign.claimable === false
+                  ? <span className="dsha-muted">{t.campaignNotClaimable}</span>
+                  : (
+                    <button
+                      className="dsha-btn"
+                      disabled={busy}
+                      onClick={() => { void claim(campaign.id) }}
+                    >
+                      {busy ? t.claiming : t.claim}
+                    </button>
+                  )}
             </div>
           ))}
-          {result !== null && <p className="dsha-muted">{result}</p>}
+          {result !== null && (
+            <>
+              <p className="dsha-muted">{result.text}</p>
+              {result.detail !== null && result.detail !== '' && (
+                <p className="dsha-muted">{result.detail}</p>
+              )}
+            </>
+          )}
         </div>
       )}
     </section>

@@ -94,11 +94,16 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       seenBody = typeof init?.body === 'string' ? init.body : ''
       return sseResponse(ANSWER_SSE)
     }) as unknown as typeof fetch
+    const timings: Array<Record<string, unknown>> = []
     const withFetch = new QoderAdapter(
       new QoderCredentialStore(path.join(dir, 'credentials2.json'), new MemoryBackend() as never),
       new QoderModelSettingsStore(path.join(dir, 'models2.json')),
       undefined,
-      { accountPool: pool, fetchFn },
+      {
+        accountPool: pool,
+        fetchFn,
+        timing: (record) => timings.push(record as unknown as Record<string, unknown>),
+      },
     )
     void adapter
 
@@ -128,6 +133,52 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     const usage = chunks.find((chunk) => chunk.type === 'usage') as { usage: { inputTokens: number; outputTokens: number } }
     expect(usage.usage).toMatchObject({ inputTokens: 10, outputTokens: 2 })
     expect(chunks[chunks.length - 1]!.type).toBe('finish')
+    expect(timings.at(-1)).toMatchObject({ provider: 'qoder', model: 'Lite', outcome: 'completed' })
+    expect(timings.at(-1)?.headersMs).toBeGreaterThanOrEqual(0)
+    expect(timings.at(-1)?.firstContentMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('排队注释建立 lease；成功和取消都以稳定的 request set 调 finish', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-queue-adapter-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const queueSse = ": Qoder queued the request for lite (this plan's queue: p3, 1 ahead); try again in 10s\n" + ANSWER_SSE
+    let finishCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/ask/queue/status')) {
+        return Response.json({ isQueued: true, modelKey: 'lite', queueType: 'p3', queueCount: 1, retryAfterSeconds: 10, serviceAvailable: true })
+      }
+      if (url.includes('/ask/finish')) {
+        finishCalls += 1
+        return new Response('')
+      }
+      return sseResponse(queueSse)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const request = {
+      provider: 'qoder',
+      model: 'Lite',
+      sessionId: 'queue-session',
+      messages: [{ id: 'user-queue', role: 'user', content: [{ type: 'text', text: '你好' }] }],
+    } as never
+
+    for await (const _ of prepared.stream(request)) void _
+    await vi.waitFor(() => expect(finishCalls).toBe(1))
+
+    const cancelled = new AbortController()
+    const prepared2 = await adapter.prepareCall('qoder', 'Lite')
+    const iterator = prepared2.stream({ ...(request as object), signal: cancelled.signal } as never)[Symbol.asyncIterator]()
+    await iterator.next()
+    cancelled.abort()
+    await iterator.return?.()
+    await vi.waitFor(() => expect(finishCalls).toBe(2))
   })
 
   it('没登录时给 MISSING_CREDENTIAL，而不是发一个必然 401 的请求', async () => {

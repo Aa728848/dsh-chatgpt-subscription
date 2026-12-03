@@ -15,6 +15,8 @@
  * POST /connection/test  { } -> QoderConnectionDto（裸 DTO）
  * POST /quota            { } -> QoderStatusDto（强制刷新额度）
  * POST /catalog/refresh  { } -> QoderStatusDto
+ * GET  /checkin          -> QoderCheckinListDto（默认关闭；关闭时一个上游请求都不发）
+ * POST /checkin          { campaignId } -> { campaignId, grantId?, rewardCredits? }
  * \`\`\`
  *
  * 信封：除 \`/adopt\` 与 \`/connection/test\` 外一律 \`{ ok, value }\`（客户端的
@@ -624,10 +626,15 @@ export function registerQoderRoutes(
         if (accountPool === undefined) {
           return sendJson(response, 400, { ok: false, error: 'Add an account first.' })
         }
-        const target = await accountPool.getEffectiveCredential().catch(() => null)
+        // 签到是**读**而不是调度：走额度读那个入口，它认当前/主账号并顺带刷新令牌，
+        // 不会像适配器入口那样把一次 GET 变成一次轮转（把账号标记成已用、换掉下一个请求的号）。
+        const target = await accountPool.getQuotaReadTarget(fetchFn).catch(() => null)
         if (target === null) return sendJson(response, 400, { ok: false, error: 'Sign in an account first.' })
         if (method === 'GET') {
-          const campaigns = await listQoderCampaigns(target.credentials, { fetchFn })
+          const campaigns = await listQoderCampaigns(target.credentials, {
+            fetchFn,
+            ...(options.env === undefined ? {} : { env: options.env }),
+          })
           const value: QoderCheckinListDto = { enabled: true, campaigns: campaigns.map(qoderCheckinCampaignDto) }
           return sendJson(response, 200, { ok: true, value })
         }
@@ -636,7 +643,10 @@ export function registerQoderRoutes(
         const body = await readRequestJson(request)
         const campaignId = typeof body.campaignId === 'string' ? body.campaignId : ''
         if (campaignId === '') return sendJson(response, 400, { ok: false, error: 'campaignId is required.' })
-        const claimed = await claimQoderCampaign(target.credentials, campaignId, { fetchFn })
+        const claimed = await claimQoderCampaign(target.credentials, campaignId, {
+          fetchFn,
+          ...(options.env === undefined ? {} : { env: options.env }),
+        })
         return sendJson(response, 200, { ok: true, value: claimed })
       }
 

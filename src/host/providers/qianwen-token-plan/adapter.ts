@@ -20,6 +20,7 @@ import { outputReservation } from '../../common/output-reservation.ts'
 import { sharedPrefixGroupKey, withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
 import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { fetchWithPrefixCoordination, PrefixRequestCoordinator } from '../../common/prefix-request-coordinator.ts'
+import type { StreamTimingOutcome, StreamTimingRecord } from '../../common/stream-timing.ts'
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 import { evaluateCacheHint } from '../../common/cache-hint.ts'
@@ -60,6 +61,8 @@ export interface QianwenAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
   promptCache?: PromptCacheOverride
+  /** 诊断缝：只在部署显式开启时记录首字三段耗时。 */
+  timing?: (record: StreamTimingRecord) => void
 }
 
 export class QianwenTokenPlanAdapter extends LlmAdapter {
@@ -139,23 +142,50 @@ export class QianwenTokenPlanAdapter extends LlmAdapter {
     const requestOptions = offloadOldestQianwenRequestImages(normalized, images)
     const built = buildQianwenChatRequest(requestOptions, images, settings)
     const startedAt = Date.now()
+    const timing = this.options.timing
+    let beforeFetchAt: number | null = null
+    let headersAt: number | null = null
+    let firstContentAt: number | null = null
+    let timingOutcome: StreamTimingOutcome = 'completed'
+    const emitTiming = (outcome: StreamTimingOutcome = timingOutcome): void => {
+      if (timing === undefined) return
+      const now = Date.now()
+      timing({
+        provider: PROVIDER_ID,
+        model: options.model,
+        preFetchMs: Math.max(0, (beforeFetchAt ?? now) - startedAt),
+        headersMs: headersAt === null || beforeFetchAt === null ? null : Math.max(0, headersAt - beforeFetchAt),
+        firstContentMs: firstContentAt === null || headersAt === null ? null : Math.max(0, firstContentAt - headersAt),
+        totalMs: Math.max(0, now - startedAt),
+        outcome,
+      })
+    }
     let response: Response
     try {
       const groupKey = settings.cacheEnabled
         ? sharedPrefixGroupKey(PROVIDER_ID, requestOptions, 'token-plan', 'single-key') : undefined
+      beforeFetchAt = Date.now()
       response = await fetchWithPrefixCoordination(
         fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
         prefixRequests, groupKey, settings.cacheEnabled ? ttlMs(settings.cacheTtl) : undefined,
         QIANWEN_CHAT_COMPLETIONS_URL,
         { method: 'POST', headers: { ...qianwenHeaders(credentials.apiKey), accept: 'text/event-stream' }, body: JSON.stringify(built.body), signal },
       )
+      headersAt = Date.now()
       activity?.pulse()
     } catch (error) {
+      emitTiming(signal.aborted ? 'aborted' : 'error')
       if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
       throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
     }
-    if (!response.ok) throw classifyQianwenFailure(response.status, (await response.text().catch(() => '')).slice(0, 600))
-    if (response.body === null) throw new LlmError(t('sc.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+    if (!response.ok) {
+      emitTiming('error')
+      throw classifyQianwenFailure(response.status, (await response.text().catch(() => '')).slice(0, 600))
+    }
+    if (response.body === null) {
+      emitTiming('error')
+      throw new LlmError(t('sc.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+    }
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     const state = createQianwenStreamState({
@@ -173,17 +203,30 @@ export class QianwenTokenPlanAdapter extends LlmAdapter {
         buffer = lines.pop() ?? ''
         for (const line of lines) {
           activity?.pulse()
-          for (const chunk of processQianwenStreamLine(line, state)) yield chunk
+          for (const chunk of processQianwenStreamLine(line, state)) {
+            if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
+            yield chunk
+          }
           if (state.finished) return
         }
       }
       buffer += decoder.decode()
-      if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processQianwenStreamLine(line, state)) yield chunk
+      if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processQianwenStreamLine(line, state)) {
+        if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
+        yield chunk
+      }
       if (!state.finished) {
         assertQianwenStreamComplete(state)
-        for (const chunk of closeQianwenStream(state)) yield chunk
+        for (const chunk of closeQianwenStream(state)) {
+          if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
+          yield chunk
+        }
       }
+    } catch (error) {
+      timingOutcome = signal.aborted ? 'aborted' : 'error'
+      throw error
     } finally {
+      emitTiming()
       const usage = readQianwenCacheUsage(state)
       if (usage !== undefined) {
         recordQianwenCacheUsage(usage)

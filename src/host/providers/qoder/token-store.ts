@@ -661,6 +661,9 @@ export function registerQoderPreferenceStore(
       ])
       .default(null),
     selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
+    // 签到开关：缺省**必须是 false**——签到会以用户账号真的调上游并领取奖励，
+    // 漏掉这个键（或缺省成 true）等于升级后悄悄开始做用户没要求的事。
+    checkinEnabled: z.boolean().default(false),
     // 迁移标记：`[]` 与「旧版本的默认空表」只靠它分得开。
     //
     // 缺省**必须是 0 而不是当前版本**：旧代码的 `update()` 写的是
@@ -674,6 +677,7 @@ export function registerQoderPreferenceStore(
     contextWindowOverrides: Record<string, number>
     defaultReasoningEffort: QoderReasoningEffort | null
     selectedAccountId: string | null
+    checkinEnabled?: boolean
     selectionVersion?: number
   }>
 
@@ -697,6 +701,9 @@ export function registerQoderPreferenceStore(
         contextWindowOverrides: normalized.contextWindowOverrides,
         defaultReasoningEffort: normalized.defaultReasoningEffort,
         selectedAccountId: normalized.selectedAccountId,
+        // 签到开关必须跟着写：漏掉它，`scope.update` 之外的一切都白做——用户勾上的
+        // 开关永远存不下来，`GET /checkin` 每次都答「未启用」。
+        checkinEnabled: normalized.checkinEnabled,
         // 迁移标记：有了它，这份文档里的 `[]` 从此只表示「用户点了全不选」。
         selectionVersion: QODER_SELECTION_VERSION,
       })

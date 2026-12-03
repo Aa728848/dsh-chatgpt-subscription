@@ -1522,6 +1522,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     // that routes ChatGPT through the local proxy needs them to go with it.
     const proxyFetch = proxyFetchFor('codex-chatgpt')
     const providerLimits = readModelRequestLimits()
+    // Opt-in diagnosis only: three separate waits for the next slow-first-token report.
+    const providerTiming = process.env.DSH_PROVIDER_TIMING === '1'
+      ? (record: unknown): void => ctx.logger.info('[provider-timing] ' + JSON.stringify(record))
+      : undefined
     const baseFetchFor = (provider: ControlledProvider) => proxyFetchFor(provider === 'claude' ? 'claude-subscription' : provider)
     const modelFetch = Object.fromEntries(CONTROLLED_PROVIDERS.map(provider => [
       provider, createControlledModelFetch(createDiagnosticFetch(baseFetchFor(provider), {
@@ -1919,6 +1923,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         attachments: ctx.attachments,
         accountPool: qoderAccountPool,
         cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
+        ...(providerTiming === undefined ? {} : { timing: providerTiming }),
       },
     )
     const qoderClaim = claimProviderRoute(ctx, {
@@ -2021,6 +2026,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: modelFetch[QIANWEN_PROVIDER_ID],
       attachments: ctx.attachments,
       promptCache: promptCacheOverrides[QIANWEN_PROVIDER_ID],
+      ...(providerTiming === undefined ? {} : { timing: providerTiming }),
     })
     const qianwenClaim = claimProviderRoute(ctx, {
       providerId: QIANWEN_PROVIDER_ID, label: QIANWEN_PROVIDER_NAME, adapter: qianwenAdapter,

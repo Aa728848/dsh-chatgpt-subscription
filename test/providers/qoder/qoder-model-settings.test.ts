@@ -246,6 +246,22 @@ describe('registerQoderPreferenceStore（register 接缝上的三态）', () => 
     await store.update({ enabledModelIds: [] })
     expect(store.status().enabledModelIds).toEqual([])
   })
+
+  it('签到开关也存得下：schema 与 update 两条路都带着它', async () => {
+    // 漏掉任一条，用户勾上的开关就存不下来，`GET /checkin` 永远答「未启用」——
+    // 那是「文件后端修好了、register 还坏着」的同一个坑。
+    const { service, written } = memorySettings()
+    const store = registerQoderPreferenceStore(service, new QoderModelSettingsStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'qoder-reg6-')), 'models.json')))
+
+    expect(store.status().checkinEnabled).toBe(false)
+
+    await store.update({ checkinEnabled: true })
+    expect(written[written.length - 1]?.checkinEnabled).toBe(true)
+    expect(store.status().checkinEnabled).toBe(true)
+
+    await store.update({ enabled: false })
+    expect(store.status().checkinEnabled).toBe(true)
+  })
 })
 
 /**

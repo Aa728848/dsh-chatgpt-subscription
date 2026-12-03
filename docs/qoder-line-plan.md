@@ -27,6 +27,12 @@
 - 等满仍无容量时抛 `SERVER`，文案追加「已按上游建议等待 N 秒、重试 N 次」，并且**不再带** `providerRetryAfterMs`——等待已经在本回合做过，让 harness 按同样提示再等一遍只会把用户多锁几十秒。
 - `DSH_QODER_QUEUE_MODE=fast` 时不等待，直接把排队错误交给宿主；默认 `wait`。`DSH_QODER_QUEUE_BUDGET_MS` 可把服务级总预算调到 30 秒–10 分钟（默认 90 秒）。`queueCount=0` 但 `isQueued=true` 时，胶囊显示「排队中」而不编造名次。
 
+### 排队租约：requestSetId 与 finish
+
+- **requestSetId 按用户 turn 稳定**：用 `sessionId` + 最后一条非工具结果的 user 消息 id 生成确定性 UUID；同一轮所有工具步进复用，`business.id` 与 `request_set_id` 都填它。`request_id` / `chat_record_id` 仍是每次上游请求唯一的 UUID，避免重试触发 code 103。
+- **排队注释与 10605 都会登记 lease**：SSE 里 `: Qoder queued ...` 注释和 10605 失败都会按稳定 requestSetId 查询 `/algo/api/v2/service/ask/queue/status`，并刷新胶囊的排队人数。
+- **finish 是 best-effort**：生成成功、取消、中止或最终失败离开请求时，调用 `/algo/api/v2/service/ask/finish?Encode=1`（编码 body，官方形状），失败只等 3 秒后忽略；服务端 TTL 仍会兜底。没有排队的普通请求不会产生额外调用。
+
 ## 未验证
 
 - `waitTime` 与 `retryAfterSeconds` 是否总是同时出现、两者冲突时以谁为准（当前只读 `retryAfterSeconds`）。
@@ -55,9 +61,11 @@
 
 ### 5. 每日签到（新增能力）
 
-`checkin.ts`：域名按区域走 OpenAPI 主机（全球 `openapi.qoder.sh` / 国内 `openapi.qoder.com.cn`），`GET /sash/api/v1/me/campaigns` 与 `POST /sash/api/v1/me/campaigns/{id}/claim`，只带 device token + `cosy-clienttype` 等头，**不需要 COSY 签名**。路由 `/checkin`（GET 列表 / POST 领取，POST 过同源校验）。
+`checkin.ts`：域名按区域走 OpenAPI 主机（全球 `openapi.qoder.sh` / 国内 `openapi.qoder.com.cn`，读 `openapiBaseForRegion`，因此 `QODER_OPENAPI_BASE_URL` 覆盖同样生效），`GET /sash/api/v1/me/campaigns` 与 `POST /sash/api/v1/me/campaigns/{id}/claim`，只带 device token + `cosy-clienttype` 等头，**不需要 COSY 签名**。路由 `/checkin`（GET 列表 / POST 领取，POST 过同源校验）。
 
-**未验证**：应答信封形状未实测，解析只认「带 id 的对象数组」，失败一律上抛不猜成功；领取窗口（10:00 → 次日 09:59 UTC+8）由上游判定，本地不预判。
+**已核实**（2026-12 全球区真机应答）：列表应答是 `{ shouldShowCampaignPopup, uid, showCampaign, claimable, campaignUrl, campaigns[] }`；每条活动用 `campaignId`（不是 `id`）、`claimStatus`（已领取/未领取）、`actionType`（`CLAIM_BENEFIT` / `VIEW_DETAILS`）和 `benefit`。`benefit.kind = 'CREDITS'` 时数额在 `benefit.amount`（本次实测 100 / 1000 / 10000），`benefit.validity` 是有效期；活动标题在 `placements[].content.zh.title` / `content.en.title`，活动对象本身没有 `name`。头里的 `cosy-version` 必须是 OpenAPI 面那一份（`1.0.1`），与推理面跟随 CLI release 的版本是两份独立事实。因此解析只认 `campaigns[]` 这一个键——`placements[].commands[]` 里同样有带 id 的对象，把「带 id 的对象数组」一律当活动会让卡片对着不存在的 id 发领取请求。领取窗口（10:00 → 次日 09:59 UTC+8）由上游判定，本地不预判。
+
+**桌面端 UMID**：全球区按**桌面端 umid 机器身份**下发每日 100 Credits 那一轮。`checkin.ts` 只读官方客户端已生成的 `~/.qoder/umid-cache.json`（`QODER_UMID_CACHE_PATH` 可覆盖），把其中的 `machineCode` / `machineToken` / `machineType` 原样作为 `Cosy-MachineCode` / `Cosy-MachineToken` / `Cosy-MachineType` 发出；缓存缺失或形状不完整时退回本线路的 `cosy-machineid`+`cosy-machineos`，**绝不拿 machine id 冒充 machine token**（与 cosy.ts 同一原则）。实测同一全球账号从 0 个活动变为 5 个，含每日 100 Credits。
 
 ### 6. Qwen4
 
@@ -113,14 +121,23 @@
 
 ### 六、每日签到（默认关闭）
 
-- 主机侧：`checkin.ts`（按区域选 OpenAPI 主机、不签名、宽容解析）+ `/checkin` 路由。
+- 主机侧：`checkin.ts`（按区域选 OpenAPI 主机、不签名、只认 `campaigns[]`）+ `/checkin` 路由。
 - 客户端：卡片上的「每日签到」区块（开关 + 活动列表 + 领取 + 结果行），三语文案。
 - **默认关闭**且关闭时路由在**读账号之前**返回，因此一个上游请求都不发（两条路由测试钉住：
   列表返回 `enabled: false`、领取返回 400，两者都不触达上游）。
-- **开关必须进设置补丁**：`patchFromBody()` 现在显式接收 `checkinEnabled`；漏掉它会让勾选后保存回来的仍是关闭状态。
-- **活动形状**：host 把上游 `name/state` 映射成客户端稳定的 `title/claimed`；列表与领取都使用线路配置的 `fetchFn`，不再绕过代理/诊断栈。
-- **测试**：新增「开启 → 列表映射 → 领取」路由测试，并保留默认关闭不触达上游的两条断言。
-- **未实测**：上游签到活动的真实字段与领取结果形状（解析保持宽容，失败原样上抛）。
+- **开关必须进设置补丁**：`patchFromBody()` 显式接收 `checkinEnabled`；register 后端的 schema 与
+  `update()` 也必须各自带上它——漏掉任何一条，用户勾上的开关都存不下来，`GET /checkin`
+  永远答「未启用」。
+- **活动形状**：host 把上游 `campaignId/claimStatus/actionType/benefit` 映射成客户端稳定的 `title/claimed/claimable/rewardCredits`；
+  `claimable: false` 只说明「现在不能领」，**不读成「已领取」**（两者在卡片上是两句不同的话）。
+  `VIEW_DETAILS` 是展示位，不参与 `claimed` 判定，卡片只显示「现在不能领取」。
+  列表与领取都使用线路配置的 `fetchFn`，并且走 `getQuotaReadTarget`——签到是读而不是调度，
+  不能像适配器入口那样把一次 GET 变成一次轮转。
+- **失败要说得出原因**：卡片把结论与 host/上游给的原因分开显示，只说「失败了」的话，
+  用户分不清是上游没有活动还是端点本身坏了。
+- **测试**：「开启 → 列表映射 → 领取」路由测试 + 默认关闭不触达上游的两条断言；解析侧另有
+  反向证明（嵌套展示位不当活动、非 `campaigns` 键不当活动、`claimable:false` 不等于已领取）。
+- **已实测**：`benefit.amount` + `benefit.kind = CREDITS` 是当前上游的数额口径；旧口径 `credits` 仅作兼容回落，取不到就不编。标题优先读 `placements[].content.zh.title`，再读 `en`，都没有才退回 `campaignId`。
 
 ## 推理回放（2026-11 补）
 

@@ -19,6 +19,8 @@ import { createLineApi } from '../../common/line-api.ts'
  *   POST /connection/test        → QoderConnectionDto（**裸 DTO，不走信封**）
  *   POST /quota                  { } → QoderStatusDto（强制刷新额度）
  *   POST /catalog/refresh        { } → QoderStatusDto
+ *   GET  /checkin                → QoderCheckinListDto（默认关闭；关闭时一个上游请求都不发）
+ *   POST /checkin                { campaignId } → { campaignId, grantId?, rewardCredits? }
  *
  * 除 /adopt 与 /connection/test 外全部走共享的 { ok, value } 信封，
  * 因此答案都是裸 DTO——createLineApi 已经把信封拆掉了。

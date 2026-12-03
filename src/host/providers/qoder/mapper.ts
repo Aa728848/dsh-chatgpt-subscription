@@ -541,31 +541,48 @@ function guardQoderWireMessage(message: QoderWireMessage): QoderWireMessage {
 }
 
 /**
- * 会话与请求的稳定 id（缓存亲和）。
- *
- * 逐字 pi-provider \`stream.ts\` 的设计：\`session_id\` 的稳定段来自账号+模型的哈希，
- * 会话段来自宿主给的 sessionId（没有才现造一个）；\`request_set_id\` 是会话内容的
- * 稳定哈希（重试同一份请求时不变，服务端去重靠它配合 \`request_id\` 的分工：
- * \`request_id\` 每次请求唯一，重复报 code 103）。
+ * 会话 id：稳定段来自账号+模型，会话段来自宿主给的 sessionId。
+ * request_set_id 是按用户 turn 稳定的独立值，见 qoderRequestSetId。
  */
 export function qoderSessionId(uid: string, modelKey: string, sessionId: string | undefined): string {
   const stablePart = createHash('sha256').update('qoder-session').update('\0' + uid).update('\0' + modelKey).digest('hex').slice(0, 16)
   return stablePart + '-' + (sessionId === undefined || sessionId.trim() === '' ? randomUUID() : sessionId.trim())
 }
 
-/** 会话内容的稳定哈希（\`request_set_id\` / \`chat_record_id\`）。 */
-export function qoderChatRecordId(modelKey: string, messages: readonly QoderWireMessage[], tools: unknown, maxTokens: number): string {
-  const hash = createHash('sha256')
-  hash.update('qoder-record')
-  hash.update('\0' + modelKey)
-  for (const message of messages) {
-    hash.update('\0' + String(message.role ?? ''))
-    const content = message.content
-    hash.update('\0' + (typeof content === 'string' ? content : JSON.stringify(content)))
+/**
+ * 一个用户 turn 的稳定 request_set_id。
+ *
+ * 官方 SDK 在整个 agent turn 内复用同一个 requestSetId（工具步进不换），
+ * 只在用户下一条消息时换新的；队列恢复也按这个 id 分组。这里用
+ * sessionId + 最后一条 user 消息 id 生成确定性 UUID：同一轮所有步骤相同，
+ * 不同轮/不同会话不同。没有 user 消息时退回会话级稳定值，不随工具结果变化。
+ */
+export function qoderRequestSetId(sessionId: string | undefined, messages: readonly Message[]): string {
+  let lastUser: Message | undefined
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role === 'user'
+      && !isToolResultMessage(message)
+      && !message.content.some((block) => block.type === 'tool-result')) {
+      lastUser = message
+      break
+    }
   }
-  if (tools !== undefined) hash.update('\0' + JSON.stringify(tools))
-  hash.update('\0mt=' + maxTokens)
-  return hash.digest('hex').slice(0, 16)
+  const messageId = typeof lastUser?.id === 'string' ? lastUser.id.trim() : ''
+  const text = lastUser === undefined
+    ? ''
+    : lastUser.content
+        .map((block) => block.type === 'text' && typeof block.text === 'string' ? block.text : '')
+        .join('')
+  const seed = 'qoder-request-set' + String.fromCharCode(0) + (sessionId?.trim() ?? '') + String.fromCharCode(0) + (messageId !== '' ? messageId : text)
+  // 连 sessionId 都没有时只能每次生成一个；正常 DSH 请求一定有 sessionId。
+  if (seed === 'qoder-request-set' + String.fromCharCode(0) + String.fromCharCode(0)) return randomUUID()
+  const bytes = createHash('sha256').update(seed).digest().subarray(0, 16)
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16)
+    + '-' + hex.slice(16, 20) + '-' + hex.slice(20, 32)
 }
 
 /** 装配一份 RemoteChatAsk 的调用方材料。 */
@@ -676,7 +693,8 @@ export function buildQoderChatRequest(
   for (let index = 0; index < messages.length; index++) {
     messages[index] = guardQoderWireMessage(messages[index]!)
   }
-  const recordId = qoderChatRecordId(modelKey, messages, tools.length > 0 ? tools : undefined, maxTokens)
+  const requestSetId = qoderRequestSetId(context.sessionId, options.messages)
+  const requestId = randomUUID()
 
   const thinking = resolveQoderThinking(options.reasoningEffort, request)
   const parameters: Record<string, unknown> = { max_tokens: maxTokens }
@@ -707,7 +725,7 @@ export function buildQoderChatRequest(
     aliyun_user_type: '',
     business: {
       begin_at: Date.now(),
-      id: randomUUID(),
+      id: requestSetId,
       name: lastUserText.substring(0, 30),
       product: 'cli',
       stage: 'start',
@@ -717,7 +735,8 @@ export function buildQoderChatRequest(
     // 官方 fixture 的 chat_context 是 {}（infer-user-no-org.json）；pi-provider 填了
     // extra.modelConfig。按 fixture 发最小形态（计划 §9 风险 10）。
     chat_context: {},
-    chat_record_id: recordId,
+    // 官方 SDK 把 chat_record_id 设为本次 request_id（唯一），不是请求内容哈希。
+    chat_record_id: requestId,
     chat_task: 'FREE_INPUT',
     custom_model: null,
     is_reply: true,
@@ -735,8 +754,8 @@ export function buildQoderChatRequest(
       max_input_tokens: entry?.defaultContextWindow ?? 0,
     },
     parameters,
-    request_id: randomUUID(),
-    request_set_id: recordId,
+    request_id: requestId,
+    request_set_id: requestSetId,
     // 稳定段 = 账号 + 模型（见 {@link qoderSessionId}）。uid 缺失时退回旧兜底。
     session_id: qoderSessionId(context.uid ?? '', modelKey, context.sessionId),
     session_type: 'qodercli',

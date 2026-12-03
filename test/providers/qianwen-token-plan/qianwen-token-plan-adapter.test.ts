@@ -52,7 +52,8 @@ describe('Qwen adapter real stream path',()=>{
       body=JSON.parse(String(init?.body));authorization=new Headers(init?.headers).get('authorization')
       return new Response(SSE,{status:200,headers:{'content-type':'text/event-stream'}})
     }) as typeof fetch
-    const adapter=new QianwenTokenPlanAdapter(credentials,settings,{fetchFn})
+    const timings:Array<Record<string,unknown>>=[]
+    const adapter=new QianwenTokenPlanAdapter(credentials,settings,{fetchFn,timing:(record)=>timings.push(record as never)})
     expect((await adapter.listModels()).map(model=>model.id)).toContain('qwen4-max')
     const modalities=async(model:string)=>(await adapter.resolveModel(PROVIDER_ID,model)).inputModalities
     expect(await modalities('qwen4-max')).toEqual(['text','image','video'])
@@ -74,6 +75,9 @@ describe('Qwen adapter real stream path',()=>{
     const usage=chunks.find(chunk=>chunk.type==='usage')
     expect(usage).toMatchObject({type:'usage',usage:{inputTokens:0,cacheReadTokens:1024,cacheWriteTokens:1024,outputTokens:20,reasoningTokens:10}})
     expect(chunks.map(chunk=>chunk.type).lastIndexOf('usage')).toBeLessThan(chunks.map(chunk=>chunk.type).lastIndexOf('finish'))
+    expect(timings.at(-1)).toMatchObject({provider:PROVIDER_ID,model:'qwen4-max',outcome:'completed'})
+    expect(timings.at(-1)?.headersMs).toBeGreaterThanOrEqual(0)
+    expect(timings.at(-1)?.firstContentMs).toBeGreaterThanOrEqual(0)
   })
   it('keeps an explicitly empty model selection and rejects missing credentials',async()=>{
     const {credentials,settings}=await stores()

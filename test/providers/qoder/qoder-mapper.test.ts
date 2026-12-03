@@ -69,6 +69,45 @@ describe('buildQoderChatRequest', () => {
     expect(body.request_id).not.toBe(again.request_id)
   })
 
+  it('request_set_id 按用户 turn 稳定，chat_record_id 按请求唯一', () => {
+    const firstTurn = options({
+      sessionId: 'session-a' as never,
+      messages: [{ id: 'user-1', role: 'user', content: [{ type: 'text', text: '第一问' }] }],
+    })
+    const laterStep = options({
+      sessionId: 'session-a' as never,
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: '第一问' }] },
+        { role: 'assistant', content: [{ type: 'text', text: '第一步' }] },
+        { role: 'user', content: [{ type: 'text', text: '工具结果' }], source: { kind: 'tool', callId: 'call-1' } },
+      ],
+    })
+    const nextTurn = options({
+      sessionId: 'session-a' as never,
+      messages: [{ id: 'user-2', role: 'user', content: [{ type: 'text', text: '第二问' }] }],
+    })
+    const otherSession = options({
+      sessionId: 'session-b' as never,
+      messages: [{ id: 'user-1', role: 'user', content: [{ type: 'text', text: '第一问' }] }],
+    })
+    const build = (value: GenerateOptions) => buildQoderChatRequest(
+      value,
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { ...CTX, sessionId: value.sessionId },
+    )
+    const a = build(firstTurn)
+    const b = build(laterStep)
+    const c = build(nextTurn)
+    const d = build(otherSession)
+    expect(a.request_set_id).toBe(b.request_set_id)
+    expect((a.business as { id?: unknown }).id).toBe(a.request_set_id)
+    expect(a.chat_record_id).toBe(a.request_id)
+    expect(a.chat_record_id).not.toBe(b.chat_record_id)
+    expect(c.request_set_id).not.toBe(a.request_set_id)
+    expect(d.request_set_id).not.toBe(a.request_set_id)
+  })
+
   it('assistant 有 tool_calls 但没文本时 content 置占位空格（上游会丢 content:null 的消息）', () => {
     const body = buildQoderChatRequest(
       options({

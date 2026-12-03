@@ -54,6 +54,7 @@ import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { requestImageTargetOrOriginal, type AttachmentImageReader } from '../../common/request-images.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
+import type { StreamTimingOutcome, StreamTimingRecord } from '../../common/stream-timing.ts'
 import {
   clearCachedQoderModelCatalog,
   getCachedQoderModelCatalog,
@@ -91,6 +92,7 @@ import {
   resolveRequestImages,
 } from './mapper.ts'
 import { clearQoderQueuePosition, recordQoderQueuePosition, recordQoderQueueWait } from './queue-state.ts'
+import { parseQoderQueueComment, QoderQueueLease, type QoderQueueStatus } from './queue-lifecycle.ts'
 import {
   QoderCredentialStore,
   QoderModelSettingsStore,
@@ -376,6 +378,8 @@ export interface QoderAdapterOptions {
   queueSleep?: (ms: number, signal: AbortSignal) => Promise<void>
   /** 同一对话优先回到上一轮账号，保护上游前缀缓存；默认开启。 */
   cacheAffinity?: () => boolean
+  /** 诊断缝：只在部署显式开启时记录首字三段耗时。 */
+  timing?: (record: StreamTimingRecord) => void
 }
 
 /** 单凭据存储读出的凭据 → 上游面认得的切片。 */
@@ -700,7 +704,63 @@ export class QoderAdapter extends LlmAdapter {
     let queueWaits = 0
     let queueWaitedMs = 0
     const queueSleep = this.options.queueSleep ?? sleepAbortable
+    let currentRequestSetId: string | undefined
+    let currentRequestId: string | undefined
+    let currentUpstreamKey = options.model
+    let queueLease: QoderQueueLease | undefined
+    let queueLeaseUid: string | null | undefined
+    let queueLeaseModel: string | undefined
 
+    /** 排队被观察到时才建立租约；没有排队的普通请求不产生任何额外上游调用。 */
+    const ensureQueueLease = (): QoderQueueLease | undefined => {
+      if (currentRequestSetId === undefined || currentRequestId === undefined) return undefined
+      const uid = picked.credentials.uid
+      if (queueLease !== undefined && (queueLeaseUid !== uid || queueLeaseModel !== currentUpstreamKey)) {
+        void queueLease.finish()
+        queueLease = undefined
+      }
+      if (queueLease === undefined) {
+        queueLease = new QoderQueueLease({
+          requestSetId: currentRequestSetId,
+          requestId: currentRequestId,
+          sessionId: options.sessionId,
+          modelKey: currentUpstreamKey,
+          region: picked.credentials.region,
+          credentials: picked.credentials,
+          fetchFn,
+        })
+        queueLeaseUid = uid
+        queueLeaseModel = currentUpstreamKey
+      }
+      return queueLease
+    }
+
+    const applyQueueStatus = (status: QoderQueueStatus | undefined): void => {
+      if (status === undefined) return
+      if (!status.isQueued) {
+        clearQoderQueuePosition()
+        return
+      }
+      const hint: QoderQueueHint = {
+        isQueued: true,
+        ...(status.queueCount === undefined ? {} : { queueCount: status.queueCount }),
+        ...(status.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: status.retryAfterSeconds }),
+        ...(status.serviceAvailable === undefined ? {} : { serviceAvailable: status.serviceAvailable }),
+        ...(status.modelKey === undefined ? {} : { modelKey: status.modelKey }),
+      }
+      if (recordQoderQueuePosition(hint) === undefined) recordQoderQueueWait(hint)
+    }
+
+    const observeQueueComment = (line: string): void => {
+      const comment = parseQoderQueueComment(line)
+      if (comment === undefined) return
+      const lease = ensureQueueLease()
+      if (lease === undefined) return
+      lease.register(comment.queueType)
+      void lease.poll().then(applyQueueStatus).catch(() => undefined)
+    }
+
+    try {
     const handlePreContentFailure = async (
       failure: LlmError,
       responseHeaders?: Headers,
@@ -709,6 +769,11 @@ export class QoderAdapter extends LlmAdapter {
         const hint = qoderQueueHintOf(failure)
         // 让输入框胶囊能看到「排在第 N 位」：只在真的排进队列时记（见 queue-state.ts）。
         if (recordQoderQueuePosition(hint) === undefined) recordQoderQueueWait(hint)
+        const lease = ensureQueueLease()
+        if (lease !== undefined) {
+          lease.register()
+          void lease.poll().then(applyQueueStatus).catch(() => undefined)
+        }
         // serviceAvailable=false + queueCount=0 是**账号级托管队列**，不是单模型容量：
         // 换模型/换账号只会制造更多排队条目，必须留在同一模型上等。
         // 只有真的排进队列（queueCount > 0）时，换一个不排队的模型才有意义。
@@ -779,7 +844,31 @@ export class QoderAdapter extends LlmAdapter {
       return false
     }
 
+    let attempt = 0
     while (true) {
+      attempt += 1
+      const attemptStartedAt = Date.now()
+      const timing = this.options.timing
+      let beforeFetchAt: number | null = null
+      let headersAt: number | null = null
+      let firstContentAt: number | null = null
+      let timingOutcome: StreamTimingOutcome = 'completed'
+      let timingEmitted = false
+      const emitTiming = (outcome: StreamTimingOutcome = timingOutcome): void => {
+        if (timing === undefined || timingEmitted) return
+        timingEmitted = true
+        const now = Date.now()
+        timing({
+          provider: PROVIDER_ID,
+          model: currentModel,
+          attempt,
+          preFetchMs: Math.max(0, (beforeFetchAt ?? now) - attemptStartedAt),
+          headersMs: headersAt === null || beforeFetchAt === null ? null : Math.max(0, headersAt - beforeFetchAt),
+          firstContentMs: firstContentAt === null || headersAt === null ? null : Math.max(0, firstContentAt - headersAt),
+          totalMs: Math.max(0, now - attemptStartedAt),
+          outcome,
+        })
+      }
       if (picked.accountId !== null) triedAccounts.add(picked.accountId)
       const region = picked.credentials.region
       const catalog = this.catalog(region)
@@ -789,7 +878,7 @@ export class QoderAdapter extends LlmAdapter {
       })
       // 请求体拼一次、串行化一次；编码与签名都吃这同一份字节。
       const replay = createQoderReplayDiagnostics()
-      const bodyText = JSON.stringify(buildQoderChatRequest(
+      const chatRequest = buildQoderChatRequest(
         requestOptions,
         images,
         wireOptions,
@@ -803,7 +892,11 @@ export class QoderAdapter extends LlmAdapter {
           // 诊断只进本进程的计数器，不进 body：body 的字节是被签名覆盖的那一份。
           replay,
         },
-      ))
+      )
+      const bodyText = JSON.stringify(chatRequest)
+      currentRequestSetId = typeof chatRequest.request_set_id === 'string' ? chatRequest.request_set_id : undefined
+      currentRequestId = typeof chatRequest.request_id === 'string' ? chatRequest.request_id : undefined
+      currentUpstreamKey = entry.upstreamKey
       rememberQoderReplayDiagnostics(replay)
       const encodedBody = encodeQoderBody(bodyText)
       const url = qoderChatUrl(region)
@@ -819,6 +912,7 @@ export class QoderAdapter extends LlmAdapter {
 
       let response: Response
       try {
+        beforeFetchAt = Date.now()
         response = await fetchFn(url, {
           method: 'POST',
           headers,
@@ -827,10 +921,12 @@ export class QoderAdapter extends LlmAdapter {
           // 不会被一个墙钟上限砍断。
           signal,
         })
+        headersAt = Date.now()
         // Headers are transport activity: the streaming idle budget starts at
         // the hand-off, so a slow prefill is not spent from it.
         activity?.pulse()
       } catch (error) {
+        emitTiming(signal.aborted ? 'aborted' : 'error')
         if (signal.aborted) throw new LlmError(t('qo.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
         throw new LlmError(
           t('qo.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }),
@@ -844,14 +940,19 @@ export class QoderAdapter extends LlmAdapter {
         // 错误分类**只在 mapper 里**，本文件不再写第二份：两份分类器一定会漂。
         const failure = classifyQoderFailure(response.status, detail.slice(0, 600))
         if (await handlePreContentFailure(failure, response.headers)) {
+          emitTiming('error')
           continue
         }
+        emitTiming('error')
         throw failure
       }
 
       // 真的拿到内容了：队列已经过去，胶囊上的旧位置该收起来。
       clearQoderQueuePosition()
-      if (response.body === null) throw new LlmError(t('qo.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+      if (response.body === null) {
+        emitTiming('error')
+        throw new LlmError(t('qo.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+      }
 
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
@@ -873,7 +974,9 @@ export class QoderAdapter extends LlmAdapter {
           for (const line of lines) {
             // 每个完整帧各上报一次；纯注释帧正是展示层计时会误判成静默的那种。
             activity?.pulse()
+            observeQueueComment(line)
             for (const chunk of processQoderStreamLine(line, state)) {
+              if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
               yielded = true
               yield chunk
             }
@@ -883,7 +986,9 @@ export class QoderAdapter extends LlmAdapter {
         buffer += decoder.decode()
         if (buffer.trim() !== '') {
           for (const line of buffer.split('\n')) {
+            observeQueueComment(line)
             for (const chunk of processQoderStreamLine(line, state)) {
+              if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
               yielded = true
               yield chunk
             }
@@ -893,18 +998,22 @@ export class QoderAdapter extends LlmAdapter {
         // 没有终止事件的流是被截断的回复，不是一份完整答案。
         assertQoderStreamComplete(state)
         for (const chunk of closeQoderStream(state)) {
+          if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
           yielded = true
           yield chunk
         }
         return
       } catch (error) {
+        timingOutcome = signal.aborted ? 'aborted' : 'error'
         if (!yielded && error instanceof LlmError) {
           if (await handlePreContentFailure(error, response.headers)) {
+            emitTiming('error')
             continue
           }
         }
         throw error
       } finally {
+        emitTiming()
         // 缓存用量在这里记账：流的末端是唯一同时知道「这次请求有没有用量帧」的地方，
         // 而没有用量帧的一拍不计入样本（否则 requests 会把没报用量的请求算进来）。
         if (state.sawUsage) {
@@ -930,6 +1039,11 @@ export class QoderAdapter extends LlmAdapter {
         }
         void reader.cancel().catch(() => undefined)
       }
+    }
+    } finally {
+      const lease = queueLease
+      queueLease = undefined
+      void lease?.finish()
     }
   }
 }

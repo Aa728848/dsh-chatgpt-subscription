@@ -257,7 +257,15 @@ export interface QoderSettingsUpdateDto {
 export interface QoderCheckinCampaignDto {
   id: string
   title: string
+  /** 只有上游明说「这一轮已经领过」才为 true。 */
   claimed: boolean
+  /**
+   * 上游明说这一轮现在还能不能领；上游没说时缺省。
+   *
+   * 与 `claimed` 分开是因为两者不是同一件事：`claimable: false` 既可能是已领取，也可能是
+   * 这一轮还没开始——把它一律读成「已领取」会让卡片对着一轮未开放的活动说谎。
+   */
+  claimable?: boolean
   rewardCredits?: number
 }
 
