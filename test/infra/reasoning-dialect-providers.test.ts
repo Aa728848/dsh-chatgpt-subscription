@@ -45,7 +45,12 @@ describe('provider reasoning replay', () => {
 
   it('OpenDesign replays under the learned key', () => {
     openDesignReasoningOf({ reasoning: 'learn' })
-    const body = buildOpenDesignBody(reasoningHistory('opendesign'), { maxTokens: 1024 }, NO_RESOLVED_IMAGES)
+    const history = reasoningHistory('opendesign')
+    history.messages[0] = {
+      ...history.messages[0],
+      source: { kind: 'model', provider: 'opendesign', model: 'model', replayState: { response: { provider: 'opendesign', model: 'model' } } },
+    } as never
+    const body = buildOpenDesignBody(history, { maxTokens: 1024 }, NO_RESOLVED_IMAGES)
     expect(body.messages[0]).toMatchObject({ reasoning: 'preserved' })
     expect(body.messages[0]?.reasoning_content).toBeUndefined()
   })

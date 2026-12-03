@@ -158,6 +158,13 @@ describe('随包兜底表与未声明行', () => {
     expect(global.find((entry) => entry.id === 'Kimi-K2.8-Preview')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
     expect(global.find((entry) => entry.id === 'Kimi-K3.1-Pro')!.reasoning).toBe(true)
     expect(global.find((entry) => entry.id === 'MiniMax-M3')!.reasoning).toBe(true)
+    const m4 = global.find((entry) => entry.id === 'MiniMax-M4')!
+    expect(m4.upstreamKey).toBe('mmodel_latest')
+    expect(m4.reasoning).toBe(true)
+    expect(m4.supportsImages).toBe(true)
+    expect(m4.thinkingDisableable).toBe(false)
+    expect(m4.defaultContextWindow).toBe(1_000_000)
+    expect(m4.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoning).toBe(true)
     expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
     expect(global.find((entry) => entry.id === 'Qwen4-Max')!.reasoningEfforts).toEqual(['low', 'high', 'xhigh'])

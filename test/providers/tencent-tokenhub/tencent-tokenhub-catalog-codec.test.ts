@@ -21,8 +21,12 @@ describe('TokenHub plan catalog', () => {
     expect(intl).toContain('glm-5.3')
     expect(intl.length).toBeLessThan(cn.length)
   })
-  it('never claims image input the upstream never declared', () => {
-    expect(TOKENHUB_MODEL_CATALOG.every(model => model.supportsImages === false)).toBe(true)
+  it('declares image input only on the model whose upstream docs declare it', () => {
+    expect(TOKENHUB_MODEL_CATALOG.filter(model => model.supportsImages).map(model => model.id)).toEqual(['minimax-m4'])
+    const m4 = TOKENHUB_MODEL_CATALOG.find(model => model.id === 'minimax-m4')!
+    expect(m4.defaultContextWindow).toBe(1_000_000)
+    expect(m4.maxOutputTokens).toBe(524_288)
+    expect(m4.description).toContain('512K')
   })
 })
 

@@ -310,7 +310,8 @@
   - 登录入口：① 浏览器设备流（仅全球区支持）；② 粘贴 Personal Access Token（`pt-...`，两区均支持，自动兑换短期 `jt-...` job token 并在到期前 1 小时续期）；③ 只读导入本机 `~/.qoder/.auth/user`（自动双区探测归属）。
 - **协议与目录**：
   - 对接 Qoder 自有 `RemoteChatAsk` 信封 + 自定义 body codec + COSY 请求头签名 + 信封 SSE；生成请求纳入共享并发闸门，会话亲和 `session_id` 按账号 `uid + model` 隔离；
-  - 模型目录通过 COSY 签名实时发现并结合随包能力兜底表解析 `context_config`、`is_vl`、`thinking_config`。
+  - 模型目录通过 COSY 签名实时发现并结合随包能力兜底表解析 `context_config`、`is_vl`、`thinking_config`；
+  - 全球区兜底表已加入 `MiniMax-M4`（上行 key `mmodel_latest`，1M 窗口、图像输入、五档思考且不可关闭）；中国站目录未列 M4，不做跨区继承。
   - 上游报容量不足时按报文给出的建议秒数等待后重试（单次封顶 45 秒、单回合累计 90 秒、最多 3 次，只认上游给的数字）；服务整体无容量时**不**轮换模型，只有在真的排进队列（有人排队）时才换到不排队的模型，并在输入框胶囊上显示「排队中 N」。等待与看门狗共用同一取消信号，可随时中断。
   - 目录请求优先使用较新的客户端协议族，仅在返回空目录时回落到旧协议族并在进程内记住；请求失败不触发探测，直接用随包目录。
   - 每日签到领取 Credits 为可选项，**默认关闭**；关闭时不会向上游发出任何请求。
@@ -329,8 +330,9 @@
   - **推荐浏览器设备授权**：签发 `vela_ctrl_…` 控制 Key（读取钱包余额与 Go / Plus / Pro / Max 账单周期摘要）与 `sk-amr-…` 运行时 Key（走 `https://amr-link.open-design.ai/v1` 对话）；
   - **回退粘贴 API Key**（或环境变量 `OPENDESIGN_API_KEY`）：仅用于对话，不含控制 Key 故不展示账单摘要。
 - **模型目录与预算**：
-  - 随包内置 41 款模型及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；
+  - 随包内置 42 款模型及官方公开单价与同族核对能力，登录后自动同步 AMR 控制面目录（含真实 `contextWindowTokens`）与网关 `/v1/models`；
   - 按官方规则自动区分 `max_tokens` 与 `max_completion_tokens`，并对特定字段拒收 400 做单次精确降级重试。
+- **思考回放**：只回放同一 OpenDesign 线路、同一模型产生的 reasoning；流结束会写入来源标记，切换模型后不会把上一模型的思考回传给新模型。
 
 ### 宿主路由（`/opendesign/api`）
 
@@ -509,6 +511,7 @@
 - **部署**：中国站与新加坡站，Key `sk-tp-` 形态，部署在设置里选。
 - **额度**：只有企业版有控制面接口（`DescribeTokenPlanList` / `DescribeTokenPlan`，TC3-HMAC-SHA256 签名，用账号 SecretId/SecretKey）；个人版没有接口，卡片明说。SecretId/SecretKey 只发往控制面，不进任何 web 响应。
 - **目录**：随包双站静态表（中国站与全球站模型不同）。
+- **MiniMax M4**：官方文档列出 `minimax-m4`（1M 上下文、最大 512K 输出，支持文本、图片和视频输入）；随包表按 131,072 默认输出预算发送，可在模型卡内覆盖。
 
 ## 27. 百炼 / 阿里云 / Qwen Cloud（Token Plan）：`alibaba-token-plan`
 

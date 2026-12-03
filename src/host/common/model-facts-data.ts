@@ -18,6 +18,10 @@ const LONGCAT_RESPONSES_DOC = 'https://longcat.chat/platform/docs/api/responses'
 const MINIMAX_MODEL_DOC = 'https://platform.minimaxi.com/docs/guides/models'
 const MINIMAX_RESPONSES_SCHEMA = 'https://platform.minimax.io/docs/api-reference/text/api/openapi-responses.json'
 const MINIMAX_M4_REPORT = 'https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf'
+const QODER_MODEL_LIST = 'https://api3.qoder.sh/algo/api/v2/model/list?Encode=1'
+const COMMAND_CODE_MODEL_REGISTRY = 'https://api.commandcode.ai/provider/v1/models'
+const OPENDESIGN_MODEL_PRICES = 'https://amr-api.open-design.ai/api/v1/public/model-prices'
+const TENCENT_MINIMAX_DOC = 'https://cloud.tencent.com/document/product/1823/132246'
 const KIMI_CODE_MODEL_DOC = 'https://www.kimi.com/code/docs/en/kimi-code/models.html'
 const GLM_51_DOC = 'https://docs.z.ai/guides/llm/glm-5.1'
 const GLM_53_DOC = 'https://docs.z.ai/guides/llm/glm-5.3'
@@ -25,6 +29,7 @@ const GLM_54_DOC = 'https://docs.z.ai/guides/llm/glm-5.4'
 const WORKBUDDY_GATEWAY_CONFIG = 'https://www.workbuddy.cn/docs/models'
 
 const AS_OF = '2026-11-30'
+const AS_OF_M4 = '2026-12-03'
 
 export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
   defineModelFactsRecord({
@@ -150,6 +155,87 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
         MINIMAX_RESPONSES_SCHEMA,
         'Responses text.format only publishes text; the M4 OpenAI and Anthropic schemas contain no json_schema output contract.',
       ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'MiniMax-M4',
+    provider: 'qoder',
+    wireId: 'MiniMax-M4',
+    identity: 'exact',
+    canonicalId: 'MiniMax-M4',
+    resolvedVersion: 'MiniMax-M4',
+    asOf: AS_OF_M4,
+    fields: {
+      contextWindowTokens: confirmedFact(
+        1_000_000,
+        QODER_MODEL_LIST,
+        'The authenticated catalog row with key mmodel_latest reports context_config.default.token_count=1000000.',
+      ),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], QODER_MODEL_LIST),
+      inputModalities: confirmedFact(
+        ['text', 'image'],
+        QODER_MODEL_LIST,
+        'is_vl=true. The MiniMax model card also lists video, but this route does not expose a video bridge.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'minimax/minimax-m4',
+    provider: 'command-code',
+    wireId: 'minimax/minimax-m4',
+    identity: 'exact',
+    canonicalId: 'MiniMax-M4',
+    resolvedVersion: 'MiniMax-M4',
+    asOf: AS_OF_M4,
+    fields: {
+      contextWindowTokens: confirmedFact(
+        1_000_000,
+        COMMAND_CODE_MODEL_REGISTRY,
+        'The public registry row reports context_length=1000000 and only /chat/completions.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'minimax-m4',
+    provider: 'opendesign',
+    wireId: 'minimax-m4',
+    identity: 'exact',
+    canonicalId: 'MiniMax-M4',
+    resolvedVersion: 'MiniMax-M4',
+    asOf: AS_OF_M4,
+    fields: {
+      contextWindowTokens: confirmedFact(
+        1_000_000,
+        MINIMAX_MODEL_DOC,
+        'The public price list confirms availability; the gateway publishes no capability fields, so this window is the model card figure.',
+      ),
+      maxOutputTokens: confirmedFact(
+        262_144,
+        MINIMAX_MODEL_DOC,
+        'The public price list is OPENDESIGN_MODEL_PRICES and carries no output ceiling; this is the hosted MiniMax API ceiling.',
+      ),
+      structuredOutput: notDisclosedFact<boolean>(
+        OPENDESIGN_MODEL_PRICES,
+        'The gateway price row confirms availability but publishes no structured-output contract.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'minimax-m4',
+    provider: 'tencent-tokenhub',
+    wireId: 'minimax-m4',
+    identity: 'exact',
+    canonicalId: 'MiniMax-M4',
+    resolvedVersion: 'MiniMax-M4',
+    asOf: AS_OF_M4,
+    fields: {
+      contextWindowTokens: confirmedFact(1_000_000, TENCENT_MINIMAX_DOC),
+      maxOutputTokens: confirmedFact(524_288, TENCENT_MINIMAX_DOC),
+      inputModalities: confirmedFact(['text', 'image', 'video'], TENCENT_MINIMAX_DOC),
     },
   }),
 

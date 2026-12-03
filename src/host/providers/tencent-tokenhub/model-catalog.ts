@@ -48,6 +48,7 @@ const GLM = { defaultContextWindow: 1_000_000, defaultMaxTokens: 131_072, maxOut
 const KIMI = { defaultContextWindow: 256_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
 const DEEPSEEK = { defaultContextWindow: 1_000_000, defaultMaxTokens: 131_072, maxOutputTokens: 131_072 } as const
 const MINIMAX = { defaultContextWindow: 200_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
+const MINIMAX_M4 = { defaultContextWindow: 1_000_000, defaultMaxTokens: 131_072, maxOutputTokens: 524_288 } as const
 const MIMO = { defaultContextWindow: 256_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
 
 export const TOKENHUB_MODEL_CATALOG: readonly TokenHubModelEntry[] = [
@@ -74,6 +75,7 @@ export const TOKENHUB_MODEL_CATALOG: readonly TokenHubModelEntry[] = [
   model({ id: 'deepseek-v4-pro-202606', name: 'DeepSeek V4 Pro (202606)', ...DEEPSEEK }),
   model({ id: 'minimax-m3.1-flash', name: 'MiniMax M3.1 Flash', ...MINIMAX }),
   model({ id: 'minimax-m3', name: 'MiniMax M3', ...MINIMAX }),
+  model({ id: 'minimax-m4', name: 'MiniMax M4', ...MINIMAX_M4, supportsImages: true, description: '官方文档：1M 上下文、最大 512K 输出，支持文本、图片和视频输入。' }),
   model({ id: 'mimo-v2.6-pro', name: 'MiMo V2.6 Pro', ...MIMO }),
   model({ id: 'mimo-v2.6-flash', name: 'MiMo V2.6 Flash', ...MIMO }),
 ]

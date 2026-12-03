@@ -428,7 +428,7 @@ export class OpenDesignAdapter extends LlmAdapter {
           break
         }
         const responseBody = tapChunks(response.body, () => activity?.pulse())
-        const iterator = translate(parseServerSentEvents(responseBody))[Symbol.asyncIterator]()
+        const iterator = translate(parseServerSentEvents(responseBody), options.model)[Symbol.asyncIterator]()
         let yielded = false
         try {
           for (;;) {

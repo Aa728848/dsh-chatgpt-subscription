@@ -104,6 +104,25 @@ describe('model fact records', () => {
     expect(fields.structuredOutput?.status).toBe('not-disclosed')
   })
 
+  it('scopes MiniMax-M4 facts to each route that now serves it', () => {
+    const qoder = requireRecord('qoder', 'MiniMax-M4').fields
+    expect(confirmedValue(qoder.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(qoder.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(qoder.inputModalities)).toEqual(['text', 'image'])
+
+    const commandCode = requireRecord('command-code', 'minimax/minimax-m4').fields
+    expect(confirmedValue(commandCode.contextWindowTokens)).toBe(1_000_000)
+
+    const openDesign = requireRecord('opendesign', 'minimax-m4').fields
+    expect(confirmedValue(openDesign.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(openDesign.maxOutputTokens)).toBe(262_144)
+
+    const tencent = requireRecord('tencent-tokenhub', 'minimax-m4').fields
+    expect(confirmedValue(tencent.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(tencent.maxOutputTokens)).toBe(524_288)
+    expect(confirmedValue(tencent.inputModalities)).toEqual(['text', 'image', 'video'])
+  })
+
   it('records the Kimi Code model identities and capabilities', () => {
     const k3 = requireRecord('kimi-code', 'k3')
     expect(confirmedValue(k3.fields.contextWindowTokens)).toBe(262_144)

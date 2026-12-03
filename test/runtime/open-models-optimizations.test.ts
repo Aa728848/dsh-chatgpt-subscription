@@ -171,6 +171,11 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('MiniMax-M4', 'minimax-code')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMax-M4[1m]', 'minimax-code')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMaxAI/MiniMax-M4', 'command-code')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('minimax/minimax-m4', 'command-code')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('MiniMax-M4', 'qoder')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('minimax-m4', 'tencent-tokenhub')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('minimax-m4', 'opendesign')?.family).toBe('minimax-m4')
+    expect(matchOpenModelProfile('minimax-m4', 'opencode-go')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMax-M2.7', 'workbuddy-subscription')?.family).toBe('minimax-m2')
     // 尚未发布的点版本不预判为已支持，等 M4.1 真实发布后再单独接入。
     expect(matchOpenModelProfile('MiniMax-M4.1', 'minimax-code')).toBeUndefined()

@@ -393,6 +393,8 @@ interface StaticSeed {
   contextWindow?: number
   /** 该模型真实接受的档位；缺省才用全档兜底（实时目录会覆盖）。 */
   efforts?: readonly QoderReasoningEffort[]
+  /** 覆盖随包默认的「思考可关闭」。目录没有 disabled 块时必须显式为 false。 */
+  thinkingDisableable?: boolean
 }
 
 /**
@@ -423,6 +425,9 @@ const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
   { id: 'Kimi-K2.8-Preview', upstreamKey: 'kmodel', name: 'Kimi-K2.8-Preview', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'Kimi-K3.1-Pro', upstreamKey: 'kmodel_latest', name: 'Kimi-K3.1-Pro', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'MiniMax-M3', upstreamKey: 'mmodel', name: 'MiniMax-M3', reasoning: true, supportsEffort: false, supportsImages: true },
+  // 2026-12-03 live catalog: key mmodel_latest, 1M window, image input, five
+  // efforts, and no disabled block, so thinking is forced rather than toggleable.
+  { id: 'MiniMax-M4', upstreamKey: 'mmodel_latest', name: 'MiniMax-M4', reasoning: true, supportsEffort: true, supportsImages: true, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
 ]
 
 /** 中国站随包兜底（照录 pi-provider `staticCnModels`，2026-06 抓取）。 */
@@ -459,7 +464,7 @@ function seedToEntry(seed: StaticSeed, region: QoderRegion): QoderModelEntry {
     regions: [region],
     reasoning: seed.reasoning,
     reasoningEfforts: seed.reasoning && seed.supportsEffort ? (seed.efforts ?? STATIC_EFFORT_LADDER) : [],
-    thinkingDisableable: true,
+    thinkingDisableable: seed.thinkingDisableable ?? true,
     supportsImages: seed.supportsImages,
     defaultContextWindow: seed.contextWindow ?? QODER_DEFAULT_CONTEXT_WINDOW[region],
     defaultMaxTokens: QODER_MAX_OUTPUT_TOKENS,

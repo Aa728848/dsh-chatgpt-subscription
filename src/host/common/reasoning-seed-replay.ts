@@ -1,10 +1,10 @@
 /**
  * Which historical reasoning a chat-wire line sends back as `reasoning_content`.
  *
- * DeepSeek keeps every historical reasoning turn when tools are present, so a
- * line that drops it makes the model re-derive its plan each step. Only the same
- * line and model's own DeepSeek reasoning is replayed — another model's trace
- * would be adopted as the model's own style — plus the experimental reasoning seed.
+ * DeepSeek and MiniMax keep every historical reasoning turn when tools are
+ * present, so a line that drops it makes the model re-derive its plan each step.
+ * Only the same line and model's own reasoning is replayed — another model's
+ * trace would be adopted as the model's own style — plus the experimental seed.
  */
 
 /** `replayState.response.kind` stamped on seed assistant turns. */
@@ -47,7 +47,8 @@ function bareModel(model: string): string {
 export function chatReasoningReplayText(message: unknown, provider: string, model: string): string | null {
   const seed = reasoningSeedReplayText(message)
   if (seed !== null) return seed
-  if (!isRecord(message) || message.role !== 'assistant' || !bareModel(model).startsWith('deepseek')) return null
+  const bare = bareModel(model)
+  if (!isRecord(message) || message.role !== 'assistant' || !(bare.startsWith('deepseek') || bare.startsWith('minimax-m'))) return null
   const source = isRecord(message.source) ? message.source : undefined
   if (source?.kind !== 'model' || source.provider !== provider || source.model !== model) return null
   const parts: string[] = []

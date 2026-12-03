@@ -28,6 +28,24 @@ describe('OpenCode Go request and stream mapping', () => {
     expect(JSON.stringify(body.tools)).not.toContain('$schema')
   })
 
+  it('replays MiniMax M4 reasoning only for the same line and model', () => {
+    const model = 'minimax-m4'
+    const assistant = (sourceModel: string) => ({
+      role: 'assistant',
+      source: { kind: 'model', provider: 'opencode-go', model: sourceModel },
+      content: [{ type: 'reasoning', text: 'm4 plan' }, { type: 'text', text: 'ok' }],
+    })
+    const entry = modelEntry({ id: model, name: 'MiniMax M4' })
+    const body = buildOpenCodeGoChatRequest({
+      provider: 'opencode-go', model, messages: [assistant(model)],
+    } as never, new Map(), entry, settings())
+    expect(body.messages).toContainEqual({ role: 'assistant', content: 'ok', reasoning_content: 'm4 plan' })
+    const foreign = buildOpenCodeGoChatRequest({
+      provider: 'opencode-go', model, messages: [assistant('minimax-m3')],
+    } as never, new Map(), entry, settings())
+    expect(foreign.messages).toContainEqual({ role: 'assistant', content: 'ok' })
+  })
+
   it('streams text, reasoning, tool calls and OpenCode billing metadata', async () => {
     const state = createOpenCodeGoChatStreamState()
     const response = sse([

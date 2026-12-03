@@ -355,6 +355,19 @@ describe('Command Code image projection', () => {
     expect(String(blocks[1]!.text)).toContain('image unavailable')
   })
 
+  it('replays MiniMax M4 reasoning only for the same line and model', () => {
+    const model = 'minimax/minimax-m4'
+    const assistant = (sourceModel: string) => ({
+      role: 'assistant',
+      source: { kind: 'model', provider: 'command-code', model: sourceModel },
+      content: [{ type: 'reasoning', text: 'm4 plan' }, { type: 'text', text: 'ok' }],
+    })
+    const body = buildOpenAIRequest(options({ model, messages: [assistant(model)] }))
+    expect(body.messages).toContainEqual({ role: 'assistant', content: 'ok', reasoning_content: 'm4 plan' })
+    const foreign = buildOpenAIRequest(options({ model, messages: [assistant('minimax/minimax-m2.7')] }))
+    expect(foreign.messages).toContainEqual({ role: 'assistant', content: 'ok' })
+  })
+
   it('offloads the oldest images once a request exceeds the byte budget', () => {
     const heavy = {
       provider: 'command-code',

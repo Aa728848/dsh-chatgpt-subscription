@@ -257,6 +257,10 @@ export const MODEL_CATALOG: Readonly<Record<string, OpenDesignModelMeta>> = Obje
   // No sibling table documents this model: its window, output cap and ladder
   // stay unset and the line's defaults apply (the editor can override).
   'minimax-m3.1-flash': { name: 'MiniMax M3.1 Flash', pricing: { input: 0.15, output: 0.6 }, reasoning: true, input: ['text'] },
+  // Price from the public list (2026-12-03); window, cap and ladder are the M4
+  // model card's figures. The gateway publishes no image bridge for this row, so
+  // the static entry stays text-only instead of importing the model's vision.
+  'minimax-m4': { name: 'MiniMax M4', pricing: { input: 0.8, output: 3.1 }, contextWindow: 1_000_000, maxTokens: 262_144, input: ['text'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   'muse-spark-1.3': { name: 'Muse Spark 1.3', pricing: { input: 1.25, output: 4.25 }, contextWindow: 1_048_576, input: ['text', 'image'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
   // No sibling table documents this model: its window, output cap and ladder
   // stay unset and the line's defaults apply (the editor can override).

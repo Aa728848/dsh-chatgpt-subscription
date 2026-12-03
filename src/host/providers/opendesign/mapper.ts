@@ -31,7 +31,7 @@ import {
 } from '../../common/request-images.ts'
 import { isRecord } from './client.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
-import { PROVIDER_NAME } from './types.ts'
+import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import { ReasoningKeyDialect } from '../../common/reasoning-dialect.ts'
 
 const openDesignReasoningDialect = new ReasoningKeyDialect()
@@ -89,16 +89,28 @@ function flattenText(blocks: readonly CompatContentBlock[] | undefined): string 
 }
 
 /**
- * Convert one assistant message, keeping tool calls and reasoning.
+ * Reasoning the same line and model produced in an earlier turn, or an empty
+ * string. A model switch must not replay the previous model's trace as its own.
+ */
+function replayableReasoning(message: Message, content: readonly CompatContentBlock[], model: string | undefined): string {
+  if (model === undefined) return ''
+  const state = isRecord(message.source?.replayState) ? message.source.replayState : undefined
+  const response = isRecord(state?.response) ? state.response : undefined
+  if (response?.provider !== PROVIDER_ID || response.model !== model) return ''
+  return content.filter((block) => block.type === 'reasoning').map((block) => block.text).join('')
+}
+
+/**
+ * Convert one assistant message, keeping tool calls and same-model reasoning.
  *
  * The gateway streams reasoning as `reasoning`, but DeepSeek replays it only
  * when the same text arrives as `reasoning_content` (upstream #9618). Echoing
  * the observed field therefore loses the plan after every tool call.
  */
-function serializeAssistant(message: Message, reasoningField: string): OpenDesignWireMessage {
+function serializeAssistant(message: Message, reasoningField: string, model: string | undefined): OpenDesignWireMessage {
   const content = message.content ?? []
   const text = flattenText(content)
-  const reasoning = content.filter((block) => block.type === 'reasoning').map((block) => block.text).join('')
+  const reasoning = replayableReasoning(message, content, model)
   const toolCalls = content.filter((block) => block.type === 'tool-call').map((block) => ({
     id: block.id,
     type: 'function' as const,
@@ -210,6 +222,7 @@ export function serializeMessages(
   messages: readonly Message[],
   images: ResolvedRequestImages,
   reasoningField: string = openDesignReasoningDialect.outboundKey(),
+  model?: string,
 ): OpenDesignWireMessage[] {
   const wire: OpenDesignWireMessage[] = []
   let pendingToolImages: Array<Record<string, unknown>> = []
@@ -273,7 +286,7 @@ export function serializeMessages(
       // A turn boundary. Anything still held belongs before the new turn, and an
       // unanswered group from the previous turn can no longer be answered.
       flushDeferred()
-      wire.push(serializeAssistant(message, reasoningField))
+      wire.push(serializeAssistant(message, reasoningField, model))
       awaiting = (message.content ?? []).filter((block) => block.type === 'tool-call').map((block) => block.id)
       continue
     }
@@ -393,7 +406,7 @@ export function buildOpenDesignBody(
   // this gateway streams the text as `reasoning` (#9618). Other model families
   // keep the dialect they actually were observed speaking.
   const reasoningField = isDeepSeekModel(options.model) ? 'reasoning_content' : openDesignReasoningDialect.outboundKey()
-  messages.push(...serializeMessages(options.messages, images, reasoningField))
+  messages.push(...serializeMessages(options.messages, images, reasoningField, options.model))
   const tools = (options.tools ?? []).map((tool) => ({
     type: 'function' as const,
     function: { name: tool.name, description: tool.description, parameters: openDesignToolParameters(tool.parameters) },
@@ -703,7 +716,7 @@ function closeBlock(block: { kind: 'text' | 'reasoning' | 'tool-call'; text: str
  * other, and a body that never stated one is truncation and still fails with
  * `STREAM_CLOSED`. No other input failure is absorbed.
  */
-export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>): AsyncGenerator<StreamChunk> {
+export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>, model?: string): AsyncGenerator<StreamChunk> {
   let nextIndex = 0
   type OpenText = { index: number; kind: 'text'; text: string }
   type OpenReasoning = { index: number; kind: 'reasoning'; text: string }
@@ -730,6 +743,12 @@ export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>): A
     for (const block of order) chunks.push({ type: 'block-end', index: block.index, block: closeBlock(block) })
     if (pendingUsage !== undefined) chunks.push({ type: 'usage', usage: pendingUsage })
     const hasVisibleAnswer = toolBlocks.size > 0 || (textBlock !== undefined && textBlock.text.trim() !== '')
+    const replayState = model === undefined || reasoningBlock === undefined
+      ? undefined
+      : {
+        response: { provider: PROVIDER_ID, model, form: 'plaintext' },
+        blocks: order.map((block) => (block.kind === 'reasoning' ? {} : null)),
+      }
     chunks.push({
       type: 'finish',
       reason: reason.reason.kind === 'stop' && order.length === 0
@@ -737,6 +756,7 @@ export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>): A
         : reason.reason.kind === 'stop' && !hasVisibleAnswer
           ? { kind: 'error', failure: { message: PROVIDER_NAME + ' ' + NO_ANSWER_PHRASE + ' — the response stopped before it did anything', code: 'PROVIDER_ERROR' } }
           : reason.reason,
+      ...(replayState === undefined ? {} : { replayState }),
     })
     return chunks
   }

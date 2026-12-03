@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **[模型优化 / 思考回放] 对齐各线路的 MiniMax M4**：M4 在 Qoder、TokenHub、OpenDesign、Command Code、OpenCode Go 上都会命中同一份长上下文优化画像（缓存保护、续热、观测头、尾部状态锚与推理坍塌守卫）。Chat Completions 线路现在会回放同一线路、同一 MiniMax 模型自己的 `reasoning_content`；OpenDesign 同时改为按 provider/model 隔离回放，并写入 `replayState`，不再把历史里其他模型的思考当成本模型输出。
+- **[模型支持] 同步 MiniMax M4 到各订阅线路**：Qoder 全球区兜底表加入 `MiniMax-M4`（`mmodel_latest`，1M 上下文、图像输入、五档思考且不可关闭），腾讯 TokenHub 加入 `minimax-m4`（1M 上下文、512K 输出、文本/图片/视频输入），OpenDesign 加入公开价格表里的 `minimax-m4`。Command Code、OpenCode Go 等实时目录线路无需硬编码；Cline Pass、WorkBuddy、RelayOne 当前目录未出现 M4，未做猜测性添加。
+
 ## 1.5.0 - 2026-12-03
 
 - **[模型支持] 新增 MiniMax M4**：支持 1M 上下文、文本/图片/视频输入、可调思考档位和服务端自动前缀缓存，并接入独立的长上下文优化画像。同步接入 Grok 4.7、GLM-5.1 与 Step 5 的最新能力。

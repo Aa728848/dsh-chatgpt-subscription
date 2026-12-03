@@ -115,6 +115,16 @@ describe('resolveModelInfo', () => {
     }
   })
 
+  it('ships MiniMax M4 with the public price and the model card limits', () => {
+    expect(DEFAULT_MODELS).toContain('minimax-m4')
+    const info = resolveModelInfo('minimax-m4', { synced: [] })
+    expect(info.displayName).toBe('MiniMax M4')
+    expect(info.pricing).toEqual({ input: 0.8, output: 3.1 })
+    expect(info.contextWindow).toBe(1_000_000)
+    expect(info.input).toEqual(['text'])
+    expect(info.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  })
+
   it('the user override beats every published window', () => {
     const info = resolveModelInfo('gpt-6-luna', {
       synced: [{ id: 'gpt-6-luna', contextWindow: 272_000 }],
