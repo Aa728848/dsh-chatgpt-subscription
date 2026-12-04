@@ -108,16 +108,21 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }), undefined, {
       targets: [{ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }],
     })).toBe(true)
-    // M3 不是 M3.1；M3.1 也还没在 Qoder 上验证。
+    // 同一模型可复用到任何具备承载方式的线路。
+    expect(shouldSeedRequest(request({ provider: 'tencent-tokenhub', model: 'minimax-m3.1-flash' }), undefined, {
+      targets: [{ provider: 'tencent-tokenhub', model: 'minimax-m3.1-flash' }],
+    })).toBe(true)
+    expect(shouldSeedRequest(request({ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }), undefined, {
+      targets: [{ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }],
+    })).toBe(true)
+    // 普通非签名思考模型默认可选，不再维护模型白名单。
     expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3' }), undefined, {
       targets: [{ provider: 'minimax-code', model: 'MiniMax-M3' }],
-    })).toBe(false)
-    expect(shouldSeedRequest(request({ provider: 'qoder', model: 'MiniMax-M3.1-Flash' }), undefined, {
-      targets: [{ provider: 'qoder', model: 'MiniMax-M3.1-Flash' }],
-    })).toBe(false)
+    })).toBe(true)
     for (const [provider, model] of [
       ['qoder', 'Qwen4-Max'], ['qoder', 'Step-5'], ['qoder', 'Kimi-K3.1-Pro'],
       ['deepseek-account', 'deepseek-v4-pro'],
+      ['qoder', 'Claude-Opus-4.5'], ['qoder', 'gpt-5.2'], ['qoder', 'gemini-2.5-pro'],
     ]) {
       expect(shouldSeedRequest(request({ provider, model }), undefined, {
         targets: [{ provider, model }],
@@ -147,8 +152,9 @@ describe('reasoning seed gating', () => {
         targets: [{ provider, model }],
       }), `${provider}/${model} exact`).toBe(true)
     }
+    // 同一模型的能力跟随模型，不跟随线路：只要线路有承载方式就放行。
     for (const provider of ['opendesign', 'tencent-tokenhub', 'qianfan-token-plan']) {
-      expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, { models: ['minimax-m4'] }), provider).toBe(false)
+      expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, { models: ['minimax-m4'] }), provider).toBe(true)
     }
     for (const model of ['MiniMax-M3', 'minimax-m3.1-flash', 'minimax-m4-highspeed', 'mmodel_latest']) {
       expect(shouldSeedRequest(request({ provider: 'qoder', model }), undefined, { models: ['minimax-m4'] }), model).toBe(false)

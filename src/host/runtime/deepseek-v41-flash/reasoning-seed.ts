@@ -147,9 +147,7 @@ const UNSIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'
  * 实测能把示范作为思考送给 MiniMax-M4 的线路：Qoder（`reasoning_content`）与
  * minimax-code（未签名 `thinking` 块）。其余线路即使目录里有 M4 也不放行。
  */
-const MINIMAX_M4_SEED_PROVIDERS: ReadonlySet<string> = new Set(['qoder', 'minimax-code'])
-/** MiniMax-M3.1-Flash 目前只在 MiniMax Code 上实测过示范回放。 */
-const MINIMAX_M3_1_SEED_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
+
 
 /**
  * 读取一条线路的示范承载方式。
@@ -422,6 +420,11 @@ export function isMinimaxM4SeedModel(model: unknown, provider?: unknown): boolea
   return matchOpenModelFamily(model, provider) === 'minimax-m4'
 }
 
+/** 模型是否是 GLM-5.4（能力绑定模型，不绑定具体线路）。 */
+export function isGlm54SeedModel(model: unknown): boolean {
+  return matchOpenModelFamily(model) === 'glm-54'
+}
+
 /** 一次请求是否运行在 MiniMax-M3.1-Flash 上（含旧 Preview 别名，不含 M3 或无后缀型号）。 */
 export function isMinimaxM31SeedModel(model: unknown): boolean {
   if (typeof model !== 'string') return false
@@ -442,8 +445,7 @@ export function reasoningSeedModelOf(model: unknown, provider?: unknown): Reason
   if (isDeepSeekV41Flash(model, provider)) return 'deepseek-v41-flash'
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
   if (isMinimaxM31SeedModel(model)) return 'minimax-m3.1'
-  const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : undefined
-  if (providerId === 'qoder' && typeof model === 'string' && /^glm-5\.4$/i.test(model.trim())) return 'glm-5.4'
+  if (isGlm54SeedModel(model)) return 'glm-5.4'
   return undefined
 }
 
@@ -459,20 +461,38 @@ export function isLegacyReasoningSeedModel(family: ReasoningSeedModelId): boolea
   return LEGACY_REASONING_SEED_MODELS.has(family)
 }
 
+export interface ReasoningSeedSupport {
+  /** 已验证过的模型家族；未知但可承载的模型没有这一项。 */
+  readonly family?: ReasoningSeedModelId
+}
+
+/** 已经实测不可用、或使用签名/加密思考而无法注入的模型。 */
+function isBlockedSeedModel(model: unknown): boolean {
+  if (typeof model !== 'string') return false
+  const id = model.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if (id === '') return false
+  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
+  // 已实测不可用，或用户明确不需要的几条路线。
+  if (leaf === 'qwen4-max' || leaf === 'deepseek-v4-pro' || leaf.startsWith('deepseek-v4-pro-')) return true
+  if (/^step-5(?:$|[-.])/.test(leaf)) return true
+  if (/^kimi-k3[.-]1(?:$|[-.])/.test(leaf) || /^k3[.-]1(?:$|[-.])/.test(leaf)) return true
+  // 思考块需要上游签名或密文，无法由本地示范伪造；即使线路支持回放也不能注入。
+  return leaf.includes('claude') || leaf.includes('gpt') || leaf.includes('gemini') || leaf.includes('codex')
+    || /^o[134](?:$|[-.])/.test(leaf)
+}
+
 /**
  * 判断一条具体路线是否能承载示范回放。
  * @param provider - 线路 id。
  * @param model - 该线路目录里的模型 id。
- * @returns 可承载时的模型家族；其余情况返回 undefined。
+ * @returns 可承载时的描述；其余情况返回 undefined。
  */
-export function reasoningSeedSupport(provider: unknown, model: unknown): ReasoningSeedModelId | undefined {
-  const family = reasoningSeedModelOf(model, provider)
-  if (family === undefined) return undefined
+export function reasoningSeedSupport(provider: unknown, model: unknown): ReasoningSeedSupport | undefined {
   if (reasoningSeedCarriage(provider) === undefined) return undefined
-  const providerId = (provider as string).trim().toLowerCase()
-  if (family === 'minimax-m4' && !MINIMAX_M4_SEED_PROVIDERS.has(providerId)) return undefined
-  if (family === 'minimax-m3.1' && !MINIMAX_M3_1_SEED_PROVIDERS.has(providerId)) return undefined
-  return family
+  if (isBlockedSeedModel(model)) return undefined
+  const family = reasoningSeedModelOf(model, provider)
+  // 未登记模型只要线路有承载方式就允许；已知家族额外用于旧开关迁移。
+  return family === undefined ? {} : { family }
 }
 
 const DEFAULT_SEED_SELECTION: ReasoningSeedSelection = { models: REASONING_SEED_MODEL_IDS }
@@ -494,12 +514,12 @@ export function shouldSeedRequest(
   if (typeof options.provider !== 'string' || options.provider.trim() === '') return false
   const provider = options.provider.trim().toLowerCase()
   // 目录里出现的模型也必须再次过能力门，防止旧配置继续启用未验证路线。
-  const family = reasoningSeedSupport(provider, options.model)
-  if (family === undefined) return false
+  const support = reasoningSeedSupport(provider, options.model)
+  if (support === undefined) return false
   if (selection.targets !== undefined) {
     const key = reasoningSeedTargetKey({ provider, model: typeof options.model === 'string' ? options.model : '' })
     if (!selection.targets.some((target) => reasoningSeedTargetKey(target) === key)) return false
-  } else if (!(selection.models ?? REASONING_SEED_MODEL_IDS).includes(family)) {
+  } else if (support.family === undefined || !(selection.models ?? REASONING_SEED_MODEL_IDS).includes(support.family)) {
     return false
   }
   if (allowProvider !== undefined && !allowProvider(provider)) return false

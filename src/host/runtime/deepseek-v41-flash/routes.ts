@@ -69,11 +69,18 @@ export async function listReasoningSeedRoutes(
     for (const model of models) {
       const modelId = typeof model.id === 'string' ? model.id.trim() : ''
       if (modelId === '' || seen.has(modelId)) continue
-      const family = reasoningSeedSupport(id, modelId)
-      if (family === undefined) continue
+      const support = reasoningSeedSupport(id, modelId)
+      if (support === undefined) continue
       seen.add(modelId)
       const modelName = typeof model.name === 'string' && model.name.trim() !== '' ? model.name.trim() : modelId
-      routes.push({ provider: id, providerName, model: modelId, modelName, family, legacyDefault: isLegacyReasoningSeedModel(family) })
+      routes.push({
+        provider: id,
+        providerName,
+        model: modelId,
+        modelName,
+        ...(support.family === undefined ? {} : { family: support.family }),
+        legacyDefault: support.family !== undefined && isLegacyReasoningSeedModel(support.family),
+      })
     }
     return routes
   }))
