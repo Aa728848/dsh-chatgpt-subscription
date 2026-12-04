@@ -791,6 +791,20 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     canDisableThinking: false,
     description: '',
   },
+  {
+    id: 'minimax-m4',
+    name: 'MiniMax-M4',
+    contextWindow: 1000000,
+    maxContextWindow: 1000000,
+    maxTokens: 128000,
+    regions: ['cn'],
+    credits: { cn: '0.35' },
+    supportsImage: true,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultReasoningEffort: 'high',
+    canDisableThinking: false,
+    description: 'MiniMax 全新旗舰模型，办公场景王者，支持长程编码，Coding to Everything',
+  },
 ]
 
 /**

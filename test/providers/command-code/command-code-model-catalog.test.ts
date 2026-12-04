@@ -145,6 +145,27 @@ describe('Command Code model catalog against the official registry', () => {
 
   it('offers every visible model in the offline fallback', () => {
     const visible = fixture.models.filter((model) => !model.hidden).map((model) => model.id)
-    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual(visible)
+    expect(FALLBACK_MODELS.map((model) => model.id)).toEqual([...visible, 'minimax/minimax-m4'])
   })
+
+  it('keeps the live-only MiniMax M4 outside the CLI transcription but in the offline fallback', () => {
+    // The public /provider/v1/models listing now serves this id, while the
+    // pinned 1.88.4 CLI registry does not embed it. The capability overlay must
+    // not rewrite the official table, and must not invent what the live row
+    // never declared.
+    expect(fixture.models.some((model) => model.id === 'minimax/minimax-m4')).toBe(false)
+    expect(commandCodeModelDef('minimax/minimax-m4')).toMatchObject({
+      name: 'MiniMax M4',
+      inputModalities: ['text'],
+      reasoningEfforts: [],
+      contextWindow: 1000000,
+      maxTokens: null,
+      hidden: false,
+    })
+    expect(inputModalitiesFor('minimax/minimax-m4')).toEqual(['text'])
+    expect(reasoningEffortsFor('minimax/minimax-m4')).toEqual([])
+    expect(declaredMaxOutputTokens('minimax/minimax-m4')).toBeUndefined()
+    expect(FALLBACK_MODELS.find((model) => model.id === 'minimax/minimax-m4')?.contextWindow).toBe(1000000)
+  })
+
 })

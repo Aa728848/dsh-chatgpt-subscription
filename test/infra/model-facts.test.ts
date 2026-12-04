@@ -121,6 +121,13 @@ describe('model fact records', () => {
     expect(confirmedValue(tencent.contextWindowTokens)).toBe(1_000_000)
     expect(confirmedValue(tencent.maxOutputTokens)).toBe(524_288)
     expect(confirmedValue(tencent.inputModalities)).toEqual(['text', 'image', 'video'])
+
+    const workBuddy = requireRecord('workbuddy-subscription', 'minimax-m4').fields
+    expect(confirmedValue(workBuddy.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(workBuddy.maxOutputTokens)).toBe(128_000)
+    expect(confirmedValue(workBuddy.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(confirmedValue(workBuddy.defaultReasoningEffort)).toBe('high')
+    expect(confirmedValue(workBuddy.inputModalities)).toEqual(['text', 'image'])
   })
 
   it('records the Kimi Code model identities and capabilities', () => {

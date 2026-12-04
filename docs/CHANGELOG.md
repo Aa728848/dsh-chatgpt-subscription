@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-04
+
+- **[qoder] 降低长会话首字延迟**：默认上下文预算从目录的 1M 收紧到 500K，避免历史无限增长把首字拖到几十秒；需要更大窗口时可用 `DSH_QODER_CONTEXT_WINDOW_CAP` 放宽。
+- **[qoder] 减少请求体积**：模型请求体改用 zstd 压缩，上游不支持时自动回退为未压缩上传，降低大上下文请求的上传开销和排队概率。
+- **[workbuddy / command-code] 补齐 MiniMax M4**：WorkBuddy 中国区兜底目录加入 M4（1M 上下文、图像输入、五档推理），Command Code 为实时目录新增的 M4 补上离线能力行；其他线路已有的 M4 支持保持不变。
+
 ## 1.7.0 - 2026-12-04
 
 - **[minimax-m4] 新增精简思考示范开关（默认关闭）**：开启后在 MiniMax M4 的对话请求前按固定间隔插入笔记式思考示范，Qoder 以 `reasoning_content` 回放、MiniMax Code 以未签名 `thinking` 块回放，其余线路不放行。实测思考整体更短、答案不变。

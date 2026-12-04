@@ -73,7 +73,7 @@ describe('parseQoderModelListing', () => {
       upstreamKey: 'lite',
       supportsImages: false,
       reasoning: false,
-      defaultContextWindow: 200_000,
+      defaultContextWindow: 500_000,
       defaultMaxTokens: QODER_MAX_OUTPUT_TOKENS,
     })
   })
@@ -110,11 +110,11 @@ describe('parseQoderModelListing', () => {
     expect(free?.hint).toContain('免费')
   })
 
-  it('context_config 缺省时走区域兜底，1M 收到客户端同款 200K，256K 保持原值', () => {
-    expect(contextWindowFromRecord({ max_input_tokens: 180_000 }, 'global')).toBe(200_000)
+  it('context_config 缺省时走区域兜底，1M 收到默认 500K，256K 保持原值', () => {
+    expect(contextWindowFromRecord({ max_input_tokens: 180_000 }, 'global')).toBe(500_000)
     expect(contextWindowFromRecord({ max_input_tokens: 180_000 }, 'cn')).toBe(200_000)
     expect(contextWindowFromRecord({ context_config: { a: { token_count: 256_000 } } }, 'cn')).toBe(256_000)
-    expect(contextWindowFromRecord({ context_config: { a: { token_count: 1_048_576 } } }, 'global')).toBe(200_000)
+    expect(contextWindowFromRecord({ context_config: { a: { token_count: 1_048_576 } } }, 'global')).toBe(500_000)
   })
 
   it('部署可以把 1M 档放宽回目录值；只影响 1M 档', () => {
@@ -176,7 +176,7 @@ describe('随包兜底表与未声明行', () => {
     expect(m4.reasoning).toBe(true)
     expect(m4.supportsImages).toBe(true)
     expect(m4.thinkingDisableable).toBe(false)
-    expect(m4.defaultContextWindow).toBe(200_000)
+    expect(m4.defaultContextWindow).toBe(500_000)
     expect(m4.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoning).toBe(true)
     expect(global.find((entry) => entry.id === 'DeepSeek-V4-Flash')!.reasoningEfforts).toEqual(['low', 'high', 'max'])
@@ -417,7 +417,7 @@ describe('落盘快照必须带回档位梯子', () => {
     expect(restoredLadder!.reasoningEfforts).toEqual(['low', 'medium', 'high', 'max'])
     expect(restoredLadder!.thinkingDisableable).toBe(true)
     expect(restoredLadder!.supportsImages).toBe(true)
-    expect(restoredLadder!.defaultContextWindow).toBe(200_000)
+    expect(restoredLadder!.defaultContextWindow).toBe(500_000)
     // toggle 形态：推理仍在，但没有档位——不能被回读成「不推理」。
     expect(restoredToggle!.reasoning).toBe(true)
     expect(restoredToggle!.reasoningEfforts).toEqual([])

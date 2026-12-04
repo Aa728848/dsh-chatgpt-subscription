@@ -16,7 +16,7 @@
  */
 
 import type { CommandCodeApiEnv, CommandCodeWire } from '../../../shared/command-code-contracts.ts'
-import { commandCodeModelDef, COMMAND_CODE_MODELS } from './model-catalog.ts'
+import { COMMAND_CODE_CATALOG_ONLY_MODELS, commandCodeModelDef, COMMAND_CODE_MODELS } from './model-catalog.ts'
 
 export const PROVIDER_ID = 'command-code'
 export const PROVIDER_NAME = 'Command Code'
@@ -300,7 +300,13 @@ export function maxOutputTokensFor(modelId: string): number {
  * offline fallback and its real capability entry.
  */
 export const FALLBACK_MODELS: ReadonlyArray<{ id: string; name: string; contextWindow: number }> =
-  COMMAND_CODE_MODELS
+  [
+    ...COMMAND_CODE_MODELS,
+    // The official table wins if a later CLI snapshot adopts the live-only id.
+    ...COMMAND_CODE_CATALOG_ONLY_MODELS.filter(
+      (model) => !COMMAND_CODE_MODELS.some((official) => official.id === model.id),
+    ),
+  ]
     // A model the official catalog hides is not in the live listing either, so
     // the offline fallback does not offer it either.
     .filter((model) => model.contextWindow !== null && !model.hidden)

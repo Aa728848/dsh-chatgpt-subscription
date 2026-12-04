@@ -424,6 +424,30 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     },
   }),
 
+  defineModelFactsRecord({
+    id: 'minimax-m4',
+    provider: 'workbuddy-subscription',
+    wireId: 'minimax-m4',
+    identity: 'exact',
+    canonicalId: 'MiniMax-M4',
+    resolvedVersion: 'MiniMax-M4',
+    asOf: AS_OF_M4,
+    fields: {
+      contextWindowTokens: confirmedFact(
+        1_000_000,
+        WORKBUDDY_GATEWAY_CONFIG,
+        'The CN /v3/config row reports contextWindow=1000000 and maxContextWindow=1000000; intl does not list this id.',
+      ),
+      maxOutputTokens: confirmedFact(128_000, WORKBUDDY_GATEWAY_CONFIG),
+      reasoningEfforts: confirmedFact(
+        ['low', 'medium', 'high', 'xhigh', 'max'],
+        WORKBUDDY_GATEWAY_CONFIG,
+      ),
+      defaultReasoningEffort: confirmedFact('high', WORKBUDDY_GATEWAY_CONFIG),
+      inputModalities: confirmedFact(['text', 'image'], WORKBUDDY_GATEWAY_CONFIG),
+    },
+  }),
+
   ...(['Auto', 'Ultimate', 'Performance', 'Fast', 'Efficient'] as const).map(id =>
     defineModelFactsRecord({
       id,

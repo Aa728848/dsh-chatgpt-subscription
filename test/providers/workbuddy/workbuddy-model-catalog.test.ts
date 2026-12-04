@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest'
+import {
+  FALLBACK_MODELS,
+  modelsForRegion,
+  resolveWorkBuddyModel,
+} from '../../../src/host/providers/workbuddy/model-catalog.ts'
+
+describe('WorkBuddy model catalog', () => {
+  it('serves the CN MiniMax M4 row with the capabilities /v3/config declares', () => {
+    const m4 = resolveWorkBuddyModel('minimax-m4')
+    expect(m4).toMatchObject({
+      id: 'minimax-m4',
+      name: 'MiniMax-M4',
+      contextWindow: 1_000_000,
+      maxContextWindow: 1_000_000,
+      maxTokens: 128_000,
+      supportsImage: true,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultReasoningEffort: 'high',
+      canDisableThinking: false,
+    })
+    expect(m4.regions).toEqual(['cn'])
+    expect(m4.credits).toEqual({ cn: '0.35' })
+    expect(FALLBACK_MODELS.filter((model) => model.id === 'minimax-m4')).toHaveLength(1)
+  })
+
+  it('does not offer the CN-only row to the international backend', () => {
+    expect(modelsForRegion('cn').some((model) => model.id === 'minimax-m4')).toBe(true)
+    expect(modelsForRegion('intl').some((model) => model.id === 'minimax-m4')).toBe(false)
+  })
+})

@@ -1011,9 +1011,33 @@ export const COMMAND_CODE_MODELS: readonly CommandCodeModelDef[] = [
   },
 ]
 
+/**
+ * Models the public catalog serves that the embedded CLI registry does not yet
+ * transcribe.
+ *
+ * The registry snapshot pinned by the catalog test is a faithful CLI artifact;
+ * an id that appears only on `/provider/v1/models` must not be inserted into it.
+ * This overlay keeps the live-only model selectable offline while claiming only
+ * the fields the public listing actually publishes.
+ */
+export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = [
+  {
+    id: 'minimax/minimax-m4',
+    name: 'MiniMax M4',
+    // The live row declares only its id, name, context and chat endpoint. Do
+    // not infer image support or a reasoning ladder from the model name.
+    inputModalities: ['text'],
+    reasoningEfforts: [],
+    contextWindow: 1000000,
+    maxTokens: null,
+    hidden: false,
+  },
+]
+
 /** Registry entry for one model id, or undefined when it describes no such model. */
 export function commandCodeModelDef(modelId: string): CommandCodeModelDef | undefined {
   return COMMAND_CODE_MODELS.find((model) => model.id === modelId)
+    ?? COMMAND_CODE_CATALOG_ONLY_MODELS.find((model) => model.id === modelId)
 }
 
 /**

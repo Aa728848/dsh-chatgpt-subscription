@@ -648,7 +648,7 @@ describe('WorkBuddy catalog credit invariants', () => {
     // on the 2026-11-16 read).
     const rated = FALLBACK_MODELS.filter((model) => model.credits !== undefined)
     const bothRegions = rated.filter((model) => Object.keys(model.credits!).length === 2)
-    expect(rated).toHaveLength(48)
+    expect(rated).toHaveLength(49)
     expect(bothRegions.map((model) => model.id)).toEqual([
       'deepseek-v4.1-flash',
       'glm-5.3-flash',

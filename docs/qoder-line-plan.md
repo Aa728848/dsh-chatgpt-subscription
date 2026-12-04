@@ -144,7 +144,7 @@
 - **1M 目录值不是默认工作窗口。** Qoder 桌面客户端 0.6.2 的 `qodercli.log` 对
   `mmodel_latest`（MiniMax-M4）记录 `window=200000, window_source=caller`。本插件此前
   按目录的 1M 建会话，历史不修剪（`tool-result-pruner` 为保前缀缓存跳过 qoder），
-  上下文越滚越大，真机首字从 3 秒级涨到 45 秒级。现在 1M 档默认收紧到 200K，
+  上下文越滚越大，真机首字从 3 秒级涨到 45 秒级。现在 1M 档默认收紧到 500K，
   256K 等中档保持原值；`DSH_QODER_CONTEXT_WINDOW_CAP` 可放宽，用户逐模型覆盖仍优先。
 - **请求体按 Qoder 客户端的方式 zstd 压缩。** 只压 COSY 编码后的 ASCII body，签名仍
   覆盖未压缩字节；真实上游已接受（一次约 360KB 的重复上下文压到约 1KB，响应头

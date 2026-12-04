@@ -164,13 +164,12 @@ export function toQoderModelId(displayName: string | undefined): string {
  * 目录里的 1M 不是可用的默认工作窗口。
  *
  * Qoder 桌面客户端 0.6.2 的 `qodercli.log` 对 `mmodel_latest`（MiniMax-M4）
- * 记录的是 `window=200000, window_source=caller`；同一账号在 200K 预算下
- * 响应稳定，而本插件按目录的 1M 建会话时，上下文越滚越大，首字延迟从
- * 3 秒涨到 45 秒以上。把默认预算对齐客户端，DSH 才会在上下文变得不可用
- * 之前触发压缩。需要更大窗口的部署可用 `DSH_QODER_CONTEXT_WINDOW_CAP`
- * 显式放宽，用户在设置里写的逐模型覆盖仍然优先。
+ * 记录的是 `window=200000, window_source=caller`；而本插件按目录的 1M 建会话时，
+ * 上下文越滚越大，首字延迟从 3 秒涨到 45 秒以上。默认取 500K 作为长上下文
+ * 与首字延迟的折中，DSH 才会在上下文变得不可用之前触发压缩。需要更大窗口的
+ * 部署可用 `DSH_QODER_CONTEXT_WINDOW_CAP` 放宽，用户在设置里写的逐模型覆盖仍然优先。
  */
-export const QODER_DEFAULT_CONTEXT_WINDOW_CAP = 200_000
+export const QODER_DEFAULT_CONTEXT_WINDOW_CAP = 500_000
 
 /** 目录预算的上限；环境变量是部署级逃生阀，不改变目录里的事实读数。 */
 export function qoderContextWindowCap(env: NodeJS.ProcessEnv = process.env): number {
@@ -183,7 +182,7 @@ export function qoderContextWindowCap(env: NodeJS.ProcessEnv = process.env): num
  * 只收紧 1M 这一档，不动 256K 这类真实的中档能力。
  *
  * 上游目录把多个模型都写成 1M，但客户端实际按 200K 工作；把 1M 原样交给
- * DSH 会得到一个几乎不会触发压缩的会话。比 200K 小的目录值保持原样，
+ * DSH 会得到一个几乎不会触发压缩的会话。比 500K 小的目录值保持原样，
  * 用户逐模型覆盖也仍在适配器里优先。
  */
 export function capQoderContextWindow(value: number, env: NodeJS.ProcessEnv = process.env): number {
