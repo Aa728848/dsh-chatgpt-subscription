@@ -399,6 +399,37 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
     </div>, document.body)}
   </>
 }
+/** Fold state is shared with the skin's own picker, so both remember one choice. */
+const GROUP_EXPANDED_KEY = 'dsh-claude-style:model-group-expanded:'
+
+function readGroupExpanded(id: string): boolean {
+  try { return localStorage.getItem(GROUP_EXPANDED_KEY + id) !== 'false' } catch { return true }
+}
+
+function writeGroupExpanded(id: string, open: boolean): void {
+  try { localStorage.setItem(GROUP_EXPANDED_KEY + id, String(open)) } catch { /* a fold is not worth failing over */ }
+}
+
+/**
+ * One provider group, foldable like the skin's picker: the caret sits on the
+ * rule and the rows hide behind it. Class names are the skin's own, so the
+ * caret, rule and spacing are drawn by the skin rather than by this plugin.
+ */
+function CatalogGroupSection({ id, name, children }: { id: string; name: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => readGroupExpanded(id))
+  const [contentId] = useState(() => `dshadv-group-${id}`)
+  return <section className="dsh-claude-model-group-section">
+    <div className="dsh-claude-model-rule">
+      <button type="button" className="dsh-claude-model-group-toggle" aria-expanded={open} aria-controls={contentId}
+        onClick={() => { const next = !open; writeGroupExpanded(id, next); setOpen(next) }}>
+        <span className="dsh-claude-model-rule-name">{name}</span>
+        <span className="dsh-claude-model-group-caret" aria-hidden="true" />
+      </button>
+    </div>
+    <div className="dsh-claude-model-group-models" id={contentId} hidden={!open}>{children}</div>
+  </section>
+}
+
 export interface AdvisorPaneProps extends AdvisorInjected {
   locked: boolean
   reportFailure: (message: string) => void
@@ -426,21 +457,21 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
     {directory.status === 'loading' && <p>{t('loading')}</p>}
     {visibleGroups.length === 0 && directory.status !== 'loading' && <p>{t('empty')}</p>}
     <div className="dshadv-list dsh-claude-model-sub-body">
-      {visibleGroups.map((group: ProviderGroup) => <section key={group.id} className="dsh-claude-model-group-section">
-        <div className="dsh-claude-model-rule dshadv-group"><span className="dsh-claude-model-rule-name">{group.name}</span></div>
-        <div className="dsh-claude-model-group-models">
-          {group.models.map((model: CatalogModel) => {
-            const checked = selection?.provider === group.id && selection?.model === model.id
-            return <button key={model.id} type="button" role="menuitemradio" aria-label={`${group.name}: ${model.name}`} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option dsh-claude-model-described" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
-              <span className="dshadv-model-copy">
-                <span className="dshadv-model-name dsh-claude-model-name">{model.name}</span>
-                {model.description !== undefined && <span className="dshadv-model-desc dsh-claude-model-desc">{model.description}</span>}
-              </span>
-              {checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
-            </button>
-          })}
-        </div>
-      </section>)}
+      {visibleGroups.map((group: ProviderGroup) => <CatalogGroupSection key={group.id} id={group.id} name={group.name}>
+        {group.models.map((model: CatalogModel) => {
+          const checked = selection?.provider === group.id && selection?.model === model.id
+          // The skin reserves a description line for a described row, so the class
+          // rides only when the catalog actually has text for this model.
+          const described = typeof model.description === 'string' && model.description.trim() !== ''
+          return <button key={model.id} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} className={`dshadv-choice dsh-claude-popover-item dsh-claude-model-option${described ? ' dsh-claude-model-described' : ''}`} disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
+            <span className="dshadv-model-copy dsh-claude-model-copy">
+              <span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span>
+              {described && <span className="dsh-claude-model-desc">{model.description}</span>}
+            </span>
+            {checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+          </button>
+        })}
+      </CatalogGroupSection>)}
     </div>
 
   </div>

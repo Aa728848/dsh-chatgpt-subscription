@@ -36,6 +36,31 @@ interface CatalogStore {
  *  would change identity on every render and re-render forever. */
 const EMPTY_CATALOG_SNAPSHOT: { readonly groups: readonly CatalogGroup[] } = { groups: [] }
 
+/** The skin's own fold key, so both pickers remember the same choice. */
+const GROUP_EXPANDED_KEY = 'dsh-claude-style:model-group-expanded:'
+
+/** One provider group that folds like the skin's picker, drawn with its classes. */
+function FoldableGroup({ id, name, children }: { id: string; name: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(GROUP_EXPANDED_KEY + id) !== 'false' } catch { return true }
+  })
+  const [contentId] = useState(() => `dshsmp-group-${id}`)
+  return <section className="dsh-claude-model-group-section">
+    <div className="dsh-claude-model-rule">
+      <button type="button" className="dsh-claude-model-group-toggle" aria-expanded={open} aria-controls={contentId}
+        onClick={() => {
+          const next = !open
+          try { localStorage.setItem(GROUP_EXPANDED_KEY + id, String(next)) } catch { /* a fold is not worth failing over */ }
+          setOpen(next)
+        }}>
+        <span className="dsh-claude-model-rule-name">{name}</span>
+        <span className="dsh-claude-model-group-caret" aria-hidden="true" />
+      </button>
+    </div>
+    <div className="dsh-claude-model-group-models" id={contentId} hidden={!open}>{children}</div>
+  </section>
+}
+
 export interface SubagentSessionPolicyOptionProps {
   sessionId: string
   locked: boolean
@@ -198,21 +223,19 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
             <span className="dsh-claude-model-name dshadv-choice-label">{t('inherit')}</span>
             {inherited && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
           </button>
-          {groups.map(group => <section key={group.id} className="dsh-claude-model-group-section">
-            <div className="dsh-claude-model-rule dshadv-group"><span className="dsh-claude-model-rule-name">{group.name}</span></div>
-            <div className="dsh-claude-model-group-models">
-              {group.models.map(model => {
-                const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
-                return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={`${group.name}: ${model.name}`} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option dsh-claude-model-described" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
-                  <span className="dshadv-model-copy">
-                    <span className="dshadv-model-name dsh-claude-model-name">{model.name}</span>
-                    {model.description !== undefined && <span className="dshadv-model-desc dsh-claude-model-desc">{model.description}</span>}
-                  </span>
-                  {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
-                </button>
-              })}
-            </div>
-          </section>)}
+          {groups.map(group => <FoldableGroup key={group.id} id={group.id} name={group.name}>
+            {group.models.map(model => {
+              const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
+              const described = typeof model.description === 'string' && model.description.trim() !== ''
+              return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={model.name} className={`dshadv-choice dsh-claude-popover-item dsh-claude-model-option${described ? ' dsh-claude-model-described' : ''}`} disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
+                <span className="dshadv-model-copy dsh-claude-model-copy">
+                  <span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span>
+                  {described && <span className="dsh-claude-model-desc">{model.description}</span>}
+                </span>
+                {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+              </button>
+            })}
+          </FoldableGroup>)}
         </div>
       </div>
       <div className="dshsmp-foot">
