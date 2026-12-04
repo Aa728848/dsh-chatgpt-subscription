@@ -27,9 +27,29 @@ const GLM_51_DOC = 'https://docs.z.ai/guides/llm/glm-5.1'
 const GLM_53_DOC = 'https://docs.z.ai/guides/llm/glm-5.3'
 const GLM_54_DOC = 'https://docs.z.ai/guides/llm/glm-5.4'
 const WORKBUDDY_GATEWAY_CONFIG = 'https://www.workbuddy.cn/docs/models'
+const DEEPSEEK_CHAT_COMPLETION_DOC = 'https://api-docs.deepseek.com/api/create-chat-completion'
+const DEEPSEEK_MODEL_PRICING_DOC = 'https://api-docs.deepseek.com/quick_start/pricing'
 
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
+const AS_OF_DEEPSEEK = '2026-12-05'
+
+function relayOneDeepSeekFields(supportsImages: boolean): ModelFactsRecord['fields'] {
+  return {
+    contextWindowTokens: confirmedFact(1_000_000, DEEPSEEK_MODEL_PRICING_DOC),
+    maxOutputTokens: confirmedFact(393_216, DEEPSEEK_CHAT_COMPLETION_DOC),
+    defaultMaxOutputTokens: notDisclosedFact<number>(
+      DEEPSEEK_CHAT_COMPLETION_DOC,
+      'The default is effort-dependent: 8K with thinking off, 64K with thinking on, and 128K with reasoning_effort=max.',
+    ),
+    reasoningEfforts: confirmedFact(['none', 'low', 'high', 'max'], DEEPSEEK_CHAT_COMPLETION_DOC),
+    defaultReasoningEffort: confirmedFact('high', DEEPSEEK_CHAT_COMPLETION_DOC),
+    inputModalities: confirmedFact(supportsImages ? ['text', 'image'] : ['text'], DEEPSEEK_MODEL_PRICING_DOC),
+    structuredOutput: confirmedFact(true, DEEPSEEK_CHAT_COMPLETION_DOC),
+    automaticPromptCaching: confirmedFact(true, DEEPSEEK_MODEL_PRICING_DOC),
+    explicitCacheControl: notDisclosedFact<boolean>(DEEPSEEK_CHAT_COMPLETION_DOC),
+  }
+}
 
 export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
   defineModelFactsRecord({
@@ -460,6 +480,37 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       fields: {},
     }),
   ),
+
+  defineModelFactsRecord({
+    id: 'deepseek-v4.1-flash-1017', provider: 'relayone', wireId: 'deepseek-v4.1-flash-1017',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(true),
+  }),
+  defineModelFactsRecord({
+    id: 'deepseek-v4.1-flash', provider: 'relayone', wireId: 'deepseek-v4.1-flash',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(true),
+  }),
+  defineModelFactsRecord({
+    id: 'deepseek-flash', provider: 'relayone', wireId: 'deepseek-flash',
+    identity: 'exact', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(true),
+  }),
+  defineModelFactsRecord({
+    id: 'deepseek-v4-flash', provider: 'relayone', wireId: 'deepseek-v4-flash',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(true),
+  }),
+  defineModelFactsRecord({
+    id: 'deepseek-v4-flash-vision-exp', provider: 'relayone', wireId: 'deepseek-v4-flash-vision-exp',
+    identity: 'provider-alias', canonicalId: 'deepseek-flash', resolvedVersion: 'DeepSeek-V4.1-Flash-1017',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(true),
+  }),
+  defineModelFactsRecord({
+    id: 'deepseek-v4-pro', provider: 'relayone', wireId: 'deepseek-v4-pro',
+    identity: 'exact', canonicalId: 'deepseek-v4-pro', resolvedVersion: 'DeepSeek-V4-Pro-0813',
+    asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(false),
+  }),
 ]
 
 export default MODEL_FACT_RECORDS

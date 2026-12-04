@@ -42,6 +42,20 @@ describe('model fact records', () => {
     expect(resolveModelFacts('step-code', 'grok-4.7')).toBeUndefined()
   })
 
+  it('keeps DeepSeek route facts exact and does not inherit them into suffix variants', () => {
+    for (const id of ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']) {
+      const fields = requireRecord('relayone', id).fields
+      expect(confirmedValue(fields.contextWindowTokens)).toBe(1_000_000)
+      expect(confirmedValue(fields.maxOutputTokens)).toBe(393_216)
+      expect(confirmedValue(fields.reasoningEfforts)).toEqual(['none', 'low', 'high', 'max'])
+      expect(confirmedValue(fields.inputModalities)).toEqual(['text', 'image'])
+      expect(fields.defaultMaxOutputTokens?.status).toBe('not-disclosed')
+    }
+    expect(confirmedValue(requireRecord('relayone', 'deepseek-v4-pro').fields.inputModalities)).toEqual(['text'])
+    expect(resolveModelFacts('relayone', 'deepseek-v4.1-flash-1017-fast')).toBeUndefined()
+    expect(resolveModelFacts('qoder', 'deepseek-flash')).toBeUndefined()
+  })
+
   it('carries non-empty source evidence for every populated field', () => {
     for (const record of MODEL_FACT_RECORDS) {
       expect(record.asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/)

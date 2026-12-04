@@ -235,6 +235,13 @@ export const DEFAULT_GUARD_OPTIONS: ResolvedGuardOptions = {
   now: () => Date.now(),
 }
 
+// One upstream delta can be a single character. Rescanning the whole trailing
+// window for each of those deltas turns a streamed answer into monotonic main-
+// thread work; 64 chars keeps the sampling granularity already used by the
+// detection fixtures while bounding scans per emitted character.
+const SCORE_INTERVAL_CHARS = 64
+const SCORE_FLUSH_CHUNKS: ReadonlySet<string> = new Set(['block-end', 'text-delta', 'finish'])
+
 function pruneUndefined(options: GuardOptions): Partial<ResolvedGuardOptions> {
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(options)) {
@@ -901,12 +908,22 @@ export function installReasoningCollapseGuard(
 
     async function* guarded(): AsyncIterable<GuardChunk> {
       let window = ''
+      let charsSinceScore = 0
       for await (const chunk of next()) {
         // A new content block closes the previous one. The window resets here so
         // an attempt retried inside the same turn is scored on its own output.
-        if (chunk.type === 'block-start') window = ''
+        if (chunk.type === 'block-start') {
+          window = ''
+          charsSinceScore = 0
+        }
         if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') {
           window = appendWindow(window, chunk.text, resolved.windowChars)
+          charsSinceScore += chunk.text.length
+        }
+        const scoringDue = charsSinceScore >= SCORE_INTERVAL_CHARS
+          || (charsSinceScore > 0 && SCORE_FLUSH_CHUNKS.has(chunk.type))
+        if (scoringDue) {
+          charsSinceScore = 0
           if (resolved.now() - state.lastBreakAt >= resolved.cooldownMs) {
             // The two signals are floored separately and on purpose. The
             // literal one keeps `minWindowChars` and its exact old condition,

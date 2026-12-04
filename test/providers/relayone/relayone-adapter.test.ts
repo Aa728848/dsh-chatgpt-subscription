@@ -85,10 +85,10 @@ function catalogFetch(fetchGeneration?: (url: string, init?: RequestInit) => Pro
     throw new Error('unexpected fetch ' + url)
   }) as unknown as typeof fetch
 }
-function chatResponse(text = 'ok'): Response {
+function chatResponse(text = 'ok', finishReason = 'stop'): Response {
   const frames = [
     { choices: [{ delta: { content: text }, finish_reason: null }] },
-    { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 2, completion_tokens: 1 } },
+    { choices: [{ delta: {}, finish_reason: finishReason }], usage: { prompt_tokens: 2, completion_tokens: 1 } },
   ]
   return new Response(frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]\n\n', { status: 200 })
 }
@@ -270,6 +270,8 @@ describe('RelayOne adapter protocol integration', () => {
     const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
     await catalog.refresh(true)
     const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    await expect(adapter.resolveModel(RELAYONE_PROVIDER_ID, 'deepseek-v4.1-flash-1017'))
+      .resolves.toMatchObject({ defaultMaxTokens: 393_216 })
     const forSession = (model: string) => ({ ...options(model), sessionId: 'test-conversation' } as GenerateOptions)
     const claude = await collect(adapter.stream(forSession('claude-opus-5-5')))
     const deepseek = await collect(adapter.stream(forSession('deepseek-v4.1-flash-1017')))
@@ -279,10 +281,29 @@ describe('RelayOne adapter protocol integration', () => {
     expect(claudeBody).not.toHaveProperty('prompt_cache_key')
     expect(chatBody).not.toHaveProperty('prompt_cache_key')
     expect(chatBody).not.toHaveProperty('metadata')
+    expect(chatBody.max_tokens).toBe(393_216)
     expect(JSON.stringify(claude)).toContain('claude')
     expect(JSON.stringify(deepseek)).toContain('deepseek')
     expect(seen.map(item => item.url)).toEqual([RELAYONE_MESSAGES_URL, RELAYONE_CHAT_URL])
   })
+  it('preserves an explicit small output cap and reports length without auto-continuing', async () => {
+    const bodies: Record<string, unknown>[] = []
+    let generationCalls = 0
+    const fetchFn = catalogFetch(async (_url, init) => {
+      generationCalls += 1
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return chatResponse('partial', 'length')
+    })
+    const stores = fakeStores()
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const chunks = await collect(adapter.stream({ ...options('deepseek-v4.1-flash-1017'), maxTokens: 4096 }))
+    expect(bodies[0]?.max_tokens).toBe(4096)
+    expect(generationCalls).toBe(1)
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'max-tokens' } })
+  })
+
   it('falls back once on an explicit Responses refusal and caches by key/model', async () => {
     const generationUrls: string[] = []
     const keys: unknown[] = []

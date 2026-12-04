@@ -267,6 +267,21 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(body.thinking).toEqual({ type: 'disabled' })
     expect(body).not.toHaveProperty('reasoning_effort')
   })
+
+  it.each(['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'])(
+    'keeps the official V4.1 Flash contract for %s',
+    model => {
+      expect(liveEntry(model)).toMatchObject({
+        contextWindow: 1_000_000,
+        maxOutputTokens: 393_216,
+        supportsImages: true,
+        reasoningEfforts: ['none', 'low', 'high', 'max'],
+      })
+      const body = buildRelayOneChatRequest(options({ model, maxTokens: 131_072 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
+      expect(body.max_tokens).toBe(131_072)
+      expect(body).not.toHaveProperty('max_completion_tokens')
+    },
+  )
 })
 
 describe('RelayOne Chat streaming tools', () => {

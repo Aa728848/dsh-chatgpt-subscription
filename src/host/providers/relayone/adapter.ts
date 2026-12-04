@@ -237,9 +237,18 @@ export class RelayOneAdapter extends LlmAdapter {
   }
 
   private async *streamWithEntry(rawOptions: GenerateOptions, entry: RelayOneModelEntry): AsyncIterable<StreamChunk> {
+    // DSH normally materializes defaultMaxTokens before calling us, but the
+    // adapter's public stream is also callable directly. Without this fallback
+    // the field is omitted and DeepSeek applies its own 8K/64K/128K defaults.
+    const settings = await this.settingsStore.read()
+    const contextWindow = settings.contextWindowOverrides[entry.id] ?? entry.contextWindow
+    const defaultMaxTokens = outputReservation(contextWindow, entry.maxOutputTokens).defaultMaxTokens
+    const options = rawOptions.maxTokens === undefined && defaultMaxTokens !== undefined
+      ? { ...rawOptions, maxTokens: defaultMaxTokens }
+      : rawOptions
     yield* wrapStreamWithWatchdog(
-      (signal, activity) => this.requestStream(rawOptions, entry, signal, activity),
-      rawOptions.signal, STREAM_IDLE_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_CODE, PROVIDER_NAME,
+      (signal, activity) => this.requestStream(options, entry, signal, activity),
+      options.signal, STREAM_IDLE_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_CODE, PROVIDER_NAME,
     )
   }
 

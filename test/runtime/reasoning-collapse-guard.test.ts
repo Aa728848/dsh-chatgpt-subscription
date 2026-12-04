@@ -176,9 +176,9 @@ function harness(
 }
 
 /** A complete reasoning block followed by an answer and a finish. */
-function reasoningChunks(text: string): GuardChunk[] {
+function reasoningChunks(text: string, deltaSize = 64): GuardChunk[] {
   const chunks: GuardChunk[] = [{ type: 'block-start' }]
-  for (const part of slices(text)) chunks.push({ type: 'reasoning-delta', text: part })
+  for (const part of slices(text, deltaSize)) chunks.push({ type: 'reasoning-delta', text: part })
   chunks.push({ type: 'text-delta', text: 'answer' }, { type: 'finish' })
   return chunks
 }
@@ -1231,6 +1231,90 @@ describe('cooldown and disposal', () => {
     await run(test, turnRequest(new AbortController().signal))
     expect(agent.cancels).toHaveLength(0)
   })
+})
+
+describe('streaming cost', () => {
+  it('scores a 64-char boundary once and flushes a short tail once', async () => {
+    const scoreCount = async (chars: number, interleaveMetadata = false): Promise<number> => {
+      const script = interleaveMetadata
+        ? [
+            { type: 'block-start' } as GuardChunk,
+            ...slices(COLLAPSED.slice(0, chars), 1).flatMap(part => [
+              { type: 'reasoning-delta', text: part } as GuardChunk,
+              { type: 'usage' } as GuardChunk,
+            ]),
+            { type: 'finish' } as GuardChunk,
+          ]
+        : reasoningChunks(COLLAPSED.slice(0, chars), 1)
+      const test = harness([script])
+      installReasoningCollapseGuard(test.ctx, {
+        threshold: 0.1,
+        semanticThreshold: 0.01,
+        semanticMinChars: 1,
+        semanticMinSentences: 2,
+        semanticConfirmations: 99,
+        now: () => 0,
+      })
+      await run(test, turnRequest(new AbortController().signal))
+      return test.warnings.filter(line => line.includes('both signals hold')).length
+    }
+
+    // The literal gate opens at 1500 chars. 1536 is exactly 24 scoring
+    // intervals and must not be scored again at finish; one more char is a
+    // single tail evaluation, not a second pass over the preceding window.
+    expect(await scoreCount(1536)).toBe(1)
+    expect(await scoreCount(1537)).toBe(2)
+    // Usage and other metadata do not close the reasoning block: treating them
+    // as a flush would reintroduce a full scan for every one-char delta.
+    expect(await scoreCount(1537, true)).toBe(2)
+  })
+
+  it('preserves collapse and healthy outcomes across delta sizes after the window rolls', async () => {
+    for (const deltaSize of [64, 1]) {
+      const collapsed = recordingAgent()
+      const collapsedRun = harness([reasoningChunks(COLLAPSED.repeat(3), deltaSize)], collapsed)
+      installReasoningCollapseGuard(collapsedRun.ctx, { now: () => 0 })
+      const collapsedChunks = await run(collapsedRun, turnRequest(new AbortController().signal))
+      expect(collapsed.cancels, `collapsed delta ${deltaSize}`).toHaveLength(1)
+      expect(collapsedChunks.some(chunk => chunk.type === 'finish')).toBe(false)
+
+      const healthy = recordingAgent()
+      const healthyRun = harness([reasoningChunks(HEALTHY_LONG.repeat(3), deltaSize)], healthy)
+      installReasoningCollapseGuard(healthyRun.ctx, { now: () => 0 })
+      const healthyChunks = await run(healthyRun, turnRequest(new AbortController().signal))
+      expect(healthy.cancels, `healthy delta ${deltaSize}`).toHaveLength(0)
+      expect(healthyChunks.some(chunk => chunk.type === 'finish')).toBe(true)
+    }
+  }, 15_000)
+
+  it('does not multiply full-window scoring by the number of tiny deltas', async () => {
+    let text = ''
+    for (let index = 0; text.length < 8000; index += 1) {
+      text += `Step ${index} examines src/module-${index}.ts and records distinct finding ${index * index}. `
+    }
+    text = text.slice(0, 8000)
+
+    const measure = async (deltaSize: number): Promise<{ elapsedMs: number; chunks: GuardChunk[] }> => {
+      const test = harness([reasoningChunks(text, deltaSize)])
+      installReasoningCollapseGuard(test.ctx, { now: () => 0 })
+      const started = performance.now()
+      const chunks = await run(test, turnRequest(new AbortController().signal, { model: 'MiniMax-M4' }))
+      return { elapsedMs: performance.now() - started, chunks }
+    }
+
+    const coarse = await measure(64)
+    const fine = await measure(1)
+    const reasoningOf = (chunks: GuardChunk[]): string => chunks
+      .filter(chunk => chunk.type === 'reasoning-delta')
+      .map(chunk => chunk.type === 'reasoning-delta' ? chunk.text : '')
+      .join('')
+    expect(reasoningOf(fine.chunks)).toBe(reasoningOf(coarse.chunks))
+    expect(fine.chunks.filter(chunk => chunk.type !== 'reasoning-delta').map(chunk => chunk.type))
+      .toEqual(coarse.chunks.filter(chunk => chunk.type !== 'reasoning-delta').map(chunk => chunk.type))
+    // Keep this relative to the same machine's coarse-delta cost: the old
+    // per-delta full-window scan is an order of magnitude over this budget.
+    expect(fine.elapsedMs).toBeLessThan(coarse.elapsedMs * 8 + 250)
+  }, 15_000)
 })
 
 describe('installation', () => {

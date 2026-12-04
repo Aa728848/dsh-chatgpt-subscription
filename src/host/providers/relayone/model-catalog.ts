@@ -187,6 +187,11 @@ function modelFacts(id: string, protocol: RelayOneProtocol | null): Pick<RelayOn
   if (model === 'deepseek-v4-pro') {
     return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: false, reasoningEfforts: DEEPSEEK_REASONING }
   }
+  // DeepSeek's current id and legacy names resolve to the same V4.1 Flash
+  // contract; do not let them fall through to the generic 256K/32K row.
+  if (model === 'deepseek-flash' || model === 'deepseek-v4-flash' || model === 'deepseek-v4-flash-vision-exp') {
+    return { contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: DEEPSEEK_REASONING }
+  }
   if (model === 'glm-5.3-flash') {
     return { contextWindow: 1_048_576, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: LOW_HIGH_MAX_REASONING }
   }
