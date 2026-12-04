@@ -40,6 +40,11 @@ body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tert
    Both markers are ours, so the skin's own rows are untouched. */
 body[data-dsh-claude-style] .dshadv-choice.dsh-claude-model-described{min-height:27px}
 body[data-dsh-claude-style] .dshadv-choice .dsh-claude-model-desc{display:none}
+/* Our rows are shorter than the skin's described rows, so the skin's 12px
+   between groups reads as a hole here. Halving it keeps the same rhythm at this
+   row height. Scoped to our two cards, so the skin's own picker is untouched. */
+#dshadv-model-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section,
+#dshsmp-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section{margin-top:6px}
 /* The native picker has no skin caret art; this is the same 12px chevron the
    skin draws, rotated by the group's own aria-expanded state. */
 body:not([data-dsh-claude-style]) .dsh-claude-model-group-caret{display:block;height:0;width:0;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .15s ease}
@@ -91,6 +96,11 @@ body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tert
    Both markers are ours, so the skin's own rows are untouched. */
 body[data-dsh-claude-style] .dshadv-choice.dsh-claude-model-described{min-height:27px}
 body[data-dsh-claude-style] .dshadv-choice .dsh-claude-model-desc{display:none}
+/* Our rows are shorter than the skin's described rows, so the skin's 12px
+   between groups reads as a hole here. Halving it keeps the same rhythm at this
+   row height. Scoped to our two cards, so the skin's own picker is untouched. */
+#dshadv-model-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section,
+#dshsmp-popover .dsh-claude-model-group-section + .dsh-claude-model-group-section{margin-top:6px}
 /* The native picker has no skin caret art; this is the same 12px chevron the
    skin draws, rotated by the group's own aria-expanded state. */
 body:not([data-dsh-claude-style]) .dsh-claude-model-group-caret{display:block;height:0;width:0;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .15s ease}
