@@ -9,6 +9,5 @@ export const dictionary: Record<SubagentSessionPolicyLocaleKey, string> = {
   allowedModels: 'Доступные модели',
   enabled: 'Разрешить явный выбор',
   allowParentFork: 'Разрешить наследование этой сессии',
-  globalHint: 'Изменения действуют только на эту сессию; новая сессия без завершённых ходов также обновит глобальные значения по умолчанию',
   subagentErrorFailed: 'Не удалось сохранить модель субагента: {message}',
 }

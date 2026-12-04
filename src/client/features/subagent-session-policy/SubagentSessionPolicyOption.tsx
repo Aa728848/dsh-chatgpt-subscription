@@ -226,11 +226,9 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
           {groups.map(group => <FoldableGroup key={group.id} id={group.id} name={group.name}>
             {group.models.map(model => {
               const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
-              const described = typeof model.description === 'string' && model.description.trim() !== ''
-              return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={model.name} className={`dshadv-choice dsh-claude-popover-item dsh-claude-model-option${described ? ' dsh-claude-model-described' : ''}`} disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
+              return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={model.name} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
                 <span className="dshadv-model-copy dsh-claude-model-copy">
                   <span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span>
-                  {described && <span className="dsh-claude-model-desc">{model.description}</span>}
                 </span>
                 {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
               </button>
@@ -241,7 +239,6 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
       <div className="dshsmp-foot">
         <div className="dshsmp-row"><span>{t('enabled')}</span><button type="button" role="switch" className="dshadv-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => { update({ ...policy, enabled: !policy.enabled }) }} /></div>
         <div className="dshsmp-row"><span>{t('allowParentFork')}</span><button type="button" role="switch" className="dshadv-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => { update({ ...policy, allowParentFork: !policy.allowParentFork }) }} /></div>
-        <p className="dshsmp-hint">{t('globalHint')}</p>
       </div>
     </div>, document.body)}
   </>

@@ -9,7 +9,6 @@ export const zh = {
   allowedModels: '可选模型列表',
   enabled: '允许显式选择',
   allowParentFork: '允许继承当前会话',
-  globalHint: '仅影响当前会话；未完成任何回合的新会话会同步更新全局默认值',
   subagentErrorFailed: '保存子代理模型失败：{message}',
 }
 
@@ -24,7 +23,6 @@ export const en: Record<SubagentSessionPolicyLocaleKey, string> = {
   allowedModels: 'Allowed models',
   enabled: 'Allow explicit selection',
   allowParentFork: 'Allow inheriting this session',
-  globalHint: 'Only this session is affected. A session with no completed turns also updates the global defaults',
   subagentErrorFailed: 'Could not save the subagent model: {message}',
 }
 

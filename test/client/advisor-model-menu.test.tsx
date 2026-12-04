@@ -63,11 +63,10 @@ describe('Advisor composer entry', () => {
     await act(async () => {
       root.render(<AdvisorModelPane sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
     })
-    // The row keeps the model's own name and adds the catalog description as a
-    // second line: the skin hides anything nested in its combine measuring layer.
+    // The row keeps the model's own name and nothing else: no description line.
     const choice = container.querySelector<HTMLButtonElement>('[role=menuitemradio]')!
     expect(choice.querySelector('.dsh-claude-model-name')?.textContent).toBe('K3')
-    expect(choice.querySelector('.dsh-claude-model-desc')?.textContent).toBe('开放权重模型。')
+    expect(choice.querySelector('.dsh-claude-model-desc')).toBeNull()
     await act(async () => { choice.click() })
     expect(write).toHaveBeenCalledWith('s1', { selection: { provider: 'kimi-code', model: 'k3', reasoningEffort: 'high' } })
   })

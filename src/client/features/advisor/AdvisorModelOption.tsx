@@ -460,13 +460,11 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
       {visibleGroups.map((group: ProviderGroup) => <CatalogGroupSection key={group.id} id={group.id} name={group.name}>
         {group.models.map((model: CatalogModel) => {
           const checked = selection?.provider === group.id && selection?.model === model.id
-          // The skin reserves a description line for a described row, so the class
-          // rides only when the catalog actually has text for this model.
-          const described = typeof model.description === 'string' && model.description.trim() !== ''
-          return <button key={model.id} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} className={`dshadv-choice dsh-claude-popover-item dsh-claude-model-option${described ? ' dsh-claude-model-described' : ''}`} disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
+          // Name-only rows: the advisor list is a chooser, and a subtitle under
+          // every entry made picking the right line slower to scan.
+          return <button key={model.id} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
             <span className="dshadv-model-copy dsh-claude-model-copy">
               <span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span>
-              {described && <span className="dsh-claude-model-desc">{model.description}</span>}
             </span>
             {checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
           </button>

@@ -67,10 +67,10 @@ describe('#165 会话子代理模型座位', () => {
     const panel = card()!
     // The skin's own structure: group rule, model copy, description line, check.
     expect(panel.querySelector('.dsh-claude-model-rule-name')?.textContent).toBe('Claude API')
-    const described = [...panel.querySelectorAll('.dsh-claude-model-described')]
-    expect(described).toHaveLength(1)
-    expect(described[0]!.querySelector('.dsh-claude-model-desc')?.textContent).toBe('快速且便宜的日常模型。')
-    expect(described[0]!.querySelector('.dsh-claude-popover-check')).not.toBeNull()
+    // Name-only rows: a chooser does not repeat catalog prose under every entry.
+    expect(panel.querySelector('.dsh-claude-model-desc')).toBeNull()
+    expect(panel.querySelector('.dsh-claude-model-described')).toBeNull()
+    expect(panel.querySelector('.dsh-claude-popover-check')).not.toBeNull()
     await act(async () => { root.unmount() })
     host.remove()
   })
