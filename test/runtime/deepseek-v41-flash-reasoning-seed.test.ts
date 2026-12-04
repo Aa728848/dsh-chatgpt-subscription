@@ -105,13 +105,17 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ provider: 'qoder', model: 'GLM-5.4' }), undefined, {
       targets: [{ provider: 'qoder', model: 'GLM-5.4' }],
     })).toBe(true)
-    expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }), undefined, {
-      targets: [{ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }],
-    })).toBe(true)
-    // 同一模型可复用到任何具备承载方式的线路。
-    expect(shouldSeedRequest(request({ provider: 'tencent-tokenhub', model: 'minimax-m3.1-flash' }), undefined, {
-      targets: [{ provider: 'tencent-tokenhub', model: 'minimax-m3.1-flash' }],
-    })).toBe(true)
+    // M3.1 的示范没有稳定的思考形式收益：实网对照里它会讨论示范本身，
+    // 因此即使旧配置点名了精确路线，运行期也必须拒绝。
+    for (const [provider, model] of [
+      ['minimax-code', 'MiniMax-M3.1-Flash'],
+      ['tencent-tokenhub', 'minimax-m3.1-flash'],
+      ['command-code', 'minimax/minimax-m3.1-flash'],
+    ] as const) {
+      expect(shouldSeedRequest(request({ provider, model }), undefined, {
+        targets: [{ provider, model }],
+      }), `${provider}/${model}`).toBe(false)
+    }
     expect(shouldSeedRequest(request({ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }), undefined, {
       targets: [{ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }],
     })).toBe(true)
@@ -348,14 +352,6 @@ describe('reasoning seed on real line serializers', () => {
     )
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
     expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
-  })
-
-  it('reaches MiniMax-M3.1-Flash on minimax-code as unsigned thinking blocks', () => {
-    const seeded = seededOptions('minimax-code', 'MiniMax-M3.1-Flash')
-    const scoped = buildMinimaxRequest(seeded, undefined, { authOwner: 'owner-hash', route: 'minimax-code' })
-    const thinkingTurns = (scoped.messages as Array<{ role: string; content: unknown[] }>).filter(message => message.role === 'assistant')
-    expect(thinkingTurns.map(message => message.content)).toEqual(SEED_REASONING.map(reasoning => [{ type: 'thinking', thinking: reasoning }]))
-    expect(JSON.stringify(thinkingTurns)).not.toContain('signature')
   })
 
   it('reaches minimax-code as unsigned thinking blocks, and stays text without a replay scope', () => {

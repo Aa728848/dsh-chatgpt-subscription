@@ -8,7 +8,6 @@
 export const REASONING_SEED_MODEL_IDS = [
   'deepseek-v41-flash',
   'minimax-m4',
-  'minimax-m3.1',
   'glm-5.4',
 ] as const
 

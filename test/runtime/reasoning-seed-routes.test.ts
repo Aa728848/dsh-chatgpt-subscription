@@ -60,15 +60,13 @@ describe('reasoning seed route catalog', () => {
       { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M3', modelName: 'MiniMax M3', legacyDefault: false },
       { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
       { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
-      { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M3.1-Flash', modelName: 'MiniMax M3.1 Flash', family: 'minimax-m3.1', legacyDefault: false },
       { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M3', modelName: 'MiniMax M3', legacyDefault: false },
       { provider: 'deepseek-account', providerName: 'deepseek-account', model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
-      { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', family: 'minimax-m3.1', legacyDefault: false },
       { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'deepseek-v4.1-flash-eco', modelName: 'DeepSeek V4.1 Flash Eco', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
     ])
-    for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'deepseek-v4-pro', 'Claude-Opus-4.5', 'gpt-5.2']) {
+    for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'deepseek-v4-pro', 'Claude-Opus-4.5', 'gpt-5.2', 'MiniMax-M3.1-Flash', 'minimax-m3.1-flash']) {
       expect(result.routes.some((route) => route.model === model), model).toBe(false)
     }
     expect(catalog.calls).not.toContain('workbuddy-subscription')

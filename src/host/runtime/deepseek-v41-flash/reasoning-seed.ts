@@ -7,7 +7,8 @@
  *
  * 同一组示范也供其它已验证模型使用（默认关闭，由模型清单选择），但每个模型只
  * 放行实测能把它作为思考送达的线路；MiniMax-M4 目前只有 Qoder（`reasoning_content`）
- * 与 minimax-code（未签名 `thinking` 块）。
+ * 与 minimax-code（未签名 `thinking` 块）。MiniMax-M3.1-Flash 的实网对照没有稳定
+ * 改善——它会把示范当成归档练习讨论——因此不进入可选清单，并在运行期拒绝。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/reasoning-seed
  */
@@ -425,14 +426,20 @@ export function isGlm54SeedModel(model: unknown): boolean {
   return matchOpenModelFamily(model) === 'glm-54'
 }
 
-/** 一次请求是否运行在 MiniMax-M3.1-Flash 上（含旧 Preview 别名，不含 M3 或无后缀型号）。 */
+/**
+ * 一次请求是否运行在 MiniMax-M3.1-Flash 上（含 Preview 别名、命名空间与 :free 变体）。
+ *
+ * 该型号已从可选示范清单移除；这个判定保留下来，专门用于运行期拦截旧配置。
+ */
 export function isMinimaxM31SeedModel(model: unknown): boolean {
   if (typeof model !== 'string') return false
   const id = model.trim().toLowerCase()
-  return id === 'minimax-m3.1-flash'
-    || id === 'minimax-m3.1-flash-preview'
-    || id === 'minimax-m3-1-flash'
-    || id === 'minimax-m3-1-flash-preview'
+  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
+  const bare = leaf.replace(/:free$/, '')
+  return bare === 'minimax-m3.1-flash'
+    || bare === 'minimax-m3.1-flash-preview'
+    || bare === 'minimax-m3-1-flash'
+    || bare === 'minimax-m3-1-flash-preview'
 }
 
 /**
@@ -444,7 +451,6 @@ export function isMinimaxM31SeedModel(model: unknown): boolean {
 export function reasoningSeedModelOf(model: unknown, provider?: unknown): ReasoningSeedModelId | undefined {
   if (isDeepSeekV41Flash(model, provider)) return 'deepseek-v41-flash'
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
-  if (isMinimaxM31SeedModel(model)) return 'minimax-m3.1'
   if (isGlm54SeedModel(model)) return 'glm-5.4'
   return undefined
 }
@@ -472,6 +478,8 @@ function isBlockedSeedModel(model: unknown): boolean {
   const id = model.trim().toLowerCase().replace(/[\s_]+/g, '-')
   if (id === '') return false
   const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
+  // M3.1 实网对照没有稳定改善：它会讨论示范本身，思考长度反而波动。
+  if (isMinimaxM31SeedModel(leaf)) return true
   // 已实测不可用，或用户明确不需要的几条路线。
   if (leaf === 'qwen4-max' || leaf === 'deepseek-v4-pro' || leaf.startsWith('deepseek-v4-pro-')) return true
   if (/^step-5(?:$|[-.])/.test(leaf)) return true
