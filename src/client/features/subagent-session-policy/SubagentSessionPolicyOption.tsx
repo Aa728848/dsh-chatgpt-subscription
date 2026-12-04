@@ -31,23 +31,34 @@ export interface SubagentSessionPolicyOptionProps {
   api?: SubagentSessionPolicyApi
 }
 
+/**
+ * One model-menu row for this session's subagent routing.
+ *
+ * The editor expands under the row instead of opening a keyed pane: the selector
+ * skins this plugin runs under do not implement `conversation.input.model.pane`,
+ * and a menu entry that reports "this panel cannot be opened" is worse than a
+ * bounded editor. The editor scrolls inside itself so the menu never grows past
+ * the viewport, and the row reuses the compact row's type scale and height.
+ */
 export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, t, api = subagentSessionPolicyApi }: SubagentSessionPolicyOptionProps) {
   const [policy, setPolicy] = useState<SubagentSessionPolicyDto | null>(null)
   const [pending, setPending] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const mounted = useRef(true)
-  const apiRef = useRef(api)
+  const apiRef = useRef<SubagentSessionPolicyApi>(api)
   apiRef.current = api
 
   const refresh = useCallback(async () => {
     try {
       const next = await apiRef.current.read(sessionId)
       if (mounted.current) setPolicy(next)
-    } catch { /* the model row stays hidden until the host is reachable */ }
+    } catch { /* an unreachable Host keeps the row hidden instead of showing a broken control */ }
   }, [sessionId])
 
   useEffect(() => {
     mounted.current = true
     setPolicy(null)
+    setExpanded(false)
     void refresh()
     return () => { mounted.current = false }
   }, [refresh])
@@ -73,15 +84,25 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
       ? policy.defaultModel : undefined
     update({ ...policy, allowedModels, defaultModel })
   }
+  const routes = policy.availableModels ?? policy.allowedModels
+  const summary = policy.defaultModel === undefined ? t('inherit') : `${policy.defaultModel.provider}/${policy.defaultModel.model}`
 
-  return <details className="dshsmp-details">
-    <summary className="dshsmp-summary dshcat-label">
-      <span className="dshcat-name">{t('subagentLabel')}</span>
-      <span className="dshcat-state">{policy.defaultModel === undefined ? t('inherit') : `${policy.defaultModel.provider}/${policy.defaultModel.model}`}</span>
-    </summary>
-    <div className="dshsmp-editor">
-      <label className="dshsmp-field">{t('defaultModel')}
-        <select aria-label={t('defaultModel')} disabled={disabled || !policy.enabled} value={policy.defaultModel === undefined ? '' : `${policy.defaultModel.provider}\0${policy.defaultModel.model}`} onChange={event => {
+  return <>
+    <button
+      type="button"
+      role="menuitem"
+      className="dshcat-row dshsmp-entry"
+      aria-expanded={expanded}
+      disabled={locked}
+      onClick={() => { setExpanded(value => !value) }}
+    >
+      <span className="dshcat-label"><span className="dshcat-name">{t('subagentLabel')}</span></span>
+      <span className="dshcat-state" title={summary}>{summary}</span>
+      <span className={`dshsmp-chevron${expanded ? ' dshsmp-chevron-open' : ''}`} aria-hidden="true" />
+    </button>
+    {expanded && <div className="dshsmp-editor">
+      <label className="dshsmp-field"><span>{t('defaultModel')}</span>
+        <select autoFocus aria-label={t('defaultModel')} disabled={disabled || !policy.enabled} value={policy.defaultModel === undefined ? '' : `${policy.defaultModel.provider}\0${policy.defaultModel.model}`} onChange={event => {
           const defaultModel = policy.allowedModels.find(route => `${route.provider}\0${route.model}` === event.target.value)
           update({ ...policy, defaultModel })
         }}>
@@ -90,14 +111,16 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
         </select>
       </label>
       <div className="dshsmp-field"><span>{t('allowedModels')}</span>
-        {(policy.availableModels ?? policy.allowedModels).map(route => <label className="dshsmp-route" key={`${route.provider}\0${route.model}`}>
-          <input type="checkbox" checked={policy.allowedModels.some(allowed => allowed.provider === route.provider && allowed.model === route.model)} disabled={disabled} aria-label={`${route.provider}/${route.model}`} onChange={event => toggleRoute(route.provider, route.model, event.target.checked)} />
-          <span>{route.provider}/{route.model}</span>
-        </label>)}
+        <div className="dshsmp-routes">
+          {routes.map(route => <label className="dshsmp-route" key={`${route.provider}\0${route.model}`}>
+            <input type="checkbox" checked={policy.allowedModels.some(allowed => allowed.provider === route.provider && allowed.model === route.model)} disabled={disabled} aria-label={`${route.provider}/${route.model}`} onChange={event => { toggleRoute(route.provider, route.model, event.target.checked) }} />
+            <span title={`${route.provider}/${route.model}`}>{route.provider}/{route.model}</span>
+          </label>)}
+        </div>
       </div>
-      <div className="dshcat-row"><span className="dshcat-name">{t('enabled')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => update({ ...policy, enabled: !policy.enabled })} /></div>
-      <div className="dshcat-row"><span className="dshcat-name">{t('allowParentFork')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => update({ ...policy, allowParentFork: !policy.allowParentFork })} /></div>
-      <div className="dshsmp-hint">{t('globalHint')}</div>
-    </div>
-  </details>
+      <div className="dshcat-row"><span className="dshcat-name">{t('enabled')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => { update({ ...policy, enabled: !policy.enabled }) }} /></div>
+      <div className="dshcat-row"><span className="dshcat-name">{t('allowParentFork')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => { update({ ...policy, allowParentFork: !policy.allowParentFork }) }} /></div>
+      <p className="dshsmp-hint">{t('globalHint')}</p>
+    </div>}
+  </>
 }

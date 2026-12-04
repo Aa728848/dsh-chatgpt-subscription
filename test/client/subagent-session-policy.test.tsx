@@ -12,17 +12,37 @@ const policy: SubagentSessionPolicyDto = {
   availableModels: [{ provider: 'claude', model: 'sonnet' }, { provider: 'claude', model: 'opus' }],
 }
 
+async function mount(api: SubagentSessionPolicyApi) {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(<SubagentSessionPolicyOption sessionId="s1" locked={false} reportFailure={() => undefined} t={t} api={api} />)
+  })
+  return { host, root }
+}
+
 describe('#165 会话子代理模型菜单', () => {
-  it('写入当前会话的 fork、允许列表和默认模型', async () => {
-    const api: SubagentSessionPolicyApi = {
-      read: vi.fn(async () => policy),
-      write: vi.fn(async (_sessionId, next) => next),
-    }
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    await act(async () => { root.render(<SubagentSessionPolicyOption sessionId="s1" locked={false} reportFailure={() => undefined} t={t} api={api} />) })
-    expect(host.textContent).toContain('subagentLabel')
+  it('折叠时只占一行，标题不收缩、当前默认值在右侧省略', async () => {
+    const api: SubagentSessionPolicyApi = { read: vi.fn(async () => policy), write: vi.fn(async (_id, next) => next) }
+    const { host, root } = await mount(api)
+    const row = host.querySelector<HTMLButtonElement>('button[role="menuitem"]')!
+    expect(row.className).toContain('dshcat-row')
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    expect(row.textContent).toContain('subagentLabel')
+    expect(row.textContent).toContain('claude/sonnet')
+    expect(host.querySelector('select')).toBeNull()
+    await act(async () => { root.unmount() })
+    host.remove()
+  })
+
+  it('展开后在限高容器内编辑，并写回当前会话', async () => {
+    const api: SubagentSessionPolicyApi = { read: vi.fn(async () => policy), write: vi.fn(async (_id, next) => next) }
+    const { host, root } = await mount(api)
+    const row = host.querySelector<HTMLButtonElement>('button[role="menuitem"]')!
+    await act(async () => { row.click() })
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('.dshsmp-editor')).not.toBeNull()
 
     const fork = host.querySelector<HTMLButtonElement>('button[aria-label="allowParentFork"]')!
     await act(async () => { fork.click() })

@@ -102,6 +102,10 @@ import { CompactAfterTurnToggle, type CompactAfterTurnToggleProps } from './feat
 import { dictionaries as compactAfterTurnDicts, NS_COMPACT_AFTER_TURN, type CompactAfterTurnLocaleKey } from './features/compact-after-turn/locales.ts'
 import { installCompactAfterTurnStyles } from './features/compact-after-turn/styles.ts'
 import { installSubagentSessionPolicyStyles } from './features/subagent-session-policy/styles.ts'
+import {
+  SubagentSessionPolicyOption,
+  type SubagentSessionPolicyOptionProps,
+} from './features/subagent-session-policy/SubagentSessionPolicyOption.tsx'
 import { AdvisorEffortTrigger, AdvisorModelTrigger, type AdvisorInjected } from './features/advisor/AdvisorModelOption.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './features/advisor/locales.ts'
 import { installAdvisorStyles } from './features/advisor/styles.ts'
@@ -450,6 +454,21 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
         locale: NS_COMPACT_AFTER_TURN,
         inject: (sessionId): Pick<CompactAfterTurnToggleProps, 'sessionId'> => ({ sessionId: String(sessionId) }),
       }, CompactAfterTurnToggle)
+    } catch {
+      return () => {}
+    }
+  })
+  // Session-scoped subagent routing: the menu row is a summary only and opens a
+  // keyed detail pane, so the menu keeps its own height. Both slots arrived with
+  // the model menu's pane contract; an older harness simply never provides them.
+  ctx.slots.inject('conversation.input.model.options', () => {
+    try {
+      return ctx.slots.register({
+        name: 'conversation.input.model.options',
+        id: 'subagent-session-policy',
+        locale: NS_COMPACT_AFTER_TURN,
+        inject: (sessionId): Pick<SubagentSessionPolicyOptionProps, 'sessionId'> => ({ sessionId: String(sessionId) }),
+      }, SubagentSessionPolicyOption)
     } catch {
       return () => {}
     }

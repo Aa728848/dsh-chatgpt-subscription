@@ -15,7 +15,6 @@ import {
   type CompactAfterTurnStateDto,
 } from '../../../shared/compact-after-turn.ts'
 import type { CompactAfterTurnLocaleKey } from './locales.ts'
-import { SubagentSessionPolicyOption } from '../subagent-session-policy/SubagentSessionPolicyOption.tsx'
 
 /** How often the open menu re-reads the state. */
 export const COMPACT_AFTER_TURN_POLL_MS = 1_500
@@ -131,8 +130,7 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
   const explanation = notes.join('\n')
   const stateText = compacting ? t('stateCompacting') : state.phase === 'armed' ? t('stateArmed') : ''
 
-  return <div className="dshsmp-stack">
-    <div className="dshcat-row" data-phase={state.phase}>
+  return <div className="dshcat-row" data-phase={state.phase}>
     <span className="dshcat-label">
       <span className="dshcat-name">{t('label')}</span>
       <InfoTip label={t('infoLabel')} text={explanation} />
@@ -149,8 +147,6 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
       disabled={disabled}
       onClick={toggle}
     />
-    </div>
-    <SubagentSessionPolicyOption sessionId={sessionId} locked={locked} reportFailure={reportFailure} t={(key) => t(key as never)} />
   </div>
 }
 
