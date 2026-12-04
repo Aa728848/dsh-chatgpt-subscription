@@ -67,6 +67,7 @@ async function buildAdapter(bodies: Array<Record<string, unknown>>): Promise<Qod
   const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
   await pool.addAccount(credentials())
   const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(_input).includes('/business/finish')) return new Response('success')
     bodies.push(decodeQoderBody(typeof init?.body === 'string' ? init.body : ''))
     return sseResponse(ANSWER_SSE)
   }) as unknown as typeof fetch

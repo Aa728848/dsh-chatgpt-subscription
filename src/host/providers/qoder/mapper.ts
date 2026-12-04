@@ -601,6 +601,8 @@ export interface QoderChatRequestContext {
   entry: QoderModelEntry | undefined
   /** 当前生效的 COSY 版本（\`business.version\` 填它，与官方 CLI 一致）。 */
   cosyVersion: string
+  /** 同一用户轮次稳定的 business.begin_at。 */
+  businessBeginAt?: number
   /** DSH 会话 id（缓存亲和的稳定段之外的那一段）。 */
   sessionId?: string
   /**
@@ -713,18 +715,7 @@ export function buildQoderChatRequest(
     if (thinking.reasoning_effort !== undefined) parameters.reasoning_effort = thinking.reasoning_effort
   }
 
-  let lastUserText = ''
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]!.role === 'user') {
-      const content = messages[i]!.content
-      lastUserText = typeof content === 'string'
-        ? content
-        : Array.isArray(content)
-          ? content.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('')
-          : ''
-      break
-    }
-  }
+  const lastUserText = qoderBusinessName(options.messages)
 
   // 字段顺序按 fixture 的 lexical 序（它是签名覆盖的字节的一部分；顺序本身
   // 不影响服务端，但固定顺序让 fixture 对照与排障可读）。
@@ -732,7 +723,7 @@ export function buildQoderChatRequest(
     agent_id: 'agent_common',
     aliyun_user_type: '',
     business: {
-      begin_at: Date.now(),
+      begin_at: context.businessBeginAt ?? Date.now(),
       id: requestSetId,
       name: lastUserText.substring(0, 30),
       product: 'cli',
@@ -778,6 +769,21 @@ export function buildQoderChatRequest(
     tools,
     version: '3',
   }
+}
+
+/** business.name 使用本轮最后一条用户文本的前 30 字符。 */
+export function qoderBusinessName(messages: GenerateOptions['messages']): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role !== 'user') continue
+    const content = messages[i]!.content
+    const text = typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content.map((part) => (isRecord(part) && typeof part.text === 'string' ? part.text : '')).join('')
+        : ''
+    return text.substring(0, 30)
+  }
+  return ''
 }
 
 // ---------------------------------------------------------------------------

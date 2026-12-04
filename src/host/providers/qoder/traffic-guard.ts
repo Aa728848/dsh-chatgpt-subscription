@@ -1,22 +1,17 @@
-/**
- * Qoder 生成请求的每账号串行闸门。
- *
- * 上游按账号维护前缀缓存和队列；同一账号并发多个生成请求既容易把队列推深，也会让
- * 两个请求争抢同一段缓存。这里只在**生成路径**上串行：目录、额度等旁路请求不排队。
- *
- * 等待有上限，超时 fail-open（与 qoder2api-hub 的本地整形语义一致）；这不是上游
- * 容量承诺，只是减少自己制造并发的本地保护。
- */
+/** Qoder 生成请求的按账号流量整形；目录、额度等旁路请求不排队。 */
 import { createHash } from 'node:crypto'
 
 export interface QoderTrafficGuardOptions {
-  /** 每账号同时允许的生成请求数；默认 1。 */
+  /** 主请求 + 一个辅助请求；仍可用环境变量收紧。 */
   maxConcurrency?: number
   /** 同一账号两次请求开始之间的最小间隔；默认 400ms。 */
   minGapMs?: number
-  /** 排队等待上限；默认 30 秒，超时放行。 */
+  /** 本地等待上限；超时 fail-open，避免把首字耗在本地队列。 */
   waitMs?: number
 }
+
+export const QODER_GUARD_DEFAULT_MAX_CONCURRENCY = 2
+export const QODER_GUARD_DEFAULT_WAIT_MS = 2_000
 
 const GENERATION_PATHS = ['/algo/api/v2/service/pro/sse/agent_chat_generation', '/model/v1/chat/completions']
 
@@ -34,48 +29,81 @@ function isGenerationRequest(input: Parameters<typeof fetch>[0], init?: Paramete
   return (init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase() === 'POST'
 }
 
-function accountKey(headers: ConstructorParameters<typeof Headers>[0] | undefined): string {
+/** COSY Authorization 每次随机；Cosy-User 才是稳定的账号身份。 */
+function accountKey(input: Parameters<typeof fetch>[0], headers: ConstructorParameters<typeof Headers>[0] | undefined): string {
+  const uid = new Headers(headers).get('cosy-user')?.trim()
+  if (uid) {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const host = (() => { try { return new URL(url).host } catch { return '' } })()
+    return host + '|' + uid
+  }
   const auth = new Headers(headers).get('authorization')
   return auth === null ? 'anonymous' : createHash('sha256').update(auth).digest('hex').slice(0, 16)
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
 }
 
-/**
- * 包一层 fetch：生成请求按账号串行并保持最小间隔，响应体关闭后才释放槽位。
- */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    throwIfAborted(signal)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/** 包一层 fetch：生成请求按账号整形，响应体关闭后才释放槽位。 */
 export function createQoderTrafficGuardFetch(
   baseFetch: typeof fetch,
   options: QoderTrafficGuardOptions = {},
 ): typeof fetch {
-  const maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? envNumber('DSH_QODER_MAX_CONCURRENCY', 1)))
+  const maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? envNumber('DSH_QODER_MAX_CONCURRENCY', QODER_GUARD_DEFAULT_MAX_CONCURRENCY)))
   const minGapMs = Math.max(0, options.minGapMs ?? envNumber('DSH_QODER_MIN_GAP_MS', 400))
-  const waitMs = Math.max(0, options.waitMs ?? envNumber('DSH_QODER_GUARD_WAIT_MS', 30_000))
+  const waitMs = Math.max(0, options.waitMs ?? envNumber('DSH_QODER_GUARD_WAIT_MS', QODER_GUARD_DEFAULT_WAIT_MS))
   const active = new Map<string, number>()
   const lastStarted = new Map<string, number>()
   const waiters = new Map<string, Array<() => void>>()
 
-  async function acquire(key: string): Promise<() => void> {
+  async function acquire(key: string, signal?: AbortSignal): Promise<() => void> {
     const started = Date.now()
     while ((active.get(key) ?? 0) >= maxConcurrency) {
+      throwIfAborted(signal)
       const remaining = waitMs - (Date.now() - started)
       if (remaining <= 0) return () => undefined
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         const queue = waiters.get(key) ?? []
-        const timer = setTimeout(() => {
+        const cleanup = (): void => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', onAbort)
           const index = queue.indexOf(wake)
           if (index >= 0) queue.splice(index, 1)
-          resolve()
-        }, remaining)
-        const wake = (): void => { clearTimeout(timer); resolve() }
+          if (queue.length === 0) waiters.delete(key)
+        }
+        const wake = (): void => { cleanup(); resolve() }
+        const onAbort = (): void => { cleanup(); reject(signal?.reason ?? new DOMException('Aborted', 'AbortError')) }
+        const timer = setTimeout(() => { cleanup(); resolve() }, remaining)
         queue.push(wake)
         waiters.set(key, queue)
+        signal?.addEventListener('abort', onAbort, { once: true })
+        if (signal?.aborted) {
+          cleanup()
+          throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+        }
       })
     }
+    throwIfAborted(signal)
     const gap = minGapMs - (Date.now() - (lastStarted.get(key) ?? 0))
-    if (gap > 0) await delay(gap)
+    if (gap > 0) await delay(gap, signal)
+    throwIfAborted(signal)
     active.set(key, (active.get(key) ?? 0) + 1)
     lastStarted.set(key, Date.now())
     let released = false
@@ -83,15 +111,15 @@ export function createQoderTrafficGuardFetch(
       if (released) return
       released = true
       active.set(key, Math.max(0, (active.get(key) ?? 1) - 1))
-      const queue = waiters.get(key)
-      const wake = queue?.shift()
+      const wake = waiters.get(key)?.shift()
       if (wake !== undefined) wake()
     }
   }
 
   return async function guardedFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {
     if (!isGenerationRequest(input, init)) return baseFetch(input, init)
-    const release = await acquire(accountKey(init?.headers))
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+    const release = await acquire(accountKey(input, init?.headers), signal)
     try {
       const response = await baseFetch(input, init)
       if (response.body === null) { release(); return response }
@@ -115,4 +143,3 @@ export function createQoderTrafficGuardFetch(
     }
   } as typeof fetch
 }
-

@@ -89,10 +89,13 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     let seenHeaders: Record<string, string> = {}
     let seenBody = ''
     const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      seenUrl = String(input)
-      seenHeaders = Object.fromEntries(new Headers(init?.headers).entries())
-      seenBody = typeof init?.body === 'string' ? init.body : ''
-      return sseResponse(ANSWER_SSE)
+      if (!String(input).includes('/business/finish')) {
+        seenUrl = String(input)
+        seenHeaders = Object.fromEntries(new Headers(init?.headers).entries())
+        seenBody = typeof init?.body === 'string' ? init.body : ''
+        return sseResponse(ANSWER_SSE)
+      }
+      return new Response('success')
     }) as unknown as typeof fetch
     const timings: Array<Record<string, unknown>> = []
     const withFetch = new QoderAdapter(
@@ -136,6 +139,49 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(timings.at(-1)).toMatchObject({ provider: 'qoder', model: 'Lite', outcome: 'completed' })
     expect(timings.at(-1)?.headersMs).toBeGreaterThanOrEqual(0)
     expect(timings.at(-1)?.firstContentMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('工具步不闭合 business，最终回答只闭合一次且 begin_at 不变', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-business-adapter-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    const toolSse = frame({ id: 'rsp-tool', choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }) + 'data:[DONE]\n'
+    const chatBodies: string[] = []
+    const finishBodies: string[] = []
+    let chatCalls = 0
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/business/finish')) {
+        finishBodies.push(typeof init?.body === 'string' ? init.body : '')
+        return new Response('success')
+      }
+      chatBodies.push(typeof init?.body === 'string' ? init.body : '')
+      chatCalls += 1
+      return sseResponse(chatCalls === 1 ? toolSse : ANSWER_SSE)
+    }) as unknown as typeof fetch
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const request = {
+      provider: 'qoder', model: 'Lite', sessionId: 'business-session',
+      messages: [{ id: 'business-user', role: 'user', content: [{ type: 'text', text: '修复闭合' }] }],
+    } as never
+    for await (const _ of prepared.stream(request)) void _
+    expect(finishBodies).toHaveLength(0)
+    for await (const _ of prepared.stream(request)) void _
+    await vi.waitFor(() => expect(finishBodies).toHaveLength(1))
+    const firstBusiness = decodeQoderBody(chatBodies[0]!).business as { begin_at: number }
+    const secondBusiness = decodeQoderBody(chatBodies[1]!).business as { begin_at: number }
+    expect(secondBusiness.begin_at).toBe(firstBusiness.begin_at)
+    const finishEnvelope = decodeQoderBody(finishBodies[0]!) as { payload: string }
+    const finishPayload = JSON.parse(finishEnvelope.payload) as { event_data: { business: { stage: string } } }
+    expect(finishPayload.event_data.business.stage).toBe('complete')
+    for await (const _ of prepared.stream({ ...(request as object), purpose: 'session-title' } as never)) void _
+    expect(finishBodies).toHaveLength(1)
   })
 
   it('排队注释建立 lease；成功和取消都以稳定的 request set 调 finish', async () => {
@@ -451,6 +497,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
 
     const seenUsers: string[] = []
     const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(_input).includes('/business/finish')) return new Response('success')
       const headers = Object.fromEntries(new Headers(init?.headers).entries())
       const user = headers['cosy-user'] ?? ''
       seenUsers.push(user)
@@ -593,8 +640,11 @@ async function postOnce(options: {
   await pool.addAccount({ ...credentials(), uid: options.uid === undefined ? 'u-1' : options.uid })
   let seenBody = ''
   const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    seenBody = typeof init?.body === 'string' ? init.body : ''
-    return sseResponse(ANSWER_SSE)
+    if (!String(_input).includes('/business/finish')) {
+      seenBody = typeof init?.body === 'string' ? init.body : ''
+      return sseResponse(ANSWER_SSE)
+    }
+    return new Response('success')
   }) as unknown as typeof fetch
   const adapter = new QoderAdapter(
     new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),

@@ -66,6 +66,7 @@ import {
 } from './client.ts'
 import { buildQoderCosyHeaders, encodeQoderBody } from './cosy.ts'
 import { disableQoderCompression, isQoderCompressionRejection, qoderWireBody } from './request-compression.ts'
+import { QoderBusinessLifecycle } from './business-lifecycle.ts'
 import {
   bundledQoderCatalog,
   catalogSize,
@@ -89,7 +90,10 @@ import {
   type QoderQueueHint,
   offloadOldestQoderRequestImages,
   processQoderStreamLine,
+  qoderBusinessName,
   qoderRequestOptionsFor,
+  qoderRequestSetId,
+  qoderSessionId,
   resolveRequestImages,
 } from './mapper.ts'
 import { clearQoderQueuePosition, recordQoderQueuePosition, recordQoderQueueWait } from './queue-state.ts'
@@ -412,6 +416,7 @@ export class QoderAdapter extends LlmAdapter {
   private readonly options: QoderAdapterOptions
   /** 把主回合的 effort 带给压缩/时间线/评审等辅助请求（否则前缀缓存整段失效）。 */
   private readonly effortMemory = new SessionEffortMemory()
+  private readonly business = new QoderBusinessLifecycle()
 
   constructor(
     store: QoderCredentialStore = new QoderCredentialStore(),
@@ -711,6 +716,8 @@ export class QoderAdapter extends LlmAdapter {
     let queueLease: QoderQueueLease | undefined
     let queueLeaseUid: string | null | undefined
     let queueLeaseModel: string | undefined
+    let terminalKind: 'tool-calls' | 'max-tokens' | 'stop' | 'error' | 'aborted' | null = null
+    let streamFailed = false
 
     /** 排队被观察到时才建立租约；没有排队的普通请求不产生任何额外上游调用。 */
     const ensureQueueLease = (): QoderQueueLease | undefined => {
@@ -759,6 +766,10 @@ export class QoderAdapter extends LlmAdapter {
       if (lease === undefined) return
       lease.register(comment.queueType)
       void lease.poll().then(applyQueueStatus).catch(() => undefined)
+    }
+
+    const observeTerminal = (chunk: StreamChunk): void => {
+      if (chunk.type === 'finish') terminalKind = chunk.reason.kind
     }
 
     try {
@@ -879,6 +890,16 @@ export class QoderAdapter extends LlmAdapter {
       })
       // 请求体拼一次、串行化一次；编码与签名都吃这同一份字节。
       const replay = createQoderReplayDiagnostics()
+      const requestSetId = qoderRequestSetId(options.sessionId, requestOptions.messages)
+      const businessBeginAt = this.business.begin({
+        id: requestSetId,
+        sessionId: qoderSessionId(picked.credentials.uid ?? '', entry.upstreamKey, options.sessionId),
+        modelKey: entry.upstreamKey,
+        name: qoderBusinessName(requestOptions.messages),
+        product: 'cli',
+        version: getQoderCosyVersion(),
+        auxiliary: options.purpose !== undefined,
+      }).beginAt
       const chatRequest = buildQoderChatRequest(
         requestOptions,
         images,
@@ -887,6 +908,7 @@ export class QoderAdapter extends LlmAdapter {
           modelKey: entry.upstreamKey,
           entry,
           cosyVersion: getQoderCosyVersion(),
+          businessBeginAt,
           sessionId: options.sessionId,
           // 当前账号：会话稳定段按「账号 + 模型」算，换账号就得换一段。
           uid: picked.credentials.uid,
@@ -988,6 +1010,7 @@ export class QoderAdapter extends LlmAdapter {
             activity?.pulse()
             observeQueueComment(line)
             for (const chunk of processQoderStreamLine(line, state)) {
+              observeTerminal(chunk)
               if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
               yielded = true
               yield chunk
@@ -999,8 +1022,9 @@ export class QoderAdapter extends LlmAdapter {
         if (buffer.trim() !== '') {
           for (const line of buffer.split('\n')) {
             observeQueueComment(line)
-            for (const chunk of processQoderStreamLine(line, state)) {
-              if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
+          for (const chunk of processQoderStreamLine(line, state)) {
+            observeTerminal(chunk)
+            if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
               yielded = true
               yield chunk
             }
@@ -1010,6 +1034,7 @@ export class QoderAdapter extends LlmAdapter {
         // 没有终止事件的流是被截断的回复，不是一份完整答案。
         assertQoderStreamComplete(state)
         for (const chunk of closeQoderStream(state)) {
+          observeTerminal(chunk)
           if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
           yielded = true
           yield chunk
@@ -1052,7 +1077,22 @@ export class QoderAdapter extends LlmAdapter {
         void reader.cancel().catch(() => undefined)
       }
     }
+    } catch (error) {
+      streamFailed = true
+      throw error
     } finally {
+      const finishStage = options.purpose !== undefined
+        ? null
+        : terminalKind === 'aborted' || options.signal?.aborted
+          ? 'abort'
+          : terminalKind === 'stop' || terminalKind === 'max-tokens'
+            ? 'complete'
+            : terminalKind === null && !streamFailed
+              ? 'abort'
+              : null
+      if (finishStage !== null && currentRequestSetId !== undefined) {
+        void this.business.finish(currentRequestSetId, picked.credentials, fetchFn, finishStage)
+      }
       const lease = queueLease
       queueLease = undefined
       void lease?.finish()
