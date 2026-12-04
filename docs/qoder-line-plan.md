@@ -139,6 +139,21 @@
   反向证明（嵌套展示位不当活动、非 `campaigns` 键不当活动、`claimable:false` 不等于已领取）。
 - **已实测**：`benefit.amount` + `benefit.kind = CREDITS` 是当前上游的数额口径；旧口径 `credits` 仅作兼容回落，取不到就不编。标题优先读 `placements[].content.zh.title`，再读 `en`，都没有才退回 `campaignId`。
 
+### 七、性能：上下文预算、压缩与本地闸门（2026-12）
+
+- **1M 目录值不是默认工作窗口。** Qoder 桌面客户端 0.6.2 的 `qodercli.log` 对
+  `mmodel_latest`（MiniMax-M4）记录 `window=200000, window_source=caller`。本插件此前
+  按目录的 1M 建会话，历史不修剪（`tool-result-pruner` 为保前缀缓存跳过 qoder），
+  上下文越滚越大，真机首字从 3 秒级涨到 45 秒级。现在 1M 档默认收紧到 200K，
+  256K 等中档保持原值；`DSH_QODER_CONTEXT_WINDOW_CAP` 可放宽，用户逐模型覆盖仍优先。
+- **请求体按 Qoder 客户端的方式 zstd 压缩。** 只压 COSY 编码后的 ASCII body，签名仍
+  覆盖未压缩字节；真实上游已接受（一次约 360KB 的重复上下文压到约 1KB，响应头
+  1.8 秒、首帧 1ms）。端点明确拒绝压缩时禁用 30 分钟并回 identity，不把编码协商
+  失败误报成账号或模型错误。
+- **本地闸门不再制造首字等待。** 同账号默认并发 2（主回合 + 一个辅助请求），
+  本地等待上限 2 秒；旧默认「并发 1 + 等 30 秒」会让一个未结束的辅助流把主请求堵在
+  发出之前。容量等待仍由排队恢复负责。
+
 ## 推理回放（2026-11 补）
 
 ### 一、为什么需要来源标记

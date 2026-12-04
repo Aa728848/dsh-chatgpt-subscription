@@ -65,6 +65,7 @@ import {
   type QoderUpstreamCredential,
 } from './client.ts'
 import { buildQoderCosyHeaders, encodeQoderBody } from './cosy.ts'
+import { disableQoderCompression, isQoderCompressionRejection, qoderWireBody } from './request-compression.ts'
 import {
   bundledQoderCatalog,
   catalogSize,
@@ -909,6 +910,10 @@ export class QoderAdapter extends LlmAdapter {
         modelKey: entry.upstreamKey,
         modelSource: entry.source,
       })
+      // 压缩发生在 COSY 编码与签名之后：签名覆盖的仍是 encodedBody，
+      // 传输层只把同一份 ASCII 字节换成 zstd 信封。官方客户端同样带这一层。
+      const wireBody = await qoderWireBody(encodedBody, url)
+      if (wireBody.compressed) headers['Content-Encoding'] = 'zstd'
 
       let response: Response
       try {
@@ -916,7 +921,7 @@ export class QoderAdapter extends LlmAdapter {
         response = await fetchFn(url, {
           method: 'POST',
           headers,
-          body: encodedBody,
+          body: wireBody.body,
           // 空闲看门狗拥有这个 deadline：它在出字时重置，所以一次又长又活跃的生成
           // 不会被一个墙钟上限砍断。
           signal,
@@ -937,6 +942,13 @@ export class QoderAdapter extends LlmAdapter {
 
       if (!response.ok) {
         const detail = await response.text().catch(() => '')
+        // 上游没见过 zstd 时只拒绝一次：禁用该端点后回到 identity 重发，
+        // 不能把一次编码协商失败说成账号或模型错误。
+        if (wireBody.compressed && isQoderCompressionRejection(response.status, detail)) {
+          disableQoderCompression(url)
+          emitTiming('error')
+          continue
+        }
         // 错误分类**只在 mapper 里**，本文件不再写第二份：两份分类器一定会漂。
         const failure = classifyQoderFailure(response.status, detail.slice(0, 600))
         if (await handlePreContentFailure(failure, response.headers)) {

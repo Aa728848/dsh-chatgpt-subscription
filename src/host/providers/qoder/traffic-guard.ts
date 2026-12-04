@@ -10,15 +10,35 @@
 import { createHash } from 'node:crypto'
 
 export interface QoderTrafficGuardOptions {
-  /** 每账号同时允许的生成请求数；默认 1。 */
+  /**
+   * 每账号同时允许的生成请求数；默认 2。
+   *
+   * 官方客户端会同时跑会话请求与标题/建议等辅助请求，并不会把同一账号压成
+   * 一条单车道。这里的值是防止一次 turn 内无界并发，不是上游容量承诺：
+   * 1 会让一个迟迟不结束的辅助流把主请求堵在本地，表现为首字多等 30 秒。
+   */
   maxConcurrency?: number
   /** 同一账号两次请求开始之间的最小间隔；默认 400ms。 */
   minGapMs?: number
-  /** 排队等待上限；默认 30 秒，超时放行。 */
+  /**
+   * 本地排队等待上限；默认 2 秒，超时放行。
+   *
+   * 30 秒的旧默认值比上游自己的排队建议还长，且等待发生在**发出请求之前**：
+   * 界面看到的是 Qoder 首字变慢，实际上一枪未发。本地闸门只做整形，等待必须
+   * 短到用户察觉不到；真正的容量等待由适配器的排队恢复负责。
+   */
   waitMs?: number
 }
 
 const GENERATION_PATHS = ['/algo/api/v2/service/pro/sse/agent_chat_generation', '/model/v1/chat/completions']
+
+/**
+ * 默认值必须能从测试里钉住：这两个数字直接决定用户看到的首字等待。
+ * 2 条并发对应「主回合 + 一个辅助请求」；2 秒是本地整形的最坏等待，
+ * 超过它就让请求自己发出去，容量等待交给上游队列恢复。
+ */
+export const QODER_GUARD_DEFAULT_MAX_CONCURRENCY = 2
+export const QODER_GUARD_DEFAULT_WAIT_MS = 2_000
 
 function envNumber(name: string, fallback: number): number {
   const raw = process.env[name]
@@ -50,9 +70,9 @@ export function createQoderTrafficGuardFetch(
   baseFetch: typeof fetch,
   options: QoderTrafficGuardOptions = {},
 ): typeof fetch {
-  const maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? envNumber('DSH_QODER_MAX_CONCURRENCY', 1)))
+  const maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? envNumber('DSH_QODER_MAX_CONCURRENCY', QODER_GUARD_DEFAULT_MAX_CONCURRENCY)))
   const minGapMs = Math.max(0, options.minGapMs ?? envNumber('DSH_QODER_MIN_GAP_MS', 400))
-  const waitMs = Math.max(0, options.waitMs ?? envNumber('DSH_QODER_GUARD_WAIT_MS', 30_000))
+  const waitMs = Math.max(0, options.waitMs ?? envNumber('DSH_QODER_GUARD_WAIT_MS', QODER_GUARD_DEFAULT_WAIT_MS))
   const active = new Map<string, number>()
   const lastStarted = new Map<string, number>()
   const waiters = new Map<string, Array<() => void>>()
