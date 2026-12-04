@@ -10,6 +10,7 @@ import {
 } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import { installDeepSeekV41FlashStateAnchor } from '../../src/host/runtime/deepseek-v41-flash/state-anchor.ts'
 import { installOpenModelStateAnchor } from '../../src/host/runtime/open-models/index.ts'
+import { matchOpenModelProfile, OPEN_MODEL_PROFILES } from '../../src/host/runtime/open-models/profiles.ts'
 
 type Listener = (...args: unknown[]) => unknown
 
@@ -30,8 +31,8 @@ function createHost() {
   return { ctx, run }
 }
 
-function agentOf(provider: string, model: string, sessionId: string) {
-  return { id: sessionId, model: { current: () => ({ provider, model }) }, session: { header: { id: sessionId }, events: [] } }
+function agentOf(provider: string, model: string, sessionId: string, events: unknown[] = []) {
+  return { id: sessionId, model: { current: () => ({ provider, model }) }, session: { header: { id: sessionId }, events } }
 }
 
 const text = (value: string) => [{ type: 'text', text: value }]
@@ -145,6 +146,19 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(currentGoal(legacy)).toBe('旧宿主任务')
   })
 
+  it('#164：主会话恢复跳过代理汇报，子会话仍恢复委派任务', () => {
+    const events = [
+      { type: 'user/message', data: { content: text('主会话真实任务'), source: { kind: 'user' } } },
+      { type: 'user/message', data: { content: text('Agent child sent a message: 子代理汇报'), source: { kind: 'agent-message' } } },
+    ]
+    const root = createGoalLedger()
+    recoverGoalFromEvents(root, events, 2)
+    expect(currentGoal(root)).toBe('主会话真实任务')
+    const child = createGoalLedger()
+    recoverGoalFromEvents(child, events, 2, { allowAgent: true })
+    expect(currentGoal(child)).toBe('子代理汇报')
+  })
+
   it('只有人或上级代理的消息才算新信息', () => {
     expect(isRealUserMessage(user('继续'))).toBe(true)
     expect(isRealUserMessage(agentMessage('re-scope'))).toBe(true)
@@ -201,6 +215,57 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     const child = agentOf('opendesign', 'deepseek-v4.1-flash-1017', 'flash-child')
     expect((await anchorLines(host, child, 1, [agentMessage('Review src/a.ts for races')])).goal).toBe('GOAL: Review src/a.ts for races')
     expect((await anchorLines(host, child, 2, [agentMessage('继续')])).goal).toBe('GOAL: Review src/a.ts for races')
+  })
+
+  it('启用共享状态锚的开源模型族都经过 GOAL 修复与 EARLIER 规则', async () => {
+    const routes = [
+      ['opendesign', 'glm-5'],
+      ['glm-coding-plan', 'GLM-5.2'],
+      ['glm-coding-plan', 'GLM-5.3-Flash'],
+      ['glm-coding-plan', 'GLM-5.4'],
+      ['sub2api', 'deepseek-v4-pro'],
+      ['minimax-code', 'minimax-m2.7'],
+      ['minimax-code', 'minimax-m3'],
+      ['minimax-code', 'minimax-m4'],
+      ['qianwen-token-plan', 'qwen3'],
+      ['qianwen-token-plan', 'qwen3.5'],
+      ['step-code', 'step-3.5-flash'],
+      ['step-code', 'step-5'],
+      ['xiaomi-mimo', 'mimo-v2.6'],
+      ['command-code', 'ling-3.1-flash'],
+      ['tencent-tokenhub', 'hy3'],
+      ['tencent-tokenhub', 'hy4'],
+      ['longcat', 'longcat-2.0'],
+      ['ollama', 'gpt-oss'],
+    ] as const
+    const covered = new Set(routes.map(([provider, model]) => matchOpenModelProfile(model, provider)?.family))
+    const enabled = Object.entries(OPEN_MODEL_PROFILES).filter(([, profile]) => profile.stateAnchor).map(([family]) => family)
+    expect([...covered].sort()).toEqual(enabled.sort())
+    const host = createHost()
+    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+
+    for (const [provider, model] of routes) {
+      const agent = agentOf(provider, model, `open-${provider}-${model}`, [
+        { type: 'user/message', data: { content: text('修复求解器并补齐测试'), source: { kind: 'user' } } },
+        { type: 'user/message', data: { content: text('progress reminder'), source: { kind: 'progress-updates-nudge', form: 'notice' } } },
+      ])
+      const recovered = await anchorLines(host, agent, 1, [])
+      expect(recovered.goal, `${provider}/${model}`).toBe('GOAL: 修复求解器并补齐测试')
+
+      const continued = await anchorLines(host, agent, 2, [user('继续修求解器直到跑通')])
+      expect(continued.goal, `${provider}/${model}`).toContain('修复求解器并补齐测试 | 继续修求解器直到跑通')
+      const constrained = await anchorLines(host, agent, 3, [user('不要吝惜 Token，未完成不得停下')])
+      expect(constrained.goal, `${provider}/${model}`).toContain('未完成不得停下')
+
+      const redirected = await anchorLines(host, agent, 4, [user('Do not use approach A; switch to approach B')])
+      expect(redirected.goal, `${provider}/${model}`).toBe('GOAL: Do not use approach A; switch to approach B')
+      expect(redirected.earlier, `${provider}/${model}`).toContain('修复求解器并补齐测试')
+      expect(redirected.anchor, `${provider}/${model}`).toContain('GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled')
+
+      const child = agentOf(provider, model, `open-child-${provider}-${model}`)
+      const mandated = await anchorLines(host, child, 1, [agentMessage('dsh-mandate-v2\n{"v":2,"note":"literal } brace"}\n\n## Goal\n审查开源模型状态锚')])
+      expect(mandated.goal, `${provider}/${model}`).toBe('GOAL: 审查开源模型状态锚')
+    }
   })
 
   it('没有目标时不做周期注入', async () => {

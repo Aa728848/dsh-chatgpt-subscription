@@ -101,6 +101,7 @@ import { installRelayOneStyles } from './providers/relayone/styles.ts'
 import { CompactAfterTurnToggle, type CompactAfterTurnToggleProps } from './features/compact-after-turn/CompactAfterTurnToggle.tsx'
 import { dictionaries as compactAfterTurnDicts, NS_COMPACT_AFTER_TURN, type CompactAfterTurnLocaleKey } from './features/compact-after-turn/locales.ts'
 import { installCompactAfterTurnStyles } from './features/compact-after-turn/styles.ts'
+import { installSubagentSessionPolicyStyles } from './features/subagent-session-policy/styles.ts'
 import { AdvisorEffortTrigger, AdvisorModelTrigger, type AdvisorInjected } from './features/advisor/AdvisorModelOption.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './features/advisor/locales.ts'
 import { installAdvisorStyles } from './features/advisor/styles.ts'
@@ -275,7 +276,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     return () => {}
   }, 'dsh-relayone: styles')
   ctx.effect(() => ctx.locale.register(NS_COMPACT_AFTER_TURN, compactAfterTurnDicts), 'dsh-compact-after-turn: dictionaries')
-  ctx.effect(() => installCompactAfterTurnStyles(), 'dsh-compact-after-turn: styles')
+  ctx.effect(() => { installCompactAfterTurnStyles(); installSubagentSessionPolicyStyles(); return () => undefined }, 'dsh-compact-after-turn: styles')
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-advisor: dictionaries')
   ctx.effect(() => installAdvisorStyles(), 'dsh-advisor: styles')
   ctx.effect(() => ctx.locale.register(NS_SESSION_QUOTA, sessionQuotaDicts), 'dsh-session-quota: dictionaries')

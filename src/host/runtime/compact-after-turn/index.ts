@@ -27,6 +27,7 @@ export interface CompactAfterTurnSession {
 
 export interface CompactAfterTurnAgent {
   readonly id?: unknown
+  readonly inbox?: { readonly nextStep?: readonly unknown[]; readonly nextTurn?: readonly unknown[] } | undefined
   readonly session?: CompactAfterTurnSession | undefined
   /** DSH 0.2.3-alpha.3+ agent model accessor (reflects model/selection updates). */
   readonly model?: { current?(): { readonly provider?: unknown } | undefined } | undefined
@@ -77,6 +78,10 @@ export interface CompactAfterTurnDeps {
    * for the delegation batch to drain, compact now, or switch off without one.
    */
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
+  /** Fallback inbox projection when the live Agent does not expose its queue. */
+  readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
+  /** Whether system notices also abort an in-flight automatic compaction. */
+  readonly abortOnSystemInput?: () => boolean
   readonly now?: () => number
   readonly logger?: { warn(message: string): void; info?(message: string): void } | undefined
   /** Defers the compaction out of the status listener; tests run it inline. */
@@ -96,6 +101,10 @@ interface SessionState {
   autoChecking: boolean
   /** A delegation batch drained and the trigger is waiting for the agent to go idle. */
   pendingTaskComplete: boolean
+  /** Automatic intent deferred by queued input or a busy attempt; retry at the next safe idle. */
+  autoDeferred: boolean
+  /** Whether the active attempt came from automatic policy rather than a manual arm. */
+  automatic: boolean
   /** Bumped on turn start, non-idle status, armed state change, or dispose to cancel stale auto checks. */
   epoch: number
   abort: AbortController | null
@@ -168,6 +177,7 @@ export class CompactAfterTurnController {
       state.lastTurnEnd = null
       state.autoTurnEnd = null
       state.pendingTaskComplete = false
+      state.autoDeferred = false
       state.epoch += 1
     } else if (current !== undefined) {
       current.phase = 'off'
@@ -191,6 +201,16 @@ export class CompactAfterTurnController {
       state = this.ensure(id)
     }
     switch (event?.type) {
+      case 'agent/inbox/spliced': {
+        if (state.phase !== 'compacting') return
+        const inserted = isRecord(event.data) && Array.isArray(event.data['inserted']) ? event.data['inserted'] : []
+        if (inserted.length === 0 || !inserted.some(item => this.shouldAbortForInput(item))) return
+        state.autoDeferred = true
+        state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
+        this.deps.logger?.info?.(`compact-after-turn: session ${id} deferred by inbox input`)
+        state.abort?.abort(new Error('pending inbox input'))
+        return
+      }
       case 'compaction/start':
         state.compactionOpen = true
         return
@@ -259,6 +279,13 @@ export class CompactAfterTurnController {
       return
     }
     if (state.phase !== 'off' || this.deps.autoCompact === undefined) return
+    if (state.autoDeferred) {
+      if (this.hasPendingInput(agent) || state.autoChecking) return
+      state.autoChecking = true
+      const deferredEpoch = state.epoch
+      this.defer(() => { void this.runAuto(id, state, agent, deferredEpoch) })
+      return
+    }
     // A delegation batch drained while the agent was still busy: there is no
     // turn end left to re-arm this session, so the pending trigger runs here.
     if (state.pendingTaskComplete && state.autoTurnEnd === null && !state.autoChecking) {
@@ -351,6 +378,11 @@ export class CompactAfterTurnController {
 
   /** Take the manual one-shot path immediately; shared by normal and held triggers. */
   private startArmedCompaction(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
+    if (this.hasPendingInput(agent)) {
+      state.lastTurnEnd = 'completed'
+      state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
+      return
+    }
     const compactNow = this.deps.compactor(agent)
     if (compactNow === undefined) {
       state.phase = 'off'
@@ -359,6 +391,8 @@ export class CompactAfterTurnController {
       return
     }
     state.phase = 'compacting'
+    state.automatic = false
+    state.autoDeferred = false
     state.lastTurnEnd = null
     state.autoTurnEnd = null
     // This compaction already covers a batch that drained: one attempt per trigger.
@@ -442,6 +476,12 @@ export class CompactAfterTurnController {
         return
       }
       if (!enabled || this.disposed || this.sessions.get(id) !== state || state.phase !== 'off' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
+        if (!enabled) state.autoDeferred = false
+        return
+      }
+      if (this.hasPendingInput(agent)) {
+        state.autoDeferred = true
+        state.last = { kind: 'deferred', detail: 'Pending inbox input.', at: this.now() }
         return
       }
       const compactNow = this.deps.compactor(agent)
@@ -450,6 +490,7 @@ export class CompactAfterTurnController {
         return
       }
       state.phase = 'compacting'
+      state.automatic = true
       state.contended = false
       const abort = new AbortController()
       state.abort = abort
@@ -475,12 +516,15 @@ export class CompactAfterTurnController {
     try {
       if (abort.signal.aborted) throw abort.signal.reason
       const result = await compactNow(agent, abort.signal)
+      state.autoDeferred = false
       state.last = { kind: result === null || result === undefined ? 'nothing' : 'compacted', at: this.now() }
       this.deps.logger?.info?.(`compact-after-turn: session ${id} ${state.last.kind}`)
     } catch (error) {
-      if (!abort.signal.aborted && (errorCode(error) === 'busy' || state.contended || lockedBefore)) {
+      if (state.autoDeferred || (!abort.signal.aborted && (errorCode(error) === 'busy' || state.contended || lockedBefore))) {
         // The session reopened before the engine got to it; try at the next idle.
         rearm = true
+        if (automatic) state.autoDeferred = true
+        if (!abort.signal.aborted && state.last?.kind !== 'deferred') state.last = null
       } else {
         state.last = { kind: 'failed', detail: errorMessage(error), at: this.now() }
         this.deps.logger?.warn(`compact-after-turn: session ${id} failed: ${errorMessage(error)}`)
@@ -489,18 +533,35 @@ export class CompactAfterTurnController {
       if (state.abort === abort) state.abort = null
       if (this.sessions.get(id) === state) {
         state.phase = rearm && !automatic ? 'armed' : 'off'
+        if (rearm && !automatic) state.lastTurnEnd = 'completed'
+        state.automatic = false
         // A busy refusal means a new turn is (or was just) open; its own
         // turn/end re-establishes the trigger.
-        state.lastTurnEnd = null
+        if (!rearm || automatic) state.lastTurnEnd = null
         state.autoTurnEnd = null
       }
     }
   }
 
+  private hasPendingInput(agent: CompactAfterTurnAgent): boolean {
+    const inbox = agent.inbox
+    if (inbox !== undefined) return (inbox.nextStep?.length ?? 0) > 0 || (inbox.nextTurn?.length ?? 0) > 0
+    try { return this.deps.pendingInput?.(agent) === true } catch { return false }
+  }
+
+  private shouldAbortForInput(item: unknown): boolean {
+    if (!isRecord(item)) return false
+    const message = isRecord(item['message']) ? item['message'] : item
+    const source = isRecord(message['source']) ? message['source'] : undefined
+    const kind = typeof source?.['kind'] === 'string' ? source['kind'] : undefined
+    if (kind === undefined || kind === 'user' || kind === 'webhook' || kind === 'user-question-reply') return true
+    try { return this.deps.abortOnSystemInput?.() !== false } catch { return true }
+  }
+
   private pruneIdleState(id: string, state: SessionState): void {
     if (this.sessions.get(id) === state && state.phase === 'off' && state.last === null
       && state.lastTurnEnd === null && state.autoTurnEnd === null && !state.autoChecking
-      && !state.pendingTaskComplete && !state.compactionOpen) {
+      && !state.pendingTaskComplete && !state.autoDeferred && !state.compactionOpen) {
       this.sessions.delete(id)
     }
   }
@@ -515,7 +576,8 @@ export class CompactAfterTurnController {
     }
     state = {
       phase: 'off', last: null, lastTurnEnd: null, autoTurnEnd: null,
-      autoChecking: false, pendingTaskComplete: false, epoch: 0, abort: null, contended: false, compactionOpen: false,
+      autoChecking: false, pendingTaskComplete: false, autoDeferred: false, automatic: false,
+      epoch: 0, abort: null, contended: false, compactionOpen: false,
     }
     this.sessions.set(sessionId, state)
     if (this.sessions.size > MAX_TRACKED_SESSIONS) {
@@ -526,6 +588,10 @@ export class CompactAfterTurnController {
     }
     return state
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 function sessionIdOf(session: { readonly id?: unknown } | undefined): string | undefined {
@@ -555,6 +621,8 @@ export interface CompactAfterTurnOptions {
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
   /** Per-line policy for a manually armed main session. */
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
+  readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
+  readonly abortOnSystemInput?: () => boolean
   /**
    * The compaction engine as the caller's `inject(['compaction'])` scope holds
    * it. A plugin that does not declare the service cannot read it through a

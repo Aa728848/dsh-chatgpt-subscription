@@ -259,17 +259,24 @@ import {
 } from './host/providers/minimax-code/checkin.ts'
 import {
   DEFAULT_SUBAGENT_INHERIT_TOOLS,
+  SUBAGENT_MODEL_SELECTION_NAMESPACE,
   effectiveAllowedRoutes,
   effectiveAllowParentFork,
   installSubagentModelAuthorization,
   normalizeDelegationToolNames,
   normalizeInheritToolNames,
   readSubagentRoutingPreference,
+  readSubagentSessionPolicy,
+  writeSubagentSessionPolicy,
   validateDelegationToolNames,
   type PolicySession,
   type SessionsResolver,
 } from './host/runtime/guards/subagent-model-authorization.ts'
 import { installCompactionPrompt, type PromptContext as CompactionPromptContext } from './host/infra/hub/compaction-prompt.ts'
+import { createSubagentSessionPolicyHandler } from './host/runtime/subagent-session-policy-route.ts'
+import { hasRegister } from './host/common/settings-compat.ts'
+import { installTurnSettlement } from './host/runtime/turn-settlement/index.ts'
+import { SUBAGENT_SESSION_POLICY_PATH } from './shared/subagent-session-policy.ts'
 import { installToolResultPrunerGuard } from './host/runtime/guards/tool-result-pruner-guard.ts'
 import { installPlanModeCacheGuard } from './host/runtime/guards/plan-mode-cache-guard.ts'
 import { installPtcSdkCacheGuard } from './host/runtime/guards/ptc-sdk-cache-guard.ts'
@@ -489,6 +496,16 @@ export interface Config {
   dispatchExecutionGuard?: Volatile<boolean>
   /** 工具失控治理总开关：对零增量病态信号（同参重复/同族连续报错/无变化轮询）分级提醒；只有 Kimi 保留第 12 次同参强停。 */
   toolRunawayGuard?: Volatile<boolean>
+  /** 记录 waiting/open-todos/asked/done 收尾原因与统计，默认开启。 */
+  completionObservation?: Volatile<boolean>
+  /** DS V4.1 Flash 有未完成待办时进行完成度检查，默认关闭。 */
+  completionCheck?: Volatile<boolean>
+  /** 可逆范围内的询问式结尾检查，默认关闭。 */
+  completionQuestionCheck?: Volatile<boolean>
+  /** 允许 DS 使用机器可读阻塞类别并从展示文本移除标记，默认关闭。 */
+  completionBlockerMarkers?: Volatile<boolean>
+  /** 系统通知进入收件箱时也中止自动压缩，默认开启。 */
+  compactAfterTurnAbortOnSystemInput?: Volatile<boolean>
   /**
    * 图片/视频工具总开关：控制 Codex 生图、Kimi 视频挂载，以及
    * MiniMax 视频生成与理解这四个工具的注册。默认开启。
@@ -722,6 +739,16 @@ export interface ConfigInput {
   dispatchExecutionGuard?: boolean
   /** 工具失控治理总开关（默认开启）：仅针对零增量病态信号（同参重复/同族报错/不变轮询）分级提醒；非 Kimi 线路只提醒，不继承强停。 */
   toolRunawayGuard?: boolean
+  /** 收尾原因与提醒统计（默认开启）。 */
+  completionObservation?: boolean
+  /** DS 完成度检查（默认关闭）。 */
+  completionCheck?: boolean
+  /** 询问式结尾检查（默认关闭）。 */
+  completionQuestionCheck?: boolean
+  /** DS 阻塞类别标记（默认关闭）。 */
+  completionBlockerMarkers?: boolean
+  /** 系统通知也中止自动压缩（默认开启）。 */
+  compactAfterTurnAbortOnSystemInput?: boolean
   /** 四个图片/视频工具的注册期总开关（默认开启；修改后重载插件或重启）。 */
   mediaTools?: boolean
   /** 「Agent Teams 策略段」缓存守卫（默认开启）：摘段并改为尾部投递。 */
@@ -812,6 +839,16 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('拦截子代理越权调用主控工具以及等待期间的空转睡眠命令。'),
   toolRunawayGuard: z.boolean().default(true).volatile()
     .description('检测到重复调用、连续同类错误或无变化轮询时提醒模型中止失控循环。'),
+  completionObservation: z.boolean().default(true).volatile()
+    .description('记录等待、未完成任务、用户提问或正常完成的收尾原因与提醒统计。'),
+  completionCheck: z.boolean().default(false).volatile()
+    .description('DeepSeek V4.1 Flash 在有未完成待办时提醒继续或说明阻塞；开启时建议关闭 auto-continue 自治循环。'),
+  completionQuestionCheck: z.boolean().default(false).volatile()
+    .description('可逆范围内的询问式结尾提醒直接执行或使用正式提问工具；开启时建议关闭 auto-continue 自治循环。'),
+  completionBlockerMarkers: z.boolean().default(false).volatile()
+    .description('允许 DeepSeek 用独立行声明阻塞类别，展示时移除标记并用于阻止完成度提醒。'),
+  compactAfterTurnAbortOnSystemInput: z.boolean().default(true).volatile()
+    .description('后台作业或子代理通知进入收件箱时也中止自动压缩，并在安全空闲时重试。'),
   mediaTools: z.boolean().default(true).volatile()
     .description('注册插件内置的图片与视频工具（修改后需重载插件生效）。'),
   teamPolicyCacheGuard: z.boolean().default(true).volatile()
@@ -1311,6 +1348,64 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
   }
 
+  const readPolicyPreference = () => readSubagentRoutingPreference({
+    settings: ctx.settings,
+    modelSelection: () => (ctx as unknown as { get?(name: string): unknown }).get?.('subagentModelSelection'),
+    routingOverrides: readSubagentRoutingOverrides,
+  })
+  // 会话在请求时惰性解析：宿主可能在本插件加载之后才挂载 sessions，
+  // 安装期读服务会让本进程从此没有数据源，菜单只能停在空状态。
+  const policyAgentFor = (sessionId: string) => {
+    const sessions = ctx.get('sessions') as SessionsResolver | undefined
+    const target = sessions?.get(sessionId)
+    if (sessions === undefined || target === undefined) throw new Error(`Unknown session "${sessionId}".`)
+    return { agent: { session: target }, sessions }
+  }
+  ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path: SUBAGENT_SESSION_POLICY_PATH,
+      handler: createSubagentSessionPolicyHandler({
+        read: sessionId => {
+          const { agent, sessions } = policyAgentFor(sessionId)
+          const snapshot = readSubagentSessionPolicy(agent, sessions, readPolicyPreference())
+          return snapshot === undefined ? undefined : { ...snapshot, availableModels: readPolicyPreference()?.allowedModels ?? snapshot.allowedModels }
+        },
+        write: async (sessionId, input) => {
+          const { agent, sessions } = policyAgentFor(sessionId)
+          const snapshot = writeSubagentSessionPolicy(agent, sessions, input)
+          const events = Array.isArray(agent.session?.events) ? agent.session.events : agent.session?.snapshotEvents?.() ?? []
+          const isNewSession = !events.some(event => (event as { type?: unknown })?.type === 'turn/end')
+          if (isNewSession) {
+            await preferences.update({
+              subagentDefaultModels: [...snapshot.allowedModels],
+              subagentDefaultAllowParentFork: snapshot.allowParentFork,
+            })
+            const forms = (ctx as unknown as { get?(name: string): unknown }).get?.('configForms') as {
+              get?(id: string): { set?(field: string, value: unknown): Promise<unknown> | unknown } | undefined
+            } | undefined
+            const form = forms?.get?.('subagent-model-selection-settings')
+            if (form?.set !== undefined) {
+              await form.set('enabled', snapshot.enabled)
+              await form.set('allowedModels', [...snapshot.allowedModels])
+              await form.set('defaultModel', snapshot.defaultModel)
+            } else if (hasRegister(ctx.settings)) {
+              const scope = ctx.settings.register(SUBAGENT_MODEL_SELECTION_NAMESPACE, z.object({
+                enabled: z.boolean().default(false),
+                allowedModels: z.array(z.object({ provider: z.string(), model: z.string() })).default([]),
+                defaultModel: z.union([z.object({ provider: z.string(), model: z.string() }), z.const(undefined)]).default(undefined),
+              }))
+              await scope.update({
+                enabled: snapshot.enabled,
+                allowedModels: [...snapshot.allowedModels],
+                defaultModel: snapshot.defaultModel,
+              })
+            }
+          }
+          return { ...snapshot, availableModels: readPolicyPreference()?.allowedModels ?? snapshot.allowedModels }
+        },
+      }),
+  }), 'dsh-chatgpt-subscription: session subagent model policy route')
+
   // Stop a reasoning stream that degenerates into repetition before it burns
   // the output budget, then let the turn resume on a fresh step. The guard
   // subscribes to the `llm/stream` waterfall, whose signature is identical on
@@ -1462,6 +1557,17 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => {
     const dispose = installCompactAfterTurn(ctx as unknown as CompactAfterTurnHost, {
       engine: () => compactionEngine,
+      pendingInput: (agent) => {
+        try {
+          const projections = ctx.get('sessionProjections') as { stateOf?(target: unknown, key: string): unknown } | undefined
+          const inbox = projections?.stateOf?.(agent.session, 'inbox')
+          if (!inbox || typeof inbox !== 'object') return false
+          const nextStep = (inbox as { nextStep?: unknown }).nextStep
+          const nextTurn = (inbox as { nextTurn?: unknown }).nextTurn
+          return (Array.isArray(nextStep) && nextStep.length > 0) || (Array.isArray(nextTurn) && nextTurn.length > 0)
+        } catch { return false }
+      },
+      abortOnSystemInput: () => pluginConfig.compactAfterTurnAbortOnSystemInput?.get() !== false,
       autoCompact: async (agent) => {
         const sessionId = agent.session?.id
         const provider = resolveCompactAgentProvider(agent)
@@ -1522,6 +1628,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
     return dispose
   }, 'dsh-chatgpt-subscription: compact after turn')
+
+  ctx.effect(() => installTurnSettlement(ctx, {
+    enabled: () => pluginConfig.completionObservation?.get() !== false,
+    completionCheck: () => pluginConfig.completionCheck?.get() === true,
+    questionCheck: () => pluginConfig.completionQuestionCheck?.get() === true,
+    markersEnabled: () => pluginConfig.completionBlockerMarkers?.get() === true,
+    pendingWork: sessionId => cacheWaitPendingWork?.(sessionId) ?? false,
+    logger: ctx.logger,
+  }), 'dsh-chatgpt-subscription: turn settlement')
 
   // One read-only diagnostic probe, inert unless the deployment enables it.
   // It answers "what did the parent side do with the child's completion

@@ -20,6 +20,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { hasRegister } from '../../common/settings-compat.ts'
+import { appendSessionRecord, latestRecordData } from '../session-records.ts'
 
 /** DSH settings namespace owned by the Subagent settings card. */
 export const SUBAGENT_MODEL_SELECTION_NAMESPACE = 'subagent-model-selection'
@@ -136,7 +137,10 @@ export interface SubagentModelSelectionPreference {
 
 /** One durable Session record this module reads: its events and its lineage. */
 export interface PolicySession {
+  readonly id?: unknown
   eventAt?(seq: number): { type?: unknown; data?: unknown } | undefined
+  readonly events?: readonly unknown[]
+  snapshotEvents?(): readonly unknown[]
   readonly header?: {
     readonly origin?: unknown
     readonly parentSession?: unknown
@@ -163,6 +167,172 @@ export interface AuthorizationAgent {
    * route is read from here before the first request has a header to record it.
    */
   readonly model?: { current?(): { readonly provider?: unknown; readonly model?: unknown } | undefined }
+}
+
+/** 当前会话完整子代理策略；全局设置只在首次创建时参与。 */
+export interface SubagentSessionPolicySnapshot {
+  readonly version: 1
+  readonly enabled: boolean
+  readonly allowedModels: readonly AllowedModelRoute[]
+  readonly defaultModel?: AllowedModelRoute
+  readonly allowParentFork: boolean
+}
+
+export const SUBAGENT_SESSION_POLICY_RECORD = 'plugin:dsh-chatgpt-subscription/subagent-model-policy'
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface PluginRecordMap {
+    'plugin:dsh-chatgpt-subscription/subagent-model-policy': SubagentSessionPolicySnapshot
+  }
+}
+
+const sessionPolicySnapshots = new WeakMap<object, SubagentSessionPolicySnapshot>()
+const sessionPolicySnapshotsById = new Map<string, SubagentSessionPolicySnapshot>()
+const registeredSessionSnapshots = new Map<object, SubagentSessionPolicySnapshot>()
+
+function policySessionId(session: PolicySession): string | undefined {
+  const id = session.id ?? (session.header as { readonly id?: unknown } | undefined)?.id
+  return typeof id === 'string' && id.length > 0 ? id : undefined
+}
+
+function rootPolicySession(agent: AuthorizationAgent | undefined, sessions: SessionsResolver): PolicySession | undefined {
+  return resolveRootSessionAndMainRoute(agent, sessions).rootSession
+}
+
+function policyEventsOf(session: PolicySession): readonly unknown[] {
+  if (Array.isArray(session.events)) return session.events
+  try { return session.snapshotEvents?.() ?? [] } catch { return [] }
+}
+
+function validSessionPolicy(value: unknown): SubagentSessionPolicySnapshot | undefined {
+  const record = asRecord(value)
+  if (record?.['version'] !== 1 || typeof record['enabled'] !== 'boolean' || typeof record['allowParentFork'] !== 'boolean') return undefined
+  const allowedModels = parseAllowedRoutes({ allowedModels: record['allowedModels'] }) ?? []
+  const defaultRecord = asRecord(record['defaultModel'])
+  const defaultModel = routeOf(defaultRecord?.['provider'], defaultRecord?.['model'])
+  return {
+    version: 1,
+    enabled: record['enabled'],
+    allowedModels,
+    allowParentFork: record['allowParentFork'],
+    ...(defaultModel === undefined ? {} : { defaultModel }),
+  }
+}
+
+/** 读取根会话最新持久快照，并登记给原生运行时并集。 */
+export function sessionPolicySnapshotFor(
+  agent: AuthorizationAgent | undefined,
+  sessions: SessionsResolver,
+): SubagentSessionPolicySnapshot | undefined {
+  const root = rootPolicySession(agent, sessions)
+  if (root === undefined || typeof root !== 'object' || root === null) return undefined
+  const cached = sessionPolicySnapshots.get(root) ?? sessionPolicySnapshotsById.get(policySessionId(root) ?? '')
+  if (cached !== undefined) {
+    sessionPolicySnapshots.set(root, cached)
+    registeredSessionSnapshots.set(root, cached)
+    return cached
+  }
+  const snapshot = validSessionPolicy(latestRecordData(policyEventsOf(root), SUBAGENT_SESSION_POLICY_RECORD))
+  if (snapshot !== undefined) {
+    sessionPolicySnapshots.set(root, snapshot)
+    const id = policySessionId(root)
+    if (id !== undefined) sessionPolicySnapshotsById.set(id, snapshot)
+    registeredSessionSnapshots.set(root, snapshot)
+  }
+  return snapshot
+}
+
+/** 将已存在的快照映射回授权偏好；不再应用新的主模型覆盖。 */
+export function sessionPolicyPreferenceFor(
+  agent: AuthorizationAgent | undefined,
+  preference: SubagentModelSelectionPreference | undefined,
+  sessions: SessionsResolver,
+): SubagentModelSelectionPreference | undefined {
+  const snapshot = sessionPolicySnapshotFor(agent, sessions)
+  if (snapshot === undefined) return preference
+  return {
+    enabled: snapshot.enabled,
+    allowedModels: snapshot.allowedModels,
+    liveService: preference?.liveService,
+    ...(snapshot.defaultModel === undefined ? {} : { defaultModel: snapshot.defaultModel }),
+    defaultAllowParentFork: snapshot.allowParentFork,
+  }
+}
+
+/** 第一次授权时固化完整策略；原生执行前一定能读到。 */
+function ensureSessionPolicySnapshot(
+  agent: AuthorizationAgent | undefined,
+  sessions: SessionsResolver,
+  preference: SubagentModelSelectionPreference | undefined,
+  allowedModels: readonly AllowedModelRoute[],
+): void {
+  const root = rootPolicySession(agent, sessions)
+  if (root === undefined || typeof root !== 'object' || root === null || sessionPolicySnapshotFor(agent, sessions) !== undefined) return
+  const snapshot: SubagentSessionPolicySnapshot = {
+    version: 1,
+    enabled: preference?.enabled ?? true,
+    allowedModels: allowedModels.map(route => ({ ...route })),
+    allowParentFork: effectiveAllowParentFork(agent, preference, sessions, true),
+    ...(preference?.defaultModel === undefined ? {} : { defaultModel: { ...preference.defaultModel } }),
+  }
+  sessionPolicySnapshots.set(root, snapshot)
+  const id = policySessionId(root)
+  if (id !== undefined) sessionPolicySnapshotsById.set(id, snapshot)
+  registeredSessionSnapshots.set(root, snapshot)
+  appendSessionRecord(root, SUBAGENT_SESSION_POLICY_RECORD, snapshot)
+}
+
+/** 读取或首次创建当前根会话策略。 */
+export function readSubagentSessionPolicy(
+  agent: AuthorizationAgent | undefined,
+  sessions: SessionsResolver,
+  preference: SubagentModelSelectionPreference | undefined,
+): SubagentSessionPolicySnapshot | undefined {
+  effectiveAllowedRoutes(agent, preference, sessions, 'session', true)
+  return sessionPolicySnapshotFor(agent, sessions)
+}
+
+/** 校验并追加当前根会话的新策略，立即对后续授权生效。 */
+export function writeSubagentSessionPolicy(
+  agent: AuthorizationAgent | undefined,
+  sessions: SessionsResolver,
+  input: unknown,
+): SubagentSessionPolicySnapshot {
+  const root = rootPolicySession(agent, sessions)
+  if (root === undefined) throw new Error('Subagent model policy requires a root session.')
+  const record = asRecord(input)
+  if (record === undefined || typeof record['enabled'] !== 'boolean' || typeof record['allowParentFork'] !== 'boolean'
+    || !Array.isArray(record['allowedModels'])) throw new Error('Invalid subagent model policy.')
+  const allowedModels: AllowedModelRoute[] = []
+  for (const entry of record['allowedModels']) {
+    const item = asRecord(entry)
+    const route = routeOf(item?.['provider'], item?.['model'])
+    if (route === undefined) throw new Error('Invalid subagent model route.')
+    allowedModels.push(route)
+  }
+  const defaultRecord = asRecord(record['defaultModel'])
+  const defaultModel = routeOf(defaultRecord?.['provider'], defaultRecord?.['model'])
+  if (defaultRecord !== undefined && defaultModel === undefined) throw new Error('Invalid subagent default model.')
+  if (defaultModel !== undefined && !routesInclude(allowedModels, defaultModel.provider, defaultModel.model)) {
+    throw new Error('The subagent default model must be in the allowed route list.')
+  }
+  const snapshot: SubagentSessionPolicySnapshot = {
+    version: 1,
+    enabled: record['enabled'],
+    allowedModels,
+    allowParentFork: record['allowParentFork'],
+    ...(defaultModel === undefined ? {} : { defaultModel }),
+  }
+  sessionPolicySnapshots.set(root, snapshot)
+  const id = policySessionId(root)
+  if (id !== undefined) sessionPolicySnapshotsById.set(id, snapshot)
+  registeredSessionSnapshots.set(root, snapshot)
+  if (!appendSessionRecord(root, SUBAGENT_SESSION_POLICY_RECORD, snapshot)) {
+    sessionPolicySnapshots.delete(root)
+    registeredSessionSnapshots.delete(root)
+    throw new Error('Could not persist the subagent model policy.')
+  }
+  return snapshot
 }
 
 /** What the delegation tool received from the model. */
@@ -892,16 +1062,27 @@ export function effectiveAllowedRoutes(
   scope: AuthorizationScope = 'session',
   lockSnapshot = false,
 ): readonly AllowedModelRoute[] | undefined {
+  preference = sessionPolicyPreferenceFor(agent, preference, sessions)
   // An explicit "off" suspends plugin enforcement.
-  if (preference?.enabled === false) return undefined
+  if (preference?.enabled === false) {
+    ensureSessionPolicySnapshot(agent, sessions, preference, [])
+    return undefined
+  }
   const recorded = authorizedRoutesFor(agent, sessions)
+  // 旧子会话自己的 recorded policy 是迁移初值，优先于根会话随后创建的快照。
+  if (recorded !== undefined && isSubagentCaller(agent)) {
+    return mainModelRoutesFor(agent, sessions, preference, recorded, lockSnapshot, true)
+  }
   // DSH 0.2.3+ (PR #8604) no longer writes `subagent/model-selection-policy`
   // events into new Sessions; the live `ctx.subagentModelSelection` service is
   // authoritative for every Session without a legacy recorded policy.
   const liveAuthoritative = preference?.liveService === true ? preference.allowedModels : undefined
   const baseRoutes = recorded ?? liveAuthoritative ?? (scope === 'preference' ? preference?.allowedModels : undefined)
-  if (baseRoutes === undefined || baseRoutes.length === 0) return undefined
-  return mainModelRoutesFor(
+  if (baseRoutes === undefined || baseRoutes.length === 0) {
+    ensureSessionPolicySnapshot(agent, sessions, preference, [])
+    return undefined
+  }
+  const resolved = mainModelRoutesFor(
     agent,
     sessions,
     preference,
@@ -909,6 +1090,8 @@ export function effectiveAllowedRoutes(
     lockSnapshot,
     recorded !== undefined || liveAuthoritative !== undefined,
   )
+  ensureSessionPolicySnapshot(agent, sessions, preference, resolved)
+  return sessionPolicySnapshotFor(agent, sessions)?.allowedModels ?? resolved
 }
 
 /**
@@ -970,6 +1153,7 @@ export function effectiveAllowParentFork(
   sessions: SessionsResolver,
   lockSnapshot = false,
 ): boolean {
+  preference = sessionPolicyPreferenceFor(agent, preference, sessions)
   if (preference !== undefined && !preference.enabled) return true
   const inherited = inheritedRouteOf(agent)
   const { rootSession, mainRoute } = resolveRootSessionAndMainRoute(agent, sessions, inherited, lockSnapshot)
@@ -1557,8 +1741,17 @@ export function delegationDenialReason(
   // snapshot here is what stops the reason from advertising a list the next call
   // would not be judged against.
   const allowed = effectiveAllowedRoutes(agent, preference, sessions, scope, lockSnapshot)
-  if (allowed === undefined) return undefined
   const request = asRecord(args) ?? {}
+  if (allowed === undefined) {
+    const snapshotDefault = sessionPolicySnapshotFor(agent, sessions)?.defaultModel
+    const currentDefault = preference?.defaultModel
+    if (snapshotDefault !== undefined && request['provider'] === undefined && request['model'] === undefined
+      && request['reasoning_effort'] === undefined
+      && (currentDefault === undefined || !routesInclude([snapshotDefault], currentDefault.provider, currentDefault.model))) {
+      return missingRouteReason([snapshotDefault])
+    }
+    return undefined
+  }
   const requestedProvider = asString(request['provider'])
   const requestedModel = asString(request['model'])
   if (mode === 'inherit') {
@@ -1863,6 +2056,43 @@ export function routeParameterProbe(ctx: Context): RouteParameterProbe | undefin
  * @param config - Enforcement toggle and delegation tool names.
  * @returns the exact disposer that unregisters the guard and listeners.
  */
+/** 让原生委派看到已登记快照，同时由插件快照继续逐会话收紧。 */
+function installNativeRouteUnion(readModelSelection: () => unknown): { dispose: () => void; originalPreference: () => unknown } {
+  const service = readModelSelection()
+  if (!asRecord(service)) return { dispose: () => undefined, originalPreference: () => undefined }
+  const own = Object.getOwnPropertyDescriptor(service, 'allowedRoutes')
+  const prototype = Object.getPrototypeOf(service) as object | null
+  const holder = own !== undefined ? service : prototype
+  if (holder === null || holder === Object.prototype) return { dispose: () => undefined, originalPreference: () => undefined }
+  const descriptor = own ?? Object.getOwnPropertyDescriptor(holder, 'allowedRoutes')
+  const original = descriptor?.value
+  if (descriptor === undefined || typeof original !== 'function') return { dispose: () => undefined, originalPreference: () => undefined }
+  const wrapped = function (this: unknown) {
+    const base = original.call(this) as readonly AllowedModelRoute[] | undefined
+    if (registeredSessionSnapshots.size === 0) return base
+    const routes = [...base ?? []]
+    for (const snapshot of registeredSessionSnapshots.values()) {
+      if (snapshot.enabled) routes.push(...snapshot.allowedModels)
+      if (snapshot.defaultModel !== undefined) routes.push(snapshot.defaultModel)
+    }
+    const seen = new Set<string>()
+    return routes.filter(route => {
+      const key = route.provider + '\0' + route.model
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }
+  Object.defineProperty(holder, 'allowedRoutes', { ...descriptor, value: wrapped })
+  return {
+    dispose: () => { Object.defineProperty(holder, 'allowedRoutes', descriptor) },
+    originalPreference: () => ({
+      allowedRoutes: () => original.call(service),
+      defaultRoute: () => (service as { defaultRoute?: () => unknown }).defaultRoute?.(),
+    }),
+  }
+}
+
 export function installSubagentModelAuthorization(
   ctx: Context,
   sessions: SessionsResolver,
@@ -1887,9 +2117,10 @@ export function installSubagentModelAuthorization(
       return undefined
     }
   }
+  const nativeUnion = installNativeRouteUnion(readModelSelection)
   const authorize = createSubagentAuthorization({
     settings,
-    modelSelection: readModelSelection,
+    modelSelection: nativeUnion.originalPreference,
     sessions,
     toolNames,
     inheritToolNames,
@@ -1901,7 +2132,7 @@ export function installSubagentModelAuthorization(
   const currentPreference = (): SubagentModelSelectionPreference | undefined =>
     readSubagentRoutingPreference({
       settings,
-      modelSelection: readModelSelection,
+      modelSelection: nativeUnion.originalPreference,
       routingOverrides: config.routingOverrides,
     })
   const disposeGuard = ctx.tools.guard(exec => {
@@ -1964,9 +2195,10 @@ export function installSubagentModelAuthorization(
       const fork = allowed !== undefined && forkTool !== undefined
         ? { tool: forkTool, available: parentForkAvailable(exec.agent as AuthorizationAgent | undefined, pref, sessions, true) }
         : undefined
+      const sessionPref = sessionPolicyPreferenceFor(exec.agent as AuthorizationAgent | undefined, pref, sessions)
       const currentValue = decision.value !== undefined ? decision.value : result.value
       if (typeof currentValue === 'string') {
-        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, pref?.defaultModel, fork)
+        const enriched = enrichListSubagentModelsOutput(currentValue, allowed, sessionPref?.defaultModel, fork)
         if (enriched === currentValue) return decision
         return {
           kind: 'accept' as const,
@@ -1977,7 +2209,7 @@ export function installSubagentModelAuthorization(
       const currentContent = decision.content ?? result.content
       const firstBlock = Array.isArray(currentContent) ? currentContent[0] : undefined
       if (firstBlock?.type === 'text' && typeof firstBlock.text === 'string') {
-        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, pref?.defaultModel, fork)
+        const enriched = enrichListSubagentModelsOutput(firstBlock.text, allowed, sessionPref?.defaultModel, fork)
         if (enriched === firstBlock.text) return decision
         return {
           kind: 'accept' as const,
@@ -2005,12 +2237,14 @@ export function installSubagentModelAuthorization(
       const disabledForkTools = allowed !== undefined && !parentForkAvailable(agent, pref, sessions, true)
         ? DEFAULT_PARENT_FORK_TOOLS
         : []
+      const sessionPref = sessionPolicyPreferenceFor(agent, pref, sessions)
       return rewriteAuthorizedPromptAssembly(
-        assembled, allowed, toolNames, inheritToolNames, pref?.defaultModel, disabledForkTools)
+        assembled, allowed, toolNames, inheritToolNames, sessionPref?.defaultModel, disabledForkTools)
     },
   )
 
   return () => {
+    nativeUnion.dispose()
     disposeGuard()
     disposePostExecute?.()
     disposeAssemble?.()

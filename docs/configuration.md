@@ -61,6 +61,11 @@
     teamPolicyCacheGuard: true            # 摘除 Agent Teams team:policy 系统段并改为尾部投递（热生效）
     timelineCacheGuard: true              # 冻结 Timeline 规划段与任务工具描述，变更改为尾部投递（热生效）
     toolRunawayGuard: true                # 工具重复调用/同族报错/无变化轮询分级提醒；Kimi 保留强停（热生效）
+    completionObservation: true           # 收尾原因与统计观测（热生效）
+    completionCheck: false                # DS 有未完成待办时提醒继续或说明阻塞（热生效）
+    completionQuestionCheck: false        # 可逆范围内的询问式结尾检查（热生效）
+    completionBlockerMarkers: false       # DS 机器可读阻塞类别标记（热生效，建议新会话启用）
+    compactAfterTurnAbortOnSystemInput: true # 系统通知进入收件箱时也中止自动压缩（热生效）
     mediaTools: true                      # 注册 14 个图像/音频/视频工具（重载插件或重启后生效）
     cacheWarmup: true                     # 受控线路的大结果 ref:// 预览（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
@@ -94,6 +99,11 @@
 | `teamPolicyCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 把内置 Agent Teams 的 `team:policy` 段从 system prompt 摘掉，改为开关切换时以尾部用户消息投递一次，避免中途开团队协作刷掉整段前缀缓存 |
 | `timelineCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 冻结实验性 Timeline 插件的 `timeline:planning` 系统段与 `timeline_tasks` 工具描述，变更改为尾部用户消息投递一次；避免中途改显示语言/写作提示词时刷掉 Kimi/MiniMax 的整段前缀缓存。未安装 Timeline 时静默 |
 | `toolRunawayGuard` | `boolean` | `true` | **热生效（volatile）** | 各线路重复工具调用分级提醒；只有 Kimi 保留第 12 次强停，MiniMax 保留自己的官方失控规则 |
+| `completionObservation` | `boolean` | `true` | **热生效（volatile）** | 以 ignorable 插件记录保存 waiting/open-todos/asked/done、阻塞类别与提醒统计，不进入模型历史 |
+| `completionCheck` | `boolean` | `false` | **热生效（volatile）** | DS V4.1 Flash 有未完成待办时提醒继续或说明阻塞；每回合一次、同 GOAL 最多三次；开启时关闭 auto-continue 自治循环 |
+| `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 可逆范围内提醒直接执行或使用正式提问工具，高风险决定不提醒；开启时关闭 auto-continue 自治循环 |
+| `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许 DS 输出独立阻塞标记行，展示时移除并阻止主动提醒；建议新会话启用 |
+| `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频工具、MOSBRIDGE 生图/编辑与视频生成；`false` 时 14 个工具均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
@@ -102,6 +112,18 @@
 | `compactAfterTasksThreshold` | `number` | `0` | **热生效（volatile）** | 会话完成时的压缩阈值（token）：上下文不足该值就跳过压缩，0 表示不限制；同时约束子代理完成后的自动压缩。主对话是否等待全部任务完成，由三条线路各自的「全部任务完成后压缩」开关决定；该开关只改变本轮开关的执行时机，不单独触发压缩 |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
+
+#### 子代理模型会话快照
+
+设置页的子代理默认模型、可选列表和 fork 开关只作为新会话默认值。第一次授权时会把整套有效策略写入会话的 ignorable 插件记录，重启后仍不变；旧 `subagent/model-selection-policy` 会迁移为初始快照。已有会话在模型菜单的「子代理模型」中单独修改，子会话继承根会话快照。只有尚未完成任何回合的新会话才同时回写全局默认值。
+
+DSH 原生全局列表只在运行时与已登记快照取并集，插件仍按各会话快照收紧权限，不修改用户全局配置。快照默认路由与原生默认不同且调用未指定路由时，会收到一次明确的显式路由纠正，模型带上该路由重试即可。
+
+#### 收尾观测与自动压缩延后
+
+`completionObservation` 默认开启，只记录结构化事实，不分析最终答复来推断任务完成度。完成度检查和询问式结尾检查默认关闭；等待子代理/后台作业、已有正式提问或声明阻塞时不会干预。阻塞标记支持 `credential`、`user-decision`、`destructive-confirm`、`safety`、`external-env`、`tool-failure`。
+
+手动或自动回合后压缩在收件箱有待处理输入时延后；运行中收到用户 steer/followup 会中止并保留待执行状态。系统通知默认同样中止，可用 `compactAfterTurnAbortOnSystemInput` 关闭。宿主上下文压力或 `context-overflow` 压缩不在此范围内。
 
 #### 顾问（Advisor）
 

@@ -56,6 +56,7 @@ interface SessionEventLike {
 interface AgentLike {
   readonly id?: unknown
   readonly session?: {
+    readonly header?: { readonly parentSession?: unknown }
     readonly events?: readonly SessionEventLike[]
     snapshotEvents?(): readonly SessionEventLike[]
   }
@@ -334,7 +335,10 @@ export function installOpenModelStateAnchor(
       else if (typeof session.snapshotEvents === 'function') {
         try { events = session.snapshotEvents() } catch { events = undefined }
       }
-      if (events !== undefined) recoverGoalFromEvents(state.goals, events, currentTurn)
+      if (events !== undefined) {
+        const parentSession = isRecord(session.header) ? session.header['parentSession'] : undefined
+        recoverGoalFromEvents(state.goals, events, currentTurn, { allowAgent: typeof parentSession === 'string' && parentSession.length > 0 })
+      }
     }
 
     const stepInterval = Math.max(1, options.stepIntervalOverride ?? profile.anchorStepInterval)

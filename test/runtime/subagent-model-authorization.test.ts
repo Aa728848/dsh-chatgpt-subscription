@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Session } from '@deepseek-ai/dsh-session'
 import type { ToolGuard } from '@deepseek-ai/dsh-tools'
 import {
   type AllowedModelRoute,
@@ -32,6 +33,10 @@ import {
   rewriteAuthorizedPromptAssembly,
   rewriteAuthorizedToolDescriptions,
   routeParameterProbe,
+  readSubagentSessionPolicy,
+  writeSubagentSessionPolicy,
+  sessionPolicySnapshotFor,
+  SUBAGENT_SESSION_POLICY_RECORD,
   subagentModelSelectionPreference,
   unauthorizedRouteReason,
   validateAuthorizationScope,
@@ -199,7 +204,8 @@ describe('subagent model authorization', () => {
     // `subagent_fork` is not an explicit-route tool, so a plain name list still
     // leaves it alone; inherit mode is configured separately.
     expect(delegationDenialReason(agent, 'subagent_fork', {}, PREFERENCE, NO_SESSIONS)).toBeUndefined()
-    expect(delegationDenialReason(agent, 'subagent', {}, { enabled: false, allowedModels: [SONNET] },
+    const disabledAgent = recordingAgent([SONNET], { provider: 'claude', model: 'claude-sonnet-4-6' })
+    expect(delegationDenialReason(disabledAgent, 'subagent', {}, { enabled: false, allowedModels: [SONNET] },
       NO_SESSIONS)).toBeUndefined()
   })
 
@@ -850,7 +856,7 @@ describe('per-main-model subagent routing', () => {
     expect(effectiveAllowedRoutes({ session: session([]) }, BY_MAIN, NO_SESSIONS)).toBeUndefined()
     expect(effectiveAllowedRoutes({ session: session([]) }, BY_MAIN, NO_SESSIONS, 'preference')).toEqual([MINIMAX])
     // An explicit "off" still suspends enforcement everywhere.
-    expect(effectiveAllowedRoutes({ session: codexRoot }, { ...BY_MAIN, enabled: false }, NO_SESSIONS)).toBeUndefined()
+    expect(effectiveAllowedRoutes({ session: session([]) }, { ...BY_MAIN, enabled: false }, NO_SESSIONS)).toBeUndefined()
   })
 
   it('resolves the main model from the ROOT Session, never from the child', () => {
@@ -1280,3 +1286,69 @@ describe('路由约束写进工具描述', () => {
   })
 })
 
+describe('#165 会话级子代理模型快照', () => {
+  it('首次授权固化完整策略，后续全局变化不影响根会话与子会话', () => {
+    const rootAgent = recordingAgent([SONNET], { provider: 'claude', model: 'claude-sonnet-4-6' })
+    Object.assign(rootAgent.session!.header!, { id: 'root' })
+    const sessions: SessionsResolver = { get: id => id === 'root' ? rootAgent.session : undefined }
+    const initial: SubagentModelSelectionPreference = {
+      enabled: true, allowedModels: [SONNET], defaultModel: SONNET, defaultAllowParentFork: true,
+    }
+    expect(effectiveAllowedRoutes(rootAgent, initial, sessions, 'session', true)).toEqual([SONNET])
+    expect(sessionPolicySnapshotFor(rootAgent, sessions)).toMatchObject({
+      enabled: true, allowedModels: [SONNET], defaultModel: SONNET, allowParentFork: true,
+    })
+
+    const changed: SubagentModelSelectionPreference = {
+      enabled: true, allowedModels: [OPUS], defaultModel: OPUS, defaultAllowParentFork: false,
+    }
+    expect(effectiveAllowedRoutes(rootAgent, changed, sessions, 'session', true)).toEqual([SONNET])
+    expect(effectiveAllowParentFork(rootAgent, changed, sessions, true)).toBe(true)
+    expect(delegationDenialReason(rootAgent, 'subagent', {}, changed, sessions)).toContain('claude-sonnet-4-6')
+
+    const child: AuthorizationAgent = { session: { header: { origin: 'subagent', parentSession: 'root' } } }
+    expect(effectiveAllowedRoutes(child, changed, sessions, 'session', true)).toEqual([SONNET])
+    expect(effectiveAllowParentFork(child, changed, sessions, true)).toBe(true)
+
+    const restored: AuthorizationAgent = {
+      session: {
+        events: [{ type: SUBAGENT_SESSION_POLICY_RECORD, ignorable: true, data: sessionPolicySnapshotFor(rootAgent, sessions) }],
+      },
+    }
+    expect(sessionPolicySnapshotFor(restored, NO_SESSIONS)).toMatchObject({ allowedModels: [SONNET], defaultModel: SONNET })
+  })
+
+  it('真实 Session 追加新快照并立即生效，默认模型必须在列表内', () => {
+    const rootSession = Session.create('policy-write' as never)
+    const agent: AuthorizationAgent = { session: rootSession }
+    const written = writeSubagentSessionPolicy(agent, NO_SESSIONS, {
+      enabled: true, allowedModels: [SONNET], defaultModel: SONNET, allowParentFork: true,
+    })
+    expect(written).toMatchObject({ allowedModels: [SONNET], defaultModel: SONNET, allowParentFork: true })
+    expect(rootSession.snapshotEvents().at(-1)).toMatchObject({ type: SUBAGENT_SESSION_POLICY_RECORD, ignorable: true })
+    const updated = writeSubagentSessionPolicy(agent, NO_SESSIONS, {
+      enabled: true, allowedModels: [SONNET, OPUS], defaultModel: OPUS, allowParentFork: false,
+    })
+    expect(updated).toMatchObject({ defaultModel: OPUS, allowParentFork: false })
+    expect(sessionPolicySnapshotFor(agent, NO_SESSIONS)).toMatchObject({ defaultModel: OPUS, allowParentFork: false })
+    expect(() => writeSubagentSessionPolicy(agent, NO_SESSIONS, {
+      enabled: true, allowedModels: [SONNET], defaultModel: OPUS, allowParentFork: false,
+    })).toThrow('must be in the allowed route list')
+  })
+
+  it('原生并集包含快照并在卸载时恢复，插件仍按快照拒绝其他路线', () => {
+    const service = { allowedRoutes: () => [OPUS] }
+    const ctx = {
+      tools: { guard: () => () => undefined },
+      get: (name: string) => name === 'subagentModelSelection' ? service : undefined,
+    }
+    const dispose = installSubagentModelAuthorization(ctx as never, NO_SESSIONS)
+    const agent = recordingAgent([SONNET], { provider: 'claude', model: 'claude-sonnet-4-6' })
+    expect(effectiveAllowedRoutes(agent, { enabled: true, allowedModels: [SONNET], liveService: true }, NO_SESSIONS, 'session', true)).toEqual([SONNET])
+    expect(service.allowedRoutes()).toEqual(expect.arrayContaining([SONNET, OPUS]))
+    expect(delegationDenialReason(agent, 'subagent', { provider: OPUS.provider, model: OPUS.model },
+      { enabled: true, allowedModels: [OPUS], liveService: true }, NO_SESSIONS)).toContain('not on the Session allowlist')
+    dispose()
+    expect(service.allowedRoutes()).toEqual([OPUS])
+  })
+})

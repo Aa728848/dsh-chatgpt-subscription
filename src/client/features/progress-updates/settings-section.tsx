@@ -421,7 +421,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   )
 
   /** 写入被拒/失败时落在哪一行、说什么。 */
-  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
   const [reasoningSeedDetail, setReasoningSeedDetail] = useState(false)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
@@ -446,6 +446,11 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const dispatchExecutionGuard = value.dispatchExecutionGuard !== false
   // 缺键 = 开：所有线路获得提醒，只有 Kimi 的既有强停配置保持不变。
   const toolRunawayGuard = value.toolRunawayGuard !== false
+  const completionObservation = value.completionObservation !== false
+  const completionCheck = value.completionCheck === true
+  const completionQuestionCheck = value.completionQuestionCheck === true
+  const completionBlockerMarkers = value.completionBlockerMarkers === true
+  const compactAfterTurnAbortOnSystemInput = value.compactAfterTurnAbortOnSystemInput !== false
   // 缺键 = 开：与宿主注册期开关一致，老配置升级后不会意外失去媒体工具。
   const mediaTools = value.mediaTools !== false
   // 新字段缺键时回显旧开关，保证升级前已经打开的两个模型仍勾着；
@@ -538,7 +543,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
    * @param field - 字段名（本插件 Config 的根字段）。
    * @param next - 新值。
    */
-  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
+  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
@@ -995,6 +1000,66 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             disabled={!writable}
             onClick={() => { write('toolRunawayGuard', 'toolRunawayGuard', !toolRunawayGuard) }}
           />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-completion-observation"
+          brand="#487f9d"
+          mark={<DispatchGuardMark />}
+          name={translate('settingsCompletionObservationName')}
+          note={failure?.row === 'completionObservation' ? failure.text : translate('settingsCompletionObservationNote')}
+          danger={failure?.row === 'completionObservation'}
+          enabled={completionObservation}
+        >
+          <button type="button" role="switch" aria-checked={completionObservation} aria-label={translate('settingsCompletionObservationName')} className="dsh-progress-switch" data-dsh-part="settings-completion-observation-switch" disabled={!writable} onClick={() => { write('completionObservation', 'completionObservation', !completionObservation) }} />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-completion-check"
+          brand="#9a6b38"
+          mark={<DispatchGuardMark />}
+          name={translate('settingsCompletionCheckName')}
+          note={failure?.row === 'completionCheck' ? failure.text : translate('settingsCompletionCheckNote')}
+          danger={failure?.row === 'completionCheck'}
+          enabled={completionCheck}
+        >
+          <button type="button" role="switch" aria-checked={completionCheck} aria-label={translate('settingsCompletionCheckName')} className="dsh-progress-switch" data-dsh-part="settings-completion-check-switch" disabled={!writable} onClick={() => { write('completionCheck', 'completionCheck', !completionCheck) }} />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-completion-question-check"
+          brand="#7566a8"
+          mark={<DispatchGuardMark />}
+          name={translate('settingsCompletionQuestionCheckName')}
+          note={failure?.row === 'completionQuestionCheck' ? failure.text : translate('settingsCompletionQuestionCheckNote')}
+          danger={failure?.row === 'completionQuestionCheck'}
+          enabled={completionQuestionCheck}
+        >
+          <button type="button" role="switch" aria-checked={completionQuestionCheck} aria-label={translate('settingsCompletionQuestionCheckName')} className="dsh-progress-switch" data-dsh-part="settings-completion-question-check-switch" disabled={!writable} onClick={() => { write('completionQuestionCheck', 'completionQuestionCheck', !completionQuestionCheck) }} />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-completion-blocker-markers"
+          brand="#8b5d78"
+          mark={<DispatchGuardMark />}
+          name={translate('settingsCompletionBlockerMarkersName')}
+          note={failure?.row === 'completionBlockerMarkers' ? failure.text : translate('settingsCompletionBlockerMarkersNote')}
+          danger={failure?.row === 'completionBlockerMarkers'}
+          enabled={completionBlockerMarkers}
+        >
+          <button type="button" role="switch" aria-checked={completionBlockerMarkers} aria-label={translate('settingsCompletionBlockerMarkersName')} className="dsh-progress-switch" data-dsh-part="settings-completion-blocker-markers-switch" disabled={!writable} onClick={() => { write('completionBlockerMarkers', 'completionBlockerMarkers', !completionBlockerMarkers) }} />
+        </CardRow>
+
+        <CardRow
+          part="settings-row-compact-abort-system-input"
+          brand="#4f7f72"
+          mark={<DispatchGuardMark />}
+          name={translate('settingsCompactAbortSystemInputName')}
+          note={failure?.row === 'compactAfterTurnAbortOnSystemInput' ? failure.text : translate('settingsCompactAbortSystemInputNote')}
+          danger={failure?.row === 'compactAfterTurnAbortOnSystemInput'}
+          enabled={compactAfterTurnAbortOnSystemInput}
+        >
+          <button type="button" role="switch" aria-checked={compactAfterTurnAbortOnSystemInput} aria-label={translate('settingsCompactAbortSystemInputName')} className="dsh-progress-switch" data-dsh-part="settings-compact-abort-system-input-switch" disabled={!writable} onClick={() => { write('compactAfterTurnAbortOnSystemInput', 'compactAfterTurnAbortOnSystemInput', !compactAfterTurnAbortOnSystemInput) }} />
         </CardRow>
 
         <CardRow

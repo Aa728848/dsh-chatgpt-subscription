@@ -24,7 +24,7 @@ export type CompactAfterTurnPhase = 'off' | 'armed' | 'compacting'
 /** How the last one-shot compaction of a session ended. */
 export interface CompactAfterTurnOutcomeDto {
   /** `nothing`: the engine found no safe range worth compacting. */
-  readonly kind: 'compacted' | 'nothing' | 'failed'
+  readonly kind: 'compacted' | 'nothing' | 'failed' | 'deferred'
   /** Engine diagnostic of a failed attempt; never shown as the headline. */
   readonly detail?: string
   /** Epoch milliseconds the attempt settled. */

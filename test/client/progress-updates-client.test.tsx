@@ -432,7 +432,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
     // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(21)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(26)
   })
 
   it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {

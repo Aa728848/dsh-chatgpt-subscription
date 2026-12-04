@@ -94,6 +94,11 @@ export interface ProgressUpdatesSettingsValues {
   dispatchExecutionGuard?: boolean
   /** 工具失控治理开关（缺键 = 开）；非 Kimi 线路只提醒，不强停。 */
   toolRunawayGuard?: boolean
+  completionObservation?: boolean
+  completionCheck?: boolean
+  completionQuestionCheck?: boolean
+  completionBlockerMarkers?: boolean
+  compactAfterTurnAbortOnSystemInput?: boolean
   /**
    * 精简思考示范的具体供应商模型路线（缺键 = 旧开关兼容态）。
    *
@@ -144,6 +149,11 @@ export type ProgressUpdatesField =
   | 'planModePipeline'
   | 'dispatchExecutionGuard'
   | 'toolRunawayGuard'
+  | 'completionObservation'
+  | 'completionCheck'
+  | 'completionQuestionCheck'
+  | 'completionBlockerMarkers'
+  | 'compactAfterTurnAbortOnSystemInput'
   | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'teamPolicyCacheGuard'

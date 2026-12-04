@@ -266,6 +266,7 @@ export function recoverGoalFromEvents(
   ledger: GoalLedger,
   events: readonly { readonly type?: unknown; readonly data?: unknown }[],
   turn: number | undefined,
+  options: { readonly allowAgent?: boolean } = {},
 ): void {
   const updates: string[] = []
   for (let i = events.length - 1; i >= 0; i -= 1) {
@@ -282,7 +283,7 @@ export function recoverGoalFromEvents(
       updates.unshift(intake.text)
       continue
     }
-    if (intake.kind === 'instruction' || intake.kind === 'objective' || intake.kind === 'agent') {
+    if (intake.kind === 'instruction' || intake.kind === 'objective' || (intake.kind === 'agent' && options.allowAgent === true)) {
       let goal = compactGoalSummary(intake.text)
       for (const update of updates) goal = mergeGoalUpdate(goal, update)
       ledger.turns = [{ turn: turn ?? 0, goal, merged: updates.length > 0 }]

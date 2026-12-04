@@ -33,6 +33,7 @@ import { NS_CLAUDE_API } from '../providers/claude-api/locales.ts'
 import { NS_CHATGPT_API } from '../providers/chatgpt-api/locales.ts'
 import { NS_AWS_QUICK } from '../providers/aws-quick/locales.ts'
 import { NS_COMPACT_AFTER_TURN } from '../features/compact-after-turn/locales.ts'
+import { NS_SUBAGENT, en as subagentEn } from '../features/subagent/locales.ts'
 import { NS_SESSION_QUOTA } from '../features/session-quota/locales.ts'
 import { NS } from '../providers/codex-chatgpt/locales.ts'
 import { NS_MODEL_CHECKLIST } from '../common/model-checklist-labels.ts'
@@ -142,6 +143,12 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_CHATGPT_API, chatgptApi],
     [NS_AWS_QUICK, awsQuick],
     [NS_COMPACT_AFTER_TURN, compactAfterTurn],
+    [NS_SUBAGENT, {
+      ...subagentEn,
+      subagentDefaultModelHint: 'Использовать как модель по умолчанию только для новых сессий; существующие сессии изменяются в меню модели. Если исходное значение отличается, при пропуске маршрута потребуется один явный повторный выбор.',
+      subagentModelSelectionChoose: 'Агенты могут выбирать модель и уровень рассуждения субагента только из разрешённых ниже моделей. Это значения по умолчанию для новых сессий; существующие сессии изменяются в меню модели.',
+      subagentModelSelectionAllowedHint: 'Список по умолчанию только для новых сессий. Существующие сессии хранят независимые списки в меню модели.',
+    }],
     [NS_SESSION_QUOTA, sessionQuota],
     [NS_MODEL_CHECKLIST, modelChecklist],
     [NS_OPENCODE_GO, openCodeGo],
