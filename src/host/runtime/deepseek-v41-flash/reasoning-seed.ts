@@ -148,6 +148,8 @@ const UNSIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'
  * minimax-code（未签名 `thinking` 块）。其余线路即使目录里有 M4 也不放行。
  */
 const MINIMAX_M4_SEED_PROVIDERS: ReadonlySet<string> = new Set(['qoder', 'minimax-code'])
+/** MiniMax-M3.1-Flash 目前只在 MiniMax Code 上实测过示范回放。 */
+const MINIMAX_M3_1_SEED_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
 
 /**
  * 读取一条线路的示范承载方式。
@@ -420,6 +422,16 @@ export function isMinimaxM4SeedModel(model: unknown, provider?: unknown): boolea
   return matchOpenModelFamily(model, provider) === 'minimax-m4'
 }
 
+/** 一次请求是否运行在 MiniMax-M3.1-Flash 上（含旧 Preview 别名，不含 M3 或无后缀型号）。 */
+export function isMinimaxM31SeedModel(model: unknown): boolean {
+  if (typeof model !== 'string') return false
+  const id = model.trim().toLowerCase()
+  return id === 'minimax-m3.1-flash'
+    || id === 'minimax-m3.1-flash-preview'
+    || id === 'minimax-m3-1-flash'
+    || id === 'minimax-m3-1-flash-preview'
+}
+
 /**
  * 判断请求属于哪个可配置的示范模型。
  * @param model - 模型 id。
@@ -429,6 +441,7 @@ export function isMinimaxM4SeedModel(model: unknown, provider?: unknown): boolea
 export function reasoningSeedModelOf(model: unknown, provider?: unknown): ReasoningSeedModelId | undefined {
   if (isDeepSeekV41Flash(model, provider)) return 'deepseek-v41-flash'
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
+  if (isMinimaxM31SeedModel(model)) return 'minimax-m3.1'
   const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : undefined
   if (providerId === 'qoder' && typeof model === 'string' && /^glm-5\.4$/i.test(model.trim())) return 'glm-5.4'
   return undefined
@@ -458,6 +471,7 @@ export function reasoningSeedSupport(provider: unknown, model: unknown): Reasoni
   if (reasoningSeedCarriage(provider) === undefined) return undefined
   const providerId = (provider as string).trim().toLowerCase()
   if (family === 'minimax-m4' && !MINIMAX_M4_SEED_PROVIDERS.has(providerId)) return undefined
+  if (family === 'minimax-m3.1' && !MINIMAX_M3_1_SEED_PROVIDERS.has(providerId)) return undefined
   return family
 }
 

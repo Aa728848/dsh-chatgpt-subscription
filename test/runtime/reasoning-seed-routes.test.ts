@@ -31,7 +31,11 @@ describe('reasoning seed route catalog', () => {
         { id: 'Kimi-K3.1-Pro', name: 'Kimi K3.1 Pro' },
         { id: 'GLM-5.4', name: 'GLM 5.4' },
       ],
-      'minimax-code': [{ id: 'MiniMax-M4', name: 'MiniMax M4' }],
+      'minimax-code': [
+        { id: 'MiniMax-M4', name: 'MiniMax M4' },
+        { id: 'MiniMax-M3.1-Flash', name: 'MiniMax M3.1 Flash' },
+        { id: 'MiniMax-M3', name: 'MiniMax M3' },
+      ],
       'deepseek-account': [
         { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' },
         { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
@@ -46,6 +50,7 @@ describe('reasoning seed route catalog', () => {
       { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
       { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
+      { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M3.1-Flash', modelName: 'MiniMax M3.1 Flash', family: 'minimax-m3.1', legacyDefault: false },
       { provider: 'deepseek-account', providerName: 'deepseek-account', model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'deepseek-v4.1-flash-eco', modelName: 'DeepSeek V4.1 Flash Eco', family: 'deepseek-v41-flash', legacyDefault: true },
     ])

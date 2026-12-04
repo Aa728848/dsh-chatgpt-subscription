@@ -105,6 +105,16 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ provider: 'qoder', model: 'GLM-5.4' }), undefined, {
       targets: [{ provider: 'qoder', model: 'GLM-5.4' }],
     })).toBe(true)
+    expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }), undefined, {
+      targets: [{ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }],
+    })).toBe(true)
+    // M3 不是 M3.1；M3.1 也还没在 Qoder 上验证。
+    expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3' }), undefined, {
+      targets: [{ provider: 'minimax-code', model: 'MiniMax-M3' }],
+    })).toBe(false)
+    expect(shouldSeedRequest(request({ provider: 'qoder', model: 'MiniMax-M3.1-Flash' }), undefined, {
+      targets: [{ provider: 'qoder', model: 'MiniMax-M3.1-Flash' }],
+    })).toBe(false)
     for (const [provider, model] of [
       ['qoder', 'Qwen4-Max'], ['qoder', 'Step-5'], ['qoder', 'Kimi-K3.1-Pro'],
       ['deepseek-account', 'deepseek-v4-pro'],
@@ -332,6 +342,14 @@ describe('reasoning seed on real line serializers', () => {
     )
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
     expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
+  })
+
+  it('reaches MiniMax-M3.1-Flash on minimax-code as unsigned thinking blocks', () => {
+    const seeded = seededOptions('minimax-code', 'MiniMax-M3.1-Flash')
+    const scoped = buildMinimaxRequest(seeded, undefined, { authOwner: 'owner-hash', route: 'minimax-code' })
+    const thinkingTurns = (scoped.messages as Array<{ role: string; content: unknown[] }>).filter(message => message.role === 'assistant')
+    expect(thinkingTurns.map(message => message.content)).toEqual(SEED_REASONING.map(reasoning => [{ type: 'thinking', thinking: reasoning }]))
+    expect(JSON.stringify(thinkingTurns)).not.toContain('signature')
   })
 
   it('reaches minimax-code as unsigned thinking blocks, and stays text without a replay scope', () => {

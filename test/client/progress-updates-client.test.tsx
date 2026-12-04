@@ -140,6 +140,7 @@ const SEED_ROUTE_CATALOG: readonly ReasoningSeedRouteOption[] = [
   { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
   { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
   { provider: 'minimax-code', providerName: 'MiniMax Code', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
+  { provider: 'minimax-code', providerName: 'MiniMax Code', model: 'MiniMax-M3.1-Flash', modelName: 'MiniMax M3.1 Flash', family: 'minimax-m3.1', legacyDefault: false },
 ]
 
 /**
@@ -508,11 +509,13 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     const qoderM4 = seedRouteButton('qoder', 'MiniMax-M4')
     const qoderGlm = seedRouteButton('qoder', 'GLM-5.4')
     const minimaxM4 = seedRouteButton('minimax-code', 'MiniMax-M4')
+    const minimaxM31 = seedRouteButton('minimax-code', 'MiniMax-M3.1-Flash')
     expect(deepseek.getAttribute('aria-checked')).toBe('true')
     expect(qoderDeepseek.getAttribute('aria-checked')).toBe('true')
     expect(qoderM4.getAttribute('aria-checked')).toBe('true')
     expect(qoderGlm.getAttribute('aria-checked')).toBe('false')
     expect(minimaxM4.getAttribute('aria-checked')).toBe('true')
+    expect(minimaxM31.getAttribute('aria-checked')).toBe('false')
 
     await act(async () => { deepseek.click() })
     expect(form.writes).toContainEqual(['reasoningSeedTargets', [
