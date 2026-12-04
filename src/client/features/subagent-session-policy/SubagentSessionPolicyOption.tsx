@@ -25,7 +25,7 @@ export const subagentSessionPolicyApi: SubagentSessionPolicyApi = {
 }
 
 /** The model catalog seat the composer hands every model menu: groups of display names. */
-interface CatalogModel { readonly id: string; readonly name: string }
+interface CatalogModel { readonly id: string; readonly name: string; readonly description?: string }
 interface CatalogGroup { readonly id: string; readonly name: string; readonly models: readonly CatalogModel[] }
 interface CatalogStore {
   subscribe(listener: () => void): () => void
@@ -200,13 +200,22 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
           </button>
           {groups.map(group => <section key={group.id} className="dsh-claude-model-group-section">
             <div className="dsh-claude-model-rule dshadv-group"><span className="dsh-claude-model-rule-name">{group.name}</span></div>
-            {group.models.map(model => {
-              const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
-              return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={`${group.name}: ${model.name}`} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
-                <span className="dsh-claude-model-name dshadv-choice-label">{model.name}</span>
-                {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
-              </button>
-            })}
+            <div className="dsh-claude-model-group-models">
+              {group.models.map(model => {
+                const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
+                return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={`${group.name}: ${model.name}`} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option dsh-claude-model-described" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
+                  <span className="dshadv-model-copy dsh-claude-model-copy">
+                    <span className="dshadv-model-line dsh-claude-model-line">
+                      <span className="dshadv-model-name dsh-claude-model-name">
+                        <span className="dsh-claude-model-combine"><span className="dsh-claude-model-combine-alt">{model.name}</span></span>
+                      </span>
+                    </span>
+                    {model.description !== undefined && <span className="dshadv-model-desc dsh-claude-model-desc">{model.description}</span>}
+                  </span>
+                  {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+                </button>
+              })}
+            </div>
           </section>)}
         </div>
       </div>
@@ -224,16 +233,16 @@ function catalogGroups(
   snapshot: { readonly groups: readonly CatalogGroup[] },
   policy: SubagentSessionPolicyDto,
   authorized: (provider: string, model: string) => boolean,
-): { id: string; name: string; models: { id: string; name: string }[] }[] {
+): { id: string; name: string; models: { id: string; name: string; description?: string }[] }[] {
   if (snapshot.groups.length > 0) {
     return snapshot.groups.map(group => ({
       id: group.id,
       name: group.name,
-      models: group.models.filter(model => authorized(group.id, model.id)).map(model => ({ id: model.id, name: model.name })),
+      models: group.models.filter(model => authorized(group.id, model.id)).map(model => ({ id: model.id, name: model.name, description: model.description })),
     }))
   }
   // A Host with no session catalog still lists the authorized ids, ungrouped.
-  const groups: { id: string; name: string; models: { id: string; name: string }[] }[] = []
+  const groups: { id: string; name: string; models: { id: string; name: string; description?: string }[] }[] = []
   for (const route of policy.allowedModels) {
     const group = groups.find(item => item.id === route.provider)
     if (group === undefined) groups.push({ id: route.provider, name: route.provider, models: [{ id: route.model, name: route.model }] })

@@ -428,12 +428,22 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
     <div className="dshadv-list dsh-claude-model-sub-body">
       {visibleGroups.map((group: ProviderGroup) => <section key={group.id} className="dsh-claude-model-group-section">
         <div className="dsh-claude-model-rule dshadv-group"><span className="dsh-claude-model-rule-name">{group.name}</span></div>
-        {group.models.map((model: CatalogModel) => {
-          const checked = selection?.provider === group.id && selection?.model === model.id
-          return <button key={model.id} type="button" role="menuitemradio" aria-label={`${group.name}: ${model.name}`} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
-            <span className="dsh-claude-model-name dshadv-choice-label">{model.name}</span>{checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
-          </button>
-        })}
+        <div className="dsh-claude-model-group-models">
+          {group.models.map((model: CatalogModel) => {
+            const checked = selection?.provider === group.id && selection?.model === model.id
+            return <button key={model.id} type="button" role="menuitemradio" aria-label={`${group.name}: ${model.name}`} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option dsh-claude-model-described" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
+              <span className="dshadv-model-copy dsh-claude-model-copy">
+                <span className="dshadv-model-line dsh-claude-model-line">
+                  <span className="dshadv-model-name dsh-claude-model-name">
+                    <span className="dsh-claude-model-combine"><span className="dsh-claude-model-combine-alt">{model.name}</span></span>
+                  </span>
+                </span>
+                {model.description !== undefined && <span className="dshadv-model-desc dsh-claude-model-desc">{model.description}</span>}
+              </span>
+              {checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+            </button>
+          })}
+        </div>
       </section>)}
     </div>
 

@@ -14,6 +14,12 @@ const CSS = `
 .dshsmp-group-start{border-left:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.24));margin-left:2px;padding-left:10px}
 .dshsmp-trigger-label{color:var(--dsw-alias-label-secondary,#b8b8b8);flex:none}
 .dshsmp-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Rows and headings are the skin's when it is mounted; these only dress the
+   native composer, so both postures read at their own size and rhythm. */
+body:not([data-dsh-claude-style]) .dshsmp-model-copy{display:grid;gap:1px;min-width:0}
+body:not([data-dsh-claude-style]) .dshsmp-model-line{align-items:baseline;display:flex;gap:4px;min-width:0}
+body:not([data-dsh-claude-style]) .dshsmp-model-name{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body:not([data-dsh-claude-style]) .dshsmp-model-desc{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:1.4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dshsmp-foot{border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18));display:grid;flex:none;font-size:13px;gap:6px;padding:8px 12px}
 .dshsmp-row{align-items:center;display:flex;gap:8px;justify-content:space-between}
 .dshsmp-hint{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:1.5;margin:0}
