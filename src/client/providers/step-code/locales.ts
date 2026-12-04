@@ -1,6 +1,7 @@
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 import type {
   StepCodeAdoptResultDto,
+  StepCodeCampaignState,
   StepCodeProfile,
   StepCodeQuotaCredentialStatusDto,
   StepCodeQuotaSnapshotDto,
@@ -156,6 +157,36 @@ export const zh = {
   quotaBucketRemaining: '剩余',
   quotaBucketExpires: '失效时间',
   quotaBucketResets: '重置时间',
+  quotaResetCards: '可用重置卡',
+  quotaResetCardsValue: '{count} 张',
+  quotaResetCardsNote: '仅展示数量，不会自动使用。',
+
+  campaignSection: '额度活动',
+  campaignDesc: '自动检查官方额度活动，仅在唯一可领取时提交一次。',
+  campaignScope: '只使用上方开发者中心额度凭据，不遍历 Step Code 号池。',
+  campaignAutoClaim: '自动领取额度包',
+  campaignAutoClaimHint: '关闭时不会查询或领取活动。',
+  campaignAutoClaimOnHint: '开启后每 5 分钟检查一次；结果不确定时不会重发。',
+  campaignCheck: '检查活动',
+  campaignChecking: '检查中...',
+  campaignCheckedAt: '最近检查',
+  campaignLastAttemptAt: '最近提交',
+  campaignRetryAfter: '请在 {seconds} 秒后重试',
+  campaignVerify: '去认证',
+  campaignError: '活动状态',
+  campaignStateDisabled: '自动领取已关闭',
+  campaignStateIdle: '当前没有额度活动',
+  campaignStateClaimable: '有可领取的额度包',
+  campaignStateNotOpen: '本批尚未开始',
+  campaignStateSoldOut: '本批额度已领完',
+  campaignStateClaimed: '已领取，正在核对发放记录',
+  campaignStateVerificationRequired: '需要先完成实名认证',
+  campaignStateRateLimited: '操作过于频繁',
+  campaignStateGranting: '领取已确认，额度正在发放',
+  campaignStateGranted: '领取成功，额度已发放',
+  campaignStateUncertain: '领取结果未确认，不会自动重发',
+  campaignStateFailed: '本次领取未完成',
+  campaignStateUnavailable: '暂时无法读取活动状态',
 
   quotaCredentialSection: '额度凭据（开发者中心）',
   quotaCredentialSource: '凭据来源',
@@ -340,6 +371,36 @@ export const en: Record<keyof typeof zh, string> = {
   quotaBucketRemaining: 'Remaining',
   quotaBucketExpires: 'Expires',
   quotaBucketResets: 'Resets',
+  quotaResetCards: 'Reset cards available',
+  quotaResetCardsValue: '{count}',
+  quotaResetCardsNote: 'The count is display-only; cards are never used automatically.',
+
+  campaignSection: 'Credit campaigns',
+  campaignDesc: 'Checks official credit campaigns and submits once only when exactly one is claimable.',
+  campaignScope: 'Uses only the developer-center quota credential above; it never walks the Step Code account pool.',
+  campaignAutoClaim: 'Claim credit packs automatically',
+  campaignAutoClaimHint: 'While off, no campaign is queried or claimed.',
+  campaignAutoClaimOnHint: 'Checks every 5 minutes; an uncertain result is never resubmitted.',
+  campaignCheck: 'Check campaigns',
+  campaignChecking: 'Checking...',
+  campaignCheckedAt: 'Last checked',
+  campaignLastAttemptAt: 'Last submitted',
+  campaignRetryAfter: 'Try again in {seconds} seconds',
+  campaignVerify: 'Verify identity',
+  campaignError: 'Campaign status',
+  campaignStateDisabled: 'Automatic claiming is off',
+  campaignStateIdle: 'No credit campaign is available',
+  campaignStateClaimable: 'A credit pack is claimable',
+  campaignStateNotOpen: 'This batch is not open yet',
+  campaignStateSoldOut: 'This batch is sold out',
+  campaignStateClaimed: 'Claimed; checking the grant record',
+  campaignStateVerificationRequired: 'Identity verification is required first',
+  campaignStateRateLimited: 'Too many attempts',
+  campaignStateGranting: 'Claim confirmed; credits are being issued',
+  campaignStateGranted: 'Claimed and credits were issued',
+  campaignStateUncertain: 'The claim result is uncertain and will not be resubmitted',
+  campaignStateFailed: 'The claim did not complete',
+  campaignStateUnavailable: 'Campaign status is temporarily unavailable',
 
   quotaCredentialSection: 'Quota credential (developer center)',
   quotaCredentialSource: 'Source',
@@ -398,6 +459,29 @@ export const dictionaries = {
 }
 
 export type StepCodeLocaleKey = keyof typeof zh
+
+const CAMPAIGN_STATE_KEYS: Record<StepCodeCampaignState, StepCodeLocaleKey> = {
+  disabled: 'campaignStateDisabled',
+  idle: 'campaignStateIdle',
+  claimable: 'campaignStateClaimable',
+  not_open: 'campaignStateNotOpen',
+  sold_out: 'campaignStateSoldOut',
+  claimed: 'campaignStateClaimed',
+  verification_required: 'campaignStateVerificationRequired',
+  rate_limited: 'campaignStateRateLimited',
+  granting: 'campaignStateGranting',
+  granted: 'campaignStateGranted',
+  uncertain: 'campaignStateUncertain',
+  failed: 'campaignStateFailed',
+  unavailable: 'campaignStateUnavailable',
+}
+
+export function campaignStateText(
+  state: StepCodeCampaignState,
+  dictionary: Record<StepCodeLocaleKey, string>,
+): string {
+  return dictionary[CAMPAIGN_STATE_KEYS[state]]
+}
 
 /**
  * 把本命名空间登记进框架的 LocaleNamespaceMap。

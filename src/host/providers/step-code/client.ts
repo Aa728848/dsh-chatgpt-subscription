@@ -4,6 +4,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { quotaResetMs } from '../../common/account-quota.ts'
+import { stepCampaignRequestHeaders } from './campaign.ts'
 import {
   catalogSnapshotName,
   rehydrateCatalogCache,
@@ -19,6 +20,7 @@ import {
 } from '../../../shared/step-code-contracts.ts'
 import {
   CATALOG_CACHE_TTL_MS,
+  CAMPAIGN_TIMEOUT_MS,
   CHAT_COMPLETIONS_PATH,
   DISCOVERY_TIMEOUT_MS,
   MODEL_DETAIL_BASE_PATH,
@@ -33,6 +35,7 @@ import {
   QUOTA_HEADERS,
   QUOTA_LEGACY_FIELDS,
   QUOTA_PATHS,
+  RESET_CARD_PATHS,
   USABLE_MODEL_TYPES,
   USER_AGENT,
   apiBaseForProfile,
@@ -946,6 +949,18 @@ export interface StepCodeQuotaParseContext {
   readonly sources: readonly string[]
   /** 本次读取时刻；缺省用现在。 */
   readonly fetchedAt?: number
+  /** 重置卡数量；未读到时为 null，调用方省略也按 null 处理。 */
+  readonly resetCards?: number | null
+}
+
+/**
+ * 解析重置卡列表，只返回数量。
+ *
+ * `cards` 不是数组时返回 null：未知不是零张，而本线路也永远不会据此调用使用接口。
+ */
+export function parseStepResetCards(payload: unknown): number | null {
+  const body = unwrapQuotaEnvelope(payload)
+  return body !== undefined && Array.isArray(body.cards) ? body.cards.length : null
 }
 
 /** 一个老式窗口：left_rate 缺失时直接不给（null 不是 0%）。 */
@@ -1047,6 +1062,7 @@ export function parseStepQuotaSnapshot(
     fetchedAt: context.fetchedAt ?? Date.now(),
     sources: [...context.sources],
     region: context.region,
+    resetCards: context.resetCards ?? null,
   }
 }
 
@@ -1127,10 +1143,34 @@ export async function readStepQuota(
   if (payloads.length === 0) {
     return { ok: false, error: PROVIDER_NAME + ' 额度读取失败：' + lastError }
   }
+  let resetCards: number | null = null
+  try {
+    const response = await fetchFn(authBase + RESET_CARD_PATHS.list, {
+      method: 'POST',
+      redirect: 'error',
+      credentials: 'omit',
+      headers: stepCampaignRequestHeaders(quotaCredential),
+      body: '{}',
+      signal: timeoutSignal(options.signal, CAMPAIGN_TIMEOUT_MS),
+    })
+    if (response.ok) {
+      sources.push(RESET_CARD_PATHS.list)
+      const text = await response.text().catch(() => '')
+      try {
+        resetCards = parseStepResetCards(JSON.parse(text) as unknown)
+      } catch {
+        resetCards = null
+      }
+    }
+  } catch {
+    // 重置卡只是展示信息；失败必须回落 null，不能影响额度快照。
+    resetCards = null
+  }
   const snapshot = parseStepQuotaSnapshot(mergeStepQuotaPayloads(...payloads), {
     region: stepCodeRegionOf(profile),
     sources,
     fetchedAt: Date.now(),
+    resetCards,
   })
   return { ok: true, snapshot }
 }

@@ -348,6 +348,64 @@ export const QUOTA_PATHS = {
   planStatus: '/api/step.openapi.devcenter.Dashboard/GetStepPlanStatus',
 } as const
 
+/** 重置卡的只读列表接口；本线路没有、也不会增加使用或兑换接口。 */
+export const RESET_CARD_PATHS = {
+  list: '/api/step.openapi.devcenter.Dashboard/ListStepPlanResetCards',
+} as const
+
+/**
+ * 额度活动接口。
+ *
+ * 来源：StepCode Desktop 1.0.2 安装包内 `@step-harness/web/dist/server.js`
+ * （SHA256 `e630e85c…36c8`）的 `fetchStepCreditCampaigns` /
+ * `claimStepCreditCampaign` / `fetchStepCreditGrants`。
+ */
+export const CAMPAIGN_PATHS = {
+  list: '/api/step.openapi.devcenter.Dashboard/GetCreditCampaigns',
+  claim: '/api/step.openapi.devcenter.Dashboard/ClaimCreditCampaign',
+  grants: '/api/step.openapi.devcenter.Dashboard/ListMyCreditGrants',
+} as const
+
+/** 活动 envelope 的两个已知状态（同一 server.js 的 `envelope` 与客户端 `EO`）。 */
+export const CAMPAIGN_ENVELOPE_STATUS = { ok: 1, rateLimit: 5 } as const
+
+/** 活动类型、状态、页面类型、等待原因与发放状态（官方客户端 bundle 的常量表）。 */
+export const CAMPAIGN_ACTIVITY = {
+  credit: 1,
+  state: { claimable: 1, soldOutWait: 2, claimed: 3, notVerified: 4 },
+  pageType: { claim: 1, claimed: 2 },
+  waitReason: { notOpen: 2 },
+  grantStatus: { granted: 2 },
+} as const
+
+/** claim page template id 的官方本地路由形状：`cpt_` 加 1-120 个字母数字、下划线或连字符。 */
+export const CAMPAIGN_PAGE_TEMPLATE_ID_PATTERN = /^cpt_[\w-]{1,120}$/
+
+/**
+ * 官方桌面身份头。
+ *
+ * 用户明确授权本插件以桌面产品身份访问活动接口；版本逐字取自已核验的
+ * StepCode Desktop 1.0.2，device id 仍使用额度凭据已有的真实 Oasis device id。
+ */
+export const CAMPAIGN_CLIENT = {
+  name: 'stepcode-desktop',
+  version: '1.0.2',
+  headers: {
+    name: 'x-step-client',
+    version: 'x-step-client-version',
+    deviceId: 'x-step-device-id',
+  },
+} as const
+
+/** 自动调度间隔：5 分钟足以覆盖整点批次，同时避免把查询变成请求循环。 */
+export const CAMPAIGN_TICK_MS = 5 * 60 * 1000
+/** 单次活动请求超时，逐字沿用官方 `withDashboardContext` 的 12 秒。 */
+export const CAMPAIGN_TIMEOUT_MS = 12_000
+/** 单个活动每天最多自动提交 3 次；响应未知不计入，因为它本来就禁止重发。 */
+export const CAMPAIGN_MAX_DAILY_ATTEMPTS = 3
+/** 活动响应大小上限，防止异常上游把 host 内存当成下载缓冲区。 */
+export const CAMPAIGN_MAX_RESPONSE_BYTES = 1024 * 1024
+
 /**
  * 账号密码换 Oasis-Token 的三步。
  *

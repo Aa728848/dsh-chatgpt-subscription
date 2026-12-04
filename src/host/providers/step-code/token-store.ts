@@ -40,6 +40,7 @@ import {
 } from '../../common/context-window-overrides.ts'
 import type { StepCodeProfile, StepCodeReasoningEffort } from '../../../shared/step-code-contracts.ts'
 import {
+  STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT,
   STEP_CODE_CACHE_REQUEST_PARAMS_DEFAULT,
   STEP_CODE_REASONING_EFFORTS,
   isStepCodeReasoningEffort,
@@ -496,6 +497,8 @@ export interface StepCodeModelSettings {
   selectedAccountId: string | null
   /** 请求侧是否发送缓存参数（默认 false，见共享契约的缓存一节）。 */
   cacheRequestParams: boolean
+  /** 是否自动领取额度活动包；默认关闭。 */
+  autoClaimCampaigns: boolean
 }
 
 /** 一个设置补丁。 */
@@ -510,6 +513,7 @@ export interface StepCodeSettingsPatch {
   defaultReasoningEffort?: StepCodeReasoningEffort | null
   selectedAccountId?: string | null
   cacheRequestParams?: boolean
+  autoClaimCampaigns?: boolean
 }
 
 /**
@@ -542,6 +546,7 @@ export function defaultStepCodeModelSettings(): StepCodeModelSettings {
     defaultReasoningEffort: null,
     selectedAccountId: null,
     cacheRequestParams: STEP_CODE_CACHE_REQUEST_PARAMS_DEFAULT,
+    autoClaimCampaigns: STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT,
   }
 }
 
@@ -579,6 +584,8 @@ export function parseStepCodeModelSettings(value: unknown): StepCodeModelSetting
     selectedAccountId: asString(value.selectedAccountId) ?? null,
     // 同理：只有显式 true 才发缓存参数。
     cacheRequestParams: value.cacheRequestParams === true,
+    // 只有显式 true 才自动领取；旧文档缺字段时必须保持关闭。
+    autoClaimCampaigns: value.autoClaimCampaigns === true,
   }
 }
 
@@ -610,6 +617,9 @@ export function mergeStepCodeSettings(
     cacheRequestParams: patch.cacheRequestParams !== undefined
       ? patch.cacheRequestParams
       : current.cacheRequestParams === true,
+    autoClaimCampaigns: patch.autoClaimCampaigns !== undefined
+      ? patch.autoClaimCampaigns
+      : current.autoClaimCampaigns === true,
   }
 }
 
@@ -714,6 +724,7 @@ export function registerStepCodePreferenceStore(
       .default(null),
     selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
     cacheRequestParams: z.boolean().default(STEP_CODE_CACHE_REQUEST_PARAMS_DEFAULT),
+    autoClaimCampaigns: z.boolean().default(STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT),
   })) as SettingsScope<{
     enabled?: boolean
     enabledModelIds?: string[]
@@ -721,6 +732,7 @@ export function registerStepCodePreferenceStore(
     defaultReasoningEffort: StepCodeReasoningEffort | null
     selectedAccountId: string | null
     cacheRequestParams?: boolean
+    autoClaimCampaigns?: boolean
   }>
 
   const currentValue = (): StepCodeModelSettings => {
@@ -734,6 +746,7 @@ export function registerStepCodePreferenceStore(
         : null,
       selectedAccountId: value.selectedAccountId ?? null,
       cacheRequestParams: value.cacheRequestParams === true,
+      autoClaimCampaigns: value.autoClaimCampaigns === true,
     }
     // 空数组与缺省同义（不过滤），所以这里不制造一次「用户选了空集」的假象。
     if (Array.isArray(value.enabledModelIds) && value.enabledModelIds.length > 0) {
@@ -757,6 +770,7 @@ export function registerStepCodePreferenceStore(
         defaultReasoningEffort: normalized.defaultReasoningEffort,
         selectedAccountId: normalized.selectedAccountId,
         cacheRequestParams: normalized.cacheRequestParams === true,
+        autoClaimCampaigns: normalized.autoClaimCampaigns === true,
       })
       // 同时镜像进文件，这样下一次跑在没有 register 接缝的 harness 上时用户的选择还在。
       // 镜像是尽力而为的：刚刚成功落盘的是注册文档。

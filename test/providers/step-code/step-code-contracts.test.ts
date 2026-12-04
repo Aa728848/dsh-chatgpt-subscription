@@ -15,6 +15,7 @@ import {
   STEP_CODE_CACHE_READ_FIELD_ORDER,
   STEP_CODE_CACHE_REQUEST_PARAMS_DEFAULT,
   STEP_CODE_CACHE_WRITE_NOTE,
+  STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT,
   STEP_CODE_PRICING_STATUS,
   STEP_CODE_PROFILES,
   STEP_CODE_PROMPT_CACHE_KEY_MAX_LENGTH,
@@ -204,6 +205,18 @@ describe('缓存常量（官方对 Step 端点一个缓存参数都不发）', (
 
   it('官方单价表全为 0，因此用量卡片只剩 token 维度、不展示金额', () => {
     expect(STEP_CODE_PRICING_STATUS).toBe('undocumented-zero')
+  })
+})
+
+describe('额度活动与重置卡契约', () => {
+  it('自动领取出厂即关，旧设置缺字段时不会误领', () => {
+    expect(STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT).toBe(false)
+  })
+
+  it('重置卡数量区分未知与明确零张，且契约不出现使用动作', () => {
+    const source = readFileSync(new URL('../../../src/shared/step-code-contracts.ts', import.meta.url), 'utf8')
+    expect(source).toMatch(/resetCards: number \| null/)
+    expect(source).not.toMatch(/useResetCards|redeemResetCards|consumeResetCards/)
   })
 })
 

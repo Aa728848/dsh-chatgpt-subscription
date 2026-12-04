@@ -278,11 +278,15 @@
 - **能力与缓存**：
   - OpenAI Chat Completions 协议；模型目录**纯运行时实时发现**（随包目录为空），图片支持、思考档位梯子与上下文窗口均以实时目录字段为准；无真实输出上限声明时省略 `max_tokens`；
   - Step 服务端采用自动前缀缓存，设置卡仅展示读侧缓存命中统计，不伪造写侧计数或未公开单价。
+- **额度活动与重置卡**：
+  - 自动领取额度活动包默认关闭；开启后每 5 分钟查询一次，只在唯一可领取时提交，响应未知时持久化并停止重发；
+  - 活动只使用开发者中心额度凭据，不遍历 Step Code 号池；`POST /campaign/check` 永远只读；
+  - 重置卡只读取并展示数量，未知与明确零张分开，不提供自动使用或兑换。
 - **验证边界**：云端轮询登录、`Oasis-Token` 换取与额度接口、实时目录解析已完成实机验证；完整多轮模型对话与 `adopt` 异常分支由 mock 覆盖。
 
 ### 宿主路由（`/step-code/api`）
 
-`GET /status` · `POST /settings` · `POST /accounts` · `POST /login/start` · `GET /login/status` · `POST /login/cancel` · `POST /login/manual` · `POST /adopt` · `POST /connection/test` · `POST /quota` · `POST /catalog/refresh` · `POST /quota/credential`
+`GET /status` · `POST /settings` · `POST /accounts` · `POST /login/start` · `GET /login/status` · `POST /login/cancel` · `POST /login/manual` · `POST /adopt` · `POST /connection/test` · `POST /quota` · `POST /campaign/check` · `POST /catalog/refresh` · `POST /quota/credential`
 
 ---
 

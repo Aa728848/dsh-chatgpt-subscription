@@ -21,6 +21,7 @@ import {
   stepCodeRegionOf,
   type StepCodeAccountSummaryDto,
   type StepCodeAdoptResultDto,
+  type StepCodeCampaignStatusDto,
   type StepCodeConnectionDto,
   type StepCodeLoginFlowStatus,
   type StepCodeModelOption,
@@ -252,6 +253,8 @@ export interface StepCodeSectionView {
     cacheHitRatio: number | null
     /** 额度凭据的**状态**（有没有、从哪来），不是凭据本身。 */
     quotaCredential: StepCodeQuotaCredentialStatusDto | null
+    /** 额度活动的自动领取状态。 */
+    campaign: StepCodeCampaignStatusDto | null
   }
   actions: {
     setProfile(profile: StepCodeProfile): void
@@ -272,6 +275,8 @@ export interface StepCodeSectionView {
     updateContextDraft(modelId: string, draft: string): void
     setDefaultReasoningEffort(effort: StepCodeReasoningEffort | null): Promise<void>
     setCacheRequestParams(enabled: boolean): Promise<void>
+    setAutoClaimCampaigns(enabled: boolean): Promise<void>
+    checkCampaign(): Promise<void>
     refreshQuota(): Promise<void>
     refreshCatalog(): Promise<void>
     testConnection(): Promise<void>
@@ -594,6 +599,30 @@ export function useStepCodeSection({ onModelChange }: StepCodeSectionProps = {})
     }
   }
 
+  const setAutoClaimCampaigns = async (enabled: boolean): Promise<void> => {
+    try {
+      setBusy('campaign-setting')
+      setError(null)
+      setStatus(await post<StepCodeStatusDto>('/settings', { autoClaimCampaigns: enabled }))
+    } catch (cause) {
+      setError(messageOf(cause))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const checkCampaign = async (): Promise<void> => {
+    try {
+      setBusy('campaign-check')
+      setError(null)
+      setStatus(await post<StepCodeStatusDto>('/campaign/check', {}))
+    } catch (cause) {
+      setError(messageOf(cause))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const refreshQuota = async (): Promise<void> => {
     try {
       setBusy('quota')
@@ -706,6 +735,7 @@ export function useStepCodeSection({ onModelChange }: StepCodeSectionProps = {})
       cache,
       cacheHitRatio: cacheHitRatio(cache),
       quotaCredential: status?.quotaCredential ?? null,
+      campaign: status?.campaign ?? null,
     },
     actions: {
       setProfile,
@@ -728,6 +758,8 @@ export function useStepCodeSection({ onModelChange }: StepCodeSectionProps = {})
       },
       setDefaultReasoningEffort,
       setCacheRequestParams,
+      setAutoClaimCampaigns,
+      checkCampaign,
       refreshQuota,
       refreshCatalog,
       testConnection,

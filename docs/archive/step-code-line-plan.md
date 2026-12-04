@@ -1,5 +1,45 @@
 # Step Code（Step Plan 订阅）线路 · 实施计划
 
+## 2026-12-04 增量：额度活动自动领取与重置卡展示
+
+### 官方证据
+
+- 官方安装包：`https://static-openapi.stepfun.com/stepcode-desktop/latest/windows/StepCode.exe`
+- StepCode Desktop `1.0.2` 安装包 SHA256：`4e66dc4b73e7a2cd4d960fba88e0c20cf521de07867584341aa8e2c238f26638`
+- `@step-harness/web/dist/server.js` SHA256：`e630e85ccfe0e3bfff124170b3c1ddf88c6190b0d9ceeb1cbed534a5e92436c8`
+- 客户端 bundle SHA256：`422534ed6ae9c10c2bdef8c1301bc22400eeda70756c23c9d3331d12f2ab6f34`
+
+静态确认的 Dashboard 接口：
+
+- `GetCreditCampaigns`：查询活动，body `{}`
+- `ClaimCreditCampaign`：领取当前活动，body `{}`
+- `ListMyCreditGrants`：核对发放记录，body `{}`
+- `ListStepPlanResetCards`：只读重置卡列表，body `{}`
+
+官方请求使用 `Oasis-Token`、`Oasis-appID=10300`、`Oasis-Platform=web`、`Oasis-Webid`、
+`connect-protocol-version=1`，并带 `x-step-client=stepcode-desktop`、
+`x-step-client-version=1.0.2`、`x-step-device-id=<真实 Oasis device id>`。用户明确授权本插件
+使用桌面产品身份；实现不伪造心跳、不生成新设备 ID，也不读取官方桌面内部 secret。
+
+### 决策与状态机
+
+- 自动领取默认关闭；开启后每 5 分钟检查一次。
+- 只在唯一 `activityType=1`、状态 `claimable`、存在 claim page template、且没有其他
+  claimable/notVerified 竞争项时提交。
+- 提交前原子写入 `submitting`；崩溃、超时、网络失败、5xx 或不可读响应进入 `uncertain`，
+  后续只读 campaigns/grants，不重发。
+- 限流遵守 `retry_after`，单活动每天最多 3 次明确失败/限流提交。
+- `granted` 与 `granting` 分开；成功或发放中后刷新额度。
+- 重置卡只显示 `cards.length`；失败或形状未知为 `null`，明确空数组为 `0`；没有使用接口。
+- 状态文件 `~/.dsh/storages/step-code-campaign.json` 只保存凭据身份哈希与非机密结果。
+
+### 未实网验证
+
+- 当前机器没有 `step-code-quota-credential` 文件，因此没有调用活动查询、领取、发放记录或
+  重置卡列表接口。
+- 桌面身份头是否被上游接受、真实活动状态机、`retry_after` 的实际单位与重置卡响应形状
+  仍需用户配置额度凭据后以只读查询核对；本增量没有调用真实领取接口。
+
 > 状态：**规划完成，待逐波实施**。目标是把 StepFun 的 Step Plan 订阅接入本插件，成为第 9 条（现为第 10 条）订阅线路，功能与既有线路尽量一致。
 > 调研来源：官方 Step-Code 源码（本地克隆 `C:\\Users\\A\\Documents\\ChatGPT\\_ref-stepcode`，只读参照）、Step 开放平台公开文档、以及本仓库既有的 glm-coding-plan 线路（作为接缝模板）。
 > 铁律：**不干扰其它 9 条线路**；能用共用协议/共用内核的地方复用，不复制、不改既有线路的外部契约。

@@ -86,6 +86,7 @@ function windowedQuota(overrides: Partial<StepCodeQuotaSnapshotDto> = {}): StepC
     fetchedAt: Date.now(),
     sources: ['/api/user/quota'],
     region: 'cn',
+    resetCards: null,
     ...overrides,
   }
 }
@@ -104,6 +105,7 @@ function creditQuota(overrides: Partial<StepCodeQuotaSnapshotDto> = {}): StepCod
     fetchedAt: Date.now(),
     sources: ['/api/user/credit'],
     region: 'cn',
+    resetCards: null,
     ...overrides,
   }
 }
@@ -132,6 +134,14 @@ function status(overrides: Partial<StepCodeStatusDto> = {}): StepCodeStatusDto {
     activeAccountId: 'cn:primary',
     rotationStrategy: 'sequential',
     cacheRequestParams: false,
+    campaign: {
+      enabled: false,
+      state: 'disabled',
+      checkedAt: null,
+      lastAttemptAt: null,
+      retryAfterSeconds: null,
+      verifyUrl: null,
+    },
     serving: true,
     conflict: null,
     ...overrides,
@@ -327,5 +337,57 @@ describe('Step Code 设置卡片', () => {
     const quotaGroup = groupOf(node, zh.quotaSection)
     expect(quotaGroup.textContent).toContain(zh.quotaKindUnknown)
     expect(quotaGroup.querySelector('[role="progressbar"]')).toBeNull()
+  })
+
+  it('重置卡只展示明确读到的数量，零张与未知分开，且没有使用按钮', async () => {
+    const zero = await mountSection(status({ quota: windowedQuota({ resetCards: 0 }) }))
+    const zeroGroup = groupOf(zero.node, zh.quotaSection)
+    expect(zeroGroup.textContent).toContain(zh.quotaResetCards)
+    expect(zeroGroup.textContent).toContain(zh.quotaResetCardsValue.replace('{count}', '0'))
+    expect(zeroGroup.textContent).toContain(zh.quotaResetCardsNote)
+    expect([...zeroGroup.querySelectorAll('button')].some((button) => button.textContent === zh.quotaResetCards)).toBe(false)
+
+    await act(async () => root!.unmount())
+    root = null
+    container?.remove()
+    container = null
+
+    const unknown = await mountSection(status({ quota: windowedQuota({ resetCards: null }) }))
+    const unknownGroup = groupOf(unknown.node, zh.quotaSection)
+    expect(unknownGroup.textContent).not.toContain(zh.quotaResetCards)
+  })
+
+  it('额度活动默认关闭，状态与认证入口分开渲染', async () => {
+    const { node } = await mountSection(status({
+      campaign: {
+        enabled: false,
+        state: 'verification_required',
+        checkedAt: Date.now(),
+        lastAttemptAt: null,
+        retryAfterSeconds: null,
+        verifyUrl: 'https://platform.stepfun.com/security',
+      },
+    }))
+    const campaignGroup = groupOf(node, zh.campaignSection)
+    const toggle = campaignGroup.querySelector<HTMLInputElement>(`input[aria-label="${zh.campaignAutoClaim}"]`)
+    expect(toggle?.checked).toBe(false)
+    expect(campaignGroup.textContent).toContain(zh.campaignStateVerificationRequired)
+    expect(campaignGroup.querySelector<HTMLAnchorElement>(`a[href="https://platform.stepfun.com/security"]`)).not.toBeNull()
+    expect(campaignGroup.textContent).toContain(zh.campaignScope)
+  })
+
+  it('旧 host 缺活动与重置卡字段时保持关闭且不提供操作', async () => {
+    const legacy = status()
+    delete (legacy as Partial<StepCodeStatusDto>).campaign
+    const legacyQuota = windowedQuota()
+    delete (legacyQuota as Partial<StepCodeQuotaSnapshotDto>).resetCards
+    legacy.quota = legacyQuota
+
+    const { node } = await mountSection(legacy)
+    const campaignGroup = groupOf(node, zh.campaignSection)
+    const toggle = campaignGroup.querySelector<HTMLInputElement>(`input[aria-label="${zh.campaignAutoClaim}"]`)
+    expect(toggle?.checked).toBe(false)
+    expect(toggle?.disabled).toBe(true)
+    expect(groupOf(node, zh.quotaSection).textContent).not.toContain(zh.quotaResetCards)
   })
 })

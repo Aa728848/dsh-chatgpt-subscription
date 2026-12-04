@@ -18,6 +18,7 @@ import {
   type StepCodeAccountSummaryDto,
   type StepCodeAdoptResultDto,
   type StepCodeCacheStatsDto,
+  type StepCodeCampaignStatusDto,
   type StepCodeConnectionDto,
   type StepCodeLoginFlowStatus,
   type StepCodeProfile,
@@ -50,6 +51,7 @@ import {
   type StepCodeUpstreamCredential,
 } from './client.ts'
 import { catalogModelOptions, type StepCodeModelEntry } from './model-catalog.ts'
+import { StepCodeCampaignService } from './campaign.ts'
 import {
   beginStepCodeLogin,
   getStepCodeLoginStatus,
@@ -69,7 +71,13 @@ import {
   type StepCodeQuotaCredential as StoredQuotaCredential,
   type StepCodeSettingsPatch,
 } from './token-store.ts'
-import { DEFAULT_PROFILE, DISCOVERY_TIMEOUT_MS, PROVIDER_NAME, normalizeProfile } from './types.ts'
+import {
+  CAMPAIGN_TICK_MS,
+  DEFAULT_PROFILE,
+  DISCOVERY_TIMEOUT_MS,
+  PROVIDER_NAME,
+  normalizeProfile,
+} from './types.ts'
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -149,10 +157,16 @@ function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
 export interface StepCodeSettingsSource {
   status(): StepCodeModelSettings | Promise<StepCodeModelSettings>
   update(patch: StepCodeSettingsPatch): Promise<StepCodeModelSettings>
+  /** 偏好存储完成首次读取后再启动自动调度。 */
+  ready?(): Promise<void>
 }
 
 function registeredSettingsSource(preferences: StepCodePreferenceStore): StepCodeSettingsSource {
-  return { status: () => preferences.status(), update: (patch) => preferences.update(patch) }
+  return {
+    status: () => preferences.status(),
+    update: (patch) => preferences.update(patch),
+    ready: () => preferences.ready(),
+  }
 }
 
 function fileSettingsSource(store: StepCodeModelSettingsStore): StepCodeSettingsSource {
@@ -238,6 +252,13 @@ export interface StepCodeRouteOptions {
   env?: NodeJS.ProcessEnv
   /** 与适配器共用同一份部署级缓存策略覆盖。 */
   promptCache?: PromptCacheOverride
+  /** 活动调度测试缝；生产缺省启用 5 分钟自动检查。 */
+  campaign?: {
+    enabled?: boolean
+    tickMs?: number
+    statePath?: string
+    now?: () => number
+  }
 }
 
 /** 号池凭据 → 上游面认得的三件事（client.ts 的结构化超集）。 */
@@ -305,6 +326,8 @@ export interface StepCodeStatusSources {
   quotaError: string | null
   /** 本进程累计的缓存用量；尚无样本时为 undefined（客户端据此渲染占位符）。 */
   cacheStats: StepCodeCacheStatsDto | undefined
+  /** 额度活动的公开状态。 */
+  campaign: StepCodeCampaignStatusDto
 }
 
 /**
@@ -343,6 +366,7 @@ export async function getStepCodeStatus(sources: StepCodeStatusSources): Promise
     login: getStepCodeLoginStatus(),
     quotaCredential: sources.quotaCredential,
     cacheRequestParams: settingsValue.cacheRequestParams === true,
+    campaign: sources.campaign,
     // 「还没有样本」与「样本全是 0」必须能被区分，所以缺失就是缺失。
     ...(cacheStats === undefined ? {} : { cacheStats }),
     ...(cacheHint === null ? {} : { cacheHint }),
@@ -375,6 +399,7 @@ function patchFromBody(body: Record<string, unknown>): StepCodeSettingsPatch {
     patch.selectedAccountId = typeof body.selectedAccountId === 'string' ? body.selectedAccountId : null
   }
   if (typeof body.cacheRequestParams === 'boolean') patch.cacheRequestParams = body.cacheRequestParams
+  if (typeof body.autoClaimCampaigns === 'boolean') patch.autoClaimCampaigns = body.autoClaimCampaigns
   return patch
 }
 
@@ -517,6 +542,30 @@ export function registerStepCodeRoutes(
     }
   }
 
+  /**
+   * 活动调度器只服务开发者中心额度凭据，不遍历号池。
+   *
+   * 没有号池时无法可靠确定额度凭据属于哪个区域，因此保持 unavailable，不猜 profile。
+   */
+  const campaignPool = accountPool
+  const campaignService = campaignPool !== undefined
+    && options.fetchFn !== undefined
+    && options.campaign?.enabled !== false
+    ? new StepCodeCampaignService({
+      ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
+      ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.campaign?.statePath === undefined ? {} : { statePath: options.campaign.statePath }),
+      ...(options.campaign?.now === undefined ? {} : { now: options.campaign.now }),
+      settings: async () => ({ autoClaimCampaigns: (await settings.status()).autoClaimCampaigns === true }),
+      credential: async () => {
+        const stored = await readQuotaCredential()
+        return stored === null ? null : quotaReadCredentialOf(stored)
+      },
+      profile: async () => (await campaignPool.getQuotaReadTarget(fetchFn)).profile,
+      onSettled: () => refreshQuota(true),
+    })
+    : null
+
   /** 一次目录读：凭据来自号池，目录按 profile 缓存（client.ts 的注释即此意）。 */
   const refreshCatalog = async (force: boolean): Promise<void> => {
     if (accountPool === undefined) return
@@ -560,6 +609,17 @@ export function registerStepCodeRoutes(
     const account = pickAccount(pool)
     const profile = account?.profile ?? DEFAULT_PROFILE
     const stored = await readQuotaCredential()
+    const campaign: StepCodeCampaignStatusDto = campaignService === null
+      ? {
+        enabled: (await settings.status()).autoClaimCampaigns === true,
+        state: 'unavailable',
+        checkedAt: null,
+        lastAttemptAt: null,
+        retryAfterSeconds: null,
+        verifyUrl: null,
+        error: '需要 Step Code 号池才能确定活动区域。',
+      }
+      : await campaignService.status()
     return await getStepCodeStatus({
       options: accountPool === undefined ? { ...options, accountPool: undefined } : options,
       settings,
@@ -574,6 +634,7 @@ export function registerStepCodeRoutes(
       // 把它当成额度失败会在未登录的卡片上凭空多一句红字。
       quotaError: pool.accounts.length === 0 ? null : quotaError,
       cacheStats: readStepCodeCacheStats(),
+      campaign,
     })
   }
 
@@ -614,6 +675,9 @@ export function registerStepCodeRoutes(
         await settings.update(patch)
         if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {
           ctx.emit?.('llm/adapters-updated')
+        }
+        if (patch.autoClaimCampaigns === true) {
+          void campaignService?.run('auto').catch(() => undefined)
         }
         return sendJson(response, 200, { ok: true, value: await readStatus() })
       }
@@ -740,6 +804,14 @@ export function registerStepCodeRoutes(
         return sendJson(response, 200, { ok: true, value: await readStatus() })
       }
 
+      if (path === 'campaign/check') {
+        if (method !== 'POST') return sendMethodNotAllowed(response)
+        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
+        // 检查只读活动与发放记录；即使自动领取已开启，这个入口也绝不提交。
+        await campaignService?.run('check')
+        return sendJson(response, 200, { ok: true, value: await readStatus() })
+      }
+
       if (path === 'catalog/refresh') {
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
@@ -813,8 +885,22 @@ export function registerStepCodeRoutes(
     }
   }
 
+  const campaignTickMs = options.campaign?.tickMs ?? CAMPAIGN_TICK_MS
+  const campaignTimer = campaignService === null ? undefined : setInterval(() => {
+    void campaignService.run('auto').catch(() => undefined)
+  }, campaignTickMs)
+  campaignTimer?.unref?.()
+  if (campaignService !== null) {
+    void Promise.resolve(settings.ready?.())
+      .catch(() => undefined)
+      .then(() => campaignService.run('auto'))
+      .catch(() => undefined)
+  }
+
   const dispose = ctx.webServer.register({ kind: 'prefix', path: STEP_CODE_ROUTE_PREFIX, handler })
   return () => {
+    if (campaignTimer !== undefined) clearInterval(campaignTimer)
+    campaignService?.dispose()
     dispose()
   }
 }
