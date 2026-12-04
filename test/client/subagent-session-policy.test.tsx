@@ -50,16 +50,19 @@ describe('#165 会话子代理模型座位', () => {
     await act(async () => { fork.click() })
     expect(vi.mocked(api.write).mock.calls.at(-1)?.[1]).toMatchObject({ allowParentFork: true })
 
-    const opus = panel.querySelector<HTMLInputElement>('input[aria-label="claude/opus"]')!
-    await act(async () => { opus.click() })
-    expect(vi.mocked(api.write).mock.calls.at(-1)?.[1].allowedModels).toHaveLength(2)
+    // The picker is the advisor's own shape: a provider rule, then rows, and it
+    // offers only the routes this session authorizes.
+    expect(panel.querySelector('.dsh-claude-model-rule-name')?.textContent).toBe('claude')
+    const rows = [...panel.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+    expect(rows.some(row => row.textContent?.includes('opus'))).toBe(false)
 
-    // The default-model picker is the native shape: a provider rule, then rows.
-    expect(panel.querySelector('.dshsmp-group-name')?.textContent).toBe('claude')
-    const opusRow = [...panel.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
-      .find(row => row.textContent?.includes('opus'))!
-    await act(async () => { opusRow.click() })
-    expect(vi.mocked(api.write).mock.calls.at(-1)?.[1].defaultModel).toEqual({ provider: 'claude', model: 'opus' })
+    const inheritRow = rows.find(row => row.textContent?.includes('inherit'))!
+    await act(async () => { inheritRow.click() })
+    expect(vi.mocked(api.write).mock.calls.at(-1)?.[1].defaultModel).toBeUndefined()
+
+    const sonnetRow = rows.find(row => row.textContent?.includes('sonnet'))!
+    await act(async () => { sonnetRow.click() })
+    expect(vi.mocked(api.write).mock.calls.at(-1)?.[1].defaultModel).toEqual({ provider: 'claude', model: 'sonnet' })
     await act(async () => { root.unmount() })
     host.remove()
   })

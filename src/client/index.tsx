@@ -463,13 +463,19 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   // one-line rows. Order 50 keeps it just left of the advisor seats (52 and 53).
   ctx.slots.inject('conversation.input.right', () => {
     try {
+      // The same catalog seat the advisor is handed, so both cards group their
+      // rows under the providers' display names rather than raw ids.
+      const inject = (sessionId: string): Pick<SubagentSessionPolicyOptionProps, 'sessionId' | 'directory' | 'load'> => {
+        const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
+        return { sessionId: String(sessionId), directory: directory.store, load: () => { void directory.load().catch(() => undefined) } }
+      }
       return ctx.slots.register({
         name: 'conversation.input.right',
         id: 'subagent-session-policy',
         // Between the last quota badge (51) and the advisor seats (52/53).
         order: 51.5,
         locale: NS_COMPACT_AFTER_TURN,
-        inject: (sessionId): Pick<SubagentSessionPolicyOptionProps, 'sessionId'> => ({ sessionId: String(sessionId) }),
+        inject,
       }, SubagentSessionPolicyOption)
     } catch {
       return () => {}

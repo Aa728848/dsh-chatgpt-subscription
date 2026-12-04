@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { SUBAGENT_SESSION_POLICY_PATH, type SubagentSessionPolicyDto } from '../../../shared/subagent-session-policy.ts'
 import type { SubagentSessionPolicyLocaleKey } from './locales.ts'
@@ -24,16 +24,17 @@ export const subagentSessionPolicyApi: SubagentSessionPolicyApi = {
   }).then(value => { if (value === null) throw new Error('Empty policy response'); return value }),
 }
 
-/** Allowed routes folded by provider, in first-seen order, for the picker rules. */
-function groupRoutes(routes: readonly { provider: string; model: string }[]) {
-  const groups: { provider: string; routes: { provider: string; model: string }[] }[] = []
-  for (const route of routes) {
-    const group = groups.find(item => item.provider === route.provider)
-    if (group === undefined) groups.push({ provider: route.provider, routes: [route] })
-    else group.routes.push(route)
-  }
-  return groups
+/** The model catalog seat the composer hands every model menu: groups of display names. */
+interface CatalogModel { readonly id: string; readonly name: string }
+interface CatalogGroup { readonly id: string; readonly name: string; readonly models: readonly CatalogModel[] }
+interface CatalogStore {
+  subscribe(listener: () => void): () => void
+  getSnapshot(): { readonly status?: string; readonly groups: readonly CatalogGroup[] }
 }
+
+/** One frozen snapshot for hosts without a catalog: a fresh object per read
+ *  would change identity on every render and re-render forever. */
+const EMPTY_CATALOG_SNAPSHOT: { readonly groups: readonly CatalogGroup[] } = { groups: [] }
 
 export interface SubagentSessionPolicyOptionProps {
   sessionId: string
@@ -41,23 +42,55 @@ export interface SubagentSessionPolicyOptionProps {
   reportFailure: (message: string) => void
   t: Translate
   api?: SubagentSessionPolicyApi
+  /** Same catalog the advisor seat reads, so both group headings read alike. */
+  directory?: CatalogStore
+  load?: () => void
 }
 
 /**
- * Session-scoped subagent routing, seated beside the composer's advisor seats.
- *
- * It lives in `conversation.input.right` rather than the model menu: that menu is
- * a list of one-line rows, and an editor with a model list inside it either grows
- * the whole menu or hides behind a detail pane no selector skin implements. Here
- * the row is one compact seat and the editor opens in its own card, exactly like
- * the advisor seats next to it.
+ * Hover/focus/click opens the card, leaving closes it after a short pause.
+ * Identical to the advisor seat's motion so the two seats answer the pointer
+ * the same way instead of each inventing its own timing.
  */
-export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, t, api = subagentSessionPolicyApi }: SubagentSessionPolicyOptionProps) {
-  const [policy, setPolicy] = useState<SubagentSessionPolicyDto | null>(null)
-  const [pending, setPending] = useState(false)
+function useSeatMotion() {
+  const anchor = useRef<HTMLButtonElement | null>(null)
   const [open, setOpen] = useState(false)
   const [style, setStyle] = useState<React.CSSProperties | undefined>(undefined)
-  const anchor = useRef<HTMLButtonElement | null>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const openPanel = (target: HTMLElement): void => {
+    window.clearTimeout(closeTimer.current)
+    closeTimer.current = undefined
+    const rect = target.getBoundingClientRect()
+    const width = Math.min(320, window.innerWidth - 16)
+    setStyle({
+      position: 'fixed',
+      width,
+      left: Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8)),
+      bottom: Math.max(8, window.innerHeight - rect.top + 8),
+      maxHeight: Math.max(200, rect.top - 24),
+    })
+    setOpen(true)
+  }
+  const close = (): void => { window.clearTimeout(closeTimer.current); setOpen(false) }
+  const scheduleClose = (): void => {
+    window.clearTimeout(closeTimer.current)
+    closeTimer.current = window.setTimeout(() => { setOpen(false) }, 320)
+  }
+  const cancelClose = (): void => { window.clearTimeout(closeTimer.current); closeTimer.current = undefined }
+  useEffect(() => () => window.clearTimeout(closeTimer.current), [])
+  return { anchor, open, style, openPanel, close, cancelClose, scheduleClose }
+}
+
+/**
+ * Session-scoped subagent routing, seated beside the advisor seats and drawn
+ * with the model menu's own vocabulary: the same trigger geometry, the same
+ * grouped catalog rows, the same hover and check states.
+ */
+export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, t, api = subagentSessionPolicyApi, directory, load }: SubagentSessionPolicyOptionProps) {
+  const [policy, setPolicy] = useState<SubagentSessionPolicyDto | null>(null)
+  const [pending, setPending] = useState(false)
+  const [query, setQuery] = useState('')
+  const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = useSeatMotion()
   const mounted = useRef(true)
   const apiRef = useRef<SubagentSessionPolicyApi>(api)
   apiRef.current = api
@@ -76,37 +109,33 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
     return () => { mounted.current = false }
   }, [refresh])
 
+  useEffect(() => { if (load !== undefined) load() }, [load])
+  // Same live catalog the advisor pane reads: the seat repaints as it loads.
+  const emptyCatalog = useRef<CatalogStore>({ subscribe: () => () => undefined, getSnapshot: () => EMPTY_CATALOG_SNAPSHOT }).current
+  const catalog = useSyncExternalStore(
+    useCallback((notify: () => void) => (directory ?? emptyCatalog).subscribe(notify), [directory, emptyCatalog]),
+    useCallback(() => (directory ?? emptyCatalog).getSnapshot(), [directory, emptyCatalog]),
+  )
+
   useEffect(() => {
     if (!open) return
     const outside = (event: Event) => {
       const target = event.target as Node | null
       const panel = document.getElementById('dshsmp-popover')
       if (target === null || anchor.current?.contains(target) === true || panel?.contains(target) === true) return
-      setOpen(false)
+      close()
     }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape, true)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape, true)
     }
-  }, [open])
+  }, [open, close])
 
   if (policy === null) return null
   const disabled = locked || pending
-  const openCard = (target: HTMLElement): void => {
-    const rect = target.getBoundingClientRect()
-    const width = Math.min(320, window.innerWidth - 16)
-    setStyle({
-      position: 'fixed',
-      width,
-      left: Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8)),
-      bottom: Math.max(8, window.innerHeight - rect.top + 8),
-      maxHeight: Math.max(200, rect.top - 24),
-    })
-    setOpen(value => !value)
-  }
   const update = (next: SubagentSessionPolicyDto): void => {
     if (disabled) return
     setPolicy(next)
@@ -118,18 +147,23 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
       void refresh()
     }).finally(() => { if (mounted.current) setPending(false) })
   }
-  const toggleRoute = (provider: string, model: string, checked: boolean): void => {
-    const allowedModels = checked
-      ? [...policy.allowedModels, { provider, model }]
-      : policy.allowedModels.filter(route => route.provider !== provider || route.model !== model)
-    const defaultModel = checked || policy.defaultModel?.provider !== provider || policy.defaultModel.model !== model
-      ? policy.defaultModel : undefined
-    update({ ...policy, allowedModels, defaultModel })
-  }
-  const routes = policy.availableModels ?? policy.allowedModels
   const inherited = policy.defaultModel === undefined
   const full = inherited ? t('inherit') : `${policy.defaultModel!.provider}/${policy.defaultModel!.model}`
   const short = inherited ? t('inherit') : policy.defaultModel!.model
+  const normalizedQuery = query.trim().toLowerCase()
+  // Only routes this session already authorizes can become its default: offering
+  // the wider catalog would let the picker write a default the Host rejects.
+  const authorized = (provider: string, model: string) => policy.allowedModels.some(route => route.provider === provider && route.model === model)
+
+  // Same headings and row order the advisor pane shows: the catalog's own group
+  // names when the seat was given the catalog, the provider ids otherwise.
+  const groups = catalogGroups(catalog, policy, authorized)
+    .map(group => ({
+      ...group,
+      models: group.models.filter(model => normalizedQuery === ''
+        || `${group.name} ${model.name} ${model.id}`.toLowerCase().includes(normalizedQuery)),
+    }))
+    .filter(group => group.models.length > 0)
 
   return <>
     <button
@@ -141,46 +175,69 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
       aria-label={`${t('subagentLabel')} ${full}`}
       title={full}
       disabled={locked}
-      onClick={(event) => { openCard(event.currentTarget) }}
+      onPointerEnter={(event) => { openPanel(event.currentTarget) }}
+      onMouseEnter={(event) => { openPanel(event.currentTarget) }}
+      onFocus={(event) => { openPanel(event.currentTarget) }}
+      onClick={(event) => { openPanel(event.currentTarget) }}
+      onPointerLeave={scheduleClose}
     >
       <span className="dshsmp-trigger-label">{t('subagentSeatLabel')}</span>
       <span className="dshsmp-trigger-value">{short}</span>
     </button>
-    {open && createPortal(<div id="dshsmp-popover" role="dialog" aria-label={t('subagentLabel')} style={style} className="dshsmp-popover">
-      <div className="dshsmp-popover-head"><span className="dshsmp-popover-title">{t('subagentLabel')}</span></div>
-      <div className="dshsmp-body">
-        {/* The picker mirrors the native model menu: one rule per provider, then
-            its models as rows with a check on the current one. */}
-        <div className="dshsmp-field"><span>{t('defaultModel')}</span>
-          <div className="dshsmp-picker" role="group" aria-label={t('defaultModel')}>
-            <button type="button" role="menuitemradio" aria-checked={inherited} className="dshsmp-choice" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: undefined }) }}>
-              <span className="dshsmp-choice-name">{t('inherit')}</span>
-              {inherited && <span className="dshsmp-check" aria-hidden="true">✓</span>}
-            </button>
-            {groupRoutes(policy.allowedModels).map(group => <div className="dshsmp-group" key={group.provider}>
-              <div className="dshsmp-group-name">{group.provider}</div>
-              {group.routes.map(route => {
-                const selected = policy.defaultModel?.provider === route.provider && policy.defaultModel.model === route.model
-                return <button key={`${route.provider}\0${route.model}`} type="button" role="menuitemradio" aria-checked={selected} className="dshsmp-choice" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: route.provider, model: route.model } }) }}>
-                  <span className="dshsmp-choice-name">{route.model}</span>
-                  {selected && <span className="dshsmp-check" aria-hidden="true">✓</span>}
-                </button>
-              })}
-            </div>)}
+    {open && createPortal(<div id="dshsmp-popover" className="dshadv-popover" role="dialog" aria-label={t('subagentLabel')} style={style}
+      onPointerEnter={cancelClose} onMouseEnter={cancelClose} onPointerLeave={scheduleClose} onMouseLeave={scheduleClose}>
+      <div className="dshadv-popover-head"><span className="dshadv-popover-title">{t('subagentLabel')}</span></div>
+      <div className="dshadv-pane">
+        <div className="dsh-claude-model-search dshadv-search-wrap">
+          <div className="dsh-claude-model-search-field">
+            <input className="dsh-claude-model-search-input dshadv-search" type="search" value={query} placeholder={t('subagentSearch')} aria-label={t('subagentSearch')} onChange={(event) => { setQuery(event.target.value) }} />
           </div>
         </div>
-        <div className="dshsmp-field"><span>{t('allowedModels')}</span>
-          <div className="dshsmp-routes">
-            {routes.map(route => <label className="dshsmp-route" key={`${route.provider}\0${route.model}`}>
-              <input type="checkbox" checked={policy.allowedModels.some(allowed => allowed.provider === route.provider && allowed.model === route.model)} disabled={disabled} aria-label={`${route.provider}/${route.model}`} onChange={event => { toggleRoute(route.provider, route.model, event.target.checked) }} />
-              <span title={`${route.provider}/${route.model}`}>{route.provider}/{route.model}</span>
-            </label>)}
-          </div>
+        <div className="dshadv-list dsh-claude-model-sub-body">
+          <button type="button" role="menuitemradio" aria-checked={inherited} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: undefined }) }}>
+            <span className="dsh-claude-model-name dshadv-choice-label">{t('inherit')}</span>
+            {inherited && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+          </button>
+          {groups.map(group => <section key={group.id} className="dsh-claude-model-group-section">
+            <div className="dsh-claude-model-rule dshadv-group"><span className="dsh-claude-model-rule-name">{group.name}</span></div>
+            {group.models.map(model => {
+              const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
+              return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={`${group.name}: ${model.name}`} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
+                <span className="dsh-claude-model-name dshadv-choice-label">{model.name}</span>
+                {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
+              </button>
+            })}
+          </section>)}
         </div>
-        <div className="dshsmp-row"><span>{t('enabled')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => { update({ ...policy, enabled: !policy.enabled }) }} /></div>
-        <div className="dshsmp-row"><span>{t('allowParentFork')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => { update({ ...policy, allowParentFork: !policy.allowParentFork }) }} /></div>
+      </div>
+      <div className="dshsmp-foot">
+        <div className="dshsmp-row"><span>{t('enabled')}</span><button type="button" role="switch" className="dshadv-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => { update({ ...policy, enabled: !policy.enabled }) }} /></div>
+        <div className="dshsmp-row"><span>{t('allowParentFork')}</span><button type="button" role="switch" className="dshadv-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => { update({ ...policy, allowParentFork: !policy.allowParentFork }) }} /></div>
         <p className="dshsmp-hint">{t('globalHint')}</p>
       </div>
     </div>, document.body)}
   </>
+}
+
+/** Authorized routes rendered as catalog groups: names when known, ids otherwise. */
+function catalogGroups(
+  snapshot: { readonly groups: readonly CatalogGroup[] },
+  policy: SubagentSessionPolicyDto,
+  authorized: (provider: string, model: string) => boolean,
+): { id: string; name: string; models: { id: string; name: string }[] }[] {
+  if (snapshot.groups.length > 0) {
+    return snapshot.groups.map(group => ({
+      id: group.id,
+      name: group.name,
+      models: group.models.filter(model => authorized(group.id, model.id)).map(model => ({ id: model.id, name: model.name })),
+    }))
+  }
+  // A Host with no session catalog still lists the authorized ids, ungrouped.
+  const groups: { id: string; name: string; models: { id: string; name: string }[] }[] = []
+  for (const route of policy.allowedModels) {
+    const group = groups.find(item => item.id === route.provider)
+    if (group === undefined) groups.push({ id: route.provider, name: route.provider, models: [{ id: route.model, name: route.model }] })
+    else group.models.push({ id: route.model, name: route.model })
+  }
+  return groups
 }
