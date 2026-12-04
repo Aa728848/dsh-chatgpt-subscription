@@ -352,8 +352,6 @@ describe('client registration', () => {
       'conversation.input.right',
       // 模型菜单里的「本轮结束后压缩」一次性开关。
       'conversation.input.model.options',
-      // 输入框右下角的「子代理」座位，与顾问座位并排。
-      'conversation.input.right',
       // Advisor：输入框右侧的独立入口，自带弹层，不占用模型菜单。
       'conversation.input.right',
       // GitHub Copilot（order 54）与火山方舟 Ark（order 55）：排在 Advisor 之后，因为它们的
@@ -420,7 +418,6 @@ describe('client registration', () => {
       expect.objectContaining({ name: 'conversation.input.right', id: 'qianwen-token-plan-quota', order: 49 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'relayone-quota', order: 50 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'opencode-go-quota', order: 51 }),
-      expect.objectContaining({ name: 'conversation.input.right', id: 'subagent-session-policy', order: 51.5, locale: 'dsh-compact-after-turn' }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'advisor-model', order: 52 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'advisor-effort', order: 53 }),
       expect.objectContaining({ name: 'conversation.input.right', id: 'copilot-quota', order: 54 }),

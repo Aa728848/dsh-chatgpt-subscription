@@ -266,17 +266,13 @@ import {
   normalizeDelegationToolNames,
   normalizeInheritToolNames,
   readSubagentRoutingPreference,
-  readSubagentSessionPolicy,
-  writeSubagentSessionPolicy,
   validateDelegationToolNames,
   type PolicySession,
   type SessionsResolver,
 } from './host/runtime/guards/subagent-model-authorization.ts'
 import { installCompactionPrompt, type PromptContext as CompactionPromptContext } from './host/infra/hub/compaction-prompt.ts'
-import { createSubagentSessionPolicyHandler } from './host/runtime/subagent-session-policy-route.ts'
 import { hasRegister } from './host/common/settings-compat.ts'
 import { installTurnSettlement } from './host/runtime/turn-settlement/index.ts'
-import { SUBAGENT_SESSION_POLICY_PATH } from './shared/subagent-session-policy.ts'
 import { installToolResultPrunerGuard } from './host/runtime/guards/tool-result-pruner-guard.ts'
 import { installPlanModeCacheGuard } from './host/runtime/guards/plan-mode-cache-guard.ts'
 import { installPtcSdkCacheGuard } from './host/runtime/guards/ptc-sdk-cache-guard.ts'
@@ -1347,64 +1343,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       }, 'dsh-chatgpt-subscription: subagent model authorization')
     })
   }
-
-  const readPolicyPreference = () => readSubagentRoutingPreference({
-    settings: ctx.settings,
-    modelSelection: () => (ctx as unknown as { get?(name: string): unknown }).get?.('subagentModelSelection'),
-    routingOverrides: readSubagentRoutingOverrides,
-  })
-  // 会话在请求时惰性解析：宿主可能在本插件加载之后才挂载 sessions，
-  // 安装期读服务会让本进程从此没有数据源，菜单只能停在空状态。
-  const policyAgentFor = (sessionId: string) => {
-    const sessions = ctx.get('sessions') as SessionsResolver | undefined
-    const target = sessions?.get(sessionId)
-    if (sessions === undefined || target === undefined) throw new Error(`Unknown session "${sessionId}".`)
-    return { agent: { session: target }, sessions }
-  }
-  ctx.effect(() => ctx.webServer.register({
-      kind: 'exact',
-      path: SUBAGENT_SESSION_POLICY_PATH,
-      handler: createSubagentSessionPolicyHandler({
-        read: sessionId => {
-          const { agent, sessions } = policyAgentFor(sessionId)
-          const snapshot = readSubagentSessionPolicy(agent, sessions, readPolicyPreference())
-          return snapshot === undefined ? undefined : { ...snapshot, availableModels: readPolicyPreference()?.allowedModels ?? snapshot.allowedModels }
-        },
-        write: async (sessionId, input) => {
-          const { agent, sessions } = policyAgentFor(sessionId)
-          const snapshot = writeSubagentSessionPolicy(agent, sessions, input)
-          const events = Array.isArray(agent.session?.events) ? agent.session.events : agent.session?.snapshotEvents?.() ?? []
-          const isNewSession = !events.some(event => (event as { type?: unknown })?.type === 'turn/end')
-          if (isNewSession) {
-            await preferences.update({
-              subagentDefaultModels: [...snapshot.allowedModels],
-              subagentDefaultAllowParentFork: snapshot.allowParentFork,
-            })
-            const forms = (ctx as unknown as { get?(name: string): unknown }).get?.('configForms') as {
-              get?(id: string): { set?(field: string, value: unknown): Promise<unknown> | unknown } | undefined
-            } | undefined
-            const form = forms?.get?.('subagent-model-selection-settings')
-            if (form?.set !== undefined) {
-              await form.set('enabled', snapshot.enabled)
-              await form.set('allowedModels', [...snapshot.allowedModels])
-              await form.set('defaultModel', snapshot.defaultModel)
-            } else if (hasRegister(ctx.settings)) {
-              const scope = ctx.settings.register(SUBAGENT_MODEL_SELECTION_NAMESPACE, z.object({
-                enabled: z.boolean().default(false),
-                allowedModels: z.array(z.object({ provider: z.string(), model: z.string() })).default([]),
-                defaultModel: z.union([z.object({ provider: z.string(), model: z.string() }), z.const(undefined)]).default(undefined),
-              }))
-              await scope.update({
-                enabled: snapshot.enabled,
-                allowedModels: [...snapshot.allowedModels],
-                defaultModel: snapshot.defaultModel,
-              })
-            }
-          }
-          return { ...snapshot, availableModels: readPolicyPreference()?.allowedModels ?? snapshot.allowedModels }
-        },
-      }),
-  }), 'dsh-chatgpt-subscription: session subagent model policy route')
 
   // Stop a reasoning stream that degenerates into repetition before it burns
   // the output budget, then let the turn resume on a fresh step. The guard

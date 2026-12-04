@@ -1,10 +1,6 @@
 import type { CompactAfterTurnLocaleKey } from '../features/compact-after-turn/locales.ts'
-import { dictionary as subagentSessionPolicy } from './subagent-session-policy.ts'
 
-// The model menu renders the compact row and the subagent-policy row from one
-// slot, so they share this namespace's dictionary.
 export const dictionary: Record<CompactAfterTurnLocaleKey, string> = {
-  ...subagentSessionPolicy,
   label: 'Сжать после этого хода',
   infoLabel: 'О сжатии после этого хода',
   hint: 'Когда включено, контекст сжимается один раз сразу после окончания этого хода, затем переключатель выключается сам. Ход, остановленный вручную, не считается: переключатель остаётся включённым до конца следующего хода.',

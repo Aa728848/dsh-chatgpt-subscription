@@ -64,7 +64,6 @@ import { installPtcSdkCacheGuard, PTC_SDK_SECTION_NAME } from '../../src/host/ru
 import {
   installSubagentModelAuthorization,
   liveSubagentModelSelectionPreference,
-  sessionPolicySnapshotFor,
   readSubagentRoutingPreference,
 } from '../../src/host/runtime/guards/subagent-model-authorization.ts'
 import { auditedRoutesOf, auditChildRoutes, childRoutesOf } from '../../src/host/runtime/guards/subagent-route-audit.ts'
@@ -659,29 +658,25 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
       scope: 'session',
     })
     expect(guards.length).toBeGreaterThan(0)
-    const runGuard = (args: Record<string, unknown>, sessionId = 'sess-live') =>
+    const runGuard = (args: Record<string, unknown>) =>
       guards.map((g) => g({
         name: 'subagent',
         arguments: args,
-        agent: { session: { id: sessionId, eventAt: () => undefined } },
+        agent: { session: { id: 'sess-live', eventAt: () => undefined } },
       })).find((reason) => reason !== undefined)
 
     // 越权路由被拦截，授权路由放行
     expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' })).toBeDefined()
     expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeUndefined()
 
-    // 3. 运行时修改实时设置 -> 已有会话沿用快照，新会话使用新默认值
+    // 3. 运行时修改实时设置 -> 同一会话下一次调用立刻生效
     liveRoutes = [{ provider: 'codex-chatgpt', model: 'gpt-5.4' }]
-    expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' })).toBeDefined()
-    expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeUndefined()
-    expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' }, 'sess-new')).toBeUndefined()
-    expect(sessionPolicySnapshotFor({ session: { id: 'sess-new' } }, { get: () => undefined })?.allowedModels).toEqual([{ provider: 'codex-chatgpt', model: 'gpt-5.4' }])
-    expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' }, 'sess-new')).toBeDefined()
+    expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' })).toBeUndefined()
+    expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeDefined()
 
-    // 4. 运行时关闭限制 -> 新会话放行，已有会话仍按快照拦截
+    // 4. 运行时关闭限制（allowedRoutes 返回 undefined）-> 立即放行所有路由
     liveRoutes = undefined
     expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeUndefined()
-    expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' })).toBeDefined()
 
     // 5. allowedRoutes 抛出 INVALID_MODEL_SELECTION_SETTINGS -> 安全降级（交由原生工具报配置错，不崩溃）
     shouldThrow = true

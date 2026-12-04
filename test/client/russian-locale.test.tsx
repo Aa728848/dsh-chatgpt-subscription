@@ -81,8 +81,6 @@ import { dictionary as openCodeGoRu } from '../../src/client/locales-ru/opencode
 import { dictionary as openCodeZenRu } from '../../src/client/locales-ru/opencode-zen.ts'
 import { dictionary as grokRu } from '../../src/client/locales-ru/grok.ts'
 import { dictionary as sub2ApiRu } from '../../src/client/locales-ru/sub2api.ts'
-import { dictionaries as subagentDicts, NS_SUBAGENT } from '../../src/client/features/subagent/locales.ts'
-import { dictionary as subagentSessionPolicyRu } from '../../src/client/locales-ru/subagent-session-policy.ts'
 import { dictionaries as advisorDicts, NS_ADVISOR } from '../../src/client/features/advisor/locales.ts'
 import { dictionary as advisorRu } from '../../src/client/locales-ru/advisor.ts'
 import { dictionaries as copilotDicts, NS_COPILOT } from '../../src/client/providers/copilot/locales.ts'
@@ -129,12 +127,6 @@ const NAMESPACES = [
   { ns: NS_ATP, zh: alibabaTokenPlanDicts.zh as Record<string, string>, en: alibabaTokenPlanDicts.en as Record<string, string>, ru: alibabaTokenPlanRu },
   { ns: NS_ZEN, zh: openCodeZenDicts.zh as Record<string, string>, en: openCodeZenDicts.en as Record<string, string>, ru: openCodeZenRu },
   { ns: NS_GROK, zh: grokDicts.zh as Record<string, string>, en: grokDicts.en as Record<string, string>, ru: grokRu },
-  { ns: NS_SUBAGENT, zh: subagentDicts.zh as Record<string, string>, en: subagentDicts.en as Record<string, string>, ru: {
-    ...subagentDicts.en,
-    subagentDefaultModelHint: 'Использовать как модель по умолчанию только для новых сессий; существующие сессии изменяются в меню модели. Если исходное значение отличается, при пропуске маршрута потребуется один явный повторный выбор.',
-    subagentModelSelectionChoose: 'Агенты могут выбирать модель и уровень рассуждения субагента только из разрешённых ниже моделей. Это значения по умолчанию для новых сессий; существующие сессии изменяются в меню модели.',
-    subagentModelSelectionAllowedHint: 'Список по умолчанию только для новых сессий. Существующие сессии хранят независимые списки в меню модели.',
-  } },
   { ns: NS_SUB2API, zh: sub2ApiDicts.zh as Record<string, string>, en: sub2ApiDicts.en as Record<string, string>, ru: sub2ApiRu },
 ]
 

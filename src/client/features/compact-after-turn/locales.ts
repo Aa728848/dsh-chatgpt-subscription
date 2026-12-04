@@ -1,5 +1,3 @@
-import { zh as subagentZh, en as subagentEn } from '../subagent-session-policy/locales.ts'
-
 /** Copy of the one-shot "compact after this turn" row in the composer's model menu. */
 export const NS_COMPACT_AFTER_TURN = 'dsh-compact-after-turn'
 
@@ -33,4 +31,4 @@ export const en: Record<CompactAfterTurnLocaleKey, string> = {
   errorFailed: 'Could not change the switch: {message}',
 }
 
-export const dictionaries = { zh: { ...zh, ...subagentZh }, en: { ...en, ...subagentEn } }
+export const dictionaries = { zh, en }

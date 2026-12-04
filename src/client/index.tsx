@@ -101,11 +101,6 @@ import { installRelayOneStyles } from './providers/relayone/styles.ts'
 import { CompactAfterTurnToggle, type CompactAfterTurnToggleProps } from './features/compact-after-turn/CompactAfterTurnToggle.tsx'
 import { dictionaries as compactAfterTurnDicts, NS_COMPACT_AFTER_TURN, type CompactAfterTurnLocaleKey } from './features/compact-after-turn/locales.ts'
 import { installCompactAfterTurnStyles } from './features/compact-after-turn/styles.ts'
-import { installSubagentSessionPolicyStyles } from './features/subagent-session-policy/styles.ts'
-import {
-  SubagentSessionPolicyOption,
-  type SubagentSessionPolicyOptionProps,
-} from './features/subagent-session-policy/SubagentSessionPolicyOption.tsx'
 import { AdvisorEffortTrigger, AdvisorModelTrigger, type AdvisorInjected } from './features/advisor/AdvisorModelOption.tsx'
 import { dictionaries as advisorDicts, NS_ADVISOR, type AdvisorLocaleKey } from './features/advisor/locales.ts'
 import { installAdvisorStyles } from './features/advisor/styles.ts'
@@ -280,7 +275,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     return () => {}
   }, 'dsh-relayone: styles')
   ctx.effect(() => ctx.locale.register(NS_COMPACT_AFTER_TURN, compactAfterTurnDicts), 'dsh-compact-after-turn: dictionaries')
-  ctx.effect(() => { installCompactAfterTurnStyles(); installSubagentSessionPolicyStyles(); return () => undefined }, 'dsh-compact-after-turn: styles')
+  ctx.effect(() => { installCompactAfterTurnStyles(); return () => undefined }, 'dsh-compact-after-turn: styles')
   ctx.effect(() => ctx.locale.register(NS_ADVISOR, advisorDicts), 'dsh-advisor: dictionaries')
   ctx.effect(() => installAdvisorStyles(), 'dsh-advisor: styles')
   ctx.effect(() => ctx.locale.register(NS_SESSION_QUOTA, sessionQuotaDicts), 'dsh-session-quota: dictionaries')
@@ -454,29 +449,6 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
         locale: NS_COMPACT_AFTER_TURN,
         inject: (sessionId): Pick<CompactAfterTurnToggleProps, 'sessionId'> => ({ sessionId: String(sessionId) }),
       }, CompactAfterTurnToggle)
-    } catch {
-      return () => {}
-    }
-  })
-  // Session-scoped subagent routing sits beside the advisor seats, not in the
-  // model menu: the editor is a card of its own, so the menu keeps its list of
-  // one-line rows. Order 50 keeps it just left of the advisor seats (52 and 53).
-  ctx.slots.inject('conversation.input.right', () => {
-    try {
-      // The same catalog seat the advisor is handed, so both cards group their
-      // rows under the providers' display names rather than raw ids.
-      const inject = (sessionId: string): Pick<SubagentSessionPolicyOptionProps, 'sessionId' | 'directory' | 'load'> => {
-        const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
-        return { sessionId: String(sessionId), directory: directory.store, load: () => { void directory.load().catch(() => undefined) } }
-      }
-      return ctx.slots.register({
-        name: 'conversation.input.right',
-        id: 'subagent-session-policy',
-        // Between the last quota badge (51) and the advisor seats (52/53).
-        order: 51.5,
-        locale: NS_COMPACT_AFTER_TURN,
-        inject,
-      }, SubagentSessionPolicyOption)
     } catch {
       return () => {}
     }

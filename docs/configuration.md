@@ -113,12 +113,6 @@
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
 | `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
 
-#### 子代理模型会话快照
-
-输入框右下角的「子代理」座位修改当前会话；设置页的子代理默认模型、可选列表和 fork 开关只作为新会话默认值。第一次授权时会把整套有效策略写入会话的 ignorable 插件记录，重启后仍不变；旧 `subagent/model-selection-policy` 会迁移为初始快照。已有会话在模型菜单的「子代理模型」中单独修改，子会话继承根会话快照。只有尚未完成任何回合的新会话才同时回写全局默认值。
-
-DSH 原生全局列表只在运行时与已登记快照取并集，插件仍按各会话快照收紧权限，不修改用户全局配置。快照默认路由与原生默认不同且调用未指定路由时，会收到一次明确的显式路由纠正，模型带上该路由重试即可。
-
 #### 收尾观测与自动压缩延后
 
 `completionObservation` 默认开启，只记录结构化事实，不分析最终答复来推断任务完成度。完成度检查和询问式结尾检查默认关闭；等待子代理/后台作业、已有正式提问或声明阻塞时不会干预。阻塞标记支持 `credential`、`user-decision`、`destructive-confirm`、`safety`、`external-env`、`tool-failure`。
