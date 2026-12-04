@@ -34,6 +34,12 @@ body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tert
 /* The copy wrapper only stacks the row's two lines; the skin owns every glyph
    and every spacing decision, so nothing here restyles its text. */
 .dshadv-model-copy{display:grid;flex:1;gap:2px;min-width:0}
+/* Our chooser rows are name-only. The skin reserves a two-line floor for a row
+   carrying a description (34px against a 27px single line), so pinning the row
+   back to one line keeps the list as compact as the skin's own name-only rows.
+   Both markers are ours, so the skin's own rows are untouched. */
+body[data-dsh-claude-style] .dshadv-choice.dsh-claude-model-described{min-height:27px}
+body[data-dsh-claude-style] .dshadv-choice .dsh-claude-model-desc{display:none}
 /* The native picker has no skin caret art; this is the same 12px chevron the
    skin draws, rotated by the group's own aria-expanded state. */
 body:not([data-dsh-claude-style]) .dsh-claude-model-group-caret{display:block;height:0;width:0;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .15s ease}
@@ -79,6 +85,12 @@ body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tert
 /* The copy wrapper only stacks the row's two lines; the skin owns every glyph
    and every spacing decision, so nothing here restyles its text. */
 .dshadv-model-copy{display:grid;flex:1;gap:2px;min-width:0}
+/* Our chooser rows are name-only. The skin reserves a two-line floor for a row
+   carrying a description (34px against a 27px single line), so pinning the row
+   back to one line keeps the list as compact as the skin's own name-only rows.
+   Both markers are ours, so the skin's own rows are untouched. */
+body[data-dsh-claude-style] .dshadv-choice.dsh-claude-model-described{min-height:27px}
+body[data-dsh-claude-style] .dshadv-choice .dsh-claude-model-desc{display:none}
 /* The native picker has no skin caret art; this is the same 12px chevron the
    skin draws, rotated by the group's own aria-expanded state. */
 body:not([data-dsh-claude-style]) .dsh-claude-model-group-caret{display:block;height:0;width:0;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;opacity:.6;transition:transform .15s ease}
