@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
-import { buildOpenAIRequest } from '../../../src/host/providers/kimi-code/mapper.ts'
+import { buildOpenAIRequest, withMessageTools } from '../../../src/host/providers/kimi-code/mapper.ts'
 
 function options(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
   return {
@@ -96,6 +96,58 @@ describe('mid-conversation tool additions', () => {
       tools: [tool('widget_catalog'), tool('widget_place')] as never,
     }))
     expect((body.tools as unknown[])).toHaveLength(2)
+  })
+
+  it('drops a history declaration for a tool the request declares at the top level', () => {
+    // Kimi answers a name carried by both lists with HTTP 400. The active
+    // top-level definition wins, and the declaration message has nothing left
+    // to send once its only entry is removed.
+    const body = buildOpenAIRequest(options({
+      messages: [user('first'), addition('consult_advisor'), user('second')],
+      tools: [tool('code_run'), tool('consult_advisor')] as never,
+    }), undefined, true, { messageTools: true })
+
+    const messages = body.messages as Array<Record<string, unknown>>
+    expect((body.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name))
+      .toEqual(['code_run', 'consult_advisor'])
+    expect(messages.map((message) => message.role)).toEqual(['user', 'user'])
+    expect(messages.every((message) => message.tools === undefined)).toBe(true)
+  })
+
+  it('keeps the non-duplicate entries of a mixed declaration message', () => {
+    const carrier = withMessageTools(
+      { role: 'system', content: [] } as unknown as Message,
+      [
+        { name: 'consult_advisor', description: 'advisor', parameters: {} },
+        { name: 'widget_define', description: 'widget', parameters: {} },
+      ],
+    )
+    const body = buildOpenAIRequest(options({
+      messages: [carrier, user('go')],
+      tools: [tool('consult_advisor')] as never,
+    }), undefined, true, { messageTools: true })
+
+    const messages = body.messages as Array<Record<string, unknown>>
+    const declared = messages.flatMap((message) => (message.tools as Array<{ function: { name: string } }> | undefined) ?? [])
+    expect(declared.map((entry) => entry.function.name)).toEqual(['widget_define'])
+    const topLevel = body.tools as Array<{ function: { name: string; description: string } }>
+    expect(topLevel.map((entry) => entry.function.name)).toEqual(['consult_advisor'])
+    // The active definition is the current top-level one, not the older historical declaration.
+    expect(topLevel[0]?.function.description).toBe('consult_advisor tool')
+  })
+
+  it('preserves a declaration carrier text when every declaration collided', () => {
+    const carrier = withMessageTools(
+      { role: 'system', content: [{ type: 'text', text: 'IMPORTANT INSTRUCTION' }] } as unknown as Message,
+      [{ name: 'consult_advisor', description: 'advisor', parameters: {} }],
+    )
+    const body = buildOpenAIRequest(options({
+      messages: [carrier, user('go')],
+      tools: [tool('consult_advisor')] as never,
+    }), undefined, true, { messageTools: true })
+
+    expect(JSON.stringify(body)).toContain('IMPORTANT INSTRUCTION')
+    expect((body.messages as Array<Record<string, unknown>>).every((message) => message.tools === undefined)).toBe(true)
   })
 
   it('defers a mid-batch tool-addition or user message until all tool_calls are answered', () => {

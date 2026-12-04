@@ -1223,6 +1223,20 @@ function declarationsFor(
   return declarations
 }
 
+/**
+ * Drop declarations whose name the request already carries at the top level.
+ *
+ * Kimi rejects a name present in both lists with HTTP 400. The top-level
+ * definition is the current one, so it wins; a historical declaration can
+ * carry an older schema and must not shadow it.
+ */
+function withoutRequestLevelTools(
+  declarations: readonly DynamicToolDeclaration[],
+  requestToolNames: ReadonlySet<string>,
+): DynamicToolDeclaration[] {
+  return declarations.filter((tool) => !requestToolNames.has(tool.name))
+}
+
 /** One declaration in the wire shape Kimi documents for `messages[].tools`. */
 function openAIDynamicTool(tool: DynamicToolDeclaration): OpenAIMessage {
   return {
@@ -1382,6 +1396,7 @@ interface DeclarationSlot {
 function declarationSlots(
   options: GenerateOptions,
   media: RequestMediaOptions,
+  requestToolNames: ReadonlySet<string>,
 ): DeclarationSlot[] {
   const slots: DeclarationSlot[] = []
   const leadingEnd = leadingSystemEndIndex(options.messages)
@@ -1393,7 +1408,10 @@ function declarationSlots(
       // history where it happened, which is exactly where it must be replayed:
       // Kimi matches prefixes, so a change kept at its original position leaves
       // everything before it cached.
-      const additions = declarationsFor(toolAdditionNames(message), options.tools)
+      const additions = withoutRequestLevelTools(
+        declarationsFor(toolAdditionNames(message), options.tools),
+        requestToolNames,
+      )
       const entries: OpenAIMessage[] = []
       if (additions.length > 0) {
         entries.push(media.messageTools === true
@@ -1414,14 +1432,21 @@ function declarationSlots(
       beforeIndex += 1
       continue
     }
-    const declarations = messageToolsOf(message)
-    if (declarations === undefined) {
+    const messageDeclarations = messageToolsOf(message)
+    if (messageDeclarations === undefined) {
       if (index >= leadingEnd && midConversationSystemToUserMessage(message, sanitizeText) !== undefined) {
         beforeIndex += 1
       }
       continue
     }
+    const declarations = withoutRequestLevelTools(messageDeclarations, requestToolNames)
     const text = extractSystemText(message.content, sanitizeText)
+    // Every declaration collided with the request-level list. Keep any text the
+    // carrier held; a content-less carrier has nothing left to send.
+    if (declarations.length === 0) {
+      if (text !== '') slots.push({ beforeIndex, entries: [{ role: 'system', content: text }] })
+      continue
+    }
     if (text !== '') {
       slots.push({
         beforeIndex,
@@ -1622,7 +1647,10 @@ export function buildOpenAIRequest(
     flushDeferred()
   }
 
-  const slots = declarationSlots(options, media)
+  // Request-level definitions win over an older message-level declaration.
+  const topLevelTools = (options.tools ?? []).filter((tool) => tool.deferLoading !== true)
+  const requestToolNames = new Set(topLevelTools.map((tool) => tool.name))
+  const slots = declarationSlots(options, media, requestToolNames)
   let slotIndex = 0
   let nonSystemIndex = 0
   const flushSlots = (upTo: number): void => {
@@ -1734,7 +1762,6 @@ export function buildOpenAIRequest(
   // A deferred definition travels through a message-level addition instead.
   // Leaving it in the top-level list would put it back inside the very prefix
   // this route is holding still, which is the entire cost being avoided.
-  const topLevelTools = (options.tools ?? []).filter((tool) => tool.deferLoading !== true)
   const maxTokens = options.maxTokens ?? maxOutputTokensFor(options.model)
   const body: Record<string, unknown> = {
     model: options.model,
