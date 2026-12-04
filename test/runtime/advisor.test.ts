@@ -178,6 +178,13 @@ describe('advisor tool visibility', () => {
     expect(isToolVisible(registered[0], sessionA)).toBe(false)
     expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
 
+    // With the advisor off the hook strips its tool from the assembly. Assemblies
+    // that carry no tool list at all (compaction, titles, child turns) must pass
+    // straight through; stripping from an absent list used to fail the whole turn.
+    const toolLess = { sections: [], contexts: [], variables: {} }
+    const passed = await listeners[0]!(toolLess as never, { scope: sessionA }, async () => toolLess as never)
+    expect(passed).toBe(toolLess)
+
     dispose()
   })
 })

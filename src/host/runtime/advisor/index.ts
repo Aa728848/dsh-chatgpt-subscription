@@ -262,9 +262,12 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   const disposeAssembly = ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const assembled = await next()
     if (await visibility.observe(context)) return assembled
-    // Older supported harnesses type the waterfall value without its tool list,
-    // although every one of them assembles `tools` before invoking the waterfall.
-    const tools = (assembled as unknown as { readonly tools: readonly { readonly name: string }[] }).tools
+    // Some assemblies legitimately carry no tool list (compaction, titles, and
+    // child turns that never consult an advisor). Stripping from an absent list
+    // used to throw and fail the whole turn, and it only ran while the advisor
+    // was OFF, because the visibility branch above returns early when it is on.
+    const tools = (assembled as unknown as { readonly tools?: readonly { readonly name: string }[] }).tools
+    if (!Array.isArray(tools)) return assembled
     return { ...assembled, tools: tools.filter((entry) => entry.name !== CONSULT_ADVISOR_TOOL_NAME) }
   })
   const disposeRoute = ctx.webServer?.register({
