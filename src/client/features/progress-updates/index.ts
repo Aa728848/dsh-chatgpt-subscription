@@ -14,6 +14,7 @@ import { ProgressUpdatesTab, ProgressUpdatesTabTitle, type ProgressSnapshotSourc
 import { PROGRESS_UPDATE_TOOL_NAME } from './tool-name.ts'
 import { createHostProgressSource, isProgressUpdatesHostPresent, type HostProgressSource } from './host-source.ts'
 import { createProgressSettingsForm, type ProgressSettingsForm } from './settings-binding.ts'
+import { fetchReasoningSeedRoutes } from './reasoning-seed-catalog.ts'
 import { NS_PROGRESS_UPDATES, zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 
 /**
@@ -363,7 +364,10 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
         locale: NS_PROGRESS_UPDATES,
         inject: () => {
           const currentSettings = resolveSettings()
-          return currentSettings === undefined ? { openPanel } : { openPanel, settings: currentSettings }
+          const loadReasoningSeedRoutes = () => fetchReasoningSeedRoutes()
+          return currentSettings === undefined
+            ? { openPanel, loadReasoningSeedRoutes }
+            : { openPanel, settings: currentSettings, loadReasoningSeedRoutes }
         },
       }, ProgressUpdatesSettingsSection))
     } catch {

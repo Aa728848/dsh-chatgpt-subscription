@@ -8,11 +8,11 @@
  * 与 `../hub/HubOverview.tsx` 的三行布局）：左侧一个方块标记，中间名称 + 一行
  * 说明，右侧控件。CSS 逐条抄进 `./styles.ts`（方案 B：不做跨包同步）。
  *
- * ## 单级，没有二级页面
+ * ## 两级，但都在设置分区内
  *
- * 四行都停在当前页：开关、数字输入和语言下拉直接写设置，最后一行是「打开」按钮 + chevron，
- * 点它按 kind 打开右侧栏的进展面板，然后把设置弹层收起来——面板在设置弹层底下，
- * 不关掉的话用户还是看不见它。
+ * 主列表保留总开关、数字输入、语言下拉和进展面板入口。精简思考示范另有一层
+ * 供应商模型配置：一级卡片只给摘要与「配置」，点开后在同一分区内切换为按供应商
+ * 分组的模型列表，返回按钮回到主列表。二级页不会打开设置弹层之外的新面板。
  *
  * ## 数据
  *
@@ -28,6 +28,13 @@
  */
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  parseReasoningSeedTargets,
+  reasoningSeedTargetKey,
+  type ReasoningSeedModelId,
+  type ReasoningSeedRouteOption,
+  type ReasoningSeedTarget,
+} from '../../../shared/reasoning-seed-models.ts'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import type {
@@ -44,6 +51,8 @@ export interface ProgressUpdatesSettingsInjected {
   openPanel: () => void
   /** 设置表单通道；缺席表示这个部署没有可用的设置服务。 */
   settings?: ProgressSettingsForm
+  /** 读取宿主当前可回放的供应商模型目录；缺席时二级页显示不可用。 */
+  loadReasoningSeedRoutes?: () => Promise<readonly ReasoningSeedRouteOption[]>
 }
 
 /** 设置壳交来的 owner 面：关掉设置面板。 */
@@ -314,6 +323,37 @@ function AdvisorRetryMark(): ReactNode {
 }
 
 
+/** 二级页里按供应商聚合的一组可回放模型。 */
+interface ReasoningSeedProviderGroup {
+  readonly provider: string
+  readonly providerName: string
+  readonly routes: readonly ReasoningSeedRouteOption[]
+}
+
+/**
+ * 按供应商聚合目录路线，保持宿主返回顺序。
+ * @param routes - 宿主目录。
+ * @returns 供应商分组。
+ */
+function groupReasoningSeedRoutes(
+  routes: readonly ReasoningSeedRouteOption[],
+): ReasoningSeedProviderGroup[] {
+  const groups = new Map<string, { providerName: string; routes: ReasoningSeedRouteOption[] }>()
+  for (const route of routes) {
+    const current = groups.get(route.provider)
+    if (current === undefined) {
+      groups.set(route.provider, { providerName: route.providerName, routes: [route] })
+    } else {
+      current.routes.push(route)
+    }
+  }
+  return Array.from(groups, ([provider, group]) => ({
+    provider,
+    providerName: group.providerName,
+    routes: group.routes,
+  }))
+}
+
 /**
  * 一行卡片的外壳：左侧方块、中间名称与说明、右侧控件。
  * @param props - 行内各部件与是否关闭态。
@@ -368,7 +408,7 @@ function CardRow(props: {
  * @returns 设置页里的这一页。
  */
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
-  const { openPanel, close, settings, t } = props
+  const { openPanel, close, settings, loadReasoningSeedRoutes, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
   // 表单快照走 useSyncExternalStore：宿主接受写入后表单会重发快照，开关与输入框
@@ -381,7 +421,12 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   )
 
   /** 写入被拒/失败时落在哪一行、说什么。 */
-  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'minimaxM4ReasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  const [reasoningSeedDetail, setReasoningSeedDetail] = useState(false)
+  const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error'
+    routes: readonly ReasoningSeedRouteOption[]
+  }>({ status: 'idle', routes: [] })
 
   const value = snapshot.value ?? {}
   // 没有表单通道，或宿主还没答上来/明确说这份文档不收写入：都只能只读。
@@ -403,10 +448,17 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const toolRunawayGuard = value.toolRunawayGuard !== false
   // 缺键 = 开：与宿主注册期开关一致，老配置升级后不会意外失去媒体工具。
   const mediaTools = value.mediaTools !== false
-  // 缺键 = 关：宿主 schema 上是 default(false)，缺键时界面必须同样读成关。
-  const reasoningSeed = value.deepseekV41FlashReasoningSeed === true
-  // 缺键 = 关：宿主 schema 上是 default(false)，缺键时界面必须同样读成关。
-  const minimaxM4ReasoningSeed = value.minimaxM4ReasoningSeed === true
+  // 新字段缺键时回显旧开关，保证升级前已经打开的两个模型仍勾着；
+  // 一旦新字段存在（包括空数组），旧开关只作为历史配置，不再参与显示。
+  const explicitReasoningSeedTargets = value.reasoningSeedTargets === undefined
+    ? undefined
+    : parseReasoningSeedTargets(value.reasoningSeedTargets)
+  const legacyReasoningSeedModels: ReasoningSeedModelId[] = []
+  if (value.deepseekV41FlashReasoningSeed === true) legacyReasoningSeedModels.push('deepseek-v41-flash')
+  if (value.minimaxM4ReasoningSeed === true) legacyReasoningSeedModels.push('minimax-m4')
+  const reasoningSeedActive = explicitReasoningSeedTargets === undefined
+    ? legacyReasoningSeedModels.length > 0
+    : explicitReasoningSeedTargets.length > 0
   // 缺键 = 开：宿主 schema 上是 default(true)，缺键时界面必须同样读成开。
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
   // 顾问这一组：缺键一律落回宿主 schema 的默认值，界面读数与运行时一致。
@@ -486,7 +538,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
    * @param field - 字段名（本插件 Config 的根字段）。
    * @param next - 新值。
    */
-  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'minimaxM4ReasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string): void => {
+  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
@@ -511,6 +563,50 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
         return undefined
       },
     )
+  }
+
+  /** 读取宿主目录；失败时保留二级页并提供重试。 */
+  const loadReasoningSeedCatalog = async (): Promise<void> => {
+    if (loadReasoningSeedRoutes === undefined) {
+      setReasoningSeedCatalog({ status: 'error', routes: [] })
+      return
+    }
+    setReasoningSeedCatalog({ status: 'loading', routes: [] })
+    try {
+      const routes = await loadReasoningSeedRoutes()
+      setReasoningSeedCatalog({ status: 'ready', routes })
+    } catch {
+      setReasoningSeedCatalog({ status: 'error', routes: [] })
+    }
+  }
+
+  /** 打开二级配置页；第一次打开时才读取目录。 */
+  const openReasoningSeedDetail = (): void => {
+    setReasoningSeedDetail(true)
+    if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
+  }
+
+  /**
+   * 切换一条供应商模型路线；空集合即关闭整个功能。
+   * @param target - 要切换的供应商模型路线。
+   */
+  const toggleReasoningSeedTarget = (target: ReasoningSeedTarget): void => {
+    const routes = reasoningSeedCatalog.routes
+    const catalogKeys = new Set(routes.map((route) => reasoningSeedTargetKey(route)))
+    const legacyTargets = routes
+      .filter((route) => route.legacyDefault && route.family !== undefined && legacyReasoningSeedModels.includes(route.family))
+      .map((route) => ({ provider: route.provider, model: route.model }))
+    const current = explicitReasoningSeedTargets ?? legacyTargets
+    const keys = new Set(current.map((entry) => reasoningSeedTargetKey(entry)))
+    const key = reasoningSeedTargetKey(target)
+    if (keys.has(key)) keys.delete(key)
+    else keys.add(key)
+    const catalogTargets = routes.map((route) => ({ provider: route.provider, model: route.model }))
+    const extras = (explicitReasoningSeedTargets ?? []).filter((entry) => !catalogKeys.has(reasoningSeedTargetKey(entry)))
+    write('reasoningSeed', 'reasoningSeedTargets', [
+      ...catalogTargets.filter((entry) => keys.has(reasoningSeedTargetKey(entry))),
+      ...extras.filter((entry) => keys.has(reasoningSeedTargetKey(entry))),
+    ])
   }
 
   /**
@@ -560,6 +656,143 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     } catch {
       // 壳的关闭回调缺失或已失效：按钮本身仍然完成了一次打开。
     }
+  }
+
+  const reasoningSeedGroups = reasoningSeedCatalog.status === 'ready'
+    ? groupReasoningSeedRoutes(reasoningSeedCatalog.routes)
+    : []
+  const catalogTargetKeys = new Set(reasoningSeedCatalog.routes.map((route) => reasoningSeedTargetKey(route)))
+  const extraReasoningSeedTargets = reasoningSeedCatalog.status === 'ready'
+    ? (explicitReasoningSeedTargets ?? []).filter((target) => !catalogTargetKeys.has(reasoningSeedTargetKey(target)))
+    : []
+  const legacyReasoningSeedTargets = reasoningSeedCatalog.routes
+    .filter((route) => route.legacyDefault && route.family !== undefined && legacyReasoningSeedModels.includes(route.family))
+    .map((route) => ({ provider: route.provider, model: route.model }))
+  const activeReasoningSeedTargets = explicitReasoningSeedTargets ?? legacyReasoningSeedTargets
+  const activeReasoningSeedKeys = new Set(activeReasoningSeedTargets.map((target) => reasoningSeedTargetKey(target)))
+
+  if (reasoningSeedDetail) {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-reasoning-seed-detail">
+        <div className="dsh-progress-seed-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-seed-back"
+            data-dsh-part="settings-reasoning-seed-back"
+            onClick={() => { setReasoningSeedDetail(false) }}
+          >
+            <span className="dsh-progress-seed-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsReasoningSeedBack')}
+          </button>
+          <h3 className="dsh-progress-seed-detail-title">{translate('settingsReasoningSeedName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsReasoningSeedDetailHint')}</p>
+        </div>
+
+        {reasoningSeedCatalog.status === 'loading' && (
+          <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedCatalogLoading')}</p>
+        )}
+        {reasoningSeedCatalog.status === 'error' && (
+          <div className="dsh-progress-seed-status" role="alert">
+            <span>{translate('settingsReasoningSeedCatalogError')}</span>
+            {loadReasoningSeedRoutes !== undefined && (
+              <button
+                type="button"
+                className="dsh-progress-open"
+                data-dsh-part="settings-reasoning-seed-retry"
+                onClick={() => { void loadReasoningSeedCatalog() }}
+              >
+                {translate('settingsReasoningSeedRetry')}
+              </button>
+            )}
+          </div>
+        )}
+        {reasoningSeedCatalog.status === 'ready' && reasoningSeedGroups.length === 0 && extraReasoningSeedTargets.length === 0 && (
+          <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedCatalogEmpty')}</p>
+        )}
+
+        {(reasoningSeedGroups.length > 0 || extraReasoningSeedTargets.length > 0) && (
+          <div className="dsh-progress-cards">
+            {reasoningSeedGroups.map((group) => {
+              const selected = group.routes.some((route) => activeReasoningSeedKeys.has(reasoningSeedTargetKey(route)))
+              return (
+                <CardRow
+                  key={group.provider}
+                  part={`settings-reasoning-seed-provider-${group.provider}`}
+                  brand="#7a5cc4"
+                  mark={<span className="dsh-progress-seed-provider-mark">{group.providerName.slice(0, 1).toUpperCase()}</span>}
+                  name={group.providerName}
+                  note={translate('settingsReasoningSeedProviderNote')}
+                  enabled={selected}
+                >
+                  <span
+                    className="dsh-progress-seed-picker"
+                    role="group"
+                    aria-label={group.providerName}
+                  >
+                    {group.routes.map((route) => {
+                      const active = activeReasoningSeedKeys.has(reasoningSeedTargetKey(route))
+                      return (
+                        <button
+                          key={route.model}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={active}
+                          aria-label={`${group.providerName} · ${route.modelName}`}
+                          className="dsh-progress-seed-choice"
+                          data-dsh-part="settings-reasoning-seed-route"
+                          data-provider={route.provider}
+                          data-model={route.model}
+                          data-legacy-default={route.legacyDefault ? 'true' : 'false'}
+                          disabled={!writable}
+                          onClick={() => { toggleReasoningSeedTarget({ provider: route.provider, model: route.model }) }}
+                        >
+                          {route.modelName}
+                        </button>
+                      )
+                    })}
+                  </span>
+                </CardRow>
+              )
+            })}
+
+            {extraReasoningSeedTargets.length > 0 && (
+              <CardRow
+                part="settings-reasoning-seed-other"
+                brand="#8f8d84"
+                mark={<span className="dsh-progress-seed-provider-mark">?</span>}
+                name={translate('settingsReasoningSeedOtherName')}
+                note={translate('settingsReasoningSeedOtherNote')}
+                enabled
+              >
+                <span
+                  className="dsh-progress-seed-picker"
+                  role="group"
+                  aria-label={translate('settingsReasoningSeedOtherName')}
+                >
+                  {extraReasoningSeedTargets.map((target) => (
+                    <button
+                      key={reasoningSeedTargetKey(target)}
+                      type="button"
+                      role="checkbox"
+                      aria-checked="true"
+                      aria-label={`${target.provider} · ${target.model}`}
+                      className="dsh-progress-seed-choice"
+                      data-dsh-part="settings-reasoning-seed-route-extra"
+                      data-provider={target.provider}
+                      data-model={target.model}
+                      disabled={!writable}
+                      onClick={() => { toggleReasoningSeedTarget(target) }}
+                    >
+                      {target.provider} · {target.model}
+                    </button>
+                  ))}
+                </span>
+              </CardRow>
+            )}
+          </div>
+        )}
+      </div>
+    )
   }
 
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
@@ -793,40 +1026,17 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           note={unavailable
             ?? (failure?.row === 'reasoningSeed' ? failure.text : translate('settingsReasoningSeedNote'))}
           danger={failure?.row === 'reasoningSeed' || unavailable !== undefined}
-          enabled={reasoningSeed}
+          enabled={reasoningSeedActive}
         >
           <button
             type="button"
-            role="switch"
-            aria-checked={reasoningSeed}
-            aria-label={translate('settingsReasoningSeedName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-reasoning-seed-switch"
-            disabled={!writable}
-            onClick={() => { write('reasoningSeed', 'deepseekV41FlashReasoningSeed', !reasoningSeed) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-minimax-m4-reasoning-seed"
-          brand="#7a5cc4"
-          mark={<ReasoningSeedMark />}
-          name={translate('settingsMinimaxM4ReasoningSeedName')}
-          note={unavailable
-            ?? (failure?.row === 'minimaxM4ReasoningSeed' ? failure.text : translate('settingsMinimaxM4ReasoningSeedNote'))}
-          danger={failure?.row === 'minimaxM4ReasoningSeed' || unavailable !== undefined}
-          enabled={minimaxM4ReasoningSeed}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={minimaxM4ReasoningSeed}
-            aria-label={translate('settingsMinimaxM4ReasoningSeedName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-minimax-m4-reasoning-seed-switch"
-            disabled={!writable}
-            onClick={() => { write('minimaxM4ReasoningSeed', 'minimaxM4ReasoningSeed', !minimaxM4ReasoningSeed) }}
-          />
+            className="dsh-progress-open"
+            data-dsh-part="settings-reasoning-seed-configure"
+            onClick={openReasoningSeedDetail}
+          >
+            {translate('settingsReasoningSeedConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow

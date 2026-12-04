@@ -291,6 +291,7 @@ import { sweepTeamBoards } from './host/runtime/presets/team-board-sweep.ts'
 import { DISPATCH_PRESET, installDispatchPreset, installReversePreset } from './host/runtime/presets/agent-preset.ts'
 import { auditChildRoutes, type AuditedSessions } from './host/runtime/guards/subagent-route-audit.ts'
 import type { PoolStorageMode, SubagentRouteAuditDto } from './shared/contracts.ts'
+import type { ReasoningSeedTarget } from './shared/reasoning-seed-models.ts'
 import {
   createFileRelayProbeSink,
   installRelayProbe,
@@ -312,9 +313,12 @@ import {
 } from './host/runtime/deepseek-v41-flash/index.ts'
 import {
   installDeepSeekV41FlashReasoningSeed,
-  resolveDeepSeekV41FlashReasoningSeedEnabled,
-  resolveMinimaxM4ReasoningSeedEnabled,
+  resolveReasoningSeedSelection,
 } from './host/runtime/deepseek-v41-flash/reasoning-seed.ts'
+import {
+  makeReasoningSeedRoutesRoute,
+  type ReasoningSeedCatalogReader,
+} from './host/runtime/deepseek-v41-flash/routes.ts'
 import {
   installOpenModelsOptimizations,
   isOpenModelCacheWarmupProtected,
@@ -521,14 +525,16 @@ export interface Config {
    */
   deepseekV41FlashOptimization?: Volatile<boolean>
   /**
-   * 实验性（默认关闭）：在 DeepSeek V4.1 Flash 对话请求前插入固定的精简思考示范，
-   * 让模型延续笔记式推理。只改请求、不写会话；仅对能回传历史思考的线路生效。
+   * 实验性（默认关闭）：为选中的供应商模型路线插入固定的精简思考示范。
+   * 只改请求、不写会话；路线由宿主模型目录提供，并在运行期按模型识别与线路
+   * 承载能力再次门控。
+   *
+   * 未设置时沿用下面两个旧布尔开关；一旦设置（包括空数组）就由本字段完全接管。
    */
+  reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
+  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
-  /**
-   * 实验性（默认关闭）：在 MiniMax-M4 对话请求前插入同一组精简思考示范。
-   * 只对实测能把它作为思考送达的线路生效（Qoder 与 MiniMax Code）。
-   */
+  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   minimaxM4ReasoningSeed?: Volatile<boolean>
   /**
    * 面向项目内各大开源模型（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、MiniMax M3/M3.1/M2.7、
@@ -718,9 +724,11 @@ export interface ConfigInput {
   timelineCacheGuard?: boolean
   /** 仅针对 DeepSeek V4.1 Flash 的专项优化总开关（默认开启，严格按模型隔离）。 */
   deepseekV41FlashOptimization?: boolean
-  /** 实验性：DeepSeek V4.1 Flash 精简思考示范（默认关闭）。 */
+  /** 实验性：精简思考示范的具体供应商模型路线（默认未设置即关闭）；空数组关闭。 */
+  reasoningSeedTargets?: ReasoningSeedTarget[]
+  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: boolean
-  /** 实验性：MiniMax-M4 精简思考示范（默认关闭）。 */
+  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   minimaxM4ReasoningSeed?: boolean
   /** 面向各主力开源模型家族的运行时专项优化总开关（默认开启，严格按模型隔离，不影响闭源模型）。 */
   openModelsOptimization?: boolean
@@ -806,10 +814,18 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('保持 Timeline 系统提示与工具描述稳定，避免中途变更使前缀缓存失效。'),
   deepseekV41FlashOptimization: z.boolean().default(true).volatile()
     .description('启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化。'),
+  reasoningSeedTargets: z.union([
+    z.array(z.object({
+      provider: z.string().min(1),
+      model: z.string().min(1),
+    })),
+    z.const(undefined),
+  ]).volatile()
+    .description('实验性：选择哪些供应商模型使用精简思考示范；候选来自当前模型目录中支持示范回放的路线。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
   deepseekV41FlashReasoningSeed: z.boolean().default(false).volatile()
-    .description('实验性：让 DeepSeek V4.1 Flash 改用更精简的笔记式思考。新会话从头开启最稳定；部分线路不支持，中途切换会让一次缓存失效。'),
+    .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   minimaxM4ReasoningSeed: z.boolean().default(false).volatile()
-    .description('实验性：让 MiniMax-M4 改用更精简的笔记式思考，仅 Qoder 与 MiniMax Code 线路生效。新会话从头开启最稳定；中途切换会让一次缓存失效。'),
+    .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   openModelsOptimization: z.boolean().default(true).volatile()
     .description('启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型）。'),
   cacheWarmup: z.boolean().default(true).volatile()
@@ -1069,14 +1085,23 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash optimizations')
 
-  // 实验性精简思考示范：独立开关，默认关闭；按模型与线路承载能力门控。
+  // 实验性精简思考示范：具体供应商模型路线默认关闭；按模型与线路承载能力双重门控。
+  // Command Code's default route drops historical reasoning for V4.1 Flash; ZDR forwards it.
+  const reasoningSeedProviderAllowed = (provider: string): boolean => provider !== 'command-code'
+    || resolveZeroDataRetention(undefined, commandCodePreferences.status().zeroDataRetention)
   ctx.effect(() => installDeepSeekV41FlashReasoningSeed(ctx, {
-    enabled: () => resolveDeepSeekV41FlashReasoningSeedEnabled(pluginConfig),
-    minimaxM4Enabled: () => resolveMinimaxM4ReasoningSeedEnabled(pluginConfig),
-    // Command Code's default route drops historical reasoning for V4.1 Flash; ZDR forwards it.
-    allowProvider: (provider) => provider !== 'command-code'
-      || resolveZeroDataRetention(undefined, commandCodePreferences.status().zeroDataRetention),
+    selection: () => resolveReasoningSeedSelection(pluginConfig),
+    allowProvider: reasoningSeedProviderAllowed,
   }), 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash reasoning seed')
+
+  // 设置页二级配置的只读目录：只把当前安装、且能承载示范回放的供应商模型
+  // 交给浏览器，避免客户端维护一份会与真实目录漂移的静态清单。
+  ctx.effect(() => {
+    const llm = ctx.llm as unknown as ReasoningSeedCatalogReader
+    return ctx.webServer.register(makeReasoningSeedRoutesRoute(llm, {
+      allowProvider: reasoningSeedProviderAllowed,
+    }))
+  }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
 
   // 其余主力开源模型（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、MiniMax M3/M3.1、
   // Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、LongCat 2.0、Ollama 本地推理）

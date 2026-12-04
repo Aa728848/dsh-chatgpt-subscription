@@ -8,10 +8,10 @@ import {
   insertReasoningSeed,
   installDeepSeekV41FlashReasoningSeed,
   reasoningSeedCarriage,
-  resolveDeepSeekV41FlashReasoningSeedEnabled,
-  resolveMinimaxM4ReasoningSeedEnabled,
+  resolveReasoningSeedSelection,
   shouldSeedRequest,
   type ReasoningSeedChunk,
+  type ReasoningSeedSelection,
   type ReasoningSeedStreamListener,
   type ReasoningSeedStreamOptions,
   type SeedMessage,
@@ -28,6 +28,7 @@ import { buildQoderChatRequest, DEFAULT_QODER_WIRE_REQUEST_OPTIONS } from '../..
 import { buildMinimaxRequest } from '../../src/host/providers/minimax-code/mapper.ts'
 import type { OpenCodeZenModelEntry } from '../../src/host/providers/opencode-zen/model-catalog.ts'
 import { reasoningSeedReplayText } from '../../src/host/common/reasoning-seed-replay.ts'
+import { REASONING_SEED_MODEL_IDS } from '../../src/shared/reasoning-seed-models.ts'
 
 const TOOLS = [{ name: 'code_run', description: 'run', parameters: { type: 'object' } }]
 
@@ -46,7 +47,10 @@ async function* once(): AsyncIterable<ReasoningSeedChunk> {
   yield { type: 'finish' }
 }
 
-function harness(enabled: () => boolean, services: Record<string, unknown> = {}, minimaxM4Enabled?: () => boolean): () => ReasoningSeedStreamListener {
+function harness(
+  selection: () => ReasoningSeedSelection = () => ({ models: REASONING_SEED_MODEL_IDS }),
+  services: Record<string, unknown> = {},
+): () => ReasoningSeedStreamListener {
   let listener: ReasoningSeedStreamListener | undefined
   installDeepSeekV41FlashReasoningSeed({
     on: (_event: string, registered: ReasoningSeedStreamListener) => {
@@ -54,7 +58,7 @@ function harness(enabled: () => boolean, services: Record<string, unknown> = {},
       return () => { listener = undefined }
     },
     get: (name: string) => services[name],
-  }, { enabled, ...(minimaxM4Enabled === undefined ? {} : { minimaxM4Enabled }) })
+  }, { selection })
   return () => {
     if (listener === undefined) throw new Error('no llm/stream listener was registered')
     return listener
@@ -66,35 +70,80 @@ async function drain(listener: ReasoningSeedStreamListener, options: ReasoningSe
 }
 
 describe('reasoning seed gating', () => {
-  it('is off unless the setting is explicitly true', () => {
-    expect(resolveDeepSeekV41FlashReasoningSeedEnabled()).toBe(false)
-    expect(resolveDeepSeekV41FlashReasoningSeedEnabled({ deepseekV41FlashReasoningSeed: true })).toBe(true)
-    let live: boolean | undefined
-    const config = { deepseekV41FlashReasoningSeed: { get: () => live } }
-    expect(resolveDeepSeekV41FlashReasoningSeedEnabled(config)).toBe(false)
-    live = true
-    expect(resolveDeepSeekV41FlashReasoningSeedEnabled(config)).toBe(true)
+  it('resolves exact provider routes, including a live volatile list', () => {
+    const route = { provider: 'qoder', model: 'MiniMax-M4' }
+    expect(resolveReasoningSeedSelection()).toEqual({ models: [] })
+    expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [route] })).toEqual({ targets: [route] })
+    expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [] })).toEqual({ targets: [] })
+    expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [route, route, { provider: ' ', model: 'x' }] }))
+      .toEqual({ targets: [route] })
+    let live: readonly { provider: string; model: string }[] | undefined
+    const config = { reasoningSeedTargets: { get: () => live } }
+    expect(resolveReasoningSeedSelection(config)).toEqual({ models: [] })
+    live = [route]
+    expect(resolveReasoningSeedSelection(config)).toEqual({ targets: [route] })
   })
 
-  it('keeps MiniMax-M4 off unless its own switch is on, and only on measured lines', () => {
-    expect(resolveMinimaxM4ReasoningSeedEnabled()).toBe(false)
-    expect(resolveMinimaxM4ReasoningSeedEnabled({ minimaxM4ReasoningSeed: true })).toBe(true)
-    let live: boolean | undefined
-    const config = { minimaxM4ReasoningSeed: { get: () => live } }
-    expect(resolveMinimaxM4ReasoningSeedEnabled(config)).toBe(false)
-    live = true
-    expect(resolveMinimaxM4ReasoningSeedEnabled(config)).toBe(true)
+  it('migrates the two legacy switches only while the route list is absent', () => {
+    expect(resolveReasoningSeedSelection({ deepseekV41FlashReasoningSeed: true })).toEqual({ models: ['deepseek-v41-flash'] })
+    expect(resolveReasoningSeedSelection({ minimaxM4ReasoningSeed: true })).toEqual({ models: ['minimax-m4'] })
+    expect(resolveReasoningSeedSelection({ deepseekV41FlashReasoningSeed: true, minimaxM4ReasoningSeed: true }))
+      .toEqual({ models: ['deepseek-v41-flash', 'minimax-m4'] })
+    // 新字段（包括空数组）完全接管，旧开关不再偷偷放行。
+    expect(resolveReasoningSeedSelection({
+      reasoningSeedTargets: [],
+      deepseekV41FlashReasoningSeed: true,
+      minimaxM4ReasoningSeed: true,
+    })).toEqual({ targets: [] })
+    expect(resolveReasoningSeedSelection({
+      reasoningSeedTargets: [{ provider: 'qoder', model: 'MiniMax-M4' }],
+      deepseekV41FlashReasoningSeed: true,
+    })).toEqual({ targets: [{ provider: 'qoder', model: 'MiniMax-M4' }] })
+  })
+
+  it('accepts Qoder GLM-5.4 and rejects unverified models', () => {
+    expect(shouldSeedRequest(request({ provider: 'qoder', model: 'GLM-5.4' }), undefined, {
+      targets: [{ provider: 'qoder', model: 'GLM-5.4' }],
+    })).toBe(true)
+    for (const [provider, model] of [
+      ['qoder', 'Qwen4-Max'], ['qoder', 'Step-5'], ['qoder', 'Kimi-K3.1-Pro'],
+      ['deepseek-account', 'deepseek-v4-pro'],
+    ]) {
+      expect(shouldSeedRequest(request({ provider, model }), undefined, {
+        targets: [{ provider, model }],
+      }), `${provider}/${model}`).toBe(false)
+    }
+    expect(shouldSeedRequest(request({ provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' }), undefined, {
+      targets: [{ provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' }],
+    })).toBe(false)
+  })
+
+  it('gates an exact route and still rejects models or lines without seed support', () => {
+    expect(shouldSeedRequest(request(), undefined, {
+      targets: [{ provider: 'deepseek-account', model: 'deepseek-flash' }],
+    })).toBe(true)
+    expect(shouldSeedRequest(request(), undefined, {
+      targets: [{ provider: 'deepseek-official', model: 'deepseek-flash' }],
+    })).toBe(false)
+    expect(shouldSeedRequest(request(), undefined, {
+      targets: [{ provider: 'deepseek-account', model: 'deepseek-v4.1-flash' }],
+    })).toBe(false)
 
     for (const [provider, model] of [['qoder', 'MiniMax-M4'], ['minimax-code', 'MiniMax-M4'], ['minimax-code', 'minimax/minimax-m4']]) {
-      expect(shouldSeedRequest(request({ provider, model })), `${provider}/${model} off`).toBe(false)
-      expect(shouldSeedRequest(request({ provider, model }), undefined, true), `${provider}/${model} on`).toBe(true)
+      expect(shouldSeedRequest(request({ provider, model }), undefined, { models: [] }), `${provider}/${model} off`).toBe(false)
+      expect(shouldSeedRequest(request({ provider, model }), undefined, { models: ['deepseek-v41-flash'] }), `${provider}/${model} other model`).toBe(false)
+      expect(shouldSeedRequest(request({ provider, model }), undefined, { models: ['minimax-m4'] }), `${provider}/${model} on`).toBe(true)
+      expect(shouldSeedRequest(request({ provider, model }), undefined, {
+        targets: [{ provider, model }],
+      }), `${provider}/${model} exact`).toBe(true)
     }
     for (const provider of ['opendesign', 'tencent-tokenhub', 'qianfan-token-plan']) {
-      expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, true), provider).toBe(false)
+      expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, { models: ['minimax-m4'] }), provider).toBe(false)
     }
     for (const model of ['MiniMax-M3', 'minimax-m3.1-flash', 'minimax-m4-highspeed', 'mmodel_latest']) {
-      expect(shouldSeedRequest(request({ provider: 'qoder', model }), undefined, true), model).toBe(false)
+      expect(shouldSeedRequest(request({ provider: 'qoder', model }), undefined, { models: ['minimax-m4'] }), model).toBe(false)
     }
+    expect(shouldSeedRequest(request(), undefined, { models: ['minimax-m4'] })).toBe(false)
     expect(reasoningSeedCarriage('minimax-code')).toBe('unsigned-thinking')
   })
 
@@ -252,6 +301,17 @@ describe('reasoning seed on real line serializers', () => {
   }
   const SEED_REASONING = REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning)
 
+  it('writes GLM-5.4 seed turns as reasoning_content on Qoder', () => {
+    const body = buildQoderChatRequest(
+      seededOptions('qoder', 'GLM-5.4'),
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { modelKey: 'gmodel_latest', cosyVersion: '1.1.74' } as never,
+    )
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
+  })
+
   it('reaches Qoder through its DeepSeek-Flash V4.1 alias', () => {
     const body = buildQoderChatRequest(
       seededOptions('qoder', 'DeepSeek-Flash'),
@@ -350,34 +410,45 @@ describe('reasoning seed on real line serializers', () => {
     expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
     expect(assistants.map(message => message.content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(() => ''))
   })
+
 })
 
 describe('reasoning seed listener', () => {
-  it('leaves the request untouched while the switch is off', async () => {
-    const listener = harness(() => false)()
+  it('leaves the request untouched while no route is selected', async () => {
+    const listener = harness(() => ({ models: [] }))()
     const options = request()
     const before = options.messages
     await drain(listener, options)
     expect(options.messages).toBe(before)
   })
 
-  it('seeds MiniMax-M4 only from its own switch, and V4.1 Flash only from its own', async () => {
-    const deepseekOnly = harness(() => true, {}, () => false)()
+  it('seeds only the selected model or exact route', async () => {
+    const deepseekOnly = harness(() => ({ models: ['deepseek-v41-flash'] }))()
     const m4 = request({ provider: 'qoder', model: 'MiniMax-M4' })
     await drain(deepseekOnly, m4)
     expect(m4.messages).toHaveLength(2)
 
-    const m4Only = harness(() => false, {}, () => true)()
+    const m4Only = harness(() => ({ models: ['minimax-m4'] }))()
     const seeded = request({ provider: 'minimax-code', model: 'MiniMax-M4' })
     await drain(m4Only, seeded)
     expect(seeded.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
     const untouched = request()
     await drain(m4Only, untouched)
     expect(untouched.messages).toHaveLength(2)
+
+    const exact = harness(() => ({
+      targets: [{ provider: 'deepseek-account', model: 'deepseek-flash' }],
+    }))()
+    const exactRequest = request()
+    await drain(exact, exactRequest)
+    expect(exactRequest.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
+    const sameFamilyOtherProvider = request({ provider: 'deepseek-official', model: 'deepseek-v4.1-flash' })
+    await drain(exact, sameFamilyOtherProvider)
+    expect(sameFamilyOtherProvider.messages).toHaveLength(2)
   })
 
   it('seeds with byte-identical content on every step', async () => {
-    const listener = harness(() => true)()
+    const listener = harness()()
     const first = request()
     const second = request()
     await drain(listener, first)
@@ -394,7 +465,7 @@ describe('reasoning seed listener', () => {
         return once()
       },
     } }
-    const listener = harness(() => true, services)()
+    const listener = harness(() => ({ models: REASONING_SEED_MODEL_IDS }), services)()
     const options = Object.freeze(request())
     const before = options.messages
     await drain(listener, options)
@@ -407,7 +478,7 @@ describe('reasoning seed listener', () => {
   it('does not loop when the re-dispatched request already carries the seed', async () => {
     let calls = 0
     const services = { llm: { stream: () => { calls += 1; return once() } } }
-    const listener = harness(() => true, services)()
+    const listener = harness(() => ({ models: REASONING_SEED_MODEL_IDS }), services)()
     const frozen = Object.freeze(request({ messages: insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash') }))
     await drain(listener, frozen)
     expect(calls).toBe(0)

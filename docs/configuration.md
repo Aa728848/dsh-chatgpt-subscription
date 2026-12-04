@@ -88,6 +88,7 @@
 | `progressUpdates` | `boolean` | `true` | **热生效（volatile）** | 是否启用 `progress_update` 工具与提示引导 |
 | `progressUpdatesNudgeThreshold` | `1..50` 整数 | `24` | **热生效（volatile）** | 连续未汇报工具步数的提醒阈值 |
 | `progressUpdatesLanguage` | `'auto' \| 'zh' \| 'en' \| 'ru'` | `'auto'` | **热生效（volatile）** | 进展汇报输出语言 |
+| `reasoningSeedTargets` | `{ provider: string; model: string }[]` | 未设置 | **热生效（volatile）** | 精简思考示范的生效供应商模型路线。设置页第二级按供应商列出已验证可回放示范的具体模型，未通过回放验证的模型不会出现，手工写入也不会在运行期生效；`[]` 关闭。未设置时沿用旧字段 `deepseekV41FlashReasoningSeed` / `minimaxM4ReasoningSeed`，一旦写入就由具体路线接管 |
 | `planModePipeline` | `boolean` | `true` | **热生效（volatile）** | 是否在 `dispatch` 预设下开放 `enter_plan_mode` / `leave_plan_mode` |
 | `dispatchExecutionGuard` | `boolean` | `true` | **热生效（volatile）** | 执行期拦截子代理越权调用主控专用工具、拦截空 `sleep` 及校验 Mandate v2 账本 |
 | `teamPolicyCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 把内置 Agent Teams 的 `team:policy` 段从 system prompt 摘掉，改为开关切换时以尾部用户消息投递一次，避免中途开团队协作刷掉整段前缀缓存 |

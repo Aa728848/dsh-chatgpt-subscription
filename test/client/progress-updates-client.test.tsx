@@ -33,6 +33,7 @@ import { ProgressUpdatesSettingsSection } from '../../src/client/features/progre
 import { ProgressUpdatesPanel, ProgressUpdatesTab } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSnapshotSource } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSettingsForm, ProgressUpdatesSettingsValues } from '../../src/client/features/progress-updates/settings-binding.ts'
+import type { ReasoningSeedRouteOption } from '../../src/shared/reasoning-seed-models.ts'
 import { PROGRESS_UPDATES_PATH, createHostProgressSource } from '../../src/client/features/progress-updates/host-source.ts'
 import { PROGRESS_UPDATE_TOOL_NAME } from '../../src/client/features/progress-updates/tool-name.ts'
 import { NS_PROGRESS_UPDATES, en, zh } from '../../src/client/features/progress-updates/locales.ts'
@@ -132,6 +133,27 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+const SEED_ROUTE_CATALOG: readonly ReasoningSeedRouteOption[] = [
+  { provider: 'deepseek-account', providerName: 'DeepSeek', model: 'deepseek-flash', modelName: 'DeepSeek Flash', family: 'deepseek-v41-flash', legacyDefault: true },
+  { provider: 'qoder', providerName: 'Qoder', model: 'DeepSeek-Flash', modelName: 'DeepSeek Flash', family: 'deepseek-v41-flash', legacyDefault: true },
+  { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
+  { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
+  { provider: 'minimax-code', providerName: 'MiniMax Code', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
+]
+
+/**
+ * 从当前渲染结果里找一条供应商模型路线。
+ * @param provider - 供应商 id。
+ * @param model - 模型 id。
+ * @returns 该路线的复选按钮。
+ */
+function seedRouteButton(provider: string, model: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-route"]'))
+    .find((candidate) => candidate.dataset.provider === provider && candidate.dataset.model === model)
+  if (button === undefined) throw new Error(`missing seed route ${provider}/${model}`)
+  return button
+}
 
 /** 造一个工具调用的参数视图（流式阶段的前缀读法）。 */
 function argsOf(fields: Record<string, string>): { text: (key: string) => string | undefined } {
@@ -375,7 +397,6 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-tool-runaway-guard"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-team-policy-cache-guard"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-minimax-m4-reasoning-seed"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-media-tools"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor-budget"]')).not.toBeNull()
@@ -398,7 +419,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsToolRunawayGuardName)
     expect(container.textContent).toContain(zh.settingsTeamPolicyCacheGuardName)
     expect(container.textContent).toContain(zh.settingsReasoningSeedName)
-    expect(container.textContent).toContain(zh.settingsMinimaxM4ReasoningSeedName)
+    expect(container.textContent).toContain(zh.settingsReasoningSeedConfigure)
     expect(container.textContent).toContain(zh.settingsMediaToolsName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
     expect(container.textContent).toContain(zh.settingsAdvisorSessionBudgetName)
@@ -411,31 +432,94 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
     // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(22)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(21)
   })
 
-  it('精简思考示范默认关，点开写入的是宿主 Config 的根字段', async () => {
+  it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {
     const form = fakeForm({ progressUpdates: true })
+    const load = vi.fn(async () => SEED_ROUTE_CATALOG)
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form,
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: load,
     } as never)))
-    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-switch"]')!
-    // 缺键 = 关：宿主 schema 是 default(false)
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    await act(async () => { toggle.click() })
-    expect(form.writes).toContainEqual(['deepseekV41FlashReasoningSeed', true])
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-route"]')).toBeNull()
+
+    const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!
+    await act(async () => { configure.click() })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-detail"]')).not.toBeNull()
+    expect(container.textContent).toContain('Qoder')
+    expect(container.textContent).toContain('MiniMax Code')
+
+    const deepseek = seedRouteButton('deepseek-account', 'deepseek-flash')
+    const qoderDeepseek = seedRouteButton('qoder', 'DeepSeek-Flash')
+    const qoderM4 = seedRouteButton('qoder', 'MiniMax-M4')
+    const qoderGlm = seedRouteButton('qoder', 'GLM-5.4')
+    expect(deepseek.getAttribute('aria-checked')).toBe('false')
+    expect(qoderGlm.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => { deepseek.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTargets', [
+      { provider: 'deepseek-account', model: 'deepseek-flash' },
+    ]])
+    expect(deepseek.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { qoderM4.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTargets', [
+      { provider: 'deepseek-account', model: 'deepseek-flash' },
+      { provider: 'qoder', model: 'MiniMax-M4' },
+    ]])
+
+    await act(async () => { deepseek.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTargets', [
+      { provider: 'qoder', model: 'MiniMax-M4' },
+    ]])
+    expect(deepseek.getAttribute('aria-checked')).toBe('false')
+    expect(qoderDeepseek.getAttribute('aria-checked')).toBe('false')
+    expect(qoderM4.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { qoderGlm.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTargets', [
+      { provider: 'qoder', model: 'MiniMax-M4' },
+      { provider: 'qoder', model: 'GLM-5.4' },
+    ]])
+    expect(qoderGlm.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-back"]')!.click()
+    })
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-detail"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
   })
 
-  it('MiniMax M4 精简思考示范默认关，点开写入的是宿主 Config 的根字段', async () => {
-    const form = fakeForm({ progressUpdates: true })
+  it('新字段缺键时按旧开关回显，首次勾选即由具体路线接管', async () => {
+    const form = fakeForm({
+      progressUpdates: true,
+      deepseekV41FlashReasoningSeed: true,
+      minimaxM4ReasoningSeed: true,
+    })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
-      openPanel: vi.fn(), close: vi.fn(), settings: form,
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
     } as never)))
-    const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-minimax-m4-reasoning-seed-switch"]')!
-    // 缺键 = 关：宿主 schema 是 default(false)
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    await act(async () => { toggle.click() })
-    expect(form.writes).toContainEqual(['minimaxM4ReasoningSeed', true])
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    const deepseek = seedRouteButton('deepseek-account', 'deepseek-flash')
+    const qoderDeepseek = seedRouteButton('qoder', 'DeepSeek-Flash')
+    const qoderM4 = seedRouteButton('qoder', 'MiniMax-M4')
+    const qoderGlm = seedRouteButton('qoder', 'GLM-5.4')
+    const minimaxM4 = seedRouteButton('minimax-code', 'MiniMax-M4')
+    expect(deepseek.getAttribute('aria-checked')).toBe('true')
+    expect(qoderDeepseek.getAttribute('aria-checked')).toBe('true')
+    expect(qoderM4.getAttribute('aria-checked')).toBe('true')
+    expect(qoderGlm.getAttribute('aria-checked')).toBe('false')
+    expect(minimaxM4.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { deepseek.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTargets', [
+      { provider: 'qoder', model: 'DeepSeek-Flash' },
+      { provider: 'qoder', model: 'MiniMax-M4' },
+      { provider: 'minimax-code', model: 'MiniMax-M4' },
+    ]])
   })
 
   it('顾问设置行写入的是本插件 Config 的 advisor 字段', async () => {

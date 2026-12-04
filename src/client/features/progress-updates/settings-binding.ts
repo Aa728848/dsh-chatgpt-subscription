@@ -1,3 +1,5 @@
+import type { ReasoningSeedTarget } from '../../../shared/reasoning-seed-models.ts'
+
 /**
  * 「进展更新」设置卡片的**数据通道**：把本插件 Config 里的两个字段接到共享设置表单上。
  *
@@ -93,18 +95,15 @@ export interface ProgressUpdatesSettingsValues {
   /** 工具失控治理开关（缺键 = 开）；非 Kimi 线路只提醒，不强停。 */
   toolRunawayGuard?: boolean
   /**
-   * DeepSeek V4.1 Flash 精简思考示范开关（缺键 = 关）。
+   * 精简思考示范的具体供应商模型路线（缺键 = 旧开关兼容态）。
    *
-   * 与宿主 `src/index.ts` 的 `deepseekV41FlashReasoningSeed` 同名同义；宿主那边是
-   * `default(false)`，所以缺键时界面必须同样读成关。
+   * 与宿主 `src/index.ts` 的 `reasoningSeedTargets` 同名同义；宿主那边没有默认值，
+   * 未设置时返回 undefined，界面再回退到下面两个旧布尔字段。
    */
+  reasoningSeedTargets?: readonly ReasoningSeedTarget[]
+  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时用于界面回显。 */
   deepseekV41FlashReasoningSeed?: boolean
-  /**
-   * MiniMax-M4 精简思考示范开关（缺键 = 关）。
-   *
-   * 与宿主 `src/index.ts` 的 `minimaxM4ReasoningSeed` 同名同义；宿主那边是
-   * `default(false)`，所以缺键时界面必须同样读成关。
-   */
+  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时用于界面回显。 */
   minimaxM4ReasoningSeed?: boolean
   /** 五个图片/视频工具的注册期总开关（缺键 = 开；重载插件或重启后生效）。 */
   mediaTools?: boolean
@@ -145,8 +144,7 @@ export type ProgressUpdatesField =
   | 'planModePipeline'
   | 'dispatchExecutionGuard'
   | 'toolRunawayGuard'
-  | 'deepseekV41FlashReasoningSeed'
-  | 'minimaxM4ReasoningSeed'
+  | 'reasoningSeedTargets'
   | 'mediaTools'
   | 'teamPolicyCacheGuard'
   | 'advisorEnabled'
@@ -181,7 +179,7 @@ export interface ProgressSettingsForm {
   /** 订阅快照变化。 */
   subscribe(listener: () => void): () => void
   /** 写一个根字段；返回宿主是否接受。 */
-  set(field: ProgressUpdatesField, value: boolean | number | string): Promise<boolean>
+  set(field: ProgressUpdatesField, value: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): Promise<boolean>
   /** 释放镜像订阅与内部表单订阅（插件卸载时调用）。 */
   dispose(): void
 }

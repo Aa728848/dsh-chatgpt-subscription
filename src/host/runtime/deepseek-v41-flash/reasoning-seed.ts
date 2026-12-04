@@ -5,13 +5,20 @@
  * 对话请求的最前面插入固定的示范对话，让模型把精简的笔记式思考当作自己的先例。
  * 示范只改本次请求、不写入会话；正文逐字节恒定，前缀缓存每步都能命中。
  *
- * 同一组示范也供 MiniMax-M4 使用（独立开关，默认关闭），但只放行实测能把它作为
- * 思考送达的两条线路：Qoder（`reasoning_content`）与 minimax-code（未签名
- * `thinking` 块）。
+ * 同一组示范也供其它已验证模型使用（默认关闭，由模型清单选择），但每个模型只
+ * 放行实测能把它作为思考送达的线路；MiniMax-M4 目前只有 Qoder（`reasoning_content`）
+ * 与 minimax-code（未签名 `thinking` 块）。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/reasoning-seed
  */
 import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
+import {
+  REASONING_SEED_MODEL_IDS,
+  parseReasoningSeedTargets,
+  reasoningSeedTargetKey,
+  type ReasoningSeedModelId,
+  type ReasoningSeedTarget,
+} from '../../../shared/reasoning-seed-models.ts'
 import { matchOpenModelFamily } from '../open-models/identity.ts'
 import { isDeepSeekV41Flash } from './match.ts'
 
@@ -299,8 +306,20 @@ export function insertReasoningSeed<M extends SeedMessage>(
 
 /** 插件配置中实验开关的 volatile 字段形状。 */
 export interface ReasoningSeedConfigFields {
+  /** 具体供应商模型路线；未设置时回退到下面的两个旧开关。 */
+  readonly reasoningSeedTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
+  /** 旧版 DeepSeek 开关，仅用于新字段缺席时的兼容。 */
   readonly deepseekV41FlashReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
+  /** 旧版 MiniMax M4 开关，仅用于新字段缺席时的兼容。 */
   readonly minimaxM4ReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
+}
+
+/** 当前生效的示范选择：具体路线，或旧开关展开出的整族模型。 */
+export interface ReasoningSeedSelection {
+  /** 新配置的具体路线；存在时完全接管，空数组表示全部关闭。 */
+  readonly targets?: readonly ReasoningSeedTarget[]
+  /** 旧开关兼容态：启用整个模型家族在全部承载线路上的示范。 */
+  readonly models?: readonly ReasoningSeedModelId[]
 }
 
 function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefined): boolean {
@@ -314,14 +333,43 @@ function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefi
   return field === true
 }
 
-/** 读取实验开关（兼容 volatile 活引用与普通布尔值）；默认关闭。 */
-export function resolveDeepSeekV41FlashReasoningSeedEnabled(config?: ReasoningSeedConfigFields): boolean {
-  return readSeedSwitch(config?.deepseekV41FlashReasoningSeed)
+/**
+ * 读取具体供应商模型路线。
+ * @param field - 配置里的普通数组或 volatile 活引用。
+ * @returns 新字段已配置时返回其值（可能为空数组）；未配置时返回 undefined。
+ */
+function readSeedTargets(
+  field: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined,
+): readonly ReasoningSeedTarget[] | undefined {
+  if (field === undefined) return undefined
+  const ref = field as { get?: () => readonly ReasoningSeedTarget[] | undefined }
+  if (typeof ref.get === 'function') {
+    try {
+      const current = ref.get()
+      return current === undefined ? undefined : Array.isArray(current) ? current : []
+    } catch {
+      // 配置存在但活引用读不到：宁可关闭，也不要静默回退到旧开关。
+      return []
+    }
+  }
+  return Array.isArray(field) ? field : []
 }
 
-/** 读取 MiniMax-M4 的独立开关（兼容 volatile 活引用与普通布尔值）；默认关闭。 */
-export function resolveMinimaxM4ReasoningSeedEnabled(config?: ReasoningSeedConfigFields): boolean {
-  return readSeedSwitch(config?.minimaxM4ReasoningSeed)
+/**
+ * 解析当前应生效的示范选择。
+ *
+ * 新字段一旦存在就完全接管（空数组表示全部关闭）；只有新字段缺席时，才把
+ * 两个旧布尔开关转成模型家族集合，保证升级前的配置继续工作。
+ * @param config - 插件配置切片。
+ * @returns 具体路线，或旧开关展开出的模型集合。
+ */
+export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields): ReasoningSeedSelection {
+  const configured = readSeedTargets(config?.reasoningSeedTargets)
+  if (configured !== undefined) return { targets: parseReasoningSeedTargets(configured) }
+  const legacy = new Set<ReasoningSeedModelId>()
+  if (readSeedSwitch(config?.deepseekV41FlashReasoningSeed)) legacy.add('deepseek-v41-flash')
+  if (readSeedSwitch(config?.minimaxM4ReasoningSeed)) legacy.add('minimax-m4')
+  return { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
 }
 
 /** 监听器读取并改写的 `llm/stream` 请求字段。 */
@@ -359,10 +407,8 @@ export interface ReasoningSeedContext {
 
 /** 安装选项。 */
 export interface ReasoningSeedOptions {
-  /** 实验开关（活引用读取器）；默认视为关闭。 */
-  readonly enabled?: () => boolean
-  /** MiniMax-M4 的独立开关（活引用读取器）；默认视为关闭。 */
-  readonly minimaxM4Enabled?: () => boolean
+  /** 当前生效的示范选择（活引用读取器）；缺席或抛错时视为全部关闭。 */
+  readonly selection?: () => ReasoningSeedSelection
   /** 线路运行时附加门控，例如 Command Code 只有 ZDR 路由才转发历史思考。 */
   readonly allowProvider?: (provider: string) => boolean
 }
@@ -375,25 +421,73 @@ export function isMinimaxM4SeedModel(model: unknown, provider?: unknown): boolea
 }
 
 /**
+ * 判断请求属于哪个可配置的示范模型。
+ * @param model - 模型 id。
+ * @param provider - 线路 id。
+ * @returns 模型 id；不属于清单内的模型时返回 undefined。
+ */
+export function reasoningSeedModelOf(model: unknown, provider?: unknown): ReasoningSeedModelId | undefined {
+  if (isDeepSeekV41Flash(model, provider)) return 'deepseek-v41-flash'
+  if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
+  const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : undefined
+  if (providerId === 'qoder' && typeof model === 'string' && /^glm-5\.4$/i.test(model.trim())) return 'glm-5.4'
+  return undefined
+}
+
+/** 旧布尔开关历史上只覆盖这两个模型家族；新的已验证模型需要显式选择。 */
+const LEGACY_REASONING_SEED_MODELS: ReadonlySet<ReasoningSeedModelId> = new Set(['deepseek-v41-flash', 'minimax-m4'])
+
+/**
+ * 判断某个已验证模型是否属于旧开关的默认覆盖范围。
+ * @param family - 已验证模型家族。
+ * @returns 旧开关是否默认启用该模型。
+ */
+export function isLegacyReasoningSeedModel(family: ReasoningSeedModelId): boolean {
+  return LEGACY_REASONING_SEED_MODELS.has(family)
+}
+
+/**
+ * 判断一条具体路线是否能承载示范回放。
+ * @param provider - 线路 id。
+ * @param model - 该线路目录里的模型 id。
+ * @returns 可承载时的模型家族；其余情况返回 undefined。
+ */
+export function reasoningSeedSupport(provider: unknown, model: unknown): ReasoningSeedModelId | undefined {
+  const family = reasoningSeedModelOf(model, provider)
+  if (family === undefined) return undefined
+  if (reasoningSeedCarriage(provider) === undefined) return undefined
+  const providerId = (provider as string).trim().toLowerCase()
+  if (family === 'minimax-m4' && !MINIMAX_M4_SEED_PROVIDERS.has(providerId)) return undefined
+  return family
+}
+
+const DEFAULT_SEED_SELECTION: ReasoningSeedSelection = { models: REASONING_SEED_MODEL_IDS }
+
+/**
  * 判断一次请求是否应插入示范。
  * @param options - `llm/stream` 请求。
  * @param allowProvider - 线路运行时附加门控。
- * @param allowMinimaxM4 - 是否放行 MiniMax-M4（由它自己的开关决定）。
+ * @param selection - 当前启用的具体路线，或旧开关展开出的模型集合。
  * @returns 应插入时返回 true。
  */
 export function shouldSeedRequest(
   options: ReasoningSeedStreamOptions,
   allowProvider?: (provider: string) => boolean,
-  allowMinimaxM4 = false,
+  selection: ReasoningSeedSelection = DEFAULT_SEED_SELECTION,
 ): boolean {
   // 摘要、标题等辅助请求不是对话；它们的提示词自成一体。
   if (options.purpose !== undefined) return false
-  const deepseek = isDeepSeekV41Flash(options.model, options.provider)
-  const minimaxM4 = !deepseek && isMinimaxM4SeedModel(options.model, options.provider)
-  if (!deepseek && !(minimaxM4 && allowMinimaxM4)) return false
-  if (reasoningSeedCarriage(options.provider) === undefined) return false
-  const provider = (options.provider as string).trim().toLowerCase()
-  if (minimaxM4 && !MINIMAX_M4_SEED_PROVIDERS.has(provider)) return false
+  if (typeof options.provider !== 'string' || options.provider.trim() === '') return false
+  const provider = options.provider.trim().toLowerCase()
+  // 目录里出现的模型也必须再次过能力门，防止旧配置继续启用未验证路线。
+  const family = reasoningSeedSupport(provider, options.model)
+  if (family === undefined) return false
+  if (selection.targets !== undefined) {
+    const key = reasoningSeedTargetKey({ provider, model: typeof options.model === 'string' ? options.model : '' })
+    if (!selection.targets.some((target) => reasoningSeedTargetKey(target) === key)) return false
+  } else if (!(selection.models ?? REASONING_SEED_MODEL_IDS).includes(family)) {
+    return false
+  }
   if (allowProvider !== undefined && !allowProvider(provider)) return false
   // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见。
   if (options.tools === undefined || options.tools.length === 0) return false
@@ -415,19 +509,12 @@ export function installDeepSeekV41FlashReasoningSeed(
   const host = ctx as ReasoningSeedContext | null | undefined
   const on = host?.on
   if (typeof on !== 'function') return () => {}
-  const enabled = (): boolean => {
+  const selection = (): ReasoningSeedSelection => {
     try {
-      return options.enabled?.() === true
+      const current = options.selection?.()
+      return current ?? { models: [] }
     } catch {
-      return false
-    }
-  }
-
-  const minimaxM4Enabled = (): boolean => {
-    try {
-      return options.minimaxM4Enabled?.() === true
-    } catch {
-      return false
+      return { models: [] }
     }
   }
 
@@ -451,9 +538,7 @@ export function installDeepSeekV41FlashReasoningSeed(
   }
 
   const listener: ReasoningSeedStreamListener = async function* seedByStream(request, next) {
-    // 两个开关各管各的模型：M4 的请求只看 M4 开关，V4.1 Flash 的请求只看 V4.1 开关。
-    const minimaxM4 = isMinimaxM4SeedModel(request.model, request.provider)
-    if (!(minimaxM4 ? minimaxM4Enabled() : enabled()) || !shouldSeedRequest(request, allowProvider, minimaxM4)) return yield* next()
+    if (!shouldSeedRequest(request, allowProvider, selection())) return yield* next()
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
     const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)
