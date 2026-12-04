@@ -14,6 +14,7 @@ import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
 import { projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
+import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 
 /** Human-facing one-liner for one result, shared by the tool renderer and the log. */
 function describeResult(result: AdvisorResult): string {
@@ -48,6 +49,53 @@ interface AdvisorAgent {
     header?: AdvisorSessionHeader
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
     requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
+  }
+}
+
+/** The assembly fields that can identify the session receiving one tool list. */
+interface AdvisorAssemblyContext {
+  scope?: unknown
+  session?: unknown
+}
+
+/** One session identity plus the header needed for its delegation lineage. */
+function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessionHeader } {
+  if (typeof input !== 'object' || input === null) return { id: '' }
+  const record = input as Record<string, unknown>
+  const session = typeof record['session'] === 'object' && record['session'] !== null
+    ? record['session'] as Record<string, unknown>
+    : record
+  const id = String(session['id'] ?? record['id'] ?? '')
+  const header = session['header']
+  return { id, ...(typeof header === 'object' && header !== null ? { header: header as AdvisorSessionHeader } : {}) }
+}
+
+/**
+ * Cache the effective switch per session for synchronous catalog lookups.
+ * Assembly refreshes it before a model step; the state route refreshes it as
+ * soon as the user changes the switch.
+ */
+export function createAdvisorVisibility(store: AdvisorSelectionStore) {
+  const enabled = new Map<string, boolean>()
+  const remember = (state: Pick<AdvisorStateDto, 'sessionId' | 'enabled'>): void => {
+    enabled.set(state.sessionId, state.enabled)
+  }
+  return {
+    remember,
+    isVisible: (agent: unknown): boolean => enabled.get(advisorIdentityOf(agent).id) ?? false,
+    async observe(context: AdvisorAssemblyContext): Promise<boolean> {
+      const identity = advisorIdentityOf(context.scope ?? context.session ?? context)
+      let visible = false
+      try {
+        const state = await store.state(identity.id, identity.header)
+        visible = state.enabled
+        remember(state)
+      } catch {
+        // A broken preference read must not advertise a tool that may be disabled.
+        enabled.set(identity.id, false)
+      }
+      return visible
+    },
   }
 }
 
@@ -188,15 +236,16 @@ export class AdvisorService {
   }
 }
 
-export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => void {
+export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePath?: string): () => void {
   const store = new AdvisorSelectionStore((): AdvisorDefaults => ({
     enabled: value(config.advisorEnabled, false), selection: routeOf(config),
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 540000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
     sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
-  }), undefined, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
+  }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
   const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config))
-  const disposeTool = ctx.tools.register(defineTool({
+  const visibility = createAdvisorVisibility(store)
+  const tool = defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
     description: ADVISOR_TOOL_DESCRIPTION,
     parameters: {
@@ -207,12 +256,32 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig): () => v
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
     execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
-  }))
-  const disposeRoute = ctx.webServer?.register({ kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store) })
-  return () => { disposeRoute?.(); disposeTool() }
+  })
+  setToolVisibility(tool, visibility.isVisible)
+  const disposeTool = ctx.tools.register(tool)
+  const disposeAssembly = ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+    const assembled = await next()
+    if (await visibility.observe(context)) return assembled
+    // Older supported harnesses type the waterfall value without its tool list,
+    // although every one of them assembles `tools` before invoking the waterfall.
+    const tools = (assembled as unknown as { readonly tools: readonly { readonly name: string }[] }).tools
+    return { ...assembled, tools: tools.filter((entry) => entry.name !== CONSULT_ADVISOR_TOOL_NAME) }
+  })
+  const disposeRoute = ctx.webServer?.register({
+    kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store, visibility.remember),
+  })
+  return () => {
+    disposeRoute?.()
+    disposeAssembly()
+    removeToolVisibility(tool)
+    disposeTool()
+  }
 }
 
-export function createAdvisorStateHandler(store: AdvisorSelectionStore) {
+export function createAdvisorStateHandler(
+  store: AdvisorSelectionStore,
+  remember: (state: AdvisorStateDto) => void = () => undefined,
+) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const send = (status: number, body: unknown) => {
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -222,7 +291,9 @@ export function createAdvisorStateHandler(store: AdvisorSelectionStore) {
       if (request.method === 'GET') {
         const sessionId = new URL(request.url ?? '/', 'http://dsh.local').searchParams.get('session') ?? ''
         if (sessionId === '') return send(400, { ok: false, error: { code: 'bad-request', message: 'A session query parameter is required.' } })
-        return send(200, { ok: true, value: await store.state(sessionId) })
+        const state = await store.state(sessionId)
+        remember(state)
+        return send(200, { ok: true, value: state })
       }
       if (request.method === 'POST') {
         if (!isSameOriginMutation(request)) return send(403, { ok: false, error: { code: 'forbidden', message: 'Cross-origin request refused.' } })
@@ -244,9 +315,11 @@ export function createAdvisorStateHandler(store: AdvisorSelectionStore) {
         if (body.default === true) {
           const state = await store.update(body.sessionId, patch)
           await store.setDefault(state.selection, state.enabled)
+          remember(state)
           return send(200, { ok: true, value: await store.state(body.sessionId) })
         }
         const value: AdvisorStateDto = await store.update(body.sessionId, patch)
+        remember(value)
         return send(200, { ok: true, value })
       }
       response.setHeader('allow', 'GET, POST')

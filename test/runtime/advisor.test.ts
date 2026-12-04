@@ -2,9 +2,11 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { AdvisorService } from '../../src/host/runtime/advisor/index.ts'
+import { AdvisorService, installAdvisor } from '../../src/host/runtime/advisor/index.ts'
+import { isToolNameVisible, isToolVisible } from '../../src/host/runtime/advisor/tool-visibility.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
 import { firstAvailableAdvisorRoute } from '../../src/host/runtime/advisor/catalog-route.ts'
 import { projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
@@ -33,6 +35,35 @@ function agent(messages = [user('Implement the feature')], header?: { provider: 
       deriveMessages: () => messages,
       requestHeader: () => (header === undefined ? undefined : { config: header }),
     },
+  }
+}
+
+/** One minimal prompt assembly carrying the model-facing tool schemas. */
+interface ToolAssembly {
+  sections: unknown[]
+  contexts: unknown[]
+  variables: Record<string, string | undefined>
+  tools: { name: string }[]
+}
+
+/** A same-origin mutation request accepted by the advisor state route. */
+function advisorMutation(body: unknown) {
+  return Object.assign(Readable.from([JSON.stringify(body)]), {
+    method: 'POST',
+    url: '/api/advisor/state',
+    headers: { host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080' },
+  })
+}
+
+/** Capture one route response without opening a socket. */
+function routeResponse() {
+  let status = 0
+  let body = ''
+  return {
+    writeHead(code: number) { status = code },
+    setHeader() { /* unused by the success path */ },
+    end(value: string) { body = value },
+    get result() { return { status, body: JSON.parse(body) as unknown } },
   }
 }
 /** True when any member of a value is `undefined`, which a tool result may not contain. */
@@ -95,6 +126,59 @@ describe('ADVISOR_SYSTEM_PROMPT', () => {
     expect(ADVISOR_SYSTEM_PROMPT).toMatch(/transcript shows the agent can ask/)
     expect(ADVISOR_SYSTEM_PROMPT).toMatch(/user-owned choice open/)
     expect(ADVISOR_SYSTEM_PROMPT).toMatch(/specific missing choice/)
+  })
+})
+
+describe('advisor tool visibility', () => {
+  it('hides a disabled advisor from assembly and Code Mode, then restores only that session', async () => {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const registered: unknown[] = []
+    const listeners: ((assembly: ToolAssembly, context: unknown, next: () => Promise<ToolAssembly>) => Promise<ToolAssembly>)[] = []
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    const ctx = {
+      llm: {},
+      tools: { register(tool: unknown) { registered.push(tool); return () => undefined } },
+      webServer: { register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) { routes.push(route); return () => undefined } },
+      on(event: string, listener: (assembly: ToolAssembly, context: unknown, next: () => Promise<ToolAssembly>) => Promise<ToolAssembly>) {
+        expect(event).toBe('system-prompt/assemble')
+        listeners.push(listener)
+        return () => undefined
+      },
+      get() { return undefined },
+    }
+    const dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    const assembly = (): ToolAssembly => ({
+      sections: [], contexts: [], variables: {},
+      tools: [{ name: 'consult_advisor' }, { name: 'read' }],
+    })
+    const assemble = async (scope: unknown) => await listeners[0]!(assembly(), { scope }, async () => assembly())
+    const sessionA = agent()
+    const sessionB = { ...agent(), id: 'session-b', session: { ...agent().session, id: 'session-b' } }
+
+    expect((await assemble(sessionA)).tools.map((tool) => tool.name)).toEqual(['read'])
+    expect(isToolVisible(registered[0], sessionA)).toBe(false)
+    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
+
+    const enabled = routeResponse()
+    await routes[0]!.handler(advisorMutation({ sessionId: 'session-a', enabled: true }), enabled)
+    expect(enabled.result).toMatchObject({ status: 200, body: { ok: true, value: { enabled: true } } })
+    expect((await assemble(sessionA)).tools.map((tool) => tool.name)).toEqual(['consult_advisor', 'read'])
+    expect(isToolVisible(registered[0], sessionA)).toBe(true)
+    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(true)
+    expect((await assemble(sessionB)).tools.map((tool) => tool.name)).toEqual(['read'])
+    expect(isToolVisible(registered[0], sessionB)).toBe(false)
+
+    const disabled = routeResponse()
+    await routes[0]!.handler(advisorMutation({ sessionId: 'session-a', enabled: false }), disabled)
+    expect(disabled.result).toMatchObject({ status: 200, body: { ok: true, value: { enabled: false } } })
+    expect((await assemble(sessionA)).tools.map((tool) => tool.name)).toEqual(['read'])
+    expect(isToolVisible(registered[0], sessionA)).toBe(false)
+    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
+
+    dispose()
   })
 })
 

@@ -31,6 +31,7 @@ import {
   type CodemodeRules,
   type CodemodeView,
 } from './rules.ts'
+import { isToolVisible } from '../advisor/tool-visibility.ts'
 
 /** 传输层打在 AbortSignal 上的嵌套标记。 */
 export const NESTED_MARK = Symbol.for('dsh-chatgpt-subscription.codemode.nested')
@@ -133,7 +134,7 @@ export interface ExecutorHooks {
   /** 归属视图（单个名字，供拒绝路径使用）。 */
   viewForName(name: string): CodemodeView
   /** 说明段正文。 */
-  sectionText(): string
+  sectionText(context?: unknown): string
   /** 每次 describe 收到的完整定义集（含被遮蔽的），供程序内清单使用。 */
   onCatalog?(tools: readonly unknown[]): void
   /** 每次 describe 的决策（写日志 / debug 环）。 */
@@ -167,7 +168,7 @@ export function createCodemodeExecutor(
 ): CodemodeExecutor {
   const sectionOrder = sectionOrderOf(ctx)
   const sections: CodemodeSection[] = rules.options.sdkSection
-    ? [{ name: 'tools:sdk', order: sectionOrder, interpolate: false, text: () => hooks.sectionText() }]
+    ? [{ name: 'tools:sdk', order: sectionOrder, interpolate: false, text: context => hooks.sectionText(context) }]
     : []
   const visibleNames = new Set<string>()
 
@@ -408,6 +409,7 @@ export function createCodemodeRootRegistry(
     get(name: string, scope?: object): unknown {
       const raw = resolveRaw(name, scope)
       if (raw === undefined) return undefined
+      if (!isToolVisible(raw, scope)) return undefined
       if (rules.options.guard && name !== rules.options.runToolName) {
         const view = hooks.viewForName(name, sourceView)
         if (isMaskedName(name, rules, view)) return undefined
@@ -429,7 +431,7 @@ export function createCodemodeRootRegistry(
       for (const tool of all) {
         const name = nameOf(tool)
         if (name === undefined) continue
-        if (isMaskedName(name, rules, view)) masked.push(name)
+        if (isMaskedName(name, rules, view) || !isToolVisible(tool, scope)) masked.push(name)
         else {
           visible.push(tool)
           visibleNames.push(name)

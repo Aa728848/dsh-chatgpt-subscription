@@ -31,6 +31,7 @@ import * as dshLlm from '@deepseek-ai/dsh-llm'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../host/common/llm-compat.ts'
+import { isToolNameVisible, isToolVisible, setToolVisibility, toolVisibilityOf } from '../host/runtime/advisor/tool-visibility.ts'
 import { candidatePackageRoots } from '../host/runtime/presets/preset-sync.ts'
 import { createDiscoveryDefinitions } from '../host/runtime/codemode/discovery.ts'
 import {
@@ -660,8 +661,9 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         const scopeObj = typeof agent === 'object' && agent !== null ? agent : undefined
         const defs = rootRegistry.bindings(scopeObj, stepOrToolSet)
         if (Array.isArray(defs) && defs.length > 0) {
-          const entries = defs.map(toCatalogEntry).filter((entry): entry is CatalogEntry => entry !== undefined)
-          if (entries.length > 0) return entries
+          return defs.map(toCatalogEntry)
+            .filter((entry): entry is CatalogEntry => entry !== undefined)
+            .filter((entry) => isToolVisible(entry, agent))
         }
       } catch {
         // 回退到最近一次清单。
@@ -671,14 +673,15 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       try {
         const defs = tools.definitions(agent, stepOrToolSet)
         if (Array.isArray(defs) && defs.length > 0) {
-          const entries = defs.map(toCatalogEntry).filter((entry): entry is CatalogEntry => entry !== undefined)
-          if (entries.length > 0) return entries
+          return defs.map(toCatalogEntry)
+            .filter((entry): entry is CatalogEntry => entry !== undefined)
+            .filter((entry) => isToolVisible(entry, agent))
         }
       } catch {
         // 回退到执行器级最近一次清单。
       }
     }
-    return catalog
+    return catalog.filter((entry) => isToolVisible(entry, agent))
   }
 
   const escalateSandbox = async (input: SandboxEscalationInput): Promise<unknown> => {
@@ -910,15 +913,18 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const transportDef = createTransportDefinition(host, rules)
   tools.register(transportDef)
 
-  const sectionText = (): string => {
+  const sectionText = (context?: unknown): string => {
     const runtime = runtimeOf()
+    const scope = typeof context === 'object' && context !== null
+      ? (context as { readonly scope?: unknown }).scope
+      : undefined
     return buildCodemodeSectionText({
       runToolName: rules.options.runToolName,
       metaTools: rules.options.metaTools,
       language: runtime?.language,
       programFormat: runtime?.programFormat,
       nativeToolsOnly: rules.options.nativeToolsOnly,
-      nativeTools: rules.options.nativeTools,
+      nativeTools: rules.options.nativeTools.filter((name) => isToolNameVisible(name, scope)),
     })
   }
 
@@ -1000,10 +1006,10 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         text: (assembleCtx?: { readonly toolStep?: { declares?: (def: unknown) => boolean }; readonly scope?: object }) => {
           const step = assembleCtx?.toolStep
           if (step !== undefined && typeof step.declares === 'function') {
-            return step.declares(transportDef) ? sectionText() : ''
+            return step.declares(transportDef) ? sectionText(assembleCtx) : ''
           }
           try {
-            return tools.get(rules.options.runToolName, assembleCtx?.scope) === transportDef ? sectionText() : ''
+            return tools.get(rules.options.runToolName, assembleCtx?.scope) === transportDef ? sectionText(assembleCtx) : ''
           } catch {
             return ''
           }
@@ -1067,6 +1073,8 @@ function toCatalogEntry(definition: unknown): CatalogEntry | undefined {
     ...output === undefined ? {} : { output },
     ...typeof safe === 'function' ? { isConcurrencySafe: safe as (args: unknown) => boolean } : {},
   }
+  const visibility = toolVisibilityOf(definition)
+  if (visibility !== undefined) setToolVisibility(entry, visibility)
   return entry
 }
 

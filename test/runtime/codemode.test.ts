@@ -21,7 +21,8 @@ import {
   summarizeHidden,
 } from '../../src/host/runtime/codemode/rules.ts'
 import { DISABLED_VIEW, resolveCatalogView, resolveNameView } from '../../src/host/runtime/codemode/scope.ts'
-import { createCodemodeExecutor, isNestedCall, markNested } from '../../src/host/runtime/codemode/executor.ts'
+import { createCodemodeExecutor, createCodemodeRootRegistry, isNestedCall, markNested } from '../../src/host/runtime/codemode/executor.ts'
+import { removeToolVisibility, setToolVisibility } from '../../src/host/runtime/advisor/tool-visibility.ts'
 import { createRetention } from '../../src/host/runtime/codemode/retention.ts'
 import {
   CODE_RUN_ERROR_CODES,
@@ -169,6 +170,36 @@ describe('Code Mode 说明段', () => {
       nativeTools: ['read', 'glob', 'grep', 'edit', 'write', 'read_image', 'ask_user_question', 'subagent', 'bash', 'pwsh', 'win_bash'],
     })
     expect(allCommonNative).not.toContain('Common mappings: .')
+  })
+})
+
+describe('Code Mode 动态工具可见性', () => {
+  it('根注册表按会话隐藏工具，但保留程序绑定供目录层继续过滤', () => {
+    const advisor = { name: 'consult_advisor', description: 'advise', parameters: {} }
+    const read = { name: 'read', description: 'read', parameters: {} }
+    setToolVisibility(advisor, (agent) => (agent as { id?: string } | undefined)?.id === 'enabled')
+    const decisions: { visible: readonly string[]; masked: readonly string[] }[] = []
+    const registry = createCodemodeRootRegistry(createRules({
+      nativeToolsOnly: true,
+      nativeTools: ['consult_advisor'],
+    }), {
+      view: () => DISABLED_VIEW,
+      viewForName: () => DISABLED_VIEW,
+      onDescribe: (decision) => decisions.push(decision),
+    })
+    registry.include({
+      get: (name) => name === advisor.name ? advisor : name === read.name ? read : undefined,
+      getAll: () => [advisor, read],
+    })
+
+    expect(registry.getAll({ id: 'disabled' }).map((tool) => (tool as { name: string }).name)).toEqual([])
+    expect(registry.get('consult_advisor', { id: 'disabled' })).toBeUndefined()
+    expect(registry.getAll({ id: 'enabled' }).map((tool) => (tool as { name: string }).name)).toEqual(['consult_advisor'])
+    expect(registry.bindings({ id: 'disabled' }).map((tool) => (tool as { name: string }).name)).toEqual(['consult_advisor', 'read'])
+    expect(decisions[0]).toEqual({ visible: [], masked: ['consult_advisor', 'read'] })
+    expect(decisions[1]).toEqual({ visible: ['consult_advisor'], masked: ['read'] })
+
+    removeToolVisibility(advisor)
   })
 })
 
