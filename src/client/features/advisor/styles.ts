@@ -31,8 +31,9 @@ body[data-dsh-claude-style][data-dsh-claude-effort-accent] .dshadv-effort-trigge
 /* Row typography belongs to the skin when it is mounted: scoping these to a page
    without it leaves the skin's own padding, size and rhythm untouched. */
 body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;font-weight:500;margin:8px 8px 4px}
-body:not([data-dsh-claude-style]) .dshadv-model-copy{display:grid;gap:1px;min-width:0}
-body:not([data-dsh-claude-style]) .dshadv-model-line{align-items:baseline;display:flex;gap:4px;min-width:0}
+/* The copy wrapper only stacks the row's two lines; the skin owns every glyph
+   and every spacing decision, so nothing here restyles its text. */
+.dshadv-model-copy{display:grid;flex:1;gap:2px;min-width:0}
 body:not([data-dsh-claude-style]) .dshadv-model-name{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body:not([data-dsh-claude-style]) .dshadv-model-desc{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:1.4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body:not([data-dsh-claude-style]) .dshadv-choice{align-items:center;background:transparent;border:0;border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);cursor:pointer;display:flex;font:inherit;font-size:13px;gap:8px;justify-content:space-between;line-height:20px;min-height:30px;padding:0 8px;text-align:left;width:100%}
@@ -70,8 +71,9 @@ body:not([data-dsh-claude-style]) .dshadv-choice[aria-checked=true]{color:var(--
 /* Row typography belongs to the skin when it is mounted: scoping these to a page
    without it leaves the skin's own padding, size and rhythm untouched. */
 body:not([data-dsh-claude-style]) .dshadv-group{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;font-weight:500;margin:8px 8px 4px}
-body:not([data-dsh-claude-style]) .dshadv-model-copy{display:grid;gap:1px;min-width:0}
-body:not([data-dsh-claude-style]) .dshadv-model-line{align-items:baseline;display:flex;gap:4px;min-width:0}
+/* The copy wrapper only stacks the row's two lines; the skin owns every glyph
+   and every spacing decision, so nothing here restyles its text. */
+.dshadv-model-copy{display:grid;flex:1;gap:2px;min-width:0}
 body:not([data-dsh-claude-style]) .dshadv-model-name{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body:not([data-dsh-claude-style]) .dshadv-model-desc{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;line-height:1.4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body:not([data-dsh-claude-style]) .dshadv-choice{align-items:center;background:transparent;border:0;border-radius:6px;box-sizing:border-box;color:var(--dsw-alias-label-primary,#e8e8e8);cursor:pointer;display:flex;font:inherit;font-size:13px;gap:8px;justify-content:space-between;line-height:20px;min-height:30px;padding:0 8px;text-align:left;width:100%}

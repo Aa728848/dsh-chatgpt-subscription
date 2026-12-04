@@ -204,12 +204,8 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
               {group.models.map(model => {
                 const selected = policy.defaultModel?.provider === group.id && policy.defaultModel.model === model.id
                 return <button key={model.id} type="button" role="menuitemradio" aria-checked={selected} aria-label={`${group.name}: ${model.name}`} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option dsh-claude-model-described" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: group.id, model: model.id } }) }}>
-                  <span className="dshadv-model-copy dsh-claude-model-copy">
-                    <span className="dshadv-model-line dsh-claude-model-line">
-                      <span className="dshadv-model-name dsh-claude-model-name">
-                        <span className="dsh-claude-model-combine"><span className="dsh-claude-model-combine-alt">{model.name}</span></span>
-                      </span>
-                    </span>
+                  <span className="dshadv-model-copy">
+                    <span className="dshadv-model-name dsh-claude-model-name">{model.name}</span>
                     {model.description !== undefined && <span className="dshadv-model-desc dsh-claude-model-desc">{model.description}</span>}
                   </span>
                   {selected && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}

@@ -432,12 +432,8 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
           {group.models.map((model: CatalogModel) => {
             const checked = selection?.provider === group.id && selection?.model === model.id
             return <button key={model.id} type="button" role="menuitemradio" aria-label={`${group.name}: ${model.name}`} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option dsh-claude-model-described" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
-              <span className="dshadv-model-copy dsh-claude-model-copy">
-                <span className="dshadv-model-line dsh-claude-model-line">
-                  <span className="dshadv-model-name dsh-claude-model-name">
-                    <span className="dsh-claude-model-combine"><span className="dsh-claude-model-combine-alt">{model.name}</span></span>
-                  </span>
-                </span>
+              <span className="dshadv-model-copy">
+                <span className="dshadv-model-name dsh-claude-model-name">{model.name}</span>
                 {model.description !== undefined && <span className="dshadv-model-desc dsh-claude-model-desc">{model.description}</span>}
               </span>
               {checked && <span className="dsh-claude-popover-check" aria-label={t('enabled')}>✓</span>}
