@@ -21,6 +21,12 @@ const ANCHOR_TEXT = /^\[(?:V4\.1-Flash|Open-Model) State Anchor\b/
 const AGENT_MESSAGE_PREFIX = /^Agent\s+\S.*?\s+sent a message:\s*/
 /** 目标续跑提示里的 `Objective: "…"`（JSON 字符串）。 */
 const GOAL_OBJECTIVE = /Objective:\s*("(?:[^"\\]|\\.)*")/
+/** 明确接续上文的消息应补充当前目标，而不是新建一个只剩“继续…”的目标。 */
+const CONTINUATION_UPDATE = /^(?:继续|繼續|接着|接著|continue(?:\s|$)|carry\s+on(?:\s|$)|keep\s+going(?:\s|$)|resume(?:\s|$))/i
+/** 独立发送的约束也属于当前任务；没有现有目标时仍会按 reply 新建目标。 */
+const CONSTRAINT_UPDATE = /^(?:不要|別|别|请勿|請勿|禁止|严禁|嚴禁|不得|无需|無需|不用|避免|未完成|未通过|未通過|do\s+not\b|don't\b|never\b|avoid\b|without\b|unless\b|until\b)/i
+/** 带明确重定向动作的消息是新任务，不是对当前任务的单纯约束。 */
+const CONSTRAINT_REDIRECT = /(?:\bswitch\b|\binstead\b|\brefactor\b|\bmigrate\b|改用|切换|換成|换成|改为|改為|重构|重構|迁移|遷移)/i
 
 /**
  * 只表示“接着做”的词。消息归一化后能被这些词完整拼出时，不替换原目标。
@@ -122,6 +128,40 @@ function goalObjective(text: string): string | undefined {
   }
 }
 
+/** 去掉委派协议头，优先提取正文的 Goal 段；普通代理消息保持原文。 */
+function agentGoalBody(body: string): string {
+  let rest: string | undefined
+  const fenced = /^```dsh-mandate-v2\b[\s\S]*?^```[^\S\n]*(?:\n|$)/m.exec(body)
+  if (fenced?.index === 0) {
+    rest = body.slice(fenced[0].length)
+  } else if (/^dsh-mandate-v2\s*\{/.test(body)) {
+    rest = ''
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let index = body.indexOf('{'); index < body.length; index += 1) {
+      const ch = body[index]!
+      if (inString) {
+        if (escaped) escaped = false
+        else if (ch === '\\') escaped = true
+        else if (ch === '"') inString = false
+        continue
+      }
+      if (ch === '"') inString = true
+      else if (ch === '{') depth += 1
+      else if (ch === '}' && (depth -= 1) === 0) {
+        rest = body.slice(index + 1)
+        break
+      }
+    }
+  }
+  if (rest === undefined) return body
+  const trimmed = rest.trim()
+  const goal = /^##\s*Goal\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(trimmed)
+  const picked = goal?.[1]?.trim() ?? ''
+  return picked.length > 0 ? picked : trimmed
+}
+
 /** 判定一条消息对 GOAL 的作用。 */
 export function classifyGoalIntake(message: unknown): GoalIntake {
   if (!isRecord(message) || message['role'] !== 'user') return IGNORE
@@ -131,7 +171,10 @@ export function classifyGoalIntake(message: unknown): GoalIntake {
   if (text.length === 0 || ANCHOR_TEXT.test(text)) return IGNORE
   const kind = typeof source?.['kind'] === 'string' ? source['kind'] : undefined
   if (kind === undefined || kind === 'user' || kind === 'webhook') {
-    return isContinuationOnly(text) ? CONTINUE : { kind: 'instruction', text }
+    if (isContinuationOnly(text)) return CONTINUE
+    return CONTINUATION_UPDATE.test(text) || (CONSTRAINT_UPDATE.test(text) && !CONSTRAINT_REDIRECT.test(text))
+      ? { kind: 'reply', text }
+      : { kind: 'instruction', text }
   }
   if (kind === 'goal') {
     const objective = goalObjective(text)
@@ -141,7 +184,7 @@ export function classifyGoalIntake(message: unknown): GoalIntake {
     return isContinuationOnly(text) ? CONTINUE : { kind: 'reply', text }
   }
   if (kind === 'agent-message') {
-    const body = text.replace(AGENT_MESSAGE_PREFIX, '').trim()
+    const body = agentGoalBody(text.replace(AGENT_MESSAGE_PREFIX, '').trim())
     return body.length === 0 ? IGNORE : { kind: 'agent', text: body }
   }
   return IGNORE
@@ -224,14 +267,25 @@ export function recoverGoalFromEvents(
   events: readonly { readonly type?: unknown; readonly data?: unknown }[],
   turn: number | undefined,
 ): void {
+  const updates: string[] = []
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i]
     if (event?.type !== 'user/message' || !isRecord(event.data)) continue
     const data = event.data
-    const message = isRecord(data['message']) ? data['message'] : { role: 'user', content: data['content'] ?? data['text'] }
+    const eventSource = isRecord(data['source']) ? { source: data['source'] } : {}
+    const raw = data['message']
+    const message = isRecord(raw)
+      ? (isRecord(raw['source']) ? raw : { ...raw, ...eventSource })
+      : { role: 'user', content: data['content'] ?? data['text'], ...eventSource }
     const intake = classifyGoalIntake(message)
+    if (intake.kind === 'reply') {
+      updates.unshift(intake.text)
+      continue
+    }
     if (intake.kind === 'instruction' || intake.kind === 'objective' || intake.kind === 'agent') {
-      ledger.turns = [{ turn: turn ?? 0, goal: compactGoalSummary(intake.text), merged: false }]
+      let goal = compactGoalSummary(intake.text)
+      for (const update of updates) goal = mergeGoalUpdate(goal, update)
+      ledger.turns = [{ turn: turn ?? 0, goal, merged: updates.length > 0 }]
       return
     }
   }

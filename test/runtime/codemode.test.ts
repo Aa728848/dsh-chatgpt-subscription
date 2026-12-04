@@ -790,6 +790,43 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
       .toThrow(/invalid code: expected a non-empty string \(received keys: scratch, description; pass program source in "code"\)/)
   })
 
+  it('#162：描述加短占位值走缺码升级路径，交替成功也不会重置提醒', async () => {
+    let runs = 0
+    const host = {
+      catalog: () => catalog,
+      runtime: () => ({ async run() { runs += 1; return { value: 'ok', logs: [] } } }),
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      callTool: async () => ({ value: 'v' }),
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    const execute = definition.execute as (args: unknown, exec: unknown) => Promise<unknown>
+    const exec = { callId: 'outer', signal: new AbortController().signal, agent: {} }
+    const failure = async (args: unknown) => await execute(args, exec).then(
+      () => { throw new Error('expected missing-code rejection') },
+      (error: unknown) => error as Error,
+    )
+
+    const first = await failure({ description: 'placeholder', value: 'x' })
+    expect(first.message).toContain('{"description":"…","code":"<program>"}')
+    expect(first.message).toContain('no program executed')
+    await execute({ code: 'return 1', description: 'valid between errors' }, exec)
+    const second = await failure({ description: 'placeholder', autoLog: 'x' })
+    expect(second.message).toContain('metadata-only call #2')
+    await execute({ code: 'return 1', description: 'valid between errors' }, exec)
+    const third = await failure({ description: 'placeholder', codeRun: 'x' })
+    expect(third.message).toContain('3 missing-code calls within the last 10 code_run calls')
+    expect(runs).toBe(2)
+
+    for (let index = 0; index < 9; index += 1) {
+      await execute({ code: 'return 1', description: 'move the window' }, exec)
+    }
+    const later = await failure({ description: 'placeholder', patch: 'x' })
+    expect(later.message).toContain('metadata-only call #4')
+    expect(later.message).not.toContain('missing-code calls within the last 10 code_run calls')
+    expect(runs).toBe(11)
+  })
+
   it('并发子调用按提交顺序提交：先提交的先落盘，先跑完不算数', async () => {
     const committed: string[] = []
     const deferred: unknown[] = []

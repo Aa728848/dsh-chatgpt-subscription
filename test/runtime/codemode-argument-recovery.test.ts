@@ -140,6 +140,7 @@ describe('参数容错：别名与纯文本', () => {
     const { output, probe } = await runTransport({ content: 'return 1', description: 'content key' })
     expect(probe.programs).toEqual(['return 1'])
     expect(output.result).toBe('ok')
+    expect(output.logs[0]).toContain('executed "content" as program source; next time put the program in "code"')
   })
 
   it('只有一段纯程序文本时当源码执行，标题从首行兜底', async () => {
@@ -205,7 +206,7 @@ describe('参数容错：直接 Shell 调用', () => {
     }
     const title = (definition as { presentCall?: (value: unknown) => { title?: string } | undefined })
       .presentCall?.(args)?.title
-    const output = await (definition.execute as (args: unknown, exec: unknown) => Promise<{ result?: unknown }>)(args, {
+    const output = await (definition.execute as (args: unknown, exec: unknown) => Promise<{ result?: unknown; logs: string[] }>)(args, {
       callId: 'outer', signal: new AbortController().signal,
     })
     expect(title).toBe('Read PR details')
@@ -218,6 +219,40 @@ describe('参数容错：直接 Shell 调用', () => {
       args: { command: 'gh pr view 152 --json title', workdir: 'C:/repo', timeoutMs: 120000 },
     }])
     expect(output.result).toEqual({ stdout: 'ok', stderr: '', exitCode: 0 })
+    expect(output.logs[0]).toBe('[codemode] executed as win_bash; next time put the program in "code"')
+  })
+
+  it('#159：command 中的 tools 程序在启动 Shell 前拒绝并指出正确字段', async () => {
+    let runs = 0
+    let shellCalls = 0
+    const host = {
+      catalog: () => [{ name: 'pwsh', description: 'shell', parameters: {} }],
+      runtime: () => ({ async run() { runs += 1; return { value: 'ok', logs: [] } } }),
+      stateOwner: () => ({}),
+      releaseOwner: async () => undefined,
+      async callTool() { shellCalls += 1; return { value: 'unexpected' } },
+    }
+    const definition = createTransportDefinition(host as never, rules)
+    await expect((definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      description: 'Read image',
+      command: 'return tools.read_image({ file_path: "a.png" })',
+    }, { callId: 'outer', signal: new AbortController().signal })).rejects.toThrow(/invalid command:.*"code".*not "command"/)
+    expect(runs).toBe(0)
+    expect(shellCalls).toBe(0)
+
+    const exec = { callId: 'outer', signal: new AbortController().signal, agent: {} }
+    await expect((definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      description: 'Read image', command: 'return tools.read_image({ file_path: "a.png" })',
+    }, exec)).rejects.toThrow(/invalid command/)
+    await expect((definition.execute as (args: unknown, exec: unknown) => Promise<unknown>)({
+      description: 'placeholder', value: 'x',
+    }, exec)).rejects.toThrow(/metadata-only call #2/)
+  })
+
+  it('Shell 字符串里提到工具程序字面量时不误拒', async () => {
+    const args = { description: 'Print literal', command: 'echo "await tools.read_image()"' }
+    const { probe } = await runTransport(args, { catalog: [{ name: 'win_bash' }] })
+    expect(probe.programs).toEqual(['return await tools.win_bash(' + JSON.stringify({ command: args.command }) + ')'])
   })
 
   it('没有 Shell 工具或混入陌生键时不猜测，仍按原错误拒绝', async () => {
@@ -264,6 +299,7 @@ describe('参数容错：直接文件工具调用', () => {
       }) + ')',
     ])
     expect(output.result).toBe('ok')
+    expect(output.logs[0]).toBe('[codemode] executed as edit; next time put the program in "code"')
   })
 
   it('write 的 file_path + content 被误发成 code_run 时，自动包成 tools.write 调用', async () => {

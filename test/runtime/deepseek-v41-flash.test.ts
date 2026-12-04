@@ -360,7 +360,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     const thirdTurnText = anchorText(thirdTurn)
     expect(thirdTurnText).toContain('GOAL: Update migration notes\n')
     expect(thirdTurnText).toContain('EARLIER (context only): Fix stream parser races | Keep legacy adapters working | Add regression coverage')
-    expect(thirdTurnText).toContain('EARLIER is context only and loses on any conflict')
+    expect(thirdTurnText).toContain('GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled')
     expect(thirdTurnText).not.toContain('Stay locked')
     expect(thirdTurnText.length).toBeLessThan(480)
 
@@ -394,7 +394,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     const text = (await run(2, [])).messages[0]!.content[0]!.text
     expect(text).toContain('GOAL: Do not use approach A; switch to approach B\n')
     expect(text).toContain('EARLIER (context only): Refactor the parser with approach A')
-    expect(text).toContain('loses on any conflict')
+    expect(text).toContain('keep EARLIER objectives unless explicitly cancelled')
 
     await emitWaterfall(
       'tools/post-execute',

@@ -397,10 +397,10 @@ export function renderStateAnchorText(input: {
   const earlier = !hasTasks && input.earlierGoal !== undefined ? input.earlierGoal : ''
   const ruleLine = input.ruleLine === undefined
     ? (earlier.length > 0
-      ? 'RULE: GOAL is the latest request and later parts override earlier ones; EARLIER is context only and loses on any conflict; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.'
+      ? 'RULE: GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled; later parts override earlier ones; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.'
       : 'RULE: GOAL is the latest request and later parts override earlier ones; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.')
     : earlier.length > 0 && !input.ruleLine.includes('EARLIER')
-      ? `${input.ruleLine} EARLIER is context only and loses on any conflict.`
+      ? `${input.ruleLine} GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled.`
       : input.ruleLine
 
   const fixed = [header, goalLine, alertLine, ruleLine].filter((line): line is string => line !== undefined)

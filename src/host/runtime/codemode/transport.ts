@@ -652,8 +652,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
   const runToolName = rules.options.runToolName
   const inspections = new WeakMap<object, { readonly blocks: readonly unknown[]; readonly appendToError?: boolean }>()
   const structuredOutputs = new WeakMap<object, readonly PtcOutputBlock[]>()
-  // 同一 agent 的缺码次数：连续缺码很少见，按累计次数升级比按连续次数更符合实际。
-  const omissions = new WeakMap<object, number>()
+  const omissions = new WeakMap<object, OmissionState>()
   const definition = {
     name: runToolName,
     description: buildTransportDescription(undefined),
@@ -766,21 +765,50 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       }
     },
     async execute(args: unknown, exec: TransportExecution): Promise<TransportOutput> {
+      const omissionOwner = typeof exec.agent === 'object' && exec.agent !== null ? exec.agent : undefined
+      let omissionState = omissionOwner === undefined ? undefined : omissions.get(omissionOwner)
+      if (omissionOwner !== undefined && omissionState === undefined) {
+        omissionState = { count: 0, calls: 0, recent: [] }
+        omissions.set(omissionOwner, omissionState)
+      }
+      if (omissionState !== undefined) omissionState.calls += 1
+      const callIndex = omissionState?.calls ?? 0
+      const noteOmission = (error: Error): Error => {
+        if (omissionState === undefined) return error
+        omissionState.count += 1
+        omissionState.recent = omissionState.recent.filter(index => index > callIndex - MISSING_CODE_WINDOW_CALLS)
+        omissionState.recent.push(callIndex)
+        if (omissionState.recent.length >= MISSING_CODE_WINDOW_ALERT) {
+          error.message += ' ' + String(omissionState.recent.length)
+            + ' missing-code calls within the last 10 code_run calls; stop alternating placeholders with valid calls and always include "code".'
+        }
+        return error
+      }
       const directShell = directShellCallOf(args)
       const directFile = directShell === undefined ? directFileCallOf(args) : undefined
+      const recoveredContent = directShell === undefined && directFile === undefined && contentProgramCallOf(args)
       const metadataOnly = directShell === undefined && directFile === undefined
         ? metadataOnlyCallOf(args)
         : undefined
       // 没有程序的元数据调用是参数错误：不启动运行时，也不再把 description 当成计划步骤。
       if (metadataOnly !== undefined) {
-        const owner = typeof exec.agent === 'object' && exec.agent !== null ? exec.agent : undefined
-        const count = owner === undefined ? 1 : (omissions.get(owner) ?? 0) + 1
-        if (owner !== undefined) omissions.set(owner, count)
-        throw metadataOnlyError(metadataOnly, count, runToolName)
+        throw noteOmission(metadataOnlyError(metadataOnly, (omissionState?.count ?? 0) + 1, runToolName))
       }
-      const input = directShell !== undefined
-        ? readShellArguments(directShell)
-        : directFile !== undefined ? readFileArguments(directFile) : readArguments(args)
+      let input: TransportInput
+      try {
+        if (directShell !== undefined && isToolProgram(stringOf(directShell.record['command']) ?? '')) {
+          throw noteOmission(new CodemodeArgsError(
+            'codemode: invalid command: tool program source belongs in "code", not "command"; '
+            + 'resend the JavaScript program in "code" instead of starting a shell.',
+          ))
+        }
+        input = directShell !== undefined
+          ? readShellArguments(directShell)
+          : directFile !== undefined ? readFileArguments(directFile) : readArguments(args)
+      } catch (error: unknown) {
+        if (error instanceof CodemodeArgsError && error.message.includes('invalid code:')) throw noteOmission(error)
+        throw error
+      }
       const runtime = host.runtime()
       if (runtime === undefined) {
         throw new CodemodeContextUnavailableError('codemode: no PTC runtime is mounted (ctx.ptcRuntime); the program transport is unavailable')
@@ -800,13 +828,16 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       // 严格匹配到 Shell 外形时才合成程序：仍走完整嵌套执行管线（策略/审批/落盘），
       // 不直接调用 host.callTool，也不把 command 当程序源码送进求值器。
       let code = input.code
+      let recoveredToolName: string | undefined
       if (directShell !== undefined) {
         const shell = shellToolOf(catalog)
-        if (shell === undefined) throw missingCodeError(directShell.record, directShell.raw)
+        if (shell === undefined) throw noteOmission(missingCodeError(directShell.record, directShell.raw))
+        recoveredToolName = shell.name
         code = shellProgramFor(shell, directShell.record)
       } else if (directFile !== undefined) {
         const target = directFileToolOf(catalog, directFile)
-        if (target === undefined) throw missingCodeError(directFile.record, directFile.raw)
+        if (target === undefined) throw noteOmission(missingCodeError(directFile.record, directFile.raw))
+        recoveredToolName = target.entry.name
         code = fileProgramFor(target.entry, target.args)
       }
       const runController = new AbortController()
@@ -1140,6 +1171,12 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           throw new CodeRunFailedError('program failed (' + result.error.kind + '): ' + failureText + logsText + sandboxText + hint + truncation)
         }
         const logs = extractLogsList(result)
+        const recoveryNotice = recoveredToolName !== undefined
+          ? '[codemode] executed as ' + recoveredToolName + '; next time put the program in "code"'
+          : recoveredContent
+            ? '[codemode] executed "content" as program source; next time put the program in "code"'
+            : undefined
+        if (recoveryNotice !== undefined) logs.unshift(recoveryNotice)
         // 新代 scoped-repl 若已产生显式 output（inspect / stdout / 图片），不再回传末尾隐式完成值，
         // 避免末尾赋值语句（如状态缓存）重复输出或将巨型对象打入上下文；空 output 时保留完成值直出。
         const effectiveValue = hasStructuredOutput && hasExplicitOutputBlocks(outputBlocks)
@@ -1575,6 +1612,10 @@ const NARRATION_MESSAGE_KEY = 'message'
 const METADATA_ONLY_KEYS: ReadonlySet<string> = new Set([
   'description', 'desc', 'summary', 'timeoutMs', 'timeout_ms',
 ])
+/** 描述之外的占位值只有在很短且不像程序时才按缺码处理。 */
+const MAX_PLACEHOLDER_VALUE_CHARS = 80
+const MISSING_CODE_WINDOW_CALLS = 10
+const MISSING_CODE_WINDOW_ALERT = 3
 
 /** 回显原始参数时最多带多少字符。 */
 const RAW_EXCERPT_LIMIT = 120
@@ -1648,6 +1689,13 @@ interface MetadataOnlyCall {
   readonly timeoutMs?: number
   /** 收到的元数据键，用于错误回显。 */
   readonly keys: readonly string[]
+}
+
+/** 同一会话的缺码统计：累计次数用于升级，调用窗口用于覆盖“一错一对”。 */
+interface OmissionState {
+  count: number
+  calls: number
+  recent: number[]
 }
 
 /** 一个值是不是普通对象。 */
@@ -1960,9 +2008,28 @@ function readFileArguments(direct: DirectFileCall): TransportInput {
   }
 }
 
+/** content 被当成程序源码的兼容路径；显式源码键与文件写入不算。 */
+function contentProgramCallOf(args: unknown): boolean {
+  let parsed: ParsedArguments
+  try {
+    parsed = parseArguments(args)
+  } catch {
+    return false
+  }
+  const record = parsed.record
+  if (CODE_KEYS.some((key) => stringOf(record[key]) !== undefined)) return false
+  const content = record['content']
+  return typeof content === 'string' && codeOf(record) === content
+}
+
 /** 一段文本像不像程序源码（模型把源码直接发成字符串时判这个）。 */
 function looksLikeProgram(text: string): boolean {
   return text.includes('\n') || /\b(await|return|const|let|function|import|console\.)\b/.test(text)
+}
+
+/** Shell command 中混入了应在 PTC 运行时执行的工具程序。 */
+function isToolProgram(text: string): boolean {
+  return /^(?:(?:return(?:\s+await)?|await)\s+tools(?:\.|\[)|(?:const|let)\s+[A-Za-z_$][\w$]*\s*=\s*await\s+tools(?:\.|\[))/.test(text.trim())
 }
 
 /**
@@ -2155,10 +2222,18 @@ function metadataOnlyCallOf(args: unknown): MetadataOnlyCall | undefined {
   // 文件/Shell 的专用兜底会生成程序；它们不是「纯元数据」。
   if (stringOf(record['command']) !== undefined) return undefined
   const keys = Object.keys(record)
-  if (keys.length === 0 || keys.some((key) => !METADATA_ONLY_KEYS.has(key))) return undefined
   const description = stringOf(record['description'])?.trim()
     ?? stringOf(record['desc'])?.trim()
     ?? stringOf(record['summary'])?.trim()
+  const placeholders = keys.filter((key) => !METADATA_ONLY_KEYS.has(key))
+  if (keys.length === 0 || placeholders.length > 1) return undefined
+  if (placeholders.length === 1) {
+    if (CODE_KEYS.includes(placeholders[0]!)) return undefined
+    const value = record[placeholders[0]!]
+    if (description === undefined || typeof value !== 'string' || value.trim().length > MAX_PLACEHOLDER_VALUE_CHARS || looksLikeProgram(value)) {
+      return undefined
+    }
+  }
   const rawTimeout = record['timeoutMs'] ?? record['timeout_ms']
   if (
     rawTimeout !== undefined
@@ -2182,7 +2257,8 @@ function metadataOnlyError(call: MetadataOnlyCall, count: number, runToolName: s
   return new CodemodeArgsError(
     'codemode: no program executed: `code` is required and must be a non-empty string. '
     + '`description` and `timeoutMs` are metadata only and never a substitute for the program. '
-    + 'Put the actual program in `code` and resend; metadata-only calls are rejected.'
+    + 'Put the actual program in `code` and resend; metadata-only calls are rejected. '
+    + 'Correct shape: {"description":"…","code":"<program>"}'
     + received + repeated,
   )
 }

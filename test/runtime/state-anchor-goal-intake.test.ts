@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  absorbGoalMessages,
   classifyGoalIntake,
+  createGoalLedger,
+  currentGoal,
   isContinuationOnly,
   isRealUserMessage,
+  recoverGoalFromEvents,
 } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import { installDeepSeekV41FlashStateAnchor } from '../../src/host/runtime/deepseek-v41-flash/state-anchor.ts'
 import { installOpenModelStateAnchor } from '../../src/host/runtime/open-models/index.ts'
@@ -88,6 +92,59 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(classifyGoalIntake(user('继续')).kind).toBe('continue')
   })
 
+  it('#163：带对象的接续指令与独立约束并入当前目标，不降级原任务', () => {
+    expect(classifyGoalIntake(user('继续修求解器直到跑通'))).toEqual({ kind: 'reply', text: '继续修求解器直到跑通' })
+    expect(classifyGoalIntake(user('continue with the migration'))).toEqual({ kind: 'reply', text: 'continue with the migration' })
+    expect(classifyGoalIntake(user('不要吝惜 Token，未完成不得停下'))).toEqual({ kind: 'reply', text: '不要吝惜 Token，未完成不得停下' })
+    expect(classifyGoalIntake(user('Do not use approach A; switch to approach B')).kind).toBe('instruction')
+
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user('修复求解器并补齐测试')], 1)
+    absorbGoalMessages(ledger, [user('继续修求解器直到跑通')], 2)
+    absorbGoalMessages(ledger, [user('不要吝惜 Token，未完成不得停下')], 3)
+    expect(currentGoal(ledger)).toContain('修复求解器并补齐测试')
+    expect(currentGoal(ledger)).toContain('继续修求解器直到跑通')
+    expect(currentGoal(ledger)).toContain('未完成不得停下')
+    expect(ledger.turns).toHaveLength(1)
+
+    const recovered = createGoalLedger()
+    recoverGoalFromEvents(recovered, [
+      { type: 'user/message', data: { content: text('修复求解器并补齐测试'), source: { kind: 'user' } } },
+      { type: 'user/message', data: { content: text('继续修求解器直到跑通'), source: { kind: 'user' } } },
+      { type: 'user/message', data: { content: text('不要吝惜 Token，未完成不得停下'), source: { kind: 'user' } } },
+    ], 4)
+    expect(currentGoal(recovered)).toContain('修复求解器并补齐测试')
+    expect(currentGoal(recovered)).toContain('继续修求解器直到跑通')
+    expect(currentGoal(recovered)).toContain('未完成不得停下')
+  })
+
+  it('#161：子代理 mandate 只取 Goal 段，支持围栏、无围栏及 JSON 字符串花括号', () => {
+    const header = JSON.stringify({ v: 2, kind: 'dispatch', note: 'literal } brace' })
+    for (const body of [
+      '```dsh-mandate-v2\n' + header + '\n```\n\n## Goal\n修复子代理目标采集\n\n## Boundary\nsrc only',
+      'dsh-mandate-v2\n' + header + '\n\n## Goal\n修复子代理目标采集\n\n## Boundary\nsrc only',
+    ]) {
+      expect(classifyGoalIntake(agentMessage(body))).toEqual({ kind: 'agent', text: '修复子代理目标采集' })
+    }
+    expect(classifyGoalIntake(agentMessage('dsh-mandate-v2\n' + header + '\n\nReview the parser')))
+      .toEqual({ kind: 'agent', text: 'Review the parser' })
+  })
+
+  it('#160：事件恢复保留事件级 source，忽略提醒与技能正文', () => {
+    const ledger = createGoalLedger()
+    recoverGoalFromEvents(ledger, [
+      { type: 'user/message', data: { content: text('真实任务：修复登录'), source: { kind: 'user' } } },
+      { type: 'user/message', data: { content: text('progress reminder'), source: { kind: 'progress-updates-nudge', form: 'notice' } } },
+      { type: 'user/message', data: { content: text('skill body'), source: { kind: 'skill-invocation' } } },
+      { type: 'user/message', data: { content: text('settled'), source: { kind: 'subagent-settled' } } },
+    ], 3)
+    expect(currentGoal(ledger)).toBe('真实任务：修复登录')
+
+    const legacy = createGoalLedger()
+    recoverGoalFromEvents(legacy, [{ type: 'user/message', data: { content: text('旧宿主任务') } }], 1)
+    expect(currentGoal(legacy)).toBe('旧宿主任务')
+  })
+
   it('只有人或上级代理的消息才算新信息', () => {
     expect(isRealUserMessage(user('继续'))).toBe(true)
     expect(isRealUserMessage(agentMessage('re-scope'))).toBe(true)
@@ -124,6 +181,8 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
 
     expect(fourth.goal).toBe('GOAL: Fourth goal')
     expect(fourth.earlier).toBe('EARLIER (context only): Second goal | Third goal')
+    expect(fourth.anchor).toContain('GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled')
+    expect(fourth.anchor).not.toContain('EARLIER is context only and loses on any conflict')
   })
 
   it('V4.1 Flash：目标续跑不会把用户目标挤出，子代理以任务说明为目标', async () => {
