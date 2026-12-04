@@ -23,6 +23,12 @@ function section(language?: string): string {
 }
 
 describe('结果形状索引', () => {
+  it('要求每次 code_run 带非空 code，元数据不是程序', () => {
+    const text = section()
+    expect(text).toContain('Every `code_run` call must include a non-empty `code` program')
+    expect(text).toContain('a metadata-only call is rejected and executes nothing')
+  })
+
   it('覆盖到真实会被误用的信封：glob / grep / read / edit / write / bash / pwsh / win_bash', () => {
     const text = section()
     expect(text).toContain('named-field objects, never bare strings')

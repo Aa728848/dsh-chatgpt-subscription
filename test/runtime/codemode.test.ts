@@ -692,7 +692,7 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     await expect(run({ code: 'x', description: 'd' }, exec)).rejects.toThrow(/no PTC runtime/)
   })
 
-  it('只发元数据时不执行、不报错，返回可恢复的 missing_code 回执', async () => {
+  it('只发元数据时按参数错误拒绝，不执行程序，并对重复违规升级文案', async () => {
     let runs = 0
     const host = {
       catalog: () => catalog,
@@ -709,20 +709,27 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
       callTool: async () => ({ value: 'v' }),
     }
     const definition = createTransportDefinition(host as never, rules)
-    const execute = definition.execute as (args: unknown, exec: unknown) => Promise<{
-      result?: { status?: string; executed?: boolean; required?: string[]; optional?: string[]; receivedKeys?: string[] }
-    }>
-    const exec = { callId: 'outer', signal: new AbortController().signal }
+    const execute = definition.execute as (args: unknown, exec: unknown) => Promise<{ result?: unknown }>
+    const exec = { callId: 'outer', signal: new AbortController().signal, agent: {} }
 
-    const metadataOnly = await execute({ description: 'Read catalog tests', timeoutMs: 120_000 }, exec)
+    const first = await execute({ description: 'Read catalog tests', timeoutMs: 120_000 }, exec).then(
+      () => { throw new Error('expected the metadata-only call to reject') },
+      (error: unknown) => error as Error,
+    )
+    expect(first).toBeInstanceOf(Error)
+    expect(first.message).toContain('no program executed')
+    expect(first.message).toContain('metadata-only calls are rejected')
+    expect(first.message).toContain('received keys: description, timeoutMs')
+    expect(first.message).not.toContain('metadata-only call #2')
     expect(runs).toBe(0)
-    expect(metadataOnly.result).toMatchObject({
-      status: 'missing_code',
-      executed: false,
-      required: ['code'],
-      optional: ['description', 'timeoutMs'],
-      receivedKeys: ['description', 'timeoutMs'],
-    })
+
+    const second = await execute({ description: 'Read catalog tests' }, exec).then(
+      () => { throw new Error('expected the repeated metadata-only call to reject') },
+      (error: unknown) => error as Error,
+    )
+    expect(second).toBeInstanceOf(Error)
+    expect(second.message).toContain('metadata-only call #2')
+    expect(runs).toBe(0)
     expect(definition.presentCall({ description: 'Read catalog tests', timeoutMs: 120_000 })).toEqual({
       card: 'generic',
       title: 'Read catalog tests',

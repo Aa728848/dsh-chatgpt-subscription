@@ -35,6 +35,7 @@ export const COMPACTION_INSTRUCTION = [
   'Rules:',
   '- Preserve exact file paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments verbatim, even when the surrounding prose is translated.',
   '- Capture user feedback and explicit instructions faithfully, especially corrections: a correction that is lost comes back as the same mistake.',
+  '- If the conversation used Code Mode, preserve its executable contract as a standing rule: every `code_run` call must contain a non-empty `code` program; `description` and `timeoutMs` are metadata only. A metadata-only call executed nothing and is not completed work.',
   '- Do NOT mention this summarization request or that the context was compacted.',
   '- Output only the checkpoint text: do not call any tool or take any other action.',
   `- If the conversation already contains a ${PRIOR_CHECKPOINT_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary.`,

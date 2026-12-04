@@ -89,6 +89,12 @@ describe('the replacement directive', () => {
     expect(COMPACTION_INSTRUCTION).toContain('the RESULTS themselves, not just the commands')
     expect(COMPACTION_INSTRUCTION).toContain('the concrete values returned')
   })
+
+  it('keeps the Code Mode executable contract', () => {
+    // 压缩后系统提示会重建，但摘要本身也必须保留这条规则，避免把缺码调用当成已完成工作。
+    expect(COMPACTION_INSTRUCTION).toContain('every `code_run` call must contain a non-empty `code` program')
+    expect(COMPACTION_INSTRUCTION).toContain('A metadata-only call executed nothing and is not completed work')
+  })
 })
 
 describe('splicing it into a request', () => {

@@ -10,7 +10,7 @@
  * 1. **运行时感知 Schema**：按 `ptcRuntime` 的语言（TypeScript / Python）、程序形态
  *    （`function-body` / 常驻 REPL）与沙箱支持动态投影描述和参数。模型可见参数为必填的
  *    `code`、可选的 `description` / `timeoutMs`，以及单次提权的 `sandbox_permissions` +
- *    `justification`；只发元数据时返回可恢复的 `missing_code` 回执，不执行程序。
+ *    `justification`；只发元数据时按参数错误拒绝，不执行程序。
  *    同一部署下静态恒定，不会扰动前缀缓存。
  * 2. **完整子调用调度与上下文转发**：只读并发上限受 `maxParallelSubCalls` 约束，写类调用等待
  *    在飞调用排空后独占执行；程序结算时中止悬空请求并等待已启动子调用落盘；子调用产生的图片块、
@@ -652,6 +652,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
   const runToolName = rules.options.runToolName
   const inspections = new WeakMap<object, { readonly blocks: readonly unknown[]; readonly appendToError?: boolean }>()
   const structuredOutputs = new WeakMap<object, readonly PtcOutputBlock[]>()
+  // 同一 agent 的缺码次数：连续缺码很少见，按累计次数升级比按连续次数更符合实际。
+  const omissions = new WeakMap<object, number>()
   const definition = {
     name: runToolName,
     description: buildTransportDescription(undefined),
@@ -769,8 +771,13 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       const metadataOnly = directShell === undefined && directFile === undefined
         ? metadataOnlyCallOf(args)
         : undefined
-      // 没有程序的元数据调用不是执行失败：不启动运行时，返回可恢复的 missing_code 回执。
-      if (metadataOnly !== undefined) return metadataOnlyOutput(metadataOnly)
+      // 没有程序的元数据调用是参数错误：不启动运行时，也不再把 description 当成计划步骤。
+      if (metadataOnly !== undefined) {
+        const owner = typeof exec.agent === 'object' && exec.agent !== null ? exec.agent : undefined
+        const count = owner === undefined ? 1 : (omissions.get(owner) ?? 0) + 1
+        if (owner !== undefined) omissions.set(owner, count)
+        throw metadataOnlyError(metadataOnly, count, runToolName)
+      }
       const input = directShell !== undefined
         ? readShellArguments(directShell)
         : directFile !== undefined ? readFileArguments(directFile) : readArguments(args)
@@ -1639,7 +1646,7 @@ interface MetadataOnlyCall {
   readonly description?: string
   /** 模型写的单次超时预算（若合法）。 */
   readonly timeoutMs?: number
-  /** 收到的元数据键，用于回执。 */
+  /** 收到的元数据键，用于错误回显。 */
   readonly keys: readonly string[]
 }
 
@@ -2130,9 +2137,8 @@ function keysOf(fragments: readonly string[]): string[] {
  * 识别「只发了调用元数据、没有程序」的入参。
  *
  * 这是模型把 `code_run` 当成计划播报通道时的真实形状（当前会话里 7 次调用只带
- * `description` + `timeoutMs`）。字段仍然对模型可见，但这条调用不能算执行失败：
- * 它没有副作用，也没有可运行的程序；返回一条可恢复的 `missing_code` 回执，让模型
- * 在下一步补上 `code`，而不是在界面上留下一次红色输入错误。
+ * `description` + `timeoutMs`）。它没有副作用，也没有可运行的程序；按参数错误拒绝，
+ * 让模型在下一次调用里补上 `code`，而不是把描述当成一次已完成的工作。
  *
  * @param args - 工具收到的原始参数。
  * @returns 元数据调用；含程序、文件或 Shell 语义时返回 `undefined`。
@@ -2166,20 +2172,19 @@ function metadataOnlyCallOf(args: unknown): MetadataOnlyCall | undefined {
   }
 }
 
-/** 只报元数据、不执行的调用回执：成功返回，但明确标记 `executed: false`。 */
-function metadataOnlyOutput(call: MetadataOnlyCall): TransportOutput {
-  return {
-    logs: [],
-    result: {
-      status: 'missing_code',
-      executed: false,
-      message: 'No program was executed because `code` was missing. '
-        + '`description` and `timeoutMs` are optional metadata; put the actual program in `code` and resend once.',
-      required: ['code'],
-      optional: ['description', 'timeoutMs'],
-      receivedKeys: call.keys,
-    },
-  }
+/** 只报元数据、没有程序的调用错误：参数无效，程序从未执行。 */
+function metadataOnlyError(call: MetadataOnlyCall, count: number, runToolName: string): Error {
+  const received = call.keys.length === 0 ? '' : ' (received keys: ' + call.keys.join(', ') + ')'
+  const repeated = count > 1
+    ? ' This is metadata-only call #' + String(count) + ' in this session; it executed nothing. '
+      + 'Stop treating `' + runToolName + '` as a planning step.'
+    : ''
+  return new CodemodeArgsError(
+    'codemode: no program executed: `code` is required and must be a non-empty string. '
+    + '`description` and `timeoutMs` are metadata only and never a substitute for the program. '
+    + 'Put the actual program in `code` and resend; metadata-only calls are rejected.'
+    + received + repeated,
+  )
 }
 
 /** 校验并读出工具参数。 */

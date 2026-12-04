@@ -402,16 +402,13 @@ describe('参数容错：拒绝时给回显', () => {
     return ''
   }
 
-  it('只有 description 时返回可恢复回执，不执行也不报错', async () => {
-    const { output, probe } = await runTransport({ description: '检查 proxy-manager 现状' })
-    expect(probe.programs).toEqual([])
-    expect(output.result).toMatchObject({
-      status: 'missing_code',
-      executed: false,
-      required: ['code'],
-      optional: ['description', 'timeoutMs'],
-      receivedKeys: ['description'],
-    })
+  it('只有 description 时按参数错误拒绝，不执行', async () => {
+    const error = await runTransport({ description: '检查 proxy-manager 现状' })
+      .then(() => undefined, (failure: unknown) => failure as Error)
+    expect(error).toBeInstanceOf(Error)
+    expect(error?.message).toContain('no program executed')
+    expect(error?.message).toContain('metadata-only calls are rejected')
+    expect(error?.message).toContain('received keys: description')
   })
 
   it('content 只是普通文本时不会被误当源码执行', async () => {
