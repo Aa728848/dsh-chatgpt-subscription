@@ -2,6 +2,7 @@ export const NS_SUBAGENT_SESSION_POLICY = 'dsh-subagent-session-policy'
 
 export const zh = {
   subagentLabel: '子代理模型',
+  subagentSeatLabel: '子代理',
   defaultModel: '默认模型',
   inherit: '跟随主模型',
   allowedModels: '可选模型列表',
@@ -15,6 +16,7 @@ export type SubagentSessionPolicyLocaleKey = keyof typeof zh
 
 export const en: Record<SubagentSessionPolicyLocaleKey, string> = {
   subagentLabel: 'Subagent model',
+  subagentSeatLabel: 'Subagent',
   defaultModel: 'Default model',
   inherit: 'Inherit main model',
   allowedModels: 'Allowed models',

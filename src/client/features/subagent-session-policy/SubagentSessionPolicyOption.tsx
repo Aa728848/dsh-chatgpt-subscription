@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { SUBAGENT_SESSION_POLICY_PATH, type SubagentSessionPolicyDto } from '../../../shared/subagent-session-policy.ts'
 import type { SubagentSessionPolicyLocaleKey } from './locales.ts'
 
@@ -32,18 +33,20 @@ export interface SubagentSessionPolicyOptionProps {
 }
 
 /**
- * One model-menu row for this session's subagent routing.
+ * Session-scoped subagent routing, seated beside the composer's advisor seats.
  *
- * The editor expands under the row instead of opening a keyed pane: the selector
- * skins this plugin runs under do not implement `conversation.input.model.pane`,
- * and a menu entry that reports "this panel cannot be opened" is worse than a
- * bounded editor. The editor scrolls inside itself so the menu never grows past
- * the viewport, and the row reuses the compact row's type scale and height.
+ * It lives in `conversation.input.right` rather than the model menu: that menu is
+ * a list of one-line rows, and an editor with a model list inside it either grows
+ * the whole menu or hides behind a detail pane no selector skin implements. Here
+ * the row is one compact seat and the editor opens in its own card, exactly like
+ * the advisor seats next to it.
  */
 export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, t, api = subagentSessionPolicyApi }: SubagentSessionPolicyOptionProps) {
   const [policy, setPolicy] = useState<SubagentSessionPolicyDto | null>(null)
   const [pending, setPending] = useState(false)
-  const [expanded, setExpanded] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [style, setStyle] = useState<React.CSSProperties | undefined>(undefined)
+  const anchor = useRef<HTMLButtonElement | null>(null)
   const mounted = useRef(true)
   const apiRef = useRef<SubagentSessionPolicyApi>(api)
   apiRef.current = api
@@ -52,19 +55,47 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
     try {
       const next = await apiRef.current.read(sessionId)
       if (mounted.current) setPolicy(next)
-    } catch { /* an unreachable Host keeps the row hidden instead of showing a broken control */ }
+    } catch { /* an unreachable Host keeps the seat hidden instead of showing a broken control */ }
   }, [sessionId])
 
   useEffect(() => {
     mounted.current = true
     setPolicy(null)
-    setExpanded(false)
     void refresh()
     return () => { mounted.current = false }
   }, [refresh])
 
+  useEffect(() => {
+    if (!open) return
+    const outside = (event: Event) => {
+      const target = event.target as Node | null
+      const panel = document.getElementById('dshsmp-popover')
+      if (target === null || anchor.current?.contains(target) === true || panel?.contains(target) === true) return
+      setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', escape, true)
+    }
+  }, [open])
+
   if (policy === null) return null
   const disabled = locked || pending
+  const openCard = (target: HTMLElement): void => {
+    const rect = target.getBoundingClientRect()
+    const width = Math.min(320, window.innerWidth - 16)
+    setStyle({
+      position: 'fixed',
+      width,
+      left: Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8)),
+      bottom: Math.max(8, window.innerHeight - rect.top + 8),
+      maxHeight: Math.max(200, rect.top - 24),
+    })
+    setOpen(value => !value)
+  }
   const update = (next: SubagentSessionPolicyDto): void => {
     if (disabled) return
     setPolicy(next)
@@ -85,42 +116,49 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
     update({ ...policy, allowedModels, defaultModel })
   }
   const routes = policy.availableModels ?? policy.allowedModels
-  const summary = policy.defaultModel === undefined ? t('inherit') : `${policy.defaultModel.provider}/${policy.defaultModel.model}`
+  const inherited = policy.defaultModel === undefined
+  const full = inherited ? t('inherit') : `${policy.defaultModel!.provider}/${policy.defaultModel!.model}`
+  const short = inherited ? t('inherit') : policy.defaultModel!.model
 
   return <>
     <button
+      ref={anchor}
       type="button"
-      role="menuitem"
-      className="dshcat-row dshsmp-entry"
-      aria-expanded={expanded}
+      className="dshsmp-trigger"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-label={`${t('subagentLabel')} ${full}`}
+      title={full}
       disabled={locked}
-      onClick={() => { setExpanded(value => !value) }}
+      onClick={(event) => { openCard(event.currentTarget) }}
     >
-      <span className="dshcat-label"><span className="dshcat-name">{t('subagentLabel')}</span></span>
-      <span className="dshcat-state" title={summary}>{summary}</span>
-      <span className={`dshsmp-chevron${expanded ? ' dshsmp-chevron-open' : ''}`} aria-hidden="true" />
+      <span className="dshsmp-trigger-label">{t('subagentSeatLabel')}</span>
+      <span className="dshsmp-trigger-value">{short}</span>
     </button>
-    {expanded && <div className="dshsmp-editor">
-      <label className="dshsmp-field"><span>{t('defaultModel')}</span>
-        <select autoFocus aria-label={t('defaultModel')} disabled={disabled || !policy.enabled} value={policy.defaultModel === undefined ? '' : `${policy.defaultModel.provider}\0${policy.defaultModel.model}`} onChange={event => {
-          const defaultModel = policy.allowedModels.find(route => `${route.provider}\0${route.model}` === event.target.value)
-          update({ ...policy, defaultModel })
-        }}>
-          <option value="">{t('inherit')}</option>
-          {policy.allowedModels.map(route => <option key={`${route.provider}\0${route.model}`} value={`${route.provider}\0${route.model}`}>{route.provider}/{route.model}</option>)}
-        </select>
-      </label>
-      <div className="dshsmp-field"><span>{t('allowedModels')}</span>
-        <div className="dshsmp-routes">
-          {routes.map(route => <label className="dshsmp-route" key={`${route.provider}\0${route.model}`}>
-            <input type="checkbox" checked={policy.allowedModels.some(allowed => allowed.provider === route.provider && allowed.model === route.model)} disabled={disabled} aria-label={`${route.provider}/${route.model}`} onChange={event => { toggleRoute(route.provider, route.model, event.target.checked) }} />
-            <span title={`${route.provider}/${route.model}`}>{route.provider}/{route.model}</span>
-          </label>)}
+    {open && createPortal(<div id="dshsmp-popover" role="dialog" aria-label={t('subagentLabel')} style={style} className="dshsmp-popover">
+      <div className="dshsmp-popover-head"><span className="dshsmp-popover-title">{t('subagentLabel')}</span></div>
+      <div className="dshsmp-body">
+        <label className="dshsmp-field"><span>{t('defaultModel')}</span>
+          <select autoFocus aria-label={t('defaultModel')} disabled={disabled || !policy.enabled} value={policy.defaultModel === undefined ? '' : `${policy.defaultModel.provider}\0${policy.defaultModel.model}`} onChange={event => {
+            const defaultModel = policy.allowedModels.find(route => `${route.provider}\0${route.model}` === event.target.value)
+            update({ ...policy, defaultModel })
+          }}>
+            <option value="">{t('inherit')}</option>
+            {policy.allowedModels.map(route => <option key={`${route.provider}\0${route.model}`} value={`${route.provider}\0${route.model}`}>{route.provider}/{route.model}</option>)}
+          </select>
+        </label>
+        <div className="dshsmp-field"><span>{t('allowedModels')}</span>
+          <div className="dshsmp-routes">
+            {routes.map(route => <label className="dshsmp-route" key={`${route.provider}\0${route.model}`}>
+              <input type="checkbox" checked={policy.allowedModels.some(allowed => allowed.provider === route.provider && allowed.model === route.model)} disabled={disabled} aria-label={`${route.provider}/${route.model}`} onChange={event => { toggleRoute(route.provider, route.model, event.target.checked) }} />
+              <span title={`${route.provider}/${route.model}`}>{route.provider}/{route.model}</span>
+            </label>)}
+          </div>
         </div>
+        <div className="dshsmp-row"><span>{t('enabled')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => { update({ ...policy, enabled: !policy.enabled }) }} /></div>
+        <div className="dshsmp-row"><span>{t('allowParentFork')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => { update({ ...policy, allowParentFork: !policy.allowParentFork }) }} /></div>
+        <p className="dshsmp-hint">{t('globalHint')}</p>
       </div>
-      <div className="dshcat-row"><span className="dshcat-name">{t('enabled')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.enabled} aria-label={t('enabled')} disabled={disabled} onClick={() => { update({ ...policy, enabled: !policy.enabled }) }} /></div>
-      <div className="dshcat-row"><span className="dshcat-name">{t('allowParentFork')}</span><button type="button" role="switch" className="dshcat-switch" aria-checked={policy.allowParentFork} aria-label={t('allowParentFork')} disabled={disabled} onClick={() => { update({ ...policy, allowParentFork: !policy.allowParentFork }) }} /></div>
-      <p className="dshsmp-hint">{t('globalHint')}</p>
-    </div>}
+    </div>, document.body)}
   </>
 }

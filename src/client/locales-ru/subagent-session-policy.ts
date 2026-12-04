@@ -2,6 +2,7 @@ import type { SubagentSessionPolicyLocaleKey } from '../features/subagent-sessio
 
 export const dictionary: Record<SubagentSessionPolicyLocaleKey, string> = {
   subagentLabel: 'Модель субагента',
+  subagentSeatLabel: 'Субагент',
   defaultModel: 'Модель по умолчанию',
   inherit: 'Как у основной модели',
   allowedModels: 'Доступные модели',

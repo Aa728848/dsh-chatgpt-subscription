@@ -458,14 +458,16 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       return () => {}
     }
   })
-  // Session-scoped subagent routing: the menu row is a summary only and opens a
-  // keyed detail pane, so the menu keeps its own height. Both slots arrived with
-  // the model menu's pane contract; an older harness simply never provides them.
-  ctx.slots.inject('conversation.input.model.options', () => {
+  // Session-scoped subagent routing sits beside the advisor seats, not in the
+  // model menu: the editor is a card of its own, so the menu keeps its list of
+  // one-line rows. Order 50 keeps it just left of the advisor seats (52 and 53).
+  ctx.slots.inject('conversation.input.right', () => {
     try {
       return ctx.slots.register({
-        name: 'conversation.input.model.options',
+        name: 'conversation.input.right',
         id: 'subagent-session-policy',
+        // Between the last quota badge (51) and the advisor seats (52/53).
+        order: 51.5,
         locale: NS_COMPACT_AFTER_TURN,
         inject: (sessionId): Pick<SubagentSessionPolicyOptionProps, 'sessionId'> => ({ sessionId: String(sessionId) }),
       }, SubagentSessionPolicyOption)
