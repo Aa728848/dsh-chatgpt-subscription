@@ -1,11 +1,11 @@
 /**
  * Tool that attaches a video for the next Kimi Code request.
  *
- * DSH's attachment service stores images only and no DSH surface can produce a
- * video block, so this route supplies its own ingress. The bytes are committed
- * to the plugin's video store and then injected into the conversation as a
- * plugin-sourced user message, which is the same mechanism this plugin already
- * uses to return a generated image to the model.
+ * A video dropped into DSH's composer is now admitted directly by the pre-step
+ * hook. This tool is the explicit ingress for a local path or URL: its bytes are
+ * committed to the plugin's video store and then injected into the conversation
+ * as a plugin-sourced user message, the same mechanism this plugin already uses
+ * to return a generated image to the model.
  *
  * Two sources are accepted:
  *
@@ -174,7 +174,8 @@ export function createKimiVideoTool(ctx: Context, options: KimiVideoToolOptions 
     description:
       'Attach a video to the conversation for models that accept video input (Kimi k3, k3.1-pro, '
       + 'kimi-for-coding and kimi-for-coding-highspeed). Use this when the user asks about a video file '
-      + 'or a video URL: pass an absolute local path or an http(s) URL. The video is sent to the model '
+      + 'or a video URL that is not already attached through the composer: pass an absolute local path '
+      + 'or an http(s) URL. A video dropped into the composer is already sent automatically. The video is sent to the model '
       + 'on the next request; it does not work on image-only models such as k3-256k.',
     parameters: {
       source: {

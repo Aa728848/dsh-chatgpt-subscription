@@ -62,7 +62,7 @@ export const dictionary: Record<KimiCodeLocaleKey, string> = {
   capDynamicTools: 'Динамические инструменты',
   capImageOnly: 'Изображения',
   capNone: '—',
-  capVideoFootnote: '* Видео подключается инструментом kimi_attach_video (абсолютный локальный путь или ссылка http(s)); вставка и загрузка по-прежнему принимают только изображения.',
+  capVideoFootnote: '* Видео можно перетащить в поле ввода; модель с поддержкой видео получит его как видеовход. Также можно указать абсолютный путь или ссылку http(s) через kimi_attach_video.',
   capThinkingOnlyFootnote: '* У модели с пометкой «только рассуждения» нельзя отключить рассуждения: запрос с none сервис отклоняет (HTTP 400), поэтому уровня «рассуждения выкл.» у неё нет.',
   capabilitiesTitle: 'Возможности',
   capColMedia: 'Мультимодальность',

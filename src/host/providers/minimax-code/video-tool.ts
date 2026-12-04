@@ -2029,7 +2029,9 @@ export function createMinimaxUnderstandVideoTool(ctx: Context, options: MinimaxV
   return defineTool({
     name: MINIMAX_UNDERSTAND_VIDEO_TOOL_NAME,
     description:
-      "Describe or answer questions about a video using MiniMax Code's videos_understand tool. Pass an "
+      "Describe or answer questions about a video using MiniMax Code's videos_understand tool. A video "
+      + 'dropped into the composer is already sent to a video-capable model; use this tool for a path or URL '
+      + 'that is not attached, or when the selected model cannot accept video. Pass an '
       + 'absolute local path, or an http(s) URL on MiniMax\'s own CDN (cdn.hailuoai.com, as returned by this '
       + "route's upload path); a third-party public URL is refused locally because the service will not fetch "
       + 'it. A local file is READ HERE and sent to the service as base64 inside the request - the one form a '

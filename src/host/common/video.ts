@@ -43,10 +43,10 @@ export function isVideoMediaType(mediaType: string): boolean {
 /**
  * One durable video reference carried by a request.
  *
- * attachmentId is a plain string rather than DSH's branded AttachmentId: no
- * DSH service issues this identifier, so branding it would imply an origin that
- * does not exist. The field name matches ImageAttachmentRef so one traversal
- * helper can walk both block kinds.
+ * attachmentId is a plain string so the same block shape can name either this
+ * plugin's content-addressed video store or a verbatim DSH FileAttachmentRef;
+ * `origin` records which one issued it. The field name matches
+ * ImageAttachmentRef so one traversal helper can walk both block kinds.
  */
 export interface VideoAttachmentRef {
   attachmentId: string
@@ -58,6 +58,11 @@ export interface VideoAttachmentRef {
   durationMs?: number
   /** Optional display name, stripped of any local path. */
   name?: string
+  /**
+   * Where the bytes live. Absent means this plugin's own video store; `dsh-file`
+   * means a verbatim DSH FileAttachmentRef promoted from the composer.
+   */
+  origin?: 'dsh-file'
 }
 
 /** One video occurrence in message content. */

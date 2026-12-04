@@ -199,7 +199,7 @@
   - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
   - 严格遵循 K3 规范：思考档位仅发模型声明集合（`low` / `high` / `max`；`k3.1-pro` 系列强制开启思考），开启思考时历史 assistant 消息必带 `reasoning_content`，不发 `temperature`，`stop` 裁剪至 ≤5 条且每条 ≤32 字节；
   - 支持 `k3` 消息级动态工具声明（`dynamically_loaded_tools`），并在工具调用批次未闭合前自动缓冲中途插入的系统/用户消息，杜绝工具结果乱序 400；
-  - 支持视频输入（`k3`、`kimi-for-coding`、`k3.1-pro` 系列）并注册 `kimi_attach_video` 工具（视频预算 48 MiB base64）；
+  - 支持视频输入（`k3`、`kimi-for-coding`、`k3.1-pro` 系列）；输入框直接添加的视频会自动作为视频输入发送，另注册 `kimi_attach_video` 工具用于指定本地路径或 http(s) 链接（视频预算 48 MiB base64）；
   - **粘性双水位内联图片预算**：默认 20 MiB 高水位 / 10 MiB 低水位（`DSH_KIMI_CODE_MAX_IMAGE_BYTES` 可覆盖），只计量实际发送的 base64 字节；OpenAI 协议下成功上传的 `ms://` 图片引用不占该预算，上传失败回退为内联时重新计量。已淘汰旧图持久化记录，避免后续轮次反复重算打断前缀缓存；
   - **请求体守卫与自动压缩衔接**：1M 档模型默认上限 **24 MiB**、256K 档默认 **2 MiB**（`DSH_KIMI_CODE_MAX_BODY_BYTES` 可覆盖），超限抛出 `CONTEXT_WINDOW_EXCEEDED` 交由 DSH 自动压缩重试；另支持 `DSH_KIMI_CODE_BYTES_PER_TOKEN` 提前压缩折算；
   - **缓存预热与等待策略**：自动监测约 25 分钟前缀缓存存活窗口，配合 `cache-warmup` 子系统（大结果 `ref://` 预览 + `cache_warmup_result` 精确分页补读）、主代理等待子代理或后台任务期间的可选轻量续热（决策点为 TTL 前 5 分钟，默认 20 分钟），以及四段式重复工具调用刹车（`KIMI_CODE_REPEAT_BREAKER`）。
@@ -225,7 +225,7 @@
   - 思考控制统一走 `output_config.effort`（M2.7 恒开无档位，M3 开关二态，M3.1 Flash 与 M4 强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`；未选档位时不发 `output_config`，由服务端默认值处理）；携带 `interleaved-thinking-2025-05-14` 支持跨轮签名思考回放；
   - **M4 能力边界**：`MiniMax-M4` 是 3T 参数旗舰，原生 1M 上下文（随包默认 512K，可在模型卡中提高），输入能力按官方 Codex / Oh My Pi 配置声明为文本与图片；官方当前配置未声明视频输入，因此不把 M4 列入视频工作流；已纳入开源模型长上下文优化画像（缓存保护、入库前预览、观测头、尾部状态锚与推理坍塌守卫）；
   - 请求体默认上限 **64 MB**，单次请求图片预算 **16 MB**（可通过 `DSH_MINIMAX_CODE_MAX_BODY_BYTES` / `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` 覆盖）；
-  - **全套视频工作流**：M3 / M3.1 Flash 支持原生视频块输入；注册 `minimax_generate_video`（支持 MiniMax-H3 / H3-Max / Hailuo-2.3 文生视频、首尾帧与多模态参考，自动下载至工作区）与 `minimax_understand_video` 工具，客户端配套提供 `/video` 交互式参数弹窗、对话内播放器与右侧栏文档预览器；
+  - **全套视频工作流**：M3 / M3.1 Flash 支持原生视频块输入，输入框直接添加的视频会自动转为视频块；注册 `minimax_generate_video`（支持 MiniMax-H3 / H3-Max / Hailuo-2.3 文生视频、首尾帧与多模态参考，自动下载至工作区）与 `minimax_understand_video` 工具，客户端配套提供 `/video` 交互式参数弹窗、对话内播放器与右侧栏文档预览器；
   - **图像与音频媒体工具**：`minimax_generate_image`（H3 Image 生图/参考图编辑）、`minimax_search_images`、`minimax_reverse_image_search`、`minimax_list_voices`、`minimax_generate_speech`、`minimax_generate_music`、`minimax_understand_audio`、`minimax_transcribe_audio`；输入/输出限制在会话工作区，全部受全局 `mediaTools` 与本线路启用开关控制。普通 Web 搜索和模型原生图片理解沿用 DSH 既有能力；
   - 内置工具参数无损强转与失控连击提醒守卫（`runtime-enhancements`），并支持每日签到与重置卡操作。
 - **额度说明**：`coding_plan/remains` 端点要求第一方客户端标识头；插件默认**不伪造**客户端签名头，如需读取 5 小时 / 每周额度条，需显式设置环境变量 `DSH_MINIMAX_CODE_QUOTA_ATTRIBUTION=1`。

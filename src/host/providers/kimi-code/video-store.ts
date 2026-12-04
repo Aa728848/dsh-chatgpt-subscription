@@ -1,10 +1,11 @@
 /**
  * Local store for videos this plugin attaches to a Kimi Code request.
  *
- * DSH's attachment service normalizes and stores images only, and no DSH
- * surface can produce a video block, so the route owns its own store rather
- * than pretending DSH issued these references. The store is deliberately
- * narrow: a tool ingests bytes, a reader hands them back for one request.
+ * DSH stores a composer file verbatim but has no video block of its own; the
+ * admission path reads those files directly. This store is for the other
+ * ingress: a tool that ingests a local path or URL and needs its own durable
+ * reference. It is deliberately narrow: a tool writes bytes, a reader hands
+ * them back for one request.
  *
  * The identifier is the sha256 of the stored bytes, so re-ingesting the same
  * file is idempotent and a reference cannot silently point at different bytes.

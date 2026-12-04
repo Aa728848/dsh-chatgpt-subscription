@@ -164,8 +164,10 @@ import { registerKimiCodeRoutes } from './host/providers/kimi-code/routes.ts'
 import { createKimiVideoTool } from './host/providers/kimi-code/video-tool.ts'
 import { createMinimaxGenerateVideoTool, createMinimaxUnderstandVideoTool } from './host/providers/minimax-code/video-tool.ts'
 import { createMinimaxMediaTools } from './host/providers/minimax-code/media-tool.ts'
-import { readVideoBytes } from './host/providers/kimi-code/video-store.ts'
+import { MAX_VIDEO_FILE_BYTES, readVideoBytes } from './host/providers/kimi-code/video-store.ts'
 import type { VideoAttachmentRef } from './host/providers/kimi-code/modalities.ts'
+import { readNativeVideoFile } from './host/common/native-video.ts'
+import { installNativeVideoAdmission } from './host/common/native-video-admission.ts'
 import {
   FileCredentialStore as KimiCodeCredentialStore,
   FileModelSettingsStore as KimiCodeModelSettingsStore,
@@ -204,7 +206,11 @@ import {
   MinimaxCodeModelSettingsStore,
   registerMinimaxCodePreferenceStore,
 } from './host/providers/minimax-code/token-store.ts'
-import { PROVIDER_ID as MINIMAX_CODE_PROVIDER_ID, PROVIDER_NAME as MINIMAX_CODE_PROVIDER_NAME } from './host/providers/minimax-code/types.ts'
+import {
+  MAX_REQUEST_VIDEO_BYTES as MINIMAX_MAX_REQUEST_VIDEO_BYTES,
+  PROVIDER_ID as MINIMAX_CODE_PROVIDER_ID,
+  PROVIDER_NAME as MINIMAX_CODE_PROVIDER_NAME,
+} from './host/providers/minimax-code/types.ts'
 import { ClaudeAdapter } from './host/providers/claude/adapter.ts'
 import { ClaudeAccountPool } from './host/providers/claude/account-pool.ts'
 import { registerClaudeRoutes } from './host/providers/claude/routes.ts'
@@ -855,6 +861,8 @@ export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', '
 
 export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const promptCacheOverrides = parsePromptCacheOverrides(pluginConfig.promptCacheOverrides)
+  // MiniMax's video budget is stated in base64 bytes; native attachments are raw.
+  const minimaxNativeVideoBytes = Math.floor(MINIMAX_MAX_REQUEST_VIDEO_BYTES * 3 / 4)
   // The language every Host-side composer answers in. Created once per apply and
   // published to the module-level slot, because thirteen adapters and the route
   // table all speak without sharing a constructor: they read the language at the
@@ -864,6 +872,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const localeRuntime = new HostLocaleRuntime()
   installHostLocale(localeRuntime)
   ctx.effect(() => () => installHostLocale(undefined), 'dsh-chatgpt-subscription: host locale')
+  // A video dropped into DSH's composer arrives as a generic FileBlock. Widen it
+  // at agent/pre-step, before the LLM service projects files to handle text, and
+  // only for the routes whose own mapper can carry a video block.
+  installNativeVideoAdmission(ctx, {
+    [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
+    [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
+  }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
   // Where every line's account pool lives. Read here, once, because the choice is
   // one per deployment: the twelve multi-account pools are built below from that one value.
@@ -1664,15 +1679,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         version: resolved.binary.version,
       }
     }))
-    // The video reader this route needs: DSH's attachment service is image-only,
-    // so videos are ingested by this plugin's own tool and stored locally. The
-    // reader verifies each reference against the stored bytes before handing
-    // them over, and both call sites share one object so behaviour cannot drift.
+    // The video reader this route needs. Tool-attached clips live in the plugin's
+    // content-addressed store; a clip dropped into DSH's composer stays in the
+    // harness attachment store and is marked `dsh-file`. Both paths verify their
+    // bytes before handing them over, and both call sites share one object so the
+    // behaviour cannot drift.
     const kimiVideos = {
-      readVideo: async (ref: VideoAttachmentRef) => ({
-        data: await readVideoBytes(ref),
-        mediaType: ref.mediaType,
-      }),
+      readVideo: async (ref: VideoAttachmentRef, signal?: AbortSignal) => {
+        if (ref.origin === 'dsh-file') {
+          return readNativeVideoFile(ctx.attachments, ref, MAX_VIDEO_FILE_BYTES, signal)
+        }
+        return { data: await readVideoBytes(ref), mediaType: ref.mediaType }
+      },
     }
     const kimiCodeAdapter = new KimiCodeAdapter(
       kimiCodeStore,
@@ -1830,9 +1848,20 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
     )
 
+    // The native-composer path for this route. Its mapper can carry a video
+    // block, but no tool creates one here; the pre-step admission adds it and
+    // this reader hands the harness-stored bytes to the mapper.
+    const minimaxVideos = {
+      readVideo: async (ref: VideoAttachmentRef, signal?: AbortSignal) => {
+        if (ref.origin === 'dsh-file') {
+          return readNativeVideoFile(ctx.attachments, ref, minimaxNativeVideoBytes, signal)
+        }
+        throw new Error('MiniMax video input is only wired for native DSH attachments')
+      },
+    }
     const minimaxCodeAdapter = new MinimaxCodeAdapter(
       minimaxCodeStore,
-      { fetchFn: modelFetch['minimax-code'], attachments: ctx.attachments, accountPool: minimaxCodeAccountPool, promptCache: promptCacheOverrides['minimax-code'] },
+      { fetchFn: modelFetch['minimax-code'], attachments: ctx.attachments, videos: minimaxVideos, accountPool: minimaxCodeAccountPool, promptCache: promptCacheOverrides['minimax-code'] },
       minimaxCodeModelSettings,
       minimaxCodePreferences,
     )

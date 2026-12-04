@@ -75,11 +75,11 @@ const NO_RESOLVED_VIDEOS: ResolvedRequestVideos = new Map()
 /**
  * Attachment seam for video bytes.
  *
- * DSH's own attachment service stores images only, so a video reference can
- * only exist if some producer in this deployment created it. Rather than
- * pretend otherwise, the reader is an injected seam: absent means every video
- * resolves to `unavailable` and the model is told the clip is missing, which is
- * strictly better than silently sending a request with no video at all.
+ * A video reference can name this plugin's own store or a verbatim DSH file
+ * attachment. The reader is an injected seam because the bytes live behind two
+ * different services; absent means every video resolves to `unavailable` and the
+ * model is told the clip is missing, which is strictly better than silently
+ * sending a request with no video at all.
  */
 export type AttachmentVideoReader = {
   readVideo(ref: VideoAttachmentRef, signal?: AbortSignal): Promise<{ data: Uint8Array; mediaType: string }>
