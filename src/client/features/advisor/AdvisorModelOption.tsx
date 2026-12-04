@@ -252,7 +252,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
     <button
       ref={anchor}
       type="button"
-      className="dshadv-trigger"
+      className="dshadv-trigger dshadv-group-start"
       data-enabled={state.enabled}
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -265,6 +265,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
       onClick={(event) => openPanel(event.currentTarget)}
       onPointerLeave={scheduleClose}
     >
+      {state.enabled && selected !== null && <span className="dshadv-trigger-caption">{t('label')}</span>}
       <span className="dshadv-trigger-label">{caption}</span>
     </button>
     {open && createPortal(<div id="dshadv-model-popover" className="dshadv-popover" role="dialog" aria-label={t('model')} style={style}

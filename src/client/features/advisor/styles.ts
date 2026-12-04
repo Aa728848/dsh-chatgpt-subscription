@@ -9,6 +9,10 @@ const CSS = `
 .dshadv-trigger:hover,.dshadv-effort-trigger:hover{background:var(--dsh-claude-hover-bg,var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18)));color:var(--dsw-alias-label-primary,#e8e8e8);opacity:var(--dsh-claude-footer-ink-hover-opacity,1)}
 .dshadv-trigger:disabled,.dshadv-effort-trigger:disabled{cursor:default;opacity:.5}
 .dshadv-trigger-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Each seat group on the composer's bottom line opens with a hairline rule, so
+   the subagent seat, the advisor seats and the main model read as three groups. */
+.dshadv-group-start{border-left:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.24));margin-left:2px;padding-left:10px}
+.dshadv-trigger-caption{color:var(--dsw-alias-label-secondary,#b8b8b8);flex:none;margin-right:6px}
 /* Advisor off: the seat keeps its shape and recedes to the secondary ink. */
 .dshadv-trigger[data-enabled=false]{color:var(--dsw-alias-label-secondary,#b8b8b8)}
 /* The level's rung takes the skin's effort ramp on its own trigger, the same

@@ -11,7 +11,16 @@ const CSS = `
 .dshsmp-trigger:hover{background:var(--dsh-claude-hover-bg,var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18)))}
 .dshsmp-trigger:disabled{cursor:default;opacity:.5}
 .dshsmp-trigger:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:-2px}
+.dshsmp-group-start{border-left:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.24));margin-left:2px;padding-left:10px}
 .dshsmp-trigger-label{color:var(--dsw-alias-label-secondary,#b8b8b8);flex:none}
+.dshsmp-picker{display:grid;gap:1px;max-height:180px;overflow-y:auto}
+.dshsmp-group{display:grid;gap:1px;padding-top:4px}
+.dshsmp-group-name{color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;padding:2px 8px}
+.dshsmp-choice{align-items:center;background:transparent;border:0;border-radius:6px;color:inherit;cursor:pointer;display:flex;font:inherit;gap:8px;justify-content:space-between;padding:4px 8px;text-align:left;width:100%}
+.dshsmp-choice:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18))}
+.dshsmp-choice:disabled{cursor:default;opacity:.55}
+.dshsmp-choice-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshsmp-check{color:var(--dsw-alias-brand-primary,#397ee8);flex:none}
 .dshsmp-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dshsmp-popover{background:var(--dsw-alias-bg-overlay,#242422);border:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.28));border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.32);box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;transform-origin:bottom right;z-index:2147482000;animation:dshsmp-pop-in 160ms cubic-bezier(.22,.61,.36,1)}
 @keyframes dshsmp-pop-in{from{opacity:0;transform:scale(.96) translateY(4px)}to{opacity:1;transform:none}}

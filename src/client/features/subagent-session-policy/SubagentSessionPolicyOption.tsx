@@ -24,6 +24,17 @@ export const subagentSessionPolicyApi: SubagentSessionPolicyApi = {
   }).then(value => { if (value === null) throw new Error('Empty policy response'); return value }),
 }
 
+/** Allowed routes folded by provider, in first-seen order, for the picker rules. */
+function groupRoutes(routes: readonly { provider: string; model: string }[]) {
+  const groups: { provider: string; routes: { provider: string; model: string }[] }[] = []
+  for (const route of routes) {
+    const group = groups.find(item => item.provider === route.provider)
+    if (group === undefined) groups.push({ provider: route.provider, routes: [route] })
+    else group.routes.push(route)
+  }
+  return groups
+}
+
 export interface SubagentSessionPolicyOptionProps {
   sessionId: string
   locked: boolean
@@ -124,7 +135,7 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
     <button
       ref={anchor}
       type="button"
-      className="dshsmp-trigger"
+      className="dshsmp-trigger dshsmp-group-start"
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={`${t('subagentLabel')} ${full}`}
@@ -138,15 +149,26 @@ export function SubagentSessionPolicyOption({ sessionId, locked, reportFailure, 
     {open && createPortal(<div id="dshsmp-popover" role="dialog" aria-label={t('subagentLabel')} style={style} className="dshsmp-popover">
       <div className="dshsmp-popover-head"><span className="dshsmp-popover-title">{t('subagentLabel')}</span></div>
       <div className="dshsmp-body">
-        <label className="dshsmp-field"><span>{t('defaultModel')}</span>
-          <select autoFocus aria-label={t('defaultModel')} disabled={disabled || !policy.enabled} value={policy.defaultModel === undefined ? '' : `${policy.defaultModel.provider}\0${policy.defaultModel.model}`} onChange={event => {
-            const defaultModel = policy.allowedModels.find(route => `${route.provider}\0${route.model}` === event.target.value)
-            update({ ...policy, defaultModel })
-          }}>
-            <option value="">{t('inherit')}</option>
-            {policy.allowedModels.map(route => <option key={`${route.provider}\0${route.model}`} value={`${route.provider}\0${route.model}`}>{route.provider}/{route.model}</option>)}
-          </select>
-        </label>
+        {/* The picker mirrors the native model menu: one rule per provider, then
+            its models as rows with a check on the current one. */}
+        <div className="dshsmp-field"><span>{t('defaultModel')}</span>
+          <div className="dshsmp-picker" role="group" aria-label={t('defaultModel')}>
+            <button type="button" role="menuitemradio" aria-checked={inherited} className="dshsmp-choice" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: undefined }) }}>
+              <span className="dshsmp-choice-name">{t('inherit')}</span>
+              {inherited && <span className="dshsmp-check" aria-hidden="true">✓</span>}
+            </button>
+            {groupRoutes(policy.allowedModels).map(group => <div className="dshsmp-group" key={group.provider}>
+              <div className="dshsmp-group-name">{group.provider}</div>
+              {group.routes.map(route => {
+                const selected = policy.defaultModel?.provider === route.provider && policy.defaultModel.model === route.model
+                return <button key={`${route.provider}\0${route.model}`} type="button" role="menuitemradio" aria-checked={selected} className="dshsmp-choice" disabled={disabled} onClick={() => { update({ ...policy, defaultModel: { provider: route.provider, model: route.model } }) }}>
+                  <span className="dshsmp-choice-name">{route.model}</span>
+                  {selected && <span className="dshsmp-check" aria-hidden="true">✓</span>}
+                </button>
+              })}
+            </div>)}
+          </div>
+        </div>
         <div className="dshsmp-field"><span>{t('allowedModels')}</span>
           <div className="dshsmp-routes">
             {routes.map(route => <label className="dshsmp-route" key={`${route.provider}\0${route.model}`}>

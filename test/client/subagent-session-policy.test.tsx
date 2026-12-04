@@ -54,9 +54,11 @@ describe('#165 会话子代理模型座位', () => {
     await act(async () => { opus.click() })
     expect(vi.mocked(api.write).mock.calls.at(-1)?.[1].allowedModels).toHaveLength(2)
 
-    const select = panel.querySelector<HTMLSelectElement>('select')!
-    select.value = 'claude\0opus'
-    await act(async () => { select.dispatchEvent(new Event('change', { bubbles: true })) })
+    // The default-model picker is the native shape: a provider rule, then rows.
+    expect(panel.querySelector('.dshsmp-group-name')?.textContent).toBe('claude')
+    const opusRow = [...panel.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+      .find(row => row.textContent?.includes('opus'))!
+    await act(async () => { opusRow.click() })
     expect(vi.mocked(api.write).mock.calls.at(-1)?.[1].defaultModel).toEqual({ provider: 'claude', model: 'opus' })
     await act(async () => { root.unmount() })
     host.remove()
