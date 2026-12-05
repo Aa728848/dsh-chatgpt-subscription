@@ -53,6 +53,8 @@ Use `npm pack --dry-run` when changing package metadata, exports, or published f
 
 `lib/` is incremental and retains stale `.d.ts` files from deleted sources if not cleaned first. Follow `.dsh/skills/release-plugin/SKILL.md` before publishing so the packed tarball matches a clean build and `src/compat.ts` (`PLUGIN_VERSION`) matches `package.json`. Release notes live in `docs/CHANGELOG.md`.
 
+Releases are published by the CI `Release` workflow. The local release task ends once the version commit, tag, and push have started that workflow; do not wait for green CI or publish locally unless the user explicitly asks for CI troubleshooting or a fallback release.
+
 ## Coding Style, Documentation & UI Copy Discipline
 
 Use strict TypeScript and ESM imports. Keep changes small and consistent with nearby code: camelCase for functions/variables, PascalCase for React components/classes, and kebab-case for package/plugin/route identifiers.

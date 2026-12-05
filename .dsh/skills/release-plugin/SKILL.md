@@ -39,6 +39,7 @@ graph TD
 5. **Push & CI Publishing**:
    - Push to GitHub: `git push origin master` and `git push origin v<version>` (or `--tags`).
    - The `.github/workflows/release.yml` workflow triggers on `v*` tags, extracting release notes from `docs/CHANGELOG.md`, publishing to npm via `secrets.NPM_TOKEN`, and creating the GitHub Release.
+   - **CI owns publishing.** Pushing the tag is the release handoff. Confirm the workflow started, report its URL, and stop; do not poll/watch, wait for green, or publish locally unless the user explicitly asks for CI troubleshooting or a fallback release.
 
 ---
 
@@ -135,6 +136,8 @@ Once pushed, GitHub Actions `.github/workflows/release.yml` will automatically:
 4. Publish to npm registry using `NPM_TOKEN`.
 5. Create a GitHub Release with the extracted notes and upload the `.tgz` tarball.
 
+**The release is CI's job.** Confirm the run was created and report its URL; local work is complete. Do not wait for the run, poll its status, or start a local publish merely because CI has not finished. Local publishing is only for an explicit fallback request.
+
 ---
 
 ## 3. Automated One-Command Helper
@@ -152,7 +155,7 @@ This helper automatically handles updating `package.json`, archiving `CHANGELOG.
 
 ## 4. Local Fallback Publishing (Bypassing 2FA)
 
-If GitHub Actions is unavailable or immediate publishing is required:
+Local publishing is an explicit fallback, not the default release path. Use it only when GitHub Actions is unavailable or the user asks for an immediate local release:
 
 ```powershell
 # 1. Verify npm identity
