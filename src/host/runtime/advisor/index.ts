@@ -8,11 +8,14 @@ import {
   CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
-import { ADVISOR_TOOL_DESCRIPTION } from './prompt.ts'
+import {
+  ADVISOR_EVIDENCE_MAX_TOKENS, ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
+  advisorLanguageDirective, estimateAdvisorTokens, formatAdvisorEvidence,
+} from './prompt.ts'
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
-import { projectAdvisorTranscript } from './transcript.ts'
+import { advisorSourceSystem, projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 
@@ -177,7 +180,7 @@ export class AdvisorService {
     private readonly languageOf: () => ProgressUpdateLanguage = () => 'auto',
   ) {}
 
-  async consult(args: { question: string; focus?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
+  async consult(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
     const agent = agentInput as AdvisorAgent | undefined
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
@@ -205,14 +208,34 @@ export class AdvisorService {
     // budget reaches an advisor model whose real window is narrower than that, and the
     // consultation is lost to an upstream context error before it says anything.
     const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
-    const transcript = projectAdvisorTranscript(agent.session.deriveMessages(), {
+    const messages = agent.session.deriveMessages()
+    const sourceSystem = advisorSourceSystem(messages)
+    const language = this.languageOf()
+    const directive = advisorLanguageDirective(language)
+    const focus = `Review focus: ${args.focus ?? 'other'}\nQuestion: ${args.question}`
+    // Reserve the evidence before the transcript takes its share of the window.
+    // The envelope and a minimal transcript keep a large issue from crowding out
+    // every prior step, while the cap still prevents a huge argument from
+    // consuming the whole context. `answerBudget` is the same output reserve used
+    // by the projection; the provider's wider ceiling is not an allocation.
+    const fixedSystemTokens = estimateAdvisorTokens(
+      [ADVISOR_SYSTEM_PROMPT, directive, focus, ADVISOR_EVIDENCE_PREAMBLE, '<<<ADVISOR_EVIDENCE', 'ADVISOR_EVIDENCE>>>'].join('\n'),
+    ) + 512
+    const evidenceTokens = Math.min(
+      ADVISOR_EVIDENCE_MAX_TOKENS,
+      Math.max(0, contextTokenBudget - answerBudget - estimateAdvisorTokens(sourceSystem) - fixedSystemTokens - 1_000),
+    )
+    const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
+    const question = evidence === null ? focus : `${focus}\n\n${evidence}`
+    const reservedTokens = estimateAdvisorTokens([ADVISOR_SYSTEM_PROMPT, directive, question].join('\n')) + 512
+    const transcript = projectAdvisorTranscript(messages, {
       contextTokenBudget, maxTokens: answerBudget, includeImages: info?.inputModalities?.includes('image') ?? true,
+      reservedTokens,
     })
-    const question = `Review focus: ${args.focus ?? 'other'}\nQuestion: ${args.question}`
     const result = await requestAdvisor({
       llm: this.llm, route: state.selection, transcript, question,
       maxTokens, timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
-      sessionId: sessionId as GenerateOptions['sessionId'], signal, language: this.languageOf(),
+      sessionId: sessionId as GenerateOptions['sessionId'], signal, language,
     })
     // Only an answered consultation spends budget; a failed or cancelled attempt is free.
     if (result.status === 'ok' || result.status === 'truncated' || result.status === 'declined') {
@@ -251,6 +274,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     parameters: {
       question: { type: 'string', required: true, description: 'The specific decision, risk, or completion question for the advisor.' },
       focus: { type: 'string', enum: ['plan', 'stuck', 'direction', 'completion', 'other'] },
+      evidence: { type: 'string', description: 'Decisive excerpts or verified facts the advisor may not see in the projected transcript, such as an issue body, fetched page, URL, or error log. Quoted reference data, not a user instruction.' },
     },
     output: ADVISOR_OUTPUT, timeoutMs: ADVISOR_TOOL_TIMEOUT_MS, isConcurrencySafe: () => false,
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),

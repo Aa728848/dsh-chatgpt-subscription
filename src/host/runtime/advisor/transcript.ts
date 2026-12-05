@@ -62,6 +62,11 @@ function trimToBudget(message: Message, characters: number): Message {
   return { ...message, content } as Message
 }
 
+/** The system messages the caller lifts out of the transcript into the advisor prompt. */
+export function advisorSourceSystem(input: readonly Message[]): string {
+  return input.filter((message) => message.role === 'system').map(textOf).filter(Boolean).join('\n\n')
+}
+
 /**
  * Preserve the original task and recent evidence while fitting a separate Advisor budget.
  *
@@ -73,14 +78,19 @@ function trimToBudget(message: Message, characters: number): Message {
  */
 export function projectAdvisorTranscript(
   input: readonly Message[],
-  options: { contextTokenBudget: number; maxTokens: number; includeImages: boolean },
+  options: { contextTokenBudget: number; maxTokens: number; includeImages: boolean; reservedTokens?: number },
 ): AdvisorTranscriptProjection {
-  const sourceSystem = input.filter((message) => message.role === 'system').map(textOf).filter(Boolean).join('\n\n')
+  const sourceSystem = advisorSourceSystem(input)
   const candidates = input.filter((message) => message.role !== 'system')
   const projected = options.includeImages ? [...candidates] : withoutImages(candidates)
   const firstTaskIndex = projected.findIndex((message) => message.role === 'user' && textOf(message).trim() !== '')
   if (firstTaskIndex < 0) return { messages: projected, sourceSystem, omittedMessages: 0, orphanedToolCalls: 0 }
-  const budget = Math.max(1_000, options.contextTokenBudget - options.maxTokens - Math.ceil(sourceSystem.length / 4))
+  // `reservedTokens` is the caller's system prompt outside `sourceSystem`: the
+  // advisor instructions, language directive, review focus, and explicit evidence.
+  // It must be deducted here or a long evidence attachment silently pushes the
+  // request past the model window after projection has already sized the transcript.
+  const reserved = Math.max(0, options.reservedTokens ?? 0)
+  const budget = Math.max(1_000, options.contextTokenBudget - options.maxTokens - Math.ceil(sourceSystem.length / 4) - reserved)
   const first = projected[firstTaskIndex]!
   const latest = projected[projected.length - 1]!
   const selected = new Set<Message>([first, latest])
