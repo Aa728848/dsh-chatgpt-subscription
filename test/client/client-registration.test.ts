@@ -385,6 +385,8 @@ describe('client registration', () => {
       'tool.call.toolview',
       'sidebar.right.pane.tab',
       'sidebar.right.pane.tab.title',
+      // 进展更新在会话面板里的紧凑分栏，注册在设置页那一格之前。
+      'conversation.session.panel.section',
       'settings.section',
       // 会话详情栏订阅额度卡片与其折叠摘要读数。
       'conversation.session.panel.section',
