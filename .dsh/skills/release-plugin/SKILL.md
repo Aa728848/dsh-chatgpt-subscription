@@ -70,6 +70,7 @@ git status
 2. **Archive `docs/CHANGELOG.md` (concise, user-facing prose only)**:
    Move current `## Unreleased` items into `## <version> - YYYY-MM-DD`, keeping a fresh `## Unreleased` block at the top.
    - **Writing rule**: write for end users — 1–2 concise sentences per bullet describing user-visible changes and impact. Never dump internal symbol/function names, file paths, or multi-generation test-count logs here (keep detailed technical audit & verification numbers inside `.dsh/skills/dsh-harness-upgrade/references/<ver>.md`).
+   - **Retroactive cleanup**: if an existing entry reads like an engineering log, move the technical detail to `docs/archive/changelog-technical.md` and leave a user-facing summary in the main changelog.
    ```markdown
    # Changelog
 

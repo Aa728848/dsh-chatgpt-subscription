@@ -90,7 +90,7 @@ dsh plugin --profile web add "link:/absolute/path/to/dsh-chatgpt-subscription"
 | [架构与开发指南](docs/architecture.md) | 目录结构、开发命令、跨版本兼容与发布流程 |
 | [故障排查](docs/troubleshooting.md) | 登录、密钥环、代理、限流与压缩等常见问题 |
 | [调度预设说明](presets/dispatch/README.md) | 内置 `dispatch` 编排预设的使用与规则 |
-| [更新日志](docs/CHANGELOG.md) | 版本历史 |
+| [更新日志](docs/CHANGELOG.md) | 面向用户的版本变更与影响 |
 
 ## 许可
 

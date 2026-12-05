@@ -11,7 +11,7 @@
 | [故障排查](troubleshooting.md) | 登录回调、密钥环、路由冲突、限流与代理排障 |
 | [调度预设说明](../presets/dispatch/README.md) | 随包 `dispatch` 编排预设规则与工作流 |
 | [逆向预设架构计划](reverse-preset-plan.md) | `reverse` 的图/前沿/证据/路线岛设计与分期，当前为草案 |
-| [更新日志](CHANGELOG.md) | 版本变更记录 |
+| [更新日志](CHANGELOG.md) | 面向用户的版本变更与影响 |
 
 ## 历史工程归档
 

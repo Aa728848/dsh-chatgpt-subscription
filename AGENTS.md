@@ -59,6 +59,7 @@ Use strict TypeScript and ESM imports. Keep changes small and consistent with ne
 
 - **Single source of truth for docs**: keep root `README.md` concise and user-facing. Never duplicate internal implementation details, probe logs, or workstream IDs across docs and code comments.
 - **Concise code comments**: explain *why* a non-obvious invariant exists in 1–5 lines; do not write multi-page essays or changelog archaeology in source headers.
+- **Changelog is user-facing**: `docs/CHANGELOG.md` states what changed and why it matters to users, in 1–2 plain-language sentences per item. Never put internal symbols, file paths, protocol fields, test counts, or implementation history there; keep those in PRs, commit messages, or `docs/archive/changelog-technical.md`.
 - **Scope-only UI copy**: settings descriptions and hints should state only the user-visible effect in plain language — never leak raw JSON field paths, internal protocol headers, upstream issue numbers, or defensive implementation explanations into the UI.
 - **i18n**: client namespaces are strongly typed in `src/client/index.tsx` (`LocaleNamespaceMap`); update `zh`, `en`, and `src/client/locales-ru/`. Host-side user-visible messages live in `src/host/common/i18n/{zh,en,ru}.ts` (compile-time checked against `keyof typeof zh`).
 - **BOM-free files**: never save files with a UTF-8 BOM (`test/infra/package-integrity.test.ts` enforces BOM-free files).
