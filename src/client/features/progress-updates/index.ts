@@ -11,6 +11,7 @@ import { ProgressUpdatesArtwork } from './guide-artwork.tsx'
 import { ProgressRow } from './progress-row.tsx'
 import { ProgressUpdatesSettingsSection } from './settings-section.tsx'
 import { ProgressUpdatesTab, ProgressUpdatesTabTitle, type ProgressSnapshotSource } from './updates-panel.tsx'
+import { ProgressSessionSection, SESSION_SECTION_ID } from './session-section.tsx'
 import { PROGRESS_UPDATE_TOOL_NAME } from './tool-name.ts'
 import { createHostProgressSource, isProgressUpdatesHostPresent, type HostProgressSource } from './host-source.ts'
 import { createProgressSettingsForm, type ProgressSettingsForm } from './settings-binding.ts'
@@ -346,6 +347,29 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
    *
    * 没有这一格，面板就是注册好了也永远点不开——类型和正文都不会自己长出入口。
    */
+  /**
+   * 会话面板分栏：接在内置「后台任务」(order 300) 之后，空态自动隐藏。
+   */
+  ctx.slots.inject('conversation.session.panel.section', () => {
+    if (!hostPresent) return () => {}
+    try {
+      return keep(ctx.slots.register({
+        name: 'conversation.session.panel.section',
+        id: SESSION_SECTION_ID,
+        order: 320,
+        label: () => {
+          try { return ctx.locale.bind(NS_PROGRESS_UPDATES)('progressTitle') }
+          catch { return zh.progressTitle }
+        },
+        locale: NS_PROGRESS_UPDATES,
+        inject: (sessionId: string) => ({
+          source: explicitSource ?? hostSourceOf(sessionId),
+          t: ctx.locale?.bind?.(NS_PROGRESS_UPDATES),
+        }),
+      }, ProgressSessionSection))
+    } catch { return () => {} }
+  })
+
   ctx.slots.inject('settings.section', () => {
     if (!hostPresent) return () => {}
     try {
