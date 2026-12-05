@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { PreviewBudget, ResultReferenceStore } from '../../src/host/runtime/cache-warmup/contracts.ts'
 import { projectToolResult } from '../../src/host/runtime/cache-warmup/projection.ts'
-import { cacheWarmupNavigationIntentOf } from '../../src/host/runtime/cache-warmup/retrieval-intent.ts'
+import { cacheWarmupExactEvidenceIntentOf, cacheWarmupNavigationIntentOf } from '../../src/host/runtime/cache-warmup/retrieval-intent.ts'
 import { resolveCacheWarmupSettings } from '../../src/host/runtime/cache-warmup/settings.ts'
 
 const NL = String.fromCharCode(10)
@@ -278,5 +278,24 @@ describe('navigation intent', () => {
       ],
     }
     expect(cacheWarmupNavigationIntentOf({ session: exitedPlanSession })).toBe(false)
+  })
+
+  it('falls back to the latest user intent after plan mode exits', () => {
+    const session = {
+      events: [
+        { type: 'user/message', data: { text: '列出最近的会话' } },
+        { type: 'plan/mode', data: { active: true } },
+        { type: 'plan/mode', data: { active: false } },
+      ],
+    }
+    expect(cacheWarmupNavigationIntentOf({ session })).toBe(true)
+  })
+
+  it('marks explicit review work as exact evidence', () => {
+    const session = {
+      events: [{ type: 'user/message', data: { text: '请审查并修复这个实现' } }],
+    }
+    expect(cacheWarmupExactEvidenceIntentOf({ session })).toBe(true)
+    expect(cacheWarmupExactEvidenceIntentOf({ session: { events: [{ type: 'user/message', data: { text: '分析这个报告' } }] } })).toBe(false)
   })
 })

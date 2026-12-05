@@ -25,7 +25,7 @@ import {
 } from './logging.ts'
 import { CACHE_WARMUP_PTC_TRANSPORT_TOOLS, isPtcTransportName } from './projection.ts'
 import { CACHE_WARMUP_RESULT_TOOL, createCacheWarmupResultTool } from './result-tool.ts'
-import { CACHE_WARMUP_RETRIEVAL_TOOLS, cacheWarmupNavigationIntentOf } from './retrieval-intent.ts'
+import { CACHE_WARMUP_RETRIEVAL_TOOLS, cacheWarmupExactEvidenceIntentOf, cacheWarmupNavigationIntentOf } from './retrieval-intent.ts'
 import type { CacheWarmupSettings } from './settings.ts'
 import { CONTROLLED_PROVIDERS, type ControlledProvider } from '../../common/model-request-control.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
@@ -89,7 +89,7 @@ export const CACHE_WARMUP_GUIDANCE = [
   '- To read the original, call `cache_warmup_result` with `action: "page"` and that `refId` (pass `query` to jump directly to a literal keyword/error in text logs, or follow `offset` / `nextOffset` until `complete` is true).',
   '- Page in small slices (`limit` around 64-120 lines, `maxBytes` at most 8-16 KB) and read only the slice you actually need. Reading a whole stored result back in one call re-sends what the preview just saved.',
   '- `action: "release"` drops the stored copy. The preview already in the conversation stays identical; it simply can no longer be read back.',
-  '- Source code, type and contract definitions, mixed evidence and anything that could not be parsed reliably are never replaced: they arrive in full.',
+  '- Source code, type and contract definitions, and mixed evidence are never summarized: their bodies stay verbatim in the stored result. A composite `code_run` result may arrive as a member index; use the ref to read the exact body.',
   '- When a program returns many reads, matches or edits, return a filtered or summarized subset rather than the whole batch: everything you return is processed again on the next turn.',
 ].join('\n')
 
@@ -543,6 +543,9 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
         return sum + text.length
       }, 0) >= CACHE_WARMUP_DEFAULTS.warmupMaxChars
     const navigation = baseNavigation === true || isSearchPreviewCandidate ? true : baseNavigation
+    // 编辑/审查/审计/核对/验证是逐字证据任务：即使 spill 已恢复全文，也不换成
+    // 成员清单。它只收紧新的复合清单策略，不改变既有日志/批量结果的判定。
+    const preserveVerbatim = sourceTool && cacheWarmupExactEvidenceIntentOf(exec.agent)
     // 不确定、编辑或审查：连核心都不调用，原 value/content 决策逐字交回。
     if (retrievalTool && navigation !== true) return decision
     if (sourceTool && !settings.enabled && navigation !== true) return decision
@@ -582,6 +585,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
       content,
       isError: result.isError === true,
       ...(navigation === undefined ? {} : { navigation }),
+      ...(preserveVerbatim ? { preserveVerbatim: true } : {}),
       ...(sourceTool && !settings.enabled && ptcRetrieval ? { retrievalOnly: true } : {}),
       budget,
       store,

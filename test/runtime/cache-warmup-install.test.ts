@@ -435,6 +435,31 @@ describe('cache warmup host integration', () => {
     expect(JSON.stringify(returned)).not.toContain('ORIGINAL')
   })
 
+  it('passes preserveVerbatim for an explicit review prompt', async () => {
+    const { listener } = install()
+    const exec = codeRunExec()
+    const agent = exec.agent as unknown as { session: { events: unknown[] } }
+    agent.session.events = [
+      { type: 'user/message', data: { content: [{ type: 'text', text: '请审查并修复这个文件' }] } },
+    ]
+    await listener(exec, fullResult(), acceptAll({ kind: 'accept' }))
+    expect(projectionCalls()).toBe(1)
+    expect((core.calls[0] as { preserveVerbatim?: boolean }).preserveVerbatim).toBe(true)
+  })
+
+  it('does not set preserveVerbatim for an analysis prompt', async () => {
+    const { listener } = install()
+    const exec = codeRunExec()
+    const agent = exec.agent as unknown as { session: { events: unknown[] } }
+    agent.session.events = [
+      { type: 'user/message', data: { content: [{ type: 'text', text: '分析这个报告，看看对我们项目的有关设计有没有什么启发' }] } },
+    ]
+    await listener(exec, fullResult(), acceptAll({ kind: 'accept' }))
+    expect(projectionCalls()).toBe(1)
+    expect((core.calls[0] as { preserveVerbatim?: boolean }).preserveVerbatim).toBeUndefined()
+    expect((core.calls[0] as { navigation?: boolean }).navigation).toBeUndefined()
+  })
+
   it('leaves a code_run result on an excluded provider untouched', async () => {
     settings = { enabled: true, retrievalEnabled: false, providers: ['kimi-code'] }
     const { listener } = install()

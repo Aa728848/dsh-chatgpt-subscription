@@ -130,6 +130,7 @@ export type ProjectionStrategy =
   | 'structured-rows'
   | 'tool-catalog'
   | 'batch-results'
+  | 'composite-manifest'
   | 'file-outline'
   | 'web-outline'
 
@@ -181,6 +182,8 @@ export interface ProjectToolResultInput {
   isError?: boolean
   /** 是否已明确判定为导航任务；直接 read/web_fetch/grep/glob 只有 true 才考虑投影。 */
   navigation?: boolean
+  /** 是否明确要求编辑/审查/审计/核对/验证；为 true 时即使 spill 已恢复也保持原文。 */
+  preserveVerbatim?: boolean
   /** 原日志开关关闭时，PTC 仅允许文件大纲，不得落回日志投影。 */
   retrievalOnly?: boolean
   /** 预览预算；不传则按 `cacheWarmupBudget(sessionId)` 取当前预算。 */

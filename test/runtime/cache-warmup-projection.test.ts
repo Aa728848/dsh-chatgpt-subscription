@@ -990,6 +990,208 @@ describe('projectToolResult 的复合 JSON 信封', () => {
   })
 })
 
+describe('projectToolResult 的 OBS 复合清单', () => {
+  /** 一份真实的 `[OBS]` + `util.inspect` 复合程序结果：三个顶层成员、远超当前预算。 */
+  function obsInspectComposite(extraPdf = ''): string {
+    const pdf = Array.from(
+      { length: 160 },
+      (_, index) => `    stdoutLine${index}: 'PDF page ${index} with enough text to make the result large',`,
+    )
+    const grep = Array.from(
+      { length: 100 },
+      (_, index) => `      { path: 'src/file-${index}.ts', lineNumber: ${index + 1}, line: 'const value${index} = readSomething(${index})' },`,
+    )
+    const read = Array.from(
+      { length: 140 },
+      (_, index) => `      { number: ${index + 1}, text: 'const value${index} = readSomething(${index})' },`,
+    )
+    return [
+      '[OBS | tool=code_run | target=提取报告开头并定位早停相关实现 | status=ok]',
+      '{',
+      '  pdf: {',
+      ...pdf,
+      ...(extraPdf === '' ? [] : [extraPdf]),
+      "    stderr: '',",
+      '    exitCode: 0',
+      '  },',
+      '  grep: {',
+      '    matches: [',
+      ...grep,
+      '    ]',
+      '  },',
+      '  read: {',
+      "    path: 'docs/architecture.md',",
+      '    offset: 1,',
+      '    lines: [',
+      ...read,
+      '    ],',
+      '    totalLines: 220',
+      '  }',
+      '}',
+    ].join('\n')
+  }
+
+  it('spill 全文恢复后：按成员清单投影，原文可精确读回，成员可按 key 定位', async () => {
+    const full = obsInspectComposite()
+    const spillPath = path.join(await makeRoot(), 'obs-code-run.txt')
+    await fs.writeFile(spillPath, full, 'utf8')
+    const visible = full.slice(0, 1600)
+    const content = visible + spillNotice(spillPath, full.length - visible.length)
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-spill',
+      content,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed, JSON.stringify(result.metrics)).toBe(true)
+    expect(result.metrics.strategy).toBe('composite-manifest')
+    expect(result.preview).toContain('obs composite: 3 members')
+    expect(result.preview).toContain('pdf: object')
+    expect(result.preview).toContain('query="  <member>:"')
+    expect(result.preview!.length).toBeLessThanOrEqual(STEADY.maxChars)
+    expect(result.metrics.inputChars).toBe(full.length)
+    expect(await readAllPages(store, 'obs-spill', result.refId!)).toBe(full)
+    const page = await store.page({ sessionId: 'obs-spill', refId: result.refId!, query: '  pdf:', limit: 16, maxBytes: 16_384 })
+    expect(page.matched).toBe(true)
+    expect(page.content).toContain('pdf: {')
+  })
+
+  it('明确导航任务即使没有 spill 也可以按成员清单投影', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-nav',
+      content: obsInspectComposite(),
+      navigation: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed, JSON.stringify(result.metrics)).toBe(true)
+    expect(result.metrics.strategy).toBe('composite-manifest')
+  })
+
+  it('run_code 与 code_run 两种 PTC 传输名都走同一份复合清单', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const raw = obsInspectComposite().replace('[OBS | tool=code_run', '[OBS | tool=run_code')
+    const result = await projectToolResult({
+      toolName: 'run_code',
+      sessionId: 'obs-kernel-ptc',
+      content: raw,
+      navigation: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed, JSON.stringify(result.metrics)).toBe(true)
+    expect(result.metrics.strategy).toBe('composite-manifest')
+  })
+
+  it('spill 文件读不到时不猜全文，保持原文', async () => {
+    const full = obsInspectComposite()
+    const missing = path.join(await makeRoot(), 'missing-obs.txt')
+    const visible = full.slice(0, 1600)
+    const content = visible + spillNotice(missing, full.length - visible.length)
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-missing-spill',
+      content,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed).toBe(false)
+    expect(result.metrics.strategy).not.toBe('composite-manifest')
+  })
+
+  it('导航任务遇到不可恢复 spill 也不猜全文', async () => {
+    const full = obsInspectComposite()
+    const missing = path.join(await makeRoot(), 'missing-nav-obs.txt')
+    const visible = full.slice(0, 1600)
+    const content = visible + spillNotice(missing, full.length - visible.length)
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-nav-missing-spill',
+      content,
+      navigation: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed).toBe(false)
+    expect(result.metrics.strategy).not.toBe('composite-manifest')
+  })
+
+  it('已恢复 spill 但明确要求审查时保持原文', async () => {
+    const full = obsInspectComposite()
+    const spillPath = path.join(await makeRoot(), 'obs-review-spill.txt')
+    await fs.writeFile(spillPath, full, 'utf8')
+    const visible = full.slice(0, 1600)
+    const content = visible + spillNotice(spillPath, full.length - visible.length)
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-review',
+      content,
+      preserveVerbatim: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed).toBe(false)
+    expect(result.metrics.strategy).not.toBe('composite-manifest')
+  })
+
+  it('单成员 OBS 结果不换成清单', async () => {
+    const body = Array.from({ length: 120 }, (_, index) => `    stdoutLine${index}: 'long single member ${index}',`)
+    const raw = [
+      '[OBS | tool=code_run | target=single | status=ok]',
+      '{',
+      '  pdf: {',
+      ...body,
+      '  }',
+      '}',
+    ].join('\n')
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-single',
+      content: raw,
+      navigation: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed).toBe(false)
+  })
+
+  it('未截断且非导航的编辑/审查结果保持原文', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-edit',
+      content: obsInspectComposite(),
+      navigation: false,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed).toBe(false)
+  })
+
+  it('嵌套同名键不增加顶层成员数', async () => {
+    const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
+    const result = await projectToolResult({
+      toolName: 'code_run',
+      sessionId: 'obs-nested',
+      content: obsInspectComposite('    pdf: { nested: true },'),
+      navigation: true,
+      budget: STEADY,
+      store,
+    })
+    expect(result.changed, JSON.stringify(result.metrics)).toBe(true)
+    expect(result.preview).toContain('obs composite: 3 members')
+    expect((result.preview!.match(/pdf: object/g) ?? []).length).toBe(1)
+  })
+})
+
 describe('projectToolResult 的多节输出不再被契约判定挡住', () => {
   /** 一份超长的多节输出：分节头 + 大量正文 + 两行 interface 声明。 */
   function oversizedSectionsWithContract(): string {

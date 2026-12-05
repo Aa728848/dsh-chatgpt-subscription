@@ -1721,6 +1721,98 @@ function extractCompositeEnvelope(
   }
 }
 
+/** `[OBS]` 复合结果的头部：只在 PTC 程序传输上识别，避免误伤普通文本。 */
+const OBS_COMPOSITE_HEADER = /^\[OBS \| tool=(?:run_code|code_run) \| target=[^\n]* \| status=[^\n]*\]\r?\n/
+/** `util.inspect` 对象的顶层成员：恰好两个空格缩进、标识符键、冒号。 */
+const OBS_TOP_LEVEL_MEMBER = /^ {2}([A-Za-z_$][\w$]*):(.*)$/
+
+/** 一条 OBS 复合成员：只保留可证明的元数据与极短头部，正文不进入预览。 */
+interface ObsCompositeMember {
+  /** 顶层成员名。 */
+  key: string
+  /** `object` / `array` / `string` / `value`。 */
+  shape: string
+  /** 该成员在原始结果中的字符数。 */
+  chars: number
+  /** 前三行内的极短头部，仅用于定位。 */
+  head: string
+}
+
+/**
+ * 识别 `[OBS]` + `util.inspect` 复合结果的成员清单。
+ *
+ * 这不是语义摘要：正文一律留在 ref 里，预览只给成员名、类型、字符数和极短
+ * 头部。只有宿主已经把结果成功恢复成全文（`spillRecovered`），或当前是明确
+ * 导航任务时才进入；单成员、未恢复的 spill、编辑/审查任务保持原文。
+ * @param text - 工具结果原文。
+ * @param budgetMaxChars - 当前预览预算。
+ * @param navigation - 是否明确导航任务。
+ * @param spillRecovered - 是否已从 spill 文件读回完整原文。
+ * @returns 预览计划，或 undefined。
+ */
+function planObsCompositeProjection(
+  text: string,
+  budgetMaxChars: number,
+  navigation: boolean | undefined,
+  spilled: boolean,
+  spillRecovered: boolean,
+  preserveVerbatim: boolean,
+): Extract<ProjectionPlan, { kind: 'preview' }> | undefined {
+  if (text.length <= budgetMaxChars) return undefined
+  if (preserveVerbatim) return undefined
+  // 只要出现过 spill 而没有读回全文，就不能拿截断前缀装成完整清单；导航意图
+  // 也不能覆盖这个事实。
+  if (spilled && !spillRecovered) return undefined
+  if (!spillRecovered && navigation !== true) return undefined
+  const header = OBS_COMPOSITE_HEADER.exec(text)
+  if (header === null) return undefined
+  const lines = text.slice(header[0].length).split('\n')
+  if (lines[0]?.trim() !== '{') return undefined
+  let end = -1
+  for (let index = 1; index < lines.length; index += 1) {
+    if (lines[index] === '}') {
+      end = index
+      break
+    }
+  }
+  if (end < 0) return undefined
+  const starts: Array<{ key: string; start: number; rest: string }> = []
+  for (let index = 1; index < end; index += 1) {
+    const matched = OBS_TOP_LEVEL_MEMBER.exec(lines[index]!)
+    if (matched === null) continue
+    starts.push({ key: matched[1]!, start: index, rest: matched[2] ?? '' })
+  }
+  // 单成员不是复合结果：正文可能就是模型唯一要的证据，不能换成清单。
+  if (starts.length < 2) return undefined
+  const members: ObsCompositeMember[] = []
+  for (let index = 0; index < starts.length; index += 1) {
+    const member = starts[index]!
+    const stop = starts[index + 1]?.start ?? end
+    let chars = 0
+    for (let line = member.start; line < stop; line += 1) chars += lines[line]!.length + 1
+    const rest = member.rest.trim()
+    const shape = rest.startsWith('{') ? 'object' : rest.startsWith('[') ? 'array' : rest.startsWith("'") || rest.startsWith('"') ? 'string' : 'value'
+    const head = clip(
+      lines.slice(member.start, Math.min(stop, member.start + 3)).map((line) => line.trim()).filter((line) => line !== '').join(' / '),
+      180,
+    )
+    members.push({ key: member.key, shape, chars, head })
+  }
+  const shown = members.slice(0, 6)
+  const summaries = shown.map((member) => `  ${clip(member.key, 50)}: ${member.shape}, ${member.chars} chars — ${member.head}`)
+  if (members.length > shown.length) summaries.push(`  … ${members.length - shown.length} more members (full list via ref)`)
+  return {
+    kind: 'preview',
+    strategy: 'composite-manifest',
+    sections: [
+      { lines: [`obs composite: ${members.length} members (index only; bodies stay verbatim in the ref)`] },
+      { lines: summaries },
+      { lines: ['read exact member: cache_warmup_result query="  <member>:"; heads are orientation only.'], optional: true },
+    ],
+    storeContent: text,
+  }
+}
+
 /** 多节输出的分节头：整行大写，且至少含一个分隔符（空格、斜杠、连字符）。 */
 const MULTI_SECTION_HEADER = /^[A-Z][A-Z0-9]*(?:[ _/()-][A-Z0-9]+)*$/
 
@@ -1908,6 +2000,8 @@ function planProjection(
   retrievalOnly?: boolean,
   spilled = false,
   budgetMaxChars = Number.POSITIVE_INFINITY,
+  spillRecovered = false,
+  preserveVerbatim = false,
 ): ProjectionPlan {
   if (TOOL_SUBAGENT.test(toolName)) return { kind: 'verbatim', strategy: 'verbatim-subagent-report' }
   const retrieval = TOOL_RETRIEVAL.test(toolName)
@@ -1941,6 +2035,12 @@ function planProjection(
   if (isPtcTransportName(toolName)) {
     const batch = planBatchToolResult(text, toolName, budgetMaxChars, navigation, spilled)
     if (batch !== undefined) return batch
+  }
+  // OBS + util.inspect 的复合程序结果是混合证据，不能按普通日志摘要；但给成员
+  // 清单 + ref 精确补读，能在不丢原文的前提下避免整份正文进入下一轮。
+  if (isPtcTransportName(toolName)) {
+    const obsComposite = planObsCompositeProjection(text, budgetMaxChars, navigation, spilled, spillRecovered, preserveVerbatim)
+    if (obsComposite !== undefined) return obsComposite
   }
   if (looksLikeContract(text)) return { kind: 'verbatim', strategy: 'verbatim-contract' }
   // 程序传输（`run_code` / `code_run`）把 read 包在程序里：只接受严格单一行号文件，
@@ -2023,6 +2123,8 @@ async function decide(args: {
     input.retrievalOnly,
     spill.spilled,
     budget.maxChars,
+    spill.recovered,
+    input.preserveVerbatim === true,
   )
   if (plan.kind === 'verbatim') return { reason: plan.strategy }
 

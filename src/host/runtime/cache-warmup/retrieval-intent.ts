@@ -96,22 +96,12 @@ function isSyntheticUserMessage(data: unknown): boolean {
 }
 
 /**
- * 最新用户消息是否明确属于导航任务，或当前会话正处于只读计划模式（`plan/mode` `active: true`）。
+ * 最新一条真实用户消息的正文，剥掉 DSH 追加的 reminder/运行时上下文。
  * @param agent - 工具执行事件里的 agent。
- * @returns 明确导航（无源码工作信号）或处于只读计划模式时为 true。
+ * @returns 真实用户意图文本，或 undefined。
  */
-export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
+function latestUserIntentText(agent: unknown): string | undefined {
   const events = eventsOf(agent)
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]!
-    if (event.type === 'plan/mode') {
-      const data = typeof event.data === 'object' && event.data !== null
-        ? event.data as Record<string, unknown>
-        : undefined
-      if (data?.active === true) return true
-      break
-    }
-  }
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!
     if (event.type !== 'user/message') continue
@@ -122,8 +112,41 @@ export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
     const text = (reminderAt < 0 ? rawText : rawText.slice(0, reminderAt)).trim()
     // DSH 会在真实请求后追加 reminder-only 的 user/message；跳过它继续向前找。
     if (text === '') continue
-    if (SOURCE_WORK_INTENT.test(text)) return false
-    return NAVIGATION_INTENT.test(text)
+    return text
   }
-  return false
+  return undefined
+}
+
+/**
+ * 最新用户消息是否明确属于导航任务，或当前会话正处于只读计划模式（`plan/mode` `active: true`）。
+ * @param agent - 工具执行事件里的 agent。
+ * @returns 明确导航（无源码工作信号）或处于只读计划模式时为 true。
+ */
+export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
+  const events = eventsOf(agent)
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.type !== 'plan/mode') continue
+    const data = typeof event.data === 'object' && event.data !== null
+      ? event.data as Record<string, unknown>
+      : undefined
+    if (data?.active === true) return true
+    break
+  }
+  const text = latestUserIntentText(agent)
+  if (text === undefined) return false
+  if (SOURCE_WORK_INTENT.test(text)) return false
+  return NAVIGATION_INTENT.test(text)
+}
+
+/**
+ * 最新用户消息是否明确要求编辑、审查、审计、核对、验证或诊断。
+ *
+ * 这些任务需要逐字源码/证据；即使 spill 已恢复全文，也不得把复合结果换成成员清单。
+ * @param agent - 工具执行事件里的 agent。
+ * @returns 明确源码工作意图时为 true。
+ */
+export function cacheWarmupExactEvidenceIntentOf(agent: unknown): boolean {
+  const text = latestUserIntentText(agent)
+  return text !== undefined && SOURCE_WORK_INTENT.test(text)
 }
