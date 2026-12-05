@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Session } from '@deepseek-ai/dsh-session'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { installTurnSettlement, isLowRiskQuestion, TURN_SETTLEMENT_RECORD, type TurnSettlementOptions } from '../../src/host/runtime/turn-settlement/index.ts'
+import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { installTurnSettlement, isLowRiskQuestion, TURN_REMINDER_RECORD, TURN_SETTLEMENT_RECORD, TURN_WAIT_LINK_RECORD, type TurnSettlementOptions } from '../../src/host/runtime/turn-settlement/index.ts'
+import { appendAcceptanceEvidence } from '../../src/host/runtime/turn-settlement/acceptance-evidence.ts'
+import { absorbGoalMessages, createGoalLedger, currentDoneWhenEntries } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 
 type Listener = (...args: unknown[]) => unknown
 
 function setup(
   options: TurnSettlementOptions = {},
-  route: { provider: string; model: string } = { provider: 'deepseek-official', model: 'deepseek-flash' },
+  route: { provider: string; model: string; reasoningEffort?: string } = { provider: 'deepseek-official', model: 'deepseek-flash' },
 ) {
   const listeners = new Map<string, Listener[]>()
   const session = Session.create('s1' as never)
@@ -29,20 +31,22 @@ function setup(
   const dispose = installTurnSettlement(ctx, options)
   const emit = (type: string, data: unknown) => {
     const append = session.append.bind(session) as unknown as (eventType: string, payload: unknown, opts?: unknown) => unknown
-    const event = append(type, data, type === 'user/message' || type === 'assistant/message' ? { surfaceOp: 'append' } : undefined)
+    const event = append(type, data, type === 'user/message' || type === 'assistant/message' || type === 'tool/result' ? { surfaceOp: 'append' } : undefined)
     for (const listener of listeners.get('session/event') ?? []) listener(session, event)
     return event
   }
   const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
-  const final = (turn: number, text = 'done') => {
+  const final = (turn: number, text = 'done', finishReason?: string) => {
     emit('step/start', { turn, step: turn })
-    emit('assistant/message', { turn, step: turn, message: createAssistantMessage({ content: [{ type: 'text', text }], source: route }), stream: [] })
+    emit('assistant/message', { turn, step: turn, message: createAssistantMessage({ content: [{ type: 'text', text }], source: route }), stream: finishReason === undefined ? [] : [{ type: 'chunk', time: 1, chunk: { type: 'finish', reason: { kind: finishReason } } }] })
     emit('step/end', { turn, step: turn })
     emit('turn/end', { turn, reason: { kind: 'completed' } })
   }
   const records = () => session.snapshotEvents().filter(event => (event.type as string) === TURN_SETTLEMENT_RECORD)
+  const waitLinks = () => session.snapshotEvents().filter(event => (event.type as string) === TURN_WAIT_LINK_RECORD)
+  const reminders = () => session.snapshotEvents().filter(event => (event.type as string) === TURN_REMINDER_RECORD)
   const flush = () => new Promise(resolve => setTimeout(resolve, 0))
-  return { session, agent, emit, final, records, flush, dispose, listeners }
+  return { session, agent, emit, final, records, waitLinks, reminders, flush, dispose, listeners }
 }
 
 describe('#164 结构化收尾观测', () => {
@@ -50,7 +54,7 @@ describe('#164 结构化收尾观测', () => {
     const h = setup()
     h.emit('turn/start', { turn: 1 })
     h.final(1)
-    expect(h.records()[0]?.data).toMatchObject({ category: 'done', version: 1 })
+    expect(h.records()[0]?.data).toMatchObject({ category: 'done', version: 2, acceptanceStatus: 'not-applicable', diagnostics: { pluginVersion: expect.any(String) } })
     expect(h.records()[0]?.ignorable).toBe(true)
     expect(h.records()[0]?.surfaceOp).toBeUndefined()
 
@@ -84,6 +88,8 @@ describe('#164 结构化收尾观测', () => {
     for (let turn = 1; turn <= 4; turn += 1) h.final(turn)
     await h.flush()
     expect(h.agent.steer).toHaveBeenCalledTimes(3)
+    expect(h.reminders()).toHaveLength(3)
+    for (const event of h.reminders()) expect(event.data).toMatchObject({ sender: 'turn-settlement', status: 'steered' })
     h.emit('tool/call', { turn: 5, step: 5, callId: 'read-1', name: 'read', arguments: '{}' })
     h.final(5)
     expect(h.records().at(-1)?.data).toMatchObject({ reminders: 3, remindersWithTools: 1 })
@@ -156,6 +162,89 @@ describe('#164 结构化收尾观测', () => {
     const closed = await settle({ provider: 'claude', model: 'claude-opus-5-5' })
     expect(closed.agent.steer).not.toHaveBeenCalled()
     closed.dispose()
+  })
+
+  it('v2 保存验收证据和请求诊断，verified 契约不再触发软门禁', async () => {
+    const h = setup({ completionCheck: () => true })
+    h.emit('model/selection', { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max' })
+    const message = { ...createUserMessage({ content: [{ type: 'text', text: '实现功能；必须跑通测试才能交付。' }], source: { kind: 'user' } }), id: 'acceptance-request' }
+    h.emit('user/message', { ...message, turn: 1 })
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [message], 1)
+    h.emit('tool/call', { turn: 2, step: 2, callId: 'acceptance-test', name: 'bash', arguments: '{}' })
+    h.emit('tool/result', { turn: 2, step: 2, message: createToolResultMessage({ callId: 'acceptance-test' as never, content: [{ type: 'text', text: 'passed' }], isError: false }) })
+    const condition = currentDoneWhenEntries(ledger)[0]!
+    expect(appendAcceptanceEvidence(h.session, ledger, {
+      conditionId: condition.id, turn: 2, status: 'verified',
+      evidenceRefs: [{ kind: 'tool-result', callId: 'acceptance-test', turn: 2, step: 2 }],
+    })).toBe(true)
+    h.final(2, 'done', 'stop')
+    await h.flush()
+    expect(h.agent.steer).not.toHaveBeenCalled()
+    expect(h.records()[0]?.data).toMatchObject({
+      version: 2, acceptanceStatus: 'verified',
+      acceptanceItems: [{ id: condition.id, sourceMessageIds: ['acceptance-request'], status: 'verified' }],
+      diagnostics: { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max', finishReason: 'stop' },
+    })
+    expect(h.records()[0]?.data).not.toHaveProperty('diagnostics.adapterOwner')
+    h.dispose()
+  })
+
+  it('唯一已结算作业可关联 resumed，重复通知只记 duplicate-candidate', () => {
+    const h = setup()
+    h.emit('job/registered', { jobId: 'job-1', owner: 's1' })
+    h.final(1)
+    h.emit('job/settled', { jobId: 'job-1', owner: 's1' })
+    for (const turn of [2, 3]) {
+      h.emit('turn/start', { turn })
+      const notice = createUserMessage({ content: [{ type: 'text', text: 'job done' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'done' } as never })
+      h.emit('user/message', { ...notice, turn })
+    }
+    expect(h.records()[0]?.data).toMatchObject({ waitingOn: [{ kind: 'job', jobId: 'job-1' }] })
+    expect(h.waitLinks().map(event => event.data)).toMatchObject([
+      { waitTurn: 1, resumeTurn: 2, status: 'resumed', references: [{ kind: 'job', jobId: 'job-1' }] },
+      { waitTurn: 1, resumeTurn: 3, status: 'duplicate-candidate' },
+    ])
+    h.dispose()
+  })
+
+  it('并发作业的通知只保留歧义候选，不硬猜 jobId', () => {
+    const h = setup()
+    h.emit('job/registered', { jobId: 'job-1', owner: 's1' })
+    h.emit('job/registered', { jobId: 'job-2', owner: 's1' })
+    h.final(1)
+    h.emit('job/settled', { jobId: 'job-1', owner: 's1' })
+    h.emit('job/settled', { jobId: 'job-2', owner: 's1' })
+    const notice = createUserMessage({ content: [{ type: 'text', text: 'jobs done' }], source: { kind: 'tool-jobs' } as never })
+    h.emit('user/message', { ...notice, turn: 2 })
+    expect(h.waitLinks()[0]?.data).toMatchObject({ status: 'ambiguous', references: [{ jobId: 'job-1' }, { jobId: 'job-2' }] })
+    h.dispose()
+  })
+
+  it('子代理按 senderSessionId 关联 runId，用户催促单独记 user-resumed', () => {
+    const h = setup()
+    h.listeners.get('subagent/start')![0]!({ parentSessionId: 's1', runId: 'run-1', id: 'child-1' })
+    h.final(1)
+    const settled = createUserMessage({ content: [{ type: 'text', text: 'child done' }], source: { kind: 'subagent-settled', form: 'notice', summary: 'done', senderSessionId: 'child-1' } as never })
+    h.emit('user/message', { ...settled, turn: 2 })
+    expect(h.waitLinks()[0]?.data).toMatchObject({ status: 'resumed', references: [{ kind: 'subagent', runId: 'run-1', childSessionId: 'child-1' }] })
+    const other = setup()
+    other.emit('job/registered', { jobId: 'job-user', owner: 's1' })
+    other.final(1)
+    other.emit('user/message', { ...createUserMessage({ content: [{ type: 'text', text: '继续' }], source: { kind: 'user' } }), turn: 2 })
+    expect(other.waitLinks()[0]?.data).toMatchObject({ status: 'user-resumed', sourceKind: 'user' })
+    h.dispose()
+    other.dispose()
+  })
+
+  it('steer 失败也会记录实际发送结果', async () => {
+    const h = setup({ completionCheck: () => true })
+    h.agent.steer.mockImplementationOnce(() => { throw new Error('stopped') })
+    h.emit('user/message', createUserMessage({ content: [{ type: 'text', text: '实现功能；必须测试通过才能交付。' }], source: { kind: 'user' } }))
+    h.final(1)
+    await h.flush()
+    expect(h.reminders()[0]?.data).toMatchObject({ sender: 'turn-settlement', kind: 'delivery-gate', status: 'failed' })
+    h.dispose()
   })
 
   it('跨 delta 移除阻塞行并阻止干预，围栏与普通文本不受影响', async () => {

@@ -392,6 +392,8 @@ export interface GoalTurn {
   merged: boolean
   /** 任务明确写出的完成条件；与可变的 GOAL 正文分开保存。 */
   conditions: string[]
+  /** 每个完成条件对应的来源消息 ID；相同文本的补充条件视为同一契约项。 */
+  conditionSources: Record<string, string[]>
 }
 
 export interface GoalLedger {
@@ -418,15 +420,49 @@ function conditionsOf(turn: GoalTurn | undefined): string[] {
   return Array.isArray(turn?.conditions) ? turn.conditions : []
 }
 
+function absorbConditionSources(turn: GoalTurn, conditions: readonly string[], sourceMessageId: string | undefined): void {
+  turn.conditionSources ??= {}
+  for (const condition of conditions) {
+    const sources = turn.conditionSources[condition] ?? []
+    if (sourceMessageId !== undefined && !sources.includes(sourceMessageId)) sources.push(sourceMessageId)
+    turn.conditionSources[condition] = sources
+  }
+}
+
+function sourceMessageId(message: unknown): string | undefined {
+  if (!isRecord(message) || typeof message['id'] !== 'string') return undefined
+  const id = message['id'].trim()
+  return id.length === 0 ? undefined : id
+}
+
+/** 稳定、非安全用途的条件 ID；文本保留在记录中，读取方仍须核对完整条件。 */
+export function doneWhenConditionId(condition: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < condition.length; index += 1) {
+    hash ^= condition.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `dw-${(hash >>> 0).toString(16).padStart(8, '0')}`
+}
+
+export interface DoneWhenEntry {
+  readonly id: string
+  readonly text: string
+  readonly sourceMessageIds: readonly string[]
+  readonly sourceTurn: number
+}
+
 /**
  * 吸收一批进入本步的消息。
  * @returns 是否有非 ignore 的消息（调用方据此开启新回合计数）。
  */
 export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknown[], turn: number | undefined): boolean {
-  const intakes = messages.map(classifyGoalIntake).filter(intake => intake.kind !== 'ignore')
+  const intakes = messages
+    .map(message => ({ intake: classifyGoalIntake(message), sourceMessageId: sourceMessageId(message) }))
+    .filter((entry): entry is typeof entry & { intake: Exclude<GoalIntake, { kind: 'ignore' }> } => entry.intake.kind !== 'ignore')
   if (intakes.length === 0) return false
   const batchTurn = turn ?? (ledger.syntheticTurn -= 1)
-  for (const intake of intakes) {
+  for (const { intake, sourceMessageId } of intakes) {
     const latest = ledger.turns[ledger.turns.length - 1]
     switch (intake.kind) {
       case 'instruction': {
@@ -434,9 +470,11 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
         if (latest !== undefined && latest.turn === batchTurn) {
           latest.goal = mergeGoalObjective(latest.goal, intake.text)
           latest.conditions = mergeCompletionConditions(conditionsOf(latest), contract.conditions)
+          absorbConditionSources(latest, contract.conditions, sourceMessageId)
           latest.merged = true
         } else {
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
       }
@@ -445,9 +483,11 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
         if (latest !== undefined) {
           latest.goal = mergeGoalObjective(latest.goal, intake.text)
           latest.conditions = mergeCompletionConditions(conditionsOf(latest), contract.conditions)
+          absorbConditionSources(latest, contract.conditions, sourceMessageId)
           latest.merged = true
         } else {
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
       }
@@ -455,13 +495,15 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
         // 子代理汇报也是这种来源：只有还没有目标时（子代理收到任务说明）才采用。
         if (latest === undefined) {
           const contract = contractOf(intake.text)
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
       case 'objective': {
         const contract = contractOf(intake.text)
         if (latest?.goal !== contract.goal || !sameConditions(conditionsOf(latest), contract.conditions)) {
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
       }
@@ -483,6 +525,18 @@ export function currentDoneWhen(ledger: GoalLedger): string[] {
   return [...conditionsOf(ledger.turns[ledger.turns.length - 1])]
 }
 
+/** 当前完成条件及其稳定身份和来源。 */
+export function currentDoneWhenEntries(ledger: GoalLedger): DoneWhenEntry[] {
+  const turn = ledger.turns[ledger.turns.length - 1]
+  if (turn === undefined) return []
+  return conditionsOf(turn).map(text => ({
+    id: doneWhenConditionId(text),
+    text,
+    sourceMessageIds: [...(turn.conditionSources?.[text] ?? [])],
+    sourceTurn: turn.turn,
+  }))
+}
+
 /** 目标正文与完成条件共同组成提醒计数键；任一变化都应重新计数。 */
 export function currentContractKey(ledger: GoalLedger): string {
   return [currentGoal(ledger), ...currentDoneWhen(ledger)].join('\n')
@@ -500,19 +554,22 @@ export function recoverGoalFromEvents(
   turn: number | undefined,
   options: { readonly allowAgent?: boolean } = {},
 ): void {
-  const updates: Array<{ text: string; conditions: string[] }> = []
+  const updates: Array<{ text: string; conditions: string[]; sourceMessageId: string | undefined }> = []
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i]
     if (event?.type !== 'user/message' || !isRecord(event.data)) continue
     const data = event.data
-    const eventSource = isRecord(data['source']) ? { source: data['source'] } : {}
+    const eventSource = {
+      ...(isRecord(data['source']) ? { source: data['source'] } : {}),
+      ...(typeof data['id'] === 'string' ? { id: data['id'] } : {}),
+    }
     const raw = data['message']
     const message = isRecord(raw)
       ? (isRecord(raw['source']) ? raw : { ...raw, ...eventSource })
       : { role: 'user', content: data['content'] ?? data['text'], ...eventSource }
     const intake = classifyGoalIntake(message)
     if (intake.kind === 'reply') {
-      updates.unshift({ text: intake.text, conditions: completionConditions(intake.text) })
+      updates.unshift({ text: intake.text, conditions: completionConditions(intake.text), sourceMessageId: sourceMessageId(message) })
       continue
     }
     if (intake.kind === 'instruction' || intake.kind === 'objective' || (intake.kind === 'agent' && options.allowAgent === true)) {
@@ -523,7 +580,10 @@ export function recoverGoalFromEvents(
         goal = mergeGoalObjective(goal, update.text)
         conditions = mergeCompletionConditions(conditions, update.conditions)
       }
-      ledger.turns = [{ turn: turn ?? 0, goal, merged: updates.length > 0, conditions }]
+      const recovered: GoalTurn = { turn: turn ?? 0, goal, merged: updates.length > 0, conditions, conditionSources: {} }
+      absorbConditionSources(recovered, contract.conditions, sourceMessageId(message))
+      for (const update of updates) absorbConditionSources(recovered, update.conditions, update.sourceMessageId)
+      ledger.turns = [recovered]
       return
     }
   }

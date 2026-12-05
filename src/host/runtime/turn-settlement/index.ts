@@ -3,19 +3,64 @@ import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { appendSessionRecord } from '../session-records.ts'
 import { readSessionTaskLine, renderDoneWhenBlock } from '../deepseek-v41-flash/state-anchor.ts'
 import { isDeepSeekV41Flash, readScopeRoute } from '../deepseek-v41-flash/match.ts'
-import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentContractKey, currentDoneWhen, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
+import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentContractKey, currentDoneWhen, type GoalIntake, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
 import { matchOpenModelProfile } from '../open-models/profiles.ts'
+import { PLUGIN_VERSION } from '../../../compat.ts'
+import {
+  businessAcceptanceStatus,
+  observeAcceptanceConditions,
+  type AcceptanceConditionObservation,
+  type BusinessAcceptanceStatus,
+  type TurnBlocker,
+} from './acceptance-evidence.ts'
+
+export { appendAcceptanceEvidence } from './acceptance-evidence.ts'
+export type { AcceptanceEvidenceInput, AcceptanceEvidenceRef } from './acceptance-evidence.ts'
 
 export const TURN_SETTLEMENT_RECORD = 'plugin:dsh-chatgpt-subscription/turn-settle'
+export const TURN_WAIT_LINK_RECORD = 'plugin:dsh-chatgpt-subscription/turn-wait-link'
+export const TURN_REMINDER_RECORD = 'plugin:dsh-chatgpt-subscription/turn-reminder'
 const ASK_TOOLS = new Set(['ask_user_question', 'ask_user', 'request_user_input', 'enter_plan_mode', 'exit_plan_mode', 'leave_plan_mode'])
 const BLOCKERS = new Set(['credential', 'user-decision', 'destructive-confirm', 'safety', 'external-env', 'tool-failure'])
 const HIGH_RISK = /重启|合并|删除|发布|推送|提交|凭据|权限|安全|人机|验证|restart|merge|delete|publish|push|credential|permission|safety|destructive|production|confirm|approval/i
 
 export type TurnSettlementCategory = 'waiting' | 'open-todos' | 'asked' | 'done'
-export type TurnBlocker = 'credential' | 'user-decision' | 'destructive-confirm' | 'safety' | 'external-env' | 'tool-failure'
+export type { TurnBlocker }
+
+export type WaitReference =
+  | { readonly kind: 'job'; readonly jobId: string }
+  | { readonly kind: 'subagent'; readonly runId: string; readonly childSessionId: string }
+  | { readonly kind: 'pending-work' }
+
+export interface TurnRequestDiagnostics {
+  readonly provider?: string
+  readonly model?: string
+  readonly reasoningEffort?: string
+  readonly finishReason?: string
+  readonly pluginVersion: string
+}
+
+export interface TurnWaitLinkRecordData {
+  readonly version: 1
+  readonly waitTurn: number
+  readonly resumeTurn: number
+  readonly sourceKind: 'tool-jobs' | 'subagent-settled' | 'user'
+  readonly messageId?: string
+  readonly status: 'resumed' | 'ambiguous' | 'resume-candidate' | 'duplicate-candidate' | 'user-resumed'
+  readonly references: readonly WaitReference[]
+}
+
+export interface TurnReminderRecordData {
+  readonly version: 1
+  readonly turn: number
+  readonly sender: 'turn-settlement'
+  readonly kind: 'open-todos' | 'delivery-gate' | 'question'
+  readonly status: 'steered' | 'failed'
+  readonly noticeMessageId: string
+}
 
 export interface TurnSettlementRecordData {
-  readonly version: 1
+  readonly version: 2
   readonly turn: number
   readonly category: TurnSettlementCategory
   readonly taskLine: string
@@ -24,11 +69,17 @@ export interface TurnSettlementRecordData {
   readonly openTodoSettlements: number
   readonly reminders: number
   readonly remindersWithTools: number
+  readonly acceptanceStatus: BusinessAcceptanceStatus
+  readonly acceptanceItems: readonly AcceptanceConditionObservation[]
+  readonly waitingOn: readonly WaitReference[]
+  readonly diagnostics: TurnRequestDiagnostics
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
     'plugin:dsh-chatgpt-subscription/turn-settle': TurnSettlementRecordData
+    'plugin:dsh-chatgpt-subscription/turn-wait-link': TurnWaitLinkRecordData
+    'plugin:dsh-chatgpt-subscription/turn-reminder': TurnReminderRecordData
   }
 }
 
@@ -53,6 +104,18 @@ interface SettlementState {
   blocker?: TurnBlocker
   markerBuffer: string
   markerFenced: boolean
+  currentTurn: number
+  readonly reminderKeys: Set<string>
+  readonly activeSubagents: Map<string, { runId: string; childSessionId: string }>
+  readonly settledJobs: Set<string>
+  readonly waits: WaitState[]
+  readonly processedWakeMessages: Set<string>
+}
+
+interface WaitState {
+  readonly turn: number
+  readonly references: readonly WaitReference[]
+  resolved: boolean
 }
 
 interface EventLike { readonly type?: unknown; readonly data?: unknown }
@@ -67,7 +130,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function createState(): SettlementState {
-  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, markerBuffer: '', markerFenced: false }
+  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, markerBuffer: '', markerFenced: false, currentTurn: 0, reminderKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
 }
 
 function eventsOf(session: SessionLike): readonly EventLike[] {
@@ -108,7 +171,7 @@ function subscribe(host: unknown, event: string, listener: (...args: never[]) =>
   return undefined
 }
 
-function finalFacts(events: readonly EventLike[], turn: number): { step: number; hasTools: boolean; asked: boolean; text: string; openJobs: boolean } {
+function finalFacts(events: readonly EventLike[], turn: number): { step: number; hasTools: boolean; asked: boolean; text: string; openJobIds: string[] } {
   let step = 0
   let hasTools = false
   let asked = false
@@ -130,7 +193,47 @@ function finalFacts(events: readonly EventLike[], turn: number): { step: number;
       if (Array.isArray(content)) text = content.map(block => isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string' ? block['text'] : '').join('\n')
     }
   }
-  return { step, hasTools, asked, text, openJobs: [...jobs.values()].some(Boolean) }
+  return { step, hasTools, asked, text, openJobIds: [...jobs].filter(([, open]) => open).map(([jobId]) => jobId) }
+}
+
+function streamFinishKind(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined
+  for (let index = value.length - 1; index >= 0; index -= 1) {
+    const record = value[index]
+    if (!isRecord(record) || record['type'] !== 'chunk' || !isRecord(record['chunk'])) continue
+    const chunk = record['chunk']
+    if (chunk['type'] === 'finish' && isRecord(chunk['reason']) && typeof chunk['reason']['kind'] === 'string') return chunk['reason']['kind']
+  }
+  return undefined
+}
+
+function requestDiagnostics(events: readonly EventLike[], turn: number): TurnRequestDiagnostics {
+  let provider: string | undefined
+  let model: string | undefined
+  let reasoningEffort: string | undefined
+  let finishReason: string | undefined
+  for (const event of events) {
+    if (!isRecord(event.data)) continue
+    const data = event.data
+    if (event.type === 'model/selection') {
+      provider = typeof data['provider'] === 'string' ? data['provider'] : undefined
+      model = typeof data['model'] === 'string' ? data['model'] : undefined
+      reasoningEffort = typeof data['reasoningEffort'] === 'string' ? data['reasoningEffort'] : undefined
+    }
+    if (event.type === 'request/context') {
+      provider ??= typeof data['provider'] === 'string' ? data['provider'] : undefined
+      model ??= typeof data['model'] === 'string' ? data['model'] : undefined
+    }
+    if (event.type === 'assistant/message' && data['turn'] === turn) finishReason = streamFinishKind(data['stream'])
+    if (event.type === 'turn/end' && data['turn'] === turn) break
+  }
+  return {
+    ...(provider === undefined ? {} : { provider }),
+    ...(model === undefined ? {} : { model }),
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    ...(finishReason === undefined ? {} : { finishReason }),
+    pluginVersion: PLUGIN_VERSION,
+  }
 }
 
 function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean): unknown {
@@ -175,14 +278,83 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     return undefined
   }
 
+  const appendWaitLink = (session: SessionLike, record: TurnWaitLinkRecordData): void => {
+    if (!enabled(options.enabled, true)) return
+    if (!appendSessionRecord(session, TURN_WAIT_LINK_RECORD, record)) options.logger?.warn('turn-settlement: could not append wait link')
+  }
+
+  const observeWake = (session: SessionLike, state: SettlementState, data: Record<string, unknown>, intakeKind: GoalIntake['kind']): void => {
+    if (state.waits.length === 0) return
+    const messageId = typeof data['id'] === 'string' ? data['id'] : undefined
+    if (messageId !== undefined) {
+      if (state.processedWakeMessages.has(messageId)) return
+      state.processedWakeMessages.add(messageId)
+    }
+    const resumeTurn = typeof data['turn'] === 'number' ? data['turn'] : state.currentTurn
+    const source = isRecord(data['source']) ? data['source'] : undefined
+    const sourceKind = source?.['kind']
+    const ordered = [...state.waits].reverse()
+    let wait: WaitState | undefined
+    let references: readonly WaitReference[] = []
+    let linkSource: TurnWaitLinkRecordData['sourceKind'] | undefined
+    let status: TurnWaitLinkRecordData['status'] | undefined
+    if (sourceKind === 'tool-jobs') {
+      linkSource = 'tool-jobs'
+      wait = ordered.find(candidate => !candidate.resolved && candidate.references.some(ref =>
+        ref.kind === 'pending-work' || (ref.kind === 'job' && state.settledJobs.has(ref.jobId))))
+        ?? ordered.find(candidate => candidate.resolved && candidate.references.some(ref => ref.kind === 'job' && state.settledJobs.has(ref.jobId)))
+      if (wait !== undefined) {
+        references = wait.references.filter(ref => ref.kind === 'job' && state.settledJobs.has(ref.jobId))
+        if (wait.resolved) status = 'duplicate-candidate'
+        else if (references.length === 1) status = 'resumed'
+        else if (references.length > 1) status = 'ambiguous'
+        else {
+          status = 'resume-candidate'
+          references = wait.references.filter(ref => ref.kind === 'pending-work')
+        }
+      }
+    } else if (sourceKind === 'subagent-settled' && typeof source?.['senderSessionId'] === 'string') {
+      linkSource = 'subagent-settled'
+      const childSessionId = source['senderSessionId']
+      wait = ordered.find(candidate => !candidate.resolved && candidate.references.some(ref => ref.kind === 'subagent' && ref.childSessionId === childSessionId))
+        ?? ordered.find(candidate => candidate.resolved && candidate.references.some(ref => ref.kind === 'subagent' && ref.childSessionId === childSessionId))
+      if (wait !== undefined) {
+        references = wait.references.filter(ref => ref.kind === 'subagent' && ref.childSessionId === childSessionId)
+        status = wait.resolved ? 'duplicate-candidate' : 'resumed'
+      }
+    } else if (intakeKind === 'instruction' || intakeKind === 'continue' || intakeKind === 'reply') {
+      linkSource = 'user'
+      wait = ordered.find(candidate => !candidate.resolved)
+      if (wait !== undefined) {
+        references = wait.references
+        status = 'user-resumed'
+      }
+    }
+    if (wait === undefined || linkSource === undefined || status === undefined) return
+    appendWaitLink(session, {
+      version: 1, waitTurn: wait.turn, resumeTurn, sourceKind: linkSource, status, references,
+      ...(messageId === undefined ? {} : { messageId }),
+    })
+    if (status !== 'duplicate-candidate') wait.resolved = true
+  }
+
   const onSessionEvent = (session: SessionLike, event: EventLike): void => {
     if (disposed || !isRecord(session) || typeof session.id !== 'string') return
     const id = session.id
     const state = stateFor(id)
     const data = isRecord(event.data) ? event.data : {}
+    if (event.type === 'turn/start' && typeof data['turn'] === 'number') {
+      state.currentTurn = data['turn']
+      return
+    }
+    if (event.type === 'job/settled' && typeof data['jobId'] === 'string') {
+      state.settledJobs.add(data['jobId'])
+      return
+    }
     if (event.type === 'user/message') {
       const intake = classifyGoalIntake(data)
       absorbGoalMessages(state.goals, [data], typeof data['turn'] === 'number' ? data['turn'] : undefined)
+      observeWake(session, state, data, intake.kind)
       if (intake.kind === 'instruction' || intake.kind === 'reply' || intake.kind === 'continue') {
         state.goal = currentContractKey(state.goals)
         state.remindersForGoal = 0
@@ -201,19 +373,33 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const turn = data['turn']
     if (state.turns.has(turn)) return
     state.turns.add(turn)
-    const facts = finalFacts(eventsOf(session), turn)
+    const events = eventsOf(session)
+    const facts = finalFacts(events, turn)
+    const acceptanceItems = observeAcceptanceConditions(state.goals, events)
+    const acceptanceStatus = businessAcceptanceStatus(acceptanceItems)
     const taskLine = readSessionTaskLine(ctx, { session }) ?? ''
     const openTodos = hasOpenTasks(taskLine)
-    const waiting = facts.openJobs || (() => { try { return options.pendingWork?.(id) === true } catch { return false } })()
+    const pendingWork = (() => { try { return options.pendingWork?.(id) === true } catch { return false } })()
+    const waitingOn: WaitReference[] = [
+      ...facts.openJobIds.map(jobId => ({ kind: 'job' as const, jobId })),
+      ...[...state.activeSubagents.values()].map(ref => ({ kind: 'subagent' as const, ...ref })),
+      ...pendingWork ? [{ kind: 'pending-work' as const }] : [],
+    ]
+    const waiting = waitingOn.length > 0
+    if (waiting) {
+      state.waits.push({ turn, references: waitingOn, resolved: false })
+      if (state.waits.length > 20) state.waits.splice(0, state.waits.length - 20)
+    }
     const category = classifyTurnSettlement({ waiting, openTodos, asked: facts.asked })
     if (category === 'open-todos') state.openTodoSettlements += 1
     const blocker = state.blocker
     state.blocker = undefined
     if (enabled(options.enabled, true)) {
       const record: TurnSettlementRecordData = {
-        version: 1, turn, category, taskLine, asked: facts.asked,
+        version: 2, turn, category, taskLine, asked: facts.asked,
         ...(blocker === undefined ? {} : { blocker }),
         openTodoSettlements: state.openTodoSettlements, reminders: state.reminders, remindersWithTools: state.remindersWithTools,
+        acceptanceStatus, acceptanceItems, waitingOn, diagnostics: requestDiagnostics(events, turn),
       }
       if (!appendSessionRecord(session, TURN_SETTLEMENT_RECORD, record)) options.logger?.warn(`turn-settlement: could not append session record for ${id}`)
       options.logger?.info?.(`turn-settlement: session ${id} turn ${turn} ${category}${blocker === undefined ? '' : ` blocker=${blocker}`}`)
@@ -224,7 +410,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const conditions = currentDoneWhen(state.goals)
     const question = enabled(options.questionCheck, false) && isLowRiskQuestion(facts.text)
     const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
-    const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0
+    const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0 && acceptanceStatus !== 'verified'
     if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined) return
     // 普通待办提醒仍尊重“本回合已用工具”；交付门禁必须继续核对显式契约。
     if (facts.hasTools && !deliveryGate) return
@@ -234,12 +420,26 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const openProfile = matchOpenModelProfile(route.model, route.provider)
     if (!isDeepSeekV41Flash(route.model, route.provider) && openProfile?.stateAnchor !== true) return
     if (!isRecord(agent) || typeof agent['steer'] !== 'function') return
+    const reminderKey = `${turn}:${contractKey}`
+    if (state.reminderKeys.has(reminderKey)) return
+    state.reminderKeys.add(reminderKey)
     state.remindersForGoal += 1
     state.reminders += 1
     state.pendingReminderTurn = turn
+    const notice = turnNotice(taskLine, question, conditions, deliveryGate)
+    const noticeMessageId = isRecord(notice) && typeof notice['id'] === 'string' ? notice['id'] : ''
+    const kind: TurnReminderRecordData['kind'] = question ? 'question' : deliveryGate ? 'delivery-gate' : 'open-todos'
+    const recordReminder = (status: TurnReminderRecordData['status']): void => {
+      if (!enabled(options.enabled, true)) return
+      appendSessionRecord(session, TURN_REMINDER_RECORD, { version: 1, turn, sender: 'turn-settlement', kind, status, noticeMessageId } satisfies TurnReminderRecordData)
+    }
     const steer = () => {
       if (disposed) return
-      try { (agent['steer'] as (message: unknown) => void)(turnNotice(taskLine, question, conditions, deliveryGate)) } catch (error) {
+      try {
+        (agent['steer'] as (message: unknown) => void)(notice)
+        recordReminder('steered')
+      } catch (error) {
+        recordReminder('failed')
         options.logger?.warn(`turn-settlement: steer failed for ${id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
@@ -284,6 +484,16 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     }
   })()
 
+  const onSubagentStart = (info: unknown): void => {
+    if (!isRecord(info) || typeof info['parentSessionId'] !== 'string' || typeof info['runId'] !== 'string' || typeof info['id'] !== 'string') return
+    stateFor(info['parentSessionId']).activeSubagents.set(info['runId'], { runId: info['runId'], childSessionId: info['id'] })
+  }
+  const onSubagentEnd = (info: unknown): void => {
+    if (!isRecord(info) || typeof info['parentSessionId'] !== 'string' || typeof info['runId'] !== 'string') return
+    states.get(info['parentSessionId'])?.activeSubagents.delete(info['runId'])
+  }
+  const offSubagentStart = subscribe(ctx, 'subagent/start', onSubagentStart as never)
+  const offSubagentEnd = subscribe(ctx, 'subagent/end', onSubagentEnd as never)
   const offSession = subscribe(ctx, 'session/event', onSessionEvent as never)
   const offStream = subscribe(ctx, 'llm/stream', onStream as never)
   const offDispose = subscribe(ctx, 'agent/disposed', ((payload: { agent?: unknown }) => {
@@ -305,7 +515,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
   return () => {
     if (disposed) return
     disposed = true
-    for (const off of [offSession, offStream, offDispose, offAssemble]) {
+    for (const off of [offSession, offStream, offDispose, offAssemble, offSubagentStart, offSubagentEnd]) {
       try { off?.() } catch { /* ignore unload errors */ }
     }
     states.clear()
