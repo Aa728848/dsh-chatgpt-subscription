@@ -49,6 +49,11 @@ import {
 } from './mcp-bridge.ts'
 import { acpError } from './errors.ts'
 import {
+  normalizeAcpUsage,
+  readAcpUsage,
+  type AcpUsageCursor,
+} from './usage.ts'
+import {
   ACP_MAX_INLINE_IMAGE_BYTES,
   buildPrompt,
   canContinue,
@@ -205,6 +210,13 @@ interface LiveTurn {
   startedAt: number
   /** Set once the turn has emitted a tool call and is waiting for the harness. */
   awaitingHarness: boolean
+  /**
+   * Last cumulative output counters seen on this ACP session.
+   *
+   * Null means the session was resumed without a trustworthy previous sample;
+   * the next prompt can only establish the baseline and must not report usage.
+   */
+  usageCursor: AcpUsageCursor | null
   /** ACP sessions this client has opened so far, carried into the idle pool. */
   sessionsUsed: number
   /** Digest of the tool catalogue this turn's bridge exposes. */
@@ -252,6 +264,8 @@ interface DormantTurn {
   model: string
   effort: string | undefined
   sessionsUsed: number
+  /** Cumulative output counters to carry into the next generation. */
+  usageCursor: AcpUsageCursor | null
   /** Idle timer that recycles the process. */
   timer: ReturnType<typeof setTimeout> | undefined
 }
@@ -612,6 +626,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         nativeToolPolicy: settings.nativeToolPolicy,
         startedAt: this.now(),
         awaitingHarness: false,
+        usageCursor: { outputTokens: 0, thoughtTokens: 0 },
         sessionsUsed: reusedSessions + 1,
         tools: fingerprintTools(options.tools),
         parkable,
@@ -704,6 +719,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         nativeToolPolicy: settings.nativeToolPolicy,
         startedAt: this.now(),
         awaitingHarness: false,
+        usageCursor: null,
         sessionsUsed: 1,
         tools: fingerprintTools(options.tools),
         parkable: true,
@@ -1090,16 +1106,34 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         prompt: blocks,
       }))
       const rawUsage = asRecord(result?.usage)
-      const usage = rawUsage === undefined ? undefined : readUsage(rawUsage)
+      const sample = rawUsage === undefined ? undefined : readAcpUsage(rawUsage)
+      const normalized = sample === undefined ? undefined : normalizeAcpUsage(sample, turn.usageCursor)
+      if (normalized !== undefined) turn.usageCursor = normalized.cursor
+      const usage = normalized?.usage
       turn.settled = {
         stopReason: typeof result?.stopReason === 'string' ? result.stopReason : 'end_turn',
         ...(usage === undefined ? {} : { usage }),
       }
-      if (usage !== undefined) {
-        this.lastUsage = { ...usage, at: this.now(), durationMs: this.now() - startedAt }
+      if (sample !== undefined) {
+        const at = this.now()
+        // The status card receives ACP's own counters, not the per-step
+        // increments used for token metering. Its cache values are therefore
+        // shown as ACP-reported values and never become context pressure.
+        this.lastUsage = {
+          inputTokens: sample.inputTokens,
+          outputTokens: sample.outputTokens,
+          ...(sample.cachedReadTokens === undefined ? {} : { cacheReadTokens: sample.cachedReadTokens }),
+          ...(sample.cachedWriteTokens === undefined ? {} : { cacheWriteTokens: sample.cachedWriteTokens }),
+          at,
+          durationMs: at - startedAt,
+        }
       }
     } catch (error) {
       const failure = asLlmError(error)
+      // A failed prompt may have consumed tokens without reporting a sample.
+      // Drop the cursor so the next cumulative value cannot be attributed to
+      // this failed step; the next prompt will establish a fresh baseline.
+      turn.usageCursor = null
       // Once `session/prompt` is on the wire, an automatic retry can repeat real
       // workspace actions. Only setup failures keep the reconnectable code.
       turn.settled = {
@@ -1237,6 +1271,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         nativeToolPolicy: settings.nativeToolPolicy,
         startedAt: this.now(),
         awaitingHarness: false,
+        usageCursor: entry.usageCursor,
         sessionsUsed: entry.sessionsUsed,
         tools: entry.tools,
         parkable: true,
@@ -1281,6 +1316,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       model: turn.model,
       effort: turn.effort,
       sessionsUsed: turn.sessionsUsed,
+      usageCursor: turn.usageCursor,
       timer: undefined,
     }
     const timer = setTimeout(() => {
@@ -1677,29 +1713,6 @@ function needsAuth(error: unknown, authMethods: readonly string[]): boolean {
   if (error instanceof AcpError && error.code === ACP_AUTH_REQUIRED_CODE) return true
   const message = error instanceof Error ? error.message : String(error)
   return /authentication required/i.test(message) && authMethods.length > 0
-}
-
-function readUsage(raw: Record<string, unknown>): TokenUsage | undefined {
-  const input = numberField(raw.inputTokens)
-  const output = numberField(raw.outputTokens)
-  if (input === undefined || output === undefined) return undefined
-  // `cachedReadTokens` in a `session/prompt` response is CUMULATIVE across the
-  // whole ACP session, not the cache reads of this one request: on the live
-  // server it grows every step and equals the sum of every step's prompt size
-  // (issue #125 measured 942,591 over 24 steps of ~40k each). Reporting it as
-  // this turn's `cacheReadTokens` made the harness's context meter add it to
-  // the per-request `inputTokens` (see dsh-token-meter's `pressureFrom` =
-  // input + cacheRead + cacheWrite) and show ~94% used when the real window was
-  // ~6% full. The field is deliberately dropped here: `inputTokens` is already
-  // per-request, and true occupancy comes from `usage_update` (`lastOccupancy`),
-  // not from this billable sample.
-  const thought = numberField(raw.thoughtTokens)
-  return {
-    inputTokens: input,
-    outputTokens: output,
-    ...(thought === undefined ? {} : { reasoningTokens: thought }),
-    ...(numberField(raw.totalTokens) === undefined ? {} : { totalTokens: numberField(raw.totalTokens) }),
-  }
 }
 
 /**

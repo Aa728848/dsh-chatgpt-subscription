@@ -701,6 +701,12 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
                 <span className="dsha-value">{formatTokens(usage.cacheReadTokens)}</span>
               </div>
             )}
+            {usage.cacheWriteTokens !== undefined && (
+              <div className="dsha-row">
+                <span className="dsha-label">{t.usageCacheWriteLabel}</span>
+                <span className="dsha-value">{formatTokens(usage.cacheWriteTokens)}</span>
+              </div>
+            )}
             {usage.durationMs !== undefined && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.usageDurationLabel}</span>

@@ -95,7 +95,7 @@ process.stdin.on('data', (chunk) => {
       }
       notify({ sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking...' } } })
       notify({ sessionId: request.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer for: ' + text.slice(0, 40) } } })
-      reply(request.id, { stopReason: 'end_turn', usage: { inputTokens: 11, outputTokens: 7, cachedReadTokens: 3, thoughtTokens: 2 } })
+      reply(request.id, { stopReason: 'end_turn', usage: { inputTokens: 11, outputTokens: 7, cachedReadTokens: 3, cachedWriteTokens: 1, thoughtTokens: 2 } })
       continue
     }
     reply(request.id, {})
@@ -231,20 +231,22 @@ describe('AntigravityAcpAdapter', () => {
     }
   })
 
-  it('does not report the cumulative cachedReadTokens as this turn cache reads (issue #125)', async () => {
-    // The fake server answers session/prompt with cachedReadTokens:3. ACP reports
-    // that field cumulatively across the session, so the adapter must not surface
-    // it as this turn's cacheReadTokens - doing so inflated context pressure.
+  it('keeps ACP cache counters out of token metering but reports them on the status card', async () => {
+    // The fake server reports cache reads and writes. ACP's scope is not stable,
+    // so the adapter must not put them into DSH's pressure buckets; the raw
+    // sample is still kept for the status card's explicit display.
     const harness = adapterHarness()
     try {
       const chunks = await collect(harness.adapter.stream(optionsOf() as never))
       const usage = chunks.find((chunk) => chunk.type === 'usage') as
-        { usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number } } | undefined
+        { usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } } | undefined
       expect(usage?.usage.inputTokens).toBe(11)
       expect(usage?.usage.outputTokens).toBe(7)
       expect(usage?.usage.cacheReadTokens).toBeUndefined()
-      // The harness-facing status card reads the same sample.
-      expect(harness.adapter.usage()?.cacheReadTokens).toBeUndefined()
+      expect(usage?.usage.cacheWriteTokens).toBeUndefined()
+      // The status card keeps the raw counters instead of discarding them.
+      expect(harness.adapter.usage()?.cacheReadTokens).toBe(3)
+      expect(harness.adapter.usage()?.cacheWriteTokens).toBe(1)
     } finally {
       await harness.adapter.dispose()
       harness.dispose()

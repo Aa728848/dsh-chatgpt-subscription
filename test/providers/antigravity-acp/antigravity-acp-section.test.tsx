@@ -24,7 +24,7 @@ const STATUS = {
   defaultReasoningEffort: null,
   permissionPolicy: 'reject',
   catalogSynced: true,
-  usage: { inputTokens: 9084, outputTokens: 34, cacheReadTokens: 0, at: 1 },
+  usage: { inputTokens: 9084, outputTokens: 34, cacheReadTokens: 0, cacheWriteTokens: 3, at: 1 },
 }
 
 describe('AntigravityAcpSection', () => {
@@ -67,6 +67,14 @@ describe('AntigravityAcpSection', () => {
     expect(text).toContain('1.5.3')
     expect(text).toContain('Google AI Ultra')
     expect(text).toContain('已登录')
+  })
+
+  it('shows ACP cache counters verbatim, including an explicit zero', async () => {
+    await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+    const rows = [...container.querySelectorAll('.dsha-row')].map((row) => row.textContent)
+    expect(rows).toContain('缓存读取0')
+    expect(rows).toContain('缓存写入3')
+    expect(container.textContent).toContain('ACP 最近上报用量')
   })
 
   it('offers the built-in-tool policy with the strict option selected', async () => {

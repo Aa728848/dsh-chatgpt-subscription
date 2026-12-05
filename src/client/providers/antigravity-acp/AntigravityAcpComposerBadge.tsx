@@ -31,8 +31,8 @@ interface Props {
 /**
  * The composer badge for the Antigravity line.
  *
- * It shows what the official server actually reported - plan tier and the last
- * turn's token counts - and nothing else. There is deliberately no percentage:
+ * It shows what the official server actually reported - plan tier and the
+ * latest token counts - and nothing else. There is deliberately no percentage:
  * ACP publishes no remaining quota, and a badge that invented one would be the
  * single most misleading pixel on the page.
  */
@@ -62,6 +62,12 @@ export function factsFor(status: BadgeStatus, t: typeof zh): ComposerQuotaFacts 
   if (usage !== undefined) {
     parts.push(t.usageInput.replace('{tokens}', compact(usage.inputTokens)))
     parts.push(t.usageOutput.replace('{tokens}', compact(usage.outputTokens)))
+    if (usage.cacheReadTokens !== undefined) {
+      parts.push(t.usageCache.replace('{tokens}', compact(usage.cacheReadTokens)))
+    }
+    if (usage.cacheWriteTokens !== undefined) {
+      parts.push(t.usageCacheWrite.replace('{tokens}', compact(usage.cacheWriteTokens)))
+    }
   }
   return {
     text: tier?.name ?? compact(usage?.inputTokens ?? 0),

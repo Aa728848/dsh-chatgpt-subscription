@@ -100,14 +100,22 @@ export interface AntigravityAcpModelDto {
   contextWindow?: number
 }
 
-/** Token counts of the last completed turn, for the composer badge. */
+/**
+ * The latest raw token sample ACP reported, for the status card and badge.
+ *
+ * `inputTokens` and `outputTokens` are kept exactly as ACP sent them; the
+ * adapter normalizes its own DSH `TokenUsage` separately. Cache counters are
+ * display-only: ACP may report them cumulatively, so feeding them into the token
+ * meter would inflate context pressure.
+ */
 export interface AntigravityAcpUsageDto {
   inputTokens: number
   outputTokens: number
   cacheReadTokens?: number
-  /** Wall-clock milliseconds of the last completed turn. */
+  cacheWriteTokens?: number
+  /** Wall-clock milliseconds of the last completed request. */
   durationMs?: number
-  /** Unix milliseconds the turn settled. */
+  /** Unix milliseconds the sample settled. */
   at: number
 }
 
