@@ -294,6 +294,7 @@ export const dictionary: Record<LocaleKey, string> = {
   'cardName.opencode-go': 'OpenCode Go (подписка)',
   'cardName.sub2api': 'Sub2API',
   'cardName.chatgpt-api': 'ChatGPT API',
+  'cardName.codearts': 'Huawei Cloud CodeArts',
   modelChecklistCount: 'Включено {count}/{total}',
   codeRunTitle: 'Код',
   codeRunOutput: 'Вывод',

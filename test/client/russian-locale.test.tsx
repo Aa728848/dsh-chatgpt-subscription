@@ -87,6 +87,8 @@ import { dictionaries as copilotDicts, NS_COPILOT } from '../../src/client/provi
 import { dictionary as copilotRu } from '../../src/client/locales-ru/copilot.ts'
 import { dictionaries as arkDicts, NS_ARK } from '../../src/client/providers/volcengine-ark/locales.ts'
 import { dictionary as arkRu } from '../../src/client/locales-ru/volcengine-ark.ts'
+import { dictionaries as codeartsDicts, NS_CODEARTS } from '../../src/client/providers/codearts/locales.ts'
+import { dictionary as codeartsRu } from '../../src/client/locales-ru/codearts.ts'
 
 /** Every namespace this pack covers, with all three dictionaries beside each other. */
 const NAMESPACES = [
@@ -128,6 +130,7 @@ const NAMESPACES = [
   { ns: NS_ZEN, zh: openCodeZenDicts.zh as Record<string, string>, en: openCodeZenDicts.en as Record<string, string>, ru: openCodeZenRu },
   { ns: NS_GROK, zh: grokDicts.zh as Record<string, string>, en: grokDicts.en as Record<string, string>, ru: grokRu },
   { ns: NS_SUB2API, zh: sub2ApiDicts.zh as Record<string, string>, en: sub2ApiDicts.en as Record<string, string>, ru: sub2ApiRu },
+  { ns: NS_CODEARTS, zh: codeartsDicts.zh as Record<string, string>, en: codeartsDicts.en as Record<string, string>, ru: codeartsRu },
 ]
 
 /** `{name}` placeholders in a template, in the order they appear. */

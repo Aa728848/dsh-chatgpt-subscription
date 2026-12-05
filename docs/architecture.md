@@ -45,6 +45,7 @@
 │   │   ├── qianwen-token-plan/      # Qwen Token Plan：单 Key、Qwen4 显式缓存与密文思考回放
 │   │   ├── relayone/                # RelayOne：动态分组、三协议、Key 号池与媒体任务
 │   │   ├── claude-api/              # Claude API：单 Key、官方 Claude Code 形态、服务端压缩与块存储
+│   │   ├── codearts/                # 华为云 CodeArts：OAuth/DPoP、临时 STS、签名聊天与积分池
 │   │   ├── cache-warmup/            # 受控线路大结果投影与 ref:// 补读子包
 │   │   ├── codemode/                # Code Mode 工具发现、常驻 REPL 传输与恒定说明段
 │   │   ├── dispatch-ledger/         # 调度模式 Mandate v2 账本与血缘守卫
@@ -61,10 +62,11 @@
 │   │   ├── qianwen-token-plan/      # Qwen Token Plan 设置卡、TTL/推理/视觉配置与缓存胶囊
 │   │   ├── relayone/                # RelayOne 设置卡、目录徽章与三语
 │   │   ├── claude-api/              # Claude API 设置卡、压缩/缓存/快速模式开关与三语
+│   │   ├── codearts/                # CodeArts 设置卡、账号池、模型选择与配额胶囊
 │   │   ├── codemode/                # code_run 工具调用视图与样式
 │   │   ├── dispatch-ledger/         # Mandate v2 账本工具调用视图
 │   │   ├── subagent/                # 增强版「子智能体」模型白名单设置卡
-│   │   ├── locales-ru/              # 俄语语言包（18 个命名空间）
+│   │   ├── locales-ru/              # 俄语语言包（19 个命名空间）
 │   │   ├── mermaid/                 # 对话流 Mermaid 图表监听与安全渲染
 │   │   └── <line>/                  # 各线路独立设置页、API 封装与输入框额度胶囊
 │   └── shared/                      # Host 与 Client 共享的无副作用纯类型与 DTO 契约

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { Config } from '../../src/index.ts'
 import { resolveReasoningSeedSelection } from '../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
+import { DEFAULT_REASONING_SEED_TARGETS } from '../../src/shared/reasoning-seed-models.ts'
 
 describe('reasoning seed configuration', () => {
-  it('keeps the provider route list absent until it is configured', () => {
+  it('keeps the provider route list absent while defaulting to the CodeArts route', () => {
     const absent = Config({})
     expect(absent.reasoningSeedTargets?.get()).toBeUndefined()
-    expect(resolveReasoningSeedSelection(absent)).toEqual({ models: [] })
+    expect(resolveReasoningSeedSelection(absent)).toEqual({ targets: [...DEFAULT_REASONING_SEED_TARGETS] })
 
     const empty = Config({ reasoningSeedTargets: [] })
     expect(empty.reasoningSeedTargets?.get()).toEqual([])

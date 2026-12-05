@@ -26,9 +26,10 @@ import { defaultRelayOneSettings } from '../../src/host/providers/relayone/token
 import { buildOpenAIRequest as buildCommandCodeChatRequest } from '../../src/host/providers/command-code/mapper.ts'
 import { buildQoderChatRequest, DEFAULT_QODER_WIRE_REQUEST_OPTIONS } from '../../src/host/providers/qoder/mapper.ts'
 import { buildMinimaxRequest } from '../../src/host/providers/minimax-code/mapper.ts'
+import { buildCodeartsChatRequest } from '../../src/host/providers/codearts/mapper.ts'
 import type { OpenCodeZenModelEntry } from '../../src/host/providers/opencode-zen/model-catalog.ts'
 import { reasoningSeedReplayText } from '../../src/host/common/reasoning-seed-replay.ts'
-import { REASONING_SEED_MODEL_IDS } from '../../src/shared/reasoning-seed-models.ts'
+import { DEFAULT_REASONING_SEED_TARGETS, REASONING_SEED_MODEL_IDS } from '../../src/shared/reasoning-seed-models.ts'
 
 const TOOLS = [{ name: 'code_run', description: 'run', parameters: { type: 'object' } }]
 
@@ -72,14 +73,14 @@ async function drain(listener: ReasoningSeedStreamListener, options: ReasoningSe
 describe('reasoning seed gating', () => {
   it('resolves exact provider routes, including a live volatile list', () => {
     const route = { provider: 'qoder', model: 'MiniMax-M4' }
-    expect(resolveReasoningSeedSelection()).toEqual({ models: [] })
+    expect(resolveReasoningSeedSelection()).toEqual({ targets: [...DEFAULT_REASONING_SEED_TARGETS] })
     expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [route] })).toEqual({ targets: [route] })
     expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [] })).toEqual({ targets: [] })
     expect(resolveReasoningSeedSelection({ reasoningSeedTargets: [route, route, { provider: ' ', model: 'x' }] }))
       .toEqual({ targets: [route] })
     let live: readonly { provider: string; model: string }[] | undefined
     const config = { reasoningSeedTargets: { get: () => live } }
-    expect(resolveReasoningSeedSelection(config)).toEqual({ models: [] })
+    expect(resolveReasoningSeedSelection(config)).toEqual({ targets: [...DEFAULT_REASONING_SEED_TARGETS] })
     live = [route]
     expect(resolveReasoningSeedSelection(config)).toEqual({ targets: [route] })
   })
@@ -165,6 +166,7 @@ describe('reasoning seed gating', () => {
     }
     expect(shouldSeedRequest(request(), undefined, { models: ['minimax-m4'] })).toBe(false)
     expect(reasoningSeedCarriage('minimax-code')).toBe('unsigned-thinking')
+    expect(reasoningSeedCarriage('codearts')).toBe('marker')
   })
 
   it('covers V4.1 Flash on every line that can carry the seed reasoning', () => {
@@ -183,6 +185,7 @@ describe('reasoning seed gating', () => {
       ['relayone', 'deepseek-v4.1-flash-1017'],
       ['command-code', 'deepseek/deepseek-v4.1-flash'],
       ['qoder', 'DeepSeek-Flash'],
+      ['codearts', 'deepseek-v4.1-flash'],
     ]) expect(shouldSeedRequest(request({ provider, model })), `${provider}/${model}`).toBe(true)
   })
 
@@ -294,7 +297,7 @@ describe('reasoning seed placement', () => {
   })
 
   it('marks chat-wire seed turns without a line or blocks that signed replay readers would pick up', () => {
-    for (const provider of ['opencode-zen', 'opencode-go', 'relayone', 'command-code']) {
+    for (const provider of ['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts']) {
       const seed = buildReasoningSeedMessages(provider, 'deepseek-v4.1-flash').find(message => message.role === 'assistant')
       expect((seed?.source as { replayState: unknown }).replayState).toEqual({ response: { kind: 'reasoning-seed' } })
       expect(reasoningSeedReplayText(seed)).toBe(REASONING_SEED_EXCHANGES[0]!.reasoning)
@@ -411,6 +414,8 @@ describe('reasoning seed on real line serializers', () => {
       ['opencode-zen', buildOpenCodeZenChatRequest(ownHistory('opencode-zen', 'deepseek-v4.1-flash', { provider: 'opencode-zen', model: 'deepseek-v4.1-flash' }), new Map() as never, zenEntry, zenSettings)],
       ['opencode-go', buildOpenCodeGoChatRequest(ownHistory('opencode-go', 'deepseek-v4.1-flash', { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }), new Map() as never, zenEntry, zenSettings)],
       ['relayone', buildRelayOneChatRequest(ownHistory('relayone', 'deepseek-v4.1-flash-1017', { provider: 'relayone', model: 'deepseek-v4.1-flash-1017' }), new Map() as never, relayEntry, defaultRelayOneSettings())],
+      ['codearts', buildCodeartsChatRequest(ownHistory('codearts', 'deepseek-v4.1-flash', { provider: 'codearts', model: 'deepseek-v4.1-flash' }), { id: 'deepseek-v4.1-flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true }).body],
+      ['codearts-glm', buildCodeartsChatRequest(ownHistory('codearts', 'GLM-5.2', { provider: 'codearts', model: 'GLM-5.2' }), { id: 'GLM-5.2', contextWindow: 128_000, maxOutputTokens: 8_000, supportsImages: true }).body],
     ]
     for (const [line, body] of bodies) expect(seedReasoningOf(body.messages), line).toEqual(['own-trace'])
   })
@@ -422,6 +427,13 @@ describe('reasoning seed on real line serializers', () => {
     expect(JSON.stringify(otherModel)).not.toContain('own-trace')
     const glm = buildCommandCodeChatRequest(ownHistory('command-code', 'z-ai/glm-5.3-flash', { provider: 'command-code', model: 'z-ai/glm-5.3-flash' }))
     expect(JSON.stringify(glm)).not.toContain('own-trace')
+    const codearts = buildCodeartsChatRequest(ownHistory('codearts', 'deepseek-v4.1-flash', { provider: 'kimi-code', model: 'k3.1-pro' }), { id: 'deepseek-v4.1-flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true }).body
+    expect(JSON.stringify(codearts)).not.toContain('own-trace')
+  })
+
+  it('reaches CodeArts as reasoning_content on the seed assistant turns', () => {
+    const body = buildCodeartsChatRequest(seededOptions('codearts', 'deepseek-v4.1-flash'), { id: 'deepseek-v4.1-flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsImages: true }).body
+    expect(seedReasoningOf(body.messages)).toEqual(SEED_REASONING)
   })
 
   it('reaches Qianwen as reasoning_content on the seed assistant turns', () => {

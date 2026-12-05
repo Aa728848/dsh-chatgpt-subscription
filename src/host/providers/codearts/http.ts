@@ -1,0 +1,57 @@
+/** Signed HTTP primitives shared by CodeArts chat, catalog and quota requests. */
+import type { CodeartsCredentials } from './token-store.ts'
+import { signCodeartsRequest } from './signer.ts'
+import { CODEARTS_USER_AGENT } from './types.ts'
+
+export interface CodeartsRequestOptions {
+  method?: string
+  headers?: Record<string, string>
+  body?: string | Uint8Array
+  signal?: AbortSignal
+  fetchFn?: typeof fetch
+  now?: Date
+}
+
+export async function fetchSignedCodearts(
+  credentials: CodeartsCredentials,
+  url: string,
+  options: CodeartsRequestOptions = {},
+): Promise<Response> {
+  const bodyBytes = options.body === undefined ? Buffer.alloc(0)
+    : typeof options.body === 'string' ? Buffer.from(options.body) : Buffer.from(options.body)
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    'content-type': 'application/json',
+    'x-auth-token': credentials.securityToken,
+    'x-language': 'zh-cn',
+    'app-id': 'CodeAgent3.0',
+    is_confidential: 'false',
+    'user-agent': CODEARTS_USER_AGENT,
+    ...options.headers,
+  }
+  const request = new Request(url, {
+    method: options.method ?? 'GET',
+    headers,
+    ...(bodyBytes.length === 0 ? {} : { body: bodyBytes }),
+  })
+  signCodeartsRequest(request, bodyBytes, {
+    accessKeyId: credentials.accessKeyId,
+    secretAccessKey: credentials.secretAccessKey,
+    securityToken: credentials.securityToken,
+  }, options.now ?? new Date())
+  return (options.fetchFn ?? fetch)(request, options.signal === undefined ? undefined : { signal: options.signal })
+}
+
+export async function fetchSignedCodeartsJson(
+  credentials: CodeartsCredentials,
+  url: string,
+  options: CodeartsRequestOptions = {},
+): Promise<unknown> {
+  const response = await fetchSignedCodearts(credentials, url, options)
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error('CodeArts HTTP ' + response.status + ': ' + detail.slice(0, 300))
+  }
+  return response.json() as Promise<unknown>
+}
+

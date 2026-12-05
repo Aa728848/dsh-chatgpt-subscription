@@ -393,6 +393,13 @@ import { registerQianwenTokenPlanRoutes } from './host/providers/qianwen-token-p
 import { QianwenCredentialStore, QianwenSettingsStore } from './host/providers/qianwen-token-plan/token-store.ts'
 import { QIANWEN_MODEL_CATALOG, catalogModelOptions as qianwenCatalogModelOptions } from './host/providers/qianwen-token-plan/model-catalog.ts'
 import { PROVIDER_ID as QIANWEN_PROVIDER_ID, PROVIDER_NAME as QIANWEN_PROVIDER_NAME } from './host/providers/qianwen-token-plan/types.ts'
+import { CodeartsAdapter } from './host/providers/codearts/adapter.ts'
+import { CodeartsAccountPool } from './host/providers/codearts/account-pool.ts'
+import { CodeartsCatalogManager, catalogModelOptions as codeartsCatalogModelOptions } from './host/providers/codearts/catalog.ts'
+import { CodeartsLoginManager } from './host/providers/codearts/login.ts'
+import { registerCodeartsRoutes } from './host/providers/codearts/routes.ts'
+import { CodeartsCredentialStore, CodeartsSettingsStore } from './host/providers/codearts/token-store.ts'
+import { PROVIDER_ID as CODEARTS_PROVIDER_ID, PROVIDER_NAME as CODEARTS_PROVIDER_NAME } from './host/providers/codearts/types.ts'
 import { RelayOneAccountPool } from './host/providers/relayone/account-pool.ts'
 import { RelayOneAdapter } from './host/providers/relayone/adapter.ts'
 import { registerRelayOneRoutes, warmRelayOneCatalogOnStartup } from './host/providers/relayone/routes.ts'
@@ -2176,6 +2183,35 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       conflict: () => qianwenClaim.conflict(),
     })
 
+    // Huawei Cloud CodeArts: OAuth2 (PKCE + DPoP) -> temporary STS AK/SK -> signed
+    // Chat Completions. The pool owns rotation/refresh; the catalog is discovered from
+    // the account's own CodeArts routes and persists a snapshot for cold starts.
+    const codeartsStore = new CodeartsCredentialStore()
+    const codeartsSettings = new CodeartsSettingsStore()
+    const codeartsPool = new CodeartsAccountPool({ store: codeartsStore })
+    const codeartsCatalog = new CodeartsCatalogManager(proxyFetchFor(CODEARTS_PROVIDER_ID))
+    const codeartsLogin = new CodeartsLoginManager(codeartsPool, codeartsCatalog, codeartsStore, {
+      fetchFn: proxyFetchFor(CODEARTS_PROVIDER_ID),
+      onCatalogChanged: () => ctx.emit?.('llm/adapters-updated'),
+    })
+    const codeartsAdapter = new CodeartsAdapter(codeartsPool, codeartsSettings, codeartsCatalog, {
+      fetchFn: modelFetch[CODEARTS_PROVIDER_ID],
+      attachments: ctx.attachments,
+      promptCache: promptCacheOverrides[CODEARTS_PROVIDER_ID],
+    })
+    const codeartsClaim = claimProviderRoute(ctx, {
+      providerId: CODEARTS_PROVIDER_ID, label: CODEARTS_PROVIDER_NAME, adapter: codeartsAdapter,
+    })
+    const disposeCodeartsRoutes = registerCodeartsRoutes(ctx, {
+      pool: codeartsPool, settings: codeartsSettings, catalog: codeartsCatalog, login: codeartsLogin,
+      options: {
+        fetchFn: proxyFetchFor(CODEARTS_PROVIDER_ID),
+        serving: () => codeartsClaim.serving(),
+        conflict: () => codeartsClaim.conflict(),
+      },
+    })
+    void codeartsCatalog.warm().catch(() => undefined)
+
     // RelayOne: a multi-key pool over one line, credential-scoped live groups and
     // three wire protocols. The pool mirrors its primary key into the pre-pool
     // single-key file, so an existing install keeps working without re-entering it.
@@ -2999,6 +3035,24 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         },
       },
       {
+        id: 'codearts', providerId: CODEARTS_PROVIDER_ID, canToggle: true,
+        read: async () => {
+          const [current, accounts] = await Promise.all([
+            codeartsSettings.read(),
+            codeartsPool.listAccounts().catch(() => []),
+          ])
+          const enabledModels = codeartsCatalogModelOptions(codeartsCatalog.current(), current, codeartsCatalog.isLive()).filter(model => model.enabled)
+          return {
+            enabled: current.enabled,
+            accountCount: accounts.length,
+            authenticated: accounts.length > 0,
+            enabledModelCount: enabledModels.length,
+            totalModelCount: codeartsCatalog.current().length,
+            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
+          }
+        },
+      },
+      {
         id: 'qianwen-token-plan', providerId: QIANWEN_PROVIDER_ID, canToggle: true,
         read: async () => {
           const [current, credentials] = await Promise.all([qianwenSettings.read(), qianwenStore.read()])
@@ -3368,6 +3422,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       clearInterval(workBuddyCheckinTimer)
       disposeQianwenRoutes()
       qianwenClaim.dispose()
+      disposeCodeartsRoutes()
+      codeartsLogin.dispose()
+      codeartsClaim.dispose()
       disposeRelayOneRoutes()
       relayOneClaim.dispose()
       disposeRelayOneImageTool()
@@ -4342,6 +4399,13 @@ export { registerQianwenTokenPlanRoutes, getQianwenTokenPlanWebStatus } from './
 export { QianwenCredentialStore, QianwenSettingsStore } from './host/providers/qianwen-token-plan/token-store.ts'
 export { QIANWEN_MODEL_CATALOG } from './host/providers/qianwen-token-plan/model-catalog.ts'
 export * from './shared/qianwen-token-plan-contracts.ts'
+export { CodeartsAdapter } from './host/providers/codearts/adapter.ts'
+export { CodeartsAccountPool } from './host/providers/codearts/account-pool.ts'
+export { CodeartsCatalogManager, CODEARTS_FALLBACK_MODELS } from './host/providers/codearts/catalog.ts'
+export { CodeartsLoginManager } from './host/providers/codearts/login.ts'
+export { registerCodeartsRoutes, getCodeartsWebStatus } from './host/providers/codearts/routes.ts'
+export { CodeartsCredentialStore, CodeartsSettingsStore } from './host/providers/codearts/token-store.ts'
+export * from './shared/codearts-contracts.ts'
 export { RelayOneAdapter } from './host/providers/relayone/adapter.ts'
 export { registerRelayOneRoutes, getRelayOneWebStatus, warmRelayOneCatalogOnStartup } from './host/providers/relayone/routes.ts'
 export { RelayOneCredentialStore, RelayOneSettingsStore } from './host/providers/relayone/token-store.ts'

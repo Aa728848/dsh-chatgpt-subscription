@@ -162,6 +162,12 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
   'chatgpt-api': policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
+  // CodeArts takes a stable `prompt_cache_key` and Chat-Id/Session-Id affinity headers.
+  // No client-side TTL, warmup or hit-rate contract is documented, so claim only the facts
+  // the upstream protocol actually states.
+  codearts: policy({
+    ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
+  }),
 })
 
 const OVERRIDE_KEYS = new Set([

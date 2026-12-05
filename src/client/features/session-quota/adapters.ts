@@ -42,6 +42,7 @@ import {
   type ArkStatusDto,
 } from '../../../shared/volcengine-ark-contracts.ts'
 import { XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_ROUTE_PREFIX, type XiaomiMimoStatusDto } from '../../../shared/xiaomi-mimo-contracts.ts'
+import { CODEARTS_PROVIDER_ID, CODEARTS_PROVIDER_NAME, CODEARTS_ROUTE_PREFIX, type CodeartsStatusDto } from '../../../shared/codearts-contracts.ts'
 import { quotaLevel } from '../../common/ComposerQuotaBadge.tsx'
 import { formatPercent } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
@@ -95,6 +96,7 @@ const clinePassApi = new ClinePassApi()
 const openDesignApi = new OpenDesignApi()
 const antigravityApi = new AntigravityAcpApi()
 const openCodeGoApi = createLineApi(OPENCODE_GO_ROUTE_PREFIX, 'OpenCode Go')
+const codeartsApi = createLineApi(CODEARTS_ROUTE_PREFIX, 'Huawei Cloud CodeArts')
 
 function compactTokens(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '—'
@@ -1066,7 +1068,47 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
     readStatus: () => grokApi.get<GrokStatusDto>('/status'),
     toSnapshot: grokToSnapshot,
   }],
+  [CODEARTS_PROVIDER_ID, {
+    providerId: CODEARTS_PROVIDER_ID,
+    readStatus: (refresh) => refresh
+      ? codeartsApi.post<CodeartsStatusDto>('/quota/refresh', {})
+      : codeartsApi.get<CodeartsStatusDto>('/status'),
+    toSnapshot: codeartsToSnapshot,
+  }],
 ])
+
+/** CodeArts reports package credits as one or more already-normalized windows. */
+function codeartsToSnapshot(status: CodeartsStatusDto, _modelId: string | undefined, dict: SessionQuotaDict): SessionQuotaSnapshot | null {
+  const accounts = status.accounts ?? []
+  const active = accounts.find(account => account.id === status.activeAccountId)
+    ?? accounts.find(account => account.isPrimary) ?? accounts[0]
+  const quota = active?.quota ?? status.quota
+  if (quota === undefined) return null
+  const bars: QuotaBarItem[] = []
+  for (const [index, window] of quota.windows.entries()) {
+    if (typeof window.usedPercent !== 'number' || !Number.isFinite(window.usedPercent)) continue
+    const remainingPercent = clampPercent(100 - window.usedPercent)
+    bars.push({
+      key: 'codearts-' + index,
+      label: formatWindowDurationLabel(window.windowDurationMins, dict.creditBucket.replace('{index}', '1'), dict),
+      remainingPercent,
+      ...(window.resetsAt === null || window.resetsAt === undefined ? {} : { resetText: formatResetCountdown(window.resetsAt, dict) }),
+      level: quotaLevel(remainingPercent),
+    })
+  }
+  if (bars.length === 0) return null
+  const tightest = bars.reduce((lowest, bar) => bar.remainingPercent < lowest.remainingPercent ? bar : lowest)
+  return {
+    providerId: CODEARTS_PROVIDER_ID,
+    providerName: CODEARTS_PROVIDER_NAME,
+    ...(active?.planName === undefined || active.planName === '' ? {} : { planBadge: active.planName }),
+    summaryText: formatRemainingPercent(tightest.remainingPercent),
+    summaryLevel: tightest.level,
+    summaryPercent: tightest.remainingPercent,
+    bars,
+    facts: [],
+  }
+}
 
 export function formatRemainingPercent(value: number): string {
   return `${formatPercent(clampPercent(value), 0)}%`

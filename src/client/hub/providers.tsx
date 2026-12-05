@@ -50,6 +50,7 @@ import { RELAYONE_PROVIDER_NAME, RELAYONE_ROUTE_PREFIX } from '../../shared/rela
 import { ClaudeApiSection } from '../providers/claude-api/ClaudeApiSection.tsx'
 import { CLAUDE_API_PROVIDER_NAME, CLAUDE_API_ROUTE_PREFIX } from '../../shared/claude-api-contracts.ts'
 import { ChatGptApiSection } from '../providers/chatgpt-api/ChatGptApiSection.tsx'
+import { CodeartsSection } from '../providers/codearts/CodeartsSection.tsx'
 import { CHATGPT_API_PROVIDER_NAME, CHATGPT_API_ROUTE_PREFIX } from '../../shared/chatgpt-api-contracts.ts'
 import { QianfanTokenPlanSection } from '../providers/qianfan-token-plan/QianfanSection.tsx'
 import { QIANFAN_TOKEN_PLAN_PROVIDER_NAME, QIANFAN_TOKEN_PLAN_ROUTE_PREFIX } from '../../shared/qianfan-token-plan-contracts.ts'
@@ -64,6 +65,7 @@ import { ALIBABA_TOKEN_PLAN_PROVIDER_NAME, ALIBABA_TOKEN_PLAN_ROUTE_PREFIX } fro
 import { OpenCodeZenSection } from '../providers/opencode-zen/OpenCodeZenSection.tsx'
 import { Sub2ApiSection } from '../providers/sub2api/Sub2ApiSection.tsx'
 import { SUB2API_PROVIDER_NAME, SUB2API_ROUTE_PREFIX } from '../../shared/sub2api-contracts.ts'
+import { CODEARTS_PROVIDER_NAME, CODEARTS_ROUTE_PREFIX } from '../../shared/codearts-contracts.ts'
 import { GrokSection } from '../providers/grok/GrokSection.tsx'
 import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contracts.ts'
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
@@ -380,6 +382,14 @@ export const HUB_PROVIDERS: readonly HubProviderDescriptor[] = [
     category: 'api-key',
     setEnabled: (enabled) => postLineSettings(CHATGPT_API_ROUTE_PREFIX, { enabled }),
     renderDetail: ({ onModelChange }) => <ChatGptApiSection onModelChange={onModelChange} />,
+  },
+  {
+    id: 'codearts',
+    proxyLine: 'codearts',
+    name: CODEARTS_PROVIDER_NAME,
+    category: 'subscription',
+    setEnabled: (enabled) => postLineSettings(CODEARTS_ROUTE_PREFIX, { enabled }),
+    renderDetail: ({ onModelChange }) => <CodeartsSection onModelChange={onModelChange} />,
   },
 ]
 

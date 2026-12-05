@@ -27,6 +27,15 @@ export interface ReasoningSeedTarget {
   /** 该路线目录里的模型 id，例如 `MiniMax-M4`。 */
   readonly model: string
 }
+/**
+ * 未写任何示范配置时的默认路线。
+ *
+ * CodeArts 的 DeepSeek V4.1 Flash 默认使用精简思考示范；用户写入空数组即可关闭，
+ * 旧的 DeepSeek/MiniMax 开关只要有一个开启仍会完全接管默认值。
+ */
+export const DEFAULT_REASONING_SEED_TARGETS: readonly ReasoningSeedTarget[] = [
+  { provider: 'codearts', model: 'deepseek-v4.1-flash' },
+]
 
 /** 二级配置页展示的一条路线。 */
 export interface ReasoningSeedRouteOption extends ReasoningSeedTarget {

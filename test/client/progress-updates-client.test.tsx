@@ -142,6 +142,7 @@ const SEED_ROUTE_CATALOG: readonly ReasoningSeedRouteOption[] = [
   { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
   { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
   { provider: 'minimax-code', providerName: 'MiniMax Code', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
+  { provider: 'codearts', providerName: '华为云 CodeArts（码道）', model: 'deepseek-v4.1-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: false },
 ]
 
 /**
@@ -488,8 +489,28 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-advisor-configure"]')).not.toBeNull()
   })
 
-  it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {
+  it('缺省配置默认启用 CodeArts 的 DeepSeek V4.1 Flash 示范，并可显式关闭', async () => {
     const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    const row = container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')
+    expect(row?.getAttribute('data-enabled')).toBe('true')
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    const codearts = seedRouteButton('codearts', 'deepseek-v4.1-flash')
+    const deepseek = seedRouteButton('deepseek-account', 'deepseek-flash')
+    expect(codearts.getAttribute('aria-checked')).toBe('true')
+    expect(deepseek.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => { codearts.click() })
+    expect(form.writes).toContainEqual(['reasoningSeedTargets', []])
+    expect(codearts.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {
+    const form = fakeForm({ progressUpdates: true, reasoningSeedTargets: [] })
     const load = vi.fn(async () => SEED_ROUTE_CATALOG)
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: load,
@@ -565,6 +586,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(qoderDeepseek.getAttribute('aria-checked')).toBe('true')
     expect(qoderM4.getAttribute('aria-checked')).toBe('true')
     expect(qoderGlm.getAttribute('aria-checked')).toBe('false')
+    expect(seedRouteButton('codearts', 'deepseek-v4.1-flash').getAttribute('aria-checked')).toBe('false')
     expect(minimaxM4.getAttribute('aria-checked')).toBe('true')
 
     await act(async () => { deepseek.click() })

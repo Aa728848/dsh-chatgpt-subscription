@@ -36,6 +36,7 @@ export const DEFAULT_PTC_SDK_CACHE_PROVIDERS: readonly string[] = Object.freeze(
   'grok',
   'sub2api',
   'chatgpt-api',
+  'codearts',
 ])
 
 /** PTC 生成的 SDK 段名。 */

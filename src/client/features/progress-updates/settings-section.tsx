@@ -30,6 +30,7 @@
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
+  DEFAULT_REASONING_SEED_TARGETS,
   parseReasoningSeedTargets,
   reasoningSeedTargetKey,
   type ReasoningSeedModelId,
@@ -463,8 +464,10 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const legacyReasoningSeedModels: ReasoningSeedModelId[] = []
   if (value.deepseekV41FlashReasoningSeed === true) legacyReasoningSeedModels.push('deepseek-v41-flash')
   if (value.minimaxM4ReasoningSeed === true) legacyReasoningSeedModels.push('minimax-m4')
+  // 缺键 = CodeArts V4.1 Flash 默认开启；显式空数组仍然表示关闭。旧开关只保留
+  // “明确开启”的接管语义，否则默认路线继续生效。
   const reasoningSeedActive = explicitReasoningSeedTargets === undefined
-    ? legacyReasoningSeedModels.length > 0
+    ? true
     : explicitReasoningSeedTargets.length > 0
   // 缺键 = 开：宿主 schema 上是 default(true)，缺键时界面必须同样读成开。
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
@@ -606,13 +609,14 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     const legacyTargets = routes
       .filter((route) => route.legacyDefault && route.family !== undefined && legacyReasoningSeedModels.includes(route.family))
       .map((route) => ({ provider: route.provider, model: route.model }))
-    const current = explicitReasoningSeedTargets ?? legacyTargets
+    const current = explicitReasoningSeedTargets
+      ?? (legacyTargets.length > 0 ? legacyTargets : [...DEFAULT_REASONING_SEED_TARGETS])
     const keys = new Set(current.map((entry) => reasoningSeedTargetKey(entry)))
     const key = reasoningSeedTargetKey(target)
     if (keys.has(key)) keys.delete(key)
     else keys.add(key)
     const catalogTargets = routes.map((route) => ({ provider: route.provider, model: route.model }))
-    const extras = (explicitReasoningSeedTargets ?? []).filter((entry) => !catalogKeys.has(reasoningSeedTargetKey(entry)))
+    const extras = (current).filter((entry) => !catalogKeys.has(reasoningSeedTargetKey(entry)))
     write('reasoningSeed', 'reasoningSeedTargets', [
       ...catalogTargets.filter((entry) => keys.has(reasoningSeedTargetKey(entry))),
       ...extras.filter((entry) => keys.has(reasoningSeedTargetKey(entry))),
@@ -672,13 +676,15 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     ? groupReasoningSeedRoutes(reasoningSeedCatalog.routes)
     : []
   const catalogTargetKeys = new Set(reasoningSeedCatalog.routes.map((route) => reasoningSeedTargetKey(route)))
-  const extraReasoningSeedTargets = reasoningSeedCatalog.status === 'ready'
-    ? (explicitReasoningSeedTargets ?? []).filter((target) => !catalogTargetKeys.has(reasoningSeedTargetKey(target)))
-    : []
   const legacyReasoningSeedTargets = reasoningSeedCatalog.routes
     .filter((route) => route.legacyDefault && route.family !== undefined && legacyReasoningSeedModels.includes(route.family))
     .map((route) => ({ provider: route.provider, model: route.model }))
-  const activeReasoningSeedTargets = explicitReasoningSeedTargets ?? legacyReasoningSeedTargets
+  const configuredReasoningSeedTargets = explicitReasoningSeedTargets
+    ?? (legacyReasoningSeedTargets.length > 0 ? legacyReasoningSeedTargets : [...DEFAULT_REASONING_SEED_TARGETS])
+  const extraReasoningSeedTargets = reasoningSeedCatalog.status === 'ready'
+    ? configuredReasoningSeedTargets.filter((target) => !catalogTargetKeys.has(reasoningSeedTargetKey(target)))
+    : []
+  const activeReasoningSeedTargets = explicitReasoningSeedTargets ?? configuredReasoningSeedTargets
   const activeReasoningSeedKeys = new Set(activeReasoningSeedTargets.map((target) => reasoningSeedTargetKey(target)))
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
   // 二级页收起后，主卡片仍要能看出顾问组里有一次保存失败。

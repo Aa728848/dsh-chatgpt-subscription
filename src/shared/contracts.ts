@@ -221,6 +221,7 @@ export const LINE_PROXY_PROVIDER_IDS = [
   'grok',
   'sub2api',
   'chatgpt-api',
+  'codearts',
 ] as const
 
 export type LineProxyProviderId = typeof LINE_PROXY_PROVIDER_IDS[number]

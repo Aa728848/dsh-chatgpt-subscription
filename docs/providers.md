@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **27 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **28 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -39,6 +39,7 @@
 29. [Grok：`grok`](#29-grokgrok)
 30. [Sub2API：`sub2api`](#30-sub2apisub2api)
 31. [ChatGPT API：`chatgpt-api`](#31-chatgpt-apichatgpt-api)
+32. [华为云 CodeArts（码道）：`codearts`](#32-华为云-codearts码道codearts)
 
 ---
 
@@ -76,6 +77,7 @@
 | `chatgpt-api` | ChatGPT API | OpenAI Responses | 加密账号池；每账号独立 API Key + Base URL，主备/轮询/粘性调度 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | `/chatgpt-api/api` |
 | `grok` | Grok | OpenAI Chat Completions / Responses；Imagine 图片/视频 | Grok Build 设备码 OAuth / 只读导入 `~/.grok/auth.json` / xAI API Key；多账号池 | 实时 `/v1/models` + 落盘快照 + 随包 Grok 4.7/4.6/4.5 | `/grok/api` |
 | `sub2api` | Sub2API | Responses / Anthropic Messages / Gemini / Chat Completions（按账号协议选择） | 自托管 Base URL + API Key；加密账号池 | 当前 Key 实时 `/v1/models`（OpenAI / Anthropic / Gemini 三形状）+ 账号隔离快照 | `/sub2api/api` |
+| `codearts` | 华为云 CodeArts（码道） | OpenAI Chat Completions（华为云签名） | OAuth2（PKCE + DPoP）换取临时 STS AK/SK；加密账号池与自动续期 | 实时 `/v1/model/builtin` 等发现 + 落盘快照 + 随包保守参数表 | `/codearts/api` |
 
 > **合规与风险声明**：
 > - `claude-subscription` 使用订阅 OAuth 凭据模拟客户端身份转发请求，与 Anthropic 现行服务条款冲突，未获官方授权，存在账号受限或封禁风险。
@@ -552,3 +554,12 @@
 - **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
 - **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。
 - **验证边界**：目录、四种协议 mapper、remote-v2 压缩、协议回退、账号池和设置卡有离线测试；尚未对真实 Sub2API 部署做线上探测，原生入口是否被某部署的转换层完整支持以实际部署为准。详见 [线路设计与证据](sub2api-line-plan.md)。
+
+## 32. 华为云 CodeArts（码道）：`codearts`
+
+- **登录**：设置页发起 OAuth2 授权，PKCE verifier 与 DPoP P-256 私钥只留在宿主；回调由宿主本地回环服务接收，卡片只轮询流程状态。refresh token 与 DPoP 私钥绑定，两者一起加密存储。
+- **请求**：聊天走 CodeArts 的 OpenAI 兼容端点，但必须用 STS 临时 AK/SK 做华为云 `SDK-HMAC-SHA256` 签名，并附 `x-auth-token`；`Chat-Id` / `Session-Id` 在签名后追加，用于上游会话计数与缓存亲和。
+- **目录**：登录后读取账号的 `/v1/model/builtin`，并可合并 agent-center 与福利目录；条目按上游字段生成能力，缺失的窗口/输出预算只作保守兜底。目录持久化到本机快照，离线冷启动仍有模型可选。
+- **额度**：读取 `/snap-manager/v1/statistics/plugin` 的积分指标；总量未知或为 0 时显示未知，不画 0% 进度条。额度读取失败不会阻断聊天。
+- **账号池**：复用共享 `AccountPoolCore`，支持主账号、顺序/轮询/粘性、429 冷却、失效重登、删除和单账号额度。
+- **验证边界**：登录/签名/聊天端点来自 `dsh-codearts` 1.4.18 与 CodeArts2API 的公开实现；本环境没有华为云账号，未做真实登录和聊天外网验收，详见 [线路设计与证据](codearts-line-plan.md)。

@@ -62,6 +62,7 @@ export const DIAGNOSTIC_PROVIDERS = [
   'grok',
   'sub2api',
   'chatgpt-api',
+  'codearts',
 ] as const
 
 export type DiagnosticProviderId = (typeof DIAGNOSTIC_PROVIDERS)[number]

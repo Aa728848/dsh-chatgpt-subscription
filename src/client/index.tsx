@@ -115,6 +115,9 @@ import { dictionaries as openCodeGoDicts, NS_OPENCODE_GO, type OpenCodeGoLocaleK
 import { installOpenCodeGoStyles } from './providers/opencode-go/styles.ts'
 import { dictionaries as sub2ApiDicts, NS_SUB2API, type Sub2ApiLocaleKey } from './providers/sub2api/locales.ts'
 import { installSub2ApiStyles } from './providers/sub2api/styles.ts'
+import { CodeartsComposerQuota } from './providers/codearts/CodeartsComposerQuota.tsx'
+import { dictionaries as codeartsDicts, NS_CODEARTS, type CodeartsLocaleKey } from './providers/codearts/locales.ts'
+import { installCodeartsStyles } from './providers/codearts/styles.ts'
 import { installSubagentSettingsCard } from './features/subagent/index.ts'
 import { installSubagentStyles } from './features/subagent/styles.ts'
 import { dictionaries as subagentDicts, NS_SUBAGENT, type SubagentLocaleKey } from './features/subagent/locales.ts'
@@ -165,6 +168,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'dsh-advisor': AdvisorLocaleKey
     'dsh-opencode-go': OpenCodeGoLocaleKey
     'dsh-sub2api': Sub2ApiLocaleKey
+    'dsh-codearts': CodeartsLocaleKey
     'dsh-copilot': CopilotLocaleKey
     'dsh-volcengine-ark': ArkLocaleKey
     'dsh-qianfan-token-plan': QianfanLocaleKey
@@ -299,6 +303,8 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installOpenCodeGoStyles(); return () => {} }, 'dsh-opencode-go: styles')
   ctx.effect(() => ctx.locale.register(NS_SUB2API, sub2ApiDicts), 'dsh-sub2api: dictionaries')
   ctx.effect(() => { installSub2ApiStyles(); return () => {} }, 'dsh-sub2api: styles')
+  ctx.effect(() => ctx.locale.register(NS_CODEARTS, codeartsDicts), 'dsh-codearts: dictionaries')
+  ctx.effect(() => { installCodeartsStyles(); return () => {} }, 'dsh-codearts: styles')
   ctx.effect(() => ctx.locale.register(NS_COPILOT, copilotDicts), 'dsh-copilot: dictionaries')
   ctx.effect(() => { installCopilotStyles(); return () => {} }, 'dsh-copilot: styles')
   ctx.effect(() => ctx.locale.register(NS_ARK, arkDicts), 'dsh-volcengine-ark: dictionaries')
@@ -508,6 +514,11 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'grok-quota', order: 62, locale: NS_GROK,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, GrokComposerQuota))
+  // Order 63: Huawei Cloud CodeArts. Append-only: all earlier badge orders stay put.
+  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right', id: 'codearts-quota', order: 63, locale: NS_CODEARTS,
+    inject: (sessionId) => composerBadgeInject(ctx, sessionId),
+  }, CodeartsComposerQuota))
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: CODEX_IMAGE_TOOL_NAME,

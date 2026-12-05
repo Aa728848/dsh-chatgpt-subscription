@@ -14,6 +14,7 @@
  */
 import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
 import {
+  DEFAULT_REASONING_SEED_TARGETS,
   REASONING_SEED_MODEL_IDS,
   parseReasoningSeedTargets,
   reasoningSeedTargetKey,
@@ -141,7 +142,7 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
   'volcengine-ark', 'tencent-tokenhub', 'qianfan-token-plan', 'alibaba-token-plan', 'qianwen-token-plan',
   'qoder',
 ])
-const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code'])
+const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts'])
 const UNSIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
 
 /**
@@ -370,6 +371,7 @@ export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields
   const legacy = new Set<ReasoningSeedModelId>()
   if (readSeedSwitch(config?.deepseekV41FlashReasoningSeed)) legacy.add('deepseek-v41-flash')
   if (readSeedSwitch(config?.minimaxM4ReasoningSeed)) legacy.add('minimax-m4')
+  if (legacy.size === 0) return { targets: [...DEFAULT_REASONING_SEED_TARGETS] }
   return { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
 }
 

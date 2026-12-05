@@ -47,10 +47,14 @@ function bareModel(model: string): string {
 export function chatReasoningReplayText(message: unknown, provider: string, model: string): string | null {
   const seed = reasoningSeedReplayText(message)
   if (seed !== null) return seed
-  const bare = bareModel(model)
-  if (!isRecord(message) || message.role !== 'assistant' || !(bare.startsWith('deepseek') || bare.startsWith('minimax-m'))) return null
+  if (!isRecord(message) || message.role !== 'assistant') return null
   const source = isRecord(message.source) ? message.source : undefined
   if (source?.kind !== 'model' || source.provider !== provider || source.model !== model) return null
+  // CodeArts forwards the whole assistant message object, so its gateway can
+  // replay any model's own reasoning. Other chat wires still limit this to the
+  // measured DeepSeek/MiniMax families to avoid adopting an unknown trace.
+  const bare = bareModel(model)
+  if (provider !== 'codearts' && !(bare.startsWith('deepseek') || bare.startsWith('minimax-m'))) return null
   const parts: string[] = []
   for (const block of Array.isArray(message.content) ? message.content : []) {
     if (isRecord(block) && block.type === 'reasoning' && typeof block.text === 'string' && block.text !== '') parts.push(block.text)

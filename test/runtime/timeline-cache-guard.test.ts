@@ -130,6 +130,7 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'grok',
       'sub2api',
       'chatgpt-api',
+      'codearts',
     ])
   })
 })
