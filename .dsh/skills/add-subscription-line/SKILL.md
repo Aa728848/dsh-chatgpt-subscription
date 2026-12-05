@@ -11,9 +11,11 @@ credential store, its own routes, its own settings card, and its own tests. What
 **reuse** is the kernel (`src/host/common/*`) and the shared client components — never a copy of
 another line.
 
-Two worked examples exist in-tree: `glm-coding-plan` (account OAuth → exchange chain → signed
-requests) and `step-code` (cloud-polled sign-in → OpenAI-compatible chat + a non-public quota
-endpoint). Their planning records are `docs/glm-zcode-line-plan.md` and `docs/step-code-line-plan.md`.
+Three worked examples exist in-tree: `glm-coding-plan` (account OAuth → exchange chain → signed
+requests), `step-code` (cloud-polled sign-in → OpenAI-compatible chat + a non-public quota endpoint)
+and `codearts` (browser OAuth + DPoP → STS → Huawei HMAC signing + credit quota). Their planning
+records are `docs/glm-zcode-line-plan.md`, `docs/step-code-line-plan.md` and
+`docs/codearts-line-plan.md`.
 
 ## 1. Non-negotiables
 
@@ -336,6 +338,58 @@ When a line feeds a shared widget, state in the line which quantity the widget e
 boundary, and assert **both** ends of the scale (3% used → normal, 96% used → danger). Do not "fix" the
 shared widget's semantics to match one caller.
 
+### 5.15 The host fetch wrapper takes `(url, init)`, not a `Request`
+
+The DSH host wraps `fetch` and normalizes its first argument as a URL. Passing a `Request` object
+fails with `Failed to parse URL from [object Request]`, and the failure can hit quota, catalog and
+chat at the same time when they share one signed transport. Build a `Request` only for the signer if
+it needs `Headers`, then send the original URL plus a plain init:
+
+```ts
+const signed = new Request(url, { method, headers, body })
+sign(signed, body, credentials)
+const init: RequestInit = {
+  method,
+  headers: Object.fromEntries(signed.headers.entries()),
+  body,
+}
+return fetch(url, init)
+```
+
+Assert in the transport test that the input is a string/URL and **not** `instanceof Request`. Cover
+the quota/catalog helper as well as chat; a shared helper that breaks all three is one bug with three
+symptoms. This is a runtime-wrapper contract, not a TypeScript error, so only an integration test or
+a real route catches it.
+
+### 5.16 Concurrency limits belong to the account, not the conversation
+
+CodeArts counts concurrent sessions per account (3) by `x-ot-session-id`. A line that derives that id
+from the conversation opens a new slot for every chat; after three conversations the upstream returns
+`TM.00001041` and every request looks broken. `Chat-Id` / `Session-Id` may stay conversation-scoped for
+cache affinity, but the upstream concurrency identity must be stable per credential.
+
+Rules:
+
+- Derive `x-ot-session-id` (and the matching `user-session-id`) from stable account fields — domain,
+  user id/name, or the DPoP key — never from a per-turn or per-conversation id.
+- Send it on **every** signed request, including catalog and quota reads; mark it before signing if
+  the gateway signs extra headers.
+- Test same credentials → same id, different account → different id.
+- Classify `TM.00001041` (HTTP 400 or an SSE error frame) as a retryable limit with a readable
+  message. Do not leave it as a `PROVIDER_ERROR` that dumps raw gateway JSON into the chat.
+- A stable id prevents future slots; it does not instantly free slots already held by other IDE
+  sessions. Tell the user to close those sessions or wait for the release window.
+
+### 5.17 A bare alias and its dated variant have different capabilities
+
+`deepseek-v4.1-flash` is the 131K text alias; `deepseek-v4.1-flash-1017` is the 1M image variant.
+Treating the bare alias as 1M both overstates the context budget and invites an upstream multimodal
+rejection. This is the §1A identity rule applied to a fallback table: every row needs its own
+context, output and modality values, and a suffix must not inherit from its neighbour (or vice versa).
+
+Pin the fallback row in a test (`contextWindow`, `maxOutputTokens`, `supportsImages`). If the UI says
+"conservative budget" while showing the larger variant's number, the fallback table is lying.
+
 ## 6. UI coherence: a new line must look like it belongs to the set
 
 A line whose card has its own layout language reads as a different product bolted on. Every card in
@@ -413,6 +467,18 @@ Three rules, learned the hard way:
 
 If the vendor really ships no usable mark, say so in a comment with what you looked at — that is a
 different statement from "a letter looks fine here".
+
+### 6.8 The grouped model selector is the default look, not an upgrade
+
+`common/ModelChecklist.tsx` has two modes. Without `groupByVendor` it renders the compact flat list;
+with it, the split view used by the other subscription cards: search, All/Enabled tabs, vendor column,
+per-vendor counts and batch select/clear. A new line that only passes `items` technically works but
+looks like a different product next to the established picker.
+
+Pass `groupByVendor` and implement `onToggleGroup` with the shared `nextGroupSelection`. Let the
+shared vendor rules derive groups from model ids; do not hand-write a second vendor map. Assert the
+split view (`dsh-mcl-is-split`), the search input, at least two vendor tabs, and a whole-group toggle.
+A flat list is a UI regression even when every model toggles correctly.
 
 ## 7. Verification
 
@@ -556,3 +622,30 @@ Two consequences worth planning for:
   where "it runs" first becomes true.
 - The integration pass runs the full suite against the recorded baseline (`test files / tests passed`).
   A line that adds features while the total drops is a regression that looks like progress.
+
+## 11. Worked case: CodeArts OAuth + signed STS + credit pool (2026-12)
+
+This line exercised every seam at once: browser OAuth with PKCE + DPoP, STS temporary credentials,
+Huawei `SDK-HMAC-SHA256`, a dynamic model catalog, a credit quota endpoint, a multi-account pool and
+the shared settings card. The sequence that worked:
+
+1. **Collect evidence before writing code.** Read the official CodeArts custom-model docs, the
+   `dsh-codearts` reference and CodeArts2API's reverse-engineering notes. Record each endpoint, header
+   and signing rule in `docs/<line>-line-plan.md`, including which parts remain unverified.
+2. **Freeze the DTOs and constants first.** Shared status/login/account/model types, provider id,
+   route prefix and fallback ids. Parallel UI work then never invents its own vocabulary.
+3. **Land the host transport before the card.** OAuth, STS refresh, signing, catalog, quota, mapper
+   and adapter. Use the real `fetch` signature the host exposes (§5.15), not a `Request` object.
+4. **Make the UI the same object as its siblings.** Hub card, account card, grouped selector (§6.8),
+   context editor, composer badge, official mark and three locales. Count assertions are part of the
+   registration, not cleanup.
+5. **Drive the failure loop from real symptoms.** `[object Request]` → use URL + init; 1M context on
+   the bare V4.1 Flash alias → use 131K for the text alias and reserve 1M for `-1017`; `TM.00001041`
+   → stable account-scoped `x-ot-session-id` and a readable limit error.
+6. **Re-run the artifact, not just the unit suite.** After rebuilding, reload the plugin and check the
+   actual settings card/quota route. A green suite did not catch any of the three runtime-contract
+   failures above; the user's screenshot did.
+
+The reusable lesson: treat the host fetch contract, upstream session identity and fallback-model
+aliases as **runtime contracts**. Unit tests prove the shape you wrote; they do not prove the wrapper
+or the gateway accepted it.
