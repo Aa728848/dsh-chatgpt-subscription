@@ -67,6 +67,17 @@ export interface ProgressUpdatesClientOptions {
 }
 
 /**
+ * 会话面板分栏的局部注册面。
+ *
+ * `ui-session-panel` 是可选宿主能力；把该槽位合并进 SlotMap 会与官方声明
+ * 的 `owner` 字段冲突。这里只窄化本模块用到的 inject/register 两条方法。
+ */
+interface SessionPanelSlotsService {
+  inject(name: string, callback: () => (() => void) | void): unknown
+  register(options: Record<string, unknown>, component: unknown): () => void
+}
+
+/**
  * 从上下文里读一个可选服务，读不到就当作没有。
  *
  * 只有 `get` 是 Cordis 的基础成员；没写进 `inject` 的服务名直接当属性读会抛错，
@@ -350,10 +361,11 @@ export function installProgressUpdatesClient(ctx: ClientContext, options: Progre
   /**
    * 会话面板分栏：接在内置「后台任务」(order 300) 之后，空态自动隐藏。
    */
-  ctx.slots.inject('conversation.session.panel.section', () => {
+  const sessionPanelSlots = ctx.slots as unknown as SessionPanelSlotsService
+  sessionPanelSlots.inject('conversation.session.panel.section', () => {
     if (!hostPresent) return () => {}
     try {
-      return keep(ctx.slots.register({
+      return keep(sessionPanelSlots.register({
         name: 'conversation.session.panel.section',
         id: SESSION_SECTION_ID,
         order: 320,

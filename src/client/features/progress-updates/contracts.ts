@@ -129,11 +129,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'sidebar.right.pane.tab': { kind: 'keyed'; scope: 'session' }
     /** 同一个页签在标签条上显示的标题。 */
     'sidebar.right.pane.tab.title': { kind: 'keyed'; scope: 'session' }
-    /**
-     * 会话面板（dsh-client-ui-session-panel）的一个分栏，按分栏 id 分发。
-     * 本分栏消费 session 作用域的注入工厂拿到的会话 id。
-     */
-    'conversation.session.panel.section': { kind: 'list'; scope: 'session' }
   }
 }
 /*

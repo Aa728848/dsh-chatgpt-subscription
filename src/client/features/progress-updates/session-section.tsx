@@ -5,7 +5,8 @@
 import { useSyncExternalStore, useState, type ReactNode } from 'react'
 import type { ProgressUpdate } from './contracts.ts'
 import type { CopySeat, ProgressSnapshotSource } from './updates-panel.tsx'
-import { NS_PROGRESS_UPDATES, zh, type ProgressUpdatesLocaleKey } from './locales.ts'
+import { MarkdownLite } from './markdown-lite.tsx'
+import { zh, type ProgressUpdatesLocaleKey } from './locales.ts'
 
 export const SESSION_SECTION_ID = 'dsh-progress-updates-session'
 
@@ -37,18 +38,18 @@ export function ProgressSessionSection({ source, t }: { source: ProgressSnapshot
     return params === undefined ? raw : raw.replace(/\{(\w+)\}/g, (_m, k: string) => String(params[k]))
   }
   return (
-    <div style={{
+    <div data-dsh-part="session-updates" style={{
       display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, fontSize: 13,
       maxHeight: 'min(340px, 40vh)', overflowY: 'auto', overscrollBehavior: 'contain', paddingRight: 4,
     }}>
-      <div style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 12 }}>
+      <div data-dsh-part="session-updates-count" style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 12 }}>
         {tr('progressCount', { n: updates.length })}
       </div>
       {updates.slice().reverse().map((item) => {
         const open = expandedIds.has(item.id)
         return (
           <div key={item.id} style={{ borderLeft: '2px solid var(--dsw-alias-brand-primary)', paddingLeft: 8 }}>
-            <button type="button" aria-expanded={open} onClick={() => toggle(item.id)} style={{
+            <button type="button" data-dsh-part="session-update-header" aria-expanded={open} onClick={() => toggle(item.id)} style={{
               display: 'flex', gap: 6, alignItems: 'baseline', width: '100%', minWidth: 0,
               border: 0, background: 'transparent', padding: '2px 0', color: 'inherit',
               font: 'inherit', textAlign: 'left', cursor: 'pointer',
@@ -66,13 +67,16 @@ export function ProgressSessionSection({ source, t }: { source: ProgressSnapshot
             </button>
             {open ? (
               <div
+                data-dsh-part="session-update-body"
                 onClick={() => { if (!(globalThis.getSelection?.()?.toString() ?? '')) toggle(item.id) }}
-                title={tr('progressCollapse') + ' · ' + item.message}
+                title={tr('progressCollapse')}
                 style={{
                   color: 'var(--dsw-alias-label-secondary)', marginTop: 3, lineHeight: 1.5,
-                  overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', cursor: 'pointer',
+                  overflowWrap: 'anywhere', cursor: 'pointer',
                 }}
-              >{item.message}</div>
+              >
+                <MarkdownLite text={item.message} />
+              </div>
             ) : null}
           </div>
         )
