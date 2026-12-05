@@ -17,10 +17,12 @@
  * the account's credential. A green run here is evidence about *this file's
  * relationship to that snapshot*, and nothing else.
  *
- * WHAT CHANGED WHEN THE TABLE OUTGREW THE SNAPSHOT.
+ * WHAT CHANGED WHEN THE SNAPSHOT MOVED.
  *
- * The shipped table may carry rows the snapshot predates — today four,
- * `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`. Making the lock
+ * The shipped table may carry rows the snapshot predates or no longer carries —
+ * today `claude-sonnet-4-5` and its dated alias. It also keeps adaptive thinking
+ * for `claude-fable-5-2`, `claude-opus-5-5` and `claude-haiku-5-5` where the
+ * snapshot's mid-convo form would outrank a MEDIUM default. Making the lock
  * "at least these rows" would have been the cheap fix and it would have been a
  * lie: a table
  * that had silently dropped a transcribed row, or replaced one with an invented
@@ -118,17 +120,15 @@ const REFERENCE_KEY = 'anthropic-messages'
  * against the table — so bumping it is a deliberate edit that has to agree with
  * both.
  *
- * 17 as of pi-ai 1.1.0, which added `claude-haiku-5-5` and `claude-sonnet-5-5`.
- * `claude-sonnet-5-5` matches the snapshot on every transcribed field and is now
- * locked like any other row; `claude-opus-5-5` and `claude-haiku-5-5` remain on
- * LOCALLY_CURATED_MODEL_IDS for the documented divergences declared in
- * SNAPSHOT_AGREES_BUT_CURATED_WINS.
+ * 16 as of pi-ai 1.8.0. That snapshot added `claude-fable-5-2` and dropped the
+ * two `claude-sonnet-4-5` aliases. Fable 5.2 is field-checked like any other
+ * snapshot row, except for its declared thinking-mode and temperature divergences.
  */
-const REFERENCE_ENTRY_COUNT = 17
+const REFERENCE_ENTRY_COUNT = 16
 
 /**
- * Catalog rows the snapshot predates or that keep a documented field divergence,
- * newest first.
+ * Catalog rows the snapshot predates, no longer carries, or that keep a documented
+ * field divergence, newest first.
  *
  * Every id here is a row this file CANNOT check verbatim against the snapshot,
  * and each one has to be justified on its own before it is added: the snapshot is
@@ -139,11 +139,13 @@ const REFERENCE_ENTRY_COUNT = 17
  * new row fails here until someone writes its id down, and a stale entry fails
  * too.
  *
- * `claude-opus-5-5` and `claude-haiku-5-5` are carried by newer snapshots
- * (pi-ai >= 1.1.0), so their rows sit in the snapshot's own positions and are
+ * `claude-fable-5-2`, `claude-opus-5-5` and `claude-haiku-5-5` are carried by
+ * newer snapshots, so their rows sit in the snapshot's own positions and are
  * field-checked like any other, with ONLY the declared exceptions in
  * `SNAPSHOT_AGREES_BUT_CURATED_WINS` below. Keeping them on this list is what
- * makes those exceptions visible and lets a stale declaration fail loudly.
+ * makes those exceptions visible and lets a stale declaration fail loudly. The
+ * two `claude-sonnet-4-5` aliases are kept because the table still serves them
+ * even though pi-ai 1.8.0 no longer carries them.
  *
  * `claude-haiku-5-5` also documents `canDisableThinking` as true: the vendor
  * accepts `thinking: { type: 'disabled' }` at low/medium/high effort (including
@@ -157,6 +159,8 @@ const LOCALLY_CURATED_MODEL_IDS: readonly string[] = [
   'claude-fable-5-2',
   'claude-haiku-5-5',
   'claude-opus-5-5',
+  'claude-sonnet-4-5',
+  'claude-sonnet-4-5-20250929',
 ]
 
 /**
@@ -169,11 +173,11 @@ const LOCALLY_CURATED_MODEL_IDS: readonly string[] = [
  * lock and every field becomes checkable against an independent witness — with
  * only the exceptions recorded here:
  *
- * - `claude-opus-5-5` / `claude-haiku-5-5` - `thinkingMode`. Newer pi-ai
- *   (>= 1.1.0) flags both models `supportsMidConvoEffort`, which
+ * - `claude-fable-5-2` / `claude-opus-5-5` / `claude-haiku-5-5` - `thinkingMode`.
+ *   Newer pi-ai flags all three `supportsMidConvoEffort`, which
  *   `referenceThinkingMode` reads as 'mid-convo'. That form sends
  *   `output_config = { effort: <named> ?? 'high' }`, so it would FORCE high
- *   whenever the caller names no effort, while the vendor documents both models'
+ *   whenever the caller names no effort, while the vendor documents these models'
  *   default effort as MEDIUM. Transcribing it would silently outrank the user
  *   and think — and bill — harder than they asked, which is the precise failure
  *   the curated 'adaptive' rows (with `bindsThinkingToPrefix: true`) exist to
@@ -183,11 +187,18 @@ const LOCALLY_CURATED_MODEL_IDS: readonly string[] = [
  * 1.3.0 removed the old `off: null` marker, so `referenceCanDisableThinking`
  * returns true just like the curated row.
  *
+ * - `claude-fable-5-2` - `supportsTemperature`. The table follows the vendor's
+ *   always-on thinking rule and refuses a non-default temperature; pi-ai omits
+ *   the flag, and its default means true. The snapshot is not used to override
+ *   that documented refusal.
+ *
  * Before removing an entry here, re-check the vendor's extended-thinking effort
  * page for the model's documented DEFAULT effort (`high` is the only value for
  * which the forced `mid-convo` form is safe) and disabled-thinking rules.
  */
 const SNAPSHOT_AGREES_BUT_CURATED_WINS: readonly { id: string; field: string }[] = [
+  { id: 'claude-fable-5-2', field: 'thinkingMode' },
+  { id: 'claude-fable-5-2', field: 'supportsTemperature' },
   { id: 'claude-opus-5-5', field: 'thinkingMode' },
   { id: 'claude-haiku-5-5', field: 'thinkingMode' },
 ]
@@ -471,7 +482,11 @@ describe('claude model catalog / transcription fidelity', () => {
         expect(model.contextWindow).toBe(entry.contextWindow)
         expect(model.maxTokens).toBe(entry.maxTokens)
         expect(model.supportsImage).toBe((entry.input ?? []).includes('image'))
-        expect(model.supportsTemperature).toBe(referenceSupportsTemperature(entry))
+        if (hasCuratedField(entry.id, 'supportsTemperature')) {
+          expect(model.supportsTemperature, entry.id + ' keeps a temperature divergence').not.toBe(referenceSupportsTemperature(entry))
+        } else {
+          expect(model.supportsTemperature, entry.id + ' supportsTemperature').toBe(referenceSupportsTemperature(entry))
+        }
         // Declared exceptions: these rows are transcribed like every other,
         // except on the fields the curated rows deliberately keep. Asserted in
         // the OTHER direction so they cannot rot into a silent match: if a future
@@ -501,17 +516,18 @@ describe('claude model catalog / transcription fidelity', () => {
     expect(sonnet46.thinkingMode).toBe('adaptive')
 
     // These pairs are what makes "nothing is inferred from the name" checkable:
-    // same family, different ladder or different thinking form.
-    //
-    // Guarded, because BOTH lookups miss on a machine with no snapshot: the
-    // comparison then degenerates to `undefined !== undefined` and fails while
-    // asserting nothing. The snapshot-reading half below says the same thing
-    // with real data.
+    // same family, different ladder or different thinking form. The snapshot
+    // half below is guarded because it cannot run without the reference artifact.
     if (hasReference) {
       const byId = new Map((referenceEntries as ReferenceEntry[]).map((entry) => [entry.id, entry]))
-      expect(byId.get('claude-sonnet-4-5')).not.toBe(byId.get('claude-sonnet-4-6'))
-      expect(referenceThinkingMode(byId.get('claude-sonnet-4-5') as ReferenceEntry)).toBe('budget')
-      expect(referenceThinkingMode(byId.get('claude-sonnet-4-6') as ReferenceEntry)).toBe('adaptive')
+      // pi-ai 1.8.0 dropped the old Sonnet 4.5 aliases but carries both Fable 5
+      // forms, whose thinking forms differ for the same family.
+      const fable5 = byId.get('claude-fable-5')
+      const fable51 = byId.get('claude-fable-5-1')
+      expect(fable5, 'the snapshot must carry claude-fable-5').toBeDefined()
+      expect(fable51, 'the snapshot must carry claude-fable-5-1').toBeDefined()
+      expect(referenceThinkingMode(fable5 as ReferenceEntry)).toBe('adaptive')
+      expect(referenceThinkingMode(fable51 as ReferenceEntry)).toBe('mid-convo')
     }
 
     const opus46 = resolveClaudeModel('claude-opus-4-6')
@@ -530,7 +546,7 @@ describe('claude model catalog / transcription fidelity', () => {
     expect(modes).toContain('mid-convo')
     expect(modes).toContain('adaptive')
     expect(modes).toContain('budget')
-    // The snapshot's 14 entries all reason, so 'none' has no row to demonstrate
+    // The snapshot's 16 entries all reason, so 'none' has no row to demonstrate
     // it; the stub below covers that branch instead.
     expect(modes).not.toContain('none')
   })
@@ -564,8 +580,9 @@ describe('claude model catalog / transcription fidelity', () => {
         .filter((entry) => entry.compat?.supportsMidConvoEffort === true)
         .map((entry) => entry.id)
         .sort()
-      // The snapshot flags two rows the table does NOT follow: `claude-opus-5-5`
-      // and `claude-haiku-5-5`. Both are curated 'adaptive' rows because the
+      // The snapshot flags three rows the table does NOT follow:
+      // `claude-fable-5-2`, `claude-opus-5-5` and `claude-haiku-5-5`. All are
+      // curated 'adaptive' rows because the
       // forced-high mid-convo form would outrank their vendor-documented MEDIUM
       // default (see SNAPSHOT_AGREES_BUT_CURATED_WINS). Excluded here by that
       // declaration, so the guard still catches any unexpected managed-effort model.
@@ -865,6 +882,8 @@ describe('claude model catalog / locally curated rows', () => {
       const tableValue = (row as unknown as Record<string, unknown>)[field]
       const snapshotValue = field === 'thinkingMode'
         ? referenceThinkingMode(entry as ReferenceEntry)
+        : field === 'supportsTemperature'
+          ? referenceSupportsTemperature(entry as ReferenceEntry)
         : field === 'canDisableThinking'
           ? referenceCanDisableThinking(entry as ReferenceEntry)
           : undefined

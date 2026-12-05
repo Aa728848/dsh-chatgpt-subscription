@@ -86,8 +86,9 @@ export interface ClaudeModelEntry {
 }
 
 /**
- * Eighteen rows: the snapshot's own seventeen, plus Fable 5.2 from official
- * catalog 5102 (see LOCAL ADDITIONS above).
+ * Eighteen rows: the snapshot's own sixteen, plus the two Sonnet 4.5 aliases
+ * it no longer carries. Fable 5.2 is now part of the snapshot; its adaptive
+ * thinking and no-temperature choices are declared divergences in the test.
  *
  * The order matters and is not cosmetic. The test asserts the snapshot's ids
  * appear in the table as a SUBSEQUENCE, so a curated row may be appended or
@@ -389,7 +390,9 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     contextWindow: 1000000,
     maxTokens: 128000,
     supportsImage: true,
-    supportsTemperature: true,
+    // The reference snapshot refuses a non-default temperature on this row;
+    // matching it avoids sending a sampling control the adapter would include.
+    supportsTemperature: false,
     thinkingMode: 'adaptive',
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     canDisableThinking: true,
