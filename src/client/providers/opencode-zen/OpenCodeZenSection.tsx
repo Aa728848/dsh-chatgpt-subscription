@@ -31,7 +31,7 @@ export function OpenCodeZenSection(props: ZenSectionProps = {}): React.JSX.Eleme
         {status?.hasCredentials === true && <button className="dsha-btn" disabled={busy !== null} onClick={() => void view.removeKey()}>{busy === 'remove-key' ? t.removingKey : t.removeKey}</button>}
       </div></div>
       <p className="dsha-muted">{t.pageDesc}</p>
-      <div className="dsha-muted">{status?.hasCredentials === true ? t.keyConfigured : t.keyMissing}</div>
+      <div className="dsha-empty">{status?.hasCredentials === true ? t.keyConfigured : t.keyMissing}</div>
       <div className="dshzen-key-row">
         <input className="dsha-select" type="password" autoComplete="off" aria-label={t.keySection} placeholder={t.keyPlaceholder} value={view.keyValue} disabled={busy !== null} onChange={event => view.setKeyValue(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') void view.saveKey() }} />
         <button className="dsha-btn dsha-btn-primary" disabled={busy !== null || view.keyValue.trim() === ''} onClick={() => void view.saveKey()}>{busy === 'key' ? t.savingKey : t.saveKey}</button>
@@ -40,13 +40,6 @@ export function OpenCodeZenSection(props: ZenSectionProps = {}): React.JSX.Eleme
       <p className="dsha-muted">{status?.serving === false && status.conflict ? t.routeConflict.replace('{detail}', status.conflict) : t.routeOwned}</p>
       {view.connection !== null && <p className={view.connection.connected ? 'dsha-muted' : 'dsha-notice'}>{view.connection.connected ? t.connectionOk + ' · ' + t.latency.replace('{ms}', String(view.connection.latencyMs)) : t.connectionFailed + ': ' + (view.connection.error ?? '—')}</p>}
       {more(t.moreNotes, [t.keyNote, t.secureNote, t.freeHint])}
-    </section>
-
-    <section className="dsha-group dshzen-thinking">
-      <div className="dsha-grouphead"><h3>{t.thinkingSection}</h3></div>
-      <div className="dsha-pref-row"><div><strong>{t.defaultEffort}</strong><p className="dsha-muted">{t.effortHint}</p></div><select className="dsha-select" aria-label={t.defaultEffort} value={status?.defaultReasoningEffort ?? ''} disabled={busy !== null} onChange={event => { const value = event.currentTarget.value; void view.setDefaultEffort(isOpenCodeZenReasoningEffort(value) ? value : null).catch(() => undefined) }}>
-        <option value="">{t.effortDefault}</option>{OPENCODE_ZEN_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{t[EFFORT_KEYS[effort as OpenCodeZenReasoningEffort]]}</option>)}
-      </select></div>
     </section>
 
     <section className="dsha-group dshzen-models">
@@ -63,6 +56,13 @@ export function OpenCodeZenSection(props: ZenSectionProps = {}): React.JSX.Eleme
     <section className="dsha-group dshzen-context">
       <div className="dsha-grouphead"><h3>{t.contextSection}</h3></div><p className="dsha-muted">{t.contextHint}</p>
       <ContextWindowEditor rows={enabledModels.map(model => ({ id: model.id, name: model.name, draft: view.contextDrafts[model.id] ?? '', meta: model.contextWindow !== model.defaultContextWindow ? formatCapacity(model.contextWindow) : undefined, inputLabel: model.name + ' ' + t.contextSection, hasOverride: status?.contextWindowOverrides[model.id] !== undefined, saving: view.savingModel === model.id }))} labels={{ tokens: t.tokens, save: t.save, saving: t.saving, reset: t.reset, resetAll: t.resetAll, empty: t.contextEmpty }} busy={busy !== null} overrideCount={Object.keys(status?.contextWindowOverrides ?? {}).length} metaClassName="dshzen-model-meta" onDraftChange={view.setContextDraft} onCommit={id => void view.saveContextWindow(id)} onReset={id => void view.resetContextWindow(id)} onResetAll={() => void view.resetAllContextWindows().catch(() => undefined)} />
+    </section>
+
+    <section className="dsha-group dshzen-thinking">
+      <div className="dsha-grouphead"><h3>{t.thinkingSection}</h3></div>
+      <div className="dsha-pref-row"><div><strong>{t.defaultEffort}</strong><p className="dsha-muted">{t.effortHint}</p></div><select className="dsha-select" aria-label={t.defaultEffort} value={status?.defaultReasoningEffort ?? ''} disabled={busy !== null} onChange={event => { const value = event.currentTarget.value; void view.setDefaultEffort(isOpenCodeZenReasoningEffort(value) ? value : null).catch(() => undefined) }}>
+        <option value="">{t.effortDefault}</option>{OPENCODE_ZEN_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{t[EFFORT_KEYS[effort as OpenCodeZenReasoningEffort]]}</option>)}
+      </select></div>
     </section>
 
     <section className="dsha-group dshzen-cache">

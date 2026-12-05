@@ -51,6 +51,17 @@ describe('opencode-zen card proxy block', () => {
     expect(container.querySelector('[data-line-proxy-active="opencode-zen"]')).not.toBeNull()
   })
 
+  it('uses the shared key-state row and puts models before reasoning', async () => {
+    await renderCard()
+    const account = container.querySelector('.dshzen-account')
+    expect(account?.querySelector(':scope > .dsha-empty')).not.toBeNull()
+    const models = container.querySelector('.dshzen-models')
+    const thinking = container.querySelector('.dshzen-thinking')
+    expect(models).not.toBeNull()
+    expect(thinking).not.toBeNull()
+    expect(models!.compareDocumentPosition(thinking!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('keeps the proxy block out of a heading row', async () => {
     await renderCard()
     const head = container.querySelector('.dsha-grouphead')
