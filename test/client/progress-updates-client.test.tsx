@@ -360,6 +360,12 @@ describe('A. 对话流里的进展行', () => {
   })
 })
 
+async function openSettingsGroup(part: 'cache' | 'execution' | 'tools'): Promise<void> {
+  const button = container.querySelector<HTMLButtonElement>(`[data-dsh-part="settings-${part}-configure"]`)
+  expect(button).not.toBeNull()
+  await act(async () => { button!.click() })
+}
+
 describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () => {
   it('注册成独立的一格：id 是 progress-updates，order 与订阅服务那格不冲突', () => {
     // Given 一个装着侧栏服务的上下文
@@ -379,62 +385,70 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(sections[0]!.locale).toBe(NS_PROGRESS_UPDATES)
   })
 
-  it('全部设置卡片都渲染：运行时开关、顾问、阈值、语言与面板', async () => {
+  it('主列表只保留入口，详细设置进入二级页', async () => {
     // Given 一份就绪的表单与一个假侧栏
     const form = fakeForm({ progressUpdates: false, progressUpdatesNudgeThreshold: 8 })
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
-    // Then 全部卡片都在
+    // Then 主列表只保留总开关、三个分类入口、顾问、精简思考、阈值、语言与面板
     expect(container.querySelector('[data-dsh-part="settings-row-enabled"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-retrieval"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-cache-wait-warmup"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-compact-threshold"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-cache-affinity"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-plan-mode-pipeline"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-dispatch-execution-guard"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-tool-runaway-guard"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-team-policy-cache-guard"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-cache-group"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-execution-group"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-media-tools"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-advisor-configure"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-budget"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-output"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-context"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-timeout"]')).toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-retry"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-threshold"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-language"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
+    // And 具体设置不直接铺在主列表上
+    for (const moved of [
+      'settings-row-cache-warmup', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
+      'settings-row-compact-threshold', 'settings-row-cache-affinity', 'settings-row-plan-mode-pipeline',
+      'settings-row-dispatch-execution-guard', 'settings-row-tool-runaway-guard',
+      'settings-row-team-policy-cache-guard', 'settings-row-media-tools',
+    ]) expect(container.querySelector(`[data-dsh-part="${moved}"]`)).toBeNull()
     // And 名称与说明用的是本插件的文案
-    expect(container.textContent).toContain(zh.settingsEnabledName)
-    expect(container.textContent).toContain(zh.settingsCacheWarmupName)
-    expect(container.textContent).toContain(zh.settingsRetrievalName)
-    expect(container.textContent).toContain(zh.settingsCacheWaitWarmupName)
-    expect(container.textContent).toContain(zh.settingsCompactThresholdName)
-    expect(container.textContent).toContain(zh.settingsCacheAffinityName)
-    expect(container.textContent).toContain(zh.settingsPlanModePipelineName)
-    expect(container.textContent).toContain(zh.settingsDispatchExecutionGuardName)
-    expect(container.textContent).toContain(zh.settingsToolRunawayGuardName)
-    expect(container.textContent).toContain(zh.settingsTeamPolicyCacheGuardName)
+    expect(container.textContent).toContain(zh.settingsCacheGroupName)
+    expect(container.textContent).toContain(zh.settingsExecutionGroupName)
+    expect(container.textContent).toContain(zh.settingsToolsGroupName)
     expect(container.textContent).toContain(zh.settingsReasoningSeedName)
-    expect(container.textContent).toContain(zh.settingsReasoningSeedConfigure)
-    expect(container.textContent).toContain(zh.settingsMediaToolsName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
-    expect(container.textContent).toContain(zh.settingsAdvisorConfigure)
-    expect(container.textContent).not.toContain(zh.settingsAdvisorSessionBudgetName)
-    expect(container.textContent).not.toContain(zh.settingsAdvisorMaxTokensName)
-    expect(container.textContent).not.toContain(zh.settingsAdvisorContextName)
-    expect(container.textContent).not.toContain(zh.settingsAdvisorTimeoutName)
-    expect(container.textContent).not.toContain(zh.settingsAdvisorRetriesName)
     expect(container.textContent).toContain(zh.settingsThresholdName)
     expect(container.textContent).toContain(zh.settingsLanguageName)
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
-    // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(21)
+    // And 主列表只剩九张卡片
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(9)
+  })
+
+  it('三个分类入口分别打开对应二级页并可返回', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+
+    await openSettingsGroup('cache')
+    expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(5)
+    expect(container.textContent).toContain(zh.settingsCacheGroupNote)
+    expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-back"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-row-cache-group"]')).not.toBeNull()
+
+    await openSettingsGroup('execution')
+    expect(container.querySelector('[data-dsh-part="settings-execution-detail"]')).not.toBeNull()
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(8)
+    expect(container.querySelector('[data-dsh-part="settings-row-plan-mode-pipeline"]')).not.toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-execution-back"]')!.click() })
+
+    await openSettingsGroup('tools')
+    expect(container.querySelector('[data-dsh-part="settings-tools-detail"]')).not.toBeNull()
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(2)
+    expect(container.querySelector('[data-dsh-part="settings-row-team-policy-cache-guard"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-media-tools"]')).not.toBeNull()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-tools-back"]')!.click() })
+    expect(container.querySelector('[data-dsh-part="settings-row-tools-group"]')).not.toBeNull()
   })
 
   it('顾问配置通过二级页进入，返回后主列表恢复', async () => {
@@ -671,6 +685,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('cache')
     const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-compact-threshold"]')!
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
 
@@ -695,6 +710,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('cache')
     const input = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-compact-threshold"]')!
 
     await act(async () => {
@@ -714,6 +730,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('cache')
     const cache = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-warmup-switch"]')!
     const retrieval = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-retrieval-switch"]')!
     const waitWarmup = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-wait-warmup-switch"]')!
@@ -732,6 +749,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: fakeForm({}),
     } as never)))
+    await openSettingsGroup('execution')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-plan-mode-pipeline-switch"]')?.getAttribute('aria-checked')).toBe('true')
 
     // 显式 false 才是关：这一行读的是「不等于 false」，不是「等于 true」。
@@ -746,6 +764,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('execution')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-plan-mode-pipeline-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await act(async () => { toggle.click() })
@@ -758,6 +777,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: fakeForm({}),
     } as never)))
+    await openSettingsGroup('execution')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-dispatch-execution-guard-switch"]')?.getAttribute('aria-checked')).toBe('true')
 
     // 显式 false 才是关：这一行读的是「不等于 false」，不是「等于 true」。
@@ -772,6 +792,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('execution')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-dispatch-execution-guard-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await act(async () => { toggle.click() })
@@ -784,6 +805,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('execution')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-tool-runaway-guard-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await act(async () => { toggle.click() })
@@ -794,6 +816,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(),
     } as never)))
+    await openSettingsGroup('execution')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-dispatch-execution-guard-switch"]')?.disabled).toBe(true)
   })
 
@@ -802,6 +825,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: fakeForm({}),
     } as never)))
+    await openSettingsGroup('tools')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-team-policy-cache-guard-switch"]')?.getAttribute('aria-checked')).toBe('true')
 
     // 显式 false 才是关：这一行读的是「不等于 false」，不是「等于 true」。
@@ -816,6 +840,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('tools')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-team-policy-cache-guard-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await act(async () => { toggle.click() })
@@ -827,6 +852,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(),
     } as never)))
+    await openSettingsGroup('tools')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-team-policy-cache-guard-switch"]')?.disabled).toBe(true)
   })
 
@@ -835,6 +861,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('tools')
     const toggle = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-media-tools-switch"]')!
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     const row = container.querySelector<HTMLElement>('[data-dsh-part="settings-row-media-tools"]')!
@@ -849,6 +876,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: fakeForm({ mediaTools: false }),
     } as never)))
+    await openSettingsGroup('tools')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-media-tools-switch"]')?.getAttribute('aria-checked')).toBe('false')
   })
 
@@ -856,6 +884,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(),
     } as never)))
+    await openSettingsGroup('tools')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-media-tools-switch"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLElement>('[data-dsh-part="settings-row-media-tools"]')?.textContent).toContain(zh.settingsUnavailable)
   })
@@ -865,6 +894,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await openSettingsGroup('cache')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-retrieval-switch"]')?.getAttribute('aria-checked')).toBe('true')
   })
 
@@ -891,14 +921,24 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(),
     } as never)))
-    // Then 开关与输入框都是禁用的
+    // Then 主列表的开关与输入框都是禁用的
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-switch"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-language"]')?.disabled).toBe(true)
+
+    await openSettingsGroup('cache')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-warmup-switch"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-retrieval-switch"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-wait-warmup-switch"]')?.disabled).toBe(true)
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-back"]')!.click() })
+
+    await openSettingsGroup('execution')
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-plan-mode-pipeline-switch"]')?.disabled).toBe(true)
-    expect(container.querySelector<HTMLInputElement>('[data-dsh-part="settings-threshold"]')?.disabled).toBe(true)
-    expect(container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-language"]')?.disabled).toBe(true)
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-execution-back"]')!.click() })
+
+    await openSettingsGroup('tools')
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-team-policy-cache-guard-switch"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-media-tools-switch"]')?.disabled).toBe(true)
     // And 说明行说清了为什么
     expect(container.textContent).toContain(zh.settingsUnavailable)
   })

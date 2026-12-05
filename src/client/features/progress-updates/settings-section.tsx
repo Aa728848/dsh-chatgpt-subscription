@@ -10,10 +10,10 @@
  *
  * ## 两级，但都在设置分区内
  *
- * 主列表保留总开关、通用数字输入、语言下拉和进展面板入口。顾问与精简思考示范
- * 各有一层二级配置：一级卡片只给摘要与「配置」，点开后在同一分区内切换为具体
- * 字段或按供应商分组的模型列表，返回按钮回到主列表。二级页不会打开设置弹层之外
- * 的新面板。
+ * 主列表保留总开关、缓存/执行/团队三个分类入口、顾问、精简思考、阈值、语言与
+ * 进展面板入口。三个分类以及顾问、精简思考各有一层二级配置：一级卡片只给摘要与
+ * 「配置」，点开后在同一分区内切换为具体字段或模型列表，返回按钮回到主列表。
+ * 二级页不会打开设置弹层之外的新面板。
  *
  * ## 数据
  *
@@ -424,7 +424,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   /** 写入被拒/失败时落在哪一行、说什么。 */
   const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
   // 同一时刻只开一个二级页：两个入口都从主列表进入，返回后回到同一条路由。
-  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | null>(null)
+  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
@@ -683,6 +683,378 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
   // 二级页收起后，主卡片仍要能看出顾问组里有一次保存失败。
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
+  const failureIn = (rows: readonly string[]): string | undefined =>
+    failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
+  const cacheFailure = failureIn([
+    'cacheWarmup', 'retrieval', 'cacheWaitWarmup', 'compactThreshold', 'cacheAffinity',
+  ])
+  const executionFailure = failureIn([
+    'planModePipeline', 'dispatchExecutionGuard', 'toolRunawayGuard', 'completionObservation',
+    'completionCheck', 'completionQuestionCheck', 'completionBlockerMarkers', 'compactAfterTurnAbortOnSystemInput',
+  ])
+  const toolsFailure = failureIn(['teamPolicyCacheGuard', 'mediaTools'])
+
+  const renderCacheRows = (): ReactNode => (
+    <>
+      <CardRow
+        part="settings-row-cache-warmup"
+        brand="#2f9e6e"
+        mark={<CacheWarmupMark />}
+        name={translate('settingsCacheWarmupName')}
+        note={failure?.row === 'cacheWarmup' ? failure.text : translate('settingsCacheWarmupNote')}
+        danger={failure?.row === 'cacheWarmup'}
+        enabled={cacheWarmup}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={cacheWarmup}
+          aria-label={translate('settingsCacheWarmupName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-cache-warmup-switch"
+          disabled={!writable}
+          onClick={() => { write('cacheWarmup', 'cacheWarmup', !cacheWarmup) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-retrieval"
+        brand="#168a9c"
+        mark={<RetrievalMark />}
+        name={translate('settingsRetrievalName')}
+        note={failure?.row === 'retrieval' ? failure.text : translate('settingsRetrievalNote')}
+        danger={failure?.row === 'retrieval'}
+        enabled={retrieval}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={retrieval}
+          aria-label={translate('settingsRetrievalName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-retrieval-switch"
+          disabled={!writable}
+          onClick={() => { write('retrieval', 'cacheWarmupRetrieval', !retrieval) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-cache-wait-warmup"
+        brand="#d97724"
+        mark={<CacheWaitWarmupMark />}
+        name={translate('settingsCacheWaitWarmupName')}
+        note={failure?.row === 'cacheWaitWarmup' ? failure.text : translate('settingsCacheWaitWarmupNote')}
+        danger={failure?.row === 'cacheWaitWarmup'}
+        enabled={cacheWaitWarmup}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={cacheWaitWarmup}
+          aria-label={translate('settingsCacheWaitWarmupName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-cache-wait-warmup-switch"
+          disabled={!writable}
+          onClick={() => { write('cacheWaitWarmup', 'cacheWaitWarmup', !cacheWaitWarmup) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compact-threshold"
+        brand="#a15c34"
+        mark={<CompactThresholdMark />}
+        name={translate('settingsCompactThresholdName')}
+        note={failure?.row === 'compactThreshold' ? failure.text : translate('settingsCompactThresholdNote')}
+        danger={failure?.row === 'compactThreshold'}
+      >
+        <input
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          className="dsh-progress-number dsh-progress-number-wide"
+          data-dsh-part="settings-compact-threshold"
+          aria-label={translate('settingsCompactThresholdName')}
+          value={compactThresholdDraft}
+          disabled={!writable}
+          onChange={(event) => { editCompactThreshold(event.target.value) }}
+          onBlur={commitCompactThreshold}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            commitCompactThreshold()
+          }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-cache-affinity"
+        brand="#1f7a52"
+        mark={<CacheAffinityMark />}
+        name={translate('settingsCacheAffinityName')}
+        note={failure?.row === 'cacheAffinity' ? failure.text : translate('settingsCacheAffinityNote')}
+        danger={failure?.row === 'cacheAffinity'}
+        enabled={cacheAffinity}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={cacheAffinity}
+          aria-label={translate('settingsCacheAffinityName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-cache-affinity-switch"
+          disabled={!writable}
+          onClick={() => { write('cacheAffinity', 'cacheAffinity', !cacheAffinity) }}
+        />
+      </CardRow>
+    </>
+  )
+
+  const renderExecutionRows = (): ReactNode => (
+    <>
+      <CardRow
+        part="settings-row-plan-mode-pipeline"
+        brand="#566179"
+        mark={<PlanModeMark />}
+        name={translate('settingsPlanModePipelineName')}
+        note={failure?.row === 'planModePipeline' ? failure.text : translate('settingsPlanModePipelineNote')}
+        danger={failure?.row === 'planModePipeline'}
+        enabled={planModePipeline}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={planModePipeline}
+          aria-label={translate('settingsPlanModePipelineName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-plan-mode-pipeline-switch"
+          disabled={!writable}
+          onClick={() => { write('planModePipeline', 'planModePipeline', !planModePipeline) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-dispatch-execution-guard"
+        brand="#3b7a9e"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsDispatchExecutionGuardName')}
+        note={failure?.row === 'dispatchExecutionGuard' ? failure.text : translate('settingsDispatchExecutionGuardNote')}
+        danger={failure?.row === 'dispatchExecutionGuard'}
+        enabled={dispatchExecutionGuard}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={dispatchExecutionGuard}
+          aria-label={translate('settingsDispatchExecutionGuardName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-dispatch-execution-guard-switch"
+          disabled={!writable}
+          onClick={() => { write('dispatchExecutionGuard', 'dispatchExecutionGuard', !dispatchExecutionGuard) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-tool-runaway-guard"
+        brand="#a15c34"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsToolRunawayGuardName')}
+        note={failure?.row === 'toolRunawayGuard' ? failure.text : translate('settingsToolRunawayGuardNote')}
+        danger={failure?.row === 'toolRunawayGuard'}
+        enabled={toolRunawayGuard}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={toolRunawayGuard}
+          aria-label={translate('settingsToolRunawayGuardName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-tool-runaway-guard-switch"
+          disabled={!writable}
+          onClick={() => { write('toolRunawayGuard', 'toolRunawayGuard', !toolRunawayGuard) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-completion-observation"
+        brand="#487f9d"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsCompletionObservationName')}
+        note={failure?.row === 'completionObservation' ? failure.text : translate('settingsCompletionObservationNote')}
+        danger={failure?.row === 'completionObservation'}
+        enabled={completionObservation}
+      >
+        <button type="button" role="switch" aria-checked={completionObservation} aria-label={translate('settingsCompletionObservationName')} className="dsh-progress-switch" data-dsh-part="settings-completion-observation-switch" disabled={!writable} onClick={() => { write('completionObservation', 'completionObservation', !completionObservation) }} />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-completion-check"
+        brand="#9a6b38"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsCompletionCheckName')}
+        note={failure?.row === 'completionCheck' ? failure.text : translate('settingsCompletionCheckNote')}
+        danger={failure?.row === 'completionCheck'}
+        enabled={completionCheck}
+      >
+        <button type="button" role="switch" aria-checked={completionCheck} aria-label={translate('settingsCompletionCheckName')} className="dsh-progress-switch" data-dsh-part="settings-completion-check-switch" disabled={!writable} onClick={() => { write('completionCheck', 'completionCheck', !completionCheck) }} />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-completion-question-check"
+        brand="#7566a8"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsCompletionQuestionCheckName')}
+        note={failure?.row === 'completionQuestionCheck' ? failure.text : translate('settingsCompletionQuestionCheckNote')}
+        danger={failure?.row === 'completionQuestionCheck'}
+        enabled={completionQuestionCheck}
+      >
+        <button type="button" role="switch" aria-checked={completionQuestionCheck} aria-label={translate('settingsCompletionQuestionCheckName')} className="dsh-progress-switch" data-dsh-part="settings-completion-question-check-switch" disabled={!writable} onClick={() => { write('completionQuestionCheck', 'completionQuestionCheck', !completionQuestionCheck) }} />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-completion-blocker-markers"
+        brand="#8b5d78"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsCompletionBlockerMarkersName')}
+        note={failure?.row === 'completionBlockerMarkers' ? failure.text : translate('settingsCompletionBlockerMarkersNote')}
+        danger={failure?.row === 'completionBlockerMarkers'}
+        enabled={completionBlockerMarkers}
+      >
+        <button type="button" role="switch" aria-checked={completionBlockerMarkers} aria-label={translate('settingsCompletionBlockerMarkersName')} className="dsh-progress-switch" data-dsh-part="settings-completion-blocker-markers-switch" disabled={!writable} onClick={() => { write('completionBlockerMarkers', 'completionBlockerMarkers', !completionBlockerMarkers) }} />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-compact-abort-system-input"
+        brand="#4f7f72"
+        mark={<DispatchGuardMark />}
+        name={translate('settingsCompactAbortSystemInputName')}
+        note={failure?.row === 'compactAfterTurnAbortOnSystemInput' ? failure.text : translate('settingsCompactAbortSystemInputNote')}
+        danger={failure?.row === 'compactAfterTurnAbortOnSystemInput'}
+        enabled={compactAfterTurnAbortOnSystemInput}
+      >
+        <button type="button" role="switch" aria-checked={compactAfterTurnAbortOnSystemInput} aria-label={translate('settingsCompactAbortSystemInputName')} className="dsh-progress-switch" data-dsh-part="settings-compact-abort-system-input-switch" disabled={!writable} onClick={() => { write('compactAfterTurnAbortOnSystemInput', 'compactAfterTurnAbortOnSystemInput', !compactAfterTurnAbortOnSystemInput) }} />
+      </CardRow>
+    </>
+  )
+
+  const renderToolsRows = (): ReactNode => (
+    <>
+      <CardRow
+        part="settings-row-team-policy-cache-guard"
+        brand="#8a5a9e"
+        mark={<TeamBoardMark />}
+        name={translate('settingsTeamPolicyCacheGuardName')}
+        note={failure?.row === 'teamPolicyCacheGuard' ? failure.text : translate('settingsTeamPolicyCacheGuardNote')}
+        danger={failure?.row === 'teamPolicyCacheGuard'}
+        enabled={teamPolicyCacheGuard}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={teamPolicyCacheGuard}
+          aria-label={translate('settingsTeamPolicyCacheGuardName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-team-policy-cache-guard-switch"
+          disabled={!writable}
+          onClick={() => { write('teamPolicyCacheGuard', 'teamPolicyCacheGuard', !teamPolicyCacheGuard) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-media-tools"
+        brand="#9b6a43"
+        mark={<MediaToolsMark />}
+        name={translate('settingsMediaToolsName')}
+        note={unavailable
+          ?? (failure?.row === 'mediaTools' ? failure.text : translate('settingsMediaToolsNote'))}
+        danger={failure?.row === 'mediaTools' || unavailable !== undefined}
+        enabled={mediaTools}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={mediaTools}
+          aria-label={translate('settingsMediaToolsName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-media-tools-switch"
+          disabled={!writable}
+          onClick={() => { write('mediaTools', 'mediaTools', !mediaTools) }}
+        />
+      </CardRow>
+    </>
+  )
+
+  if (detailView === 'cache') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-cache-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-cache-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsCacheGroupName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsCacheGroupNote')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          {renderCacheRows()}
+        </div>
+      </div>
+    )
+  }
+
+  if (detailView === 'execution') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-execution-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-execution-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsExecutionGroupName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsExecutionGroupNote')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          {renderExecutionRows()}
+        </div>
+      </div>
+    )
+  }
+
+  if (detailView === 'tools') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-tools-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-tools-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsGroupBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsToolsGroupName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsToolsGroupNote')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          {renderToolsRows()}
+        </div>
+      </div>
+    )
+  }
+
 
   if (detailView === 'advisor') {
     return (
@@ -977,258 +1349,63 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
         </CardRow>
 
         <CardRow
-          part="settings-row-cache-warmup"
+          part="settings-row-cache-group"
           brand="#2f9e6e"
           mark={<CacheWarmupMark />}
-          name={translate('settingsCacheWarmupName')}
-          note={failure?.row === 'cacheWarmup' ? failure.text : translate('settingsCacheWarmupNote')}
-          danger={failure?.row === 'cacheWarmup'}
-          enabled={cacheWarmup}
+          name={translate('settingsCacheGroupName')}
+          note={cacheFailure ?? translate('settingsCacheGroupNote')}
+          danger={cacheFailure !== undefined}
         >
           <button
             type="button"
-            role="switch"
-            aria-checked={cacheWarmup}
-            aria-label={translate('settingsCacheWarmupName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-cache-warmup-switch"
-            disabled={!writable}
-            onClick={() => { write('cacheWarmup', 'cacheWarmup', !cacheWarmup) }}
-          />
+            className="dsh-progress-open"
+            data-dsh-part="settings-cache-configure"
+            aria-label={`${translate('settingsCacheGroupName')} · ${translate('settingsGroupConfigure')}`}
+            onClick={() => { setDetailView('cache') }}
+          >
+            {translate('settingsGroupConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow
-          part="settings-row-retrieval"
-          brand="#168a9c"
-          mark={<RetrievalMark />}
-          name={translate('settingsRetrievalName')}
-          note={failure?.row === 'retrieval' ? failure.text : translate('settingsRetrievalNote')}
-          danger={failure?.row === 'retrieval'}
-          enabled={retrieval}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={retrieval}
-            aria-label={translate('settingsRetrievalName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-retrieval-switch"
-            disabled={!writable}
-            onClick={() => { write('retrieval', 'cacheWarmupRetrieval', !retrieval) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-cache-wait-warmup"
-          brand="#d97724"
-          mark={<CacheWaitWarmupMark />}
-          name={translate('settingsCacheWaitWarmupName')}
-          note={failure?.row === 'cacheWaitWarmup' ? failure.text : translate('settingsCacheWaitWarmupNote')}
-          danger={failure?.row === 'cacheWaitWarmup'}
-          enabled={cacheWaitWarmup}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={cacheWaitWarmup}
-            aria-label={translate('settingsCacheWaitWarmupName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-cache-wait-warmup-switch"
-            disabled={!writable}
-            onClick={() => { write('cacheWaitWarmup', 'cacheWaitWarmup', !cacheWaitWarmup) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-compact-threshold"
-          brand="#a15c34"
-          mark={<CompactThresholdMark />}
-          name={translate('settingsCompactThresholdName')}
-          note={failure?.row === 'compactThreshold' ? failure.text : translate('settingsCompactThresholdNote')}
-          danger={failure?.row === 'compactThreshold'}
-        >
-          <input
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            className="dsh-progress-number dsh-progress-number-wide"
-            data-dsh-part="settings-compact-threshold"
-            aria-label={translate('settingsCompactThresholdName')}
-            value={compactThresholdDraft}
-            disabled={!writable}
-            onChange={(event) => { editCompactThreshold(event.target.value) }}
-            onBlur={commitCompactThreshold}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-              event.preventDefault()
-              commitCompactThreshold()
-            }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-cache-affinity"
-          brand="#1f7a52"
-          mark={<CacheAffinityMark />}
-          name={translate('settingsCacheAffinityName')}
-          note={failure?.row === 'cacheAffinity' ? failure.text : translate('settingsCacheAffinityNote')}
-          danger={failure?.row === 'cacheAffinity'}
-          enabled={cacheAffinity}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={cacheAffinity}
-            aria-label={translate('settingsCacheAffinityName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-cache-affinity-switch"
-            disabled={!writable}
-            onClick={() => { write('cacheAffinity', 'cacheAffinity', !cacheAffinity) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-plan-mode-pipeline"
+          part="settings-row-execution-group"
           brand="#566179"
-          mark={<PlanModeMark />}
-          name={translate('settingsPlanModePipelineName')}
-          note={failure?.row === 'planModePipeline' ? failure.text : translate('settingsPlanModePipelineNote')}
-          danger={failure?.row === 'planModePipeline'}
-          enabled={planModePipeline}
+          mark={<DispatchGuardMark />}
+          name={translate('settingsExecutionGroupName')}
+          note={executionFailure ?? translate('settingsExecutionGroupNote')}
+          danger={executionFailure !== undefined}
         >
           <button
             type="button"
-            role="switch"
-            aria-checked={planModePipeline}
-            aria-label={translate('settingsPlanModePipelineName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-plan-mode-pipeline-switch"
-            disabled={!writable}
-            onClick={() => { write('planModePipeline', 'planModePipeline', !planModePipeline) }}
-          />
+            className="dsh-progress-open"
+            data-dsh-part="settings-execution-configure"
+            aria-label={`${translate('settingsExecutionGroupName')} · ${translate('settingsGroupConfigure')}`}
+            onClick={() => { setDetailView('execution') }}
+          >
+            {translate('settingsGroupConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow
-          part="settings-row-dispatch-execution-guard"
-          brand="#3b7a9e"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsDispatchExecutionGuardName')}
-          note={failure?.row === 'dispatchExecutionGuard' ? failure.text : translate('settingsDispatchExecutionGuardNote')}
-          danger={failure?.row === 'dispatchExecutionGuard'}
-          enabled={dispatchExecutionGuard}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={dispatchExecutionGuard}
-            aria-label={translate('settingsDispatchExecutionGuardName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-dispatch-execution-guard-switch"
-            disabled={!writable}
-            onClick={() => { write('dispatchExecutionGuard', 'dispatchExecutionGuard', !dispatchExecutionGuard) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-tool-runaway-guard"
-          brand="#a15c34"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsToolRunawayGuardName')}
-          note={failure?.row === 'toolRunawayGuard' ? failure.text : translate('settingsToolRunawayGuardNote')}
-          danger={failure?.row === 'toolRunawayGuard'}
-          enabled={toolRunawayGuard}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={toolRunawayGuard}
-            aria-label={translate('settingsToolRunawayGuardName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-tool-runaway-guard-switch"
-            disabled={!writable}
-            onClick={() => { write('toolRunawayGuard', 'toolRunawayGuard', !toolRunawayGuard) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-completion-observation"
-          brand="#487f9d"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsCompletionObservationName')}
-          note={failure?.row === 'completionObservation' ? failure.text : translate('settingsCompletionObservationNote')}
-          danger={failure?.row === 'completionObservation'}
-          enabled={completionObservation}
-        >
-          <button type="button" role="switch" aria-checked={completionObservation} aria-label={translate('settingsCompletionObservationName')} className="dsh-progress-switch" data-dsh-part="settings-completion-observation-switch" disabled={!writable} onClick={() => { write('completionObservation', 'completionObservation', !completionObservation) }} />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-completion-check"
-          brand="#9a6b38"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsCompletionCheckName')}
-          note={failure?.row === 'completionCheck' ? failure.text : translate('settingsCompletionCheckNote')}
-          danger={failure?.row === 'completionCheck'}
-          enabled={completionCheck}
-        >
-          <button type="button" role="switch" aria-checked={completionCheck} aria-label={translate('settingsCompletionCheckName')} className="dsh-progress-switch" data-dsh-part="settings-completion-check-switch" disabled={!writable} onClick={() => { write('completionCheck', 'completionCheck', !completionCheck) }} />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-completion-question-check"
-          brand="#7566a8"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsCompletionQuestionCheckName')}
-          note={failure?.row === 'completionQuestionCheck' ? failure.text : translate('settingsCompletionQuestionCheckNote')}
-          danger={failure?.row === 'completionQuestionCheck'}
-          enabled={completionQuestionCheck}
-        >
-          <button type="button" role="switch" aria-checked={completionQuestionCheck} aria-label={translate('settingsCompletionQuestionCheckName')} className="dsh-progress-switch" data-dsh-part="settings-completion-question-check-switch" disabled={!writable} onClick={() => { write('completionQuestionCheck', 'completionQuestionCheck', !completionQuestionCheck) }} />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-completion-blocker-markers"
-          brand="#8b5d78"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsCompletionBlockerMarkersName')}
-          note={failure?.row === 'completionBlockerMarkers' ? failure.text : translate('settingsCompletionBlockerMarkersNote')}
-          danger={failure?.row === 'completionBlockerMarkers'}
-          enabled={completionBlockerMarkers}
-        >
-          <button type="button" role="switch" aria-checked={completionBlockerMarkers} aria-label={translate('settingsCompletionBlockerMarkersName')} className="dsh-progress-switch" data-dsh-part="settings-completion-blocker-markers-switch" disabled={!writable} onClick={() => { write('completionBlockerMarkers', 'completionBlockerMarkers', !completionBlockerMarkers) }} />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-compact-abort-system-input"
-          brand="#4f7f72"
-          mark={<DispatchGuardMark />}
-          name={translate('settingsCompactAbortSystemInputName')}
-          note={failure?.row === 'compactAfterTurnAbortOnSystemInput' ? failure.text : translate('settingsCompactAbortSystemInputNote')}
-          danger={failure?.row === 'compactAfterTurnAbortOnSystemInput'}
-          enabled={compactAfterTurnAbortOnSystemInput}
-        >
-          <button type="button" role="switch" aria-checked={compactAfterTurnAbortOnSystemInput} aria-label={translate('settingsCompactAbortSystemInputName')} className="dsh-progress-switch" data-dsh-part="settings-compact-abort-system-input-switch" disabled={!writable} onClick={() => { write('compactAfterTurnAbortOnSystemInput', 'compactAfterTurnAbortOnSystemInput', !compactAfterTurnAbortOnSystemInput) }} />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-team-policy-cache-guard"
+          part="settings-row-tools-group"
           brand="#8a5a9e"
           mark={<TeamBoardMark />}
-          name={translate('settingsTeamPolicyCacheGuardName')}
-          note={failure?.row === 'teamPolicyCacheGuard' ? failure.text : translate('settingsTeamPolicyCacheGuardNote')}
-          danger={failure?.row === 'teamPolicyCacheGuard'}
-          enabled={teamPolicyCacheGuard}
+          name={translate('settingsToolsGroupName')}
+          note={toolsFailure ?? translate('settingsToolsGroupNote')}
+          danger={toolsFailure !== undefined}
         >
           <button
             type="button"
-            role="switch"
-            aria-checked={teamPolicyCacheGuard}
-            aria-label={translate('settingsTeamPolicyCacheGuardName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-team-policy-cache-guard-switch"
-            disabled={!writable}
-            onClick={() => { write('teamPolicyCacheGuard', 'teamPolicyCacheGuard', !teamPolicyCacheGuard) }}
-          />
+            className="dsh-progress-open"
+            data-dsh-part="settings-tools-configure"
+            aria-label={`${translate('settingsToolsGroupName')} · ${translate('settingsGroupConfigure')}`}
+            onClick={() => { setDetailView('tools') }}
+          >
+            {translate('settingsGroupConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
         <CardRow
@@ -1250,27 +1427,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             {translate('settingsReasoningSeedConfigure')}
             <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
           </button>
-        </CardRow>
-
-        <CardRow
-          part="settings-row-media-tools"          brand="#9b6a43"
-          mark={<MediaToolsMark />}
-          name={translate('settingsMediaToolsName')}
-          note={unavailable
-            ?? (failure?.row === 'mediaTools' ? failure.text : translate('settingsMediaToolsNote'))}
-          danger={failure?.row === 'mediaTools' || unavailable !== undefined}
-          enabled={mediaTools}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={mediaTools}
-            aria-label={translate('settingsMediaToolsName')}
-            className="dsh-progress-switch"
-            data-dsh-part="settings-media-tools-switch"
-            disabled={!writable}
-            onClick={() => { write('mediaTools', 'mediaTools', !mediaTools) }}
-          />
         </CardRow>
 
         <CardRow
