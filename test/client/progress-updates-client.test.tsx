@@ -399,11 +399,12 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-reasoning-seed"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-media-tools"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-budget"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-output"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-context"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-timeout"]')).not.toBeNull()
-    expect(container.querySelector('[data-dsh-part="settings-row-advisor-retry"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-configure"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-advisor-budget"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-advisor-output"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-advisor-context"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-advisor-timeout"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-advisor-retry"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-threshold"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-language"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
@@ -422,17 +423,53 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.textContent).toContain(zh.settingsReasoningSeedConfigure)
     expect(container.textContent).toContain(zh.settingsMediaToolsName)
     expect(container.textContent).toContain(zh.settingsAdvisorEnabledName)
-    expect(container.textContent).toContain(zh.settingsAdvisorSessionBudgetName)
-    expect(container.textContent).toContain(zh.settingsAdvisorMaxTokensName)
-    expect(container.textContent).toContain(zh.settingsAdvisorContextName)
-    expect(container.textContent).toContain(zh.settingsAdvisorTimeoutName)
-    expect(container.textContent).toContain(zh.settingsAdvisorRetriesName)
+    expect(container.textContent).toContain(zh.settingsAdvisorConfigure)
+    expect(container.textContent).not.toContain(zh.settingsAdvisorSessionBudgetName)
+    expect(container.textContent).not.toContain(zh.settingsAdvisorMaxTokensName)
+    expect(container.textContent).not.toContain(zh.settingsAdvisorContextName)
+    expect(container.textContent).not.toContain(zh.settingsAdvisorTimeoutName)
+    expect(container.textContent).not.toContain(zh.settingsAdvisorRetriesName)
     expect(container.textContent).toContain(zh.settingsThresholdName)
     expect(container.textContent).toContain(zh.settingsLanguageName)
     expect(container.textContent).toContain(zh.settingsPanelName)
     expect(container.textContent).toContain(zh.settingsHint)
     // And 行上挂的是本插件自己的样式类（与 hub 那套同形但不覆盖）
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(26)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(21)
+  })
+
+  it('顾问配置通过二级页进入，返回后主列表恢复', async () => {
+    // Given 主列表里的顾问卡片只保留总开关和配置入口
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-switch"]')!.getAttribute('aria-checked')).toBe('false')
+
+    // When 点开配置（总开关关闭时也可先调整参数）
+    const configure = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!
+    expect(configure.getAttribute('aria-label')).toBe(`${zh.settingsAdvisorEnabledName} · ${zh.settingsAdvisorConfigure}`)
+    await act(async () => { configure.click() })
+
+    // Then 五个关联项进入二级页，主列表不再渲染它们
+    expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).not.toBeNull()
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(5)
+    expect(container.textContent).toContain(zh.settingsAdvisorDetailHint)
+    expect(container.querySelector('[data-dsh-part="settings-advisor-budget"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-output"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-context"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-timeout"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-retry"]')).not.toBeNull()
+
+    // When 返回设置
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-back"]')!.click()
+    })
+
+    // Then 回到主列表，配置入口仍在
+    expect(container.querySelector('[data-dsh-part="settings-advisor-detail"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-advisor"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-advisor-configure"]')).not.toBeNull()
   })
 
   it('精简思考示范通过二级页按供应商模型勾选具体路线', async () => {
@@ -534,6 +571,10 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => { toggle.click() })
     // Then 写的是根字段 advisorEnabled
     expect(form.writes).toContainEqual(['advisorEnabled', true])
+    // When 打开顾问的二级配置页
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!.click()
+    })
     // And 未写入过的数字字段回落到宿主 schema 的默认值
     const budget = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-advisor-budget"]')!
     expect(budget.value).toBe('200000')
@@ -554,6 +595,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
       openPanel: vi.fn(), close: vi.fn(), settings: form,
     } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!.click()
+    })
     const output = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-advisor-output"]')!
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!

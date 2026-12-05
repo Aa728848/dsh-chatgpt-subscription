@@ -51,13 +51,13 @@ const CSS = `
 .dsh-progress-switch[aria-checked=true]::after{transform:translateX(20px)}
 .dsh-progress-switch:disabled{cursor:default;opacity:.5}
 .dsh-progress-switch:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:2px}
-.dsh-progress-seed-detail-head{border-bottom:0.5px solid var(--dsw-alias-border-l2,#eceadf);display:flex;flex-direction:column;gap:7px;padding:2px 0 14px}
-.dsh-progress-seed-detail-head .dsh-progress-hint{margin:0}
-.dsh-progress-seed-back{align-items:center;align-self:flex-start;background:transparent;border:none;color:var(--dsw-alias-button-info-fill,#397ee8);cursor:pointer;display:inline-flex;font:inherit;font-size:12px;gap:4px;padding:0}
-.dsh-progress-seed-back:hover{text-decoration:underline}
-.dsh-progress-seed-back:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:3px}
-.dsh-progress-seed-back-icon{display:inline-flex;transform:rotate(180deg)}
-.dsh-progress-seed-detail-title{font-size:16px;font-weight:650;line-height:1.3;margin:0}
+.dsh-progress-detail-head{border-bottom:0.5px solid var(--dsw-alias-border-l2,#eceadf);display:flex;flex-direction:column;gap:7px;padding:2px 0 14px}
+.dsh-progress-detail-head .dsh-progress-hint{margin:0}
+.dsh-progress-detail-back{align-items:center;align-self:flex-start;background:transparent;border:none;color:var(--dsw-alias-button-info-fill,#397ee8);cursor:pointer;display:inline-flex;font:inherit;font-size:12px;gap:4px;padding:0}
+.dsh-progress-detail-back:hover{text-decoration:underline}
+.dsh-progress-detail-back:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:3px}
+.dsh-progress-detail-back-icon{display:inline-flex;transform:rotate(180deg)}
+.dsh-progress-detail-title{font-size:16px;font-weight:650;line-height:1.3;margin:0}
 .dsh-progress-seed-status{align-items:center;background:var(--dsw-alias-bg-layer-2,#f2f1ea);border-radius:10px;color:var(--dsw-alias-label-secondary,#5d5c52);display:flex;flex-wrap:wrap;font-size:12px;gap:10px;justify-content:space-between;line-height:1.5;margin:12px 0 0;padding:10px 12px}
 .dsh-progress-seed-provider-mark{font-size:13px;font-weight:650;line-height:1}
 .dsh-progress-seed-picker{align-items:center;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:360px}

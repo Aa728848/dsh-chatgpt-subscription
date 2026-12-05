@@ -10,9 +10,10 @@
  *
  * ## 两级，但都在设置分区内
  *
- * 主列表保留总开关、数字输入、语言下拉和进展面板入口。精简思考示范另有一层
- * 供应商模型配置：一级卡片只给摘要与「配置」，点开后在同一分区内切换为按供应商
- * 分组的模型列表，返回按钮回到主列表。二级页不会打开设置弹层之外的新面板。
+ * 主列表保留总开关、通用数字输入、语言下拉和进展面板入口。顾问与精简思考示范
+ * 各有一层二级配置：一级卡片只给摘要与「配置」，点开后在同一分区内切换为具体
+ * 字段或按供应商分组的模型列表，返回按钮回到主列表。二级页不会打开设置弹层之外
+ * 的新面板。
  *
  * ## 数据
  *
@@ -403,7 +404,7 @@ function CardRow(props: {
 }
 
 /**
- * 进展更新的设置分区：四行卡片。
+ * 进展更新的设置分区：主列表加顾问、精简思考示范两层配置。
  * @param props - 壳的关闭回调、注入的打开动作与表单、文案座位。
  * @returns 设置页里的这一页。
  */
@@ -422,7 +423,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
 
   /** 写入被拒/失败时落在哪一行、说什么。 */
   const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
-  const [reasoningSeedDetail, setReasoningSeedDetail] = useState(false)
+  // 同一时刻只开一个二级页：两个入口都从主列表进入，返回后回到同一条路由。
+  const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
@@ -587,9 +589,12 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
 
   /** 打开二级配置页；第一次打开时才读取目录。 */
   const openReasoningSeedDetail = (): void => {
-    setReasoningSeedDetail(true)
+    setDetailView('reasoningSeed')
     if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
   }
+
+  /** 打开顾问的二级配置页。 */
+  const openAdvisorDetail = (): void => { setDetailView('advisor') }
 
   /**
    * 切换一条供应商模型路线；空集合即关闭整个功能。
@@ -675,21 +680,166 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     .map((route) => ({ provider: route.provider, model: route.model }))
   const activeReasoningSeedTargets = explicitReasoningSeedTargets ?? legacyReasoningSeedTargets
   const activeReasoningSeedKeys = new Set(activeReasoningSeedTargets.map((target) => reasoningSeedTargetKey(target)))
+  const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
+  // 二级页收起后，主卡片仍要能看出顾问组里有一次保存失败。
+  const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
 
-  if (reasoningSeedDetail) {
+  if (detailView === 'advisor') {
     return (
-      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-reasoning-seed-detail">
-        <div className="dsh-progress-seed-detail-head">
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-advisor-detail">
+        <div className="dsh-progress-detail-head">
           <button
             type="button"
-            className="dsh-progress-seed-back"
-            data-dsh-part="settings-reasoning-seed-back"
-            onClick={() => { setReasoningSeedDetail(false) }}
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-advisor-back"
+            onClick={() => { setDetailView(null) }}
           >
-            <span className="dsh-progress-seed-back-icon" aria-hidden="true"><Chevron /></span>
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
+            {translate('settingsAdvisorBack')}
+          </button>
+          <h3 className="dsh-progress-detail-title">{translate('settingsAdvisorEnabledName')}</h3>
+          <p className="dsh-progress-hint">{translate('settingsAdvisorDetailHint')}</p>
+        </div>
+
+        <div className="dsh-progress-cards">
+          <CardRow
+            part="settings-row-advisor-budget"
+            brand="#2f7d5c"
+            mark={<AdvisorBudgetMark />}
+            name={translate('settingsAdvisorSessionBudgetName')}
+            note={failure?.row === 'advisorBudget' ? failure.text : translate('settingsAdvisorSessionBudgetNote')}
+            danger={failure?.row === 'advisorBudget'}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              min={ADVISOR_LIMITS.budget.min}
+              max={ADVISOR_LIMITS.budget.max}
+              step={ADVISOR_LIMITS.budget.step}
+              className="dsh-progress-number dsh-progress-number-wide"
+              data-dsh-part="settings-advisor-budget"
+              aria-label={translate('settingsAdvisorSessionBudgetName')}
+              value={advisorDrafts['advisorBudget'] ?? '200000'}
+              disabled={!writable}
+              onChange={(event) => { editAdvisorNumber('advisorBudget', 'advisorSessionTokenBudget', event.target.value, ADVISOR_LIMITS.budget) }}
+              onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorBudget: String(advisorBudget) })) }}
+            />
+          </CardRow>
+
+          <CardRow
+            part="settings-row-advisor-output"
+            brand="#4d6bfe"
+            mark={<AdvisorOutputMark />}
+            name={translate('settingsAdvisorMaxTokensName')}
+            note={failure?.row === 'advisorOutput' ? failure.text : translate('settingsAdvisorMaxTokensNote')}
+            danger={failure?.row === 'advisorOutput'}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              min={ADVISOR_LIMITS.output.min}
+              max={ADVISOR_LIMITS.output.max}
+              step={ADVISOR_LIMITS.output.step}
+              className="dsh-progress-number dsh-progress-number-wide"
+              data-dsh-part="settings-advisor-output"
+              aria-label={translate('settingsAdvisorMaxTokensName')}
+              value={advisorDrafts['advisorOutput'] ?? '4096'}
+              disabled={!writable}
+              onChange={(event) => { editAdvisorNumber('advisorOutput', 'advisorMaxTokens', event.target.value, ADVISOR_LIMITS.output) }}
+              onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorOutput: String(advisorOutput) })) }}
+            />
+          </CardRow>
+
+          <CardRow
+            part="settings-row-advisor-context"
+            brand="#168a9c"
+            mark={<AdvisorContextMark />}
+            name={translate('settingsAdvisorContextName')}
+            note={failure?.row === 'advisorContext' ? failure.text : translate('settingsAdvisorContextNote')}
+            danger={failure?.row === 'advisorContext'}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              min={ADVISOR_LIMITS.context.min}
+              max={ADVISOR_LIMITS.context.max}
+              step={ADVISOR_LIMITS.context.step}
+              className="dsh-progress-number dsh-progress-number-wide"
+              data-dsh-part="settings-advisor-context"
+              aria-label={translate('settingsAdvisorContextName')}
+              value={advisorDrafts['advisorContext'] ?? '100000'}
+              disabled={!writable}
+              onChange={(event) => { editAdvisorNumber('advisorContext', 'advisorContextTokenBudget', event.target.value, ADVISOR_LIMITS.context) }}
+              onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorContext: String(advisorContext) })) }}
+            />
+          </CardRow>
+
+          <CardRow
+            part="settings-row-advisor-timeout"
+            brand="#d97724"
+            mark={<AdvisorTimeoutMark />}
+            name={translate('settingsAdvisorTimeoutName')}
+            note={failure?.row === 'advisorTimeout' ? failure.text : translate('settingsAdvisorTimeoutNote')}
+            danger={failure?.row === 'advisorTimeout'}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              min={ADVISOR_LIMITS.timeout.min}
+              max={ADVISOR_LIMITS.timeout.max}
+              step={ADVISOR_LIMITS.timeout.step}
+              className="dsh-progress-number dsh-progress-number-wide"
+              data-dsh-part="settings-advisor-timeout"
+              aria-label={translate('settingsAdvisorTimeoutName')}
+              value={advisorDrafts['advisorTimeout'] ?? '300000'}
+              disabled={!writable}
+              onChange={(event) => { editAdvisorNumber('advisorTimeout', 'advisorTimeoutMs', event.target.value, ADVISOR_LIMITS.timeout) }}
+              onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorTimeout: String(advisorTimeout) })) }}
+            />
+          </CardRow>
+
+          <CardRow
+            part="settings-row-advisor-retry"
+            brand="#7c6aef"
+            mark={<AdvisorRetryMark />}
+            name={translate('settingsAdvisorRetriesName')}
+            note={failure?.row === 'advisorRetry' ? failure.text : translate('settingsAdvisorRetriesNote')}
+            danger={failure?.row === 'advisorRetry'}
+          >
+            <input
+              type="number"
+              inputMode="numeric"
+              min={ADVISOR_LIMITS.retries.min}
+              max={ADVISOR_LIMITS.retries.max}
+              step={ADVISOR_LIMITS.retries.step}
+              className="dsh-progress-number dsh-progress-number-wide"
+              data-dsh-part="settings-advisor-retry"
+              aria-label={translate('settingsAdvisorRetriesName')}
+              value={advisorDrafts['advisorRetry'] ?? '1'}
+              disabled={!writable}
+              onChange={(event) => { editAdvisorNumber('advisorRetry', 'advisorMaxRetries', event.target.value, ADVISOR_LIMITS.retries) }}
+              onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorRetry: String(advisorRetry) })) }}
+            />
+          </CardRow>
+        </div>
+      </div>
+    )
+  }
+
+  if (detailView === 'reasoningSeed') {
+    return (
+      <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-reasoning-seed-detail">
+        <div className="dsh-progress-detail-head">
+          <button
+            type="button"
+            className="dsh-progress-detail-back"
+            data-dsh-part="settings-reasoning-seed-back"
+            onClick={() => { setDetailView(null) }}
+          >
+            <span className="dsh-progress-detail-back-icon" aria-hidden="true"><Chevron /></span>
             {translate('settingsReasoningSeedBack')}
           </button>
-          <h3 className="dsh-progress-seed-detail-title">{translate('settingsReasoningSeedName')}</h3>
+          <h3 className="dsh-progress-detail-title">{translate('settingsReasoningSeedName')}</h3>
           <p className="dsh-progress-hint">{translate('settingsReasoningSeedDetailHint')}</p>
         </div>
 
@@ -799,8 +949,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       </div>
     )
   }
-
-  const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
 
   return (
     <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings">
@@ -1131,8 +1279,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           mark={<AdvisorMark />}
           name={translate('settingsAdvisorEnabledName')}
           note={unavailable
-            ?? (failure?.row === 'advisor' ? failure.text : translate('settingsAdvisorEnabledNote'))}
-          danger={failure?.row === 'advisor' || unavailable !== undefined}
+            ?? (advisorFailure ?? translate('settingsAdvisorEnabledNote'))}
+          danger={advisorFailure !== undefined || unavailable !== undefined}
           enabled={advisorEnabled}
         >
           <button
@@ -1145,127 +1293,18 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             disabled={!writable}
             onClick={() => { write('advisor', 'advisorEnabled', !advisorEnabled) }}
           />
+          <button
+            type="button"
+            className="dsh-progress-open"
+            data-dsh-part="settings-advisor-configure"
+            aria-label={`${translate('settingsAdvisorEnabledName')} · ${translate('settingsAdvisorConfigure')}`}
+            onClick={openAdvisorDetail}
+          >
+            {translate('settingsAdvisorConfigure')}
+            <span className="dsh-progress-chevron" aria-hidden="true"><Chevron /></span>
+          </button>
         </CardRow>
 
-        <CardRow
-          part="settings-row-advisor-budget"
-          brand="#2f7d5c"
-          mark={<AdvisorBudgetMark />}
-          name={translate('settingsAdvisorSessionBudgetName')}
-          note={failure?.row === 'advisorBudget' ? failure.text : translate('settingsAdvisorSessionBudgetNote')}
-          danger={failure?.row === 'advisorBudget'}
-        >
-          <input
-            type="number"
-            inputMode="numeric"
-            min={ADVISOR_LIMITS.budget.min}
-            max={ADVISOR_LIMITS.budget.max}
-            step={ADVISOR_LIMITS.budget.step}
-            className="dsh-progress-number dsh-progress-number-wide"
-            data-dsh-part="settings-advisor-budget"
-            aria-label={translate('settingsAdvisorSessionBudgetName')}
-            value={advisorDrafts['advisorBudget'] ?? '200000'}
-            disabled={!writable}
-            onChange={(event) => { editAdvisorNumber('advisorBudget', 'advisorSessionTokenBudget', event.target.value, ADVISOR_LIMITS.budget) }}
-            onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorBudget: String(advisorBudget) })) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-advisor-output"
-          brand="#4d6bfe"
-          mark={<AdvisorOutputMark />}
-          name={translate('settingsAdvisorMaxTokensName')}
-          note={failure?.row === 'advisorOutput' ? failure.text : translate('settingsAdvisorMaxTokensNote')}
-          danger={failure?.row === 'advisorOutput'}
-        >
-          <input
-            type="number"
-            inputMode="numeric"
-            min={ADVISOR_LIMITS.output.min}
-            max={ADVISOR_LIMITS.output.max}
-            step={ADVISOR_LIMITS.output.step}
-            className="dsh-progress-number dsh-progress-number-wide"
-            data-dsh-part="settings-advisor-output"
-            aria-label={translate('settingsAdvisorMaxTokensName')}
-            value={advisorDrafts['advisorOutput'] ?? '4096'}
-            disabled={!writable}
-            onChange={(event) => { editAdvisorNumber('advisorOutput', 'advisorMaxTokens', event.target.value, ADVISOR_LIMITS.output) }}
-            onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorOutput: String(advisorOutput) })) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-advisor-context"
-          brand="#168a9c"
-          mark={<AdvisorContextMark />}
-          name={translate('settingsAdvisorContextName')}
-          note={failure?.row === 'advisorContext' ? failure.text : translate('settingsAdvisorContextNote')}
-          danger={failure?.row === 'advisorContext'}
-        >
-          <input
-            type="number"
-            inputMode="numeric"
-            min={ADVISOR_LIMITS.context.min}
-            max={ADVISOR_LIMITS.context.max}
-            step={ADVISOR_LIMITS.context.step}
-            className="dsh-progress-number dsh-progress-number-wide"
-            data-dsh-part="settings-advisor-context"
-            aria-label={translate('settingsAdvisorContextName')}
-            value={advisorDrafts['advisorContext'] ?? '100000'}
-            disabled={!writable}
-            onChange={(event) => { editAdvisorNumber('advisorContext', 'advisorContextTokenBudget', event.target.value, ADVISOR_LIMITS.context) }}
-            onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorContext: String(advisorContext) })) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-advisor-timeout"
-          brand="#d97724"
-          mark={<AdvisorTimeoutMark />}
-          name={translate('settingsAdvisorTimeoutName')}
-          note={failure?.row === 'advisorTimeout' ? failure.text : translate('settingsAdvisorTimeoutNote')}
-          danger={failure?.row === 'advisorTimeout'}
-        >
-          <input
-            type="number"
-            inputMode="numeric"
-            min={ADVISOR_LIMITS.timeout.min}
-            max={ADVISOR_LIMITS.timeout.max}
-            step={ADVISOR_LIMITS.timeout.step}
-            className="dsh-progress-number dsh-progress-number-wide"
-            data-dsh-part="settings-advisor-timeout"
-            aria-label={translate('settingsAdvisorTimeoutName')}
-            value={advisorDrafts['advisorTimeout'] ?? '300000'}
-            disabled={!writable}
-            onChange={(event) => { editAdvisorNumber('advisorTimeout', 'advisorTimeoutMs', event.target.value, ADVISOR_LIMITS.timeout) }}
-            onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorTimeout: String(advisorTimeout) })) }}
-          />
-        </CardRow>
-
-        <CardRow
-          part="settings-row-advisor-retry"
-          brand="#7c6aef"
-          mark={<AdvisorRetryMark />}
-          name={translate('settingsAdvisorRetriesName')}
-          note={failure?.row === 'advisorRetry' ? failure.text : translate('settingsAdvisorRetriesNote')}
-          danger={failure?.row === 'advisorRetry'}
-        >
-          <input
-            type="number"
-            inputMode="numeric"
-            min={ADVISOR_LIMITS.retries.min}
-            max={ADVISOR_LIMITS.retries.max}
-            step={ADVISOR_LIMITS.retries.step}
-            className="dsh-progress-number dsh-progress-number-wide"
-            data-dsh-part="settings-advisor-retry"
-            aria-label={translate('settingsAdvisorRetriesName')}
-            value={advisorDrafts['advisorRetry'] ?? '1'}
-            disabled={!writable}
-            onChange={(event) => { editAdvisorNumber('advisorRetry', 'advisorMaxRetries', event.target.value, ADVISOR_LIMITS.retries) }}
-            onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorRetry: String(advisorRetry) })) }}
-          />
-        </CardRow>
         <CardRow
           part="settings-row-threshold"
           brand="#2f9e6e"
