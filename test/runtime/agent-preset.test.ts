@@ -849,7 +849,7 @@ describe('the explore, worker, and verifier definitions', () => {
   it('keeps the Supervisor rows and no reverse board', () => {
     expect(EXPLORE_PRESET.plugins.map(row => row.id)).toEqual([
       'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
-      'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation',
+      'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation', 'supervisor',
       'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
     ])
     expect(EXPLORE_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)

@@ -24,6 +24,7 @@ const host: UserConfig = {
     codemode: 'src/entries/codemode.ts',
     'aws-quick-mcp': 'src/entries/aws-quick-mcp.ts',
     'reverse-board': 'src/entries/reverse-board.ts',
+    supervisor: 'src/entries/supervisor.ts',
   },
   outDir: 'lib',
   format: ['esm'],

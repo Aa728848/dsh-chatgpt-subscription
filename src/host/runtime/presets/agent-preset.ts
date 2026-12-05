@@ -535,7 +535,7 @@ function derivePreset(id: string, name: string, description: string, order: numb
  * The `explore` Supervisor preset: one work contract, event-driven actions,
  * state-increment routing, adaptive parallelism, and tiered acceptance.
  */
-export const EXPLORE_PRESET: PresetDefinition = derivePreset(
+const exploreBase = derivePreset(
   EXPLORE_PRESET_ID,
   '探索模式',
   '通用 Supervisor：统一工作契约、事件驱动 Action、按状态增量换路、自适应并行与分级验收。',
@@ -543,6 +543,14 @@ export const EXPLORE_PRESET: PresetDefinition = derivePreset(
   EXPLORE_ROW_IDS,
   EXPLORE_PERSONA,
 )
+
+/** The explore preset, with its own supervisor row before the human-question tool. */
+export const EXPLORE_PRESET: PresetDefinition = {
+  ...exploreBase,
+  plugins: exploreBase.plugins.flatMap(row => row.id === 'tool-ask-user'
+    ? [{ id: 'supervisor', name: '@eddyskywalker/dsh-chatgpt-subscription/supervisor' }, row]
+    : [row]),
+}
 
 /** The Worker preset: a bounded leaf executor. */
 export const WORKER_PRESET: PresetDefinition = derivePreset(
