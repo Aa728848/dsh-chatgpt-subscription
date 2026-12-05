@@ -256,7 +256,7 @@ describe('开源模型精准识别与隔离矩阵', () => {
       prefixCacheGuard: true,
       cacheWarmup: true,
       observationHeader: true,
-      stateAnchor: true,
+      stateAnchor: false,
       anchorStepInterval: 18,
       anchorMinPeriodicTokens: 96_000,
       collapseGuard: true,
@@ -350,11 +350,12 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
   })
 })
 
-describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线性模型）', () => {
-  it('Step / MiMo 短窗按 8 步周期触发，GLM-5 按水位触发，Kimi 不再注入且不干扰导航意图判定', async () => {
+describe('实验状态锚（生产默认关闭）', () => {
+  it('显式启用后 Step / MiMo 短窗按 8 步周期触发，GLM-5 按水位触发且不干扰导航意图判定', async () => {
     const host = createFakeHost()
     let currentTokens = 20_000
     const dispose = installOpenModelStateAnchor(host.ctx, {
+      stateAnchorEnabledOverride: true,
       estimateContextTokens: () => currentTokens,
     })
 
@@ -417,22 +418,7 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
     expect(watermarkRes.messages?.[0]?.content?.[0]?.text).toContain('trigger=watermark')
     expect(watermarkRes.messages?.[0]?.content?.[0]?.text).not.toContain('ctx~')
 
-    // 3) Kimi 系列已关闭状态锚：即使跨过其历史水位也不注入
-    const kimiAgent = createFakeAgent({ provider: 'kimi-code', model: 'k3.1-pro', sessionId: 'kimi-1' })
-    await host.runWaterfall(
-      'agent/pre-step',
-      [{ agent: kimiAgent, messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }],
-      () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }),
-    )
-    currentTokens = 300_000
-    const kimiRes = await host.runWaterfall(
-      'agent/pre-step',
-      [{ agent: kimiAgent, messages: [] }],
-      () => ({ kind: 'enter', messages: [] }),
-    ) as { messages?: Array<{ content?: Array<{ text?: string }> }> }
-    expect(kimiRes.messages).toHaveLength(0)
-
-    // 4) 检索意图分类器必须跳过 `[Open-Model State Anchor]`
+    // 3) 检索意图分类器必须跳过 `[Open-Model State Anchor]`
     const navAgent = createFakeAgent({
       provider: 'kimi-code',
       model: 'k3.1-pro',
@@ -449,6 +435,7 @@ describe('零改前缀尾部 State Anchor（适配 SWA 短窗与 1M 稀疏/线�
   it('同回合插话保留原目标与最新补充，新回合则开启独立目标', async () => {
     const host = createFakeHost()
     const dispose = installOpenModelStateAnchor(host.ctx, {
+      stateAnchorEnabledOverride: true,
       stepIntervalOverride: 1,
       estimateContextTokens: () => 0,
     })
@@ -835,6 +822,41 @@ describe('GLM Anthropic 兼容面安全签名思考回放（Provenance-Verified 
 })
 
 describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
+  it('总成默认不安装开源状态锚，只有显式实验开关才启用', async () => {
+    const run = async (host: ReturnType<typeof createFakeHost>, mode: 'default' | 'off' | 'on') => {
+      const agent = createFakeAgent({ provider: 'opendesign', model: 'glm-5', sessionId: `glm-anchor-${mode}` })
+      const userMsg = { role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }
+      const handle = installOpenModelsOptimizations(host.ctx, {
+        skipCollapseGuard: true,
+        estimateContextTokens: () => 0,
+        ...(mode === 'default' ? {} : {
+          stateAnchorOptions: {
+            stateAnchorEnabledOverride: mode === 'on',
+            stepIntervalOverride: 1,
+            minPeriodicTokensOverride: 0,
+            contextWatermarksOverride: [],
+          },
+        }),
+      })
+      await host.runWaterfall('agent/pre-step', [{ agent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
+      const result = await host.runWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      const preStepListeners = host.listeners.get('agent/pre-step')?.length ?? 0
+      const disposedListeners = host.listeners.get('agent/disposed')?.length ?? 0
+      handle.dispose()
+      return { messages: result.messages, preStepListeners, disposedListeners }
+    }
+
+    const explicitlyOff = await run(createFakeHost(), 'off')
+    const disabled = await run(createFakeHost(), 'default')
+    expect(disabled.messages).toHaveLength(0)
+    expect(disabled.preStepListeners).toBe(explicitlyOff.preStepListeners)
+    expect(disabled.disposedListeners).toBe(explicitlyOff.disposedListeners)
+    const experimental = await run(createFakeHost(), 'on')
+    expect(experimental.messages).toHaveLength(1)
+    expect(experimental.preStepListeners).toBe(explicitlyOff.preStepListeners + 1)
+    expect(experimental.disposedListeners).toBe(explicitlyOff.disposedListeners + 1)
+  })
+
   it('openModelsOptimization 活引用开关即时生效，且推理坍塌守卫仅看开源模型不误伤闭源模型', async () => {
     expect(resolveOpenModelsOptimizationEnabled(undefined)).toBe(true)
     expect(resolveOpenModelsOptimizationEnabled({ openModelsOptimization: false })).toBe(false)
@@ -907,6 +929,7 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
         }
       : undefined
     const dispose = installOpenModelStateAnchor(host.ctx, {
+      stateAnchorEnabledOverride: true,
       stepIntervalOverride: 2,
       contextWatermarksOverride: [],
       estimateContextTokens: () => 0,
@@ -944,7 +967,7 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     dispose()
   })
 
-  it('按公开模型卡/官方文档记录架构分档；触发参数是待验证启发式，Kimi 不注入状态锚', async () => {
+  it('按公开模型卡/官方文档记录架构分档；触发参数是待验证启发式，所有开源模型默认不注入状态锚', async () => {
     expect(OPEN_MODEL_PROFILES['mimo-open'].anchorStepInterval).toBe(8)
     expect(OPEN_MODEL_PROFILES['mimo-open'].anchorMinPeriodicTokens).toBe(0)
     expect(OPEN_MODEL_PROFILES['step-3'].anchorStepInterval).toBe(12)
@@ -958,17 +981,18 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(OPEN_MODEL_PROFILES['deepseek-v4'].anchorStepInterval).toBe(20)
     expect(OPEN_MODEL_PROFILES['kimi-k3'].stateAnchor).toBe(false)
     expect(OPEN_MODEL_PROFILES['kimi-k31'].stateAnchor).toBe(false)
+    expect(Object.values(OPEN_MODEL_PROFILES).every(profile => profile.stateAnchor === false)).toBe(true)
 
     const host = createFakeHost()
     const dispose = installOpenModelStateAnchor(host.ctx, {
       contextWatermarksOverride: [0],
       estimateContextTokens: () => 300_000,
     })
-    const k31Agent = createFakeAgent({ provider: 'kimi-code', model: 'k3.1-pro', sessionId: 'k31-quiet' })
-    const userMsg = { role: 'user', content: [{ type: 'text', text: 'Refactor router carefully' }] }
-    await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
-    for (let step = 1; step <= 48; step += 1) {
-      const res = await host.runWaterfall('agent/pre-step', [{ agent: k31Agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    for (const [provider, model] of [['opendesign', 'glm-5'], ['minimax-code', 'minimax-m4'], ['kimi-code', 'k3.1-pro']] as const) {
+      const agent = createFakeAgent({ provider, model, sessionId: `${provider}-quiet` })
+      const userMsg = { role: 'user', content: [{ type: 'text', text: 'Refactor router carefully' }] }
+      await host.runWaterfall('agent/pre-step', [{ agent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
+      const res = await host.runWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
       expect(res.messages).toHaveLength(0)
     }
     dispose()
@@ -1017,7 +1041,8 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(sparseDone).toBeGreaterThan(-1)
     expect(sparseDone).toBeLessThan(sparseTasks)
 
-    for (const profile of Object.values(OPEN_MODEL_PROFILES).filter(candidate => candidate.stateAnchor)) {
+    for (const family of ['mimo-open', 'minimax-m4', 'glm-5', 'qwen-open', 'step-3'] as const) {
+      const profile = OPEN_MODEL_PROFILES[family]
       const text = renderOpenModelStateAnchorText({ profile, ...input })
       expect(text).not.toMatch(/finish|deliver/i)
       expect(text).toContain('continue from TASKS/NOW')
@@ -1028,6 +1053,7 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
   it('换模型后的首个开源锚点交接陈旧待办，同一 notice 不重复交接', async () => {
     const host = createFakeHost()
     const dispose = installOpenModelStateAnchor(host.ctx, {
+      stateAnchorEnabledOverride: true,
       stepIntervalOverride: 20,
       contextWatermarksOverride: [],
       estimateContextTokens: () => 0,

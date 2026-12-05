@@ -144,6 +144,8 @@ interface AnchorSessionState {
 export interface OpenModelStateAnchorOptions {
   /** 活引用读取器；返回 false 时彻底旁路。默认 true。 */
   readonly enabled?: () => boolean
+  /** 显式实验开关；省略时遵循画像，生产画像默认关闭。 */
+  readonly stateAnchorEnabledOverride?: boolean
   /** 可选自定义步数周期覆盖（测试用）。 */
   readonly stepIntervalOverride?: number
   /** 可选自定义低上下文周期静默门槛覆盖（测试用；0 表示不静默）。 */
@@ -340,7 +342,7 @@ export function installOpenModelStateAnchor(
     if (payload?.signal?.aborted === true || !isEnabled(options.enabled)) return decision
 
     const matched = matchOpenModelScope(payload?.agent, payload?.modelSelection)
-    if (matched === undefined || !matched.profile.stateAnchor) return decision
+    if (matched === undefined || !(options.stateAnchorEnabledOverride ?? matched.profile.stateAnchor)) return decision
 
     const { route, profile } = matched
     const state = stateFor(payload?.agent, route.sessionId)
@@ -478,7 +480,7 @@ export function installOpenModelStateAnchor(
     const decision = await next()
     if (disposed || !isEnabled(options.enabled)) return decision
     const matched = matchOpenModelScope(exec?.agent)
-    if (matched === undefined || !matched.profile.stateAnchor) return decision
+    if (matched === undefined || !(options.stateAnchorEnabledOverride ?? matched.profile.stateAnchor)) return decision
 
     const state = stateFor(exec?.agent, matched.route.sessionId)
     if (state === undefined) return decision

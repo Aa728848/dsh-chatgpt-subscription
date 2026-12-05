@@ -6,8 +6,8 @@
  * 采用「共享物理架构积木 + 模型手术刀级专属补丁」两层设计：
  *
  * 1. **静态尾部纪律段**（`discipline.ts`）：按模型家族追加在系统提示词末尾，0% 破前缀缓存；
- * 2. **零改前缀尾部状态锚**（`state-anchor.ts`）：按架构阵营（混合线性/块稀疏/短窗 SWA）
- *    在步频、水位或连败节点于尾部追加紧凑状态锚，DONE-WHEN 契约使用独立预算；
+ * 2. **实验状态锚**（`state-anchor.ts`）：实现保留供显式实验，生产画像默认全部关闭，
+ *    因此总成默认不安装状态锚监听器；
  * 3. **入库前观测头 + Kimi 只读空转提醒 + ESC ANSI 清洗 + 非受控失控提醒**（`observation-guard.ts`）；
  * 4. **按模型精准门控的无损双信号推理坍塌守卫**（复用 `reasoning-collapse-guard`）。
  *
@@ -138,7 +138,7 @@ export interface OpenModelsOptimizationOptions {
   readonly skipCollapseGuard?: boolean
   /** 可选推理坍塌守卫微调项。 */
   readonly collapseGuardOptions?: Omit<GuardOptions, 'matchRequest'>
-  /** 可选状态锚微调项（测试用）。 */
+  /** 可选状态锚实验配置；只有显式启用或画像启用时才安装监听器。 */
   readonly stateAnchorOptions?: Omit<OpenModelStateAnchorOptions, 'enabled'>
   /** 可选观测头最小字符阈值（测试用）。 */
   readonly observationMinChars?: number
@@ -191,11 +191,15 @@ export function installOpenModelsOptimizations(
   const disposers: Array<() => void> = []
 
   disposers.push(installOpenModelDiscipline(ctx, { enabled }))
-  disposers.push(installOpenModelStateAnchor(ctx, {
-    ...options.stateAnchorOptions,
-    ...(options.estimateContextTokens === undefined ? {} : { estimateContextTokens: options.estimateContextTokens }),
-    enabled,
-  }))
+  const stateAnchorEnabled = options.stateAnchorOptions?.stateAnchorEnabledOverride
+    ?? Object.values(OPEN_MODEL_PROFILES).some(profile => profile.stateAnchor)
+  if (stateAnchorEnabled) {
+    disposers.push(installOpenModelStateAnchor(ctx, {
+      ...options.stateAnchorOptions,
+      ...(options.estimateContextTokens === undefined ? {} : { estimateContextTokens: options.estimateContextTokens }),
+      enabled,
+    }))
+  }
   disposers.push(installOpenModelObservationGuard(ctx, {
     enabled,
     ...(options.runawayEnabled === undefined ? {} : { runawayEnabled: options.runawayEnabled }),

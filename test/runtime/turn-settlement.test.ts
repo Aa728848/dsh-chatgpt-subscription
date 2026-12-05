@@ -138,7 +138,7 @@ describe('#164 结构化收尾观测', () => {
     h.dispose()
   })
 
-  it('软门禁覆盖启用状态锚的开源模型，Kimi 与闭源模型保持旁路', async () => {
+  it('软门禁仅覆盖 DeepSeek V4.1 Flash，开源模型与闭源模型保持旁路', async () => {
     const settle = async (route: { provider: string; model: string }) => {
       const h = setup({ completionCheck: () => true }, route)
       h.emit('user/message', createUserMessage({
@@ -151,8 +151,7 @@ describe('#164 结构化收尾观测', () => {
     }
 
     const open = await settle({ provider: 'opendesign', model: 'glm-5' })
-    expect(open.agent.steer).toHaveBeenCalledTimes(1)
-    expect((open.agent.steer.mock.calls[0]![0] as { content: Array<{ text: string }> }).content[0]!.text).toContain('[Turn Delivery Gate]')
+    expect(open.agent.steer).not.toHaveBeenCalled()
     open.dispose()
 
     const kimi = await settle({ provider: 'kimi-code', model: 'k3.1-pro' })

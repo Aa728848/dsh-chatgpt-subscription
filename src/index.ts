@@ -1122,8 +1122,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: timeline cache guard')
 
-  // 两套状态锚共享一个目标摘要服务：只在主对话请求成功后，用同一路由与原前缀
-  // 异步压缩 GOAL；摘要未就绪或校验失败时继续使用确定性结果。
+  // DeepSeek V4.1 Flash 状态锚使用主对话同一路由与原前缀异步压缩 GOAL；
+  // 摘要未就绪或校验失败时继续使用确定性结果。开源模型状态锚默认关闭。
   const goalSummary = installGoalSummary(ctx)
   ctx.effect(() => () => goalSummary.dispose(), 'dsh-chatgpt-subscription: goal summary')
 
@@ -1166,7 +1166,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       enabled: openModelsEnabled,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
-      stateAnchorOptions: { goalSummary },
     })
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: open-models runtime optimizations')

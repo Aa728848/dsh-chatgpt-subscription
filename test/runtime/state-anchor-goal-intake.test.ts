@@ -259,7 +259,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
 
   it('开源模型：继续、目标续跑与子代理汇报都不会顶掉原目标', async () => {
     const host = createHost()
-    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+    installOpenModelStateAnchor(host.ctx, { stateAnchorEnabledOverride: true, stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
     const agent = agentOf('opendesign', 'glm-5', 'open-goal')
     const goal = 'GOAL: 把 auth.ts 的解析器边界问题修好并补测试'
 
@@ -276,7 +276,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
 
   it('开源模型保留最近三个目标回合并把更早目标合并到 EARLIER', async () => {
     const host = createHost()
-    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+    installOpenModelStateAnchor(host.ctx, { stateAnchorEnabledOverride: true, stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
     const agent = agentOf('opendesign', 'glm-5', 'open-goal-history')
 
     await anchorLines(host, agent, 1, [user('First goal')])
@@ -323,7 +323,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(anchored.anchor).not.toMatch(/deliver|finish/i)
   })
 
-  it('启用共享状态锚的开源模型族都经过 GOAL 修复与 EARLIER 规则', async () => {
+  it('开源模型默认关闭状态锚；显式实验启用时保留 GOAL 修复与 EARLIER 规则', async () => {
     const routes = [
       ['opendesign', 'glm-5'],
       ['glm-coding-plan', 'GLM-5.2'],
@@ -344,11 +344,10 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       ['longcat', 'longcat-2.0'],
       ['ollama', 'gpt-oss'],
     ] as const
-    const covered = new Set(routes.map(([provider, model]) => matchOpenModelProfile(model, provider)?.family))
-    const enabled = Object.entries(OPEN_MODEL_PROFILES).filter(([, profile]) => profile.stateAnchor).map(([family]) => family)
-    expect([...covered].sort()).toEqual(enabled.sort())
+    expect(Object.values(OPEN_MODEL_PROFILES).every(profile => profile.stateAnchor === false)).toBe(true)
+    expect(routes.every(([provider, model]) => matchOpenModelProfile(model, provider) !== undefined)).toBe(true)
     const host = createHost()
-    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+    installOpenModelStateAnchor(host.ctx, { stateAnchorEnabledOverride: true, stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
 
     for (const [provider, model] of routes) {
       const agent = agentOf(provider, model, `open-${provider}-${model}`, [
@@ -390,6 +389,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0, goalSummary,
     })
     installOpenModelStateAnchor(host.ctx, {
+      stateAnchorEnabledOverride: true,
       stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0, goalSummary,
     })
     const raw = '1. 修复 Qoder 注册恢复。\n2. 补齐测试并运行验证。'
@@ -406,7 +406,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
 
   it('没有目标时不做周期注入', async () => {
     const host = createHost()
-    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, estimateContextTokens: () => 0 })
+    installOpenModelStateAnchor(host.ctx, { stateAnchorEnabledOverride: true, stepIntervalOverride: 1, estimateContextTokens: () => 0 })
     const agent = agentOf('kimi-code', 'k3.1-pro', 'open-empty')
     const lines = await anchorLines(host, agent, 1, [{ role: 'user', content: text('tick'), source: { kind: 'schedule' } }], 3)
     expect(lines.anchor).toBe('')
