@@ -52,7 +52,10 @@ function makeStatus(overrides: Partial<CodeartsStatusDto> = {}): CodeartsStatusD
     authenticated: true,
     poolInstalled: true,
     storagePath: 'test-store',
-    models: [model('model-a', { enabled: true }), model('model-b')],
+    models: [
+      model('GLM-5.2', { name: 'GLM-5.2', enabled: true }),
+      model('deepseek-v4.1-flash', { name: 'DeepSeek V4.1 Flash' }),
+    ],
     enabledModelIds: null,
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
@@ -132,10 +135,18 @@ async function render(): Promise<void> {
 }
 
 describe('CodeArts settings UI', () => {
-  it('renders the shared account pool and model checklist without a second sign-in section', async () => {
+  it('renders the shared account pool and vendor-grouped model selector without a second sign-in section', async () => {
     await render()
     expect(container.querySelectorAll('.dsha-account-card')).toHaveLength(1)
-    expect(container.querySelectorAll('.dsh-mcl-option')).toHaveLength(2)
+    expect(container.querySelector('.dsh-mcl-is-split')).not.toBeNull()
+    expect(container.querySelector('.dsh-mcl-search')).not.toBeNull()
+    expect(container.querySelector('[data-vendor="zai"]')).not.toBeNull()
+    expect(container.querySelector('[data-vendor="deepseek"]')).not.toBeNull()
+    // The split view opens on the first vendor, matching the shared selector.
+    expect(container.querySelectorAll('.dsh-mcl-option')).toHaveLength(1)
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-vendor="deepseek"]')!.click() })
+    expect(container.querySelectorAll('.dsh-mcl-option')).toHaveLength(1)
+    expect(container.querySelector('.dsh-mcl-option')?.getAttribute('title')).toBe('deepseek-v4.1-flash')
     expect(container.querySelectorAll('.dsha-grouphead button')).toHaveLength(2)
     const headings = [...container.querySelectorAll('h3')].map((heading) => heading.textContent ?? '')
     expect(headings.filter((heading) => heading.includes('账号管理'))).toHaveLength(1)
@@ -165,18 +176,35 @@ describe('CodeArts settings UI', () => {
     expect(container.querySelectorAll('.dsha-grouphead button')).toHaveLength(2)
   })
 
-  it('toggles a model through the settings route and keeps the shared checklist in sync', async () => {
+  it('toggles a model through the settings route and keeps the grouped selector in sync', async () => {
     await render()
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-vendor="deepseek"]')!.click() })
     const option = [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-option')]
-      .find((button) => button.getAttribute('title') === 'model-b')!
+      .find((button) => button.getAttribute('title') === 'deepseek-v4.1-flash')!
     await act(async () => option.click())
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)) })
     const call = calls.find((entry) => entry.url.endsWith('/settings'))
     expect(call?.method).toBe('POST')
-    expect(call?.body).toEqual({ enabledModelIds: ['model-a', 'model-b'] })
+    expect(call?.body).toEqual({ enabledModelIds: ['GLM-5.2', 'deepseek-v4.1-flash'] })
     const updated = [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-option')]
-      .find((button) => button.getAttribute('title') === 'model-b')!
+      .find((button) => button.getAttribute('title') === 'deepseek-v4.1-flash')!
     expect(updated.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('batch-toggles the models of one vendor from the grouped selector', async () => {
+    await render()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-vendor="deepseek"]')!.click()
+    })
+    const paneActions = () => [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-pane-head .dsh-mcl-action')]
+    await act(async () => { paneActions().find((button) => button.textContent === '全选')!.click() })
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)) })
+    expect(calls.filter((entry) => entry.url.endsWith('/settings')).at(-1)?.body)
+      .toEqual({ enabledModelIds: ['GLM-5.2', 'deepseek-v4.1-flash'] })
+    await act(async () => { paneActions().find((button) => button.textContent === '全不选')!.click() })
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)) })
+    expect(calls.filter((entry) => entry.url.endsWith('/settings')).at(-1)?.body)
+      .toEqual({ enabledModelIds: ['GLM-5.2'] })
   })
 
   it('maps the active account quota to remaining percentage and hides unknown windows', () => {

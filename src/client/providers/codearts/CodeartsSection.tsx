@@ -21,7 +21,7 @@ export function CodeartsSection({ onModelChange }: CodeartsSectionProps = {}): R
   const { accounts, models, contextModels, overrideCount, login, authenticated, poolLabels } = derived
   const {
     login: startLogin, cancelLogin, setCallbackUrl, submitCallback, accountAction, setStrategy,
-    toggleModel, setAllModels, saveContextWindow, resetContextWindow, resetAllContextWindows,
+    toggleModel, setAllModels, setModelGroup, saveContextWindow, resetContextWindow, resetAllContextWindows,
     updateContextDraft, refreshQuota, refreshCatalog, testConnection,
   } = actions
 
@@ -137,6 +137,8 @@ export function CodeartsSection({ onModelChange }: CodeartsSectionProps = {}): R
             busy={busy !== null}
             onToggle={toggleModel}
             onToggleAll={setAllModels}
+            onToggleGroup={setModelGroup}
+            groupByVendor
             labels={{ selectAll: t.selectAll, clearAll: t.unselectAll, countTemplate: t.modelChecklistCount, list: t.modelsSection }}
           />}
     </section>

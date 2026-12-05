@@ -39,7 +39,16 @@ export async function fetchSignedCodearts(
     secretAccessKey: credentials.secretAccessKey,
     securityToken: credentials.securityToken,
   }, options.now ?? new Date())
-  return (options.fetchFn ?? fetch)(request, options.signal === undefined ? undefined : { signal: options.signal })
+  // DSH's fetch wrapper normalizes a URL string; passing a Request object makes
+  // it stringify to "[object Request]" and fail URL parsing. Keep the signed
+  // headers and body, but hand the wrapper the exact (url, init) pair it expects.
+  const init: RequestInit = {
+    method: options.method ?? 'GET',
+    headers: Object.fromEntries(request.headers.entries()),
+    ...(bodyBytes.length === 0 ? {} : { body: bodyBytes }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  }
+  return (options.fetchFn ?? fetch)(url, init)
 }
 
 export async function fetchSignedCodeartsJson(

@@ -58,13 +58,17 @@ describe('CodeArts adapter integration', () => {
   it('lists the fallback catalog while signed in and streams a signed request', async () => {
     const { pool, settings } = await setup()
     let sent: Request | undefined
+    let sentInput: RequestInfo | URL | undefined
+    let sentInit: RequestInit | undefined
     const SSE = [
       'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }] }),
       'data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 12, completion_tokens: 2 } }),
       'data: [DONE]', '',
     ].join('\n\n')
-    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
-      sent = input instanceof Request ? input : new Request(input)
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      sentInput = input
+      sentInit = init
+      sent = new Request(input, init)
       return new Response(SSE, { status: 200, headers: { 'content-type': 'text/event-stream' } })
     }) as typeof fetch
     const adapter = new CodeartsAdapter(pool, settings, new CodeartsCatalogManager(), { fetchFn })
@@ -72,6 +76,10 @@ describe('CodeArts adapter integration', () => {
     const chunks: StreamChunk[] = []
     for await (const chunk of adapter.stream(requestOptions({ sessionId: 'session-1', maxTokens: 1024 }))) chunks.push(chunk)
     expect(sent).toBeDefined()
+    // The DSH fetch wrapper gets a URL and init object, never a Request object.
+    expect(sentInput).not.toBeInstanceOf(Request)
+    expect(typeof sentInput === 'string' || sentInput instanceof URL).toBe(true)
+    expect(sentInit).toBeDefined()
     expect(sent!.headers.get('authorization')).toMatch(/^SDK-HMAC-SHA256 Access=AKID,/)
     expect(sent!.headers.get('chat-id')).toMatch(/^[0-9a-f]{32}$/)
     expect(sent!.headers.get('session-id')).toMatch(/^[0-9a-f]{32}$/)

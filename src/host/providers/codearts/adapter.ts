@@ -112,7 +112,8 @@ export class CodeartsAdapter extends LlmAdapter {
       accountId = effective.account.id
       tried.add(accountId)
       const body = Buffer.from(JSON.stringify(built.body))
-      const request = new Request(codeartsChatUrl(), {
+      const url = codeartsChatUrl()
+      const request = new Request(url, {
         method: 'POST',
         headers: {
           accept: 'text/event-stream', 'content-type': 'application/json',
@@ -128,7 +129,14 @@ export class CodeartsAdapter extends LlmAdapter {
       request.headers.set('Chat-Id', built.chatId)
       request.headers.set('Session-Id', built.sessionId)
       try {
-        response = await fetchFn(request, { signal })
+        // Same wrapper compatibility as fetchSignedCodearts: signed headers,
+        // plain URL/init, never a Request object.
+        response = await fetchFn(url, {
+          method: 'POST',
+          headers: Object.fromEntries(request.headers.entries()),
+          body,
+          signal,
+        })
       } catch (error) {
         if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
         throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })

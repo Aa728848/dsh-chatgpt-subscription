@@ -11,6 +11,7 @@ import type {
 import type { AccountPoolLabels } from '../../common/AccountPoolSection.tsx'
 import { contextDraftsFor } from '../../common/ContextWindowEditor.tsx'
 import { formatCapacity, parsePositiveCapacity } from '../../common/format.ts'
+import { nextGroupSelection } from '../../common/model-vendors.ts'
 import { get, messageOf, post } from './api.ts'
 import { zh } from './locales.ts'
 
@@ -87,6 +88,7 @@ export interface CodeartsSectionView {
     setStrategy(strategy: AccountRotationStrategy): Promise<void>
     toggleModel(modelId: string, enabled: boolean): void
     setAllModels(enabled: boolean): void
+    setModelGroup(ids: string[], enabled: boolean): void
     saveContextWindow(modelId: string): Promise<void>
     resetContextWindow(modelId: string): Promise<void>
     resetAllContextWindows(): Promise<void>
@@ -252,6 +254,12 @@ export function useCodeartsSection({ onModelChange }: CodeartsSectionProps = {})
     void applyEnabledModels(enabled ? status.models.map((model) => model.id) : [])
   }
 
+  const setModelGroup = (ids: string[], enabled: boolean): void => {
+    if (status === null || ids.length === 0) return
+    const current = status.models.filter((model) => model.enabled).map((model) => model.id)
+    void applyEnabledModels(nextGroupSelection(current, ids, enabled))
+  }
+
   const saveContextWindow = async (modelId: string): Promise<void> => {
     const raw = contextDrafts[modelId] ?? ''
     const parsed = parsePositiveCapacity(raw)
@@ -337,7 +345,7 @@ export function useCodeartsSection({ onModelChange }: CodeartsSectionProps = {})
     },
     actions: {
       login, cancelLogin, setCallbackUrl, submitCallback, accountAction, setStrategy,
-      toggleModel, setAllModels, saveContextWindow, resetContextWindow, resetAllContextWindows,
+      toggleModel, setAllModels, setModelGroup, saveContextWindow, resetContextWindow, resetAllContextWindows,
       updateContextDraft: (modelId: string, draft: string) => {
         setContextDrafts((previous) => ({ ...previous, [modelId]: draft }))
       },
