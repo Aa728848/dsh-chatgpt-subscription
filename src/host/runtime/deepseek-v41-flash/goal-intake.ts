@@ -10,6 +10,8 @@
 
 /** 目标摘要最大字符数，保持锚点紧凑（工程预算，非模型硬上限）。 */
 const MAX_GOAL_CHARS = 120
+/** 完成条件本身超过常规预算时，最多放宽到该长度；普通目标仍保持 120 字符。 */
+const MAX_REQUIRED_GOAL_CHARS = 160
 /** 保留的目标回合数，兼顾连续任务与旧任务消退。 */
 export const MAX_GOAL_TURNS = 3
 /** 纯接续短句归一化后的最大长度；更长的消息一律视为带实际要求。 */
@@ -27,6 +29,23 @@ const CONTINUATION_UPDATE = /^(?:继续|繼續|接着|接著|continue(?:\s|$)|ca
 const CONSTRAINT_UPDATE = /^(?:不要|別|别|请勿|請勿|禁止|严禁|嚴禁|不得|无需|無需|不用|避免|未完成|未通过|未通過|do\s+not\b|don't\b|never\b|avoid\b|without\b|unless\b|until\b)/i
 /** 带明确重定向动作的消息是新任务，不是对当前任务的单纯约束。 */
 const CONSTRAINT_REDIRECT = /(?:\bswitch\b|\binstead\b|\brefactor\b|\bmigrate\b|改用|切换|換成|换成|改为|改為|重构|重構|迁移|遷移)/i
+
+/** Markdown 行内/引用链接：只保留可读标签，URL 不进入状态锚。 */
+const MARKDOWN_LINK = /!?\[([^\]]*)\]\((?:\\.|[^\\)])*\)|!?\[([^\]]+)\]\[[^\]]*\]/g
+/** 尖括号自动链接与裸 URL：整体删除，避免链接挤占目标预算。 */
+const ANGLED_URL = /<https?:\/\/[^>]*>/gi
+const BARE_URL = /\b(?:https?:\/\/|www\.)[^\s<>()\[\]{}"'，。；！？、]+/gi
+/** 常见编号事项边界：阿拉伯数字、括号编号与中文序号。 */
+const NUMBERED_ITEM_BOUNDARY = /(^|\s)((?:（\d{1,3}）|\(\d{1,3}\)|\d{1,3}[.)、）]|[一二三四五六七八九十]+[、.]))/g
+const NUMBERED_ITEM_START = /^(?:（\d{1,3}）|\(\d{1,3}\)|\d{1,3}[.)、）]|[一二三四五六七八九十]+[、.])\s*/
+/** 用户明确写出的完成/禁止提前交付条件；命中后在预算内优先保留。 */
+const COMPLETION_CONDITION = /(?:必须|务必|不得|禁止|未完成|完成(?:标准|条件)|验收(?:标准|条件)?|交付条件|完全完成|全部完成|直到|(?:才能|才可|方可|后才能|之后才能).{0,24}(?:交付|完成|收尾|结束|停下)|(?:交付|完成|收尾|结束|停下).{0,12}(?:才能|才可|方可)|不要.{0,24}(?:停下|交付|结束)|acceptance|completion\s+criteri|deliver(?:y)?\s+(?:criteria|condition)|\bmust\b|\buntil\b|do\s+not\s+(?:stop|deliver|finish)|don't\s+(?:stop|deliver|finish)|only\s+(?:deliver|finish|stop)\b|нельзя|не\s+останавливайся|до\s+тех\s+пор|критери)/i
+
+interface GoalClause {
+  readonly text: string
+  readonly completion: boolean
+  readonly itemStart: boolean
+}
 
 /**
  * 只表示“接着做”的词。消息归一化后能被这些词完整拼出时，不替换原目标。
@@ -83,26 +102,196 @@ function stripReminders(raw: string): string {
   return (at < 0 ? raw : raw.slice(0, at)).trim()
 }
 
+/** 去掉链接目标但保留链接文字；裸 URL 对状态锚没有可执行信息，直接删除。 */
+function normalizeGoalText(raw: string): string {
+  return stripReminders(raw)
+    .replace(MARKDOWN_LINK, (_match, inlineLabel: string | undefined, referenceLabel: string | undefined) => inlineLabel ?? referenceLabel ?? '')
+    .replace(ANGLED_URL, '')
+    .replace(BARE_URL, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 按编号事项与句界切分，保留原顺序供后续按优先级挑选。 */
+function splitGoalClauses(text: string): GoalClause[] {
+  const clauses: GoalClause[] = []
+  const items = text.replace(NUMBERED_ITEM_BOUNDARY, '$1\n$2').split('\n')
+  for (const item of items) {
+    const trimmedItem = item.trim()
+    if (trimmedItem.length === 0) continue
+    // 英文句号只在后接新句时切分，避免拆开文件名、版本号与小数。
+    const sentences = trimmedItem.replace(/\.(?=\s+[A-Z0-9"“‘\[])/g, '.\u0000').split('\u0000')
+    const rawParts = sentences.flatMap(sentence => sentence.match(/[^。！？；!?;]+[。！？；!?;]?/g) ?? [])
+    const parts: string[] = []
+    let completionGroup = ''
+    for (const rawPart of rawParts) {
+      const part = rawPart.replace(/\s+/g, ' ').trim()
+      if (part.length === 0) continue
+      if (completionGroup.length > 0) {
+        // “完成标准：A；B；C”必须整组保留，不能只留下标签。
+        completionGroup += ` ${part}`
+        if (/[。！？.!?]$/.test(part)) {
+          parts.push(completionGroup)
+          completionGroup = ''
+        }
+        continue
+      }
+      if (COMPLETION_CONDITION.test(part) && /[:：]\s*$/.test(part)) {
+        completionGroup = part
+        continue
+      }
+      parts.push(part)
+    }
+    if (completionGroup.length > 0) parts.push(completionGroup)
+    let first = true
+    for (const part of parts) {
+      const clause = part.replace(/\s+/g, ' ').trim()
+      if (clause.length === 0) continue
+      clauses.push({
+        text: clause,
+        completion: COMPLETION_CONDITION.test(clause),
+        itemStart: first && NUMBERED_ITEM_START.test(trimmedItem),
+      })
+      first = false
+    }
+  }
+  return clauses
+}
+
+function joinGoalClauses(clauses: readonly GoalClause[], indices: readonly number[]): string {
+  return indices
+    .slice()
+    .sort((left, right) => left - right)
+    .map(index => clauses[index]!.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 按 UTF-16 长度截断但不落在代理对中间。 */
+function truncateGoalText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  let end = Math.max(0, maxChars - 3)
+  while (end > 0 && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1
+  return text.slice(0, end).trimEnd() + '...'
+}
+
+function compactGoalText(raw: string, includeCompletion: boolean): string {
+  const stripped = normalizeGoalText(raw)
+  if (includeCompletion && stripped.length <= MAX_GOAL_CHARS) return stripped
+
+  const clauses = splitGoalClauses(stripped)
+  if (clauses.length === 0) return ''
+  const eligible = clauses.flatMap((clause, index) => includeCompletion || !clause.completion ? [index] : [])
+  if (eligible.length === 0) return ''
+  if (!includeCompletion && eligible.length === clauses.length && stripped.length <= MAX_GOAL_CHARS) return stripped
+  const required = includeCompletion ? eligible.filter(index => clauses[index]!.completion) : []
+  const requiredLength = joinGoalClauses(clauses, required).length
+  const budget = Math.min(MAX_REQUIRED_GOAL_CHARS, Math.max(MAX_GOAL_CHARS, requiredLength))
+
+  const selected: number[] = []
+  const add = (candidates: readonly number[]): void => {
+    for (const index of candidates) {
+      if (selected.includes(index)) continue
+      const next = joinGoalClauses(clauses, [...selected, index])
+      if (next.length <= budget) selected.push(index)
+    }
+  }
+  const indexes = (pick: (clause: GoalClause) => boolean): number[] => clauses.flatMap((clause, index) => pick(clause) ? [index] : [])
+
+  add(required)
+  add(eligible.filter(index => clauses[index]!.itemStart))
+  add(eligible)
+
+  let result = joinGoalClauses(clauses, selected)
+  if (result.length === 0) {
+    // 没有识别到条件时不能用“空目标”冒充摘要；只有整条输入都是条件时才交给 DONE-WHEN。
+    result = includeCompletion || !clauses.some(clause => clause.completion)
+      ? truncateGoalText(clauses[required[0] ?? 0]?.text ?? stripped, budget)
+      : ''
+  }
+  else if (selected.length < eligible.length && result.length + 3 <= budget) result += '...'
+  return result
+}
+
 /** 把原始用户目标清洗成紧凑的一行摘要，去除附带 reminder。 */
 export function compactGoalSummary(raw: string): string {
-  const stripped = stripReminders(raw).replace(/\s+/g, ' ').trim()
-  if (stripped.length <= MAX_GOAL_CHARS) return stripped
-  return stripped.slice(0, MAX_GOAL_CHARS - 3).trimEnd() + '...'
+  return compactGoalText(raw, true)
+}
+
+/** 任务目标本身；已识别的完成条件由 {@link completionConditions} 独立保存。 */
+export function compactGoalObjective(raw: string): string {
+  return compactGoalText(raw, false)
+}
+
+/** 逐条保留任务里明确写出的完成/禁止提前交付条件，不做长度截断。 */
+export function completionConditions(raw: string): string[] {
+  const seen = new Set<string>()
+  const conditions: string[] = []
+  for (const clause of splitGoalClauses(normalizeGoalText(raw))) {
+    if (!clause.completion || seen.has(clause.text)) continue
+    seen.add(clause.text)
+    conditions.push(clause.text)
+  }
+  return conditions
 }
 
 /** 合并用户补充时保留原目标开头和最新消息，避免总长度截断把新约束吃掉。 */
-export function mergeGoalUpdate(current: string, update: string): string {
-  if (current.length === 0) return compactGoalSummary(update)
-  const compactedUpdate = compactGoalSummary(update)
+function mergeGoalText(current: string, update: string, includeCompletion: boolean): string {
+  if (current.length === 0) return compactGoalText(update, includeCompletion)
+  const compactedUpdate = compactGoalText(update, includeCompletion)
   if (compactedUpdate.length === 0) return current
-  const combined = compactGoalSummary(`${current} | ${compactedUpdate}`)
-  if (combined.endsWith(compactedUpdate)) return combined
 
-  const suffix = ` | ${compactedUpdate}`
-  const prefixBudget = combined.length - suffix.length
-  if (prefixBudget < 4) return compactedUpdate
-  const prefix = current.slice(0, prefixBudget - 3).trimEnd()
-  return prefix.length > 0 ? `${prefix}...${suffix}` : compactedUpdate
+  // 最新补充必须完整保留；剩余预算再按“完成条件 → 原目标开头 → 原顺序”挑选。
+  const currentClauses = splitGoalClauses(normalizeGoalText(current))
+  const updateClauses = splitGoalClauses(normalizeGoalText(compactedUpdate))
+  const updatePart = joinGoalClauses(updateClauses, updateClauses.map((_clause, index) => index))
+  if (updatePart.length === 0) return current
+  const requiredCurrent = currentClauses.filter((clause, index) => clause.completion || index === 0)
+  const requiredLength = updatePart.length + (requiredCurrent.length === 0 ? 0 : 3 + joinGoalClauses(
+    currentClauses,
+    currentClauses.flatMap((clause, index) => requiredCurrent.includes(clause) ? [index] : []),
+  ).length)
+  const budget = Math.min(MAX_REQUIRED_GOAL_CHARS, Math.max(MAX_GOAL_CHARS, requiredLength))
+  const selected: number[] = []
+  const add = (candidates: readonly number[]): void => {
+    for (const index of candidates) {
+      if (selected.includes(index)) continue
+      const next = joinGoalClauses(currentClauses, [...selected, index])
+      if (updatePart.length + 3 + next.length <= budget) selected.push(index)
+    }
+  }
+  const indexes = (pick: (clause: GoalClause, index: number) => boolean): number[] => currentClauses.flatMap((clause, index) => pick(clause, index) ? [index] : [])
+  add(indexes(clause => clause.completion))
+  add(indexes((_clause, index) => index === 0))
+  add(indexes(clause => clause.itemStart))
+  add(indexes(() => true))
+
+  let currentPart = joinGoalClauses(currentClauses, selected)
+  const separator = currentPart.length === 0 ? '' : ' | '
+  const omitted = selected.length < currentClauses.length
+  if (omitted && !currentPart.endsWith('...') && updatePart.length + separator.length + currentPart.length + 3 <= budget) currentPart += '...'
+  return `${currentPart}${separator}${updatePart}`
+}
+
+export function mergeGoalUpdate(current: string, update: string): string {
+  return mergeGoalText(current, update, true)
+}
+
+/** 合并目标正文；完成条件由调用方单独去重追加。 */
+export function mergeGoalObjective(current: string, update: string): string {
+  return mergeGoalText(current, update, false)
+}
+
+export function mergeCompletionConditions(current: readonly string[], update: readonly string[]): string[] {
+  const seen = new Set(current)
+  const merged = [...current]
+  for (const condition of update) {
+    if (seen.has(condition)) continue
+    seen.add(condition)
+    merged.push(condition)
+  }
+  return merged
 }
 
 /** 消息是否只表示“接着做”（“继续”“好的，继续”“ok go on”）。 */
@@ -197,14 +386,36 @@ export function isRealUserMessage(message: unknown): boolean {
 }
 
 /** 最近几个回合的目标，最新的在最后。 */
+export interface GoalTurn {
+  readonly turn: number
+  goal: string
+  merged: boolean
+  /** 任务明确写出的完成条件；与可变的 GOAL 正文分开保存。 */
+  conditions: string[]
+}
+
 export interface GoalLedger {
-  turns: Array<{ turn: number; goal: string; merged: boolean }>
+  turns: GoalTurn[]
   /** 宿主不提供回合号时，为每批新消息分配的负数回合号。 */
   syntheticTurn: number
 }
 
 export function createGoalLedger(): GoalLedger {
   return { turns: [], syntheticTurn: 0 }
+}
+
+function contractOf(text: string): { goal: string; conditions: string[] } {
+  const conditions = completionConditions(text)
+  // 规则没有识别出条件时保留完整摘要，避免“既不在 GOAL 也不在 DONE-WHEN”的信息丢失。
+  return { goal: conditions.length === 0 ? compactGoalSummary(text) : compactGoalObjective(text), conditions }
+}
+
+function sameConditions(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((condition, index) => condition === right[index])
+}
+
+function conditionsOf(turn: GoalTurn | undefined): string[] {
+  return Array.isArray(turn?.conditions) ? turn.conditions : []
 }
 
 /**
@@ -218,29 +429,40 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
   for (const intake of intakes) {
     const latest = ledger.turns[ledger.turns.length - 1]
     switch (intake.kind) {
-      case 'instruction':
+      case 'instruction': {
+        const contract = contractOf(intake.text)
         if (latest !== undefined && latest.turn === batchTurn) {
-          latest.goal = mergeGoalUpdate(latest.goal, intake.text)
+          latest.goal = mergeGoalObjective(latest.goal, intake.text)
+          latest.conditions = mergeCompletionConditions(conditionsOf(latest), contract.conditions)
           latest.merged = true
         } else {
-          ledger.turns.push({ turn: batchTurn, goal: compactGoalSummary(intake.text), merged: false })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
         }
         break
-      case 'reply':
+      }
+      case 'reply': {
+        const contract = contractOf(intake.text)
         if (latest !== undefined) {
-          latest.goal = mergeGoalUpdate(latest.goal, intake.text)
+          latest.goal = mergeGoalObjective(latest.goal, intake.text)
+          latest.conditions = mergeCompletionConditions(conditionsOf(latest), contract.conditions)
           latest.merged = true
         } else {
-          ledger.turns.push({ turn: batchTurn, goal: compactGoalSummary(intake.text), merged: false })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
         }
         break
+      }
       case 'agent':
         // 子代理汇报也是这种来源：只有还没有目标时（子代理收到任务说明）才采用。
-        if (latest === undefined) ledger.turns.push({ turn: batchTurn, goal: compactGoalSummary(intake.text), merged: false })
+        if (latest === undefined) {
+          const contract = contractOf(intake.text)
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
+        }
         break
       case 'objective': {
-        const goal = compactGoalSummary(intake.text)
-        if (latest?.goal !== goal) ledger.turns.push({ turn: batchTurn, goal, merged: false })
+        const contract = contractOf(intake.text)
+        if (latest?.goal !== contract.goal || !sameConditions(conditionsOf(latest), contract.conditions)) {
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions })
+        }
         break
       }
       case 'continue':
@@ -256,9 +478,19 @@ export function currentGoal(ledger: GoalLedger): string {
   return ledger.turns[ledger.turns.length - 1]?.goal ?? ''
 }
 
+/** 当前任务明确写出的完成条件；新回合会替换旧契约，同回合补充会去重追加。 */
+export function currentDoneWhen(ledger: GoalLedger): string[] {
+  return [...conditionsOf(ledger.turns[ledger.turns.length - 1])]
+}
+
+/** 目标正文与完成条件共同组成提醒计数键；任一变化都应重新计数。 */
+export function currentContractKey(ledger: GoalLedger): string {
+  return [currentGoal(ledger), ...currentDoneWhen(ledger)].join('\n')
+}
+
 /** 更早回合的目标，仅作参考。 */
 export function earlierGoals(ledger: GoalLedger): string {
-  return ledger.turns.slice(0, -1).reduce((goal, entry) => mergeGoalUpdate(goal, entry.goal), '')
+  return ledger.turns.slice(0, -1).reduce((goal, entry) => mergeGoalObjective(goal, entry.goal), '')
 }
 
 /** 中途接管会话时，从历史事件里找回最近一个可作目标的消息。 */
@@ -268,7 +500,7 @@ export function recoverGoalFromEvents(
   turn: number | undefined,
   options: { readonly allowAgent?: boolean } = {},
 ): void {
-  const updates: string[] = []
+  const updates: Array<{ text: string; conditions: string[] }> = []
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i]
     if (event?.type !== 'user/message' || !isRecord(event.data)) continue
@@ -280,13 +512,18 @@ export function recoverGoalFromEvents(
       : { role: 'user', content: data['content'] ?? data['text'], ...eventSource }
     const intake = classifyGoalIntake(message)
     if (intake.kind === 'reply') {
-      updates.unshift(intake.text)
+      updates.unshift({ text: intake.text, conditions: completionConditions(intake.text) })
       continue
     }
     if (intake.kind === 'instruction' || intake.kind === 'objective' || (intake.kind === 'agent' && options.allowAgent === true)) {
-      let goal = compactGoalSummary(intake.text)
-      for (const update of updates) goal = mergeGoalUpdate(goal, update)
-      ledger.turns = [{ turn: turn ?? 0, goal, merged: updates.length > 0 }]
+      const contract = contractOf(intake.text)
+      let goal = contract.goal
+      let conditions = contract.conditions
+      for (const update of updates) {
+        goal = mergeGoalObjective(goal, update.text)
+        conditions = mergeCompletionConditions(conditions, update.conditions)
+      }
+      ledger.turns = [{ turn: turn ?? 0, goal, merged: updates.length > 0, conditions }]
       return
     }
   }

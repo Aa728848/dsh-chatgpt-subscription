@@ -87,6 +87,48 @@ describe('#164 结构化收尾观测', () => {
     h.dispose()
   })
 
+  it('完成待办后仍按任务契约软门禁，契约变化会重置三次上限', async () => {
+    const disabled = setup()
+    disabled.emit('user/message', createUserMessage({
+      content: [{ type: 'text', text: '修复登录；必须跑通且完善才能交付。' }],
+      source: { kind: 'user' },
+    }))
+    disabled.final(1)
+    await disabled.flush()
+    expect(disabled.agent.steer).not.toHaveBeenCalled()
+    disabled.dispose()
+
+    const h = setup({ completionCheck: () => true })
+    h.emit('user/message', createUserMessage({
+      content: [{ type: 'text', text: '修复登录；必须跑通且完善才能交付。' }],
+      source: { kind: 'user' },
+    }))
+    h.emit('todo/write', { todos: [{ content: 'fix login', status: 'completed' }] })
+    h.emit('tool/call', { turn: 1, step: 1, callId: 'verify-1', name: 'bash', arguments: '{}' })
+    h.final(1)
+    await h.flush()
+    expect(h.agent.steer).toHaveBeenCalledTimes(1)
+    const notice = h.agent.steer.mock.calls[0]![0] as { content: Array<{ text: string }> }
+    expect(notice.content[0]!.text).toContain('[Turn Delivery Gate]')
+    expect(notice.content[0]!.text).toContain('DONE-WHEN (task-stated):')
+    expect(notice.content[0]!.text).toContain('必须跑通且完善才能交付。')
+
+    for (let turn = 2; turn <= 4; turn += 1) h.final(turn)
+    await h.flush()
+    expect(h.agent.steer).toHaveBeenCalledTimes(3)
+
+    h.emit('user/message', createUserMessage({
+      content: [{ type: 'text', text: '继续；未完成不得中途停下交付。' }],
+      source: { kind: 'user' },
+    }))
+    h.final(5)
+    await h.flush()
+    expect(h.agent.steer).toHaveBeenCalledTimes(4)
+    const updated = h.agent.steer.mock.calls[3]![0] as { content: Array<{ text: string }> }
+    expect(updated.content[0]!.text).toContain('未完成不得中途停下交付。')
+    h.dispose()
+  })
+
   it('跨 delta 移除阻塞行并阻止干预，围栏与普通文本不受影响', async () => {
     const { readScopeRoute, isDeepSeekV41Flash } = await import('../../src/host/runtime/deepseek-v41-flash/match.ts')
     const h = setup({ completionCheck: () => true, markersEnabled: () => true })

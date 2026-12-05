@@ -22,6 +22,7 @@ import {
   absorbGoalMessages,
   createGoalLedger,
   currentGoal,
+  currentDoneWhen,
   earlierGoals,
   messageText,
   recoverGoalFromEvents,
@@ -188,6 +189,7 @@ export function renderOpenModelStateAnchorText(input: {
   readonly step: number
   readonly reason: 'periodic' | 'watermark' | 'consecutive-errors'
   readonly goal: string
+  readonly doneWhen?: readonly string[] | undefined
   readonly goalMerged?: boolean | undefined
   readonly earlierGoal?: string | undefined
   readonly tasks?: string | undefined
@@ -203,6 +205,7 @@ export function renderOpenModelStateAnchorText(input: {
     step: input.step,
     reason: input.reason,
     goal: input.goal,
+    doneWhen: input.doneWhen,
     earlierGoal: input.earlierGoal,
     tasks: input.tasks,
     activeFiles: input.activeFiles,
@@ -377,8 +380,9 @@ export function installOpenModelStateAnchor(
 
     if (trigger === undefined) return decision
     const goal = currentGoal(state.goals)
+    const doneWhen = currentDoneWhen(state.goals)
     // 周期锚只是重申；既无目标也无待办任务时没有可重申的内容。
-    if (trigger === 'periodic' && goal.length === 0 && state.taskLine.length === 0) return decision
+    if (trigger === 'periodic' && goal.length === 0 && doneWhen.length === 0 && state.taskLine.length === 0) return decision
 
     if (incoming.some(msg => isRecord(msg) && isRecord(msg['source']) && msg['source']['kind'] === OPEN_MODEL_ANCHOR_SOURCE_KIND)) {
       return decision
@@ -390,6 +394,7 @@ export function installOpenModelStateAnchor(
       step: state.stepsInTurn,
       reason: trigger,
       goal,
+      doneWhen,
       goalMerged: state.goals.turns[state.goals.turns.length - 1]?.merged === true,
       earlierGoal: earlierGoals(state.goals),
       tasks: state.taskLine,

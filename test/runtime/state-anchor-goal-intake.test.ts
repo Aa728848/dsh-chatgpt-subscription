@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   absorbGoalMessages,
   classifyGoalIntake,
+  compactGoalSummary,
+  completionConditions,
   createGoalLedger,
+  currentDoneWhen,
   currentGoal,
   isContinuationOnly,
   isRealUserMessage,
@@ -104,8 +107,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     absorbGoalMessages(ledger, [user('继续修求解器直到跑通')], 2)
     absorbGoalMessages(ledger, [user('不要吝惜 Token，未完成不得停下')], 3)
     expect(currentGoal(ledger)).toContain('修复求解器并补齐测试')
-    expect(currentGoal(ledger)).toContain('继续修求解器直到跑通')
-    expect(currentGoal(ledger)).toContain('未完成不得停下')
+    expect(currentDoneWhen(ledger)).toEqual(['继续修求解器直到跑通', '不要吝惜 Token，未完成不得停下'])
     expect(ledger.turns).toHaveLength(1)
 
     const recovered = createGoalLedger()
@@ -115,8 +117,54 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       { type: 'user/message', data: { content: text('不要吝惜 Token，未完成不得停下'), source: { kind: 'user' } } },
     ], 4)
     expect(currentGoal(recovered)).toContain('修复求解器并补齐测试')
-    expect(currentGoal(recovered)).toContain('继续修求解器直到跑通')
-    expect(currentGoal(recovered)).toContain('未完成不得停下')
+    expect(currentDoneWhen(recovered)).toEqual(['继续修求解器直到跑通', '不要吝惜 Token，未完成不得停下'])
+  })
+
+  it('#167：长 GOAL 去掉链接，并优先保留全部完成条件与每个编号事项开头', () => {
+    const raw = '继续完成任务：1.修复登录并补测试，可以参考 [项目A](https://github.com/owner/a) '
+      + '[项目B](https://github.com/owner/b) https://example.com/spec；必须跑通且完善才能交付。'
+      + '2.接入真实端点；必须完全完成才能交付。3.按计划完成；未完成不得中途停下交付。'
+    const summary = compactGoalSummary(raw)
+
+    expect(summary.length).toBeLessThanOrEqual(120)
+    expect(summary).not.toMatch(/https?:\/\/|www\./)
+    expect(summary).toContain('1.修复登录并补测试')
+    expect(summary).toContain('2.接入真实端点')
+    expect(summary).toContain('3.按计划完成')
+    expect(summary).toContain('必须跑通且完善才能交付')
+    expect(summary).toContain('必须完全完成才能交付')
+    expect(summary).toContain('未完成不得中途停下交付')
+    expect(compactGoalSummary('参考 [项目A](https://github.com/owner/a) 修复登录')).toBe('参考 项目A 修复登录')
+
+    const criteria = compactGoalSummary(`${'背景'.repeat(70)}。完成标准：测试全绿，文档齐全，必须跑通且完善才能交付。`)
+    expect(criteria).toContain('完成标准：测试全绿，文档齐全，必须跑通且完善才能交付')
+    expect(criteria.length).toBeLessThanOrEqual(120)
+
+    const longCondition = `必须${'逐项核对'.repeat(30)}才能交付`
+    const required = compactGoalSummary(`背景。${longCondition}。`)
+    expect(required).toContain(longCondition)
+    expect(required.length).toBeGreaterThan(120)
+    expect(required.length).toBeLessThanOrEqual(160)
+  })
+
+  it('把完成条件作为不可变契约保存，GOAL 只保留目标正文', () => {
+    const raw = '1.修复登录并补测试；必须跑通且完善才能交付。2.接入真实端点；必须完全完成才能交付。3.按计划完成；未完成不得中途停下交付。'
+    expect(completionConditions(raw)).toEqual([
+      '必须跑通且完善才能交付。',
+      '必须完全完成才能交付。',
+      '未完成不得中途停下交付。',
+    ])
+
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user(raw)], 1)
+    expect(currentGoal(ledger)).toContain('1.修复登录并补测试')
+    expect(currentGoal(ledger)).toContain('2.接入真实端点')
+    expect(currentGoal(ledger)).toContain('3.按计划完成')
+    expect(currentGoal(ledger)).not.toContain('才能交付')
+    expect(currentDoneWhen(ledger)).toEqual(completionConditions(raw))
+
+    absorbGoalMessages(ledger, [user('继续；未完成不得停下')], 1)
+    expect(currentDoneWhen(ledger)).toEqual([...completionConditions(raw), '未完成不得停下'])
   })
 
   it('#161：子代理 mandate 只取 Goal 段，支持围栏、无围栏及 JSON 字符串花括号', () => {
@@ -217,6 +265,21 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect((await anchorLines(host, child, 2, [agentMessage('继续')])).goal).toBe('GOAL: Review src/a.ts for races')
   })
 
+  it('V4.1 Flash：完成条件进入锚点尾部，周期规则不再暗示交付', async () => {
+    const host = createHost()
+    installDeepSeekV41FlashStateAnchor(host.ctx, { stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0 })
+    const agent = agentOf('deepseek-official', 'deepseek-flash', 'flash-contract')
+    const anchored = await anchorLines(host, agent, 1, [user('修复登录；必须跑通且完善才能交付。')])
+    const lines = anchored.anchor.split('\n')
+
+    expect(anchored.goal).toBe('GOAL: 修复登录；')
+    expect(lines.findIndex(line => line.startsWith('DONE-WHEN'))).toBeGreaterThan(lines.findIndex(line => line.startsWith('GOAL')))
+    expect(lines.at(-1)).toMatch(/^RULE:/)
+    expect(anchored.anchor).toContain('- 必须跑通且完善才能交付。')
+    expect(anchored.anchor).toContain('every DONE-WHEN item stays open until verified')
+    expect(anchored.anchor).not.toMatch(/deliver|finish/i)
+  })
+
   it('启用共享状态锚的开源模型族都经过 GOAL 修复与 EARLIER 规则', async () => {
     const routes = [
       ['opendesign', 'glm-5'],
@@ -253,9 +316,12 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       expect(recovered.goal, `${provider}/${model}`).toBe('GOAL: 修复求解器并补齐测试')
 
       const continued = await anchorLines(host, agent, 2, [user('继续修求解器直到跑通')])
-      expect(continued.goal, `${provider}/${model}`).toContain('修复求解器并补齐测试 | 继续修求解器直到跑通')
+      expect(continued.goal, `${provider}/${model}`).toContain('GOAL (later parts override earlier): 修复求解器并补齐测试')
+      expect(continued.anchor, `${provider}/${model}`).toContain('DONE-WHEN (task-stated):')
+      expect(continued.anchor, `${provider}/${model}`).toContain('继续修求解器直到跑通')
       const constrained = await anchorLines(host, agent, 3, [user('不要吝惜 Token，未完成不得停下')])
-      expect(constrained.goal, `${provider}/${model}`).toContain('未完成不得停下')
+      expect(constrained.goal, `${provider}/${model}`).toContain('GOAL (later parts override earlier): 修复求解器并补齐测试')
+      expect(constrained.anchor, `${provider}/${model}`).toContain('不要吝惜 Token，未完成不得停下')
 
       const redirected = await anchorLines(host, agent, 4, [user('Do not use approach A; switch to approach B')])
       expect(redirected.goal, `${provider}/${model}`).toBe('GOAL: Do not use approach A; switch to approach B')

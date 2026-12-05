@@ -61,7 +61,7 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
   '',
   'When inspecting multiple files, searching symbols, or reading large logs, prefer one programmatic batch (`code_run` / `run_code`) or parallel read-only calls that return concise structured evidence rather than raw log dumps.',
   '',
-  'Act as soon as you have a clear plan or verified evidence instead of re-deriving settled facts. If two consecutive attempts in the same direction add no new evidence or hit the same error, switch to minimal reproduction or inspect the underlying definition. Follow `[V4.1-Flash State Anchor]` notices to stay on the primary goal, and deliver once acceptance criteria are verified.',
+  'Act as soon as you have a clear plan or verified evidence instead of re-deriving settled facts. If two consecutive attempts in the same direction add no new evidence or hit the same error, switch to minimal reproduction or inspect the underlying definition. Follow `[V4.1-Flash State Anchor]` notices to stay on the primary goal, and deliver only when all GOAL items and user-stated completion conditions are verified; green tests alone are not completion.',
   '',
   '### Readable final responses',
   'Write final answers for comfortable human reading in the same language the user used, without reducing internal reasoning depth.',

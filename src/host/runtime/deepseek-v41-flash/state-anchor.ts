@@ -26,13 +26,14 @@ import {
   absorbGoalMessages,
   createGoalLedger,
   currentGoal,
+  currentDoneWhen,
   earlierGoals,
   messageText,
   recoverGoalFromEvents,
   type GoalLedger,
 } from './goal-intake.ts'
 
-export { compactGoalSummary, isRealUserMessage, mergeGoalUpdate } from './goal-intake.ts'
+export { compactGoalSummary, completionConditions, isRealUserMessage, mergeGoalUpdate } from './goal-intake.ts'
 
 /** 尾部状态锚的消息来源 kind（本包自有，不冒充真实用户输入）。 */
 export const DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND = 'deepseek-v41-flash-anchor'
@@ -66,8 +67,10 @@ export const ANCHOR_CONSECUTIVE_ERROR_THRESHOLD = 2
 /** 估算上下文达到该阈值后再中途切换 `reasoningEffort`，发出 50x 破缓存诊断告警。 */
 export const EFFORT_DRIFT_WARN_MIN_TOKENS = 32_000
 
-/** 整条状态锚最大字符数；超出时依次压缩 FILES、TASKS，ALERT 与 GOAL 始终保留。 */
+/** 可变状态部分最大字符数；超出时依次压缩 FILES、TASKS，ALERT 与 GOAL 始终保留。 */
 const MAX_ANCHOR_CHARS = 640
+/** DONE-WHEN 契约使用独立预算，不挤占可变状态；超限时明确标注还有多少条未展开。 */
+const MAX_DONE_WHEN_CHARS = 600
 /** 未完成任务清单连续多少步没有变化时，在 TASKS 行标注老化。 */
 export const ANCHOR_TASK_STALE_STEP_THRESHOLD = 8
 /** 任务状态中单项描述的最大字符数。 */
@@ -138,6 +141,10 @@ interface AnchorSessionState {
   taskLine: string
   /** 当前未完成任务清单连续未变化的步数（用于提示老化待办）。 */
   taskLineAgeSteps: number
+  /** 宿主已注入换模型 notice，等待下一次状态锚完成一次待办交接。 */
+  modelHandoffPending: boolean
+  /** 最近一次 notice 文本；请求头落盘前宿主会重复注入同一 notice，不能重复交接。 */
+  lastModelSwitchNotice: string | undefined
   /** 上下文压缩完成后，下一步立即重新锚定。 */
   compactionAnchorPending: boolean
   lastEffort: string | undefined
@@ -186,6 +193,8 @@ function createSessionState(): AnchorSessionState {
     activeFiles: [],
     taskLine: '',
     taskLineAgeSteps: 0,
+    modelHandoffPending: false,
+    lastModelSwitchNotice: undefined,
     compactionAnchorPending: false,
     lastEffort: undefined,
     lastEffortWarnedTransition: undefined,
@@ -313,6 +322,15 @@ function recordActiveFile(state: AnchorSessionState, file: string): void {
   }
 }
 
+/** 宿主只在 provider/model 真正切换时注入这条 notice；仅改 effort 不会命中。 */
+function modelSwitchNoticeText(message: unknown): string | undefined {
+  if (!isRecord(message) || !isRecord(message['source'])) return undefined
+  const source = message['source']
+  if (source['kind'] !== 'model-selection' || source['form'] !== 'notice') return undefined
+  const text = messageText(message['content']).replace(/\s+/g, ' ').trim()
+  return text.length > 0 ? text : undefined
+}
+
 /** 轻量估算会话当前上下文 token 数（零强依赖，跨代安全）。 */
 export function defaultEstimateContextTokens(agent: unknown, observedChars: number): number {
   let chars = observedChars
@@ -361,20 +379,47 @@ function formatApproxTokens(tokens: number): string {
 /** 状态锚触发原因。 */
 export type StateAnchorTrigger = 'periodic' | 'watermark' | 'compaction' | 'consecutive-errors'
 
+/** 渲染不可变的任务完成条件；每条保持完整，超限只标记数量而不静默截断。 */
+export function renderDoneWhenBlock(conditions: readonly string[]): string[] {
+  if (conditions.length === 0) return []
+  const header = 'DONE-WHEN (task-stated):'
+  const lines = [header]
+  let used = header.length
+  let omitted = 0
+  for (const condition of conditions) {
+    const line = `- ${condition}`
+    if (used + line.length + 1 > MAX_DONE_WHEN_CHARS) {
+      omitted += 1
+      continue
+    }
+    lines.push(line)
+    used += line.length + 1
+  }
+  if (omitted > 0) lines.push(`- +${omitted} more in the original task request`)
+  return lines
+}
+
 /**
- * 渲染紧凑状态锚正文，整体不超过 {@link MAX_ANCHOR_CHARS}。
+ * 渲染紧凑状态锚正文：可变状态部分不超过 {@link MAX_ANCHOR_CHARS}，DONE-WHEN 契约另有独立预算。
  *
  * 预算优先级：头部、ALERT、GOAL、RULE 始终保留；剩余空间依次给 TASKS、EARLIER，再按新到旧给 FILES。
+ * DONE-WHEN 使用独立预算；`tailPack` 把它放到 RULE 前，使关键契约位于请求尾部。
  * GOAL 只含最新回合；更早回合标注为仅供参考，且有任务清单时由 TASKS 承接连续性而不再渲染。
  */
 export function renderStateAnchorText(input: {
   readonly step: number
   readonly reason: StateAnchorTrigger
   readonly goal: string
+  /** 任务明确写出的完成条件；独立于 GOAL 正文，不参与普通摘要预算。 */
+  readonly doneWhen?: readonly string[] | undefined
+  /** DeepSeek V4.1 Flash：把 DONE-WHEN 与 RULE 放到锚点尾部。 */
+  readonly tailPack?: boolean | undefined
   readonly earlierGoal?: string | undefined
   readonly tasks?: string | undefined
   /** 当前未完成任务清单连续未变化的步数；达到阈值时前置 STALE 提示。 */
   readonly taskStaleSteps?: number | undefined
+  /** 换模型后的首个锚点：过期待办先由新模型核对并更新一次。 */
+  readonly taskHandoff?: boolean | undefined
   readonly activeFiles: readonly string[]
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string | undefined
@@ -396,10 +441,11 @@ export function renderStateAnchorText(input: {
     : undefined
   const hasTasks = input.tasks !== undefined && input.tasks.length > 0
   const earlier = !hasTasks && input.earlierGoal !== undefined ? input.earlierGoal : ''
+  const doneWhen = renderDoneWhenBlock(input.doneWhen ?? [])
   const ruleLine = input.ruleLine === undefined
     ? (earlier.length > 0
-      ? 'RULE: GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled; later parts override earlier ones; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.'
-      : 'RULE: GOAL is the latest request and later parts override earlier ones; verify via tools/PTC instead of long speculation; finish once acceptance criteria pass.')
+      ? `RULE: GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled; continue from TASKS/NOW${doneWhen.length > 0 ? '; every DONE-WHEN item stays open until verified' : ''}.`
+      : `RULE: GOAL is the latest request; later parts override earlier; verify via tools/PTC; continue from TASKS/NOW${doneWhen.length > 0 ? '; every DONE-WHEN item stays open until verified' : ''}.`)
     : earlier.length > 0 && !input.ruleLine.includes('EARLIER')
       ? `${input.ruleLine} GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled.`
       : input.ruleLine
@@ -409,13 +455,26 @@ export function renderStateAnchorText(input: {
 
   let tasksLine: string | undefined
   if (input.tasks !== undefined && input.tasks.length > 0) {
+    const handoff = input.taskHandoff === true && hasOpenTaskLine(input.tasks)
+      ? 'HANDOFF: verify/update TASKS once after model change'
+      : ''
     const stale = input.taskStaleSteps !== undefined
       && input.taskStaleSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
       && hasOpenTaskLine(input.tasks)
-      ? `STALE ${String(input.taskStaleSteps)} steps; handle/update | `
+      ? `STALE ${String(input.taskStaleSteps)} steps; handle/update`
       : ''
-    const full = `TASKS: ${stale}${input.tasks}`
+    const rest = [stale, input.tasks].filter(part => part.length > 0).join(' | ')
+    const details = [handoff, rest].filter(part => part.length > 0).join(' | ')
+    const full = `TASKS: ${details}`
     if (full.length + 1 <= remaining) tasksLine = full
+    else if (handoff.length > 0 && `TASKS: ${handoff}`.length + 1 <= remaining) {
+      // 交接指令不可截断；空间不足时只压缩后续 STALE/进度详情。
+      const required = `TASKS: ${handoff}`
+      const detailBudget = remaining - 1 - required.length - 3 - 3
+      tasksLine = detailBudget >= 8
+        ? `${required} | ${rest.slice(0, detailBudget).trimEnd()}...`
+        : required
+    }
     else if (remaining - 1 >= 'TASKS: '.length + 8) tasksLine = full.slice(0, remaining - 4).trimEnd() + '...'
     if (tasksLine !== undefined) remaining -= tasksLine.length + 1
   }
@@ -440,10 +499,12 @@ export function renderStateAnchorText(input: {
 
   const lines = [header]
   if (goalLine !== undefined) lines.push(goalLine)
+  if (input.tailPack !== true) lines.push(...doneWhen)
   if (tasksLine !== undefined) lines.push(tasksLine)
   if (earlierLine !== undefined) lines.push(earlierLine)
   if (filesLine !== undefined) lines.push(filesLine)
   if (alertLine !== undefined) lines.push(alertLine)
+  if (input.tailPack === true) lines.push(...doneWhen)
   lines.push(ruleLine)
   return lines.join('\n')
 }
@@ -550,6 +611,11 @@ export function installDeepSeekV41FlashStateAnchor(
       if (isRecord(msg)) {
         state.observedChars += messageText(msg['content']).length
       }
+      const notice = modelSwitchNoticeText(msg)
+      if (notice !== undefined && notice !== state.lastModelSwitchNotice) {
+        state.lastModelSwitchNotice = notice
+        state.modelHandoffPending = true
+      }
     }
 
     const approxTokens = estimateTokens(payload?.agent, state.observedChars)
@@ -650,8 +716,9 @@ export function installDeepSeekV41FlashStateAnchor(
 
     if (trigger === undefined) return decision
     const goal = currentGoal(state.goals)
+    const doneWhen = currentDoneWhen(state.goals)
     // 周期锚只是重申；既无目标也无任务时没有可重申的内容。
-    if (trigger === 'periodic' && goal.length === 0 && state.taskLine.length === 0) return decision
+    if (trigger === 'periodic' && goal.length === 0 && doneWhen.length === 0 && state.taskLine.length === 0) return decision
 
     // 避免同一条消息列表已被其它路径加过锚点。
     if (incoming.some(msg => isRecord(msg) && isRecord(msg['source']) && msg['source']['kind'] === DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND)) {
@@ -659,17 +726,25 @@ export function installDeepSeekV41FlashStateAnchor(
     }
 
     state.lastAnchoredStep = state.stepsInTurn
+    const taskHandoff = state.modelHandoffPending
+      && hasOpenTasks
+      && state.taskLineAgeSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
     const text = renderStateAnchorText({
       step: state.stepsInTurn,
       reason: trigger,
       goal,
+      doneWhen,
+      tailPack: true,
       earlierGoal: earlierGoals(state.goals),
       tasks: state.taskLine,
       taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
+      taskHandoff,
       activeFiles: state.activeFiles,
       consecutiveErrors: state.consecutiveToolErrors,
       lastErrorTool: state.lastErrorTool,
     })
+    // 交接提示只属于换模型后的首个锚点；后续重复 notice 不会再次触发。
+    state.modelHandoffPending = false
     const existingMessages = Array.isArray(decision.messages) ? decision.messages : []
     return {
       ...decision,

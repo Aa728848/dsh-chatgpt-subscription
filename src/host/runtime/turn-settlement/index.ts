@@ -1,9 +1,9 @@
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { appendSessionRecord } from '../session-records.ts'
-import { readSessionTaskLine } from '../deepseek-v41-flash/state-anchor.ts'
+import { readSessionTaskLine, renderDoneWhenBlock } from '../deepseek-v41-flash/state-anchor.ts'
 import { isDeepSeekV41Flash, readScopeRoute } from '../deepseek-v41-flash/match.ts'
-import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentGoal, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
+import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentContractKey, currentDoneWhen, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
 
 export const TURN_SETTLEMENT_RECORD = 'plugin:dsh-chatgpt-subscription/turn-settle'
 const ASK_TOOLS = new Set(['ask_user_question', 'ask_user', 'request_user_input', 'enter_plan_mode', 'exit_plan_mode', 'leave_plan_mode'])
@@ -132,10 +132,13 @@ function finalFacts(events: readonly EventLike[], turn: number): { step: number;
   return { step, hasTools, asked, text, openJobs: [...jobs.values()].some(Boolean) }
 }
 
-function turnNotice(taskLine: string, question: boolean): unknown {
+function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean): unknown {
+  const contract = renderDoneWhenBlock(conditions).join('\n')
   const text = question
     ? '[Turn Completion Check] If this only asks for permission to do reversible in-scope work, do it now. Otherwise call ask_user_question for a genuine decision.'
-    : `[Turn Completion Check] Unfinished todos: ${taskLine}. Continue with them, or state the blocking category using a standalone [DSH-BLOCK: <category>] line.`
+    : deliveryGate
+      ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf any remains unmet, continue; if concretely blocked, state the blocking category using a standalone [DSH-BLOCK: <category>] line.`
+      : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or state the blocking category using a standalone [DSH-BLOCK: <category>] line.`
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: boundContextSummary('Turn completion check') },
@@ -180,7 +183,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       const intake = classifyGoalIntake(data)
       absorbGoalMessages(state.goals, [data], typeof data['turn'] === 'number' ? data['turn'] : undefined)
       if (intake.kind === 'instruction' || intake.kind === 'reply' || intake.kind === 'continue') {
-        state.goal = currentGoal(state.goals)
+        state.goal = currentContractKey(state.goals)
         state.remindersForGoal = 0
         state.pendingReminderTurn = undefined
       }
@@ -215,12 +218,16 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       options.logger?.info?.(`turn-settlement: session ${id} turn ${turn} ${category}${blocker === undefined ? '' : ` blocker=${blocker}`}`)
     }
 
-    const goal = currentGoal(state.goals) || state.goal
-    if (goal !== state.goal) { state.goal = goal; state.remindersForGoal = 0 }
-    if (state.remindersForGoal >= 3 || facts.hasTools || waiting || facts.asked || blocker !== undefined) return
+    const contractKey = currentContractKey(state.goals) || state.goal
+    if (contractKey !== state.goal) { state.goal = contractKey; state.remindersForGoal = 0 }
+    const conditions = currentDoneWhen(state.goals)
     const question = enabled(options.questionCheck, false) && isLowRiskQuestion(facts.text)
     const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
-    if (!question && !incomplete) return
+    const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0
+    if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined) return
+    // 普通待办提醒仍尊重“本回合已用工具”；交付门禁必须继续核对显式契约。
+    if (facts.hasTools && !deliveryGate) return
+    if (!question && !incomplete && !deliveryGate) return
     const agent = agentFor(id)
     const route = readScopeRoute(agent)
     if (!isDeepSeekV41Flash(route.model, route.provider)) return
@@ -230,7 +237,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     state.pendingReminderTurn = turn
     const steer = () => {
       if (disposed) return
-      try { (agent['steer'] as (message: unknown) => void)(turnNotice(taskLine, question)) } catch (error) {
+      try { (agent['steer'] as (message: unknown) => void)(turnNotice(taskLine, question, conditions, deliveryGate)) } catch (error) {
         options.logger?.warn(`turn-settlement: steer failed for ${id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
