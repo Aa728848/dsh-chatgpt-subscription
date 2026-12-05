@@ -23,7 +23,7 @@ import {
   type QoderQuotaSnapshotDto,
   type QoderStatusDto,
 } from '../../../src/shared/qoder-contracts.ts'
-import { QoderSection } from '../../../src/client/providers/qoder/QoderSection.tsx'
+import { QoderPromotionBanner, QoderSection, qoderPromotionState } from '../../../src/client/providers/qoder/QoderSection.tsx'
 import { zh } from '../../../src/client/providers/qoder/locales.ts'
 
 const PREFIX = QODER_ROUTE_PREFIX
@@ -245,6 +245,57 @@ describe('Qoder 设置卡片', () => {
     // 目录没给档位的模型说「无档位」，不是留空也不是套默认三档。
     expect(hintOf('Efficient')).toBe('1M · text · 无档位 · 输出 131k')
     expect(hintOf('Overridden')).toContain('200k ·')
+  })
+
+  it('模型行尾显示目录倍率；0 显示免费，未声明不补 1×', async () => {
+    const payload = status({
+      models: [
+        model('Lite', { enabled: true, priceFactor: 0.16 }),
+        model('Ultimate', { enabled: true, priceFactor: 0 }),
+        model('Efficient'),
+      ],
+    })
+    const { node } = await mountSection(payload)
+    const rows = [...node.querySelectorAll<HTMLElement>('.dsh-mcl-option')]
+    const metaOf = (id: string) => rows.find((row) => row.title === id)!.querySelector('.dsh-mcl-meta')?.textContent
+    expect(metaOf('Lite')).toBe('0.16×')
+    expect(metaOf('Ultimate')).toBe('免费')
+    expect(metaOf('Efficient')).toBeUndefined()
+    const banner = node.querySelector<HTMLElement>('.dshq-promotion')
+    expect(banner).not.toBeNull()
+    expect(banner!.getAttribute('title')).toBe(zh.promotionWindow)
+    expect(banner!.textContent).toContain('错峰折扣')
+  })
+
+  it('错峰时段按 UTC+8 的 22:00–08:00 计算', () => {
+    // 21:41:43（UTC+8）到 22:00 还有 18 分 17 秒。
+    expect(qoderPromotionState(Date.UTC(2026, 11, 5, 13, 41, 43)))
+      .toEqual({ live: false, countdown: '00:18:17' })
+    // 22:00 起生效，08:00 整点退出。
+    expect(qoderPromotionState(Date.UTC(2026, 11, 5, 14, 0, 0)))
+      .toEqual({ live: true, countdown: '00:00:00' })
+    expect(qoderPromotionState(Date.UTC(2026, 11, 5, 23, 59, 59)).live).toBe(true)
+    expect(qoderPromotionState(Date.UTC(2026, 11, 6, 0, 0, 0)))
+      .toEqual({ live: false, countdown: '14:00:00' })
+  })
+
+  it('错峰横幅分别渲染倒计时与已生效文案', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => root!.render(createElement(QoderPromotionBanner, {
+      t: zh,
+      now: Date.UTC(2026, 11, 5, 13, 41, 43),
+    })))
+    expect(container.querySelector('.dshq-promotion')?.textContent).toBe('错峰折扣 00:18:17 后开启！22:00–08:00（UTC+8）')
+    expect(container.querySelector('.dshq-promotion')?.getAttribute('data-live')).toBe('false')
+
+    await act(async () => root!.render(createElement(QoderPromotionBanner, {
+      t: zh,
+      now: Date.UTC(2026, 11, 5, 14, 30, 0),
+    })))
+    expect(container.querySelector('.dshq-promotion')?.textContent).toBe('错峰折扣已生效！22:00–08:00（UTC+8）')
+    expect(container.querySelector('.dshq-promotion')?.getAttribute('data-live')).toBe('true')
   })
 
   it('模型勾选走三态：「全不选」提交空数组（全关），「全选」提交全部 id', async () => {

@@ -175,6 +175,11 @@ export interface QoderModelOption {
   regions: readonly QoderRegion[]
   /** 上游描述；目录没有时为 null。 */
   description: string | null
+  /**
+   * 目录 `price_factor`：该模型的消耗倍率。`0` 是免费而不是缺失；
+   * 缺省表示上游没有声明，客户端不画倍率（不能默认成 1×）。
+   */
+  priceFactor?: number
 }
 
 /**

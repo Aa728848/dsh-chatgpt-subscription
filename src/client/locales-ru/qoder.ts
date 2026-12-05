@@ -14,6 +14,11 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   modelRowEfforts: 'уровни {list}',
   modelRowNoEfforts: 'без уровней',
   modelRowOutput: 'вывод {cap}',
+  modelRowFree: 'Бесплатно',
+  promotionLive: 'Скидка в непиковые часы действует!',
+  promotionUpcoming: 'Скидка в непиковые часы начнётся через {countdown}!',
+  promotionWindow: 'Непиковые часы: 22:00–08:00 (UTC+8)',
+  promotionWindowShort: '22:00–08:00 (UTC+8)',
   // The account-pool card and its quota bar are shared components.
   ...accountPoolRu,
   title: 'Qoder (подписка)',

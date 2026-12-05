@@ -26,7 +26,9 @@ const CSS = `
 .dsh-mcl-copy{display:flex;flex:1;flex-direction:column;gap:1px;min-width:0}
 .dsh-mcl-name{font-size:13px;font-weight:500;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-mcl-hint{color:var(--dsw-alias-label-tertiary,#8f8d84);font-size:11px;line-height:14px}
+.dsh-mcl-meta{color:var(--dsw-alias-label-tertiary,#8f8d84);flex:none;font-size:11px;font-variant-numeric:tabular-nums;line-height:14px;white-space:nowrap}
 .dsh-mcl-option[data-enabled=false] .dsh-mcl-name,.dsh-mcl-option[data-enabled=false] .dsh-mcl-hint{opacity:.6}
+.dsh-mcl-option[data-enabled=false] .dsh-mcl-meta{opacity:.6}
 .dsh-mcl-check{align-items:center;background:var(--dsw-alias-bg-layer-2,#f2f1ea);border:0.5px solid var(--dsw-alias-border-l1,#e8e6dc);border-radius:50%;color:transparent;display:inline-flex;flex:none;height:18px;justify-content:center;transition:background .12s ease,border-color .12s ease,color .12s ease;width:18px}
 .dsh-mcl-option[aria-checked=true] .dsh-mcl-check{background:var(--dsw-alias-button-info-fill,#397ee8);border-color:transparent;color:var(--dsw-alias-button-info-label,#fff)}
 .dsh-mcl-option:hover:not(:disabled) .dsh-mcl-check{border-color:var(--dsw-alias-button-info-fill,#397ee8)}

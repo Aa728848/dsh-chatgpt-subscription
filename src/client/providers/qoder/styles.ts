@@ -29,6 +29,10 @@ export function installQoderStyles(): void {
 .dshq-paste-row input{flex:1 1 260px;min-width:200px}
 .dshq-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;overflow-wrap:anywhere}
 .dshq-model-meta{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:5px}
+/* 错峰折扣横幅：全局时段，不是单行模型属性；颜色只做提示，不替代倍率本身。 */
+.dshq-promotion{align-items:center;background:color-mix(in srgb,#3fb950 10%,transparent);border:0.5px solid color-mix(in srgb,#3fb950 35%,transparent);border-radius:7px;color:#3fb950;display:flex;flex-wrap:wrap;font-size:12px;gap:4px 10px;line-height:1.4;margin:8px 0 2px;padding:6px 9px}
+.dshq-promotion[data-live=true]{background:color-mix(in srgb,#3fb950 16%,transparent)}
+.dshq-promotion-window{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-left:auto;white-space:nowrap}
 /* 额度桶列表：一桶一行，绝对量（剩余 / 总额 + 单位），不是百分比进度条——
    桶的额度语义是「量」，画成百分比需要先发明一个分母。 */
 .dshq-quota-list{display:flex;flex-direction:column;gap:9px;margin-top:12px}

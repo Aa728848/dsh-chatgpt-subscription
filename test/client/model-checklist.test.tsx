@@ -9,7 +9,7 @@ import { modelVendorGroup, nextGroupSelection } from '../../src/client/common/mo
 const LABELS = { selectAll: '全选', clearAll: '全不选', countTemplate: '已启用 {count}/{total}', list: '模型' }
 
 const ITEMS: ModelChecklistItem[] = [
-  { id: 'gpt-5.6-sol', name: '5.6 Sol', hint: '272K tokens', enabled: true },
+  { id: 'gpt-5.6-sol', name: '5.6 Sol', hint: '272K tokens', meta: '0.4×', enabled: true },
   { id: 'claude-opus-4-6', name: 'Claude Opus 4.6', enabled: false },
   { id: 'kimi-for-coding', name: 'Kimi For Coding', enabled: true },
   { id: 'some-unknown-model', name: 'Mystery', enabled: false },
@@ -57,8 +57,10 @@ describe('ModelChecklist', () => {
     expect(rows()[1]!.getAttribute('aria-checked')).toBe('false')
     expect(rows()[0]!.querySelector('.dsh-mcl-name')?.textContent).toBe('5.6 Sol')
     expect(rows()[0]!.querySelector('.dsh-mcl-hint')?.textContent).toBe('272K tokens')
+    expect(rows()[0]!.querySelector('.dsh-mcl-meta')?.textContent).toBe('0.4×')
     // A row without a hint renders no hint line at all.
     expect(rows()[1]!.querySelector('.dsh-mcl-hint')).toBeNull()
+    expect(rows()[1]!.querySelector('.dsh-mcl-meta')).toBeNull()
     // The header counts the enabled share.
     expect(container.querySelector('.dsh-mcl-count')?.textContent).toBe('已启用 2/4')
   })

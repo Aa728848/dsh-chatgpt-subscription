@@ -296,6 +296,8 @@ export function persistedQoderModelRecord(entry: QoderModelEntry): QoderUpstream
     // 形态把它写回去，读侧仍是同一个 readQoderThinkingConfig，读写互为反函数。
     ...(entry.reasoning ? { thinking_config: thinkingConfigOf(entry) } : {}),
     context_config: { default: { token_count: entry.defaultContextWindow, is_default: true } },
+    // 倍率也要落盘：快照回填后模型行仍要显示同一个倍率，不能等下一次联网刷新。
+    ...(entry.priceFactor === undefined ? {} : { price_factor: entry.priceFactor }),
     ...(entry.description === null ? {} : { description: entry.description }),
   }
 }
@@ -728,6 +730,7 @@ export function catalogModelOptions(
       supportsImages: entry.supportsImages,
       regions: entry.regions,
       description: entry.description,
+      ...(entry.priceFactor === undefined ? {} : { priceFactor: entry.priceFactor }),
     }
   })
 }

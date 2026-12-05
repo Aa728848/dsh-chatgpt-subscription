@@ -110,6 +110,35 @@ describe('parseQoderModelListing', () => {
     expect(free?.hint).toContain('免费')
   })
 
+  it('catalogModelOptions 下发倍率；未声明的行不带 priceFactor', () => {
+    const declared = entryFromQoderRecord({
+      key: 'qmodel_38max',
+      display_name: 'Qwen3.8-Max',
+      enable: true,
+      price_factor: 0.4,
+    }, 'global')!
+    const missing = entryFromQoderRecord({
+      key: 'qmodel_flash',
+      display_name: 'Qwen-Flash',
+      enable: true,
+    }, 'global')!
+    const [withPrice, withoutPrice] = catalogModelOptions([declared, missing], {})
+    expect(withPrice!.priceFactor).toBe(0.4)
+    expect(withoutPrice).not.toHaveProperty('priceFactor')
+  })
+
+  it('倍率写入快照后原样读回，未声明倍率的旧快照仍可加载', () => {
+    const live = parseQoderModelListing({
+      chat: [
+        { key: 'qmodel_38max', display_name: 'Qwen3.8-Max', enable: true, price_factor: 0.16 },
+        { key: 'qmodel_flash', display_name: 'Qwen-Flash', enable: true },
+      ],
+    }, 'global')
+    const restored = parsePersistedQoderModelEntries(live.map(persistedQoderModelRecord), 'global')
+    expect(restored[0]!.priceFactor).toBe(0.16)
+    expect(restored[1]!.priceFactor).toBeUndefined()
+  })
+
   it('context_config 缺省时走区域兜底，1M 收到默认 500K，256K 保持原值', () => {
     expect(contextWindowFromRecord({ max_input_tokens: 180_000 }, 'global')).toBe(500_000)
     expect(contextWindowFromRecord({ max_input_tokens: 180_000 }, 'cn')).toBe(200_000)

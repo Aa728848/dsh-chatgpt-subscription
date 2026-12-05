@@ -28,6 +28,8 @@ export interface ModelChecklistItem {
   name: string
   /** One quiet line under the name (e.g. the context window); omit when none. */
   hint?: string
+  /** Short right-aligned value (e.g. a consumption multiplier); omit when none. */
+  meta?: string
   enabled: boolean
   /** Optional vendor/category group. Two or more distinct groups activate split view. */
   group?: ModelChecklistGroup
@@ -119,6 +121,7 @@ function renderOptionRow(
       <span className="dsh-mcl-name">{item.name}</span>
       {item.hint !== undefined ? <span className="dsh-mcl-hint">{item.hint}</span> : null}
     </span>
+    {item.meta !== undefined ? <span className="dsh-mcl-meta">{item.meta}</span> : null}
     <span className="dsh-mcl-check" aria-hidden="true" dangerouslySetInnerHTML={{ __html: item.enabled ? CHECK_SVG : '' }} />
   </button>
 }
