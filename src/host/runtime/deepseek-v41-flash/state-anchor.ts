@@ -448,8 +448,8 @@ export function renderStateAnchorText(input: {
   const doneWhen = renderDoneWhenBlock(input.doneWhen ?? [])
   const ruleLine = input.ruleLine === undefined
     ? (earlier.length > 0
-      ? `RULE: GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled; continue from TASKS/NOW${doneWhen.length > 0 ? '; every DONE-WHEN item stays open until verified' : ''}.`
-      : `RULE: GOAL is the latest request; later parts override earlier; verify via tools/PTC; continue from TASKS/NOW${doneWhen.length > 0 ? '; every DONE-WHEN item stays open until verified' : ''}.`)
+      ? `RULE: GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled; continue from TASKS/NOW${doneWhen.length > 0 ? '; verify each DONE-WHEN item once with tool evidence; do not repeat a passed equivalent check' : ''}.`
+      : `RULE: GOAL is the latest request; later parts override earlier; verify via tools/PTC; continue from TASKS/NOW${doneWhen.length > 0 ? '; verify each DONE-WHEN item once with tool evidence; do not repeat a passed equivalent check' : ''}.`)
     : earlier.length > 0 && !input.ruleLine.includes('EARLIER')
       ? `${input.ruleLine} GOAL refines EARLIER; keep EARLIER objectives unless explicitly cancelled.`
       : input.ruleLine

@@ -44,11 +44,20 @@ const NUMBERED_ITEM_BOUNDARY = /(^|\s)((?:（\d{1,3}）|\(\d{1,3}\)|\d{1,3}[.)�
 const NUMBERED_ITEM_START = /^(?:（\d{1,3}）|\(\d{1,3}\)|\d{1,3}[.)、）]|[一二三四五六七八九十]+[、.])\s*/
 /** 用户明确写出的完成/禁止提前交付条件；命中后在预算内优先保留。 */
 const COMPLETION_CONDITION = /(?:必须|务必|不得|禁止|未完成|完成(?:标准|条件)|验收(?:标准|条件)?|交付条件|完全完成|全部完成|直到|(?:才能|才可|方可|后才能|之后才能).{0,24}(?:交付|完成|收尾|结束|停下)|(?:交付|完成|收尾|结束|停下).{0,12}(?:才能|才可|方可)|不要.{0,24}(?:停下|交付|结束)|acceptance|completion\s+criteri|deliver(?:y)?\s+(?:criteria|condition)|\bmust\b|\buntil\b|do\s+not\s+(?:stop|deliver|finish)|don't\s+(?:stop|deliver|finish)|only\s+(?:deliver|finish|stop)\b|нельзя|не\s+останавливайся|до\s+тех\s+пор|критери)/i
+/** 过程性否定约束：约束的是做法，不是可逐项核对的交付结果。 */
+const NEGATIVE_CONSTRAINT = /(?:禁止|严禁|嚴禁|不得|不要|別|别|请勿|請勿|勿|must\s+not\b|do\s+not\b|don't\b|never\b|avoid\b)/i
+/** 即使以否定词开头，只要明确指向完成/交付，仍属于完成条件。 */
+const EXPLICIT_COMPLETION = /(?:未完成|完成(?:标准|条件)|验收(?:标准|条件)?|交付条件|完全完成|全部完成|(?:才能|才可|方可|后才能|之后才能).{0,24}(?:交付|完成|收尾|结束|停下)|(?:交付|完成|收尾|结束|停下).{0,12}(?:才能|才可|方可)|never\s+(?:stop|deliver|finish)|do\s+not\s+(?:stop|deliver|finish)|don't\s+(?:stop|deliver|finish)|\buntil\b|acceptance|completion\s+criteri|deliver(?:y)?\s+(?:criteria|condition))/i
 
 interface GoalClause {
   readonly text: string
   readonly completion: boolean
   readonly itemStart: boolean
+}
+
+function isCompletionCondition(text: string): boolean {
+  if (!COMPLETION_CONDITION.test(text)) return false
+  return !NEGATIVE_CONSTRAINT.test(text) || EXPLICIT_COMPLETION.test(text)
 }
 
 /**
@@ -142,7 +151,7 @@ function splitGoalClauses(text: string): GoalClause[] {
         }
         continue
       }
-      if (COMPLETION_CONDITION.test(part) && /[:：]\s*$/.test(part)) {
+      if (isCompletionCondition(part) && /[:：]\s*$/.test(part)) {
         completionGroup = part
         continue
       }
@@ -155,7 +164,7 @@ function splitGoalClauses(text: string): GoalClause[] {
       if (clause.length === 0) continue
       clauses.push({
         text: clause,
-        completion: COMPLETION_CONDITION.test(clause),
+        completion: isCompletionCondition(clause),
         itemStart: first && NUMBERED_ITEM_START.test(trimmedItem),
       })
       first = false

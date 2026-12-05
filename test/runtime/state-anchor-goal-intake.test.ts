@@ -190,6 +190,17 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(currentDoneWhen(ledger)).toEqual(['1. 必须跑通测试才能交付。'])
   })
 
+  it('#170：禁止/不得类过程约束保留在 GOAL，不作为 DONE-WHEN 反复自证', () => {
+    const raw = '1. 修改解析器；禁止改算法重试。2. 输出报告；不得输出原始密钥。'
+    expect(completionConditions(raw)).toEqual([])
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user(raw)], 1)
+    expect(currentDoneWhen(ledger)).toEqual([])
+    expect(currentGoal(ledger)).toContain('禁止改算法重试')
+    expect(currentGoal(ledger)).toContain('不得输出原始密钥')
+    expect(completionConditions('不要停止，未完成不得交付。')).toEqual(['不要停止，未完成不得交付。'])
+  })
+
   it('把完成条件作为不可变契约保存，GOAL 只保留目标正文', () => {
     const raw = '1.修复登录并补测试；必须跑通且完善才能交付。2.接入真实端点；必须完全完成才能交付。3.按计划完成；未完成不得中途停下交付。'
     expect(completionConditions(raw)).toEqual([
@@ -319,7 +330,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(lines.findIndex(line => line.startsWith('DONE-WHEN'))).toBeGreaterThan(lines.findIndex(line => line.startsWith('GOAL')))
     expect(lines.at(-1)).toMatch(/^RULE:/)
     expect(anchored.anchor).toContain('- 必须跑通且完善才能交付。')
-    expect(anchored.anchor).toContain('every DONE-WHEN item stays open until verified')
+    expect(anchored.anchor).toContain('verify each DONE-WHEN item once with tool evidence; do not repeat a passed equivalent check')
     expect(anchored.anchor).not.toMatch(/deliver|finish/i)
   })
 

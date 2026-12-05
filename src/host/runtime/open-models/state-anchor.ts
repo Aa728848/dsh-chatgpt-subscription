@@ -65,7 +65,7 @@ const DELIVERY_RULE_TAIL = /;?\s*(?:finish|deliver|converge) once [^.]*\.?$/i
 function neutralRuleLine(ruleLine: string, doneWhen: readonly string[]): string {
   const base = ruleLine.replace(DELIVERY_RULE_TAIL, '').trim().replace(/[;,.]$/, '')
   const continuation = doneWhen.length > 0
-    ? 'continue from TASKS/NOW; every DONE-WHEN item stays open until verified.'
+    ? 'continue from TASKS/NOW; verify each DONE-WHEN item once with tool evidence; do not repeat a passed equivalent check.'
     : 'continue from TASKS/NOW.'
   return `${base}; ${continuation}`
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
-import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, buildSessionHeader } from '@deepseek-ai/dsh-session'
+import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { installTurnSettlement, isLowRiskQuestion, TURN_REMINDER_RECORD, TURN_SETTLEMENT_RECORD, TURN_WAIT_LINK_RECORD, type TurnSettlementOptions } from '../../src/host/runtime/turn-settlement/index.ts'
 import { appendAcceptanceEvidence } from '../../src/host/runtime/turn-settlement/acceptance-evidence.ts'
 import { absorbGoalMessages, createGoalLedger, currentDoneWhenEntries } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
@@ -10,9 +10,14 @@ type Listener = (...args: unknown[]) => unknown
 function setup(
   options: TurnSettlementOptions = {},
   route: { provider: string; model: string; reasoningEffort?: string } = { provider: 'deepseek-official', model: 'deepseek-flash' },
+  header?: { origin?: 'subagent'; delegationDepth?: number; parentSession?: string },
 ) {
   const listeners = new Map<string, Listener[]>()
-  const session = Session.create('s1' as never)
+  const session = header === undefined
+    ? Session.create('s1' as never)
+    : Session.create('s1' as never, undefined, buildSessionHeader('s1' as never, {
+        createdAt: 1, isSeeded: false, ...header,
+      } as never))
   const agent = {
     id: 's1', session,
     model: { current: () => route },
@@ -96,7 +101,7 @@ describe('#164 结构化收尾观测', () => {
     h.dispose()
   })
 
-  it('完成待办后仍按任务契约软门禁，契约变化会重置三次上限', async () => {
+  it('完成待办后每个任务契约只软门禁一次，契约变化后重新提醒', async () => {
     const disabled = setup()
     disabled.emit('user/message', createUserMessage({
       content: [{ type: 'text', text: '修复登录；必须跑通且完善才能交付。' }],
@@ -121,10 +126,12 @@ describe('#164 结构化收尾观测', () => {
     expect(notice.content[0]!.text).toContain('[Turn Delivery Gate]')
     expect(notice.content[0]!.text).toContain('DONE-WHEN (task-stated):')
     expect(notice.content[0]!.text).toContain('必须跑通且完善才能交付。')
+    expect(notice.content[0]!.text).toContain('explain the concrete blocker')
+    expect(notice.content[0]!.text).not.toContain('[DSH-BLOCK')
 
     for (let turn = 2; turn <= 4; turn += 1) h.final(turn)
     await h.flush()
-    expect(h.agent.steer).toHaveBeenCalledTimes(3)
+    expect(h.agent.steer).toHaveBeenCalledTimes(1)
 
     h.emit('user/message', createUserMessage({
       content: [{ type: 'text', text: '继续；未完成不得中途停下交付。' }],
@@ -132,10 +139,32 @@ describe('#164 结构化收尾观测', () => {
     }))
     h.final(5)
     await h.flush()
-    expect(h.agent.steer).toHaveBeenCalledTimes(4)
-    const updated = h.agent.steer.mock.calls[3]![0] as { content: Array<{ text: string }> }
+    expect(h.agent.steer).toHaveBeenCalledTimes(2)
+    const updated = h.agent.steer.mock.calls[1]![0] as { content: Array<{ text: string }> }
     expect(updated.content[0]!.text).toContain('未完成不得中途停下交付。')
     h.dispose()
+  })
+
+  it('hand_back 报告与子代理会话都不再触发完成度提醒', async () => {
+    const handback = setup({ completionCheck: () => true })
+    handback.emit('user/message', createUserMessage({
+      content: [{ type: 'text', text: '修复登录；必须跑通且完善才能交付。' }],
+      source: { kind: 'user' },
+    }))
+    handback.final(1, 'status: hand_back\nhand_back_reason: 需要主代理决定越界项')
+    await handback.flush()
+    expect(handback.agent.steer).not.toHaveBeenCalled()
+    handback.dispose()
+
+    const child = setup({ completionCheck: () => true }, { provider: 'deepseek-official', model: 'deepseek-flash' }, { origin: 'subagent', delegationDepth: 1, parentSession: 'root' })
+    child.emit('user/message', createUserMessage({
+      content: [{ type: 'text', text: '子任务；必须核验结果才能交付。' }],
+      source: { kind: 'user' },
+    }))
+    child.final(1)
+    await child.flush()
+    expect(child.agent.steer).not.toHaveBeenCalled()
+    child.dispose()
   })
 
   it('软门禁仅覆盖 DeepSeek V4.1 Flash，开源模型与闭源模型保持旁路', async () => {
@@ -227,6 +256,9 @@ describe('#164 结构化收尾观测', () => {
     const settled = createUserMessage({ content: [{ type: 'text', text: 'child done' }], source: { kind: 'subagent-settled', form: 'notice', summary: 'done', senderSessionId: 'child-1' } as never })
     h.emit('user/message', { ...settled, turn: 2 })
     expect(h.waitLinks()[0]?.data).toMatchObject({ status: 'resumed', references: [{ kind: 'subagent', runId: 'run-1', childSessionId: 'child-1' }] })
+    // 结算通知先于 subagent/end 到达：父回合不能再把已交回的子代理算作等待。
+    h.final(2)
+    expect(h.records()[1]?.data).toMatchObject({ category: 'done', waitingOn: [] })
     const other = setup()
     other.emit('job/registered', { jobId: 'job-user', owner: 's1' })
     other.final(1)
@@ -246,23 +278,54 @@ describe('#164 结构化收尾观测', () => {
     h.dispose()
   })
 
-  it('跨 delta 移除阻塞行并阻止干预，围栏与普通文本不受影响', async () => {
+  it('跨 delta 移除阻塞行并阻止干预，尾行保留原索引且在块结束前输出', async () => {
     const { readScopeRoute, isDeepSeekV41Flash } = await import('../../src/host/runtime/deepseek-v41-flash/match.ts')
     const h = setup({ completionCheck: () => true, markersEnabled: () => true })
     expect(isDeepSeekV41Flash(readScopeRoute(h.agent).model, readScopeRoute(h.agent).provider)).toBe(true)
     const stream = h.listeners.get('llm/stream')![0]!
-    const chunks = [] as Array<{ type: string; text?: string }>
+    const chunks: StreamChunk[] = []
     const output = stream({ sessionId: 's1' }, async function* () {
-      yield { type: 'text-delta', text: 'Before\n[DSH-BLOCK: cred' }
-      yield { type: 'text-delta', text: 'ential]\nAfter' }
+      yield { type: 'block-start' as const, index: 2, blockType: 'text' as const }
+      yield { type: 'text-delta' as const, index: 2, text: 'Before\n[DSH-BLOCK: cred' }
+      yield { type: 'text-delta' as const, index: 2, text: 'ential]\nAfter' }
+      yield { type: 'block-end' as const, index: 2, block: { type: 'text' as const, text: 'Before\n[DSH-BLOCK: credential]\nAfter' } }
+      yield { type: 'usage' as const, usage: { inputTokens: 1, outputTokens: 1 } }
+      yield { type: 'finish' as const, reason: { kind: 'stop' as const } }
     })
-    for await (const chunk of output as AsyncIterable<{ type: string; text?: string }>) chunks.push(chunk)
-    expect(chunks.map(chunk => chunk.text).join('')).toBe('Before\nAfter')
+    for await (const chunk of output as AsyncIterable<StreamChunk>) chunks.push(chunk)
+    const textChunks = chunks.filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+    expect(textChunks.map(chunk => chunk.index)).toEqual([2, 2])
+    expect(textChunks.map(chunk => chunk.text).join('')).toBe('Before\nAfter')
+    const finishAt = chunks.findIndex(chunk => chunk.type === 'finish')
+    const blockEndAt = chunks.findIndex(chunk => chunk.type === 'block-end')
+    expect(finishAt).toBeGreaterThan(blockEndAt)
+    expect(chunks.slice(finishAt + 1).some(chunk => chunk.type === 'text-delta')).toBe(false)
+    const assembler = new BlockAssembler()
+    for (const chunk of chunks) assembler.push(chunk)
+    expect(assembler.blocks()).toEqual([{ type: 'text', text: 'Before\nAfter' }])
     h.emit('todo/write', { todos: [{ content: 'blocked by credentials', status: 'pending' }] })
     h.final(1)
     await h.flush()
     expect(h.agent.steer).not.toHaveBeenCalled()
     expect(h.records()[0]?.data).toMatchObject({ category: 'open-todos', blocker: 'credential' })
+    h.dispose()
+  })
+
+  it('相邻文本块 index 变化时分别冲刷尾行，不把旧块内容算到新索引', async () => {
+    const h = setup({ markersEnabled: () => true })
+    const stream = h.listeners.get('llm/stream')![0]!
+    const chunks: StreamChunk[] = []
+    const output = stream({ sessionId: 's1' }, async function* () {
+      yield { type: 'text-delta' as const, index: 0, text: 'tail' }
+      yield { type: 'text-delta' as const, index: 1, text: 'next' }
+      yield { type: 'finish' as const, reason: { kind: 'stop' as const } }
+    })
+    for await (const chunk of output as AsyncIterable<StreamChunk>) chunks.push(chunk)
+    const textChunks = chunks.filter((chunk): chunk is Extract<StreamChunk, { type: 'text-delta' }> => chunk.type === 'text-delta')
+    expect(textChunks.map(chunk => ({ index: chunk.index, text: chunk.text }))).toEqual([
+      { index: 0, text: 'tail' },
+      { index: 1, text: 'next' },
+    ])
     h.dispose()
   })
 

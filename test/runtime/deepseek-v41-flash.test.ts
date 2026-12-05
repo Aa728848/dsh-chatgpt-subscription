@@ -605,7 +605,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     expect(doneAt).toBeGreaterThan(tasksAt)
     expect(ruleAt).toBeGreaterThan(doneAt)
     for (const condition of doneWhen) expect(text).toContain(`- ${condition}`)
-    expect(text).toContain('every DONE-WHEN item stays open until verified')
+    expect(text).toContain('verify each DONE-WHEN item once with tool evidence; do not repeat a passed equivalent check')
     expect(text).not.toMatch(/deliver|finish/i)
 
     const contract = ['DONE-WHEN (task-stated):', ...doneWhen.map(condition => `- ${condition}`)].join('\n')

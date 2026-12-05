@@ -1046,7 +1046,7 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
       const text = renderOpenModelStateAnchorText({ profile, ...input })
       expect(text).not.toMatch(/finish|deliver/i)
       expect(text).toContain('continue from TASKS/NOW')
-      expect(text).toContain('every DONE-WHEN item stays open until verified')
+      expect(text).toContain('verify each DONE-WHEN item once with tool evidence; do not repeat a passed equivalent check')
     }
   })
 

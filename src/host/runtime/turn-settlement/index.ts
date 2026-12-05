@@ -22,6 +22,7 @@ export const TURN_WAIT_LINK_RECORD = 'plugin:dsh-chatgpt-subscription/turn-wait-
 export const TURN_REMINDER_RECORD = 'plugin:dsh-chatgpt-subscription/turn-reminder'
 const ASK_TOOLS = new Set(['ask_user_question', 'ask_user', 'request_user_input', 'enter_plan_mode', 'exit_plan_mode', 'leave_plan_mode'])
 const BLOCKERS = new Set(['credential', 'user-decision', 'destructive-confirm', 'safety', 'external-env', 'tool-failure'])
+const HANDOFF_STATUS = /(?:^|\n)\s*(?:status|状态)\s*[:：]\s*(?:hand_back|blocked|failed|dropped)\b|hand_back_reason/i
 const HIGH_RISK = /重启|合并|删除|发布|推送|提交|凭据|权限|安全|人机|验证|restart|merge|delete|publish|push|credential|permission|safety|destructive|production|confirm|approval/i
 
 export type TurnSettlementCategory = 'waiting' | 'open-todos' | 'asked' | 'done'
@@ -102,10 +103,9 @@ interface SettlementState {
   openTodoSettlements: number
   pendingReminderTurn?: number
   blocker?: TurnBlocker
-  markerBuffer: string
-  markerFenced: boolean
   currentTurn: number
   readonly reminderKeys: Set<string>
+  readonly deliveryGateKeys: Set<string>
   readonly activeSubagents: Map<string, { runId: string; childSessionId: string }>
   readonly settledJobs: Set<string>
   readonly waits: WaitState[]
@@ -118,11 +118,25 @@ interface WaitState {
   resolved: boolean
 }
 
+function waitReferenceKey(references: readonly WaitReference[]): string {
+  return references.map(ref => ref.kind === 'job'
+    ? `job:${ref.jobId}`
+    : ref.kind === 'subagent' ? `subagent:${ref.runId}` : 'pending-work').sort().join('\n')
+}
+
 interface EventLike { readonly type?: unknown; readonly data?: unknown }
 interface SessionLike {
   readonly id?: unknown
+  readonly header?: unknown
   readonly events?: readonly EventLike[]
   snapshotEvents?(): readonly EventLike[]
+}
+
+function isSubagentSession(session: SessionLike): boolean {
+  const header = isRecord(session.header) ? session.header : undefined
+  if (header?.['origin'] === 'subagent') return true
+  const depth = header?.['delegationDepth']
+  return typeof depth === 'number' && depth > 0
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -130,7 +144,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function createState(): SettlementState {
-  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, markerBuffer: '', markerFenced: false, currentTurn: 0, reminderKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
+  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, currentTurn: 0, reminderKeys: new Set(), deliveryGateKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
 }
 
 function eventsOf(session: SessionLike): readonly EventLike[] {
@@ -236,13 +250,16 @@ function requestDiagnostics(events: readonly EventLike[], turn: number): TurnReq
   }
 }
 
-function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean): unknown {
+function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean): unknown {
   const contract = renderDoneWhenBlock(conditions).join('\n')
+  const blockerHint = markersEnabled
+    ? 'state the blocking category using a standalone [DSH-BLOCK: <category>] line.'
+    : 'explain the concrete blocker in your final message.'
   const text = question
     ? '[Turn Completion Check] If this only asks for permission to do reversible in-scope work, do it now. Otherwise call ask_user_question for a genuine decision.'
     : deliveryGate
-      ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf any remains unmet, continue; if concretely blocked, state the blocking category using a standalone [DSH-BLOCK: <category>] line.`
-      : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or state the blocking category using a standalone [DSH-BLOCK: <category>] line.`
+      ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf an equivalent check already passed, do not rerun it; if any remains unmet, continue; if concretely blocked, ${blockerHint}`
+      : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or ${blockerHint}`
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: boundContextSummary('Turn completion check') },
@@ -321,6 +338,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       if (wait !== undefined) {
         references = wait.references.filter(ref => ref.kind === 'subagent' && ref.childSessionId === childSessionId)
         status = wait.resolved ? 'duplicate-candidate' : 'resumed'
+        for (const ref of references) if (ref.kind === 'subagent') state.activeSubagents.delete(ref.runId)
       }
     } else if (intakeKind === 'instruction' || intakeKind === 'continue' || intakeKind === 'reply') {
       linkSource = 'user'
@@ -375,6 +393,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     state.turns.add(turn)
     const events = eventsOf(session)
     const facts = finalFacts(events, turn)
+    const handedBack = HANDOFF_STATUS.test(facts.text)
+    const delegatedSession = isSubagentSession(session)
     const acceptanceItems = observeAcceptanceConditions(state.goals, events)
     const acceptanceStatus = businessAcceptanceStatus(acceptanceItems)
     const taskLine = readSessionTaskLine(ctx, { session }) ?? ''
@@ -387,8 +407,11 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     ]
     const waiting = waitingOn.length > 0
     if (waiting) {
-      state.waits.push({ turn, references: waitingOn, resolved: false })
-      if (state.waits.length > 20) state.waits.splice(0, state.waits.length - 20)
+      const key = waitReferenceKey(waitingOn)
+      if (!state.waits.some(wait => !wait.resolved && waitReferenceKey(wait.references) === key)) {
+        state.waits.push({ turn, references: waitingOn, resolved: false })
+        if (state.waits.length > 20) state.waits.splice(0, state.waits.length - 20)
+      }
     }
     const category = classifyTurnSettlement({ waiting, openTodos, asked: facts.asked })
     if (category === 'open-todos') state.openTodoSettlements += 1
@@ -407,6 +430,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
 
     const contractKey = currentContractKey(state.goals) || state.goal
     if (contractKey !== state.goal) { state.goal = contractKey; state.remindersForGoal = 0 }
+    // 子代理的一轮结束就是向主代理交付；hand_back/blocked 等报告本身就是退出信号。
+    if (delegatedSession || handedBack) return
     const conditions = currentDoneWhen(state.goals)
     const question = enabled(options.questionCheck, false) && isLowRiskQuestion(facts.text)
     const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
@@ -420,13 +445,17 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const openProfile = matchOpenModelProfile(route.model, route.provider)
     if (!isDeepSeekV41Flash(route.model, route.provider) && openProfile?.stateAnchor !== true) return
     if (!isRecord(agent) || typeof agent['steer'] !== 'function') return
+    if (deliveryGate) {
+      if (state.deliveryGateKeys.has(contractKey)) return
+      state.deliveryGateKeys.add(contractKey)
+    }
     const reminderKey = `${turn}:${contractKey}`
     if (state.reminderKeys.has(reminderKey)) return
     state.reminderKeys.add(reminderKey)
     state.remindersForGoal += 1
     state.reminders += 1
     state.pendingReminderTurn = turn
-    const notice = turnNotice(taskLine, question, conditions, deliveryGate)
+    const notice = turnNotice(taskLine, question, conditions, deliveryGate, enabled(options.markersEnabled, false))
     const noticeMessageId = isRecord(notice) && typeof notice['id'] === 'string' ? notice['id'] : ''
     const kind: TurnReminderRecordData['kind'] = question ? 'question' : deliveryGate ? 'delivery-gate' : 'open-todos'
     const recordReminder = (status: TurnReminderRecordData['status']): void => {
@@ -439,6 +468,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         (agent['steer'] as (message: unknown) => void)(notice)
         recordReminder('steered')
       } catch (error) {
+        if (deliveryGate) state.deliveryGateKeys.delete(contractKey)
         recordReminder('failed')
         options.logger?.warn(`turn-settlement: steer failed for ${id}: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -447,7 +477,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     else queueMicrotask(steer)
   }
 
-  const onStream = (request: { sessionId?: string; purpose?: string }, next: () => AsyncIterable<{ type: string; text?: string }>): AsyncIterable<{ type: string; text?: string }> => (async function* () {
+  const onStream = (request: { sessionId?: string; purpose?: string }, next: () => AsyncIterable<{ type: string; text?: string; index?: number; block?: unknown }>): AsyncIterable<{ type: string; text?: string; index?: number; block?: unknown }> => (async function* () {
     const id = request.sessionId
     const markerRoute = id === undefined ? {} : readScopeRoute(agentFor(id))
     if (id === undefined || request.purpose !== undefined || !enabled(options.markersEnabled, false)
@@ -456,32 +486,78 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       return
     }
     const state = stateFor(id)
+    let markerBuffer = ''
+    let markerFenced = false
+    const markerOnLine = (line: string): TurnBlocker | undefined => {
+      const match = /^\[DSH-BLOCK: ([a-z-]+)\]$/.exec(line.trim())
+      return match !== null && BLOCKERS.has(match[1]!) ? match[1] as TurnBlocker : undefined
+    }
     const processLine = (line: string): string | undefined => {
       const trimmed = line.trim()
-      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) { state.markerFenced = !state.markerFenced; return line }
-      const match = /^\[DSH-BLOCK: ([a-z-]+)\]$/.exec(trimmed)
-      if (!state.markerFenced && match !== null && BLOCKERS.has(match[1]!)) {
-        state.blocker = match[1] as TurnBlocker
+      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) { markerFenced = !markerFenced; return line }
+      const blocker = markerOnLine(line)
+      if (!markerFenced && blocker !== undefined) {
+        state.blocker = blocker
         return undefined
       }
       return line
     }
-    for await (const chunk of next()) {
-      if (chunk.type !== 'text-delta' || typeof chunk.text !== 'string' || chunk.text.length === 0) { yield chunk; continue }
-      const parts = (state.markerBuffer + chunk.text).split(/(\r?\n)/)
-      state.markerBuffer = parts.pop() ?? ''
-      let text = ''
+    const filterBlockText = (text: string): string => {
+      // `block-end` carries the authoritative block text, so the same filter
+      // must run over the complete block instead of only its deltas.
+      const parts = text.split(/(\r?\n)/)
+      let fenced = false
+      let output = ''
       for (let index = 0; index < parts.length; index += 2) {
-        const processed = processLine(parts[index]!)
-        if (processed !== undefined) text += processed + (parts[index + 1] ?? '')
+        const line = parts[index]!
+        const trimmed = line.trim()
+        const newline = parts[index + 1] ?? ''
+        if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) { fenced = !fenced; output += line + newline; continue }
+        const blocker = markerOnLine(line)
+        if (!fenced && blocker !== undefined) { state.blocker = blocker; continue }
+        output += line + newline
       }
-      if (text.length > 0) yield { ...chunk, text }
+      return output
     }
-    if (state.markerBuffer.length > 0) {
-      const text = processLine(state.markerBuffer)
-      state.markerBuffer = ''
-      if (text !== undefined && text.length > 0) yield { type: 'text-delta', text }
+    let textIndex = 0
+    const flushPending = (): { type: 'text-delta'; index: number; text: string } | undefined => {
+      if (markerBuffer.length === 0) return undefined
+      const text = processLine(markerBuffer)
+      markerBuffer = ''
+      return text !== undefined && text.length > 0 ? { type: 'text-delta', index: textIndex, text } : undefined
     }
+    for await (const chunk of next()) {
+      if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.length > 0) {
+        const nextIndex = typeof chunk.index === 'number' ? chunk.index : textIndex
+        // Consecutive text blocks can arrive without an intervening block-end:
+        // flush the old partial line with the old index before switching.
+        if (nextIndex !== textIndex && markerBuffer.length > 0) {
+          const pending = flushPending()
+          if (pending !== undefined) yield pending
+        }
+        textIndex = nextIndex
+        const parts = (markerBuffer + chunk.text).split(/(\r?\n)/)
+        markerBuffer = parts.pop() ?? ''
+        let text = ''
+        for (let index = 0; index < parts.length; index += 2) {
+          const processed = processLine(parts[index]!)
+          if (processed !== undefined) text += processed + (parts[index + 1] ?? '')
+        }
+        if (text.length > 0) yield { ...chunk, text }
+        continue
+      }
+      // Flush before block-end / usage / finish so no delta is emitted after
+      // the terminal chunk and the buffered line keeps its original index.
+      const pending = flushPending()
+      if (pending !== undefined) yield pending
+      if (chunk.type === 'block-end' && isRecord(chunk.block) && chunk.block['type'] === 'text' && typeof chunk.block['text'] === 'string') {
+        yield { ...chunk, block: { ...chunk.block, text: filterBlockText(chunk.block['text']) } }
+        continue
+      }
+      yield chunk
+    }
+    const pending = flushPending()
+    if (pending !== undefined) yield pending
   })()
 
   const onSubagentStart = (info: unknown): void => {
