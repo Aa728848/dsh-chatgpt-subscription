@@ -5,7 +5,8 @@
  *
  * 1. **混合线性递推 + 稀疏/MLA**（`hybrid-linear-sparse`）：
  *    Kimi K3（69 KDA + 24 Gated MLA）、Kimi K3.1 Pro（69 KDA + 24 Gated DSA）、
- *    GLM-5.3-Flash（KDA 类线性 + 稀疏/MLA）、Qwen 3.5–4（Gated DeltaNet + QSA）、
+ *    GLM-5.3-Flash（KDA 类线性 + DSA）、Qwen 3.5–3.8（Gated DeltaNet + Gated Attention）、
+ *    Qwen3.8-Flash/Qwen4（Gated DeltaNet + QSA）、
  *    Ling-3.1-Flash（7:1 KDA + Gated MLA）。
  * 2. **全层块级 / 压缩稀疏注意力**（`block-sparse`）：
  *    DeepSeek-V4、GLM-5.x 标准版、MiniMax-M3/M4、Hunyuan Hy4、LongCat。
@@ -63,15 +64,15 @@ export interface OpenModelProfile {
   readonly observationHeader: boolean
   /** 是否启用 Append-Only 尾部零改前缀状态锚。 */
   readonly stateAnchor: boolean
-  /** 状态锚的周期步数间隔（SWA 短窗更短，1M 高精度稀疏/线性模型更克制）。 */
+  /** 状态锚的周期步数间隔；数值是待 A/B 的产品启发式，不能由注意力架构直接推出。 */
   readonly anchorStepInterval: number
   /**
    * 周期状态锚的低上下文静默门槛（估算上下文低于该值且无未完成待办任务时，跳过周期锚
    * 避免用截断摘要干扰高清原文；达到 `2 × anchorStepInterval` 步时仍作长链路兜底）。
-   * 极短滑窗（如 MiMo 5:1 SWA-128）设为 0 以始终保持局部滑窗新鲜。
+   * 当前各模型阈值均为待 A/B 的产品启发式；官方长上下文评测边界不等于 agent 行为退化点。
    */
   readonly anchorMinPeriodicTokens: number
-  /** 状态锚触发的上下文 token 水位线。 */
+  /** 状态锚触发的上下文 token 水位线；需由真实任务退化数据校准，不由最大上下文机械推导。 */
   readonly anchorWatermarks: readonly number[]
   /** 尾部状态锚中的精简规则行。 */
   readonly anchorRuleLine: string
@@ -143,7 +144,7 @@ export function isLongSparseOpenModel(model: unknown): boolean {
 const KIMI_SHARED_DISCIPLINE_PARAGRAPHS = [
   'When writing `run_code` or `code_run` programs in JavaScript, emit plain valid JavaScript without TypeScript type annotations (no `let x: Type`), and write Windows paths with forward slashes or `String.raw` to avoid invalid escape sequences.',
   '',
-  'Keep context high-signal by batching multi-file inspections and returning concise structured summaries rather than raw log dumps. Reference exact file paths and symbol names so long-context sparse retrieval stays anchored.',
+  'Keep context high-signal by batching multi-file inspections and returning concise structured summaries rather than raw log dumps. Reference exact file paths and symbol names so active code remains easy to locate in long contexts.',
   '',
   'Transition promptly from inspection to action: once you have located the target lines and verified the contract, execute the edit or deliver the final answer instead of issuing repeated read-only calls. Never emit stray terminal ANSI escape codes (`[0m`, `[1m`) in responses or tool arguments.',
 ] as const
@@ -158,7 +159,7 @@ const KIMI_BASE_PROFILE_FIELDS = {
   anchorStepInterval: 18,
   anchorMinPeriodicTokens: 96_000,
   anchorWatermarks: Object.freeze([200_000, 400_000, 650_000]),
-  anchorRuleLine: 'RULE: Reference exact file paths/symbols for sparse retrieval; once evidence is sufficient, execute the edit/write or deliver instead of continuing read-only loops.',
+  anchorRuleLine: 'RULE: Reference exact file paths/symbols; once evidence is sufficient, execute the edit/write or deliver instead of continuing read-only loops.',
   collapseGuard: true,
   readOnlySpinGuard: true,
   readOnlySpinThreshold: 8,
@@ -218,12 +219,12 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
   }),
 
   // Kimi K3.1 Pro（93 层 = 69 KDA + 24 Gated DSA top-k=2048 + AttnRes，1M）：
-  // 相比 K3 升级了 Gated DSA 与跨层 AttnRes，RULER@1M / MRCR 极强；该系列不注入共享状态锚，
+  // 官方模型卡未披露 RULER/MRCR；架构支持 1M 也不等于周期提醒有收益，因此保持关闭。
   // 保留画像中的周期与水位字段仅用于兼容读取。
   'kimi-k31': Object.freeze({
     ...KIMI_BASE_PROFILE_FIELDS,
     family: 'kimi-k31',
-    label: 'Kimi-K3.1',
+    label: 'Kimi-K3.1 Pro',
     anchorStepInterval: 24,
     anchorMinPeriodicTokens: 128_000,
     anchorWatermarks: Object.freeze([256_000, 480_000, 720_000]),
@@ -258,7 +259,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## GLM-5 Execution Guidance',
       '',
-      'Preserve high signal in long contexts by batching related reads/searches and returning concise structured findings rather than raw logs. Reference exact file paths and symbols to aid shared-index sparse retrieval.',
+      'Preserve high signal in long contexts by batching related reads/searches and returning concise structured findings rather than raw logs. Reference exact file paths and symbols so active code remains easy to locate across long histories.',
       '',
       'Build incrementally on prior conclusions instead of re-deriving or repeating already-settled reasoning across turns. If two consecutive attempts hit the same blocker, change approach or inspect the root definition directly, and follow `[Open-Model State Anchor]` notices to converge cleanly.',
     ].join('\n'),
@@ -278,9 +279,9 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
 
   // GLM-5.4 复用 28 层 base block 两次；第二 loop 复用 sparse KV 并保留本 loop 滑窗 KV。
   // 官方未披露专用 top-k 配置或滑窗 token 数，不能写成 128；默认 Preserved Thinking。
-  // 1) 循环深度令中低上下文追踪更稳，周期锚放宽至 20 步 / 128K 静默 / 首档 240K；
-  // 2) `[OBS | ...]` 观测头与精确路径引用同时服务第 1 轮选索引与第 2 轮复用；
-  // 3) 静态纪律段 + 推理坍塌守卫专门针对官方博客点名的「marathon thinking」过长自纠循环。
+  // 1) 官方称 loop 提升推理与长上下文收益；20 步 / 128K / 240K 仍是未验证的产品启发式；
+  // 2) `[OBS | ...]` 与精确路径引用是服务索引复用的产品假设，不是论文行为结论；
+  // 3) 静态纪律段 + 推理坍塌守卫针对官方点名的「marathon thinking」，效果仍需 A/B。
   'glm-54': Object.freeze({
     family: 'glm-54',
     label: 'GLM-5.4',
@@ -301,7 +302,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## GLM-5.4 Execution Guidance',
       '',
-      'Preserve high signal in long contexts by batching related reads/searches and returning concise structured findings rather than raw logs. Cite exact file paths and symbol names so reused sparse-attention indices stay locked onto the active code across turns.',
+      'Preserve high signal in long contexts by batching related reads/searches and returning concise structured findings rather than raw logs. Cite exact file paths and symbol names so active code remains easy to locate across looped turns.',
       '',
       'Match explicit reasoning length to task complexity: rely on your internal depth and preserved reasoning chain to advance incrementally instead of entering prolonged self-correction loops on straightforward steps. Once verification passes or two attempts hit the same blocker, converge or inspect the root definition directly, and follow `[Open-Model State Anchor]` notices on long tasks.',
     ].join('\n'),
@@ -330,7 +331,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Match deliberation depth to task complexity: answer straightforward, deterministic requests concisely without unnecessary multi-pass speculation, while keeping full reasoning depth for architecture trade-offs, debugging, and edge cases.',
       '',
-      'Verify locally checkable facts through tools, batch multi-file reads into concise structured outputs to preserve sparse-attention headroom, and follow `[Open-Model State Anchor]` notices to stay on the primary goal.',
+      'Verify locally checkable facts through tools, batch multi-file reads into concise structured outputs so key facts remain easy to locate, and follow `[Open-Model State Anchor]` notices to stay on the primary goal.',
     ].join('\n'),
   }),
 
@@ -356,7 +357,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     anchorStepInterval: 18,
     anchorMinPeriodicTokens: 96_000,
     anchorWatermarks: Object.freeze([200_000, 420_000, 680_000]),
-    anchorRuleLine: 'RULE: Keep exact paths and active edits anchored in recent context; use concise structured outputs to stay within block-sparse attention budget.',
+    anchorRuleLine: 'RULE: Keep exact paths, symbols, and active edits explicit; verify key facts and converge once verified.',
     collapseGuard: true,
     readOnlySpinGuard: false,
     sanitizeEscAnsi: false,
@@ -365,7 +366,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## MiniMax M3 Execution Guidance',
       '',
-      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so block-sparse retrieval stays accurate across long contexts.',
+      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so key facts remain easy to locate across long histories.',
       '',
       'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans) and follow `[Open-Model State Anchor]` notices to stay aligned on the primary goal.',
     ].join('\n'),
@@ -389,7 +390,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     anchorStepInterval: 18,
     anchorMinPeriodicTokens: 96_000,
     anchorWatermarks: Object.freeze([200_000, 420_000, 680_000]),
-    anchorRuleLine: 'RULE: Keep exact paths and active edits anchored in recent context; use concise structured outputs to stay within block-sparse attention budget.',
+    anchorRuleLine: 'RULE: Keep exact paths, symbols, and active edits explicit; verify key facts and converge once verified.',
     collapseGuard: true,
     readOnlySpinGuard: false,
     sanitizeEscAnsi: false,
@@ -398,13 +399,13 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## MiniMax M4 Execution Guidance',
       '',
-      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so MSA2 block-sparse retrieval stays accurate across long contexts.',
+      'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so key facts remain easy to locate across long histories.',
       '',
       'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans) and follow `[Open-Model State Anchor]` notices to stay aligned on the primary goal.',
     ].join('\n'),
   }),
 
-  // Qwen 3.5–4（3:1 Gated DeltaNet + 1 Full Gated Attention 检查点，256K–1M）：
+  // Qwen 3.5–3.8：3:1 GDN + Gated Attention；Qwen3.8-Flash/Qwen4：3:1 GDN + QSA（262K–1M）：
   'qwen-open': Object.freeze({
     family: 'qwen-open',
     label: 'Qwen',
@@ -427,7 +428,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Keep internal deliberation focused on the active decision rather than re-listing already-inspected directory trees or restating unchanged file contents. Once the next concrete verification or edit is clear, issue the tool call promptly without reducing depth on genuinely hard reasoning.',
       '',
-      'Cite exact file paths and symbol names when referring to earlier context so hybrid linear/sparse retrieval stays accurate, and follow `[Open-Model State Anchor]` notices on long tasks.',
+      'Cite exact file paths and symbol names when referring to earlier context so active code remains easy to locate across long histories, and follow `[Open-Model State Anchor]` notices on long tasks.',
     ].join('\n'),
   }),
 
@@ -436,7 +437,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     anchorMinPeriodicTokens: 16_000,
   }),
 
-  // Step-3.5 / 3.7 Flash（3:1 Gated SWA W=512 + Full）与 Step 5 / Preview（交错 Gated SWA，1M）：
+  // Step-3.5 / 3.7 Flash（3:1 Gated SWA W=512 + Full）与 Step 5 / Preview（3:1 Gated SWA + Sparse GQA，1M）：
   'step-3': Object.freeze({
     family: 'step-3',
     label: 'Step-3',
@@ -467,8 +468,8 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: '## Step 5 Execution Guidance\n\nPrefer compact, structured tool outputs over raw log dumps and use `[Open-Model State Anchor]` notices to keep the primary goal and active file paths fresh across multi-step workflows.',
   }),
 
-  // MiMo-V2.5 / V2.6（5:1 极窄 SWA W=128，83% 的层局部窗口仅 128 tokens）：
-  // 即使在低上下文也会迅速把原始目标滚出局部滑窗，保留 8 步周期且不设低上下文静默门槛。
+  // MiMo-V2.6（Pro 60 SWA + 10 GA，Flash 39 SWA + 9 GA；SWA W=128）：
+  // 局部层窗口很窄，但 GA 层保留全上下文；8 步 / 0 门槛仍是未验证的产品启发式。
   'mimo-open': Object.freeze({
     family: 'mimo-open',
     label: 'MiMo',
@@ -480,7 +481,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     anchorStepInterval: 8,
     anchorMinPeriodicTokens: 0,
     anchorWatermarks: Object.freeze([160_000, 340_000, 600_000]),
-    anchorRuleLine: 'RULE: Keep GOAL and active FILES anchored in the local sliding window; verify via tools and finish once criteria pass.',
+    anchorRuleLine: 'RULE: Keep GOAL and active FILES explicit near the tail; verify via tools and converge once criteria pass.',
     collapseGuard: true,
     readOnlySpinGuard: false,
     sanitizeEscAnsi: false,
@@ -489,11 +490,12 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## MiMo Execution Guidance',
       '',
-      'Prefer concise structured tool results over large raw dumps so local sliding-window attention remains focused on high-value code and error lines, and follow `[Open-Model State Anchor]` notices to stay on target.',
+      'Prefer concise structured tool results over large raw dumps so high-value code and error lines remain easy to locate across long histories, and follow `[Open-Model State Anchor]` notices to stay on target.',
     ].join('\n'),
   }),
 
-  // Ling-3.1（7:1 KDA）、Hunyuan Hy4（Gated DSA + IndexCache）、LongCat-2.0 与本地推理模型：
+  // Ling-3.1（7:1 KDA；API 标称 1M，开源 config 为 262144）、Hunyuan Hy4（Gated DSA + IndexCache）、
+  // LongCat-2.0（官方 1M 叙述与权重 config 262144 有口径差异）与本地推理模型：
   'ling-open': defineProfile('ling-open', 'Ling', 'hybrid-linear-sparse', [96_000, 180_000, 230_000]),
   'hunyuan-hy3': defineProfile('hunyuan-hy3', 'Hunyuan-Hy3', 'dense-full', [96_000, 180_000, 230_000]),
   'hunyuan-hy4': defineProfile('hunyuan-hy4', 'Hunyuan-Hy4', 'block-sparse', [200_000, 400_000, 650_000]),

@@ -1,14 +1,15 @@
 /**
  * 开源模型共享 Append-Only 零改前缀尾部状态锚（State Anchor）。
  *
- * 顺应三大开源模型物理阵营的共同约束：
- * - **阵营 A（Kimi K3/K3.1 KDA+Gated DSA、Qwen GDN+QSA、GLM-5.3-Flash、Ling 7:1 KDA）**：
- *   固定递推状态随超长对话发生覆写/混叠，NoPE + 稀疏索引强依赖显式文件路径与符号名；
+ * 当前画像按以下架构事实分档；触发步数、门槛与水位仍是产品启发式，不是论文结论：
+ * - **阵营 A（Kimi K3 KDA+Gated MLA、K3.1 KDA+Gated DSA、Qwen GDN+Gated/QSA、
+ *   GLM-5.3-Flash KDA+DSA、Ling 7:1 KDA+Gated MLA）**：
+ *   固定递推状态与全注意力/稀疏路径并存；显式路径与符号是否有益仍是产品假设；
  * - **阵营 B（GLM-5.2/5.3 IndexShare、MiniMax M3/M3.1 MSA、MiniMax M4 MSA2、
  *   DeepSeek V4 CSA+HCA、Hy4）**：
- *   单步精确历史注意力预算约 ~2,048 tokens，高水位易失焦；
- * - **阵营 C（Step-3.5/3.7 SWA W=512、Step-5 深窄网、MiMo-V2.6 SWA W=128）**：
- *   局部滑窗极窄，超过 128–512 tokens 外的目标约束难以进入局部层。
+ *   MiniMax M3 每个 GQA 组选 2,048 tokens、4 组合计 8,192；M4 全部 query head 共享 2,048；
+ * - **阵营 C（Step-3.5/3.7 SWA W=512、Step-5 局部 SWA + Sparse GQA、MiMo-V2.6 SWA W=128）**：
+ *   局部层窗口很窄，但 full/global/sparse 路径仍可访问更远历史；不能把局部窗口写成全模型可见范围。
  *
  * 仅在步数周期、上下文水位首次跨越或连续工具失败时，于 `agent/pre-step` 尾部追加一段
  * 紧凑的状态锚——0% 破坏前方前缀缓存，严格排除 DeepSeek V4.1 Flash

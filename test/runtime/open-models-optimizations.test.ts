@@ -943,7 +943,7 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     dispose()
   })
 
-  it('按公开技术报告注意力架构分档，但 Kimi K3/K3.1 不再注入状态锚', async () => {
+  it('按公开模型卡/官方文档记录架构分档；触发参数是待验证启发式，Kimi 不注入状态锚', async () => {
     expect(OPEN_MODEL_PROFILES['mimo-open'].anchorStepInterval).toBe(8)
     expect(OPEN_MODEL_PROFILES['mimo-open'].anchorMinPeriodicTokens).toBe(0)
     expect(OPEN_MODEL_PROFILES['step-3'].anchorStepInterval).toBe(12)
@@ -971,5 +971,27 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
       expect(res.messages).toHaveLength(0)
     }
     dispose()
+  })
+
+  it('anchor 文案不把注意力架构直接写成已验证的行为收益', () => {
+    for (const profile of Object.values(OPEN_MODEL_PROFILES)) {
+      expect(profile.anchorRuleLine).not.toMatch(/attention budget|sliding-window attention|retrieval stays accurate|shared-index/i)
+    }
+    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorRuleLine).toContain('exact paths, symbols, and active edits')
+    expect(OPEN_MODEL_PROFILES['minimax-m4'].anchorRuleLine).toContain('exact paths, symbols, and active edits')
+    expect(OPEN_MODEL_PROFILES['mimo-open'].anchorRuleLine).toContain('explicit near the tail')
+    expect(OPEN_MODEL_PROFILES['mimo-open'].disciplineText).not.toContain('local sliding-window attention remains focused')
+    expect(OPEN_MODEL_PROFILES['glm-5'].disciplineText).not.toContain('shared-index sparse retrieval')
+    expect(OPEN_MODEL_PROFILES['glm-54'].disciplineText).not.toContain('indices stay locked')
+    expect(OPEN_MODEL_PROFILES['kimi-k31'].label).toBe('Kimi-K3.1 Pro')
+
+    // 论文没有给出 agent 行为退化曲线；保留现有数值作为 A/B 基线，不把架构推导写成既定最优值。
+    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
+    expect(OPEN_MODEL_PROFILES['minimax-m4'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
+    expect(OPEN_MODEL_PROFILES['step-5'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
+    expect(OPEN_MODEL_PROFILES['ling-open'].anchorWatermarks).toEqual([96_000, 180_000, 230_000])
+    expect(OPEN_MODEL_PROFILES['hunyuan-hy4'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
+    expect(OPEN_MODEL_PROFILES['longcat-open'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
+    expect(OPEN_MODEL_PROFILES['gpt-oss'].anchorWatermarks).toEqual([48_000, 88_000, 112_000])
   })
 })
