@@ -14,6 +14,6 @@
 
 ## 边界
 
-状态由现有会话事件折叠，不新增事件类型，也不复制逆向图。`maxActions` 和 `maxConsecutiveStalls` 已执行；`maxParallel` 仍只是契约字段，真正的宿主并发闸门留在后续阶段。验收结果以实际命令退出码、文件存在性或人工确认作为证据，不接受 Worker 的自我声明。
+状态由现有会话事件折叠，不新增事件类型，也不复制逆向图。`maxActions`、`maxConsecutiveStalls` 和 `maxParallel` 都已执行：默认只允许一个打开 Action，契约声明更大的并行数后才会同时保留多条路线；报告任一条后释放一个并行名额。验收结果以实际命令退出码、文件存在性或人工确认作为证据，不接受 Worker 的自我声明。
 
 该工具只由 `explore` 预设挂载；`dispatch`、`reverse` 和普通会话不会看到它。

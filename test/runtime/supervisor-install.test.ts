@@ -39,7 +39,7 @@ describe('supervisor installation', () => {
   it('defines a host-only projection with a versioned state schema', () => {
     const definition = supervisorProjection()
     expect(definition.key).toBe('supervisor')
-    expect(definition.stateVersion).toBe(1)
+    expect(definition.stateVersion).toBe(2)
     expect(definition.stateSchema.safeParse(emptySupervisorState()).success).toBe(true)
   })
 })

@@ -28,7 +28,7 @@ describe('supervisor tool', () => {
     state = first.next
     const second = await run(tool, state, action)
     expect(second.fingerprint).toBeTruthy()
-    expect(second.next.current).toBe(second.fingerprint)
+    expect(second.next.open).toContain(second.fingerprint)
   })
 
   it('checks a real artifact and keeps manual acceptance pending', async () => {

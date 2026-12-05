@@ -30,7 +30,7 @@ describe('supervisor projection', () => {
   it('freezes the contract and registers one bounded Action', () => {
     const state = started()
     expect(state.contract?.goal).toBe('ship the fix')
-    expect(state.current).toBe(fingerprint)
+    expect(state.open).toContain(fingerprint)
     expect(state.actions[fingerprint]?.status).toBe('open')
     expect(commandError(state, { action: 'contract', goal: 'again', deliverable: 'x', acceptance: 'y' }))
       .toContain('already frozen')
@@ -39,7 +39,7 @@ describe('supervisor projection', () => {
   it('rejects a repeated Action without a new Artifact or external change', () => {
     const state = applyCommand(started(), { action: 'report', fingerprint, summary: 'nothing new', artifacts: [] }, 3)
     expect(state.stalls).toBe(1)
-    expect(state.current).toBeUndefined()
+    expect(state.open).toEqual([])
     expect(commandError(state, actionCommand)).toContain('same Action')
     // A different Alternative is a different route and therefore a new Action.
     expect(commandError(state, { ...actionCommand, alternative: 'another route' })).toBeUndefined()
@@ -53,6 +53,18 @@ describe('supervisor projection', () => {
     expect(reported.stalls).toBe(0)
     expect(reported.artifacts[0]?.path).toBe('.artifacts/test.log')
     expect(commandError(reported, actionCommand)).toBeUndefined()
+  })
+
+  it('enforces maxParallel across distinct open Actions', () => {
+    const parallelContract: SupervisorCommand = { ...contract, budget: { maxParallel: 2, maxActions: 4 } }
+    const first = applyCommand(emptySupervisorState(), parallelContract, 1)
+    const a = applyCommand(first, actionCommand, 2)
+    const b = applyCommand(a, { action: 'action', ...actionFields, actionText: 'second route', alternative: 'third route' }, 3)
+    expect(b.open).toHaveLength(2)
+    expect(commandError(b, { action: 'action', ...actionFields, actionText: 'third route' })).toContain('parallel Action budget')
+    expect(commandError(b, { action: 'waiting', reason: 'x' })).toContain('report every open Action')
+    const reported = applyCommand(b, { action: 'report', fingerprint, summary: 'done', artifacts: [{ path: 'x' }] }, 4)
+    expect(reported.open).toHaveLength(1)
   })
 
   it('blocks work while waiting and resumes explicitly', () => {
@@ -83,7 +95,7 @@ describe('supervisor projection', () => {
     state = projection.apply(state, event(1, contract, { state: {} }))
     state = projection.apply(state, event(2, actionCommand, { state: {} }))
     state = projection.apply(state, event(3, { action: 'accept', kind: 'artifact', path: 'x' }, { acceptance: { kind: 'artifact', status: 'pass', evidence: 'x' } }))
-    expect(state.current).toBe(fingerprint)
+    expect(state.open).toContain(fingerprint)
     expect(state.acceptance?.status).toBe('pass')
     expect(supervisorStateSchema.safeParse(state).success).toBe(true)
   })
@@ -93,11 +105,11 @@ describe('supervisor projection', () => {
     let state = applyCommand(emptySupervisorState(), contract, 1)
     const call = { type: 'tool/call', seq: 3, data: { name: 'supervisor', callId: 'c1', arguments: JSON.stringify(actionCommand) } }
     state = projection.apply(state, call)
-    expect(state.current).toBeUndefined()
+    expect(state.open).toEqual([])
     expect(state.pendingCalls?.c1).toBeTruthy()
     const result = { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '{"ok":true,"data":{}}' }] } } }
     state = projection.apply(state, result)
-    expect(state.current).toBe(fingerprint)
+    expect(state.open).toContain(fingerprint)
     expect(state.pendingCalls?.c1).toBeUndefined()
     const once = state
     state = projection.apply(state, result)

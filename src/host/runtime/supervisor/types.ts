@@ -1,7 +1,7 @@
 /** Side-effect-free contracts for the general Supervisor state. @module */
 
 export const SUPERVISOR_PROJECTION_KEY = 'supervisor' as const
-export const SUPERVISOR_STATE_VERSION = 1
+export const SUPERVISOR_STATE_VERSION = 2
 
 export type SupervisorAcceptanceKind = 'command' | 'artifact' | 'manual'
 export type SupervisorAcceptanceStatus = 'pending' | 'pass' | 'fail'
@@ -51,7 +51,7 @@ export interface SupervisorAcceptance {
 export interface SupervisorState {
   readonly contract?: SupervisorContract
   readonly actions: Readonly<Record<string, SupervisorActionRecord>>
-  readonly current?: string
+  readonly open: readonly string[]
   readonly artifacts: readonly SupervisorArtifact[]
   readonly deadEnds: readonly string[]
   readonly externalChanges: number
@@ -84,7 +84,7 @@ export interface SupervisorCommand {
 }
 
 export function emptySupervisorState(): SupervisorState {
-  return { actions: {}, artifacts: [], deadEnds: [], externalChanges: 0, stalls: 0, complete: false }
+  return { actions: {}, open: [], artifacts: [], deadEnds: [], externalChanges: 0, stalls: 0, complete: false }
 }
 
 /** Stable input used to deduplicate one bounded Action. */

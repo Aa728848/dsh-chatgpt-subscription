@@ -30,7 +30,7 @@ function sessionOf(agent: unknown): unknown {
 function summary(state: SupervisorState): Record<string, unknown> {
   return {
     contract: state.contract,
-    current: state.current === undefined ? undefined : state.actions[state.current],
+    open: state.open.map(fingerprint => state.actions[fingerprint]).filter(Boolean),
     actions: Object.values(state.actions),
     artifacts: state.artifacts,
     stalls: state.stalls,
@@ -67,7 +67,7 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
       constraints: { type: 'array', items: { type: 'string' }, description: 'contract: authorization, scope and forbidden actions.' },
       budget: {
         type: 'object', additionalProperties: true,
-        description: 'contract: maxActions, maxConsecutiveStalls and maxParallel; the first two are enforced, maxParallel is advisory in this release.',
+        description: 'contract: maxActions, maxConsecutiveStalls and maxParallel; all three are enforced in this release.',
       },
       actionText: { type: 'string', description: 'action: the bounded work to execute.' },
       basis: { type: 'string', description: 'action: the fact or hypothesis this Action relies on.' },
@@ -106,8 +106,8 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
       let command = commandOf(raw)
       if (command === undefined) throw new Error('SUPERVISOR_REJECTED: action is required')
       const state = deps.stateOf(session) ?? emptySupervisorState()
-      if (command.action === 'report' && command.fingerprint === undefined && state.current !== undefined) {
-        command = { ...command, fingerprint: state.current }
+      if (command.action === 'report' && command.fingerprint === undefined && state.open.length === 1) {
+        command = { ...command, fingerprint: state.open[0] }
       }
       const error = commandError(state, command)
       if (error !== undefined) throw new Error('SUPERVISOR_REJECTED: ' + error)

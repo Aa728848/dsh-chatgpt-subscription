@@ -40,7 +40,7 @@ const acceptanceSchema = z.object({
 export const supervisorStateSchema = z.object({
   contract: contractSchema.optional(),
   actions: z.record(z.string(), actionSchema),
-  current: z.string().optional(),
+  open: z.array(z.string()),
   artifacts: z.array(artifactSchema),
   deadEnds: z.array(z.string()),
   externalChanges: z.number(),
@@ -81,11 +81,11 @@ export function commandError(state: SupervisorState, command: SupervisorCommand)
   if (command.action === 'action') {
     if (state.complete) return 'the work is already complete'
     if (state.waiting !== undefined) return 'the Supervisor is waiting; call resume before starting another Action'
-    if (state.current !== undefined) return 'an Action is still open; report its outcome first'
     for (const key of ['actionText', 'basis', 'expectedArtifact', 'stopWhen']) {
       if (stringOf(command[key]) === undefined) return `action needs ${key}`
     }
     const budget = state.contract.budget
+    if (state.open.length >= (budget.maxParallel ?? 1)) return 'the parallel Action budget is exhausted'
     if (budget.maxActions !== undefined && Object.keys(state.actions).length >= budget.maxActions) return 'the Action budget is exhausted'
     const fingerprint = fingerprintOf({
       action: String(command.actionText), basis: String(command.basis),
@@ -103,14 +103,14 @@ export function commandError(state: SupervisorState, command: SupervisorCommand)
   if (command.action === 'report') {
     const fingerprint = stringOf(command.fingerprint)
     if (fingerprint === undefined) return 'report needs the Action fingerprint'
-    if (state.current !== fingerprint) return 'report does not name the open Action'
+    if (!state.open.includes(fingerprint)) return 'report does not name an open Action'
     const action = state.actions[fingerprint]
     if (action === undefined || action.status !== 'open') return 'the reported Action is not open'
     return undefined
   }
   if (command.action === 'waiting') {
     if (state.complete) return 'the work is already complete'
-    if (state.current !== undefined) return 'report the open Action before waiting'
+    if (state.open.length > 0) return 'report every open Action before waiting'
     if (stringOf(command.reason) === undefined) return 'waiting needs a reason'
     return undefined
   }
@@ -129,7 +129,7 @@ export function commandError(state: SupervisorState, command: SupervisorCommand)
   }
   if (command.action === 'complete') {
     if (state.acceptance?.status !== 'pass') return 'completion requires a passing Acceptance'
-    if (state.current !== undefined) return 'an Action is still open; report it before completion'
+    if (state.open.length > 0) return 'an Action is still open; report it before completion'
     if (state.waiting !== undefined) return 'the Supervisor is still waiting'
     return undefined
   }
@@ -174,7 +174,7 @@ export function applyCommand(state: SupervisorState, command: SupervisorCommand,
             externalChangesAtCreation: state.externalChanges, seq,
           },
         },
-        current: fingerprint,
+        open: [...state.open, fingerprint],
         stalls: 0,
       }
     }
@@ -194,7 +194,7 @@ export function applyCommand(state: SupervisorState, command: SupervisorCommand,
       return {
         ...state,
         actions: { ...state.actions, [fingerprint]: { ...action, status: noProgress ? 'dead-end' : 'reported' } },
-        current: undefined,
+        open: state.open.filter(item => item !== fingerprint),
         artifacts: [...state.artifacts, ...nextArtifacts],
         externalChanges: state.externalChanges + (externalChange ? 1 : 0),
         stalls: noProgress ? state.stalls + 1 : 0,
@@ -211,7 +211,7 @@ export function applyCommand(state: SupervisorState, command: SupervisorCommand,
       ...state,
       acceptance: { ...state.acceptance, status: command.pass === true ? 'pass' : 'fail' },
     }
-    case 'complete': return { ...state, complete: true, current: undefined }
+    case 'complete': return { ...state, complete: true, open: [] }
     default: return state
   }
 }
