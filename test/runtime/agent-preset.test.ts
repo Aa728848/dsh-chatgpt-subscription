@@ -56,14 +56,16 @@ interface FakeHost {
   infos: string[]
 }
 
-function fakeHost(options: { agentPresets?: unknown; getThrows?: boolean } = {}): FakeHost {
+function fakeHost(options: { agentPresets?: unknown; profileContext?: unknown; getThrows?: boolean } = {}): FakeHost {
   const effects: FakeHost['effects'] = []
   const warnings: string[] = []
   const infos: string[] = []
   const host: PresetHost = {
     get: (name) => {
       if (options.getThrows === true) throw new Error('the service lookup is broken')
-      return name === 'agentPresets' ? options.agentPresets : undefined
+      if (name === 'agentPresets') return options.agentPresets
+      if (name === 'profileContext') return options.profileContext
+      return undefined
     },
     effect: (execute) => {
       effects.push(execute)
@@ -106,8 +108,9 @@ describe('the dispatch definition', () => {
     expect(DISPATCH_PRESET.description?.trim().length).toBeGreaterThan(0)
   })
 
-  it('keeps the nineteen rows of agent.cordis.yml, in order', () => {
-    expect(DISPATCH_PRESET.plugins.map(row => row.id)).toEqual([
+  it('keeps the twenty-two rows of agent.cordis.yml, in order, and omits time-context', () => {
+    const ids = DISPATCH_PRESET.plugins.map(row => row.id)
+    expect(ids).toEqual([
       'persona',
       'agent-instructions',
       'tool-bash',
@@ -115,6 +118,7 @@ describe('the dispatch definition', () => {
       'tool-fs',
       'tool-fs-search',
       'tool-jobs',
+      'tool-schedule',
       'skill-filesystem',
       'tool-skill',
       'command-goal',
@@ -127,11 +131,15 @@ describe('the dispatch definition', () => {
       'tool-web',
       'code-mode',
       'present',
+      'tool-document',
+      'tool-plugin-manager',
     ])
+    expect(ids).not.toContain('time-context')
   })
 
   it('mounts the package name each row carries', () => {
-    expect(DISPATCH_PRESET.plugins.map(row => row.name)).toEqual([
+    const names = DISPATCH_PRESET.plugins.map(row => row.name)
+    expect(names).toEqual([
       '@deepseek-ai/dsh-persona',
       '@deepseek-ai/dsh-agent-instructions',
       '@deepseek-ai/dsh-tool-bash',
@@ -139,6 +147,7 @@ describe('the dispatch definition', () => {
       '@deepseek-ai/dsh-tool-fs',
       '@deepseek-ai/dsh-tool-fs-search',
       '@deepseek-ai/dsh-tool-jobs',
+      '@deepseek-ai/dsh-tool-schedule',
       '@deepseek-ai/dsh-skill-filesystem',
       '@deepseek-ai/dsh-tool-skill',
       '@deepseek-ai/dsh-command-goal',
@@ -151,7 +160,10 @@ describe('the dispatch definition', () => {
       '@deepseek-ai/dsh-tool-web',
       '@eddyskywalker/dsh-chatgpt-subscription/codemode',
       '@deepseek-ai/dsh-tool-present',
+      '@deepseek-ai/dsh-tool-document',
+      '@deepseek-ai/dsh-plugin-manager/tools',
     ])
+    expect(names).not.toContain('@deepseek-ai/dsh-time-context')
   })
 
   it('names the group rows and their nested rows as the bundle does', () => {
@@ -259,7 +271,10 @@ describe('the dispatch definition', () => {
 
   it('strips persona.config.suffix on >=0.2.1 where @deepseek-ai/dsh-working-directory replaces {{cwd}}', async () => {
     expect(resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
-      || specifier === '@deepseek-ai/dsh-tool-executor-native')).toBe(DISPATCH_PRESET)
+      || specifier === '@deepseek-ai/dsh-tool-executor-native'
+      || specifier === '@deepseek-ai/dsh-tool-schedule'
+      || specifier === '@deepseek-ai/dsh-tool-document'
+      || specifier === '@deepseek-ai/dsh-plugin-manager/tools')).toBe(DISPATCH_PRESET)
     const resolved021 = resolveDispatchPreset(specifier => specifier === WORKING_DIRECTORY_PACKAGE)
     const personaRow = resolved021.plugins.find(row => row.id === 'persona')
     expect(personaRow?.config).toBeDefined()
@@ -397,13 +412,16 @@ describe('the dispatch definition', () => {
 describe('declaring the preset to the running harness', () => {
   it('registers the definition unchanged when every legacy row is still available, and suffix-stripped otherwise', async () => {
     const pre021 = fakeRegistry()
-    const pre021Host = fakeHost({ agentPresets: pre021.registry })
+    const pre021Host = fakeHost({ agentPresets: pre021.registry, profileContext: {} })
 
-    // Code Mode requires the native executor, so the unchanged declaration is
-    // only reachable when that package resolves as well.
+    // Code Mode requires the native executor and the optional 0.2.3-alpha.4 rows
+    // must also resolve (with profileContext present) to keep the declaration unchanged.
     expect(installDispatchPreset(pre021Host.host, specifier => specifier === PRESET_REGISTRY_PACKAGE
       || specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
-      || specifier === '@deepseek-ai/dsh-tool-executor-native')).toBe('registered')
+      || specifier === '@deepseek-ai/dsh-tool-executor-native'
+      || specifier === '@deepseek-ai/dsh-tool-schedule'
+      || specifier === '@deepseek-ai/dsh-tool-document'
+      || specifier === '@deepseek-ai/dsh-plugin-manager/tools')).toBe('registered')
     expect(pre021Host.effects).toHaveLength(1)
     expect(pre021.register).not.toHaveBeenCalled()
 
@@ -415,12 +433,19 @@ describe('declaring the preset to the running harness', () => {
     expect(pre021Host.infos.join('\n')).toContain('dispatch')
 
     const post021 = fakeRegistry()
-    const post021Host = fakeHost({ agentPresets: post021.registry })
+    const post021Host = fakeHost({ agentPresets: post021.registry, profileContext: {} })
     expect(installDispatchPreset(post021Host.host, () => true)).toBe('registered')
     await post021Host.effects[0]!()
     expect(post021.register).toHaveBeenCalledTimes(1)
     expect(post021.register.mock.calls[0]?.[0]).toEqual(resolveDispatchPreset(() => true))
     expect(JSON.stringify(post021.register.mock.calls[0]?.[0])).not.toContain('{{cwd}}')
+
+    const withoutProfile = fakeRegistry()
+    const withoutProfileHost = fakeHost({ agentPresets: withoutProfile.registry })
+    expect(installDispatchPreset(withoutProfileHost.host, () => true)).toBe('registered')
+    await withoutProfileHost.effects[0]!()
+    const registeredWithoutProfile = withoutProfile.register.mock.calls[0]?.[0]
+    expect(registeredWithoutProfile?.plugins.find(row => row.id === 'tool-plugin-manager')?.disabled).toBe(true)
   })
 
   it('retires the declaration through the harness unregisterer when the plugin unloads', async () => {
@@ -710,8 +735,9 @@ describe('the reverse definition', () => {
     expect(REVERSE_PRESET.description?.trim().length).toBeGreaterThan(0)
   })
 
-  it('mounts the reverse rows and only the reverse-board tool', () => {
-    expect(REVERSE_PRESET.plugins.map(row => row.id)).toEqual([
+  it('mounts the reverse rows and only the reverse-board tool, without time-context', () => {
+    const ids = REVERSE_PRESET.plugins.map(row => row.id)
+    expect(ids).toEqual([
       'persona',
       'agent-instructions',
       'tool-bash',
@@ -719,6 +745,7 @@ describe('the reverse definition', () => {
       'tool-fs',
       'tool-fs-search',
       'tool-jobs',
+      'tool-schedule',
       'skill-filesystem',
       'tool-skill',
       'compaction',
@@ -726,8 +753,11 @@ describe('the reverse definition', () => {
       'tool-ask-user',
       'tool-todo',
       'tool-web',
+      'tool-document',
+      'tool-plugin-manager',
       'reverse-board',
     ])
+    expect(ids).not.toContain('time-context')
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.name)
       .toBe('@eddyskywalker/dsh-chatgpt-subscription/reverse-board')
     expect(DISPATCH_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)

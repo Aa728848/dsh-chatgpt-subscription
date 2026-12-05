@@ -122,6 +122,8 @@ import { MandateToolView } from './features/dispatch-ledger/MandateToolView.tsx'
 import { installDispatchLedgerStyles } from './features/dispatch-ledger/styles.ts'
 import { dictionaries as dispatchLedgerDicts, NS_DISPATCH_LEDGER, type DispatchLedgerLocaleKey } from './features/dispatch-ledger/locales.ts'
 import { CodeRunToolView } from './features/codemode/CodeRunToolView.tsx'
+import { createUseCodeRunSubCalls, createUseProgramCallsOpen, type SessionsServiceLike } from './features/codemode/sub-call-activity.ts'
+import { installSessionIslandActivities } from './features/session-island/index.tsx'
 import { installCodemodeStyles } from './features/codemode/styles.ts'
 import { CODE_RUN_TOOL_NAME } from './features/codemode/tool-name.ts'
 import { installSessionQuotaPanel } from './features/session-quota/index.ts'
@@ -535,12 +537,23 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'tool.call.toolview', key: RELAYONE_VIDEO_TOOL_NAME, locale: NS_MINIMAX_CODE,
     inject: (sessionId) => ({ sessionId, readVideo: videoBytesLoader(ctx) }),
   }, MinimaxVideoToolView))
-  // Code Mode `code_run`：与宿主内置 `run_code` 对齐的折叠行 + 语法高亮源码卡片 + 独立输出区。
+  // Code Mode `code_run`：与宿主内置 `run_code` 对齐的折叠行（含子调用活动摘要与完全展开联动）+ 语法高亮源码卡片 + 独立输出区。
+  const useProgramCallsOpen = createUseProgramCallsOpen(ctx as unknown as { get?(name: string): unknown })
+  const sessionsService = (ctx as unknown as { sessions?: SessionsServiceLike }).sessions
+    ?? (typeof (ctx as { get?: unknown }).get === 'function'
+      ? (ctx.get('sessions' as never) as SessionsServiceLike | undefined)
+      : undefined)
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: CODE_RUN_TOOL_NAME,
     locale: NS,
+    inject: (sessionId) => ({
+      useSubCalls: createUseCodeRunSubCalls(sessionsService, sessionId),
+      useProgramCallsOpen,
+    }),
   }, CodeRunToolView))
+  // DSH 0.2.3-alpha.4+ 会话岛：面板收起时在胶囊上显示正在运行中的顾问评审与长耗时媒体任务。
+  installSessionIslandActivities(ctx as never)
   // 派发卡片：按工具名占用 `tool.call.toolview`（占用即替换整行），把 mandate 头
   // 拆成结构、把结果与 MANDATE_* 拒绝码单独留在醒目位置。只影响这两个工具名。
   //

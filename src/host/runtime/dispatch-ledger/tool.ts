@@ -25,6 +25,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import {
   MANDATE_PROTOCOL_ID,
   mandateNamespaceKey,
@@ -468,7 +469,7 @@ function dispatchSkeletonOf(
  * @returns 可注册的工具定义。
  */
 export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefinition {
-  return defineTool({
+  return withToolEnvironment(defineTool({
     name: DISPATCH_LEDGER_TOOL,
     description: DISPATCH_LEDGER_DESCRIPTION,
     parameters: {
@@ -689,5 +690,5 @@ export function createDispatchLedgerTool(deps: DispatchLedgerToolDeps): ToolDefi
         counters,
       }
     },
-  })
+  }), 'independent')
 }

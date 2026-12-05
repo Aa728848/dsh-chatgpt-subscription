@@ -51,6 +51,15 @@ describe('provider context overflow classification', () => {
     expect(classifyMinimaxFailure(status, JSON.stringify(overflow[0])).code).not.toBe('CONTEXT_WINDOW_EXCEEDED')
     expect(classifyKimiFailure(status, JSON.stringify(overflow[0])).code).not.toBe('CONTEXT_WINDOW_EXCEEDED')
   })
+  it.each(['Request Entity Too Large', '{"error":{"message":"payload too large"}}', ''])(
+    'classifies HTTP 413 as context overflow aligned with pi-ai 1.8.0 (%j)',
+    body => {
+      expect(isHttpContextOverflow(413, body)).toBe(true)
+      expect(classifyMinimaxFailure(413, body)).toMatchObject({ code: 'CONTEXT_WINDOW_EXCEEDED', retryable: false })
+      expect(classifyKimiFailure(413, body)).toMatchObject({ code: 'CONTEXT_WINDOW_EXCEEDED', retryable: false })
+      expect(toLlmError(claudeFailure(413, body)).code).toBe('CONTEXT_WINDOW_EXCEEDED')
+    },
+  )
   it('does not scan echoed request content', () => {
     expect(isContextOverflow({ error: { message: 'bad tool schema' }, request: { message: 'context_length_exceeded' } })).toBe(false)
   })

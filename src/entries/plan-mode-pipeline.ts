@@ -6,6 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../host/common/tool-environment-compat.ts'
 
 /** Loader 行名；preset 里的行 id 与模块说明符另由 preset 文件决定。 */
 export const name = 'dsh-chatgpt-subscription-plan-mode-pipeline'
@@ -495,7 +496,7 @@ function registerTools(ctx: Context): void {
     return
   }
 
-  const enterTool = defineTool({
+  const enterTool = withToolEnvironment(defineTool({
     name: ENTER_PLAN_MODE_TOOL,
     description: ENTER_DESCRIPTION,
     parameters: {},
@@ -528,9 +529,9 @@ function registerTools(ctx: Context): void {
         || transition === 'cancelled' || transition === 'noop'
       return { active, transition }
     },
-  })
+  }), 'independent')
 
-  const leaveTool = defineTool({
+  const leaveTool = withToolEnvironment(defineTool({
     name: LEAVE_PLAN_MODE_TOOL,
     description: LEAVE_DESCRIPTION,
     parameters: {
@@ -565,7 +566,7 @@ function registerTools(ctx: Context): void {
       const transition = transitionText(requirePlanMode(ctx).set(agent, false))
       return { active: false, transition }
     },
-  })
+  }), 'independent')
 
   if (typeof tools.include === 'function') {
     // DSH 0.2.3-alpha.3+ 移除了 register 的 `{ when }`，通过动态 ToolSource + include()

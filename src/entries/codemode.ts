@@ -31,6 +31,7 @@ import * as dshLlm from '@deepseek-ai/dsh-llm'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../host/common/llm-compat.ts'
+import { derivesFromTool } from '../host/common/tool-environment-compat.ts'
 import { isToolNameVisible, isToolVisible, setToolVisibility, toolVisibilityOf } from '../host/runtime/advisor/tool-visibility.ts'
 import { candidatePackageRoots } from '../host/runtime/presets/preset-sync.ts'
 import { createDiscoveryDefinitions } from '../host/runtime/codemode/discovery.ts'
@@ -92,13 +93,22 @@ const TOOLS_PIPELINE_PACKAGE = '@deepseek-ai/dsh-tools/pipeline'
 
 type LegacyNativeToolExecutorCtor = new (ctx: unknown) => unknown
 
+interface ToolExecutionPipelineLike {
+  prepare?(input: unknown): Promise<{ kind: string; exec: unknown; result?: unknown }>
+  dispatch?(exec: unknown): Promise<{ kind: string; result: unknown }>
+  complete?(exec: unknown, outcome: unknown): Promise<ToolResultLike & {
+    readonly additionalContexts?: readonly unknown[]
+    readonly concludesTurn?: boolean
+  }>
+}
+
 interface ToolsPipelineModuleLike {
   readonly ToolExecutionPipeline: new (
     ctx: unknown,
     source: {
       get(name: string, scope: unknown, toolStep: unknown): unknown
     },
-  ) => unknown
+  ) => ToolExecutionPipelineLike
   readonly executeToolBatch: (input: unknown, pipeline: unknown) => Promise<ToolBatchResultLike>
 }
 
@@ -451,6 +461,8 @@ interface ToolsServiceLike {
   register(definition: unknown): () => void
   /** DSH 0.2.3-alpha.3+：选中本作用域的根注册表。 */
   setRoot?(registry: unknown): () => void
+  /** DSH 0.2.3-alpha.4+：选中本作用域的环境注册表（同时标志 `ToolExecutionInput.parent` 为 `{ token, environment }` 对象）。 */
+  setEnvironments?(registry: unknown): () => void
   /** DSH 0.2.2–0.2.3-alpha.2：选中本作用域的执行器。 */
   setExecutor?(executor: unknown): () => void
   /** 执行一整批调用。 */
@@ -589,17 +601,78 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const initialRuntime = runtimeOf()
   if (initialRuntime !== undefined) void loadPtcRuntimeClassesFor(initialRuntime, ctx)
   const retention = createRetention(runtimeOf)
+  interface RetainedState {
+    readonly runtimes: WeakSet<object>
+    pending: boolean
+    proposed?: string
+    notifiedByEvent: boolean
+  }
+  const retainedStates = new WeakMap<object, RetainedState>()
+  const proposedOwnersByMessageId = new Map<string, object>()
+  const ensureRetainedState = (owner: object, initiallyPending: boolean): RetainedState => {
+    let state = retainedStates.get(owner)
+    if (state === undefined) {
+      state = { runtimes: new WeakSet(), pending: initiallyPending, notifiedByEvent: false }
+      retainedStates.set(owner, state)
+    }
+    return state
+  }
+  const trackOwnerRuntime = (agent: unknown, owner: object): void => {
+    const rt = unwrapRuntimeInstance(runtimeOf())
+    if (rt !== undefined) ensureRetainedState(owner, false).runtimes.add(rt)
+    if (typeof agent === 'object' && agent !== null && agent !== owner && rt !== undefined) {
+      ensureRetainedState(agent, false).runtimes.add(rt)
+    }
+  }
+  const buildStateResetMessage = (agent: unknown): { readonly id?: string } => {
+    const isSeeded = typeof agent === 'object' && agent !== null
+      && (agent as { readonly session?: { readonly header?: { readonly isSeeded?: unknown } } }).session?.header?.isSeeded === true
+    const text = `This session has a fresh persistent PTC environment for \`${rules.options.runToolName}\`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.`
+      + (isSeeded ? ' The parent session has its own environment.' : '')
+    return createUserMessage({
+      content: [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }],
+      source: { kind: PLUGIN_MESSAGE_SOURCE_KIND },
+    }) as { readonly id?: string }
+  }
   if (typeof context.effect === 'function') {
     context.effect(() => () => { void retention.dispose() }, 'codemode retained environments')
   }
 
   if (typeof context.on === 'function') {
     try {
-      const off = context.on('session/event', retention.cancelOnModeChange as never, { global: true })
+      const offSession = context.on('session/event', ((session: unknown, event: unknown) => {
+        retention.cancelOnModeChange(session, event)
+        if (typeof event === 'object' && event !== null && (event as { readonly type?: unknown }).type === 'user/message') {
+          const data = (event as { readonly data?: { readonly id?: unknown; readonly message?: { readonly id?: unknown } } }).data
+          const msgId = typeof data?.id === 'string' ? data.id : data?.message?.id
+          if (typeof msgId === 'string') {
+            const proposedOwner = proposedOwnersByMessageId.get(msgId)
+            if (proposedOwner !== undefined) {
+              proposedOwnersByMessageId.delete(msgId)
+              const st = retainedStates.get(proposedOwner)
+              if (st !== undefined && st.proposed === msgId) {
+                st.pending = false
+                delete st.proposed
+              }
+            }
+          }
+        }
+      }) as never, { global: true })
+      const offStateLost = context.on('ptc-runtime/state-lost', ((loss: { readonly runtime?: unknown; readonly owner?: unknown }) => {
+        if (typeof loss?.owner !== 'object' || loss.owner === null) return
+        const st = retainedStates.get(loss.owner)
+        if (st === undefined) return
+        const rawRt = unwrapRuntimeInstance(loss.runtime)
+        if (rawRt !== undefined && st.runtimes.has(rawRt)) {
+          st.pending = true
+          st.notifiedByEvent = true
+        }
+      }) as never, { global: true })
       if (typeof context.effect === 'function') {
         context.effect(() => () => {
-          if (typeof off === 'function') (off as () => void)()
-        }, 'codemode sandbox mode cancellation')
+          if (typeof offSession === 'function') (offSession as () => void)()
+          if (typeof offStateLost === 'function') (offStateLost as () => void)()
+        }, 'codemode session and state-lost listeners')
       }
     } catch (error: unknown) {
       log('warn', '[codemode] could not subscribe to session/event; an in-flight code_run keeps running after the session sandbox mode changes: '
@@ -644,7 +717,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const debugRing: unknown[] = []
   let firstDescribeLogged = false
   let rootRegistry: CodemodeRootRegistry | undefined
-  let rootPipelineInstance: unknown
+  let rootPipelineInstance: ToolExecutionPipelineLike | undefined
   let rootPipelineModule: ToolsPipelineModuleLike | undefined
 
   /**
@@ -750,7 +823,11 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const host: CodemodeHost = {
     catalog: (agent?: unknown, toolSet?: unknown) => resolveCatalog(agent, toolSet),
     runtime: runtimeOf,
-    stateOwner: (agent) => retention.owner(agent),
+    stateOwner: (agent) => {
+      const owner = retention.owner(agent)
+      trackOwnerRuntime(agent, owner)
+      return owner
+    },
     releaseOwner: (owner) => retention.release(owner),
     awaitPredecessors: (agent, signal) => retention.awaitPredecessors(agent, signal),
     runAuthority,
@@ -845,12 +922,50 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
               })
             }
             const step = request.toolStep ?? request.toolSet
-            batch = await mod.executeToolBatch({
-              calls: [call],
-              signal: request.signal,
-              ...request.agent === undefined ? {} : { agent: request.agent },
-              ...step === undefined ? {} : { toolStep: step },
-            }, rootPipelineInstance)
+            const pipeline = rootPipelineInstance
+            // DSH 0.2.3-alpha.3+：携带外层 `token` 时统一走 `prepare/dispatch/complete` 透传 `parent`；
+            // alpha.4+（存在 `tools.setEnvironments`）传 `{ token, environment }`，alpha.3 传裸 `token`。
+            if (
+              request.token !== undefined
+              && typeof pipeline.prepare === 'function'
+              && typeof pipeline.dispatch === 'function'
+              && typeof pipeline.complete === 'function'
+            ) {
+              const parent = typeof tools.setEnvironments === 'function'
+                ? {
+                    token: request.token,
+                    ...(request.environment === undefined ? {} : { environment: request.environment }),
+                  }
+                : request.token
+              const prepared = await pipeline.prepare({
+                callId: request.callId,
+                rootCallId: request.rootCallId ?? request.callId,
+                name: request.name,
+                arguments: request.args === undefined ? {} : request.args,
+                ...request.agent === undefined ? {} : { agent: request.agent },
+                ...step === undefined ? {} : { toolStep: step },
+                parent,
+                signal: request.signal,
+              })
+              const outcome = prepared.kind === 'dispatch'
+                ? await pipeline.dispatch(prepared.exec)
+                : { kind: prepared.kind, result: prepared.result }
+              const completed = await pipeline.complete(prepared.exec, outcome)
+              batch = {
+                results: [{ callId: request.callId, result: completed }],
+                ...(Array.isArray(completed.additionalContexts) && completed.additionalContexts.length > 0
+                  ? { additionalContexts: completed.additionalContexts }
+                  : {}),
+                ...(completed.concludesTurn === true ? { concluded: true } : {}),
+              }
+            } else {
+              batch = await mod.executeToolBatch({
+                calls: [call],
+                signal: request.signal,
+                ...request.agent === undefined ? {} : { agent: request.agent },
+                ...step === undefined ? {} : { toolStep: step },
+              }, pipeline)
+            }
           } else {
             batch = await tools.execute({
               calls: [call],
@@ -913,6 +1028,61 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const transportDef = createTransportDefinition(host, rules)
   tools.register(transportDef)
 
+  // DSH 0.2.3-alpha.4+：`ptc-runtime/state-lost` 与恢复/fork 会话首次 step 自动投递常驻环境重置提醒。
+  // 严格遵守 Cordis waterfall 契约：无论内部是否命中/抛错，永远调用并返回 `next()` 的结果。
+  if (typeof context.on === 'function') {
+    try {
+      const offPreStep = context.on('agent/pre-step', (async (...args: unknown[]) => {
+        const next = args.length > 0 && typeof args[args.length - 1] === 'function'
+          ? (args[args.length - 1] as () => Promise<unknown>)
+          : undefined
+        if (next === undefined) return undefined
+        const decision = await next()
+        try {
+          if (typeof decision !== 'object' || decision === null || (decision as { readonly kind?: unknown }).kind !== 'enter') {
+            return decision
+          }
+          const payload = args[0] as { readonly agent?: unknown } | undefined
+          const agent = payload?.agent
+          if (typeof agent !== 'object' || agent === null) return decision
+          await retention.awaitIdleRelease(agent)
+          const st = retainedStates.get(agent)
+          const firstLiveSeq = (agent as { readonly session?: { readonly firstLiveSeq?: unknown } }).session?.firstLiveSeq
+          const pending = st?.pending ?? (typeof firstLiveSeq === 'number' && firstLiveSeq > 0)
+          if (!pending || runtimeOf()?.retainsState !== true) return decision
+          let visible = false
+          try {
+            visible = derivesFromTool(tools.get(rules.options.runToolName, agent), transportDef)
+          } catch {
+            visible = false
+          }
+          if (!visible) return decision
+          const existingMessages = (decision as { readonly messages?: readonly unknown[] }).messages
+          if (!Array.isArray(existingMessages)) return decision
+          const message = buildStateResetMessage(agent)
+          const tracked = ensureRetainedState(agent, true)
+          if (typeof message.id === 'string') {
+            if (tracked.proposed !== undefined) proposedOwnersByMessageId.delete(tracked.proposed)
+            tracked.proposed = message.id
+            proposedOwnersByMessageId.set(message.id, agent)
+          } else {
+            tracked.pending = false
+          }
+          return { ...(decision as Record<string, unknown>), messages: [...existingMessages, message] }
+        } catch {
+          return decision
+        }
+      }) as never)
+      if (typeof context.effect === 'function') {
+        context.effect(() => () => {
+          if (typeof offPreStep === 'function') (offPreStep as () => void)()
+        }, 'codemode state-lost pre-step reminder')
+      }
+    } catch {
+      // 忽略不支持 agent/pre-step 订阅的精简宿主/测试桩。
+    }
+  }
+
   const sectionText = (context?: unknown): string => {
     const runtime = runtimeOf()
     const scope = typeof context === 'object' && context !== null
@@ -936,13 +1106,18 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     if (!runtime.retainsState) {
       throw new CodeResetFailedError('The PTC runtime does not retain an environment')
     }
+    const agentObj = typeof agent === 'object' && agent !== null ? agent : undefined
+    const stateBefore = agentObj !== undefined ? retainedStates.get(agentObj) : undefined
+    if (stateBefore !== undefined) stateBefore.notifiedByEvent = false
     try {
       await retention.reset(agent, () => {
-        const inject = typeof agent === 'object' && agent !== null
-          ? (agent as { readonly inject?: (message: unknown) => void }).inject
+        // 若运行时已通过 `ptc-runtime/state-lost` 排入下一 step 的重置提醒，不再重复注入。
+        if (agentObj !== undefined && retainedStates.get(agentObj)?.notifiedByEvent === true) return
+        const inject = agentObj !== undefined
+          ? (agentObj as { readonly inject?: (message: unknown) => void }).inject
           : undefined
         if (typeof inject === 'function') {
-          inject.call(agent, createUserMessage({
+          inject.call(agentObj, createUserMessage({
             content: [{ type: 'text', text: 'Program environment reset; retained variables cleared. Completed tool effects remain.' }],
             source: { kind: PLUGIN_MESSAGE_SOURCE_KIND },
           }))
@@ -1003,13 +1178,28 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         name: 'tools:sdk',
         order: sectionOrderOf(ctx),
         interpolate: false,
-        text: (assembleCtx?: { readonly toolStep?: { declares?: (def: unknown) => boolean }; readonly scope?: object }) => {
+        text: (assembleCtx?: {
+          readonly toolStep?: {
+            declares?: (def: unknown) => boolean
+            readonly declarations?: readonly unknown[]
+          }
+          readonly scope?: object
+        }) => {
           const step = assembleCtx?.toolStep
-          if (step !== undefined && typeof step.declares === 'function') {
-            return step.declares(transportDef) ? sectionText(assembleCtx) : ''
+          if (step !== undefined) {
+            if (Array.isArray(step.declarations)) {
+              return step.declarations.some((declared) => derivesFromTool(declared, transportDef))
+                ? sectionText(assembleCtx)
+                : ''
+            }
+            if (typeof step.declares === 'function') {
+              return step.declares(transportDef) ? sectionText(assembleCtx) : ''
+            }
           }
           try {
-            return tools.get(rules.options.runToolName, assembleCtx?.scope) === transportDef ? sectionText(assembleCtx) : ''
+            return derivesFromTool(tools.get(rules.options.runToolName, assembleCtx?.scope), transportDef)
+              ? sectionText(assembleCtx)
+              : ''
           } catch {
             return ''
           }

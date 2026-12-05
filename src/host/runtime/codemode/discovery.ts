@@ -50,6 +50,7 @@ export function createDiscoveryDefinitions(
 function listDefinition(name: string, catalog: () => readonly CatalogEntry[]) {
   return {
     name,
+    environment: 'independent' as const,
     description: 'List every tool this session can call from a program, including the ones hidden from the model list.',
     parameters: {
       type: 'object',
@@ -96,6 +97,7 @@ function listDefinition(name: string, catalog: () => readonly CatalogEntry[]) {
 function searchDefinition(name: string, rules: CodemodeRules, catalog: () => readonly CatalogEntry[]) {
   return {
     name,
+    environment: 'independent' as const,
     description: 'Rank callable tools against a free-text query and return their full parameter schemas. The intended first step before calling a hidden tool.',
     parameters: {
       type: 'object',
@@ -187,6 +189,7 @@ function searchDefinition(name: string, rules: CodemodeRules, catalog: () => rea
 function describeDefinition(name: string, catalog: () => readonly CatalogEntry[]) {
   return {
     name,
+    environment: 'independent' as const,
     description: 'Describe one callable tool by exact name: its description and complete parameter schema.',
     parameters: {
       type: 'object',
@@ -245,6 +248,7 @@ function describeDefinition(name: string, catalog: () => readonly CatalogEntry[]
 function debugDefinition(name: string, debug: () => unknown) {
   return {
     name,
+    environment: 'independent' as const,
     description: 'Read the last few catalog decisions of this preset (visible vs hidden tool names). Diagnostics only.',
     parameters: {
       type: 'object',

@@ -490,26 +490,59 @@ export async function writeSubagentPreferences(patch: SubagentModelPreferences):
 /**
  * 读宿主模型目录。
  *
- * `remote.session.modelCatalog()` 返回 `{ ok: true, value: { groups: ModelProviderGroup[], failures } }`，
- * 其中每个 `group` 是 `{ id: string, name: string, models: Array<{ id: string, name: string }> }`。
+ * DSH 0.2.3-alpha.4+ 通过 `remote.models.catalog()` 提供模型目录，旧代通过
+ * `remote.session.modelCatalog()` 提供；两者均返回
+ * `{ ok: true, value: { groups: ModelProviderGroup[], failures } }`。
+ * 真实宿主中 `remote.models` 是独立 Cordis 服务，先走 `ctx.get('remote.models')`
+ * 避免未在静态 `inject` 中强制声明时触发属性守卫（兼容旧代无 `remote.models` 的宿主）。
  * @param ctx - 浏览器根上下文（只用 `get`）。
  * @returns 分组，或失败。
  */
 export async function readSubagentCatalog(ctx?: { get?(name: string): unknown }): Promise<{ ok: boolean; groups: SubagentCatalogGroup[]; partial?: boolean }> {
+  const unwrap = (answer: unknown): { ok: boolean; groups: SubagentCatalogGroup[]; partial?: boolean } => {
+    const envelope = answer as { ok?: boolean; value?: { groups?: unknown[]; failures?: unknown[] } } | undefined
+    if (envelope?.ok === true && Array.isArray(envelope.value?.groups)) {
+      return {
+        ok: true,
+        groups: normalizeCatalogGroups(envelope.value.groups),
+        partial: (envelope.value.failures?.length ?? 0) > 0,
+      }
+    }
+    return { ok: false, groups: [] }
+  }
+  const safeGet = (name: string): unknown => {
+    try {
+      return ctx?.get?.(name)
+    } catch {
+      return undefined
+    }
+  }
   try {
-    const remote = ctx?.get?.('remote') as { session?: { modelCatalog?: () => Promise<unknown> } } | undefined
+    const directModels = safeGet('remote.models') as { catalog?: () => Promise<unknown> } | undefined
+    if (typeof directModels?.catalog === 'function') {
+      return unwrap(await directModels.catalog())
+    }
+    const remote = safeGet('remote') as {
+      models?: { catalog?: () => Promise<unknown> }
+      session?: { modelCatalog?: () => Promise<unknown> }
+    } | undefined
+    let nestedModels: { catalog?: () => Promise<unknown> } | undefined
+    try {
+      nestedModels = remote?.models
+    } catch {
+      nestedModels = undefined
+    }
+    if (typeof nestedModels?.catalog === 'function') {
+      return unwrap(await nestedModels.catalog())
+    }
+    const directSession = safeGet('remote.session') as { modelCatalog?: () => Promise<unknown> } | undefined
+    if (typeof directSession?.modelCatalog === 'function') {
+      return unwrap(await directSession.modelCatalog())
+    }
     const session = remote?.session
     const call = session?.modelCatalog
     if (typeof call === 'function' && session !== undefined) {
-      const answer = await call.call(session) as { ok?: boolean; value?: { groups?: unknown[]; failures?: unknown[] } }
-      if (answer?.ok === true && Array.isArray(answer.value?.groups)) {
-        return {
-          ok: true,
-          groups: normalizeCatalogGroups(answer.value.groups),
-          partial: (answer.value.failures?.length ?? 0) > 0,
-        }
-      }
-      return { ok: false, groups: [] }
+      return unwrap(await call.call(session))
     }
   } catch {
     return { ok: false, groups: [] }

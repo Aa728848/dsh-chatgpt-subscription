@@ -29,6 +29,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { ResultReferenceStore } from './index.ts'
 import type { CacheWarmupRoute } from './install.ts'
 import type { CacheWarmupLogEvent } from './logging.ts'
@@ -240,7 +241,7 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
     }
   }
 
-  return defineTool({
+  return withToolEnvironment(defineTool({
     name: CACHE_WARMUP_RESULT_TOOL,
     description: [
       'Read back a result that was replaced by a preview, using the `ref://<session>/<sha256>` handle written in that preview.',
@@ -430,5 +431,5 @@ export function createCacheWarmupResultTool(deps: CacheWarmupResultToolDeps): To
       })
       return value
     },
-  })
+  }), 'independent')
 }

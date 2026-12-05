@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
@@ -268,7 +269,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
   const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config))
   const visibility = createAdvisorVisibility(store)
-  const tool = defineTool({
+  const tool = withToolEnvironment(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
     description: ADVISOR_TOOL_DESCRIPTION,
     parameters: {
@@ -280,7 +281,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     presentCall: (args) => ({ card: 'generic' as const, kind: 'other' as const, title: 'Consult advisor', rawInput: args }),
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
     execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
-  })
+  }), 'independent')
   setToolVisibility(tool, visibility.isVisible)
   const disposeTool = ctx.tools.register(tool)
   const disposeAssembly = ctx.on('system-prompt/assemble', async (assembly, context, next) => {

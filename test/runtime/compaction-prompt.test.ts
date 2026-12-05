@@ -3,6 +3,7 @@ import {
   COMPACTION_INSTRUCTION,
   PRIOR_CHECKPOINT_OPEN_TAG,
   SHIPPED_INSTRUCTION_OPENING,
+  SHIPPED_INSTRUCTION_OPENING_V2,
   carriesShippedInstruction,
   installCompactionPrompt,
   replaceCompactionInstruction,
@@ -120,6 +121,15 @@ describe('splicing it into a request', () => {
   it('returns the input array when no shipped directive is present', () => {
     const messages = [userMessage('hello'), userMessage('world')]
     expect(replaceCompactionInstruction(messages)).toBe(messages)
+  })
+
+  it('recognizes and replaces the DSH 0.2.3-alpha.4 shortened directive opening', () => {
+    const shippedV2 = `${SHIPPED_INSTRUCTION_OPENING_V2} Create a handoff summary for another LLM that will resume the task.`
+    expect(carriesShippedInstruction(userMessage(shippedV2))).toBe(true)
+    const messages = [userMessage('continue work'), userMessage(shippedV2)]
+    const next = replaceCompactionInstruction(messages)
+    expect(next[0]).toBe(messages[0])
+    expect((next[1]!.content![0] as { text: string }).text).toBe(COMPACTION_INSTRUCTION)
   })
 
   it('leaves a harness that reworded its opening line alone', () => {

@@ -8,6 +8,7 @@
  * @module dsh-chatgpt-subscription/cline-pass-tools
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ClinePassAccountPool } from './account-pool.ts'
@@ -86,7 +87,7 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
 
   // ── cline_pass_status ─────────────────────────────────────────────────────
 
-  disposers.push(ctx.tools.register(defineTool({
+  disposers.push(ctx.tools.register(withToolEnvironment(defineTool({
     name: 'cline_pass_status',
     description: 'Report the Cline Pass provider state: route, accounts, account mode and model count. Read-only and free. Check this first when a Cline Pass model fails.',
     parameters: {},
@@ -134,11 +135,11 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
         knownModels: current.models.length,
       }
     },
-  })))
+  }), 'independent')))
 
   // ── cline_pass_models ─────────────────────────────────────────────────────
 
-  disposers.push(ctx.tools.register(defineTool({
+  disposers.push(ctx.tools.register(withToolEnvironment(defineTool({
     name: 'cline_pass_models',
     description: 'List Cline Pass models with visibility and observed response routing. Pass `model` to filter by substring, `refresh: true` to rescan the official model list, `model` + `visible` to show/hide one model, or `mode` to change them all. Free unless `refresh` is set.',
     parameters: {
@@ -242,11 +243,11 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
         added,
       }
     },
-  })))
+  }), 'independent')))
 
   // ── cline_pass_test ───────────────────────────────────────────────────────
 
-  disposers.push(ctx.tools.register(defineTool({
+  disposers.push(ctx.tools.register(withToolEnvironment(defineTool({
     name: 'cline_pass_test',
     description: 'Send one small, automatically routed request and report which upstream served it. No client-side routing fields are sent.',
     parameters: {
@@ -287,11 +288,11 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
         warnings: result.warnings,
       }
     },
-  })))
+  }), 'independent')))
 
   // ── cline_pass_accounts ───────────────────────────────────────────────────
 
-  disposers.push(ctx.tools.register(defineTool({
+  disposers.push(ctx.tools.register(withToolEnvironment(defineTool({
     name: 'cline_pass_accounts',
     description: 'Manage the Cline Pass account pool: list, add, remove, switch rotation strategy, or test a key with one real request. Keys go to the encrypted credential store and are only ever shown as the alias.',
     parameters: {
@@ -384,11 +385,11 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
         })),
       }
     },
-  })))
+  }), 'independent')))
 
   // ── cline_pass_history ────────────────────────────────────────────────────
 
-  disposers.push(ctx.tools.register(defineTool({
+  disposers.push(ctx.tools.register(withToolEnvironment(defineTool({
     name: 'cline_pass_history',
     description: 'Read the in-process request history (newest first): account, upstream that served each call, latency, error. Read-only and free. In memory only, so it starts empty after a restart.',
     parameters: {
@@ -446,7 +447,7 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
         })),
       }
     },
-  })))
+  }), 'independent')))
 
   return disposers
 }

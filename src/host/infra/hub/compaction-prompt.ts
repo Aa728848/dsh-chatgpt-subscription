@@ -13,6 +13,20 @@
 export const SHIPPED_INSTRUCTION_OPENING =
   'You are now acting as a compaction engine for this AI coding assistant.'
 
+/** First line of the shortened compaction directive shipped starting in DSH 0.2.3-alpha.4. */
+export const SHIPPED_INSTRUCTION_OPENING_V2 =
+  'You are performing a CONTEXT CHECKPOINT COMPACTION.'
+
+/** All known shipped compaction directive openings across supported harness generations. */
+export const SHIPPED_INSTRUCTION_OPENINGS: readonly string[] = Object.freeze([
+  SHIPPED_INSTRUCTION_OPENING,
+  SHIPPED_INSTRUCTION_OPENING_V2,
+])
+
+function startsWithShippedInstruction(text: string): boolean {
+  return SHIPPED_INSTRUCTION_OPENINGS.some((opening) => text.startsWith(opening))
+}
+
 /** Marker the harness wraps a prior checkpoint in; the replacement must keep folding it. */
 export const PRIOR_CHECKPOINT_OPEN_TAG = '<compacted-summary>'
 
@@ -62,7 +76,7 @@ export function carriesShippedInstruction(message: PromptMessage): boolean {
   if (message.role !== 'user') return false
   for (const block of message.content ?? []) {
     if (block.type === 'text' && typeof block.text === 'string') {
-      return block.text.startsWith(SHIPPED_INSTRUCTION_OPENING)
+      return startsWithShippedInstruction(block.text)
     }
   }
   return false
@@ -86,7 +100,7 @@ export function replaceCompactionInstruction<M extends PromptMessage>(
   if (index < 0) return messages
   const target = messages[index] as M
   const blocks = (target.content ?? []).map((block) => (
-    block.type === 'text' && typeof block.text === 'string' && block.text.startsWith(SHIPPED_INSTRUCTION_OPENING)
+    block.type === 'text' && typeof block.text === 'string' && startsWithShippedInstruction(block.text)
       ? { ...block, text: COMPACTION_INSTRUCTION }
       : block
   ))

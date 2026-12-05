@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './_helpers/create-test-session.ts'
 import { createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { absorbGoalMessages, createGoalLedger, currentDoneWhenEntries, recoverGoalFromEvents } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import { appendAcceptanceEvidence, businessAcceptanceStatus, observeAcceptanceConditions } from '../../src/host/runtime/turn-settlement/acceptance-evidence.ts'
@@ -16,7 +17,7 @@ function makeLedger(turn = 1) {
   return ledger
 }
 
-function addToolResult(session: ReturnType<typeof Session.create>, turn: number, callId: string, isError = false) {
+function addToolResult(session: Session, turn: number, callId: string, isError = false) {
   session.append('step/start', { turn, step: 1 })
   session.append('tool/call', { turn, step: 1, callId: callId as never, name: 'test', arguments: '{}' })
   session.append('tool/result', {
@@ -38,7 +39,7 @@ describe('验收项级证据记录', () => {
   })
 
   it('普通成功工具结果不会自动验收任何条件', () => {
-    const session = Session.create('acceptance-plain' as never)
+    const session = createTestSession('acceptance-plain')
     const ledger = makeLedger()
     addToolResult(session, 1, 'call-plain')
     const items = observeAcceptanceConditions(ledger, session.snapshotEvents())
@@ -48,7 +49,7 @@ describe('验收项级证据记录', () => {
   })
 
   it('受信记录显式绑定本回合成功结果后才 verified', () => {
-    const session = Session.create('acceptance-verified' as never)
+    const session = createTestSession('acceptance-verified')
     const ledger = makeLedger()
     addToolResult(session, 1, 'call-verified')
     const entry = currentDoneWhenEntries(ledger)[0]!
@@ -62,7 +63,7 @@ describe('验收项级证据记录', () => {
   })
 
   it('失败、伪造或早于条件来源回合的结果都不能成为证据', () => {
-    const session = Session.create('acceptance-invalid' as never)
+    const session = createTestSession('acceptance-invalid')
     const ledger = makeLedger(2)
     addToolResult(session, 1, 'call-old')
     addToolResult(session, 2, 'call-failed', true)
@@ -78,7 +79,7 @@ describe('验收项级证据记录', () => {
   })
 
   it('多项条件只有一项 verified 时整体仍保持 unverified', () => {
-    const session = Session.create('acceptance-partial' as never)
+    const session = createTestSession('acceptance-partial')
     const ledger = createGoalLedger()
     const second = { ...createUserMessage({ content: [{ type: 'text', text: '另外，必须检查文档才能交付。' }], source: { kind: 'user' } }), id: 'message-2' }
     absorbGoalMessages(ledger, [request(), second], 1)
@@ -95,7 +96,7 @@ describe('验收项级证据记录', () => {
   })
 
   it('条件级阻塞与下一步只来自受信记录，无条件为 not-applicable', () => {
-    const session = Session.create('acceptance-blocked' as never)
+    const session = createTestSession('acceptance-blocked')
     const ledger = makeLedger()
     const entry = currentDoneWhenEntries(ledger)[0]!
     expect(appendAcceptanceEvidence(session, ledger, {

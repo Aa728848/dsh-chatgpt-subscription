@@ -49,7 +49,8 @@ export function isContextOverflow(error: unknown): boolean {
         : value !== error && value !== undefined && isContextOverflow(value))
 }
 
-/** Only request-rejection statuses can be reclassified as context overflow. */
+/** Only request-rejection statuses can be reclassified as context overflow; HTTP 413 maps directly to overflow (aligned with pi-ai 1.8.0). */
 export function isHttpContextOverflow(status: number, error: unknown): boolean {
-  return (status === 400 || status === 413 || status === 422) && isContextOverflow(error)
+  if (status === 413) return true
+  return (status === 400 || status === 422) && isContextOverflow(error)
 }

@@ -369,6 +369,8 @@ function renamedPackageRow(id: string, yamlName: string, declName: string): bool
 function disabledValue(text: string): boolean {
   if (text === 'true') return true
   if (text === 'false') return false
+  // 宿主运行期按 `profileContext` 决定的门禁（声明侧由 `registerPreset` 注入 `hasProfileContext`）。
+  if (/^!!js\s+["']?!ctx\.get\('profileContext'\)["']?$/.test(text)) return false
   const expression = /^!!js\s+process\.platform\s*(===|!==)\s*'win32'$/.exec(text)
   if (expression === null) throw new Error(`the preset carries an unknown disabled expression: ${text}`)
   return expression[1] === '===' ? process.platform === 'win32' : process.platform !== 'win32'
@@ -532,7 +534,16 @@ function diffRows(yaml: readonly RowView[], decl: readonly PresetRow[], trail: s
         }
       }
     }
-    problems.push(...diffConfig(row.config, other.config, where))
+    // `skill-filesystem.config.customSkillDirs` 在 YAML 侧用运行期 `!!js` 解析内置 skills 目录，
+    // 在声明侧由 `registerPreset()` 运行期通过 `resolveBuiltinAgentPresetSkillsDir()` 注入。
+    const isDynamicBuiltinSkills = row.id === 'skill-filesystem'
+      && other.config === undefined
+      && typeof row.config === 'object' && row.config !== null && !Array.isArray(row.config)
+      && Object.keys(row.config).join(',') === 'customSkillDirs'
+      && JSON.stringify(row.config).includes('@deepseek-ai/dsh-agent-preset/package.json')
+    if (!isDynamicBuiltinSkills) {
+      problems.push(...diffConfig(row.config, other.config, where))
+    }
   })
   return problems
 }

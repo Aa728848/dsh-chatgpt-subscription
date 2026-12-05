@@ -8,6 +8,8 @@
  * @module dsh-chatgpt-subscription/host/cache-warmup/retrieval-intent
  */
 
+import { evaluateSessionState, type SessionStateDefinitionCompat } from '../session-records.ts'
+
 /** 新独立开关覆盖的工具；其它工具仍走原有 cacheWarmup 路径。 */
 export const CACHE_WARMUP_RETRIEVAL_TOOLS: ReadonlySet<string> = new Set([
   'read',
@@ -22,10 +24,12 @@ interface SessionEventLike {
 }
 
 interface RetrievalAgentLike {
-  readonly session?: {
-    readonly events?: readonly SessionEventLike[]
-    snapshotEvents?(): readonly SessionEventLike[]
-  }
+  readonly session?: unknown
+}
+
+interface RetrievalIntentState {
+  readonly planModeActive: boolean
+  readonly latestUserIntent: string | undefined
 }
 
 /** 编辑、审查、验证与全量诉求优先于导航词：出现即保留原文。 */
@@ -34,18 +38,10 @@ const SOURCE_WORK_INTENT = /(?:实现|修改|修复|编辑|重构|审查|评审|
 /** 明确的导航/列举诉求；普通“读取”“了解”“解释”不足以触发投影。 */
 const NAVIGATION_INTENT = /(?:定位|查找|搜索|列出|有哪些|哪里|何处|概览|导航|近期更新|locate|find|list|where|overview|search)/i
 
-function eventsOf(agent: unknown): readonly SessionEventLike[] {
-  const session = (typeof agent === 'object' && agent !== null
-    ? agent as RetrievalAgentLike
-    : undefined)?.session
-  if (session === undefined) return []
-  if (Array.isArray(session.events)) return session.events
-  try {
-    const events = session.snapshotEvents?.()
-    return Array.isArray(events) ? events : []
-  } catch {
-    return []
-  }
+function sessionOf(agent: unknown): unknown {
+  return typeof agent === 'object' && agent !== null
+    ? (agent as RetrievalAgentLike).session
+    : undefined
 }
 
 /** 从用户事件已知的几种文本形状中取正文；其它字段不递归，避免把参数当意图。 */
@@ -76,6 +72,7 @@ const NON_USER_MESSAGE_SOURCE_KINDS: ReadonlySet<string> = new Set([
   'timeline-cache-notice',
   'ptc-mode',
   'tool-registry',
+  'session-auto-resume',
 ])
 
 /** 判定一条 `user/message` 事件是否来自系统快照/提醒而非真实用户输入。 */
@@ -95,26 +92,40 @@ function isSyntheticUserMessage(data: unknown): boolean {
   return typeof kind === 'string' && NON_USER_MESSAGE_SOURCE_KINDS.has(kind)
 }
 
-/**
- * 最新一条真实用户消息的正文，剥掉 DSH 追加的 reminder/运行时上下文。
- * @param agent - 工具执行事件里的 agent。
- * @returns 真实用户意图文本，或 undefined。
- */
-function latestUserIntentText(agent: unknown): string | undefined {
-  const events = eventsOf(agent)
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]!
-    if (event.type !== 'user/message') continue
-    if (isSyntheticUserMessage(event.data)) continue
+const INITIAL_RETRIEVAL_INTENT_STATE: RetrievalIntentState = {
+  planModeActive: false,
+  latestUserIntent: undefined,
+}
+
+const RETRIEVAL_INTENT_STATE: SessionStateDefinitionCompat<
+  'dsh-chatgpt-subscription/retrieval-intent',
+  RetrievalIntentState
+> = {
+  key: 'dsh-chatgpt-subscription/retrieval-intent',
+  init: () => INITIAL_RETRIEVAL_INTENT_STATE,
+  apply(state, rawEvent) {
+    if (typeof rawEvent !== 'object' || rawEvent === null) return state
+    const event = rawEvent as SessionEventLike
+    if (event.type === 'plan/mode') {
+      const data = typeof event.data === 'object' && event.data !== null
+        ? event.data as Record<string, unknown>
+        : undefined
+      const active = data?.active === true
+      return active === state.planModeActive ? state : { ...state, planModeActive: active }
+    }
+    if (event.type !== 'user/message' || isSyntheticUserMessage(event.data)) return state
     const rawText = messageText(event.data)
     // DSH 可能在真实用户请求后附系统提醒、运行时上下文、状态锚点与仓库指引；这些不是意图。
     const reminderAt = rawText.search(/<system-reminder\b|Current runtime context\.|Time sampled while preparing|\[V4\.1-Flash State Anchor|\[Open-Model State Anchor/)
     const text = (reminderAt < 0 ? rawText : rawText.slice(0, reminderAt)).trim()
-    // DSH 会在真实请求后追加 reminder-only 的 user/message；跳过它继续向前找。
-    if (text === '') continue
-    return text
-  }
-  return undefined
+    // DSH 会在真实请求后追加 reminder-only 的 user/message；保留先前的真实意图。
+    if (text === '' || text === state.latestUserIntent) return state
+    return { ...state, latestUserIntent: text }
+  },
+}
+
+function retrievalIntentStateOf(agent: unknown): RetrievalIntentState {
+  return evaluateSessionState(sessionOf(agent), RETRIEVAL_INTENT_STATE)
 }
 
 /**
@@ -123,17 +134,9 @@ function latestUserIntentText(agent: unknown): string | undefined {
  * @returns 明确导航（无源码工作信号）或处于只读计划模式时为 true。
  */
 export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
-  const events = eventsOf(agent)
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]!
-    if (event.type !== 'plan/mode') continue
-    const data = typeof event.data === 'object' && event.data !== null
-      ? event.data as Record<string, unknown>
-      : undefined
-    if (data?.active === true) return true
-    break
-  }
-  const text = latestUserIntentText(agent)
+  const state = retrievalIntentStateOf(agent)
+  if (state.planModeActive) return true
+  const text = state.latestUserIntent
   if (text === undefined) return false
   if (SOURCE_WORK_INTENT.test(text)) return false
   return NAVIGATION_INTENT.test(text)
@@ -147,6 +150,6 @@ export function cacheWarmupNavigationIntentOf(agent: unknown): boolean {
  * @returns 明确源码工作意图时为 true。
  */
 export function cacheWarmupExactEvidenceIntentOf(agent: unknown): boolean {
-  const text = latestUserIntentText(agent)
+  const text = retrievalIntentStateOf(agent).latestUserIntent
   return text !== undefined && SOURCE_WORK_INTENT.test(text)
 }

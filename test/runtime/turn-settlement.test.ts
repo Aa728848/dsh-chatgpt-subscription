@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Session, buildSessionHeader } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './_helpers/create-test-session.ts'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { installTurnSettlement, isLowRiskQuestion, TURN_REMINDER_RECORD, TURN_SETTLEMENT_RECORD, TURN_WAIT_LINK_RECORD, type TurnSettlementOptions } from '../../src/host/runtime/turn-settlement/index.ts'
 import { appendAcceptanceEvidence } from '../../src/host/runtime/turn-settlement/acceptance-evidence.ts'
@@ -14,10 +14,8 @@ function setup(
 ) {
   const listeners = new Map<string, Listener[]>()
   const session = header === undefined
-    ? Session.create('s1' as never)
-    : Session.create('s1' as never, undefined, buildSessionHeader('s1' as never, {
-        createdAt: 1, isSeeded: false, ...header,
-      } as never))
+    ? createTestSession('s1')
+    : createTestSession('s1', { createdAt: 1, isSeeded: false, ...header })
   const agent = {
     id: 's1', session,
     model: { current: () => route },
@@ -335,5 +333,34 @@ describe('#164 结构化收尾观测', () => {
     expect(isLowRiskQuestion('要我重启服务吗？')).toBe(false)
     expect(isLowRiskQuestion('Should I push to production?')).toBe(false)
     expect(isLowRiskQuestion('普通陈述')).toBe(false)
+  })
+
+  it('session-auto-resume 唤醒解除全部未决 waits、清空 activeSubagents 并记录 host-restarted', () => {
+    const h = setup()
+    h.emit('job/registered', { jobId: 'job-r1', owner: 's1' })
+    h.final(1)
+    h.listeners.get('subagent/start')![0]!({ parentSessionId: 's1', runId: 'run-r1', id: 'child-r1' })
+    h.final(2)
+    h.emit('user/message', {
+      ...createUserMessage({
+        content: [{ type: 'text', text: 'The Harness was restarted while you were working in this session.' }],
+        source: { kind: 'session-auto-resume' } as never,
+      }),
+      turn: 3,
+    })
+    const links = h.waitLinks().map(entry => entry.data)
+    expect(links.length).toBeGreaterThanOrEqual(2)
+    for (const link of links) {
+      expect(link).toMatchObject({
+        sourceKind: 'session-auto-resume',
+        status: 'host-restarted',
+        resumeTurn: 3,
+      })
+    }
+    // 清空 activeSubagents 后，后续无新派发时的回合结算不再被旧子代理拖入 waiting
+    h.final(3)
+    const lastSettle = h.records().at(-1)?.data as { category?: string; waitingOn?: unknown[] } | undefined
+    expect(lastSettle?.waitingOn?.filter(item => (item as { kind?: string }).kind === 'subagent')).toEqual([])
+    h.dispose()
   })
 })

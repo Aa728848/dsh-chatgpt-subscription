@@ -7,6 +7,13 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { apply as applyClient } from '../../src/client/index.tsx'
 import { CodeRunToolView, flattenCodeRunOutput } from '../../src/client/features/codemode/CodeRunToolView.tsx'
+import {
+  extractDirectSubCallNames,
+  extractRunningToolActivities,
+  formatCodeRunActivityTitle,
+} from '../../src/client/features/codemode/sub-call-activity.ts'
+import { installSessionIslandActivities } from '../../src/client/features/session-island/index.tsx'
+import { zh as hubZh } from '../../src/client/providers/codex-chatgpt/locales.ts'
 import { SHIKI_TOKEN_COLORS, tokenizeCodeLines } from '../../src/client/features/codemode/highlight.ts'
 import { CODE_RUN_TOOL_NAME } from '../../src/client/features/codemode/tool-name.ts'
 import { TRANSPORT_TOOL_NAME } from '../../src/host/runtime/codemode/transport.ts'
@@ -200,5 +207,132 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
       ],
     })
     expect(out).toBe('first line\nsecond line\n')
+  })
+
+  it('sub-call-activity：正确归类子调用标题与 ×N 计数，并在 turn/end 清空残留活跃指示', () => {
+    const t = (key: keyof typeof hubZh) => hubZh[key]
+    expect(formatCodeRunActivityTitle([], t)).toEqual({ title: '代码', activity: undefined, count: 0 })
+    expect(formatCodeRunActivityTitle(['read', 'read_image', 'document_read'], t)).toEqual({
+      title: '读取 ×3',
+      activity: 'read',
+      count: 3,
+    })
+    expect(formatCodeRunActivityTitle(['read', 'bash'], t)).toEqual({
+      title: '代码 ×2',
+      activity: undefined,
+      count: 2,
+    })
+
+    const entries = [
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { parentCallId: 'p1', subCallId: 's1', name: 'grep' } } },
+      { type: 'event', event: { type: 'tool/ptc-dispatch', data: { parentCallId: 'p1', subCallId: 's1', name: 'grep' } } },
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { parentCallId: 'p1', subCallId: 's2', name: 'glob' } } },
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { parentCallId: 'other', subCallId: 's3', name: 'bash' } } },
+    ]
+    expect(extractDirectSubCallNames(entries, 'p1')).toEqual(['grep', 'glob'])
+
+    const advisorSet = new Set(['consult_advisor'])
+    const runningEntries = [
+      { type: 'event', event: { type: 'tool/call', data: { callId: 'a1', name: 'consult_advisor' } } },
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { subCallId: 'a2', name: 'consult_advisor' } } },
+      { type: 'event', event: { type: 'tool/result', data: { callId: 'a1' } } },
+    ]
+    expect(extractRunningToolActivities(runningEntries, advisorSet, true)).toEqual([{ id: 'a2', status: 'running' }])
+    expect(extractRunningToolActivities(runningEntries, advisorSet, false)).toEqual([])
+    expect(extractRunningToolActivities(
+      [...runningEntries, { type: 'event', event: { type: 'turn/end', data: {} } }],
+      advisorSet,
+      true,
+    )).toEqual([])
+  })
+
+  it('CodeRunToolView：标题行展示子调用活动概括，并在 programCallsOpen 模式下自动展开与恢复', () => {
+    const baseBlock = {
+      callId: 'call-act',
+      kind: 'tool-result' as const,
+      isError: false,
+      call: { name: 'code_run', argsRaw: JSON.stringify({ code: 'return 1', description: '批量读取' }) },
+      content: [{ type: 'text', text: 'done' }],
+    }
+
+    act(() => {
+      root.render(createElement(CodeRunToolView, {
+        callId: 'call-act',
+        phase: 'result',
+        block: baseBlock,
+        useSubCalls: () => ['read', 'read', 'read_image'],
+        useProgramCallsOpen: () => false,
+      }))
+    })
+    const rootEl = container.querySelector('.dshc-code-root') as HTMLElement
+    expect(rootEl.getAttribute('data-activity')).toBe('read')
+    expect(rootEl.getAttribute('data-subcall-count')).toBe('3')
+    expect(container.textContent).toContain('读取 ×3')
+    expect(container.querySelector('.dshc-code-card')).toBeNull()
+
+    // 切入 verbose（完全展开）：自动展开且点击标题行不折叠
+    act(() => {
+      root.render(createElement(CodeRunToolView, {
+        callId: 'call-act',
+        phase: 'result',
+        block: baseBlock,
+        useSubCalls: () => ['read', 'read', 'read_image'],
+        useProgramCallsOpen: () => true,
+      }))
+    })
+    expect(container.querySelector('.dshc-code-card')).not.toBeNull()
+    act(() => {
+      (container.querySelector('[data-disclosure-row]') as HTMLElement).click()
+    })
+    expect(container.querySelector('.dshc-code-card')).not.toBeNull()
+
+    // 退出 verbose：恢复用户原先的折叠态
+    act(() => {
+      root.render(createElement(CodeRunToolView, {
+        callId: 'call-act',
+        phase: 'result',
+        block: baseBlock,
+        useSubCalls: () => ['read', 'read', 'read_image'],
+        useProgramCallsOpen: () => false,
+      }))
+    })
+    expect(container.querySelector('.dshc-code-card')).toBeNull()
+  })
+
+  it('installSessionIslandActivities：宿主支持 sessionActivities 时注册来源与图标，旧代静默跳过', () => {
+    // 旧代无 inject：不抛错、不注册任何槽位
+    const legacySlots = { inject: vi.fn(), register: vi.fn() }
+    installSessionIslandActivities({ slots: legacySlots })
+    expect(legacySlots.inject).not.toHaveBeenCalled()
+
+    // 新代提供 sessionActivities：注册 2 个来源与 2 个 keyed 图标
+    const sources: Array<{ id: string; title: () => string }> = []
+    const slotIcons: Array<{ name: string; key: string }> = []
+    installSessionIslandActivities({
+      slots: {
+        inject: (_name, cb) => cb(),
+        register: (meta) => {
+          slotIcons.push(meta)
+          return () => undefined
+        },
+      },
+      inject: (deps, cb) => {
+        expect(deps).toEqual(['sessionActivities'])
+        cb({
+          sessionActivities: {
+            registerSource: (src) => {
+              sources.push({ id: src.id, title: src.title })
+              return () => undefined
+            },
+          },
+          effect: (fn) => fn(),
+        })
+      },
+    })
+    expect(sources.map(s => s.id)).toEqual(['dsh-chatgpt-advisor', 'dsh-chatgpt-media'])
+    expect(slotIcons).toEqual([
+      { name: 'conversation.session.panel.activity.icon', key: 'dsh-chatgpt-advisor' },
+      { name: 'conversation.session.panel.activity.icon', key: 'dsh-chatgpt-media' },
+    ])
   })
 })

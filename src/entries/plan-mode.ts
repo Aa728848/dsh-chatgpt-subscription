@@ -9,6 +9,7 @@ import { HarnessError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../host/common/tool-environment-compat.ts'
 import { z as zod } from 'zod'
 import { hasRunningChildSubagent, isDelegatedCaller } from '../host/runtime/guards/dispatch-execution-guard.ts'
 
@@ -960,7 +961,7 @@ export class PlanModeController extends Service {
     // 所以 execute 里不能读 this：这里把控制器捕获成闭包常量。
     const controller = this
     // 不传第二个参数：{ when } 会让工具表随计划模式变化，那正是要消掉的重建。
-    return defineTool({
+    return withToolEnvironment(defineTool({
       name: EXIT_PLAN_MODE,
       description: 'Use only in plan mode. Present your plan for the user\'s review and, on approval, leave plan mode. '
         + 'The user may approve (carry out the plan from your next step) or keep '
@@ -1067,7 +1068,7 @@ export class PlanModeController extends Service {
         if (key !== undefined) controller.pendingIntents.set(key, { active: false, narrate: false })
         return { approved: true }
       },
-    })
+    }), 'independent')
   }
 
   // ── /plan 命令 ────────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ export const REVERSE_PERSONA = [
   "",
   "Lease devices, emulators, IDA/Ghidra projects, Frida servers, ports, certificates and challenge instances before acting. The resource must match scope.resources. Renew or release with its lease token; never steal an unexpired lease.",
   "To interrupt, Steward calls handoff request for the action. The holder completes with claimToken, factsWritten, leases, nextStep and safeToStop. Completion releases the claim while leaving the action open; no synthetic conclude and no wall-clock kill.",
-  "Steward calls watchdog about every 90 seconds. After three rotations without graph progress the host requests handoff/steering; at most two recovery attempts, then needsHuman is reported. Progress resets the stall cycle.",
+  "Steward calls watchdog about every 90 seconds. After three rotations without graph progress the host requests handoff/steering; at most two recovery attempts, then needsHuman is reported. Progress resets the stall cycle. After a Host restart continuation, Steward runs watchdog and frontier first to reconcile persisted claims and leases before re-dispatching.",
   "",
   "## R-7 · Report",
   "",

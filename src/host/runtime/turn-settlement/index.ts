@@ -45,9 +45,9 @@ export interface TurnWaitLinkRecordData {
   readonly version: 1
   readonly waitTurn: number
   readonly resumeTurn: number
-  readonly sourceKind: 'tool-jobs' | 'subagent-settled' | 'user'
+  readonly sourceKind: 'tool-jobs' | 'subagent-settled' | 'user' | 'session-auto-resume'
   readonly messageId?: string
-  readonly status: 'resumed' | 'ambiguous' | 'resume-candidate' | 'duplicate-candidate' | 'user-resumed'
+  readonly status: 'resumed' | 'ambiguous' | 'resume-candidate' | 'duplicate-candidate' | 'user-resumed' | 'host-restarted'
   readonly references: readonly WaitReference[]
 }
 
@@ -340,6 +340,23 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         status = wait.resolved ? 'duplicate-candidate' : 'resumed'
         for (const ref of references) if (ref.kind === 'subagent') state.activeSubagents.delete(ref.runId)
       }
+    } else if (sourceKind === 'session-auto-resume') {
+      // Host 重启后原有内存态后台作业与子代理均已中断，解除全部未决等待并落盘审计记录。
+      state.activeSubagents.clear()
+      for (const pendingWait of state.waits) {
+        if (pendingWait.resolved) continue
+        appendWaitLink(session, {
+          version: 1,
+          waitTurn: pendingWait.turn,
+          resumeTurn,
+          sourceKind: 'session-auto-resume',
+          status: 'host-restarted',
+          references: pendingWait.references,
+          ...(messageId === undefined ? {} : { messageId }),
+        })
+        pendingWait.resolved = true
+      }
+      return
     } else if (intakeKind === 'instruction' || intakeKind === 'continue' || intakeKind === 'reply') {
       linkSource = 'user'
       wait = ordered.find(candidate => !candidate.resolved)

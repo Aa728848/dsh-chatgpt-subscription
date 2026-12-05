@@ -51,6 +51,10 @@ const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
   // Published from harness 0.1.5-alpha.2; the shipped `ptc` preset gained this
   // row in 0.1.5-rc.1, the shape this preset was written against.
   '@deepseek-ai/dsh-tool-present',
+  // Official `ptc` preset optional rows introduced across 0.2.x generations.
+  '@deepseek-ai/dsh-tool-schedule',
+  '@deepseek-ai/dsh-tool-document',
+  '@deepseek-ai/dsh-plugin-manager/tools',
   // Harness 0.2.1-rc.3 folded this tool into the main subagent-control entry
   // and removed the standalone export. Older generations still need the row.
   '@deepseek-ai/dsh-tool-subagent-control/list-agents',

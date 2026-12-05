@@ -38,6 +38,8 @@ const host: UserConfig = {
       '@deepseek-ai/dsh-host-webserver',
       '@deepseek-ai/dsh-attachment',
       '@deepseek-ai/dsh-llm',
+      '@deepseek-ai/dsh-session',
+      '@deepseek-ai/dsh-session-store',
       // Code Mode delegates its program sub-calls to the kernel's executor/pipeline, so
       // bundling a second copy would silently defeat "one root/executor per scope" —
       // the bundled copy would apply its own policy pipeline beside the host's.

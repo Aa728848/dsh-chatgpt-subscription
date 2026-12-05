@@ -91,7 +91,7 @@
 
 现行 Agent Teams 已改为共享子代理语义：它只注册共享任务板
 `team_task_create` / `team_task_list` / `team_task_get` / `team_task_update` 和一段自己的 policy，
-消息与名册全部复用本模式挂载的 `list_agents` / `send_message` / `wait_agent` / `interrupt_agent`
+消息与名册全部复用本模式挂载的 `list_agents` / `send_message` / `wait_agent`（`interrupt_agent` 已按官方 `ptc` 预设通过 `interrupt: false` 默认关闭）
 （它自己的 policy 就写着"任务归属人是 `list_agents` 的 agent id、要人动手就 `send_message`"）。
 因此调度模式与它**并行运行**：任务板只是可选的共同记账，绝不替代 R1 拓扑、R2 路由、R5 任务书、
 R6 验收与 R-W 等待。

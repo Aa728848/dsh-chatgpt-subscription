@@ -24,7 +24,10 @@
  * @module dsh-chatgpt-subscription/agent-preset
  */
 
-import { resolvesFromHere } from './preset-sync.ts'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { candidatePackageRoots, resolvesFromHere } from './preset-sync.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
 
 /** The row package whose presence marks a harness that takes presets from a row. */
@@ -65,6 +68,49 @@ export const CODEMODE_PACKAGE = '@eddyskywalker/dsh-chatgpt-subscription/codemod
 
 /** The deprecated presentation row generations without a native executor keep. */
 export const AGENT_TOOL_PRESENTATION_PACKAGE = '@deepseek-ai/dsh-agent-tool-presentation'
+
+/** Optional rows aligned with the official `ptc` preset (intentionally excluding `@deepseek-ai/dsh-time-context`). */
+export const TOOL_SCHEDULE_PACKAGE = '@deepseek-ai/dsh-tool-schedule'
+export const TOOL_DOCUMENT_PACKAGE = '@deepseek-ai/dsh-tool-document'
+export const TOOL_PLUGIN_MANAGER_PACKAGE = '@deepseek-ai/dsh-plugin-manager/tools'
+
+const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
+  TOOL_SCHEDULE_PACKAGE,
+  TOOL_DOCUMENT_PACKAGE,
+  TOOL_PLUGIN_MANAGER_PACKAGE,
+])
+
+/** Runtime options for resolving a preset definition against the active host. */
+export interface ResolvePresetOptions {
+  /** Whether the host exposes `profileContext` (controls `tool-plugin-manager.disabled`). */
+  readonly hasProfileContext?: boolean
+  /** Resolved path to `@deepseek-ai/dsh-agent-preset/skills`, when installed. */
+  readonly builtinSkillsDir?: string | undefined
+}
+
+/** Locate the bundled DSH skill directory shipped inside `@deepseek-ai/dsh-agent-preset`, if present. */
+export function resolveBuiltinAgentPresetSkillsDir(
+  roots: readonly string[] = candidatePackageRoots(),
+): string | undefined {
+  for (const rootDir of roots) {
+    try {
+      const req = createRequire(join(rootDir, 'package.json'))
+      const manifestPath = req.resolve(`${PRESET_REGISTRY_PACKAGE}/package.json`)
+      const skillsDir = join(dirname(manifestPath), 'skills')
+      if (existsSync(skillsDir)) return skillsDir
+    } catch {
+      // ignore missing root
+    }
+  }
+  try {
+    const manifestPath = createRequire(import.meta.url).resolve(`${PRESET_REGISTRY_PACKAGE}/package.json`)
+    const skillsDir = join(dirname(manifestPath), 'skills')
+    if (existsSync(skillsDir)) return skillsDir
+  } catch {
+    // ignore
+  }
+  return undefined
+}
 
 /** The id the `dispatch` preset is selectable under. */
 export const DISPATCH_PRESET_ID = 'dispatch'
@@ -206,7 +252,7 @@ One acceptance layer owned by Lead: subagents supply implementation/evidence; Le
 
 ## R-W · Turn Boundary (Waiting / Goals / Questions)
 - [Waiting] End your turn and let the subagent completion notification wake you (Treat it as "there is now something to review", never as "this passed"). Never run sleep, polling loops, watch, or placeholder long commands to wait; only call job_output({ wait: true }) when genuinely blocked on an immediate collection. State who was dispatched, what you are waiting for, and what you will do next before ending the turn.
-- [Silent child] A dispatched subagent can end its turn without a report, or sit inactive after a failed run; a Lead that only waits waits forever. On every wake (user message, another child's completion, a progress event) reconcile expectation against list_agents: a child listed inactive with no report, or past the duration its brief implied, gets ONE send_message asking for a one-line status or a hand_back. Where the host mounts wait_agent, one bounded call (timeout_ms <= 600000) is the sanctioned heartbeat in place of any sleep. Two reconciliations with no answer means the child is gone: finish the task yourself under R8 and say so in the delivery summary.
+- [Silent child] A dispatched subagent can end its turn without a report, or sit inactive after a failed run; a Lead that only waits waits forever. On every wake (user message, another child's completion, a progress event) reconcile expectation against list_agents: a child listed inactive with no report, or past the duration its brief implied, gets ONE send_message asking for a one-line status or a hand_back. Where the host mounts wait_agent, one bounded call (timeout_ms <= 600000) is the sanctioned heartbeat in place of any sleep. Two reconciliations with no answer means the child is gone: finish the task yourself under R8 and say so in the delivery summary. After a Host restart continuation (session-auto-resume), interrupted subagents will not reply on their own: reconcile the ledger and list_agents before resuming or re-delegating.
 - [Goals] Do not proactively create goals: never call create_goal or /goal unless the user asks; track tasks in todo_write.
 - [Questions] Whenever a decision is missing, hand the question out with ONE code_run program containing exactly one tools.ask_user_question(...) sub-call. The same rule covers every decision stop outside the interview. Only two exceptions: plan-mode approval still goes through tools.exit_plan_mode inside code_run, and a finished task asks nothing.
 
@@ -254,6 +300,7 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
       config: { sampleOverCapGlobResults: false },
     },
     { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
+    { id: 'tool-schedule', name: TOOL_SCHEDULE_PACKAGE },
     { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
     { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
     { id: 'command-goal', name: '@deepseek-ai/dsh-command-goal' },
@@ -342,7 +389,11 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
       group: true,
       isolate: { workflowEngine: true },
       config: [
-        { id: 'tool-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control' },
+        {
+          id: 'tool-subagent-control',
+          name: '@deepseek-ai/dsh-tool-subagent-control',
+          config: { interrupt: false },
+        },
         {
           id: 'tool-subagent-list-agents',
           name: '@deepseek-ai/dsh-tool-subagent-control/list-agents',
@@ -425,6 +476,8 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
       },
     },
     { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
+    { id: 'tool-document', name: TOOL_DOCUMENT_PACKAGE },
+    { id: 'tool-plugin-manager', name: TOOL_PLUGIN_MANAGER_PACKAGE },
   ],
 }
 
@@ -442,6 +495,7 @@ const REVERSE_ROW_IDS: readonly string[] = [
   'tool-fs',
   'tool-fs-search',
   'tool-jobs',
+  'tool-schedule',
   'skill-filesystem',
   'tool-skill',
   'compaction',
@@ -449,6 +503,8 @@ const REVERSE_ROW_IDS: readonly string[] = [
   'tool-ask-user',
   'tool-todo',
   'tool-web',
+  'tool-document',
+  'tool-plugin-manager',
 ]
 
 /**
@@ -505,54 +561,94 @@ export const REVERSE_PRESET: PresetDefinition = {
  * @param resolves - whether a bare specifier resolves in this installation.
  * @returns the preset definition for the running harness generation.
  */
-export function resolveDispatchPreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
-  return resolvePreset(DISPATCH_PRESET, resolves)
+export function resolveDispatchPreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(DISPATCH_PRESET, resolves, options)
 }
 
 /**
  * Reconcile {@link REVERSE_PRESET} with the running harness generation.
  * @param resolves - whether a bare specifier resolves in this installation.
+ * @param options - optional host facts (profileContext availability, builtin skills dir).
  * @returns the preset definition for the running harness generation.
  */
-export function resolveReversePreset(resolves: SpecifierResolver = resolvesFromHere): PresetDefinition {
-  return resolvePreset(REVERSE_PRESET, resolves)
+export function resolveReversePreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(REVERSE_PRESET, resolves, options)
 }
 
 /**
  * Reconcile any definition with the running harness generation.
  * @param definition - the preset to adapt.
  * @param resolves - whether a bare specifier resolves in this installation.
+ * @param options - optional host facts.
  * @returns the adapted definition.
  */
-function resolvePreset(definition: PresetDefinition, resolves: SpecifierResolver): PresetDefinition {
+function resolvePreset(
+  definition: PresetDefinition,
+  resolves: SpecifierResolver,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
   const withoutBoard = definition
   const hasWorkingDirectory = resolves(WORKING_DIRECTORY_PACKAGE)
   const hasLegacyListAgents = resolves('@deepseek-ai/dsh-tool-subagent-control/list-agents')
   const hasPtcRegistry = resolves(PTC_REGISTRY_PACKAGE)
   const hasPtcExecutor = resolves(PTC_EXECUTOR_PACKAGE)
   const hasNativeToolSupport = resolves(NATIVE_REGISTRY_PACKAGE) || resolves(NATIVE_EXECUTOR_PACKAGE)
-  if (!hasWorkingDirectory && hasLegacyListAgents && !hasPtcRegistry && !hasPtcExecutor && hasNativeToolSupport) {
+  const hasAllOptionalRows = withoutBoard.plugins.every(
+    row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name),
+  )
+  const builtinSkillsDir = options?.builtinSkillsDir
+  const hasPluginManagerRow = withoutBoard.plugins.some(
+    row => row.id === 'tool-plugin-manager' && resolves(row.name),
+  )
+  const disablePluginManager = hasPluginManagerRow && options?.hasProfileContext === false
+  if (
+    !hasWorkingDirectory
+    && hasLegacyListAgents
+    && !hasPtcRegistry
+    && !hasPtcExecutor
+    && hasNativeToolSupport
+    && hasAllOptionalRows
+    && builtinSkillsDir === undefined
+    && !disablePluginManager
+  ) {
     return withoutBoard
   }
   return {
     ...withoutBoard,
-    plugins: withoutBoard.plugins.map((row) => {
-      if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
-        return {
-          ...row,
-          config: (row.config as PresetRow[]).filter(nested => nested.id !== 'tool-subagent-list-agents'),
+    plugins: withoutBoard.plugins
+      .filter(row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name))
+      .map((row) => {
+        if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
+          return {
+            ...row,
+            config: (row.config as PresetRow[]).filter(nested => nested.id !== 'tool-subagent-list-agents'),
+          }
         }
-      }
-      if (row.id === 'code-mode' && !hasNativeToolSupport) {
-        if (hasPtcRegistry) return { id: 'tool-registry-ptc', name: PTC_REGISTRY_PACKAGE }
-        return hasPtcExecutor
-          ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
-          : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
-      }
-      if (row.id !== 'persona' || !hasWorkingDirectory || typeof row.config !== 'object' || row.config === null) return row
-      const { suffix: _omitted, ...rest } = row.config as Record<string, unknown>
-      return { ...row, config: rest }
-    }),
+        if (row.id === 'code-mode' && !hasNativeToolSupport) {
+          if (hasPtcRegistry) return { id: 'tool-registry-ptc', name: PTC_REGISTRY_PACKAGE }
+          return hasPtcExecutor
+            ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
+            : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
+        }
+        if (row.id === 'skill-filesystem' && builtinSkillsDir !== undefined) {
+          const base = typeof row.config === 'object' && row.config !== null
+            ? (row.config as Record<string, unknown>)
+            : {}
+          return { ...row, config: { ...base, customSkillDirs: [builtinSkillsDir] } }
+        }
+        if (row.id === 'tool-plugin-manager' && disablePluginManager) {
+          return { ...row, disabled: true }
+        }
+        if (row.id !== 'persona' || !hasWorkingDirectory || typeof row.config !== 'object' || row.config === null) return row
+        const { suffix: _omitted, ...rest } = row.config as Record<string, unknown>
+        return { ...row, config: rest }
+      }),
   }
 }
 
@@ -642,7 +738,18 @@ async function registerPreset(
   resolves: SpecifierResolver,
 ): Promise<() => Promise<void>> {
   try {
-    const unregister = await registry.register(resolvePreset(definition, resolves))
+    let hasProfileContext = false
+    try {
+      hasProfileContext = typeof host.get === 'function' && host.get('profileContext') !== undefined
+    } catch {
+      hasProfileContext = false
+    }
+    const builtinSkillsDir = resolves === resolvesFromHere && resolves(PRESET_REGISTRY_PACKAGE)
+      ? resolveBuiltinAgentPresetSkillsDir()
+      : undefined
+    const unregister = await registry.register(
+      resolvePreset(definition, resolves, { hasProfileContext, builtinSkillsDir }),
+    )
     host.logger.info(`[dsh-chatgpt-subscription] agent preset "${definition.id}" registered with the running harness`)
     return unregister
   } catch (error) {

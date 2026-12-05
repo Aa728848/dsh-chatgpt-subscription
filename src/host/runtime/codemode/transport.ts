@@ -40,6 +40,9 @@ import type { CodemodeRules } from './rules.ts'
  */
 const catalogScope = new AsyncLocalStorage<readonly CatalogEntry[]>()
 
+/** 追踪同步触发 `workspace-root/change` 的那一次子调用，使其在工作区切换时仍能上报结果。 */
+const dispatchScope = new AsyncLocalStorage<AbortController>()
+
 /**
  * 读当前程序运行的清单快照。
  *
@@ -102,6 +105,14 @@ export class CodeRunFailedError extends HarnessError {
     super(message, code, errOptions)
     this.name = 'CodeRunFailedError'
     this.code = code
+  }
+}
+
+/** 已提交的工作区根目录切换（如 `cd` / worktree / SSH 主机切换）中断了当前程序（对齐内核 `WorkspaceRootChanged`）。 */
+export class WorkspaceRootChangedError extends CodeRunFailedError {
+  constructor(message: string) {
+    super(message, 'CODE_RUN_FAILED')
+    this.name = 'WorkspaceRootChangedError'
   }
 }
 
@@ -234,6 +245,10 @@ export interface ActiveRunHandle {
   readonly signal?: AbortSignal
   /** 这轮运行生效的沙箱模式；`undefined` 表示运行时不接管沙箱模式。 */
   readonly mode?: string
+  /** 仅因 `workspace-root/change` 触发的程序级取消入口（保留提交切换的那个子调用继续完成）。 */
+  readonly workspaceController?: AbortController
+  /** 这轮运行生效的工作区根目录；用于与 `workspace-root/change` 的 `cwd` 比对。 */
+  readonly workspaceRoot?: string
 }
 
 /** 程序的运行环境句柄：由入口提供，传输层只调用。 */
@@ -312,6 +327,12 @@ export interface CallToolRequest {
   readonly toolSet: unknown
   /** 步骤声明句柄（DSH 0.2.3-alpha.3+）。 */
   readonly toolStep?: unknown
+  /** 根工具调用 id（DSH 0.2.3+）。 */
+  readonly rootCallId?: unknown
+  /** 外层执行令牌（DSH 0.2.3+，用于构造 `parent: { token, environment }`）。 */
+  readonly token?: unknown
+  /** 外层调用绑定的非本地执行环境目标（DSH 0.2.3-alpha.4+）。 */
+  readonly environment?: unknown
 }
 
 /** 一次子调用的结果。 */
@@ -655,6 +676,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
   const omissions = new WeakMap<object, OmissionState>()
   const definition = {
     name: runToolName,
+    environment: 'bound' as const,
     description: buildTransportDescription(undefined),
     parameters: buildTransportParameters(undefined),
     timeoutMs: TRANSPORT_TOOL_TIMEOUT_MS,
@@ -841,10 +863,21 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
         code = fileProgramFor(target.entry, target.args)
       }
       const runController = new AbortController()
+      const workspaceController = new AbortController()
+      let workspaceSwitch: AbortController | undefined
       const onOuterAbort = (): void => { runController.abort(exec.signal.reason) }
       if (exec.signal.aborted) runController.abort(exec.signal.reason)
       else exec.signal.addEventListener('abort', onOuterAbort, { once: true })
+      const onWorkspaceAbort = (): void => {
+        if (workspaceController.signal.reason instanceof WorkspaceRootChangedError) {
+          workspaceSwitch = dispatchScope.getStore()
+        }
+        runController.abort(workspaceController.signal.reason)
+      }
+      workspaceController.signal.addEventListener('abort', onWorkspaceAbort, { once: true })
       const nestedSignal = markNested(runController.signal) ?? runController.signal
+      const toolBaseSignal = markNested(AbortSignal.any([exec.signal, runController.signal])) ?? nestedSignal
+      const programSignal = markNested(AbortSignal.any([exec.signal, runController.signal, workspaceController.signal])) ?? nestedSignal
       // 融合参数里救回来的简报先补发：模型本来就想「说完这段再跑这段」。
       if (input.narration !== undefined) await forwardNarration(host, input.narration, exec, nestedSignal)
       const owner = host.stateOwner(exec.agent)
@@ -881,6 +914,12 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             name: entry.name,
             arguments: loggedArgs,
           })
+          const subController = new AbortController()
+          const stopSubDispatch = (): void => {
+            if (workspaceSwitch !== subController) subController.abort(runController.signal.reason)
+          }
+          runController.signal.addEventListener('abort', stopSubDispatch, { once: true })
+          const subSignal = markNested(AbortSignal.any([exec.signal, subController.signal])) ?? toolBaseSignal
           return lane.schedule({
             // 并发模式在队列头部真正启动时才求值（对齐内核 `ptc.ts:461` 惰性分类）。
             classify: () => (isConcurrencySafe(definitions.get(entry.name), parsed) ? 'parallel' : 'exclusive'),
@@ -888,15 +927,24 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             start() {
               dispatchLog.start()
             },
-            body: async (): Promise<CallToolOutcome> => await host.callTool({
-              name: entry.name,
-              args: parsed,
-              callId,
-              signal: nestedSignal,
-              agent: exec.agent,
-              toolSet: exec.toolSet,
-              ...(exec.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
-            }),
+            body: async (): Promise<CallToolOutcome> => {
+              try {
+                return await dispatchScope.run(subController, () => host.callTool({
+                  name: entry.name,
+                  args: parsed,
+                  callId,
+                  signal: subSignal,
+                  agent: exec.agent,
+                  toolSet: exec.toolSet,
+                  ...(exec.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
+                  ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
+                  ...(exec.token === undefined ? {} : { token: exec.token }),
+                  ...(exec.environment === undefined ? {} : { environment: exec.environment }),
+                }))
+              } finally {
+                runController.signal.removeEventListener('abort', stopSubDispatch)
+              }
+            },
             /**
              * 提交阶段：按**提交顺序**逐条执行，落在会话里的副作用因此与提交顺序一致。
              *
@@ -957,9 +1005,10 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                   }
                 }
               }
-              if (!isError && programImageValue === undefined && Array.isArray(outcome.content) && hasImageBlock(outcome.content)) {
-                const imageMsg = host.createImageContext?.(outcome.content)
-                if (imageMsg !== undefined) exec.deferContext?.(imageMsg)
+              const unboundImages = !isError && programImageValue === undefined && Array.isArray(outcome.content) && hasImageBlock(outcome.content)
+              if ((workspaceSwitch === subController && Array.isArray(outcome.content) && outcome.content.length > 0) || unboundImages) {
+                const deferredMsg = host.createImageContext?.(outcome.content!)
+                if (deferredMsg !== undefined) exec.deferContext?.(deferredMsg)
               }
               if (Array.isArray(outcome.additionalContexts)) {
                 for (const contextMsg of outcome.additionalContexts) {
@@ -980,6 +1029,9 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 dispatchLog.settle({ ...outcome, content })
               })
               if (runController.signal.aborted) {
+                if (workspaceController.signal.reason instanceof WorkspaceRootChangedError) {
+                  throw workspaceController.signal.reason
+                }
                 throw new Error(runToolName + ' run is over; ' + entry.name + ' result discarded')
               }
               if (outcome.error !== undefined) throw new Error(outcome.error)
@@ -1000,6 +1052,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
               return rawValue
             },
             abandon(): never {
+              runController.signal.removeEventListener('abort', stopSubDispatch)
               throw new Error(runToolName + ' run is over; ' + entry.name + ' tool call abandoned')
             },
           })
@@ -1020,24 +1073,29 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
          * `stateOwner`，避免把单次授权固化到常驻环境中（对齐内核 `ptc.ts`）。
          */
         let approvedEscalatedMode: EscalationTargetMode | undefined
-        /** 提前登记在飞调用，使目录解析与沙箱提权审批等待期也能响应 `reset()` 与 `sandbox/mode` 变更。 */
+        let lastRunEscalated = false
+        /** 提前登记在飞调用，使目录解析与沙箱提权审批等待期也能响应 `reset()`、`sandbox/mode` 与 `workspace-root/change` 变更。 */
         let untrackRun: () => void = host.trackRun?.({
           agent: exec.agent,
           controller: runController,
-          signal: nestedSignal,
+          workspaceController,
+          signal: programSignal,
         }) ?? (() => {})
         const sanitizedCode = sanitizeReplTopLevelReturn(code, runtime.programFormat, runtime.language)
         const attempt = async (): Promise<PtcRunResultLike> => {
           deferredProgramImages.length = 0
-          const authority = await host.runAuthority?.(exec.agent, nestedSignal)
+          const authority = await host.runAuthority?.(exec.agent, programSignal)
           const standingPolicy = authority?.sandboxPolicy
           const standingMode = modeOfPolicy(standingPolicy)
-          if (standingMode !== undefined) {
+          const standingRoot = workspaceRootOfPolicy(standingPolicy)
+          if (standingMode !== undefined || standingRoot !== undefined) {
             untrackRun = host.trackRun?.({
               agent: exec.agent,
               controller: runController,
-              signal: nestedSignal,
-              mode: standingMode,
+              workspaceController,
+              signal: programSignal,
+              ...(standingMode === undefined ? {} : { mode: standingMode }),
+              ...(standingRoot === undefined ? {} : { workspaceRoot: standingRoot }),
             }) ?? untrackRun
           }
           let effectivePolicy = standingPolicy
@@ -1067,12 +1125,16 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             }
           }
           const runMode = standingMode ?? modeOfPolicy(effectivePolicy)
-          if (runMode !== undefined) {
+          const runRoot = standingRoot ?? workspaceRootOfPolicy(effectivePolicy)
+          lastRunEscalated = escalated
+          if (runMode !== undefined || runRoot !== undefined) {
             untrackRun = host.trackRun?.({
               agent: exec.agent,
               controller: runController,
-              signal: nestedSignal,
-              mode: runMode,
+              workspaceController,
+              signal: programSignal,
+              ...(runMode === undefined ? {} : { mode: runMode }),
+              ...(runRoot === undefined ? {} : { workspaceRoot: runRoot }),
             }) ?? untrackRun
           }
           const timeoutMs = input.timeoutMs ?? (ADVISOR_CALL_PATTERN.test(sanitizedCode) ? ADVISOR_TOOL_TIMEOUT_MS : undefined)
@@ -1087,7 +1149,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             ...(authority?.cwd === undefined ? {} : { cwd: authority.cwd }),
             ...(effectivePolicy === undefined ? {} : { sandboxPolicy: effectivePolicy }),
             ...(timeoutMs === undefined ? {} : { timeoutMs }),
-            signal: nestedSignal,
+            signal: programSignal,
           }
           const spec = typeof runtime.resolve === 'function' ? runtime.resolve(request) : request
           maxSubCalls = resolveSubCallBudget(spec, rules)
@@ -1114,8 +1176,12 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
             }
           }
         } finally {
+          workspaceController.signal.removeEventListener('abort', onWorkspaceAbort)
           runController.abort(runToolName + ' settled')
           await lane.drain()
+          if (!lastRunEscalated && workspaceController.signal.reason instanceof WorkspaceRootChangedError) {
+            await host.releaseOwner(owner)
+          }
           untrackRun()
         }
 
@@ -1165,9 +1231,12 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
               + (result.sandbox.enforcement === undefined ? '' : '; enforcement: ' + result.sandbox.enforcement)
               + (result.sandbox.denied ? '; operation denied' : '') + '.'
           const hint = result.sandbox?.denied ? escalationGuidance(runtime.sandboxMode) : ''
-          const failureText = limitError === undefined || limitError.message === result.error.message
-            ? result.error.message
-            : `${limitError.message}\n${result.error.message}`
+          const detail = workspaceController.signal.reason instanceof WorkspaceRootChangedError
+            ? workspaceController.signal.reason.message
+            : result.error.message
+          const failureText = limitError === undefined || limitError.message === detail
+            ? detail
+            : `${limitError.message}\n${detail}`
           throw new CodeRunFailedError('program failed (' + result.error.kind + '): ' + failureText + logsText + sandboxText + hint + truncation)
         }
         const logs = extractLogsList(result)
@@ -1274,6 +1343,12 @@ function modeOfPolicy(policy: unknown): string | undefined {
   if (typeof policy !== 'object' || policy === null) return undefined
   const mode = (policy as { mode?: unknown }).mode
   return typeof mode === 'string' ? mode : undefined
+}
+
+function workspaceRootOfPolicy(policy: unknown): string | undefined {
+  if (typeof policy !== 'object' || policy === null) return undefined
+  const root = (policy as { workspaceRoot?: unknown }).workspaceRoot
+  return typeof root === 'string' && root.length > 0 ? root : undefined
 }
 
 function hasImageBlock(content: readonly unknown[]): boolean {
@@ -1438,6 +1513,12 @@ export interface TransportExecution {
   readonly toolSet?: unknown
   /** 步骤声明句柄（DSH 0.2.3-alpha.3+）。 */
   readonly toolStep?: unknown
+  /** 根工具调用 id（DSH 0.2.3+）。 */
+  readonly rootCallId?: unknown
+  /** 外层执行令牌（DSH 0.2.3+）。 */
+  readonly token?: unknown
+  /** 外层调用绑定的非本地执行环境目标（DSH 0.2.3-alpha.4+）。 */
+  readonly environment?: unknown
   /** 附加延迟上下文（图片块、催促通知等）。 */
   deferContext?(message: unknown): void
   /** 请求在当前批结算后结束回合。 */
@@ -2322,6 +2403,9 @@ async function forwardNarration(
       agent: exec.agent,
       toolSet: exec.toolSet,
       ...(exec.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
+      ...(exec.rootCallId === undefined ? {} : { rootCallId: exec.rootCallId }),
+      ...(exec.token === undefined ? {} : { token: exec.token }),
+      ...(exec.environment === undefined ? {} : { environment: exec.environment }),
     })
   } catch {
     // 见函数文档：简报是界面提示，不是运行结果。

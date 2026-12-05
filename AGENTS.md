@@ -26,7 +26,7 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 
 ## Harness Compatibility
 
-One codebase supports every DSH harness generation from `0.2.1-alpha.5` through `0.2.3-alpha.3` (`peerDependencies` in `package.json`), because users are distributed across npm's `latest`, `next`, and `alpha` dist-tags. The `0.1.x` line is no longer supported: its shims remain in the tree but are unreachable, and a new feature may assume the `0.2.1` row/probe surface. Never simplify an adapter, tool guard, or client slot by assuming only the newest generation's shape. Read `.dsh/skills/dsh-harness-upgrade/SKILL.md` before modifying version-sensitive boundaries, and `.dsh/skills/add-subscription-line/SKILL.md` when adding or extending a provider line.
+One codebase supports every DSH harness generation from `0.2.1-alpha.5` through `0.2.3-alpha.4` (`peerDependencies` in `package.json`), because users are distributed across npm's `latest`, `next`, and `alpha` dist-tags. The `0.1.x` line is no longer supported: its shims remain in the tree but are unreachable, and a new feature may assume the `0.2.1` row/probe surface. Never simplify an adapter, tool guard, or client slot by assuming only the newest generation's shape. Read `.dsh/skills/dsh-harness-upgrade/SKILL.md` before modifying version-sensitive boundaries, and `.dsh/skills/add-subscription-line/SKILL.md` when adding or extending a provider line.
 
 ## Build, Test, and Development Commands
 

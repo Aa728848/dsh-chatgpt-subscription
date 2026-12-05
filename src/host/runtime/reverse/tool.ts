@@ -2,6 +2,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { openReverseStore, type ReverseStore } from './store.ts'
 import { ReverseError, type ReversePlane } from './types.ts'
@@ -95,7 +96,7 @@ const workerPlanes: readonly ReversePlane[] = ['cell', 'worker', 'subworker']
 
 export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
   const storeFor = deps.storeFor ?? ((runId: string) => openReverseStore(runId))
-  return defineTool({
+  return withToolEnvironment(defineTool({
     name: REVERSE_BOARD_TOOL,
     description: REVERSE_BOARD_DESCRIPTION,
     parameters: {
@@ -318,5 +319,5 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
         throw error
       }
     },
-  })
+  }), 'independent')
 }

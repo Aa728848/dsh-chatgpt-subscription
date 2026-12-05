@@ -18,7 +18,7 @@
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/codemode/retention
  */
 
-import { CodeRunFailedError, type ActiveRunHandle, type PtcRuntimeLike } from './transport.ts'
+import { CodeRunFailedError, WorkspaceRootChangedError, type ActiveRunHandle, type PtcRuntimeLike } from './transport.ts'
 
 /** Cordis 服务包装链指向原初实现的符号描述。 */
 const CORDIS_ORIGINAL_DESCRIPTION = 'cordis.original'
@@ -33,19 +33,25 @@ export interface CodemodeRetention {
   awaitPredecessors(agent: unknown, signal: AbortSignal): Promise<void>
   /** 登记一只在飞运行；返回的 disposer 必须在 `lane.drain()` 完成后调用以唤醒后续等待者。 */
   trackRun(run: ActiveRunHandle): () => void
-  /** 会话的 `sandbox/mode` 事件监听器：中止生效模式已不匹配的在飞运行。 */
+  /** 会话的 `sandbox/mode` 与 `workspace-root/change` 事件监听器。 */
   cancelOnModeChange(session: unknown, event: unknown): void
+  /** 检查指定会话当前是否有在飞或排队中的程序调用。 */
+  isActive(sessionOrAgent: unknown): boolean
+  /** 等待因空闲 `workspace-root/change` 触发的释放完成（若存在）。 */
+  awaitIdleRelease(sessionOrAgent: unknown): Promise<void>
   /** 重置指定会话的常驻环境（对齐 `PtcCalls.reset`）；失败时阻塞该会话后续运行直至重试成功。 */
   reset(agent: unknown, notify?: () => void): Promise<void>
   /** 中止并排空所有在飞调用与重置，释放所有遗留环境（插件卸载时调用）。 */
   dispose(): Promise<void>
 }
 
-/** 会话里一只在飞程序：取消入口、生效沙箱模式与完整收尾 Promise。 */
+/** 会话里一只在飞程序：取消入口、生效沙箱模式/工作区根与完整收尾 Promise。 */
 interface TrackedCall {
   readonly controller: AbortController
+  readonly workspaceController?: AbortController
   readonly signal: AbortSignal
   mode?: string
+  workspaceRoot?: string
   readonly done: Promise<void>
   readonly resolveDone: () => void
 }
@@ -68,6 +74,8 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
   const stateOwners = new WeakMap<object, WeakSet<object>>()
   const calls = new Map<unknown, Set<TrackedCall>>()
   const resets = new Map<unknown, TrackedReset>()
+  const idleReleases = new Map<unknown, Promise<void>>()
+  const ownersBySession = new Map<unknown, object>()
   let disposed = false
 
   const release = async (owner: object, options?: { readonly strict?: boolean }): Promise<void> => {
@@ -118,6 +126,8 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
       // 否则它的新环境会活到进程结束。
       released.delete(owner)
       live.add(owner)
+      const key = sessionKeyOf(owner)
+      if (key !== undefined && owner !== fallbackOwner) ownersBySession.set(key, owner)
       if (owner !== fallbackOwner) bindAgentLifecycle(owner)
       return owner
     },
@@ -159,7 +169,8 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
       // 保持同一个 done Promise 直至外层 finally 彻底排空后再结算。
       for (const existing of bucket) {
         if (existing.controller === run.controller) {
-          existing.mode = run.mode
+          if (run.mode !== undefined) existing.mode = run.mode
+          if (run.workspaceRoot !== undefined) existing.workspaceRoot = run.workspaceRoot
           return () => {
             const current = calls.get(key)
             if (current !== undefined) {
@@ -176,8 +187,10 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
       })
       const record: TrackedCall = {
         controller: run.controller,
+        ...(run.workspaceController === undefined ? {} : { workspaceController: run.workspaceController }),
         signal: run.signal ?? run.controller.signal,
         ...(run.mode === undefined ? {} : { mode: run.mode }),
+        ...(run.workspaceRoot === undefined ? {} : { workspaceRoot: run.workspaceRoot }),
         done,
         resolveDone,
       }
@@ -191,22 +204,56 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
         record.resolveDone()
       }
     },
+    isActive(sessionOrAgent: unknown): boolean {
+      const key = sessionKeyOf(sessionOrAgent)
+      return key !== undefined && (calls.get(key)?.size ?? 0) > 0
+    },
+    async awaitIdleRelease(sessionOrAgent: unknown): Promise<void> {
+      const key = sessionKeyOf(sessionOrAgent)
+      if (key === undefined) return
+      const pending = idleReleases.get(key)
+      if (pending !== undefined) await pending
+    },
     cancelOnModeChange(session: unknown, event: unknown): void {
       if (typeof event !== 'object' || event === null) return
       const record = event as { readonly type?: unknown; readonly data?: unknown }
-      if (record.type !== 'sandbox/mode') return
+      if (record.type !== 'sandbox/mode' && record.type !== 'workspace-root/change') return
       const data = typeof record.data === 'object' && record.data !== null
-        ? (record.data as { readonly mode?: unknown })
+        ? (record.data as { readonly mode?: unknown; readonly cwd?: unknown })
         : undefined
-      const mode = data?.mode
-      if (typeof mode !== 'string') return
       const key = sessionKeyOf(session)
       if (key === undefined) return
-      for (const call of calls.get(key) ?? []) {
-        if (call.mode !== undefined && call.mode !== mode) {
-          call.controller.abort(new Error('sandbox mode changed'))
+      if (record.type === 'sandbox/mode') {
+        const mode = data?.mode
+        if (typeof mode !== 'string') return
+        for (const call of calls.get(key) ?? []) {
+          if (call.mode !== undefined && call.mode !== mode) {
+            call.controller.abort(new Error('sandbox mode changed'))
+          }
         }
+        return
       }
+      const nextCwd = data?.cwd
+      if (typeof nextCwd !== 'string' || nextCwd.length === 0) return
+      const activeCalls = calls.get(key)
+      if (activeCalls !== undefined && activeCalls.size > 0) {
+        for (const call of activeCalls) {
+          if (call.workspaceRoot !== undefined && call.workspaceRoot !== nextCwd) {
+            const target = call.workspaceController ?? call.controller
+            target.abort(new WorkspaceRootChangedError(
+              `The workspace root changed to ${JSON.stringify(nextCwd)}. The current program was stopped.`,
+            ))
+          }
+        }
+        return
+      }
+      // 空闲会话切换工作区根目录/SSH 环境时，主动释放已保留的常驻 PTC worker。
+      const owner = ownersBySession.get(key)
+      if (owner === undefined || !live.has(owner)) return
+      const releasing = release(owner).catch(() => undefined).finally(() => {
+        if (idleReleases.get(key) === releasing) idleReleases.delete(key)
+      })
+      idleReleases.set(key, releasing)
     },
     reset(agent: unknown, notify?: () => void): Promise<void> {
       if (disposed) return Promise.reject(new Error('PTC tool executor disposed'))

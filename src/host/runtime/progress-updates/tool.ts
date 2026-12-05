@@ -12,6 +12,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import { nextUpdateId, type ProgressUpdate } from './store.ts'
 
 /** 注册的工具名。冻结契约的一部分，不要改动。 */
@@ -63,7 +64,7 @@ export function createProgressUpdateTool(deps: {
   /** 当前会话标识，写进进展的 source 字段。 */
   sourceOf?: (exec: unknown) => string | undefined
 }): ToolDefinition {
-  return defineTool({
+  return withToolEnvironment(defineTool({
     name: NOTIFY_USER_TOOL,
     description: PROGRESS_UPDATE_DESCRIPTION,
     parameters: {
@@ -109,5 +110,5 @@ export function createProgressUpdateTool(deps: {
       }
       return { displayed: sink.push(update) }
     },
-  })
+  }), 'independent')
 }

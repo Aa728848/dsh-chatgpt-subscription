@@ -18,6 +18,7 @@
 import { Fragment, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import { zh, type LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
 import { SHIKI_TOKEN_COLORS, tokenizeCodeLines, type CodeLanguage } from './highlight.ts'
+import { formatCodeRunActivityTitle } from './sub-call-activity.ts'
 
 export interface CodeRunBlockContent {
   readonly type?: string
@@ -46,6 +47,7 @@ export interface CodeRunBlock {
     readonly complete?: (key: string) => boolean
   }
   readonly meta?: unknown
+  readonly subCalls?: readonly { readonly name?: string; readonly call?: { readonly name?: string } }[]
 }
 
 export interface CodeRunDisclosure {
@@ -59,6 +61,10 @@ export interface CodeRunToolViewProps {
   readonly phase?: 'preparing' | 'start' | 'result' | string
   readonly block: CodeRunBlock
   readonly useDisclosure?: (() => CodeRunDisclosure) | undefined
+  /** 可选：读取该 `code_run` 的直接子调用工具名列表（用于标题行活动概括与 `×N` 计数）。 */
+  readonly useSubCalls?: ((callId: string | undefined) => readonly string[]) | undefined
+  /** 可选：宿主是否处于“完全展开”工作步骤模式（`ui-chat.transcriptView === 'verbose'`）。 */
+  readonly useProgramCallsOpen?: (() => boolean) | undefined
   readonly inspect?: (() => void) | undefined
   readonly t?: ((key: LocaleKey) => string) | undefined
   readonly [key: string]: unknown
@@ -208,12 +214,38 @@ function useFallbackDisclosure(): CodeRunDisclosure {
   return { expanded, toggle }
 }
 
+function useEmptySubCalls(): readonly string[] {
+  return EMPTY_SUBCALL_NAMES
+}
+
+function useFalseFlag(): boolean {
+  return false
+}
+
+const EMPTY_SUBCALL_NAMES: readonly string[] = Object.freeze([])
+
+function subCallNamesFromBlock(block: CodeRunBlock): readonly string[] {
+  if (!Array.isArray(block.subCalls) || block.subCalls.length === 0) return EMPTY_SUBCALL_NAMES
+  const names: string[] = []
+  for (const child of block.subCalls) {
+    const name = typeof child?.name === 'string'
+      ? child.name
+      : (typeof child?.call?.name === 'string' ? child.call.name : '')
+    if (name.length > 0) names.push(name)
+  }
+  return names.length === 0 ? EMPTY_SUBCALL_NAMES : names
+}
+
 export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element {
-  const { block, phase, inspect, useDisclosure } = props
+  const { block, phase, inspect, useDisclosure, useSubCalls, useProgramCallsOpen } = props
   const t = props.t ?? fallbackTranslate
-  // Hook 调用顺序保持稳定：槽位环境恒传 useDisclosure，单测无槽位时恒走本地 state。
+  // Hook 调用顺序保持稳定：槽位环境恒传对应 hook，单测无槽位时恒走本地兜底。
   const disclosureHook = useDisclosure ?? useFallbackDisclosure
   const { expanded, toggle } = disclosureHook()
+  const subCallsHook = useSubCalls ?? useEmptySubCalls
+  const observedSubCalls = subCallsHook(props.callId ?? block.callId)
+  const programCallsOpenHook = useProgramCallsOpen ?? useFalseFlag
+  const programCallsOpen = programCallsOpenHook()
   const [wrapped, setWrapped] = useState(true)
   const [copied, setCopied] = useState(false)
 
@@ -221,10 +253,14 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
   const { code, description, rawFallback } = useMemo(() => extractCodeRunArgs(block), [block])
   const outputText = useMemo(() => flattenCodeRunOutput(block), [block])
   const language = useMemo(() => resolveLanguage(block.meta), [block.meta])
+  const blockSubCalls = useMemo(() => subCallNamesFromBlock(block), [block])
+  const subCallNames = blockSubCalls.length > 0 ? blockSubCalls : observedSubCalls
+  const activityHeader = useMemo(() => formatCodeRunActivityTitle(subCallNames, t), [subCallNames, t])
 
   const sourceText = code ?? rawFallback
   const expandable = state !== 'preparing' && (sourceText !== null || outputText !== null)
-  const open = expanded && expandable
+  const collapsible = expandable && !programCallsOpen
+  const open = expandable && (programCallsOpen || expanded)
   const running = state === 'preparing' || state === 'running'
 
   const errorLine = state === 'error' && outputText !== null ? firstLine(outputText) : null
@@ -246,10 +282,10 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
   }, [copied, sourceText])
 
   const onRowKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (!expandable || (event.key !== 'Enter' && event.key !== ' ')) return
+    if (!collapsible || (event.key !== 'Enter' && event.key !== ' ')) return
     event.preventDefault()
     toggle()
-  }, [expandable, toggle])
+  }, [collapsible, toggle])
 
   const a11yStatus = state === 'preparing'
     ? t('codeRunPreparing')
@@ -270,31 +306,33 @@ export function CodeRunToolView(props: CodeRunToolViewProps): React.JSX.Element 
       data-variant="code"
       data-tool={props.toolName ?? 'code_run'}
       data-state={state}
+      data-activity={activityHeader.activity}
+      data-subcall-count={activityHeader.count > 0 ? String(activityHeader.count) : undefined}
     >
       {a11yStatus !== null && <span className="dshc-code-visually-hidden">{a11yStatus}</span>}
       <div className="dshc-code-header" data-disclosure-header>
         <div
           className="dshc-code-row"
           data-disclosure-row
-          data-expandable={expandable ? 'true' : undefined}
-          role={expandable ? 'button' : undefined}
-          tabIndex={expandable ? 0 : undefined}
-          aria-expanded={expandable ? open : undefined}
-          onClick={expandable ? toggle : undefined}
-          onKeyDown={expandable ? onRowKeyDown : undefined}
+          data-expandable={collapsible ? 'true' : undefined}
+          role={collapsible ? 'button' : undefined}
+          tabIndex={collapsible ? 0 : undefined}
+          aria-expanded={collapsible ? open : undefined}
+          onClick={collapsible ? toggle : undefined}
+          onKeyDown={collapsible ? onRowKeyDown : undefined}
         >
           <span className="dshc-code-leading" aria-hidden="true">
             {open ? (
-              <ChevronUpIcon />
+              collapsible ? <ChevronUpIcon /> : <CodeGlyphIcon />
             ) : (
               <>
                 <span className="dshc-code-icon-idle"><CodeGlyphIcon /></span>
-                {expandable && <span className="dshc-code-chevron-hover"><ChevronDownIcon /></span>}
+                {collapsible && <span className="dshc-code-chevron-hover"><ChevronDownIcon /></span>}
               </>
             )}
           </span>
           <span className="dshc-code-text-flow" data-running={running ? 'true' : undefined}>
-            <span className="dshc-code-title">{t('codeRunTitle')}</span>
+            <span className="dshc-code-title">{activityHeader.title}</span>
             {summaryText !== '' && (
               <>
                 <span className="dshc-code-sep" aria-hidden="true" />

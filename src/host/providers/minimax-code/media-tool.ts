@@ -3,6 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { callMatrixTool, matrixPayloadField } from './matrix-client.ts'
 import {
@@ -252,7 +253,7 @@ function createReverseImageSearch(ctx: Context, options: MinimaxMediaToolOptions
 }
 
 function createVoiceList(options: MinimaxMediaToolOptions) {
-  return defineTool({
+  return withToolEnvironment(defineTool({
     name: MINIMAX_LIST_VOICES_TOOL_NAME,
     description: 'List MiniMax voice presets (voice_id and voice_name) available to minimax_generate_speech. Only available on the minimax-code provider.',
     parameters: {}, output: MEDIA_OUTPUT, timeoutMs: 120_000, isConcurrencySafe: () => true,
@@ -266,7 +267,7 @@ function createVoiceList(options: MinimaxMediaToolOptions) {
       const voices = records(candidates).map(item => ({ voiceId: text(item.voice_id) ?? text(item.id) ?? '', voiceName: text(item.voice_name) ?? text(item.name) ?? '' }))
       return { voices }
     },
-  })
+  }), 'independent')
 }
 
 function createSpeechGeneration(ctx: Context, options: MinimaxMediaToolOptions) {
