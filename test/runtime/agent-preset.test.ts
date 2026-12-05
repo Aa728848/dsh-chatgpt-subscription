@@ -856,6 +856,15 @@ describe('the explore, worker, and verifier definitions', () => {
     expect(bundledRows(EXPLORE_PRESET_ID).some(row => row.id === 'reverse-board')).toBe(false)
   })
 
+  it('keeps the root Supervisor role when the first message is a task brief', () => {
+    const persona = personaOf(EXPLORE_PRESET)
+    expect(persona).not.toContain('If your first user message is a task brief, you are a subagent')
+    expect(persona).toContain('You are the root Supervisor for this session')
+    expect(persona).toContain('A task brief is work input, not a role assignment')
+    expect(persona).toContain('call supervisor with action contract, then action')
+    expect(persona).toContain('instead of doing the work yourself')
+  })
+
   it('keeps Worker and Verifier as bounded leaves', () => {
     for (const definition of [WORKER_PRESET, VERIFIER_PRESET]) {
       expect(definition.plugins.map(row => row.id)).toEqual(leafIds)
