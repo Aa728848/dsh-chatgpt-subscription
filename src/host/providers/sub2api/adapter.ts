@@ -315,15 +315,15 @@ export class Sub2ApiAdapter extends LlmAdapter {
 
   private async *pumpResponses(
     response: Response,
-    checkpoint: Sub2ApiRemoteCompactionCheckpoint | null,
+    freshCompaction: Sub2ApiRemoteCompactionCheckpoint | null,
     signal: AbortSignal,
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     let usage: TokenUsage | null = null
     try {
-      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, checkpoint ?? undefined)) {
+      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, freshCompaction ?? undefined)) {
         if (chunk.type === 'usage') usage = chunk.usage
-        const mapped = checkpoint === null ? withSub2ApiProvider(chunk) : withSub2ApiCompactionMetadata(chunk, checkpoint)
+        const mapped = freshCompaction === null ? withSub2ApiProvider(chunk) : withSub2ApiCompactionMetadata(chunk, freshCompaction)
         yield mapped
       }
     } catch (error) {
@@ -466,17 +466,21 @@ export class Sub2ApiAdapter extends LlmAdapter {
       noteSub2ApiModelProtocol(entry.id, protocol)
       noteSub2ApiSessionProtocol(sessionId, entry.id, protocol)
       const remotePair = account.id + ':' + entry.id
-      let checkpoint = protocol === 'responses' ? latestSub2ApiCompaction(requestOptions.messages, entry.id, scope)?.checkpoint ?? null : null
+      const storedCompaction = protocol === 'responses' ? latestSub2ApiCompaction(requestOptions.messages, entry.id, scope) : null
+      let checkpoint = storedCompaction?.checkpoint ?? null
+      let freshCompaction: Sub2ApiRemoteCompactionCheckpoint | null = null
       if (protocol !== 'responses') {
         this.unsupportedRemoteCompaction.add(remotePair)
         noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
       }
       let body = this.buildBody(protocol, requestOptions, images, entry, settings, protocol === 'responses' ? scope : undefined, sessionKey)
-      if (checkpoint === null && protocol === 'responses' && requestOptions.purpose === undefined
+      if (protocol === 'responses' && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
+        && requestOptions.purpose === undefined
         && !this.unsupportedRemoteCompaction.has(remotePair)
         && shouldCompactSub2ApiPayload(body, settings.contextWindowOverrides[entry.id] ?? entry.contextWindow, sessionId, entry.id)) {
         try {
           checkpoint = await this.remoteCompact(credentials, body, entry.id, scope, signal, activity, sessionKey)
+          freshCompaction = checkpoint
           this.unsupportedRemoteCompaction.delete(remotePair)
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, true)
           body = projectFreshSub2ApiCompaction(body, checkpoint)
@@ -499,6 +503,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
           this.unsupportedRemoteCompaction.add(remotePair)
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           checkpoint = null
+          freshCompaction = null
           body = this.buildBody(protocol, requestOptions, images, entry, settings, undefined, sessionKey)
           continue
         }
@@ -506,6 +511,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
           this.fallbacks.set(fallbackKey, 'chat')
           protocol = 'chat'
           checkpoint = null
+          freshCompaction = null
           this.unsupportedRemoteCompaction.add(remotePair)
           noteSub2ApiRemoteCompactionResult(sessionId, entry.id, false)
           noteSub2ApiModelProtocol(entry.id, 'chat')
@@ -533,7 +539,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
         throw lastError instanceof Error ? lastError : new LlmError('Sub2API request did not produce a response.', 'PROVIDER_ERROR')
       }
       if (protocol === 'responses') {
-        yield* this.pumpResponses(response, checkpoint, signal, activity)
+        yield* this.pumpResponses(response, freshCompaction, signal, activity)
         return
       }
       if (protocol === 'messages') {

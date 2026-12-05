@@ -66,7 +66,8 @@ describe('Sub2ApiAdapter native protocols', () => {
           ]
       return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
     }
-    const adapter = new Sub2ApiAdapter(pool, store(settings({ contextWindowOverrides: { 'gpt-6-astra': 128 } })), catalog([entry]), { accountPool: pool, fetchFn })
+    let currentSettings = settings({ contextWindowOverrides: { 'gpt-6-astra': 128 } })
+    const adapter = new Sub2ApiAdapter(pool, { read: async () => currentSettings } as Sub2ApiSettingsStore, catalog([entry]), { accountPool: pool, fetchFn })
     const turn = {
       provider: 'sub2api', model: 'gpt-6-astra', sessionId: 'resp-session',
       messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(400) }] }],
@@ -83,12 +84,22 @@ describe('Sub2ApiAdapter native protocols', () => {
     const finish = first.find(chunk => (chunk as { type?: string }).type === 'finish') as { replayState?: unknown }
     expect(finish.replayState).toMatchObject({ response: { nativeCompaction: { model: 'gpt-6-astra', scope: sub2ApiCredentialFingerprint(nativeCredentials('responses')), item: compaction } } })
     expect(sub2ApiRemoteCompactionOwns('resp-session', 'gpt-6-astra')).toBe(true)
+    currentSettings = settings({ contextWindowOverrides: { 'gpt-6-astra': 1_000_000 } })
     const assistant = { role: 'assistant', content: [{ type: 'text', text: 'ok' }], source: { kind: 'model', replayState: finish.replayState } }
-    await collect(adapter.stream({ ...turn, messages: [...turn.messages, assistant, { role: 'user', content: [{ type: 'text', text: 'next' }] }] } as never))
+    const second = await collect(adapter.stream({ ...turn, messages: [...turn.messages, assistant, { role: 'user', content: [{ type: 'text', text: 'next' }] }] } as never))
     expect(urls).toHaveLength(3)
     expect(bodies[2]?.input).toContainEqual(compaction)
     expect(bodies[2]?.input).not.toContainEqual({ type: 'compaction_trigger' })
-    expect(readSub2ApiCacheStats()).toMatchObject({ requests: 2, cacheReadTokens: 8 })
+    const secondFinish = second.find(chunk => (chunk as { type?: string }).type === 'finish') as { replayState?: unknown }
+    expect(secondFinish.replayState).not.toHaveProperty('response.nativeCompaction')
+    const secondAssistant = { role: 'assistant', content: [{ type: 'text', text: 'ok' }], source: { kind: 'model', replayState: finish.replayState } }
+    await collect(adapter.stream({ ...turn, messages: [...turn.messages, assistant, { role: 'user', content: [{ type: 'text', text: 'next' }] }, secondAssistant, { role: 'user', content: [{ type: 'text', text: 'after' }] }] } as never))
+    expect(urls).toHaveLength(4)
+    expect(bodies[3]?.input).toContainEqual(compaction)
+    expect(bodies[3]?.input).toContainEqual({ role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] })
+    expect(bodies[3]?.input).toContainEqual({ role: 'user', content: [{ type: 'input_text', text: 'after' }] })
+    expect(bodies[3]?.input).not.toContainEqual({ type: 'compaction_trigger' })
+    expect(readSub2ApiCacheStats()).toMatchObject({ requests: 3, cacheReadTokens: 12 })
   })
 
   it('uses Anthropic Messages with its version header and usage', async () => {

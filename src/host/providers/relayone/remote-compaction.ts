@@ -31,6 +31,15 @@ function sessionKey(sessionId: string, model: string): string {
   return sessionId.trim() + '\0' + model
 }
 
+function sameRelayOneCompactionMetadata(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
+  if (left.model !== right.model || left.compHash !== right.compHash) return false
+  const leftItem = record(left.item)
+  const rightItem = record(right.item)
+  if (!leftItem || !rightItem) return false
+  if (typeof leftItem.id === 'string' && typeof rightItem.id === 'string') return leftItem.id === rightItem.id
+  return JSON.stringify(leftItem) === JSON.stringify(rightItem)
+}
+
 /** Whether ordinary pressure compaction should be left to the RelayOne native path. */
 export function relayOneRemoteCompactionOwns(
   sessionId: string | undefined,
@@ -94,6 +103,8 @@ export function latestRelayOneCompaction(
   scope: string,
 ): { index: number; checkpoint: RelayOneRemoteCompactionCheckpoint } | null {
   if (!relayOneRemoteCompactionEnabled()) return null
+  let latest: { index: number; checkpoint: RelayOneRemoteCompactionCheckpoint; metadata: Record<string, unknown> } | null = null
+  let origin: { index: number; checkpoint: RelayOneRemoteCompactionCheckpoint } | null = null
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!
     if (message.role !== 'assistant' || message.source?.kind !== 'model') continue
@@ -101,10 +112,18 @@ export function latestRelayOneCompaction(
     const response = record(replay?.response)
     const metadata = record(response?.nativeCompaction)
     if (metadata?.scope !== scope) continue
-    const checkpoint = checkpointFromMetadata(metadata, model, null)
-    if (checkpoint !== null) return { index, checkpoint: { ...checkpoint, scope } }
+    if (latest === null) {
+      const parsed = checkpointFromMetadata(metadata, model, null)
+      if (parsed === null) continue
+      latest = { index, checkpoint: { ...parsed, scope }, metadata }
+      origin = { index, checkpoint: latest.checkpoint }
+    } else if (sameRelayOneCompactionMetadata(latest.metadata, metadata)) {
+      // Older adapters repeated origin metadata on every reply. The earliest copy
+      // is the real boundary; later copies must not discard intervening history.
+      origin = { index, checkpoint: latest.checkpoint }
+    }
   }
-  return null
+  return origin
 }
 
 export function relayOneCompactionReplayMetadata(checkpoint: RelayOneRemoteCompactionCheckpoint): Record<string, unknown> {

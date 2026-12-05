@@ -43,6 +43,15 @@ function sessionKey(sessionId: string, model: string): string {
   return sessionId.trim() + '\0' + model
 }
 
+function sameSub2ApiCompactionMetadata(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
+  if (left.model !== right.model || left.compHash !== right.compHash) return false
+  const leftItem = record(left.item)
+  const rightItem = record(right.item)
+  if (!leftItem || !rightItem) return false
+  if (typeof leftItem.id === 'string' && typeof rightItem.id === 'string') return leftItem.id === rightItem.id
+  return JSON.stringify(leftItem) === JSON.stringify(rightItem)
+}
+
 export function noteSub2ApiSessionProtocol(sessionId: string | undefined, model: string, protocol: string): void {
   if (sessionId === undefined || sessionId.trim() === '') return
   sessionProtocols.set(sessionKey(sessionId, model), protocol)
@@ -119,6 +128,8 @@ export function latestSub2ApiCompaction(
   scope: string,
 ): { index: number; checkpoint: Sub2ApiRemoteCompactionCheckpoint } | null {
   if (!sub2ApiRemoteCompactionEnabled()) return null
+  let latest: { index: number; checkpoint: Sub2ApiRemoteCompactionCheckpoint; metadata: Record<string, unknown> } | null = null
+  let origin: { index: number; checkpoint: Sub2ApiRemoteCompactionCheckpoint } | null = null
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!
     if (message.role !== 'assistant' || message.source?.kind !== 'model') continue
@@ -126,10 +137,16 @@ export function latestSub2ApiCompaction(
     const response = record(replay?.response)
     const metadata = record(response?.nativeCompaction)
     if (metadata?.scope !== scope) continue
-    const checkpoint = checkpointFromMetadata(metadata, model, null)
-    if (checkpoint !== null) return { index, checkpoint: { ...checkpoint, scope } }
+    if (latest === null) {
+      const parsed = checkpointFromMetadata(metadata, model, null)
+      if (parsed === null) continue
+      latest = { index, checkpoint: { ...parsed, scope }, metadata }
+      origin = { index, checkpoint: latest.checkpoint }
+    } else if (sameSub2ApiCompactionMetadata(latest.metadata, metadata)) {
+      origin = { index, checkpoint: latest.checkpoint }
+    }
   }
-  return null
+  return origin
 }
 
 export function sub2ApiCompactionReplayMetadata(checkpoint: Sub2ApiRemoteCompactionCheckpoint): Record<string, unknown> {

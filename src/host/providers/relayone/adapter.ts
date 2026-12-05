@@ -398,19 +398,23 @@ export class RelayOneAdapter extends LlmAdapter {
     const fallbackKey = scope + ':' + entry.id + ':' + primary
     let protocol = this.fallbacks.get(fallbackKey) ?? primary
     const remotePair = scope + ':' + entry.id
-    let nativeCompaction = protocol === 'openai-responses'
-      ? latestRelayOneCompaction(requestOptions.messages, entry.id, scope)?.checkpoint ?? null
-      : null
+    const storedCompaction = protocol === 'openai-responses'
+      ? latestRelayOneCompaction(requestOptions.messages, entry.id, scope) : null
+    let nativeCompaction = storedCompaction?.checkpoint ?? null
+    // Reused checkpoints already have a durable origin; only a fresh one may be recorded again.
+    let freshCompaction: RelayOneRemoteCompactionCheckpoint | null = null
     if (protocol !== 'openai-responses') {
       this.unsupportedRemoteCompaction.add(remotePair)
       noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
     }
     let body = this.buildRequest(protocol, requestOptions, images, entry, settings, scope, sessionKey)
-    if (nativeCompaction === null && protocol === 'openai-responses'
+    if (protocol === 'openai-responses'
+      && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
       && requestOptions.purpose === undefined && !this.unsupportedRemoteCompaction.has(remotePair)
       && shouldCompactRelayOnePayload(body, settings.contextWindowOverrides[entry.id] ?? entry.contextWindow, sessionId, entry.id)) {
       try {
         nativeCompaction = await this.remoteCompact(body, entry.id, scope, key, signal, activity)
+        freshCompaction = nativeCompaction
         this.unsupportedRemoteCompaction.delete(remotePair)
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, true)
         body = projectFreshRelayOneCompaction(body, nativeCompaction)
@@ -438,6 +442,7 @@ export class RelayOneAdapter extends LlmAdapter {
         this.unsupportedRemoteCompaction.add(remotePair)
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
         nativeCompaction = null
+        freshCompaction = null
         body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey)
         response = await this.openRequest(protocol, body, key, signal)
       } else {
@@ -447,6 +452,7 @@ export class RelayOneAdapter extends LlmAdapter {
         this.fallbacks.set(fallbackKey, fallback)
         protocol = fallback
         nativeCompaction = null
+        freshCompaction = null
         this.unsupportedRemoteCompaction.add(remotePair)
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
         body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey)
@@ -456,7 +462,7 @@ export class RelayOneAdapter extends LlmAdapter {
     if (accountId !== null && this.pool !== null) await this.pool.recordModel(accountId, entry.id).catch(() => undefined)
     activity?.pulse()
     if (protocol === 'openai-responses') {
-      yield* this.pumpResponses(response, nativeCompaction, signal, activity)
+      yield* this.pumpResponses(response, freshCompaction, signal, activity)
       return
     }
     if (response.body === null) throw new LlmError('MOSBRIDGE returned no response stream.', 'PROVIDER_ERROR')
@@ -501,13 +507,13 @@ export class RelayOneAdapter extends LlmAdapter {
 
   private async *pumpResponses(
     response: Response,
-    checkpoint: RelayOneRemoteCompactionCheckpoint | null,
+    freshCompaction: RelayOneRemoteCompactionCheckpoint | null,
     signal: AbortSignal,
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     try {
-      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, checkpoint ?? undefined)) {
-        yield checkpoint === null ? chunk : withRelayOneCompactionMetadata(chunk, checkpoint)
+      for await (const chunk of parseResponsesStream(response, signal, undefined, activity, freshCompaction ?? undefined)) {
+        yield freshCompaction === null ? chunk : withRelayOneCompactionMetadata(chunk, freshCompaction)
       }
     } catch (error) {
       if (error instanceof LlmError && /Codex|ChatGPT/.test(error.message)) {

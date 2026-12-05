@@ -387,7 +387,8 @@ describe('RelayOne adapter protocol integration', () => {
       content: [{ type: 'text', text: 'ok' }],
       source: { kind: 'model', replayState: finish?.replayState },
     }
-    await collect(adapter.stream({
+    stores.setSettings({ ...defaultRelayOneSettings(), contextWindowOverrides: { 'gpt-6-astra': 1_000_000 } })
+    const second = await collect(adapter.stream({
       ...turn,
       messages: [...turn.messages, assistant, { role: 'user', content: [{ type: 'text', text: 'next' }] }],
     } as GenerateOptions))
@@ -397,6 +398,97 @@ describe('RelayOne adapter protocol integration', () => {
       { role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
       { role: 'user', content: [{ type: 'input_text', text: 'next' }] },
     ])
+    const secondFinish = second.find(chunk => chunk.type === 'finish')
+    expect(secondFinish?.replayState).not.toHaveProperty('response.nativeCompaction')
+    const secondAssistant = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'ok' }],
+      // Older adapters repeated the origin metadata on every later reply.
+      source: { kind: 'model', replayState: finish?.replayState },
+    }
+    await collect(adapter.stream({
+      ...turn,
+      messages: [...turn.messages, assistant, { role: 'user', content: [{ type: 'text', text: 'next' }] }, secondAssistant, { role: 'user', content: [{ type: 'text', text: 'after' }] }],
+    } as GenerateOptions))
+    expect(bodies).toHaveLength(4)
+    expect(bodies[3]!.input).toEqual([
+      compaction,
+      { role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+      { role: 'user', content: [{ type: 'input_text', text: 'next' }] },
+      { role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+      { role: 'user', content: [{ type: 'input_text', text: 'after' }] },
+    ])
+  })
+
+  it('recompacts accumulated history and advances from checkpoint A to B', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    let compactionCount = 0
+    const nextCompaction = () => ({ type: 'compaction', id: `cp-${++compactionCount}`, encrypted_content: `opaque-${compactionCount}` })
+    const fetchFn = catalogFetch(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const input = Array.isArray(body.input) ? body.input as Array<Record<string, unknown>> : []
+      const events = input.at(-1)?.type === 'compaction_trigger'
+        ? [
+            { type: 'response.output_item.done', item: nextCompaction() },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+        : [
+            { type: 'response.output_text.delta', delta: 'ok' },
+            { type: 'response.completed', response: { output: [] } },
+          ]
+      return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+    })
+    const stores = fakeStores('sk-test', {
+      ...defaultRelayOneSettings(),
+      contextWindowOverrides: { 'gpt-6-astra': 128 },
+    })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = {
+      ...options('gpt-6-astra'),
+      sessionId: 'relay-recompaction-session',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'old-'.repeat(400) }] }],
+    } as unknown as GenerateOptions
+    const first = await collect(adapter.stream(turn))
+    const firstFinish = first.find(chunk => chunk.type === 'finish')
+    const firstCheckpoint = (firstFinish?.replayState as any)?.response.nativeCompaction.item
+    expect(firstCheckpoint).toMatchObject({ id: 'cp-1' })
+    const firstAssistant = {
+      role: 'assistant', content: [{ type: 'text', text: 'ok' }],
+      source: { kind: 'model', replayState: firstFinish?.replayState },
+    }
+    const grownMessages = [...turn.messages, firstAssistant, { role: 'user', content: [{ type: 'text', text: 'new-'.repeat(400) }] }]
+    const second = await collect(adapter.stream({ ...turn, messages: grownMessages } as GenerateOptions))
+    expect(bodies).toHaveLength(4)
+    expect((bodies[2]!.input as unknown[]).at(-1)).toEqual({ type: 'compaction_trigger' })
+    expect(bodies[2]!.input).toContainEqual(firstCheckpoint)
+    expect((bodies[3]!.input as unknown[]).at(-1)).not.toEqual({ type: 'compaction_trigger' })
+    const secondFinish = second.find(chunk => chunk.type === 'finish')
+    const secondCheckpoint = (secondFinish?.replayState as any)?.response.nativeCompaction.item
+    expect(secondCheckpoint).toMatchObject({ id: 'cp-2' })
+    expect(bodies[3]!.input).toContainEqual(secondCheckpoint)
+    expect(bodies[3]!.input).not.toContainEqual(firstCheckpoint)
+
+    const secondAssistant = {
+      role: 'assistant', content: [{ type: 'text', text: 'ok' }],
+      source: { kind: 'model', replayState: secondFinish?.replayState },
+    }
+    await collect(adapter.stream({ ...turn, messages: [...grownMessages, secondAssistant] } as GenerateOptions))
+    expect(bodies).toHaveLength(5)
+    expect((bodies[4]!.input as unknown[]).at(-1)).not.toEqual({ type: 'compaction_trigger' })
+    expect(bodies[4]!.input).toContainEqual(secondCheckpoint)
+
+    stores.setSettings({ ...defaultRelayOneSettings(), contextWindowOverrides: { 'gpt-6-astra': 1_000_000 } })
+    await collect(adapter.stream({
+      ...turn,
+      messages: [...grownMessages, secondAssistant, { role: 'user', content: [{ type: 'text', text: 'after' }] }],
+    } as GenerateOptions))
+    expect(bodies).toHaveLength(6)
+    expect(bodies[5]!.input).toContainEqual(secondCheckpoint)
+    expect(bodies[5]!.input).toContainEqual({ role: 'user', content: [{ type: 'input_text', text: 'after' }] })
+    expect(bodies[5]!.input).not.toContainEqual(firstCheckpoint)
   })
 
   it('falls back to the full request and releases DSH compaction when the trigger is ignored', async () => {

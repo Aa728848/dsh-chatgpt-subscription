@@ -97,7 +97,8 @@ export function projectFreshCodexCompaction<T extends Record<string, unknown>>(
     if (firstUser < 0) firstUser = index
     latestUser = index
   }
-  const head = firstUser < 0 ? [] : input.slice(0, firstUser)
+  const head = firstUser < 0 ? [] : input.slice(0, firstUser).filter(item =>
+    item.type === 'message' && (item.role === 'developer' || item.role === 'system'))
   const tail = latestUser < 0 ? [] : input.slice(latestUser)
   return { ...payload, input: [...head, structuredClone(checkpoint.item), ...tail] } as T
 }
