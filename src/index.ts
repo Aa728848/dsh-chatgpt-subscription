@@ -334,6 +334,7 @@ import {
   isOpenModelPrefixCacheProtected,
   resolveOpenModelsOptimizationEnabled,
 } from './host/runtime/open-models/index.ts'
+import { installGoalSummary } from './host/runtime/goal-summary/index.ts'
 import {
   installCompactionRoute,
   type CompactionChunk,
@@ -1121,6 +1122,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: timeline cache guard')
 
+  // 两套状态锚共享一个目标摘要服务：只在主对话请求成功后，用同一路由与原前缀
+  // 异步压缩 GOAL；摘要未就绪或校验失败时继续使用确定性结果。
+  const goalSummary = installGoalSummary(ctx)
+  ctx.effect(() => () => goalSummary.dispose(), 'dsh-chatgpt-subscription: goal summary')
+
   // DeepSeek V4.1 Flash（含 1017）专属运行时优化总成：严格按模型门控，绝不触碰
   // 其它线路与其它模型。当全局 `reasoningCollapseGuard` 已显式启用时跳过内置坍塌
   // 守卫，避免同一流上叠两层监听器。
@@ -1129,6 +1135,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       enabled: deepSeekV41FlashEnabled,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
+      stateAnchorOptions: { goalSummary },
     })
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash optimizations')
@@ -1159,6 +1166,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       enabled: openModelsEnabled,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
+      stateAnchorOptions: { goalSummary },
     })
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: open-models runtime optimizations')

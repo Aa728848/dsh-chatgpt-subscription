@@ -7,7 +7,9 @@ import {
   createGoalLedger,
   currentDoneWhen,
   currentGoal,
+  currentGoalSource,
   isContinuationOnly,
+  numberedGoalItems,
   isRealUserMessage,
   recoverGoalFromEvents,
 } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
@@ -145,6 +147,47 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(required).toContain(longCondition)
     expect(required.length).toBeGreaterThan(120)
     expect(required.length).toBeLessThanOrEqual(160)
+  })
+
+  it('长编号目标逐项保留，原始来源完整保存', () => {
+    const raw = [
+      '1. 用 `wc/recovery` 定义持久化恢复根，并记录每次尝试、幂等键、设备标记、未知状态与失败原因。',
+      '2. 让 `QoderRegistrationProvider` 引入真实注册流程并暴露恢复入口。',
+      '3. `request.cpp` 增加持久化恢复请求，同时保持现有注册行为不变。',
+      '4. 为恢复路径补充单元测试，覆盖成功、失败、未知和重试场景。',
+      '5. 运行 `cargo fmt --all -- --check` 与 `cargo test -p deepseek-backend-qoder-registration --no-fail-fast`。',
+    ].join('\n')
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user(raw)], 1)
+
+    expect(numberedGoalItems(raw).map(item => item.id)).toEqual(['1.', '2.', '3.', '4.', '5.'])
+    expect(currentGoalSource(ledger)).toBe(raw)
+    for (const id of ['1.', '2.', '3.', '4.', '5.']) expect(currentGoal(ledger)).toContain(id)
+    expect(compactGoalSummary('1. Fix parser')).toBe('1. Fix parser')
+  })
+
+  it('超过模型摘要上限的编号事项仍由确定性回退逐项保留', () => {
+    const raw = Array.from({ length: 101 }, (_, index) => `${index + 1}. 执行 action${index + 1} 并记录结果。`).join('\n')
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user(raw)], 1)
+    const goal = currentGoal(ledger)
+    for (let index = 1; index <= 101; index += 1) {
+      expect(goal).toContain(`${index}.`)
+      expect(goal).toContain(`action${index}`)
+    }
+  })
+
+  it('同一回合补充会合并进原始来源', () => {
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user('1. 修复登录'), user('2. 补测试')], 1)
+    expect(currentGoalSource(ledger)).toBe('1. 修复登录\n2. 补测试')
+  })
+
+  it('纯完成条件事项仍保留编号，完整条件进入 DONE-WHEN', () => {
+    const ledger = createGoalLedger()
+    absorbGoalMessages(ledger, [user('1. 必须跑通测试才能交付。')], 1)
+    expect(currentGoal(ledger)).toContain('1.')
+    expect(currentDoneWhen(ledger)).toEqual(['1. 必须跑通测试才能交付。'])
   })
 
   it('把完成条件作为不可变契约保存，GOAL 只保留目标正文', () => {
@@ -332,6 +375,33 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       const mandated = await anchorLines(host, child, 1, [agentMessage('dsh-mandate-v2\n{"v":2,"note":"literal } brace"}\n\n## Goal\n审查开源模型状态锚')])
       expect(mandated.goal, `${provider}/${model}`).toBe('GOAL: 审查开源模型状态锚')
     }
+  })
+
+  it('两套状态锚都登记原始目标，并优先采用已校验摘要', async () => {
+    const host = createHost()
+    const requests: Array<[string | undefined, string, { provider?: string; model?: string }]> = []
+    const goalSummary = {
+      request(sessionId: string | undefined, source: string, route: { provider?: string; model?: string }) { requests.push([sessionId, source, route]) },
+      lookup(source: string, route: { provider?: string; model?: string }) {
+        return source.includes('Qoder') && route.model !== undefined ? '1. 摘要一 2. 摘要二' : undefined
+      },
+    }
+    installDeepSeekV41FlashStateAnchor(host.ctx, {
+      stepInterval: 1, minPeriodicTokens: 0, contextWatermarks: [], estimateContextTokens: () => 0, goalSummary,
+    })
+    installOpenModelStateAnchor(host.ctx, {
+      stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0, goalSummary,
+    })
+    const raw = '1. 修复 Qoder 注册恢复。\n2. 补齐测试并运行验证。'
+
+    const flash = await anchorLines(host, agentOf('deepseek-official', 'deepseek-flash', 'flash-summary'), 1, [user(raw)])
+    const open = await anchorLines(host, agentOf('minimax-code', 'MiniMax-M4', 'open-summary'), 1, [user(raw)])
+
+    expect(requests.map(([sessionId, source]) => [sessionId, source])).toEqual([['flash-summary', raw], ['open-summary', raw]])
+    expect(requests[0]?.[2]).toMatchObject({ provider: 'deepseek-official', model: 'deepseek-flash' })
+    expect(requests[1]?.[2]).toMatchObject({ provider: 'minimax-code', model: 'MiniMax-M4' })
+    expect(flash.goal).toBe('GOAL: 1. 摘要一 2. 摘要二')
+    expect(open.goal).toBe('GOAL: 1. 摘要一 2. 摘要二')
   })
 
   it('没有目标时不做周期注入', async () => {

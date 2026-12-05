@@ -12,6 +12,10 @@
 const MAX_GOAL_CHARS = 120
 /** 完成条件本身超过常规预算时，最多放宽到该长度；普通目标仍保持 120 字符。 */
 const MAX_REQUIRED_GOAL_CHARS = 160
+/** 编号事项很多时允许目标行扩展到该长度；所有编号仍会逐项保留。 */
+const MAX_NUMBERED_GOAL_CHARS = 2_400
+/** 模型摘要最多处理的编号事项数；超过时只使用逐项保真的确定性回退。 */
+export const MAX_NUMBERED_GOAL_ITEMS = 40
 /** 保留的目标回合数，兼顾连续任务与旧任务消退。 */
 export const MAX_GOAL_TURNS = 3
 /** 纯接续短句归一化后的最大长度；更长的消息一律视为带实际要求。 */
@@ -119,13 +123,15 @@ function splitGoalClauses(text: string): GoalClause[] {
   for (const item of items) {
     const trimmedItem = item.trim()
     if (trimmedItem.length === 0) continue
+    // 编号后的句点不是句界。先临时保护它，避免 `1. Fix` 被拆成裸编号与正文两条。
+    const protectedItem = trimmedItem.replace(NUMBERED_ITEM_START, match => match.replace(/\./g, '\u0001'))
     // 英文句号只在后接新句时切分，避免拆开文件名、版本号与小数。
-    const sentences = trimmedItem.replace(/\.(?=\s+[A-Z0-9"“‘\[])/g, '.\u0000').split('\u0000')
+    const sentences = protectedItem.replace(/\.(?=\s+[A-Z0-9"“‘\[])/g, '.\u0000').split('\u0000')
     const rawParts = sentences.flatMap(sentence => sentence.match(/[^。！？；!?;]+[。！？；!?;]?/g) ?? [])
     const parts: string[] = []
     let completionGroup = ''
     for (const rawPart of rawParts) {
-      const part = rawPart.replace(/\s+/g, ' ').trim()
+      const part = rawPart.replace(/\u0001/g, '.').replace(/\s+/g, ' ').trim()
       if (part.length === 0) continue
       if (completionGroup.length > 0) {
         // “完成标准：A；B；C”必须整组保留，不能只留下标签。
@@ -158,6 +164,26 @@ function splitGoalClauses(text: string): GoalClause[] {
   return clauses
 }
 
+/** 目标里的编号事项；用于摘要提示、输出校验与确定性回退。 */
+export interface NumberedGoalItem {
+  readonly id: string
+  readonly text: string
+}
+
+export function numberedGoalItems(raw: string): NumberedGoalItem[] {
+  return normalizeGoalText(raw)
+    .replace(NUMBERED_ITEM_BOUNDARY, '$1\n$2')
+    .split('\n')
+    .map(item => item.trim())
+    .filter(item => NUMBERED_ITEM_START.test(item))
+    .map(item => ({ id: NUMBERED_ITEM_START.exec(item)?.[0].trim() ?? '', text: item }))
+    .filter(item => item.id.length > 0)
+}
+
+function numberedItemId(text: string): string | undefined {
+  return NUMBERED_ITEM_START.exec(text)?.[0].trim()
+}
+
 function joinGoalClauses(clauses: readonly GoalClause[], indices: readonly number[]): string {
   return indices
     .slice()
@@ -183,34 +209,63 @@ function compactGoalText(raw: string, includeCompletion: boolean): string {
   const clauses = splitGoalClauses(stripped)
   if (clauses.length === 0) return ''
   const eligible = clauses.flatMap((clause, index) => includeCompletion || !clause.completion ? [index] : [])
-  if (eligible.length === 0) return ''
+  const itemStarts = clauses.flatMap((clause, index) => clause.itemStart ? [index] : [])
+  if (eligible.length === 0 && itemStarts.length === 0) return ''
   if (!includeCompletion && eligible.length === clauses.length && stripped.length <= MAX_GOAL_CHARS) return stripped
   const required = includeCompletion ? eligible.filter(index => clauses[index]!.completion) : []
   const requiredLength = joinGoalClauses(clauses, required).length
   const budget = Math.min(MAX_REQUIRED_GOAL_CHARS, Math.max(MAX_GOAL_CHARS, requiredLength))
-
-  const selected: number[] = []
-  const add = (candidates: readonly number[]): void => {
+  const parts: string[] = []
+  const used = new Set<number>()
+  const joinedLength = (): number => parts.join(' ').replace(/\s+/g, ' ').trim().length
+  const addFull = (candidates: readonly number[], limit: number): void => {
     for (const index of candidates) {
-      if (selected.includes(index)) continue
-      const next = joinGoalClauses(clauses, [...selected, index])
-      if (next.length <= budget) selected.push(index)
+      if (used.has(index)) continue
+      const next = [...parts, clauses[index]!.text].join(' ').replace(/\s+/g, ' ').trim()
+      if (next.length <= limit) {
+        parts.push(clauses[index]!.text)
+        used.add(index)
+      }
     }
   }
-  const indexes = (pick: (clause: GoalClause) => boolean): number[] => clauses.flatMap((clause, index) => pick(clause) ? [index] : [])
 
-  add(required)
-  add(eligible.filter(index => clauses[index]!.itemStart))
-  add(eligible)
+  addFull(required, budget)
+  let effectiveBudget = budget
+  if (itemStarts.length > 0) {
+    const visible = itemStarts
+    const minimum = visible.map(index => {
+      const id = numberedItemId(clauses[index]!.text)
+      return id === undefined ? '…' : `${id} …`
+    })
+    const minimumLength = [...parts, ...minimum].join(' ').replace(/\s+/g, ' ').trim().length
+    const baseLength = joinedLength()
+    const separators = (parts.length > 0 ? 1 : 0) + Math.max(0, visible.length - 1)
+    // 每个事项至少分到一小段正文，避免 40+ 项时只剩编号而丢掉动作。
+    const desiredLength = Math.max(minimumLength, baseLength + separators + visible.length * 24)
+    effectiveBudget = Math.max(budget, Math.min(MAX_NUMBERED_GOAL_CHARS, desiredLength))
+    const share = Math.max(1, Math.floor((effectiveBudget - baseLength - separators) / visible.length))
+    for (const index of visible) {
+      const clause = clauses[index]!
+      const id = numberedItemId(clause.text)
+      if (id === undefined) continue
+      // 完成条件由 DONE-WHEN 原样保存；GOAL 仍保留该编号，防止事项在正文中消失。
+      const text = !includeCompletion && clause.completion
+        ? `${id} …`
+        : truncateGoalText(clause.text, Math.max(share, id.length + 1))
+      parts.push(text.startsWith(id) ? text : `${id} …`)
+      used.add(index)
+    }
+  }
+  addFull(eligible, effectiveBudget)
 
-  let result = joinGoalClauses(clauses, selected)
+  let result = parts.join(' ').replace(/\s+/g, ' ').trim()
   if (result.length === 0) {
     // 没有识别到条件时不能用“空目标”冒充摘要；只有整条输入都是条件时才交给 DONE-WHEN。
     result = includeCompletion || !clauses.some(clause => clause.completion)
       ? truncateGoalText(clauses[required[0] ?? 0]?.text ?? stripped, budget)
       : ''
   }
-  else if (selected.length < eligible.length && result.length + 3 <= budget) result += '...'
+  else if (used.size < eligible.length && result.length + 3 <= effectiveBudget) result += '...'
   return result
 }
 
@@ -390,6 +445,8 @@ export interface GoalTurn {
   readonly turn: number
   goal: string
   merged: boolean
+  /** 组成当前目标的原始消息正文；模型摘要与确定性回退都从这里开始。 */
+  source?: string
   /** 任务明确写出的完成条件；与可变的 GOAL 正文分开保存。 */
   conditions: string[]
   /** 每个完成条件对应的来源消息 ID；相同文本的补充条件视为同一契约项。 */
@@ -462,6 +519,9 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
     .filter((entry): entry is typeof entry & { intake: Exclude<GoalIntake, { kind: 'ignore' }> } => entry.intake.kind !== 'ignore')
   if (intakes.length === 0) return false
   const batchTurn = turn ?? (ledger.syntheticTurn -= 1)
+  const appendSource = (target: GoalTurn, text: string): void => {
+    target.source = target.source === undefined || target.source.length === 0 ? text : `${target.source}\n${text}`
+  }
   for (const { intake, sourceMessageId } of intakes) {
     const latest = ledger.turns[ledger.turns.length - 1]
     switch (intake.kind) {
@@ -469,11 +529,12 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
         const contract = contractOf(intake.text)
         if (latest !== undefined && latest.turn === batchTurn) {
           latest.goal = mergeGoalObjective(latest.goal, intake.text)
+          appendSource(latest, intake.text)
           latest.conditions = mergeCompletionConditions(conditionsOf(latest), contract.conditions)
           absorbConditionSources(latest, contract.conditions, sourceMessageId)
           latest.merged = true
         } else {
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, source: intake.text, conditions: contract.conditions, conditionSources: {} })
           absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
@@ -482,11 +543,12 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
         const contract = contractOf(intake.text)
         if (latest !== undefined) {
           latest.goal = mergeGoalObjective(latest.goal, intake.text)
+          appendSource(latest, intake.text)
           latest.conditions = mergeCompletionConditions(conditionsOf(latest), contract.conditions)
           absorbConditionSources(latest, contract.conditions, sourceMessageId)
           latest.merged = true
         } else {
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, source: intake.text, conditions: contract.conditions, conditionSources: {} })
           absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
@@ -495,14 +557,14 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
         // 子代理汇报也是这种来源：只有还没有目标时（子代理收到任务说明）才采用。
         if (latest === undefined) {
           const contract = contractOf(intake.text)
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, source: intake.text, conditions: contract.conditions, conditionSources: {} })
           absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
       case 'objective': {
         const contract = contractOf(intake.text)
         if (latest?.goal !== contract.goal || !sameConditions(conditionsOf(latest), contract.conditions)) {
-          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, conditions: contract.conditions, conditionSources: {} })
+          ledger.turns.push({ turn: batchTurn, goal: contract.goal, merged: false, source: intake.text, conditions: contract.conditions, conditionSources: {} })
           absorbConditionSources(ledger.turns[ledger.turns.length - 1]!, contract.conditions, sourceMessageId)
         }
         break
@@ -518,6 +580,12 @@ export function absorbGoalMessages(ledger: GoalLedger, messages: readonly unknow
 /** 当前目标（最新回合）。 */
 export function currentGoal(ledger: GoalLedger): string {
   return ledger.turns[ledger.turns.length - 1]?.goal ?? ''
+}
+
+/** 当前目标的原始来源；旧账本没有来源时退回已保存的目标正文。 */
+export function currentGoalSource(ledger: GoalLedger): string {
+  const turn = ledger.turns[ledger.turns.length - 1]
+  return turn?.source ?? turn?.goal ?? ''
 }
 
 /** 当前任务明确写出的完成条件；新回合会替换旧契约，同回合补充会去重追加。 */
@@ -580,7 +648,14 @@ export function recoverGoalFromEvents(
         goal = mergeGoalObjective(goal, update.text)
         conditions = mergeCompletionConditions(conditions, update.conditions)
       }
-      const recovered: GoalTurn = { turn: turn ?? 0, goal, merged: updates.length > 0, conditions, conditionSources: {} }
+      const recovered: GoalTurn = {
+        turn: turn ?? 0,
+        goal,
+        merged: updates.length > 0,
+        source: [intake.text, ...updates.map(update => update.text)].join('\n'),
+        conditions,
+        conditionSources: {},
+      }
       absorbConditionSources(recovered, contract.conditions, sourceMessageId(message))
       for (const update of updates) absorbConditionSources(recovered, update.conditions, update.sourceMessageId)
       ledger.turns = [recovered]

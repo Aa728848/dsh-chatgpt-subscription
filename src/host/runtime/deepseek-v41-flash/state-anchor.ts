@@ -26,12 +26,14 @@ import {
   absorbGoalMessages,
   createGoalLedger,
   currentGoal,
+  currentGoalSource,
   currentDoneWhen,
   earlierGoals,
   messageText,
   recoverGoalFromEvents,
   type GoalLedger,
 } from './goal-intake.ts'
+import type { GoalSummaryLookup } from '../goal-summary/index.ts'
 
 export { compactGoalSummary, completionConditions, isRealUserMessage, mergeGoalUpdate } from './goal-intake.ts'
 
@@ -166,6 +168,8 @@ export interface StateAnchorOptions {
   readonly consecutiveErrorThreshold?: number
   /** 可选上下文 token 估算覆盖（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
+  /** 可选目标摘要服务；未就绪或校验失败时继续使用确定性 GOAL。 */
+  readonly goalSummary?: GoalSummaryLookup
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -649,6 +653,7 @@ export function installDeepSeekV41FlashStateAnchor(
     // 2. 只有真人（或上级代理）消息能改写目标；“继续”这类短句保留原目标但开启新回合。
     const currentTurn = typeof payload?.turn === 'number' ? payload.turn : undefined
     if (absorbGoalMessages(state.goals, incoming, currentTurn)) {
+      options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       state.stepsInTurn = 0
       state.lastAnchoredStep = 0
       state.consecutiveToolErrors = 0
@@ -670,6 +675,7 @@ export function installDeepSeekV41FlashStateAnchor(
       if (events !== undefined) {
         const parentSession = isRecord(session.header) ? session.header['parentSession'] : undefined
         recoverGoalFromEvents(state.goals, events, currentTurn, { allowAgent: typeof parentSession === 'string' && parentSession.length > 0 })
+        options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       }
     }
 
@@ -715,7 +721,8 @@ export function installDeepSeekV41FlashStateAnchor(
     }
 
     if (trigger === undefined) return decision
-    const goal = currentGoal(state.goals)
+    const goalSource = currentGoalSource(state.goals)
+    const goal = options.goalSummary?.lookup(goalSource, route) ?? currentGoal(state.goals)
     const doneWhen = currentDoneWhen(state.goals)
     // 周期锚只是重申；既无目标也无任务时没有可重申的内容。
     if (trigger === 'periodic' && goal.length === 0 && doneWhen.length === 0 && state.taskLine.length === 0) return decision
