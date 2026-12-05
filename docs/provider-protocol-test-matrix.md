@@ -16,6 +16,6 @@
 | `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE; Imagine Images/Videos | 设备码凭据解析、两种 cached_tokens、订阅头与 conv-id、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 |
 | `sub2api` | 自托管 Base URL + API Key，Host 加密池 | 实时 `/v1/models` 多形状解析 + 账号隔离快照；按账号选原生协议 | Responses / Anthropic Messages / Gemini / Chat SSE；remote-v2 加密压缩 | 缓存读写分计、稳定前缀、账号粘性、401/429 换号、压缩检查点作用域 | 目录三形状、协议检测、四协议 mapper、remote-v2 压缩、回退、账号池与设置卡；未做真实部署调用 |
 | `chatgpt-api` | OpenAI API Key + 独立 Base URL，Host 加密池 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | Responses SSE，加密推理与压缩项回放 | GPT-6.2+ developer 前缀、5.6+ cache TTL、旧模型 24h retention、会话账号粘性（跨重启）、缓存命中率卡片、reasoning summary / verbosity / priority；`context_management` 压缩及 400 降级 | 目录 codec、请求映射、缓存字段分代、压缩回放、压缩拒绝重试、账号粘性/切换、设置页；未做真实 Key 外网调用 |
-| `codearts` | 华为云 OAuth2（PKCE + DPoP）→ 临时 STS AK/SK，Host 加密多账号池 | 实时 `/v1/model/builtin` + agent/福利合并 + 落盘快照 + 随包保守参数表 | OpenAI Chat SSE，含 `reasoning_content`、工具增量与旧版累计帧 | `SDK-HMAC-SHA256` 签名结构、DPoP proof、token 解析与续期、积分未知态、stable chat id、账户池 | 协议/存储/目录/映射/适配器 29 项离线测试；未做真实华为云登录与聊天调用 |
+| `codearts` | 华为云 OAuth2（PKCE + DPoP）→ 临时 STS AK/SK，Host 加密多账号池 | 实时 `/v1/model/builtin` + agent/福利合并 + 落盘快照 + 随包保守参数表 | OpenAI Chat SSE，含 `reasoning_content`、工具增量与旧版累计帧 | `SDK-HMAC-SHA256` 签名结构、DPoP proof、token 解析与续期、积分未知态、stable chat id、账户池 | 协议/存储/目录/映射/适配器 30 项离线测试；未做真实华为云登录与聊天调用 |
 
 边界：未断言缓存命中、Go Teams 套餐名或 `dispatch` 行为基准；Global 地区权限由用户在工作区设置。

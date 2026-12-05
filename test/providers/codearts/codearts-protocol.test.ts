@@ -199,6 +199,10 @@ describe('CodeArts catalog and credit accounting', () => {
     expect(catalogModelOptions(CODEARTS_FALLBACK_MODELS, { enabledModelIds: ['GLM-5.2'] }, true).filter(model => model.enabled).map(model => model.id)).toEqual(['GLM-5.2'])
     expect(catalogModelOptions(CODEARTS_FALLBACK_MODELS, { enabledModelIds: ['retired-id'] }, true).every(model => model.enabled)).toBe(true)
   })
+  it('keeps the bare V4.1 Flash alias on its 131K text budget', () => {
+    const model = CODEARTS_FALLBACK_MODELS.find(entry => entry.id === 'deepseek-v4.1-flash')
+    expect(model).toMatchObject({ contextWindow: 131_072, maxOutputTokens: 65_536, supportsImages: false })
+  })
   it('round-trips the snapshot codec and rejects an empty document', () => {
     const options = catalogModelOptions(CODEARTS_FALLBACK_MODELS)
     const snapshot = options.map(model => ({
