@@ -5,12 +5,15 @@ import { installTurnSettlement, isLowRiskQuestion, TURN_SETTLEMENT_RECORD, type 
 
 type Listener = (...args: unknown[]) => unknown
 
-function setup(options: TurnSettlementOptions = {}, ds = true) {
+function setup(
+  options: TurnSettlementOptions = {},
+  route: { provider: string; model: string } = { provider: 'deepseek-official', model: 'deepseek-flash' },
+) {
   const listeners = new Map<string, Listener[]>()
   const session = Session.create('s1' as never)
   const agent = {
     id: 's1', session,
-    model: { current: () => ({ provider: ds ? 'deepseek-official' : 'claude', model: ds ? 'deepseek-flash' : 'claude-opus-5-5' }) },
+    model: { current: () => route },
     steer: vi.fn(), whenIdle: vi.fn(async () => undefined),
   }
   const ctx = {
@@ -33,7 +36,7 @@ function setup(options: TurnSettlementOptions = {}, ds = true) {
   const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
   const final = (turn: number, text = 'done') => {
     emit('step/start', { turn, step: turn })
-    emit('assistant/message', { turn, step: turn, message: createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'deepseek-official', model: 'deepseek-flash' } }), stream: [] })
+    emit('assistant/message', { turn, step: turn, message: createAssistantMessage({ content: [{ type: 'text', text }], source: route }), stream: [] })
     emit('step/end', { turn, step: turn })
     emit('turn/end', { turn, reason: { kind: 'completed' } })
   }
@@ -127,6 +130,32 @@ describe('#164 结构化收尾观测', () => {
     const updated = h.agent.steer.mock.calls[3]![0] as { content: Array<{ text: string }> }
     expect(updated.content[0]!.text).toContain('未完成不得中途停下交付。')
     h.dispose()
+  })
+
+  it('软门禁覆盖启用状态锚的开源模型，Kimi 与闭源模型保持旁路', async () => {
+    const settle = async (route: { provider: string; model: string }) => {
+      const h = setup({ completionCheck: () => true }, route)
+      h.emit('user/message', createUserMessage({
+        content: [{ type: 'text', text: '修复登录；必须跑通且完善才能交付。' }],
+        source: { kind: 'user' },
+      }))
+      h.final(1)
+      await h.flush()
+      return h
+    }
+
+    const open = await settle({ provider: 'opendesign', model: 'glm-5' })
+    expect(open.agent.steer).toHaveBeenCalledTimes(1)
+    expect((open.agent.steer.mock.calls[0]![0] as { content: Array<{ text: string }> }).content[0]!.text).toContain('[Turn Delivery Gate]')
+    open.dispose()
+
+    const kimi = await settle({ provider: 'kimi-code', model: 'k3.1-pro' })
+    expect(kimi.agent.steer).not.toHaveBeenCalled()
+    kimi.dispose()
+
+    const closed = await settle({ provider: 'claude', model: 'claude-opus-5-5' })
+    expect(closed.agent.steer).not.toHaveBeenCalled()
+    closed.dispose()
   })
 
   it('跨 delta 移除阻塞行并阻止干预，围栏与普通文本不受影响', async () => {

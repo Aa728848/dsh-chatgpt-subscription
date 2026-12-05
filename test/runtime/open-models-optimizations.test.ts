@@ -35,6 +35,7 @@ import {
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
   matchOpenModelProfile,
+  renderOpenModelStateAnchorText,
   resolveOpenModelsOptimizationEnabled,
   stripEscAnsiSequences,
 } from '../../src/host/runtime/open-models/index.ts'
@@ -993,5 +994,73 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(OPEN_MODEL_PROFILES['hunyuan-hy4'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
     expect(OPEN_MODEL_PROFILES['longcat-open'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
     expect(OPEN_MODEL_PROFILES['gpt-oss'].anchorWatermarks).toEqual([48_000, 88_000, 112_000])
+  })
+
+  it('短窗/SWA 模型 tail-pack 契约，其余架构保持契约靠前且规则中性', () => {
+    const input = {
+      step: 12,
+      reason: 'periodic' as const,
+      goal: '修复登录并接入真实端点',
+      doneWhen: ['必须跑通且完善才能交付。'],
+      tasks: '1/3 done | NOW: 接入真实端点 | NEXT: 补测试',
+      activeFiles: ['src/auth.ts'],
+      consecutiveErrors: 0,
+    }
+    const short = renderOpenModelStateAnchorText({ profile: OPEN_MODEL_PROFILES['mimo-open'], ...input }).split('\n')
+    const sparse = renderOpenModelStateAnchorText({ profile: OPEN_MODEL_PROFILES['minimax-m4'], ...input }).split('\n')
+    const shortTasks = short.findIndex(line => line.startsWith('TASKS:'))
+    const shortDone = short.findIndex(line => line.startsWith('DONE-WHEN'))
+    const sparseDone = sparse.findIndex(line => line.startsWith('DONE-WHEN'))
+    const sparseTasks = sparse.findIndex(line => line.startsWith('TASKS:'))
+    expect(shortDone).toBeGreaterThan(shortTasks)
+    expect(short.at(-1)).toMatch(/^RULE:/)
+    expect(sparseDone).toBeGreaterThan(-1)
+    expect(sparseDone).toBeLessThan(sparseTasks)
+
+    for (const profile of Object.values(OPEN_MODEL_PROFILES).filter(candidate => candidate.stateAnchor)) {
+      const text = renderOpenModelStateAnchorText({ profile, ...input })
+      expect(text).not.toMatch(/finish|deliver/i)
+      expect(text).toContain('continue from TASKS/NOW')
+      expect(text).toContain('every DONE-WHEN item stays open until verified')
+    }
+  })
+
+  it('换模型后的首个开源锚点交接陈旧待办，同一 notice 不重复交接', async () => {
+    const host = createFakeHost()
+    const dispose = installOpenModelStateAnchor(host.ctx, {
+      stepIntervalOverride: 20,
+      contextWatermarksOverride: [],
+      estimateContextTokens: () => 0,
+    })
+    const agent = createFakeAgent({ provider: 'opendesign', model: 'glm-5', sessionId: 'glm-handoff' })
+    await host.runWaterfall(
+      'tools/post-execute',
+      [
+        { name: 'todo_write', agent, arguments: { todos: [{ content: 'Verify migration', status: 'pending' }] } },
+        { isError: false },
+      ],
+      () => ({ kind: 'accept' }),
+    )
+    const step = async (messages: unknown[]) => await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent, messages }],
+      () => ({ kind: 'enter', messages }),
+    ) as { messages: Array<{ content: Array<{ text: string }> }> }
+    const notice = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Model switched to glm-5' }],
+      source: { kind: 'model-selection', form: 'notice' },
+    }
+
+    for (let index = 1; index <= 8; index += 1) await step([])
+    await step([notice])
+    let anchored = await step([])
+    for (let index = 10; index <= 19; index += 1) anchored = await step([])
+    expect(anchored.messages[0]!.content[0]!.text).toContain('HANDOFF: verify/update TASKS once after model change')
+
+    await step([notice])
+    for (let index = 22; index <= 40; index += 1) anchored = await step([])
+    expect(anchored.messages[0]!.content[0]!.text).not.toContain('HANDOFF:')
+    dispose()
   })
 })

@@ -18,7 +18,15 @@
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/state-anchor
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import { defaultEstimateContextTokens, readSessionTaskLine, renderStateAnchorText, summarizeTodos } from '../deepseek-v41-flash/state-anchor.ts'
+import {
+  ANCHOR_TASK_STALE_STEP_THRESHOLD,
+  defaultEstimateContextTokens,
+  hasOpenTaskLine,
+  modelSwitchNoticeText,
+  readSessionTaskLine,
+  renderStateAnchorText,
+  summarizeTodos,
+} from '../deepseek-v41-flash/state-anchor.ts'
 import {
   absorbGoalMessages,
   createGoalLedger,
@@ -49,6 +57,21 @@ declare module '@deepseek-ai/dsh-llm' {
 
 const MAX_ACTIVE_FILES = 4
 const MAX_FILE_LABEL_CHARS = 36
+const DELIVERY_RULE_TAIL = /;?\s*(?:finish|deliver|converge) once [^.]*\.?$/i
+
+/** 周期锚只重申状态与契约；交付语义交给纪律段和可选 Turn Delivery Gate。 */
+function neutralRuleLine(ruleLine: string, doneWhen: readonly string[]): string {
+  const base = ruleLine.replace(DELIVERY_RULE_TAIL, '').trim().replace(/[;,.]$/, '')
+  const continuation = doneWhen.length > 0
+    ? 'continue from TASKS/NOW; every DONE-WHEN item stays open until verified.'
+    : 'continue from TASKS/NOW.'
+  return `${base}; ${continuation}`
+}
+
+/** 短窗/SWA 阵营把契约与规则放在尾部；块稀疏、混合线性与稠密模型保持契约靠前。 */
+function tailPackAnchor(profile: Pick<OpenModelProfile, 'camp'>): boolean {
+  return profile.camp === 'swa-short' || profile.camp === 'swa-deep'
+}
 
 interface SessionEventLike {
   readonly type?: unknown
@@ -107,6 +130,12 @@ interface AnchorSessionState {
   activeFiles: string[]
   /** 最近一次 `todo_write` 或持久化 `todos` / `todoReminder` 投影归纳出的紧凑任务进度。 */
   taskLine: string
+  /** 未完成任务清单连续未变化的步数。 */
+  taskLineAgeSteps: number
+  /** 宿主已注入换模型 notice，等待下一次状态锚完成一次待办交接。 */
+  modelHandoffPending: boolean
+  /** 最近一次 notice 文本；同一 notice 重复注入时不重复交接。 */
+  lastModelSwitchNotice: string | undefined
   observedChars: number
 }
 
@@ -149,6 +178,9 @@ function createSessionState(): AnchorSessionState {
     errorAnchorPending: false,
     activeFiles: [],
     taskLine: '',
+    taskLineAgeSteps: 0,
+    modelHandoffPending: false,
+    lastModelSwitchNotice: undefined,
     observedChars: 0,
   }
 }
@@ -186,7 +218,7 @@ function recordActiveFile(state: AnchorSessionState, file: string): void {
 
 /** 渲染紧凑尾部状态锚文本（保持简短以减少噪声与 token 开销）。 */
 export function renderOpenModelStateAnchorText(input: {
-  readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine'>
+  readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine' | 'camp'>
   readonly step: number
   readonly reason: 'periodic' | 'watermark' | 'consecutive-errors'
   readonly goal: string
@@ -194,6 +226,8 @@ export function renderOpenModelStateAnchorText(input: {
   readonly goalMerged?: boolean | undefined
   readonly earlierGoal?: string | undefined
   readonly tasks?: string | undefined
+  readonly taskStaleSteps?: number | undefined
+  readonly taskHandoff?: boolean | undefined
   readonly activeFiles: readonly string[]
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string
@@ -202,13 +236,16 @@ export function renderOpenModelStateAnchorText(input: {
     prefix: OPEN_MODEL_ANCHOR_PREFIX,
     modelLabel: input.profile.label,
     goalMerged: input.goalMerged,
-    ruleLine: input.profile.anchorRuleLine,
+    ruleLine: neutralRuleLine(input.profile.anchorRuleLine, input.doneWhen ?? []),
     step: input.step,
     reason: input.reason,
     goal: input.goal,
     doneWhen: input.doneWhen,
+    tailPack: tailPackAnchor(input.profile),
     earlierGoal: input.earlierGoal,
     tasks: input.tasks,
+    taskStaleSteps: input.taskStaleSteps,
+    taskHandoff: input.taskHandoff,
     activeFiles: input.activeFiles,
     consecutiveErrors: input.consecutiveErrors,
     lastErrorTool: input.lastErrorTool,
@@ -315,6 +352,11 @@ export function installOpenModelStateAnchor(
       if (isRecord(msg)) {
         state.observedChars += messageText(msg['content']).length
       }
+      const notice = modelSwitchNoticeText(msg)
+      if (notice !== undefined && notice !== state.lastModelSwitchNotice) {
+        state.lastModelSwitchNotice = notice
+        state.modelHandoffPending = true
+      }
     }
 
     const approxTokens = estimateTokens(payload?.agent, state.observedChars)
@@ -351,8 +393,13 @@ export function installOpenModelStateAnchor(
 
     // 先同步持久化 todo 投影，供低上下文周期门控与锚点正文共用。
     const projectedTasks = readSessionTaskLine(host, payload?.agent)
-    if (projectedTasks !== undefined) state.taskLine = projectedTasks
-    const hasOpenTasks = state.taskLine.length > 0 && !/^\d+\/\d+\s+done$/.test(state.taskLine)
+    if (projectedTasks !== undefined && projectedTasks !== state.taskLine) {
+      state.taskLine = projectedTasks
+      state.taskLineAgeSteps = 0
+    } else if (hasOpenTaskLine(state.taskLine)) {
+      state.taskLineAgeSteps += 1
+    }
+    const hasOpenTasks = hasOpenTaskLine(state.taskLine)
 
     let trigger: 'periodic' | 'watermark' | 'consecutive-errors' | undefined
     let nextWatermarkIndex = state.crossedWatermarkIndex
@@ -390,6 +437,9 @@ export function installOpenModelStateAnchor(
     }
 
     state.lastAnchoredStep = state.stepsInTurn
+    const taskHandoff = state.modelHandoffPending
+      && hasOpenTasks
+      && state.taskLineAgeSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
     const text = renderOpenModelStateAnchorText({
       profile,
       step: state.stepsInTurn,
@@ -399,10 +449,13 @@ export function installOpenModelStateAnchor(
       goalMerged: state.goals.turns[state.goals.turns.length - 1]?.merged === true,
       earlierGoal: earlierGoals(state.goals),
       tasks: state.taskLine,
+      taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
+      taskHandoff,
       activeFiles: state.activeFiles,
       consecutiveErrors: state.consecutiveToolErrors,
       lastErrorTool: state.lastErrorTool,
     })
+    state.modelHandoffPending = false
     const existingMessages = Array.isArray(decision.messages) ? decision.messages : []
     return {
       ...decision,
@@ -427,7 +480,10 @@ export function installOpenModelStateAnchor(
     const isError = result?.isError === true || (isRecord(decision) && decision['kind'] === 'block')
     if (!isError && exec?.name === 'todo_write') {
       const tasks = summarizeTodos(exec.arguments)
-      if (tasks !== undefined) state.taskLine = tasks
+      if (tasks !== undefined) {
+        if (tasks !== state.taskLine) state.taskLineAgeSteps = 0
+        state.taskLine = tasks
+      }
     }
     if (exec?.parent !== undefined) return decision
 

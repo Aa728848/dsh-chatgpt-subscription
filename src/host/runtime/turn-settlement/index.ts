@@ -4,6 +4,7 @@ import { appendSessionRecord } from '../session-records.ts'
 import { readSessionTaskLine, renderDoneWhenBlock } from '../deepseek-v41-flash/state-anchor.ts'
 import { isDeepSeekV41Flash, readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentContractKey, currentDoneWhen, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
+import { matchOpenModelProfile } from '../open-models/profiles.ts'
 
 export const TURN_SETTLEMENT_RECORD = 'plugin:dsh-chatgpt-subscription/turn-settle'
 const ASK_TOOLS = new Set(['ask_user_question', 'ask_user', 'request_user_input', 'enter_plan_mode', 'exit_plan_mode', 'leave_plan_mode'])
@@ -230,7 +231,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     if (!question && !incomplete && !deliveryGate) return
     const agent = agentFor(id)
     const route = readScopeRoute(agent)
-    if (!isDeepSeekV41Flash(route.model, route.provider)) return
+    const openProfile = matchOpenModelProfile(route.model, route.provider)
+    if (!isDeepSeekV41Flash(route.model, route.provider) && openProfile?.stateAnchor !== true) return
     if (!isRecord(agent) || typeof agent['steer'] !== 'function') return
     state.remindersForGoal += 1
     state.reminders += 1

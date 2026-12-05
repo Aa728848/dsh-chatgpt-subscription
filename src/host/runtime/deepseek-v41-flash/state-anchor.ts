@@ -220,7 +220,7 @@ export function summarizeTodoItems(rawTodos: readonly unknown[]): string {
 }
 
 /** 紧凑任务行里是否仍有未完成项。 */
-function hasOpenTaskLine(taskLine: string): boolean {
+export function hasOpenTaskLine(taskLine: string): boolean {
   const match = /^(\d+)\/(\d+)\s+done/.exec(taskLine)
   if (match === null) return taskLine.length > 0
   return Number(match[1]) < Number(match[2])
@@ -323,7 +323,7 @@ function recordActiveFile(state: AnchorSessionState, file: string): void {
 }
 
 /** 宿主只在 provider/model 真正切换时注入这条 notice；仅改 effort 不会命中。 */
-function modelSwitchNoticeText(message: unknown): string | undefined {
+export function modelSwitchNoticeText(message: unknown): string | undefined {
   if (!isRecord(message) || !isRecord(message['source'])) return undefined
   const source = message['source']
   if (source['kind'] !== 'model-selection' || source['form'] !== 'notice') return undefined
