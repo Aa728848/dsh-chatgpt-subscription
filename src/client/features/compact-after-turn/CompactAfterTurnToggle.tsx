@@ -32,7 +32,7 @@ export interface CompactAfterTurnToggleProps {
 }
 
 export interface CompactAfterTurnApi {
-  read(sessionId: string): Promise<CompactAfterTurnStateDto>
+  read(sessionId: string, signal?: AbortSignal): Promise<CompactAfterTurnStateDto>
   write(sessionId: string, armed: boolean): Promise<CompactAfterTurnStateDto>
 }
 
@@ -57,7 +57,7 @@ async function call(url: string, init?: RequestInit): Promise<CompactAfterTurnSt
 }
 
 export const compactAfterTurnApi: CompactAfterTurnApi = {
-  read: (sessionId) => call(`${COMPACT_AFTER_TURN_PATH}?session=${encodeURIComponent(sessionId)}`),
+  read: (sessionId, signal) => call(`${COMPACT_AFTER_TURN_PATH}?session=${encodeURIComponent(sessionId)}`, { signal }),
   write: (sessionId, armed) => call(COMPACT_AFTER_TURN_PATH, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -69,16 +69,22 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
   const [state, setState] = useState<CompactAfterTurnStateDto | null>(null)
   const [pending, setPending] = useState(false)
   const mounted = useRef(true)
+  const activeRead = useRef<AbortController | null>(null)
   const apiRef = useRef(api)
   apiRef.current = api
 
   const refresh = useCallback(async () => {
+    if (activeRead.current !== null) return
+    const request = new AbortController()
+    activeRead.current = request
     try {
-      const next = await apiRef.current.read(sessionId)
-      if (mounted.current) setState(next)
+      const next = await apiRef.current.read(sessionId, request.signal)
+      if (!request.signal.aborted) setState(next)
     } catch {
       // A Host without the route (or a transient failure) leaves the row hidden
       // or at its last known state; the next poll tries again.
+    } finally {
+      if (activeRead.current === request) activeRead.current = null
     }
   }, [sessionId])
 
@@ -91,6 +97,8 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
     }, COMPACT_AFTER_TURN_POLL_MS)
     return () => {
       mounted.current = false
+      activeRead.current?.abort()
+      activeRead.current = null
       window.clearInterval(timer)
     }
   }, [refresh])

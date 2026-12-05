@@ -19,6 +19,7 @@ import {
   cosySignedPath,
   decryptQoderAdoptPayload,
   encodeQoderBody,
+  encodeQoderGenerationBody,
   generateQoderRuntimeAuthFields,
   qoderCosySignature,
   qoderMachineOS,
@@ -94,6 +95,18 @@ describe('qoder cosy: frozen fixture vectors', () => {
     const encoded = encodeQoderBody(f.input.body_raw)
     expect(encoded).toBe(f.expected.body_string)
     expect(Buffer.from(encoded, 'utf8').toString('base64')).toBe(f.expected.body_bytes)
+  })
+
+  it('keeps generation encoding byte-exact and permits other I/O during large requests', async () => {
+    const raw = '状态 α🚀'.repeat(65_536)
+    let serviced = false
+    setImmediate(() => { serviced = true })
+    const output = await encodeQoderGenerationBody(raw, new AbortController().signal)
+    expect(serviced).toBe(true)
+    expect(output).toBe(encodeQoderBody(raw))
+    const stop = new AbortController()
+    setImmediate(() => stop.abort())
+    await expect(encodeQoderGenerationBody(raw, stop.signal)).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('canonical MD5 签名（infer-user-no-org.json 的 Authorization 逐字相等）', () => {

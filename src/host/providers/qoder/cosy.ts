@@ -23,6 +23,7 @@
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, publicEncrypt, constants } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
+import { setImmediate as yieldToIO } from 'node:timers/promises'
 import { writeFile, mkdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -163,14 +164,15 @@ export function decryptQoderAdoptPayload(content: string, machineId: string): st
 // 请求 body codec（inference-protocol.md §4，fixture body_string 锁定）
 // ---------------------------------------------------------------------------
 
-const ENCODE_TABLE: readonly string[] = (() => {
-  const table: string[] = new Array(128).fill('')
+const ENCODE_TABLE = (() => {
+  const table = new Uint8Array(128)
   for (let i = 0; i < QODER_STD_ALPHABET.length; i++) {
-    table[QODER_STD_ALPHABET.charCodeAt(i)] = QODER_BODY_ALPHABET[i]!
+    table[QODER_STD_ALPHABET.charCodeAt(i)] = QODER_BODY_ALPHABET.charCodeAt(i)
   }
-  table['='.charCodeAt(0)] = QODER_BODY_PADDING_CHAR
+  table['='.charCodeAt(0)] = QODER_BODY_PADDING_CHAR.charCodeAt(0)
   return table
 })()
+const ENCODE_SLICE_BYTES = 128 * 1024
 
 /**
  * 请求体编码：raw bytes → standard padded Base64 → alphabet 逐位置映射（`=`→`$`）
@@ -182,16 +184,39 @@ const ENCODE_TABLE: readonly string[] = (() => {
  *
  * @returns ASCII 字符串（签名参与的就是这串字符的 UTF-8 字节，两者相同）。
  */
-export function encodeQoderBody(raw: string | Buffer): string {
+function* encodeBodySlices(raw: string | Buffer): Generator<void, string> {
   const std = Buffer.isBuffer(raw) ? raw.toString('base64') : Buffer.from(raw, 'utf8').toString('base64')
   const n = std.length
   const third = Math.floor(n / 3)
-  const reordered = std.slice(n - third) + std.slice(third, n - third) + std.slice(0, third)
-  let out = ''
-  for (let i = 0; i < reordered.length; i++) {
-    out += ENCODE_TABLE[reordered.charCodeAt(i)] ?? reordered[i]
+  const out = Buffer.allocUnsafe(n)
+  let written = 0
+  for (const [from, to] of [[n - third, n], [third, n - third], [0, third]] as const) {
+    for (let i = from; i < to;) {
+      const end = Math.min(to, i + ENCODE_SLICE_BYTES)
+      while (i < end) out[written++] = ENCODE_TABLE[std.charCodeAt(i++)]!
+      if (n > ENCODE_SLICE_BYTES && written < n) yield
+    }
   }
-  return out
+  return out.toString('latin1')
+}
+
+export function encodeQoderBody(raw: string | Buffer): string {
+  const slices = encodeBodySlices(raw)
+  let part = slices.next()
+  while (!part.done) part = slices.next()
+  return part.value
+}
+
+/** Large generation bodies must leave the Host event loop available to other sessions. */
+export async function encodeQoderGenerationBody(raw: string, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted()
+  const slices = encodeBodySlices(raw)
+  let part = slices.next()
+  while (!part.done) {
+    await yieldToIO(undefined, { signal })
+    part = slices.next()
+  }
+  return part.value
 }
 
 // ---------------------------------------------------------------------------

@@ -70,7 +70,27 @@ describe('CompactAfterTurnToggle', () => {
   it('renders nothing until the Host answers, and nothing on a Host without the route', async () => {
     const api: CompactAfterTurnApi = { read: vi.fn(async () => { throw new Error('404') }), write: vi.fn() }
     expect(await mount(api)).toBeNull()
-    expect(api.read).toHaveBeenCalledWith('s1')
+    expect(api.read).toHaveBeenCalledWith('s1', expect.any(AbortSignal))
+  })
+
+  it('does not queue polls behind a slow Host and cancels the old read on session switch', async () => {
+    vi.useFakeTimers()
+    try {
+      const old = Promise.withResolvers<CompactAfterTurnStateDto>()
+      const read = vi.fn<CompactAfterTurnApi['read']>().mockReturnValueOnce(old.promise)
+        .mockResolvedValue(state('armed', { sessionId: 's2' }))
+      const api = { read, write: vi.fn() }
+      await mount(api)
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(read).toHaveBeenCalledTimes(1)
+      const signal = read.mock.calls[0]![1]!
+      await act(async () => root.render(createElement(CompactAfterTurnToggle, {
+        api, sessionId: 's2', locked: false, reportFailure: vi.fn(), t,
+      })))
+      expect(signal.aborted).toBe(true)
+      await act(async () => old.resolve(state('off')))
+      expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    } finally { vi.useRealTimers() }
   })
 
   it('arms the session and shows that it is pending', async () => {

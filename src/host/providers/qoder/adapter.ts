@@ -64,7 +64,7 @@ import {
   qoderCosyIdentityOf,
   type QoderUpstreamCredential,
 } from './client.ts'
-import { buildQoderCosyHeaders, encodeQoderBody } from './cosy.ts'
+import { buildQoderCosyHeaders, encodeQoderGenerationBody } from './cosy.ts'
 import { disableQoderCompression, isQoderCompressionRejection, qoderWireBody } from './request-compression.ts'
 import { QoderBusinessLifecycle } from './business-lifecycle.ts'
 import {
@@ -692,6 +692,7 @@ export class QoderAdapter extends LlmAdapter {
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
+    const requestStartedAt = Date.now()
     const settings = await this.settings()
     const normalized = normalizeGenerateOptions(options)
     // 图片**先解析**，再把**同一份解析结果**交给预算关卡。
@@ -859,7 +860,7 @@ export class QoderAdapter extends LlmAdapter {
     let attempt = 0
     while (true) {
       attempt += 1
-      const attemptStartedAt = Date.now()
+      const attemptStartedAt = attempt === 1 ? requestStartedAt : Date.now()
       const timing = this.options.timing
       let beforeFetchAt: number | null = null
       let headersAt: number | null = null
@@ -921,7 +922,7 @@ export class QoderAdapter extends LlmAdapter {
       currentRequestId = typeof chatRequest.request_id === 'string' ? chatRequest.request_id : undefined
       currentUpstreamKey = entry.upstreamKey
       rememberQoderReplayDiagnostics(replay)
-      const encodedBody = encodeQoderBody(bodyText)
+      const encodedBody = await encodeQoderGenerationBody(bodyText, signal)
       const url = qoderChatUrl(region)
       const identity = qoderCosyIdentityOf(picked.credentials)
       const headers = buildQoderCosyHeaders(identity, {

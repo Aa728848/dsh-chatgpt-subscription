@@ -2041,7 +2041,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         attachments: ctx.attachments,
         accountPool: qoderAccountPool,
         cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
-        ...(providerTiming === undefined ? {} : { timing: providerTiming }),
+        timing: providerTiming ?? (record => {
+          const firstMs = record.firstContentMs === null ? record.totalMs
+            : record.preFetchMs + (record.headersMs ?? 0) + record.firstContentMs
+          if (firstMs >= 10_000) ctx.logger.info('[provider-timing] ' + JSON.stringify(record))
+        }),
       },
     )
     const qoderClaim = claimProviderRoute(ctx, {
