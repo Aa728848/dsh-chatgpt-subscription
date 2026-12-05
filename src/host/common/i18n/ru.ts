@@ -90,6 +90,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'sc.modelResolveAborted': '{provider}: разрешение модели отменено',
   'sc.requestAborted': '{provider}: запрос отменён',
   'sc.requestFailed': '{provider}: запрос не выполнен: {detail}',
+  'sc.concurrencyLimit': 'Учётная запись {provider} достигла предела в три одновременные сессии. Закройте другую сессию или повторите позже.',
   'sc.noResponse': '{provider} не вернул ответ',
   'sc.emptyBody': '{provider} вернул пустое тело ответа',
   'sc.poolNotInstalled': 'Пул аккаунтов не установлен.',

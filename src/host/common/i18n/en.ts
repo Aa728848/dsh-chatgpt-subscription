@@ -89,6 +89,7 @@ export const en: Record<HostLocaleKey, string> = {
   'sc.modelResolveAborted': '{provider} model resolution was cancelled',
   'sc.requestAborted': '{provider} request was cancelled',
   'sc.requestFailed': '{provider} request failed: {detail}',
+  'sc.concurrencyLimit': 'The {provider} account has reached its limit of three concurrent sessions. Close another session or try again later.',
   'sc.noResponse': '{provider} returned no response at all',
   'sc.emptyBody': '{provider} returned an empty response body',
   'sc.poolNotInstalled': 'The account pool is not installed.',

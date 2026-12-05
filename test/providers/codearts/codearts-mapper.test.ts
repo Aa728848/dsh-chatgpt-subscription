@@ -95,6 +95,12 @@ describe('CodeArts SSE mapping', () => {
     expect(() => feedCodeartsPayload(state, { error_code: 'TM.00001050', error_msg: 'credit exhausted' })).toThrow(/credit exhausted/)
     expect(classifyCodeartsFailure(401, 'bad').code).toBe('INVALID_CREDENTIAL')
     expect(classifyCodeartsFailure(429, 'slow').code).toBe('RATE_LIMIT')
+    expect(classifyCodeartsFailure(400, JSON.stringify({ error_code: 'TM.00001041', error_msg: '并发会话数已达上限(3个)' })).code).toBe('RATE_LIMIT')
+    try {
+      feedCodeartsPayload(createCodeartsStreamState('GLM-5.2'), { error_code: 'TM.00001041', error_msg: '并发会话数已达上限(3个)' })
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'RATE_LIMIT' })
+    }
     expect(classifyCodeartsFailure(400, 'maximum context length exceeded').code).toBe('CONTEXT_WINDOW_EXCEEDED')
   })
   it('closes a completed stream once and parses usage disjointly', () => {

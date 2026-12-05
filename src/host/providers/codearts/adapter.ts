@@ -15,6 +15,7 @@ import { classifyCodeartsFailure, buildCodeartsChatRequest, closeCodeartsStream,
 import { CodeartsSettingsStore } from './token-store.ts'
 import { CodeartsAccountPool } from './account-pool.ts'
 import { signCodeartsRequest } from './signer.ts'
+import { codeartsSessionHeaders } from './http.ts'
 import {
   CODEARTS_STREAM_IDLE_TIMEOUT_MS, CODEARTS_USER_AGENT, PROVIDER_ID, PROVIDER_NAME, codeartsChatUrl,
 } from './types.ts'
@@ -119,6 +120,7 @@ export class CodeartsAdapter extends LlmAdapter {
           accept: 'text/event-stream', 'content-type': 'application/json',
           'x-auth-token': effective.credentials.securityToken, 'x-language': 'zh-cn',
           'app-id': 'CodeAgent3.0', is_confidential: 'false', 'user-agent': CODEARTS_USER_AGENT,
+          ...codeartsSessionHeaders(effective.credentials),
         },
         body,
       })

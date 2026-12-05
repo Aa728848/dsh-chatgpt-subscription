@@ -1,4 +1,5 @@
 /** Signed HTTP primitives shared by CodeArts chat, catalog and quota requests. */
+import { createHash } from 'node:crypto'
 import type { CodeartsCredentials } from './token-store.ts'
 import { signCodeartsRequest } from './signer.ts'
 import { CODEARTS_USER_AGENT } from './types.ts'
@@ -10,6 +11,26 @@ export interface CodeartsRequestOptions {
   signal?: AbortSignal
   fetchFn?: typeof fetch
   now?: Date
+}
+
+/**
+ * Stable upstream session id for one CodeArts credential. Upstream counts
+ * concurrent sessions by `x-ot-session-id` per account (3 max); deriving it
+ * from the conversation would open a fresh slot on every chat.
+ */
+export function codeartsUpstreamSessionId(credentials: CodeartsCredentials): string {
+  const who = [
+    credentials.domainId.trim(),
+    credentials.userId.trim() || credentials.userName.trim() || credentials.dpopPrivateKey.x,
+  ].filter(value => value !== '').join('|')
+  const digest = createHash('sha256').update('codearts-session:' + (who || credentials.accessKeyId)).digest('hex').slice(0, 16)
+  return 'ses_' + digest
+}
+
+/** Session headers shared by every signed CodeArts request for this account. */
+export function codeartsSessionHeaders(credentials: CodeartsCredentials): Record<string, string> {
+  const session = codeartsUpstreamSessionId(credentials)
+  return { 'x-ot-session-id': session, 'user-session-id': session }
 }
 
 export async function fetchSignedCodearts(
@@ -27,6 +48,7 @@ export async function fetchSignedCodearts(
     'app-id': 'CodeAgent3.0',
     is_confidential: 'false',
     'user-agent': CODEARTS_USER_AGENT,
+    ...codeartsSessionHeaders(credentials),
     ...options.headers,
   }
   const request = new Request(url, {

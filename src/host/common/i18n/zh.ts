@@ -99,6 +99,7 @@ export const zh = {
   'sc.modelResolveAborted': '{provider} 模型解析已取消',
   'sc.requestAborted': '{provider} 请求已取消',
   'sc.requestFailed': '{provider} 请求失败：{detail}',
+  'sc.concurrencyLimit': '{provider} 账号的并发会话数已达上限（每账号 3 个），请关闭其他会话或稍后重试。',
   'sc.noResponse': '{provider} 没有返回任何响应',
   'sc.emptyBody': '{provider} 返回了空响应体',
   'sc.poolNotInstalled': '账号池未安装。',

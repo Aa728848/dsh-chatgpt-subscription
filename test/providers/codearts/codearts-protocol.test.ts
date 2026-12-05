@@ -20,7 +20,7 @@ import {
 } from '../../../src/host/providers/codearts/catalog.ts'
 import { codeartsCreditQuota, parseCodeartsCredits } from '../../../src/host/providers/codearts/credits.ts'
 import { codeartsPoolIdentity, parseCodeartsPoolData } from '../../../src/host/providers/codearts/account-pool.ts'
-import { fetchSignedCodearts } from '../../../src/host/providers/codearts/http.ts'
+import { codeartsSessionHeaders, codeartsUpstreamSessionId, fetchSignedCodearts } from '../../../src/host/providers/codearts/http.ts'
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -76,6 +76,13 @@ describe('CodeArts DPoP and Huawei signature', () => {
 })
 
 describe('CodeArts signed transport', () => {
+  it('reuses one stable upstream session id per account', () => {
+    const first = codeartsUpstreamSessionId(credentials())
+    expect(first).toMatch(/^ses_[0-9a-f]{16}$/)
+    expect(codeartsUpstreamSessionId(credentials())).toBe(first)
+    expect(codeartsUpstreamSessionId(credentials({ userId: 'user-2' }))).not.toBe(first)
+    expect(codeartsSessionHeaders(credentials())).toEqual({ 'x-ot-session-id': first, 'user-session-id': first })
+  })
   it('hands the host fetch a URL and plain init, never a Request object', async () => {
     let seenInput: RequestInfo | URL | undefined
     let seenInit: RequestInit | undefined
@@ -90,7 +97,8 @@ describe('CodeArts signed transport', () => {
     expect(seenInput).not.toBeInstanceOf(Request)
     expect(seenInit?.method).toBe('POST')
     const headers = seenInit?.headers as Record<string, string>
-    expect(headers.authorization).toMatch(/^SDK-HMAC-SHA256 Access=AKIDEXAMPLE, SignedHeaders=.*host.*, Signature=[0-9a-f]{64}$/)
+    expect(headers.authorization).toMatch(/^SDK-HMAC-SHA256 Access=AKIDEXAMPLE, SignedHeaders=.*host.*x-ot-session-id.*, Signature=[0-9a-f]{64}$/)
+    expect(headers['x-ot-session-id']).toBe(codeartsUpstreamSessionId(credentials()))
     expect(Buffer.from(seenInit?.body as Uint8Array).toString('utf8')).toBe('{"hello":"world"}')
   })
 })

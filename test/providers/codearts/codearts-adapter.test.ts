@@ -83,6 +83,8 @@ describe('CodeArts adapter integration', () => {
     expect(sent!.headers.get('authorization')).toMatch(/^SDK-HMAC-SHA256 Access=AKID,/)
     expect(sent!.headers.get('chat-id')).toMatch(/^[0-9a-f]{32}$/)
     expect(sent!.headers.get('session-id')).toMatch(/^[0-9a-f]{32}$/)
+    expect(sent!.headers.get('x-ot-session-id')).toMatch(/^ses_[0-9a-f]{16}$/)
+    expect(sent!.headers.get('x-ot-session-id')).toBe(sent!.headers.get('user-session-id'))
     const body = JSON.parse(await sent!.text()) as Record<string, unknown>
     expect(body).toMatchObject({ model: 'GLM-5.2', max_tokens: 1024, stream: true, prompt_cache_key: body.chat_id })
     expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.type === 'text-delta' ? chunk.text : '')).toEqual(['hi'])

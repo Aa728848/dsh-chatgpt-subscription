@@ -8,6 +8,7 @@ import {
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { chatReasoningReplayText, REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
+import { t } from '../../common/i18n/index.ts'
 import {
   NO_RESOLVED_IMAGES, SUPPORTED_IMAGE_MEDIA_TYPES, attachmentLabel, imageBlockToInline,
   resolveRequestImages, unavailableImageText, type AttachmentImageReader, type ResolvedRequestImages,
@@ -21,6 +22,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 const clean = (text: string): string => text.replace(/\0/g, '')
+const CONCURRENCY_LIMIT_CODE = 'TM.00001041'
+function isConcurrencyLimit(detail: string): boolean {
+  return detail.includes(CONCURRENCY_LIMIT_CODE) || detail.includes('并发会话数已达上限')
+}
+function concurrencyLimitError(): LlmError {
+  return new LlmError(t('sc.concurrencyLimit', { provider: PROVIDER_NAME }), 'RATE_LIMIT', { providerRetryAfterMs: 15_000 })
+}
 const asString = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined
 function numberOr(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
@@ -300,11 +308,13 @@ export function feedCodeartsPayload(state: CodeartsStreamState, payload: unknown
   if (state.finished || !isRecord(payload)) return []
   if (isRecord(payload.error)) {
     const message = asString(payload.error.message) ?? 'unknown upstream error'
+    if (isConcurrencyLimit(message)) throw concurrencyLimitError()
     throw new LlmError(PROVIDER_NAME + ' stream error: ' + message, isContextOverflow(payload.error) ? CONTEXT_OVERFLOW_CODE : 'PROVIDER_ERROR')
   }
   const errorCode = asString(payload.error_code)
   if (errorCode !== undefined && errorCode !== '' && errorCode !== '0') {
     const detail = errorCode + ': ' + (asString(payload.error_msg) ?? 'upstream error')
+    if (isConcurrencyLimit(detail)) throw concurrencyLimitError()
     throw new LlmError(PROVIDER_NAME + ': ' + detail, isContextOverflow(detail) ? CONTEXT_OVERFLOW_CODE : 'PROVIDER_ERROR')
   }
   if (Array.isArray(payload.choices)) return feedOpenAI(state, payload)
@@ -358,6 +368,7 @@ export function classifyCodeartsFailure(status: number, detail: string): LlmErro
   const record = isRecord(parsed) ? parsed : undefined
   const error = isRecord(record?.error) ? record.error : record
   const message = asString(error?.message) ?? detail.slice(0, 600) ?? 'HTTP ' + status
+  if (isConcurrencyLimit(detail)) return concurrencyLimitError()
   const code = status === 401 || status === 403 ? 'INVALID_CREDENTIAL'
     : status === 402 ? 'QUOTA_EXCEEDED'
     : status === 429 ? 'RATE_LIMIT'
