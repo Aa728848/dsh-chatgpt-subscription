@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
 /** The preset directory this package ships. */
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore', 'worker', 'verifier']
 
 /** Previously bundled preset ids retired from the discovery root. */
 export const RETIRED_PRESET_IDS: readonly string[] = ['team']
@@ -138,6 +138,14 @@ export function candidatePackageRoots(entryScript: string | undefined = process.
   return [...roots]
 }
 
+/** Every string target inside a conditional or array export target. */
+function exportTargets(value: unknown): string[] {
+  if (typeof value === 'string') return [value]
+  if (Array.isArray(value)) return value.flatMap(exportTargets)
+  if (value !== null && typeof value === 'object') return Object.values(value).flatMap(exportTargets)
+  return []
+}
+
 /** The package-name portion of a bare package or package-subpath specifier. */
 function packageNameOf(specifier: string): string {
   return specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/')
@@ -165,7 +173,23 @@ export function packageInstalled(
         if (subpath === '') return true
         try {
           const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { exports?: Record<string, unknown> }
-          return manifest.exports !== undefined && Object.prototype.hasOwnProperty.call(manifest.exports, `.${subpath}`)
+          const exports = manifest.exports
+          if (exports === undefined) return false
+          const key = `.${subpath}`
+          if (Object.prototype.hasOwnProperty.call(exports, key)) return true
+          // Node allows a wildcard export (`./src/*`). Treating only exact keys as
+          // installed made capability probes miss a shipped source file and fall
+          // back to a weaker preset on every installation that uses one.
+          for (const [pattern, target] of Object.entries(exports)) {
+            const star = pattern.indexOf('*')
+            if (star < 0) continue
+            const prefix = pattern.slice(0, star)
+            const suffix = pattern.slice(star + 1)
+            if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length < prefix.length + suffix.length) continue
+            const filled = key.slice(prefix.length, key.length - suffix.length)
+            if (exportTargets(target).some(value => existsSync(join(dirname(manifestPath), value.replaceAll('*', filled))))) return true
+          }
+          return false
         } catch {
           return false
         }

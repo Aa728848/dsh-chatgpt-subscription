@@ -54,6 +54,11 @@ describe('bundled preset location', () => {
     expect(RETIRED_PRESET_IDS).toContain('team')
     expect(existsSync(join(root, 'reverse', 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(root, 'reverse', 'preset.yml'))).toBe(true)
+    for (const id of ['explore', 'worker', 'verifier']) {
+      expect(BUNDLED_PRESET_IDS).toContain(id)
+      expect(existsSync(join(root, id, 'agent.cordis.yml'))).toBe(true)
+      expect(existsSync(join(root, id, 'preset.yml'))).toBe(true)
+    }
     expect(existsSync(join(root, 'team'))).toBe(false)
   })
 
@@ -331,6 +336,20 @@ describe('package name reconciliation', () => {
     writeFileSync(manifest, JSON.stringify({ exports: { '.': './lib/index.js' } }))
     expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/list-agents', [root])).toBe(false)
     expect(packageInstalled('@deepseek-ai/dsh-sample-pkg', [root])).toBe(true)
+  })
+
+  it('recognizes a subpath covered by a wildcard export that ships its file', () => {
+    const root = tempDir()
+    const pkgDir = join(root, 'node_modules', '@deepseek-ai', 'dsh-sample-pkg')
+    mkdirSync(join(pkgDir, 'src'), { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+      exports: { '.': './lib/index.js', './src/*': './src/*' },
+    }))
+    expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/src/preset-selection.ts', [root])).toBe(false)
+
+    writeFileSync(join(pkgDir, 'src', 'preset-selection.ts'), 'export {}\n')
+    expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/src/preset-selection.ts', [root])).toBe(true)
+    expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/src/absent.ts', [root])).toBe(false)
   })
 
   it('does not let an older package in another root override the nearest manifest', () => {
