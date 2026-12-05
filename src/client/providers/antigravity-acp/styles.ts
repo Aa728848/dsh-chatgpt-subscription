@@ -27,5 +27,10 @@ export function installAntigravityAcpStyles(): void {
 .dshagy-details[open]>summary{color:var(--dsw-alias-label-primary)}
 .dshagy-details>p{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.55;margin:9px 0 0}
 .dshagy-boundary{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.55;margin:9px 0 0;padding-left:18px}
+.dshagy-login-panel{background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l2);border-radius:10px;display:flex;flex-direction:column;gap:8px;margin:10px 0 6px;padding:10px 12px}
+.dshagy-login-actions{align-items:center;display:flex;flex-wrap:wrap;gap:8px}
+.dshagy-login-link{text-decoration:none}
+.dshagy-login-url{background:var(--dsw-alias-bg-layer-1);border:0.5px solid var(--dsw-alias-border-l2);border-radius:6px;color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;overflow:hidden;padding:6px 8px;text-overflow:ellipsis;user-select:all;white-space:nowrap}
+.dshagy-login-code{align-items:center;display:flex;flex-wrap:wrap;gap:8px}
 `, STYLE_ID)
 }

@@ -18,12 +18,16 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { ANTIGRAVITY_ACP_ROUTE_PREFIX } from '../../../shared/antigravity-acp-contracts.ts'
 import type {
+  AntigravityAcpLoginStartDto,
+  AntigravityAcpLoginStartRequestDto,
+  AntigravityAcpLoginStatusDto,
   AntigravityAcpModelDto,
   AntigravityAcpPermissionPolicy,
   AntigravityAcpSettingsUpdateDto,
   AntigravityAcpStatusDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
 import type { AcpCatalog } from './catalog.ts'
+import type { AcpLoginSessionSnapshot, LoginCodeSubmitResult, LoginStartResult } from './login.ts'
 import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
 import type { ResolvedAcpBinary } from './binary.ts'
 import type { AntigravityAcpUsageDto } from '../../../shared/antigravity-acp-contracts.ts'
@@ -57,7 +61,13 @@ export interface AntigravityAcpRouteOptions {
   /** Forget the cached resolution, e.g. after `binaryPath` changed. */
   invalidateBinary?(): void
   /** Start the official sign-in. */
-  login(): Promise<{ started: boolean; error?: string }>
+  login(options?: AntigravityAcpLoginStartRequestDto): Promise<LoginStartResult>
+  /** Snapshot of the active or most recent sign-in session, when managed. */
+  loginSession?(): AcpLoginSessionSnapshot | undefined
+  /** Forward a pasted authorization code or callback URL to the active terminal-login process. */
+  submitLoginCode?(code: string): Promise<LoginCodeSubmitResult>
+  /** Terminate any active sign-in process and clear its state. */
+  cancelLogin?(): Promise<void> | void
   /** End the official sign-in over ACP, when the server advertises it. */
   logout(): Promise<{ ok: boolean; error?: string }>
   /** Read the auth state; `force` bypasses any cache the line keeps around it. */
@@ -221,18 +231,85 @@ export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityA
           if (!isSameOriginMutation(request)) {
             return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
           }
-          const started = await options.login()
+          const body = await readRequestJson(request).catch(() => ({} as Record<string, unknown>))
+          const startOptions = readLoginStartRequest(body)
+          if (startOptions === undefined) {
+            return sendJson(response, 400, { ok: false, error: 'Unsupported sign-in options.' })
+          }
+          const started = await options.login(startOptions)
           if (!started.started) {
             return sendJson(response, 400, { ok: false, error: started.error ?? 'Sign-in could not be started.' })
           }
-          return sendJson(response, 200, { ok: true, value: { started: true } })
+          const payload: AntigravityAcpLoginStartDto = {
+            started: true,
+            ...(started.authUrl === undefined ? {} : { authUrl: started.authUrl }),
+            ...(started.needsCode === true ? { needsCode: true } : {}),
+            ...(started.mode === undefined ? {} : { mode: started.mode }),
+            ...(started.alreadyAuthenticated === true ? { alreadyAuthenticated: true } : {}),
+          }
+          return sendJson(response, 200, { ok: true, value: payload })
+        }
+
+        if (path === 'login/code') {
+          if (method !== 'POST') return sendMethodNotAllowed(response)
+          if (!isSameOriginMutation(request)) {
+            return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
+          }
+          if (options.submitLoginCode === undefined) {
+            return sendJson(response, 501, { ok: false, error: 'This build has no authorization-code sign-in wired.' })
+          }
+          const body = await readRequestJson(request).catch(() => ({} as Record<string, unknown>))
+          if (typeof body.code !== 'string' || body.code.trim() === '') {
+            return sendJson(response, 400, { ok: false, error: 'Please paste the authorization code or callback URL.' })
+          }
+          const submitted = await options.submitLoginCode(body.code)
+          if (!submitted.ok) {
+            return sendJson(response, 400, { ok: false, error: submitted.error ?? 'Sign-in could not be completed.' })
+          }
+          return sendJson(response, 200, { ok: true, value: await readStatus(options, { fresh: true }) })
+        }
+
+        if (path === 'login/cancel') {
+          if (method !== 'POST') return sendMethodNotAllowed(response)
+          if (!isSameOriginMutation(request)) {
+            return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
+          }
+          await options.cancelLogin?.()
+          return sendJson(response, 200, { ok: true, value: { cancelled: true } })
         }
 
         if (path === 'login/status') {
           if (method !== 'GET') return sendMethodNotAllowed(response)
+          const session = options.loginSession?.()
+          // While an official sign-in process is still open waiting for a browser
+          // callback or pasted code, avoid spawning a fresh `agy` probe on every poll.
+          if (session?.pending === true) {
+            const pendingPayload: AntigravityAcpLoginStatusDto = {
+              authenticated: false,
+              pending: true,
+              ...(session.mode === undefined ? {} : { mode: session.mode }),
+              ...(session.authUrl === undefined ? {} : { authUrl: session.authUrl }),
+              ...(session.needsCode === true ? { needsCode: true } : {}),
+            }
+            return sendJson(response, 200, { ok: true, value: pendingPayload })
+          }
+          if (session?.error !== undefined) {
+            const failedPayload: AntigravityAcpLoginStatusDto = {
+              authenticated: false,
+              pending: false,
+              error: session.error,
+              ...(session.mode === undefined ? {} : { mode: session.mode }),
+            }
+            return sendJson(response, 200, { ok: true, value: failedPayload })
+          }
           // Asked after a sign-in attempt, where the cached answer is the one thing
           // that must not be returned.
-          return sendJson(response, 200, { ok: true, value: await options.auth({ force: true }) })
+          const auth = await options.auth({ force: true })
+          const payload: AntigravityAcpLoginStatusDto = {
+            ...auth,
+            ...(session?.alreadyAuthenticated === true ? { alreadyAuthenticated: true } : {}),
+          }
+          return sendJson(response, 200, { ok: true, value: payload })
         }
 
         if (path === 'logout') {
@@ -240,6 +317,7 @@ export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityA
           if (!isSameOriginMutation(request)) {
             return sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
           }
+          await options.cancelLogin?.()
           const result = await options.logout()
           if (!result.ok) {
             return sendJson(response, 400, { ok: false, error: result.error ?? 'Sign-out could not be completed.' })
@@ -366,6 +444,19 @@ export function readSettingsUpdate(body: Record<string, unknown>): AntigravityAc
     }
   }
   return update
+}
+
+function readLoginStartRequest(body: Record<string, unknown>): AntigravityAcpLoginStartRequestDto | undefined {
+  const options: AntigravityAcpLoginStartRequestDto = {}
+  if (body.mode !== undefined) {
+    if (body.mode !== 'auto' && body.mode !== 'terminal') return undefined
+    options.mode = body.mode
+  }
+  if (body.relogin !== undefined) {
+    if (typeof body.relogin !== 'boolean') return undefined
+    options.relogin = body.relogin
+  }
+  return options
 }
 
 function sameSettings(left: AntigravityAcpSettings, right: AntigravityAcpSettings): boolean {

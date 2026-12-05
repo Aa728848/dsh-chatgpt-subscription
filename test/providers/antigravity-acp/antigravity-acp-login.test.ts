@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { logout, startLogin } from '../../../src/host/providers/antigravity-acp/login.ts'
+import { createLoginManager, extractAuthUrl, logout, startLogin } from '../../../src/host/providers/antigravity-acp/login.ts'
+import { isolatedTempEnvironment } from '../../../src/host/providers/antigravity-acp/process-temp.ts'
 
 function workspace(): { dir: string; dispose(): void } {
   const dir = mkdtempSync(join(tmpdir(), 'acp-login-test-'))
@@ -166,5 +167,204 @@ describe('startLogin', () => {
     } finally {
       space.dispose()
     }
+  })
+
+  it('captures split OAuth URLs from terminal-login, keeps stdin open, and submits the pasted code', async () => {
+    const space = workspace()
+    const manager = createLoginManager()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      const received = join(space.dir, 'code.txt')
+      const dualServer = [
+        "import { writeFileSync } from 'node:fs'",
+        "if (process.argv.includes('--login')) {",
+        "  process.stdout.write('Open this URL:\\nhttps://accounts.google.com/o/oauth2/auth?client_id=abc')",
+        "  setTimeout(() => process.stdout.write('&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=xyz\\nThen paste the authorization code:\\n'), 25)",
+        "  let buf = ''",
+        "  process.stdin.setEncoding('utf8')",
+        "  process.stdin.on('data', (chunk) => {",
+        '    buf += chunk',
+        "    if (buf.includes('\\n')) {",
+        '      writeFileSync(process.argv[2], buf.trim())',
+        '      process.exit(0)',
+        '    }',
+        '  })',
+        "  process.stdin.on('end', () => {",
+        "    process.stderr.write('Error: login cancelled: no authorization code was entered\\n')",
+        '    process.exit(1)',
+        '  })',
+        '} else {',
+        "  let buffer = ''",
+        "  process.stdin.on('data', (chunk) => {",
+        '    buffer += chunk.toString()',
+        '    let index',
+        "    while ((index = buffer.indexOf('\\n')) >= 0) {",
+        '      const line = buffer.slice(0, index)',
+        '      buffer = buffer.slice(index + 1)',
+        "      if (!line) continue",
+        '      const msg = JSON.parse(line)',
+        "      if (msg.method === 'initialize') {",
+        "        const terminalCap = msg.params?.clientCapabilities?.auth?.terminal === true",
+        "        const methods = terminalCap ? [{ id: 'oauth-personal' }, { id: 'terminal-login', type: 'terminal', args: ['--login'] }] : [{ id: 'oauth-personal' }]",
+        "        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, authMethods: methods } }) + '\\n')",
+        '      }',
+        '    }',
+        '  })',
+        "  process.stdin.on('end', () => process.exit(0))",
+        '}',
+      ].join('\n')
+      writeFileSync(script, dualServer, 'utf8')
+
+      const started = await manager.start({ command: process.execPath, args: [script, received] }, { relogin: true })
+      expect(started.started).toBe(true)
+      expect(started.mode).toBe('terminal')
+      expect(started.needsCode).toBe(true)
+      expect(started.authUrl).toBe('https://accounts.google.com/o/oauth2/auth?client_id=abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=xyz')
+      expect(manager.snapshot()?.pending).toBe(true)
+
+      const submitted = await manager.submitCode('  4/0test-auth-code\r\n')
+      expect(submitted).toEqual({ ok: true })
+      expect(readFileSync(received, 'utf8')).toBe('4/0test-auth-code')
+      expect(manager.snapshot()?.pending).toBe(false)
+    } finally {
+      await manager.dispose()
+      space.dispose()
+    }
+  }, 10_000)
+
+  it('retains asynchronous authenticate errors occurring after the start-up window', async () => {
+    const space = workspace()
+    const manager = createLoginManager()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      const lateFailServer = OAUTH_SERVER.replace(
+        "process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n')",
+        "setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'browser launch failed' } }) + '\\n'), 1200)",
+      )
+      writeFileSync(script, lateFailServer, 'utf8')
+      const started = await manager.start({ command: process.execPath, args: [script, join(space.dir, 'log.ndjson')] })
+      expect(started.started).toBe(true)
+      expect(manager.snapshot()?.pending).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      expect(manager.snapshot()?.pending).toBe(false)
+      expect(manager.snapshot()?.error).toContain('browser launch failed')
+    } finally {
+      await manager.dispose()
+      space.dispose()
+    }
+  }, 10_000)
+
+  it('cancels an active terminal-login child process cleanly', async () => {
+    const space = workspace()
+    const manager = createLoginManager()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      const waitServer = [
+        "if (process.argv.includes('--login')) {",
+        "  process.stdout.write('https://accounts.google.com/o/oauth2/auth?client_id=wait\\n')",
+        '  process.stdin.resume()',
+        '} else {',
+        "  let buffer = ''",
+        "  process.stdin.on('data', (chunk) => {",
+        '    buffer += chunk.toString()',
+        '    let index',
+        "    while ((index = buffer.indexOf('\\n')) >= 0) {",
+        '      const line = buffer.slice(0, index)',
+        '      buffer = buffer.slice(index + 1)',
+        '      if (!line) continue',
+        '      const msg = JSON.parse(line)',
+        "      if (msg.method === 'initialize') {",
+        "        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, authMethods: [{ id: 'terminal-login', type: 'terminal' }] } }) + '\\n')",
+        '      }',
+        '    }',
+        '  })',
+        "  process.stdin.on('end', () => process.exit(0))",
+        '}',
+      ].join('\n')
+      writeFileSync(script, waitServer, 'utf8')
+      const started = await manager.start({ command: process.execPath, args: [script, join(space.dir, 'log.ndjson')] }, { mode: 'terminal' })
+      expect(started.started).toBe(true)
+      expect(manager.snapshot()?.pending).toBe(true)
+      await manager.cancel()
+      expect(manager.snapshot()).toBeUndefined()
+      const afterCancel = await manager.submitCode('late-code')
+      expect(afterCancel.ok).toBe(false)
+    } finally {
+      await manager.dispose()
+      space.dispose()
+    }
+  }, 10_000)
+
+  it('marks immediate authenticate completion as alreadyAuthenticated in manager mode', async () => {
+    const space = workspace()
+    const manager = createLoginManager()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      writeFileSync(script, OAUTH_SERVER, 'utf8')
+      const started = await manager.start({ command: process.execPath, args: [script, join(space.dir, 'log.ndjson')] })
+      expect(started).toEqual({ started: true, mode: 'protocol', alreadyAuthenticated: true })
+    } finally {
+      await manager.dispose()
+      space.dispose()
+    }
+  })
+
+  it('refuses explicit terminal mode when the server does not advertise terminal-login', async () => {
+    const space = workspace()
+    try {
+      const script = join(space.dir, 'server.mjs')
+      writeFileSync(script, OAUTH_SERVER, 'utf8')
+      const started = await startLogin({ command: process.execPath, args: [script, join(space.dir, 'log.ndjson')] }, { mode: 'terminal' })
+      expect(started.started).toBe(false)
+      expect(started.error).toContain('terminal-login')
+    } finally {
+      space.dispose()
+    }
+  })
+})
+
+describe('extractAuthUrl & isolatedTempEnvironment', () => {
+  it('extracts only official https OAuth URLs and strips trailing punctuation', () => {
+    expect(extractAuthUrl('Visit http://accounts.google.com/o/oauth2/auth')).toBeUndefined()
+    expect(extractAuthUrl('Docs: https://example.com/login')).toBeUndefined()
+    expect(extractAuthUrl('Open https://accounts.google.com/o/oauth2/auth?scope=openid&state=123.')).toBe(
+      'https://accounts.google.com/o/oauth2/auth?scope=openid&state=123',
+    )
+  })
+
+  it('appends System32 and HOME on Windows while scrubbing secrets and preserving GNOME keyring IPC handles', () => {
+    const winEnv = isolatedTempEnvironment(
+      'C:\\tmp\\run-1',
+      {
+        Path: 'C:\\tools',
+        SystemRoot: 'C:\\Windows',
+        USERPROFILE: 'C:\\Users\\demo',
+        OPENAI_API_KEY: 'sk-secret',
+        MY_TOKEN: 'tok',
+        Temp: 'C:\\old-temp',
+      },
+      'win32',
+    )
+    expect(winEnv.Path).toBe('C:\\tools;C:\\Windows\\System32')
+    expect(winEnv.HOME).toBe('C:\\Users\\demo')
+    expect(winEnv.OPENAI_API_KEY).toBeUndefined()
+    expect(winEnv.MY_TOKEN).toBeUndefined()
+    expect(winEnv.TEMP).toBe('C:\\tmp\\run-1')
+    expect(winEnv.Temp).toBeUndefined()
+
+    const linuxEnv = isolatedTempEnvironment(
+      '/tmp/run-2',
+      {
+        GNOME_KEYRING_CONTROL: '/run/user/1000/keyring',
+        GNOME_KEYRING_PID: '1234',
+        GOOGLE_API_KEY: 'secret-key',
+        DB_PASSWORD: 'pw',
+      },
+      'linux',
+    )
+    expect(linuxEnv.GNOME_KEYRING_CONTROL).toBe('/run/user/1000/keyring')
+    expect(linuxEnv.GNOME_KEYRING_PID).toBe('1234')
+    expect(linuxEnv.GOOGLE_API_KEY).toBeUndefined()
+    expect(linuxEnv.DB_PASSWORD).toBeUndefined()
   })
 })

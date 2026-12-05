@@ -82,7 +82,7 @@ import { AntigravityAcpUpstreamCooldownStore } from './host/providers/antigravit
 import { AcpCatalog } from './host/providers/antigravity-acp/catalog.ts'
 import { AcpClient } from './host/providers/antigravity-acp/acp-client.ts'
 import { AcpBinaryCache, acpLaunchArgs, resolveAcpBinary } from './host/providers/antigravity-acp/binary.ts'
-import { AUTH_PROBE_BUDGET_MS, logout as logoutAntigravity, probeAuth, startLogin } from './host/providers/antigravity-acp/login.ts'
+import { AUTH_PROBE_BUDGET_MS, createLoginManager, logout as logoutAntigravity, probeAuth } from './host/providers/antigravity-acp/login.ts'
 import { registerAntigravityAcpRoutes } from './host/providers/antigravity-acp/routes.ts'
 import { AcpAuthCache } from './host/providers/antigravity-acp/auth-cache.ts'
 import { runDoctor } from './host/providers/antigravity-acp/doctor.ts'
@@ -1789,6 +1789,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor('ollama'),
     })
 
+    const antigravityAcpLogin = createLoginManager({
+      onAuthChanged: () => antigravityAcpAuth.invalidate(),
+    })
     const antigravityAcpClaim = claimProviderRoute(ctx, {
       providerId: ANTIGRAVITY_ACP_PROVIDER_ID,
       label: ANTIGRAVITY_ACP_PROVIDER_NAME,
@@ -1809,10 +1812,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         }
       },
       invalidateBinary: () => antigravityAcpBinary.invalidate(),
-      login: async () => {
+      login: async (loginOptions) => {
         try {
           const launch = await resolveAntigravityLaunch()
-          const started = await startLogin(launch)
+          const started = await antigravityAcpLogin.start(launch, loginOptions)
           // A sign-in changes the answer, so the cached one must not outlive it.
           antigravityAcpAuth.invalidate()
           return started
@@ -1820,6 +1823,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           return { started: false, error: error instanceof Error ? error.message : String(error) }
         }
       },
+      loginSession: () => antigravityAcpLogin.snapshot(),
+      submitLoginCode: async (code) => {
+        const result = await antigravityAcpLogin.submitCode(code)
+        if (result.ok) antigravityAcpAuth.invalidate()
+        return result
+      },
+      cancelLogin: () => antigravityAcpLogin.cancel(),
       logout: async () => {
         try {
           const launch = await resolveAntigravityLaunch()
@@ -3332,6 +3342,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       disposeAntigravityAcpRoutes()
       antigravityAcpClaim.dispose()
       disposeAntigravityAcpSubagent?.()
+      void antigravityAcpLogin.dispose().catch(() => undefined)
       void antigravityAcpAdapter.dispose().catch(() => undefined)
       disposeCommandCodeRoutes()
       commandCodeClaim.dispose()

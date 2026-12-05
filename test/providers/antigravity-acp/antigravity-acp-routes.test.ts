@@ -2,8 +2,10 @@
  * Host routes: the settings surface of this line, and the four states a card can
  * be in (no binary, signed out, synced catalogue, a write that changes nothing).
  */
-import { describe, expect, it } from 'vitest'
-import { readSettingsUpdate, readStatus, visibleModels } from '../../../src/host/providers/antigravity-acp/routes.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { Readable } from 'node:stream'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { readSettingsUpdate, readStatus, registerAntigravityAcpRoutes, visibleModels } from '../../../src/host/providers/antigravity-acp/routes.ts'
 import { AntigravityAcpSettingsStore, defaultAntigravityAcpSettings } from '../../../src/host/providers/antigravity-acp/settings.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -204,5 +206,124 @@ describe('visibleModels', () => {
     expect(visibleModels(models, { ...defaultAntigravityAcpSettings(), enabledModelIds: null })).toHaveLength(2)
     expect(visibleModels(models, { ...defaultAntigravityAcpSettings(), enabledModelIds: [] })).toHaveLength(0)
     expect(visibleModels(models, { ...defaultAntigravityAcpSettings(), enabledModelIds: ['b'] }).map((model) => model.id)).toEqual(['b'])
+  })
+})
+
+describe('registerAntigravityAcpRoutes login endpoints', () => {
+  async function invokeRoute(
+    handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
+    method: string,
+    path: string,
+    options: { body?: unknown; origin?: string; host?: string } = {},
+  ) {
+    const raw = options.body === undefined ? '' : JSON.stringify(options.body)
+    const req = Readable.from(raw === '' ? [] : [Buffer.from(raw, 'utf8')]) as IncomingMessage
+    req.method = method
+    req.url = path
+    req.headers = {
+      host: options.host ?? '127.0.0.1:3000',
+      ...(options.origin === undefined ? {} : { origin: options.origin }),
+    }
+    let statusCode = 200
+    let responseBody = ''
+    const res = {
+      writeHead(code: number) {
+        statusCode = code
+        return this
+      },
+      end(chunk?: string | Buffer) {
+        if (chunk !== undefined) responseBody += chunk.toString()
+      },
+    } as unknown as ServerResponse
+    await handler(req, res)
+    return { statusCode, json: JSON.parse(responseBody) as { ok: boolean; value?: Record<string, unknown>; error?: string } }
+  }
+
+  it('forwards authUrl/needsCode, avoids probing while pending, enforces same-origin on code/cancel, and completes login/code', async () => {
+    let handler!: (req: IncomingMessage, res: ServerResponse) => Promise<void>
+    const ctx = {
+      webServer: {
+        register: (entry: { handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> }) => {
+          handler = entry.handler
+          return () => undefined
+        },
+      },
+    }
+    const authSpy = vi.fn(async () => ({ authenticated: true }))
+    const loginSpy = vi.fn(async () => ({
+      started: true,
+      mode: 'terminal' as const,
+      authUrl: 'https://accounts.google.com/o/oauth2/auth?state=1',
+      needsCode: true,
+    }))
+    const submitSpy = vi.fn(async () => ({ ok: true }))
+    const cancelSpy = vi.fn(async () => undefined)
+    let session: Record<string, unknown> | undefined = {
+      pending: true,
+      mode: 'terminal',
+      authUrl: 'https://accounts.google.com/o/oauth2/auth?state=1',
+      needsCode: true,
+    }
+    const harness = options({
+      auth: authSpy,
+      login: loginSpy,
+      loginSession: () => session,
+      submitLoginCode: submitSpy,
+      cancelLogin: cancelSpy,
+    })
+    try {
+      registerAntigravityAcpRoutes(ctx as never, harness.options as never)
+
+      const start = await invokeRoute(handler, 'POST', '/antigravity-acp/api/login/start', {
+        body: { mode: 'terminal', relogin: true },
+        origin: 'http://127.0.0.1:3000',
+      })
+      expect(start.statusCode).toBe(200)
+      expect(loginSpy).toHaveBeenCalledWith({ mode: 'terminal', relogin: true })
+      expect(start.json.value).toEqual({
+        started: true,
+        mode: 'terminal',
+        authUrl: 'https://accounts.google.com/o/oauth2/auth?state=1',
+        needsCode: true,
+      })
+
+      const pendingStatus = await invokeRoute(handler, 'GET', '/antigravity-acp/api/login/status')
+      expect(pendingStatus.statusCode).toBe(200)
+      expect(pendingStatus.json.value).toMatchObject({ authenticated: false, pending: true, needsCode: true })
+      expect(authSpy).not.toHaveBeenCalled()
+
+      session = { pending: false, mode: 'protocol', error: 'rundll32 missing' }
+      const failedStatus = await invokeRoute(handler, 'GET', '/antigravity-acp/api/login/status')
+      expect(failedStatus.json.value).toMatchObject({ authenticated: false, pending: false, error: 'rundll32 missing' })
+
+      const crossOriginCode = await invokeRoute(handler, 'POST', '/antigravity-acp/api/login/code', {
+        body: { code: 'abc' },
+        origin: 'http://evil.example',
+      })
+      expect(crossOriginCode.statusCode).toBe(403)
+
+      const crossOriginCancel = await invokeRoute(handler, 'POST', '/antigravity-acp/api/login/cancel', {
+        body: {},
+        origin: 'http://evil.example',
+      })
+      expect(crossOriginCancel.statusCode).toBe(403)
+
+      const codeOk = await invokeRoute(handler, 'POST', '/antigravity-acp/api/login/code', {
+        body: { code: '4/0code' },
+        origin: 'http://127.0.0.1:3000',
+      })
+      expect(codeOk.statusCode).toBe(200)
+      expect(submitSpy).toHaveBeenCalledWith('4/0code')
+      expect(authSpy).toHaveBeenCalledWith({ force: true })
+
+      const cancelOk = await invokeRoute(handler, 'POST', '/antigravity-acp/api/login/cancel', {
+        body: {},
+        origin: 'http://127.0.0.1:3000',
+      })
+      expect(cancelOk.statusCode).toBe(200)
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      harness.dispose()
+    }
   })
 })

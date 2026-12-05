@@ -96,4 +96,112 @@ describe('AntigravityAcpSection sign-in state', () => {
     expect(details.every((entry) => entry.open === false)).toBe(true)
     expect(container.textContent).toContain('登录是怎么完成的？')
   })
+
+  it('opens the official https authUrl and submits a pasted authorization code in link sign-in mode', async () => {
+    const authUrl = 'https://accounts.google.com/o/oauth2/auth?client_id=demo&state=1'
+    const openSpy = vi.fn()
+    vi.stubGlobal('open', openSpy)
+    const requests: { url: string; body: string | null }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      requests.push({ url, body: typeof init?.body === 'string' ? init.body : null })
+      if (url.endsWith('/login/start')) {
+        return Response.json({ ok: true, value: { started: true, mode: 'terminal', authUrl, needsCode: true } })
+      }
+      if (url.endsWith('/login/code')) {
+        return Response.json({ ok: true, value: status(true) })
+      }
+      return Response.json({ ok: true, value: status(false) })
+    }))
+
+    await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+    const linkBtn = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '用链接登录')
+    expect(linkBtn).toBeDefined()
+    await act(async () => {
+      linkBtn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(requests.find((entry) => entry.url.endsWith('/login/start'))?.body).toBe(JSON.stringify({ mode: 'terminal' }))
+    expect(openSpy).toHaveBeenCalledWith(authUrl, '_blank', 'noopener,noreferrer')
+    const anchor = container.querySelector<HTMLAnchorElement>('[data-dsh-part="antigravity-login-panel"] a')
+    expect(anchor?.getAttribute('href')).toBe(authUrl)
+
+    const input = container.querySelector<HTMLInputElement>('[data-dsh-part="antigravity-login-panel"] input')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(input, '4/0pasted-code')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const submitBtn = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '提交授权码')!
+    await act(async () => {
+      submitBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(requests.find((entry) => entry.url.endsWith('/login/code'))?.body).toBe(JSON.stringify({ code: '4/0pasted-code' }))
+    expect(container.querySelector('.dsha-badge.active')?.textContent).toBe('已登录')
+    expect(container.querySelector('[data-dsh-part="antigravity-login-panel"]')).toBeNull()
+  })
+
+  it('sends relogin: true when clicking "sign in again" and ignores non-https URLs', async () => {
+    const openSpy = vi.fn()
+    vi.stubGlobal('open', openSpy)
+    let startBody: string | null = null
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/login/start')) {
+        startBody = typeof init?.body === 'string' ? init.body : null
+        return Response.json({ ok: true, value: { started: true, mode: 'terminal', authUrl: 'javascript:alert(1)', needsCode: true } })
+      }
+      return Response.json({ ok: true, value: status(true) })
+    }))
+
+    await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+    const relogin = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '重新登录')!
+    await act(async () => {
+      relogin.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(startBody).toBe(JSON.stringify({ relogin: true }))
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-dsh-part="antigravity-login-panel"] a')).toBeNull()
+  })
+
+  it('polls login/status and surfaces late asynchronous failures', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/login/start')) {
+          return Response.json({ ok: true, value: { started: true, mode: 'protocol' } })
+        }
+        if (url.endsWith('/login/status')) {
+          return Response.json({ ok: true, value: { authenticated: false, pending: false, error: 'browser failed to start' } })
+        }
+        return Response.json({ ok: true, value: status(false) })
+      }))
+
+      await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+      const signIn = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '登录 Google 账号')!
+      await act(async () => {
+        signIn.click()
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(container.textContent).toContain('浏览器未弹出？获取登录链接')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_600)
+      })
+      expect(container.textContent).toContain('browser failed to start')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

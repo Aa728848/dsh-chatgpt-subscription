@@ -1,12 +1,35 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
 import { nextGroupSelection } from '../../common/model-vendors.ts'
-import type { AntigravityAcpStatusDto } from '../../../shared/antigravity-acp-contracts.ts'
+import type {
+  AntigravityAcpLoginStartRequestDto,
+  AntigravityAcpStatusDto,
+} from '../../../shared/antigravity-acp-contracts.ts'
 import { AntigravityAcpApi } from './api.ts'
 import { zh, NS_ANTIGRAVITY_ACP } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 
 const API = new AntigravityAcpApi()
+const LOGIN_POLL_INTERVAL_MS = 2_500
+const MAX_LOGIN_POLLS = 72
+
+function isSafeHttpsUrl(value: string | undefined): value is string {
+  if (typeof value !== 'string' || value === '') return false
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function openExternalUrl(url: string): void {
+  if (!isSafeHttpsUrl(url) || typeof window === 'undefined') return
+  try {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  } catch {
+    // Popup blockers or headless environments leave the clickable link visible.
+  }
+}
 
 /** A token count short enough to sit on one line. */
 export function formatTokens(value: number): string {
@@ -40,21 +63,35 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
   const [doctor, setDoctor] = useState<{ ok: boolean; steps: { id: string; ok: boolean; detail: string }[] } | null>(null)
   /** Feedback for the sign-in action, cleared on the next attempt. */
   const [loginNotice, setLoginNotice] = useState<string | null>(null)
+  /** Active interactive sign-in state driven by the official `agy` process. */
+  const [loginPending, setLoginPending] = useState(false)
+  const [loginUrl, setLoginUrl] = useState<string | null>(null)
+  const [loginNeedsCode, setLoginNeedsCode] = useState(false)
+  const [authCode, setAuthCode] = useState('')
+  const [linkCopied, setLinkCopied] = useState(false)
+  const autoOpenOnUrlRef = useRef(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (): Promise<AntigravityAcpStatusDto | null> => {
     try {
       const next = await API.status()
       setStatus(next)
       setEnabled(next.enabledModelIds == null ? null : new Set(next.enabledModelIds))
       setBinaryPath(next.binary.path ?? '')
+      return next
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
+      return null
     }
   }, [])
 
   useEffect(() => {
     void reload()
   }, [reload])
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+  }, [])
 
   const run = useCallback(async (label: string, action: () => Promise<AntigravityAcpStatusDto>) => {
     setBusy(label)
@@ -112,27 +149,166 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
     applyEnabled(next.length === all.length ? null : next)
   }, [status, isModelEnabled, applyEnabled])
 
-  const signIn = useCallback(() => {
+  const clearLoginFlow = useCallback(() => {
+    setLoginPending(false)
+    setLoginUrl(null)
+    setLoginNeedsCode(false)
+    setAuthCode('')
+    setLinkCopied(false)
+    autoOpenOnUrlRef.current = false
+  }, [])
+
+  const signIn = useCallback((request: AntigravityAcpLoginStartRequestDto = {}) => {
+    const requestedLink = request.mode === 'terminal'
     setBusy('login')
     setError(null)
     setLoginNotice(null)
-    void API.startLogin()
+    clearLoginFlow()
+    autoOpenOnUrlRef.current = requestedLink
+    void API.startLogin(request)
       .then(async (result) => {
+        const safeUrl = isSafeHttpsUrl(result.authUrl) ? result.authUrl : null
+        if (safeUrl !== null) {
+          setLoginUrl(safeUrl)
+          setLoginNeedsCode(result.needsCode === true)
+          setLoginNotice(result.needsCode === true ? t.signInLinkReady : t.signInSuccess)
+          setLoginPending(true)
+          if (requestedLink) {
+            autoOpenOnUrlRef.current = false
+            openExternalUrl(safeUrl)
+          }
+          return
+        }
+        if (result.alreadyAuthenticated === true) {
+          setLoginNotice(t.signInReused)
+          await reload()
+          return
+        }
+        if (result.needsCode === true) {
+          setLoginNeedsCode(true)
+          setLoginNotice(t.signInLinkWaiting)
+          setLoginPending(true)
+          return
+        }
         setLoginNotice(t.signInSuccess)
         // Re-read the state right away: on a machine that is already signed in the
         // spinner would otherwise be the only feedback and the card would still
         // read "not signed in" next to a button that says "sign in".
-        await reload()
+        const next = await reload()
+        if (next?.auth.authenticated !== true) {
+          setLoginPending(true)
+        }
+      })
+      .catch((cause: unknown) => {
+        autoOpenOnUrlRef.current = false
+        setError(cause instanceof Error ? cause.message : String(cause))
+      })
+      .finally(() => setBusy(null))
+  }, [clearLoginFlow, reload, t])
+
+  useEffect(() => {
+    if (!loginPending) return
+    let active = true
+    let inFlight = false
+    let attempts = 0
+    const poll = async (): Promise<void> => {
+      if (!active || inFlight) return
+      attempts += 1
+      if (attempts > MAX_LOGIN_POLLS) {
+        setLoginPending(false)
+        return
+      }
+      inFlight = true
+      try {
+        const next = await API.loginStatus()
+        if (!active) return
+        const safeUrl = isSafeHttpsUrl(next.authUrl) ? next.authUrl : null
+        if (safeUrl !== null) {
+          setLoginUrl(safeUrl)
+          if (next.needsCode === true) {
+            setLoginNeedsCode(true)
+            setLoginNotice(t.signInLinkReady)
+          }
+          if (autoOpenOnUrlRef.current) {
+            autoOpenOnUrlRef.current = false
+            openExternalUrl(safeUrl)
+          }
+        } else if (next.needsCode === true) {
+          setLoginNeedsCode(true)
+        }
+        if (next.error !== undefined && next.error !== '') {
+          clearLoginFlow()
+          setLoginNotice(null)
+          setError(next.error)
+          return
+        }
+        if (next.authenticated === true) {
+          clearLoginFlow()
+          setLoginNotice(next.alreadyAuthenticated === true ? t.signInReused : t.signInCompleted)
+          await reload()
+          props.onModelChange?.()
+          props.loadModelDirectory?.()
+          return
+        }
+        if (next.pending === false) {
+          clearLoginFlow()
+          await reload()
+        }
+      } catch {
+        // Keep polling across transient network hiccups until cancelled or capped.
+      } finally {
+        inFlight = false
+      }
+    }
+    const timer = setInterval(() => { void poll() }, LOGIN_POLL_INTERVAL_MS)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [clearLoginFlow, loginPending, props, reload, t])
+
+  const submitLoginCode = useCallback(() => {
+    const trimmed = authCode.trim()
+    if (trimmed === '') return
+    setBusy('login-code')
+    setError(null)
+    void API.submitLoginCode(trimmed)
+      .then((next) => {
+        clearLoginFlow()
+        setStatus(next)
+        setEnabled(next.enabledModelIds == null ? null : new Set(next.enabledModelIds))
+        setBinaryPath(next.binary.path ?? '')
+        setLoginNotice(t.signInCompleted)
+        props.onModelChange?.()
+        props.loadModelDirectory?.()
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setBusy(null))
-  }, [reload, t])
+  }, [authCode, clearLoginFlow, props, t])
+
+  const cancelSignIn = useCallback(() => {
+    clearLoginFlow()
+    setLoginNotice(null)
+    void API.cancelLogin().catch(() => undefined)
+  }, [clearLoginFlow])
+
+  const copyLoginUrl = useCallback(() => {
+    if (loginUrl === null || typeof navigator === 'undefined' || navigator.clipboard === undefined) return
+    void navigator.clipboard.writeText(loginUrl)
+      .then(() => {
+        setLinkCopied(true)
+        if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = setTimeout(() => setLinkCopied(false), 2_000)
+      })
+      .catch(() => undefined)
+  }, [loginUrl])
 
   const signOut = useCallback(() => {
     if (typeof window !== 'undefined' && !window.confirm(t.signOutConfirm)) return
+    clearLoginFlow()
     setLoginNotice(null)
     void run('logout', () => API.logout())
-  }, [run, t])
+  }, [clearLoginFlow, run, t])
 
   const saveBinaryPath = useCallback(() => {
     void run('binary', () => API.update({ binaryPath: binaryPath.trim() === '' ? null : binaryPath.trim() }))
@@ -266,9 +442,16 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
               </button>
             )}
             <button
+              className="dsha-btn"
+              disabled={busy !== null}
+              onClick={() => signIn({ mode: 'terminal' })}
+            >
+              {t.signInWithLink}
+            </button>
+            <button
               className="dsha-btn dsha-btn-primary"
               disabled={busy !== null}
-              onClick={signIn}
+              onClick={() => signIn(auth?.authenticated === true ? { relogin: true } : {})}
             >
               {busy === 'login' ? t.signInStarting : auth?.authenticated === true ? t.signInAgain : t.signIn}
             </button>
@@ -295,6 +478,90 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         </div>
         {loginNotice !== null && (
           <p className="dsha-notice" style={{ color: 'var(--dsha-success, #10b981)' }}>{loginNotice}</p>
+        )}
+        {loginPending && !loginNeedsCode && loginUrl === null && (
+          <div className="dshagy-login-actions" style={{ margin: '6px 0 8px' }}>
+            <button
+              type="button"
+              className="dsha-btn"
+              disabled={busy !== null}
+              onClick={() => signIn({ mode: 'terminal' })}
+            >
+              {t.signInFallbackLink}
+            </button>
+            <button
+              type="button"
+              className="dsha-btn"
+              disabled={busy !== null}
+              onClick={cancelSignIn}
+            >
+              {t.signInCancel}
+            </button>
+          </div>
+        )}
+        {(loginUrl !== null || loginNeedsCode) && (
+          <div className="dshagy-login-panel" data-dsh-part="antigravity-login-panel">
+            {loginUrl !== null && (
+              <>
+                <div className="dshagy-login-actions">
+                  <a
+                    className="dsha-btn dsha-btn-primary dshagy-login-link"
+                    href={loginUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t.signInOpenPage}
+                  </a>
+                  <button type="button" className="dsha-btn" onClick={copyLoginUrl}>
+                    {linkCopied ? t.signInLinkCopied : t.signInCopyLink}
+                  </button>
+                  {!loginNeedsCode && (
+                    <button type="button" className="dsha-btn" disabled={busy !== null} onClick={cancelSignIn}>
+                      {t.signInCancel}
+                    </button>
+                  )}
+                </div>
+                <div className="dshagy-login-url" title={loginUrl}>{loginUrl}</div>
+              </>
+            )}
+            {loginNeedsCode && (
+              <div className="dshagy-login-code">
+                <input
+                  className="dsha-input"
+                  style={{ flex: '1 1 260px', minWidth: 180 }}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={authCode}
+                  placeholder={t.signInCodePlaceholder}
+                  aria-label={t.signInCodePlaceholder}
+                  disabled={busy !== null}
+                  onChange={(event) => setAuthCode(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                    event.preventDefault()
+                    submitLoginCode()
+                  }}
+                />
+                <button
+                  type="button"
+                  className="dsha-btn dsha-btn-primary"
+                  disabled={busy !== null || authCode.trim() === ''}
+                  onClick={submitLoginCode}
+                >
+                  {busy === 'login-code' ? t.signInCodeSubmitting : t.signInCodeSubmit}
+                </button>
+                <button
+                  type="button"
+                  className="dsha-btn"
+                  disabled={busy !== null}
+                  onClick={cancelSignIn}
+                >
+                  {t.signInCancel}
+                </button>
+              </div>
+            )}
+          </div>
         )}
         <details className="dshagy-details">
           <summary>{t.signInHintSummary}</summary>

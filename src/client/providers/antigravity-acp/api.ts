@@ -1,4 +1,10 @@
-import type { AntigravityAcpStatusDto, AntigravityAcpSettingsUpdateDto } from '../../../shared/antigravity-acp-contracts.ts'
+import type {
+  AntigravityAcpLoginStartDto,
+  AntigravityAcpLoginStartRequestDto,
+  AntigravityAcpLoginStatusDto,
+  AntigravityAcpSettingsUpdateDto,
+  AntigravityAcpStatusDto,
+} from '../../../shared/antigravity-acp-contracts.ts'
 
 const API = '/antigravity-acp/api'
 
@@ -31,12 +37,21 @@ export class AntigravityAcpApi {
   /**
    * Start the official sign-in.
    *
-   * The browser is opened by `agy` itself; this call only asks the host to
-   * spawn it. Nothing here opens a window, which is what keeps one click from
-   * producing two Google pages.
+   * Returns any official `https://` authorization URL emitted by `agy` and
+   * whether the CLI is waiting for a pasted authorization code on stdin.
    */
-  startLogin(): Promise<{ started: boolean }> {
-    return post<{ started: boolean }>(`${API}/login/start`, {})
+  startLogin(options: AntigravityAcpLoginStartRequestDto = {}): Promise<AntigravityAcpLoginStartDto> {
+    return post<AntigravityAcpLoginStartDto>(`${API}/login/start`, options)
+  }
+
+  /** Forward a pasted authorization code or callback URL to the active `agy acp --login` process. */
+  submitLoginCode(code: string): Promise<AntigravityAcpStatusDto> {
+    return post<AntigravityAcpStatusDto>(`${API}/login/code`, { code })
+  }
+
+  /** Cancel any in-flight official sign-in process. */
+  cancelLogin(): Promise<{ cancelled: boolean }> {
+    return post<{ cancelled: boolean }>(`${API}/login/cancel`, {})
   }
 
   /** End the official sign-in over ACP and return the refreshed status. */
@@ -44,9 +59,9 @@ export class AntigravityAcpApi {
     return post<AntigravityAcpStatusDto>(`${API}/logout`, {})
   }
 
-  /** Re-read the auth state after a sign-in attempt. */
-  loginStatus(): Promise<AntigravityAcpStatusDto['auth']> {
-    return request<AntigravityAcpStatusDto['auth']>(`${API}/login/status`)
+  /** Re-read the auth and active sign-in session state after a sign-in attempt. */
+  loginStatus(): Promise<AntigravityAcpLoginStatusDto> {
+    return request<AntigravityAcpLoginStatusDto>(`${API}/login/status`)
   }
 }
 

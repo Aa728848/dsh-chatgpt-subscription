@@ -68,6 +68,8 @@ export interface AcpClientHandlers {
   onExit?(detail: AcpExitDetail): void
   /** Called whenever bytes arrive, so a watchdog can tell a slow model from a dead pipe. */
   onActivity?(): void
+  /** Called with decoded stderr text as it arrives (never used for protocol frames). */
+  onStderr?(text: string): void
 }
 
 /** Why the agent process is gone. */
@@ -159,7 +161,9 @@ export class AcpClient {
       this.consume(this.decoder.end())
     })
     this.child.stderr.on('data', (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL_BYTES)
+      const text = chunk.toString('utf8')
+      this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_BYTES)
+      this.handlers.onStderr?.(text)
     })
     this.child.on('error', (error) => {
       this.temp.release()

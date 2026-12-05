@@ -50,6 +50,46 @@ export interface AntigravityAcpAuthDto {
   tier?: { id: string; name: string }
 }
 
+/** Optional mode requested when starting official Antigravity sign-in. */
+export type AntigravityAcpLoginMode = 'auto' | 'terminal'
+
+/** Request payload accepted by `POST /antigravity-acp/api/login/start`. */
+export interface AntigravityAcpLoginStartRequestDto {
+  /** `'terminal'` requests the official `terminal-login` link + code flow. */
+  mode?: AntigravityAcpLoginMode
+  /** True when the user clicked "sign in again" while already signed in. */
+  relogin?: boolean
+}
+
+/** Response payload returned by `POST /antigravity-acp/api/login/start`. */
+export interface AntigravityAcpLoginStartDto {
+  started: boolean
+  /** Official `https://` authorization URL emitted by `agy`, when available. */
+  authUrl?: string
+  /** True when the official CLI process is waiting for an authorization code or callback URL on stdin. */
+  needsCode?: boolean
+  /** Which official flow handled this start request. */
+  mode?: 'protocol' | 'terminal'
+  /** True when `authenticate` resolved immediately using an existing local sign-in. */
+  alreadyAuthenticated?: boolean
+}
+
+/** Response payload returned by `GET /antigravity-acp/api/login/status`. */
+export interface AntigravityAcpLoginStatusDto extends AntigravityAcpAuthDto {
+  /** True while an official sign-in child process is still waiting for completion. */
+  pending?: boolean
+  /** Official `https://` authorization URL emitted by the active sign-in process, when available. */
+  authUrl?: string
+  /** True when the active sign-in process is waiting for an authorization code or callback URL. */
+  needsCode?: boolean
+  /** Asynchronous error reported by the last sign-in attempt after the start-up window. */
+  error?: string
+  /** Which official flow is active or just finished. */
+  mode?: 'protocol' | 'terminal'
+  /** True when the last sign-in reused an existing local credential immediately. */
+  alreadyAuthenticated?: boolean
+}
+
 /** One selectable model, already collapsed across its thinking tiers. */
 export interface AntigravityAcpModelDto {
   id: string
