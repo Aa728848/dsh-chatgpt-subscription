@@ -39,29 +39,37 @@ export function ProgressSessionSection({ source, t }: { source: ProgressSnapshot
   }
   return (
     <div data-dsh-part="session-updates" style={{
-      display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, fontSize: 13,
+      display: 'flex', flexDirection: 'column', minWidth: 0, fontSize: 12,
       maxHeight: 'min(340px, 40vh)', overflowY: 'auto', overscrollBehavior: 'contain', paddingRight: 4,
     }}>
-      <div data-dsh-part="session-updates-count" style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 12 }}>
+      <div data-dsh-part="session-updates-count" style={{
+        color: 'var(--dsw-alias-label-tertiary)', fontSize: 10, padding: '0 0 2px 23px',
+      }}>
         {tr('progressCount', { n: updates.length })}
       </div>
       {updates.slice().reverse().map((item) => {
         const open = expandedIds.has(item.id)
         return (
-          <div key={item.id} style={{ borderLeft: '2px solid var(--dsw-alias-brand-primary)', paddingLeft: 8 }}>
+          <div key={item.id} style={{
+            borderLeft: '1px solid var(--dsw-alias-border-l2, rgb(0 0 0 / 12%))',
+            padding: '4px 0 4px 8px',
+          }}>
             <button type="button" data-dsh-part="session-update-header" aria-expanded={open} onClick={() => toggle(item.id)} style={{
-              display: 'flex', gap: 6, alignItems: 'baseline', width: '100%', minWidth: 0,
-              border: 0, background: 'transparent', padding: '2px 0', color: 'inherit',
+              position: 'relative', display: 'flex', gap: 6, alignItems: 'baseline', width: '100%', minWidth: 0,
+              border: 0, background: 'transparent', padding: '0 0 0 14px', color: 'inherit',
               font: 'inherit', textAlign: 'left', cursor: 'pointer',
             }}>
-              <span style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, flex: '0 0 auto' }}>
+              <span aria-hidden="true" style={{
+                position: 'absolute', left: 0, top: 1, color: 'var(--dsw-alias-brand-primary)',
+                fontSize: 11, lineHeight: 1.4,
+              }}>
                 {open ? '▾' : '▸'}
               </span>
               <span style={{
-                color: 'var(--dsw-alias-brand-primary)', fontWeight: 500,
+                color: 'var(--dsw-alias-brand-primary)', fontWeight: 500, lineHeight: 1.45,
                 overflowWrap: 'anywhere', flex: '1 1 auto', minWidth: 0,
               }}>{titleOf(item, t)}</span>
-              <span style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, flex: '0 0 auto' }}>
+              <span style={{ color: 'var(--dsw-alias-label-tertiary)', fontSize: 10, flex: '0 0 auto', whiteSpace: 'nowrap' }}>
                 {clockOf(item.at)}
               </span>
             </button>
@@ -71,8 +79,8 @@ export function ProgressSessionSection({ source, t }: { source: ProgressSnapshot
                 onClick={() => { if (!(globalThis.getSelection?.()?.toString() ?? '')) toggle(item.id) }}
                 title={tr('progressCollapse')}
                 style={{
-                  color: 'var(--dsw-alias-label-secondary)', marginTop: 3, lineHeight: 1.5,
-                  overflowWrap: 'anywhere', cursor: 'pointer',
+                  color: 'var(--dsw-alias-label-secondary)', marginTop: 2, paddingLeft: 14,
+                  lineHeight: 1.55, overflowWrap: 'anywhere', cursor: 'pointer',
                 }}
               >
                 <MarkdownLite text={item.message} />
