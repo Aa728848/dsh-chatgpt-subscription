@@ -1199,6 +1199,9 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   }
 
   if (detailView === 'reasoningSeed') {
+    const reasoningSeedError = unavailable
+      ?? (snapshot.status === 'ready' && !snapshot.writable ? translate('settingsUnavailable') : undefined)
+      ?? (failure?.row === 'reasoningSeed' ? failure.text : undefined)
     return (
       <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-reasoning-seed-detail">
         <div className="dsh-progress-detail-head">
@@ -1214,6 +1217,16 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           <h3 className="dsh-progress-detail-title">{translate('settingsReasoningSeedName')}</h3>
           <p className="dsh-progress-hint">{translate('settingsReasoningSeedDetailHint')}</p>
         </div>
+
+        {reasoningSeedError !== undefined && (
+          <p
+            className="dsh-progress-seed-status dsh-progress-seed-status-danger"
+            role="alert"
+            data-dsh-part="settings-reasoning-seed-error"
+          >
+            {reasoningSeedError}
+          </p>
+        )}
 
         {reasoningSeedCatalog.status === 'loading' && (
           <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedCatalogLoading')}</p>

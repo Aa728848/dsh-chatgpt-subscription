@@ -30,6 +30,8 @@ import {
 } from '../../src/client/features/progress-updates/index.ts'
 import { ProgressRow, progressOfBlock } from '../../src/client/features/progress-updates/progress-row.tsx'
 import { ProgressUpdatesSettingsSection } from '../../src/client/features/progress-updates/settings-section.tsx'
+import { PLUGIN_ID } from '../../src/client/common/plugin-style.ts'
+import { STYLE_NAME as PROGRESS_STYLE_NAME, installProgressUpdatesStyles } from '../../src/client/features/progress-updates/styles.ts'
 import { ProgressUpdatesPanel, ProgressUpdatesTab } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSnapshotSource } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSettingsForm, ProgressUpdatesSettingsValues } from '../../src/client/features/progress-updates/settings-binding.ts'
@@ -571,6 +573,74 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
       { provider: 'qoder', model: 'MiniMax-M4' },
       { provider: 'minimax-code', model: 'MiniMax-M4' },
     ]])
+  })
+
+  it('精简思考示范选中胶囊与返回按钮不把填充底色 token 当文字色，避免暗色皮肤点不亮', () => {
+    installProgressUpdatesStyles()
+    const style = document.querySelector<HTMLStyleElement>(`style[data-plugin-css="${PLUGIN_ID}/${PROGRESS_STYLE_NAME}"]`)
+    const css = style?.textContent ?? ''
+    const selectedRule = css.match(/\.dsh-progress-seed-choice\[aria-checked=true\]\{[^}]+\}/)?.[0] ?? ''
+    expect(selectedRule).toContain('color:var(--dsw-alias-label-primary')
+    expect(selectedRule).not.toContain('color:var(--dsw-alias-button-info-fill')
+    const dotRule = css.match(/\.dsh-progress-seed-choice\[aria-checked=true\]::before\{[^}]+\}/)?.[0] ?? ''
+    expect(dotRule).toContain('--dsw-alias-state-success-primary')
+    const backRule = css.match(/\.dsh-progress-detail-back\{[^}]+\}/)?.[0] ?? ''
+    expect(backRule).not.toContain('color:var(--dsw-alias-button-info-fill')
+    expect(backRule).toContain('color:var(--dsw-alias-label-secondary')
+  })
+
+  it('精简思考示范二级页在保存被拒或配置不可写时直接展示错误提示', async () => {
+    const writableSnapshot = {
+      status: 'ready' as const,
+      writable: true,
+      base: {},
+      user: { progressUpdates: true },
+      value: { progressUpdates: true },
+      revision: 1,
+    }
+    const rejectingForm: ProgressSettingsForm = {
+      subscribe: () => () => undefined,
+      getSnapshot: () => writableSnapshot,
+      set: async () => false,
+      dispose: () => undefined,
+    }
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: rejectingForm, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    await act(async () => {
+      seedRouteButton('deepseek-account', 'deepseek-flash').click()
+      await Promise.resolve()
+    })
+    const alert = container.querySelector('[data-dsh-part="settings-reasoning-seed-error"]')
+    expect(alert?.getAttribute('role')).toBe('alert')
+    expect(alert?.textContent).toContain(zh.settingsSaveFailed)
+
+    const readonlySnapshot = {
+      status: 'ready' as const,
+      writable: false,
+      base: {},
+      user: { progressUpdates: true },
+      value: { progressUpdates: true },
+      revision: 2,
+    }
+    const readonlyForm: ProgressSettingsForm = {
+      subscribe: () => () => undefined,
+      getSnapshot: () => readonlySnapshot,
+      set: async () => false,
+      dispose: () => undefined,
+    }
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      key: 'readonly', openPanel: vi.fn(), close: vi.fn(), settings: readonlyForm, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    const readonlyAlert = container.querySelector('[data-dsh-part="settings-reasoning-seed-error"]')
+    expect(readonlyAlert?.getAttribute('role')).toBe('alert')
+    expect(readonlyAlert?.textContent).toContain(zh.settingsUnavailable)
   })
 
   it('顾问设置行写入的是本插件 Config 的 advisor 字段', async () => {
