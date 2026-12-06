@@ -851,7 +851,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   completionObservation: z.boolean().default(true).volatile()
     .description('记录等待、未完成任务、用户提问或正常完成的收尾原因与提醒统计。'),
   completionCheck: z.boolean().default(false).volatile()
-    .description('DeepSeek V4.1 Flash 在有未完成待办时提醒继续或说明阻塞；开启时建议关闭 auto-continue 自治循环。'),
+    .description('DeepSeek V4.1 Flash 在有未完成待办，或工具失败后停住时，提醒继续、说明阻塞或咨询顾问；开启时建议关闭 auto-continue 自治循环。'),
   completionQuestionCheck: z.boolean().default(false).volatile()
     .description('可逆范围内的询问式结尾提醒直接执行或使用正式提问工具；开启时建议关闭 auto-continue 自治循环。'),
   completionBlockerMarkers: z.boolean().default(false).volatile()

@@ -62,7 +62,7 @@
     timelineCacheGuard: true              # 冻结 Timeline 规划段与任务工具描述，变更改为尾部投递（热生效）
     toolRunawayGuard: true                # 工具重复调用/同族报错/无变化轮询分级提醒；Kimi 保留强停（热生效）
     completionObservation: true           # 收尾原因与统计观测（热生效）
-    completionCheck: false                # DS 有未完成待办时提醒继续或说明阻塞（热生效）
+    completionCheck: false                # DS 有未完成待办或工具失败后停住时提醒恢复（热生效）
     completionQuestionCheck: false        # 可逆范围内的询问式结尾检查（热生效）
     completionBlockerMarkers: false       # DS 机器可读阻塞类别标记（热生效，建议新会话启用）
     compactAfterTurnAbortOnSystemInput: true # 系统通知进入收件箱时也中止自动压缩（热生效）
@@ -100,7 +100,7 @@
 | `timelineCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 冻结实验性 Timeline 插件的 `timeline:planning` 系统段与 `timeline_tasks` 工具描述，变更改为尾部用户消息投递一次；避免中途改显示语言/写作提示词时刷掉 Kimi/MiniMax 的整段前缀缓存。未安装 Timeline 时静默 |
 | `toolRunawayGuard` | `boolean` | `true` | **热生效（volatile）** | 各线路重复工具调用分级提醒；只有 Kimi 保留第 12 次强停，MiniMax 保留自己的官方失控规则 |
 | `completionObservation` | `boolean` | `true` | **热生效（volatile）** | 以 ignorable 插件记录保存 waiting/open-todos/asked/done、逐项验收状态、等待唤醒关联、请求诊断与提醒统计，不进入模型历史 |
-| `completionCheck` | `boolean` | `false` | **热生效（volatile）** | DS V4.1 Flash 有未完成待办时提醒继续或说明阻塞；普通提醒每回合同 GOAL 最多三次，DONE-WHEN 交付门禁每个契约只提醒一次；子代理会话和 `hand_back` 等交回报告不再拉起；开启时请关闭 auto-continue 自治循环 |
+| `completionCheck` | `boolean` | `false` | **热生效（volatile）** | DS V4.1 Flash 有未完成待办，或工具失败后停在原地时，提醒继续、提问、说明阻塞或咨询顾问；工具失败停滞每个目标只提醒一次，普通提醒每回合同 GOAL 最多三次，DONE-WHEN 交付门禁每个契约只提醒一次；子代理会话和 `hand_back` 等交回报告不再拉起；开启时请关闭 auto-continue 自治循环 |
 | `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 可逆范围内提醒直接执行或使用正式提问工具，高风险决定不提醒；开启时请关闭 auto-continue 自治循环 |
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许 DS 输出独立阻塞标记行，展示时移除并阻止主动提醒；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
@@ -117,7 +117,7 @@
 
 `completionObservation` 默认开启，只记录结构化事实，不分析最终答复来推断任务完成度。每个明确交付条件都有稳定 ID 和来源；业务验收与回合四分类分开保存，没有显式条件时为 `not-applicable`，缺少受信工具结果绑定时保持 `unverified`，普通工具调用和模型完成声明不会自动改成 `verified`。等待记录会关联可确认的 job/子代理通知；并发作业无法确认身份时只保留候选，不硬猜唤醒来源。诊断中的适配器所有者无法确认时省略。
 
-完成度检查和询问式结尾检查默认关闭；等待子代理/后台作业、已有正式提问、声明阻塞或子代理已交回时不会干预。`禁止` / `不得` 等过程约束随 GOAL 保留，不作为需要逐项证明的 DONE-WHEN。本插件发送的提醒会记录发送者、通知 ID 和成功/失败结果，并按会话内目标与回合去重；外部 auto-continue 仍需按设置提示单独关闭。阻塞标记支持 `credential`、`user-decision`、`destructive-confirm`、`safety`、`external-env`、`tool-failure`；关闭 `completionBlockerMarkers` 时提醒不会要求这一标记。
+完成度检查和询问式结尾检查默认关闭；工具失败后没有继续动作、没有提问也没有声明阻塞时，完成度检查会额外提醒一次恢复（顾问可用则先咨询，否则提问或说明阻塞）；等待子代理/后台作业、已有正式提问、声明阻塞或子代理已交回时不会干预。`禁止` / `不得` 等过程约束随 GOAL 保留，不作为需要逐项证明的 DONE-WHEN。本插件发送的提醒会记录发送者、通知 ID 和成功/失败结果，并按会话内目标与回合去重；外部 auto-continue 仍需按设置提示单独关闭。阻塞标记支持 `credential`、`user-decision`、`destructive-confirm`、`safety`、`external-env`、`tool-failure`；关闭 `completionBlockerMarkers` 时提醒不会要求这一标记。
 
 手动或自动回合后压缩在收件箱有待处理输入时延后；运行中收到用户 steer/followup 会中止并保留待执行状态。系统通知默认同样中止，可用 `compactAfterTurnAbortOnSystemInput` 关闭。宿主上下文压力或 `context-overflow` 压缩不在此范围内。
 
