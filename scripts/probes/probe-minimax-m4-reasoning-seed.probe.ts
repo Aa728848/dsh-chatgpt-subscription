@@ -6,11 +6,6 @@ import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'
-import { MinimaxCodeCredentialStore } from '../../src/host/providers/minimax-code/token-store.ts'
-import { MinimaxCodeAccountPool } from '../../src/host/providers/minimax-code/account-pool.ts'
-import { modelRequestHeaders } from '../../src/host/providers/minimax-code/client.ts'
-import { messagesUrl } from '../../src/host/providers/minimax-code/types.ts'
-import { buildMinimaxRequest } from '../../src/host/providers/minimax-code/mapper.ts'
 import { QoderAdapter } from '../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../src/host/providers/qoder/account-pool.ts'
 import {
@@ -27,7 +22,6 @@ const MAX_TOKENS = Number(process.env.PROBE_MINIMAX_MAX_TOKENS || 1600)
 const REPEATS = Number(process.env.PROBE_MINIMAX_REPEATS || 1)
 const TIMEOUT_MS = 240_000
 const LIVE = process.env.PROBE_REASONING_SEED === '1'
-const LINES = (process.env.PROBE_LINES || 'qoder').split(',').map((line) => line.trim()).filter((line) => line !== '')
 
 const TOOLS = [{ name: 'read_changelog', description: 'Read changelog.', parameters: { type: 'object', properties: {} } }]
 const ALL_CASES = [
@@ -176,67 +170,18 @@ function failedReply(error: unknown): Reply {
   return { status: 0, ms: 0, reasoning: '', text: '', stopReason: '', error: redact(String((error as Error).message ?? error)).replace(/\s+/g, ' ').slice(0, 300) }
 }
 
-// ── minimax-code: the seed as unsigned `thinking` blocks ──────────────────────
-
-async function minimaxSend(url: string, headers: Record<string, string>, body: Record<string, unknown>): Promise<Reply> {
-  const started = Date.now()
-  const response = await fetchFn(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  })
-  const raw = await response.text().catch(() => '')
-  const ms = Date.now() - started
-  if (!response.ok) {
-    return { status: response.status, ms, reasoning: '', text: '', stopReason: '', error: redact(raw).replace(/\s+/g, ' ').slice(0, 400) }
-  }
-  let reasoning = ''
-  let text = ''
-  let stopReason = ''
-  for (const rawLine of raw.split('\n')) {
-    const trimmed = rawLine.trim()
-    if (!trimmed.startsWith('data:')) continue
-    let event: unknown
-    try {
-      event = JSON.parse(trimmed.slice(5).trim())
-    } catch {
-      continue
-    }
-    if (!isRecord(event)) continue
-    if (event['type'] === 'content_block_delta' && isRecord(event['delta'])) {
-      const delta = event['delta']
-      if (typeof delta['thinking'] === 'string') reasoning += delta['thinking']
-      else if (typeof delta['text'] === 'string') text += delta['text']
-    } else if (event['type'] === 'content_block_start' && isRecord(event['content_block'])) {
-      const block = event['content_block']
-      if (typeof block['thinking'] === 'string') reasoning += block['thinking']
-      else if (typeof block['text'] === 'string') text += block['text']
-    } else if (event['type'] === 'message_delta' && isRecord(event['delta'])) {
-      if (typeof event['delta']['stop_reason'] === 'string') stopReason = event['delta']['stop_reason']
-    }
-  }
-  return { status: response.status, ms, reasoning, text, stopReason, error: null }
-}
-
 test('preflight: which lines hold pool accounts', async () => {
-  const pools: Array<[string, { listAccounts(): Promise<readonly unknown[]> }]> = [
-    ['minimax-code', new MinimaxCodeAccountPool({ store: new MinimaxCodeCredentialStore() })],
-    ['qoder', new QoderAccountPool()],
-  ]
-  for (const [id, pool] of pools) {
-    try {
-      const accounts = await pool.listAccounts()
-      console.log(`[probe] ${id}: ${accounts.length} pool account(s)`)
-    } catch (error) {
-      console.log(`[probe] ${id}: pool read failed: ${redact(String((error as Error).message)).slice(0, 160)}`)
-    }
+  try {
+    const accounts = await new QoderAccountPool().listAccounts()
+    console.log(`[probe] qoder: ${accounts.length} pool account(s)`)
+  } catch (error) {
+    console.log(`[probe] qoder: pool read failed: ${redact(String((error as Error).message)).slice(0, 160)}`)
   }
 })
 
 test('Qoder MiniMax-M4 thinking form with and without the reasoning seed', async () => {
-  if (!LIVE || !LINES.includes('qoder')) {
-    console.log('SKIP qoder: set PROBE_REASONING_SEED=1 and PROBE_LINES to include qoder.')
+  if (!LIVE) {
+    console.log('SKIP qoder: set PROBE_REASONING_SEED=1.')
     return
   }
   let wire: Record<string, unknown> = {}
@@ -266,46 +211,4 @@ test('Qoder MiniMax-M4 thinking form with and without the reasoning seed', async
     }
   }
   save(`minimax-m4-seed-qoder-${EFFORT}.json`, rows)
-}, 900_000)
-
-test('minimax-code MiniMax-M4 thinking form with and without the reasoning seed', async () => {
-  if (!LIVE || !LINES.includes('minimax-code')) {
-    console.log('SKIP minimax-code: set PROBE_REASONING_SEED=1 and PROBE_LINES to include minimax-code.')
-    return
-  }
-  const pool = new MinimaxCodeAccountPool({ store: new MinimaxCodeCredentialStore() })
-  const credentials = await pool.getFreshCredential(undefined, fetchFn)
-  const url = messagesUrl(credentials.region)
-  const headers = modelRequestHeaders(credentials.accessToken)
-  console.log(`[probe] minimax-code model=${MODEL} effort=${EFFORT} maxTokens=${MAX_TOKENS} repeats=${REPEATS}`)
-
-  const scope = { authOwner: 'probe-owner', route: 'minimax-code' }
-  const seededBody = (prompt: string): Record<string, unknown> => buildMinimaxRequest(
-    options(insertReasoningSeed(original(prompt), 'minimax-code', MODEL), 'minimax-code'),
-    undefined,
-    scope,
-  )
-  if (CASES.length > 0) {
-    const turns = (seededBody(CASES[0]!.prompt)['messages'] as Array<Record<string, unknown>>).filter((message) => message['role'] === 'assistant')
-    console.log('[probe] seeded assistant block types: ' + JSON.stringify(turns.map((message) => (message['content'] as unknown[]).map((block) => (block as Record<string, unknown>)['type']))))
-  }
-
-  const rows: Array<Record<string, unknown>> = []
-  for (const item of CASES) {
-    for (let round = 1; round <= REPEATS; round += 1) {
-      for (const [arm, body] of [
-        ['baseline', (): Record<string, unknown> => buildMinimaxRequest(options(original(item.prompt), 'minimax-code'))],
-        ['seeded', (): Record<string, unknown> => seededBody(item.prompt)],
-      ] as const) {
-        let reply: Reply
-        try {
-          reply = await minimaxSend(url, headers, body())
-        } catch (error) {
-          reply = failedReply(error)
-        }
-        rows.push(describe(`${item.name}/${arm}/r${round}`, reply))
-      }
-    }
-  }
-  save(`minimax-m4-seed-minimax-code-${EFFORT}.json`, rows)
 }, 900_000)

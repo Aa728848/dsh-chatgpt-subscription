@@ -114,11 +114,9 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 /**
  * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
  * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；`chat-reasoning` 发送
- * assistant `reasoning`；`visible` 把示范作为可见历史内容；`signed-thinking` 只放置占位，
- * 由线路先捕获上游真实签名回合再替换。
+ * assistant `reasoning`；`visible` 把示范作为可见历史内容。
  */
-export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'signed-thinking'
-  | 'chat-reasoning' | 'visible'
+export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'chat-reasoning' | 'visible'
 
 const NATIVE_PROVIDERS: ReadonlySet<string> = new Set([
   'deepseek-official', 'deepseek-account', 'deepseek', 'cline-pass', 'opendesign',
@@ -128,7 +126,6 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
   'qoder',
 ])
 const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts'])
-const SIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
 const WORKBUDDY_PROVIDER = 'workbuddy-subscription'
 
 export function reasoningSeedCarriage(provider: unknown, model?: unknown): ReasoningSeedCarriage | undefined {
@@ -137,7 +134,6 @@ export function reasoningSeedCarriage(provider: unknown, model?: unknown): Reaso
   if (NATIVE_PROVIDERS.has(id)) return 'native'
   if (ENVELOPE_PROVIDERS.has(id)) return 'envelope'
   if (MARKER_PROVIDERS.has(id)) return 'marker'
-  if (SIGNED_THINKING_PROVIDERS.has(id)) return 'signed-thinking'
   if (id === WORKBUDDY_PROVIDER) {
     const mode = workBuddyReasoningSeedMode(model)
     return mode === 'reasoning' ? 'chat-reasoning' : mode === 'visible' ? 'visible' : undefined
@@ -150,7 +146,7 @@ export function reasoningSeedProviderSupported(provider: unknown): boolean {
   if (typeof provider !== 'string') return false
   const id = provider.trim().toLowerCase()
   return NATIVE_PROVIDERS.has(id) || ENVELOPE_PROVIDERS.has(id) || MARKER_PROVIDERS.has(id)
-    || SIGNED_THINKING_PROVIDERS.has(id) || id === WORKBUDDY_PROVIDER
+    || id === WORKBUDDY_PROVIDER
 }
 
 export interface SeedMessage {
@@ -386,18 +382,6 @@ export function isGlm54SeedModel(model: unknown): boolean {
   return matchOpenModelFamily(model) === 'glm-54'
 }
 
-/** 该型号已从可选清单移除；判定保留用于拦截旧配置。 */
-export function isMinimaxM31SeedModel(model: unknown): boolean {
-  if (typeof model !== 'string') return false
-  const id = model.trim().toLowerCase()
-  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
-  const bare = leaf.replace(/:free$/, '')
-  return bare === 'minimax-m3.1-flash'
-    || bare === 'minimax-m3.1-flash-preview'
-    || bare === 'minimax-m3-1-flash'
-    || bare === 'minimax-m3-1-flash-preview'
-}
-
 export function reasoningSeedModelOf(model: unknown, provider?: unknown): ReasoningSeedModelId | undefined {
   if (isDeepSeekV41Flash(model, provider)) return 'deepseek-v41-flash'
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
@@ -420,8 +404,6 @@ function isBlockedSeedModel(model: unknown): boolean {
   const id = model.trim().toLowerCase().replace(/[\s_]+/g, '-')
   if (id === '') return false
   const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
-  // M3.1 实网对照没有稳定改善：它会讨论示范本身，思考长度反而波动。
-  if (isMinimaxM31SeedModel(leaf)) return true
   // 已实测不可用，或用户明确不需要的几条路线。
   if (leaf === 'qwen4-max' || leaf === 'deepseek-v4-pro' || leaf.startsWith('deepseek-v4-pro-')) return true
   if (/^step-5(?:$|[-.])/.test(leaf)) return true

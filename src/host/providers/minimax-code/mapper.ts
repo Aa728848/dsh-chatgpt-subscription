@@ -14,7 +14,6 @@ import {
   type TokenUsage,
 } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
-import { REASONING_SEED_ID_PREFIX } from '../../runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { repairMinimaxToolArguments } from './runtime-enhancements.ts'
@@ -59,7 +58,6 @@ import {
   DEFAULT_MAX_REQUEST_IMAGE_BYTES,
   DEFAULT_MAX_TOKENS,
   MAX_REQUEST_VIDEO_BYTES,
-  MINIMAX_SIGNED_SEED_ID_PREFIX,
   PROVIDER_ID,
   PROVIDER_NAME,
   maxMessageBodyBytes,
@@ -517,9 +515,8 @@ function anthropicAssistantContent(
         blocks.push(replay)
         continue
       }
-      if (isSignedReasoningSeed(message)) continue
       // Ordinary history that cannot replay keeps its visible text instead of silently disappearing.
-      // Redacted blocks have no text and are still dropped; captured exemplars were handled above.
+      // Redacted blocks have no text and are still dropped.
       const fallbackText = sanitizeText(typeof block.text === 'string' ? block.text : '')
       const trimmed = fallbackText.trim()
       if (trimmed !== '' && trimmed !== '[Reasoning redacted]') {
@@ -530,16 +527,6 @@ function anthropicAssistantContent(
   }
 
   return blocks
-}
-
-/** Synthetic reasoning examples have no upstream signature and must never reach this wire. */
-function isSyntheticReasoningSeed(message: Message): boolean {
-  return typeof message.id === 'string' && message.id.startsWith(REASONING_SEED_ID_PREFIX)
-}
-
-/** A captured exemplar whose replay envelope no longer verifies must not degrade into visible reasoning. */
-function isSignedReasoningSeed(message: Message): boolean {
-  return typeof message.id === 'string' && message.id.startsWith(MINIMAX_SIGNED_SEED_ID_PREFIX)
 }
 
 /**
@@ -758,7 +745,6 @@ export function buildMinimaxRequest(
   const videoAccepted = request.videoAccepted === true
   const entries: Array<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }> = []
   for (const message of nonSystemMessages(options)) {
-    if (isSyntheticReasoningSeed(message)) continue
     if (isToolResultMessage(message)) {
       entries.push({ role: 'user', content: anthropicUserContent(message, images, request.videos, videoAccepted) })
       continue

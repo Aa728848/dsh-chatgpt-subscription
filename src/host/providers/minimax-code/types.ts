@@ -6,9 +6,6 @@ import { MINIMAX_CODE_PROVIDER_ID, MINIMAX_CODE_PROVIDER_NAME } from '../../../s
 export const PROVIDER_ID = MINIMAX_CODE_PROVIDER_ID
 export const PROVIDER_NAME = MINIMAX_CODE_PROVIDER_NAME
 
-/** Message ids of the adapter-captured signed exemplar; shared by its producer and the wire mapper. */
-export const MINIMAX_SIGNED_SEED_ID_PREFIX = 'dsh-signed-reasoning-seed-'
-
 /**
  * Public OAuth client id; no secret, as RFC 8628 device flows assume.
  */

@@ -102,27 +102,29 @@ describe('reasoning seed gating', () => {
     })).toEqual({ targets: [{ provider: 'qoder', model: 'MiniMax-M4' }] })
   })
 
-  it('accepts Qoder GLM-5.4 and rejects unverified models', () => {
+  it('accepts Chat-carried M3.1 Flash and rejects unsupported routes or models', () => {
     expect(shouldSeedRequest(request({ provider: 'qoder', model: 'GLM-5.4' }), undefined, {
       targets: [{ provider: 'qoder', model: 'GLM-5.4' }],
     })).toBe(true)
-    // M3.1 的示范没有稳定的思考形式收益：实网对照里它会讨论示范本身，
-    // 因此即使旧配置点名了精确路线，运行期也必须拒绝。
+    // M3.1 的早期否定结论来自 Messages/Code 线路；具备 Chat 思考承载的线路可以显式选择。
     for (const [provider, model] of [
-      ['minimax-code', 'MiniMax-M3.1-Flash'],
       ['tencent-tokenhub', 'minimax-m3.1-flash'],
       ['command-code', 'minimax/minimax-m3.1-flash'],
+      ['qoder', 'MiniMax-M3.1-Flash'],
     ] as const) {
       expect(shouldSeedRequest(request({ provider, model }), undefined, {
         targets: [{ provider, model }],
-      }), `${provider}/${model}`).toBe(false)
+      }), `${provider}/${model}`).toBe(true)
     }
+    expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }), undefined, {
+      targets: [{ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }],
+    })).toBe(false)
     expect(shouldSeedRequest(request({ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }), undefined, {
       targets: [{ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }],
     })).toBe(true)
     expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3' }), undefined, {
       targets: [{ provider: 'minimax-code', model: 'MiniMax-M3' }],
-    })).toBe(true)
+    })).toBe(false)
     for (const [provider, model] of [
       ['qoder', 'Qwen4-Max'], ['qoder', 'Step-5'], ['qoder', 'Kimi-K3.1-Pro'],
       ['deepseek-account', 'deepseek-v4-pro'],
@@ -161,10 +163,10 @@ describe('reasoning seed gating', () => {
     for (const [provider, model] of [['qoder', 'MiniMax-M4'], ['minimax-code', 'MiniMax-M4'], ['minimax-code', 'minimax/minimax-m4']]) {
       expect(shouldSeedRequest(request({ provider, model }), undefined, { models: [] }), `${provider}/${model} off`).toBe(false)
       expect(shouldSeedRequest(request({ provider, model }), undefined, { models: ['deepseek-v41-flash'] }), `${provider}/${model} other model`).toBe(false)
-      expect(shouldSeedRequest(request({ provider, model }), undefined, { models: ['minimax-m4'] }), `${provider}/${model} on`).toBe(true)
+      expect(shouldSeedRequest(request({ provider, model }), undefined, { models: ['minimax-m4'] }), `${provider}/${model} on`).toBe(provider === 'qoder')
       expect(shouldSeedRequest(request({ provider, model }), undefined, {
         targets: [{ provider, model }],
-      }), `${provider}/${model} exact`).toBe(true)
+      }), `${provider}/${model} exact`).toBe(provider === 'qoder')
     }
     for (const provider of ['opendesign', 'tencent-tokenhub', 'qianfan-token-plan']) {
       expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, { models: ['minimax-m4'] }), provider).toBe(true)
@@ -173,7 +175,7 @@ describe('reasoning seed gating', () => {
       expect(shouldSeedRequest(request({ provider: 'qoder', model }), undefined, { models: ['minimax-m4'] }), model).toBe(false)
     }
     expect(shouldSeedRequest(request(), undefined, { models: ['minimax-m4'] })).toBe(false)
-    expect(reasoningSeedCarriage('minimax-code')).toBe('signed-thinking')
+    expect(reasoningSeedCarriage('minimax-code')).toBeUndefined()
     expect(reasoningSeedCarriage('codearts')).toBe('marker')
   })
 
@@ -417,7 +419,7 @@ describe('reasoning seed on real line serializers', () => {
     expect(reasoning).toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
   })
 
-  it('keeps synthetic minimax-code turns off the wire until the adapter supplies a signed turn', () => {
+  it('leaves minimax-code unseeded on both scoped and unscoped requests', () => {
     const seeded = seededOptions('minimax-code', 'MiniMax-M4')
     const scoped = buildMinimaxRequest(seeded, undefined, { authOwner: 'owner-hash', route: 'minimax-code' })
     const unscoped = buildMinimaxRequest(seeded)
@@ -544,9 +546,12 @@ describe('reasoning seed listener', () => {
     expect(m4.messages).toHaveLength(2)
 
     const m4Only = harness(() => ({ models: ['minimax-m4'] }))()
-    const seeded = request({ provider: 'minimax-code', model: 'MiniMax-M4' })
+    const seeded = request({ provider: 'qoder', model: 'MiniMax-M4' })
     await drain(m4Only, seeded)
     expect(seeded.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)
+    const unsupported = request({ provider: 'minimax-code', model: 'MiniMax-M4' })
+    await drain(m4Only, unsupported)
+    expect(unsupported.messages).toHaveLength(2)
     const untouched = request()
     await drain(m4Only, untouched)
     expect(untouched.messages).toHaveLength(2)

@@ -25,12 +25,13 @@ function reader(
 }
 
 describe('reasoning seed route catalog', () => {
-  it('lists every replayable model and omits blocked or signed-thinking models', async () => {
+  it('lists every replayable model and omits unsupported providers or blocked models', async () => {
     const catalog = reader({
       qoder: [
         { id: 'DeepSeek-Flash', name: 'DeepSeek Flash' },
         { id: 'MiniMax-M4', name: 'MiniMax M4' },
         { id: 'MiniMax-M3', name: 'MiniMax M3' },
+        { id: 'MiniMax-M3.1-Flash', name: 'MiniMax M3.1 Flash' },
         { id: 'Qwen4-Max', name: 'Qwen4 Max' },
         { id: 'Step-5', name: 'Step 5' },
         { id: 'Kimi-K3.1-Pro', name: 'Kimi K3.1 Pro' },
@@ -72,6 +73,9 @@ describe('reasoning seed route catalog', () => {
         { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
         { id: 'grok-4.7', name: 'Grok 4.7' },
       ],
+      'command-code': [
+        { id: 'minimax/minimax-m3.1-flash', name: 'MiniMax M3.1 Flash' },
+      ],
     })
     const result = await listReasoningSeedRoutes(catalog)
     expect(result.failures).toEqual([])
@@ -79,10 +83,10 @@ describe('reasoning seed route catalog', () => {
       { provider: 'qoder', providerName: 'Qoder', model: 'DeepSeek-Flash', modelName: 'DeepSeek Flash', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M3', modelName: 'MiniMax M3', legacyDefault: false },
+      { provider: 'qoder', providerName: 'Qoder', model: 'MiniMax-M3.1-Flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
       { provider: 'qoder', providerName: 'Qoder', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
-      { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
-      { provider: 'minimax-code', providerName: 'minimax-code', model: 'MiniMax-M3', modelName: 'MiniMax M3', legacyDefault: false },
       { provider: 'deepseek-account', providerName: 'deepseek-account', model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
+      { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
       { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'deepseek-v4.1-flash-eco', modelName: 'DeepSeek V4.1 Flash Eco', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
@@ -92,8 +96,10 @@ describe('reasoning seed route catalog', () => {
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'glm-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'hy4std', modelName: 'Hunyuan 4', legacyDefault: false },
+      { provider: 'command-code', providerName: 'command-code', model: 'minimax/minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
     ])
-    for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'Claude-Opus-4.5', 'gpt-5.2', 'MiniMax-M3.1-Flash']) {
+    expect(result.routes.some((route) => route.provider === 'minimax-code')).toBe(false)
+    for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'Claude-Opus-4.5', 'gpt-5.2']) {
       expect(result.routes.some((route) => route.model === model), model).toBe(false)
     }
     for (const model of [
