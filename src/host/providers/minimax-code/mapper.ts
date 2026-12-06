@@ -14,7 +14,7 @@ import {
   type TokenUsage,
 } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
-import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
+import { REASONING_SEED_ID_PREFIX } from '../../runtime/deepseek-v41-flash/reasoning-seed.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { repairMinimaxToolArguments } from './runtime-enhancements.ts'
@@ -59,6 +59,7 @@ import {
   DEFAULT_MAX_REQUEST_IMAGE_BYTES,
   DEFAULT_MAX_TOKENS,
   MAX_REQUEST_VIDEO_BYTES,
+  MINIMAX_SIGNED_SEED_ID_PREFIX,
   PROVIDER_ID,
   PROVIDER_NAME,
   maxMessageBodyBytes,
@@ -482,32 +483,6 @@ function replayedThinkingBlock(
   return structuredClone(candidate)
 }
 
-/**
- * 未签名 `thinking` 示范：只接受本线路、本请求模型且块位与内容对齐的信封，
- * 其余交给降级路径，示范正文仍保留在回合里。
- */
-function seedThinkingBlock(
-  message: Message,
-  index: number,
-  expectedScope: MinimaxReplayScope | undefined,
-  block: Record<string, unknown>,
-): AnthropicBlock | undefined {
-  if (expectedScope === undefined) return undefined
-  const source = message.source
-  if (source === undefined || source === null || !isRecord(source)) return undefined
-  const state = source.replayState
-  if (!isRecord(state)) return undefined
-  const response = isRecord(state.response) ? state.response : undefined
-  if (response?.kind !== REASONING_SEED_SOURCE_KIND) return undefined
-  if (response.provider !== PROVIDER_ID || response.model !== expectedScope.model) return undefined
-  if (!Array.isArray(state.blocks) || state.blocks.length !== message.content.length) return undefined
-  const marker = state.blocks[index]
-  if (!isRecord(marker) || marker.type !== 'reasoning') return undefined
-  const text = sanitizeText(typeof block.text === 'string' ? block.text : '')
-  if (text.trim() === '') return undefined
-  return { type: 'thinking', thinking: text }
-}
-
 function anthropicAssistantContent(
   message: Message,
   expectedScope?: MinimaxReplayScope,
@@ -538,13 +513,13 @@ function anthropicAssistantContent(
 
     if (block.type === 'reasoning') {
       const replay = replayedThinkingBlock(message, index, expectedScope, block)
-        ?? seedThinkingBlock(message, index, expectedScope, block)
       if (replay !== undefined) {
         blocks.push(replay)
         continue
       }
-      // If a signed thinking block cannot replay, keep its visible text as plain reasoning instead of silently losing it.
-      // Redacted blocks have no text and are still dropped.
+      if (isSignedReasoningSeed(message)) continue
+      // Ordinary history that cannot replay keeps its visible text instead of silently disappearing.
+      // Redacted blocks have no text and are still dropped; captured exemplars were handled above.
       const fallbackText = sanitizeText(typeof block.text === 'string' ? block.text : '')
       const trimmed = fallbackText.trim()
       if (trimmed !== '' && trimmed !== '[Reasoning redacted]') {
@@ -555,6 +530,16 @@ function anthropicAssistantContent(
   }
 
   return blocks
+}
+
+/** Synthetic reasoning examples have no upstream signature and must never reach this wire. */
+function isSyntheticReasoningSeed(message: Message): boolean {
+  return typeof message.id === 'string' && message.id.startsWith(REASONING_SEED_ID_PREFIX)
+}
+
+/** A captured exemplar whose replay envelope no longer verifies must not degrade into visible reasoning. */
+function isSignedReasoningSeed(message: Message): boolean {
+  return typeof message.id === 'string' && message.id.startsWith(MINIMAX_SIGNED_SEED_ID_PREFIX)
 }
 
 /**
@@ -773,6 +758,7 @@ export function buildMinimaxRequest(
   const videoAccepted = request.videoAccepted === true
   const entries: Array<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }> = []
   for (const message of nonSystemMessages(options)) {
+    if (isSyntheticReasoningSeed(message)) continue
     if (isToolResultMessage(message)) {
       entries.push({ role: 'user', content: anthropicUserContent(message, images, request.videos, videoAccepted) })
       continue

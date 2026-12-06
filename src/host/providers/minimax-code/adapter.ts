@@ -68,6 +68,12 @@ import {
   type ResolvedRequestImages,
   type ResolvedRequestVideos,
 } from './mapper.ts'
+import {
+  MinimaxSignedReasoningSeedCache,
+  isMinimaxThinkingSignatureError,
+  resolveMinimaxSignedReasoningSeed,
+  stripSyntheticReasoningSeed,
+} from './signed-reasoning-seed.ts'
 import { agentBaseUrl } from './types.ts'
 import { fileRef, uploadMediaFile } from './files-api.ts'
 import type { MinimaxCodeAccountPool } from './account-pool.ts'
@@ -537,6 +543,8 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   private readonly options: MinimaxCodeAdapterOptions
   /** Follows the session's main-turn effort onto auxiliary (compaction/timeline/review) requests. */
   private readonly effortMemory = new SessionEffortMemory()
+  /** Real signed reasoning exemplars are account/model scoped and live for this adapter process only. */
+  private readonly signedSeedCache = new MinimaxSignedReasoningSeedCache()
 
   constructor(
     store: MinimaxCodeCredentialStore = new MinimaxCodeCredentialStore(),
@@ -789,9 +797,27 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       /**
        * Build the body and record the model id it carries as this round comparison basis.
        */
-      const buildBodyForOwner = (owner: string): string => {
+      const buildBodyForOwner = async (
+        owner: string,
+        seedMode: 'cached' | 'refresh' | 'disabled' = 'cached',
+      ): Promise<{ body: string; seedKey?: string }> => {
+        const seed = seedMode === 'disabled'
+          ? { messages: stripSyntheticReasoningSeed(withUploads.messages), seeded: false }
+          : await resolveMinimaxSignedReasoningSeed(
+              withUploads.messages,
+              {
+                model: options.model,
+                credentials,
+                accountId,
+                authOwner: owner,
+                fetchFn,
+                signal,
+              },
+              this.signedSeedCache,
+              seedMode === 'refresh',
+            )
         const built = buildMinimaxRequest(
-          { ...withUploads, maxTokens: effectiveMax },
+          { ...withUploads, messages: [...seed.messages], maxTokens: effectiveMax },
           images,
           {
             cacheControl: true,
@@ -803,10 +829,12 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         )
         const serialized = assertRequestBodyFits(built)
         wireModel = typeof built.model === 'string' ? built.model : undefined
-        return serialized
+        return { body: serialized, ...(seed.key === undefined ? {} : { seedKey: seed.key }) }
       }
 
-      let body = buildBodyForOwner(authOwner)
+      let builtBody = await buildBodyForOwner(authOwner)
+      let body = builtBody.body
+      let signedSeedKey = builtBody.seedKey
 
       // 401 recovery is separate from account rotation: per account, at most one forced refresh and replay,
       // never consuming a rotation attempt. The refused body is cached because a Response body can be read only once.
@@ -818,7 +846,10 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       }
 
       let refusedBody: string | undefined
-      for (let attempt = 0; ; attempt += 1) {
+      let signatureRetryUsed = false
+      let signatureFallbackUsed = false
+      let credentialAttempt = 0
+      for (;;) {
         try {
           const cachePolicy = promptCachePolicyOf('minimax-code', this.options.promptCache)
           const groupKey = cachePolicy.coldStart === 'off'
@@ -854,7 +885,30 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         refusedBody = undefined
 
         if (response.ok) break
-        if (attempt > 0 || (response.status !== 401 && response.status !== 403)) break
+
+        // A cached exemplar can only be stale when the service explicitly names its signature.
+        // Every other 400 keeps its original verdict; guessing would retry unrelated request errors.
+        if (response.status === 400 && signedSeedKey !== undefined) {
+          refusedBody = await response.text().catch(() => '')
+          if (!isMinimaxThinkingSignatureError(refusedBody)) break
+          if (!signatureRetryUsed) {
+            signatureRetryUsed = true
+            this.signedSeedCache.invalidate(signedSeedKey)
+            builtBody = await buildBodyForOwner(authOwner, 'refresh')
+          } else if (!signatureFallbackUsed) {
+            // The compatibility layer must never block the real turn: a refreshed exemplar that is
+            // still refused is removed, and the request continues without any reasoning example.
+            signatureFallbackUsed = true
+            builtBody = await buildBodyForOwner(authOwner, 'disabled')
+          } else {
+            break
+          }
+          body = builtBody.body
+          signedSeedKey = builtBody.seedKey
+          continue
+        }
+
+        if (credentialAttempt > 0 || (response.status !== 401 && response.status !== 403)) break
 
         // Drain the refused response, then renew the same account; keep the body for classification.
         refusedBody = await response.text().catch(() => '')
@@ -864,10 +918,13 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         if (pool !== undefined && accountId !== undefined && isSpentWindow403(response.status, refusedBody)) break
 
         const refused = credentials.accessToken
+        credentialAttempt += 1
         try {
           credentials = await this.renewCredential(accountId, fetchFn, signal, refused)
           authOwner = computeMinimaxAuthOwner(credentials, accountId)
-          body = buildBodyForOwner(authOwner)
+          builtBody = await buildBodyForOwner(authOwner)
+          body = builtBody.body
+          signedSeedKey = builtBody.seedKey
         } catch (error) {
           // The refresh itself failed: that verdict is the one to report, because it
           // names why the credential can no longer be renewed.

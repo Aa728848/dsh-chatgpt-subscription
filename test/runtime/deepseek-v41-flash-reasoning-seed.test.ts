@@ -173,7 +173,7 @@ describe('reasoning seed gating', () => {
       expect(shouldSeedRequest(request({ provider: 'qoder', model }), undefined, { models: ['minimax-m4'] }), model).toBe(false)
     }
     expect(shouldSeedRequest(request(), undefined, { models: ['minimax-m4'] })).toBe(false)
-    expect(reasoningSeedCarriage('minimax-code')).toBe('unsigned-thinking')
+    expect(reasoningSeedCarriage('minimax-code')).toBe('signed-thinking')
     expect(reasoningSeedCarriage('codearts')).toBe('marker')
   })
 
@@ -417,16 +417,16 @@ describe('reasoning seed on real line serializers', () => {
     expect(reasoning).toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
   })
 
-  it('reaches minimax-code as unsigned thinking blocks, and stays text without a replay scope', () => {
+  it('keeps synthetic minimax-code turns off the wire until the adapter supplies a signed turn', () => {
     const seeded = seededOptions('minimax-code', 'MiniMax-M4')
     const scoped = buildMinimaxRequest(seeded, undefined, { authOwner: 'owner-hash', route: 'minimax-code' })
-    const thinkingTurns = (scoped.messages as Array<{ role: string; content: unknown[] }>).filter(message => message.role === 'assistant')
-    expect(thinkingTurns.map(message => message.content)).toEqual(SEED_REASONING.map(reasoning => [{ type: 'thinking', thinking: reasoning }]))
-    expect(JSON.stringify(thinkingTurns)).not.toContain('signature')
-
     const unscoped = buildMinimaxRequest(seeded)
-    const textTurns = (unscoped.messages as Array<{ role: string; content: Array<{ text?: string }> }>).filter(message => message.role === 'assistant')
-    expect(textTurns.map(message => message.content.map(block => block.text))).toEqual(SEED_REASONING.map(reasoning => [reasoning]))
+    for (const body of [scoped, unscoped]) {
+      expect(body.messages).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'fix the failing test' }] },
+      ])
+      expect(JSON.stringify(body)).not.toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
+    }
   })
 
   it('reaches OpenCode Zen chat as reasoning_content', () => {
