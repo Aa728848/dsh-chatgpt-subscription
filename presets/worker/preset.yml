@@ -1,3 +1,0 @@
-name: Worker
-description: Supervisor 的叶子执行者：一次一个有界 Action，留下 Artifact 与证据，不委派、不自验。
-order: 8

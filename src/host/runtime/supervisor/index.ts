@@ -4,6 +4,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createSupervisorTool } from './tool.ts'
+import { delegatedRoleGuard } from './role-guard.ts'
 import { supervisorProjection } from './projection.ts'
 import { emptySupervisorState, type SupervisorState } from './types.ts'
 
@@ -18,6 +19,7 @@ interface SessionProjectionsLike {
 
 interface ToolsLike {
   register(definition: unknown): () => void
+  guard?(guard: (execution: { name?: unknown; agent?: unknown }) => string | undefined): () => void
   get?(name: string, agent?: unknown): unknown
   execute(input: {
     calls: readonly { type: 'tool-call'; id: string; name: string; arguments: string }[]
@@ -73,9 +75,22 @@ async function resolveArtifactPath(ctx: Context, input: { path: string; signal: 
 export function installSupervisor(ctx: Context): () => void {
   const projections = ctx.get('sessionProjections') as SessionProjectionsLike | undefined
   const tools = ctx.get('tools') as ToolsLike | undefined
+  let disposeGuard: (() => void) | undefined
+  if (typeof tools?.guard === 'function') {
+    try {
+      disposeGuard = tools.guard(delegatedRoleGuard)
+    } catch (error) {
+      logWarn(ctx, 'delegated role guard could not be installed: ' + (error instanceof Error ? error.message : String(error)))
+    }
+  }
+  const releaseGuard = (): void => {
+    const dispose = disposeGuard
+    disposeGuard = undefined
+    dispose?.()
+  }
   if (projections === undefined || typeof projections.register !== 'function' || tools === undefined) {
     logWarn(ctx, 'supervisor tool is unavailable: sessionProjections or tools is missing')
-    return () => undefined
+    return releaseGuard
   }
   let disposed = false
   let handle: ProjectionHandleLike | undefined
@@ -121,7 +136,7 @@ export function installSupervisor(ctx: Context): () => void {
       if (typeof candidate === 'function') candidate()
       else (candidate as ProjectionHandleLike | undefined)?.dispose?.()
     }).catch(() => undefined)
-    return () => undefined
+    return releaseGuard
   }
   const start = async (): Promise<void> => {
     try {
@@ -146,6 +161,7 @@ export function installSupervisor(ctx: Context): () => void {
   void start()
   return () => {
     disposed = true
+    releaseGuard()
     const dispose = disposeTool
     disposeTool = undefined
     dispose?.()

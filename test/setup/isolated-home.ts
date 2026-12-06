@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeEach } from 'vitest'
@@ -50,11 +50,28 @@ afterAll(() => {
 function removeTree(directory: string): void {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+      removeTreeOnce(directory)
       return
     } catch {
       // Busy on a shared temp dir: fall through and try again.
     }
   }
   console.warn(`[test-setup] could not remove temp dir ${directory}; leaving it to the OS`)
+}
+
+/** Remove files one by one and refuse links instead of following them. */
+function removeTreeOnce(directory: string): void {
+  const stat = lstatSync(directory)
+  if (stat.isSymbolicLink()) throw new Error(`refusing to remove symbolic link ${directory}`)
+  if (stat.isFile()) { rmSync(directory); return }
+  if (!stat.isDirectory()) throw new Error(`refusing to remove unknown entry ${directory}`)
+  for (const entry of readdirSync(directory)) {
+    const entryPath = path.join(directory, entry)
+    const child = lstatSync(entryPath)
+    if (child.isSymbolicLink()) throw new Error(`refusing to remove tree containing symbolic link ${entryPath}`)
+    if (child.isDirectory()) removeTreeOnce(entryPath)
+    else if (child.isFile()) rmSync(entryPath)
+    else throw new Error(`refusing to remove unknown entry ${entryPath}`)
+  }
+  rmdirSync(directory)
 }

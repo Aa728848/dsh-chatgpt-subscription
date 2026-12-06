@@ -4,17 +4,17 @@
  * @module dsh-chatgpt-subscription/preset-sync
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
 /** The preset directory this package ships. */
-export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore', 'worker', 'verifier']
+export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore']
 
 /** Previously bundled preset ids retired from the discovery root. */
-export const RETIRED_PRESET_IDS: readonly string[] = ['team']
+export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier']
 
 /** Clock tolerance for the mtime fast path before falling through to a byte compare. */
 const MTIME_TOLERANCE_MS = 1000
@@ -481,6 +481,41 @@ function pruneExtras(root: string, keep: ReadonlySet<string>): void {
   }
 }
 
+/**
+ * Remove one retired preset tree without a recursive delete or following links.
+ *
+ * The whole tree is inspected first. Any symbolic link or unknown entry aborts
+ * the retirement before one file is removed, so a stale preset can never reach
+ * through a junction into an unrelated directory.
+ * @param root - the retired preset directory.
+ * @throws when the tree contains a link or an entry that is neither file nor directory.
+ */
+function removeRetiredPresetTree(root: string): void {
+  const pending = [root]
+  for (let index = 0; index < pending.length; index += 1) {
+    const directory = pending[index]!
+    const directoryStat = lstatSync(directory)
+    if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) {
+      throw new Error(`refusing to retire non-directory preset entry: ${directory}`)
+    }
+    for (const entry of readdirSync(directory)) {
+      const path = join(directory, entry)
+      const stat = lstatSync(path)
+      if (stat.isSymbolicLink()) throw new Error(`refusing to retire preset tree containing a symbolic link: ${path}`)
+      if (stat.isDirectory()) pending.push(path)
+      else if (!stat.isFile()) throw new Error(`refusing to retire unknown preset entry: ${path}`)
+    }
+  }
+
+  for (const directory of pending) {
+    for (const entry of readdirSync(directory)) {
+      const path = join(directory, entry)
+      if (lstatSync(path).isFile()) rmSync(path, { force: true })
+    }
+  }
+  for (let index = pending.length - 1; index >= 0; index -= 1) rmdirSync(pending[index]!)
+}
+
 /** Copy the tree under `sourceDir` into `targetDir`, creating it as needed. */
 function copyTreeSync(sourceDir: string, targetDir: string): void {
   mkdirSync(targetDir, { recursive: true })
@@ -621,7 +656,7 @@ export function syncPresetTrees(
     const stale = join(targetRoot, id)
     if (!existsSync(stale)) continue
     try {
-      rmSync(stale, { recursive: true, force: true })
+      removeRetiredPresetTree(stale)
       result.retired.push(id)
     } catch (error) {
       result.failed.push({ id, error: error instanceof Error ? error.message : String(error) })

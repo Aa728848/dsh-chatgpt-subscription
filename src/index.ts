@@ -302,8 +302,6 @@ import {
   installDispatchPreset,
   installExplorePreset,
   installReversePreset,
-  installVerifierPreset,
-  installWorkerPreset,
 } from './host/runtime/presets/agent-preset.ts'
 import { auditChildRoutes, type AuditedSessions } from './host/runtime/guards/subagent-route-audit.ts'
 import type { PoolStorageMode, SubagentRouteAuditDto } from './shared/contracts.ts'
@@ -969,8 +967,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           installDispatchPreset(ctx),
           installReversePreset(ctx),
           installExplorePreset(ctx),
-          installWorkerPreset(ctx),
-          installVerifierPreset(ctx),
         ]
         const install = installs.every(result => result === 'registered') ? 'registered' : 'legacy'
         return installBundledPresets(ctx, install)

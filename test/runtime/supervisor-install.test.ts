@@ -9,9 +9,15 @@ import { emptySupervisorState, type SupervisorState } from '../../src/host/runti
 function fakeContext(withProjection = true, state: SupervisorState = emptySupervisorState()) {
   const registered: { name?: string }[] = []
   const dispose = vi.fn()
+  const disposeGuard = vi.fn()
+  const guard = vi.fn(() => disposeGuard)
   const ctx = {
     get: (name: string) => {
-      if (name === 'tools') return { register: (tool: { name?: string }) => { registered.push(tool); return dispose }, execute: vi.fn() }
+      if (name === 'tools') return {
+        register: (tool: { name?: string }) => { registered.push(tool); return dispose },
+        execute: vi.fn(),
+        guard,
+      }
       if (name === 'sessionProjections' && withProjection) return {
         register: vi.fn(async () => ({ stateOf: () => state, dispose: vi.fn(async () => undefined) })),
       }
@@ -19,7 +25,7 @@ function fakeContext(withProjection = true, state: SupervisorState = emptySuperv
     },
     logger: { warn: vi.fn(), info: vi.fn() },
   }
-  return { ctx, registered, dispose }
+  return { ctx, registered, dispose, disposeGuard, guard }
 }
 
 describe('supervisor installation', () => {
@@ -27,16 +33,19 @@ describe('supervisor installation', () => {
     const fake = fakeContext()
     const release = installSupervisor(fake.ctx as never)
     expect(fake.registered.map(tool => tool.name)).toEqual(['supervisor'])
+    expect(fake.guard).toHaveBeenCalledTimes(1)
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(fake.registered.map(tool => tool.name)).toEqual(['supervisor'])
     release()
     expect(fake.dispose).toHaveBeenCalledTimes(1)
+    expect(fake.disposeGuard).toHaveBeenCalledTimes(1)
   })
 
   it('does not register a tool without the projection service', () => {
     const fake = fakeContext(false)
     installSupervisor(fake.ctx as never)()
     expect(fake.registered).toEqual([])
+    expect(fake.disposeGuard).toHaveBeenCalledTimes(1)
     expect(fake.ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('supervisor tool is unavailable'))
   })
 

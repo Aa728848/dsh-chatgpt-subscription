@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readdirSync, rmSync, rmdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -29,6 +29,15 @@ function tempDir(): string {
   return dir
 }
 
+/** Remove one temporary tree file by file, refusing links instead of following them. */
+function removeTempTree(root: string): void {
+  const stat = lstatSync(root)
+  if (stat.isSymbolicLink()) throw new Error(`temporary cleanup refused a symbolic link: ${root}`)
+  if (stat.isFile()) { rmSync(root); return }
+  for (const entry of readdirSync(root)) removeTempTree(join(root, entry))
+  rmdirSync(root)
+}
+
 /** Lay out a source preset tree and return its root. */
 function sourceTree(files: Record<string, string>): string {
   const root = tempDir()
@@ -41,7 +50,7 @@ function sourceTree(files: Record<string, string>): string {
 }
 
 afterEach(() => {
-  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of roots.splice(0)) removeTempTree(dir)
 })
 
 describe('bundled preset location', () => {
@@ -51,15 +60,19 @@ describe('bundled preset location', () => {
     expect(existsSync(join(root, 'dispatch', 'preset.yml'))).toBe(true)
     expect(BUNDLED_PRESET_IDS).toContain('dispatch')
     expect(BUNDLED_PRESET_IDS).toContain('reverse')
+    expect(BUNDLED_PRESET_IDS).toContain('explore')
+    expect(BUNDLED_PRESET_IDS).not.toContain('worker')
+    expect(BUNDLED_PRESET_IDS).not.toContain('verifier')
     expect(RETIRED_PRESET_IDS).toContain('team')
+    expect(RETIRED_PRESET_IDS).toContain('worker')
+    expect(RETIRED_PRESET_IDS).toContain('verifier')
     expect(existsSync(join(root, 'reverse', 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(root, 'reverse', 'preset.yml'))).toBe(true)
-    for (const id of ['explore', 'worker', 'verifier']) {
-      expect(BUNDLED_PRESET_IDS).toContain(id)
-      expect(existsSync(join(root, id, 'agent.cordis.yml'))).toBe(true)
-      expect(existsSync(join(root, id, 'preset.yml'))).toBe(true)
-    }
+    expect(existsSync(join(root, 'explore', 'agent.cordis.yml'))).toBe(true)
+    expect(existsSync(join(root, 'explore', 'preset.yml'))).toBe(true)
     expect(existsSync(join(root, 'team'))).toBe(false)
+    expect(existsSync(join(root, 'worker'))).toBe(false)
+    expect(existsSync(join(root, 'verifier'))).toBe(false)
   })
 
   it('derives the target root from the harness home', () => {
@@ -129,6 +142,29 @@ describe('syncPresetTrees', () => {
     const result = syncPresetTrees(source, target, ['alpha'])
     expect(result.retired).toEqual([])
     expect(existsSync(join(target, 'alpha', 'agent.cordis.yml'))).toBe(true)
+  })
+
+  it('refuses to retire a tree containing a link and leaves every file intact', () => {
+    const source = sourceTree({ 'alpha/agent.cordis.yml': 'name: x\n' })
+    const target = join(tempDir(), '.agent-presets')
+    const outside = tempDir()
+    const outsideFile = join(outside, 'proof.txt')
+    const staleFile = join(target, 'old', 'agent.cordis.yml')
+    const link = join(target, 'old', 'linked')
+    mkdirSync(join(target, 'old'), { recursive: true })
+    writeFileSync(staleFile, 'stale\n')
+    writeFileSync(outsideFile, 'outside\n')
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      const result = syncPresetTrees(source, target, ['old'])
+
+      expect(result.retired).toEqual([])
+      expect(result.failed).toEqual([{ id: 'old', error: expect.stringContaining('symbolic link') }])
+      expect(readFileSync(staleFile, 'utf8')).toBe('stale\n')
+      expect(readFileSync(outsideFile, 'utf8')).toBe('outside\n')
+    } finally {
+      if (lstatSync(link).isSymbolicLink()) rmSync(link)
+    }
   })
 
   it('reports a missing source root without creating anything', () => {

@@ -29,7 +29,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { candidatePackageRoots, resolvesFromHere } from './preset-sync.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
-import { EXPLORE_PERSONA, VERIFIER_PERSONA, WORKER_PERSONA } from './supervisor-persona.ts'
+import { EXPLORE_PERSONA } from './supervisor-persona.ts'
 
 /** The row package whose presence marks a harness that takes presets from a row. */
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
@@ -488,12 +488,6 @@ export const REVERSE_PRESET_ID = 'reverse'
 /** The explore preset id: the general Supervisor surface. */
 export const EXPLORE_PRESET_ID = 'explore'
 
-/** The Worker preset id: one bounded Action, no delegation. */
-export const WORKER_PRESET_ID = 'worker'
-
-/** The Verifier preset id: independent acceptance, no repairs. */
-export const VERIFIER_PRESET_ID = 'verifier'
-
 /**
  * The source module that ships only where `subagent` accepts a child preset.
  *
@@ -510,12 +504,6 @@ const EXPLORE_ROW_IDS: readonly string[] = [
   'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
   'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation',
   'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
-]
-
-/** Rows the leaf Worker and Verifier mount: no delegation, no coordinator-only tools. */
-const LEAF_ROW_IDS: readonly string[] = [
-  'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
-  'tool-jobs', 'skill-filesystem', 'tool-skill', 'tool-todo', 'tool-web',
 ]
 
 /** Build one preset from the dispatch rows, replacing only its persona. */
@@ -551,26 +539,6 @@ export const EXPLORE_PRESET: PresetDefinition = {
     ? [{ id: 'supervisor', name: '@eddyskywalker/dsh-chatgpt-subscription/supervisor' }, row]
     : [row]),
 }
-
-/** The Worker preset: a bounded leaf executor. */
-export const WORKER_PRESET: PresetDefinition = derivePreset(
-  WORKER_PRESET_ID,
-  'Worker',
-  'Supervisor 的叶子执行者：一次一个有界 Action，留下 Artifact 与证据，不委派、不自验。',
-  8,
-  LEAF_ROW_IDS,
-  WORKER_PERSONA,
-)
-
-/** The Verifier preset: an independent acceptance leaf. */
-export const VERIFIER_PRESET: PresetDefinition = derivePreset(
-  VERIFIER_PRESET_ID,
-  'Verifier',
-  '独立验收者：按 Acceptance 复现证据并给出通过、失败或不可判定，不修复产物。',
-  9,
-  LEAF_ROW_IDS,
-  VERIFIER_PERSONA,
-)
 
 /** Rows the reverse preset mounts; order matches presets/reverse/agent.cordis.yml. */
 const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-list-agents', 'tool-subagent', 'tool-subagent-fork'])
@@ -683,32 +651,6 @@ export function resolveExplorePreset(
 }
 
 /**
- * Reconcile {@link WORKER_PRESET} with the running harness generation.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @param options - optional host facts.
- * @returns the adapted leaf definition.
- */
-export function resolveWorkerPreset(
-  resolves: SpecifierResolver = resolvesFromHere,
-  options?: ResolvePresetOptions,
-): PresetDefinition {
-  return resolvePreset(WORKER_PRESET, resolves, options)
-}
-
-/**
- * Reconcile {@link VERIFIER_PRESET} with the running harness generation.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @param options - optional host facts.
- * @returns the adapted leaf definition.
- */
-export function resolveVerifierPreset(
-  resolves: SpecifierResolver = resolvesFromHere,
-  options?: ResolvePresetOptions,
-): PresetDefinition {
-  return resolvePreset(VERIFIER_PRESET, resolves, options)
-}
-
-/**
  * Reconcile any definition with the running harness generation.
  * @param definition - the preset to adapt.
  * @param resolves - whether a bare specifier resolves in this installation.
@@ -781,7 +723,7 @@ function resolvePreset(
     : resolved
 }
 
-/** Add child-preset selection only where the running `subagent` accepts it. */
+/** Fix every child to this preset only where the running `subagent` accepts one. */
 function withChildPresetSelection(definition: PresetDefinition): PresetDefinition {
   return {
     ...definition,
@@ -793,8 +735,7 @@ function withChildPresetSelection(definition: PresetDefinition): PresetDefinitio
           ...nested,
           config: {
             ...(nested.config as Record<string, unknown>),
-            agentPreset: WORKER_PRESET_ID,
-            allowedAgentPresets: [WORKER_PRESET_ID, VERIFIER_PRESET_ID],
+            agentPreset: EXPLORE_PRESET_ID,
           },
         }
       })
@@ -833,7 +774,7 @@ export function installDispatchPreset(host: PresetHost, resolves: SpecifierResol
 }
 
 /**
- * Declare `team` to the running harness, when the harness has the mechanism.
+ * Declare `reverse` to the running harness, when the harness has the mechanism.
  * @param host - plugin context: service lookup, effect seam, and logger.
  * @param resolves - whether a bare specifier resolves in this installation.
  * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
@@ -850,26 +791,6 @@ export function installReversePreset(host: PresetHost, resolves: SpecifierResolv
  */
 export function installExplorePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(EXPLORE_PRESET, host, resolves)
-}
-
-/**
- * Declare the bounded Worker preset to the running harness.
- * @param host - plugin context.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns `'registered'` when the runtime declaration took it.
- */
-export function installWorkerPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
-  return installPreset(WORKER_PRESET, host, resolves)
-}
-
-/**
- * Declare the independent Verifier preset to the running harness.
- * @param host - plugin context.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns `'registered'` when the runtime declaration took it.
- */
-export function installVerifierPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
-  return installPreset(VERIFIER_PRESET, host, resolves)
 }
 
 /**
