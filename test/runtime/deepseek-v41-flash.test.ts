@@ -243,14 +243,13 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
 })
 
 describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift guard', () => {
-  it('appends compact anchors on step interval, context watermark, and consecutive tool errors — never for other models', async () => {
+  it('appends compact anchors on step interval and context watermark, but not on tool errors — never for other models', async () => {
     const { ctx, warnings, emitWaterfall } = createEventHost()
     let mockTokens = 50_000
     const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
       stepInterval: 3,
       minPeriodicTokens: 0,
       contextWatermarks: [180_000, 350_000],
-      consecutiveErrorThreshold: 2,
       estimateContextTokens: () => mockTokens,
     })
 
@@ -300,7 +299,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     expect(d4.messages).toHaveLength(1)
     expect((d4.messages[0] as { content: Array<{ text: string }> }).content[0]!.text).toContain('trigger=watermark')
 
-    // Consecutive tool errors >= 2 -> anti-loop anchor fires
+    // Tool errors already carry feedback; they must not trigger this anchor.
     for (let i = 0; i < 2; i++) {
       await emitWaterfall(
         'tools/post-execute',
@@ -312,8 +311,7 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
       )
     }
     const d5 = await emitWaterfall('agent/pre-step', [{ agent: flashAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
-    expect(d5.messages).toHaveLength(1)
-    expect((d5.messages[0] as { content: Array<{ text: string }> }).content[0]!.text).toContain('trigger=consecutive-errors')
+    expect(d5.messages).toHaveLength(0)
 
     // Changing reasoningEffort mid-session above 32k tokens logs diagnostic warning without blocking
     const switchedAgent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-flash', 'low')

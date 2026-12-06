@@ -11,9 +11,9 @@
  * - **阵营 C（Step-3.5/3.7 SWA W=512、Step-5 局部 SWA + Sparse GQA、MiMo-V2.6 SWA W=128）**：
  *   局部层窗口很窄，但 full/global/sparse 路径仍可访问更远历史；不能把局部窗口写成全模型可见范围。
  *
- * 仅在步数周期、上下文水位首次跨越或连续工具失败时，于 `agent/pre-step` 尾部追加一段
- * 紧凑的状态锚——0% 破坏前方前缀缓存，严格排除 DeepSeek V4.1 Flash
- * 与全部闭源模型。
+ * 仅在步数周期或上下文水位首次跨越时，于 `agent/pre-step` 尾部追加一段紧凑的
+ * 状态锚——0% 破坏前方前缀缓存，严格排除 DeepSeek V4.1 Flash 与全部闭源模型。
+ * 工具失败本身已经提供反馈，不再额外注入状态锚。
  *
  * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/state-anchor
  */
@@ -47,7 +47,7 @@ export const OPEN_MODEL_ANCHOR_SOURCE_KIND = 'open-model-state-anchor'
 /** 锚点文本固定前缀（供检索意图分类器与自身幂等检查识别）。 */
 export const OPEN_MODEL_ANCHOR_PREFIX = '[Open-Model State Anchor'
 
-/** 连续工具失败触发即时纠偏锚点的默认次数。 */
+/** 兼容旧配置保留的阈值；状态锚不再因工具失败触发。 */
 export const OPEN_MODEL_CONSECUTIVE_ERROR_THRESHOLD = 2
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -126,9 +126,6 @@ interface AnchorSessionState {
   stepsInTurn: number
   lastAnchoredStep: number
   crossedWatermarkIndex: number
-  consecutiveToolErrors: number
-  lastErrorTool: string | undefined
-  errorAnchorPending: boolean
   activeFiles: string[]
   /** 最近一次 `todo_write` 或持久化 `todos` / `todoReminder` 投影归纳出的紧凑任务进度。 */
   taskLine: string
@@ -152,7 +149,7 @@ export interface OpenModelStateAnchorOptions {
   readonly minPeriodicTokensOverride?: number
   /** 可选自定义水位表覆盖（测试用）。 */
   readonly contextWatermarksOverride?: readonly number[]
-  /** 可选连续工具报错阈值（默认 2）。 */
+  /** 兼容旧配置保留；状态锚不再因工具失败触发。 */
   readonly consecutiveErrorThreshold?: number
   /** 可选上下文 token 估算覆盖（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
@@ -179,9 +176,6 @@ function createSessionState(): AnchorSessionState {
     stepsInTurn: 0,
     lastAnchoredStep: 0,
     crossedWatermarkIndex: -1,
-    consecutiveToolErrors: 0,
-    lastErrorTool: undefined,
-    errorAnchorPending: false,
     activeFiles: [],
     taskLine: '',
     taskLineAgeSteps: 0,
@@ -307,7 +301,6 @@ export function installOpenModelStateAnchor(
   options: OpenModelStateAnchorOptions = {},
 ): () => void {
   const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
-  const errorThreshold = Math.max(1, options.consecutiveErrorThreshold ?? OPEN_MODEL_CONSECUTIVE_ERROR_THRESHOLD)
   const estimateTokens = options.estimateContextTokens ?? defaultEstimateContextTokens
 
   const states = new WeakMap<object, AnchorSessionState>()
@@ -373,9 +366,6 @@ export function installOpenModelStateAnchor(
       options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       state.stepsInTurn = 0
       state.lastAnchoredStep = 0
-      state.consecutiveToolErrors = 0
-      state.lastErrorTool = undefined
-      state.errorAnchorPending = false
       return decision
     }
 
@@ -420,10 +410,7 @@ export function installOpenModelStateAnchor(
       || hasOpenTasks
       || stepsSinceAnchor >= stepInterval * 2
 
-    if (state.errorAnchorPending && state.consecutiveToolErrors >= errorThreshold) {
-      trigger = 'consecutive-errors'
-      state.errorAnchorPending = false
-    } else if (nextWatermarkIndex > state.crossedWatermarkIndex) {
+    if (nextWatermarkIndex > state.crossedWatermarkIndex) {
       trigger = 'watermark'
       state.crossedWatermarkIndex = nextWatermarkIndex
     } else if (
@@ -461,8 +448,7 @@ export function installOpenModelStateAnchor(
       taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
       taskHandoff,
       activeFiles: state.activeFiles,
-      consecutiveErrors: state.consecutiveToolErrors,
-      lastErrorTool: state.lastErrorTool,
+      consecutiveErrors: 0,
     })
     state.modelHandoffPending = false
     const existingMessages = Array.isArray(decision.messages) ? decision.messages : []
@@ -498,18 +484,6 @@ export function installOpenModelStateAnchor(
 
     const targetFile = extractTargetFile(exec?.arguments)
     if (targetFile !== undefined) recordActiveFile(state, targetFile)
-
-    if (isError) {
-      state.consecutiveToolErrors += 1
-      state.lastErrorTool = typeof exec?.name === 'string' ? exec.name : undefined
-      if (state.consecutiveToolErrors >= errorThreshold) {
-        state.errorAnchorPending = true
-      }
-    } else {
-      state.consecutiveToolErrors = 0
-      state.lastErrorTool = undefined
-      state.errorAnchorPending = false
-    }
     return decision
   }
 

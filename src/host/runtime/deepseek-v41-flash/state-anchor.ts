@@ -4,8 +4,9 @@
  * ## 设计依据（arXiv:2609.19969）
  *
  * 1. **长链路目标与任务状态重申**：长链路步数累积、上下文跨越 180K/350K/550K/750K
- *    水位线、上下文压缩完成或遭遇工具连败时，在 `agent/pre-step` 尾部 Append-Only
- *    追加一段紧凑状态锚（目标、任务进度、活动文件），不改写前方前缀缓存。
+ *    水位线或上下文压缩完成时，在 `agent/pre-step` 尾部 Append-Only 追加一段
+ *    紧凑状态锚（目标、任务进度、活动文件），不改写前方前缀缓存。工具失败本身
+ *    已经提供反馈，不再额外注入状态锚。
  *    论文中的 `n_win = 128` 是每层 SWA 分支窗口与 Bounded Replay 的重放窗口，
  *    并非提示词长度上限；锚点保持紧凑是减少噪声与 token 开销的工程选择。
  * 2. **Section 5.1.4 `reasoning_effort` 前缀破缓存诊断**：
@@ -63,7 +64,7 @@ export const ANCHOR_CONTEXT_WATERMARKS: readonly number[] = Object.freeze([
   650_000,
 ])
 
-/** 连续工具失败达到该次数时，立即注入一次防自反馈重试死循环锚点。 */
+/** 兼容旧配置保留的阈值；状态锚不再因工具失败触发。 */
 export const ANCHOR_CONSECUTIVE_ERROR_THRESHOLD = 2
 
 /** 估算上下文达到该阈值后再中途切换 `reasoningEffort`，发出 50x 破缓存诊断告警。 */
@@ -135,9 +136,6 @@ interface AnchorSessionState {
   stepsInTurn: number
   lastAnchoredStep: number
   crossedWatermarkIndex: number
-  consecutiveToolErrors: number
-  lastErrorTool: string | undefined
-  errorAnchorPending: boolean
   activeFiles: string[]
   /** 最近一次 `todo_write` 归纳出的紧凑任务进度。 */
   taskLine: string
@@ -164,7 +162,7 @@ export interface StateAnchorOptions {
   readonly minPeriodicTokens?: number
   /** 可选自定义水位表（测试用）。 */
   readonly contextWatermarks?: readonly number[]
-  /** 可选自定义连败阈值（测试用，默认 2）。 */
+  /** 兼容旧配置保留；状态锚不再因工具失败触发。 */
   readonly consecutiveErrorThreshold?: number
   /** 可选上下文 token 估算覆盖（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
@@ -191,9 +189,6 @@ function createSessionState(): AnchorSessionState {
     stepsInTurn: 0,
     lastAnchoredStep: 0,
     crossedWatermarkIndex: -1,
-    consecutiveToolErrors: 0,
-    lastErrorTool: undefined,
-    errorAnchorPending: false,
     activeFiles: [],
     taskLine: '',
     taskLineAgeSteps: 0,
@@ -565,7 +560,6 @@ export function installDeepSeekV41FlashStateAnchor(
   const stepInterval = Math.max(1, options.stepInterval ?? ANCHOR_STEP_INTERVAL)
   const minPeriodicTokens = Math.max(0, options.minPeriodicTokens ?? ANCHOR_MIN_PERIODIC_TOKENS)
   const watermarks = options.contextWatermarks ?? ANCHOR_CONTEXT_WATERMARKS
-  const errorThreshold = Math.max(1, options.consecutiveErrorThreshold ?? ANCHOR_CONSECUTIVE_ERROR_THRESHOLD)
   const estimateTokens = options.estimateContextTokens ?? defaultEstimateContextTokens
 
   const states = new WeakMap<object, AnchorSessionState>()
@@ -656,9 +650,6 @@ export function installDeepSeekV41FlashStateAnchor(
       options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       state.stepsInTurn = 0
       state.lastAnchoredStep = 0
-      state.consecutiveToolErrors = 0
-      state.lastErrorTool = undefined
-      state.errorAnchorPending = false
       return decision
     }
 
@@ -690,7 +681,7 @@ export function installDeepSeekV41FlashStateAnchor(
     }
     const hasOpenTasks = hasOpenTaskLine(state.taskLine)
 
-    // 3. 检查三大克制触发条件（优先级：连败防卡死 > 压缩恢复 > 水位首次跨越 > 步数周期）。
+    // 3. 检查克制触发条件（优先级：压缩恢复 > 水位首次跨越 > 步数周期）。
     let trigger: StateAnchorTrigger | undefined
     let nextWatermarkIndex = state.crossedWatermarkIndex
     for (let i = state.crossedWatermarkIndex + 1; i < watermarks.length; i += 1) {
@@ -702,10 +693,7 @@ export function installDeepSeekV41FlashStateAnchor(
       || hasOpenTasks
       || stepsSinceAnchor >= stepInterval * 2
 
-    if (state.errorAnchorPending && state.consecutiveToolErrors >= errorThreshold) {
-      trigger = 'consecutive-errors'
-      state.errorAnchorPending = false
-    } else if (state.compactionAnchorPending) {
+    if (state.compactionAnchorPending) {
       trigger = 'compaction'
       state.compactionAnchorPending = false
       if (nextWatermarkIndex > state.crossedWatermarkIndex) state.crossedWatermarkIndex = nextWatermarkIndex
@@ -747,8 +735,7 @@ export function installDeepSeekV41FlashStateAnchor(
       taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
       taskHandoff,
       activeFiles: state.activeFiles,
-      consecutiveErrors: state.consecutiveToolErrors,
-      lastErrorTool: state.lastErrorTool,
+      consecutiveErrors: 0,
     })
     // 交接提示只属于换模型后的首个锚点；后续重复 notice 不会再次触发。
     state.modelHandoffPending = false
@@ -785,18 +772,6 @@ export function installDeepSeekV41FlashStateAnchor(
 
     const targetFile = extractTargetFile(exec?.arguments)
     if (targetFile !== undefined) recordActiveFile(state, targetFile)
-
-    if (failed) {
-      state.consecutiveToolErrors += 1
-      state.lastErrorTool = typeof exec?.name === 'string' ? exec.name : undefined
-      if (state.consecutiveToolErrors >= errorThreshold) {
-        state.errorAnchorPending = true
-      }
-    } else {
-      state.consecutiveToolErrors = 0
-      state.lastErrorTool = undefined
-      state.errorAnchorPending = false
-    }
     return decision
   }
 
