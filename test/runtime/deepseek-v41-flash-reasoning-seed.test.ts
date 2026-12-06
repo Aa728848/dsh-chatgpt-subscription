@@ -239,10 +239,38 @@ describe('reasoning seed placement', () => {
     const followed = [...history, { role: 'assistant', content: [{ type: 'text', text: '你好' }] }, followUp, ...history.slice(2)] as SeedMessage[]
     const next = insertReasoningSeed(followed, 'deepseek-account', 'deepseek-flash')
     const current = next.indexOf(followUp)
-    expect(next[current - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).not.toBe(true)
+    expect(next[current - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).toBe(true)
     expect(next.at(-1)).toBe(followed.at(-1))
     const orphaned = [conversation()[0]!, short('继续'), ...history.slice(2)]
     expect(insertReasoningSeed(orphaned, 'deepseek-account', 'deepseek-flash')).toBe(orphaned)
+  })
+
+  it('re-seeds a continuation after a compaction checkpoint and after a leading developer update', () => {
+    const checkpoint: SeedMessage = {
+      role: 'user', source: { kind: 'compact-checkpoint' },
+      content: [{ type: 'text', text: 'compacted history' }],
+    }
+    const continuation: SeedMessage = {
+      role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '继续' }],
+    }
+    const history: SeedMessage[] = [
+      conversation()[0]!,
+      checkpoint,
+      { role: 'assistant', content: [{ type: 'text', text: 'compacted answer' }] },
+      continuation,
+    ]
+    const seeded = insertReasoningSeed(history, 'deepseek-account', 'deepseek-flash')
+    expect(seeded.filter(message => message.id?.startsWith(REASONING_SEED_ID_PREFIX))).not.toHaveLength(0)
+
+    const minimal: SeedMessage[] = [conversation()[0]!, checkpoint, continuation]
+    const minimalSeeded = insertReasoningSeed(minimal, 'deepseek-account', 'deepseek-flash')
+    expect(minimalSeeded[minimalSeeded.indexOf(continuation) - 1]?.id?.startsWith(REASONING_SEED_ID_PREFIX)).toBe(true)
+    expect(insertReasoningSeed(minimalSeeded, 'deepseek-account', 'deepseek-flash')).toBe(minimalSeeded)
+
+    const developerFirst: SeedMessage[] = [conversation()[0]!, { role: 'developer', content: [] }, conversation()[1]!]
+    const withDeveloper = insertReasoningSeed(developerFirst, 'deepseek-account', 'deepseek-flash')
+    expect(withDeveloper.filter(message => message.id?.startsWith(REASONING_SEED_ID_PREFIX))).not.toHaveLength(0)
   })
 
   it('keeps earlier seeded prefixes stable as history grows and never splits tool calls from results', () => {
@@ -267,11 +295,11 @@ describe('reasoning seed placement', () => {
     }
   })
 
-  it('is inserted once and leaves unusual leading shapes alone', () => {
+  it('is inserted once and leaves a leading non-conversation shape alone', () => {
     const seeded = insertReasoningSeed(conversation(), 'deepseek-account', 'deepseek-flash')
     expect(insertReasoningSeed(seeded, 'deepseek-account', 'deepseek-flash')).toBe(seeded)
-    const developerFirst: SeedMessage[] = [conversation()[0]!, { role: 'developer', content: [] }, conversation()[1]!]
-    expect(insertReasoningSeed(developerFirst, 'deepseek-account', 'deepseek-flash')).toBe(developerFirst)
+    const assistantFirst: SeedMessage[] = [conversation()[0]!, { role: 'assistant', content: [] }, conversation()[1]!]
+    expect(insertReasoningSeed(assistantFirst, 'deepseek-account', 'deepseek-flash')).toBe(assistantFirst)
   })
 
   it('carries telegraphic reasoning as a reasoning block, not as visible text', () => {
@@ -352,6 +380,24 @@ describe('reasoning seed on real line serializers', () => {
     )
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
     expect(assistants.map(message => message.reasoning_content ?? message.reasoning)).toEqual(SEED_REASONING)
+  })
+
+  it('still reaches Qoder MiniMax-M4 after a compact checkpoint and a continuation', () => {
+    const messages = insertReasoningSeed([
+      { role: 'system', content: [{ type: 'text', text: 'You are an assistant.' }] },
+      { role: 'user', source: { kind: 'compact-checkpoint' }, content: [{ type: 'text', text: 'compacted history' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'previous answer' }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] },
+    ] as SeedMessage[], 'qoder', 'MiniMax-M4')
+    const body = buildQoderChatRequest(
+      { provider: 'qoder', model: 'MiniMax-M4', tools: TOOLS, messages } as unknown as GenerateOptions,
+      undefined as never,
+      DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
+      { modelKey: 'mmodel_latest', cosyVersion: '1.1.74' } as never,
+    )
+    const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    const reasoning = assistants.map(message => message.reasoning_content ?? message.reasoning).filter(Boolean)
+    expect(reasoning).toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
   })
 
   it('reaches minimax-code as unsigned thinking blocks, and stays text without a replay scope', () => {

@@ -202,6 +202,18 @@ function isLiveUserTurn(message: SeedMessage): boolean {
   return message.role === 'user' && (source === undefined || source.kind === 'user')
 }
 
+/**
+ * Whether an earlier message proves this is an existing conversation. A
+ * compaction checkpoint is not a live user turn, but it is exactly the
+ * evidence a resumed session has after its history was replaced.
+ */
+function carriesConversation(message: SeedMessage): boolean {
+  if (message.role === 'assistant' || message.role === 'tool') return true
+  if (message.role !== 'user') return false
+  const source = message.source as { kind?: string } | undefined
+  return source === undefined || source.kind === 'user' || source.kind === 'compact-checkpoint'
+}
+
 export const REASONING_SEED_INITIAL_EXCHANGES = 5
 
 export const REASONING_SEED_MESSAGE_STRIDE = 2
@@ -217,12 +229,14 @@ export function insertReasoningSeed<M extends SeedMessage>(
 ): readonly M[] {
   if (messages.some(isSeed)) return messages
   let index = 0
-  while (index < messages.length && messages[index]?.role === 'system') index += 1
+  while (index < messages.length && (messages[index]?.role === 'system' || messages[index]?.role === 'developer')) index += 1
   if (messages[index]?.role !== 'user') return messages
   const seed = buildReasoningSeedMessages(provider, model)
   if (seed.length === 0) return messages
   const lastLiveUser = messages.findLastIndex(isLiveUserTurn)
-  if (isContinuationOnly(messages[lastLiveUser]) && messages.slice(0, lastLiveUser).every(message => !isLiveUserTurn(message))) return messages
+  const continuation = isContinuationOnly(messages[lastLiveUser])
+  const continuationHasContext = continuation && messages.slice(0, lastLiveUser).some(carriesConversation)
+  if (continuation && !continuationHasContext) return messages
   const out: M[] = [...messages.slice(0, index)]
   const exchanges = REASONING_SEED_EXCHANGES.length
   let exchange = 0
@@ -251,7 +265,9 @@ export function insertReasoningSeed<M extends SeedMessage>(
     }
     const liveUser = isLiveUserTurn(message)
     if (liveUser || message.role === 'assistant') sinceSeed += 1
-    if (liveUser && !isContinuationOnly(message) && sinceSeed >= REASONING_SEED_MESSAGE_STRIDE) {
+    const atContinuation = isContinuationOnly(message)
+    const seedDue = sinceSeed >= REASONING_SEED_MESSAGE_STRIDE || (continuationHasContext && atContinuation)
+    if (liveUser && (!atContinuation || continuationHasContext) && seedDue) {
       insertNext()
       insertBoundary()
       sinceSeed = 0

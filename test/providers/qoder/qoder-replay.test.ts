@@ -72,6 +72,16 @@ describe('推理回放门', () => {
     expect(replay.skippedForeignReasoning).toBe(1)
   })
 
+  it('推理输出上限留下的仅思考消息，下一次请求仍能回放', () => {
+    const { body, replay } = build([
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      assistant(SAME_ORIGIN, [{ type: 'reasoning', text: '被上限截断的思考' }]),
+    ])
+    const wire = assistantWireMessage(body)
+    expect(JSON.stringify(wire)).toContain('被上限截断的思考')
+    expect(replay).toEqual({ skippedForeignReasoning: 0, skippedUnmarkedReasoning: 0, skippedEmptyReasoning: 0 })
+  })
+
   it('别的 provider 写的来源标记：不回放', () => {
     const { replay } = build([
       { role: 'user', content: [{ type: 'text', text: '继续' }] },
