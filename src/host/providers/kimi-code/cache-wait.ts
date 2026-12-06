@@ -32,6 +32,9 @@ const MAX_TRACKED_SESSIONS = 256
 const MAX_TRACKED_JOBS = 256
 /** Bound on remembered child-to-parent links, kept after a child settles so a reused child re-attaches. */
 const MAX_KNOWN_CHILDREN = 1024
+/** Persisted diagnostic rows stay bounded even when a host reports many ids. */
+const MAX_DIAGNOSTIC_IDS = 32
+const MAX_DIAGNOSTIC_ID_LENGTH = 128
 /**
  * Providers whose activity store can name a parent's line when its request header is gone
  * (e.g. after a host restart). Order breaks ties; kimi-code stays first for compatibility.
@@ -52,6 +55,8 @@ export interface CacheWaitEvent {
 
 export interface CacheWaitAgent {
   readonly id?: unknown
+  /** Live Agent state; only `running` proves that a local child still executes a turn. */
+  readonly status?: unknown
   steer?(message: unknown): void
 }
 
@@ -71,6 +76,23 @@ export interface CacheWaitAgents {
   get(id: unknown): CacheWaitAgent | undefined
 }
 
+/** Host-verified child rows. `unknown` rows cannot prove either state and never authorize a warmup. */
+export interface CacheWaitAuthoritativeChildren {
+  readonly active: readonly string[]
+  readonly inactive: readonly string[]
+  readonly unknown: readonly string[]
+  /** False when a catalog branch was unreadable, so absent tracked ids must be preserved. */
+  readonly complete: boolean
+}
+
+/** One authoritative read; an omitted source means that source could not be verified. */
+export interface CacheWaitAuthoritativeWork {
+  readonly children?: CacheWaitAuthoritativeChildren
+  readonly jobs?: readonly string[]
+}
+
+export type CacheWaitWorkReader = (sessionId: string) => Promise<CacheWaitAuthoritativeWork>
+
 export interface CacheWaitLogger {
   info?(message: string): void
   warn(message: string): void
@@ -87,6 +109,11 @@ export interface CacheWaitOptions {
   readonly onWorkSettled?: (sessionId: string) => void
   /** Handed the live controller, so an integrator can query pending work later. */
   readonly onController?: (controller: KimiCacheWaitController) => void
+  /**
+   * Host-authoritative pending-work read. A timer and a synthetic warmup are only
+   * allowed after this read still proves that delegated work is running.
+   */
+  readonly authoritativeWork?: CacheWaitWorkReader
   /** Provider-specific cache touch. True consumes the event; false falls back to steer. */
   readonly keepalive?: (sessionId: string, provider: string) => Promise<boolean>
   readonly now?: () => number
@@ -187,6 +214,9 @@ export function cacheWaitWarmupEnabled(env: Record<string, string | undefined> =
 interface WaitState {
   readonly children: Set<string>
   readonly jobs: Set<string>
+  /** Tracked ids the latest authoritative read could not classify. */
+  readonly unverifiedChildren: Set<string>
+  readonly unverifiedJobs: Set<string>
   waiting: boolean
   handled: boolean
   warmupUsed: boolean
@@ -194,6 +224,15 @@ interface WaitState {
   warmupFailed: boolean
   lastWarmupAt?: number
   timer?: unknown
+  /** Stable diagnostic id; the timer implementation's handle may not be serializable. */
+  timerId?: number
+  nextDecisionAt?: number
+  lastActiveAt?: number
+  provider?: string
+  /** Invalidates an authoritative read that was in flight while state changed. */
+  revision: number
+  authorityPending: boolean
+  lastSettledReason?: 'event' | 'reconciled'
   lastDecision?: 'cold' | 'warmup'
   /** The latest Session object seen for this parent; reconcile reads its live header. */
   session?: CacheWaitSession
@@ -202,13 +241,25 @@ interface WaitState {
 }
 
 export interface CacheWaitSnapshot {
+  readonly sessionId: string
   readonly waiting: boolean
   readonly childCount: number
   readonly jobCount: number
+  readonly children: readonly string[]
+  readonly jobs: readonly string[]
+  readonly unverifiedChildCount: number
+  readonly unverifiedJobCount: number
   readonly handled: boolean
   readonly warmupUsed: boolean
   readonly warmupCount: number
   readonly scheduled: boolean
+  readonly authorityPending: boolean
+  readonly revision: number
+  readonly provider?: string
+  readonly lastActiveAt?: number
+  readonly nextDecisionAt?: number
+  readonly timerId?: number
+  readonly lastSettledReason?: 'event' | 'reconciled'
   readonly lastDecision?: 'cold' | 'warmup'
 }
 
@@ -220,6 +271,10 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
+}
+
+function diagnosticIds(ids: ReadonlySet<string>): string[] {
+  return [...ids].slice(0, MAX_DIAGNOSTIC_IDS).map(id => id.slice(0, MAX_DIAGNOSTIC_ID_LENGTH))
 }
 
 function defaultTimer(): CacheWaitTimer {
@@ -272,6 +327,8 @@ export class KimiCacheWaitController {
   private readonly logger?: CacheWaitLogger
   private readonly decisionMs?: number
   private readonly minWarmupTokens: number
+  private readonly authoritativeWork?: CacheWaitWorkReader
+  private nextTimerId = 0
   private disposed = false
 
   constructor(private readonly options: CacheWaitOptions = {}) {
@@ -287,6 +344,7 @@ export class KimiCacheWaitController {
     this.logger = options.logger
     this.decisionMs = options.decisionMs
     this.minWarmupTokens = options.minWarmupTokens ?? DEFAULT_MIN_WARMUP_TOKENS
+    this.authoritativeWork = options.authoritativeWork
   }
 
   /** Observe one durable Session event. */
@@ -306,18 +364,9 @@ export class KimiCacheWaitController {
         if (childId === undefined || childId === session.id) return
         const state = this.stateFor(session.id)
         state.session = session
-        const newChild = !state.children.has(childId)
-        state.children.add(childId)
-        this.parentByChild.set(childId, session.id)
-        this.rememberParent(childId, session.id)
-        if (newChild) {
-          state.warmupUsed = false
-          state.warmupCount = 0
-          state.warmupFailed = false
-          state.lastWarmupAt = undefined
-          state.handled = false
-        }
-        this.reconcile(session, state)
+        this.bump(state)
+        this.trackChild(state, session.id, childId)
+        this.requestReconcile(session, state)
         return
       }
       if (type === 'subagent/end') {
@@ -336,14 +385,9 @@ export class KimiCacheWaitController {
         const state = this.stateFor(session.id)
         state.session = session
         if (state.jobs.has(jobId) || state.jobs.size >= MAX_TRACKED_JOBS) return
-        state.jobs.add(jobId)
-        // New delegated work: re-arm this batch exactly like a newly catalogued child.
-        state.warmupUsed = false
-        state.warmupCount = 0
-        state.warmupFailed = false
-        state.lastWarmupAt = undefined
-        state.handled = false
-        this.reconcile(session, state)
+        this.bump(state)
+        this.trackJob(state, jobId)
+        this.requestReconcile(session, state)
         return
       }
       if (type === 'job/settled') {
@@ -355,6 +399,7 @@ export class KimiCacheWaitController {
       state.session = session
       if (type === 'turn/start' || type === 'turn/end') state.turnSeen = true
       if (type === 'turn/start') {
+        this.bump(state)
         state.waiting = false
         this.clearTimer(state)
         return
@@ -365,7 +410,8 @@ export class KimiCacheWaitController {
         // subagent, or any background job on a line that opted in, remains active.
         state.waiting = true
         state.handled = false
-        this.reconcile(session, state)
+        this.bump(state)
+        this.requestReconcile(session, state)
       }
     } catch (error) {
       this.logger?.warn(`kimi-cache-wait: ignored an invalid event: ${error instanceof Error ? error.message : String(error)}`)
@@ -396,13 +442,25 @@ export class KimiCacheWaitController {
   snapshot(sessionId: string): CacheWaitSnapshot {
     const state = this.states.get(sessionId)
     return {
+      sessionId,
       waiting: state?.waiting ?? false,
       childCount: state?.children.size ?? 0,
       jobCount: state?.jobs.size ?? 0,
+      children: [...state?.children ?? []],
+      jobs: [...state?.jobs ?? []],
+      unverifiedChildCount: state?.unverifiedChildren.size ?? 0,
+      unverifiedJobCount: state?.unverifiedJobs.size ?? 0,
       handled: state?.handled ?? false,
       warmupUsed: state?.warmupUsed ?? false,
       warmupCount: state?.warmupCount ?? 0,
       scheduled: state?.timer !== undefined,
+      authorityPending: state?.authorityPending ?? false,
+      revision: state?.revision ?? 0,
+      ...(state?.provider === undefined ? {} : { provider: state.provider }),
+      ...(state?.lastActiveAt === undefined ? {} : { lastActiveAt: state.lastActiveAt }),
+      ...(state?.nextDecisionAt === undefined ? {} : { nextDecisionAt: state.nextDecisionAt }),
+      ...(state?.timerId === undefined ? {} : { timerId: state.timerId }),
+      ...(state?.lastSettledReason === undefined ? {} : { lastSettledReason: state.lastSettledReason }),
       ...(state?.lastDecision === undefined ? {} : { lastDecision: state.lastDecision }),
     }
   }
@@ -427,11 +485,15 @@ export class KimiCacheWaitController {
     const state: WaitState = {
       children: new Set(),
       jobs: new Set(),
+      unverifiedChildren: new Set(),
+      unverifiedJobs: new Set(),
       waiting: false,
       handled: false,
       warmupUsed: false,
       warmupCount: 0,
       warmupFailed: false,
+      revision: 0,
+      authorityPending: false,
     }
     this.states.set(sessionId, state)
     if (this.states.size > MAX_TRACKED_SESSIONS) {
@@ -479,16 +541,10 @@ export class KimiCacheWaitController {
     if (parentId === undefined || parentId === childId) return
     const state = this.stateFor(parentId)
     if (state.turnSeen !== true) state.waiting = true
+    this.bump(state)
     this.rememberParent(childId, parentId)
-    if (state.children.has(childId)) return
-    state.children.add(childId)
-    this.parentByChild.set(childId, parentId)
-    state.warmupUsed = false
-    state.warmupCount = 0
-    state.warmupFailed = false
-    state.lastWarmupAt = undefined
-    state.handled = false
-    this.reconcile(state.session ?? { id: parentId }, state)
+    this.trackChild(state, parentId, childId)
+    this.requestReconcile(state.session ?? { id: parentId }, state)
   }
 
   private dropState(sessionId: string): void {
@@ -499,34 +555,92 @@ export class KimiCacheWaitController {
     this.states.delete(sessionId)
   }
 
+  private bump(state: WaitState): void {
+    state.revision += 1
+    state.authorityPending = false
+  }
+
+  private resetBatch(state: WaitState): void {
+    state.warmupUsed = false
+    state.warmupCount = 0
+    state.warmupFailed = false
+    state.lastWarmupAt = undefined
+    state.handled = false
+  }
+
+  private trackChild(state: WaitState, parentId: string, childId: string): void {
+    const isNew = !state.children.has(childId)
+    state.children.add(childId)
+    state.unverifiedChildren.delete(childId)
+    this.parentByChild.set(childId, parentId)
+    this.rememberParent(childId, parentId)
+    if (isNew) this.resetBatch(state)
+  }
+
+  private trackJob(state: WaitState, jobId: string): void {
+    const isNew = !state.jobs.has(jobId)
+    state.jobs.add(jobId)
+    state.unverifiedJobs.delete(jobId)
+    if (isNew) this.resetBatch(state)
+  }
+
+  private untrackChild(state: WaitState, parentId: string, childId: string): void {
+    state.children.delete(childId)
+    state.unverifiedChildren.delete(childId)
+    if (this.parentByChild.get(childId) === parentId) this.parentByChild.delete(childId)
+  }
+
+  private untrackJob(state: WaitState, jobId: string): void {
+    state.jobs.delete(jobId)
+    state.unverifiedJobs.delete(jobId)
+  }
+
   private removeChild(childId: string | undefined): void {
     if (childId === undefined) return
-    const parent = this.parentByChild.get(childId)
-    if (parent === undefined) return
     this.parentByChild.delete(childId)
-    const state = this.states.get(parent)
-    if (state === undefined) return
-    // Announced only on the real >0 -> 0 transition: a repeated settle notice for
-    // an id that is already gone must not look like a fresh batch finishing.
-    const hadWork = state.children.size + state.jobs.size > 0
-    state.children.delete(childId)
-    if (hadWork && state.children.size === 0 && state.jobs.size === 0) {
-      this.clearTimer(state)
-      this.notifyWorkSettled(parent)
+    // A settle is authoritative even when its reverse index was lost: search every
+    // state, and always clear a timer left on an already-empty state.
+    for (const [sessionId, state] of this.states) {
+      const hadWork = state.children.size + state.jobs.size > 0
+      const authorityPending = state.authorityPending
+      const removed = state.children.delete(childId)
+      state.unverifiedChildren.delete(childId)
+      if (removed) this.bump(state)
+      this.drainIfIdle(state, sessionId, hadWork && removed, 'event')
+      if (removed && authorityPending && state.waiting && (state.children.size > 0 || state.jobs.size > 0)) {
+        this.requestReconcile(state.session ?? { id: sessionId }, state)
+      }
     }
   }
 
-  /** Forget a settled background job; an unknown id or session is simply ignored. */
-  private removeJob(sessionId: string, jobId: string | undefined): void {
+  /** Forget a settled background job, wherever its owner state currently lives. */
+  private removeJob(_sessionId: string, jobId: string | undefined): void {
     if (jobId === undefined) return
-    const state = this.states.get(sessionId)
-    if (state === undefined) return
-    const hadWork = state.children.size + state.jobs.size > 0
-    state.jobs.delete(jobId)
-    if (hadWork && state.jobs.size === 0 && state.children.size === 0) {
-      this.clearTimer(state)
-      this.notifyWorkSettled(sessionId)
+    for (const [sessionId, state] of this.states) {
+      const hadWork = state.children.size + state.jobs.size > 0
+      const authorityPending = state.authorityPending
+      const removed = state.jobs.delete(jobId)
+      state.unverifiedJobs.delete(jobId)
+      if (removed) this.bump(state)
+      this.drainIfIdle(state, sessionId, hadWork && removed, 'event')
+      if (removed && authorityPending && state.waiting && (state.children.size > 0 || state.jobs.size > 0)) {
+        this.requestReconcile(state.session ?? { id: sessionId }, state)
+      }
     }
+  }
+
+  private drainIfIdle(
+    state: WaitState,
+    sessionId: string,
+    transitioned: boolean,
+    reason: 'event' | 'reconciled',
+  ): void {
+    if (state.children.size > 0 || state.jobs.size > 0) return
+    this.clearTimer(state)
+    if (!transitioned) return
+    state.lastSettledReason = reason
+    this.diagnostic('cancelled', sessionId, state)
+    this.notifyWorkSettled(sessionId)
   }
 
   /** Tell the integrator this session's delegation batch just drained. */
@@ -541,9 +655,147 @@ export class KimiCacheWaitController {
   }
 
   private clearTimer(state: WaitState): void {
-    if (state.timer === undefined) return
-    this.timer.clear(state.timer)
+    if (state.timer !== undefined) this.timer.clear(state.timer)
     state.timer = undefined
+    state.timerId = undefined
+    state.nextDecisionAt = undefined
+  }
+
+  private hasPolicyVerifiedWork(session: CacheWaitSession, state: WaitState): boolean {
+    const provider = this.providerForSession(session)
+    if (provider === undefined) return false
+    const cachePolicy = promptCachePolicyOf(provider, this.options.overrides?.[provider] ?? this.options.overrides?.[promptCachePolicyKey(provider)])
+    if (!cachePolicy.waitWarmup || cachePolicy.ttlMs === undefined) return false
+    const childCount = state.children.size - state.unverifiedChildren.size
+    const jobCount = cachePolicy.waitJobs === true ? state.jobs.size - state.unverifiedJobs.size : 0
+    return childCount > 0 || jobCount > 0
+  }
+
+  private isCurrent(sessionId: string, state: WaitState, revision: number): boolean {
+    return !this.disposed
+      && this.states.get(sessionId) === state
+      && state.revision === revision
+      && state.waiting
+  }
+
+  private requestReconcile(session: CacheWaitSession, state: WaitState): void {
+    this.requestAuthoritative(session, state, false)
+  }
+
+  /** Re-check the host before falling back from a provider cache touch to a steer. */
+  private requestWarmup(session: CacheWaitSession, state: WaitState): void {
+    this.requestAuthoritative(session, state, true)
+  }
+
+  private requestAuthoritative(session: CacheWaitSession, state: WaitState, queueWarmup: boolean): void {
+    this.clearTimer(state)
+    if (this.disposed || !state.waiting) return
+    if (!queueWarmup && state.handled) return
+    if (state.children.size === 0 && state.jobs.size === 0) return
+    const read = this.authoritativeWork
+    if (read === undefined) {
+      if (queueWarmup) this.queueWarmup(session, state)
+      else this.reconcile(session, state)
+      return
+    }
+    const revision = state.revision
+    state.authorityPending = true
+    let pending: Promise<CacheWaitAuthoritativeWork>
+    try {
+      pending = read(session.id)
+    } catch (error) {
+      this.authorityUnavailable(session.id, state, revision, error)
+      return
+    }
+    void Promise.resolve(pending).then(work => {
+      if (!this.isCurrent(session.id, state, revision)) return
+      state.authorityPending = false
+      this.applyAuthoritativeWork(session.id, state, work)
+      if (state.children.size === 0 && state.jobs.size === 0) return
+      if (!this.hasPolicyVerifiedWork(session, state)) {
+        this.diagnostic('unverified', session.id, state)
+        return
+      }
+      if (queueWarmup) this.queueWarmup(session, state)
+      else this.reconcile(session, state)
+    }).catch(error => this.authorityUnavailable(session.id, state, revision, error))
+  }
+
+  private authorityUnavailable(sessionId: string, state: WaitState, revision: number, error: unknown): void {
+    if (!this.isCurrent(sessionId, state, revision)) return
+    state.authorityPending = false
+    for (const childId of state.children) state.unverifiedChildren.add(childId)
+    for (const jobId of state.jobs) state.unverifiedJobs.add(jobId)
+    this.diagnostic('authority-unavailable', sessionId, state)
+    // The error text may contain host paths or service payloads; keep only its type.
+    this.logger?.warn(`kimi-cache-wait: authoritative pending-work read failed (${error instanceof Error ? error.name : typeof error}); no keepalive scheduled`)
+  }
+
+  private applyAuthoritativeWork(
+    sessionId: string,
+    state: WaitState,
+    work: CacheWaitAuthoritativeWork,
+  ): void {
+    const hadWork = state.children.size + state.jobs.size > 0
+    const children = work.children
+    if (children === undefined) {
+      for (const childId of state.children) state.unverifiedChildren.add(childId)
+    } else {
+      const seen = new Set<string>()
+      for (const childId of children.active) {
+        seen.add(childId)
+        this.trackChild(state, sessionId, childId)
+      }
+      for (const childId of children.inactive) {
+        seen.add(childId)
+        this.untrackChild(state, sessionId, childId)
+      }
+      for (const childId of children.unknown) {
+        seen.add(childId)
+        this.trackChild(state, sessionId, childId)
+        state.unverifiedChildren.add(childId)
+      }
+      for (const childId of [...state.children]) {
+        if (seen.has(childId)) continue
+        if (children.complete) this.untrackChild(state, sessionId, childId)
+        else state.unverifiedChildren.add(childId)
+      }
+    }
+
+    const jobs = work.jobs
+    if (jobs === undefined) {
+      for (const jobId of state.jobs) state.unverifiedJobs.add(jobId)
+    } else {
+      const active = new Set(jobs.slice(0, MAX_TRACKED_JOBS))
+      for (const jobId of [...state.jobs]) if (!active.has(jobId)) this.untrackJob(state, jobId)
+      for (const jobId of active) this.trackJob(state, jobId)
+      state.unverifiedJobs.clear()
+    }
+    this.drainIfIdle(state, sessionId, hadWork, 'reconciled')
+  }
+
+  private diagnostic(action: string, sessionId: string, state: WaitState): void {
+    const info = this.logger?.info
+    if (info === undefined) return
+    try {
+      info(`kimi-cache-wait: ${JSON.stringify({
+        action,
+        sessionId,
+        provider: state.provider ?? null,
+        childCount: state.children.size,
+        jobCount: state.jobs.size,
+        children: diagnosticIds(state.children),
+        jobs: diagnosticIds(state.jobs),
+        unverifiedChildren: diagnosticIds(state.unverifiedChildren),
+        unverifiedJobs: diagnosticIds(state.unverifiedJobs),
+        lastActiveAt: state.lastActiveAt ?? null,
+        nextDecisionAt: state.nextDecisionAt ?? null,
+        timerId: state.timerId ?? null,
+        revision: state.revision,
+      })}`)
+    } catch {
+      // Diagnostics must never affect scheduling or delivery.
+    }
   }
 
   private providerForSession(session: CacheWaitSession): string | undefined {
@@ -586,13 +838,15 @@ export class KimiCacheWaitController {
     if (state.children.size === 0 && state.jobs.size === 0) return
     const provider = this.providerForSession(session)
     if (provider === undefined) return
+    state.provider = provider
     // Deployment overrides are keyed by the line id its adapter reads (e.g. claude), while
     // the session carries the route id (claude-subscription): honour both spellings.
     const cachePolicy = promptCachePolicyOf(provider, this.options.overrides?.[provider] ?? this.options.overrides?.[promptCachePolicyKey(provider)])
     if (!cachePolicy.waitWarmup || cachePolicy.ttlMs === undefined) return
     // Background jobs count as delegated work only on a line that opted in.
-    const jobCount = cachePolicy.waitJobs === true ? state.jobs.size : 0
-    if (state.children.size === 0 && jobCount === 0) return
+    const childCount = state.children.size - state.unverifiedChildren.size
+    const jobCount = cachePolicy.waitJobs === true ? state.jobs.size - state.unverifiedJobs.size : 0
+    if (childCount === 0 && jobCount === 0) return
     const activity = this.activity(session.id, provider)
     // Tier gating: a session whose last request wrote another cache lifetime is not on
     // this policy's tier. The timer was already cleared above, so nothing stays armed.
@@ -603,6 +857,7 @@ export class KimiCacheWaitController {
       state.lastWarmupAt ?? -Infinity,
     )
     if (!Number.isFinite(effectiveLastActiveAt)) return
+    state.lastActiveAt = effectiveLastActiveAt
     const now = this.now()
     const computedDecisionMs = cacheWaitDecisionMs(cachePolicy.ttlMs)
     if (computedDecisionMs === undefined) {
@@ -616,7 +871,7 @@ export class KimiCacheWaitController {
     const decisionMs = this.decisionMs ?? computedDecisionMs
     const action = evaluateCacheWait({
       waiting: state.waiting,
-      hasChildren: state.children.size > 0 || jobCount > 0,
+      hasChildren: childCount > 0 || jobCount > 0,
       now,
       lastActiveAt: effectiveLastActiveAt,
       totalTokens: activity?.totalTokens,
@@ -628,10 +883,19 @@ export class KimiCacheWaitController {
     })
     if (action.kind === 'none') return
     if (action.kind === 'schedule') {
+      const timerId = ++this.nextTimerId
+      state.timerId = timerId
+      state.nextDecisionAt = now + action.delayMs
       state.timer = this.timer.set(() => {
+        if (state.timerId !== timerId) return
         state.timer = undefined
-        this.reconcile(session, state)
+        state.timerId = undefined
+        state.nextDecisionAt = undefined
+        // The deadline is another authoritative boundary: work may have ended
+        // without an observed settle event since this timer was armed.
+        this.requestReconcile(session, state)
       }, action.delayMs)
+      this.diagnostic('schedule', session.id, state)
       return
     }
     state.handled = true
@@ -641,22 +905,23 @@ export class KimiCacheWaitController {
     state.warmupUsed = true
     const keepalive = this.options.keepalive
     if (keepalive !== undefined && promptCachePolicyKey(provider) === 'claude') {
+      const revision = state.revision
       void keepalive(session.id, provider).then(handled => {
-        if (this.disposed || !state.waiting || (state.children.size === 0 && state.jobs.size === 0)) return
+        if (!this.isCurrent(session.id, state, revision)) return
         if (handled) {
           state.lastWarmupAt = this.now()
           state.warmupCount += 1
           state.handled = false
           this.logger?.info?.(`kimi-cache-wait: cache touch succeeded for session ${session.id}`)
           // A direct provider touch creates no Session turn/end event to re-arm us.
-          this.reconcile(session, state)
+          this.requestReconcile(session, state)
           return
         }
-        this.queueWarmup(session, state)
+        this.requestWarmup(session, state)
       }).catch(error => {
-        if (this.disposed || !state.waiting || (state.children.size === 0 && state.jobs.size === 0)) return
+        if (!this.isCurrent(session.id, state, revision)) return
         this.logger?.warn(`kimi-cache-wait: cache touch failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
-        this.queueWarmup(session, state)
+        this.requestWarmup(session, state)
       })
       return
     }
@@ -665,6 +930,7 @@ export class KimiCacheWaitController {
 
   private queueWarmup(session: CacheWaitSession, state: WaitState): void {
     state.lastWarmupAt = this.now()
+    this.diagnostic('warmup', session.id, state)
     try {
       const agent = this.agents?.get(session.id)
       if (agent?.steer === undefined) throw new Error('the parent Agent is not available for warmup')
@@ -675,6 +941,7 @@ export class KimiCacheWaitController {
       // A failed steer is terminal for this delegation batch; the next real
       // turn performs the ordinary cold recovery instead of spinning here.
       state.warmupFailed = true
+      this.diagnostic('warmup-failed', session.id, state)
       this.logger?.warn(`kimi-cache-wait: warmup skipped for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
@@ -684,7 +951,108 @@ export interface KimiCacheWaitContext {
   on?(event: string, listener: (first: any, second?: any) => void): unknown
   get?(name: string): unknown
   readonly agents?: CacheWaitAgents
+  readonly jobs?: unknown
+  readonly subagents?: unknown
   readonly logger?: CacheWaitLogger
+}
+
+function hostService(ctx: KimiCacheWaitContext, name: string): unknown {
+  try {
+    return ctx.get?.(name) ?? (ctx as unknown as Record<string, unknown>)[name]
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Build the optional host-authoritative pending-work reader from the services
+ * every supported DSH generation exposes. Missing or failing sources stay
+ * `undefined`, which the controller treats as unverified rather than empty.
+ */
+export function createCacheWaitWorkReader(ctx: KimiCacheWaitContext): CacheWaitWorkReader | undefined {
+  const jobs = record(hostService(ctx, 'jobs'))
+  const subagents = record(hostService(ctx, 'subagents'))
+  const listJobs = jobs?.list
+  const listDescendants = subagents?.listDescendants
+  if (typeof listJobs !== 'function' && typeof listDescendants !== 'function') return undefined
+  const agents = agentRegistry(ctx)
+
+  return async (sessionId: string): Promise<CacheWaitAuthoritativeWork> => {
+    const work: { children?: CacheWaitAuthoritativeChildren; jobs?: readonly string[] } = {}
+
+    if (typeof listDescendants === 'function') {
+      try {
+        const rows = await (listDescendants as (rootSessionId: string) => Promise<unknown>).call(subagents, sessionId)
+        if (!Array.isArray(rows)) throw new Error('subagent listing was not an array')
+        const active: string[] = []
+        const inactive: string[] = []
+        const unknown: string[] = []
+        let complete = true
+        for (const value of rows) {
+          const row = record(value)
+          const id = text(row?.id)
+          if (id === undefined) {
+            complete = false
+            continue
+          }
+          const kind = text(row?.kind)
+          const mode = text(row?.mode)
+          if (kind === 'diagnostic') {
+            complete = false
+            unknown.push(id)
+            continue
+          }
+          if (kind !== 'child' || mode === 'external') {
+            if (kind !== 'child') complete = false
+            unknown.push(id)
+            continue
+          }
+          if (agents === undefined) {
+            unknown.push(id)
+            continue
+          }
+          let status: string | undefined
+          try {
+            const agent = agents.get(id)
+            status = agent === undefined ? 'idle' : text(agent.status)
+          } catch {
+            status = undefined
+          }
+          if (status === 'running') active.push(id)
+          else if (status === 'idle') inactive.push(id)
+          else unknown.push(id)
+        }
+        work.children = { active, inactive, unknown, complete }
+      } catch {
+        // An unreadable catalog is unknown evidence, never proof that work ended.
+      }
+    }
+
+    if (typeof listJobs === 'function') {
+      try {
+        const views = (listJobs as (caller?: string) => unknown).call(jobs, sessionId)
+        if (!Array.isArray(views)) throw new Error('job listing was not an array')
+        const active = new Set<string>()
+        let valid = true
+        for (const value of views) {
+          const view = record(value)
+          const id = text(view?.id)
+          if (id === undefined) {
+            valid = false
+            break
+          }
+          if (text(view?.owner) !== sessionId) continue
+          const status = text(view?.status)
+          if (status === 'running' || status === 'stopping') active.add(id)
+        }
+        if (valid) work.jobs = [...active]
+      } catch {
+        // Keep the event-tracked job set, but do not treat it as verified.
+      }
+    }
+
+    return work
+  }
 }
 
 /** Install the host listener. Older hosts without the event bus remain inert. */
@@ -694,7 +1062,18 @@ export function installKimiCacheWait(
 ): (() => void) | undefined {
   if (typeof ctx.on !== 'function') return undefined
   const agents = options.agents ?? agentRegistry(ctx)
-  const controller = new KimiCacheWaitController({ ...options, agents })
+  const logger = options.logger ?? ctx.logger
+  // Production never falls back to event-only proof: without a host reader,
+  // tracked ids stay unverified and therefore cannot authorize a real request.
+  const authoritativeWork = options.authoritativeWork
+    ?? createCacheWaitWorkReader(ctx)
+    ?? (async (): Promise<CacheWaitAuthoritativeWork> => ({}))
+  const controller = new KimiCacheWaitController({
+    ...options,
+    agents,
+    ...(logger === undefined ? {} : { logger }),
+    ...(authoritativeWork === undefined ? {} : { authoritativeWork }),
+  })
   try {
     options.onController?.(controller)
   } catch {
