@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createToolResultMessage, createUserMessage, type ContentBlock, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { toToolCallId as ToolCallId } from '../../../src/host/common/brand-compat.ts'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
 import { PLUGIN_MESSAGE_SOURCE_KIND, normalizeGenerateOptions } from '../../../src/host/common/llm-compat.ts'
@@ -9,8 +9,10 @@ import {
   assertStreamComplete,
   buildChatRequest,
   closeStream,
+  createMessagesStreamState,
   createStreamState,
   offloadOldestRequestImages,
+  processMessagesStreamLine,
   processStreamLine,
   resolveRequestImages,
   stripMetaSchema,
@@ -378,5 +380,119 @@ describe('WorkBuddy stream decoding', () => {
     expect(processStreamLine(': keep-alive comment', state)).toEqual([])
     expect(processStreamLine('data: {not json', state)).toEqual([])
     expect(processStreamLine('', state)).toEqual([])
+  })
+})
+
+/**
+ * The host's own view of one stream: it assembles the chunks into blocks and answers
+ * each tool call with a result carrying that call's id. A session keeps such a result
+ * only when the id is a non-empty string equal to the result's tool source, so every
+ * case below ends on that assertion rather than on the emitted chunks alone.
+ */
+function assemble(chunks: readonly StreamChunk[]): readonly ContentBlock[] {
+  const assembler = new BlockAssembler()
+  for (const chunk of chunks) assembler.push(chunk)
+  return assembler.blocks()
+}
+
+function expectPersistableResult(block: ContentBlock | undefined, callId: string): void {
+  if (block?.type !== 'tool-call') throw new Error('expected a tool-call block')
+  const result = createToolResultMessage({ callId: block.id, content: [{ type: 'text', text: 'ok' }], isError: false })
+  expect(result.toolCallId).toBe(callId)
+  expect(result.source).toEqual({ kind: 'tool', callId })
+}
+
+describe('WorkBuddy tool call ids', () => {
+  const frame = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }], ...extra })}`
+  const finish = frame({}, { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })
+
+  it('announces a call whose id arrives late once, under the id the wire supplied', () => {
+    const state = createStreamState()
+    const held = [
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: '', function: { name: 'read_file', arguments: '' } }] }), state),
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, function: { arguments: '{"path"' } }] }), state),
+    ]
+    // Nothing reaches the host under an id that can still change.
+    expect(held).toEqual([])
+    const out = [
+      ...held,
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: 'call_real', function: { arguments: ':"a"}' } }] }), state),
+      ...processStreamLine(finish, state),
+    ]
+    const blocks = assemble(out)
+    expect(blocks).toEqual([{ type: 'tool-call', id: 'call_real', name: 'read_file', arguments: '{"path":"a"}' }])
+    expectPersistableResult(blocks[0], 'call_real')
+  })
+
+  it('gives a call the wire never identifies an id of its own', () => {
+    const state = createStreamState()
+    const out = [
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: '', function: { name: 'list_files', arguments: '{}' } }] }), state),
+      ...processStreamLine('data: [DONE]', state),
+    ]
+    const blocks = assemble(out)
+    expect(blocks).toEqual([{ type: 'tool-call', id: 'call_0', name: 'list_files', arguments: '{}' }])
+    expectPersistableResult(blocks[0], 'call_0')
+  })
+
+  it('keeps a generated id clear of an id the wire gave another call', () => {
+    const state = createStreamState()
+    const out = [
+      ...processStreamLine(frame({ tool_calls: [
+        { index: 0, id: 'call_1', function: { name: 'progress_update', arguments: '{"title":"x"}' } },
+        { index: 1, id: '', function: { name: 'code_run', arguments: '{"code":"1"}' } },
+      ] }), state),
+      ...processStreamLine('data: [DONE]', state),
+    ]
+    const blocks = assemble(out)
+    expect(blocks).toEqual([
+      { type: 'tool-call', id: 'call_1', name: 'progress_update', arguments: '{"title":"x"}' },
+      { type: 'tool-call', id: 'call_1_2', name: 'code_run', arguments: '{"code":"1"}' },
+    ])
+    expectPersistableResult(blocks[0], 'call_1')
+    expectPersistableResult(blocks[1], 'call_1_2')
+  })
+
+  it('keeps the real id when later frames repeat an empty one', () => {
+    const state = createStreamState()
+    const out = [
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: 'call_a', function: { name: 'read_file', arguments: '' } }] }), state),
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: '', function: { arguments: '{"path"' } }] }), state),
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: '', function: { arguments: ':"a"}' } }] }), state),
+      ...processStreamLine(finish, state),
+    ]
+    const blocks = assemble(out)
+    expect(blocks).toEqual([{ type: 'tool-call', id: 'call_a', name: 'read_file', arguments: '{"path":"a"}' }])
+    expectPersistableResult(blocks[0], 'call_a')
+  })
+
+  it('splits a second call whose real id is spelled like the generated one', () => {
+    const state = createStreamState()
+    const out = [
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: 'call_0', function: { name: 'progress_update', arguments: '{"title":"x"}' } }] }), state),
+      ...processStreamLine(frame({ tool_calls: [{ index: 0, id: 'call_1', function: { name: 'code_run', arguments: '{"code":"1"}' } }] }), state),
+      ...processStreamLine('data: [DONE]', state),
+    ]
+    const blocks = assemble(out)
+    expect(blocks).toEqual([
+      { type: 'tool-call', id: 'call_0', name: 'progress_update', arguments: '{"title":"x"}' },
+      { type: 'tool-call', id: 'call_1', name: 'code_run', arguments: '{"code":"1"}' },
+    ])
+    expectPersistableResult(blocks[0], 'call_0')
+    expectPersistableResult(blocks[1], 'call_1')
+  })
+
+  it('names a Messages tool call the wire leaves unidentified', () => {
+    const state = createMessagesStreamState()
+    const event = (payload: Record<string, unknown>) => `data: ${JSON.stringify(payload)}`
+    const out = [
+      ...processMessagesStreamLine(event({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: '', name: 'read_file', input: {} } }), state),
+      ...processMessagesStreamLine(event({ type: 'content_block_stop', index: 0 }), state),
+      ...processMessagesStreamLine(event({ type: 'message_stop' }), state),
+    ]
+    const blocks = assemble(out)
+    expect(blocks).toEqual([{ type: 'tool-call', id: 'toolu_0', name: 'read_file', arguments: '{}' }])
+    expectPersistableResult(blocks[0], 'toolu_0')
   })
 })

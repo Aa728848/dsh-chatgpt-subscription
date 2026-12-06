@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **[workbuddy] 工具调用编号不再为空**：chat 流的 `applyToolDelta` 改为等上游给出非空 `id` 后才发 `block-start`，用显式 `idSettled` 区分本地占位符与上游 id，空 `id` 既不覆盖真实 id 也不触发并行调用切分，本地生成的 id 会避开本条流里已出现的 id；Messages 流的 `tool_use` 空 id 同样落到占位符。宿主用同一个 `block.id` 写 `tool/call` 与 `tool/result`，空 id 会被会话格式 v4 拒绝（`requires toolCallId matching its tool source`）。
 - **[kimi-code / 缓存投影] OBS 复合程序结果改为成员清单**：`[OBS]` + `util.inspect` 的 `code_run` 结果现在只给顶层成员名、类型、字符数与短头，完整正文继续存入 `ref://`；仅在 spill 全文成功恢复或明确导航任务时启用；单成员、明确编辑/审查/审计/核对/验证、spill 不可恢复时保持原文。
 
 ## 1.13.0 - 2026-12-05

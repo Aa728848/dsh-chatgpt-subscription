@@ -54,6 +54,12 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+/** The tool call id one wire frame carries; an empty string is no id at all. */
+function wireToolCallId(value: unknown): string | undefined {
+  const id = asString(value)
+  return id === undefined || id === '' ? undefined : id
+}
+
 function safeJsonParse(text: string): unknown {
   try {
     return JSON.parse(text) as unknown
@@ -503,6 +509,8 @@ export function buildChatRequest(
 interface PendingToolCall {
   blockIndex: number
   id: string
+  /** Whether `id` came from the wire; a generated placeholder is replaced by the first real id. */
+  idSettled: boolean
   name: string
   arguments: string
   started: boolean
@@ -665,9 +673,50 @@ function closeCurrent(state: WorkBuddyStreamState): StreamChunk[] {
   return [{ type: 'block-end', index, block }]
 }
 
+/**
+ * Announce one tool call, with everything buffered so far, under the id it keeps.
+ *
+ * The host answers a call with a result carrying the same id, and its live view keys
+ * one tool card per id, so the id on this first delta is the call's final one.
+ */
+function startToolCall(call: PendingToolCall): StreamChunk[] {
+  if (call.started) return []
+  call.started = true
+  return [
+    { type: 'block-start', index: call.blockIndex, blockType: 'tool-call' },
+    {
+      type: 'tool-call-delta',
+      index: call.blockIndex,
+      id: toToolCallId(call.id),
+      ...(call.name === '' ? {} : { name: call.name }),
+      argumentsDelta: call.arguments,
+    },
+  ]
+}
+
+/**
+ * The id a call the wire never identified is announced under: its wire index, kept
+ * clear of every id this stream already carries so two calls never answer as one.
+ */
+function generatedToolCallId(state: WorkBuddyStreamState, wireIndex: number, own: PendingToolCall): string {
+  const taken = new Set<string>()
+  for (const [index, block] of state.blocks.entries()) {
+    if (index !== own.blockIndex && block.type === 'tool-call') taken.add(String(block.id))
+  }
+  for (const call of state.toolCalls.values()) {
+    if (call !== own && call.idSettled) taken.add(call.id)
+  }
+  let id = `call_${wireIndex}`
+  for (let suffix = 2; taken.has(id); suffix += 1) id = `call_${wireIndex}_${suffix}`
+  return id
+}
+
 function closeToolCalls(state: WorkBuddyStreamState): StreamChunk[] {
   const out: StreamChunk[] = []
   for (const [wireIndex, call] of [...state.toolCalls.entries()].sort((a, b) => a[0] - b[0])) {
+    // A call the wire never identified is announced here, under an id of its own.
+    if (!call.idSettled) call.id = generatedToolCallId(state, wireIndex, call)
+    out.push(...startToolCall(call))
     const block: OutboundContentBlock = {
       type: 'tool-call',
       id: toToolCallId(call.id),
@@ -784,13 +833,13 @@ function applyToolDelta(entry: Record<string, unknown>, state: WorkBuddyStreamSt
   const out: StreamChunk[] = []
 
   let call = state.toolCalls.get(wireIndex)
-  const incomingId = asString(entry.id)
+  const incomingId = wireToolCallId(entry.id)
   // A gateway that omits `index` (or repeats `0`) while streaming a second parallel call would otherwise
   // fold two calls into one block: the later id and name would overwrite the earlier ones and both
-  // argument fragments would concatenate into `{...}{...}`, which is not JSON. A different non-empty id
-  // behind an already settled id IS a new call, so the superseded one is closed here and the new one
-  // opens its own block.
-  if (call !== undefined && incomingId !== undefined && call.id !== `call_${wireIndex}` && incomingId !== call.id) {
+  // argument fragments would concatenate into `{...}{...}`, which is not JSON. A different id behind an
+  // id the wire already settled IS a new call, so the superseded one is closed here and the new one
+  // opens its own block. A frame without an id says nothing about which call it belongs to.
+  if (call !== undefined && incomingId !== undefined && call.idSettled && incomingId !== call.id) {
     const closedBlock: OutboundContentBlock = {
       type: 'tool-call',
       id: toToolCallId(call.id),
@@ -807,7 +856,8 @@ function applyToolDelta(entry: Record<string, unknown>, state: WorkBuddyStreamSt
     const blockIndex = state.blocks.length
     call = {
       blockIndex,
-      id: asString(entry.id) ?? `call_${wireIndex}`,
+      id: incomingId ?? `call_${wireIndex}`,
+      idSettled: incomingId !== undefined,
       name: asString(fn.name) ?? '',
       arguments: '',
       started: false,
@@ -815,9 +865,10 @@ function applyToolDelta(entry: Record<string, unknown>, state: WorkBuddyStreamSt
     state.blocks.push({ type: 'tool-call', id: toToolCallId(call.id), name: call.name, arguments: '' })
     state.toolCalls.set(wireIndex, call)
   } else {
-    if (call.id === `call_${wireIndex}`) {
-      const id = asString(entry.id)
-      if (id !== undefined) call.id = id
+    // A generated placeholder is replaced by the first id the wire carries.
+    if (!call.idSettled && incomingId !== undefined) {
+      call.id = incomingId
+      call.idSettled = true
     }
     const name = asString(fn.name)
     if (name !== undefined && name !== '') call.name = name
@@ -826,15 +877,19 @@ function applyToolDelta(entry: Record<string, unknown>, state: WorkBuddyStreamSt
   const argsDelta = asString(fn.arguments) ?? ''
   if (argsDelta !== '') call.arguments += argsDelta
 
-  // The turn is a tool use as soon as the call starts, not only once an
-  // argument arrives: a no-argument tool would otherwise leave `hasToolCall`
-  // false and settle as a plain stop, so the runner never executes it. The
-  // name and id also have to reach the caller on the opening delta.
+  // The turn is a tool use as soon as the call opens, not only once an argument
+  // arrives: a no-argument tool would otherwise leave `hasToolCall` false and settle
+  // as a plain stop, so the runner never executes it.
+  state.hasToolCall = true
+  state.hasContent = true
   if (!call.started) {
-    call.started = true
-    state.hasToolCall = true
-    state.hasContent = true
-    out.push({ type: 'block-start', index: call.blockIndex, blockType: 'tool-call' })
+    // An id is final only once the wire has carried one, and the host keys a tool
+    // result and its live tool card by the id of the call: a call announced under a
+    // placeholder would be answered under an id its call never kept. A call the wire
+    // never identifies is announced when it closes.
+    if (!call.idSettled) return out
+    out.push(...startToolCall(call))
+    return out
   }
   if (argsDelta !== '' || out.length > 0) {
     out.push({
@@ -1482,7 +1537,7 @@ export function processMessagesStreamLine(line: string, state: MessagesStreamSta
       const callIndex = state.blocks.length
       const call: MessagesToolCall = {
         index: callIndex,
-        id: asString(block.id) ?? 'toolu_' + String(index),
+        id: wireToolCallId(block.id) ?? 'toolu_' + String(index),
         name: asString(block.name) ?? '',
         arguments: '',
       }
