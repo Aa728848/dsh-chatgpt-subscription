@@ -4,13 +4,18 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { AdvisorService, installAdvisor } from '../../src/host/runtime/advisor/index.ts'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { AdvisorService, createAdvisorVisibility, installAdvisor } from '../../src/host/runtime/advisor/index.ts'
 import { isToolNameVisible, isToolVisible } from '../../src/host/runtime/advisor/tool-visibility.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
 import { firstAvailableAdvisorRoute } from '../../src/host/runtime/advisor/catalog-route.ts'
 import { projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from '../../src/host/runtime/advisor/request.ts'
+import { createCodemodeRootRegistry } from '../../src/host/runtime/codemode/executor.ts'
+import { DISABLED_VIEW } from '../../src/host/runtime/codemode/scope.ts'
+import { buildCodemodeSectionText, createRules } from '../../src/host/runtime/codemode/rules.ts'
 import {
   ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION, estimateAdvisorTokens,
 } from '../../src/host/runtime/advisor/prompt.ts'
@@ -38,13 +43,6 @@ function agent(messages = [user('Implement the feature')], header?: { provider: 
       requestHeader: () => (header === undefined ? undefined : { config: header }),
     },
   }
-}
-
-interface ToolAssembly {
-  sections: unknown[]
-  contexts: unknown[]
-  variables: Record<string, string | undefined>
-  tools: { name: string }[]
 }
 
 function advisorMutation(body: unknown) {
@@ -77,6 +75,14 @@ function success(text = 'Check the completion criteria.'): AsyncIterable<StreamC
     yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 8 } } as const
     yield { type: 'finish', reason: { kind: 'stop' } } as const
   })()
+}
+
+async function until(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+  throw new Error('condition did not settle')
 }
 
 // The description is the only trigger the main model reads, so the boundary with
@@ -144,62 +150,870 @@ describe('ADVISOR_SYSTEM_PROMPT', () => {
 })
 
 describe('advisor tool visibility', () => {
-  it('hides a disabled advisor from assembly and Code Mode, then restores only that session', async () => {
+  type ScopeModule = {
+    createScope(context: Context, key: object): { ctx: Context }
+    scopeTarget(base: object, key: object): object
+  }
+  interface TestAgent {
+    id: string
+    session: { id: string; header?: { parentSession: string }; deriveMessages: () => [] }
+    ctx?: Context
+  }
+
+  async function optionalModule(name: string): Promise<Record<string, unknown> | undefined> {
+    try { import.meta.resolve(name) } catch { return undefined }
+    // Resolution succeeded, so a load or apply failure is real and must surface.
+    return await import(name) as Record<string, unknown>
+  }
+  async function requiredModule(name: string): Promise<Record<string, unknown>> {
+    return await import(name) as Record<string, unknown>
+  }
+  async function mountTools(): Promise<{ ctx: Context; scope: ScopeModule }> {
+    const ctx = new Context()
+    const projections = await optionalModule('@deepseek-ai/dsh-session-projection')
+    if (projections !== undefined) {
+      const plugin = projections.default ?? projections.SessionProjections ?? projections
+      await ctx.plugin(plugin as never, {} as never)
+    }
+    const systemPrompt = await requiredModule('@deepseek-ai/dsh-system-prompt')
+    await ctx.plugin((systemPrompt.default ?? systemPrompt) as never, {} as never)
+    const tools = await requiredModule('@deepseek-ai/dsh-tools')
+    await ctx.plugin((tools.default ?? tools) as never, {} as never)
+    const native = await optionalModule('@deepseek-ai/dsh-tool-registry-native')
+    if (native !== undefined) await ctx.plugin(native as never, {} as never)
+    return { ctx, scope: await requiredModule('@deepseek-ai/dsh-scope') as unknown as ScopeModule }
+  }
+
+  it('returns the read snapshot without writing the shared cache until the caller commits it', async () => {
+    let resolve!: (value: unknown) => void
+    const read = new Promise<unknown>((accept) => { resolve = accept })
+    const visibility = createAdvisorVisibility({
+      state: () => read,
+    } as unknown as AdvisorSelectionStore)
+    const pending = visibility.observe({ id: 'child' })
+    resolve({ sessionId: 'child', enabled: true })
+    const observation = await pending
+    expect(observation).toEqual({ sessionId: 'child', enabled: true })
+    // A stale or merely uncommitted read must not advertise the tool.
+    expect(visibility.isVisible({ id: 'child' })).toBe(false)
+    if (observation !== undefined) visibility.commit(observation)
+    expect(visibility.isVisible({ id: 'child' })).toBe(true)
+  })
+
+  it('follows lineage and explicit choices, honors restrictions, and releases each lifecycle edge', async () => {
+    const { ctx, scope } = await mountTools()
     const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
     files.push(file)
-    const registered: unknown[] = []
-    const listeners: ((assembly: ToolAssembly, context: unknown, next: () => Promise<ToolAssembly>) => Promise<ToolAssembly>)[] = []
     const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
-    const ctx = {
-      llm: {},
-      tools: { register(tool: unknown) { registered.push(tool); return () => undefined } },
-      webServer: { register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) { routes.push(route); return () => undefined } },
-      on(event: string, listener: (assembly: ToolAssembly, context: unknown, next: () => Promise<ToolAssembly>) => Promise<ToolAssembly>) {
-        expect(event).toBe('system-prompt/assemble')
-        listeners.push(listener)
+    const agents = new Map<string, TestAgent>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] } as never)
+    ctx.provide('sessions', {
+      get: (id: string) => {
+        const agent = agents.get(id)
+        return agent === undefined ? undefined : { header: agent.session.header }
+      },
+    } as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
         return () => undefined
       },
-      get() { return undefined },
+    } as never)
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read one file.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    }))
+
+    const catalog = ctx.tools as unknown as {
+      getAll?: (agent?: object) => readonly { name: string }[]
+      definitions?: (agent?: object) => readonly { name: string }[]
+      get?: (name: string, agent?: object) => unknown
+    }
+    const names = (agent: object): string[] => {
+      if (typeof catalog.getAll === 'function') return catalog.getAll(agent).map((tool) => tool.name).sort()
+      if (typeof catalog.definitions === 'function') return catalog.definitions(agent).map((tool) => tool.name).sort()
+      return ['consult_advisor', 'read'].filter((name) => catalog.get?.(name, agent) !== undefined).sort()
+    }
+
+    let dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+
+    const mint = async (id: string, parentSession?: string): Promise<TestAgent> => {
+      const agent: TestAgent = {
+        id,
+        session: {
+          id,
+          deriveMessages: () => [],
+          ...(parentSession === undefined ? {} : { header: { parentSession } }),
+        },
+      }
+      let scoped!: { ctx: Context }
+      // Production agents inject the services their scope holders read.
+      await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+        { inject: ['tools', 'systemPrompt'] }))
+      agent.ctx = scoped.ctx
+      agents.set(id, agent)
+      return agent
+    }
+    const serial = ctx.serial as unknown as (
+      this: Context, thisArg: object, name: string, payload: unknown,
+    ) => Promise<unknown>
+    const emitCreated = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
+    const emitDisposed = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/disposed', { agent })
+    const setState = async (sessionId: string, enabled: boolean | null): Promise<void> => {
+      const response = routeResponse()
+      await routes.at(-1)!.handler(advisorMutation({ sessionId, enabled }), response)
+      expect(response.result).toMatchObject({ status: 200 })
+    }
+
+    const sessionA = await mint('session-a')
+    const sessionB = await mint('session-b')
+    const child = await mint('session-child', 'session-a')
+    const grandchild = await mint('session-grandchild', 'session-child')
+    await emitCreated(sessionA)
+    await emitCreated(sessionB)
+    await emitCreated(child)
+    await emitCreated(grandchild)
+    expect(names(sessionA)).toEqual(['read'])
+    expect(names(sessionB)).toEqual(['read'])
+    expect(names(child)).toEqual(['read'])
+    expect(names(grandchild)).toEqual(['read'])
+
+    await setState('session-a', true)
+    expect(names(sessionA)).toEqual(['consult_advisor', 'read'])
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(names(grandchild)).toEqual(['consult_advisor', 'read'])
+    expect(names(sessionB)).toEqual(['read'])
+    expect(isToolNameVisible('consult_advisor', sessionB)).toBe(false)
+    const consultTool = ctx.tools.get('consult_advisor', sessionA)
+    expect(consultTool).toBeDefined()
+    expect(isToolVisible(consultTool, sessionA)).toBe(true)
+
+    // A child's explicit choice survives both directions of its parent's switch.
+    await setState('session-child', false)
+    expect(names(child)).toEqual(['read'])
+    expect(names(grandchild)).toEqual(['read'])
+    await setState('session-a', false)
+    expect(names(sessionA)).toEqual(['read'])
+    await setState('session-a', true)
+    expect(names(sessionA)).toEqual(['consult_advisor', 'read'])
+    expect(names(child)).toEqual(['read'])
+    expect(names(grandchild)).toEqual(['read'])
+    await setState('session-child', null)
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(names(grandchild)).toEqual(['consult_advisor', 'read'])
+
+    // A child's explicit on also reaches its descendants while the parent stays off.
+    await setState('session-child', true)
+    await setState('session-a', false)
+    expect(names(sessionA)).toEqual(['read'])
+    expect(names(sessionB)).toEqual(['read'])
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(names(grandchild)).toEqual(['consult_advisor', 'read'])
+    await setState('session-child', null)
+    expect(names(child)).toEqual(['read'])
+    expect(names(grandchild)).toEqual(['read'])
+    await setState('session-a', true)
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(names(grandchild)).toEqual(['consult_advisor', 'read'])
+
+    // User or preset restrictions apply to the inherited global tool, not to a private scope registration.
+    const childTools = child.ctx!.tools as unknown as { restrict(filter: { allow?: string[]; deny?: string[] }): () => void }
+    const releaseAllow = childTools.restrict({ allow: ['read'] })
+    expect(names(child)).toEqual(['read'])
+    expect(catalog.get?.('consult_advisor', child)).toBeUndefined()
+    releaseAllow()
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(catalog.get?.('consult_advisor', child)).toBeDefined()
+    const releaseDeny = childTools.restrict({ deny: ['consult_advisor'] })
+    expect(names(child)).toEqual(['read'])
+    expect(catalog.get?.('consult_advisor', child)).toBeUndefined()
+    // The switch predicate answers for the switch only; a scoped restriction is already
+    // applied by every registry that exposes the definition.
+    expect(isToolNameVisible('consult_advisor', child)).toBe(true)
+    const codeModeRules = createRules({ nativeToolsOnly: true, nativeTools: ['consult_advisor'] })
+    const codeMode = createCodemodeRootRegistry(codeModeRules, {
+      view: () => DISABLED_VIEW,
+      viewForName: () => DISABLED_VIEW,
+    })
+    codeMode.include(ctx.tools as never)
+    expect(codeMode.getAll(child).map((tool) => (tool as { name?: string }).name)).not.toContain('consult_advisor')
+    const section = buildCodemodeSectionText({
+      runToolName: codeModeRules.options.runToolName,
+      metaTools: codeModeRules.options.metaTools,
+      programFormat: 'function-body',
+      nativeToolsOnly: true,
+      nativeTools: codeModeRules.options.nativeTools.filter((name) => codeMode.sourceView.get(name, child) !== undefined),
+    })
+    expect(section).not.toContain('consult_advisor')
+    releaseDeny()
+    expect(names(child)).toEqual(['consult_advisor', 'read'])
+    expect(isToolNameVisible('consult_advisor', child)).toBe(true)
+    expect(codeMode.getAll(child).map((tool) => (tool as { name?: string }).name)).toContain('consult_advisor')
+
+    await setState('session-a', false)
+    expect(names(child)).toEqual(['read'])
+    const closed = await consultTool!.execute(
+      { question: 'Review the closed session' },
+      { agent: sessionA, signal: new AbortController().signal } as never,
+    ) as { status?: string }
+    expect(closed.status).toBe('disabled')
+
+    // Disposing a masked Agent lifts its restriction; a replacement starts clean and is masked by its own event.
+    const disposed = await mint('session-disposed')
+    await emitCreated(disposed)
+    expect(names(disposed)).toEqual(['read'])
+    await emitDisposed(disposed)
+    agents.delete('session-disposed')
+    await disposed.ctx?.fiber.dispose()
+    expect(isToolNameVisible('consult_advisor', disposed)).toBe(false)
+    const replacement = await mint('session-disposed')
+    expect(names(replacement)).toEqual(['consult_advisor', 'read'])
+    await emitCreated(replacement)
+    expect(names(replacement)).toEqual(['read'])
+
+    dispose()
+    expect(names(sessionA)).toEqual(['read'])
+    expect(names(sessionB)).toEqual(['read'])
+    dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    await setState('session-a', true)
+    expect(names(sessionA)).toEqual(['consult_advisor', 'read'])
+    dispose()
+    expect(names(sessionA)).toEqual(['read'])
+
+    const seeded = new AdvisorSelectionStore(defaults, file)
+    await seeded.update('session-a', { enabled: false })
+    await seeded.update('session-c', { enabled: true, selection: { provider: 'test-provider', model: 'test-model' } })
+    dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    const sessionC = await mint('session-c')
+    await emitCreated(sessionC)
+    expect(names(sessionC)).toEqual(['consult_advisor', 'read'])
+    expect(names(sessionA)).toEqual(['read'])
+    dispose()
+    expect(names(sessionC)).toEqual(['read'])
+    await ctx.fiber.dispose()
+  })
+
+  it('uses the live AgentRegistry order when that service is available', async () => {
+    const { ctx, scope } = await mountTools()
+    const projectionModule = await optionalModule('@deepseek-ai/dsh-session-projection')
+    if (projectionModule === undefined) {
+      // Old generations may not expose the registry dependency; the fake lifecycle tests cover that row.
+      await ctx.fiber.dispose()
+      return
+    }
+    expect(ctx.get('sessionProjections')).toBeDefined()
+    const agentModule = await optionalModule('@deepseek-ai/dsh-agent')
+    const Registry = agentModule?.AgentRegistry ?? agentModule?.default
+    if (typeof Registry !== 'function') {
+      await ctx.fiber.dispose()
+      return
+    }
+    await ctx.plugin(Registry as never, {} as never)
+    const registry = ctx.get('agents') as unknown as {
+      enter(agent: TestAgent): () => void
+      announce(agent: TestAgent, source: 'startup'): Promise<void>
+      get(id: string): TestAgent | undefined
+    }
+
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    ctx.provide('llm', {} as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
+        return () => undefined
+      },
+    } as never)
+    ctx.provide('sessions', {
+      get: (id: string) => {
+        const agent = registry.get(id)
+        return agent === undefined ? undefined : { header: agent.session.header }
+      },
+    } as never)
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read one file.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    }))
+    const catalog = ctx.tools as unknown as { get?: (name: string, agent?: object) => unknown; getAll?: (agent?: object) => readonly { name: string }[] }
+    const names = (agent: object): string[] => catalog.getAll?.(agent).map((tool) => tool.name).sort()
+      ?? ['consult_advisor', 'read'].filter((name) => catalog.get?.(name, agent) !== undefined).sort()
+    const mint = async (id: string, parentSession?: string): Promise<TestAgent> => {
+      const agent: TestAgent = {
+        id,
+        session: {
+          id,
+          deriveMessages: () => [],
+          ...(parentSession === undefined ? {} : { header: { parentSession } }),
+        },
+      }
+      let scoped!: { ctx: Context }
+      await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+        { inject: ['tools', 'systemPrompt'] }))
+      agent.ctx = scoped.ctx
+      return agent
+    }
+    const setState = async (sessionId: string, enabled: boolean): Promise<void> => {
+      const response = routeResponse()
+      await routes.at(-1)!.handler(advisorMutation({ sessionId, enabled }), response)
+      expect(response.result).toMatchObject({ status: 200 })
     }
     const dispose = installAdvisor(ctx as never, {
       advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
     }, file)
-    const advisorTool = registered[0] as { parameters?: { properties?: Record<string, unknown> } }
-    expect(advisorTool.parameters?.properties?.['evidence']).toMatchObject({ type: 'string' })
-    expect(advisorTool.parameters?.properties?.['evidence']).not.toMatchObject({ required: true })
-    const assembly = (): ToolAssembly => ({
-      sections: [], contexts: [], variables: {},
-      tools: [{ name: 'consult_advisor' }, { name: 'read' }],
-    })
-    const assemble = async (scope: unknown) => await listeners[0]!(assembly(), { scope }, async () => assembly())
-    const sessionA = agent()
-    const sessionB = { ...agent(), id: 'session-b', session: { ...agent().session, id: 'session-b' } }
+    const parent = await mint('session-real-parent')
+    const detachParent = registry.enter(parent)
+    await registry.announce(parent, 'startup')
+    const child = await mint('session-real-child', parent.id)
+    const detachChild = registry.enter(child)
+    await registry.announce(child, 'startup')
+    expect(names(parent)).toEqual(['read'])
+    expect(names(child)).toEqual(['read'])
 
-    expect((await assemble(sessionA)).tools.map((tool) => tool.name)).toEqual(['read'])
-    expect(isToolVisible(registered[0], sessionA)).toBe(false)
-    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
+    detachChild()
+    expect(registry.get(child.id)).toBeUndefined()
+    await child.ctx?.fiber.dispose()
+    expect(isToolNameVisible('consult_advisor', child)).toBe(false)
+    const replacement = await mint(child.id, parent.id)
+    const detachReplacement = registry.enter(replacement)
+    await registry.announce(replacement, 'startup')
+    expect(names(replacement)).toEqual(['read'])
+
+    await setState(parent.id, true)
+    expect(names(parent)).toEqual(['consult_advisor', 'read'])
+    expect(names(replacement)).toEqual(['consult_advisor', 'read'])
+    detachReplacement()
+    detachParent()
+    dispose()
+    await ctx.fiber.dispose()
+  })
+
+
+  it('denies an unmaskable conversation without touching any other conversation, and retries it on the next change', async () => {
+    const { ctx, scope } = await mountTools()
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    const agents = new Map<string, TestAgent>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] } as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
+        return () => undefined
+      },
+    } as never)
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read one file.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    }))
+    const catalog = ctx.tools as unknown as {
+      get?: (name: string, agent?: object) => unknown
+      getAll?: (agent?: object) => readonly { name: string }[]
+      guard?: (guard: (execution: { name?: unknown; agent?: unknown }) => string | undefined) => () => void
+    }
+    const execute = ctx.tools as unknown as {
+      execute?: (input: unknown) => Promise<{ results: readonly { result: { isError: boolean; content?: readonly { text?: string }[] } }[] }>
+    }
+    const callAdvisor = async (agent: object): Promise<{ isError: boolean; text: string }> => {
+      const batch = await execute.execute?.({
+        calls: [{ type: 'tool-call', id: 'call-1', name: 'consult_advisor', arguments: JSON.stringify({ question: 'review' }) }],
+        signal: new AbortController().signal,
+        agent,
+      })
+      const result = batch?.results[0]?.result
+      return { isError: result?.isError === true, text: (result?.content ?? []).map((block) => block.text ?? '').join('') }
+    }
+    const mint = async (id: string): Promise<TestAgent> => {
+      const agent: TestAgent = { id, session: { id, deriveMessages: () => [] } }
+      let scoped!: { ctx: Context }
+      await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+        { inject: ['tools', 'systemPrompt'] }))
+      agent.ctx = scoped.ctx
+      agents.set(id, agent)
+      return agent
+    }
+    const serial = ctx.serial as unknown as (
+      this: Context, thisArg: object, name: string, payload: unknown,
+    ) => Promise<unknown>
+    const emitCreated = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
+    const emitDisposed = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/disposed', { agent })
+    const setState = async (sessionId: string, enabled: boolean): Promise<void> => {
+      const response = routeResponse()
+      await routes.at(-1)!.handler(advisorMutation({ sessionId, enabled }), response)
+      expect(response.result).toMatchObject({ status: 200 })
+    }
+    let dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    const broken = await mint('session-broken')
+    const scopedTools = broken.ctx!.tools as unknown as { restrict: (filter: { deny: string[] }) => () => void }
+    let refuse = true
+    // A scope-local wrapper refuses the mask without rewriting the shared tool service.
+    broken.ctx = {
+      fiber: { state: 2 },
+      tools: {
+        restrict: (filter: { deny: string[] }) => {
+          if (refuse) throw new Error('scope refused the mask')
+          return scopedTools.restrict(filter)
+        },
+      },
+    } as unknown as Context
+    const healthy = await mint('session-healthy')
+    await emitCreated(healthy)
+    await setState('session-healthy', true)
+    expect(catalog.get?.('consult_advisor', healthy)).toBeDefined()
+    await emitCreated(broken)
+    // A permanently unmaskable scope keeps the global tool registered, so a healthy
+    // conversation is untouched; the unmaskable one is hidden in Code Mode and denied
+    // at execution, because the tool service has no per-conversation list filter.
+    expect(catalog.get?.('consult_advisor')).toBeDefined()
+    expect(catalog.get?.('consult_advisor', broken)).toBeDefined()
+    expect(catalog.getAll?.(broken).map((tool) => tool.name)).toContain('consult_advisor')
+    expect(catalog.getAll?.(healthy).map((tool) => tool.name)).toContain('consult_advisor')
+    expect(isToolNameVisible('consult_advisor', broken)).toBe(false)
+    expect(isToolNameVisible('consult_advisor', healthy)).toBe(true)
+    expect(catalog.get?.('consult_advisor', healthy)).toBeDefined()
+    // The execution guard is the boundary for a conversation the tool service cannot mask.
+    const denied = await callAdvisor(broken)
+    expect(denied.isError).toBe(true)
+    expect(denied.text).toContain('Advisor is disabled for this conversation.')
+
+    // The next state change retries the scope; a recovered mask hides it normally.
+    refuse = false
+    await setState('session-broken', false)
+    expect(catalog.get?.('consult_advisor', broken)).toBeUndefined()
+    expect(catalog.get?.('consult_advisor', healthy)).toBeDefined()
+
+    await emitDisposed(broken)
+    agents.delete('session-broken')
+
+    // A destroyed scope cannot run a model step, so it must not withdraw the tool at all.
+    const destroyed = await mint('session-destroyed')
+    await destroyed.ctx?.fiber.dispose()
+    await setState('session-destroyed', false)
+    expect(catalog.get?.('consult_advisor', healthy)).toBeDefined()
+    expect(catalog.get?.('consult_advisor')).toBeDefined()
+    expect(isToolNameVisible('consult_advisor', destroyed)).toBe(false)
+    dispose()
+    await ctx.fiber.dispose()
+  })
+
+
+  it('does not let a stale descendant read poison visibility across a parent close', async () => {
+    const { ctx, scope } = await mountTools()
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    const agents = new Map<string, TestAgent>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] } as never)
+    ctx.provide('sessions', {
+      get: (id: string) => {
+        const agent = agents.get(id)
+        return agent === undefined ? undefined : { header: agent.session.header }
+      },
+    } as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
+        return () => undefined
+      },
+    } as never)
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read one file.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    }))
+    const catalog = ctx.tools as unknown as {
+      getAll?: (agent?: object) => readonly { name: string }[]
+      definitions?: (agent?: object) => readonly { name: string }[]
+      get?: (name: string, agent?: object) => unknown
+    }
+    const names = (agent: object): string[] => {
+      if (typeof catalog.getAll === 'function') return catalog.getAll(agent).map((tool) => tool.name).sort()
+      if (typeof catalog.definitions === 'function') return catalog.definitions(agent).map((tool) => tool.name).sort()
+      return ['consult_advisor', 'read'].filter((name) => catalog.get?.(name, agent) !== undefined).sort()
+    }
+    const mint = async (id: string, parentSession?: string): Promise<TestAgent> => {
+      const agent: TestAgent = {
+        id,
+        session: {
+          id,
+          deriveMessages: () => [],
+          ...(parentSession === undefined ? {} : { header: { parentSession } }),
+        },
+      }
+      let scoped!: { ctx: Context }
+      await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+        { inject: ['tools', 'systemPrompt'] }))
+      agent.ctx = scoped.ctx
+      agents.set(id, agent)
+      return agent
+    }
+    const serial = ctx.serial as unknown as (
+      this: Context, thisArg: object, name: string, payload: unknown,
+    ) => Promise<unknown>
+    const emitCreated = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
+    const setState = async (sessionId: string, enabled: boolean | null): Promise<void> => {
+      const response = routeResponse()
+      await routes.at(-1)!.handler(advisorMutation({ sessionId, enabled }), response)
+      expect(response.result).toMatchObject({ status: 200 })
+    }
+    const reads = new Map<string, { resolve: (value: unknown) => void; reject: (reason?: unknown) => void }[]>()
+    let gated = true
+    const originalState = AdvisorSelectionStore.prototype.state
+    const spy = vi.spyOn(AdvisorSelectionStore.prototype, 'state').mockImplementation(function (
+      this: AdvisorSelectionStore, sessionId: string, header?: Parameters<typeof originalState>[1],
+    ) {
+      if (!gated || (sessionId !== 'session-child' && sessionId !== 'session-grandchild')) {
+        return originalState.call(this, sessionId, header)
+      }
+      return new Promise<unknown>((resolve, reject) => {
+        const pending = reads.get(sessionId) ?? []
+        pending.push({ resolve, reject })
+        reads.set(sessionId, pending)
+      }) as ReturnType<typeof originalState>
+    })
+    const settle = (sessionId: string, index: number, value: unknown): void => {
+      reads.get(sessionId)?.[index]?.resolve(value)
+    }
+    const routeState = async (sessionId: string, enabled: boolean | null): Promise<void> => {
+      await setState(sessionId, enabled)
+    }
+    let dispose: (() => void) | undefined
+    try {
+      dispose = installAdvisor(ctx as never, {
+        advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+      }, file)
+      const parent = await mint('session-parent')
+      await emitCreated(parent)
+      await routeState('session-parent', true)
+      expect(names(parent)).toEqual(['consult_advisor', 'read'])
+      const sibling = await mint('session-sibling')
+      await emitCreated(sibling)
+      await routeState('session-sibling', true)
+      expect(names(sibling)).toEqual(['consult_advisor', 'read'])
+
+      const child = await mint('session-child', 'session-parent')
+      const created = emitCreated(child)
+      await until(() => (reads.get('session-child')?.length ?? 0) === 1)
+      const grandchild = await mint('session-grandchild', 'session-child')
+      const grandchildCreated = emitCreated(grandchild)
+      await until(() => (reads.get('session-grandchild')?.length ?? 0) === 1)
+      const closing = routeState('session-parent', false)
+      await until(() => (reads.get('session-child')?.length ?? 0) === 2)
+      await until(() => (reads.get('session-grandchild')?.length ?? 0) === 2)
+
+      // The old reads say on, the new ones say off. Only the latter may reach the cache.
+      settle('session-child', 0, { sessionId: 'session-child', enabled: true })
+      settle('session-grandchild', 0, { sessionId: 'session-grandchild', enabled: true })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(isToolNameVisible('consult_advisor', { id: 'session-child' })).toBe(false)
+      expect(isToolNameVisible('consult_advisor', { id: 'session-grandchild' })).toBe(false)
+      expect(names(child)).toEqual(['read'])
+      expect(names(grandchild)).toEqual(['read'])
+      expect(names(sibling)).toEqual(['consult_advisor', 'read'])
+      settle('session-child', 1, { sessionId: 'session-child', enabled: false })
+      settle('session-grandchild', 1, { sessionId: 'session-grandchild', enabled: false })
+      await Promise.all([closing, created, grandchildCreated])
+      expect(names(child)).toEqual(['read'])
+      expect(names(grandchild)).toEqual(['read'])
+      expect(isToolNameVisible('consult_advisor', { id: 'session-child' })).toBe(false)
+      expect(isToolNameVisible('consult_advisor', child)).toBe(false)
+      expect(names(sibling)).toEqual(['consult_advisor', 'read'])
+    } finally {
+      gated = false
+      spy.mockRestore()
+      dispose?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
+
+  it('does not let stale reads or an old dispose resurrect or hide a replacement Agent', async () => {
+    const { ctx, scope } = await mountTools()
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    const agents = new Map<string, TestAgent>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] } as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
+        return () => undefined
+      },
+    } as never)
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read one file.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    }))
+    const catalog = ctx.tools as unknown as {
+      getAll?: (agent?: object) => readonly { name: string }[]
+      definitions?: (agent?: object) => readonly { name: string }[]
+      get?: (name: string, agent?: object) => unknown
+    }
+    const names = (agent: object): string[] => {
+      if (typeof catalog.getAll === 'function') return catalog.getAll(agent).map((tool) => tool.name).sort()
+      if (typeof catalog.definitions === 'function') return catalog.definitions(agent).map((tool) => tool.name).sort()
+      return ['consult_advisor', 'read'].filter((name) => catalog.get?.(name, agent) !== undefined).sort()
+    }
+    const install = () => installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    let dispose = install()
+    const mint = async (id: string): Promise<TestAgent> => {
+      const agent: TestAgent = { id, session: { id, deriveMessages: () => [] } }
+      let scoped!: { ctx: Context }
+      await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+        { inject: ['tools', 'systemPrompt'] }))
+      agent.ctx = scoped.ctx
+      agents.set(id, agent)
+      return agent
+    }
+    const serial = ctx.serial as unknown as (
+      this: Context, thisArg: object, name: string, payload: unknown,
+    ) => Promise<unknown>
+    const emitCreated = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
+    const emitDisposed = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/disposed', { agent })
+    const setState = async (sessionId: string, enabled: boolean): Promise<void> => {
+      const response = routeResponse()
+      await routes.at(-1)!.handler(advisorMutation({ sessionId, enabled }), response)
+      expect(response.result).toMatchObject({ status: 200 })
+    }
+    const reads = new Map<string, { resolve: (value: unknown) => void; reject: (reason?: unknown) => void }[]>()
+    let gated = true
+    const originalState = AdvisorSelectionStore.prototype.state
+    const spy = vi.spyOn(AdvisorSelectionStore.prototype, 'state').mockImplementation(function (
+      this: AdvisorSelectionStore, sessionId: string, header?: Parameters<typeof originalState>[1],
+    ) {
+      if (!gated || (sessionId !== 'session-race' && sessionId !== 'session-stale' && sessionId !== 'session-rejected')) {
+        return originalState.call(this, sessionId, header)
+      }
+      return new Promise<unknown>((resolve, reject) => {
+        const pending = reads.get(sessionId) ?? []
+        pending.push({ resolve, reject })
+        reads.set(sessionId, pending)
+      }) as ReturnType<typeof originalState>
+    })
+    const settle = (sessionId: string, index: number, value: unknown): void => {
+      reads.get(sessionId)?.[index]?.resolve(value)
+    }
+    const routeState = async (sessionId: string, enabled: boolean): Promise<void> => {
+      // The route itself reads the store to persist the patch; only Agent observations
+      // belong to the gated interleaving.
+      gated = false
+      try {
+        await setState(sessionId, enabled)
+      } finally {
+        gated = true
+      }
+    }
+    try {
+      await routeState('session-race', true)
+      const old = await mint('session-race')
+      const firstRead = emitCreated(old)
+      await until(() => (reads.get('session-race')?.length ?? 0) === 1)
+      const replacement = await mint('session-race')
+      await emitDisposed(old)
+      const secondRead = emitCreated(replacement)
+      await until(() => (reads.get('session-race')?.length ?? 0) === 2)
+      // The disposed Agent's late answer must not act for its successor.
+      settle('session-race', 0, { sessionId: 'session-race', enabled: false })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(names(replacement)).toEqual(['read'])
+      settle('session-race', 1, { sessionId: 'session-race', enabled: true })
+      await Promise.all([firstRead, secondRead])
+      expect(names(replacement)).toEqual(['consult_advisor', 'read'])
+
+      // The same interleaving for a disabled replacement leaves its deny mask intact.
+      const disabledOld = await mint('session-stale')
+      const disabledRead = emitCreated(disabledOld)
+      await until(() => (reads.get('session-stale')?.length ?? 0) === 1)
+      const disabledReplacement = await mint('session-stale')
+      await emitDisposed(disabledOld)
+      const disabledSecondRead = emitCreated(disabledReplacement)
+      await until(() => (reads.get('session-stale')?.length ?? 0) === 2)
+      settle('session-stale', 0, { sessionId: 'session-stale', enabled: true })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(names(disabledReplacement)).toEqual(['read'])
+      settle('session-stale', 1, { sessionId: 'session-stale', enabled: false })
+      await Promise.all([disabledRead, disabledSecondRead])
+      expect(names(disabledReplacement)).toEqual(['read'])
+
+      // A rejected read closes the conversation; it must never reopen the tool.
+      const rejected = await mint('session-rejected')
+      const rejectedRead = emitCreated(rejected)
+      await until(() => (reads.get('session-rejected')?.length ?? 0) === 1)
+      reads.get('session-rejected')![0]!.reject(new Error('preferences unavailable'))
+      await rejectedRead
+      expect(names(rejected)).toEqual(['read'])
+      expect(isToolNameVisible('consult_advisor', rejected)).toBe(false)
+
+      dispose()
+      expect(names(replacement)).toEqual(['read'])
+      dispose = install()
+      await routeState('session-race', true)
+      expect(names(replacement)).toEqual(['consult_advisor', 'read'])
+      dispose()
+      expect(names(replacement)).toEqual(['read'])
+    } finally {
+      gated = false
+      spy.mockRestore()
+      dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refreshes every conversation that inherits a changed user default', async () => {
+    const { ctx, scope } = await mountTools()
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    const agents = new Map<string, TestAgent>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] } as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
+        return () => undefined
+      },
+    } as never)
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read one file.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    }))
+    const catalog = ctx.tools as unknown as { get?: (name: string, agent?: object) => unknown }
+    const mint = async (id: string): Promise<TestAgent> => {
+      const agent: TestAgent = { id, session: { id, deriveMessages: () => [] } }
+      let scoped!: { ctx: Context }
+      await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+        { inject: ['tools', 'systemPrompt'] }))
+      agent.ctx = scoped.ctx
+      agents.set(id, agent)
+      return agent
+    }
+    const serial = ctx.serial as unknown as (
+      this: Context, thisArg: object, name: string, payload: unknown,
+    ) => Promise<unknown>
+    const emitCreated = (agent: TestAgent) => serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
+    const dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    const first = await mint('session-default-a')
+    const second = await mint('session-default-b')
+    await emitCreated(first)
+    await emitCreated(second)
+    expect(catalog.get?.('consult_advisor', first)).toBeUndefined()
+    expect(catalog.get?.('consult_advisor', second)).toBeUndefined()
 
     const enabled = routeResponse()
-    await routes[0]!.handler(advisorMutation({ sessionId: 'session-a', enabled: true }), enabled)
-    expect(enabled.result).toMatchObject({ status: 200, body: { ok: true, value: { enabled: true } } })
-    expect((await assemble(sessionA)).tools.map((tool) => tool.name)).toEqual(['consult_advisor', 'read'])
-    expect(isToolVisible(registered[0], sessionA)).toBe(true)
-    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(true)
-    expect((await assemble(sessionB)).tools.map((tool) => tool.name)).toEqual(['read'])
-    expect(isToolVisible(registered[0], sessionB)).toBe(false)
+    await routes.at(-1)!.handler(advisorMutation({ sessionId: 'session-default-a', enabled: true, default: true }), enabled)
+    expect(enabled.result).toMatchObject({ status: 200 })
+    expect(catalog.get?.('consult_advisor', first)).toBeDefined()
+    expect(catalog.get?.('consult_advisor', second)).toBeDefined()
 
     const disabled = routeResponse()
-    await routes[0]!.handler(advisorMutation({ sessionId: 'session-a', enabled: false }), disabled)
-    expect(disabled.result).toMatchObject({ status: 200, body: { ok: true, value: { enabled: false } } })
-    expect((await assemble(sessionA)).tools.map((tool) => tool.name)).toEqual(['read'])
-    expect(isToolVisible(registered[0], sessionA)).toBe(false)
-    expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
-
-    const toolLess = { sections: [], contexts: [], variables: {} }
-    const passed = await listeners[0]!(toolLess as never, { scope: sessionA }, async () => toolLess as never)
-    expect(passed).toBe(toolLess)
-
+    await routes.at(-1)!.handler(advisorMutation({ sessionId: 'session-default-a', enabled: false, default: true }), disabled)
+    expect(disabled.result).toMatchObject({ status: 200 })
+    expect(catalog.get?.('consult_advisor', first)).toBeUndefined()
+    expect(catalog.get?.('consult_advisor', second)).toBeUndefined()
     dispose()
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps an enabled advisor visible through a real Code Mode root without re-entering the tool service', async () => {
+    const { ctx, scope } = await mountTools()
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const routes: { handler: (request: unknown, response: unknown) => Promise<void> }[] = []
+    const agents = new Map<string, TestAgent>()
+    ctx.provide('llm', {} as never)
+    ctx.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] } as never)
+    ctx.provide('webServer', {
+      register(route: { handler: (request: unknown, response: unknown) => Promise<void> }) {
+        routes.push(route)
+        return () => undefined
+      },
+    } as never)
+    const tools = ctx.tools as unknown as {
+      setRoot?: (registry: unknown) => () => void
+    }
+    const dispose = installAdvisor(ctx as never, {
+      advisorEnabled: false, advisorProvider: 'test-provider', advisorModel: 'test-model',
+    }, file)
+    const agent: TestAgent = { id: 'session-root', session: { id: 'session-root', deriveMessages: () => [] } }
+    let scoped!: { ctx: Context }
+    await ctx.plugin(Object.assign((inner: Context) => { scoped = scope.createScope(inner, agent) },
+      { inject: ['tools', 'systemPrompt'] }))
+    agent.ctx = scoped.ctx
+    agents.set(agent.id, agent)
+    const serial = ctx.serial as unknown as (
+      this: Context, thisArg: object, name: string, payload: unknown,
+    ) => Promise<unknown>
+    await serial.call(ctx, scope.scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
+    const enabled = routeResponse()
+    await routes.at(-1)!.handler(advisorMutation({ sessionId: agent.id, enabled: true }), enabled)
+    expect(enabled.result).toMatchObject({ status: 200 })
+
+    if (typeof tools.setRoot !== 'function') {
+      dispose()
+      await ctx.fiber.dispose()
+      return
+    }
+    const codeModeRules = createRules({ nativeToolsOnly: true, nativeTools: ['consult_advisor'] })
+    const root = createCodemodeRootRegistry(codeModeRules, {
+      view: () => DISABLED_VIEW,
+      viewForName: () => DISABLED_VIEW,
+    })
+    // Install the root on the Agent scope, the way a preset row contributes it.
+    const scopedTools = agent.ctx!.tools as unknown as {
+      setRoot?: (registry: unknown) => () => void
+      getAll?: (agent?: object) => readonly { name: string }[]
+    }
+    if (typeof scopedTools.setRoot !== 'function') {
+      dispose()
+      await ctx.fiber.dispose()
+      return
+    }
+    const disposeRoot = scopedTools.setRoot(root)
+    const offered = scopedTools.getAll?.(agent) ?? []
+    expect(offered.map((tool) => tool.name)).toContain('consult_advisor')
+    expect(isToolNameVisible('consult_advisor', agent)).toBe(true)
+    expect(root.getAll(agent).map((tool) => (tool as { name?: string }).name)).toContain('consult_advisor')
+
+    const disabled = routeResponse()
+    await routes.at(-1)!.handler(advisorMutation({ sessionId: agent.id, enabled: false }), disabled)
+    expect(disabled.result).toMatchObject({ status: 200 })
+    expect(root.getAll(agent).map((tool) => (tool as { name?: string }).name)).not.toContain('consult_advisor')
+    disposeRoot()
+    dispose()
+    await ctx.fiber.dispose()
   })
 })
 

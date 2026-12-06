@@ -35,6 +35,7 @@ import {
   fallbackRelayOneProtocol,
   isRelayOneProtocolUnsupported,
   isRelayOneOpenAIModel,
+  relayOneGatewayModelId,
   relayOneModelOptions,
   resolveRelayOneModel,
   type RelayOneModelEntry,
@@ -114,6 +115,11 @@ function protocolUrl(protocol: RelayOneProtocol): string {
     : protocol === 'anthropic' ? RELAYONE_MESSAGES_URL : RELAYONE_CHAT_URL
 }
 
+function requiresRelayOneAdaptiveThinking(error: ClassifiedError): boolean {
+  return (error.relayOneStatus ?? error.status ?? 0) === 400
+    && /requires\s+adaptive\s+thinking/i.test(error.relayOneDetail ?? '')
+}
+
 export async function classifyRelayOneResponse(response: Response, apiKey?: string): Promise<ClassifiedError> {
   const detail = relayOneSafeDetail(await response.text().catch(() => ''), apiKey)
   const options = { status: response.status }
@@ -134,6 +140,8 @@ export class RelayOneAdapter extends LlmAdapter {
   private readonly fallbacks = new Map<string, RelayOneProtocol>()
   /** Endpoint/model pairs that definitively refused remote compaction. */
   private readonly unsupportedRemoteCompaction = new Set<string>()
+  /** Key/model pairs whose upstream accepted a forced adaptive thinking shape. */
+  private readonly forcedAdaptiveThinking = new Set<string>()
   /** The pool, when this line runs several keys; null means the single-key path. */
   private readonly pool: RelayOneAccountPool | null
   /**
@@ -256,11 +264,12 @@ export class RelayOneAdapter extends LlmAdapter {
     settings: Awaited<ReturnType<RelayOneSettingsStore['read']>>,
     compactionScope: string | undefined,
     sessionKey: string | undefined,
+    forceAdaptive = false,
   ): Record<string, unknown> {
     // New API's reference affinity rules read prompt_cache_key on Responses and metadata.user_id
     // on Messages. Most other Chat-compatible vendors do not declare the OpenAI cache-key field.
     if (protocol === 'anthropic') {
-      const body = buildRelayOneAnthropicRequest(options, images, entry, settings)
+      const body = buildRelayOneAnthropicRequest(options, images, entry, settings, forceAdaptive)
       if (sessionKey !== undefined) body.metadata = { user_id: sessionKey }
       return body
     }
@@ -386,6 +395,8 @@ export class RelayOneAdapter extends LlmAdapter {
     const fallbackKey = scope + ':' + entry.id + ':' + primary
     let protocol = this.fallbacks.get(fallbackKey) ?? primary
     const remotePair = scope + ':' + entry.id
+    const adaptivePair = scope + ':' + entry.id
+    let forcedAdaptive = this.forcedAdaptiveThinking.has(adaptivePair)
     const storedCompaction = protocol === 'openai-responses'
       ? latestRelayOneCompaction(requestOptions.messages, entry.id, scope) : null
     let nativeCompaction = storedCompaction?.checkpoint ?? null
@@ -395,7 +406,7 @@ export class RelayOneAdapter extends LlmAdapter {
       this.unsupportedRemoteCompaction.add(remotePair)
       noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
     }
-    let body = this.buildRequest(protocol, requestOptions, images, entry, settings, scope, sessionKey)
+    let body = this.buildRequest(protocol, requestOptions, images, entry, settings, scope, sessionKey, forcedAdaptive)
     if (protocol === 'openai-responses'
       && (storedCompaction === null || storedCompaction.index < requestOptions.messages.length - 1)
       && requestOptions.purpose === undefined && !this.unsupportedRemoteCompaction.has(remotePair)
@@ -416,9 +427,25 @@ export class RelayOneAdapter extends LlmAdapter {
         // full window; DSH pressure/overflow compaction remains the fallback.
       }
     }
+    // At most one extra request per call, before any chunk is yielded; a successful shape is remembered by key/model.
+    const open = async (): Promise<Response> => {
+      try {
+        return await this.openRequest(protocol, body, key, signal)
+      } catch (error) {
+        const classified = error as ClassifiedError
+        if (protocol !== 'anthropic' || forcedAdaptive
+          || !relayOneGatewayModelId(entry.id).startsWith('claude-')
+          || !requiresRelayOneAdaptiveThinking(classified)) throw error
+        forcedAdaptive = true
+        body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey, true)
+        const retried = await this.openRequest(protocol, body, key, signal)
+        this.forcedAdaptiveThinking.add(adaptivePair)
+        return retried
+      }
+    }
     let response: Response
     try {
-      response = await this.openRequest(protocol, body, key, signal)
+      response = await open()
     } catch (error) {
       const classified = error as ClassifiedError
       // The selected key refused the request. Record what that means for it, so
@@ -431,8 +458,8 @@ export class RelayOneAdapter extends LlmAdapter {
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
         nativeCompaction = null
         freshCompaction = null
-        body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey)
-        response = await this.openRequest(protocol, body, key, signal)
+        body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey, forcedAdaptive)
+        response = await open()
       } else {
         const fallback = fallbackRelayOneProtocol(entry, protocol)
         if (fallback === null || protocol !== primary
@@ -443,8 +470,8 @@ export class RelayOneAdapter extends LlmAdapter {
         freshCompaction = null
         this.unsupportedRemoteCompaction.add(remotePair)
         noteRelayOneRemoteCompactionResult(sessionId, entry.id, false)
-        body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey)
-        response = await this.openRequest(protocol, body, key, signal)
+        body = this.buildRequest(protocol, requestOptions, images, entry, settings, undefined, sessionKey, forcedAdaptive)
+        response = await open()
       }
     }
     if (accountId !== null && this.pool !== null) await this.pool.recordModel(accountId, entry.id).catch(() => undefined)

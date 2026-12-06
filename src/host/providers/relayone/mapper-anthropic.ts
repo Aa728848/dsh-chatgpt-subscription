@@ -51,6 +51,7 @@ export function buildRelayOneAnthropicRequest(
   images: ResolvedRequestImages,
   entry: RelayOneModelEntry,
   settings: RelayOneSettings,
+  forceAdaptive = false,
 ): Record<string, unknown> {
   const leadingEnd = relayOneLeadingInstructionEndIndex(options.messages)
   const messages: Record<string, unknown>[] = []
@@ -89,7 +90,7 @@ export function buildRelayOneAnthropicRequest(
   const tools = (options.tools ?? []).map(tool => ({
     name: tool.name, description: tool.description, input_schema: stripMetaSchema(tool.parameters),
   }))
-  const adaptive = relayOneClaudeAdaptiveThinking(entry.id)
+  const adaptive = relayOneClaudeAdaptiveThinking(entry.id, forceAdaptive)
   const effort = relayOneEffort(options, settings.defaultReasoningEffort, adaptive?.efforts ?? entry.reasoningEfforts)
   const enabled = effort !== 'none' && (effort !== undefined || adaptive?.enabledByDefault === true)
   const budgets: Record<string, number> = { minimal: 2048, low: 4096, medium: 8192, high: 16_384, xhigh: 24_576, max: 32_768 }

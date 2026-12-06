@@ -527,6 +527,29 @@ describe('GLM 路由：设置与账号', () => {
     api.dispose()
   })
 
+  it('/settings 把已知大小写变体写成目录拼写并保留未知 ID', async () => {
+    const api = harness(upstreamFetch())
+    const captured = await api.call({
+      url: '/glm-coding-plan/api/settings',
+      method: 'POST',
+      body: {
+        enabledModelIds: ['glm-5.4', 'GLM-5.4', 'glm-5.3-flash', 'custom-model'],
+        contextWindowOverrides: { 'glm-5.4': 900_000, 'custom-model': 12_000 },
+      },
+    })
+    expect(captured.status).toBe(200)
+    expect(api.settings.value().enabledModelIds)
+      .toEqual(['GLM-5.4', 'GLM-5.3-Flash', 'custom-model'])
+    expect(api.settings.value().contextWindowOverrides)
+      .toEqual({ 'GLM-5.4': 900_000, 'custom-model': 12_000 })
+    const status = valueOf(captured) as unknown as GlmStatusDto
+    expect(status.models.find((model) => model.id === 'GLM-5.4')).toMatchObject({
+      enabled: true,
+      contextWindow: 900_000,
+    })
+    api.dispose()
+  })
+
   it('/settings 认不出的档位被丢掉，而不是被存成会被发出去的值', async () => {
     const api = harness(upstreamFetch())
     await api.call({
@@ -771,4 +794,3 @@ describe('GLM 路由：/login/start 不许弹出系统浏览器', () => {
     expect(BROWSER_COMMANDS).toContain(String(spawnSpy.mock.calls[0]![0]))
   })
 })
-

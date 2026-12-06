@@ -111,14 +111,29 @@ interface AdaptiveThinkingPolicy {
   allowsTemperatureWhenOff: boolean
 }
 
-/**
- * Public Messages capabilities, not the Claude Code subscription's OAuth/betas.
- * https://platform.claude.com/docs/en/build-with-claude/thinking#when-thinking-turns-on
- * https://platform.claude.com/docs/en/build-with-claude/effort#effort-levels
- */
-export function relayOneClaudeAdaptiveThinking(id: string): AdaptiveThinkingPolicy | undefined {
-  // Match known models (including dated ids), not arbitrary gateway suffixes like -fast.
-  const model = id.toLowerCase().replace(/-\d{8}$/, '')
+const GATEWAY_PRICE_SUFFIX = /\s*\(\s*\d+(?:\.\d+)?\s*x\s*\)$/i
+const GATEWAY_LONG_CONTEXT_SUFFIX = /\S\[1m\]$/
+const GATEWAY_LONG_CONTEXT_WINDOW = 1_000_000
+
+interface GatewayModelIdentity {
+  model: string
+  longContext: boolean
+}
+
+/** Strip only gateway decorations whose meaning is known; other suffixes stay in the identity. */
+function gatewayModelIdentity(id: string): GatewayModelIdentity {
+  const normalized = id.trim().toLowerCase().replace(GATEWAY_PRICE_SUFFIX, '')
+  const longContext = GATEWAY_LONG_CONTEXT_SUFFIX.test(normalized)
+  const base = longContext ? normalized.slice(0, -4) : normalized
+  return { model: base.slice(base.lastIndexOf('/') + 1), longContext }
+}
+
+/** The capability key for a decorated wire id. Requests must still send the original id. */
+export function relayOneGatewayModelId(id: string): string {
+  return gatewayModelIdentity(id).model
+}
+
+function knownClaudeAdaptiveThinking(model: string): AdaptiveThinkingPolicy | undefined {
   if (/^claude-(?:opus|sonnet)-4-6$/.test(model)) {
     return { efforts: [...DEFAULT_REASONING, 'max'], enabledByDefault: false, allowsTemperatureWhenOff: true }
   }
@@ -137,14 +152,28 @@ export function relayOneClaudeAdaptiveThinking(id: string): AdaptiveThinkingPoli
   return undefined
 }
 
+/**
+ * Public Messages capabilities, not the Claude Code subscription's OAuth/betas.
+ * https://platform.claude.com/docs/en/build-with-claude/thinking#when-thinking-turns-on
+ * https://platform.claude.com/docs/en/build-with-claude/effort#effort-levels
+ */
+export function relayOneClaudeAdaptiveThinking(id: string, forceAdaptive = false): AdaptiveThinkingPolicy | undefined {
+  // Match known models (including dated ids), not arbitrary gateway suffixes like -fast.
+  const model = relayOneGatewayModelId(id).replace(/-\d{8}$/, '')
+  const known = knownClaudeAdaptiveThinking(model)
+  if (forceAdaptive && model.startsWith('claude-')) {
+    // An explicit upstream 400 overrides only the conservative enablement and temperature policy.
+    return { efforts: known?.efforts ?? DEFAULT_REASONING, enabledByDefault: true, allowsTemperatureWhenOff: false }
+  }
+  return known
+}
+
 /** RelayOne passes requests through to the vendor, so model facts follow the vendor's public
  * contract rather than a subscription line's lower plan cap. Sources include the Claude/Gemini
  * model tables, Alibaba's Qwen4-Max guide, Step's Step-5 reasoning guide, and the sibling
  * official-client registries in kimi-code, minimax-code, glm-coding-plan and
  * qianwen-token-plan. */
-function modelFacts(id: string, protocol: RelayOneProtocol | null): Pick<RelayOneModelEntry, 'contextWindow' | 'maxOutputTokens' | 'supportsImages' | 'reasoningEfforts'> {
-  const normalized = id.toLowerCase()
-  const model = normalized.slice(normalized.lastIndexOf('/') + 1)
+function modelFactsForBase(model: string, protocol: RelayOneProtocol | null): Pick<RelayOneModelEntry, 'contextWindow' | 'maxOutputTokens' | 'supportsImages' | 'reasoningEfforts'> {
   if (/^(gpt-|o[134](?:-|$)|codex)/.test(model)) {
     return { contextWindow: 272_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: RELAYONE_REASONING_EFFORTS }
   }
@@ -212,6 +241,15 @@ function modelFacts(id: string, protocol: RelayOneProtocol | null): Pick<RelayOn
   return { contextWindow: 128_000, maxOutputTokens: 8_192, supportsImages: false, reasoningEfforts: [] }
 }
 
+function modelFacts(id: string, protocol: RelayOneProtocol | null): Pick<RelayOneModelEntry, 'contextWindow' | 'maxOutputTokens' | 'supportsImages' | 'reasoningEfforts'> {
+  const identity = gatewayModelIdentity(id)
+  const facts = modelFactsForBase(identity.model, protocol)
+  // The long-context alias is a window fact only; output and reasoning remain base-model facts.
+  return identity.longContext
+    ? { ...facts, contextWindow: Math.max(facts.contextWindow, GATEWAY_LONG_CONTEXT_WINDOW) }
+    : facts
+}
+
 function mediaKind(id: string, groups: readonly string[], endpoints: readonly string[], tags: string): RelayOneModelKind {
   const normalizedTags = tags.toLowerCase()
   const groupText = groups.join('\n')
@@ -222,7 +260,7 @@ function mediaKind(id: string, groups: readonly string[], endpoints: readonly st
 }
 
 export function isRelayOneOpenAIModel(id: string, vendor: string | null): boolean {
-  return vendor?.toLowerCase() === 'openai' || /^(?:gpt-|o[134](?:-|$)|codex)/i.test(id)
+  return vendor?.toLowerCase() === 'openai' || /^(?:gpt-|o[134](?:-|$)|codex)/i.test(relayOneGatewayModelId(id))
 }
 
 /** Host-side protocol policy; clients render the result instead of inferring from a name. */

@@ -118,12 +118,48 @@ describe('RelayOne live catalog and protocol policy', () => {
   ])('publishes the vendor capabilities of $id', ({ id, endpoint, ...expected }) => {
     expect(liveEntry(id, endpoint)).toMatchObject(expected)
   })
+  it.each([
+    { id: 'claude-opus-5-5[1m] (0.1x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-opus-5-5 (1.2x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 128_000, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-opus-4-8[1m] (0.1x)', endpoint: 'anthropic', contextWindow: 1_000_000, maxOutputTokens: 32_768, supportsImages: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'deepseek-v4.1-flash (0.35x)', contextWindow: 1_000_000, maxOutputTokens: 393_216, supportsImages: true, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+  ])('resolves proven gateway decorations on $id without rewriting the wire id', ({ id, endpoint, ...expected }) => {
+    const resolved = liveEntry(id, endpoint)
+    expect(resolved).toMatchObject({ id, ...expected })
+  })
+
+  it.each([
+    { id: 'claude-opus-5-5[1m]-fast', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5 [1m]', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5[2m] (0.1x)', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5 (beta)', contextWindow: 200_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
+    { id: 'deepseek-v4.1-flash (0.35x)-fast', contextWindow: 256_000, maxOutputTokens: 32_768, reasoningEfforts: ['low', 'medium', 'high'] },
+  ])('does not inherit capabilities through an unrecognized suffix: $id', ({ id, ...expected }) => {
+    expect(liveEntry(id, id.startsWith('claude-') ? 'anthropic' : 'openai')).toMatchObject({
+      id, supportsImages: true, ...expected,
+    })
+  })
+
   it('keeps null and explicit empty model selections distinct', () => {
     const all = relayOneModelOptions(catalog(), defaultRelayOneSettings())
     expect(all.filter(model => model.kind === 'chat').every(model => model.enabled)).toBe(true)
     const none = relayOneModelOptions(catalog(), { ...defaultRelayOneSettings(), enabledModelIds: [] })
     expect(none.filter(model => model.kind === 'chat').every(model => !model.enabled)).toBe(true)
   })
+  it('keeps the OpenAI family through a gateway price decoration', () => {
+    const model = 'o3 (0.1x)'
+    const resolved = liveEntry(model)
+    expect(resolved).toMatchObject({ id: model, protocol: 'openai-responses' })
+    const body = buildRelayOneChatRequest(
+      options({ model, maxTokens: 4096 }),
+      NO_RESOLVED_IMAGES,
+      resolved,
+      defaultRelayOneSettings(),
+    )
+    expect(body).toMatchObject({ model, max_completion_tokens: 4096 })
+    expect(body).not.toHaveProperty('max_tokens')
+  })
+
   it('falls back only on an explicit protocol refusal', () => {
     expect(isRelayOneProtocolUnsupported(400, 'unsupported endpoint: responses')).toBe(true)
     expect(isRelayOneProtocolUnsupported(400, 'model_not_found')).toBe(false)
@@ -243,8 +279,9 @@ describe('RelayOne OpenAI request mapping', () => {
     expect(body).toMatchObject({ stream_options: { include_usage: true }, tool_choice: 'auto', parallel_tool_calls: true, reasoning_effort: 'low' })
     expect(JSON.stringify(body.tools)).toContain('"function"')
   })
-  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
+  it.each(['minimax-m3.1-flash', 'glm-5.3-flash', 'step-5', 'step-5-preview', 'free/deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash (0.35x)', 'gemini-4-carbon'])('uses max_tokens for %s', model => {
     const body = buildRelayOneChatRequest(options({ model, maxTokens: 4096 }), NO_RESOLVED_IMAGES, liveEntry(model), defaultRelayOneSettings())
+    expect(body.model).toBe(model)
     expect(body.max_tokens).toBe(4096)
     expect(body).not.toHaveProperty('max_completion_tokens')
   })
@@ -336,11 +373,12 @@ describe('RelayOne Anthropic tools and replay', () => {
     })
   }
 
-  it.each(['claude-opus-5-5', 'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2'])('sends documented adaptive effort and native tools for %s', model => {
+  it.each(['claude-opus-5-5', 'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-opus-5-5[1m] (0.1x)', 'claude-opus-5-5 (1.2x)'])('sends documented adaptive effort and native tools for %s', model => {
     const tools = [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }] as NonNullable<GenerateOptions['tools']>
     const body = claudeRequest(model, { tools, reasoningEffort: effort('xhigh'), maxTokens: 4096, temperature: 0.3 }, 'high')
     expect(body).toMatchObject({ model, max_tokens: 4096, tool_choice: { type: 'auto' }, output_config: { effort: 'xhigh' } })
     expect(body.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(body.thinking).not.toHaveProperty('budget_tokens')
     expect(body).not.toHaveProperty('temperature')
     expect(JSON.stringify(body.tools)).toContain('"input_schema"')
   })

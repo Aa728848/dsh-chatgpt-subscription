@@ -5,7 +5,7 @@ import { stripMetaSchema } from '../../common/tool-schema.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
 import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
-import { isRelayOneOpenAIModel, type RelayOneModelEntry } from './model-catalog.ts'
+import { isRelayOneOpenAIModel, relayOneGatewayModelId, type RelayOneModelEntry } from './model-catalog.ts'
 import type { RelayOneSettings } from './token-store.ts'
 import { latestRelayOneCompaction } from './remote-compaction.ts'
 import {
@@ -186,8 +186,7 @@ function chatContent(
 }
 
 function relayOneChatUsesMaxCompletionTokens(entry: RelayOneModelEntry): boolean {
-  const normalized = entry.id.toLowerCase()
-  const model = normalized.slice(normalized.lastIndexOf('/') + 1)
+  const model = relayOneGatewayModelId(entry.id)
   // Kimi and Qwen document the newer field. MiniMax, GLM, Step, DeepSeek,
   // Gemini and Claude's OpenAI-compatible face document `max_tokens`.
   return isRelayOneOpenAIModel(entry.id, entry.vendor) || model.startsWith('kimi-') || model.startsWith('qwen')
@@ -238,8 +237,7 @@ export function buildRelayOneChatRequest(
     type: 'function', function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
   }))
   const effort = relayOneEffort(options, settings.defaultReasoningEffort, entry.reasoningEfforts)
-  const normalized = entry.id.toLowerCase()
-  const model = normalized.slice(normalized.lastIndexOf('/') + 1)
+  const model = relayOneGatewayModelId(entry.id)
   const glm = model.startsWith('glm-')
   const deepSeekThinkingOff = effort === 'none' && model.startsWith('deepseek')
   return {

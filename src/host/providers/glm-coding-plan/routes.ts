@@ -24,6 +24,8 @@ import {
   GLM_MODEL_CATALOG,
   catalogModelOptions,
   catalogSize,
+  canonicalGlmModelIds,
+  canonicalGlmModelOverrideKeys,
   modelsForRegion,
 } from './model-catalog.ts'
 import {
@@ -248,7 +250,7 @@ export async function getGlmCodingPlanStatus(sources: GlmStatusSources): Promise
       enabledModelIds: settingsValue.enabledModelIds,
       contextWindowOverrides: settingsValue.contextWindowOverrides,
     }),
-    contextWindowOverrides: settingsValue.contextWindowOverrides,
+    contextWindowOverrides: canonicalGlmModelOverrideKeys(settingsValue.contextWindowOverrides),
     defaultReasoningEffort: settingsValue.defaultReasoningEffort,
     login: loginStatusOf(sources.latestLogin),
     serving: served,
@@ -261,7 +263,9 @@ function patchFromBody(body: Record<string, unknown>): GlmCodingPlanSettingsPatc
   const patch: GlmCodingPlanSettingsPatch = {}
   if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
   if (Array.isArray(body.enabledModelIds)) {
-    patch.enabledModelIds = body.enabledModelIds.filter((id): id is string => typeof id === 'string')
+    patch.enabledModelIds = canonicalGlmModelIds(
+      body.enabledModelIds.filter((id): id is string => typeof id === 'string'),
+    )
   }
   if (typeof body.contextWindowOverrides === 'object' && body.contextWindowOverrides !== null) {
     const overrides: ContextWindowOverridePatch = {}
@@ -271,7 +275,7 @@ function patchFromBody(body: Record<string, unknown>): GlmCodingPlanSettingsPatc
       if (raw === null) overrides[key] = null
       else if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) overrides[key] = Math.floor(raw)
     }
-    patch.contextWindowOverrides = overrides
+    patch.contextWindowOverrides = canonicalGlmModelOverrideKeys(overrides)
   }
   if (body.defaultReasoningEffort !== undefined) {
     const effort = body.defaultReasoningEffort

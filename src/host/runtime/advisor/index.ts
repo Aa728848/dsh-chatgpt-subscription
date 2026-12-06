@@ -45,19 +45,20 @@ const ADVISOR_OUTPUT = {
   },
 } as const
 
+interface AdvisorTools {
+  restrict?(filter: { deny: readonly string[] }): () => void
+  guard?(guard: (execution: { readonly name?: unknown; readonly agent?: unknown }) => string | undefined): () => void
+}
+
 interface AdvisorAgent {
   id?: unknown
+  ctx?: { tools?: AdvisorTools; fiber?: { readonly state?: unknown } }
   session?: {
     id?: unknown
     header?: AdvisorSessionHeader
     deriveMessages?: () => Parameters<typeof projectAdvisorTranscript>[0]
     requestHeader?: () => { config?: { provider?: unknown; model?: unknown } } | undefined
   }
-}
-
-interface AdvisorAssemblyContext {
-  scope?: unknown
-  session?: unknown
 }
 
 function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessionHeader } {
@@ -72,29 +73,49 @@ function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessio
 }
 
 /**
- * Cache the effective switch per session for synchronous catalog lookups; assembly
- * refreshes it before a model step and the state route refreshes it on change.
+ * Cache the effective switch per session for synchronous visibility; refreshed on
+ * Agent creation and whenever the state route changes a switch.
  */
+interface AdvisorObservation {
+  readonly sessionId: string
+  readonly enabled: boolean
+}
+
 export function createAdvisorVisibility(store: AdvisorSelectionStore) {
   const enabled = new Map<string, boolean>()
+  const revisions = new Map<string, number>()
   const remember = (state: Pick<AdvisorStateDto, 'sessionId' | 'enabled'>): void => {
+    revisions.set(state.sessionId, (revisions.get(state.sessionId) ?? 0) + 1)
     enabled.set(state.sessionId, state.enabled)
   }
   return {
     remember,
     isVisible: (agent: unknown): boolean => enabled.get(advisorIdentityOf(agent).id) ?? false,
-    async observe(context: AdvisorAssemblyContext): Promise<boolean> {
-      const identity = advisorIdentityOf(context.scope ?? context.session ?? context)
-      let visible = false
+    commit: (observation: AdvisorObservation): void => {
+      remember(observation)
+    },
+    /**
+     * Read one Agent's effective state without mutating the shared cache. The caller
+     * commits the snapshot only after its lifecycle generation still matches, so a
+     * stale read cannot advertise the tool for a newer state.
+     */
+    async observe(agent: unknown): Promise<AdvisorObservation | undefined> {
+      const identity = advisorIdentityOf(agent)
+      const revision = revisions.get(identity.id) ?? 0
       try {
         const state = await store.state(identity.id, identity.header)
-        visible = state.enabled
-        remember(state)
+        // A newer switch owns the cache; this read must not report or write its value.
+        if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
+        return { sessionId: identity.id, enabled: state.enabled }
       } catch {
         // A broken preference read must not advertise a tool that may be disabled.
-        enabled.set(identity.id, false)
+        if ((revisions.get(identity.id) ?? 0) !== revision) return undefined
+        return { sessionId: identity.id, enabled: false }
       }
-      return visible
+    },
+    clear(): void {
+      enabled.clear()
+      revisions.clear()
     },
   }
 }
@@ -252,6 +273,22 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
   const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config))
   const visibility = createAdvisorVisibility(store)
+  const unmasked = new Map<string, AdvisorAgent>()
+  // Tool registries already apply scoped restrictions before they expose a definition,
+  // so this predicate must never query ctx.tools: a Code Mode root calls it while the
+  // tool service is resolving that same root. A conversation whose scope refused its
+  // own mask is hidden here instead, which leaves every other conversation untouched.
+  const isVisible = (agent: unknown): boolean => {
+    const identity = advisorIdentityOf(agent)
+    if (!visibility.isVisible(agent) || unmasked.get(identity.id) === agent) return false
+    try {
+      const state = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
+      // Cordis FiberState.ACTIVE is 2 across the supported harness generations.
+      return typeof state !== 'number' || state === 2
+    } catch {
+      return false
+    }
+  }
   const tool = withToolEnvironment(defineTool({
     name: CONSULT_ADVISOR_TOOL_NAME,
     description: ADVISOR_TOOL_DESCRIPTION,
@@ -265,31 +302,200 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     presentResult: (_args, result) => ({ card: 'generic' as const, title: 'Advisor review', content: result.content }),
     execute: async (args, exec): Promise<JsonValue> => await service.consult(args, exec.agent, exec.signal) as unknown as JsonValue,
   }), 'independent')
-  setToolVisibility(tool, visibility.isVisible)
+  setToolVisibility(tool, isVisible)
   const disposeTool = ctx.tools.register(tool)
-  const disposeAssembly = ctx.on('system-prompt/assemble', async (assembly, context, next) => {
-    const assembled = await next()
-    if (await visibility.observe(context)) return assembled
-    // Some assemblies carry no tool list (compaction, titles, child turns that never
-    // consult). Stripping an absent list must stay a no-op, not fail the turn.
-    const tools = (assembled as unknown as { readonly tools?: readonly { readonly name: string }[] }).tools
-    if (!Array.isArray(tools)) return assembled
-    return { ...assembled, tools: tools.filter((entry) => entry.name !== CONSULT_ADVISOR_TOOL_NAME) }
+  // A scope that cannot take a mask still has the tool in its native list, because the
+  // tool service offers no per-conversation visibility hook on the supported
+  // generations. Denying the call is the boundary that keeps such a conversation from
+  // consulting without touching any other conversation's list.
+  const disposeGuard = typeof ctx.tools.guard === 'function'
+    ? ctx.tools.guard((execution) => {
+      if (execution.name !== CONSULT_ADVISOR_TOOL_NAME) return undefined
+      const agent = execution.agent
+      return unmasked.get(advisorIdentityOf(agent).id) === agent
+        ? 'Advisor is disabled for this conversation.'
+        : undefined
+    })
+    : undefined
+  const masked = new Map<string, { agent: AdvisorAgent; release: () => void }>()
+  const generations = new Map<string, { agent: unknown; value: number }>()
+  let disposed = false
+
+  const agentRegistry = (): { get?: (id: string) => unknown; list?: () => readonly unknown[] } | undefined => {
+    try {
+      return ctx.get('agents') as { get?: (id: string) => unknown; list?: () => readonly unknown[] } | undefined
+    } catch {
+      return undefined
+    }
+  }
+  const liveAgents = (seedSessionId?: string): unknown[] => {
+    const agents = new Map<string, unknown>()
+    for (const agent of agentRegistry()?.list?.() ?? []) {
+      const id = advisorIdentityOf(agent).id
+      if (id !== '') agents.set(id, agent)
+    }
+    for (const entry of masked.values()) {
+      const id = advisorIdentityOf(entry.agent).id
+      if (agents.has(id) === false) agents.set(id, entry.agent)
+    }
+    if (seedSessionId !== undefined) {
+      const seed = agentRegistry()?.get?.(seedSessionId)
+      if (seed !== undefined && seed !== null) agents.set(seedSessionId, seed)
+    }
+    return [...agents.values()]
+  }
+  const releaseAgent = (agent: unknown): void => {
+    const identity = advisorIdentityOf(agent)
+    const active = masked.get(identity.id)
+    if (active === undefined || active.agent !== agent) return
+    masked.delete(identity.id)
+    active.release()
+  }
+  const advance = (agent: unknown): number => {
+    const identity = advisorIdentityOf(agent)
+    const current = generations.get(identity.id)
+    const generation = (current !== undefined && current.agent === agent ? current.value : 0) + 1
+    generations.set(identity.id, { agent, value: generation })
+    return generation
+  }
+  const apply = (agent: unknown, observation: AdvisorObservation | undefined, generation?: number): void => {
+    if (disposed) return
+    const identity = advisorIdentityOf(agent)
+    // A delayed state read from a replaced or disposed Agent must not act for its successor.
+    const current = generations.get(identity.id)
+    if (generation !== undefined && (current === undefined || current.agent !== agent || current.value !== generation)) return
+    if (observation === undefined) return
+    const active = masked.get(identity.id)
+    if (active !== undefined && active.agent !== agent) releaseAgent(active.agent)
+    if (unmasked.get(identity.id) !== undefined && unmasked.get(identity.id) !== agent) unmasked.delete(identity.id)
+    visibility.commit(observation)
+    if (observation.enabled) {
+      unmasked.delete(identity.id)
+      releaseAgent(agent)
+      return
+    }
+    if (masked.has(identity.id)) return
+    let fiberState: unknown
+    try {
+      // A disposed scope throws on service access, so its fiber state is read first.
+      fiberState = (agent as AdvisorAgent | undefined)?.ctx?.fiber?.state
+    } catch {
+      return
+    }
+    if (typeof fiberState === 'number' && fiberState !== 2) {
+      // A disposed scope cannot run a model step, so it needs no mask.
+      return
+    }
+    let tools: AdvisorTools | undefined
+    let restrict: AdvisorTools['restrict']
+    try {
+      tools = (agent as AdvisorAgent | undefined)?.ctx?.tools
+      restrict = tools?.restrict
+    } catch {
+      unmasked.set(identity.id, agent as AdvisorAgent)
+      return
+    }
+    if (tools === undefined || typeof restrict !== 'function') {
+      unmasked.set(identity.id, agent as AdvisorAgent)
+      return
+    }
+    try {
+      masked.set(identity.id, {
+        agent: agent as AdvisorAgent,
+        release: restrict.call(tools, { deny: [CONSULT_ADVISOR_TOOL_NAME] }),
+      })
+    } catch {
+      // A scope that refused the mask is hidden by the predicate; the global tool stays
+      // registered so healthy conversations keep it.
+      masked.delete(identity.id)
+      unmasked.set(identity.id, agent as AdvisorAgent)
+      return
+    }
+    unmasked.delete(identity.id)
+  }
+  const applyState = async (state: AdvisorStateDto, options?: { readonly all?: boolean }): Promise<void> => {
+    const all = options?.all === true
+    visibility.remember(state)
+    const agents = liveAgents(state.sessionId)
+    const headers = new Map(agents.map((agent) => [advisorIdentityOf(agent).id, advisorIdentityOf(agent).header]))
+    const parentOf = (id: string): string | undefined => {
+      const header = headers.get(id) ?? sessionHeaderOf(ctx, id)
+      return typeof header?.parentSession === 'string' ? header.parentSession : undefined
+    }
+    const affected = all ? agents : agents.filter((agent) => {
+      const id = advisorIdentityOf(agent).id
+      if (id === state.sessionId) return true
+      const seen = new Set([id])
+      let parent = parentOf(id)
+      while (parent !== undefined && seen.has(parent) === false) {
+        if (parent === state.sessionId) return true
+        seen.add(parent)
+        parent = parentOf(parent)
+      }
+      return false
+    })
+    // A session change affects it and its descendants; a default change affects every
+    // live Agent. Closing is synchronous and commits a closed snapshot before any
+    // read, so a concurrent model step cannot observe an open descendant while state
+    // resolves; siblings stay untouched.
+    const targets = affected.map((agent) => {
+      const generation = advance(agent)
+      const sessionId = advisorIdentityOf(agent).id
+      apply(agent, { sessionId, enabled: false }, generation)
+      return { agent, generation }
+    })
+    await Promise.all(targets.map(async ({ agent, generation }) => {
+      apply(agent, await visibility.observe(agent), generation)
+    }))
+  }
+  const observeAgent = (agent: unknown): void => {
+    const generation = advance(agent)
+    const sessionId = advisorIdentityOf(agent).id
+    // Existing Agents are masked until their stored state resolves, so a reload never
+    // briefly advertises the advisor to a conversation that is actually off.
+    apply(agent, { sessionId, enabled: false }, generation)
+    void visibility.observe(agent).then((observation) => apply(agent, observation, generation)).catch(() => undefined)
+  }
+
+  const disposeCreated = ctx.on('agent/created', (payload: { agent?: unknown }) => {
+    const generation = advance(payload.agent)
+    const sessionId = advisorIdentityOf(payload.agent).id
+    apply(payload.agent, { sessionId, enabled: false }, generation)
+    return visibility.observe(payload.agent).then((enabled) => {
+      apply(payload.agent, enabled, generation)
+      return undefined
+    }).catch(() => undefined)
   })
+  const disposeDisposed = ctx.on('agent/disposed', (payload: { agent?: unknown }) => {
+    const identity = advisorIdentityOf(payload.agent)
+    if (generations.get(identity.id)?.agent === payload.agent) generations.delete(identity.id)
+    if (unmasked.get(identity.id) === payload.agent) unmasked.delete(identity.id)
+    releaseAgent(payload.agent)
+  })
+  for (const agent of agentRegistry()?.list?.() ?? []) observeAgent(agent)
+
   const disposeRoute = ctx.webServer?.register({
-    kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store, visibility.remember),
+    kind: 'exact', path: ADVISOR_STATE_PATH, handler: createAdvisorStateHandler(store, applyState),
   })
   return () => {
+    disposed = true
     disposeRoute?.()
-    disposeAssembly()
-    removeToolVisibility(tool)
+    disposeCreated()
+    disposeDisposed()
+    for (const active of masked.values()) active.release()
+    masked.clear()
+    unmasked.clear()
+    generations.clear()
+    visibility.clear()
     disposeTool()
+    disposeGuard?.()
+    removeToolVisibility(tool)
   }
 }
 
 export function createAdvisorStateHandler(
   store: AdvisorSelectionStore,
-  remember: (state: AdvisorStateDto) => void = () => undefined,
+  remember: (state: AdvisorStateDto, options?: { readonly all?: boolean }) => void | Promise<void> = () => undefined,
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const send = (status: number, body: unknown) => {
@@ -301,7 +507,7 @@ export function createAdvisorStateHandler(
         const sessionId = new URL(request.url ?? '/', 'http://dsh.local').searchParams.get('session') ?? ''
         if (sessionId === '') return send(400, { ok: false, error: { code: 'bad-request', message: 'A session query parameter is required.' } })
         const state = await store.state(sessionId)
-        remember(state)
+        await remember(state)
         return send(200, { ok: true, value: state })
       }
       if (request.method === 'POST') {
@@ -324,11 +530,11 @@ export function createAdvisorStateHandler(
         if (body.default === true) {
           const state = await store.update(body.sessionId, patch)
           await store.setDefault(state.selection, state.enabled)
-          remember(state)
+          await remember(state, { all: true })
           return send(200, { ok: true, value: await store.state(body.sessionId) })
         }
         const value: AdvisorStateDto = await store.update(body.sessionId, patch)
-        remember(value)
+        await remember(value)
         return send(200, { ok: true, value })
       }
       response.setHeader('allow', 'GET, POST')

@@ -280,7 +280,10 @@ describe('GLM 适配器：重试策略', () => {
 })
 
 describe('GLM 适配器：模型目录复用只读区域快照', () => {
-  async function adapterWithCountingPool(enabledModelIds: string[] = ['GLM-5.3']) {
+  async function adapterWithCountingPool(
+    enabledModelIds: string[] = ['GLM-5.3'],
+    contextWindowOverrides: Record<string, number> = {},
+  ) {
     const storage = memoryPoolBackend<PoolData<GlmCodingPlanPoolAccount>>()
     let loads = 0
     let saves = 0
@@ -305,7 +308,7 @@ describe('GLM 适配器：模型目录复用只读区域快照', () => {
     const settings: GlmCodingPlanModelSettings = {
       enabled: true,
       enabledModelIds,
-      contextWindowOverrides: {},
+      contextWindowOverrides,
       defaultReasoningEffort: null,
       selectedAccountId: null,
     }
@@ -343,6 +346,15 @@ describe('GLM 适配器：模型目录复用只读区域快照', () => {
     expect(loads()).toBe(1)
     expect(saves()).toBe(0)
     expect((await pool.read()).accounts[0]?.lastUsedAt).toBeUndefined()
+  })
+
+  it('旧设置的大小写变体不影响启用列表与覆盖读取', async () => {
+    const { adapter } = await adapterWithCountingPool(['glm-5.4'], { 'glm-5.4': 321_000 })
+    await expect(adapter.listModels()).resolves.toEqual([
+      expect.objectContaining({ id: 'GLM-5.4' }),
+    ])
+    const resolved = await adapter.resolveModel('glm-coding-plan', 'GLM-5.4')
+    expect(resolved.context?.contextWindow).toBe(321_000)
   })
 
   it('号池 revision 或指定账号变化后重新读取区域', async () => {
@@ -474,4 +486,3 @@ describe('GLM 号池：配额装配调用共享 helper', () => {
     expect(glmCodingPlanPoolQuota(null)).toBeUndefined()
   })
 })
-

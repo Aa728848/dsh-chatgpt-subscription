@@ -76,10 +76,10 @@ function fakeStores(key = 'sk-test', initialSettings = defaultRelayOneSettings()
     setSettings(value: RelayOneSettings) { settings = value },
   }
 }
-function catalogFetch(fetchGeneration?: (url: string, init?: RequestInit) => Promise<Response>) {
+function catalogFetch(fetchGeneration?: (url: string, init?: RequestInit) => Promise<Response>, listing: unknown = models) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input)
-    if (url.endsWith('/v1/models')) return new Response(JSON.stringify(models), { status: 200 })
+    if (url.endsWith('/v1/models')) return new Response(JSON.stringify(listing), { status: 200 })
     if (url.endsWith('/api/pricing')) return new Response(JSON.stringify(pricing), { status: 200 })
     if (fetchGeneration !== undefined) return fetchGeneration(url, init)
     throw new Error('unexpected fetch ' + url)
@@ -247,6 +247,300 @@ describe('RelayOne adapter protocol integration', () => {
     expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
     expect(generation).toHaveBeenCalledTimes(1)
   })
+  it('resolves decorated catalog ids and sends adaptive Messages with the original wire id', async () => {
+    const decoratedModels = {
+      object: 'list',
+      data: [
+        { id: 'claude-opus-5-5[1m] (0.1x)', supported_endpoint_types: ['openai', 'anthropic'] },
+        { id: 'claude-opus-5-5 (1.2x)', supported_endpoint_types: ['openai', 'anthropic'] },
+        { id: 'deepseek-v4.1-flash (0.35x)', supported_endpoint_types: ['openai'] },
+      ],
+    }
+    const seen: Array<{ url: string; body: Record<string, unknown> }> = []
+    const generation = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> })
+      return url === RELAYONE_CHAT_URL ? chatResponse() : new Response('data: {"type":"message_stop"}\n\n')
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, decoratedModels)
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const claudeIds = ['claude-opus-5-5[1m] (0.1x)', 'claude-opus-5-5 (1.2x)']
+    for (const model of claudeIds) {
+      await expect(adapter.resolveModel(RELAYONE_PROVIDER_ID, model))
+        .resolves.toMatchObject({ id: model, context: { contextWindow: 1_000_000 } })
+      await collect(adapter.stream({ ...options(model), reasoningEffort: 'high' } as GenerateOptions))
+    }
+    await expect(adapter.resolveModel(RELAYONE_PROVIDER_ID, 'deepseek-v4.1-flash (0.35x)'))
+      .resolves.toMatchObject({
+        id: 'deepseek-v4.1-flash (0.35x)',
+        context: { contextWindow: 1_000_000 },
+        defaultMaxTokens: 393_216,
+      })
+    await collect(adapter.stream({ ...options('deepseek-v4.1-flash (0.35x)'), reasoningEffort: 'high' } as GenerateOptions))
+
+    expect(seen).toHaveLength(3)
+    for (const [index, model] of claudeIds.entries()) {
+      expect(seen[index]!.url).toBe(RELAYONE_MESSAGES_URL)
+      expect(seen[index]!.body).toMatchObject({
+        model,
+        thinking: { type: 'adaptive', display: 'summarized' },
+        output_config: { effort: 'high' },
+      })
+      expect(seen[index]!.body.thinking).not.toHaveProperty('budget_tokens')
+    }
+    expect(seen[2]!.url).toBe(RELAYONE_CHAT_URL)
+    expect(seen[2]!.body).toMatchObject({ model: 'deepseek-v4.1-flash (0.35x)', reasoning_effort: 'high' })
+  })
+
+  it('retries an unknown Claude id once on an explicit adaptive-thinking 400 and remembers success by key and model', async () => {
+    const model = 'claude-opus-6-preview'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const thinking = body.thinking as Record<string, unknown> | undefined
+      const outputConfig = body.output_config as Record<string, unknown> | undefined
+      if (thinking?.type !== 'adaptive' || 'budget_tokens' in thinking || outputConfig?.effort !== 'high') {
+        return Response.json({ error: { message: model + ' requires adaptive thinking' } }, { status: 400 })
+      }
+      return new Response('data: {"type":"message_stop"}\n\n')
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options(model), reasoningEffort: 'high' } as GenerateOptions
+
+    await collect(adapter.stream(turn))
+    expect(generation).toHaveBeenCalledTimes(2)
+    expect(bodies[0]!).toMatchObject({ model, thinking: { type: 'enabled', budget_tokens: 16_384 } })
+    expect(bodies[1]!).toMatchObject({
+      model,
+      thinking: { type: 'adaptive', display: 'summarized' },
+      output_config: { effort: 'high' },
+    })
+    expect(bodies[1]!.thinking).not.toHaveProperty('budget_tokens')
+
+    await collect(adapter.stream(turn))
+    expect(generation).toHaveBeenCalledTimes(3)
+    expect(bodies[2]!.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+
+    stores.setKey('sk-other')
+    await catalog.refresh(true)
+    await collect(adapter.stream(turn))
+    expect(generation).toHaveBeenCalledTimes(5)
+    expect(bodies[3]!.thinking).toEqual({ type: 'enabled', budget_tokens: 16_384 })
+    expect(bodies[4]!.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+  })
+
+  it('does not share forced adaptive learning across decorated wire ids on one key', async () => {
+    const first = 'claude-opus-6-preview (0.1x)'
+    const second = 'claude-opus-6-preview (0.2x)'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const thinking = body.thinking as Record<string, unknown> | undefined
+      if (thinking?.type === 'adaptive') return new Response('data: {"type":"message_stop"}\n\n')
+      return Response.json({ error: { message: String(body.model) + ' requires adaptive thinking' } }, { status: 400 })
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, {
+      object: 'list',
+      data: [first, second].map(id => ({ id, supported_endpoint_types: ['anthropic'] })),
+    })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    await collect(adapter.stream({ ...options(first), reasoningEffort: 'high' } as GenerateOptions))
+    await collect(adapter.stream({ ...options(second), reasoningEffort: 'high' } as GenerateOptions))
+
+    expect(generation).toHaveBeenCalledTimes(4)
+    expect(bodies[0]!).toMatchObject({ model: first, thinking: { type: 'enabled', budget_tokens: 16_384 } })
+    expect(bodies[1]!).toMatchObject({ model: first, thinking: { type: 'adaptive', display: 'summarized' } })
+    expect(bodies[2]!).toMatchObject({ model: second, thinking: { type: 'enabled', budget_tokens: 16_384 } })
+    expect(bodies[3]!).toMatchObject({ model: second, thinking: { type: 'adaptive', display: 'summarized' } })
+  })
+
+  it('does not remember a failed adaptive retry or retry any other Anthropic 400', async () => {
+    const model = 'claude-opus-6-preview'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const thinking = body.thinking as Record<string, unknown> | undefined
+      if (thinking?.type === 'adaptive') {
+        return Response.json({ error: { message: 'invalid adaptive request' } }, { status: 400 })
+      }
+      return Response.json({ error: { message: model + ' requires adaptive thinking' } }, { status: 400 })
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options(model), reasoningEffort: 'high' } as GenerateOptions
+
+    await expect(collect(adapter.stream(turn))).rejects.toThrow(/invalid adaptive request/)
+    expect(generation).toHaveBeenCalledTimes(2)
+    await expect(collect(adapter.stream(turn))).rejects.toThrow(/invalid adaptive request/)
+    expect(generation).toHaveBeenCalledTimes(4)
+    expect(bodies[2]!.thinking).toEqual({ type: 'enabled', budget_tokens: 16_384 })
+  })
+
+  it('does not treat another Anthropic 400 as adaptive thinking', async () => {
+    const model = 'claude-opus-5-5[1m] (0.1x)'
+    const generation = vi.fn(async () => Response.json({ error: { message: 'invalid parameter' } }, { status: 400 }))
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    await expect(collect(adapter.stream({ ...options(model), reasoningEffort: 'high' } as GenerateOptions)))
+      .rejects.toThrow(/invalid parameter/)
+    expect(generation).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes a decorated OpenAI family id through Responses and writes its cache key', async () => {
+    const model = 'o3 (0.1x)'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe(RELAYONE_RESPONSES_URL)
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return new Response('data: ' + JSON.stringify({
+        type: 'response.completed',
+        response: { output: [], usage: { input_tokens: 2, output_tokens: 1 } },
+      }) + '\n\n')
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['openai'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    await collect(adapter.stream({ ...options(model), sessionId: 'decorated-o3' } as GenerateOptions))
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]!.model).toBe(model)
+    expect(bodies[0]!.prompt_cache_key).toEqual(expect.stringMatching(/^dsh-[a-f0-9]{32}$/))
+  })
+
+  it('applies explicit adaptive-thinking 400 evidence to a known non-default Claude policy', async () => {
+    const model = 'claude-opus-4-6'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const thinking = body.thinking as Record<string, unknown> | undefined
+      if (thinking?.type !== 'adaptive' || 'budget_tokens' in thinking) {
+        return Response.json({ error: { message: model + ' requires adaptive thinking' } }, { status: 400 })
+      }
+      return new Response('data: {"type":"message_stop"}\n\n')
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = options(model)
+
+    await collect(adapter.stream(turn))
+    expect(generation).toHaveBeenCalledTimes(2)
+    expect(bodies[0]).toMatchObject({ model })
+    expect(bodies[0]!.thinking).toBeUndefined()
+    expect(bodies[1]).toMatchObject({ model, thinking: { type: 'adaptive', display: 'summarized' } })
+    expect(bodies[1]!.thinking).not.toHaveProperty('budget_tokens')
+
+    await collect(adapter.stream(turn))
+    expect(generation).toHaveBeenCalledTimes(3)
+    expect(bodies[2]).toMatchObject({ model, thinking: { type: 'adaptive', display: 'summarized' } })
+  })
+
+  it('does not apply adaptive retry to the same 400 text outside Anthropic Messages', async () => {
+    const model = 'o3 (0.1x)'
+    const generation = vi.fn(async () => Response.json(
+      { error: { message: model + ' requires adaptive thinking' } },
+      { status: 400 },
+    ))
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['openai'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    await expect(collect(adapter.stream(options(model)))).rejects.toThrow(/requires adaptive thinking/)
+    expect(generation).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not apply adaptive retry to a non-Claude model on Anthropic Messages', async () => {
+    const model = 'gemini-4-carbon'
+    const generation = vi.fn(async () => Response.json(
+      { error: { message: model + ' requires adaptive thinking' } },
+      { status: 400 },
+    ))
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    await expect(collect(adapter.stream(options(model)))).rejects.toThrow(/requires adaptive thinking/)
+    expect(generation).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not add another retry when a remembered adaptive shape still gets the same 400', async () => {
+    const model = 'claude-opus-6-preview'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      const thinking = body.thinking as Record<string, unknown> | undefined
+      if (thinking?.type !== 'adaptive') {
+        return Response.json({ error: { message: model + ' requires adaptive thinking' } }, { status: 400 })
+      }
+      return new Response('data: {"type":"message_stop"}\n\n')
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+    const turn = { ...options(model), reasoningEffort: 'high' } as GenerateOptions
+
+    await collect(adapter.stream(turn))
+    expect(generation).toHaveBeenCalledTimes(2)
+    generation.mockImplementation(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return Response.json({ error: { message: model + ' requires adaptive thinking' } }, { status: 400 })
+    })
+    await expect(collect(adapter.stream(turn))).rejects.toThrow(/requires adaptive thinking/)
+    expect(generation).toHaveBeenCalledTimes(3)
+    expect(bodies[2]).toMatchObject({ model, thinking: { type: 'adaptive', display: 'summarized' } })
+  })
+
+  it('does not retry an ordinary 400 for an unknown Claude id whose first request uses a budget', async () => {
+    const model = 'claude-opus-6-preview'
+    const bodies: Array<Record<string, unknown>> = []
+    const generation = vi.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return Response.json({ error: { message: 'invalid parameter' } }, { status: 400 })
+    })
+    const stores = fakeStores()
+    const fetchFn = catalogFetch(generation, { object: 'list', data: [{ id: model, supported_endpoint_types: ['anthropic'] }] })
+    const catalog = new RelayOneCatalogManager(stores.store, { fetchFn })
+    await catalog.refresh(true)
+    const adapter = new RelayOneAdapter(stores.store, stores.settingsStore, catalog, { fetchFn })
+
+    await expect(collect(adapter.stream({ ...options(model), reasoningEffort: 'high' } as GenerateOptions)))
+      .rejects.toThrow(/invalid parameter/)
+    expect(generation).toHaveBeenCalledTimes(1)
+    expect(bodies[0]).toMatchObject({ model, thinking: { type: 'enabled', budget_tokens: 16_384 } })
+  })
+
   it('uses native Anthropic headers and Chat for DeepSeek', async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = []
     const fetchFn = catalogFetch(async (url, init) => {

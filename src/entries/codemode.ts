@@ -983,13 +983,27 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     const scope = typeof context === 'object' && context !== null
       ? (context as { readonly scope?: unknown }).scope
       : undefined
+    const nativeToolVisible = (name: string): boolean => {
+      if (!isToolNameVisible(name, scope)) return false
+      try {
+        // A root query must read its source view: asking ctx.tools from inside the root
+        // is a composition error, while the source already applied scoped restrictions.
+        if (rootRegistry !== undefined) return rootRegistry.sourceView.get(name, scope as object | undefined) !== undefined
+        if (typeof tools.get === 'function') {
+          return tools.get(name, typeof scope === 'object' && scope !== null ? scope : undefined) !== undefined
+        }
+      } catch {
+        return false
+      }
+      return true
+    }
     return buildCodemodeSectionText({
       runToolName: rules.options.runToolName,
       metaTools: rules.options.metaTools,
       language: runtime?.language,
       programFormat: runtime?.programFormat,
       nativeToolsOnly: rules.options.nativeToolsOnly,
-      nativeTools: rules.options.nativeTools.filter((name) => isToolNameVisible(name, scope)),
+      nativeTools: rules.options.nativeTools.filter(nativeToolVisible),
     })
   }
 

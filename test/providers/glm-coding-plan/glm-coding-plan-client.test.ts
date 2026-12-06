@@ -6,6 +6,9 @@ import {
   GLM_MODEL_CATALOG,
   GLM_START_PLAN_EXCLUDED_MODEL_IDS,
   GLM_VISION_BRIDGED_BY_PLAN_FACE,
+  canonicalGlmModelId,
+  canonicalGlmModelIds,
+  canonicalGlmModelOverrideKeys,
   catalogModelOptions,
   catalogSize,
   describeGlmModel,
@@ -614,6 +617,16 @@ describe('GLM 模型目录拉取', () => {
 })
 
 describe('GLM 目录装配成设置面模型行', () => {
+  it('设置里的旧大小写与目录拼写等价', () => {
+    const options = catalogModelOptions(undefined, {
+      enabledModelIds: ['glm-5.4'],
+      contextWindowOverrides: { 'glm-5.4': 123_000 },
+    })
+    const glm54 = options.find((option) => option.id === 'GLM-5.4')!
+    expect(glm54.enabled).toBe(true)
+    expect(glm54.contextWindow).toBe(123_000)
+  })
+
   it('全选 + 覆盖窗口', () => {
     const options = catalogModelOptions(undefined, { contextWindowOverrides: { 'GLM-5.2': 64_000 } })
     expect(options.every((option) => option.enabled)).toBe(true)
@@ -643,6 +656,33 @@ describe('GLM 目录装配成设置面模型行', () => {
       { enabledModelIds: ['GLM-9.9-experimental'] },
     )
     expect(opted!.enabled).toBe(true)
+  })
+})
+
+describe('GLM 模型 ID 规范化', () => {
+  it('已知 ID 使用目录拼写，未知 ID 原样保留', () => {
+    expect(canonicalGlmModelId('glm-5.4')).toBe('GLM-5.4')
+    expect(canonicalGlmModelId(' GLM-5.4 ')).toBe('GLM-5.4')
+    expect(canonicalGlmModelId('glm-9.9-experimental')).toBe('glm-9.9-experimental')
+    expect(canonicalGlmModelIds(['glm-5.4', 'GLM-5.4', 'custom', 'custom']))
+      .toEqual(['GLM-5.4', 'custom'])
+  })
+
+  it('忽略大小写后命中多行时保持原样', () => {
+    const entry = GLM_MODEL_CATALOG[0]!
+    const ambiguous = [entry, { ...entry, id: 'glm-5.4' }]
+    expect(canonicalGlmModelId('Glm-5.4', ambiguous)).toBe('Glm-5.4')
+  })
+
+  it('覆盖键冲突时规范键优先，否则固定按键序取首个', () => {
+    const canonicalFirst = canonicalGlmModelOverrideKeys({ 'glm-5.4': 1, 'GLM-5.4': 2 })
+    const canonicalLast = canonicalGlmModelOverrideKeys({ 'GLM-5.4': 2, 'glm-5.4': 1 })
+    expect(canonicalFirst).toEqual({ 'GLM-5.4': 2 })
+    expect(canonicalLast).toEqual(canonicalFirst)
+
+    const aliases = canonicalGlmModelOverrideKeys({ 'glm-5.4': 1, 'Glm-5.4': 2 })
+    expect(aliases).toEqual(canonicalGlmModelOverrideKeys({ 'Glm-5.4': 2, 'glm-5.4': 1 }))
+    expect(aliases).toEqual({ 'GLM-5.4': 2 })
   })
 })
 

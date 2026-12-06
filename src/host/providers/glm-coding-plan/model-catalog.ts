@@ -199,13 +199,70 @@ export const GLM_MODEL_IDS: readonly string[] = GLM_MODEL_CATALOG.map((model) =>
 export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = [...GLM_MODEL_IDS]
 
 /**
- * 按 id 找一行能力，**大小写不敏感**。
+ * 解析一个目录 id。精确拼写优先；忽略大小写后必须**唯一**命中才算已知，
+ * 这样重复别名不会被任意一行悄悄接管。
  */
-function findEntry(id: string, catalog: readonly GlmModelEntry[]): GlmModelEntry | undefined {
+function uniqueCatalogMatch(
+  id: string,
+  catalog: readonly GlmModelEntry[],
+): GlmModelEntry | undefined {
   const wanted = id.trim()
   if (wanted === '') return undefined
-  return catalog.find((model) => model.id === wanted)
-    ?? catalog.find((model) => model.id.toLowerCase() === wanted.toLowerCase())
+  const exact = catalog.find((model) => model.id === wanted)
+  if (exact !== undefined) return exact
+  const matches = catalog.filter((model) => model.id.toLowerCase() === wanted.toLowerCase())
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+/**
+ * 已知目录 id 的规范拼写；未知 id 原样返回，不做裁剪或大小写改写。
+ */
+export function canonicalGlmModelId(
+  id: string,
+  catalog: readonly GlmModelEntry[] = GLM_MODEL_CATALOG,
+): string {
+  return uniqueCatalogMatch(id, catalog)?.id ?? id
+}
+
+/** 把一组模型选择归一成规范拼写并去重，保留首次出现的顺序。 */
+export function canonicalGlmModelIds(
+  ids: readonly string[],
+  catalog: readonly GlmModelEntry[] = GLM_MODEL_CATALOG,
+): string[] {
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const id of ids) {
+    const canonical = canonicalGlmModelId(id, catalog)
+    if (seen.has(canonical)) continue
+    seen.add(canonical)
+    normalized.push(canonical)
+  }
+  return normalized
+}
+
+/**
+ * 归一覆盖表的键。规范拼写已经存在时优先它；否则同组别名按键的代码单元序取第一个，
+ * 让冲突结果不依赖对象的枚举顺序。
+ */
+export function canonicalGlmModelOverrideKeys<T>(
+  overrides: Readonly<Record<string, T>>,
+  catalog: readonly GlmModelEntry[] = GLM_MODEL_CATALOG,
+): Record<string, T> {
+  const sorted = Object.entries(overrides).sort(([left], [right]) => (
+    left < right ? -1 : left > right ? 1 : 0
+  ))
+  const normalized: Record<string, T> = {}
+  for (const [key, value] of sorted) {
+    const canonical = canonicalGlmModelId(key, catalog)
+    if (canonical !== key && Object.prototype.hasOwnProperty.call(overrides, canonical)) continue
+    if (Object.prototype.hasOwnProperty.call(normalized, canonical)) continue
+    normalized[canonical] = value
+  }
+  return normalized
+}
+
+function findEntry(id: string, catalog: readonly GlmModelEntry[]): GlmModelEntry | undefined {
+  return uniqueCatalogMatch(id, catalog)
 }
 
 export function isGlmModelId(
@@ -338,9 +395,14 @@ export function catalogModelOptions(
   catalog: readonly GlmModelEntry[] = GLM_MODEL_CATALOG,
   overrides: GlmCatalogOptionOverrides = {},
 ): GlmModelOption[] {
-  const enabled = overrides.enabledModelIds
+  const enabled = overrides.enabledModelIds === undefined
+    ? undefined
+    : new Set(canonicalGlmModelIds(overrides.enabledModelIds, catalog))
+  const contextWindowOverrides = overrides.contextWindowOverrides === undefined
+    ? undefined
+    : canonicalGlmModelOverrideKeys(overrides.contextWindowOverrides, catalog)
   return catalog.map((entry) => {
-    const override = overrides.contextWindowOverrides?.[entry.id]
+    const override = contextWindowOverrides?.[entry.id]
     const contextWindow = typeof override === 'number' && Number.isFinite(override) && override > 0
       ? Math.round(override)
       : entry.defaultContextWindow
@@ -349,7 +411,7 @@ export function catalogModelOptions(
       name: entry.name,
       hint: entry.hint === '' ? describeGlmModel(entry) : entry.hint,
       // 未声明行默认不勾选：目录里多出一个 id 不等于它可以被安全调用。
-      enabled: enabled === undefined ? entry.wire !== null : enabled.includes(entry.id),
+      enabled: enabled === undefined ? entry.wire !== null : enabled.has(entry.id),
       defaultContextWindow: entry.defaultContextWindow,
       contextWindow,
       defaultMaxTokens: entry.defaultMaxTokens,
