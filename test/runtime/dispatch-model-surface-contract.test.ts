@@ -664,6 +664,65 @@ describe('the two shipped copies of the dispatch preset', () => {
   })
 })
 
+describe('the dispatch workflow disciplines', () => {
+  function section(start: string, end: string): string {
+    const persona = declaredPersona()
+    const from = persona.indexOf(start)
+    const to = persona.indexOf(end, from + start.length)
+    if (from < 0 || to < 0) throw new Error(`missing persona section ${start} -> ${end}`)
+    return persona.slice(from, to)
+  }
+
+  it('slices delegated work by verifiable behavior and sequences wide refactors', () => {
+    const text = section('## R1 · Execution Topology', '## R2 · Model Routing')
+    expect(text).toContain('[Slice by Verifiable Behavior]')
+    expect(text).toContain('independently demoable/verifiable')
+    expect(text).toContain('owned with its tests')
+    expect(text).toContain('expand -> migrate -> contract')
+    expect(text).toContain('integrate-and-verify')
+  })
+
+  it('gates the dependency frontier on Lead acceptance and prior approvals', () => {
+    const text = section('## R5 · Dispatch Discipline', '## R6 · Lead Acceptance')
+    expect(text).toContain('Blocked by')
+    expect(text).toContain('R6-accepted')
+    expect(text).toContain('required R-G/R9 approvals')
+    expect(text).toContain('ready/report or board status never releases')
+    expect(text).toContain('Recompute frontier after each acceptance')
+    expect(text).toContain('own R2/R5/R6')
+  })
+
+  it('scopes child context reuse to one brief and fresh work to fresh contexts', () => {
+    const text = section('## R5 · Dispatch Discipline', '## R6 · Lead Acceptance')
+    expect(text).toContain("same brief's retries, defects, or hand_back")
+    expect(text).toContain('fresh subagent for an unrelated ticket')
+    expect(text).toContain('subagent_fork only when inherited context is necessary')
+    expect(text).toContain('implementation/debugging defects to the assigned child')
+  })
+
+  it('pins one diff for separate Standards and Spec evidence without delegating acceptance', () => {
+    const text = section('## R6 · Lead Acceptance', '## R-W · Turn Boundary')
+    for (const token of ['[Review Base]', 'For delegated code changes and every two-axis review', 'commit/merge-base', 'untracked files', 'unexpectedly empty diff', 'one immutable snapshot including untracked files', 'identical snapshot, not a moving worktree diff', '[Two-Axis Review]', 'fresh read-only reviewers', 'same pinned diff', 'Standards', 'Spec', 'reports separate', 'neither reviewer approves, even when both report no findings', 'Lead handles every finding and owns the verdict', 'no spec available']) {
+      expect(text).toContain(token)
+    }
+  })
+
+  it('keeps long-horizon wayfinding planning-only and preserves implementation approval', () => {
+    const text = section('## R-V · Long-Horizon Wayfinding', '## R9 · Plan Pipeline')
+    for (const token of ['Destination / Notes / Decisions so far / Not yet specified / Out of scope', 'no external tracker required', 'Blocked by', 'plan, do not implement', 'Research is read-only', 'separate R0 tasks', 'Map confirmation is not implementation approval', 'full R-G convergence and R9', 'never weakens G5']) {
+      expect(text).toContain(token)
+    }
+  })
+
+  it('turns repeated failures into deterministic checks without silent scope growth', () => {
+    const text = section('## R7 · Documentation', '## R8 · Fallback')
+    expect(text).toContain('run 3 without acceptance')
+    expect(text).toContain('repeated equivalent hand_back/tool misuse')
+    expect(text).toContain('deterministic test/lint/schema/ledger/CI guard')
+    expect(text).toContain('separate R0-scoped change')
+  })
+})
+
 // ── 2. 词表：工具名与状态词 ───────────────────────────────────────────────
 
 describe('the vocabulary the model reads', () => {
