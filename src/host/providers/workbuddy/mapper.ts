@@ -21,6 +21,7 @@ import {
 } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
+import { reasoningSeedReplayText } from '../../common/reasoning-seed-replay.ts'
 import {
   MAX_REQUEST_IMAGE_BYTES,
   NO_RESOLVED_IMAGES,
@@ -36,6 +37,7 @@ import {
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
+import { workBuddyReasoningSeedMode } from '../../../shared/reasoning-seed-models.ts'
 import { maxOutputTokensFor } from './model-catalog.ts'
 import {
   printedCallHoldIndex,
@@ -260,9 +262,13 @@ function openAIUserContent(message: Message, images: ResolvedRequestImages): str
   return parts
 }
 
-function openAIAssistantContent(message: Message): { content: string; toolCalls: OpenAIMessage[] } {
+function openAIAssistantContent(
+  message: Message,
+  seedMode: ReturnType<typeof workBuddyReasoningSeedMode>,
+): { content: string; toolCalls: OpenAIMessage[]; reasoning?: string } {
   const textParts: string[] = []
   const toolCalls: OpenAIMessage[] = []
+  const seedReasoning = seedMode === undefined ? null : reasoningSeedReplayText(message)
   for (const block of message.content) {
     if (!isRecord(block)) continue
     if (block.type === 'text' && typeof block.text === 'string') textParts.push(sanitizeText(block.text))
@@ -273,10 +279,15 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
         function: { name: block.name, arguments: toolCallArguments(block.arguments) },
       })
     }
-    // Reasoning blocks are never replayed: the endpoint does not accept a
-    // thinking block without the signature that produced it.
+    // Model reasoning stays out of history. Only the explicit seed marker is
+    // projected, using the carriage selected for this WorkBuddy model.
   }
-  return { content: textParts.join(''), toolCalls }
+  if (seedMode === 'visible' && seedReasoning !== null) textParts.push(sanitizeText(seedReasoning))
+  return {
+    content: textParts.join(''),
+    toolCalls,
+    ...(seedMode === 'reasoning' && seedReasoning !== null ? { reasoning: sanitizeText(seedReasoning) } : {}),
+  }
 }
 
 
@@ -421,6 +432,7 @@ export function buildChatRequest(
   messages.push({ role: 'system', content: leadingSystemText(options) ?? IMPLICIT_SYSTEM_PROMPT })
 
   const conversation = nonSystemMessages(options)
+  const seedMode = workBuddyReasoningSeedMode(options.model)
   for (let index = 0; index < conversation.length; index++) {
     const message = conversation[index]!
     if (isToolResultMessage(message)) {
@@ -441,11 +453,12 @@ export function buildChatRequest(
       continue
     }
     if (message.role === 'assistant') {
-      const { content, toolCalls } = openAIAssistantContent(message)
+      const { content, toolCalls, reasoning } = openAIAssistantContent(message, seedMode)
       const entry: OpenAIMessage = { role: 'assistant', content }
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
+      if (reasoning !== undefined) entry.reasoning = reasoning
       // An assistant turn with neither text nor calls carries nothing here.
-      if (content !== '' || toolCalls.length > 0) messages.push(entry)
+      if (content !== '' || toolCalls.length > 0 || reasoning !== undefined) messages.push(entry)
       continue
     }
     const content = openAIUserContent(message, images)

@@ -11,6 +11,7 @@ import {
   type ReasoningSeedModelId,
   type ReasoningSeedTarget,
 } from '../../../shared/reasoning-seed-models.ts'
+import { workBuddyReasoningSeedMode } from '../../../shared/reasoning-seed-models.ts'
 import { matchOpenModelFamily } from '../open-models/identity.ts'
 import { isDeepSeekV41Flash } from './match.ts'
 
@@ -112,9 +113,11 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 
 /**
  * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
- * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；签名思考无法注入。
+ * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；`chat-reasoning` 发送
+ * assistant `reasoning`；`visible` 把示范作为可见历史内容。签名思考无法注入。
  */
 export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'unsigned-thinking'
+  | 'chat-reasoning' | 'visible'
 
 const NATIVE_PROVIDERS: ReadonlySet<string> = new Set([
   'deepseek-official', 'deepseek-account', 'deepseek', 'cline-pass', 'opendesign',
@@ -125,18 +128,31 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
 ])
 const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts'])
 const UNSIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
+const WORKBUDDY_PROVIDER = 'workbuddy-subscription'
 
 /** 实测能把示范作为思考送给 MiniMax-M4 的线路：Qoder 与 minimax-code。 */
 
 
-export function reasoningSeedCarriage(provider: unknown): ReasoningSeedCarriage | undefined {
+export function reasoningSeedCarriage(provider: unknown, model?: unknown): ReasoningSeedCarriage | undefined {
   if (typeof provider !== 'string') return undefined
   const id = provider.trim().toLowerCase()
   if (NATIVE_PROVIDERS.has(id)) return 'native'
   if (ENVELOPE_PROVIDERS.has(id)) return 'envelope'
   if (MARKER_PROVIDERS.has(id)) return 'marker'
   if (UNSIGNED_THINKING_PROVIDERS.has(id)) return 'unsigned-thinking'
+  if (id === WORKBUDDY_PROVIDER) {
+    const mode = workBuddyReasoningSeedMode(model)
+    return mode === 'reasoning' ? 'chat-reasoning' : mode === 'visible' ? 'visible' : undefined
+  }
   return undefined
+}
+
+/** Whether one provider has at least one model-specific seed carriage. */
+export function reasoningSeedProviderSupported(provider: unknown): boolean {
+  if (typeof provider !== 'string') return false
+  const id = provider.trim().toLowerCase()
+  return NATIVE_PROVIDERS.has(id) || ENVELOPE_PROVIDERS.has(id) || MARKER_PROVIDERS.has(id)
+    || UNSIGNED_THINKING_PROVIDERS.has(id) || id === WORKBUDDY_PROVIDER
 }
 
 export interface SeedMessage {
@@ -148,7 +164,7 @@ export interface SeedMessage {
 
 /** 为指定线路与模型构造示范消息；线路无法承载时返回空数组。 */
 export function buildReasoningSeedMessages(provider: string, model: string): SeedMessage[] {
-  const carriage = reasoningSeedCarriage(provider)
+  const carriage = reasoningSeedCarriage(provider, model)
   if (carriage === undefined) return []
   return REASONING_SEED_EXCHANGES.flatMap((exchange, index): SeedMessage[] => [
     {
@@ -169,7 +185,7 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
         // 官方线路不带信封：它校验自有回放格式，未知信封只会触发降级诊断。
         ...carriage === 'envelope' || carriage === 'unsigned-thinking'
           ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND, provider, model, form: 'full' }, blocks: [{ type: 'reasoning' }] } }
-          : carriage === 'marker'
+          : carriage === 'marker' || carriage === 'chat-reasoning' || carriage === 'visible'
             ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND } } }
             : {},
       },
@@ -418,8 +434,11 @@ function isBlockedSeedModel(model: unknown): boolean {
 }
 
 export function reasoningSeedSupport(provider: unknown, model: unknown): ReasoningSeedSupport | undefined {
-  if (reasoningSeedCarriage(provider) === undefined) return undefined
-  if (isBlockedSeedModel(model)) return undefined
+  const carriage = reasoningSeedCarriage(provider, model)
+  if (carriage === undefined) return undefined
+  const isWorkBuddy = typeof provider === 'string' && provider.trim().toLowerCase() === WORKBUDDY_PROVIDER
+  // WorkBuddy owns its own product exclusions; other lines keep their measured global blocks.
+  if (!isWorkBuddy && isBlockedSeedModel(model)) return undefined
   const family = reasoningSeedModelOf(model, provider)
   // 未登记模型只要线路有承载方式就允许；已知家族额外用于旧开关迁移。
   return family === undefined ? {} : { family }

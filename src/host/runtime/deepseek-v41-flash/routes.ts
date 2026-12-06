@@ -5,7 +5,7 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { REASONING_SEED_ROUTES_PATH, type ReasoningSeedRouteOption } from '../../../shared/reasoning-seed-models.ts'
-import { isLegacyReasoningSeedModel, reasoningSeedCarriage, reasoningSeedSupport } from './reasoning-seed.ts'
+import { isLegacyReasoningSeedModel, reasoningSeedProviderSupported, reasoningSeedSupport } from './reasoning-seed.ts'
 
 export interface ReasoningSeedCatalogReader {
   listProviders(): readonly { id?: unknown; name?: unknown }[]
@@ -84,7 +84,7 @@ export async function listReasoningSeedRoutes(
     pending?: string
   }> => {
     const id = typeof provider.id === 'string' ? provider.id.trim() : ''
-    if (id === '' || reasoningSeedCarriage(id) === undefined) return { routes: [] }
+    if (id === '' || !reasoningSeedProviderSupported(id)) return { routes: [] }
     try {
       if (options.allowProvider !== undefined && options.allowProvider(id) !== true) return { routes: [] }
     } catch {

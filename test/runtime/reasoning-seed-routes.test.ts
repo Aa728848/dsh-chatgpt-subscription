@@ -55,7 +55,23 @@ describe('reasoning seed route catalog', () => {
         { id: 'deepseek-v4.1-flash-eco', name: 'DeepSeek V4.1 Flash Eco' },
         { id: 'GLM-5.4', name: 'GLM 5.4' },
       ],
-      'workbuddy-subscription': [{ id: 'deepseek-v4.1-flash' }],
+      'workbuddy-subscription': [
+        { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+        { id: 'minimax-m4', name: 'MiniMax M4' },
+        { id: 'glm-5.4', name: 'GLM 5.4' },
+        { id: 'minimax-m3.1-flash', name: 'MiniMax M3.1 Flash' },
+        { id: 'hy4std', name: 'Hunyuan 4' },
+        { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro' },
+        { id: 'step-5', name: 'Step 5' },
+        { id: 'qwen4-max', name: 'Qwen4 Max' },
+        { id: 'default-model', name: 'Auto' },
+        { id: 'kling-video-v3', name: 'Kling Video' },
+        { id: 'gpt-6-astra', name: 'GPT 6 Astra' },
+        { id: 'claude-sonnet-5', name: 'Claude Sonnet 5' },
+        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+        { id: 'grok-4.7', name: 'Grok 4.7' },
+      ],
     })
     const result = await listReasoningSeedRoutes(catalog)
     expect(result.failures).toEqual([])
@@ -70,11 +86,23 @@ describe('reasoning seed route catalog', () => {
       { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'deepseek-v4.1-flash-eco', modelName: 'DeepSeek V4.1 Flash Eco', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
+      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'deepseek-v4.1-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
+      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'deepseek-v4-pro', modelName: 'DeepSeek V4 Pro', legacyDefault: false },
+      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'minimax-m4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
+      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'glm-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
+      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'minimax-m3.1-flash', modelName: 'MiniMax M3.1 Flash', legacyDefault: false },
+      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'hy4std', modelName: 'Hunyuan 4', legacyDefault: false },
     ])
-    for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'deepseek-v4-pro', 'Claude-Opus-4.5', 'gpt-5.2', 'MiniMax-M3.1-Flash', 'minimax-m3.1-flash']) {
+    for (const model of ['Qwen4-Max', 'Step-5', 'Kimi-K3.1-Pro', 'Claude-Opus-4.5', 'gpt-5.2', 'MiniMax-M3.1-Flash']) {
       expect(result.routes.some((route) => route.model === model), model).toBe(false)
     }
-    expect(catalog.calls).not.toContain('workbuddy-subscription')
+    for (const model of [
+      'kimi-k3.1-pro', 'step-5', 'qwen4-max', 'default-model', 'kling-video-v3',
+      'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',
+    ]) {
+      expect(result.routes.some((route) => route.provider === 'workbuddy-subscription' && route.model === model), model).toBe(false)
+    }
+    expect(catalog.calls).toContain('workbuddy-subscription')
   })
 
   it('honors the runtime provider gate and isolates one failing catalog', async () => {

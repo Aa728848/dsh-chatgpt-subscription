@@ -11,6 +11,29 @@ export const REASONING_SEED_MODEL_IDS = [
 
 export type ReasoningSeedModelId = (typeof REASONING_SEED_MODEL_IDS)[number]
 
+export type WorkBuddyReasoningSeedMode = 'reasoning' | 'visible'
+
+/**
+ * WorkBuddy carries the seed on every concrete Chat model except the product exclusions. DeepSeek
+ * ignores both reasoning fields, so its rows use visible assistant content. Signed/encrypted families
+ * stay off entirely, and dynamic routes stay off because their target is unknown.
+ */
+const WORKBUDDY_DYNAMIC_ROUTES: ReadonlySet<string> = new Set([
+  'auto', 'default', 'default-model', 'fast-model', 'balanced-model', 'primary-model',
+])
+
+export function workBuddyReasoningSeedMode(model: unknown): WorkBuddyReasoningSeedMode | undefined {
+  if (typeof model !== 'string') return undefined
+  const id = model.trim().toLowerCase()
+  if (id === '' || WORKBUDDY_DYNAMIC_ROUTES.has(id)) return undefined
+  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
+  if (leaf.includes('image') || leaf.includes('video')) return undefined
+  if (/^(?:kimi|k[23](?:$|[-.])|step|qwen|qwq)/.test(leaf)) return undefined
+  if (/^(?:openai|gpt|claude|anthropic|gemini|google|codex|grok|xai)/.test(leaf) || /^o[134](?:$|[-.])/.test(leaf)) return undefined
+  if (leaf.startsWith('deepseek')) return 'visible'
+  return 'reasoning'
+}
+
 export const REASONING_SEED_ROUTES_RELATIVE_PATH = 'api/dsh-chatgpt-subscription/reasoning-seed/routes'
 
 export const REASONING_SEED_ROUTES_PATH = '/' + REASONING_SEED_ROUTES_RELATIVE_PATH

@@ -27,6 +27,7 @@ import { buildOpenAIRequest as buildCommandCodeChatRequest } from '../../src/hos
 import { buildQoderChatRequest, DEFAULT_QODER_WIRE_REQUEST_OPTIONS } from '../../src/host/providers/qoder/mapper.ts'
 import { buildMinimaxRequest } from '../../src/host/providers/minimax-code/mapper.ts'
 import { buildCodeartsChatRequest } from '../../src/host/providers/codearts/mapper.ts'
+import { buildChatRequest as buildWorkBuddyChatRequest } from '../../src/host/providers/workbuddy/mapper.ts'
 import type { OpenCodeZenModelEntry } from '../../src/host/providers/opencode-zen/model-catalog.ts'
 import { reasoningSeedReplayText } from '../../src/host/common/reasoning-seed-replay.ts'
 import { DEFAULT_REASONING_SEED_TARGETS, REASONING_SEED_MODEL_IDS } from '../../src/shared/reasoning-seed-models.ts'
@@ -131,9 +132,19 @@ describe('reasoning seed gating', () => {
         targets: [{ provider, model }],
       }), `${provider}/${model}`).toBe(false)
     }
-    expect(shouldSeedRequest(request({ provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' }), undefined, {
-      targets: [{ provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' }],
-    })).toBe(false)
+    for (const model of ['minimax-m4', 'glm-5.4', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'minimax-m3.1-flash', 'hy4std']) {
+      expect(shouldSeedRequest(request({ provider: 'workbuddy-subscription', model }), undefined, {
+        targets: [{ provider: 'workbuddy-subscription', model }],
+      }), `workbuddy/${model}`).toBe(true)
+    }
+    for (const model of [
+      'kimi-k3.1-pro', 'step-5', 'qwen4-max', 'default-model', 'kling-video-v3',
+      'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',
+    ]) {
+      expect(shouldSeedRequest(request({ provider: 'workbuddy-subscription', model }), undefined, {
+        targets: [{ provider: 'workbuddy-subscription', model }],
+      }), `workbuddy/${model}`).toBe(false)
+    }
   })
 
   it('gates an exact route and still rejects models or lines without seed support', () => {
@@ -187,10 +198,16 @@ describe('reasoning seed gating', () => {
   })
 
   it('skips lines measured or expected to drop historical reasoning', () => {
-    for (const provider of ['workbuddy-subscription', 'some-pi-ai-route']) {
+    for (const provider of ['some-pi-ai-route']) {
       expect(reasoningSeedCarriage(provider)).toBeUndefined()
       expect(shouldSeedRequest(request({ provider, model: 'deepseek-v4.1-flash' }))).toBe(false)
     }
+    expect(reasoningSeedCarriage('workbuddy-subscription')).toBeUndefined()
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'minimax-m4')).toBe('chat-reasoning')
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'deepseek-v4.1-flash')).toBe('visible')
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'kimi-k3.1-pro')).toBeUndefined()
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'gpt-6-astra')).toBeUndefined()
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'gemini-3.8-flash')).toBeUndefined()
   })
 
   it('lets the host veto a line at request time', () => {
@@ -484,6 +501,29 @@ describe('reasoning seed on real line serializers', () => {
     const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
     expect(assistants.map(message => message.reasoning_content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(exchange => exchange.reasoning))
     expect(assistants.map(message => message.content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(() => ''))
+  })
+
+  it('reaches WorkBuddy with model-specific carriage and keeps its exclusions off', () => {
+    for (const model of ['minimax-m4', 'glm-5.4', 'minimax-m3.1-flash', 'hy4std']) {
+      const body = buildWorkBuddyChatRequest(seededOptions('workbuddy-subscription', model))
+      const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+      expect(assistants.map(message => message.reasoning), model).toEqual(SEED_REASONING)
+      expect(assistants.map(message => message.content), model).toEqual(SEED_REASONING.map(() => ''))
+      expect(assistants.every(message => message.reasoning_content === undefined), model).toBe(true)
+    }
+    for (const model of ['deepseek-v4.1-flash', 'deepseek-v4-pro']) {
+      const body = buildWorkBuddyChatRequest(seededOptions('workbuddy-subscription', model))
+      const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+      expect(assistants.map(message => message.content), model).toEqual(SEED_REASONING)
+      expect(assistants.every(message => message.reasoning === undefined), model).toBe(true)
+    }
+    for (const model of [
+      'kimi-k3.1-pro', 'step-5', 'qwen4-max', 'default-model', 'kling-video-v3',
+      'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',
+    ]) {
+      const body = buildWorkBuddyChatRequest(seededOptions('workbuddy-subscription', model))
+      expect(JSON.stringify(body), model).not.toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
+    }
   })
 
 })
