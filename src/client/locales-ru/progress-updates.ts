@@ -87,7 +87,7 @@ export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {
   settingsCompletionObservationName: 'Наблюдение за завершением хода',
   settingsCompletionObservationNote: 'Записывать ожидание, незавершённые задачи, вопросы пользователя или нормальное завершение и статистику напоминаний; включено по умолчанию, только наблюдение',
   settingsCompletionCheckName: 'Проверка завершённости',
-  settingsCompletionCheckNote: 'Напоминать DeepSeek V4.1 Flash продолжить незавершённые задачи или восстановиться после ошибки инструмента: действовать, спросить пользователя или обратиться к советнику; выключено по умолчанию, при включении отключите auto-continue',
+  settingsCompletionCheckNote: 'Напоминать DeepSeek V4.1 Flash продолжить незавершённые задачи или указать препятствие; выключено по умолчанию, при включении отключите auto-continue',
   settingsCompletionQuestionCheckName: 'Проверка завершения вопросом',
   settingsCompletionQuestionCheckNote: 'Для обратимой работы действовать напрямую или использовать формальный вопрос; решения с высоким риском игнорируются. Выключено по умолчанию, при включении отключите auto-continue',
   settingsCompletionBlockerMarkersName: 'Метки препятствий',

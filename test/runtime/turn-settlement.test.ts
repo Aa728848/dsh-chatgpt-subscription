@@ -335,46 +335,6 @@ describe('#164 结构化收尾观测', () => {
     expect(isLowRiskQuestion('普通陈述')).toBe(false)
   })
 
-  it('工具失败后静默结束会提醒咨询顾问，且每个目标只提醒一次', async () => {
-    const h = setup({ completionCheck: () => true })
-    h.emit('user/message', createUserMessage({ content: [{ type: 'text', text: '修复登录' }], source: { kind: 'user' } }))
-    h.emit('tool/call', { turn: 1, step: 1, callId: 'fail-1', name: 'bash', arguments: '{}' })
-    h.emit('tool/result', {
-      turn: 1,
-      step: 1,
-      message: createToolResultMessage({ callId: 'fail-1' as never, content: [{ type: 'text', text: 'failed' }], isError: true }),
-    })
-    h.final(1)
-    await h.flush()
-    expect(h.agent.steer).toHaveBeenCalledTimes(1)
-    const notice = h.agent.steer.mock.calls[0]![0] as { content: Array<{ text: string }> }
-    expect(notice.content[0]!.text).toContain('[Turn Stall Check]')
-    expect(notice.content[0]!.text).toContain('Consult the advisor once if available')
-    expect(notice.content[0]!.text).toContain('ask the user one specific question')
-    expect(notice.content[0]!.text).toContain('concrete blocker')
-    expect(h.reminders()[0]?.data).toMatchObject({ kind: 'stalled', status: 'steered' })
-
-    h.final(2)
-    await h.flush()
-    expect(h.agent.steer).toHaveBeenCalledTimes(1)
-    h.dispose()
-  })
-
-  it('工具成功后正常结束不会触发失败停滞提醒', async () => {
-    const h = setup({ completionCheck: () => true })
-    h.emit('user/message', createUserMessage({ content: [{ type: 'text', text: '修复登录' }], source: { kind: 'user' } }))
-    h.emit('tool/call', { turn: 1, step: 1, callId: 'ok-1', name: 'bash', arguments: '{}' })
-    h.emit('tool/result', {
-      turn: 1,
-      step: 1,
-      message: createToolResultMessage({ callId: 'ok-1' as never, content: [{ type: 'text', text: 'passed' }], isError: false }),
-    })
-    h.final(1)
-    await h.flush()
-    expect(h.agent.steer).not.toHaveBeenCalled()
-    h.dispose()
-  })
-
   it('session-auto-resume 唤醒解除全部未决 waits、清空 activeSubagents 并记录 host-restarted', () => {
     const h = setup()
     h.emit('job/registered', { jobId: 'job-r1', owner: 's1' })

@@ -55,7 +55,7 @@ export interface TurnReminderRecordData {
   readonly version: 1
   readonly turn: number
   readonly sender: 'turn-settlement'
-  readonly kind: 'open-todos' | 'delivery-gate' | 'question' | 'stalled'
+  readonly kind: 'open-todos' | 'delivery-gate' | 'question'
   readonly status: 'steered' | 'failed'
   readonly noticeMessageId: string
 }
@@ -104,7 +104,6 @@ interface SettlementState {
   pendingReminderTurn?: number
   blocker?: TurnBlocker
   currentTurn: number
-  stallReminderGoal: string | undefined
   readonly reminderKeys: Set<string>
   readonly deliveryGateKeys: Set<string>
   readonly activeSubagents: Map<string, { runId: string; childSessionId: string }>
@@ -145,7 +144,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function createState(): SettlementState {
-  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, currentTurn: 0, stallReminderGoal: undefined, reminderKeys: new Set(), deliveryGateKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
+  return { goals: createGoalLedger(), turns: new Set(), goal: '', remindersForGoal: 0, reminders: 0, remindersWithTools: 0, openTodoSettlements: 0, currentTurn: 0, reminderKeys: new Set(), deliveryGateKeys: new Set(), activeSubagents: new Map(), settledJobs: new Set(), waits: [], processedWakeMessages: new Set() }
 }
 
 function eventsOf(session: SessionLike): readonly EventLike[] {
@@ -186,11 +185,10 @@ function subscribe(host: unknown, event: string, listener: (...args: never[]) =>
   return undefined
 }
 
-function finalFacts(events: readonly EventLike[], turn: number): { step: number; hasTools: boolean; asked: boolean; lastToolFailed: boolean; text: string; openJobIds: string[] } {
+function finalFacts(events: readonly EventLike[], turn: number): { step: number; hasTools: boolean; asked: boolean; text: string; openJobIds: string[] } {
   let step = 0
   let hasTools = false
   let asked = false
-  let lastToolFailed = false
   let text = ''
   const jobs = new Map<string, boolean>()
   for (const event of events) {
@@ -204,18 +202,12 @@ function finalFacts(events: readonly EventLike[], turn: number): { step: number;
       if (data['step'] === step) hasTools = true
       if (typeof data['name'] === 'string' && ASK_TOOLS.has(data['name'])) asked = true
     }
-    if (event.type === 'tool/result' && isRecord(data['message']) && data['message']['isError'] === true) {
-      lastToolFailed = true
-    }
-    if (event.type === 'tool/result' && isRecord(data['message']) && data['message']['isError'] === false) {
-      lastToolFailed = false
-    }
     if (event.type === 'assistant/message' && typeof data['step'] === 'number' && data['step'] >= step && isRecord(data['message'])) {
       const content = data['message']['content']
       if (Array.isArray(content)) text = content.map(block => isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string' ? block['text'] : '').join('\n')
     }
   }
-  return { step, hasTools, asked, lastToolFailed, text, openJobIds: [...jobs].filter(([, open]) => open).map(([jobId]) => jobId) }
+  return { step, hasTools, asked, text, openJobIds: [...jobs].filter(([, open]) => open).map(([jobId]) => jobId) }
 }
 
 function streamFinishKind(value: unknown): string | undefined {
@@ -258,22 +250,16 @@ function requestDiagnostics(events: readonly EventLike[], turn: number): TurnReq
   }
 }
 
-function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean, stalled: boolean): unknown {
+function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean): unknown {
   const contract = renderDoneWhenBlock(conditions).join('\n')
   const blockerHint = markersEnabled
     ? 'state the blocking category using a standalone [DSH-BLOCK: <category>] line.'
     : 'explain the concrete blocker in your final message.'
-  const stallSuffix = [
-    taskLine.length > 0 ? `Unfinished todos: ${taskLine}.` : '',
-    contract,
-  ].filter(part => part.length > 0).join('\n')
   const text = question
     ? '[Turn Completion Check] If this only asks for permission to do reversible in-scope work, do it now. Otherwise call ask_user_question for a genuine decision.'
-    : stalled
-      ? `[Turn Stall Check] The last tool call failed and the turn is ending without a new tool call, a concrete blocker, or a question. Do not end silently. Consult the advisor once if available; otherwise ask the user one specific question or ${blockerHint}, then continue.${stallSuffix.length > 0 ? `\n${stallSuffix}` : ''}`
-      : deliveryGate
-        ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf an equivalent check already passed, do not rerun it; if any remains unmet, continue; if concretely blocked, ${blockerHint}`
-        : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or ${blockerHint}`
+    : deliveryGate
+      ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf an equivalent check already passed, do not rerun it; if any remains unmet, continue; if concretely blocked, ${blockerHint}`
+      : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or ${blockerHint}`
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: boundContextSummary('Turn completion check') },
@@ -407,7 +393,6 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       if (intake.kind === 'instruction' || intake.kind === 'reply' || intake.kind === 'continue') {
         state.goal = currentContractKey(state.goals)
         state.remindersForGoal = 0
-        state.stallReminderGoal = undefined
         state.pendingReminderTurn = undefined
       }
       return
@@ -461,20 +446,17 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     }
 
     const contractKey = currentContractKey(state.goals) || state.goal
-    if (contractKey !== state.goal) { state.goal = contractKey; state.remindersForGoal = 0; state.stallReminderGoal = undefined }
+    if (contractKey !== state.goal) { state.goal = contractKey; state.remindersForGoal = 0 }
     // 子代理的一轮结束就是向主代理交付；hand_back/blocked 等报告本身就是退出信号。
     if (delegatedSession || handedBack) return
     const conditions = currentDoneWhen(state.goals)
     const question = enabled(options.questionCheck, false) && isLowRiskQuestion(facts.text)
     const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
     const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0 && acceptanceStatus !== 'verified'
-    // 工具失败后静默收尾：即使本步已有工具调用，也不能被普通待办检查放过。
-    const stalled = enabled(options.completionCheck, false) && facts.lastToolFailed && !question
     if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined) return
-    if (stalled && state.stallReminderGoal === contractKey) return
-    // 普通待办提醒仍尊重“本回合已用工具”；交付门禁和失败停滞必须继续核对。
-    if (facts.hasTools && !deliveryGate && !stalled) return
-    if (!question && !incomplete && !deliveryGate && !stalled) return
+    // 普通待办提醒仍尊重“本回合已用工具”；交付门禁必须继续核对显式契约。
+    if (facts.hasTools && !deliveryGate) return
+    if (!question && !incomplete && !deliveryGate) return
     const agent = agentFor(id)
     const route = readScopeRoute(agent)
     const openProfile = matchOpenModelProfile(route.model, route.provider)
@@ -490,10 +472,9 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     state.remindersForGoal += 1
     state.reminders += 1
     state.pendingReminderTurn = turn
-    if (stalled) state.stallReminderGoal = contractKey
-    const notice = turnNotice(taskLine, question, conditions, deliveryGate, enabled(options.markersEnabled, false), stalled)
+    const notice = turnNotice(taskLine, question, conditions, deliveryGate, enabled(options.markersEnabled, false))
     const noticeMessageId = isRecord(notice) && typeof notice['id'] === 'string' ? notice['id'] : ''
-    const kind: TurnReminderRecordData['kind'] = question ? 'question' : stalled ? 'stalled' : deliveryGate ? 'delivery-gate' : 'open-todos'
+    const kind: TurnReminderRecordData['kind'] = question ? 'question' : deliveryGate ? 'delivery-gate' : 'open-todos'
     const recordReminder = (status: TurnReminderRecordData['status']): void => {
       if (!enabled(options.enabled, true)) return
       appendSessionRecord(session, TURN_REMINDER_RECORD, { version: 1, turn, sender: 'turn-settlement', kind, status, noticeMessageId } satisfies TurnReminderRecordData)
