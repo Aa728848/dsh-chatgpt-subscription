@@ -477,6 +477,17 @@ describe('rows the installation cannot mount', () => {
     })
   }
 
+  const SUPERVISOR = '@eddyskywalker/dsh-chatgpt-subscription/supervisor'
+  const SUPERVISOR_ROW = `- id: supervisor\n  name: '${SUPERVISOR}'\n`
+
+  it('disables the bundled supervisor row where the plugin on disk predates its export', () => {
+    expect(reconcilePreset(SUPERVISOR_ROW, () => false)).toBe(`${SUPERVISOR_ROW}  disabled: true\n`)
+  })
+
+  it('leaves the bundled supervisor row enabled where its subpath export resolves', () => {
+    expect(reconcilePreset(SUPERVISOR_ROW, name => name === SUPERVISOR)).toBe(SUPERVISOR_ROW)
+  })
+
   it('disables the pipeline row in the bundled composition without touching the row it follows', () => {
     // The two rows share the `planning` group. Disabling the pipeline must be
     // surgical: `plan-mode` carries the approval section, so losing it would

@@ -74,6 +74,10 @@ const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
   '@eddyskywalker/dsh-chatgpt-subscription/plan-mode',
   '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner',
   '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
+  // The explore Supervisor row. A synced explore tree can outlive a plugin build
+  // that does not ship `lib/supervisor.js`, so the same stale-row protection is
+  // required or the whole explore preset becomes unresolvable after a downgrade.
+  '@eddyskywalker/dsh-chatgpt-subscription/supervisor',
 ]
 
 /**
