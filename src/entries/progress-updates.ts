@@ -43,10 +43,27 @@ export const inject: string[] = []
  * 设置是怎么到这一行的。
  *
  * 字段声明在核心入口（见文件头的理由）。行顺序不归这一行管，所以两种顺序都要成立：
- * 核心先挂上就直接递交；这一行先挂上就把读取器寄存下来，核心一调用就取走。
+ * 核心先挂上就直接递交；这一行先挂上就把回调寄存下来，核心一调用就立即挂载。
+ *
+ * 走 global symbol 避免同一包出现两份模块实例（npm 拷贝与仓库 link）时读写分离；
+ * 同时 `apply()` 必须**同步返回**，绝不能 `await` 等待核心行——否则用户单独禁用核心行
+ * （`disabled: true`）时，本行 fiber 会永久停在 LOADING，拖死整个宿主的 `loader.await()`。
  */
-let attachedSettings: (() => ProgressUpdatesSettings) | undefined
-let waitingForSettings: ((read: () => ProgressUpdatesSettings) => void) | undefined
+const SETTINGS_BRIDGE_SLOT = Symbol.for('dsh-chatgpt-subscription.progress-updates.settings-bridge')
+
+interface ProgressSettingsBridge {
+  read?: () => ProgressUpdatesSettings
+  readonly waiters: Set<(read: () => ProgressUpdatesSettings) => void>
+}
+
+function progressSettingsBridge(): ProgressSettingsBridge {
+  const holder = globalThis as unknown as Record<symbol, unknown>
+  const existing = holder[SETTINGS_BRIDGE_SLOT] as ProgressSettingsBridge | undefined
+  if (existing !== undefined && existing.waiters instanceof Set) return existing
+  const created: ProgressSettingsBridge = { waiters: new Set() }
+  holder[SETTINGS_BRIDGE_SLOT] = created
+  return created
+}
 
 /**
  * 由核心入口在挂载时调用，把它的 `volatile` 设置读面交给这一行。
@@ -55,32 +72,38 @@ let waitingForSettings: ((read: () => ProgressUpdatesSettings) => void) | undefi
  * @param read - 每次调用都重读活引用，返回当前的开关、阈值与语言。
  */
 export function attachProgressSettings(read: () => ProgressUpdatesSettings): void {
-  attachedSettings = read
-  const waiting = waitingForSettings
-  waitingForSettings = undefined
-  waiting?.(read)
+  const bridge = progressSettingsBridge()
+  bridge.read = read
+  for (const waiter of [...bridge.waiters]) {
+    bridge.waiters.delete(waiter)
+    waiter(read)
+  }
 }
 
-/**
- * 还没有设置就不挂。
- *
- * 用一个写死的默认值假装在跑，会让「设置显示打开」与「实际没挂」同时成立——那正是
- * 这一行第一版的样子。等核心把它交过来，再挂。
- * @returns 一个读完引用就返回当前设置的函数。
- */
-async function readSettings(): Promise<() => ProgressUpdatesSettings> {
-  if (attachedSettings !== undefined) return attachedSettings
-  return await new Promise<() => ProgressUpdatesSettings>((resolve) => {
-    waitingForSettings = resolve
-  })
-}
-
-export async function apply(ctx: Context): Promise<void> {
-  // 交进去的是**读取函数**而不是一份值：核心那边每次调用都重读 volatile 活引用，
-  // 设置面板一保存就生效，不需要重挂任何一行。
-  const read = await readSettings()
-  ctx.effect(
-    () => installProgressUpdates(ctx as unknown as ProgressUpdatesContext, { settings: read }),
-    'dsh-progress-updates: host half',
-  )
+export function apply(ctx: Context): void {
+  // 还没有设置就不挂：核心行若被单独禁用，本行保持静默待命且不阻塞 loader.await()；
+  // 交进去的是**读取函数**而不是一份值，每次都沿最新活引用重读，设置保存或核心重挂后即刻生效。
+  const bridge = progressSettingsBridge()
+  ctx.effect(() => {
+    let disposed = false
+    let mounted = false
+    let uninstall: (() => void) | undefined
+    const mount = (read: () => ProgressUpdatesSettings): void => {
+      if (disposed || mounted) return
+      mounted = true
+      uninstall = installProgressUpdates(ctx as unknown as ProgressUpdatesContext, {
+        settings: () => (bridge.read ?? read)(),
+      })
+    }
+    if (bridge.read !== undefined) {
+      mount(bridge.read)
+    } else {
+      bridge.waiters.add(mount)
+    }
+    return () => {
+      disposed = true
+      bridge.waiters.delete(mount)
+      uninstall?.()
+    }
+  }, 'dsh-progress-updates: host half')
 }
