@@ -1,14 +1,11 @@
-/** Host-only constants for the LongCat line. */
 import { LONGCAT_PROVIDER_ID, LONGCAT_PROVIDER_NAME } from '../../../shared/longcat-contracts.ts'
 
 export const PROVIDER_ID = LONGCAT_PROVIDER_ID
 export const PROVIDER_NAME = LONGCAT_PROVIDER_NAME
 
 /**
- * LongCat's endpoints (magpie internal/provider/presets.go, `longcat` preset, pinned by
- * internal/provider/longcat_test.go: chat completions and Responses share
- * /openai/v1, Anthropic messages live at /anthropic). The versioned path is used as
- * written: no /v1 is appended twice.
+ * Chat completions and Responses share `/openai/v1`; Anthropic Messages lives at
+ * `/anthropic`. Paths are used as written, so no `/v1` is appended twice.
  */
 export const LONGCAT_OPENAI_BASE = 'https://api.longcat.chat/openai/v1'
 export const LONGCAT_ANTHROPIC_BASE = 'https://api.longcat.chat/anthropic'

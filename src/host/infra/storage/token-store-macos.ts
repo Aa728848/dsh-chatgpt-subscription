@@ -7,28 +7,17 @@ const DEFAULT_SERVICE = 'dsh-chatgpt-subscription'
 const DEFAULT_ACCOUNT = 'oauth'
 
 /**
- * How long one keychain read may stand in for the stored value.
- *
- * A keychain has no mtime to compare, so this is the price of not spawning
- * `security` on every read; it is far below the 60 s polling interval of the
- * surfaces that read these credentials.
+ * Keychain has no mtime, so a short read cache avoids spawning `security` on
+ * every lookup; far below the 60 s polling interval.
  */
 const KEYRING_READ_CACHE_TTL_MS = 15_000
 
-/**
- * macOS credential storage backed by the login Keychain through the built-in
- * `security` command-line tool. The payload is encrypted at rest by the
- * Keychain, so this store reports itself as encrypted like Windows DPAPI.
- */
+/** Login Keychain via `security`; encrypted at rest like Windows DPAPI. */
 export class MacKeychainCredentialStore<T> implements CredentialStore<T> {
   readonly storage = { kind: 'macos-keychain', encrypted: true } as const
   /**
-   * Snapshot of the last keychain read.
-   *
-   * A keychain lookup spawns `security`, and one settings request performs
-   * several of them. There is no file to compare against, so the snapshot is
-   * keyed on a short time bucket instead — see
-   * {@link keyringCredentialIdentity}.
+   * Keychain lookups spawn `security` and one settings request performs several,
+   * so the last read is cached by a short time bucket.
    */
   private readonly cache = new CredentialReadCache<T>(
     () => keyringCredentialIdentity(KEYRING_READ_CACHE_TTL_MS),
@@ -69,10 +58,8 @@ export class MacKeychainCredentialStore<T> implements CredentialStore<T> {
 }
 
 /**
- * `security find-generic-password -w` normally prints the stored password as
- * text, but macOS prints the underlying bytes as hexadecimal when the payload
- * contains characters it does not consider safely printable. Credential pools
- * can contain localized account names, so accept both representations.
+ * `security -w` prints hex when the payload contains non-printable characters;
+ * pools may hold localized account names, so accept both forms.
  */
 export function parseSecurityPayload(stdout: string): unknown {
   let payload = stdout.replace(/\r?\n$/, '')

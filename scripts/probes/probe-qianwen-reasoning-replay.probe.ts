@@ -1,16 +1,8 @@
 /**
- * Does Qwen Token Plan feed historical `reasoning_content` to DeepSeek V4.1 Flash?
- *
- * Oracle: `usage.prompt_tokens`. The same tool-loop history is sent without reasoning,
- * with ~3 KB of `reasoning_content` on the assistant turn (with and without
- * `preserve_thinking`), and with the same text in that turn's `content` as a control.
- * A field that reaches the model grows prompt_tokens like the control; a dropped one adds ~0.
- *
- * Safeguards: dry run unless `PROBE_REASONING_REPLAY=1`; four requests, each capped at
- * PROBE_MAX_TOKENS; the API key is never printed.
- *
- * Run:
- *   PROBE_REASONING_REPLAY=1 npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-qianwen-reasoning-replay.probe.ts
+ * Checks whether Qwen Token Plan replays historical reasoning_content, using
+ * usage.prompt_tokens as oracle. Four capped requests; dry run unless
+ * PROBE_REASONING_REPLAY=1; API key never printed.
+ * Run: PROBE_REASONING_REPLAY=1 npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-qianwen-reasoning-replay.probe.ts
  */
 import { randomUUID } from 'node:crypto'
 import { test } from 'vitest'

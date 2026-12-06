@@ -1,19 +1,3 @@
-/**
- * Qoder 线路的号池：共享 \`AccountPoolCore\` 之上的薄封装。
- *
- * 存储、序列化、可用性、轮转、429 冷却都由 \`src/host/common/account-pool.ts\` 管；
- * 本文件只回答「Qoder 这条线的凭据长什么样、怎么刷新、身份怎么算、卡片怎么装配」。
- *
- * 与 step-code 号池的三处不同，各有理由：
- *
- * 1. **刷新钩子是活的。** Qoder 的 token 会过期（types.ts 文件头第 2 条），所以
- *    \`expiresAt\` / \`needsRefresh\` / \`refresh\` 三个钩子全部如实实现；
- *    刷新失败按 401/403 → expired（这个账号要重登）、其余 → undefined（瞬时故障不判死）。
- * 2. **两区可以同时在池里。** 区域是凭据的属性（计划 §1），去重键里必须带区域：
- *    否则同一个 uid 在两个部署上会被合并成一行，然后那一行的凭据被拿去打另一个区的主机。
- * 3. **adopt 快照可删。** 本插件只读 \`~/.qoder/.auth/user\`，从不写它；
- *    删掉池里的一行只是删掉本插件自己的加密记录，用户的 qodercli 会话不动。
- */
 
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -57,13 +41,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 一个池内账号行。凭据整个随行存放；其余是卡片渲染用的非机密事实。 */
 export interface QoderPoolAccount extends PoolAccountShape<QoderCredentials> {
-  /** 账号所属区域；由凭据自述，这里是给它做索引用。 */
   region: QoderRegion
-  /** 这份凭据的来源（设备流 / PAT / adopt），供卡片显示。 */
   source: QoderCredentialOrigin
 }
 
-/** 号池切片：共享摘要 + 本线路的区域与来源。 */
 export type QoderAccountSummary = QoderAccountSummaryDto
 
 /** 本线路自己的加密号池文件。与凭据文件分开：池可以有多行，凭据文件只有主账号一份。 */
@@ -71,7 +52,6 @@ export function qoderPoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'qoder-pool.json')
 }
 
-/** keychain / Secret Service 的服务名。与其它线路各用各的，互不相干。 */
 export const QODER_POOL_KEYCHAIN_SERVICE = 'dsh-qoder-pool'
 
 /**
@@ -79,10 +59,6 @@ export const QODER_POOL_KEYCHAIN_SERVICE = 'dsh-qoder-pool'
  *
  * 组成是「区域 + uid」，两段都非机密，也都不随重新登录而变（Qoder 的 token 每次
  * 兑换都可能换一把新的，拿 token 当键会让同一个账号每次登录都长成新账号，号池无限增长）。
- *
- * 没有 uid 时退回「区域 + accessToken 的 SHA-256 前 16 字节」：那是**指纹**，不是身份，
- * 但它至少保证同一把 token 落到同一行；两段全空才返回 undefined，那时核心自己生成
- * \`acc_<random>\`，把这一行**新增**而不是与某个无关凭据合并。
  */
 export function qoderPoolIdentity(credentials: QoderCredentials): string | undefined {
   const uid = (credentials.uid ?? '').trim()
@@ -92,7 +68,6 @@ export function qoderPoolIdentity(credentials: QoderCredentials): string | undef
   return credentials.region + ':token:' + createHash('sha256').update(token).digest('hex').slice(0, 16)
 }
 
-/** 账号没有自带可认名字时的默认别名。 */
 function defaultAliasFor(credentials: QoderCredentials, position: number): string {
   const name = (credentials.accountName ?? '').trim() || (credentials.email ?? '').trim() || (credentials.uid ?? '').trim()
   const suffix = credentials.adopted === true ? '（来自 qodercli 客户端）' : '账号 ' + position
@@ -175,10 +150,6 @@ export function parseQoderPoolData(value: unknown): PoolData<QoderPoolAccount> {
  * 只有 \`personal\` 桶进入账号卡的进度条：加购包与组织包是另一条性质的量
  * （它们出现在线路级额度卡里，不在账号卡上）。桶是绝对量，卡片只认得百分比，
  * 换算只在 \`total > 0\` 时做——total 为 0 或缺失的桶**不下发**，而不是画成 0%
- * （「上游没报」与「一点没花」必须长得不一样）。
- *
- * \`windowDurationMins\` 传 null：Qoder 的额度是账号周期余额，没有一个诚实的
- * 「窗口长度」可填，卡片按通用名渲染。\`resetsAt\` 用账号周期截止 \`expiresAt\`。
  */
 export function qoderPoolQuota(
   snapshot: QoderQuotaSnapshotDto | null | undefined,
@@ -195,15 +166,9 @@ export function qoderPoolQuota(
   return poolQuota(snapshot.fetchedAt, [window])
 }
 
-// ---------------------------------------------------------------------------
-// 号池
-// ---------------------------------------------------------------------------
-
-/** 本线路号池的构造选项。全部可选：生产按池文件路径构造平台后端。 */
 export interface QoderAccountPoolOptions {
   /** 测试缝；生产按池文件路径构造平台后端（DPAPI / Keychain / SecretService）。 */
   backend?: CredentialStore<PoolData<QoderPoolAccount>>
-  /** 本池接受的账号数上限。 */
   maxAccounts?: number
   /** 用户在设置里钉住的账号；钉住的账号冷却时自动让位给轮转（核心自己处理）。 */
   preferAccountId?: () => string | null
@@ -214,10 +179,6 @@ export interface QoderAccountPoolOptions {
  *
  * 401/403 → \`'expired'\`（上游明说这把 token 不行了，这个账号要重登）；
  * 其余（网络故障、5xx、形状变了）→ undefined：瞬时故障不该把一个账号判死。
- *
- * PAT 来源的刷新是「拿存下的 PAT 重兑换」，它的 400 同样是终局：上游读完了
- * `personal_token` 才拒绝（见 client.ts 的 {@link QoderPatExchangeError}），
- * 重试不会变好，只有重新生成 PAT 能救这个账号。
  */
 export function qoderRefreshFailureStatus(error: unknown): 'expired' | 'invalid' | undefined {
   if (error instanceof QoderPatExchangeError && qoderPatRejectionStatus(error.status)) return 'expired'
@@ -254,7 +215,7 @@ export class QoderAccountPool extends AccountPoolCore<
         addedAt,
         isPrimary,
       }),
-      // 三个钩子都是活的（types.ts 文件头第 2 条：凭据会过期、可刷新）。
+      // 三个钩子都是活的：凭据会过期、可刷新（见 types.ts 的 QODER_REFRESH_AHEAD_MS）。
       expiresAt: (credentials) => qoderCredentialsExpireAt(credentials),
       needsRefresh: (credentials, now) => qoderCredentialsNeedRefresh(credentials, now),
       refresh: (credentials, fetchFn) => refreshQoderCredential(credentials, fetchFn),
@@ -352,12 +313,10 @@ export class QoderAccountPool extends AccountPoolCore<
   }
 }
 
-/** 状态应答里的号池切片。 */
 export interface QoderPoolStatus {
   accounts: QoderAccountSummary[]
   activeAccountId?: string
   rotationStrategy: AccountRotationStrategy
-  /** 本进程是否装上了号池。 */
   poolInstalled: boolean
 }
 

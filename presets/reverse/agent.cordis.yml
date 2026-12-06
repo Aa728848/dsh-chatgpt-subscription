@@ -1,5 +1,7 @@
-# The reverse preset: scoped graph/frontier orchestration for reverse engineering.
-# reverse_board is mounted only by this preset row.
+# Reverse preset: graph/frontier orchestration for reverse engineering.
+# reverse_board is mounted only by this preset.
+# Service rows use an isolate realm; a root-realm row collides when a second
+# session mounts the preset.
 
 - id: persona
   name: '@deepseek-ai/dsh-persona'
@@ -64,15 +66,6 @@
   config:
     maxBytes: 65536
 
-# ── shell ───────────────────────────────────────────────────────────────────
-
-# `shell-env` stays in the HOST composition: `apps/cli/src/web.ts` injects it to
-# publish `DSH_WEB_URL`/`DSH_WEB_MODE`, and a host row that injects a service is
-# the criterion for host-plane ownership — injection resolves before any session
-# exists, so there is no agent to key by. Behind a preset realm those variables
-# never reached the model's shell at all. Both shell tools consume the host
-# registry from here; their executors (`bash-sandbox`/`pwsh-sandbox`) are
-# host-plane too.
 - id: tool-bash
   name: '@deepseek-ai/dsh-tool-bash'
   disabled: !!js process.platform === 'win32'
@@ -80,10 +73,6 @@
   name: '@deepseek-ai/dsh-tool-pwsh'
   disabled: !!js process.platform !== 'win32'
 
-# ── filesystem ──────────────────────────────────────────────────────────────
-
-# Both register into the host `tools` registry and provide nothing, so
-# they need no realm. The `fs` service and its policy stay in the host.
 - id: tool-fs
   name: '@deepseek-ai/dsh-tool-fs'
 - id: tool-fs-search
@@ -91,27 +80,11 @@
   config:
     sampleOverCapGlobResults: false
 
-# ── background jobs ────────────────────────────────────────────────────────
-
-# Only the model-facing controls. The task REGISTRY stays on the host plane:
-# its producers sit outside any realm this file could put it in — `tool-bash`
-# above resolves it with `ctx.get`, and an entry-local realm here is invisible
-# to every sibling row, so `run_in_background` would answer "background jobs
-# unavailable" while these controls sat in the catalog. The registry is keyed by
-# owning agent anyway, so one host instance serves every session. What a preset
-# chooses is whether its agent can collect and stop background work at all.
 - id: tool-jobs
   name: '@deepseek-ai/dsh-tool-jobs'
 - id: tool-schedule
   name: '@deepseek-ai/dsh-tool-schedule'
 
-# ── skills ──────────────────────────────────────────────────────────────────
-
-# The skill REGISTRY lives in the host composition and is layered per scope:
-# these rows register into THIS preset's layer of it, so they need no realm.
-# `skill-filesystem` contributes local-root discovery for agents on this preset, and
-# `tool-skill` gives them the catalog and loader; the merged catalog also
-# carries whatever the deployment registered globally (repository plugins).
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
   config:
@@ -120,11 +93,6 @@
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
 
-# ── goals ───────────────────────────────────────────────────────────────────
-
-# The goal service and session driver stay on the host plane, where the Gateway
-# can resolve them. The human command and model-facing tool register into this
-# preset's scoped layers.
 - id: compaction
   name: cordis:group
   group: true
@@ -138,26 +106,9 @@
     - id: command-compact
       name: '@deepseek-ai/dsh-command-compact'
 
-    # The pruner is this plugin's own fork (src/entry-tool-result-pruner.ts),
-    # not the harness package: it is byte-compatible with the official
-    # `@deepseek-ai/dsh-compaction-tool-result-pruner` except that it skips
-    # cache-prefix providers instead of rewriting their history.
-    #
-    # The reason the official pruner used to be left out is the reason the fork
-    # exists: pruning rewrites a historical tool result, which invalidates the
-    # provider's content-prefix cache from that point to the end of the
-    # conversation — measured on a real 838k-token session, one pass removed
-    # ~418k tokens of context but charged ~414k full-price input tokens to
-    # rebuild the prefix. The fork therefore skips `kimi-code` whole-session
-    # (the host-level guard enforces that across presets too), so a
-    # cache-prefix provider never pays the rebuild.
-    #
-    # `toolResultPruner` is isolated with the group because `compaction-basic`
-    # reads the pruner through `ctx.get`: the instance must be reachable from
-    # the realm that owns the compaction service. `compaction-basic` treats a
-    # missing pruner as "skip the model-free pass" at both of its call sites, so
-    # an installation where this fork's export is absent keeps working — the
-    # sync disables that row instead of marking the preset unresolvable.
+    # Byte-compatible with the official pruner except it skips cache-prefix
+    # providers rather than invalidating their history; a missing export disables
+    # this row instead of making the preset unresolvable.
     - id: tool-result-pruner
       name: '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner'
       config:
@@ -165,17 +116,8 @@
         headChars: 4096
         tailChars: 1024
 
-# ── delegation and workflows ────────────────────────────────────────────────
-
-# The `subagents` registry and its spawn/fork backends live in the HOST
-# composition: the registry is a process singleton whose cross-session queries
-# the api-proxy serves to the browser, and a provider name may only be
-# registered once. This preset contributes the delegation TOOLS, which resolve
-# that host registry.
-#
-# `workflows` is different — nothing outside an agent reads it — so every row
-# that reaches it shares one entry-local realm here, and a consumer left
-# outside would resolve a host registry this preset does not populate.
+# The subagent registry is a host singleton; this preset contributes only the
+# delegation tools. Workflow rows share their own entry-local realm.
 - id: delegation
   name: cordis:group
   group: true
@@ -200,10 +142,7 @@
         modelDiscovery: true
         backgroundMode: continuable
 
-    # Fork omits model selection so provider/model stay equal to the parent and
-    # the inherited history remains eligible for KV Cache reuse. This preset
-    # keeps fork continuable; parent and child inherit the same messaging tool,
-    # while the parent id and return guidance follow the inherited history.
+    # No route override, so the child keeps the parent model and KV-cache reuse.
     - id: tool-subagent-fork
       name: '@deepseek-ai/dsh-tool-subagent'
       config:
@@ -211,7 +150,6 @@
         toolName: subagent_fork
         backgroundMode: continuable
 
-# ── remaining model-facing rows ─────────────────────────────────────────────
 - id: tool-ask-user
   name: '@deepseek-ai/dsh-tool-ask-user'
 - id: tool-todo
@@ -219,8 +157,6 @@
   config:
     allowParallelInProgress: true
 
-# The `web` service and its search provider stay in the host composition; only
-# the model-facing tool is per-session.
 - id: tool-web
   name: '@deepseek-ai/dsh-tool-web'
   config:
@@ -231,8 +167,6 @@
 - id: tool-plugin-manager
   name: '@deepseek-ai/dsh-plugin-manager/tools'
   disabled: !!js "!ctx.get('profileContext')"
-
-# ── reverse board ───────────────────────────────────────────────────────────
 
 - id: reverse-board
   name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board'

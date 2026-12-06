@@ -1,7 +1,6 @@
 /**
- * Helpers shared by the three wire shapes this line carries. The chat shape keeps its own
- * mapper; this module only holds what Responses and Messages need from it, so the two new
- * mappers never restate a fact the chat mapper already owns.
+ * Helpers shared by the three wire shapes this line carries. The chat shape keeps its
+ * own mapper; this module holds only what the Responses and Messages mappers need.
  */
 import type { ContentBlock, Message, StreamChunk } from '../../common/llm-compat.ts'
 import { LlmError } from '../../common/llm-compat.ts'

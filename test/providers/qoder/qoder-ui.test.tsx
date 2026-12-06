@@ -1,17 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Qoder（订阅）设置卡片。
- *
- * 覆盖的是本线路在 UI 上必须成立的五件事，每一件都在别的线路里不成立：
- *
- *   1. 卡片能从自己的 /qoder/api 读口渲染出账号区、额度区与模型清单；
- *   2. 区域选择：全球区的账号区标题行有浏览器登录按钮，中国站**没有**（它没有设备流）；
- *   3. quota 为 null（没登录 / 没读到）时不崩，且说「还没有读到额度」而不是画 0%；
- *   4. 额度桶画**绝对量**（剩余/总额 + 单位），绝不画成一条「看起来一样」的进度条；
- *   5. 缓存区**只有 token 维度**：整页不出现任何金额，没样本就是占位符而不是 0%。
- *
- * 全程 mock fetch，且**只在本线路自己的前缀下应答**：越界的请求直接抛错。
- */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -27,7 +14,6 @@ import { QoderPromotionBanner, QoderSection, qoderPromotionState } from '../../.
 import { zh } from '../../../src/client/providers/qoder/locales.ts'
 
 const PREFIX = QODER_ROUTE_PREFIX
-/** The plugin-level proxy snapshot every line card reads beside its own routes. */
 const PROXY_ROUTE = '/api/dsh-chatgpt-subscription/proxy'
 
 /** 一个池内账号。区域是凭据的属性。 */
@@ -43,7 +29,6 @@ function account(overrides: Partial<QoderAccountSummaryDto> = {}): QoderAccountS
   }
 }
 
-/** host 由运行时发现的目录给出的模型行；hint 由 host 生成，客户端一个字都不改写。 */
 function model(id: string, overrides: Partial<QoderModelOption> = {}): QoderModelOption {
   return {
     id,
@@ -62,7 +47,6 @@ function model(id: string, overrides: Partial<QoderModelOption> = {}): QoderMode
   }
 }
 
-/** 三桶齐备的快照。 */
 function quota(overrides: Partial<QoderQuotaSnapshotDto> = {}): QoderQuotaSnapshotDto {
   return {
     buckets: [
@@ -95,7 +79,6 @@ function status(overrides: Partial<QoderStatusDto> = {}): QoderStatusDto {
       model('Ultimate', { enabled: true, supportsImages: true }),
       model('Efficient'),
     ],
-    // 出厂状态：不过滤（三态的中间那一格）。
     enabledModelIds: null,
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
@@ -126,7 +109,6 @@ async function mountSection(payload: QoderStatusDto, options: {
   calls: Array<{ url: string; method: string; body?: unknown }>
 }> {
   realFetch ??= globalThis.fetch
-  // body 也记下来：模型勾选的三态（null / [] / 白名单）就是靠请求体区分的。
   const calls: Array<{ url: string; method: string; body?: unknown }> = []
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -136,8 +118,6 @@ async function mountSection(payload: QoderStatusDto, options: {
       method,
       ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) as unknown } : {}),
     })
-    // The per-line proxy card reads the plugin-level snapshot; it is the one
-    // request this tab makes outside its own prefix, and it is deliberate.
     if (url === PROXY_ROUTE) {
       return Response.json({ ok: true, value: { lineProxies: {}, noProxy: null, detectedProxy: null, activeProxies: {} } })
     }
@@ -152,7 +132,6 @@ async function mountSection(payload: QoderStatusDto, options: {
   return { node: container, calls }
 }
 
-/** 按组标题取出本线路的某个区块（卡片是一串 .dsha-group）。 */
 function groupOf(node: HTMLElement, heading: string): HTMLElement {
   return [...node.querySelectorAll<HTMLElement>('.dsha-group')]
     .find((group) => group.querySelector('.dsha-grouphead')?.textContent?.includes(heading))!
@@ -167,7 +146,6 @@ afterEach(async () => {
     try {
       root?.unmount()
     } catch {
-      // 已经卸载过。
     }
   })
   root = null
@@ -181,7 +159,6 @@ describe('Qoder 设置卡片', () => {
   it('一个 /status 读口渲染出账号区、额度区与模型清单，且只在自己的前缀下说话', async () => {
     const { node, calls } = await mountSection(status())
 
-    // 账号区：共享账号池卡片；账号的区域与显示名画出来了。
     expect(node.querySelector('.dsha-account-card')).not.toBeNull()
     expect(node.textContent).toContain(zh.regionGlobal)
     expect(node.textContent).toContain('Qoder User')
@@ -192,12 +169,9 @@ describe('Qoder 设置卡片', () => {
     expect(quotaGroup.textContent).toContain(zh.quotaBucketAddOn)
     expect(quotaGroup.textContent).toContain('Credits')
 
-    // 模型区：目录里的每一行都在。
     expect(node.querySelectorAll('.dsh-mcl-option')).toHaveLength(3)
 
-    // 一个网络包都不许发到本线路的前缀之外。
     expect(calls.length).toBeGreaterThan(0)
-    // Every call is either this line's own route or the shared proxy snapshot.
     expect(calls.every((call) => call.url.startsWith(PREFIX) || call.url === PROXY_ROUTE)).toBe(true)
   })
 
@@ -231,16 +205,13 @@ describe('Qoder 设置卡片', () => {
         model('Lite', { enabled: true }),
         model('Ultimate', { enabled: true, supportsImages: true }),
         model('Efficient', { reasoningEfforts: [], thinkingDisableable: false }),
-        // 用户覆盖过的窗口按覆盖值显示（defaultContextWindow 仍是目录值）。
         model('Overridden', { defaultContextWindow: 1_000_000, contextWindow: 200_000 }),
       ],
     })
     const { node } = await mountSection(payload)
     const rows = [...node.querySelectorAll<HTMLElement>('.dsh-mcl-option')]
     const hintOf = (id: string) => rows.find((row) => row.title === id)!.querySelector('.dsh-mcl-hint')?.textContent
-    // 文本模型：窗口 1M、单模态、两档、输出 131k。
     expect(hintOf('Lite')).toBe('1M · text · 档位 low/high · 输出 131k')
-    // 收图的模型如实写 text+image；不按模型名推断。
     expect(hintOf('Ultimate')).toBe('1M · text+image · 档位 low/high · 输出 131k')
     // 目录没给档位的模型说「无档位」，不是留空也不是套默认三档。
     expect(hintOf('Efficient')).toBe('1M · text · 无档位 · 输出 131k')
@@ -268,10 +239,8 @@ describe('Qoder 设置卡片', () => {
   })
 
   it('错峰时段按 UTC+8 的 22:00–08:00 计算', () => {
-    // 21:41:43（UTC+8）到 22:00 还有 18 分 17 秒。
     expect(qoderPromotionState(Date.UTC(2026, 11, 5, 13, 41, 43)))
       .toEqual({ live: false, countdown: '00:18:17' })
-    // 22:00 起生效，08:00 整点退出。
     expect(qoderPromotionState(Date.UTC(2026, 11, 5, 14, 0, 0)))
       .toEqual({ live: true, countdown: '00:00:00' })
     expect(qoderPromotionState(Date.UTC(2026, 11, 5, 23, 59, 59)).live).toBe(true)
@@ -317,7 +286,6 @@ describe('Qoder 设置卡片', () => {
   })
 
   it('「全选」在「全关」状态下提交全部 id，把模型全部恢复', async () => {
-    // host 回的是「全关」：状态里的每一行都不勾，此时「全选」才是可点的那一个。
     const payload = status({
       enabledModelIds: [],
       models: ['Lite', 'Ultimate', 'Efficient'].map((id) => model(id, { enabled: false })),
@@ -336,7 +304,6 @@ describe('Qoder 设置卡片', () => {
     const { node, calls } = await mountSection(payload)
     await act(async () => node.querySelector<HTMLButtonElement>('.dsh-mcl-option[title="Lite"]')?.click())
     const posts = calls.filter((call) => call.url === PREFIX + '/settings')
-    // Lite 原本是勾着的，这一下把它关掉：结果是「其余两个」的显式白名单。
     expect(posts[posts.length - 1]?.body).toEqual({ enabledModelIds: ['Ultimate'] })
   })
 
@@ -347,9 +314,7 @@ describe('Qoder 设置卡片', () => {
     expect(head).toBeDefined()
     const actions = [...head.querySelectorAll<HTMLButtonElement>('button.dsha-btn')]
     expect(actions.map((button) => button.textContent)).toEqual([zh.addAccount, zh.adopt])
-    // 护栏：第三个按钮会被挤到下一行，所以 PAT 粘贴留在下面的兜底入口行。
     expect(actions).toHaveLength(2)
-    // idle 时不渲染登录流程块（临时内容不占版面）。
     expect(node.querySelector('.dshq-flow')).toBeNull()
     const paste = node.querySelector<HTMLButtonElement>('.dshq-paste button[aria-expanded]')
     expect(paste).not.toBeNull()
@@ -357,7 +322,6 @@ describe('Qoder 设置卡片', () => {
   })
 
   it('中国站没有浏览器登录按钮（它没有设备流），只剩导入', async () => {
-    // 账号与「下一次登录」都在中国站。
     const { node } = await mountSection(status({
       region: 'cn',
       account: account({ region: 'cn' }),
@@ -383,25 +347,18 @@ describe('Qoder 设置卡片', () => {
   it('额度桶画绝对量而不是进度条：剩余/总额 + 单位；used 缺失时不画百分比', async () => {
     const { node } = await mountSection(status({ quota: quota() }))
     const quotaGroup = groupOf(node, zh.quotaSection)
-    // 个人桶：1200 / 1500 Credits，已用 20%。
     expect(quotaGroup.textContent).toContain('1,200')
     expect(quotaGroup.textContent).toContain('1,500')
     expect(quotaGroup.textContent).toContain('20%')
-    // 加购桶的 used 缺失：那一行没有百分比。
     const rows = [...quotaGroup.querySelectorAll<HTMLElement>('.dshq-quota-row')]
     const addOnRow = rows.find((row) => row.textContent?.includes(zh.quotaBucketAddOn))!
     expect(addOnRow.textContent).not.toContain('%')
-    // 没有任何 progressbar：桶是绝对量，折成百分比需要发明一个分母。
     expect(quotaGroup.querySelector('[role="progressbar"]')).toBeNull()
   })
 
   /**
-   * 「进来就自动拿到账号真实可用的模型」的客户端一半。
-   *
-   * host 的 /status 只读缓存，首屏因此常常拿到随包兜底表；它同时用
-   * catalogRefreshing 告诉卡片「真实目录马上到」。卡片要做的不是等 60 秒轮询，
-   * 而是静默补拉一次。三条一起钉住：确实补拉了、模型列表被替换了、而且这条
-   * 路径上没有 busy 也没有错误。
+   * `/status` may return the bundled catalogue while a refresh runs. The card uses
+   * `catalogRefreshing` to refetch once immediately and replace the model list with the live one.
    */
   it('首屏拿到兜底目录时静默补拉一次，并用真实目录替换模型列表', async () => {
     const bundled = ['Lite', 'Ultimate', 'Efficient'].map((id) => model(id, { enabled: true }))
@@ -415,7 +372,6 @@ describe('Qoder 设置卡片', () => {
       },
     )
 
-    // 补拉发生了，而且是本线路的目录刷新路由。
     const pulls = calls.filter((call) => call.url === PREFIX + '/catalog/refresh')
     expect(pulls).toHaveLength(1)
 
@@ -423,13 +379,11 @@ describe('Qoder 设置卡片', () => {
     expect(node.querySelectorAll('.dsh-mcl-option')).toHaveLength(2)
     expect(node.textContent).toContain('Qwen3.8-Max')
 
-    // 静默：没有弹出任何错误块（这条路径不设 busy、不报错）。
     expect(node.querySelector('.dsha-error')).toBeNull()
   })
 
   it('已经拉过就不再拉：catalogRefreshing 一直是 true 也只补一次', async () => {
     // 上游目录一直取不到的情形：host 每一拍都说「还在刷新」，而缓存仍然是空的。
-    // 没有「只试一次」的护栏，这里会变成每一拍都补拉一次。
     const bundled = [model('Lite', { enabled: true })]
     const { node, calls } = await mountSection(
       status({ models: bundled, catalogRefreshing: true }),
@@ -451,11 +405,8 @@ describe('Qoder 设置卡片', () => {
     } finally {
       vi.useRealTimers()
     }
-    // 这一条断言是上一句的前提：没有它，一次都没轮询过的测试同样「只拉了 1 次」，
-    // 那就什么也没证明。
     expect(calls.filter((call) => call.url === PREFIX + '/status').length).toBeGreaterThan(1)
     expect(calls.filter((call) => call.url === PREFIX + '/catalog/refresh')).toHaveLength(1)
-    // 卡片没有因为「目录没到」而报错：兜底表继续渲染。
     expect(node.querySelectorAll('.dsh-mcl-option')).toHaveLength(1)
   })
 
@@ -490,7 +441,6 @@ describe('Qoder 设置卡片', () => {
     expect(text).toContain(zh.cacheRecentTitle)
     expect(text).toContain('Step-5')
     expect(text).toContain('acct1234')
-    // 整页没有金额：订阅没有公开的 token 单价，$ 符号一个都不该出现。
     expect(text).not.toContain('$')
     await act(async () => root!.unmount())
     root = null

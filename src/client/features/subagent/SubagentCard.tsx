@@ -1,13 +1,4 @@
-/**
- * 「子智能体」设置卡片：运行限制 + 模型选择（全局默认 + 按主代理模型覆盖）。
- *
- * - 运行限制：沿用官方卡片的双列网格与帮助按钮；
- * - 模型选择：总开关与默认模型在上；开启后按「选主代理 → 冷启动可选模型 → 同源分叉」
- *   自上而下排列，后两块都作用于当前选中的主代理；
- * - 保存栏：左对齐保存按钮，卸载页面时自动丢弃未保存草稿。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/subagent/SubagentCard
- */
+/** Subagent settings card: run limits and model selection (global default plus per-primary-model overrides). The save bar keeps drafts until saved and discards them on unmount. */
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -27,17 +18,14 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-/** 卡片 props：框架座位 + 本卡命名空间的 t + 注入的状态与动作。 */
 export type SubagentCardProps = PropsRuntime<'plugins.item'>
   & PropsLocale<typeof NS_SUBAGENT>
   & InjectFace<SubagentSettingsInjected>
 
-/** 把 {count} 占位符换成一个数。 */
 function withCount(template: string, count: number): string {
   return template.replace('{count}', String(count))
 }
 
-/** 与官方 IconInfoOutlineRegular 一致的 12px 信息圆圈图标。 */
 function InfoIcon(): ReactNode {
   return (
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -48,7 +36,7 @@ function InfoIcon(): ReactNode {
   )
 }
 
-/** 一行模型勾选项（1:1 复刻官方 SubagentModelSelectionFields 的 renderCandidate）。 */
+/** One candidate row, matching the host's `SubagentModelSelectionFields` renderCandidate. */
 function ModelRow(props: {
   candidate: SubagentSettingsState['candidates'][number]
   disabled: boolean
@@ -79,7 +67,7 @@ function ModelRow(props: {
   )
 }
 
-/** 1:1 复刻官方 SettingsValueField：标签 + 帮助按钮 + 已覆盖徽标/恢复默认 + 全宽输入框。 */
+/** Matches the host `SettingsValueField`: label, help, override badge/reset and full-width input. */
 function LimitField(props: {
   id: string
   label: string
@@ -154,11 +142,6 @@ function LimitField(props: {
   )
 }
 
-/**
- * 渲染子智能体设置。
- * @param props - 框架座位、t，以及注入的快照与动作。
- * @returns summary 时是一句简介，page 时是整张表单。
- */
 export function SubagentCard(props: SubagentCardProps): ReactNode {
   const { t } = props
   const state: SubagentSettingsState = useSyncExternalStore(
@@ -173,7 +156,6 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
     if (props.view === 'page') discardRef.current()
   }, [props.view])
 
-  // summary：一句话简介，不带任何控件。
   if (props.view === 'summary') return <>{t('subagentDescription')}</>
 
   if (!state.available) {
@@ -193,7 +175,7 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
     else group.rows.push(candidate)
   }
 
-  /** 主代理模型的显示名：目录里有就用目录的，没有就用键本身。 */
+  /** Display name from the catalog, else the key itself. */
   const mainModelName = (key: string): string => {
     for (const group of state.mainModelGroups) {
       for (const model of group.models) {
@@ -204,9 +186,8 @@ export function SubagentCard(props: SubagentCardProps): ReactNode {
   }
 
   const activeModelKey = state.activeTarget
-  /** 配置目标的显示名：全局默认或主代理模型名。 */
   const targetName = (key: string): string => (key === GLOBAL_TARGET ? t('subagentChipGlobal') : mainModelName(key))
-  // 标签只列「全局默认 + 已单独配置的主代理」，外加正在编辑但还跟随全局的那一个。
+  // List the global default and configured primary models, plus the one being edited while it still follows global.
   const targetKeys = [...new Set([
     GLOBAL_TARGET,
     ...Object.keys(state.overridesByMainModel),

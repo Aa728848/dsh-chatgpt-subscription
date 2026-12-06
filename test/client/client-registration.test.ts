@@ -33,10 +33,7 @@ describe('client registration', () => {
     expect(parseCapacity('1M', 872_000)).toBeNull()
   })
 
-  /**
-   * Mount the ChatGPT tab over a fake host that applies preference patches the
-   * way the real route does: a `null` override deletes that model's key.
-   */
+  /** Fake host applies preference patches like the real route: a `null` override deletes that model's key. */
   async function mountCodexSection(options: {
     visibleModelIds: string[]
     contextWindowOverrides?: Record<string, number>
@@ -123,8 +120,7 @@ describe('client registration', () => {
       const input = container.querySelector<HTMLInputElement>(`input[aria-label="${modelName} 上下文窗口"]`)
       expect(input).not.toBeNull()
       const modelChecks = container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-option[role="checkbox"]')
-      // Derived rather than pinned: adding a catalog entry must not require
-      // editing a count in a test about rendering.
+      // Derived rather than pinned: adding a catalog entry must not require editing a count in a rendering test.
       expect(modelChecks).toHaveLength(CODEX_MODEL_CATALOG.length)
       // One row per checked model, so checking everything shows the whole catalog.
       expect(container.querySelectorAll('.dsha-context-row')).toHaveLength(CODEX_MODEL_CATALOG.length)
@@ -176,14 +172,14 @@ describe('client registration', () => {
     })
     try {
       const { container } = harness
-      // The progress bar is drawn inside the account it belongs to…
+      // The progress bar is drawn inside the account it belongs to.
       const row = container.querySelector('.dsha-account-card .dsha-account-quota-row')
       expect(row).not.toBeNull()
       expect(row!.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42')
       expect(row!.textContent).toContain('42%')
-      // …the account nobody has read says exactly that…
+      // The unread account says exactly that.
       expect(container.textContent).toContain(zh.quotaNone)
-      // …and the page-level block keeps the facts and says whose they are.
+      // The page-level block keeps the facts and says whose they are.
       const block = [...container.querySelectorAll('.dsha-group')].find((group) => group.textContent?.includes(zh.quota))!
       expect(block.textContent).toContain(zh.quotaFactsScope)
       expect(block.textContent).toContain('plus')
@@ -208,7 +204,7 @@ describe('client registration', () => {
       expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
         visibleModelIds: ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra'],
       })
-      // The freshly checked model gets a row showing its catalog value, not an empty box.
+      // A freshly checked model gets a row showing its catalog value, not an empty box.
       expect(container.querySelector<HTMLInputElement>('input[aria-label="6 Astra 上下文窗口"]')?.value).toBe('272K')
       expect(container.querySelectorAll('.dsha-context-row')).toHaveLength(3)
     } finally {
@@ -243,7 +239,7 @@ describe('client registration', () => {
     const confirmMock = vi.fn(() => true)
     const originalConfirm = window.confirm
     window.confirm = confirmMock
-    // The second override belongs to a model that is not checked, and is cleared too.
+    // The second override belongs to an unchecked model and is cleared too.
     const harness = await mountCodexSection({
       visibleModelIds: ['gpt-5.6-sol'],
       contextWindowOverrides: { 'gpt-5.6-sol': 500_000, 'gpt-5.4': 300_000 },
@@ -270,14 +266,7 @@ describe('client registration', () => {
     const registrations: Array<Record<string, unknown>> = []
     const localeNamespaces: string[] = []
     const disposers: Array<() => void> = []
-    // The host's own `details-toolview` (packages/client/ui-tool .../toolviews/
-    // details-row.tsx) occupies these two tool names in `tool.call.toolview` at the
-    // default priority 0. A keyed slot keeps ONE entry per key and priority and
-    // throws on a second one at the same priority, so a plugin that takes the row
-    // over must register at a lower priority ("lowest renders"). This map models
-    // that occupancy; without it the fake below accepts a colliding registration
-    // and the plugin looks healthy right up to the moment the host rolls the whole
-    // client entry back.
+    // The host already occupies these tool names at priority 0. A keyed slot throws on a duplicate at the same priority and rolls back the whole client entry, so taking the row over needs a lower priority. The fake models that occupancy so a collision fails here.
     const occupied = new Map<string, number>([
       ['tool.call.toolview\0subagent', 0],
       ['tool.call.toolview\0subagent_fork', 0],
@@ -315,8 +304,7 @@ describe('client registration', () => {
 
     apply(ctx as never)
 
-    // Claude API registers its dictionaries and its sheet, and nothing else: the
-    // line has no quota badge (a user decision), so no composer slot carries its id.
+    // Claude API registers dictionaries and its sheet only; the line has no quota badge.
     expect(localeNamespaces).toContain('dsh-claude-api')
     expect(document.getElementById('dsh-claude-api-settings-style')).not.toBeNull()
     expect(registrations.some((registration) => registration.id === 'claude-api-quota')).toBe(false)
@@ -325,41 +313,22 @@ describe('client registration', () => {
 
     expect(injectedSlots).toEqual([
       'settings.section',
-      // ChatGPT 和既有线路各自保留一个胶囊槽位。
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
-      // 一条新线路加一个胶囊槽位：注入次数由线路数决定，这里跟着 HUB_PROVIDERS 走。
       'conversation.input.right',
-      // Step Code 的胶囊同样只是又一个槽位，顺序接在 GLM 那条之后（order 43）。
       'conversation.input.right',
-      // Cline Pass 的胶囊接在 Step Code 之后（order 44）。
       'conversation.input.right',
-      // Qoder 的胶囊接在 Cline Pass 之后（order 45）。
       'conversation.input.right',
-      // OpenDesign 的胶囊接在 Qoder 之后（order 46）。
       'conversation.input.right',
-      // WorkBuddy 的胶囊只取新末尾（order 47）。
       'conversation.input.right',
-      // Antigravity（ACP）的胶囊接在 WorkBuddy 之后（order 48）。
       'conversation.input.right',
-      // Qwen Token Plan：order 49。
       'conversation.input.right',
-      // RelayOne：order 50。
       'conversation.input.right',
-      // OpenCode Go：order 51。
       'conversation.input.right',
-      // 模型菜单里的「本轮结束后压缩」一次性开关。
       'conversation.input.model.options',
-      // Advisor：输入框右侧的独立入口，自带弹层，不占用模型菜单。
-      'conversation.input.right',
-      // GitHub Copilot（order 54）与火山方舟 Ark（order 55）：排在 Advisor 之后，因为它们的
-      // 注入点注册在 Advisor 那个 try 块后面。
-      'conversation.input.right',
-      'conversation.input.right',
-      // 六条套餐/中转线路的胶囊：order 56–61，接在 Ark 之后；Grok 为 order 62。
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
@@ -367,42 +336,27 @@ describe('client registration', () => {
       'conversation.input.right',
       'conversation.input.right',
       'conversation.input.right',
-      // CodeArts：order 63，追加在 Grok 之后。
+      'conversation.input.right',
+      'conversation.input.right',
+      'conversation.input.right',
       'conversation.input.right',
       'tool.call.toolview',
-      // MiniMax 生成视频：第二个媒体工具卡片，同一个 keyed 槽，按工具名再注册一次。
-      'tool.call.toolview',
-      // RelayOne 生图与视频复用既有媒体卡片。
       'tool.call.toolview',
       'tool.call.toolview',
-      // Code Mode 的 code_run 源码卡片，接在 MiniMax 视频卡片之后。
-      'tool.call.toolview',
-      // 派发卡片：subagent 与 subagent_fork 各占一个 keyed 视图（占用即替换整行）。
       'tool.call.toolview',
       'tool.call.toolview',
-      // MiniMax 视频的侧边栏渲染器：正文注册在宿主的文档页签槽上。
+      'tool.call.toolview',
+      'tool.call.toolview',
       'sidebar.right.tab.document',
-      // 进展更新子模块（./progress-updates/）：对话流进展行、侧栏页签的正文与
-      // 标题（阶段二的 keyed 槽位）、以及它自己那一格设置页。页签**类型**的注册走
-      // ctx.sidebarRightTabs（服务，不是槽位），所以这里看不到第四类槽位。
       'tool.call.toolview',
       'sidebar.right.pane.tab',
       'sidebar.right.pane.tab.title',
-      // 进展更新在会话面板里的紧凑分栏，注册在设置页那一格之前。
       'conversation.session.panel.section',
       'settings.section',
-      // 会话详情栏订阅额度卡片与其折叠摘要读数。
       'conversation.session.panel.section',
       'conversation.session.panel.section.actions',
-      // MiniMax 视频的 `/video` 参数弹窗：渲染座位挂在输入框的 overlay 槽上。
-      // 弹窗本身是全局的（命令回调在一段没有 React 树的代码里，靠模块级句柄
-      // 打开它），但 overlay 是宿主唯一为「盖在输入框上的层」准备的槽位。
       'conversation.input.overlay',
     ])
-    // Every provider, MiniMax Code included, lives behind one tabbed settings
-    // page, so the hub is the one subscription settings.section entry. Progress
-    // updates get their OWN page (order 150) beside it — a separate concern from
-    // the provider lines, and the user asked for a distinct section.
     expect(registrations.filter((registration) => registration.name === 'settings.section')).toEqual([
       expect.objectContaining({ name: 'settings.section', id: 'subscription-hub', order: 45 }),
       expect.objectContaining({ name: 'settings.section', id: 'progress-updates', order: 150 }),
@@ -448,8 +402,6 @@ describe('client registration', () => {
     expect(registrations.filter((registration) => registration.name === 'conversation.input.model.options')).toEqual([
       expect.objectContaining({ name: 'conversation.input.model.options', id: 'compact-after-turn', locale: 'dsh-compact-after-turn' }),
     ])
-    // 视频参数弹窗的那一格：与设置卡片同一种「插件自己的一格」写法，插在输入框
-    // 浮层里、排在那条反馈弹窗（order 2）之后。
     expect(registrations.filter((registration) => registration.name === 'conversation.input.overlay')).toEqual([
       expect.objectContaining({ name: 'conversation.input.overlay', id: 'minimax-video-form', order: 3 }),
     ])
@@ -459,14 +411,12 @@ describe('client registration', () => {
       expect.objectContaining({ key: 'relayone_generate_image' }),
       expect.objectContaining({ key: 'relayone_generate_video' }),
       expect.objectContaining({ key: CODE_RUN_TOOL_NAME }),
-      // 派发卡片：按工具名占用整行，把 mandate 头拆成结构并留住拒绝码。
+      // The mandate card takes the whole row and keeps the rejection code.
       expect.objectContaining({ key: 'subagent' }),
       expect.objectContaining({ key: 'subagent_fork' }),
       expect.objectContaining({ key: 'progress_update' }),
     ])
-    // 宿主在 priority 0 上已经占了这两个 key，同优先级再注册会抛错并把**整个**
-    // 客户端插件回滚（设置枢纽、额度胶囊、工具卡片一起消失）。所以这两行必须是
-    // 更低优先级——keyed 槽位里最低的那一条渲染，其余只是被遮蔽。
+    // Priority must stay below the host's occupied keys, or the whole client plugin rolls back.
     expect(registrations.filter((registration) => registration.name === 'tool.call.toolview'
       && (registration.key === 'subagent' || registration.key === 'subagent_fork'))).toEqual([
       expect.objectContaining({ key: 'subagent', priority: -10 }),
@@ -497,9 +447,7 @@ describe('client registration', () => {
           })),
         } })
       }
-      // MiniMax Code mounts under its own `/minimax-code/api` prefix like every
-      // sibling line, and its card treats a missing quota as "this line exposes
-      // no usage endpoint".
+      // MiniMax Code mounts under its own prefix; a missing quota means the line exposes no usage endpoint.
       if (url.startsWith('/minimax-code/api/accounts')) {
         return Response.json({ ok: true, value: {
           accounts: [{
@@ -538,8 +486,7 @@ describe('client registration', () => {
         } })
       }
       if (url.startsWith('/glm-coding-plan/api')) {
-        // GLM mounts under its own prefix like every sibling line, and reads one
-        // /status carrying the whole card: pool, models, quota and the login flow.
+        // GLM mounts under its own prefix; one /status carries the whole card.
         return Response.json({ ok: true, value: {
           enabled: true,
           authenticated: false,
@@ -561,8 +508,7 @@ describe('client registration', () => {
         } })
       }
       if (url.startsWith('/ollama/api')) {
-        // Ollama's card is the shared account card over an API-key pool, so the
-        // payload is the pool slice plus a synced catalog.
+        // Ollama uses the shared account card over an API-key pool plus a synced catalog.
         return Response.json({ ok: true, value: {
           pool: {
             accounts: [{ id: 'ok_1', alias: 'Ollama 账号 1', isPrimary: true }],
@@ -575,10 +521,7 @@ describe('client registration', () => {
         } })
       }
       if (url.startsWith('/step-code/api')) {
-        // Step Code mounts under its own prefix like every sibling line, and reads
-        // one /status carrying the whole card: pool, models, quota, cache and the
-        // login flow. Signed out with no quota here, so the card renders its empty
-        // branches rather than a fake plan.
+        // Step Code has one /status carrying pool, models, quota, cache and login; signed out renders the empty branches, not a fake plan.
         return Response.json({ ok: true, value: {
           enabled: true,
           authenticated: false,
@@ -640,12 +583,10 @@ describe('client registration', () => {
       sessionStorage.removeItem('dsh-chatgpt-subscription:hub-view')
       await act(async () => root.render(createElement(ProviderHubSection, { t, close: () => undefined } as never)))
 
-      // The opening screen is the overview: one card per provider, in registry
-      // order, and no provider section mounted underneath.
+      // The opening screen is the overview: one card per provider in registry order, with no section underneath.
       const cards = [...container.querySelectorAll<HTMLElement>('.dsh-hub-card')]
       expect(cards.map((card) => card.querySelector('.dsh-hub-card-name')?.textContent)).toEqual(['ChatGPT', 'Command Code', 'Kimi Code', 'MiniMax Code', 'GLM（ZCode 账号）', 'Claude', 'Claude API', 'Ollama', 'Step Code（Step Plan 订阅）', 'Cline Pass', 'Qoder（订阅）', 'OpenDesign', 'WorkBuddy', 'Antigravity（ACP）', 'Qwen Token Plan（千问）', 'MOSBRIDGE', 'AWS Quick', 'OpenCode Go（订阅）', 'GitHub Copilot（订阅）', '火山方舟（Ark 套餐）', '千帆 Token Plan（百度）', 'LongCat', 'Xiaomi MiMo Token Plan（小米）', '腾讯 TokenHub（Token Plan）', '阿里云百炼（Token Plan）', 'Grok（SuperGrok / API Key）', 'OpenCode Zen', 'ChatGPT API', '华为云 CodeArts（码道）'])
-      // Both new cards carry the vendor's own artwork as an inline data URI, not a
-      // monogram tile: a letter next to real vendor marks reads as unfinished.
+      // New cards carry the vendor's own artwork, not a monogram: a letter beside real marks reads as unfinished.
       for (const id of ['copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'codearts'] as const) {
         expect(PROVIDER_BRANDS[id].image?.src.startsWith('data:image/svg+xml;base64,') || PROVIDER_BRANDS[id].image?.src.startsWith('data:image/x-icon;base64,')).toBe(true)
       }
@@ -654,17 +595,14 @@ describe('client registration', () => {
       }
       expect(container.querySelector('.dsh-hub-detail')).toBeNull()
       expect(container.querySelector('#dsh-codex-title')).toBeNull()
-      // Every toggleable line renders a switch on its card; Ollama, which has
-      // no enable switch on the host, renders none. Step Code joins the toggleable
-      // side (it posts enabled to its own /settings like every other line).
+      // Every toggleable line renders a switch; Ollama has no host switch, while Step Code posts enabled to its own /settings.
       expect(container.querySelectorAll('.dsh-hub-card [role="switch"]')).toHaveLength(28)
       const ollamaCard = cards.find((card) => card.textContent?.includes('Ollama'))!
       expect(ollamaCard.querySelector('[role="switch"]')).toBeNull()
       // Annotations carry the account count from the aggregated overview.
       expect(cards[1]?.textContent).toContain('1 个账号')
 
-      // Drilling in replaces the overview with that line's section, mounted
-      // under the back bar; leaving the page means the section unmounts.
+      // Drilling in unmounts the overview and mounts that line's section under the back bar.
       for (const [index, apiPrefix] of [[1, '/command-code/api/status'], [2, '/kimi-code/api/status'], [3, '/minimax-code/api/status'], [4, '/glm-coding-plan/api/status'], [5, '/claude/api/status']] as const) {
         const id: string = TAB_IDS[index]
         fetchMock.mockClear()
@@ -678,8 +616,7 @@ describe('client registration', () => {
         expect(container.querySelector('.dsh-hub-detail')).toBeNull()
       }
 
-      // The ChatGPT card mounts the ChatGPT section, which is the one section
-      // with its own page-level header.
+      // The ChatGPT card mounts the one section with its own page-level header.
       fetchMock.mockClear()
       await act(async () => { container.querySelectorAll<HTMLElement>('.dsh-hub-card')[0]?.click() })
       expect(container.querySelector('.dsh-hub-detail .dsha-page')).not.toBeNull()
@@ -687,24 +624,19 @@ describe('client registration', () => {
       expect(container.querySelector('.dsh-hub-detail .dsha-grouphead')?.textContent).toContain(zh.accountPool)
       await act(async () => { container.querySelector<HTMLButtonElement>('.dsh-hub-back')?.click() })
 
-      // The MiniMax detail renders its OWN dictionary, not the hub's locale seat.
-      // The hub's `t` is bound to the ChatGPT namespace, whose key set is not a
-      // superset of this card's: using it resolved 35 keys to their literal names
-      // and 8 others to ChatGPT wording (the sign-in button literally read
-      // "使用 ChatGPT 登录"). Resolve `t` the way the real LocaleFace does — an
-      // unknown key falls through to the key itself — and assert no key leaks.
+      // The MiniMax detail must use its own dictionary, not the hub's ChatGPT-bound seat: wrong keys render as literal names or ChatGPT wording.
       await act(async () => { container.querySelectorAll<HTMLElement>('.dsh-hub-card')[3]?.click() })
       const minimaxText = container.querySelector('.dsh-hub-detail .dsha-page')?.textContent ?? ''
       expect(minimaxText).not.toContain('使用 ChatGPT 登录')
       expect(minimaxText).not.toContain(zh.signIn)
-      // A literal key name would appear as a camelCase word with no CJK context.
+      // A literal key would appear as a camelCase word with no CJK context.
       for (const key of ['pageDesc', 'accountLabel', 'storagePath', 'quotaSection', 'regionCn']) {
         expect(minimaxText).not.toContain(key)
       }
       expect(minimaxText).toContain('MiniMax Code')
       await act(async () => { container.querySelector<HTMLButtonElement>('.dsh-hub-back')?.click() })
 
-      // The detail the user was last on survives a remount of the settings page.
+      // The last detail page survives a settings-page remount.
       await act(async () => { container.querySelectorAll<HTMLElement>('.dsh-hub-card')[5]?.click() })
       expect(container.querySelector('.dsh-hub-backbar-name')?.textContent).toBe('Claude')
       await act(async () => root.unmount())
@@ -714,7 +646,6 @@ describe('client registration', () => {
       expect(container.querySelector('.dsh-hub-detail .dsha-page')).not.toBeNull()
       await act(async () => remountRoot.unmount())
     } finally {
-      // The remount check above may have unmounted the first root already.
       await act(async () => { try { root.unmount() } catch { /* already unmounted */ } })
       container.remove()
       globalThis.fetch = originalFetch
@@ -795,7 +726,7 @@ describe('client registration', () => {
         super(ctx, 'remote.workspaceFiles')
       }
       async readBytes(_sessionId: string, _path: string) {
-        // 远端不抛异常：成功是 { ok: true, value }，字节在 value.data。
+        // The remote call does not throw: success is `{ ok: true, value }` with bytes in `value.data`.
         return { ok: true as const, value: { data: new Uint8Array([1, 2, 3, 4]) } }
       }
     }
@@ -831,23 +762,16 @@ describe('client registration', () => {
     })
     await fiber
 
-    // Regression check: uninjected property reads (`ctx.commandUi`,
-    // `ctx.remote.workspaceFiles`) on real Cordis Services throw synchronously in
-    // `apply` and put the plugin fiber into state 3 (FAILED), which fails
-    // `bootClient` with `web boot: 1 entry did not activate`.
+    // Regression guard: an uninjected property read on real Cordis throws inside apply and leaves the fiber FAILED, failing bootClient.
     expect(errors).toEqual([])
     expect(fiber.state).toBe(2)
     expect(registeredCommands).toHaveLength(1)
 
-    // `documentPreviews` typically activates AFTER this plugin in the browser
-    // because `ui-sidebar-documentpreview` waits on extra services; late
-    // mounting must still register the video preview definition.
+    // `documentPreviews` usually activates after this plugin, and late mounting must still register the video preview definition.
     await rootCtx.plugin(MockDocumentPreviewsService)
     expect(registeredPreviews).toHaveLength(1)
 
-    // And the video byte reader must resolve `remote.workspaceFiles` without
-    // tripping Cordis's property guard. The tool card reads the file itself:
-    // the conversation stream has no host-delivered bytes.
+    // Resolve `remote.workspaceFiles` without tripping Cordis's property guard; the tool card reads the file itself.
     const toolEntry = slotRegistrations.find(
       (entry) => entry.name === 'tool.call.toolview' && entry.key === 'minimax_generate_video',
     ) as { inject?: (sessionId: string) => { readVideo: (sessionId: string, path: string, signal?: AbortSignal) => Promise<Uint8Array> } } | undefined
@@ -855,9 +779,7 @@ describe('client registration', () => {
     const { readVideo } = toolEntry!.inject!('s1')
     await expect(readVideo('s1', '/tmp/clip.mp4')).resolves.toEqual(new Uint8Array([1, 2, 3, 4]))
 
-    // The sidebar body reads nothing: the Host already read the file (the
-    // definition declares `loading: 'bytes-complete'`) and hands the bytes
-    // down through the keyed slot's `content`.
+    // The sidebar body reads nothing: the host already read the file and hands bytes through the keyed slot's `content`.
     const docEntry = slotRegistrations.find(
       (entry) => entry.name === 'sidebar.right.tab.document',
     ) as { inject?: () => unknown } | undefined

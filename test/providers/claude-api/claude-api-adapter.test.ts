@@ -439,7 +439,6 @@ describe('Claude API adapter server compaction', () => {
   it('sends a compaction routed from another line to the server path and stores its block', async () => {
     const s = setup(async index => index === 0 ? compactionStream(SUMMARY) : textStream())
     await s.goLive()
-    // Fresh adapter: no earlier main turn, no session id, no output cap (the route drops it).
     const routed = options({
       purpose: 'compaction',
       messages: [
@@ -630,15 +629,12 @@ describe('Claude API adapter compaction gates and retries', () => {
     })))
     expect(JSON.stringify(chunks)).toContain('fresh summary')
     expect(s.calls).toHaveLength(3)
-    // The first attempt replayed the stored block at the head.
     expect(bodyOf(s.calls[1]!).messages[0]).toEqual({ role: 'assistant', content: [{ type: 'compaction', content: 'old summary', signature: 'sig-old' }] })
-    // The retry is still a compaction request, now with the checkpoint in text form.
     const retry = bodyOf(s.calls[2]!)
     expect(retry.compaction).toEqual({ type: 'summarize', instructions: COMPACTION_INSTRUCTION })
     expect(retry.messages[0].content[0].type).toBe('text')
     expect(s.compactionStore.lookup('old summary', SCOPE)).toBeUndefined()
     expect(s.compactionStore.lookup('fresh summary', SCOPE)?.signature).toBe('sig-2')
-    // The pair was NOT marked unsupported: the next compaction still takes the server path.
     await collect(s.adapter.stream(compactionOptions('recomp-s')))
     expect(s.calls).toHaveLength(4)
     expect(bodyOf(s.calls[3]!).compaction).toEqual({ type: 'summarize', instructions: COMPACTION_INSTRUCTION })
@@ -1142,7 +1138,6 @@ describe('Claude API wait-time cache activity', () => {
   })
 
   it('keeps the request issue time as lastActiveAt when the stream ends later', async () => {
-    // Newer than every real record in this shared store, so the bounded document keeps it.
     const issuedAt = Date.now() + 60_000_000
     let clock = issuedAt
     const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock)

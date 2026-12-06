@@ -27,7 +27,6 @@ async function* chunks(...items: CompactionChunk[]): AsyncIterable<CompactionChu
 interface Harness {
   readonly ctx: CompactionRouteContext
   readonly warnings: string[]
-  /** The listener the installer registered; throws when none was. */
   listener(): CompactionStreamListener
 }
 
@@ -73,7 +72,6 @@ function install(options: {
   target?: { provider: string; model: string } | null
   models?: readonly CompactionModelInfo[]
   attempt?: () => AsyncIterable<CompactionChunk>
-  /** The line the setting is scoped to; kimi-code unless a case says otherwise. */
   scope?: string
 }) {
   const probe = harness()

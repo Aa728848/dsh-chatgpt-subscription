@@ -1,16 +1,7 @@
 /**
- * Regression tests for the credential read snapshot.
- *
- * Every platform this plugin supports reads a credential by launching a
- * process: `powershell.exe` for DPAPI, `security` for the macOS Keychain,
- * `secret-tool` for the Linux Secret Service. Measured on a real machine, one
- * DPAPI read costs 200-243 ms, and a single settings request read the same
- * stored value several times — a status card asks the pool twice — so opening a
- * tab took 1-3 s.
- *
- * These tests pin the reuse rules rather than the wall clock: a read is skipped
- * only while the stored value is provably unchanged, a write is always
- * observed, and concurrent reads of the same identity share one read.
+ * Every credential read launches a helper process, and settings requests read the
+ * same value repeatedly. Reads are reused only while storage proves unchanged;
+ * writes invalidate, and concurrent reads of one identity share a read.
  */
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -114,11 +105,9 @@ describe('CredentialReadCache', () => {
 
 describe('a write that lands while a read is in flight', () => {
   it('does not cache the value the read started before the write', async () => {
-    // The 15-second keyring bucket makes this reachable: a save inside the bucket
-    // invalidates the snapshot, and a read that started BEFORE the save must not
-    // put its older bytes back. Otherwise the next `load()` answers with a refresh
-    // token the pool has already spent — the double spend the single-flight in
-    // `freshAccount` exists to prevent, and the account gets marked dead for it.
+    // A save inside the keyring bucket invalidates the snapshot. A read that began
+    // before the save must not restore older bytes, or the next load serves an
+    // already-spent refresh token and the account is marked dead.
     let stored = 'old'
     const cache = new CredentialReadCache<string>(async () => 'bucket:1')
     let release!: (value: string) => void
@@ -127,13 +116,11 @@ describe('a write that lands while a read is in flight', () => {
     const inFlight = cache.load(read)
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
 
-    // The save lands while the read is still running.
     stored = 'new'
     cache.invalidate()
     release('old')
     expect(await inFlight).toBe('old')
 
-    // Nothing cached: the next read consults storage and sees the new value.
     const after = vi.fn(async () => stored)
     expect(await cache.load(after)).toBe('new')
     expect(after).toHaveBeenCalledTimes(1)

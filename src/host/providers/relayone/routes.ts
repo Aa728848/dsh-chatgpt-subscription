@@ -51,11 +51,9 @@ function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
 }
 
 /**
- * Ask the upstream whether one key works, without storing it.
- *
- * The model listing is the cheapest authenticated call RelayOne exposes and
- * costs no tokens, which is why both `add` and `test` use it rather than a
- * paid generation.
+ * Ask the upstream whether one key works, without storing it. The model listing is the
+ * cheapest authenticated call RelayOne exposes and costs no tokens, which is why both `add`
+ * and `test` use it rather than a paid generation.
  */
 async function verifyRelayOneKey(apiKey: string): Promise<void> {
   const response = await fetch(RELAYONE_MODELS_URL, { headers: relayOneHeaders(apiKey, false) })
@@ -72,10 +70,8 @@ export interface RelayOneRouteOptions {
   serving?: boolean | (() => boolean)
   conflict?: string | null | (() => string | null)
   /**
-   * The multi-key pool.
-   *
-   * Absent keeps the pre-pool routes working against the single key file, which
-   * is what a host built before the pool answers.
+   * The multi-key pool. Absent keeps the pre-pool routes working against the single key file,
+   * which is what a host built before the pool answers.
    */
   accountPool?: RelayOneAccountPool | null
 }
@@ -197,12 +193,9 @@ export function registerRelayOneRoutes(
   }
 
   /**
-   * One account action.
-   *
-   * `add` is the multi-key entry point: it stores nothing until the upstream
-   * accepts the key, so a typo cannot silently join the rotation. Keeping the
-   * verification here rather than in the card is what makes "add" and "test"
-   * agree about what a usable key is.
+   * One account action. `add` is the multi-key entry point: it stores nothing until the upstream
+   * accepts the key, so a typo cannot silently join the rotation. Keeping the verification here
+   * rather than in the card is what makes "add" and "test" agree about what a usable key is.
    */
   async function accountAction(body: Record<string, unknown>): Promise<void> {
     if (pool === null) throw new Error('MOSBRIDGE 号池未启用。')
@@ -250,8 +243,6 @@ export function registerRelayOneRoutes(
     }
     if (action === 'delete' && accountId !== undefined) {
       await pool.deleteAccount(accountId)
-      // Deleting the key that was serving requests must move the selection, or
-      // the next request would resolve to an account that no longer exists.
       const activeId = await pool.activeAccountId().catch(() => undefined)
       const remaining = await pool.listAccounts().catch(() => [])
       if (remaining.length > 0 && !remaining.some(account => account.id === activeId)) {
@@ -300,9 +291,6 @@ export function registerRelayOneRoutes(
           const body = await readJson(request)
           const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
           if (apiKey === '' || apiKey.length > 4096) throw new Error('A valid MOSBRIDGE API key is required.')
-          // With a pool, this IS "add a key": the old route is what a card built
-          // before the pool still calls, and it must not write a second copy of
-          // the secret that the rotation then ignores.
           if (pool !== null) {
             await verifyRelayOneKey(apiKey)
             await pool.addAccount({ apiKey, authenticatedAt: Date.now() })
@@ -343,7 +331,6 @@ export function registerRelayOneRoutes(
   })
 }
 
-/** Startup warm-up is deliberately fire-and-forget in the plugin entry. */
 export async function warmRelayOneCatalogOnStartup(catalog: RelayOneCatalogManager): Promise<void> {
   await catalog.warm()
   catalog.startRefresh(false)

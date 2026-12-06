@@ -1,4 +1,3 @@
-/** Shared cache and caller-aware singleflight for provider-hosted media uploads. */
 
 export type MaybePromise<T> = T | Promise<T>
 
@@ -10,7 +9,7 @@ export interface HostedMediaCache<T> {
   readonly size?: number
 }
 
-/** Default bounded LRU; providers with durable caches can supply their own adapter. */
+/** Default bounded LRU; providers with durable caches may supply another adapter. */
 export class MemoryHostedMediaCache<T> implements HostedMediaCache<T> {
   private readonly entries = new Map<string, T>()
 
@@ -60,7 +59,7 @@ export class HostedMediaUploadCoordinator<T> {
 
   get size(): number { return this.cache.size ?? 0 }
 
-  /** Upload once per key; one caller aborts only its own wait. */
+  /** Upload once per key; one caller aborting ends only its own wait. */
   async upload(
     key: string,
     callerSignal: AbortSignal | undefined,

@@ -1,18 +1,3 @@
-/**
- * W5 的离线测试：GLM（ZCode 账号）线路的模型目录与上游 I/O（目录拉取 / 配额 / 订阅）。
- *
- * 全部离线——不碰网络、不需要真实凭据、不读 `/.zcode。凭据只用脱敏字面量
- * `id.secret`（那是兑换链产出的形状，不是任何一把真 Key）。
- *
- * 覆盖验收标准里的几条硬断言：
- *
- * - 配额请求头是**裸 Key**，没有 `Bearer` 前缀（计划 §3.4 / §8.2）；
- * - 未知 `unit` 一律丢弃、不发明窗口；
- * - `TIME_LIMIT`（MCP 请求上限）不是套餐窗口；
- * - `TOKENS_LIMIT` 与 `CREDIT_LIMIT` 的比例来源不同；
- * - 信封 `success !== true` 时不解析；
- * - 缓存 TTL 行为。
- */
 
 import { afterEach, describe, expect, it } from 'vitest'
 import type { GlmRegion } from '../../../src/shared/glm-coding-plan-contracts.ts'
@@ -65,12 +50,7 @@ import {
   businessHost,
 } from '../../../src/host/providers/glm-coding-plan/types.ts'
 
-/** 兑换链产出的凭据形状（脱敏字面量，不是任何一把真 Key）。 */
 const KEY = 'id-0000.secret-0000'
-
-// ---------------------------------------------------------------------------
-// 目录：结构完整性
-// ---------------------------------------------------------------------------
 
 describe('GLM 目录逐模型能力表', () => {
   it('每一行的 region 与 wire 合法、hint 非空', () => {
@@ -82,7 +62,6 @@ describe('GLM 目录逐模型能力表', () => {
       for (const region of entry.regions) {
         expect(region === 'cn' || region === 'intl').toBe(true)
       }
-      // 未声明行是「上游目录里有、本表没转录过」的 id，随包发布的行不允许留空。
       expect(entry.wire === 'anthropic' || entry.wire === 'openai').toBe(true)
       expect(entry.defaultContextWindow).toBeGreaterThan(0)
       expect(entry.defaultMaxTokens).toBeGreaterThan(0)
@@ -97,7 +76,6 @@ describe('GLM 目录逐模型能力表', () => {
     expect(flash).toBeDefined()
     expect(flag).toBeDefined()
     expect(flag!.hint ?? describeGlmModel(flag!)).toContain('思考恒开')
-    // Flash 与标准版原生模态不同；本目录字段只描述 Coding Plan 端点实际输入能力。
     expect(flash!.hint ?? describeGlmModel(flash!)).toContain('image')
     expect(flag!.hint ?? describeGlmModel(flag!)).toContain('image')
     expect(flag!.hint ?? describeGlmModel(flag!)).toContain('档位 low/high/max')
@@ -106,15 +84,11 @@ describe('GLM 目录逐模型能力表', () => {
   it('梯子逐模型不同，且空数组只落在「不发思考控制字段」那一行', () => {
     expect(glmReasoningEfforts('GLM-5.4')).toEqual(['low', 'high', 'max'])
     expect(glmReasoningEfforts('GLM-5.3')).toEqual(['low', 'high', 'max'])
-    // 反例：glm-5.2 两个档位。
     expect(glmReasoningEfforts('GLM-5.2')).toEqual(['high', 'max'])
-    // GLM-5-Turbo 不收档位 → 空数组（有意语义：两个 mapper 一个字段都不发）。
     expect(glmReasoningEfforts('GLM-5-Turbo')).toEqual([])
   })
 
   it('随包模型全是 Coding Plan 模型；Start Plan 不含 GLM-5.4 / GLM-5.3', () => {
-    // 证据：zcode-builtin.json revision 31 的 builtinProviderModelRules 给
-    // account:{zai,bigmodel}-{individual,team}-coding-plan 启用全系主力模型，新旗舰 GLM-5.4 同属 Coding Plan。
     const ids = GLM_MODEL_CATALOG.map((entry) => entry.id)
     for (const id of ['GLM-5.4', 'GLM-5.3', 'GLM-5.3-Flash', 'GLM-5.2', 'GLM-5.1', 'GLM-5-Turbo']) {
       expect(ids).toContain(id)
@@ -127,15 +101,11 @@ describe('GLM 目录逐模型能力表', () => {
     expect(glm54.defaultContextWindow).toBe(1_000_000)
     expect(glm54.defaultMaxTokens).toBe(128_000)
     expect([...GLM_START_PLAN_EXCLUDED_MODEL_IDS]).toEqual(['GLM-5.4', 'GLM-5.3'])
-    // 套餐归属是**账号**的属性：同一个 id 在 Start Plan 规则下没被启用，
-    // 但那不代表它是「Start Plan 独有」——GLM-5.2 / GLM-5-Turbo 同时在 Coding Plan 里。
     expect(GLM_START_PLAN_EXCLUDED_MODEL_IDS).not.toContain('GLM-5.2')
     expect(GLM_START_PLAN_EXCLUDED_MODEL_IDS).not.toContain('GLM-5-Turbo')
   })
 
   it('端点保留图片桥接，原生模态由事实表单列', () => {
-    // providerSiteRules 里两条 modelMatch 为 '.*' 的站点规则按 baseUrlMatch 打开 supportsImage，
-    // 原生纯文本不删除端点已经支持的图片桥接。
     expect([...GLM_VISION_BRIDGED_BY_PLAN_FACE]).toEqual([
       'https://api.z.ai/api/anthropic',
       'https://open.bigmodel.cn/api/anthropic',
@@ -153,10 +123,6 @@ describe('GLM 目录逐模型能力表', () => {
     expect([...DEFAULT_VISIBLE_MODEL_IDS]).toEqual(listModelIds())
   })
 })
-
-// ---------------------------------------------------------------------------
-// 目录：按区域过滤
-// ---------------------------------------------------------------------------
 
 describe('GLM 目录的区域过滤', () => {
   const catalog = [
@@ -181,10 +147,6 @@ describe('GLM 目录的区域过滤', () => {
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// 目录：未声明行与 id 查找
-// ---------------------------------------------------------------------------
 
 describe('GLM 目录的未声明行', () => {
   it('未声明行什么都不主张：不猜协议、不发档位、不认图', () => {
@@ -212,10 +174,6 @@ describe('GLM 目录的未声明行', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 请求头：裸 Key vs Bearer
-// ---------------------------------------------------------------------------
-
 describe('GLM 上游请求头', () => {
   it('配额头是裸 Key：没有 Bearer 前缀，也没有 x-api-key', () => {
     const headers = quotaRequestHeaders(KEY)
@@ -231,7 +189,6 @@ describe('GLM 上游请求头', () => {
     expect(openai['x-api-key']).toBeUndefined()
 
     const anthropic = glmAnthropicProbeHeaders(KEY)
-    // Anthropic 面是双头（同值）：只发一个会得到 401 AUTH_MISSING(1001)。
     expect(anthropic['x-api-key']).toBe(KEY)
     expect(anthropic.authorization).toBe('Bearer ' + KEY)
   })
@@ -250,10 +207,6 @@ describe('GLM 上游请求头', () => {
     expect(CHAT_PATH_ANTHROPIC).not.toBe(CHAT_PATH_OPENAI)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 配额解析
-// ---------------------------------------------------------------------------
 
 describe('GLM 配额解析', () => {
   const tokensPayload = {
@@ -275,7 +228,6 @@ describe('GLM 配额解析', () => {
     expect(snapshot!.sources).toEqual([QUOTA_PATH])
     const fiveHour = snapshot!.windows.find((window) => window.key === 'five-hour')
     expect(fiveHour?.usedPercent).toBe(42)
-    // nextResetTime 是秒级 → 换算成毫秒。
     expect(fiveHour?.resetsAt).toBe(1_800_000_000_000)
     expect(snapshot!.windows.map((window) => window.key)).toEqual(['five-hour', 'weekly'])
   })
@@ -291,7 +243,6 @@ describe('GLM 配额解析', () => {
       },
     })
     expect(snapshot!.windows.map((window) => window.key)).toEqual(['five-hour'])
-    // unit 映射表就是那三个，测试钉住它以免日后有人「顺手」加一个。
     expect(QUOTA_UNIT_WINDOW[3]).toBe('five-hour')
     expect(QUOTA_UNIT_WINDOW[5]).toBe('monthly')
     expect(QUOTA_UNIT_WINDOW[6]).toBe('weekly')
@@ -322,7 +273,6 @@ describe('GLM 配额解析', () => {
       data: {
         level: 'max',
         limits: [
-          // percentage 与精确比例不同：精确比例优先（照 glmPlan() 的 glmCreditPercent）。
           { type: QUOTA_ROW_TYPE.credit, unit: 3, percentage: 10, currentValue: 25, usage: 100 },
           { type: QUOTA_ROW_TYPE.credit, unit: 6, currentValue: 30, usage: 100 },
         ],
@@ -400,10 +350,6 @@ describe('GLM 配额解析', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 订阅列表
-// ---------------------------------------------------------------------------
-
 describe('GLM 订阅列表解析', () => {
   it('读出套餐名与续费时刻（秒级时刻换算成毫秒）', () => {
     const plan = parseSubscriptionPlan({
@@ -426,16 +372,11 @@ describe('GLM 订阅列表解析', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 离线 fetch 桩
-// ---------------------------------------------------------------------------
-
 interface Recorded {
   url: string
   headers: Record<string, string>
 }
 
-/** 按 URL 后缀分派的离线 fetch：记录每次请求，返回指定 JSON。 */
 function stubFetch(routes: Array<{ match: string; payload?: unknown; status?: number; body?: string }>): {
   fetchFn: typeof fetch
   calls: Recorded[]
@@ -502,7 +443,6 @@ describe('GLM 配额读取与缓存', () => {
     expect(read.snapshot?.planLevel).toBe('pro')
     expect(read.snapshot?.renewsAt).toBe(1_800_000_000_000)
     expect(read.snapshot?.sources).toEqual([QUOTA_PATH, SUBSCRIPTION_PATH])
-    // 窗口：unit 42 被丢弃，TIME_LIMIT 被跳过。
     expect(read.snapshot?.windows.map((window) => window.key)).toEqual(['five-hour', 'monthly'])
   })
 
@@ -533,7 +473,6 @@ describe('GLM 配额读取与缓存', () => {
     await fetchGlmQuota('intl', KEY, { fetchFn, accountId: 'acc-1' })
     expect(getCachedQuotaFor('acc-1')).not.toBeNull()
     expect(getCachedQuotaFor('acc-2')).toBeNull()
-    // 缺省 id 退回「最新一次读」，那是页面级卡片要的语义。
     expect(getCachedQuota()).not.toBeNull()
     expect(getCachedQuota()).toBe(getCachedQuotaFor('acc-1'))
 
@@ -598,17 +537,12 @@ describe('GLM 配额读取与缓存', () => {
     expect(refusedRead.snapshot).toBeNull()
     expect(refusedRead.error).not.toBeNull()
     // 这句话**原样印在设置卡片上**，所以它必须是人话：既不说空话，也不把内部词汇
-    // （信封字段名、unit 编号、MCP 请求上限这些）漏给用户。技术原因留在代码注释里。
     expect((refusedRead.error ?? '').length).toBeGreaterThan(0)
     for (const jargon of ['success', 'unit', 'TIME_LIMIT', 'unit=']) {
       expect(refusedRead.error).not.toContain(jargon)
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// 模型目录拉取
-// ---------------------------------------------------------------------------
 
 describe('GLM 模型目录拉取', () => {
   const LISTING = {
@@ -625,7 +559,6 @@ describe('GLM 模型目录拉取', () => {
     const flag = entries[0]!
     expect(flag.defaultContextWindow).toBe(1_000_000)
     expect(flag.reasoningEfforts).toEqual(['low', 'high', 'max'])
-    // 实时列表不改动端点能力，所以同时断言目录引用与目录值。
     expect(flag.supportsImages).toBe(GLM_MODEL_CATALOG.find((entry) => entry.id === 'GLM-5.3')!.supportsImages)
     expect(flag.supportsImages).toBe(true)
     expect(flag.wire).toBe('anthropic')
@@ -674,16 +607,11 @@ describe('GLM 模型目录拉取', () => {
     expect(second).toEqual(first)
     expect(calls).toHaveLength(1)
     expect(getCachedCatalog('intl').length).toBe(3)
-    // 另一区域的缓存不许顶替（否则调用方的区域过滤会一行不剩）。
     expect(getCachedCatalog('cn')).toEqual([])
     clearCachedCatalog()
     expect(getCachedCatalog('intl')).toEqual([])
   })
 })
-
-// ---------------------------------------------------------------------------
-// 装配成设置面的模型行
-// ---------------------------------------------------------------------------
 
 describe('GLM 目录装配成设置面模型行', () => {
   it('全选 + 覆盖窗口', () => {
@@ -710,7 +638,6 @@ describe('GLM 目录装配成设置面模型行', () => {
     expect(option!.enabled).toBe(false)
     expect(option!.hint).toContain('未声明模型')
     expect(glmModelWire('GLM-9.9-experimental')).toBeNull()
-    // 用户显式勾选时才启用——但适配器仍必须先用 glmModelWire 拒绝它。
     const [opted] = catalogModelOptions(
       [undeclaredGlmModelEntry('GLM-9.9-experimental')],
       { enabledModelIds: ['GLM-9.9-experimental'] },

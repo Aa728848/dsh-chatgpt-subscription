@@ -67,7 +67,7 @@ function harness(
 }
 
 async function drain(listener: ReasoningSeedStreamListener, options: ReasoningSeedStreamOptions): Promise<void> {
-  for await (const _chunk of listener(options, once)) { /* consume */ }
+  for await (const _chunk of listener(options, once)) {  }
 }
 
 describe('reasoning seed gating', () => {
@@ -90,7 +90,6 @@ describe('reasoning seed gating', () => {
     expect(resolveReasoningSeedSelection({ minimaxM4ReasoningSeed: true })).toEqual({ models: ['minimax-m4'] })
     expect(resolveReasoningSeedSelection({ deepseekV41FlashReasoningSeed: true, minimaxM4ReasoningSeed: true }))
       .toEqual({ models: ['deepseek-v41-flash', 'minimax-m4'] })
-    // 新字段（包括空数组）完全接管，旧开关不再偷偷放行。
     expect(resolveReasoningSeedSelection({
       reasoningSeedTargets: [],
       deepseekV41FlashReasoningSeed: true,
@@ -120,7 +119,6 @@ describe('reasoning seed gating', () => {
     expect(shouldSeedRequest(request({ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }), undefined, {
       targets: [{ provider: 'tencent-tokenhub', model: 'MiniMax-M4' }],
     })).toBe(true)
-    // 普通非签名思考模型默认可选，不再维护模型白名单。
     expect(shouldSeedRequest(request({ provider: 'minimax-code', model: 'MiniMax-M3' }), undefined, {
       targets: [{ provider: 'minimax-code', model: 'MiniMax-M3' }],
     })).toBe(true)
@@ -157,7 +155,6 @@ describe('reasoning seed gating', () => {
         targets: [{ provider, model }],
       }), `${provider}/${model} exact`).toBe(true)
     }
-    // 同一模型的能力跟随模型，不跟随线路：只要线路有承载方式就放行。
     for (const provider of ['opendesign', 'tencent-tokenhub', 'qianfan-token-plan']) {
       expect(shouldSeedRequest(request({ provider, model: 'minimax-m4' }), undefined, { models: ['minimax-m4'] }), provider).toBe(true)
     }
@@ -501,7 +498,6 @@ describe('reasoning seed listener', () => {
     const options = Object.freeze(request())
     const before = options.messages
     await drain(listener, options)
-    // The frozen original stays untouched, and the copy carries the seed.
     expect(options.messages).toBe(before)
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0]!.messages).toHaveLength(2 + REASONING_SEED_INITIAL_EXCHANGES * 2 + 1)

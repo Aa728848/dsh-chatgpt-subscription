@@ -2,19 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { findAvailablePort } from '../../../src/host/providers/command-code/oauth.ts'
 import { CALLBACK_PORT_ATTEMPTS, DEFAULT_CALLBACK_PORT } from '../../../src/host/providers/command-code/types.ts'
 
-/**
- * Widest run of consecutive unusable loopback ports measured on a Windows host.
- *
- * 277 is what one host handed out contiguously (51121-51397); it is not a width
- * Windows documents, and the runs move on every reboot. It is used here only as
- * a floor the window must clear.
- *
- * The probe is injected in every case below, so the outcome depends on this
- * number and on CALLBACK_PORT_ATTEMPTS alone and never on what the host running
- * the suite happens to be reserving right now. Binding hundreds of real sockets
- * to manufacture an excluded run instead would race the OS, which can release
- * the run mid-test.
- */
 const WIDEST_RUN_MEASURED = 277
 
 describe('Command Code callback port window', () => {

@@ -1,33 +1,6 @@
 /**
- * DeepSeek V4.1 Flash（含 1017 快照）专属运行时优化总成。
- *
- * 在“不降低有效思考深度、尽量完整保留 1M 上下文”的前提下，将四项顺应
- * arXiv:2609.19969 物理架构的保护机制统一挂载到宿主平面：
- *
- * 1. **静态思考与工程纪律段**（`discipline.ts`）：仅向 V4.1 Flash 会话注入逐字节恒定
- *    的精简指引（以查代想、PTC/批处理减噪、防自反馈空转、遵循状态锚），0% 破缓存。
- * 2. **Append-Only 紧凑状态锚 + Effort 缓存诊断**（`state-anchor.ts`）：
- *    在长步周期（每 10 步）、上下文水位跨越（180K/350K/550K/750K）或压缩完成时，
- *    于尾部追加目标、任务进度与活动文件；论文的 `n_win = 128` 是 SWA 分支窗口，
- *    并非锚点长度上限。工具错误已自带反馈，不再触发完整锚点；并在长上下文中途
- *    切换 `reasoningEffort` 时发出 50x 破缓存诊断告警。
- * 3. **入库前自描述观测头 + 官方线路失控提醒**（`observation-tagger.ts`）：
- *    在根级大块文本观测首次写入历史前前置单行 `[OBS | ...]` 索引头，增强 CED 静态
- *    编码与 CSA2 FP4 块索引的远距召回；仅为官方线路 V4.1 Flash 补齐温和失控提醒。
- * 4. **仅限 V4.1 Flash 的无损双信号推理坍塌守卫**（复用 `reasoning-collapse-guard`）：
- *    不设硬性思考字数上限，仅在 N-gram 唯一性与跨句语义回环双信号连续确认时精准
- *    止损 1017 自反馈复读死循环，并无损续接。
- * 5. **进展治理**（`progress-governor.ts`）：没有新证据、修改或任务完成时分级纠偏——
- *    最小验证、重建计划、就阻塞点向用户提问；仅在已停滞时截断单次超长推理。
- *
- * ## 绝对隔离保证
- *
- * 全部四个子能力均通过 {@link isDeepSeekV41Flash} 严格门控：任何其它线路与任何其它
- * 模型（包括 `deepseek-v4-pro`、`deepseek-v4-flash`、Qoder 的其它模型、
- * Claude、GPT、Kimi、MiniMax、GLM、Qwen 等）均 100% 旁路，零字节改动、零行为变化。
- * Qoder 的 `DeepSeek-Flash` 是同一 V4.1-1017，属于本总成的正常命中范围。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash
+ * DeepSeek V4.1 Flash 专属优化的挂载总成：静态纪律、观测头、状态锚、进展治理与
+ * 推理自适应。所有子能力都按模型精确识别门控，其它模型零字节改动。
  */
 import {
   installReasoningCollapseGuard,
@@ -125,12 +98,10 @@ export {
 }
 export type { DetectedRoute, ProgressGovernorOptions, StateAnchorOptions }
 
-/** 插件配置中控制 DeepSeek V4.1 Flash 专属优化的 volatile 字段形状。 */
 export interface DeepSeekV41FlashConfigFields {
   readonly deepseekV41FlashOptimization?: boolean | { get(): boolean | undefined } | undefined
 }
 
-/** 从插件配置（兼容 volatile 活引用与普通布尔值）读取开关；默认开启。 */
 export function resolveDeepSeekV41FlashOptimizationEnabled(
   config?: DeepSeekV41FlashConfigFields,
 ): boolean {
@@ -145,25 +116,16 @@ export function resolveDeepSeekV41FlashOptimizationEnabled(
   return field !== false
 }
 
-/** DeepSeek V4.1 Flash 专属优化总成配置。 */
 export interface DeepSeekV41FlashOptimizationOptions {
-  /** 总开关（活引用读取器）；返回 false 时全部子能力立刻旁路。默认 true。 */
   readonly enabled?: () => boolean
-  /** 工具失控提醒开关（默认跟随主插件 `toolRunawayGuard`）。 */
   readonly runawayEnabled?: () => boolean
-  /** 若宿主已安装全局 `reasoningCollapseGuard`，置 true 以避免双层叠加。 */
   readonly skipCollapseGuard?: boolean
-  /** 仅针对 V4.1 Flash 的推理坍塌守卫微调项（可选）。 */
   readonly collapseGuardOptions?: Omit<GuardOptions, 'matchRequest'>
-  /** 状态锚微调项（可选，便于单测）。 */
   readonly stateAnchorOptions?: Omit<StateAnchorOptions, 'enabled'>
-  /** 观测打标最小字符阈值（可选，便于单测）。 */
   readonly observationMinChars?: number
-  /** 进展治理微调项（可选，便于单测）。 */
   readonly progressGovernorOptions?: Omit<ProgressGovernorOptions, 'enabled'>
 }
 
-/** 已安装句柄。 */
 export interface DeepSeekV41FlashOptimizationHandle {
   dispose(): void
 }
@@ -179,7 +141,7 @@ function readAgentProviderFromContext(ctx: unknown, sessionId: string | undefine
       if (provider !== undefined) return provider
     }
   } catch {
-    // 忽略未注入或老代宿主缺失。
+    // 忽略未注入或旧代宿主缺少的服务。
   }
   try {
     const agent = host.agents?.get?.(sessionId)
@@ -189,13 +151,7 @@ function readAgentProviderFromContext(ctx: unknown, sessionId: string | undefine
   }
 }
 
-/**
- * 安装 DeepSeek V4.1 Flash 专属运行时优化总成。
- *
- * @param ctx - 宿主上下文（跨代结构探测）。
- * @param options - 开关与可选覆盖。
- * @returns 可幂等释放的句柄。
- */
+/** 安装 V4.1 Flash 专属优化；返回可幂等释放的句柄。 */
 export function installDeepSeekV41FlashOptimizations(
   ctx: unknown,
   options: DeepSeekV41FlashOptimizationOptions = {},
@@ -248,7 +204,6 @@ export function installDeepSeekV41FlashOptimizations(
         try {
           dispose()
         } catch {
-          // 卸载期忽略单点失败。
         }
       }
     },

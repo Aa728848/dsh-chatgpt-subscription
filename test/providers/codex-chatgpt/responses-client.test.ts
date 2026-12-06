@@ -573,14 +573,6 @@ describe('Responses conversation continuity', () => {
 })
 
 describe('Codex stream failure classification', () => {
-  /**
-   * The exact shape undici throws when a connection dies mid-body: a bare
-   * `TypeError: terminated` that names no code, with the real reason — the
-   * reset, the far-side close, the body timeout — only on `cause`.
-   *
-   * `onSevered` runs at the moment the body dies, so a caller abort can be
-   * timed to the read that fails.
-   */
   function severedStream(cause: unknown, events: unknown[] = [], onSevered?: () => void): Response {
     const encoder = new TextEncoder()
     let sent = 0
@@ -707,10 +699,6 @@ async function collect(iterable: AsyncIterable<StreamChunk>): Promise<StreamChun
 }
 
 describe('Codex idle watchdog counts transport activity', () => {
-  // 复现 issue #52：看门狗的 5 分钟计时曾包在解析器外面，只对 yield 出的 chunk
-  // 复位。上游持续发状态帧、或摘要被 12000 字符上限截断后继续发包时，解析器什么都不
-  // yield，一条活着的连接就被当成静默。这里把阈值缩到 250ms 级让缺陷在测试里显形，
-  // 生产默认值仍然是 300000。
   const IDLE_BUDGET_MS = 250
   const FRAME_GAP_MS = 60
 

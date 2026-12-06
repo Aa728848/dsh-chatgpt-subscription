@@ -1,25 +1,6 @@
 /**
- * 开源模型共享入库前观测头、Kimi 只读空转检测、真实 ESC ANSI 清洗与非受控线路失控提醒。
- *
- * 四项精准能力均通过 {@link matchOpenModelProfile} 严格按模型画像门控：
- *
- * 1. **入库前单行自描述观测头（`observationHeader`）**：
- *    在大块根级文本观测（≥ 1,200 字符、无 `parent`、无 `decision.value`）首次入库前
- *    前置 `[OBS | tool=... | target=... | status=...]`，为 KDA/GDN 线性递推状态与
- *    Gated DSA / IndexShare / MSA / QSA 稀疏索引器提供高对比度语义锚，0% 破前缀缓存。
- * 2. **Kimi K3 / K3.1 Pro 变参只读空转检测（`readOnlySpinGuard`，治 `kimi-code#3214`）**：
- *    在非导航/非计划模式下，连续多次调用纯只读工具（`read`/`grep`/`glob` 等）而无任何
- *    写入/执行推进时，通过 `additionalContexts` 温和提醒模型整合已有证据推进编辑或交付。
- *    高上下文（≥ 200K）下收紧阈值（8 → 6）；每轮至多提醒一次，绝不阻断工具执行。
- * 3. **Kimi K3 / K3.1 Pro 真实 ESC ANSI 控制码清洗（`sanitizeEscAnsi`）**：
- *    在 `llm/stream` 文本流增量中剥离偶发泄漏的真实 ESC CSI 序列（`\x1b[...m`），
- *    绝不误伤源码中的普通文本 `[0m` 或数组索引。
- * 4. **非受控第一方线路的温和失控与 A-B-A-B 循环提醒（`unmanagedRunawayGuard`）**：
- *    例如官方 `deepseek` / `deepseek-official` 线路上的 `deepseek-v4-pro` / `deepseek-v4-flash`
- *    不在 `CONTROLLED_PROVIDERS` 中，此处补齐温和分级提醒 + A-B-A-B 交替循环提醒（绝不与
- *    受控线路上的 `installKimiRepeatBreaker` 叠加）。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/observation-guard
+ * 开源模型共享的入库前观测头、Kimi 只读空转检测、真实 ESC ANSI 清洗与非受控线路
+ * 失控提醒。四项能力都经模型画像严格门控，其它模型零改动。
  */
 import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -46,20 +27,18 @@ import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { matchOpenModelProfile, matchOpenModelScope } from './profiles.ts'
 
-/** 开源模型只读空转 / 非受控线路失控提醒的消息来源 kind。 */
 export const OPEN_MODEL_GUARD_NOTICE_SOURCE_KIND = 'open-model-guard-notice'
 
-/** 高上下文收紧 Kimi 只读空转阈值的估算 token 线。 */
+/** 高上下文下收紧 Kimi 只读空转阈值的估算 token 线。 */
 export const READ_ONLY_SPIN_HIGH_CONTEXT_TOKENS = 200_000
 
-/** 匹配真实 ESC 引导的 ANSI CSI SGR 控制序列（绝不误伤普通 ASCII 文本 `[0m`）。 */
+/** 匹配真实 ESC 引导的 ANSI CSI SGR 序列，不误伤普通文本 `[0m`。 */
 const ESC_ANSI_CSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
 
 const CONTROLLED_PROVIDER_SET: ReadonlySet<string> = new Set(CONTROLLED_PROVIDERS)
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** 开源模型运行时温和提醒（Kimi 只读空转 / 非受控第一方线路 V4 失控）。 */
     'open-model-guard-notice': { kind: 'open-model-guard-notice' } & { form?: 'notice'; summary?: string }
   }
 }
@@ -85,17 +64,12 @@ interface StreamOptionsLike {
 }
 
 export interface OpenModelObservationGuardOptions {
-  /** 总开关活引用。默认 true。 */
   readonly enabled?: () => boolean
-  /** 失控/只读空转提醒开关（默认跟随主插件 `toolRunawayGuard`）。 */
   readonly runawayEnabled?: () => boolean
-  /** 观测头最小文本字符阈值（默认 1200）。 */
   readonly minChars?: number
-  /** 可选上下文 token 估算覆盖（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
 }
 
-/** 无损清除真实 ESC 引导的 ANSI CSI 终端控制序列；纯文本原样返回。 */
 export function stripEscAnsiSequences(text: string): string {
   if (!text.includes('\u001b')) return text
   return text.replace(ESC_ANSI_CSI_PATTERN, '')
@@ -164,7 +138,6 @@ function resolveStreamProvider(ctx: EventHostLike | undefined, request: StreamOp
       if (provider !== undefined) return provider
     }
   } catch {
-    // 忽略。
   }
   try {
     const agent = ctx.agents?.get?.(request.sessionId)
@@ -194,7 +167,6 @@ function subscribe(
         try {
           host.off?.(event, listener)
         } catch {
-          // 忽略已移除监听。
         }
       }
     } catch {
@@ -209,9 +181,7 @@ interface SpinSessionState {
   remindedThisTurn: boolean
 }
 
-/**
- * 安装开源模型共享入库前观测头、Kimi 只读空转提醒、ESC ANSI 清洗与非受控线路失控提醒。
- */
+/** 安装观察头、Kimi 只读空转检测、ANSI 清洗与非受控线路失控提醒。 */
 export function installOpenModelObservationGuard(
   ctx: unknown,
   options: OpenModelObservationGuardOptions = {},
@@ -242,7 +212,6 @@ export function installOpenModelObservationGuard(
     return guard
   }
 
-  // 1. tools/post-execute：观测头 + Kimi 只读空转提醒 + 非受控线路失控/A-B-A-B 提醒。
   const onPostExecute = async (
     exec: ToolExecution,
     result: Readonly<ToolExecutionResult>,
@@ -259,7 +228,6 @@ export function installOpenModelObservationGuard(
 
     let nextDecision: PostToolDecision = decision
 
-    // 1a) 入库前单行自描述观测头（不动 decision.value）。
     if (
       profile.observationHeader
       && OBSERVATION_TAG_TOOLS.has(exec.name)
@@ -281,7 +249,6 @@ export function installOpenModelObservationGuard(
 
     const sessionKey = route.sessionId ?? (isRecord(exec.agent) && typeof exec.agent['id'] === 'string' ? exec.agent['id'] : undefined)
 
-    // 1b) Kimi K3 / K3.1 Pro 变参只读空转检测（非导航/非计划模式才触发）。
     if (
       profile.readOnlySpinGuard
       && isEnabled(options.runawayEnabled)
@@ -309,7 +276,6 @@ export function installOpenModelObservationGuard(
       }
     }
 
-    // 1c) 非受控第一方线路上的 DeepSeek-V4 Pro/Flash 等，补齐温和失控 + A-B-A-B 循环提醒。
     if (
       profile.unmanagedRunawayGuard
       && isEnabled(options.runawayEnabled)
@@ -330,7 +296,6 @@ export function installOpenModelObservationGuard(
     return nextDecision
   }
 
-  // 2. agent/pre-step：新用户回合归零只读空转与失控连击。
   const onPreStep = async (
     payload: { readonly agent?: unknown; readonly messages?: readonly unknown[]; readonly modelSelection?: unknown },
     next: () => Promise<unknown>,
@@ -342,7 +307,8 @@ export function installOpenModelObservationGuard(
     const sessionKey = matched.route.sessionId
     if (sessionKey === undefined) return decision
     const messages = Array.isArray(payload?.messages) ? payload.messages : []
-    // 用白名单而非仅排除 `form === 'notice'`，避免 `todo-reminder` / `runtime-context`（`form: 'snapshot'`）误重置空转与失控计数器。
+    // 用白名单而非只排除 `form === 'notice'`，避免 `todo-reminder` / `runtime-context`
+    // 这类 snapshot 误重置空转与失控计数器。
     if (messages.some(isRealUserMessage)) {
       const spin = spinStates.get(sessionKey)
       if (spin !== undefined) {
@@ -354,7 +320,7 @@ export function installOpenModelObservationGuard(
     return decision
   }
 
-  // 3. llm/stream：仅对 `sanitizeEscAnsi` 模型（Kimi K3/K3.1）无损清洗文本流里的真实 ESC ANSI 序列。
+  // 仅对声明 `sanitizeEscAnsi` 的模型（Kimi K3/K3.1）无损清洗流式文本。
   const onStream = (
     request: StreamOptionsLike,
     next: () => AsyncIterable<StreamChunkLike>,
@@ -413,7 +379,6 @@ export function installOpenModelObservationGuard(
       try {
         off?.()
       } catch {
-        // 卸载期忽略单点异常。
       }
     }
     spinStates.clear()

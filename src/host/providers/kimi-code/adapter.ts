@@ -135,18 +135,9 @@ import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 const MAX_BODY_FIT_ATTEMPTS = 64
 
 /**
- * Drop the fewest oldest images that free at least `excessBytes`.
- *
- * `current` is the options the over-large body was built from, and `resolved`
- * supplies the post-scaling payload length of each occurrence, so the arithmetic
- * is made of the bytes the wire actually carries rather than of stored sizes.
- *
- * REPORTS PROGRESS through the returned count, because zero is a real outcome
- * rather than the absence of one: when the images still attached weigh less than
- * the overflow, every one of them together cannot close the gap. That case used to
- * return `current` unchanged, which the caller could not distinguish from
- * having dropped everything droppable, so it rebuilt the identical multi-megabyte
- * body until the attempt cap fired.
+ * Drop the fewest oldest images that free at least `excessBytes`. REPORTS PROGRESS through the
+ * returned count, because zero is a real outcome rather than the absence of one: when the images still
+ * attached weigh less than the overflow, every one of them together cannot close the gap.
  */
 function dropOldestImagesUntilFits(
   current: NormalizedGenerateOptions,
@@ -231,22 +222,11 @@ export const KIMI_CODE_RETRY_POLICY_CONFIG: {
 const RETRY_POLICY = resolveRetryPolicy(KIMI_CODE_RETRY_POLICY_CONFIG, 'dsh-chatgpt-subscription.kimi-code.retry')
 
 /**
- * How many attempts a credential refresh gets while a MODEL REQUEST is in flight.
- *
- * One. The harness already retries this route's model requests (see
- * {@link KIMI_CODE_RETRY_POLICY_CONFIG}: `maxRetries: 3`), and it retries them
- * on the verdicts a failed refresh produces — RATE_LIMIT, SERVER, TRANSPORT.
- * A refresh that retries INSIDE the request therefore
- * multiplies the two budgets: the outer loop's four attempts each spent three
- * refresh POSTs, so one upstream hiccup cost the service twelve requests where
- * four were intended.
- *
- * The refresh gets one attempt here and the harness keeps the retry budget,
- * because that is where the budget belongs: the outer loop also backs off,
- * reports the failure, and can rotate to another account.
- *
- * Every other OAuth flow in this plugin keeps the provider's own default of
- * three attempts, because nothing else retries them.
+ * How many attempts a credential refresh gets while a MODEL REQUEST is in flight. One. The harness already retries this route's model requests (see {@link
+ * KIMI_CODE_RETRY_POLICY_CONFIG}: `maxRetries: 3`), and it retries them on the verdicts a failed refresh produces — RATE_LIMIT, SERVER, TRANSPORT. A refresh that retries INSIDE the
+ * request therefore multiplies the two budgets: the outer loop's four attempts each spent three refresh POSTs, so one upstream hiccup cost the service twelve requests where four were
+ * intended. The refresh gets one attempt here and the harness keeps the retry budget, because that is where the budget belongs: the outer loop also backs off, reports the failure, and
+ * can rotate to another account. Every other OAuth flow in this plugin keeps the provider's own default of three attempts, because nothing else retries them.
  */
 const MODEL_REFRESH_MAX_ATTEMPTS = SINGLE_REFRESH_ATTEMPT
 
@@ -262,13 +242,10 @@ export function resolveDefaultReasoningEffort(
 }
 
 /**
- * What one failed response means for the retry policy.
- *
- * The service overloads a single status for unrelated problems — a 401 covers
- * both "your token is bad" and "your plan does not include k3", and a 429
- * covers both ordinary back-pressure and a spent quota that must not be
- * retried. The body text is what separates them, so the classification reads
- * it rather than trusting the status alone.
+ * What one failed response means for the retry policy. The service overloads a single status for
+ * unrelated problems — a 401 covers both "your token is bad" and "your plan does not include k3", and
+ * a 429 covers both ordinary back-pressure and a spent quota that must not be retried. The body text
+ * is what separates them, so the classification reads it rather than trusting the status alone.
  */
 /** What the account pool may do with one failed attempt. */
 export type KimiPoolAction = 'retry-same-account' | 'cooldown-and-rotate' | 'mark-auth-failed' | 'none'
@@ -283,32 +260,18 @@ export interface KimiFailureClassification extends ProviderFailureClassification
   /** True only when the failure is worth retrying. */
   retryable: boolean
   /**
-   * 本次失败是不是上游引擎过载（正文命中 `UPSTREAM_OVERLOAD_PATTERNS`）。
-   *
-   * 单列成一个字段，是因为「过载」这条信息号池需要、而 code 本身已经不够用了：
-   * 过载要可重试（harness 的退避重试正是为它准备的），所以它必须留在
-   * retryable 集合里；但过载不是任何账号的错，所以它绝不能被当成账号级限流
-   * 写进冷却。code 只有一个，说不了这两件事；`accountScoped` 也只回答「能不能
-   * 换号」，不回答「要不要冷却」——真正限流时答案是「能换号、也要冷却」，
-   * 过载时是「不必换号、更不必冷却」。两条路都可重试却必须分开处理，所以这里
-   * 把归属显式带出来，而不是让调用方拿状态码去猜：同一个 429 状态码同时承载
-   * 这两种含义，而这正是本缺陷的成因。
+   * 本次失败是不是上游引擎过载（正文命中 `UPSTREAM_OVERLOAD_PATTERNS`）。 单列成一个字段，是因为「过载」这条信息号池需要、而 code 本身已经不够用了：
+   * 过载要可重试（harness 的退避重试正是为它准备的），所以它必须留在 retryable 集合里；但过载不是任何账号的错，所以它绝不能被当成账号级限流 写进冷却。code
+   * 只有一个，说不了这两件事；`accountScoped` 也只回答「能不能 换号」，不回答「要不要冷却」——真正限流时答案是「能换号、也要冷却」，
+   * 过载时是「不必换号、更不必冷却」。两条路都可重试却必须分开处理，所以这里 把归属显式带出来，而不是让调用方拿状态码去猜：同一个 429 状态码同时承载 这两种含义，而这正是本缺陷的成因。
    */
   upstreamOverload: boolean
   /**
-   * True when the refusal belongs to THIS account alone, so another pooled
-   * account may still serve the same request.
-   *
-   * A spent usage window is the case that matters, and this service reports it
-   * as a 403 — neither a bad credential nor retryable back-pressure, so nothing
-   * in the code or the message says "rotate". Asking the same account again
-   * cannot help; taking it out of rotation until its window resets lets the next
-   * account answer, and each account in the pool carries its own quota.
-   *
-   * False for every verdict that belongs to the request or to the plan: an
-   * entitlement refusal, a malformed body, ordinary overload. Rotating on one of
-   * those would spend every account in the pool to learn the same answer from
-   * each of them.
+   * True when the refusal belongs to THIS account alone, so another pooled account may still serve the
+   * same request. Asking the same account again cannot help; taking it out of rotation until its window
+   * resets lets the next account answer, and each account in the pool carries its own quota. False for
+   * every verdict that belongs to the request or to the plan: an entitlement refusal, a malformed body,
+   * ordinary overload.
    */
   accountScoped: boolean
 }
@@ -323,26 +286,8 @@ const ENTITLEMENT_PATTERNS = [
 ]
 
 /**
- * 正文里说明「上游引擎过载」的措辞，与上面两组按**归属**分界，而不是按严重程度。
- *
- * - `ENTITLEMENT_PATTERNS` 说的是套餐：换号、换时间都不会变，是请求/套餐的属性；
- * - `QUOTA_EXHAUSTED_PATTERNS` 说的是这个账号自己的余额/额度：别人可能还好，
- *   但这个账号在窗口重置前一定起不来；
- * - 本组说的是**上游引擎的繁忙**：这是所有账号共用的同一台引擎，谁来问都是这句
- *   话，本地没有任何动作能改变它。
- *
- * 第三组必须单独识别，因为它和真正的限流共用同一个 429 状态码，却不共享结论。
- * 服务端用 429 表达「引擎过载」时，本线路此前把它归进 RATE_LIMIT，号池随即按
- * 限流语义给**唯一那个账号**写 15 分钟冷却（`POOL_COOLDOWN_MS`），之后同一
- * 会话的每一次重试都被 `isEligible` 直接挡在门外——重试根本没发出网络请求，
- * 3 次退避（3.2s/6.1s，纯本地耗时）打在一个登录正常、额度正常的账号上，最后以
- * 「全部 1 个 Kimi Code 账号均处于配额限制或冷却中 (429)。最短预计在 15 分钟后
- * 解除冷却。」收场。真正被限流的服务端状态不该有账号级的副作用。
- *
- * 这里只按正文判定，绝不按状态码判定：同一个 429 既可能是过载也可能是真限流，
- * 唯一能区分的证据就是服务自己写下的那句话。措辞取自本线路文档与实际响应，
- * 刻意保留 "the engine is …" 的限定，避免把任何提到 "overload" 的正文一律
- * 吞掉——将来若出现「本账号请求量过载」这类真限流措辞，它不该落进这一组。
+ * 正文里说明「上游引擎过载」的措辞，与上面两组按**归属**分界，而不是按严重程度。 `ENTITLEMENT_PATTERNS` 说的是套餐：换号、换时间都不会变，是请求/套餐的属性；
+ * `QUOTA_EXHAUSTED_PATTERNS` 说的是这个账号自己的余额/额度：别人可能还好， 但这个账号在窗口重置前一定起不来；
  */
 const UPSTREAM_OVERLOAD_PATTERNS = [
   /\bengine is (currently )?overloaded\b/i,
@@ -375,13 +320,11 @@ function matchesAny(text: string, patterns: readonly RegExp[]): boolean {
 }
 
 /**
- * Cache scope for the single stored credential.
- *
- * The user id the sign-in reported is the only stable identity that file has, and
- * the constant covers a credential stored before any id was recorded — or one
- * whose sign-in never answered with one. It must stay constant for an account:
- * a scope that drifted would re-upload every clip on the next turn, while a scope
- * shared between two accounts would hand one account's file id to another.
+ * Cache scope for the single stored credential. The user id the sign-in reported is the only stable
+ * identity that file has, and the constant covers a credential stored before any id was recorded — or
+ * one whose sign-in never answered with one. It must stay constant for an account: a scope that
+ * drifted would re-upload every clip on the next turn, while a scope shared between two accounts would
+ * hand one account's file id to another.
  */
 const LEGACY_ACCOUNT_SCOPE = 'legacy'
 
@@ -421,33 +364,20 @@ export function summarizeFailureBody(raw: string): string {
 }
 
 /**
- * Whether one failure detail is the gateway refusing a body for its SIZE.
- *
- * The managed gateway answers an oversized request with
- * `total message size 5943865 exceeds limit 2097152` and no status beyond 400:
- * the figures are bytes, and the wording matches nothing the shared overflow
- * detector looks for. It is recognized HERE rather than in
- * `common/context-overflow.ts` on purpose — that detector is shared by every
- * route in this plugin, so a Kimi-specific sentence added there would
- * reclassify other lines' failures on wording they never send.
+ * Whether one failure detail is the gateway refusing a body for its SIZE. It is recognized HERE rather
+ * than in `common/context-overflow.ts` on purpose — that detector is shared by every route in this
+ * plugin, so a Kimi-specific sentence added there would reclassify other lines' failures on wording
+ * they never send.
  */
 export function isKimiBodySizeRefusal(detail: string): boolean {
   return /\btotal message size\b[^;]{0,64}?\bexceed(?:s|ed)?\b[^;]{0,64}?\blimit\b/i.test(detail)
 }
 
 /**
- * The sentence the service answers with when a cited hosted file is GONE.
- *
- * Measured on this line: a chat body that cites `ms://<id>` for a file the
- * store no longer holds is refused with HTTP 404 and exactly this text. It is
- * checked as a case-insensitive substring rather than as an exact body so a JSON
- * wrapper (`{"error":{"message":"The requested resource was not found"}}`) and a
- * trailing hash match too.
- *
- * DELIBERATELY NARROW, because 404 also means "no such model" and "no such
- * route" on this endpoint, and neither of those is fixed by resending the same
- * conversation with inline media. Only this sentence, on a request that really
- * cited a reference, opens the one inline retry.
+ * The sentence the service answers with when a cited hosted file is GONE. Measured on this line: a
+ * exactly this text. It is checked as a case-insensitive substring rather than as an exact body so a
+ * JSON wrapper (`{"error":{"message":"The requested resource was not found"}}`) and a trailing hash
+ * match too.
  */
 const MISSING_RESOURCE_PATTERN = /\bthe requested resource was not found\b/i
 
@@ -458,7 +388,13 @@ export function isMissingResourceBody(bodyText: string): boolean {
 
 /** One readable media occurrence this request intends to upload. */
 export interface PlannedMediaReference {
-  /** Durable attachment id the block cites; the key the mapper looks it up by. */
+  /**
+   * How long one account stays out of rotation after it reports a spent limit. The reset instant is read from the body whenever the service states one — as a numeric field, or as an
+   * instant carrying its own zone — and the length of the window the service names is used otherwise. The zone is required for that instant because an unqualified one is ambiguous, and
+   * a cooldown computed from the wrong zone is either hours too long or already over; where the body is ambiguous the window length is the honest answer. Both ends of the range are
+   * load-bearing. A reset instant barely in the future would otherwise read as no cooldown at all and put the account straight back into rotation to be refused again; and a reset
+   * instant already in the past (a stale cache, a clock skew) falls back to the window length above rather than to no cooldown at all.
+   */
   readonly attachmentId: string
   /** Which wire field cites it afterwards. */
   readonly kind: 'image' | 'video'
@@ -470,35 +406,15 @@ export interface PlannedMediaReference {
 
 /**
  * Body length assumed for one reference while the request is measured.
- *
- * The body is measured BEFORE anything is uploaded, so the real id does not
- * exist yet. 68 characters is longer than an id the uploaded-file route is
- * documented to mint, and it is deliberately on the long side: a measurement
- * that over-estimates sends nothing it cannot fit, while one that
- * under-estimates would discover the overflow only after the upload was already
- * paid for.
  */
 const PLANNED_MEDIA_REFERENCE = 'ms://' + '0'.repeat(64)
 
 /**
- * Which occurrences of one request would be uploaded, if any.
- *
- * Nothing is uploaded here and no network is touched: this only decides WHICH
- * readable occurrences the reference path would cover, so the body-fit guard can
- * measure the body that will actually be sent instead of measuring an inline
- * body the reference path would never produce.
- *
- * An occurrence is eligible when all four hold, and each exclusion is load
- * bearing:
- *
- * - the wire is OpenAI-compatible — the Anthropic surface documents no hosted
- *   media and must upload nothing at all;
- * - the selected model declares the matching modality — sending a purpose the
- *   model cannot read uploads bytes nobody will look at;
- * - the occurrence resolved to `inline`, i.e. its bytes were actually read —
- *   an unreadable media has nothing to upload and keeps its placeholder;
- * - the occurrence cites a durable attachment, because only that is what a
- *   reference can be keyed by.
+ * Which occurrences of one request would be uploaded, if any. Nothing is uploaded here and no network
+ * is touched: this only decides WHICH readable occurrences the reference path would cover, so the
+ * body-fit guard can measure the body that will actually be sent instead of measuring an inline body
+ * the reference path would never produce. An occurrence is eligible when all four hold, and each
+ * exclusion is load bearing.
  */
 export function planMediaReferences(input: {
   wire: KimiCodeWire
@@ -526,23 +442,11 @@ export function planMediaReferences(input: {
 }
 
 /**
- * Attachment ids one built request STILL sends as media occurrences.
- *
- * Two stages can take an occurrence away, and both run before a reference could
- * be cited:
- *
- * - the image/video budget pass replaces the oldest occurrences with a text
- *   placeholder, and
- * - the body-fit loop replaces more of them when the real serialized body is over
- *   the ceiling.
- *
- * An occurrence either stage removed is no longer part of the request, so
- * uploading it would pay for bytes nobody reads and mint a reference nothing
- * cites. The upload set is therefore read off the FINAL build rather than off
- * what was merely readable when the request was planned.
- *
- * Tool results nest their own content, and a `read_image` result carries its
- * pixels there, so the traversal recurses exactly the way the budget does.
+ * Attachment ids one built request STILL sends as media occurrences. Two stages can take an occurrence away, and both run before a reference could be cited: - the
+ * image/video budget pass replaces the oldest occurrences with a text placeholder, and - the body-fit loop replaces more of them when the real serialized body is over
+ * the ceiling. An occurrence either stage removed is not part of the request, so uploading it would pay for bytes nobody reads and mint a reference nothing cites. The
+ * upload set is therefore read off the FINAL build rather than off what was merely readable when the request was planned. Tool results nest their own content, and a
+ * `read_image` result carries its pixels there, so the traversal recurses exactly the way the budget does.
  */
 export function mediaAttachmentIdsIn(options: NormalizedGenerateOptions): Set<string> {
   const ids = new Set<string>()
@@ -588,9 +492,6 @@ export function plannedReferenceMaps(planned: readonly PlannedMediaReference[]):
 
 /**
  * Classify one non-2xx response for the retry policy.
- *
- * @param status - HTTP status the service answered with.
- * @param bodyText - raw response body, used to separate overloaded statuses.
  */
 export function classifyKimiFailure(status: number, bodyText: string): KimiFailureClassification {
   const detail = summarizeFailureBody(bodyText)
@@ -599,12 +500,11 @@ export function classifyKimiFailure(status: number, bodyText: string): KimiFailu
   }
 
   if (status === 400 && isKimiBodySizeRefusal(detail)) {
-    // The byte ceiling and the token window need the same recovery even though
-    // they quote different numbers: DSH's answer to CONTEXT_WINDOW_EXCEEDED is to
-    // compact the conversation, which is exactly what shrinks a body. Filed as
-    // PROVIDER_ERROR this read as a dead end, so a session that merely grew too
-    // large ended its turn instead of compacting and retrying. The message says
-    // bytes, because a byte refusal is what happened.
+    // The byte ceiling and the token window need the same recovery even though they quote different
+    // numbers: DSH's answer to CONTEXT_WINDOW_EXCEEDED is to compact the conversation, which is exactly
+    // what shrinks a body. Filed as PROVIDER_ERROR this read as a dead end, so a session that merely grew
+    // too large ended its turn instead of compacting and retrying. The message says bytes, because a byte
+    // refusal is what happened.
     return {
       code: CONTEXT_OVERFLOW_CODE,
       poolAction: 'none',
@@ -644,12 +544,10 @@ export function classifyKimiFailure(status: number, bodyText: string): KimiFailu
       }
     }
     if (status === 403) {
-      // Every 403 on this route is an account-level refusal, so the code is the
-      // same either way; the matched-limit test only selects which sentence the
-      // user reads. The previous form branched to one value and read as though
-      // the two cases were meant to differ.
-      // Every 403 here is an account-level refusal, so the sentence shown is the
-      // only thing that varies; the code is the same either way.
+      // Every 403 on this route is an account-level refusal, so the code is the same either way; the
+      // matched-limit test only selects which sentence the user reads. The previous form branched to one
+      // value and read as though the two cases were meant to differ. Every 403 here is an account-level
+      // refusal, so the sentence shown is the only thing that varies; the code is the same either way.
       const limitReached = matchesAny(detail, ACCOUNT_LIMIT_PATTERNS)
       return {
         code: 'PROVIDER_ERROR',
@@ -713,7 +611,7 @@ export function classifyKimiFailure(status: number, bodyText: string): KimiFailu
       code: 'RATE_LIMIT',
       poolAction: 'retry-same-account',
       retryable: true,
-      // Ordinary back-pressure says nothing about this account in particular:
+      // Ordinary back-pressure says nothing about this account in particular.
       // retry the same account without cooling it or rotating the pool.
       accountScoped: false,
       upstreamOverload: false,
@@ -768,20 +666,10 @@ const RESET_INSTANT_PATTERN = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\
 const BILLING_CYCLE_PATTERN = /usage limit for this billing cycle/i
 
 /**
- * How long one account stays out of rotation after it reports a spent limit.
- *
- * The reset instant is read from the body whenever the service states one — as a
- * numeric field, or as an instant carrying its own zone — and the length of the
- * window the service names is used otherwise. The zone is required for that
- * instant because an unqualified one is ambiguous, and a cooldown computed from
- * the wrong zone is either hours too long or already over; where the body is
- * ambiguous the window length is the honest answer.
- *
- * Both ends of the range are load-bearing. A reset instant barely in the future
- * would otherwise read as no cooldown at all and put the account straight back
- * into rotation to be refused again; and a reset instant already in the past
- * (a stale cache, a clock skew) falls back to the window length above rather
- * than to no cooldown at all.
+ * How long one account stays out of rotation after it reports a spent limit. The reset instant is read
+ * from the body whenever the service states one — as a numeric field, or as an instant carrying its
+ * own zone — and the length of the window the service names is used otherwise. Both ends of the range
+ * are load-bearing.
  */
 export function accountLimitCooldownMs(bodyText: string, now: number = Date.now()): number {
   const field = bodyText.match(RESET_FIELD_PATTERN)
@@ -814,16 +702,11 @@ export interface KimiCodeAdapterOptions {
   /** Live catalog loader seam; defaults to the managed `/models` call. */
   loadCatalog?: () => Promise<KimiCodeCatalogModel[]>
   /**
-   * Hosted-file uploader seam.
-   *
-   * Production builds one through {@link createMediaFilesUploader} with THIS
-   * adapter's transport, so an upload and the chat request that cites it travel
-   * the same fetchFn — a test or a deployment that swaps the transport must not
-   * be bypassed by a module-level singleton holding its own.
-   *
-   * The cache is the point of the seam being shared across requests: one
-   * instance lives for the adapter's lifetime, so the same clip is uploaded once
-   * per account rather than once per turn.
+   * Hosted-file uploader seam. Production builds one through {@link createMediaFilesUploader} with THIS
+   * adapter's transport, so an upload and the chat request that cites it travel the same fetchFn — a
+   * test or a deployment that swaps the transport must not be bypassed by a module-level singleton
+   * holding its own. The cache is the point of the seam being shared across requests: one instance lives
+   * for the adapter's lifetime, so the same clip is uploaded once per account rather than once per turn.
    */
   mediaFiles?: KimiMediaFilesUploader
   /**
@@ -887,47 +770,18 @@ const BILLING_CYCLE_COOLDOWN_MS = 30 * 24 * 60 * 60_000
 const MAX_ACCOUNT_LIMIT_COOLDOWN_MS = BILLING_CYCLE_COOLDOWN_MS
 
 /**
- * Longest edge of the request version this route asks the attachment store for.
- *
- * Kimi's own CLI downscales an oversized image to a 2000 px long edge by default,
- * so a screenshot its client would send at 2000 px must not be handed to this
- * route at the shared 1024 px ceiling: that kept a screenshot the model could
- * read at 2000 px legible-sized only by dropping and re-reading it. The
- * encoded-byte target is deliberately NOT raised with it — 256 KiB per request
- * version still fits four images inside the shared 1.5 MB budget — and an image
- * already inside this edge is still sent as stored, so small images, references
- * without dimensions and the body-fit ceiling all behave exactly as before.
+ * Longest edge of the request version this route asks the attachment store for. Kimi's own CLI
+ * downscales an oversized image to a 2000 px long edge by default, so a screenshot its client would
+ * send at 2000 px must not be handed to this route at the shared 1024 px ceiling: that kept a
+ * screenshot the model could read at 2000 px legible-sized only by dropping and re-reading it.
  */
 export const KIMI_CODE_REQUEST_IMAGE_MAX_EDGE = 2000
 
 /**
- * Persist the cache facts a status card needs to survive a restart.
- *
- * Written at the end of every request, from the same numbers the in-memory
- * totals just recorded. The process forgets them at exit, and the expiry hint
- * depends on knowing how long a conversation sat idle before it was resumed —
- * the moment the hint matters is the moment memory no longer has the answer.
- *
- * The prompt size is this request's own (cache read + fresh input), not the
- * rolling sum: the hint describes what the NEXT turn would have to reprocess.
- */
-/**
- * How this route carries a mid-conversation tool change, or undefined for none.
- *
- * Three gates decide whether the route gets one at all: the model accepts
- * message-level declarations, the request travels the OpenAI-compatible surface
- * (the Anthropic one documents no such field), and no operator opted out. A
- * model that fails any gate keeps the old shape, in which every request carries
- * the complete tool list.
- *
- * The mode is `in-history`, not `addition-only`: both append an addition, but
- * only `in-history` also expresses a removal by appending a note. Under
- * `addition-only` a revoked tool is deleted from the declaration list, the
- * top-level `tools` array shrinks, and the prefix cache is thrown away.
- * @param modelId - exact model id.
- * @param catalog - live catalog, possibly empty when offline.
- * @returns the tool-update mode, or undefined when this route must resend everything.
- */
+ * Return `in-history` only when the model accepts message-level declarations, the wire is OpenAI,
+ * and no operator opted out; otherwise the route resends the complete tool list. `in-history` can
+ * express removals without shrinking the top-level list and discarding the prefix cache.
+*/
 export function toolUpdateMode(
   modelId: string,
   catalog: readonly KimiCodeCatalogModel[],
@@ -939,9 +793,6 @@ export function toolUpdateMode(
   return 'in-history'
 }
 
-// ---------------------------------------------------------------------------
-// Cold-start singleflight
-// ---------------------------------------------------------------------------
 
 /** How long a cold-start follower waits for the leader warming the same prefix. */
 export const COLD_START_WARMUP_WAIT_MS = 2_500
@@ -1175,18 +1026,11 @@ export class KimiCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The uploader this adapter cites files through, built on first use.
-   *
-   * Built lazily for two reasons: a turn with no media pays nothing, and a test
-   * that stubs the global transport before the first request still reaches the
-   * default uploader, because the transport is read at construction rather than
-   * at module load.
-   *
-   * Deliberately NOT {@link kimiMediaFiles}, the module-level singleton: that one
-   * captured the global `fetch` when this module was imported, so an adapter
-   * given its own transport would upload through a different one than it chats
-   * through — the one thing this route must not do, since the reference it gets
-   * back is only meaningful to the endpoint the chat request goes to.
+   * The uploader this adapter cites files through, built on first use. Built lazily for two reasons: a turn with no media pays nothing, and a test that
+   * stubs the global transport before the first request still reaches the default uploader, because the transport is read at construction rather than at
+   * module load. Deliberately NOT {@link kimiMediaFiles}, the module-level singleton: that one captured the global `fetch` when this module was
+   * imported, so an adapter given its own transport would upload through a different one than it chats through — the one thing this route must not do,
+   * since the reference it gets back is only meaningful to the endpoint the chat request goes to.
    */
   private mediaUploader: KimiMediaFilesUploader | undefined
 
@@ -1200,23 +1044,10 @@ export class KimiCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * Upload every planned occurrence under ONE account and collect its references.
-   *
-   * The credential, base URL and scope are the ones the chat request about to be
-   * sent will use, which is what makes a reference citable at all: an id minted
-   * for another account or another deployment is not assumed to be readable.
-   *
-   * A failure is contained per occurrence. Uploading is an optimisation — the
-   * inline path always works — so a refused, overloaded or unreachable upload
-   * endpoint leaves THAT media inline and the turn runs. What is never
-   * contained is a cancellation: `signal` aborted, or an AbortError out of the
-   * transport, is a turn the caller deliberately stopped, and continuing to send
-   * the chat request would answer it anyway.
-   *
-   * This deliberately touches no account state: a 401/403/404/405/413/5xx or a
-   * network failure of the UPLOAD is a fact about the hosted-file endpoint, not
-   * a verdict on this account's quota, so it neither cools nor retires the
-   * account. The chat request's own classification owns that decision.
+   * Upload every planned occurrence under ONE account and collect its references. A failure is contained
+   * per occurrence. What is never contained is a cancellation: `signal` aborted, or an AbortError out of
+   * the transport, is a turn the caller deliberately cancels, and continuing to send the chat request
+   * would answer it anyway. The chat request's own classification owns that decision.
    */
   private async uploadPlannedReferences(input: {
     planned: readonly PlannedMediaReference[]
@@ -1290,26 +1121,11 @@ export class KimiCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * Which accounts this request would rather be served by, when the prefix cache
-   * can say something useful about it.
-   *
-   * The service keeps one prefix cache per account, so rotation — which knows
-   * cooldowns, tokens and last use, never prompt content — can spend a request on
-   * an account that has never seen this prompt while another one has it hot. Both
-   * facts needed to do better are already in this process: the cold-start gate
-   * records which (prefix, account) pairs are warm, and the quota cache says how
-   * much each account has left.
-   *
-   * Returns undefined — no preference at all — wherever a preference would be a
-   * guess: the switch is off, there is no pool or only one account, the pool
-   * document cannot be read, a region cannot be resolved, or no account has this
-   * prefix warm. The pool then applies its rotation strategy exactly as it would
-   * have without this method.
-   *
-   * @param pool - The account pool serving this route, or null when none is installed.
-   * @param options - The request about to be sent; its system prompt, tools and
-   *   static bootstrap are what decide the prefix identity.
-   * @returns a preference for the pool, or undefined for "strategy decides".
+   * Which accounts this request would rather be served by, when the prefix cache can say something useful about it. The service keeps one prefix cache per account, so rotation — which knows
+   * cooldowns, tokens and last use, never prompt content — can spend a request on an account that has never seen this prompt while another one has it hot. Both facts needed to do better are already
+   * in this process: the cold-start gate records which (prefix, account) pairs are warm, and the quota cache says how much each account has left. Returns undefined — no preference at all — wherever
+   * a preference would be a guess: the switch is off, there is no pool or only one account, the pool document cannot be read, a region cannot be resolved, or no account has this prefix warm. The
+   * pool then applies its rotation strategy exactly as it would have without this method. static bootstrap are what decide the prefix identity.
    */
   private async cacheAffinityHint(
     pool: KimiCodeAccountPool | null,
@@ -1400,23 +1216,11 @@ export class KimiCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The single window this line reports AND budgets against.
-   *
-   * The resolution lives here, in the one place both readers go through, rather
-   * than at each call site: `resolveModel` publishes this number to DSH (which
-   * computes its compaction threshold from it) and `requestStream` sizes the
-   * completion budget with it, so two independent resolutions would let the
-   * promise and the budget drift apart.
-   *
-   * By default the window is published exactly as declared, and a user override
-   * is an ordinary declared window: an explicit 1M is the model's advertised
-   * capacity as this user chose it, and silently shrinking it would take away
-   * the context they asked for. A session that outgrows the byte ceiling is
-   * recovered at the wall (CONTEXT_OVERFLOW_CODE), not pre-emptively summarized.
-   *
-   * A deployment that would rather compact BEFORE the wall sets
-   * DSH_KIMI_CODE_BYTES_PER_TOKEN, and then the override is bounded like every
-   * other window — see {@link effectiveContextWindow}.
+   * The single window this line reports AND budgets against. The resolution lives here, in the one place both readers go through, rather than at each call site: `resolveModel` publishes this number to DSH
+   * (which computes its compaction threshold from it) and `requestStream` sizes the completion budget with it, so two independent resolutions would let the promise and the budget drift apart. By default the
+   * window is published exactly as declared, and a user override is an ordinary declared window: an explicit 1M is the model's advertised capacity as this user chose it, and silently shrinking it would take
+   * away the context they asked for. A session that outgrows the byte ceiling is recovered at the wall (CONTEXT_OVERFLOW_CODE), not pre-emptively summarized. A deployment that would rather compact BEFORE
+   * the wall sets DSH_KIMI_CODE_BYTES_PER_TOKEN, and then the override is bounded like every other window — see {@link effectiveContextWindow}.
    */
   private contextWindowFor(
     modelId: string,
@@ -1457,7 +1261,7 @@ export class KimiCodeAdapter extends LlmAdapter {
     const efforts = orderReasoningEfforts(reasoningEffortsForEntry(modelId, catalog), ['none', 'low', 'high', 'max'])
     // Resolved through the shared helper rather than reading the entry directly,
     // so a declared default that the three-state thinking rule removed cannot
-    // reach the caller as a level the model no longer accepts.
+
     const entryDefault = defaultReasoningEffortForEntry(modelId, catalog)
     const defaultEffortId = resolveDefaultReasoningEffort(efforts, settings.defaultReasoningEffort)
       ?? (entryDefault === undefined ? undefined : resolveDefaultReasoningEffort(efforts, entryDefault))
@@ -1467,21 +1271,16 @@ export class KimiCodeAdapter extends LlmAdapter {
       id: modelId,
       name: entry?.name ?? modelId,
       inputModalities: inputModalitiesForEntry(modelId, catalog),
-      // Mid-conversation tool changes travel as message-level declarations
-      // instead of a rewritten top-level list. The service matches prefixes, so
-      // rewriting `tools` reprocesses the whole conversation; replaying the
-      // change at its history position reprocesses nothing before it. The mode
-      // is `in-history` rather than `addition-only` because only that one can
-      // express a REMOVAL without shrinking the declaration list — with
-      // addition-only a revoked tool is deleted from the list, which rewrites
-      // the prefix and pays for the whole prompt again.
+      // Mid-conversation tool changes travel as message-level declarations instead of a rewritten top-level
+      // list. The service matches prefixes, so rewriting `tools` reprocesses the whole conversation.
+      // replaying the change at its history position reprocesses nothing before it.
       ...(toolUpdateMode(modelId, catalog) === undefined
         ? {}
         : { toolUpdate: toolUpdateMode(modelId, catalog) }),
       context: { contextWindow: this.contextWindowFor(modelId, entry, settings.contextWindowOverrides) },
       // Deliberately omit defaultMaxTokens: DSH materializes it into requests
       // and reserves it in compaction. Our window-sized cap is dynamic, not a
-      // fixed reservation. requestStream computes it after measuring the prompt;
+      // fixed reservation. requestStream computes it after measuring the prompt.
       // explicit caller caps still win there (including compaction summaries).
       ...(efforts.length === 0
         ? {}
@@ -1527,20 +1326,11 @@ export class KimiCodeAdapter extends LlmAdapter {
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
     const normalized = normalizeGenerateOptions(options)
-    // Two kinds of auxiliary request reach this route and they do NOT share a
-    // cache policy, so they are told apart before anything is judged:
-    //
-    // - A **title request** is a different conversation: empty history, its own
-    //   system prompt, no tools. It has no prefix worth preserving and nothing it
-    //   files could describe this session.
-    // - A **prefixed auxiliary request** (a Timeline interval report, a compaction
-    //   summary) carries the conversation's OWN system prompt and history. It is
-    //   the thing most in need of the warm account: its longest shared run is the
-    //   system prompt, which lives on whichever account served the last main turn.
-    //
-    // The two were once one boolean, and that collapsed the second case into the
-    // first's exemptions — a report was routed by rotation, away from the only
-    // account that could answer it from cache.
+    // Two auxiliary request kinds share this route but not its cache policy. A
+    // title request is a different conversation (empty history, own system prompt,
+    // no tools) and has no prefix worth keeping. A prefixed auxiliary request
+    // carries this conversation's system prompt and history, so it needs the warm
+    // account. Treating both as one boolean once routed a report away from cache.
     const titleSideChannel = isSideChannelTitleRequest(normalized)
     // Everything that files state under the session keeps using this combined
     // flag: neither kind is the session's own turn, and neither may move its
@@ -1578,18 +1368,10 @@ export class KimiCodeAdapter extends LlmAdapter {
 
       const entry = catalog.find((model) => model.id === options.model)
 
-      // DSH delivers pasted images as durable references because this route
-      // declares image input; both wires need bytes, so resolve them once up
-      // front and reuse the result for the single request below. Video travels
-      // the same path and is dropped oldest-first against its own, far larger
-      // budget, because one clip dwarfs the whole image allowance.
-      // Resolution runs BEFORE the budget decision so the decision is made on
-      // the bytes that will actually be sent. Measuring the stored image — as this
-      // route did — reported every scaled screenshot as several megabytes and
-      // dropped images that were about to fit in ~256 KiB each.
-      // The route's own ceiling, not the shared one: the wire version this request
-      // carries has to be the same 2000 px long edge `imageRequestTarget()` reports
-      // to screenshot callers, or the declaration and the bytes disagree.
+      // DSH delivers pasted images as durable references because this route declares image input; both wires
+      // need bytes, so resolve them once up front and reuse the result for the single request below. Video
+      // travels the same path and is dropped oldest-first against its own, far larger budget, because one
+      // clip dwarfs the whole image allowance.
       const images = await resolveRequestImages(
         normalized,
         this.options.attachments,
@@ -1599,14 +1381,10 @@ export class KimiCodeAdapter extends LlmAdapter {
     const settings = await this.settings()
     const modalities = inputModalitiesForEntry(options.model, catalog)
     /**
-     * Which readable image occurrences the reference path would cover.
-     *
-     * Planned BEFORE the image budget: a durable image this OpenAI request will
-     * cite as `ms://` carries no inline base64 bytes, exactly as in Kimi's own
-     * media resolver. Nothing is uploaded here; the actual references are still
-     * checked after upload so a failed upload cannot escape the inline budget.
-     * Videos stay out of this early plan: their own oldest-first pass runs
-     * before their bytes are read, just as it did before this change.
+     * Which readable image occurrences the reference path would cover. Planned BEFORE the image budget: a
+     * durable image this OpenAI request will cite as `ms://` carries no inline base64 bytes, exactly as in
+     * Kimi's own media resolver. Nothing is uploaded here; the actual references are still checked after
+     * upload so a failed upload cannot escape the inline budget.
      */
     const plannedImages = planMediaReferences({
       wire,
@@ -1641,16 +1419,8 @@ export class KimiCodeAdapter extends LlmAdapter {
     // request must not clear a main turn's pending marker while the two run
     // concurrently under the same session id.
     if (!sideChannel) markPendingImageOffload(options.sessionId, stickyOffload.newlyDroppedKeys.length)
-    // THE THINKING GATE, for every wire.
-    //
-    // The service answers HTTP 400 for a disabled-thinking request on a model
-    // that cannot stop reasoning ("K3.1 Pro does not support disabled thinking
-    // mode"), and no wire can express "off" for such a model at all. The
-    // caller's real intent is "spend less", not "fail", so the level is lifted
-    // to the lowest valid non-`none` level (`low` on K3.1 Pro) using the live
-    // catalog when available, and the lift is recorded rather than swallowed.
-    // Applied here, before the body is built, so no builder can be reached with a
-    // level the service would refuse.
+    // A model that cannot stop reasoning rejects `none` with 400. Lift to its lowest supported non-`none`
+    // level from the live catalog and record the coercion instead of failing the request.
     const gatedEffort = coerceThinkingEffort(
       options.model,
       mapReasoningEffort(options.reasoningEffort === undefined || options.reasoningEffort === null
@@ -1703,12 +1473,10 @@ export class KimiCodeAdapter extends LlmAdapter {
       entry,
       settings.contextWindowOverrides,
     )
-    // A hand-built request states its own cap; an unstated one tracks the window
-    // so long reasoning is not cut off at a fixed ceiling, and either way the
-    // cap is reduced when the caller already knows the prompt will not fit.
-    // A request carrying video is measured against the larger ceiling, so the
-    // caller is told about an oversized body rather than about a limit sized
-    // for text alone.
+    // A hand-built request states its own cap; an unstated one tracks the window so long reasoning is not
+    // cut off at a fixed ceiling, and either way the cap is reduced when the caller already knows the
+    // prompt will not fit. A request carrying video is measured against the larger ceiling, so the caller
+    // is told about an oversized body rather than about a limit sized for text alone.
     const requestedMax = options.maxTokens ?? maxOutputTokensFor(options.model, contextWindow)
     // A service-declared input cap is what actually bounds the PROMPT, and the
     // window is what bounds the completion. Clamping only against the window
@@ -1721,12 +1489,11 @@ export class KimiCodeAdapter extends LlmAdapter {
       ...requestOptions,
       maxTokens: clampOutputToContext(requestedMax, promptLimit, estimatedInputTokens(requestOptions)),
     }
-    // Greedy body fit. The image budget above is a heuristic that assumes room
-    // for the conversation; when a long session leaves none, this measures the
-    // REAL body and drops only as many oldest images as it takes to fit, rather
-    // than refusing a request the upstream would have accepted after one more
-    // omission. It stops as soon as the body fits, so a request that already fit
-    // is serialized exactly once and unchanged.
+    // Greedy body fit. The image budget above is a heuristic that assumes room for the conversation; when
+    // a long session leaves none, this measures the REAL body and drops only as many oldest images as it
+    // takes to fit, rather than refusing a request the upstream would have accepted after one more
+    // omission. It stops as soon as the body fits, so a request that already fit is serialized exactly
+    // once and unchanged.
     const carriesVideo = requestHasVideo(requestOptions)
     // The text/image tier is graded by model, and the tier lives on the STATIC
     // registry row: the live /v1/models entry reports capabilities and never this
@@ -1737,19 +1504,9 @@ export class KimiCodeAdapter extends LlmAdapter {
       ? MAX_VIDEO_MESSAGE_BODY_BYTES
       : maxRequestBodyBytesFor(kimiCodeModelDef(entry?.id ?? options.model), process.env)
     /**
-     * Run the greedy body-fit loop for ONE set of media references.
-     *
-     * A function rather than a loop in place because the same loop now serves
-     * every build of one request: the pre-upload MEASUREMENT (placeholder
-     * references), the real reference build after the upload, and the all-inline
-     * rebuild the missing-resource fallback re-sends.
-     *
-     * Calls normally restart from `boundedOptions`; the post-upload pass may
-     * supply the same options after budgeting the images that really stayed
-     * inline. Re-fitting from that baseline is load bearing: the inline fallback
-     * must not inherit an omission made for a different, much smaller body, and
-     * its positional drop loop must not mistake non-contiguous budget omissions
-     * for the oldest remaining images.
+     * Run the greedy body-fit loop for ONE set of media references. Calls normally restart from
+     * `boundedOptions`; the post-upload pass may supply the same options after budgeting the images that
+     * really stayed inline.
      */
     const buildBodyWithinLimit = (
       media: RequestMediaOptions,
@@ -1763,15 +1520,13 @@ export class KimiCodeAdapter extends LlmAdapter {
         const body = JSON.stringify(built)
         const bytes = Buffer.byteLength(body, 'utf8')
         // The options come back WITH the body because they are what the upload set
-        // is read off: an occurrence the loop dropped here is no longer sent, so it
+
         // must not be uploaded either.
         if (bytes <= bodyLimit) return { body, options: buildOptions }
-        // Nothing left to give back: the remainder is conversation text, tool
-        // schemas or video, none of which this route may silently discard. The
-        // guard then reports the composition so the remedy names the real cause.
-        // What the loop DID, which is not what the byte composition suggests. A
-        // guard answering from the composition alone promises an omission a
-        // stalled loop never performed.
+        // Nothing left to give back: the remainder is conversation text, tool schemas or video, none of which
+        // this route may silently discard. The guard then reports the composition so the remedy names the real
+        // cause. What the loop DID, which is not what the byte composition suggests. A guard answering from
+        // the composition alone promises an omission a stalled loop never performed.
         const context = (): BodyFitContext => ({
           droppedImages: countOmitted(buildOptions, baseline, images),
           sendableImagesRemaining: requestImagePayloadLengths(buildOptions, images).length,
@@ -1795,14 +1550,10 @@ export class KimiCodeAdapter extends LlmAdapter {
     }
 
     /**
-     * The measured build for the reference path, done at most once.
-     *
-     * Held across rotation attempts because it is account-independent: it decides
-     * whether this request can be sent at all, and that answer cannot change
-     * because a different account answered.
-     *
-     * The OPTIONS travel with the body because they, not the plan, name the media
-     * this request still carries: see {@link mediaAttachmentIdsIn}.
+     * The measured build for the reference path, done at most once. Held across rotation attempts because
+     * it is account-independent: it decides whether this request can be sent at all, and that answer
+     * cannot change because a different account answered. The OPTIONS travel with the body because they,
+     * not the plan, name the media this request still carries: see {@link mediaAttachmentIdsIn}.
      */
     let measured: { body: string; options: NormalizedGenerateOptions } | undefined
     let sentBuild: { body: string; options: NormalizedGenerateOptions } | undefined
@@ -1813,14 +1564,10 @@ export class KimiCodeAdapter extends LlmAdapter {
 
     const pool = this.accountPool
     const tried = new Set<string>()
-    // This request's account preference, computed once instead of per rotation
-    // attempt: a warm prefix only ever narrows as `tried` grows, and the pool
-    // skips tried ids itself, so recomputing would spend quota reads to learn
-    // the same answer.
-    // Only the TITLE request has no account preference worth computing: the pool
-    // read behind it would be spent for a prompt nobody can reuse. A prefixed
-    // auxiliary request (Timeline report, compaction summary) must follow the
-    // account that already holds this conversation's system prompt.
+    // This request's account preference, computed once instead of per rotation attempt: a warm prefix only
+    // ever narrows as `tried` grows, and the pool skips tried ids itself, so recomputing would spend quota
+    // reads to learn the same answer. Only the TITLE request has no account preference worth computing.
+    // the pool read behind it would be spent for a prompt nobody can reuse.
     const cacheAffinity = titleSideChannel ? undefined : await this.cacheAffinityHint(pool, requestOptions)
     const affinity: AccountSelectionHint | undefined = sameAccountRetryId === undefined
       ? cacheAffinity
@@ -1834,7 +1581,7 @@ export class KimiCodeAdapter extends LlmAdapter {
 
     // Account rotation. Without a pool this runs exactly once and keeps the
     // original credential preparation and error mapping; with one, an account
-    // that is rate limited, out of quota or no longer authenticating steps out
+
     // of the rotation while another account serves the same payload.
     while (true) {
       let apiCredentials: KimiCodeCredentials
@@ -1894,19 +1641,8 @@ export class KimiCodeAdapter extends LlmAdapter {
        */
       const accountScope = accountId ?? legacyAccountScope(apiCredentials)
 
-      // MEASURED BEFORE ANYTHING IS UPLOADED. Two pressures meet here and both
-      // decide the order:
-      //
-      // - the reference path sends a far smaller body than the inline one, so the
-      //   body-fit guard has to measure what will actually be sent. Measuring the
-      //   inline body would refuse a request the reference path comfortably fits,
-      //   which is the whole reason this route uploads at all.
-      // - an upload is a real, billable request, so the ceiling must be checked
-      //   before paying for it. Measuring afterwards would upload media for a
-      //   request that can never be sent.
-      //
-      // Placeholder references resolve both: the measured body has the shape and
-      // roughly the length of the real one, and nothing here touches the network.
+      // Measure the reference body with placeholders before uploading: it has the real shape and length
+      // without network access, and avoids paying for media a body that can never fit would cite.
       if (measured === undefined) {
         measured = buildBodyWithinLimit(planned.length === 0
           ? baseMedia
@@ -1914,13 +1650,11 @@ export class KimiCodeAdapter extends LlmAdapter {
       }
 
       // Only the media the MEASURED build still sends are uploaded.
-      //
-      // Planning reads every readable occurrence, which is strictly more than the
-      // request will carry: the budget passes and the body-fit loop both replace
-      // occurrences with a text placeholder when they have to free bytes. Uploading
-      // those would buy a reference nothing cites and, for a clip, a real upload of
-      // a file the service is never asked to read. The final build is the authority,
-      // so the difference between the plan and it is dropped here.
+
+      // Planning reads every readable occurrence, which is strictly more than the request will carry: the
+      // budget passes and the body-fit loop both replace occurrences with a text placeholder when they have
+      // to free bytes. Uploading those would buy a reference nothing cites and, for a clip, a real upload of
+      // a file the service is never asked to read.
       const stillSent = mediaAttachmentIdsIn(measured.options)
       const uploadable = planned.filter((item) => stillSent.has(item.attachmentId))
 
@@ -1935,13 +1669,10 @@ export class KimiCodeAdapter extends LlmAdapter {
             accountScope,
             signal,
           })
-      // Rebuilt from the references that really exist, not from the plan: an
-      // occurrence whose upload failed is sent inline while its siblings are
-      // cited, so one refused clip does not cost the request its images.
-      // Those failed or unuploaded occurrences re-enter the sticky byte budget
-      // here; successful `ms://` references have zero inline weight. Each
-      // account attempt gets its own baseline, so one account's upload failure
-      // cannot drop an image from the next account's otherwise identical build.
+      // Rebuilt from the references that really exist, not from the plan: an occurrence whose upload failed
+      // is sent inline while its siblings are cited, so one refused clip does not cost the request its
+      // images. Those failed or unuploaded occurrences re-enter the sticky byte budget here; successful
+      // `ms://` references have zero inline weight.
       const imageReferenceKeys = new Set<string>()
       if (uploads !== undefined) {
         for (const id of uploads.imageReferences.keys()) imageReferenceKeys.add(`attachment:${id}`)
@@ -1998,23 +1729,9 @@ export class KimiCodeAdapter extends LlmAdapter {
         }
       }
 
-      // THE COLD-START GATE.
-      //
-      // A prefix nobody has requested yet is COLD on the service, and every
-      // request that shares it would miss. Two such requests that arrive
-      // together miss for the same reason, so one of them goes first and the
-      // other waits for the service to start answering: the wait is what turns
-      // two misses into one miss and one hit.
-      //
-      // The group is the PREFIX, not the session: the cache belongs to the
-      // content, so two conversations with the same system prompt and the same
-      // tools address the same entry.
-      //
-      // A side-channel title request is excluded from leading a cold start: it
-      // has no prefix of its own worth warming, and when the main conversation
-      // turn is still waiting for its HTTP response headers, the title request
-      // yields until those headers arrive so it does not compete on the same
-      // account during Step 1 cold prefill.
+      // One request warms a cold prefix while concurrent requests wait, turning shared misses into one
+      // miss and one hit. Group by prefix, not session. A side-channel title yields to the main turn's
+      // response headers instead of competing for the same account.
       if (sideChannel && sessionKey !== '') {
         await prefixRequests.waitForMainSession(sessionKey, signal)
         if (signal.aborted) throw new LlmError('Kimi Code request aborted', 'ABORTED')
@@ -2053,18 +1770,10 @@ export class KimiCodeAdapter extends LlmAdapter {
       response = attemptResponse
       let detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 2_000)
 
-      // A CITED FILE THE STORE NO LONGER HOLDS.
-      //
-      // This is the one 404 a resend can fix, and the conditions are deliberately
-      // narrow: the status, the measured sentence, and a request that really cited
-      // a reference. A 404 naming an unknown model or a missing route carries
-      // neither, and resending it inline would spend a whole turn to learn that.
-      //
-      // The dead references are dropped from the cache first, so the next turn
-      // uploads again instead of replaying an id that is already known to be gone.
-      // The re-send is all-inline, on the SAME account, and attempted once: this
-      // code path runs once per rotation attempt and falls through to the ordinary
-      // classification below rather than looping.
+
+
+      // Retry once inline only for a 404 that names a cited reference. Forget dead references first,
+      // retry on the same account, then fall through to ordinary classification instead of looping.
       if (response.status === 404 && uploads !== undefined && uploads.cited.length > 0
         && isMissingResourceBody(detail)) {
         const uploader = this.mediaFiles()
@@ -2072,7 +1781,7 @@ export class KimiCodeAdapter extends LlmAdapter {
           uploader.forget({ baseUrl: base, accountScope, mediaType: item.mediaType, data: item.data })
         }
         let inlineBuild: { body: string; options: NormalizedGenerateOptions } | undefined
-        // Every formerly cited image is inline on this resend, so none of the
+
         // references that were forgotten above may remain budget-exempt.
         const inlineOffload = offloadRequestImagesWithStickyBudget(
           boundedOptions,
@@ -2152,15 +1861,8 @@ export class KimiCodeAdapter extends LlmAdapter {
       })
     }
 
-    // What the image budget and the body-fit loop between them did, filed so
-    // the status card can name it and so the NEXT turn knows which pictures
-    // stay omitted.
-    //
-    // The body-fit loop runs AFTER the budget pass and can give back images the
-    // budget kept, because the conversation text shares the body ceiling with
-    // the images. Those give-backs are sticky too: a picture that was omitted
-    // to make the body fit must not come back on the next turn, or the prefix
-    // it broke is rebuilt on the turn after that.
+    // Record budget and body-fit drops together so status can name them and later turns keep omitted
+    // images sticky; otherwise a body-fit drop could return and rebuild the prefix it broke.
     if (sentBuild !== undefined && !sideChannel) {
       const requestImageBytes = requestInlineImageBytes(sentBuild.options, images, sentImageReferenceKeys)
       const trimmedKeys = new Set(collectRemainingImageKeys(imageTrimmed, images))
@@ -2192,13 +1894,9 @@ export class KimiCodeAdapter extends LlmAdapter {
     // (the body states the total), so it is read here — the one place the
     // Response is in hand — and filed with the rest of the usage at close time.
     applyCacheWriteTiers(state, response.headers)
-    // Recorded after the turn is built and sent, so the timestamp answers when
-    // this conversation last ran — the input the cache-expiry hint needs. A
-    // side-channel title request is not this conversation, so it must not
-    // refresh the session's timestamp. A prefixed auxiliary request DOES warm the
-    // conversation's own prefix, so it keeps the timestamp honest: letting the
-    // clock run past the TTL because only reports were running would tell the user
-    // their cache went cold while it was in fact being refreshed.
+    // Recorded after the turn is built and sent, so the timestamp answers when this conversation last ran
+    // — the input the cache-expiry hint needs. A side-channel title request is not this conversation, so
+    // it must not refresh the session's timestamp.
     if (!titleSideChannel) markSessionActive(requestOptions.sessionId)
     let buffer = ''
     /**
@@ -2254,19 +1952,11 @@ export class KimiCodeAdapter extends LlmAdapter {
           yield chunk
         }
       } catch (error) {
-        // A verdict the mapper already typed (a truncated stream, an in-band
-        // error event) is passed through — except an in-band error event that
-        // arrived before anything reached the caller, which is classified the
-        // way this line classifies the response body it is equivalent to: an
-        // Anthropic type through {@link classifyKimiFailure} at the status that
-        // type stands for, an OpenAI one through the Responses vocabulary the
-        // sibling lines read. Either way every rule the HTTP path owns still
-        // owns the verdict, so the same overload, the same spent window and the
-        // same plan refusal reach the retry policy as they would have as a
-        // status. A context overflow is excluded from that, because its code is
-        // how the turn is compacted and recovered rather than retried. After the
-        // first chunk the mapper's verdict stands: a retry would repeat output
-        // the user has already seen.
+        // A verdict the mapper already typed (a truncated stream, an in-band error event) is passed through —
+        // except an in-band error event that arrived before anything reached the caller, which is classified
+        // the way this line classifies the response body it is equivalent to: an Anthropic type through {@link
+        // classifyKimiFailure} at the status that type stands for, an OpenAI one through the Responses
+        // vocabulary the sibling lines read.
         const inBand = state.streamError
         if (error instanceof LlmError && !outputStarted && error.code === 'PROVIDER_ERROR'
           && inBand !== undefined) {
@@ -2339,20 +2029,10 @@ export class KimiCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * What one in-band failure becomes once the pool has been told what the
-   * verdict means for it.
-   *
-   * Reclassification and the pool reaction are separate because they answer
-   * different questions about the same classification: the code decides whether
-   * the harness retries, `accountScoped` decides whether a retry could land
-   * somewhere that can answer. The mapper can supply only the first, which is
-   * why the wire object is recorded there and read here.
-   *
-   * The body is the one a non-2xx response would have carried, so every pattern
-   * below reads exactly what the HTTP branch reads and a limit cannot mean one
-   * thing as a status and another as an event. The request itself is NOT
-   * re-issued: its body is already open and part-read, and the harness retry
-   * policy owns the repeat.
+   * What one in-band failure becomes once the pool has been told what the verdict means for it.
+   * Reclassification and the pool reaction are separate because they answer different questions about
+   * the same classification: the code decides whether the harness retries, `accountScoped` decides
+   * whether a retry could land somewhere that can answer.
    */
   private async inBandStreamFailure(
     thrown: LlmError,
@@ -2446,29 +2126,10 @@ function credentialFailure(error: unknown, signal: AbortSignal): LlmError {
 }
 
 /**
- * The failure a stream that died mid-body is reported as.
- *
- * Everything above the response body is already typed: a connection that never
- * produced a response raises TRANSPORT, a non-2xx raises its classified verdict,
- * and the parser raises its own protocol or provider verdict. The body itself
- * was the gap. A connection that ends before the response does arrives as
- * undici's bare `TypeError: terminated`, which carries no code of its own, so the
- * harness normalizes it to UNKNOWN — and UNKNOWN is not in this route's
- * `retryableCodes`, so one severed connection ended the turn with no second
- * attempt at all. The real reason (ECONNRESET, a socket closed by the far side, a
- * body timeout) sat on `.cause`, which the harness drops before the failure is
- * persisted, so the report could not even say what had happened.
- *
- * So the transport is named here and its cause chain is kept in the message, and
- * only what the route already typed is left alone: an `LlmError` is this line's
- * own verdict, and a caller abort is a cancellation rather than a fault.
- *
- * The code is TRANSPORT even once chunks have been yielded. DSH settles a failed
- * attempt as an `assistant/attempt` — no model history and no rendered answer —
- * and starts a fresh attempt on retry, and a tool call is only executed after its
- * stream finishes, so retrying can neither repeat committed output nor re-run a
- * tool. What the user sees is the live text of the dead attempt replaced by the
- * retried one.
+ * Classify a stream failure that arrives after the response body starts. undici raises a bare
+ * `TypeError: terminated` with the real reason on `.cause`; the harness would otherwise normalize it
+ * to UNKNOWN, which this route does not retry. Name it TRANSPORT and keep the cause chain. Typed
+ * `LlmError`s and caller aborts pass through unchanged.
  */
 
 function streamFailure(error: unknown, signal: AbortSignal): LlmError {

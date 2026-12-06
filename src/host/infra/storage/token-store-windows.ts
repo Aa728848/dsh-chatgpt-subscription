@@ -57,11 +57,8 @@ export function defaultDpapiCredentialPath(): string {
 export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
   readonly storage = { kind: 'windows-dpapi', encrypted: true } as const
   /**
-   * Decrypted snapshot, validated against the file's own mtime and size.
-   *
-   * Every uncached read is a spawned `powershell.exe` (~200 ms), and one
-   * settings request reads several credentials, so the snapshot is what keeps a
-   * tab switch from costing seconds.
+   * Decrypted snapshot validated against file mtime and size. An uncached read
+   * spawns `powershell.exe` (~200 ms) several times per settings request.
    */
   private readonly cache = new CredentialReadCache<T>(() => fileCredentialIdentity(this.path))
 
@@ -86,8 +83,7 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
   async save(value: T): Promise<void> {
     const result = await runPowerShell(PROTECT_SCRIPT, this.path, JSON.stringify(value))
     if (result.code !== 0) throw new Error('DPAPI credential write failed')
-    // The snapshot is dropped rather than replaced: the pools verify a write by
-    // reading it back, and that read must consult the encrypted file.
+    // Drop rather than replace: the write verification must read the encrypted file.
     this.cache.invalidate()
   }
 
@@ -110,19 +106,9 @@ interface ProcessResult {
 }
 
 /**
- * How long a helper may run before it is killed and the read fails.
- *
- * A healthy spawn costs ~200 ms (see the cache note on this class), so the guard
- * exists only for a child that never exits, and it was set at 10 s - fifty times
- * the healthy cost. That turned out to be too tight for one real environment: a
- * cold Windows runner whose freshly-installed dependency tree is being scanned
- * on first spawn, where the helper legitimately took longer than 10 s and the
- * kill turned a working credential read into `DPAPI helper timed out`.
- *
- * The guard is kept, and only its headroom widened: 30 s is still bounded, still
- * far above anything a warm machine needs, and a hung helper now blocks one
- * credential read for 30 s rather than 10 - a worse wait in a case that is already
- * a failure, in exchange for not failing a machine that is merely cold.
+ * A healthy helper costs ~200 ms, but a cold Windows runner can legitimately
+ * take longer while scanning a fresh dependency tree. 30 s keeps the guard
+ * bounded without turning that slow read into a timeout failure.
  */
 const POWERSHELL_HELPER_TIMEOUT_MS = 30_000
 

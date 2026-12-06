@@ -1,18 +1,10 @@
-/**
- * Russian dictionary for the Cline Pass tab.
- *
- * Mirrors `cline-pass/locales.ts` key for key, wording taken from `en`. The
- * shared account-pool card supplies its labels; the two overrides the source
- * makes (a Cline Pass key never expires and is replaced rather than re-signed-in)
- * are kept here as well.
- */
+/** Russian dictionary for the Cline Pass tab. */
 import type { ClinePassLocaleKey } from '../providers/cline-pass/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<ClinePassLocaleKey, string> = {
   ...accountPoolRu,
-  // Two overrides, both factual: a Cline Pass key never expires and is replaced
-  // rather than re-signed-in, so the shared wording would state something untrue.
+  // A Cline Pass key never expires and is replaced rather than re-signed-in, so the shared wording would be untrue.
   relogin: 'Войти заново',
   needsRelogin: 'Вход истёк',
   addAccount: 'Добавить аккаунт',

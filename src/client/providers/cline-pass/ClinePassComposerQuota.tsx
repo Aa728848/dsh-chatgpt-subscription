@@ -12,16 +12,9 @@ export interface ClinePassComposerQuotaProps {
   loadModelDirectory(): void
 }
 
-/**
- * The composer badge for this line.
- *
- * Quota follows the ACCOUNT, and a pool has several. The badge therefore shows
- * the most-consumed window across the accounts the host has already read, which
- * is the one that will stop the next request first. Its own 60 s poll is a plain
- * read, so a poll never fans out one upstream call per account; only an explicit
- * click on the badge asks the host for the forced refresh, the same POST the
- * card's own "refresh usage" button drives — which is exactly what the shared
- * badge's `refresh` argument is for, and what this line used to drop.
+/** Quota follows the account, so the badge shows the most-consumed window across accounts the host has read.
+ * Its 60 s poll is a read, never one upstream call per account; only an explicit click asks for the forced refresh.
+ * The shared badge's `refresh` argument drives that click.
  */
 export function ClinePassComposerQuota(props: ClinePassComposerQuotaProps): React.JSX.Element {
   return <ComposerQuotaBadge
@@ -34,7 +27,6 @@ export function ClinePassComposerQuota(props: ClinePassComposerQuotaProps): Reac
   />
 }
 
-/** The line's own number picker, exported so a test can pin the rule. */
 export function selectClinePassFacts(
   status: ClinePassWebStatus | null,
   _modelId?: string,

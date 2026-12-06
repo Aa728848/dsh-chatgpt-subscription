@@ -1,14 +1,7 @@
 /**
- * Why every line with a body guard has to measure a tool result.
- *
- * The budget numbers and scaling policies differ, but a traversal that stops at
- * the top level is wrong while the builders recurse into a tool result and send
- * the image. The request therefore grew past the route's own ceiling while nothing
- * local counted it: no omission, no diagnostic, only the upstream answering.
- *
- * These cases pin the recursion on the measurement AND on the replacement, and
- * pin that the replacement spends its count on the same occurrences the
- * measurement named.
+ * A guard that only walks the top level misses images nested in tool results, so
+ * the request can exceed the route ceiling unnoticed. Measurement and replacement
+ * must both recurse, and replace the same occurrences.
  */
 import { describe, expect, it } from 'vitest'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -91,23 +84,21 @@ const LINES = [
 
 describe.each(LINES)('$name counts and replaces images nested in a tool result', ({ offload, max }) => {
   it('measures a tool-result image against the budget', () => {
-    // Two images that no single budget can hold, both inside tool results, so
-    // a top-level-only traversal finds nothing to trim and returns unchanged.
+    // Two images no single budget can hold, both nested in tool results, so a
+    // top-level-only traversal returns the input unchanged.
     const messages = [toolResultMessage(big('shot-a')), toolResultMessage(big('shot-b'))]
     expect(Math.ceil(9 * 1024 * 1024 / 3) * 4 * 2).toBeGreaterThan(max)
 
     const offloaded = offload(options(messages))
 
-    // Before the fix this was the input object itself, with both images intact.
     expect(offloaded).not.toBe(options(messages))
     expect(omitted(offloaded.messages)).toBeGreaterThan(0)
     expect(surviving(offloaded.messages).length).toBeLessThan(2)
   })
 
   it('spends the count on the same occurrences the measurement named', () => {
-    // Oldest first, across nesting: the nested image is the older one here, so a
-    // replacement that only walked the top level would keep it and drop the
-    // wrong image instead.
+    // Oldest first across nesting: a top-level-only replacement would keep the nested
+    // image and drop the wrong one.
     const nested = big('nested-shot')
     const topLevel = { ...big('top-level-shot'), bytes: 1024 }
     const messages = [toolResultMessage(nested), imageMessage(topLevel)]
@@ -127,13 +118,10 @@ describe.each(LINES)('$name counts and replaces images nested in a tool result',
 
 describe('the four line paths reach the same verdict the shared traversal would', () => {
   it('omits exactly one image when two sit just over the budget', () => {
-    // Sized per line: half the budget each, so every line has to drop one and
-    // dropping one is enough. The budgets differ, so the SAME input would drop
-    // a different COUNT on claude than on the three 12 MB lines; the point is
-    // that each reaches that count only because it saw the nested image at all.
+    // Each line's budget forces exactly one drop, which is reachable only because the
+    // nested image was seen.
     for (const { name, offload, max } of LINES) {
-      // Sized at ~60% of the ceiling once base64-encoded: two clear it, one
-      // fits, so each line has to drop exactly one. A third would be dropped too.
+      // About 60% of the ceiling encoded: two clear it, one fits.
       const encoded = Math.floor((max * 0.6) / 4) * 4
       const bytes = (encoded / 4) * 3
       const offloaded = offload(options([
@@ -141,7 +129,6 @@ describe('the four line paths reach the same verdict the shared traversal would'
         imageMessage({ ...big('top-level-shot'), bytes }),
       ]))
       expect(omitted(offloaded.messages), name).toBe(1)
-      // Oldest first: the nested image is the older of the two.
       expect(surviving(offloaded.messages), name).toEqual(['top-level-shot'])
     }
   })

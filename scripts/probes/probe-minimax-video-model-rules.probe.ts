@@ -1,61 +1,6 @@
 /**
- * Live probe: the MiniMax Code Matrix VIDEO model rules, asked at ZERO cost.
- *
- * WHY THIS FILE EXISTS. docs/minimax-video-free-checks.md closed with three rows
- * still marked "not measured": the resolution set for MiniMax-Hailuo-2.3, the
- * resolution set and the duration floor for MiniMax-H3-Max, and the legal values of
- * ratio. All three are reachable at zero cost because of ONE measured property of
- * this gateway:
- *
- *   THE ARGUMENT VALIDATION RUNS BEFORE THE TASK IS CREATED, AND IT SHORT-CIRCUITS.
- *
- * Measured (docs/minimax-video-free-checks.md section 2): the order is
- * model -> duration -> resolution -> ratio, the body is refused at the FIRST illegal
- * argument, and the refusal carries NO task_id. So the recipe is: make every
- * argument BEFORE the one under test legal, make the one under test illegal, and the
- * service names its own legal values for it in the refusal sentence. That sentence
- * is the specification, and it costs nothing.
- *
- * THE FOUR QUESTIONS.
- *
- *   A  MiniMax-Hailuo-2.3 : which resolutions does it accept? duration 6 is one of
- *      its two legal values (measured: 6 or 10), and resolution "4K" is legal for
- *      nothing on this surface, so the refusal must be about resolution.
- *   B  MiniMax-H3-Max     : the same question (duration 5 is legal for it), plus a
- *      re-check of its duration floor: is 4 really below it?
- *   C  ratio              : its legal values, WITHOUT ever creating a task. This is
- *      the one case that needs a design rather than a guess - see the note below.
- *   D  20 MiB inline data : the earlier reading was a TIMEOUT, and a timeout is our
- *      own transport budget, not a refusal. Re-sent ONCE with 300 s instead of 120 s
- *      so that "the service refuses 20 MiB" and "we did not wait long enough" stop
- *      being the same observation.
- *
- * C IS THE ONLY CASE THAT COULD COST ANYTHING, AND IT IS SHAPED NOT TO.
- * A body that reaches ratio validation must already carry a legal model, a legal
- * duration and a legal resolution. If ratio then turned out not to be validated at
- * all, that body would create a task and be billed. The way out is to LEAVE OUT
- * prompt: a missing prompt is a refusal of its own, so the body cannot succeed - the
- * only open question is which refusal comes first.
- *
- *   - refusal about ratio   -> the legal ratio values are free evidence. Take them.
- *   - refusal about prompt  -> prompt is checked BEFORE ratio, so ratio is NOT
- *                              measurable at zero cost, and this file STOPS there.
- *                              It deliberately does NOT re-ask with a legal prompt:
- *                              that body is the one that would create a billed task.
- *
- * THE GUARD IS THE DESIGN, NOT A COMMENT. Every response is walked for a
- * task_id/taskId anywhere in the envelope (findKey below). The first one found sets
- * stopAll and EVERY later case is skipped - not just the failing one. A probe that
- * keeps asking after an accidental task would be billing in a loop; a probe that
- * stops and prints why leaves an honest, complete record of the one spend.
- *
- * NOTHING IDENTIFYING IS PRINTED. Token, address, account id and realUserID never
- * reach a log line; URLs are reported by SHAPE (scheme, host, segment count,
- * extension, query KEY NAMES) and never by value. The scrubber is the one from
- * probe-minimax-video-free-checks.probe.ts, unmodified: two different scrubbers in
- * one repo is two different disclosure bugs.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-video-model-rules
+ * Live probe of the MiniMax Code Matrix video model rules, asked at zero cost through requests
+ * that validation must reject before a generation is created.
  */
 import { test } from 'vitest'
 import path from 'node:path'
@@ -73,13 +18,8 @@ const FREE_TIMEOUT_MS = 45_000
 /** Pause between calls: a burst is how a rate limit gets mistaken for a verdict. */
 const BETWEEN_CALLS_MS = 800
 /**
- * Budget for the ONE 20 MiB understand call.
- *
- * The previous run gave the same payload 120 s and recorded a transport timeout,
- * which is a statement about that budget and not about the service: the same rung
- * once answered 200 at 84 s in another run. 300 s is the value under test - if the
- * service has a size bound it should still refuse fast, and if it merely needs time
- * then time is what this must not be short of.
+ * Budget for the ONE 20 MiB understand call. 300 s is the value under test - if the service has a size bound it
+ * should still refuse fast, and if it merely needs time then time is what this must not be short of.
  */
 const INLINE_TIMEOUT_MS = 300_000
 /** The one size this file re-asks about. */
@@ -93,12 +33,8 @@ const HAILUO_MODEL = 'MiniMax-Hailuo-2.3'
 const H3_MAX_MODEL = 'MiniMax-H3-Max'
 
 /**
- * A resolution that is legal for NOTHING on this surface.
- *
- * Measured: MiniMax-H3 accepts 768P or 2K and refuses "4K" and "720p" with the same
- * sentence. Using it here means the resolution check must fire for any model, which
- * is exactly what makes the refusal readable as "your resolution is wrong" rather
- * than "your model is wrong".
+ * A resolution that is legal for NOTHING on this surface. Measured: MiniMax-H3 accepts 768P or 2K and refuses
+ * "4K" and "720p" with the same sentence.
  */
 const ILLEGAL_RESOLUTION = '4K'
 /** A ratio no one has measured. The value is irrelevant; that it is unknown is the point. */
@@ -109,47 +45,30 @@ const PROMPT = '一张纯黑画面'
 const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null }) })
 const fetchFn = proxy.createFetch()
 
-// ---------------------------------------------------------------------------
-// Redaction - copied verbatim from probe-minimax-video-free-checks.probe.ts so
-// every probe in this repo scrubs identically; two different scrubbers is two
-// different disclosure bugs.
-// ---------------------------------------------------------------------------
+// Keep scrubbers identical across probes; divergent redaction is a disclosure bug.
 
 /**
- * Text that is safe to put in a log line.
- *
- * A gateway body is written by a service that knows exactly who is calling and may
- * echo it back, so the scrubbing happens on the way OUT rather than being assumed
- * unnecessary. What is removed is only ever something that could name a person or a
- * session - an address, a UUID, a JWT, a long opaque run. Wording is kept, because
- * the wording is the entire evidence here.
+ * Text that is safe to put in a log line. A gateway body is written by a service that knows exactly who is
+ * calling and may echo it back, so the scrubbing happens on the way OUT rather than being assumed unnecessary.
  */
 function scrub(text: string): string {
   return text
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<address>')
     .replace(/eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,}){0,2}/g, '<token>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
-    // The account id this surface embeds in OSS object keys and CDN paths:
-    // 'u' followed by ~18 digits. It is SHORTER than the 32-character catch-all
-    // below, so without this rule it would sail through the scrubber looking like
-    // an ordinary opaque run.
+    // Account ids are 'u' plus ~18 digits, shorter than the 32-character catch-all below;
+    // without this rule they would survive as ordinary-looking opaque runs.
     .replace(/\bu\d{12,}\b/g, '<user-id>')
     .replace(/[A-Za-z0-9_-]{32,}/g, (run) => '<redacted:' + run.length + '>')
 }
 
 /**
- * Replace every URL inside arbitrary text with its SHAPE.
- *
- * oneLine() is applied to raw response bodies and to error messages, and both can
- * carry a signed URL verbatim - a query string holding an access key id, an expiry
- * and a signature. scrub() alone does NOT remove one: it only eats opaque runs, and
- * a URL is a run of punctuation and segments, so the credential would survive the
- * scrubber looking perfectly ordinary. This runs FIRST for exactly that reason.
+ * Replace every URL with its shape before scrubbing. A signed URL's query carries an access key,
+ * expiry and signature; scrub() only eats opaque runs, so the credential would otherwise survive.
  */
 function redactUrls(text: string): string {
-  // The character class deliberately ALLOWS a backslash: a body echoed through
-  // JSON.stringify escapes '&' as '\u0026', and stopping at the backslash would
-  // truncate the match right before the rest of the signed query.
+  // The character class deliberately ALLOWS a backslash: a body echoed through JSON.stringify escapes '&' as
+  // '\u0026', and stopping at the backslash would truncate the match right before the rest of the signed query.
   return text.replace(/https?:\/\/[^\s"'<>]+/g, (match) => describeUrl(match))
 }
 
@@ -161,9 +80,8 @@ function oneLine(text: string, limit = 400): string {
 /** A URL, reported by SHAPE and never by value. */
 function describeUrl(text: string): string {
   try {
-    // A JSON-escaped ampersand is the same separator once decoded; normalising it
-    // keeps the reported query-KEY list complete instead of collapsing the whole
-    // query into one key.
+    // A JSON-escaped ampersand is the same separator once decoded; normalising it keeps the reported query-KEY list
+    // complete instead of collapsing the whole query into one key.
     const url = new URL(text.replace(/\\u0026/g, '&'))
     const keys = [...url.searchParams.keys()]
     const segments = url.pathname.split('/').filter((part) => part !== '')
@@ -185,11 +103,9 @@ function isUrl(text: string): boolean {
 }
 
 /**
- * One request body, safe to print.
- *
- * A body is echoed on the way out for the same reason a response is scrubbed: the
- * understand body can carry a URL, and printing an arbitrary URL verbatim is the
- * disclosure this file's header promises not to make.
+ * One request body, safe to print. A body is echoed on the way out for the same reason a response is scrubbed:
+ * the understand body can carry a URL, and printing an arbitrary URL verbatim is the disclosure this file's
+ * header promises not to make.
  */
 function echoBody(body: unknown): string {
   const walked = JSON.stringify(body, (_key, value: unknown) => {
@@ -199,9 +115,7 @@ function echoBody(body: unknown): string {
   return walked ?? '{}'
 }
 
-// ---------------------------------------------------------------------------
-// Reading a body
-// ---------------------------------------------------------------------------
+
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -215,12 +129,9 @@ interface Hit {
 }
 
 /**
- * Every place an envelope carries a key, by PATH.
- *
- * The task_id guard has to be exhaustive rather than convenient: the gateway has
- * been observed putting its payload at the TOP level, and observed nesting a second
- * status under base_resp, so "check body.task_id" is a check that can miss the one
- * shape that matters. This walks the whole document, arrays included.
+ * Every place an envelope carries a key, by PATH. The task_id guard has to be exhaustive rather than
+ * convenient: the gateway has been observed putting its payload at the TOP level, and observed nesting a second
+ * status under base_resp, so "check body.task_id" is a check that can miss the one shape that matters.
  */
 function findKey(value: unknown, wanted: string, at = '', out: Hit[] = [], depth = 0): Hit[] {
   if (depth > 8 || value === null || typeof value !== 'object') return out
@@ -261,12 +172,8 @@ function baseRespOf(body: unknown): { statusCode?: number; statusMsg?: string } 
 }
 
 /**
- * The name of a thrown value, without assuming it is an Error.
- *
- * A DOMException is NOT an Error instance in Node, and AbortSignal.timeout() throws
- * exactly that. Reading '.name' through a type guard is what keeps "we ran out of
- * patience" (TimeoutError) distinguishable from "the socket died" (TypeError) in the
- * one place this file has to tell those two apart.
+ * The name of a thrown value, without assuming it is an Error. A DOMException is NOT an Error instance in Node,
+ * and AbortSignal.timeout() throws exactly that.
  */
 function failureName(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'name' in error) {
@@ -285,9 +192,7 @@ function failureMessage(error: unknown): string {
   return String(error)
 }
 
-// ---------------------------------------------------------------------------
-// One call
-// ---------------------------------------------------------------------------
+
 
 interface CallOutcome {
   status: number
@@ -308,12 +213,8 @@ const observations: Array<{ id: string; http: string; code: string; note: string
 let emit: (line: string) => void = (line) => { console.log(line) }
 
 /**
- * Call one Matrix tool and report EVERYTHING about the answer.
- *
- * Deliberately not callMatrixTool(): that client throws on a business refusal and
- * keeps only the message. This probe's entire evidence is the refusal TEXT - the
- * service naming its own legal values - so throwing it away would throw away the
- * result.
+ * Call one Matrix tool and report EVERYTHING about the answer. Deliberately not callMatrixTool(): that client
+ * throws on a business refusal and keeps only the message.
  */
 async function callTool(options: {
   id: string
@@ -324,19 +225,17 @@ async function callTool(options: {
   note: string
   timeoutMs?: number
   /**
-   * What to print in place of echoBody().
-   *
-   * A body carrying 20 MiB of base64 is not evidence, it is a wall: echoing it
-   * verbatim would also defeat the point of scrubbing, since a decoder would print
-   * megabytes of an input the reader already knows the size of.
+   * What to print in place of echoBody(). A body carrying 20 MiB of base64 is not evidence, it is a wall: echoing
+   * it verbatim would also defeat the point of scrubbing, since a decoder would print megabytes of an input the
+   * reader already knows the size of.
    */
   displayBody?: string
 }): Promise<CallOutcome> {
   const url = matrixToolUrl(options.region, options.tool)
   emit('')
   emit('[probe] ---- ' + options.id + ' - ' + options.note)
-  // The path is a fixed wire constant, not caller data; the query is empty by
-  // construction, and reported as such rather than assumed.
+  // The path is a fixed wire constant, not caller data; the query is empty by construction, and reported as such
+  // rather than assumed.
   emit('[probe]   url=' + url + ' query-keys=[' + [...new URL(url).searchParams.keys()].join(',') + ']')
   emit('[probe]   body=' + (options.displayBody ?? echoBody(options.body)))
 
@@ -414,20 +313,12 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-// ---------------------------------------------------------------------------
-// Reading a refusal
-// ---------------------------------------------------------------------------
+
 
 /**
- * Every token in a sentence that LOOKS like a resolution value.
- *
- * Printed as raw tokens rather than as a parsed "the legal set is X" for one reason:
- * the legal set is whatever the service says, and this file's job is to quote it,
- * not to re-derive it. The token list only makes the quote easier to scan for a
- * human; the verbatim sentence beside it is the evidence.
- *
- * The trailing word boundary is what keeps '600KiB' - which appears in the stock
- * media-source refusal - from being reported as a resolution of '600K'.
+ * Every token in a sentence that LOOKS like a resolution value. Printed as raw tokens rather than as a parsed
+ * "the legal set is X" for one reason: the legal set is whatever the service says, and this file's job is to
+ * quote it, not to re-derive it.
  */
 function resolutionTokens(text: string): string[] {
   const out: string[] = []
@@ -441,12 +332,6 @@ function resolutionTokens(text: string): string[] {
 
 /**
  * Which argument names the refusal talks about. Pure wording, printed beside the quote.
- *
- * Every pattern is WORD-BOUNDED, and that is not cosmetic. The stock closing sentence
- * of these refusals is "...for fast geneRATION", so a bare /ratio/ reports that a
- * refusal about RESOLUTION also mentions ratio - which is precisely the kind of
- * plausible-looking wrong answer this file exists to avoid. Measured consequence of
- * the unbounded version: A and B1 both printed 'names [model,resolution,ratio]'.
  */
 function fieldMentions(message: string): string {
   const fields: Array<[string, RegExp]> = [
@@ -460,18 +345,12 @@ function fieldMentions(message: string): string {
   return named.length === 0 ? '(none of the five argument names appears)' : '[' + named.join(',') + ']'
 }
 
-// ---------------------------------------------------------------------------
-// The inline payload for D
-// ---------------------------------------------------------------------------
+
 
 /**
- * A synthetic MP4-shaped body of exactly size bytes.
- *
- * Deliberately SYNTHETIC: D asks whether the SERVICE refuses 20 MiB inline, not
- * whether it can describe a video, and a synthetic buffer is the only payload that
- * can be produced at an exact size on demand. Deliberately MP4-SHAPED, too - the
- * ftyp box at offset 4 - so a refusal cannot be explained away as "these bytes were
- * never a container in the first place" on the strength of the first twelve bytes.
+ * A synthetic MP4-shaped body of exactly size bytes. Deliberately SYNTHETIC: D asks whether the SERVICE refuses
+ * 20 MiB inline, not whether it can describe a video, and a synthetic buffer is the only payload that can be
+ * produced at an exact size on demand.
  */
 function syntheticMp4Body(size: number): Buffer {
   const buffer = Buffer.alloc(Math.max(size, 1))
@@ -497,15 +376,7 @@ interface UnderstandAnswer {
 }
 
 /**
- * Classify one understand answer into the outcomes that are NOT the same thing.
- *
- * ORDER MATTERS. The stock media-source refusal - the one measured in the previous
- * run for public URLs - contains the substrings 'size_bytes' and '600KiB'. A naive
- * /exceed|size|limit/ test therefore reads that sentence as A SIZE BOUND, which is
- * the single most likely mistake this step can make. So the known generic sentence is
- * matched FIRST and labelled before any size vocabulary is consulted, and the
- * verbatim text is printed beside the label so the reader can disagree with the
- * classifier.
+ * Classify one understand answer into the outcomes that are NOT the same thing. ORDER MATTERS.
  */
 function classifyUnderstand(answer: UnderstandAnswer): string {
   if (answer.http === 0) {
@@ -528,31 +399,17 @@ function classifyUnderstand(answer: UnderstandAnswer): string {
   return 'OTHER - read the wording'
 }
 
-// ---------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------
+
 
 /**
- * Mirror every log line into a file as well as stdout.
- *
- * The evidence IS this transcript, and a console-only run loses it the moment the
- * terminal buffer scrolls. The append is deliberately not awaited and not batched:
- * this run contains a 20 MiB upload with a five-minute budget in it, so being killed
- * mid-flight is a real possibility rather than a theoretical one. Losing the last
- * line is fine; losing every line before it is not.
+ * Mirror every log line into a file as well as stdout. The evidence IS this transcript, and a console-only run
+ * loses it the moment the terminal buffer scrolls.
  */
 const transcriptPath = path.join(os.tmpdir(), 'minimax-video-model-rules-transcript.log')
 const transcript: string[] = []
 /**
- * Serialises the transcript appends.
- *
- * MEASURED DEFECT THIS FIXES: firing fs.appendFile() without waiting lets the writes
- * race, and a run whose lines are emitted in a tight loop then lands on disk out of
- * order - the first run of this file wrote its summary as C1, A1, B1, D1, B2 while
- * the console showed them in sequence. The transcript is the artifact the report
- * cites, so a file whose line order disagrees with the run is worse than no file.
- * Chaining each append onto the previous one keeps the ORDER while still writing as
- * the run proceeds, which is the property that matters if the run is killed.
+ * Serialises transcript appends. Awaiting each write keeps interleaved fs.appendFile calls from landing
+ * lines out of order.
  */
 let appendChain: Promise<void> = Promise.resolve()
 
@@ -584,11 +441,9 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     + 'validation, and validation runs BEFORE a task is created. No generation is requested by this file.')
 
   /**
-   * Set by the first response that carries a task id.
-   *
-   * Once it is non-null EVERY remaining case is skipped, not merely the current one:
-   * the whole premise of the free measurement has been falsified, and continuing
-   * would mean asking how far the falsification goes by spending more.
+   * Set by the first response that carries a task id. Once it is non-null EVERY remaining case is skipped, not
+   * merely the current one: the whole premise of the free measurement has been falsified, and continuing would
+   * mean asking how far the falsification goes by spending more.
    */
   let stopAll: string | null = null
   const taskIdsSeen: string[] = []
@@ -656,9 +511,7 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     return answer
   }
 
-  // =========================================================================
-  // STEP A - the resolution set of MiniMax-Hailuo-2.3
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP A: which resolutions does ' + HAILUO_MODEL + ' accept? =====')
@@ -673,9 +526,7 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     note: 'legal duration 6 + illegal resolution ' + ILLEGAL_RESOLUTION,
   })
 
-  // =========================================================================
-  // STEP B - MiniMax-H3-Max: its resolution set, and its duration floor again
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP B: ' + H3_MAX_MODEL + ' - resolution set, and is 4 really below its floor? =====')
@@ -696,9 +547,7 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     note: 'duration 4 on ' + H3_MAX_MODEL + ', no resolution - re-checks the floor of 5',
   })
 
-  // =========================================================================
-  // STEP C - ratio, asked without ever creating a task
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP C: the legal values of ratio =====')
@@ -724,9 +573,8 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     if (answer.http === 0) {
       return 'INCONCLUSIVE - no answer (' + answer.failure + '); nothing was learned about ratio'
     }
-    // Word-bounded for the same reason as fieldMentions(): "generation" contains
-    // "ratio", and a false positive here would turn "prompt precedes ratio" into a
-    // confident and completely wrong "ratio answered".
+    // Word-bounded for the same reason as fieldMentions(): "generation" contains "ratio", and a false positive here
+    // would turn "prompt precedes ratio" into a confident and completely wrong "ratio answered".
     const saysRatio = /\bratio\b|\baspect\b/i.test(answer.message)
     const saysPrompt = /\bprompt\b/i.test(answer.message)
     if (saysRatio && !saysPrompt) {
@@ -743,9 +591,7 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     return 'OTHER - the refusal names neither ratio nor prompt; read the sentence verbatim'
   }
 
-  // =========================================================================
-  // STEP D - is 20 MiB inline actually refused, or was it only a timeout?
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP D: 20 MiB inline data, ONE call, ' + (INLINE_TIMEOUT_MS / 1000) + ' s budget =====')
@@ -787,8 +633,8 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
       source: typeof first?.source === 'string' ? first.source : '',
       description: typeof first?.description === 'string' ? first.description : '',
       error: typeof first?.error === 'string' ? first.error : '',
-      // The task-id paths the guard already searched, carried onto the answer so
-      // the guard's own evidence travels with the measurement it belongs to.
+      // The task-id paths the guard already searched, carried onto the answer so the guard's own evidence travels with
+      // the measurement it belongs to.
       taskIdPaths: outcome.taskIdPaths,
     }
     caseD = answer
@@ -824,9 +670,7 @@ test('minimax code matrix video: model rules - Hailuo-2.3 resolution, H3-Max res
     return 'REFUSED WITHOUT A SIZE CLAIM - ' + classification
   }
 
-  // =========================================================================
-  // Summary
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== summary: every call, in order =====')

@@ -7,10 +7,7 @@ import { MinimaxCodeAdapter } from '../../../src/host/providers/minimax-code/ada
 import { MinimaxCodeCredentialStore } from '../../../src/host/providers/minimax-code/token-store.ts'
 
 /**
- * 只缩短**这条线路自己的**阈值常量。
- *
- * 缩短的是 `types.ts` 里那个 300_000，而不是 `idle-watchdog.ts`：看门狗本身
- * 必须是真的，否则「pulse 复位了计时」这件事就无从证明。
+ * 只缩短**这条线路自己的**阈值常量。 缩短的是 `types.ts` 里那个 300_000，而不是 `idle-watchdog.ts`：看门狗本身 必须是真的，否则「pulse 复位了计时」这件事就无从证明。
  */
 vi.mock('../../../src/host/providers/minimax-code/types.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -51,11 +48,9 @@ async function makeStore(): Promise<MinimaxCodeCredentialStore> {
 }
 
 /**
- * A response body that hands out bytes on a real timeline.
- *
- * The watchdog only *notifies* through its signal — it never rejects the pending
- * `reader.read()` itself — so a fake body that ignores abort would hang the
- * silence case forever instead of proving the timeout still fires.
+ * A response body that hands out bytes on a real timeline. The watchdog only *notifies* through its signal — it
+ * never rejects the pending `reader.read()` itself — so a fake body that ignores abort would hang the silence
+ * case forever instead of proving the timeout still fires.
  */
 function scheduledBody(
   signal: AbortSignal | null | undefined,

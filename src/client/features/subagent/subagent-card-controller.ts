@@ -1,142 +1,77 @@
-/**
- * 「子智能体」设置卡片的**状态与动作**。
- *
- * ## 这张卡替换了宿主的同名卡
- *
- * 宿主自带 `@deepseek-ai/dsh-client-ui-settings-subagent` 在 `plugins.item` 上以
- * `id: 'subagent'`、默认 priority 注册。本插件以同一个 id、`priority: -10` 再注册
- * 一次——槽位的遮蔽规则是「同一个 cell 上 priority 最低的那一条渲染」，于是打开
- * 「插件 → 子智能体」看到的是这张卡，而不是两张并排。
- *
- * ## 三份存储，一次保存
- *
- * | 来源 | 内容 | 通道 |
- * | --- | --- | --- |
- * | `subagent` 命名空间 | `maxDepth` / `maxActiveSubagents` | `ctx.configForms` |
- * | `subagent-model-selection-settings` 命名空间 | `enabled` / `allowedModels` | `ctx.configForms` |
- * | 本插件偏好文档 | 全局默认列表 + 每个主代理模型的专属列表 | `POST /preferences/update` |
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/subagent/subagent-card-controller
- */
+/** State and actions for the subagent settings card that replaces the host's same-id card at priority -10. One save writes three stores: host `subagent` limits, host model-selection settings, and this plugin's per-primary-model preferences. */
 
 import { ROUTE_PREFIX } from '../../../compat.ts'
 import type { SnapshotStore } from '../../providers/codex-chatgpt/store.ts'
 
-/** 宿主侧「运行限制」的命名空间。 */
 export const SUBAGENT_LIMITS_NS = 'subagent'
 
-/** 宿主侧「模型选择」的命名空间。 */
 export const SUBAGENT_MODEL_SELECTION_NS = 'subagent-model-selection-settings'
 
-/** 主代理模型下拉里代表「全局默认」的取值。 */
 export const GLOBAL_TARGET = 'default'
 
-/** 浏览器侧本地备份键（当宿主进程尚未重启加载新版 /preferences/update 时兜底）。 */
+/** Browser-side backup key for when the host process has not restarted onto the new preferences route. */
 const LOCAL_STORAGE_KEY = 'dsh-chatgpt-subscription:subagent-model-preferences'
 
-/** 一条精确的 provider/model 路由。 */
 export interface SubagentModelRoute {
   provider: string
   model: string
 }
 
-/** 一条路由 + 目录里的显示名 + 当前勾选态。 */
 export interface SubagentModelCandidate extends SubagentModelRoute {
-  /** 不透明标识，调用方只用于查找，绝不解析。 */
+  /** Opaque id: callers only look it up, never parse it. */
   key: string
-  /** 适配器给出的提供方显示名。 */
   providerName: string
-  /** 适配器给出的模型显示名。 */
   modelName: string
-  /** 当前目录是否还在公布这条路由。 */
   available: boolean
-  /** 当前草稿是否勾选这条路由。 */
   selected: boolean
 }
 
-/** 主代理模型下拉里的一个提供方分组。 */
 export interface SubagentMainModelGroup {
   provider: string
   providerName: string
   models: Array<{ key: string; model: string; modelName: string; overridden: boolean }>
 }
 
-/** 一个数字限制字段的展示态。 */
 export interface SubagentLimitField {
-  /** 输入框里应当显示的文本（草稿优先）。 */
   value: string
-  /** 宿主基础层（未覆盖时回落到这里）。 */
   base: string
-  /** 用户层是否已经覆盖了这一项。 */
   overridden: boolean
-  /** 当前文本是否是合法取值。 */
   invalid: boolean
 }
 
-/** 卡片渲染所需的全部状态。 */
 export interface SubagentSettingsState {
-  /** 宿主是否服务这两个命名空间（至少一个）。 */
   available: boolean
-  /** 宿主文档是否接受写入。 */
   writable: boolean
-  /** 是否有未保存的改动。 */
   dirty: boolean
-  /** 当前草稿是否不合法（保存按钮据此禁用）。 */
   invalid: boolean
-  /** 是否正在保存。 */
   saving: boolean
-  /** 上一次保存是否失败。 */
   failed: boolean
 
-  /** 最大递归深度。 */
   maxDepth: SubagentLimitField
-  /** 并行数量上限。 */
   maxActiveSubagents: SubagentLimitField
 
-  /** 模型选择总开关。 */
   enabled: boolean
-  /** 默认子智能体模型键（`<provider>/<model>`），`undefined` 表示继承父 Agent。 */
   defaultModelKey: string | undefined
-  /** 默认子智能体模型下拉候选项（含已保存但当前不可用的路由）。 */
   defaultModelCandidates: readonly SubagentModelCandidate[]
-  /** 当前正在编辑的目标：`default` 或 `<provider>/<model>`。 */
   activeTarget: string
-  /** 全局默认列表的条数。 */
   defaultCount: number
-  /** 每个主代理模型的专属列表（只含非空项）。 */
   overridesByMainModel: Readonly<Record<string, readonly SubagentModelRoute[]>>
-  /** 目录里公布的主代理模型分组。 */
   mainModelGroups: readonly SubagentMainModelGroup[]
-  /** 已保存但目录当前不公布的主代理模型键。 */
   orphanMainModels: readonly string[]
-  /** 模型目录请求状态。 */
   catalogStatus: 'idle' | 'loading' | 'ready' | 'error'
-  /** 是否有部分提供方加载失败。 */
   catalogPartial: boolean
-  /** 当前目标的候选行（勾选态已按目标解析）。 */
   candidates: readonly SubagentModelCandidate[]
-  /** 当前目标是否已有专属列表。 */
   activeTargetOverridden: boolean
-  /** 当前目标生效的条数。 */
   activeTargetCount: number
-  /** 全局默认是否允许同源分叉。 */
   defaultAllowParentFork: boolean
-  /** 按主代理模型单独覆盖的同源分叉策略。 */
   forkOverridesByMainModel: Readonly<Record<string, boolean>>
-  /** 当前目标生效的同源分叉开关态。 */
   activeTargetAllowParentFork: boolean
-  /** 当前目标是否已单独覆盖同源分叉策略。 */
   activeTargetForkOverridden: boolean
-  /**
-   * 可选列表里不含默认模型的配置目标（`default` 或主代理模型键）。
-   * 这些主代理派发时省略模型会被守卫拒绝，界面据此提醒。
-   */
+  /** Targets with no default model in their allowed list are rejected by the dispatch guard when they omit a model, so the UI warns. */
   defaultModelUncovered: readonly string[]
-  /** 偏好文档读取状态。 */
   preferencesStatus: 'idle' | 'loading' | 'ready' | 'error'
 }
 
-/** 注入给卡片的动作面。 */
 export interface SubagentSettingsActions {
   editLimit: (field: 'maxDepth' | 'maxActiveSubagents', text: string) => void
   resetLimit: (field: 'maxDepth' | 'maxActiveSubagents') => void
@@ -152,19 +87,16 @@ export interface SubagentSettingsActions {
   discard: () => void
 }
 
-/** 注入给卡片的座位：快照 + 动作。 */
 export interface SubagentSettingsInjected extends SubagentSettingsActions {
   store: SnapshotStore<SubagentSettingsState>
 }
 
-/** 目录里的一个提供方分组（归一化后统一带 provider + providerName，也兼容 id + name）。 */
 export interface SubagentCatalogGroup {
   provider: string
   providerName: string
   models: Array<{ id: string; name: string }>
 }
 
-/** 偏好文档里与子代理模型有关的四项。 */
 export interface SubagentModelPreferences {
   subagentDefaultModels?: SubagentModelRoute[]
   subagentModelsByMainModel?: Record<string, SubagentModelRoute[] | null>
@@ -172,14 +104,10 @@ export interface SubagentModelPreferences {
   subagentAllowParentForkByMainModel?: Record<string, boolean | null>
 }
 
-/** 一条 configForm 变更指令。 */
 export type SubagentFormOp =
   | { op: 'set'; path: readonly string[]; value: unknown }
   | { op: 'unset'; path: readonly string[] }
 
-/**
- * 鸭子类型的设置表单面。
- */
 export interface SubagentFormScope<T> {
   getSnapshot(): {
     status: 'loading' | 'ready' | 'unavailable'
@@ -194,59 +122,41 @@ export interface SubagentFormScope<T> {
   set?(field: string, value: unknown): Promise<boolean>
 }
 
-/** 表单服务面（`ctx.configForms`）。 */
 export interface SubagentConfigForms {
   get<T>(entryId: string): SubagentFormScope<T>
   whileServed?(namespaces: readonly string[], register: (served: ReadonlySet<string>) => () => void): () => void
 }
 
-/** 宿主 `subagent` 命名空间的取值。 */
 export interface SubagentLimitsSettings {
   maxDepth?: number
   maxActiveSubagents?: number
 }
 
-/** 宿主 `subagent-model-selection-settings` 命名空间的取值。 */
 export interface SubagentModelSelectionSettings {
   enabled?: boolean
   allowedModels?: SubagentModelRoute[]
   defaultModel?: SubagentModelRoute
 }
 
-/** 控制器的外部依赖：全部可注入，因此测试不需要真宿主。 */
 export interface SubagentSettingsControllerOptions {
-  /** 运行限制表单。 */
   limits?: SubagentFormScope<SubagentLimitsSettings>
-  /** 模型选择表单。 */
   modelSelection?: SubagentFormScope<SubagentModelSelectionSettings>
-  /** 读取模型目录。 */
   loadCatalog?: () => Promise<{ ok: boolean; groups: readonly SubagentCatalogGroup[]; partial?: boolean }>
-  /** 读取本插件的偏好。 */
   loadPreferences?: () => Promise<SubagentModelPreferences | undefined>
-  /** 写入本插件的偏好。 */
   savePreferences?: (patch: SubagentModelPreferences) => Promise<void>
 }
 
-/** 一条路由的不透明键。 */
 export function routeKey(route: SubagentModelRoute): string {
   return `${route.provider}/${route.model}`
 }
 
-/**
- * 把 `<provider>/<model>` 拆回一条路由。
- *
- * provider id 与 model id 都可能含 `/`（例如 `openrouter/anthropic/claude`），
- * 所以只按**第一个**斜杠拆；这与 `list_subagent_models` 的输出约定一致。
- * @param key - 目标键。
- * @returns 路由，或 undefined（不是路由形态）。
- */
+/** Split on the FIRST slash: provider and model ids may both contain `/`, matching `list_subagent_models`. */
 export function parseRouteKey(key: string): SubagentModelRoute | undefined {
   const cut = key.indexOf('/')
   if (cut <= 0 || cut === key.length - 1) return undefined
   return { provider: key.slice(0, cut), model: key.slice(cut + 1) }
 }
 
-/** 过滤并克隆非空合法路由。 */
 function cloneRoutes(routes: readonly SubagentModelRoute[]): SubagentModelRoute[] {
   const out: SubagentModelRoute[] = []
   const seen = new Set<string>()
@@ -264,7 +174,7 @@ function cloneRoutes(routes: readonly SubagentModelRoute[]): SubagentModelRoute[
   return out
 }
 
-/** 宿主快照使用全局设置与各主模型设置的并集。 */
+/** The host snapshot uses the union of global settings and per-primary-model settings. */
 function nativeAllowedRoutes(
   defaults: readonly SubagentModelRoute[],
   overrides: Readonly<Record<string, readonly SubagentModelRoute[]>>,
@@ -318,7 +228,7 @@ function sameForkOverrides(
   return leftKeys.every((key, index) => key === rightKeys[index] && left[key] === right[key])
 }
 
-/** 最小快照 store：`useSyncExternalStore` 要求引用在两次变更之间稳定。 */
+/** Minimal store: `useSyncExternalStore` needs stable references between changes. */
 function createStore<T>(initial: T): SnapshotStore<T> & { setState(next: T): void } {
   let snapshot = initial
   const listeners = new Set<() => void>()
@@ -335,7 +245,6 @@ function createStore<T>(initial: T): SnapshotStore<T> & { setState(next: T): voi
   }
 }
 
-/** 未绑定表单时的空快照。 */
 const EMPTY_SNAPSHOT = Object.freeze({
   status: 'unavailable' as const,
   value: undefined,
@@ -345,15 +254,12 @@ const EMPTY_SNAPSHOT = Object.freeze({
   writable: false,
 })
 
-/** 空表单（服务缺席时用它顶替，让所有读取都成立）。 */
 const NO_SCOPE: SubagentFormScope<never> = {
   getSnapshot: () => EMPTY_SNAPSHOT,
   subscribe: () => () => {},
 }
 
-/**
- * 归一化模型目录分组：兼容宿主的 `{ id, name, models }` 与测试替身的 `{ provider, providerName, models }`。
- */
+/** Accepts the host's `{ id, name, models }` and test doubles' `{ provider, providerName, models }`. */
 export function normalizeCatalogGroups(rawGroups: readonly unknown[]): SubagentCatalogGroup[] {
   const groups: SubagentCatalogGroup[] = []
   for (const entry of rawGroups) {
@@ -431,10 +337,6 @@ function writeLocalBackup(patch: SubagentModelPreferences): void {
   }
 }
 
-/**
- * 读本插件偏好里的子代理模型配置。
- * @returns 偏好切片；读取失败时 undefined（卡片照常可用，只是从空列表起步）。
- */
 export async function readSubagentPreferences(): Promise<SubagentModelPreferences | undefined> {
   const local = readLocalBackup()
   try {
@@ -469,10 +371,6 @@ export async function readSubagentPreferences(): Promise<SubagentModelPreference
   }
 }
 
-/**
- * 写本插件偏好里的子代理模型两项。
- * @param patch - 要写入的两项。
- */
 export async function writeSubagentPreferences(patch: SubagentModelPreferences): Promise<void> {
   writeLocalBackup(patch)
   const response = await fetch(`${ROUTE_PREFIX}/preferences/update`, {
@@ -487,17 +385,7 @@ export async function writeSubagentPreferences(patch: SubagentModelPreferences):
   }
 }
 
-/**
- * 读宿主模型目录。
- *
- * DSH 0.2.3-alpha.4+ 通过 `remote.models.catalog()` 提供模型目录，旧代通过
- * `remote.session.modelCatalog()` 提供；两者均返回
- * `{ ok: true, value: { groups: ModelProviderGroup[], failures } }`。
- * 真实宿主中 `remote.models` 是独立 Cordis 服务，先走 `ctx.get('remote.models')`
- * 避免未在静态 `inject` 中强制声明时触发属性守卫（兼容旧代无 `remote.models` 的宿主）。
- * @param ctx - 浏览器根上下文（只用 `get`）。
- * @returns 分组，或失败。
- */
+/** Prefer `remote.models.catalog()` on newer hosts, falling back to `remote.session.modelCatalog()`; both answer the same groups/failures envelope. `remote.models` is read through `ctx.get` because it is not in the static inject list. */
 export async function readSubagentCatalog(ctx?: { get?(name: string): unknown }): Promise<{ ok: boolean; groups: SubagentCatalogGroup[]; partial?: boolean }> {
   const unwrap = (answer: unknown): { ok: boolean; groups: SubagentCatalogGroup[]; partial?: boolean } => {
     const envelope = answer as { ok?: boolean; value?: { groups?: unknown[]; failures?: unknown[] } } | undefined
@@ -550,7 +438,6 @@ export async function readSubagentCatalog(ctx?: { get?(name: string): unknown })
   return { ok: false, groups: [] }
 }
 
-/** 数字限制字段的解析规则。 */
 function parseLimit(text: string, minimum: number): number | undefined {
   const trimmed = text.trim()
   if (!/^[0-9]+$/.test(trimmed)) return undefined
@@ -558,21 +445,17 @@ function parseLimit(text: string, minimum: number): number | undefined {
   return Number.isSafeInteger(value) && value >= minimum && !Object.is(value, -0) ? value : undefined
 }
 
-/** 取表单快照里的一个数字字段（缺失时用兜底值）。 */
 function readNumber(value: unknown, field: string, fallback: number): number {
   if (typeof value !== 'object' || value === null) return fallback
   const raw = (value as Record<string, unknown>)[field]
   return typeof raw === 'number' && Number.isSafeInteger(raw) ? raw : fallback
 }
 
-/** 用户层是否已经覆盖了某个字段（存在性即覆盖，与值无关）。 */
+/** Presence alone means the user layer overrides the field. */
 function userHas(user: unknown, field: string): boolean {
   return typeof user === 'object' && user !== null && field in (user as Record<string, unknown>)
 }
 
-/**
- * 子智能体设置卡片的状态机。
- */
 export class SubagentSettingsController {
   private readonly limits: SubagentFormScope<SubagentLimitsSettings>
   private readonly modelSelection: SubagentFormScope<SubagentModelSelectionSettings>
@@ -607,9 +490,7 @@ export class SubagentSettingsController {
   private catalogGeneration = 0
   private saveGeneration = 0
 
-  /**
-   * @param options - 表单通道与三条外部依赖；全部可省，省略时卡片是只读的。
-   */
+  /** All dependencies are optional; without them the card is read-only. */
   constructor(options: SubagentSettingsControllerOptions = {}) {
     this.limits = options.limits ?? NO_SCOPE
     this.modelSelection = options.modelSelection ?? NO_SCOPE
@@ -622,7 +503,7 @@ export class SubagentSettingsController {
     void this.hydrate()
   }
 
-  /** 停掉订阅与迟到的保存/目录答复。 */
+  /** Stop subscriptions and late save/catalog answers. */
   dispose(): void {
     this.disposed = true
     this.saveGeneration += 1
@@ -631,18 +512,16 @@ export class SubagentSettingsController {
       try {
         off()
       } catch {
-        // 表单已经卸载：没有东西可撤。
+        // The form is already unloaded: nothing to withdraw.
       }
     }
   }
 
-  /** 刷新模型目录（当适配器或设置文档在其他位置变更时调用）。 */
   refreshCatalog(): void {
     if (this.disposed) return
     void this.loadCatalogOnce()
   }
 
-  /** 重连后重置连接态与目录。 */
   resetConnection(): void {
     if (this.disposed) return
     this.saveGeneration += 1
@@ -652,10 +531,6 @@ export class SubagentSettingsController {
     void this.hydrate()
   }
 
-  /**
-   * 组装注入给渲染器的座位。
-   * @returns 快照与全部动作。
-   */
   inject(): SubagentSettingsInjected {
     return {
       store: this.store,
@@ -674,7 +549,7 @@ export class SubagentSettingsController {
     }
   }
 
-  /** 首屏：并行读偏好与目录。 */
+  /** First paint: read preferences and the catalog in parallel. */
   private async hydrate(): Promise<void> {
     this.preferencesStatus = 'loading'
     this.publish()
@@ -689,7 +564,6 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  /** 拉一次目录（`refreshCatalog` 与「重试」共用）。 */
   private async loadCatalogOnce(): Promise<void> {
     if (this.disposed) return
     this.catalogGeneration += 1
@@ -710,13 +584,10 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  // ── 现值（宿主 + 偏好文档 + 向后兼容种子） ──────────────────────────────
-
-  private currentEnabled(): boolean {
+private currentEnabled(): boolean {
     return this.modelSelection.getSnapshot().value?.enabled === true
   }
 
-  /** 宿主保存的子智能体默认模型（省略表示继承父 Agent）。 */
   private currentDefaultModel(): SubagentModelRoute | undefined {
     const raw = this.modelSelection.getSnapshot().value?.defaultModel
     if (typeof raw?.provider !== 'string' || typeof raw?.model !== 'string') return undefined
@@ -726,12 +597,7 @@ export class SubagentSettingsController {
     return { provider, model }
   }
 
-  /**
-   * 全局默认列表。
-   *
-   * 向后兼容种子：偏好文档里还没有这份列表（老版本、或从未保存过）时，把宿主
-   * `allowedModels` 当作初始默认。
-   */
+  /** Backward-compatible seed: when preferences have no global list yet, the host's `allowedModels` is the initial default. */
   private currentDefault(): SubagentModelRoute[] {
     const stored = this.preferences?.subagentDefaultModels
     if (Array.isArray(stored) && stored.length > 0) return cloneRoutes(stored)
@@ -740,7 +606,6 @@ export class SubagentSettingsController {
     return []
   }
 
-  /** 每个主代理模型的专属列表（丢弃空数组与非法项）。 */
   private currentOverrides(): Record<string, SubagentModelRoute[]> {
     const raw = this.preferences?.subagentModelsByMainModel
     const out: Record<string, SubagentModelRoute[]> = {}
@@ -762,9 +627,7 @@ export class SubagentSettingsController {
     return normalizeForkOverrides(this.preferences?.subagentAllowParentForkByMainModel)
   }
 
-  // ── 草稿派生 ────────────────────────────────────────────────────────────
-
-  private enabled(): boolean {
+private enabled(): boolean {
     return this.draftEnabled ?? this.currentEnabled()
   }
 
@@ -797,7 +660,6 @@ export class SubagentSettingsController {
     return typeof own === 'boolean' ? own : this.defaultAllowParentFork()
   }
 
-  /** 当前目标生效的列表（专属列表优先，否则回落到全局默认）。 */
   private activeRoutes(): SubagentModelRoute[] {
     if (this.activeTarget === GLOBAL_TARGET) return this.defaultRoutes()
     const own = this.overrides()[this.activeTarget]
@@ -830,9 +692,7 @@ export class SubagentSettingsController {
     this.failed = false
   }
 
-  // ── 动作 ────────────────────────────────────────────────────────────────
-
-  private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void {
+private editLimit(field: 'maxDepth' | 'maxActiveSubagents', text: string): void {
     if (this.saving) return
     if (field === 'maxDepth') {
       this.draftDepth = text
@@ -894,9 +754,6 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  /**
-   * 切换一条路由在当前目标下的勾选态。
-   */
   private toggleModel(key: string): void {
     if (this.saving || !this.enabled()) return
     if (this.modelSelection.getSnapshot().status !== 'ready') return
@@ -928,7 +785,6 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  /** 切换当前目标的同源分叉（`subagent_fork`）开关。 */
   private toggleAllowParentFork(): void {
     if (this.saving || !this.enabled()) return
     if (this.modelSelection.getSnapshot().status !== 'ready') return
@@ -945,7 +801,6 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  /** 让当前主代理的同源分叉策略单独恢复「跟随全局默认」。 */
   private resetActiveTargetFork(): void {
     if (this.saving || this.activeTarget === GLOBAL_TARGET) return
     this.ensureDraft()
@@ -956,7 +811,6 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  /** 让当前目标恢复「跟随全局默认」：删掉它的专属列表与专属同源分叉覆盖。 */
   private resetActiveTarget(): void {
     if (this.saving || this.activeTarget === GLOBAL_TARGET) return
     this.ensureDraft()
@@ -976,9 +830,7 @@ export class SubagentSettingsController {
     this.publish()
   }
 
-  // ── 派生视图 ────────────────────────────────────────────────────────────
-
-  /** 默认子智能体模型下拉候选：全量目录模型 + 当前/草稿中已保存但暂不可用的默认路由。 */
+/** Default-model candidates: every catalog model plus saved or drafted routes missing from the catalog. */
   private defaultModelCandidates(): SubagentModelCandidate[] {
     const desired = this.desiredDefaultModel()
     const desiredKey = desired === undefined ? undefined : routeKey(desired)
@@ -1018,7 +870,7 @@ export class SubagentSettingsController {
     return rows
   }
 
-  /** 当前目标的候选行：目录 ∪ 已保存 ∪ 草稿里出现的每一条。 */
+  /** Candidate rows for the current target: catalog, saved and drafted routes. */
   private candidates(): SubagentModelCandidate[] {
     const selected = new Set(this.activeRoutes().map(routeKey))
     const retained = new Map<string, SubagentModelRoute>()
@@ -1060,7 +912,6 @@ export class SubagentSettingsController {
     return rows
   }
 
-  /** 主代理模型下拉的分组（目录分组 + 已保存但不可用的孤儿）。 */
   private mainModelGroups(): SubagentMainModelGroup[] {
     const overrides = this.overrides()
     const forkOverrides = this.forkOverrides()
@@ -1079,7 +930,7 @@ export class SubagentSettingsController {
     return groups
   }
 
-  /** 已保存但目录不公布的主代理模型键（下拉里单列一组）。 */
+  /** Saved primary-model keys the catalog no longer publishes; shown in their own group. */
   private orphanMainModels(): string[] {
     const known = new Set<string>()
     for (const group of this.catalogGroups) {
@@ -1089,11 +940,7 @@ export class SubagentSettingsController {
     return [...keys].filter(key => !known.has(key))
   }
 
-  // ── 保存 ────────────────────────────────────────────────────────────────
-
-  /**
-   * 一次保存三份存储。
-   */
+/** One save writes all three stores. */
   private async save(): Promise<void> {
     const state = this.store.getSnapshot()
     if (this.disposed || this.saving || !state.available || !state.writable || !state.dirty || state.invalid) return
@@ -1108,7 +955,7 @@ export class SubagentSettingsController {
     this.failed = false
     this.publish()
     try {
-      // 1) 本插件偏好：默认列表 + 每个主代理模型的补丁（null = 删除该键）+ 同源分叉策略。
+      // Plugin preferences: default list, per-primary patches (`null` deletes a key), and fork policy.
       const initial = this.currentOverrides()
       const patch: Record<string, SubagentModelRoute[] | null> = {}
       for (const key of new Set([...Object.keys(initial), ...Object.keys(desiredOverrides)])) {
@@ -1144,7 +991,7 @@ export class SubagentSettingsController {
       }
       this.preferencesStatus = 'ready'
 
-      // 2) 宿主授权清单与默认模型：两份列表的并集，去重保序；默认模型仅在真的变更时写回（兼容旧代宿主）。
+      // Host allowlist and default model: union the lists, dedupe in order, and write the default only when it changed.
       const unionRoutes = nativeAllowedRoutes(desiredDefault, desiredOverrides)
       const scope = this.modelSelection
       const modelSnapshot = scope.getSnapshot()
@@ -1177,7 +1024,6 @@ export class SubagentSettingsController {
         }
       }
 
-      // 3) 运行限制（只有真的改过才写）。
       if (state.maxDepth.invalid || state.maxActiveSubagents.invalid) throw new Error('invalid limits')
       const limitsSnapshot = this.limits.getSnapshot()
       const limitsOps: SubagentFormOp[] = []
@@ -1224,9 +1070,7 @@ export class SubagentSettingsController {
     }
   }
 
-  // ── 投影 ────────────────────────────────────────────────────────────────
-
-  private limitField(
+private limitField(
     field: 'maxDepth' | 'maxActiveSubagents',
     minimum: number,
     fallback: number,
@@ -1270,7 +1114,7 @@ export class SubagentSettingsController {
     const currentForkOverrides = this.currentForkOverrides()
 
     const hostAllowed = cloneRoutes(modelSnapshot.value?.allowedModels ?? [])
-    // 两份设置独立写入。重开卡片后仍允许重试未写入宿主的名单。
+    // The two settings write independently; reopening the card still allows retrying a list the host did not accept.
     const pendingRouteSync = modelsAvailable
       && (this.draftDefault !== undefined || (enabled && this.preferencesStatus === 'ready'))
       && !sameRouteSet(hostAllowed, nativeAllowedRoutes(desiredDefault, desiredOverrides))
@@ -1292,7 +1136,7 @@ export class SubagentSettingsController {
       : (this.draftActive !== undefined && maxActive.value !== String(readNumber(limitsSnapshot.value, 'maxActiveSubagents', 8)))
     const limitsDirty = depthDirty || activeDirty
 
-    // 空清单只在「开关是开的」时才算不合法：关着的时候清单本来就不生效。
+    // An empty list is invalid only while the switch is on; an off switch never applies the list.
     const emptyOverride = Object.values(desiredOverrides).some(list => list.length === 0)
     const invalid = maxDepth.invalid || maxActive.invalid
       || (enabled && (desiredDefault.length === 0 || emptyOverride))

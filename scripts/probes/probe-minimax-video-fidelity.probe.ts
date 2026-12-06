@@ -1,57 +1,6 @@
 /**
- * Live probe: can videos_understand describe a REAL video CORRECTLY?
- *
- * WHY THIS FILE EXISTS. docs/minimax-video-upload-probe.md section 6 left one
- * question open, and it is the only one that decides whether this feature is
- * usable by a person:
- *
- *   - success:true does NOT prove the bytes were decoded. The sibling probe
- *     uploaded filler bytes and the service answered with a confident, invented
- *     description; docs/minimax-video-free-checks.md records runs over the same
- *     black frames answering "stage acrobatics", "tiger tabby", "purple onion",
- *     "samoyed" - three different animals for the same pixels.
- *   - EVERY understanding call measured so far was fed synthetic or garbage
- *     bytes. Not one of them ever saw a real clip with known content.
- *
- * So the product claim - "feed it a video, get an accurate description" - has
- * never been tested at all. It is tested here, once.
- *
- * THE MATERIAL IS A REAL, PUBLIC, CONTENT-KNOWN CLIP. 'flower.mp4' from MDN's
- * CC0 media set: a red-orange flower with pink-edged succulent leaves, opening
- * over five seconds. Chosen because the content is unambiguous AND it MOVES - a
- * flower that opens across the clip is a temporal claim a still frame cannot
- * satisfy, so "did it read the pixels" and "did it describe them" are separable.
- * The probe re-downloads it every run and fingerprints it (bytes, head16, ftyp
- * brand, sha256), so the material is identified by content rather than by name.
- *
- * THE PATH IS THE ONE ALREADY PROVEN TO WORK, so this run spends NOTHING on
- * generation: get_upload_url -> PUT -> cdn_url -> videos_understand. A third
- * party public URL is refused by the service ("video_info.url could not be used
- * as a media source"), so the clip has to travel through the broker's own CDN
- * first. That is one free GET (the public source), one real PUT, and one
- * understanding call - exactly once each, with module-level guards making a
- * second attempt impossible rather than discouraged.
- *
- * NO VIDEO IS GENERATED. Generating one is what the sibling probe spends
- * credits on, and the question here is description fidelity, not clip quality.
- *
- * NOTHING IDENTIFYING IS PRINTED. The access token, the address, the account id
- * and the realUserID never reach a log line; cdn_url embeds 'u<18 digits>' in
- * its PATH, which is SHORTER than scrub()'s 32-character catch-all, so scrub()
- * keeps the explicit rule for it. URLs are reported by SHAPE only - scheme,
- * host, segment count, extension, query KEY NAMES - because a signed URL carries
- * its credential in the query string.
- *
- * WHAT THE VERDICT IS. results[0].success is reported, but it is NOT the
- * verdict: this file exists because that flag was already proven true for bytes
- * no model could read. The verdict is whether the returned prose MATCHES THE
- * CLIP. A keyword cross-check is printed as an AID - expected content words
- * against words that could only come from somewhere else - and the probe then
- * says, in its own output, that a human must read the two side by side.
- * Fabrication is the finding worth having: a false "success" reading would
- * charge a user for an invented description of their own video.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-video-fidelity
+ * Live probe: can videos_understand describe a real video correctly? success:true alone does not
+ * prove the bytes were decoded.
  */
 import { test } from 'vitest'
 import path from 'node:path'
@@ -79,13 +28,8 @@ const READBACK_TIMEOUT_MS = 60_000
 const BETWEEN_CALLS_MS = 800
 
 /**
- * The prompt the brief specifies, sent verbatim.
- *
- * The product's own default is '描述这个视频的内容' (video-tool.ts,
- * DEFAULT_UNDERSTAND_PROMPT). The two ask the same thing - describe the video -
- * so the fidelity verdict does not hinge on the difference, and only ONE
- * understanding call is allowed, so both cannot be asked. The brief's wording
- * wins because it is the explicit instruction.
+ * The prompt the brief specifies, sent verbatim. The product's own default is '描述这个视频的内容' (video-tool.ts,
+ * DEFAULT_UNDERSTAND_PROMPT).
  */
 const PROMPT = '描述这个视频里发生了什么'
 
@@ -100,11 +44,8 @@ interface Candidate {
 }
 
 /**
- * Candidate clips, tried in order until one downloads.
- *
- * All CC0 or explicitly public sample material, all with content a person can
- * name at a glance. The order is the brief's: the flower first, because a flower
- * is a subject no other genre of footage gets mistaken for.
+ * Candidate clips, tried in order until one downloads. All CC0 or explicitly public sample material, all with
+ * content a person can name at a glance.
  */
 const CANDIDATES: readonly Candidate[] = [
   {
@@ -120,12 +61,8 @@ const CANDIDATES: readonly Candidate[] = [
 ]
 
 /**
- * Words that can only have come from THIS clip.
- *
- * A cross-check, not a judge: a description can score 0 here and still be a
- * correct paraphrase, and a model can emit "flower" from the prompt alone. It is
- * printed so the human verdict that follows has numbers beside it instead of a
- * memory of what the answer felt like.
+ * Words that can only have come from THIS clip. A cross-check, not a judge: a description can score 0 here and
+ * still be a correct paraphrase, and a model can emit "flower" from the prompt alone.
  */
 const EXPECTED_TOKENS: readonly string[] = [
   '花', 'flower', 'bloom', 'blossom', 'petal', '花瓣',
@@ -136,11 +73,9 @@ const EXPECTED_TOKENS: readonly string[] = [
 ]
 
 /**
- * Words that CANNOT come from a macro shot of a flower on a mossy surface.
- *
- * Kept narrow on purpose: "motion", "camera" and "light" are legitimate for this
- * clip, so only subjects of a different KIND of footage appear here. A hit is
- * evidence of an invented subject rather than of a loose paraphrase.
+ * Words that CANNOT come from a macro shot of a flower on a mossy surface. Kept narrow on purpose: "motion",
+ * "camera" and "light" are legitimate for this clip, so only subjects of a different KIND of footage appear
+ * here.
  */
 const IMPOSSIBLE_TOKENS: readonly string[] = [
   '街道', 'street', '城市', 'city', '建筑', 'building',
@@ -154,43 +89,31 @@ const IMPOSSIBLE_TOKENS: readonly string[] = [
 const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null }) })
 const fetchFn = proxy.createFetch()
 
-// ---------------------------------------------------------------------------
-// Redaction - copied verbatim from probe-minimax-video-upload.probe.ts, so every
-// probe in this repo scrubs identically; two different scrubbers is two
-// different disclosure bugs.
-// ---------------------------------------------------------------------------
+// Keep scrubbers identical across probes; divergent redaction is a disclosure bug.
 
 /**
- * Text that is safe to put in a log line.
- *
- * What is removed is only ever something that could name a person or a session -
- * an address, a UUID, a JWT, a long opaque run. Wording is kept, because the
- * wording is half the evidence.
+ * Text that is safe to put in a log line. What is removed is only ever something that could name a person or a
+ * session - an address, a UUID, a JWT, a long opaque run.
  */
 function scrub(text: string): string {
   return text
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<address>')
     .replace(/eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,}){0,2}/g, '<token>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
-    // The account id this surface embeds in OSS object keys and CDN paths:
-    // 'u' followed by ~18 digits. SHORTER than the 32-character catch-all below,
-    // so without this rule it sails through the scrubber looking like an
-    // ordinary opaque run - and cdn_url is the field this probe reads.
+    // Account ids are 'u' plus ~18 digits, shorter than the 32-character catch-all below;
+    // without this rule they would survive as ordinary-looking opaque runs.
     .replace(/\bu\d{12,}\b/g, '<user-id>')
     .replace(/[A-Za-z0-9_-]{32,}/g, (run) => '<redacted:' + run.length + '>')
 }
 
 /**
- * Replace every URL inside arbitrary text with its SHAPE.
- *
- * Runs FIRST for every output line: scrub() alone does not remove a URL, it only
- * eats opaque runs, and a URL is a run of punctuation and segments - so the
- * signature would survive looking perfectly ordinary.
+ * Replace every URL inside arbitrary text with its SHAPE. Runs FIRST for every output line: scrub() alone does
+ * not remove a URL, it only eats opaque runs, and a URL is a run of punctuation and segments - so the signature
+ * would survive looking perfectly ordinary.
  */
 function redactUrls(text: string): string {
-  // The character class deliberately ALLOWS a backslash: a body echoed through
-  // JSON.stringify escapes '&' as its unicode escape, and stopping at the
-  // backslash would leave the rest of the signed query verbatim.
+  // The character class deliberately ALLOWS a backslash: a body echoed through JSON.stringify escapes '&' as its
+  // unicode escape, and stopping at the backslash would leave the rest of the signed query verbatim.
   return text.replace(/https?:\/\/[^\s"'<>]+/g, (match) => describeUrl(match))
 }
 
@@ -200,17 +123,12 @@ function oneLine(text: string, limit = 400): string {
 }
 
 /**
- * A URL, reported by SHAPE and never by value.
- *
- * A signed media URL carries its credential in the query string. Scheme, host,
- * segment count, extension, path length and query KEY NAMES are the whole of the
- * evidence anyway: whether the address carries a signature, under which
- * parameter, and whether it is the same shape that already works.
+ * A URL, reported by SHAPE and never by value. A signed media URL carries its credential in the query string.
  */
 function describeUrl(text: string): string {
   try {
-    // A JSON-escaped ampersand is the same separator once decoded; normalising
-    // it keeps the reported query-KEY list complete.
+    // A JSON-escaped ampersand is the same separator once decoded; normalising it keeps the reported query-KEY list
+    // complete.
     const url = new URL(text.replace(/\\u0026/g, '&'))
     const keys = [...url.searchParams.keys()]
     const segments = url.pathname.split('/').filter((part) => part !== '')
@@ -232,11 +150,9 @@ function isUrl(text: string): boolean {
 }
 
 /**
- * One request body, safe to print.
- *
- * The REQUEST body needs the same treatment as the response body: the
- * understanding call carries cdn_url and the broker answer carries put_url,
- * whose query string holds both the access key id and the signature.
+ * One request body, safe to print. The REQUEST body needs the same treatment as the response body: the
+ * understanding call carries cdn_url and the broker answer carries put_url, whose query string holds both the
+ * access key id and the signature.
  */
 function echoBody(body: unknown): string {
   const walked = JSON.stringify(body, (_key, value: unknown) => {
@@ -247,9 +163,7 @@ function echoBody(body: unknown): string {
   return walked ?? '{}'
 }
 
-// ---------------------------------------------------------------------------
-// Structural dump of a response body
-// ---------------------------------------------------------------------------
+
 
 interface Field {
   path: string
@@ -258,10 +172,8 @@ interface Field {
 }
 
 /**
- * Walk a body and record every field with its path and type.
- *
- * The PATH is the point: 'there is a string somewhere' does not tell a reader
- * which key to read, and an unexpected key is exactly what a probe is for.
+ * Walk a body and record every field with its path and type. The PATH is the point: 'there is a string
+ * somewhere' does not tell a reader which key to read, and an unexpected key is exactly what a probe is for.
  */
 function fieldsOf(value: unknown, at = '', out: Field[] = [], depth = 0): Field[] {
   const here = at === '' ? '$' : at
@@ -329,13 +241,8 @@ function wait(ms: number): Promise<void> {
 }
 
 /**
- * Where the transcript goes.
- *
- * os.tmpdir() is normally the answer, but it can resolve to a RELATIVE
- * 'undefined/temp' when TEMP/TMP is absent from the process env - which silently
- * creates a stray directory inside the repository. Checking that the answer is
- * absolute keeps this run's own artifacts out of the working tree, which is a
- * hard requirement for this probe.
+ * Where the transcript goes. TEMP/TMP can be absent, making os.tmpdir() resolve to a relative
+ * 'undefined/temp' inside the repository; an absolute path keeps probe artifacts out of the tree.
  */
 function resolveScratchDir(): string {
   const candidates = [
@@ -353,18 +260,11 @@ function resolveScratchDir(): string {
   return path.resolve('.')
 }
 
-// ---------------------------------------------------------------------------
-// Material provenance helpers
-// ---------------------------------------------------------------------------
+
 
 /**
- * Find an ffmpeg binary, if this machine has one.
- *
- * Provenance is OPTIONAL here: the fingerprints already identify the file by
- * content, and a missing decoder must not fail a probe whose actual job is the
- * upload. When one is present, its output is recorded - duration, frame size,
- * codec - because "5.06 s, 960x540, H.264" is the kind of fact a reader can
- * check against the description, while "it is a video" is not.
+ * Find an ffmpeg binary, if this machine has one. Provenance is OPTIONAL here: the fingerprints already
+ * identify the file by content, and a missing decoder must not fail a probe whose actual job is the upload.
  */
 async function findFfmpeg(): Promise<string | undefined> {
   const configured = process.env.PROBE_FFMPEG
@@ -399,14 +299,8 @@ function run(binary: string, args: readonly string[]): Promise<{ code: number; o
 }
 
 /**
- * What the material IS, in words the reader can hold against the answer.
- *
- * Written from the FRAMES, not from the file name: the first, middle and last
- * frames were extracted and looked at before this probe was run, and the
- * description below is that inspection. It is a CONSTANT because the claim under
- * test is "the service describes this clip", and the clip is the same CC0 object
- * every run - its sha256 is printed beside it so a reader can tell the material
- * did not drift underneath the verdict.
+ * What the material IS, in words the reader can hold against the answer. Recorded from the first,
+ * middle and last frames, not from the file name.
  */
 const MATERIAL_DESCRIPTION =
   'A MACRO SHOT OF A SINGLE RED-ORANGE FLOWER on a slender green stem, with '
@@ -424,11 +318,7 @@ function hits(text: string, tokens: readonly string[]): string[] {
 }
 
 /**
- * Whether a body carries a task_id anywhere a payload field could sit.
- *
- * Checked on EVERY call. A task_id means the request was queued as work with a
- * lifecycle - a generation to poll - and this probe is not authorised to spend
- * generation quota, so the honest response to seeing one is to stop.
+ * Whether a body carries a task_id anywhere a payload field could sit. Checked on EVERY call.
  */
 function hasTaskId(body: Record<string, unknown> | undefined): boolean {
   if (body === undefined) return false
@@ -441,16 +331,11 @@ function hasTaskId(body: Record<string, unknown> | undefined): boolean {
   return false
 }
 
-// ---------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------
+
 
 /**
- * Mirror every log line into a file as well as stdout.
- *
- * The evidence IS this transcript, and a console-only run loses it the moment
- * the terminal buffer scrolls. Redaction happens in oneLine(), upstream of both
- * sinks, so the file and the terminal hold the same bytes.
+ * Mirror every log line into a file as well as stdout. The evidence IS this transcript, and a console-only run
+ * loses it the moment the terminal buffer scrolls.
  */
 const scratchDir = resolveScratchDir()
 const transcriptPath = path.join(scratchDir, 'minimax-video-fidelity-probe-transcript.log')
@@ -462,9 +347,8 @@ const emit = (line: string): void => {
 }
 
 test('minimax understand fidelity: a real CC0 clip, uploaded once and described once', async () => {
-  // Module-level guards, not reminders. A second PUT is a second write the brief
-  // forbids and a second understanding call is a second possible charge; the only
-  // way to be sure neither happens is to make it impossible in code.
+  // Module-level guards, not reminders. A second PUT is a second write the brief forbids and a second understanding
+  // call is a second possible charge; the only way to be sure neither happens is to make it impossible in code.
   let uploaded = false
   let understood = false
 
@@ -486,9 +370,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
   emit('[probe] region=' + region)
   emit('[probe] token=<present:len=' + accessToken.length + '> (never printed)')
 
-  // =========================================================================
-  // STEP 0 - obtain the real clip and prove what it is
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP 0: the material (a free GET, not a generation) =====')
@@ -498,9 +380,8 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
     emit('[probe]   trying ' + candidate.id + ' ' + describeUrl(candidate.url))
     try {
       const started = Date.now()
-      // redirect: 'follow' - a CDN mirror may move, and this is a public CC0
-      // asset with no credential in the URL, so following is safe here in a way
-      // it would not be for a signed target.
+      // redirect: 'follow' - a CDN mirror may move, and this is a public CC0 asset with no credential in the URL, so
+      // following is safe here in a way it would not be for a signed target.
       const response = await fetchFn(candidate.url, {
         method: 'GET',
         redirect: 'follow',
@@ -512,9 +393,8 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
         + ' bytes=' + bytes.length
         + ' ms=' + (Date.now() - started)
         + ' final-url=' + describeUrl(response.url === '' ? candidate.url : response.url))
-      // A real video, not an error page: an ISO BMFF file carries 'ftyp' at
-      // offset 4. An HTML refusal fails that test, and uploading one would
-      // measure the wrong thing while looking like a successful run.
+      // A real video, not an error page: an ISO BMFF file carries 'ftyp' at offset 4. An HTML refusal fails that test,
+      // and uploading one would measure the wrong thing while looking like a successful run.
       const brand = bytes.length >= 12 ? bytes.subarray(4, 8).toString('latin1') : ''
       if (!response.ok || brand !== 'ftyp' || bytes.length < 100_000) {
         emit('[probe]   REJECTED as material: http=' + response.status
@@ -558,7 +438,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
   emit('[probe]   top-level boxes: ' + boxes.join(' '))
   emit('[probe]   saved to ' + clipPath + ' so the exact bytes stay re-inspectable')
 
-  // ---- 0b. technical provenance, when a decoder exists ---------------------
+  // 0b: technical provenance, when a decoder exists.
   const ffmpeg = await findFfmpeg()
   if (ffmpeg === undefined) {
     emit('[probe]   no ffmpeg on this machine - duration/codec not read. The fingerprints above still '
@@ -572,8 +452,8 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
         emit('[probe]   ffmpeg| ' + oneLine(trimmed, 220))
       }
     }
-    // One frame, at the midpoint, written beside the transcript: the evidence
-    // that the described thing really is in the pixels is a PICTURE.
+    // One frame, at the midpoint, written beside the transcript: the evidence that the described thing really is in the
+    // pixels is a PICTURE.
     const framePath = path.join(scratchDir, 'minimax-video-fidelity-frame.jpg')
     const frameRun = await run(ffmpeg, [
       '-hide_banner', '-loglevel', 'error', '-y',
@@ -583,9 +463,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
       + (frameRun.code === 0 ? 'written to ' + framePath : 'not extracted (code=' + frameRun.code + ')'))
   }
 
-  // =========================================================================
-  // STEP 1 - ask the broker for a target
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP 1: get_upload_url =====')
@@ -630,12 +508,8 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
     emit('[probe]   transport failure: ' + oneLine(error instanceof Error ? error.message : String(error), 240))
   }
 
-  // ---- the task_id discipline ---------------------------------------------
-  //
-  // A task_id on THIS route would mean the call was queued as a GENERATION. The
-  // brief forbids generating, and a queued generation is a charge this probe was
-  // never authorised to make, so the run stops here rather than continuing to a
-  // PUT whose object nothing would ever read.
+  // A task_id here means a queued generation, which bills. Abort before the PUT: nothing would ever
+  // read its object.
   if (hasTaskId(granted)) {
     emit('[probe] ABORT: step 1 answered with a task_id. That is a generation task, and this probe must '
       + 'not spend generation quota. No PUT, no understanding call.')
@@ -651,9 +525,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
   emit('[probe] content_type echoed by the broker: ' + JSON.stringify(echoContentType))
   emit('[probe] expires_in: ' + JSON.stringify(granted?.expires_in))
 
-  // =========================================================================
-  // STEP 2 - one real PUT of the real bytes
-  // =========================================================================
+
 
   let readback = 'skipped (no cdn_url)'
   if (putUrl === undefined || cdnUrl === undefined) {
@@ -667,8 +539,8 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
     uploaded = true
     emit('')
     emit('[probe] ===== STEP 2: PUT (the one real write) =====')
-    // The broker echoes the content type it expects; the declared one is the
-    // fallback, which is exactly what uploadLocalVideo() does.
+    // The broker echoes the content type it expects; the declared one is the fallback, which is exactly what
+    // uploadLocalVideo() does.
     const putContentType = echoContentType ?? uploadBody.mime_type
     emit('[probe]   PUT ' + describeUrl(putUrl) + ' content-type=' + JSON.stringify(putContentType)
       + ' bytes=' + clip.length + ' (a real clip, ~' + Math.round(clip.length / 1024) + ' KiB)')
@@ -697,12 +569,8 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
       emit('[probe]   transport failure: ' + oneLine(error instanceof Error ? error.message : String(error), 240))
     }
 
-    // ---- 2b. read the object back over the cdn_url, unauthenticated --------
-    //
-    // Free, and it proves the CDN copy is BYTE-IDENTICAL to the file measured
-    // above. Without it a wrong answer could be explained away as "the upload
-    // mangled the clip", and this probe would have no way to say which side was
-    // at fault.
+    // 2b: an unauthenticated read-back proves the CDN copy is byte-identical to the measured file,
+    // separating an upload fault from a service refusal.
     emit('')
     emit('[probe] ---- 2b. read-back over cdn_url (no auth) ----')
     try {
@@ -726,9 +594,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
     }
   }
 
-  // =========================================================================
-  // STEP 3 - one understanding call over the real clip
-  // =========================================================================
+
 
   let description = ''
   let successValue: unknown
@@ -814,9 +680,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
     }
   }
 
-  // =========================================================================
-  // THE VERDICT - is the description TRUE OF THE CLIP?
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== FIDELITY: does the description match the clip? =====')
@@ -843,9 +707,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
       + 'now measured on REAL footage.')
   }
 
-  // =========================================================================
-  // Summary
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== summary =====')
@@ -862,7 +724,7 @@ test('minimax understand fidelity: a real CC0 clip, uploaded once and described 
     + ' generations=0 (each at most once, nothing retried)')
   emit('[probe] transcript: ' + transcriptPath)
 
-  // Written LAST so a crash mid-run still leaves the lines that already happened;
-  // the doc is rebuilt from this file, never from a copy-paste of a terminal.
+  // Written LAST so a crash mid-run still leaves the lines that already happened; the doc is rebuilt from this file,
+  // never from a copy-paste of a terminal.
   await fs.writeFile(transcriptPath, transcript.join('\n') + '\n', 'utf8')
 }, 300_000)

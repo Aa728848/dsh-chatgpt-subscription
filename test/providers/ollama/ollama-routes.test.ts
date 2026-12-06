@@ -1,26 +1,3 @@
-/**
- * Tests for the '/ollama/api' settings surface.
- *
- * WHAT THIS FILE PROVES, and why each one is here:
- *
- * 1. THE ROUTE NEVER ANSWERS WITH AN EMPTY BODY. This is issue #36. A handler
- *    that rejects gets no envelope at all: DSH's web server catches the rejection
- *    and replies with a bare 400 and no body, and the card's `response.json()`
- *    then throws the browser's own "Failed to execute 'json' on 'Response':
- *    Unexpected end of JSON input" — a sentence naming neither the status nor
- *    the cause. Every test below therefore asserts a PARSEABLE ENVELOPE, not
- *    just a status, and the load-bearing one makes the settings store reject
- *    mid-sync, which is the shape of failure the user hit.
- * 2. A FAILED SYNC SAYS WHICH OF THE FOUR THINGS WENT WRONG. A rejected key, an
- *    upstream refusal, an unreachable host and a non-JSON body each have a
- *    different remedy, so "Could not read the model list from Ollama" was never
- *    enough for a user to act on.
- * 3. THE ENVELOPE MATCHES THE SIBLING LINES: '{ok,value}' / '{ok,error}', 405 for
- *    a wrong method, 404 for an unknown path, 403 for a cross-origin mutation.
- *
- * WHAT THIS FILE DOES NOT PROVE: nothing here reaches Ollama or a browser. The
- * fetch seam is a double and the pool and settings stores are in-memory.
- */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import os from 'node:os'
@@ -46,13 +23,6 @@ interface Captured {
   body: { ok: boolean; value?: Record<string, unknown>; error?: string }
 }
 
-/**
- * A response double that records the raw payload alongside the parsed one.
- *
- * The raw string is the point: the bug in #36 was an answer with NO body, and an
- * assertion against a parsed object would either pass on an empty default or
- * force the double to hide the very fact under test.
- */
 function fakeExchange(): { response: ServerResponse; captured: Captured } {
   const captured: Captured = { status: 0, raw: null, body: { ok: false } }
   const response = {
@@ -214,13 +184,9 @@ describe('Ollama settings routes', () => {
     expect(typeof captured.body.ok).toBe('boolean')
   }
 
-  // -------------------------------------------------------------------------
-  // 1. The route never answers with an empty body (issue #36)
-  // -------------------------------------------------------------------------
 
   it('answers a readable envelope when the catalog write fails, not an empty body', async () => {
-    // The one await on the sync path that used to be unguarded. A settings
-    // directory that cannot be written to is enough to reach it.
+    // A settings directory that cannot be written to is enough to reach it.
     const broken = {
       read: async () => ({
         enabled: true, enabledModelIds: [], catalogModels: [], defaultReasoningEffort: null,
@@ -237,8 +203,6 @@ describe('Ollama settings routes', () => {
 
     const captured = await respond({ endpoint: '/catalog/refresh', method: 'POST', body: {} })
 
-    // Before the fix this rejected out of the handler, DSH's web server answered
-    // a bare 400 with no body, and the card reported a JSON parse error instead.
     expectEnvelope(captured, 500)
     expect(captured.body.error).toContain('EPERM')
   })
@@ -283,8 +247,6 @@ describe('Ollama settings routes', () => {
 
   it('reports a non-JSON reply as such, instead of a bare parse crash', async () => {
     await pool.addAccount(CREDENTIAL, 'primary')
-    // A 200 carrying an HTML interstitial is what a captive portal or a
-    // rewriting proxy produces, and it is the shape that used to throw.
     tags = async () => new Response('<html><body>Sign in</body></html>', {
       status: 200,
       headers: { 'content-type': 'text/html' },
@@ -434,9 +396,8 @@ describe('Ollama settings routes', () => {
   // -------------------------------------------------------------------------
 
   it('lets the user deselect every model, and tells the picker', async () => {
-    // Empty used to mean 'no filter', so clear-all wrote [] and read back as
-    // all-checked — the user could never narrow a long list. An explicit empty
-    // selection must now persist, and the picker must hear the offer changed.
+    // An explicit empty selection must now persist, and the picker must hear the offer
+    // changed.
     const captured = await respond({ endpoint: '/models', method: 'POST', body: { enabledModelIds: [] } })
     expectEnvelope(captured, 200)
     expect(emitted).toContain('llm/adapters-updated')
@@ -496,14 +457,6 @@ describe('Ollama settings routes', () => {
   // 6. The default thinking level reaches the card, and only as a real level
   // -------------------------------------------------------------------------
 
-  /**
-   * Read the stored settings the way the next process would.
-   *
-   * A reply that echoes the request proves nothing: the value has to survive
-   * the write to disk and come back out of a store that never saw the request.
-   * Every assertion about persistence goes through this, never through
-   * `captured.body.value`.
-   */
   async function storedSettings(): Promise<{ defaultReasoningEffort?: unknown; enabled?: unknown }> {
     const onDisk = await fs.readFile(modelSettingsFile, 'utf8')
       .then(text => JSON.parse(text) as Record<string, unknown>)

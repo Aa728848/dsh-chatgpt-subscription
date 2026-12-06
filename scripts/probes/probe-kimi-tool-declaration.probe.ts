@@ -1,21 +1,7 @@
 /**
- * Does a message-level tool declaration keep Kimi's prefix cache?
- *
- * The one thing the public measurements do not answer (pi-provider-kimi-code's
- * caching.md states it explicitly: "system/tools invalidation on the
- * OpenAI-compat endpoint is not yet directly measured"). This probe answers it
- * on this account with four real requests.
- *
- * Method
- *  - A: system + tools[A] + one user turn.            writes the cache
- *  - B: A + two more turns.                            must read A back
- *  - C: A + a message-level tool declaration + turns.  must ALSO read A back
- *  - D: control, same history as B but tools[A,B].     must lose A
- *
- * Run:
- *   npx vitest run --config vitest.probe.config.ts scripts/probe-kimi-tool-declaration.probe.ts
- *
- * Cost: four small requests. Nothing is uploaded and no file is touched.
+ * Does a message-level tool declaration keep Kimi's prefix cache? Four real requests compare
+ * system+tools, message-level tools, and cache reads on this account. No credential or body is
+ * printed. Run: npx vitest run --config vitest.probe.config.ts scripts/probes/probe-kimi-tool-declaration.probe.ts
  */
 import { expect, test } from 'vitest'
 import { ensureAccessToken, kimiIdentityHeaders } from '../../src/host/providers/kimi-code/oauth.ts'

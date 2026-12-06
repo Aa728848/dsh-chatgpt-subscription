@@ -1,6 +1,5 @@
 /**
- * 一次性探针：用真实账号跑一遍 signInOasisQuotaCredential，验证密码换 token 是否真的通了。
- * 只打印结构（长度/字段名/套餐），绝不打印任何 token。
+ * 一次性探针：用真实账号验证密码换 token，只打印结构，不打印任何 token。
  */
 import { test, expect } from 'vitest'
 import { signInOasisQuotaCredential, readStepQuota } from '../../src/host/providers/step-code/client.ts'

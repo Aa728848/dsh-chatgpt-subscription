@@ -54,8 +54,6 @@ describe('opencode-zen catalog codec', () => {
   })
 
   it('keeps a model whose listing names only the Messages shape', () => {
-    // This assertion used to read "leaves out": the line carried the chat shape alone, so a
-    // model that only spoke Messages was advertised nowhere. Both native shapes are carried now.
     const live = parseOpenCodeZenModelEntries([{
       id: 'messages-only', type: 'chat',
       api: { messages: { base_url: 'https://opencode.ai/zen' } },

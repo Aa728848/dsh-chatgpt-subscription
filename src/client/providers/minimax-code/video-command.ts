@@ -28,16 +28,8 @@ export interface SessionRoute {
   readonly model: string
 }
 
-/**
- * 这条会话的模型路由，读不到就是 undefined。
- *
- * 路径与宿主 `submissionState` 一致：投影 → `next` 优先、`lastUsed` 兜底 →
- * provider。**全程可选链**：投影没注册、快照是 undefined、字段缺失，都在这里
- * 变成 undefined，而不是一次异常。
- *
- * @param ctx - 浏览器根上下文（或注入了 `sessions` 的 scope）。
- * @param sessionId - 会话 id。
- * @returns 形如 `{ provider, model }` 的路由，或 undefined。
+/** 这条会话的模型路由，读不到就是 undefined。 路径与宿主 `submissionState` 一致：投影 → `next` 优先、`lastUsed` 兜底 →
+ * provider。**全程可选链**：投影没注册、快照是 undefined、字段缺失，都在这里 变成 undefined，而不是一次异常。
  */
 export function sessionRouteOf(ctx: ClientContext, sessionId: string): SessionRoute | undefined {
   try {
@@ -87,31 +79,16 @@ function inputFacadeOf(ctx: ClientContext, sessionId: string): SessionInputFacad
   }
 }
 
-/**
- * 去掉输入框文字开头那一截命令 token。
- *
- * 从菜单里点命令时，token 由宿主消费，输入框里通常已经干净；但用户也可能是
- * 先把 `/video` 打出来、再从菜单里点一次，此时草稿里还留着那个 token。把
- * `/video` 当成画面描述带进面板显然不对，所以在这里剥掉**开头任意一截**命令
+/** 去掉输入框文字开头那一截命令 token。 从菜单里点命令时，token 由宿主消费，输入框里通常已经干净；但用户也可能是 先把 `/video`
+ * 打出来、再从菜单里点一次，此时草稿里还留着那个 token。把 `/video` 当成画面描述带进面板显然不对，所以在这里剥掉**开头任意一截**命令
  * token——只剥开头，正文里的斜杠是用户自己的内容。
- *
- * @param draft - 输入框里的文字。
- * @returns 去掉前导命令 token 与首尾空白后的文字。
  */
 export function stripLeadingCommandToken(draft: string): string {
   return draft.replace(/^\s*\/[A-Za-z0-9_-]+[ \t]*/, '').trim()
 }
 
-/**
- * 这条会话输入框里**已经有的文字**。
- *
- * 走宿主的 `SessionInput.state`（`ui-conversation/src/client/contract/input.ts`
- * 的 `InputState.draft`）：那是编辑器内容的投影，不是一次发送。读不到就返回空串
- * ——面板会以空描述打开，而不是报错。
- *
- * @param ctx - 浏览器根上下文。
- * @param sessionId - 目标会话。
- * @returns 输入框里的文字。
+/** 这条会话输入框里**已经有的文字**。 走宿主的 `SessionInput.state`（`ui-conversation/src/client/contract/input.ts` 的
+ * `InputState.draft`）：那是编辑器内容的投影，不是一次发送。读不到就返回空串 ——面板会以空描述打开，而不是报错。
  */
 export function composerDraftOf(ctx: ClientContext, sessionId: string): string {
   try {
@@ -124,16 +101,7 @@ export function composerDraftOf(ctx: ClientContext, sessionId: string): string {
   }
 }
 
-/**
- * 把一段文本写进该会话的输入框。
- *
- * 走宿主的 `SessionInput.setDraft`，不是 `prompt`：后者会绕过输入框直接把一条
- * 用户消息发出去，用户就看不见自己填了什么。
- *
- * @param ctx - 浏览器根上下文。
- * @param sessionId - 目标会话。
- * @param text - 要填入的文本。
- * @returns 是否真的填进去了。
+/** 把一段文本写进该会话的输入框。 走宿主的 `SessionInput.setDraft`，不是 `prompt`：后者会绕过输入框直接把一条 用户消息发出去，用户就看不见自己填了什么。
  */
 export function fillComposer(ctx: ClientContext, sessionId: string, text: string): boolean {
   try {
@@ -163,15 +131,8 @@ export function fallbackTranslate(key: MinimaxCodeLocaleKey, params?: Record<str
   return template.replace(/\{(\w+)\}/g, (_match: string, name: string) => String(params[name] ?? ''))
 }
 
-/**
- * 构造 `/video` 的 `CommandContribution`。
- *
- * 注册在插件的 `ctx.inject(['commandUi'], scope => …)` 里，与宿主
+/** 构造 `/video` 的 `CommandContribution`。 注册在插件的 `ctx.inject(['commandUi'], scope => …)` 里，与宿主
  * `ui-message-feedback` 的 `/feedback` 装饰同一种接线方式。
- *
- * @param ctx - 浏览器根上下文。
- * @param options - 打开面板的通道。
- * @returns 一份可直接交给 `commandUi.register` 的贡献。
  */
 export function createVideoCommand(ctx: ClientContext, options: VideoCommandOptions): CommandContribution {
   const t = options.translate ?? fallbackTranslate

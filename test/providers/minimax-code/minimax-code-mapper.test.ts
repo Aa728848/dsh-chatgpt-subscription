@@ -45,9 +45,8 @@ const HAPPY_PATH = [
 
 describe('buildMinimaxRequest', () => {
   it('asks for the event stream the adapter parses', () => {
-    // Measured: without this flag the service answers 200 with a single JSON
-    // message body and the adapter, which reads the body as SSE, reports the
-    // complete answer as a stream that ended before its terminal event.
+    // Measured: without this flag the service answers 200 with a single JSON message body and the adapter, which reads
+    // the body as SSE, reports the complete answer as a stream that ended before its terminal event.
     expect(buildMinimaxRequest(options())).toMatchObject({ stream: true })
   })
 
@@ -60,18 +59,16 @@ describe('buildMinimaxRequest', () => {
 })
 
 describe('prompt cache breakpoints', () => {
-  // Caching on this wire is request-driven: the service creates a cache only
-  // where the request puts a cache_control breakpoint, which is why this route
-  // reported no cache hits before the markers went in.
+  // Caching on this wire is request-driven: the service creates a cache only where the request puts a cache_control
+  // breakpoint, which is why this route reported no cache hits before the markers went in.
   it('marks the system block, the last user block, and the last tool by default', () => {
     const body = buildMinimaxRequest(options({
       system: 'be brief',
       tools: [{ name: 't', description: 'd', parameters: { type: 'object' } }],
     }))
 
-    // A session with tools carries the tool-call preamble rule after the
-    // caller's own prompt: the rule is part of the system text, so it is
-    // cached with the rest of it.
+    // A session with tools carries the tool-call preamble rule after the caller's own prompt: the rule is part of the
+    // system text, so it is cached with the rest of it.
     expect(body.system).toEqual([{
       type: 'text',
       text: 'be brief\n\n' + TOOL_CALL_PREAMBLE_REMINDER,
@@ -145,8 +142,8 @@ describe('minimax stream completeness', () => {
 
   it('rejects a body that never carried an event stream', () => {
     const state = createStreamState()
-    // Exactly what the service returns when the request did not ask to stream:
-    // one JSON message, with no `data:` line anywhere in the body.
+    // Exactly what the service returns when the request did not ask to stream: one JSON message, with no `data:` line
+    // anywhere in the body.
     const body = JSON.stringify({
       id: 'msg_1',
       type: 'message',
@@ -160,12 +157,8 @@ describe('minimax stream completeness', () => {
   })
 
   /**
-   * The wire shapes this line can end on, and what each must be reported as.
-   *
-   * A table rather than one case per shape: the judgement is a single predicate
-   * over the whole response, so what needs pinning is the boundary between a
-   * reply and a turn that produced nothing - including the two shapes that carry
-   * no reasoning at all and so are not "reasoning-only" in any sense.
+   * The wire shapes this line can end on and what each reports. The table pins the boundary
+   * between a reply and an empty turn, including shapes that carry no reasoning at all.
    */
   const TERMINAL_SHAPES: Array<{
     name: string
@@ -265,9 +258,8 @@ describe('minimax stream completeness', () => {
       line({ type: 'message_stop' }),
     ].flatMap((entry) => processMinimaxStreamLine(entry, state))
 
-    // A terminal event really did arrive in every one of these shapes, so the
-    // completeness check must still pass: the verdict below is about the CONTENT,
-    // never about whether the stream was cut short.
+    // A terminal event really did arrive in every one of these shapes, so the completeness check must still pass: the
+    // verdict below is about the CONTENT, never about whether the stream was cut short.
     expect(() => assertStreamComplete(state)).not.toThrow()
 
     const finish = chunks.find((chunk) => chunk.type === 'finish') as
@@ -277,9 +269,8 @@ describe('minimax stream completeness', () => {
   })
 
   it('keeps a max_tokens ceiling out of the empty-answer verdict', () => {
-    // A cap that ran out is already its own turn-end reason upstream, and the
-    // floor added for forced thinking exists precisely so a small cap is not
-    // reported as an answerless turn. This shape must keep meaning max-tokens.
+    // A cap that ran out is already its own turn-end reason upstream, and the floor added for forced thinking exists
+    // precisely so a small cap is not reported as an answerless turn. This shape must keep meaning max-tokens.
     const state = createStreamState()
     const chunks = [
       line({ type: 'message_start', message: { usage: { input_tokens: 12, output_tokens: 0 } } }),
@@ -305,9 +296,8 @@ describe('minimax stream completeness', () => {
   })
 
   it('reads the real usage counters from the terminal message_delta', () => {
-    // Measured on the live endpoint: message_start carries a zero-filled usage
-    // stub; the actual input and cache counters arrive only in message_delta,
-    // with input_tokens already net of the cached portion.
+    // Measured on the live endpoint: message_start carries a zero-filled usage stub; the actual input and cache
+    // counters arrive only in message_delta, with input_tokens already net of the cached portion.
     const state = createStreamState()
     const events = [
       line({ type: 'message_start', message: { usage: { input_tokens: 0, output_tokens: 0 } } }),
@@ -352,18 +342,16 @@ describe('minimax stream completeness', () => {
 })
 
 describe('the request body ceiling belongs to this route, not to Kimi Code', () => {
-  // The reported failure: a real session on this line hit "the serialized body is
-  // 2098045 bytes, above the 2097152-byte ceiling this route enforces" and the
-  // turn died before a request was ever sent. 2,098,045 is only 893 bytes over
-  // 2,097,152 — and 2,097,152 is Kimi Code's documented limit, imported here
-  // because both lines speak an Anthropic dialect. It is Kimi's gateway that
-  // enforces that number, not MiniMax's.
+  // The reported failure: a real session on this line hit "the serialized body is 2098045 bytes, above the
+  // 2097152-byte ceiling this route enforces" and the turn died before a request was ever sent. 2,098,045 is only 893
+  // bytes over 2,097,152 — and 2,097,152 is Kimi Code's documented limit, imported here because both lines speak an
+  // Anthropic dialect.
   const REPORTED_BYTES = 2_098_045
   const KIMI_CEILING = 2_097_152
 
   it('does not refuse a body that only the borrowed Kimi ceiling rejected', () => {
-    // Built the way the adapter builds it, so this is the real request shape and
-    // not a hand-made padding field: a conversation that overshot 2 MB.
+    // Built the way the adapter builds it, so this is the real request shape and not a hand-made padding field: a
+    // conversation that overshot 2 MB.
     const body = buildMinimaxRequest(options({
       messages: Array.from({ length: 40 }, () => ({
         role: 'user',
@@ -373,22 +361,20 @@ describe('the request body ceiling belongs to this route, not to Kimi Code', () 
     const bytes = Buffer.byteLength(JSON.stringify(body), 'utf8')
     expect(bytes).toBeGreaterThan(KIMI_CEILING)
 
-    // The regression: this exact size used to throw.
+    // Regression guard: this exact size must not throw.
     expect(bytes).toBeGreaterThanOrEqual(REPORTED_BYTES - 100_000)
     expect(() => assertRequestBodyFits(body)).not.toThrow()
   })
 
   it('keeps the ceiling far above every conversation a real session produces', () => {
-    // A whole 1M-token context window is roughly 4 MB of text; a session that
-    // reached the old 2 MB limit was long, not broken.
+    // A 1M-token context is roughly 4 MB of text; a 2 MB ceiling would reject a long but valid session.
     expect(DEFAULT_MAX_MESSAGE_BODY_BYTES).toBeGreaterThan(64 * 1024 * 1024 - 1)
     expect(DEFAULT_MAX_MESSAGE_BODY_BYTES).toBeGreaterThan(16 * KIMI_CEILING)
   })
 
   it('still stops a runaway request before the connection is spent', () => {
-    // Raising the ceiling must not remove the bound: a loop that appends a
-    // multi-megabyte tool result every iteration is still refused, and the
-    // message still names a remedy instead of reporting a bare number.
+    // Raising the ceiling must not remove the bound: a loop that appends a multi-megabyte tool result every iteration
+    // is still refused, and the message still names a remedy instead of reporting a bare number.
     const runaway = { model: 'MiniMax-M3', messages: [{ role: 'user', content: 'x'.repeat(70 * 1024 * 1024) }] }
     expect(() => assertRequestBodyFits(runaway)).toThrow(/compact/i)
     try {
@@ -426,12 +412,10 @@ describe('maxMessageBodyBytes', () => {
 })
 
 describe('the image budget belongs to this route, not to Kimi Code', () => {
-  // The same borrowed-constant mistake, one layer down and worse: Kimi's image
-  // budget is 1,500,000 because it has to fit inside Kimi's own 2 MB request
-  // limit. MiniMax's model table allows a 10 MB RAW image (~13.3 MB base64), so
-  // a single ordinary screenshot was ~9x over budget and got replaced by a
-  // placeholder — silently, with no error and nothing saying the model never
-  // saw the picture.
+  // The same borrowed-constant mistake, one layer down and worse: Kimi's image budget is 1,500,000 because it has to
+  // fit inside Kimi's own 2 MB request limit. MiniMax's model table allows a 10 MB RAW image (~13.3 MB base64), so a
+  // single ordinary screenshot was ~9x over budget and got replaced by a placeholder — silently, with no error and
+  // nothing saying the model never saw the picture.
   const TEN_MB_RAW = 10 * 1024 * 1024
   const TEN_MB_BASE64 = Math.ceil(TEN_MB_RAW / 3) * 4
   const KIMI_IMAGE_BUDGET = 1_500_000
@@ -452,7 +436,7 @@ describe('the image budget belongs to this route, not to Kimi Code', () => {
   })
 
   it('would have dropped that same image under the borrowed Kimi budget', () => {
-    // Proves the previous behaviour was the bug, not the guard.
+    // Guards the boundary: the guard is what must reject this shape.
     const bounded = offloadOldestRequestImages(withImage(TEN_MB_RAW), KIMI_IMAGE_BUDGET)
     const blocks = bounded.messages.flatMap((message) => message.content as unknown[])
     expect(blocks.some((block) => (block as { type?: string }).type === 'image')).toBe(false)
@@ -495,13 +479,10 @@ describe('the image budget belongs to this route, not to Kimi Code', () => {
 })
 
 describe('streamed tool arguments are repaired before the guard sees them', () => {
-  // The model writes tool arguments in shapes the schema does not accept: a
-  // number as a string, an `edits` array as a JSON string, an array wrapped in
-  // `{"item": [...]}`. DSH's tool guard then refuses the call over a shape the
-  // model had no way to know was wrong - and on DSH 0.2.x the guard runs AFTER
-  // `execution.arguments` has been deep-frozen, so the repair cannot happen
-  // there. It happens here instead, at the end of the stream, where the whole
-  // argument string is finally known.
+  // The model writes tool arguments in shapes the schema does not accept: a number as a string, an `edits` array as a
+  // JSON string, an array wrapped in `{"item": [...]}`. DSH's tool guard then refuses the call over a shape the model
+  // had no way to know was wrong - and on DSH 0.2.x the guard runs AFTER `execution.arguments` has been deep-frozen,
+  // so the repair cannot happen there.
   function streamedToolArguments(
     rawArguments: string,
     options?: {
@@ -530,8 +511,8 @@ describe('streamed tool arguments are repaired before the guard sees them', () =
   }
 
   it('turns numbers the model wrote as strings back into numbers', () => {
-    // `offset` and `limit` are numbers in this host's tool surface, so the
-    // strings fail the schema check while being losslessly convertible.
+    // `offset` and `limit` are numbers in this host's tool surface, so the strings fail the schema check while being
+    // losslessly convertible.
     expect(streamedToolArguments('{"offset":"10","limit":"25"}')).toBe('{"offset":10,"limit":25}')
   })
 
@@ -553,14 +534,13 @@ describe('streamed tool arguments are repaired before the guard sees them', () =
   })
 
   it('repairs the call that never got a content_block_stop', () => {
-    // The other finalization path: the stream ends with the tool call still
-    // open, and the arguments are repaired when the stream is closed.
+    // The other finalization path: the stream ends with the tool call still open, and the arguments are repaired when
+    // the stream is closed.
     expect(streamedToolArguments('{"limit":"25"}', { stop: false })).toBe('{"limit":25}')
   })
 
   it('leaves arguments that are already right byte-for-byte alone', () => {
-    // The formatting is the model's own: a repair that changes nothing must
-    // not rewrite the string.
+    // The formatting is the model's own: a repair that changes nothing must not rewrite the string.
     const valid = '{"file_path":"README.md","limit":25}'
     expect(streamedToolArguments(valid)).toBe(valid)
   })

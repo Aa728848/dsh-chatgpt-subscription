@@ -1,20 +1,7 @@
 /**
- * Transport-level idle activity (issue #52).
- *
- * The idle watchdog used to be reset only by a parsed StreamChunk, so an
- * upstream that kept the connection alive with heartbeats - ": ping",
- * ": keep-alive", status frames a mapper discards - was judged silent and the
- * turn died with TIMEOUT even though bytes were still arriving. The judgement
- * belongs to the transport, not to the presentation layer.
- *
- * Each line therefore reports every transport event into the watchdog, and each
- * test below is the same experiment on one line: a body that sends comment-only
- * frames for far longer than one idle window and never produces a consumer-visible
- * chunk. With the fix the turn completes; without it, TIMEOUT.
- *
- * The clock is faked rather than shortened through a seam the adapters do not
- * have, and the watchdog itself is NOT mocked - the whole point is to observe the
- * real one declining to fire.
+ * Transport heartbeats count as activity: comment-only SSE frames must keep a
+ * stream alive without producing a consumer-visible chunk. The clock is faked
+ * and the real watchdog is used.
  */
 
 import os from 'node:os'
@@ -59,12 +46,11 @@ function controllableBody(): ControllableBody {
     get pulls() { return pulls },
     stream: new ReadableStream<Uint8Array>({
       start(c) { controller = c },
-      // Fires once per drained read, which is the only observation the test can
-      // make about a frame that deliberately produces no chunk.
+      // One observation per drained read: the only signal a frame that deliberately
+      // produces no chunk can give.
       pull() { pulls++ },
     }),
-    // A terminal event completes the stream, after which the adapter closes the
-    // body on its own way out; writing past that point is expected here and says
+    // A terminal event closes the stream; writing past it is expected and says
     // nothing about the assertions below.
     send(text) { try { controller!.enqueue(encoder.encode(text)) } catch { /* already finished */ } },
     end() { try { controller!.close() } catch { /* already finished */ } },
@@ -79,11 +65,8 @@ function fetchReturning(body: ControllableBody): typeof fetch {
 }
 
 /**
- * Keep the connection busy for ROUNDS idle windows without producing one chunk.
- *
- * Each round is one comment-only SSE frame - the shape a real keep-alive takes -
- * followed by a slice of fake time. Nothing here is a chunk, so a watchdog that
- * only counts parsed output never sees a reason to stay patient.
+ * Keep the connection busy for ROUNDS idle windows with comment-only frames,
+ * producing no chunk for a watchdog that counts parsed output.
  */
 async function pumpHeartbeats(body: ControllableBody, tail: string): Promise<void> {
   for (let round = 0; round < ROUNDS; round++) {
@@ -101,7 +84,6 @@ async function pumpHeartbeats(body: ControllableBody, tail: string): Promise<voi
   await vi.advanceTimersByTimeAsync(STEP_MS)
 }
 
-/** Let a genuinely silent connection run past the route's applicable window. */
 async function pumpSilence(body: ControllableBody, budgetMs = IDLE_TIMEOUT_MS): Promise<void> {
   await flushRealIo()
   await vi.advanceTimersByTimeAsync(budgetMs + 1_000)
@@ -111,10 +93,8 @@ async function pumpSilence(body: ControllableBody, budgetMs = IDLE_TIMEOUT_MS): 
 }
 
 /**
- * Await a stream that is expected to fail, with the handler attached NOW.
- *
- * The rejection lands during the fake-clock pump, long before the assertion
- * line runs; attaching later leaves vitest an unhandled rejection to report.
+ * Attach the rejection handler before pumping the fake clock; attaching later
+ * leaves vitest an unhandled rejection to report.
  */
 async function failureOf(run: Promise<void>): Promise<unknown> {
   const settled = run.then(() => undefined, (error: unknown) => error)
@@ -142,13 +122,8 @@ function codeOf(error: unknown): string | undefined {
 const temporaryDirs: string[] = []
 
 /**
- * Real event-loop turns, so adapter work that is NOT a timer (file reads, catalog
- * loads) can finish without spending a millisecond of the faked clock.
- *
- * `advanceTimersByTimeAsync` alone only yields microtasks, so a request whose
- * credential lives on disk would still be mid-setup when the fake idle window
- * runs out - an artefact of the harness that has nothing to do with the stream
- * under test. The natives are captured BEFORE the fake clock is installed.
+ * Real event-loop turns let non-timer adapter work finish without advancing the
+ * fake clock. `advanceTimersByTimeAsync` alone only yields microtasks.
  */
 const realSetImmediate = globalThis.setImmediate
 async function flushRealIo(turns = 20): Promise<void> {
@@ -158,19 +133,13 @@ async function flushRealIo(turns = 20): Promise<void> {
 }
 
 /**
- * Wait until the adapter has taken everything the test wrote, without moving the
- * fake clock.
- *
- * The loop is unbounded on purpose and the clock does not advance inside it: a
- * heartbeat that has not been READ yet has not pulsed yet, and letting idle time
- * run on regardless would let the watchdog fire for a reason that belongs to the
- * harness rather than to the line under test.
+ * Wait until the adapter has read everything written, without moving the fake
+ * clock; idle time must not run while a heartbeat is still unread.
  */
 async function awaitDrain(body: ControllableBody, previousPulls: number): Promise<void> {
   for (let turn = 0; turn < 5_000 && body.pulls <= previousPulls; turn++) {
     await new Promise<void>((resolve) => { realSetImmediate(resolve) })
   }
-  // The parse and the pulse happen in the microtasks that follow the read.
   await flushRealIo(5)
 }
 
@@ -188,12 +157,9 @@ async function scratchDir(): Promise<string> {
   return dir
 }
 
-// ---------------------------------------------------------------------------
-// Claude
-// ---------------------------------------------------------------------------
 
-// Mirrored like IDLE_TIMEOUT_MS: Claude's first-output window is deliberately
-// longer than its in-stream idle window, and this case has no first output.
+// Claude's first-output window is longer than its in-stream idle window; this case
+// has no first output.
 const CLAUDE_FIRST_OUTPUT_TIMEOUT_MS = 360_000
 
 const CLAUDE_TAIL = [
@@ -266,9 +232,6 @@ describe('claude transport activity keeps the stream alive', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Command Code
-// ---------------------------------------------------------------------------
 
 const COMMAND_CODE_TAIL = [
   'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}',
@@ -321,9 +284,6 @@ describe('command-code transport activity keeps the stream alive', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Ollama
-// ---------------------------------------------------------------------------
 
 const OLLAMA_TAIL = [
   'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}',

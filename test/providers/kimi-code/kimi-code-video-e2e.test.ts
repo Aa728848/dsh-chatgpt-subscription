@@ -1,20 +1,8 @@
 /**
- * Tests for the video path from a stored file to the serialized request.
- *
- * SCOPE, stated honestly: this is NOT an end-to-end test of the DSH service.
- * It covers the request-mapping stage — stored bytes resolved, then serialized
- * into a `video_url` part — plus the installed runtime's own content helpers
- * (the image predicate every request passes through, and the token estimator
- * that prices the message).
- *
- * What stays unverified is the DSH loop around a video block: session
- * persistence, compaction, and transcript rendering. Those consume
- * `Message.content` and this block type is not theirs. The installed
- * `@deepseek-ai/dsh-llm` (0.1.1-rc.2 — note the checkout in this workspace is
- * 0.1.5-rc.1, so it is NOT what runs here) projects images only and has no file
- * projection at all, which is what the assertions below pin. Confirming the
- * loop itself needs an on-install check: attach a video, end the session,
- * resume it, and verify the model still receives the clip.
+ * Request-mapping coverage for stored video files: bytes resolved, serialized
+ * as `video_url`, and the installed runtime's content helpers. The surrounding
+ * DSH session loop (persistence, compaction, transcript rendering) is not
+ * covered here.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

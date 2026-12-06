@@ -30,13 +30,8 @@ async function mountSwitcher() {
   })
   await providers.await()
   /**
-   * Settle the restart a selection triggered.
-   *
-   * The loader runs an entry restart behind its `internal/update` waterfall and
-   * `Entry.update()` does not await it, so `select()` resolves while the `web`
-   * service is disposed and the injected providers come back a tick later. This
-   * is the same wait `SearchProviderSwitcher` performs before it applies a
-   * selection, and it leaves every assertion below reading a live runtime.
+   * Wait for the entry restart a selection triggers. `Entry.update()` does not
+   * await its restart, so assertions must read a live runtime.
    */
   const settled = async (): Promise<void> => {
     await ctx.loader.resolve('web').fiber?.await()
@@ -45,13 +40,14 @@ async function mountSwitcher() {
 }
 
 describe('SearchProviderSwitcher', () => {
-  // The switcher mirrors cordis's FiberState numbers as local constants (a const
+  // The switcher mirrors cordis's FiberState numbers; read the real ones here so a
+  // renumbering cannot make the restart wait poll the wrong states.
   // enum inlines to the same literals). If cordis ever renumbers, the mirrored
   // values silently become wrong and the restart wait starts polling for the
   // wrong states - so read the real ones here.
   it('mirrors the real cordis fiber state numbers', () => {
     const { FiberState } = require('@deepseek-ai/cordis') as { FiberState?: Record<string, number> }
-    if (FiberState === undefined) return // const enum: erased at runtime by design
+    if (FiberState === undefined) return
     expect(FiberState.ACTIVE).toBe(2)
     expect(FiberState.LOADING).toBe(1)
     expect(FiberState.UNLOADING).toBe(5)
@@ -72,38 +68,22 @@ describe('SearchProviderSwitcher', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
-  // Issue 22: the desktop app reported "3 entries did not activate ... fiber
-  // state 5". State 5 is UNLOADING, not FAILED, so those web entries were never
-  // broken - they were observed mid-restart. This plugin restarts the `web` entry
-  // to point it at its own providers, and the restart must be finished before
-  // anything reads `ctx.web`.
-  //
-  // The hazard is that `Fiber.update()` returns void (cordis 4.x), so awaiting it
-  // waits for nothing; the only thing that can make `select()` honest is an
-  // explicit wait for the entry to come back ACTIVE. Whether a bare
-  // `fiber.await()` happens to catch that depends on how far the restart has
-  // progressed by the time it is called - it is timing, not a guarantee, which is
-  // why the wait cannot be left to chance. The sequence asserted below
-  // ([5, 1, 2] = UNLOADING, LOADING, ACTIVE) is the restart this must survive.
+  // `select()` may resolve while the restarted entry is UNLOADING (state 5), not
+  // FAILED. It must wait until that entry is ACTIVE again.
   it('resolves only after the restarted entry is active again, never mid-restart', async () => {
     const { ctx, switcher } = await mountSwitcher()
     try {
-      // Exercise the configured-but-stale path: the entry is already CONFIGURED
-      // for Codex while its running fiber still serves the old providers, so the
-      // switcher repairs it through `Fiber.update()` - the void-returning call
-      // whose restart this test's wait has to cover.
+// Configured for Codex while the running fiber still serves stale providers is
+// the shape that takes the `Fiber.update()` branch.
       const entry = ctx.loader.resolve('web')
       entry.options.config = { searchProvider: CODEX_SEARCH_PROVIDER_ID, fetchProvider: CODEX_FETCH_PROVIDER_ID }
-      // ...and the RUNNING fiber still holds the old providers. Configured-but-stale
-      // is the exact shape that takes the `Fiber.update()` branch; config alone
-      // reads as already-applied and returns before touching anything, which is why
-      // setting only `options.config` never reaches the bug.
+      // Setting only `options.config` already reads as applied, so it never reaches the
+      // restart bug; the running fiber must be changed too.
       const running = entry.fiber as unknown as { config?: Record<string, unknown> }
       running.config = { searchProvider: 'deepseek-official', fetchProvider: 'http' }
 
-      // Cordis 4.0.6 routes restart() through the fiber retained by its context,
-      // so an own-property accessor no longer observes the transition. The public
-      // status event reports the actual lifecycle owner on every generation.
+      // Cordis 4.0.6 routes restart through the fiber retained by its context; observe
+      // the public status event rather than an own-property accessor.
       const seen: number[] = []
       const fiber = ctx.loader.resolve('web').fiber
       if (fiber === undefined) throw new Error('web entry has no fiber to observe')
@@ -116,20 +96,15 @@ describe('SearchProviderSwitcher', () => {
         off()
       }
 
-      // The moment select() resolves, the entry must already be live. Before the
-      // fix this read 5 (UNLOADING), and the caller went on to configure a service
-      // that was not there - which the desktop app surfaced as 3 web entries
-      // failing to activate.
+      // When `select()` resolves, the entry must already be live and its service usable.
       expect(
         fiber.state,
         'select() resolved while the web entry was not active; a caller reading ctx.web'
           + ' here sees no service. State 5 is UNLOADING: the entry is mid-restart, which is'
           + ' what the desktop app reported in issue 22.',
       ).toBe(2)
-      // And the service is really usable at that instant, with no second wait.
       expect((await ctx.web.search({ query: 'example' })).sources[0].title).toBe(CODEX_SEARCH_PROVIDER_ID)
-      // The entry genuinely went through a restart rather than never moving: if it
-      // never left ACTIVE, the wait above would be asserting nothing.
+      // The entry genuinely restarted; otherwise the wait above asserted nothing.
       expect(seen).toContain(5)
     } finally { await ctx.fiber.dispose() }
   })
@@ -172,7 +147,6 @@ describe('SearchProviderSwitcher', () => {
       expect((await ctx.web.fetch({ url: 'https://example.com' })).body.content).toBe(CODEX_FETCH_PROVIDER_ID)
       expect((await ctx.web.search({ query: 'example' })).sources[0].title).toBe('deepseek-official')
 
-      // Losing the proxy returns the tool to the built-in provider without disturbing search.
       await switcher.select('dsh', { pluginFetch: false })
       await settled()
       expect((await ctx.web.fetch({ url: 'https://example.com' })).body.content).toBe('http')
@@ -182,19 +156,14 @@ describe('SearchProviderSwitcher', () => {
     }
   })
 
-  // The selection lives in the loader entry's config, and a later composition of
-  // that entry can discard it. Nothing then fires an event, so the switcher's
-  // last verdict keeps reading `applied` while the entry serves DSH's own
-  // providers — the state this machine was found in, where every `web_fetch` hit
-  // the built-in provider's resolve-and-pin check. Re-running the selection has
-  // to be all it takes to put the write back.
+  // A later composition can discard the entry config without firing an event.
+  // Re-running the selection must restore the provider overrides.
   it('re-applies a selection whose entry config a later composition rewrote', async () => {
     const { ctx, switcher, settled } = await mountSwitcher()
     try {
       await switcher.select('codex')
       await settled()
       const entry = ctx.loader.resolve('web')
-      // What a recomposition of the profile leaves behind: the shipped defaults.
       entry.options.config = { searchProvider: 'deepseek-official', fetchProvider: 'http' }
       await switcher.select('codex')
       await settled()

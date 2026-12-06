@@ -1,15 +1,13 @@
-/** Shared retry/rotation decision shape; provider wording stays provider-owned. */
 export interface ProviderFailureClassification {
   readonly code: string
   readonly message: string
   readonly retryable: boolean
-  /** Whether another account may serve the same request. */
   readonly accountScoped: boolean
   /** A shared upstream condition must not cool or rotate an account. */
   readonly upstreamOverload?: boolean
 }
 
-/** Clamp a measured reset delay without parking an account forever or reopening at once. */
+/** Clamp a measured reset delay so an account is neither parked forever nor reopened at once. */
 export function cooldownFromReset(input: {
   readonly resetAtMs?: number | null
   readonly now?: number

@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 /**
- * Where a switch the user made wins against a status answer already in flight.
- *
- * The card polls /status on a timer and on tab focus, and every account action
- * answers with its own status document. A read issued BEFORE the switch can land
- * AFTER it, and applying that older document puts the previous account back on
- * screen — which reads as the pool having switched on its own. This pins the
- * guard: an older answer is discarded, a newer one still applies.
+ * Where a switch the user made wins against a status answer already in flight. The card polls /status
+ * on a timer and on tab focus, and every account action answers with its own status document. A read
+ * issued BEFORE the switch can land AFTER it, and applying that older document puts the previous
+ * account back on screen — which reads as the pool having switched on its own.
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

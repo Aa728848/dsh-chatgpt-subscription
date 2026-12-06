@@ -138,7 +138,6 @@ function createFakeAgent(options: {
 
 describe('开源模型精准识别与隔离矩阵', () => {
   it('按物理架构准确归类全部主力开源模型，跨线路生效', () => {
-    // Kimi K3 与 K3.1 精准分家族（短别名仅在 kimi-code 线路匹配）
     expect(matchOpenModelProfile('k3', 'kimi-code')?.family).toBe('kimi-k3')
     expect(matchOpenModelProfile('k3-256k', 'kimi-code')?.family).toBe('kimi-k3')
     expect(matchOpenModelProfile('kimi-for-coding', 'kimi-code')?.family).toBe('kimi-k28')
@@ -148,7 +147,6 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('moonshotai/Kimi-K3.1-Pro', 'command-code')?.family).toBe('kimi-k31')
     expect(matchOpenModelProfile('kimi-k3-1', 'workbuddy-subscription')?.family).toBe('kimi-k31')
 
-    // GLM-5.4（Loop Transformer 独立画像）与 GLM-5.x 精准分家族
     expect(matchOpenModelProfile('GLM-5.4', 'glm-coding-plan')?.family).toBe('glm-54')
     expect(matchOpenModelProfile('glm-5.4[1m]', 'glm-coding-plan')?.family).toBe('glm-54')
     expect(matchOpenModelProfile('zai-org/GLM-5.4', 'command-code')?.family).toBe('glm-54')
@@ -159,14 +157,12 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('GLM-5-Turbo', 'glm-coding-plan')?.family).toBe('glm-5')
     expect(matchOpenModelProfile('GLM-4.7', 'workbuddy-subscription')?.family).toBe('glm-4')
 
-    // DeepSeek-V4 Pro / V4 Flash（非 V4.1 Flash）
     expect(matchOpenModelProfile('deepseek/deepseek-v4-pro', 'command-code')?.family).toBe('deepseek-v4')
     expect(matchOpenModelProfile('deepseek-v4-pro-0813', 'deepseek')?.family).toBe('deepseek-v4')
     expect(matchOpenModelProfile('deepseek-v4-flash-0731', 'qianwen-token-plan')?.family).toBe('deepseek-v4')
     expect(matchOpenModelProfile('deepseek-v3.1', 'ollama')?.family).toBe('deepseek-v3')
     expect(matchOpenModelProfile('deepseek-v3.2', 'workbuddy-subscription')?.family).toBe('deepseek-v32')
 
-    // MiniMax M3 / M3.1 / M4 / M2.7
     expect(matchOpenModelProfile('MiniMax-M3', 'minimax-code')?.family).toBe('minimax-m3')
     expect(matchOpenModelProfile('minimax/minimax-m3.1-flash:free', 'command-code')?.family).toBe('minimax-m3')
     expect(matchOpenModelProfile('MiniMax-M4', 'minimax-code')?.family).toBe('minimax-m4')
@@ -178,22 +174,18 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('minimax-m4', 'opendesign')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('minimax-m4', 'opencode-go')?.family).toBe('minimax-m4')
     expect(matchOpenModelProfile('MiniMax-M2.7', 'workbuddy-subscription')?.family).toBe('minimax-m2')
-    // 尚未发布的点版本不预判为已支持，等 M4.1 真实发布后再单独接入。
     expect(matchOpenModelProfile('MiniMax-M4.1', 'minimax-code')).toBeUndefined()
 
-    // Qwen 3/3.6/3.8/4 / QwQ
     expect(matchOpenModelProfile('qwen4-max', 'qianwen-token-plan')?.family).toBe('qwen-open')
     expect(matchOpenModelProfile('Qwen/Qwen3.8-27B', 'command-code')?.family).toBe('qwen-open')
     expect(matchOpenModelProfile('qwen3:32b', 'ollama')?.family).toBe('qwen-dense')
     expect(matchOpenModelProfile('qwq:32b', 'ollama')?.family).toBe('qwen-dense')
 
-    // Step 3.5 / 3.7 / 5 与 step-code 运行时发现模型
     expect(matchOpenModelProfile('stepfun/Step-5-Preview', 'command-code')?.family).toBe('step-5')
     expect(matchOpenModelProfile('step-5', 'step-code')?.family).toBe('step-5')
     expect(matchOpenModelProfile('stepfun/Step-3.7-Flash', 'command-code')?.family).toBe('step-3')
     expect(matchOpenModelProfile('step-next-custom', 'step-code')).toBeUndefined()
 
-    // MiMo / Ling / Hy4 / LongCat / Ollama 本地推理
     expect(matchOpenModelProfile('xiaomi/mimo-v2.6-pro', 'command-code')?.family).toBe('mimo-open')
     expect(matchOpenModelProfile('inclusionai/ling-3.1-flash-1019', 'command-code')?.family).toBe('ling-open')
     expect(matchOpenModelProfile('tencent/hy4-preview', 'command-code')?.family).toBe('hunyuan-hy4')
@@ -226,12 +218,10 @@ describe('开源模型精准识别与隔离矩阵', () => {
   })
 
   it('绝不重叠 DeepSeek V4.1 Flash，且 100% 放行全部闭源模型', () => {
-    // DeepSeek V4.1 Flash 由专属模块处理，绝不双重命中
     expect(matchOpenModelProfile('deepseek-v4.1-flash', 'opendesign')).toBeUndefined()
     expect(matchOpenModelProfile('deepseek/deepseek-v4.1-flash-1017', 'command-code')).toBeUndefined()
     expect(matchOpenModelProfile('deepseek-flash', 'deepseek-official')).toBeUndefined()
 
-    // 闭源模型一律放行
     for (const closed of [
       ['claude-opus-5-5', 'claude'],
       ['claude-sonnet-5-5', 'command-code'],
@@ -240,7 +230,6 @@ describe('开源模型精准识别与隔离矩阵', () => {
       ['o3', 'opendesign'],
       ['google/gemini-4-argon', 'antigravity-acp'],
       ['xai/grok-4.7', 'command-code'],
-      // 短别名 `k3` 仅在 kimi-code 线路有效，不误伤非 Kimi 线路的同名占位符
       ['k3', 'claude'],
     ] as const) {
       expect(matchOpenModelProfile(closed[0], closed[1])).toBeUndefined()
@@ -297,7 +286,6 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(String(kimi1.sections[2]?.text)).toContain('hardcoding expected outputs')
     expect(String(kimi1.sections[2]?.text)).toContain('suspected prompt injection')
 
-    // 普通 Kimi K3：保留公共纪律，但不混入 K3.1 Pro 专属条款
     const k3OnlyAgent = createFakeAgent({ provider: 'kimi-code', model: 'k3' })
     const k3Only = await host.runWaterfall('system-prompt/assemble', [{}, { scope: k3OnlyAgent }], () => ({
       sections: [{ name: 'persona', text: 'P' }],
@@ -307,7 +295,6 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(String(k3Only.sections[1]?.text)).toContain('plain valid JavaScript')
     expect(String(k3Only.sections[1]?.text)).not.toContain('hardcoding expected outputs')
 
-    // GLM-5.4：专属 Loop Transformer / 防 marathon thinking 纪律段，与 GLM-5.3 独立隔离
     const glm54Agent = createFakeAgent({ provider: 'glm-coding-plan', model: 'GLM-5.4' })
     const glm54 = await host.runWaterfall('system-prompt/assemble', [{}, { scope: glm54Agent }], () => ({
       sections: [{ name: 'persona', text: 'P' }],
@@ -317,7 +304,6 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(String(glm54.sections[1]?.text)).toContain('GLM-5.4 Execution Guidance')
     expect(String(glm54.sections[1]?.text)).toContain('prolonged self-correction loops')
 
-    // MiniMax-M4：注入 M4 自己的纪律段，不冒充 M3。
     const m4Agent = createFakeAgent({ provider: 'minimax-code', model: 'MiniMax-M4' })
     const m4 = await host.runWaterfall('system-prompt/assemble', [{}, { scope: m4Agent }], () => ({
       sections: [{ name: 'persona', text: 'P' }],
@@ -327,7 +313,6 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(String(m4.sections[1]?.text)).toContain('MiniMax M4 Execution Guidance')
     expect(String(m4.sections[1]?.text)).not.toContain('MiniMax M3 Execution Guidance')
 
-    // DeepSeek-V4 Pro：有轻量执行纪律，但没有 V4.1-Flash 的强输出排版段
     const v4ProAgent = createFakeAgent({ provider: 'deepseek', model: 'deepseek-v4-pro' })
     const v4Pro = await host.runWaterfall('system-prompt/assemble', [{}, { scope: v4ProAgent }], () => ({
       sections: [{ name: 'persona', text: 'P' }],
@@ -336,7 +321,6 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
     expect(String(v4Pro.sections[1]?.text)).toContain('DeepSeek V4 Execution Guidance')
     expect(String(v4Pro.sections[1]?.text)).not.toContain('Readable final responses')
 
-    // 闭源模型与 V4.1 Flash 原引用透传
     const baseline = { sections: [{ name: 'persona', text: 'P' }] }
     const claudeAgent = createFakeAgent({ provider: 'claude', model: 'claude-opus-5-5' })
     const claudeRes = await host.runWaterfall('system-prompt/assemble', [{}, { scope: claudeAgent }], () => baseline)
@@ -359,7 +343,6 @@ describe('实验状态锚（生产默认关闭）', () => {
       estimateContextTokens: () => currentTokens,
     })
 
-    // 1) MiMo SWA-128：8 步触发周期锚点
     const mimoAgent = createFakeAgent({ provider: 'command-code', model: 'xiaomi/mimo-v2.6-pro', sessionId: 'mimo-1' })
     await host.runWaterfall(
       'agent/pre-step',
@@ -392,7 +375,6 @@ describe('实验状态锚（生产默认关闭）', () => {
     expect(anchorText).toContain('GOAL: Fix parser edge case in auth.ts')
     expect(anchorText).toContain('FILES: src/auth.ts')
 
-    // 2) GLM-5：79K 低于首道水位不打断，跨越 80K 后精准触发水位锚点
     const glmAgent = createFakeAgent({ provider: 'opendesign', model: 'glm-5', sessionId: 'glm-1' })
     await host.runWaterfall(
       'agent/pre-step',
@@ -478,7 +460,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
       estimateContextTokens: () => 220_000,
     })
 
-    // 编辑型任务：前 5 次不提醒，第 6 次不同文件的只读调用触发温和提醒，第 7 次不再重复
     const editAgent = createFakeAgent({
       provider: 'command-code',
       model: 'moonshotai/Kimi-K3.1-Pro',
@@ -502,7 +483,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
     expect(sixth.additionalContexts?.[0]?.source?.kind).toBe(OPEN_MODEL_GUARD_NOTICE_SOURCE_KIND)
     expect(sixth.additionalContexts?.[0]?.content?.[0]?.text).toContain('6 consecutive read-only')
 
-    // 导航/调研型任务不误触只读空转提醒
     const navAgent = createFakeAgent({
       provider: 'kimi-code',
       model: 'k3.1-pro',
@@ -518,7 +498,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
       expect(res.additionalContexts).toBeUndefined()
     }
 
-    // ReadOnlySpinTracker 写操作归零与协调工具豁免
     const tracker = createReadOnlySpinTracker()
     expect(tracker.observe('read')).toBe(1)
     expect(tracker.observe('progress_update')).toBe(1)
@@ -547,7 +526,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
     expect(chunks[0]?.text).toBe('Done ok [0m')
     expect(chunks[1]?.block?.text).toBe('Done ok')
 
-    // Claude 流原样透传
     const claudeChunks: Array<{ type: string; text?: string }> = []
     const claudeStream = host.runStreamWaterfall(
       { provider: 'claude', model: 'claude-opus-5-5', sessionId: 's2' },
@@ -574,7 +552,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
     ) as { content?: Array<{ text?: string }> }
     expect(tagged.content?.[0]?.text).toMatch(/^\[OBS \| tool=read \| target=src\/foo\.ts \| status=ok\]\n/)
 
-    // decision.value 存在时不改写
     const structured = { kind: 'accept', value: { lines: [1, 2] } }
     const untouched = await host.runWaterfall(
       'tools/post-execute',
@@ -583,7 +560,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
     )
     expect(untouched).toBe(structured)
 
-    // 官方 DeepSeek-V4 Pro 触发 A-B-A-B 交替循环提醒
     const v4Agent = createFakeAgent({ provider: 'deepseek', model: 'deepseek-v4-pro', sessionId: 'v4-abab' })
     const calls = [
       ['grep', { pattern: 'foo' }],
@@ -609,7 +585,6 @@ describe('Kimi K3/K3.1 专属防线（只读空转、ESC ANSI 清洗、入库前
     expect(ababGuard.observe({ toolName: 'a', arguments: { x: 1 } })).toBeUndefined()
     expect(ababGuard.observe({ toolName: 'b', arguments: { x: 2 } })?.kind).toBe('abab_action_cycle')
 
-    // DSH 0.2.3-alpha.3 todo-reminder（form: 'snapshot'）不应重置 A-B-A-B 计数器
     const v4SnapAgent = createFakeAgent({ provider: 'deepseek', model: 'deepseek-v4-pro', sessionId: 'v4-abab-snap' })
     for (const [name, args] of calls.slice(0, 2)) {
       await host.runWaterfall(
@@ -648,7 +623,6 @@ describe('前缀缓存三件套（glm-coding-plan / step-code / ollama + 跨线�
       requestHeader: () => ({ config: { provider, model } }),
     })
 
-    // 跨线路开源模型跳过修剪
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'moonshotai/Kimi-K3.1-Pro'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'zai-org/GLM-5.3'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('workbuddy-subscription', 'minimax-m3.1-flash'))).toBe(true)
@@ -658,11 +632,9 @@ describe('前缀缓存三件套（glm-coding-plan / step-code / ollama + 跨线�
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'inclusionai/ling-3.1-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('deepseek', 'deepseek-v4-pro'))).toBe(true)
 
-    // 聚合线路上的闭源模型不跳过
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'claude-opus-5-5'))).toBe(false)
     expect(shouldSkipPruningForSession(sessionOf('command-code', 'gpt-6-astra'))).toBe(false)
 
-    // PTC SDK 与 Timeline 冻结：glm-coding-plan / step-code / 跨线路 K3.1 冻结，command-code/gpt-6 不冻结
     const host = createFakeHost()
     const ptcGuard = installPtcSdkCacheGuard(host.ctx)
     const timelineGuard = installTimelineCacheGuard(host.ctx)
@@ -760,7 +732,6 @@ describe('GLM Anthropic 兼容面安全签名思考回放（Provenance-Verified 
     const finish = emitted.find(chunk => chunk.type === 'finish') as { replayState?: unknown } | undefined
     expect(finish?.replayState).toBeDefined()
 
-    // 1) 同模型 + 同内容：原样回放带 signature 的 thinking 块
     const reqSame = buildGlmAnthropicRequest({
       model: 'GLM-5.3',
       messages: [
@@ -784,7 +755,6 @@ describe('GLM Anthropic 兼容面安全签名思考回放（Provenance-Verified 
       signature: 'sig_glm_valid_123',
     })
 
-    // 2) 切换模型（GLM-5.3 -> GLM-5.3-Flash）：拒绝回放旧模型签名块
     const reqDifferentModel = buildGlmAnthropicRequest({
       model: 'GLM-5.3-Flash',
       messages: [
@@ -803,7 +773,6 @@ describe('GLM Anthropic 兼容面安全签名思考回放（Provenance-Verified 
     const diffAssistant = (reqDifferentModel.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>)[1]!
     expect(diffAssistant.content).toEqual([{ type: 'text', text: 'Checked.' }])
 
-    // 3) 无签名思考流：不产出 replayState，也不回放无签名 thinking 块
     const unsignedState = createGlmAnthropicStreamState({
       provider: 'glm-coding-plan',
       route: 'glm-coding-plan',
@@ -893,7 +862,6 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     for await (const chunk of glmStream) glmSeen.push(chunk)
     expect(glmSeen.length).toBeLessThan(6)
 
-    // 闭源 Claude 同样文本不会被开源模型坍塌守卫截断
     const claudeStream = host.runStreamWaterfall(
       { provider: 'claude', model: 'claude-opus-5-5', sessionId: 'claude-safe', signal: new AbortController().signal },
       async function* () {
@@ -906,7 +874,6 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     for await (const chunk of claudeStream) claudeSeen.push(chunk)
     expect(claudeSeen).toHaveLength(6)
 
-    // 活引用关掉后立刻旁路
     active = false
     const baseline = { sections: [{ name: 'persona', text: 'P' }] }
     const bypassed = await host.runWaterfall('system-prompt/assemble', [{}, { scope: glmAgent }], () => baseline)
@@ -944,7 +911,6 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(anchored.messages).toHaveLength(1)
     expect(anchored.messages[0]!.content[0]!.text).toContain('TASKS: 1/2 done | NOW: Run vitest')
 
-    // 无投影时，Code Mode 嵌套 todo_write（parent !== undefined）同样被实时采集
     projectedReminder = undefined
     await host.runWaterfall(
       'tools/post-execute',
@@ -1010,7 +976,6 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(OPEN_MODEL_PROFILES['glm-54'].disciplineText).not.toContain('indices stay locked')
     expect(OPEN_MODEL_PROFILES['kimi-k31'].label).toBe('Kimi-K3.1 Pro')
 
-    // 论文没有给出 agent 行为退化曲线；保留现有数值作为 A/B 基线，不把架构推导写成既定最优值。
     expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
     expect(OPEN_MODEL_PROFILES['minimax-m4'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
     expect(OPEN_MODEL_PROFILES['step-5'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])

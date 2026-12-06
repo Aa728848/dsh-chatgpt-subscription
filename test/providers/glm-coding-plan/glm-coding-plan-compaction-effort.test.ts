@@ -4,12 +4,6 @@ import { credentialsFromCliLogin } from '../../../src/host/providers/glm-coding-
 import type { GlmCodingPlanCredentials, GlmCodingPlanModelSettings } from '../../../src/host/providers/glm-coding-plan/token-store.ts'
 import type { GlmCliCredentials } from '../../../src/host/providers/glm-coding-plan/oauth.ts'
 
-/**
- * An auxiliary request (a compaction summary) must carry the session's own
- * reasoning level, not the settings default: the effort is part of the request
- * the upstream prefix-caches against, so a different level re-reads the whole
- * conversation cold.
- */
 function frame(value: unknown): string {
   return 'data: ' + JSON.stringify(value) + '\n\n'
 }

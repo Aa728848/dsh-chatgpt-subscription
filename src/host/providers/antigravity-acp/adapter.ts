@@ -1,7 +1,6 @@
 /**
- * The Antigravity (ACP) LLM adapter: one DSH model call, translated into one ACP
- * turn on the official `agy` process.
- * @module dsh-chatgpt-subscription/host/antigravity-acp/adapter
+ * The Antigravity (ACP) LLM adapter: one DSH model call, translated into one ACP turn on the official
+ * `agy` process.
  */
 
 import {
@@ -88,12 +87,9 @@ const RETRY_POLICY = resolveRetryPolicy({
 }, 'dsh-chatgpt-subscription.antigravity-acp.retry')
 
 /**
- * First-output budget.
- *
- * The agent may think for minutes before its first byte: the live probe on a
- * thinking model showed the prompt accepted and then silence, and this repository
- * already carries the same lesson on its Kimi line. 240 s is the value the
- * previous Antigravity line measured as safe for a thinking model.
+ * First-output budget. The agent may think for minutes before its first byte: a thinking model
+ * accepts the prompt and then stays silent. 240 s covers that think time and still fails a dead
+ * stream before the caller gives up.
  */
 export const ACP_FIRST_OUTPUT_TIMEOUT_MS = 240_000
 
@@ -110,25 +106,17 @@ export const DEFAULT_IDLE_PROCESS_TIMEOUT_MS = 300_000
 export const DEFAULT_MAX_ACTIVE_TURNS = 4
 
 /**
- * How many ACP sessions one agent process may open before it is recycled.
- *
- * Every turn that cannot be continued on an existing conversation creates a fresh
- * ACP session, so a warm process that is reused indefinitely accumulates sessions
- * and whatever the agent keeps beside each of them - including conversations whose
- * process outlived their parked session. The reference implementation caps this at
- * 100 and recycles; the same number is used here so the two behave alike under a
- * long session.
+ * How many ACP sessions one agent process may open before it is recycled. Every turn that cannot be
+ * continued on an existing conversation creates a fresh ACP session, so a warm process that is reused
+ * indefinitely accumulates sessions and whatever the agent keeps beside each of them - including
+ * conversations whose process outlived their parked session.
  */
 export const DEFAULT_MAX_SESSIONS_PER_PROCESS = 100
 
 /**
- * How many finished ACP sessions stay parked, ready for the next user message.
- *
- * A parked session pins the agent process it runs on, and that process is not
- * small (244 MB in the reference report). Two is the number of conversations a
- * person is realistically switching between; beyond that the parked session is
- * recycled and its process goes back to the idle pool, which keeps the spawn
- * cheap even when the conversation is not.
+ * How many finished ACP sessions stay parked for reuse. Two matches the conversations a
+ * person realistically switches between; beyond that the parked session is recycled and
+ * its process returns to the idle pool.
  */
 export const DEFAULT_DORMANT_SESSION_LIMIT = 2
 
@@ -182,7 +170,6 @@ export interface AntigravityAcpAdapterOptions {
   sessionState?: AcpSessionStateStore
   /** Durable cooldown after an upstream refusal; omitted disables it. */
   cooldown?: AcpUpstreamCooldownStore
-  /** Clock seam. */
   now?(): number
 }
 
@@ -230,14 +217,10 @@ interface LiveTurn {
    */
   parkable: boolean
   /**
-   * Set once this turn's process has been handed back.
-   *
-   * Releasing is not idempotent on its own - it closes the bridge and may park the
-   * process - so every path that ends a turn (a completed stream, an abandoned
-   * one, a turn closed by someone else) goes through {@link finishTurn}, which
-   * checks this flag first. Before the flag existed, a turn whose session entry
-   * had been overwritten by another turn was neither parked nor released: the
-   * process, its bridge and its slot in `activeTurns` simply leaked.
+   * Set once this turn's process has been handed back. Releasing is not idempotent - it closes the
+   * bridge and may park the process - so every ending goes through {@link finishTurn}, which checks
+   * this flag first. A turn whose session entry was overwritten by another turn must still be parked
+   * or released exactly once, or the process, its bridge and its `activeTurns` slot leak.
    */
   closed: boolean
 }
@@ -259,7 +242,12 @@ interface DormantTurn {
   covered: number
   /** Digest of that covered range, as it was when the agent was told. */
   fingerprint: string
-  /** Digest of the tool catalogue the session was created with. */
+  /**
+   * Select the model, then the thinking level, falling back to the model variant the server
+   * publishes for a level the current model does not list. `thought_level` is scoped to the
+   * selected model, so it is applied after the model. Some models publish a level as a variant
+   * (`gemini-4-hydrogen-xhigh`): selecting that variant is what makes the server accept the level.
+   */
   tools: string
   model: string
   effort: string | undefined
@@ -271,13 +259,10 @@ interface DormantTurn {
 }
 
 /**
- * The ACP session one turn owns, held mutably.
- *
- * A process that is reused keeps receiving frames for as long as its previous
- * conversation lives, and the handlers are installed before `session/new` answers
- * (on a warm process they are installed before `session/prompt`). This holder is
- * how a handler knows which session id is current, so it can drop anything that
- * belongs to the conversation it replaced.
+ * The ACP session one turn owns, held mutably. A process that is reused keeps receiving frames for as
+ * long as its previous conversation lives, and the handlers are installed before `session/new` answers
+ * (on a warm process they are installed before `session/prompt`). This holder is how a handler knows
+ * which session id is current, so it can drop anything that belongs to the conversation it replaced.
  */
 interface SessionBinding {
   acpSessionId?: string
@@ -332,7 +317,6 @@ class UpdateQueue {
   }
 }
 
-/** The adapter itself. */
 export class AntigravityAcpAdapter extends LlmAdapter {
   private readonly live = new Map<string, LiveTurn>()
   /** Finished sessions, keyed by DSH session, waiting for the next user message. */
@@ -420,11 +404,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Drop every parked conversation without interrupting a live answer.
-   *
-   * Used after an account change or sign-out: the old ACP session must not be
-   * reused by the next message. In-flight turns finish but are no longer
-   * parkable, so they cannot write a fresh pointer behind the reset.
+   * Drop parked conversations without interrupting live answers. In-flight turns finish
+   * unparked so they cannot write a fresh session pointer after the reset.
    */
   async forgetConversations(): Promise<void> {
     for (const entry of [...this.dormant.values()]) await this.closeDormant(entry)
@@ -492,15 +473,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     // Follow the session's remembered effort before the settings default fills
     // one in, so an unnamed compaction/report reuses the main turn's thought level.
     const options = this.effortMemory.follow(normalizeGenerateOptions(rawOptions))
-    // ACP's session/prompt carries content only: there is no temperature and no
-    // stop sequence, and those are refused rather than dropped - a caller that
-    // asked for one would otherwise believe it took effect.
-    //
-    // `maxTokens` is the exception: the harness's own auxiliary calls pass one
-    // (session titles ask for a small cap, compaction for a headroom cap), and
-    // refusing them turned every session title on this line into a failure. The
-    // cap is dropped instead, and the drop is recorded on the request so nothing
-    // downstream mistakes the answer for a capped one.
+    // ACP accepts content only: reject temperature and stop sequences instead of silently dropping
+    // them. `maxTokens` is dropped and recorded because auxiliary title/compaction calls require it,
+    // but downstream must not mistake their answers for capped ones.
     assertNoSamplingControls(options)
     const dshSessionId = String(options.sessionId ?? 'unscoped-session')
     const settings = await this.options.settings.read()
@@ -510,13 +485,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       ? settings.defaultReasoningEffort ?? undefined
       : String(options.reasoningEffort)
 
-    // Auxiliary requests - session titles, compaction - reuse this DSH session id
-    // while carrying a history of their own. They must neither consume the parked
-    // conversation, nor be parked over it, nor touch the live one: this decision
-    // therefore comes *first*. It used to come after the live lookup, which meant
-    // a title request (fired at the first prompt, while the answer is still
-    // streaming) compared its one-message history against the live turn's covered
-    // prefix, failed the comparison, and closed the turn the user was reading.
+    // Auxiliary requests - session titles, compaction - reuse this DSH session id while carrying a history
+    // of their own. They must neither consume the parked conversation, nor be parked over it, nor touch
+    // the live one: this decision therefore comes *first*.
     const auxiliary = options.purpose !== undefined
     if (!auxiliary) {
       const live = this.live.get(dshSessionId)
@@ -604,7 +575,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       binding.acpSessionId = sessionId
       await this.applyModelAndEffort(client, sessionId, options.model, effort)
       const prompt = buildPrompt(options, images, 0)
-      // When a bridge is attached the agent must not touch the workspace itself;
+      // When a bridge is attached the agent must not touch the workspace itself.
       // see BRIDGE_ONLY_INSTRUCTION for why this is said in the prompt rather than
       // enforced by the protocol.
       if ((options.tools ?? []).length > 0) {
@@ -654,12 +625,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Reconnect to a session that outlived the process which created it.
-   *
-   * Officially this is `session/resume`: the server restores the conversation
-   * without replaying it, then the new bridge is attached and only the delta is
-   * sent. Any failure falls back to a cold session; the stale pointer is removed
-   * so the next turn does not retry a conversation the server no longer has.
+   * Reconnect through `session/resume`: the server restores the conversation, the new bridge
+   * is attached, and only the delta is sent. Any failure falls back to a cold session and
+   * removes the stale pointer.
    */
   private async resumePersisted(
     entry: AcpSessionRef,
@@ -800,13 +768,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             )
           }
           if (type === 'usage_update') {
-            // The ACP schema defines `usage_update` as CONTEXT OCCUPANCY
-            // (`used` / `size`), not as a billable token count, and the live server
-            // this line was written against does not send it at all. It is recorded
-            // as an occupancy reading when it appears and never converted into a
-            // token count that was not measured. `size` is the window the agent
-            // itself is working against, so it is also the one capacity fact this
-            // line can learn at runtime.
+            // The ACP schema defines `usage_update` as CONTEXT OCCUPANCY (`used` / `size`), not as a billable
+            // token count, and the live server this line was written against does not send it at all. It is
+            // recorded as an occupancy reading when it appears and never converted into a token count that was not
+            // measured. `size` is the window the agent itself is working against, so it is also the one capacity
+            // fact this line can learn at runtime.
             const occupancy = readOccupancy(update)
             if (occupancy !== undefined) {
               this.lastOccupancy = { ...occupancy, at: this.now() }
@@ -842,26 +808,15 @@ export class AntigravityAcpAdapter extends LlmAdapter {
             }
             continue
           }
-          // A tool_call that does NOT name our bridge is the agent acting on its
-          // own: it modifies the workspace through the official process, outside
-          // DSH's permission presets, sandbox policy and durable tool records.
-          //
-          // ACP cannot unload those tools, so the client has two honest options and
-          // this line offers both (see `nativeToolPolicy`). The strict one rejects
-          // that call at the permission boundary and keeps the turn alive; the
-          // permissive one records the call and lets it bypass DSH permissions.
+          // Native tool calls bypass DSH permissions. ACP cannot unload them, so policy either rejects
+          // at the permission boundary without killing the turn, or records and permits the call.
           if (type === 'tool_call' || type === 'tool_call_update') {
             const native = readNativeToolCall(update)
             if (native !== undefined) {
-              // Strict mode denies the call at the ACP permission boundary; it
-              // deliberately does not throw here, because killing the turn leaves
-              // the user with an interrupted answer and no tool result. A server
-              // that executes a native tool without asking for permission cannot
-              // be stopped without cancelling the turn, so the note makes that
-              // residual boundary visible instead of pretending it was blocked.
-              // One note per call: an update reports the same call's progress, and
-              // repeating the sentence for every status change would drown the
-              // answer it is attached to.
+              // Strict mode denies the call at the ACP permission boundary; it deliberately does not throw here,
+              // because killing the turn leaves the user with an interrupted answer and no tool result. A server
+              // that runs a native tool without asking for permission can only be interrupted by cancelling the
+              // turn, so the note makes that residual boundary visible instead of pretending it was blocked.
               if (type === 'tool_call' && !turn.notedNative.has(native.callId)) {
                 turn.notedNative.add(native.callId)
                 const note = turn.nativeToolPolicy === 'cancel'
@@ -926,7 +881,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       }
     } finally {
       if (!finished) {
-        // The caller stopped consuming mid turn - a cancel, a failed stream, a dead
+        // The caller abandons the turn mid-stream - a cancel, a failed stream, a dead
         // process. The prompt may still be running inside the agent, so it is
         // cancelled before the process is handed back: an abandoned prompt is what
         // the next turn would otherwise race.
@@ -943,17 +898,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Answer one `session/request_permission`.
-   *
-   * Two different requests arrive here and they do not deserve the same answer.
-   * A request for a call the agent makes on the bridge is the agent asking to run
-   * a DSH tool; the bridge already hands that call to the harness, which applies
-   * its own permission presets, so refusing it here would deny the very route
-   * this line exists to provide. A request for the agent's own tool is answered
-   * by `permissionPolicy`, because nothing downstream of it is governed by DSH.
-   *
-   * @param params - The request payload, including the tool call it is about.
-   * @returns The option id to select, or undefined to answer `cancelled`.
+   * Answer one `session/request_permission`. Two different requests arrive here and they do not deserve
+   * the same answer. A request for a call the agent makes on the bridge is the agent asking to run a DSH
+   * tool; the bridge already hands that call to the harness, which applies its own permission presets,
+   * so refusing it here would deny the very route this line exists to provide. A request for the agent's
+   * own tool is answered by `permissionPolicy`, because nothing downstream of it is governed by DSH.
    */
   private async answerPermission(params: Record<string, unknown>): Promise<string | undefined> {
     const options = readPermissionOptions(params)
@@ -967,12 +916,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       options.find((option) => option.kind === 'reject_once')?.optionId
         ?? options.find((option) => option.kind === 'reject_always')?.optionId
     const toolCall = asRecord(params.toolCall)
-    // A bridge call is a DSH tool call wearing an MCP identity: the harness applies
-    // its own permission preset after the bridge hands it over, so answering
-    // "cancelled" here would refuse the route instead of governing it. Antigravity
-    // 1.5.20 stopped sending `name` on permission requests; title/_meta/rawInput
-    // still identify the bridge, and a nameless request must not fall through to
-    // `nativeToolPolicy` (that was the issue #153 failure).
+    // A bridge call is a DSH tool call wearing an MCP identity: the harness applies its own permission
+    // preset after the bridge hands it over, so answering "cancelled" here would refuse the route instead
+    // of governing it. Permission requests may omit `name`; `title` / `_meta` / `rawInput` can
+    // still identify the bridge, so a nameless request must not fall through to `nativeToolPolicy`.
     if (isBridgeToolCall(toolCall)) return answer()
     const settings = await this.options.settings.read()
     if (settings.nativeToolPolicy === 'cancel') return deny()
@@ -1056,20 +1003,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Select the model, then the thinking level, falling back to the model variant
-   * the server publishes for a level the current model does not list.
-   *
-   * `thought_level` is scoped to the model the session already has selected, so
-   * it is applied after the model. The previous order set the level first and
-   * replaced the model after it, which kept the level of the model the session
-   * started on. Some models publish a level as a model variant instead of a
-   * thinking level (`gemini-4-hydrogen-xhigh`): selecting that variant is what
-   * makes the server accept the fourth level.
-   *
-   * @param client - The connection running this turn.
-   * @param sessionId - The ACP session the turn belongs to.
-   * @param model - The model the caller asked for.
-   * @param effort - The requested thinking level, when the caller or settings named one.
+   * Select the model first, then its thinking level. `thought_level` is scoped to the
+   * selected model; when a level is published only as a model variant, select that variant
+   * so the server accepts the requested level.
    */
   private async applyModelAndEffort(
     client: AcpClient,
@@ -1080,8 +1016,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     const afterModel = await this.applyConfig(client, sessionId, 'model', model)
     if (effort === undefined) return
     const levels = configOptionValues(afterModel, 'thought_level')
-    // No options in the answer means the server said nothing about the ladder;
-    // the level is still sent, because the old server accepted it that way.
+    // No options in the answer means the server said nothing about the ladder.
+
     if (levels === undefined || levels.includes(effort)) {
       await this.applyConfigQuietly(client, sessionId, 'thought_level', effort)
       return
@@ -1147,12 +1083,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Abandon one live turn.
-   *
-   * The turn cannot be resumed by the harness any more, so its prompt is cancelled
-   * and its process is handed back to the pool. Disposing the process instead -
-   * what this used to do - made every cancellation pay a fresh spawn and the
-   * agent's own start-up wait on the next message.
+   * Abandon one live turn. The turn cannot be resumed, so its prompt is cancelled and its process is
+   * handed back to the pool. Reusing the process keeps the agent's start-up wait off the next
+   * message.
    */
   private async closeTurn(turn: LiveTurn): Promise<void> {
     if (turn.closed) return
@@ -1162,20 +1095,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Account for one turn exactly once, then hand its process back.
-   *
-   * Every ending goes through here: a completed stream parks the conversation, an
-   * abandoned one releases the process, and a turn whose live entry was replaced
-   * releases it too - it no longer owns this session's conversation, so parking it
-   * would replace the parked one with a transcript nobody is talking to.
-   *
-   * The `closed` flag is what makes this safe to call from a second path: the pump
-   * finishing after a cancellation, and a cancellation arriving after the pump
-   * finished, both used to be able to decrement `activeTurns` or release a process
-   * twice.
-   *
-   * @param turn - The turn being ended.
-   * @param parkAllowed - Whether a conversation may be left parked behind it.
+   * Account for one turn exactly once, then park or release its process. `closed` makes
+   * cancellation and pump completion safe to race: the first ending wins, and auxiliary
+   * turns are released because their transcript must not replace the user's parked session.
    */
   private async finishTurn(turn: LiveTurn, parkAllowed: boolean): Promise<void> {
     if (turn.closed) return
@@ -1201,15 +1123,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Whether the parked session is still a prefix of the history about to be sent.
-   *
-   * Three questions, and every one of them must answer yes: the process is alive,
-   * the bridge still exposes the tool catalogue the agent listed (the bridge
-   * publishes no change feed, so a different set cannot reach a resumed session),
-   * and the harness history still begins with exactly what the agent was told.
-   *
-   * @param entry - The parked session.
-   * @param options - The generation about to run.
+   * Whether the parked session is still a prefix of the history about to be sent. Three questions, and
+   * every one of them must answer yes: the process is alive, the bridge still exposes the tool catalogue
+   * the agent listed (the bridge publishes no change feed, so a different set cannot reach a resumed
+   * session), and the harness history still begins with exactly what the agent was told.
    */
   private usableDormant(entry: DormantTurn, options: GenerateOptions): boolean {
     if (!entry.client.alive) return false
@@ -1218,18 +1135,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Continue a parked session with only what the harness added since.
-   *
-   * @param entry - The parked session to reuse.
-   * @param options - The generation about to run.
-   * @param settings - This line's own preferences, read for the native-tool policy.
-   * @param effort - The thinking level this generation asked for.
-   * @param images - Images resolved for this request.
-   * @param signal - Caller cancellation.
-   * @param activity - Watchdog pulse.
-   * @returns the stream, or undefined when the session could not be reused. On
-   * that path the process has already been handed back, so the caller starts a
-   * cold turn rather than failing the generation.
+   * Continue a parked session with only what the harness added since. that path the process has already
+   * been handed back, so the caller starts a cold turn rather than failing the generation.
    */
   private async resumeDormant(
     entry: DormantTurn,
@@ -1356,14 +1263,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Drop a parked session and hand its process back to the pool.
-   *
-   * The conversation is closed with `session/close` when the agent advertises
-   * that capability, then its process is pooled or disposed. The optional request
-   * is bounded so an older or wedged server cannot hold a protocol slot open; the
-   * next turn opens a fresh conversation on the same warm process. `preserve` is
-   * used only by adapter shutdown, where the durable pointer must outlive this
-   * process.
+   * Drop a parked session and hand its process back to the pool. The conversation is closed with
+   * `session/close` when the agent advertises that capability, then its process is pooled or disposed.
+   * `preserve` is used only by adapter shutdown, where the durable pointer must outlive this process.
    */
   private async closeDormant(entry: DormantTurn, preserve = false): Promise<void> {
     if (this.dormant.get(entry.dshSessionId) === entry) this.dormant.delete(entry.dshSessionId)
@@ -1397,13 +1299,9 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   }
 
   /**
-   * Take one warm process out of the pool.
-   *
-   * A process that has opened its session budget is disposed here rather than
-   * handed back: the cap exists so a long-lived process does not accumulate
-   * agent-side session state forever.
-   *
-   * @returns the client and the sessions it already opened, or undefined.
+   * Take one warm process out of the pool. A process that has opened its session budget is disposed here
+   * rather than handed back: the cap exists so a long-lived process does not accumulate agent-side
+   * session state forever.
    */
   private checkoutIdle(): { client: AcpClient; sessions: number } | undefined {
     const cap = this.options.maxSessionsPerProcess ?? DEFAULT_MAX_SESSIONS_PER_PROCESS
@@ -1484,18 +1382,10 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 }
 
 /**
- * The instruction prepended to every prompt while a bridge is attached.
- *
- * ACP gives the agent its own tools, and a native `write_file` would modify the
- * workspace without passing through this harness at all - no permission prompt,
- * no sandbox policy, no durable tool-result record. The bridge cannot unload
- * them, so the only defence that costs nothing is to say so: the agent is told
- * that its own filesystem and terminal tools are unavailable for this turn and
- * that every action must go through the provided tool.
- *
- * This is a protocol-level guardrail, not an OS sandbox: an agent that ignores
- * it can still act. The adapter detects that case separately (see
- * `assertNoNativeTool`) and cancels the turn rather than letting it continue.
+ * The instruction prepended to every prompt while a bridge is attached. The bridge cannot unload them,
+ * so the only defence that costs nothing is to say so: the agent is told that its own filesystem and
+ * terminal tools are unavailable for this turn and that every action must go through the provided
+ * tool. This is a protocol-level guardrail, not an OS sandbox: an agent that ignores it can still act.
  */
 export const BRIDGE_ONLY_INSTRUCTION = [
   'This turn runs inside an external coding harness.',
@@ -1505,18 +1395,11 @@ export const BRIDGE_ONLY_INSTRUCTION = [
 ].join(' ')
 
 /**
- * Tool results keyed by the call id they answer, from the newly appended messages.
- *
- * A result is not always text. `read_image` and a screenshot tool answer with an
- * image block, and keeping only the text half of that handed the agent an empty
- * string - a successful call it could not tell from a tool that returned
- * nothing. Image blocks are therefore resolved and carried back as MCP `image`
- * content; the byte budget is the same one the prompt uses, because both paths
- * end up inline in the agent's context.
- *
- * @param messages - The messages appended since the turn last handed work over.
- * @param images - Images resolved for this request, keyed by attachment id.
- * @returns One outcome per answered call id.
+ * Tool results keyed by the call id they answer, from the newly appended messages. A result is not always text.
+ * `read_image` and a screenshot tool answer with an image block, and keeping only the text half of that handed the
+ * agent an empty string - a successful call it could not tell from a tool that returned nothing. Image blocks are
+ * therefore resolved and carried back as MCP `image` content; the byte budget is the same one the prompt uses,
+ * because both paths end up inline in the agent's context.
  */
 function collectToolResults(
   messages: readonly { content: readonly ContentBlock[] }[],
@@ -1555,17 +1438,9 @@ function collectToolResults(
 }
 
 /**
- * Refuse the sampling controls ACP cannot express.
- *
- * `temperature` and `stop` change what the model produces, so accepting a request
- * that carries one and then ignoring it would answer a different question than
- * the caller asked. `maxTokens` is deliberately not in that set: it bounds an
- * answer the caller still reads in full, and the harness's own auxiliary calls
- * (session titles, compaction) always send one. Refusing it made every title on
- * this line fail; dropping it costs only the bound, and the bound is the one
- * thing ACP genuinely cannot express.
- *
- * @param options - The normalized request.
+ * Refuse sampling controls ACP cannot express. `temperature` and `stop` change generated
+ * output, so silently ignoring them would answer a different request. `maxTokens` stays
+ * accepted because it only bounds an answer the caller still reads in full.
  */
 function assertNoSamplingControls(options: GenerateOptions): void {
   const unsupported: string[] = []
@@ -1578,22 +1453,7 @@ function assertNoSamplingControls(options: GenerateOptions): void {
   )
 }
 
-/**
- * Read one `tool_call`/`tool_call_update` as the agent's own tool, or as the bridge.
- *
- * The official server prefixes its MCP tool names with the server name it was
- * given (`mcp_dsh-bridge_<tool>`); everything else is the agent's own tool. What
- * the caller does with that answer depends on `nativeToolPolicy`: this function
- * only classifies, so the two policies share one definition of "native".
- *
- * @param update - One `session/update` payload.
- * @returns The call's id and name when it is a native call; undefined for the bridge.
- */
-/**
- * 1.5.20 起权限请求不再带 `name`；桥身份可能落在 `title`、`_meta` 或
- * `rawInput.ServerName`。任何一处命中 `dsh-bridge` 都按桥处理；空名字也按桥处理，
- * 因为把它倒向 nativeToolPolicy 会再次触发 #153。
- */
+/** Recursively detect the bridge server name in one tool-call field. */
 function mentionsBridge(value: unknown): boolean {
   if (typeof value === 'string') return /dsh[-_]bridge/i.test(value)
   if (Array.isArray(value)) return value.some(mentionsBridge)
@@ -1611,6 +1471,11 @@ function rawInputNamesBridgeServer(value: unknown): boolean {
   return Object.values(record).some(rawInputNamesBridgeServer)
 }
 
+/**
+ * Classify one `tool_call`/`tool_call_update`. Bridge identity may appear in `name`,
+ * `title`, `_meta`, or `rawInput` server fields; an empty name is treated as bridge so a
+ * permission request is not misrouted to the native-tool policy.
+ */
 function isBridgeToolCall(record: Record<string, unknown> | undefined): boolean {
   if (record === undefined) return false
   const name = typeof record.name === 'string' ? record.name : ''
@@ -1626,16 +1491,10 @@ function readNativeToolCall(update: Record<string, unknown>): { callId: string; 
 }
 
 /**
- * The transcript line that records one native tool call.
- *
- * Written into the answer rather than logged, because the user is the one who
- * has to know the action did not pass through DSH. It names the tool and its
- * arguments and nothing else: a note that paraphrased the arguments would be a
- * second, unverified account of what the agent did.
- *
- * @param native - The call being reported.
- * @param args - Its raw argument text, when the update carried one.
- * @returns One sentence, ending in a newline so the model's own text starts fresh.
+ * The transcript line that records one native tool call. Written into the answer rather than logged,
+ * because the user is the one who has to know the action did not pass through DSH. It names the tool
+ * and its arguments and nothing else: a note that paraphrased the arguments would be a second,
+ * unverified account of what the agent did.
  */
 function nativeToolNote(native: { name: string }, args: string): string {
   const call = args === '' ? native.name : `${native.name} ${args}`
@@ -1649,15 +1508,10 @@ function nativeToolDeniedNote(native: { name: string }, args: string): string {
 }
 
 /**
- * The raw argument text one native call was reported with.
- *
- * ACP spells the arguments `rawInput` on `tool_call`, and the live server also
- * sends `title` (a one-line description of the action) rather than a JSON body.
- * Both are read, in that order, and neither is invented: a call reported without
+ * The raw argument text one native call was reported with. ACP spells the arguments `rawInput` on
+ * `tool_call`, and the live server also sends `title` (a one-line description of the action) rather
+ * than a JSON body. Both are read, in that order, and neither is invented: a call reported without
  * either is shown by name alone.
- *
- * @param update - One `session/update` payload.
- * @returns The argument or title text, or an empty string when it carried none.
  */
 function readNativeToolArguments(update: Record<string, unknown>): string {
   const raw = update.rawInput
@@ -1675,9 +1529,6 @@ function readNativeToolArguments(update: Record<string, unknown>): string {
 
 /**
  * Read one `usage_update` as context occupancy.
- *
- * @param update - One `session/update` payload.
- * @returns `used`/`size` when both are present numbers; undefined otherwise.
  */
 function readOccupancy(update: Record<string, unknown>): { used: number; size: number } | undefined {
   const used = numberField(update.used)
@@ -1756,28 +1607,11 @@ function settleReason(stopReason: string | undefined): SettleReason {
 }
 
 /**
- * Whether one `session/update` frame belongs to the turn reading right now.
- *
- * A reused process can still be flushing the conversation it ran before: the
- * `session/cancel` that ended it is a notification, not a barrier, and the process
- * is handed back to the pool without waiting for its prompt to settle. Those late
- * frames carry the old session id, and appending them would put another
- * conversation's text into this answer.
- *
- * The id decides whenever it is present. Two cases look similar and are not:
- *
- * - A frame that carries *no* id keeps the previous behaviour, because a server
- *   that never repeats the id in a notification must still work - the id has
- *   always been part of the ACP envelope rather than something this line added.
- * - A frame that names a session while this turn has not created one yet is a
- *   leftover by construction: a warm process is checked out and rewired *before*
- *   `session/new` answers, so anything addressed in that window can only belong
- *   to the conversation it was running before. Keeping it "because we have no id
- *   yet" was the hole in the first version of this filter.
- *
- * @param binding - The session this turn owns, once it exists.
- * @param sessionId - The id the frame carries, empty when it carried none.
- * @returns whether the frame belongs to this turn.
+ * Whether one `session/update` frame belongs to the current turn. A recycled process can flush late
+ * frames carrying the previous session id; appending them would leak another conversation into this
+ * answer. When an id is present it decides. A frame with no id keeps the older permissive behaviour,
+ * while a frame that names a session before this turn has created one is a leftover from the prior
+ * conversation.
  */
 function ownsSession(binding: SessionBinding, sessionId: string): boolean {
   if (sessionId === '') return true
@@ -1793,7 +1627,7 @@ function isUpstreamBlocked(error: unknown): boolean {
 
 function asLlmError(error: unknown): LlmError {
   if (error instanceof LlmError) return error
-  // A cancellation is not a disconnect. This used to fall through to
+  // A cancellation is not a disconnect.
   // `ACP_DISCONNECTED`, which is a retryable code: a turn the caller had just
   // cancelled was classified as a transport fault. The watchdog and the retry
   // policy both check the caller's signal, so nothing actually re-ran - but the
@@ -1812,7 +1646,7 @@ function asLlmError(error: unknown): LlmError {
     // JSON-RPC's own reserved codes: the server understood the shape and said no.
     if (error.code === -32602) return acpError('ACP_INVALID_PARAMS')
     if (error.code === -32601) return acpError('ACP_METHOD_UNSUPPORTED')
-    // Everything else used to become one retryable `ACP_RPC_ERROR`. A refusal, a
+    // A refusal, a
     // quota wall, a policy block or a verification challenge is not a transport
     // fault, so it is reported once and left alone.
     if (UPSTREAM_DECLINED.test(error.message)) return acpError('ACP_UPSTREAM_BLOCKED', error.message)
@@ -1847,10 +1681,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 /**
  * The values one `session/set_config_option` result lists for a config option.
- *
- * @param result - The response payload, when the server sent one.
- * @param configId - Option id to read, such as `thought_level`.
- * @returns The accepted values, or undefined when the answer carried no options.
  */
 function configOptionValues(result: Record<string, unknown> | undefined, configId: string): string[] | undefined {
   const options = result?.configOptions

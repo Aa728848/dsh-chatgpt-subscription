@@ -1,27 +1,6 @@
 /**
- * The `dispatch` agent preset as a runtime declaration.
- *
- * Harness 0.1.7 registers agent presets from a plugin row
- * (`@deepseek-ai/dsh-agent-preset`, whose class calls
- * `ctx.agentPresets.register(config)`) and stopped reading the harness-home
- * `<dshHome>/.agent-presets` directory altogether, so on that generation the
- * file copy `src/host/preset-sync.ts` performs is invisible work. Shipping the
- * row in this plugin's own bundle patch instead is not an option: the package
- * does not exist on the older generations this plugin still supports, and an
- * unresolved non-disabled entry makes 0.1.5/0.1.6's `assertEntriesLoaded` refuse
- * to boot the host. The declaration is therefore created here, at runtime, and
- * only after probing that the running installation has both the row package and
- * a usable `agentPresets` service.
- *
- * `presets/dispatch/` stays the shipped form of the preset: the YAML there is
- * what {@link DISPATCH_PRESET} transcribes, and it is also what every older
- * generation receives as files. A row edit belongs in both places.
- *
- * Nothing here imports `@deepseek-ai/dsh-agent-preset` or
- * `@deepseek-ai/dsh-agent-preset-registry`, not even as a type: neither package
- * exists on the generations this plugin still supports, and one build and one
- * bundle are shared across all of them.
- * @module dsh-chatgpt-subscription/agent-preset
+ * The `dispatch` agent preset as a runtime declaration, adapted to the harness
+ * generation that is actually running. Bundled YAML remains the preset source.
  */
 
 import { existsSync } from 'node:fs'
@@ -31,46 +10,29 @@ import { candidatePackageRoots, resolvesFromHere } from './preset-sync.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
 import { EXPLORE_PERSONA } from './supervisor-persona.ts'
 
-/** The row package whose presence marks a harness that takes presets from a row. */
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
 
-/**
- * The package whose presence marks a harness (>= 0.2.1) that injects the
- * session working directory via `WORKING_DIRECTORY` user context and no longer
- * registers `{{cwd}}` as a `systemPrompt` variable.
- */
+/** Marks a harness that injects the working directory as user context instead of `{{cwd}}`. */
 export const WORKING_DIRECTORY_PACKAGE = '@deepseek-ai/dsh-working-directory'
 
-/** The standalone PTC executor introduced in 0.2.2 (replaced by tool-registry-ptc in 0.2.3-alpha.3). */
 export const PTC_EXECUTOR_PACKAGE = '@deepseek-ai/dsh-tool-executor-ptc'
 
-/** The standalone PTC root registry introduced in 0.2.3-alpha.3. */
 export const PTC_REGISTRY_PACKAGE = '@deepseek-ai/dsh-tool-registry-ptc'
 
 /**
- * The native executor/registry packages whose presence marks a harness that
- * supports Code Mode (0.2.2–0.2.3-alpha.2 `setExecutor` or 0.2.3-alpha.3+ `setRoot`).
- *
- * A program sub-call must run through the harness's own policy, approval, and
- * post-execute pipeline; re-implementing that pipeline is how a plugin silently
- * drops policy. Both packages are *optional peers*: the running harness supplies
- * them, and npm never installs a second copy into the profile, where a stale
- * pinned version would shadow the kernel's own and desynchronise the two on
- * every desktop update. Code Mode degrades to the PTC row when neither is
- * present (see {@link resolveDispatchPreset}).
+ * Native Code Mode packages: a program sub-call must run through the preset's own
+ * executor/registry, so the row follows the generation.
  */
 export const NATIVE_EXECUTOR_PACKAGE = '@deepseek-ai/dsh-tool-executor-native'
 
-/** The native root registry introduced in 0.2.3-alpha.3 when tool executors became composable registries. */
 export const NATIVE_REGISTRY_PACKAGE = '@deepseek-ai/dsh-tool-registry-native'
 
-/** This package's Code Mode row: the preset's own tools stay native, the rest is program-only. */
+/** This package's Code Mode row: preset tools stay native, the rest is program-only. */
 export const CODEMODE_PACKAGE = '@eddyskywalker/dsh-chatgpt-subscription/codemode'
 
-/** The deprecated presentation row generations without a native executor keep. */
 export const AGENT_TOOL_PRESENTATION_PACKAGE = '@deepseek-ai/dsh-agent-tool-presentation'
 
-/** Optional rows aligned with the official `ptc` preset (intentionally excluding `@deepseek-ai/dsh-time-context`). */
+/** Optional rows aligned with the official `ptc` preset; time-context is deliberately excluded. */
 export const TOOL_SCHEDULE_PACKAGE = '@deepseek-ai/dsh-tool-schedule'
 export const TOOL_DOCUMENT_PACKAGE = '@deepseek-ai/dsh-tool-document'
 export const TOOL_PLUGIN_MANAGER_PACKAGE = '@deepseek-ai/dsh-plugin-manager/tools'
@@ -81,15 +43,13 @@ const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
   TOOL_PLUGIN_MANAGER_PACKAGE,
 ])
 
-/** Runtime options for resolving a preset definition against the active host. */
 export interface ResolvePresetOptions {
-  /** Whether the host exposes `profileContext` (controls `tool-plugin-manager.disabled`). */
   readonly hasProfileContext?: boolean
-  /** Resolved path to `@deepseek-ai/dsh-agent-preset/skills`, when installed. */
+  /** Resolved path to the bundled DSH skills, when the package is installed. */
   readonly builtinSkillsDir?: string | undefined
 }
 
-/** Locate the bundled DSH skill directory shipped inside `@deepseek-ai/dsh-agent-preset`, if present. */
+/** Locate the bundled DSH skill directory shipped inside the agent-preset package. */
 export function resolveBuiltinAgentPresetSkillsDir(
   roots: readonly string[] = candidatePackageRoots(),
 ): string | undefined {
@@ -100,7 +60,6 @@ export function resolveBuiltinAgentPresetSkillsDir(
       const skillsDir = join(dirname(manifestPath), 'skills')
       if (existsSync(skillsDir)) return skillsDir
     } catch {
-      // ignore missing root
     }
   }
   try {
@@ -108,34 +67,21 @@ export function resolveBuiltinAgentPresetSkillsDir(
     const skillsDir = join(dirname(manifestPath), 'skills')
     if (existsSync(skillsDir)) return skillsDir
   } catch {
-    // ignore
   }
   return undefined
 }
 
-/** The id the `dispatch` preset is selectable under. */
 export const DISPATCH_PRESET_ID = 'dispatch'
 
-/**
- * One plugin row of a preset declaration: the Loader's own entry shape, minus
- * the expression form `disabled` takes in YAML.
- */
 export interface PresetRow {
-  /** Row id inside the mounted preset tree. */
   id: string
-  /** Module specifier the row mounts. */
   name: string
-  /** Config for the row's plugin; for a group row, its nested rows. */
   config?: unknown
-  /** Whether the row owns a nested entry list. */
   group?: boolean
-  /** Whether the Loader starts the row. */
   disabled?: boolean
-  /** Service names the row isolates, each mapped to its realm label. */
   isolate?: Record<string, true | string>
 }
 
-/** A preset as the harness's registry accepts one. */
 export interface PresetDefinition {
   readonly id: string
   readonly name?: string
@@ -144,47 +90,26 @@ export interface PresetDefinition {
   readonly plugins: readonly PresetRow[]
 }
 
-/** The `agentPresets` service, as far as this declaration reads it. */
 export interface AgentPresetRegistry {
-  /**
-   * Register one definition and mount its rows in a fresh scope.
-   * @param definition - identity, display fields, and the rows to mount.
-   * @returns the disposer that retires the definition and collects the scope.
-   */
   register(definition: PresetDefinition): Promise<() => Promise<void>>
 }
 
-/**
- * The plugin-context surface the preset wiring reads: the service lookup, the
- * effect seam that owns the registration's disposer, and the logger.
- */
 export interface PresetHost {
-  /** Read a service without declaring an injection — here `agentPresets`. */
   get(name: string): unknown
-  /** Register a disposer that runs when this plugin unloads. */
   effect(execute: () => Promise<() => Promise<void>>, label?: string): unknown
-  /** The plugin logger. */
   logger: {
     info(message: string): void
     warn(message: string): void
   }
 }
 
-/** Whether a bare specifier resolves in the running installation. */
 export type SpecifierResolver = (specifier: string) => boolean
 
-/** What a runtime declaration attempt reported. */
 export type PresetInstall = 'registered' | 'legacy'
 
 /**
- * The `dispatch` (调度模式) preset: identity from `presets/dispatch/preset.yml`,
- * rows transcribed from `presets/dispatch/agent.cordis.yml` in the same order.
- *
- * The transcription carries harness 0.1.7's package names — the workflow row
- * mounts `@deepseek-ai/dsh-workflow-ptc`, the spelling 0.1.6 renamed the package
- * to — because this definition only ever reaches a harness that has the row
- * mechanism. `disabled` values are real booleans: the YAML `!!js` form exists
- * for text the Loader evaluates, and nothing evaluates this.
+ * The `dispatch` (调度模式) preset: identity from `presets/dispatch/preset.yml`, rows
+ * transcribed in order from `presets/dispatch/agent.cordis.yml`.
  */
 export const DISPATCH_PRESET: PresetDefinition = {
   id: DISPATCH_PRESET_ID,
@@ -328,18 +253,15 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
       isolate: { planMode: true },
       config: [
         {
-          // This plugin's own fork of the plan-mode service, not the harness
-          // package: it keeps the official behaviour but never rebuilds the
-          // provider's content-prefix cache on entering or leaving Plan Mode.
-          // See src/entry-plan-mode.ts for the three differences.
+          // This plugin's plan-mode fork keeps the official behaviour but never rebuilds the
+          // provider's content-prefix cache when entering or leaving Plan Mode.
           id: 'plan-mode',
           name: '@eddyskywalker/dsh-chatgpt-subscription/plan-mode',
           config: {
-            // Verbatim copy of the yml section: on the manual /plan path this
-            // string is the only guardrail, so it is never edited on one side.
-            // The full four-paragraph guidance is kept because this fork sends
-            // the section once, as a trailing notice message, instead of
-            // re-rendering it into `systemPrompt` on every step of Plan Mode.
+            // Copied verbatim from the YAML: on the manual /plan path this string is the only
+            // guardrail, so both sides must change together.
+            // The full guidance stays because this fork sends it once as a trailing notice
+            // instead of re-rendering it into systemPrompt on every Plan Mode step.
             section: `[Plan Mode] Plan Mode is active. Remain in Plan Mode until a plan is approved via exit_plan_mode or the user manually changes the mode: treat "implement"/"modify" requests as requests to plan. Chat answers confirm design decisions rather than approving the plan; fold them into the plan and submit via tools.exit_plan_mode inside code_run.
 
 [Read-Only Exploration & Clarification Interview] Inspect the repository using non-mutating reads, searches, and static checks; never edit files, mutate config, or enact the plan. To verify repository facts or external prior art (GitHub docs/repos, official docs, research papers, specs), explore read-only or search the web yourself—or dispatch read-only subagents per R2 (using the routes returned directly by list_subagent_models)—without blocking unrelated frontier questions, so you reuse proven patterns and never reinvent the wheel. Settle requirements per R0/R-G before drafting: for L2-Governed, ask the current frontier in ONE code_run containing one tools.ask_user_question(...) call until the frontier is empty, then draft the plan without an extra confirmation round; for L0/L1, keep the interview to at most 2 questions. Follow any established local or external standard (target_basis: existing-standard) without asking the user; reserve ask_user_question for unsettled product/design decisions.
@@ -350,10 +272,8 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
           },
         },
         {
-          // Enters Plan Mode as soon as the R-G interview converges (R9). The
-          // row is this plugin's own subpath export, so it needs no harness
-          // package on any generation the plugin supports; its planModePipeline
-          // switch defaults to true, which is why no config block appears here.
+          // The pipeline row is this plugin's own subpath export, so it needs no harness
+          // package; its planModePipeline switch defaults to true.
           id: 'plan-mode-pipeline',
           name: '@eddyskywalker/dsh-chatgpt-subscription/plan-mode-pipeline',
         },
@@ -364,27 +284,10 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
       name: 'cordis:group',
       group: true,
       isolate: { compaction: true, toolResultPruner: true },
-      // The pruner is this plugin's own fork (src/entry-tool-result-pruner.ts),
-      // not the harness package: it is byte-compatible with the official
-      // `@deepseek-ai/dsh-compaction-tool-result-pruner` except that it skips
-      // cache-prefix providers instead of rewriting their history.
-      //
-      // The reason the official pruner used to be left out is the reason the
-      // fork exists: pruning rewrites a historical tool result, which
-      // invalidates the provider's content-prefix cache from that point to the
-      // end of the conversation — measured on a real 838k-token session, one
-      // pass removed ~418k tokens of context but charged ~414k full-price input
-      // tokens to rebuild the prefix. The fork therefore skips `kimi-code`
-      // whole-session (the host-level guard enforces that across presets too),
-      // so a cache-prefix provider never pays the rebuild.
-      //
-      // `toolResultPruner` is isolated with the group because
-      // `compaction-basic` reads the pruner through `ctx.get`: the instance
-      // must be reachable from the realm that owns the compaction service.
-      // `compaction-basic` treats a missing pruner as "skip the model-free
-      // pass" (`if (prune !== undefined)` and `?.` at both call sites), so an
-      // installation where this fork's export is absent keeps working — the
-      // sync disables that row instead of marking the preset unresolvable.
+      // The pruner is this plugin's own fork: rewriting history invalidates a provider's prefix
+      // cache, so cache-prefix providers are skipped whole-session. The surrounding group lets
+      // compaction-basic reach it, and an absent export disables only this row rather than
+      // breaking the preset.
       config: [
         { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
         { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
@@ -420,8 +323,8 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
           config: {
             provider: 'spawn',
             toolName: 'subagent',
-            // Released Harnesses through 0.2.1-rc.3 read the legacy key; later
-            // generations read the split keys. Keep all three for both contracts.
+            // Released Harnesses through 0.2.1-rc.3 read the legacy key; later generations read
+            // the split keys. Keep all three for both contracts.
             modelSelectionSettings: true,
             modelSelection: true,
             modelDiscovery: true,
@@ -479,10 +382,8 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
       name: '@deepseek-ai/dsh-tool-web',
       config: { fetch: true, searchTimeoutMs: 60000 },
     },
-    // Code Mode: only the explicit native whitelist and `code_run` stay native.
-    // Every other registered tool, including ask_user_question, stays available
-    // from inside `code_run`. The row brings its own executor, so no
-    // `tool-executor-ptc` row is mounted beside it.
+    // Code Mode: only the explicit native whitelist and `code_run` stay native; all other
+    // tools remain callable through `tools.<name>` inside a program.
     {
       id: 'code-mode',
       name: CODEMODE_PACKAGE,
@@ -497,31 +398,22 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
   ],
 }
 
-/** The reverse preset id, and the directory `presets/reverse/` ships. */
 export const REVERSE_PRESET_ID = 'reverse'
 
-/** The explore preset id: the general Supervisor surface. */
 export const EXPLORE_PRESET_ID = 'explore'
 
 /**
- * The source module that ships only where `subagent` accepts a child preset.
- *
- * The preset-selection feature arrived after the first supported harnesses, and
- * an unknown config field makes the whole preset unmountable. Probing the
- * shipped source file keeps the runtime declaration safe: generations without
- * it receive the same row without the two selection fields, while the bundled
- * YAML never carries them at all.
+ * Module that ships only where `subagent` accepts a child preset: an unknown config
+ * field makes the whole preset unresolvable on older harnesses.
  */
 export const CHILD_PRESET_SELECTION_SOURCE = '@deepseek-ai/dsh-tool-subagent/src/preset-selection.ts'
 
-/** Rows the explore Supervisor mounts; order matches presets/explore/agent.cordis.yml. */
 const EXPLORE_ROW_IDS: readonly string[] = [
   'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
   'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation',
   'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
 ]
 
-/** Build one preset from the dispatch rows, replacing only its persona. */
 function derivePreset(id: string, name: string, description: string, order: number, rowIds: readonly string[], persona: string): PresetDefinition {
   return {
     id,
@@ -534,10 +426,7 @@ function derivePreset(id: string, name: string, description: string, order: numb
   }
 }
 
-/**
- * The `explore` Supervisor preset: one work contract, event-driven actions,
- * state-increment routing, adaptive parallelism, and tiered acceptance.
- */
+/** The `explore` Supervisor preset: work contract, event-driven actions and tiered acceptance. */
 const exploreBase = derivePreset(
   EXPLORE_PRESET_ID,
   '探索模式',
@@ -547,7 +436,6 @@ const exploreBase = derivePreset(
   EXPLORE_PERSONA,
 )
 
-/** The explore preset, with its own supervisor row before the human-question tool. */
 export const EXPLORE_PRESET: PresetDefinition = {
   ...exploreBase,
   plugins: exploreBase.plugins.flatMap(row => row.id === 'tool-ask-user'
@@ -555,7 +443,6 @@ export const EXPLORE_PRESET: PresetDefinition = {
     : [row]),
 }
 
-/** Rows the reverse preset mounts; order matches presets/reverse/agent.cordis.yml. */
 const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-list-agents', 'tool-subagent', 'tool-subagent-fork'])
 
 const REVERSE_ROW_IDS: readonly string[] = [
@@ -579,11 +466,8 @@ const REVERSE_ROW_IDS: readonly string[] = [
 ]
 
 /**
- * The `reverse` (逆向模式) preset: a graph/frontier-driven reverse crew.
- *
- * It deliberately does not inherit the dispatch persona or the team topology.
- * The only reverse-specific row is `reverse-board`, which exists only while this
- * preset is mounted; src/index.ts never registers that tool globally.
+ * The `reverse` (逆向模式) preset: a graph/frontier-driven crew. It deliberately does not
+ * inherit the dispatch persona or team topology; `reverse-board` is its only extra row.
  */
 export const REVERSE_PRESET: PresetDefinition = {
   id: REVERSE_PRESET_ID,
@@ -608,33 +492,9 @@ export const REVERSE_PRESET: PresetDefinition = {
   ],
 }
 /**
- * Reconcile {@link DISPATCH_PRESET} with the running harness generation.
- *
- * Harnesses shipping `@deepseek-ai/dsh-working-directory` (>= 0.2.1) provide the
- * session working directory through the `WORKING_DIRECTORY` dynamic context and
- * no longer register `{{cwd}}` on `ctx.systemPrompt`, so keeping `persona.config.suffix`
- * (`Your working directory is {{cwd}}.`) makes `SystemPrompt` throw
- * `unknown prompt variable "{{cwd}}"` at render time. On 0.1.7–0.2.0 that package
- * is absent and `{{cwd}}` is still the only way the persona states the workspace,
- * so the unmodified {@link DISPATCH_PRESET} is returned unchanged.
- *
- * Newer harnesses also register `list_agents` from the main subagent-control entry
- * and remove its standalone `./list-agents` export. That row is omitted only when
- * the export is absent; older harnesses keep it because their main entry does not
- * register the tool.
- *
- * Code Mode needs the native tool executor (it is the pipeline the program's
- * sub-calls are delegated to), so that package's presence decides the
- * presentation rows:
- *
- * - resolvable: the `code-mode` row mounts as-is and no PTC executor row exists
- *   beside it (one executor per scope);
- * - absent: the row falls back to the deprecated agent-tool-presentation row and,
- *   when the standalone PTC executor exists, to that executor instead — the
- *   behaviour of every generation before Code Mode.
- *
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns the preset definition for the running harness generation.
+ * Reconcile the dispatch preset with the running harness: working-directory context,
+ * Code Mode executor names and optional rows are all generation-dependent. Every
+ * unresolved optional row is disabled, never left to break the whole preset.
  */
 export function resolveDispatchPreset(
   resolves: SpecifierResolver = resolvesFromHere,
@@ -643,12 +503,7 @@ export function resolveDispatchPreset(
   return resolvePreset(DISPATCH_PRESET, resolves, options)
 }
 
-/**
- * Reconcile {@link REVERSE_PRESET} with the running harness generation.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @param options - optional host facts (profileContext availability, builtin skills dir).
- * @returns the preset definition for the running harness generation.
- */
+/** Reconcile the reverse preset with the running harness generation. */
 export function resolveReversePreset(
   resolves: SpecifierResolver = resolvesFromHere,
   options?: ResolvePresetOptions,
@@ -656,12 +511,7 @@ export function resolveReversePreset(
   return resolvePreset(REVERSE_PRESET, resolves, options)
 }
 
-/**
- * Reconcile {@link EXPLORE_PRESET} with the running harness generation.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @param options - optional host facts (profileContext availability, builtin skills dir).
- * @returns the adapted definition, including child-preset selection when supported.
- */
+/** Reconcile the explore preset with the running harness generation. */
 export function resolveExplorePreset(
   resolves: SpecifierResolver = resolvesFromHere,
   options?: ResolvePresetOptions,
@@ -670,11 +520,8 @@ export function resolveExplorePreset(
 }
 
 /**
- * Reconcile any definition with the running harness generation.
- * @param definition - the preset to adapt.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @param options - optional host facts.
- * @returns the adapted definition.
+ * Reconcile any definition with the running harness: fix package names, disable rows
+ * this installation cannot mount, and pin child presets only where supported.
  */
 function resolvePreset(
   definition: PresetDefinition,
@@ -763,7 +610,6 @@ function withChildPresetSelection(definition: PresetDefinition): PresetDefinitio
   }
 }
 
-/** The `agentPresets` service, when the host exposes one that can register. */
 function presetRegistry(host: PresetHost): AgentPresetRegistry | undefined {
   if (typeof host.get !== 'function') return undefined
   const service = host.get('agentPresets') as Partial<AgentPresetRegistry> | null | undefined
@@ -772,61 +618,31 @@ function presetRegistry(host: PresetHost): AgentPresetRegistry | undefined {
 }
 
 /**
- * Declare `dispatch` to the running harness, when the harness has the mechanism.
- *
- * Both halves of the probe matter: the row package is what makes a declarative
- * preset possible at all on a given generation, and the service is what a
- * harness shipping that package provides. A generation with either half missing
- * — every release before 0.1.7 — is reported as `'legacy'`, and the caller keeps
- * copying the bundled tree into the discovery root.
- *
- * Registration is asynchronous, so the report describes the decision rather
- * than its outcome: the effect owns the await, a failure is logged there, and
- * neither the probe nor the effect is allowed to throw at the caller.
- * @param host - plugin context: service lookup, effect seam, and logger.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns `'registered'` when this call took the preset, `'legacy'` when the
- * caller still has to copy the bundled tree into the discovery root.
+ * Declare `dispatch` to the running harness. Both probes matter: the row package
+ * makes a declarative preset possible, and the service must accept registration.
  */
 export function installDispatchPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(DISPATCH_PRESET, host, resolves)
 }
 
-/**
- * Declare `reverse` to the running harness, when the harness has the mechanism.
- * @param host - plugin context: service lookup, effect seam, and logger.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
- */
+/** Declare the reverse preset to the running harness. */
 export function installReversePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(REVERSE_PRESET, host, resolves)
 }
 
-/**
- * Declare the general Supervisor preset to the running harness.
- * @param host - plugin context.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns `'registered'` when the runtime declaration took it.
- */
+/** Declare the explore preset to the running harness. */
 export function installExplorePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(EXPLORE_PRESET, host, resolves)
 }
 
-/**
- * The shared install path for every preset this plugin declares.
- * @param definition - the preset to declare.
- * @param host - plugin context: service lookup, effect seam, and logger.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns `'registered'` when this call took the preset, `'legacy'` otherwise.
- */
+/** Shared install path for every preset this plugin declares. */
 function installPreset(definition: PresetDefinition, host: PresetHost, resolves: SpecifierResolver): PresetInstall {
   try {
     if (!resolves(PRESET_REGISTRY_PACKAGE)) return 'legacy'
     const registry = presetRegistry(host)
     if (registry === undefined) {
-      // The row package is installed but nothing provides its service: either a
-      // composition that drops the registry row, or one that provides it after
-      // this plugin's own row. The copy below is the only mechanism left.
+      // The row package is installed but its service is absent or appears after this row:
+      // the file copy below is the only mechanism left.
       host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" fell back to the preset root: `
         + `${PRESET_REGISTRY_PACKAGE} is installed but no agentPresets service is available`)
       return 'legacy'
@@ -837,21 +653,14 @@ function installPreset(definition: PresetDefinition, host: PresetHost, resolves:
     )
     return 'registered'
   } catch (error) {
-    // Nothing here may escape `apply`: a plugin entry whose body throws has no
-    // fiber, which fails the whole harness boot. The file copy stays available.
+    // Nothing here may escape `apply`: a plugin entry whose body throws has no fiber and
+    // fails the harness boot, so the file copy remains the fallback.
     host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" could not be registered: ${messageOf(error)}`)
     return 'legacy'
   }
 }
 
-/**
- * Register the definition and hand its disposer back to the effect that owns
- * it.
- * @param host - plugin context, for the logger.
- * @param registry - the service the definition is submitted to.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns the harness's own unregister function, or a no-op after a failure.
- */
+/** Register the definition and hand its disposer to the effect that owns it. */
 async function registerPreset(
   definition: PresetDefinition,
   host: PresetHost,
@@ -874,14 +683,13 @@ async function registerPreset(
     host.logger.info(`[dsh-chatgpt-subscription] agent preset "${definition.id}" registered with the running harness`)
     return unregister
   } catch (error) {
-    // The registry records a mount failure in its own roster and throws anyway;
-    // a rejected effect here would be reported as this plugin's own failure.
+    // The registry already records a mount failure; a rejected effect here would be
+    // reported as this plugin's own failure.
     host.logger.warn(`[dsh-chatgpt-subscription] agent preset "${definition.id}" was not mounted: ${messageOf(error)}`)
     return () => Promise.resolve()
   }
 }
 
-/** One thrown value's message. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

@@ -4,26 +4,19 @@ import path from 'node:path'
 import { afterAll, beforeEach } from 'vitest'
 
 // Storage paths that fall back to `$DSH_HOME` must never resolve to the
-// developer's real profile inside a test run. Two test files covering the same
-// store used to race on the live
-// `~/.dsh/storages` file and overwrite real credentials, so every test file now
-// gets a private home instead.
+// developer's real profile; every test file gets a private home instead.
 const home = mkdtempSync(path.join(os.tmpdir(), 'dsh-test-home-'))
 process.env.DSH_HOME = home
 
-// Re-asserted per test: a file that reassigns or clears the variable for its own
-// fixtures must not be able to leave the rest of the run pointing at the real
-// profile. This is the difference between a broken fixture and real credentials.
+// Re-asserted per test: a fixture may clear the variable for its own setup, but
+// must not leave the rest of the run pointing at the real profile.
 beforeEach(() => {
   process.env.DSH_HOME = home
 })
 
-// The WorkBuddy route reads credentials from the CodeBuddy desktop client's own
-// auth directory rather than from `$DSH_HOME`, so isolating the harness home is
-// not enough for it: a store constructed without an explicit directory would
-// otherwise scan the developer's real signed-in account. Point it at a private
-// empty directory too. Tests that need credentials always pass their own
-// directory explicitly, so nothing depends on the platform default here.
+// The WorkBuddy route reads CodeBuddy's own auth directory rather than `$DSH_HOME`,
+// so point it at a private empty directory too; tests needing credentials pass
+// their own directory explicitly.
 const codeBuddyAuth = mkdtempSync(path.join(os.tmpdir(), 'dsh-test-codebuddy-auth-'))
 process.env.CODEBUDDY_AUTH_DIR = codeBuddyAuth
 
@@ -33,19 +26,9 @@ afterAll(() => {
 })
 
 /**
- * Remove a temp tree, tolerating a peer still writing into it.
- *
- * These directories are shared by every test file in the run, and vitest tears
- * each file down as it finishes rather than at the end of the run. A file whose
- * store has not finished flushing therefore races the `rm` of whichever file
- * happens to tear down first, and Linux surfaces that as
- * `ENOTEMPTY: directory not empty, rmdir` - a failure in a test that passed,
- * naming a directory no assertion ever mentions.
- *
- * The cleanup is a courtesy to the next run, not an assertion, so a tree that
- * cannot be removed is left for the OS temp sweeper instead of failing the
- * suite. Retrying briefly covers the ordinary case where the writer finishes a
- * moment later.
+ * Remove a temp tree, tolerating a peer still writing into it. Shared directories
+ * are cleaned up per file, so a flush can race the remove; cleanup is courtesy,
+ * not an assertion, and an unremovable tree is left to the OS temp sweeper.
  */
 function removeTree(directory: string): void {
   for (let attempt = 0; attempt < 5; attempt += 1) {

@@ -157,7 +157,6 @@ describe('DeepSeek V4.1 Flash progress governor', () => {
     const request = { provider: FLASH[0], model: FLASH[1], sessionId: 'cutter' }
     await step([user('Investigate the deadlock')])
 
-    // 未停滞：再长的推理也完整放行。
     expect(await host.stream(request, reasoning(1000))).toHaveLength(20)
     expect(agent.cancel).not.toHaveBeenCalled()
 
@@ -177,7 +176,6 @@ describe('DeepSeek V4.1 Flash progress governor', () => {
     await Promise.resolve()
     expect((agent.steer.mock.calls[1]?.[0] as { content: Array<{ text: string }> }).content[0]!.text).toContain('level=3')
 
-    // 每次请求最多截断两次。
     expect(await host.stream(request, reasoning(1000))).toHaveLength(20)
     expect(agent.cancel).toHaveBeenCalledTimes(2)
     dispose()

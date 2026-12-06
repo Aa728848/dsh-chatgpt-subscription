@@ -1,4 +1,3 @@
-/** Ark plan Chat Completions wire mapping. No network I/O lives here. */
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -142,12 +141,9 @@ export function buildArkChatRequest(
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
   settings: ArkSettings = defaultArkSettings(),
   /**
-   * Cache parameters for this request, or empty to send none.
-   *
-   * Ark's implicit context cache is on for every supporting model without a field;
-   * `prompt_cache_key` only adds routing affinity for repeat prefixes (official doc:
-   * https://console.volcengine.com/ark/region%3Acn-beijing/docs/context-cache). The
-   * caller decides whether to set it, and whether to retry without it.
+   * Ark's implicit context cache needs no field; `prompt_cache_key` only adds routing
+   * affinity for repeated prefixes. The caller decides whether to send it and whether to
+   * retry without it (official doc: https://console.volcengine.com/ark/region%3Acn-beijing/docs/context-cache).
    */
   cacheParams: Record<string, unknown> = {},
 ): ArkRequestBuild {
@@ -234,12 +230,9 @@ export function buildArkChatRequest(
 }
 
 /**
- * Says whether a 400/422 body is the endpoint refusing our cache parameter.
- *
- * The plan endpoints (`/api/coding`, `/api/plan`) serve the same inference key as
- * pay-as-you-go but are documented for a narrower surface, so a documented field can
- * still be refused there. Matching the field name only — never "400 with any message"
- * — keeps a context-overflow or a bad tool schema from being retried as a cache issue.
+ * Match only the cache field name. The plan endpoints may refuse a field documented for
+ * the wider surface, but a context-overflow or bad tool-schema 400 must not be retried as
+ * a cache issue.
  */
 export function arkCacheFieldRejected(detail: string): boolean {
   return /prompt_cache_key|unknown (field|parameter)|unrecognized|unsupported (field|parameter|param)|additional propert/i.test(detail)
@@ -436,7 +429,7 @@ export function readArkCacheUsage(state: ArkStreamState): ArkCacheUsage | undefi
 }
 export function classifyArkFailure(status: number, detail: string): LlmError {
   let parsed: unknown = undefined
-  try { parsed = JSON.parse(detail) as unknown } catch { /* text below */ }
+  try { parsed = JSON.parse(detail) as unknown } catch {  }
   const record = isRecord(parsed) ? parsed : undefined
   const error = isRecord(record?.error) ? record.error : record
   const message = asString(error?.message) ?? (detail.slice(0, 600) || 'HTTP ' + status)

@@ -1,10 +1,8 @@
 /**
- * Wire contracts between the Kimi Code host routes and the browser settings
- * card. Everything here is public: no credential ever crosses this boundary.
- *
- * Kimi Code (https://www.kimi.com/code) is a Moonshot AI coding subscription,
- * distinct from the pay-as-you-go Moonshot Open Platform: its credentials come
- * from an OAuth device flow against auth.kimi.com and its inference lives at
+ * Wire contracts between the Kimi Code host routes and the browser settings card. Everything here is
+ * public: no credential ever crosses this boundary. Kimi Code (https://www.kimi.com/code) is a
+ * Moonshot AI coding subscription, distinct from the pay-as-you-go Moonshot Open Platform: its
+ * credentials come from an OAuth device flow against auth.kimi.com and its inference lives at
  * https://api.kimi.com/coding/v1.
  */
 
@@ -14,41 +12,28 @@ import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-p
 export type KimiCodeRegion = 'mainland-cn' | 'global'
 
 /**
- * Request/response dialect used for the model calls.
- *
- * The official Kimi Code CLI configures its managed provider as `type = "kimi"`,
- * an OpenAI-compatible chat-completions client, so that is the default here.
- * The Anthropic Messages dialect is offered too because the service documents
- * `https://api.kimi.com/coding/` as an Anthropic-compatible base URL for
- * third-party tools, and some models behave better with a thinking budget.
+ * Request/response dialect used for the model calls. The official Kimi Code CLI configures its managed
+ * provider as `type = "kimi"`, an OpenAI-compatible chat-completions client, so that is the default
+ * here. The Anthropic Messages dialect is offered too because the service documents
+ * `https://api.kimi.com/coding/` as an Anthropic-compatible base URL for third-party tools, and some
+ * models behave better with a thinking budget.
  */
 export type KimiCodeWire = 'openai' | 'anthropic'
 
 /**
- * Thinking level a Kimi Code model accepts.
- *
- * Kimi Code maps a tool's effort onto exactly three K3 levels plus a thinking-off
- * switch. The documented mapping is authoritative and deliberately narrower than
- * the generic level set other providers use:
- *
- * - `low`   <- `low` / `minimum` / `light`
- * - `high`  <- `high` / `medium`
- * - `max`   <- `ultra` / `max` / `xhigh`
- * - `none`  -> thinking disabled (`thinking.type = "disabled"`)
- *
- * Anything else the client sends is rejected by the service with HTTP 400, so
- * no other level is ever put on the wire.
+ * Thinking level a Kimi Code model accepts. Kimi Code maps a tool's effort onto exactly three K3
+ * levels plus a thinking-off switch. The documented mapping is authoritative and deliberately narrower
+ * than the generic level set other providers use: `none` -> thinking disabled (`thinking.type =
+ * "disabled"`) Anything else the client sends is rejected by the service with HTTP 400, so no other
+ * level is ever put on the wire.
  */
 export type KimiCodeReasoningEffort = 'low' | 'high' | 'max' | 'none'
 
 /**
- * How the service says a model handles thinking, when it says so at all.
- *
- * The three-state declaration is strictly more informative than a boolean:
- * `only` distinguishes "always reasons" from "no reasoning support", which
- * a single boolean cannot express, and the two demand opposite treatment —
- * the first must not be offered a `none` effort, the second must be offered
- * nothing at all.
+ * How the service says a model handles thinking, when it says so at all. The three-state declaration
+ * is strictly more informative than a boolean: `only` distinguishes "always reasons" from "no
+ * reasoning support", which a single boolean cannot express, and the two demand opposite treatment —
+ * the first must not be offered a `none` effort, the second must be offered nothing at all.
  */
 export type KimiCodeThinkingType = 'only' | 'no' | 'both'
 
@@ -67,13 +52,10 @@ export interface KimiCodeModelOption {
   /** Effective context window: the override when one is saved, else the default. */
   contextWindow: number
   /**
-   * Largest prompt the endpoint accepts, when the service states a cap below
-   * the context window.
-   *
-   * A model can have a 1M window and a lower input limit. The window still
-   * bounds the completion budget, but a prompt sized against it overshoots into
-   * a rejected request instead of a compaction, so the two are reported
-   * separately.
+   * Largest prompt the endpoint accepts, when the service states a cap below the context window. A model
+   * can have a 1M window and a lower input limit. The window still bounds the completion budget, but a
+   * prompt sized against it overshoots into a rejected request instead of a compaction, so the two are
+   * reported separately.
    */
   maxInputTokens?: number
   /**
@@ -104,13 +86,10 @@ export interface KimiCodeModelOption {
   /** Whether the model accepts video input as well as images. */
   supportsVideo: boolean
   /**
-   * Whether the model accepts message-level tool declarations
-   * (`messages[].tools`), Kimi's `dynamically_loaded_tools` capability.
-   *
-   * The card shows it because it is the one K3 feature that changes how a
-   * client should be shaped rather than what it may send: a session that
-   * progressively discloses tools keeps its top-level list stable, which is
-   * what protects the prefix cache.
+   * Whether the model accepts message-level tool declarations (`messages[].tools`), Kimi's
+   * `dynamically_loaded_tools` capability. The card shows it because it is the one K3 feature that
+   * changes how a client should be shaped rather than what it may send: a session that progressively
+   * discloses tools keeps its top-level list stable, which is what protects the prefix cache.
    */
   supportsDynamicTools: boolean
   /**
@@ -317,20 +296,11 @@ export interface KimiCodeCacheStatsDto {
    */
   lastDrift?: 'first-request' | 'stable' | 'system-prompt' | 'tools' | 'cache-key' | 'cold-key' | 'image-offload'
   /**
-   * Cache-write tokens the service reported for these requests.
-   *
-   * A field of its own rather than part of the prompt totals: a cache write is
-   * billed differently from a fresh prompt token, and folding it into
-   * {@link freshTokens} would make the hit ratio describe something other than
-   * what it says.
-   *
-   * Null means no request behind these totals ever stated the field — the same
-   * rule {@link KimiCodeRequestUsageDiagnostic.cacheWriteTokens} follows. It is
-   * the normal answer on the chat-completions wire, whose usage carries no write
-   * field at all (a live probe of this line returned only
-   * `prompt_tokens_details.cached_tokens`), so the card prints 未报告 instead of
-   * an invented 0. A real 0 is reserved for a service that stated it, which the
-   * Anthropic surface does with `cache_creation_input_tokens: 0`.
+   * Cache-write tokens the service reported for these requests. A field of its own rather than part of the prompt totals: a cache write is billed differently from a fresh
+   * prompt token, and folding it into {@link freshTokens} would make the hit ratio describe something other than what it says. Null means no request behind these totals ever
+   * stated the field — the same rule {@link KimiCodeRequestUsageDiagnostic.cacheWriteTokens} follows. It is the normal answer on the chat-completions wire, whose usage
+   * carries no write field at all (a live probe of this line returned only `prompt_tokens_details.cached_tokens`), so the card prints 未报告 instead of an invented 0. A real 0
+   * is reserved for a service that stated it, which the Anthropic surface does with `cache_creation_input_tokens: 0`.
    */
   cacheWriteTokens: number | null
   /**
@@ -412,13 +382,10 @@ export interface KimiCodeCacheContinuationDto {
 }
 
 /**
- * A warning that the conversation's prompt cache has expired.
- *
- * Kimi's cache is content-hash based with no marker to set, so a client that
- * says nothing leaves the user paying a full reprocessing pass with no idea
- * why the next turn was slow. Absent means "nothing to say" — which is most
- * of the time, since the hint needs an idle period AND a context large enough
- * for reprocessing to matter.
+ * A warning that the conversation's prompt cache has expired. Kimi's cache is content-hash based with
+ * no marker to set, so a client that says nothing leaves the user paying a full reprocessing pass with
+ * no idea why the next turn was slow. Absent means "nothing to say" — which is most of the time, since
+ * the hint needs an idle period AND a context large enough for reprocessing to matter.
  */
 export interface KimiCodeCacheHintDto {
   /** How long the conversation has been idle, epoch ms. */

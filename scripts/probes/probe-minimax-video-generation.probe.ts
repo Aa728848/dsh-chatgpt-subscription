@@ -1,55 +1,6 @@
 /**
- * Live probe: the MiniMax Code Matrix VIDEO tool surface, measured rather than read.
- *
- * WHY THIS FILE EXISTS. docs/minimax-video-tools-feasibility.md and
- * docs/minimax-video-design-spec.md describe four media tools by READING upstream
- * source (packages/agent-tools/src/cloud/matrix-tools/). The gateway prefix and the
- * four transport headers were then proved live by
- * scripts/probe-minimax-matrix-gateway.probe.ts - but that probe called one tool
- * (get_voice_list) that takes no input and starts nothing. Every REQUEST SHAPE on
- * the video path is still an inference:
- *
- *   - what body does videos_understand actually want?
- *   - which fields does submit_video_generation REQUIRE, and which values are legal?
- *   - where in the query_video_generation answer do status / video_url / duration sit,
- *     and how is the terminal state spelled?
- *   - does get_upload_url exist on this gateway at all?
- *
- * 'The code sends this' and 'the service answers this' are different claims. This
- * probe buys the second one.
- *
- * THE BUDGET IS THE DESIGN. Steps 1, 3, 4 and 5 are free (a refusal, a poll, a
- * ranged GET, a text description). Step 2 - one real submit - is the only part that
- * spends credits, and it runs EXACTLY ONCE. There is no retry anywhere in this
- * file: the upstream contract makes a failed submit terminal AND billed, so asking
- * twice is not a better measurement, it is a worse one that costs twice.
- *
- * WHY submit IS PROBED WITH {} FIRST. An empty body has no prompt and no model, so
- * the gateway must refuse it at validation - which is exactly the answer that names
- * the missing fields, and it cannot create a task. The free probe reads
- * src/host/minimax-code/video-tool.ts first (recorded in the doc) to confirm the
- * production tool always sends a non-empty prompt, so {} is strictly weaker than
- * anything the product would ever send. A module-level SUBMITTED flag makes a
- * second spend impossible even if this file is edited carelessly later.
- *
- * NOTHING IDENTIFYING IS PRINTED. The access token, the refresh token, the address,
- * the account id and the realUserID never reach a log line - the realUserID is an
- * 18-character value that scrub()'s 32-character threshold would NOT catch, which
- * is why this probe never resolves it at all rather than relying on the scrubber.
- * URLs are reported by SHAPE (scheme, host, segment count, query KEY NAMES) and
- * never by value: a signed video_url carries its own credential in the query
- * string. Bodies are scrubbed on the way out by scrub().
- *
- * CASE TAXONOMY.
- *
- *   F1..F4  the four free shape probes (step 1).
- *   G       exactly one billed submit (step 2), never repeated.
- *   P       the poll, free per the upstream contract, bounded at 10 minutes.
- *   D       a Ranged GET (1 MB) then the full download into os.tmpdir() (step 3).
- *   U       videos_understand over the generated clip (step 3).
- *   Q       the Token Plan usage read before and after, to price the run (step 6).
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-video-generation
+ * Live probe of the MiniMax Code Matrix video tool surface, measured rather than read from
+ * upstream source.
  */
 import { test } from 'vitest'
 import path from 'node:path'
@@ -82,73 +33,44 @@ const POLL_BUDGET_MS = 600_000
 const RANGE_PROBE_BYTES = 1_048_576
 
 /**
- * Whether this run may spend credits.
- *
- * OFF by default, and that default is the point. The probe's one billed call is
- * correct for a run that has not made it yet and catastrophic for a run that has,
- * and "remember not to run it twice" is not a control. Setting
- * DSH_PROBE_VIDEO_SUBMIT=1 is the explicit, greppable act of buying one
- * generation; without it the probe measures every free thing and refuses to
- * submit, printing why.
+ * Whether this run may spend credits. OFF by default, and that default is the point.
  */
 const SUBMIT_ENABLED = (process.env.DSH_PROBE_VIDEO_SUBMIT || '').trim() === '1'
 /**
- * An ALREADY submitted task id, to poll instead of submitting a new one.
- *
- * This exists because a poll is free and a submit is not: a second run of this
- * file can recover the terminal response shape, the signed URL and the artifact
- * from the task the first run paid for, at zero cost. It is the reason the
- * submit flag can stay off without losing the ability to re-measure.
+ * An ALREADY submitted task id, to poll instead of submitting a new one. This exists because a poll is free and
+ * a submit is not: a second run of this file can recover the terminal response shape, the signed URL and the
+ * artifact from a task a paid run already created, at zero cost.
  */
 const EXISTING_TASK_ID = (process.env.DSH_PROBE_VIDEO_TASK || '').trim()
 
 const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null }) })
 const fetchFn = proxy.createFetch()
 
-// ---------------------------------------------------------------------------
-// Redaction - copied verbatim from probe-minimax-matrix-gateway.probe.ts so every
-// probe in this repo scrubs identically; two different scrubbers is two
-// different disclosure bugs.
-// ---------------------------------------------------------------------------
+// Keep scrubbers identical across probes; divergent redaction is a disclosure bug.
 
 /**
- * Text that is safe to put in a log line.
- *
- * A gateway body is written by a service that knows exactly who is calling and
- * may echo it back, so the scrubbing happens on the way OUT rather than being
- * assumed unnecessary. What is removed is only ever something that could name a
- * person or a session - an address, a UUID, a JWT, a long opaque run. Wording is
- * kept, because the wording is half the evidence.
+ * Text that is safe to put in a log line. A gateway body is written by a service that knows exactly who is
+ * calling and may echo it back, so the scrubbing happens on the way OUT rather than being assumed unnecessary.
  */
 function scrub(text: string): string {
   return text
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<address>')
     .replace(/eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,}){0,2}/g, '<token>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
-    // The account id this surface embeds in OSS object keys and CDN paths:
-    // 'u' followed by ~18 digits. It is SHORTER than the 32-character catch-all
-    // below, so without this rule it would sail through the scrubber looking like
-    // an ordinary opaque run - the exact failure mode the probe's header warns
-    // about for realUserID, one field over.
+    // Account ids are 'u' plus ~18 digits, shorter than the 32-character catch-all below;
+    // without this rule they would survive as ordinary-looking opaque runs.
     .replace(/\bu\d{12,}\b/g, '<user-id>')
     .replace(/[A-Za-z0-9_-]{32,}/g, (run) => '<redacted:' + run.length + '>')
 }
 
 /**
- * Replace every URL inside arbitrary text with its SHAPE.
- *
- * oneLine() is applied to raw response bodies and to error messages, and both can
- * carry a signed URL verbatim - a query string holding an access key id, an
- * expiry and a signature. scrubbed() alone does NOT remove one: it only eats
- * opaque runs, and a URL is a run of punctuation and segments, so the credential
- * would survive the scrubber looking perfectly ordinary. This runs FIRST for
- * exactly that reason.
+ * Replace every URL with its shape before scrubbing. A signed URL's query carries an access key,
+ * expiry and signature; scrubbed() only eats opaque runs, so the credential would otherwise survive.
  */
 function redactUrls(text: string): string {
-  // The character class deliberately ALLOWS a backslash: a body echoed through
-  // JSON.stringify escapes '&' as '\u0026', and stopping at the backslash would
-  // truncate the match right before the rest of the signed query - leaving the
-  // remainder (date, expiry, signature) printed verbatim.
+  // The character class deliberately ALLOWS a backslash: a body echoed through JSON.stringify escapes '&' as
+  // '\u0026', and stopping at the backslash would truncate the match right before the rest of the signed query -
+  // leaving the remainder (date, expiry, signature) printed verbatim.
   return text.replace(/https?:\/\/[^\s"'<>]+/g, (match) => describeUrl(match))
 }
 
@@ -158,18 +80,13 @@ function oneLine(text: string, limit = 400): string {
 }
 
 /**
- * A URL, reported by SHAPE and never by value.
- *
- * A signed media URL carries its credential in the query string, so printing one
- * would leak exactly what the header comment promises not to. Scheme, host,
- * segment count and query KEY NAMES are the whole of the evidence the brief asks
- * for anyway ('does it carry a signature, and under which parameter').
+ * A URL, reported by SHAPE and never by value. A signed media URL carries its credential in the query string,
+ * so printing one would leak exactly what the header comment promises not to.
  */
 function describeUrl(text: string): string {
   try {
-    // A JSON-escaped ampersand is the same separator once decoded; normalising it
-    // keeps the reported query-KEY list complete instead of collapsing the whole
-    // query into one key.
+    // A JSON-escaped ampersand is the same separator once decoded; normalising it keeps the reported query-KEY list
+    // complete instead of collapsing the whole query into one key.
     const url = new URL(text.replace(/\\u0026/g, '&'))
     const keys = [...url.searchParams.keys()]
     const segments = url.pathname.split('/').filter((part) => part !== '')
@@ -191,13 +108,9 @@ function isUrl(text: string): boolean {
 }
 
 /**
- * One request body, safe to print.
- *
- * The REQUEST body needs the same treatment as the response body and for the same
- * reason: the videos_understand call carries the signed video URL, whose query
- * string holds both the access key id and the signature. Printing the body
- * verbatim - the obvious thing to do - puts a credential in the log. So every
- * string that looks like a URL is reshaped, and everything else is scrubbed.
+ * One request body, safe to print. The REQUEST body needs the same treatment as the response body and for the
+ * same reason: the videos_understand call carries the signed video URL, whose query string holds both the
+ * access key id and the signature.
  */
 function echoBody(body: unknown): string {
   const walked = JSON.stringify(body, (_key, value: unknown) => {
@@ -207,9 +120,7 @@ function echoBody(body: unknown): string {
   return walked ?? '{}'
 }
 
-// ---------------------------------------------------------------------------
-// Structural dump of a response body
-// ---------------------------------------------------------------------------
+
 
 interface Field {
   path: string
@@ -218,12 +129,8 @@ interface Field {
 }
 
 /**
- * Walk a body and record every field with its path and type.
- *
- * The PATH is the point: the parent agent has to change code that reads these
- * documents, and 'there is a number somewhere' does not tell it which key to
- * read. Depth is capped at 6 because a nested task list could otherwise print for
- * pages without adding a single new fact.
+ * Walk a body and record every field with its path and type. The PATH is the point: the parent agent has to
+ * change code that reads these documents, and 'there is a number somewhere' does not tell it which key to read.
  */
 function fieldsOf(value: unknown, at = '', out: Field[] = [], depth = 0): Field[] {
   const here = at === '' ? '$' : at
@@ -308,9 +215,7 @@ function firstString(body: Record<string, unknown> | undefined, keys: readonly s
   return undefined
 }
 
-// ---------------------------------------------------------------------------
-// One tool call
-// ---------------------------------------------------------------------------
+
 
 interface CallOutcome {
   ok: boolean
@@ -322,11 +227,8 @@ interface CallOutcome {
 const observations: Array<{ id: string; http: string; baseResp: string; note: string }> = []
 
 /**
- * Call one Matrix tool and report EVERYTHING about the answer.
- *
- * Deliberately not callMatrixTool(): that client throws on a business refusal and
- * keeps only the message. A shape probe needs the whole envelope - the field
- * names, the nested error, the raw wording - because the refusal IS the result.
+ * Call one Matrix tool and report EVERYTHING about the answer. Deliberately not callMatrixTool(): that client
+ * throws on a business refusal and keeps only the message.
  */
 async function callTool(options: {
   id: string
@@ -341,8 +243,8 @@ async function callTool(options: {
   const url = matrixToolUrl(options.region, options.tool)
   emit('')
   emit('[probe] ---- ' + options.id + ' - ' + options.note)
-  // The path is a fixed wire constant, not caller data; the query is empty by
-  // construction, and reported as such rather than assumed.
+  // The path is a fixed wire constant, not caller data; the query is empty by construction, and reported as such
+  // rather than assumed.
   emit('[probe]   url=' + url + ' query-keys=[' + [...new URL(url).searchParams.keys()].join(',') + ']')
   emit('[probe]   body=' + echoBody(options.body))
 
@@ -405,17 +307,12 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-// ---------------------------------------------------------------------------
-// The usage read, for pricing the run
-// ---------------------------------------------------------------------------
+
 
 /**
- * Read the Token Plan document and pull out the per-model rows.
- *
- * The product's fetchTokenPlanQuota() deliberately keeps only the 'general'
- * bucket, which is right for the card and useless here: the question is exactly
- * 'did the VIDEO bucket move'. So this reads the same endpoint with the same
- * headers and reports EVERY row, by name and by both windows.
+ * Read the Token Plan document and pull out the per-model rows. The product's fetchTokenPlanQuota()
+ * deliberately keeps only the 'general' bucket, which is right for the card and useless here: the question is
+ * exactly 'did the VIDEO bucket move'.
  */
 async function readQuota(
   accessToken: string,
@@ -476,20 +373,12 @@ function quotaSnapshotText(read: { label: string; rows: Array<{ name: string; li
   return read.rows.map((row) => row.name + ' -> ' + row.line).join(' | ')
 }
 
-// ---------------------------------------------------------------------------
-// What one free probe proved
-// ---------------------------------------------------------------------------
+
 
 /**
- * Turn one free probe's answer into a verdict about the tool's request shape.
- *
- * The three outcomes are not interchangeable and conflating them is how "we sent
- * the wrong body" gets recorded as "the tool does not exist":
- *
- * - 404/405: the path or the verb is wrong. Nothing was learned about the body.
- * - 400 with a message: the endpoint EXISTS and the body was too thin - and the
- *   message is the specification, because it names what was missing.
- * - 2xx: the body sent was already acceptable.
+ * Turn one free probe's answer into a verdict about the tool's request shape. The three outcomes are not
+ * interchangeable and conflating them is how "we sent the wrong body" gets recorded as "the tool does not
+ * exist": - 404/405: the path or the verb is wrong.
  */
 function shapeVerdict(outcome: CallOutcome, label: string): string {
   if (outcome.status === 0) return label + ': TRANSPORT - no verdict at all'
@@ -503,17 +392,11 @@ function shapeVerdict(outcome: CallOutcome, label: string): string {
     + (message === undefined ? '' : ' message="' + oneLine(message, 320) + '"')
 }
 
-// ---------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------
+
 
 /**
- * Mirror every log line into a file as well as stdout.
- *
- * The evidence IS this transcript, and a console-only run loses it the moment the
- * terminal buffer scrolls or the collecting caller reads once. Writing it as it
- * happens makes the doc reproducible from a single artifact, and it is the same
- * bytes either way - the redaction happens in oneLine(), upstream of both sinks.
+ * Mirror every log line into a file as well as stdout. The evidence IS this transcript, and a console-only run
+ * loses it the moment the terminal buffer scrolls or the collecting caller reads once.
  */
 const transcriptPath = path.join(os.tmpdir(), 'minimax-video-probe-transcript.log')
 const transcript: string[] = []
@@ -540,9 +423,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
   emit('[probe] region=' + region + ' agentBase=' + agentBaseUrl(region))
   emit('[probe] token=<present:len=' + accessToken.length + '> (never printed)')
 
-  // =========================================================================
-  // STEP 1 - the four free shape probes
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP 1: free shape probes =====')
@@ -559,9 +440,9 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
   })
   await wait(BETWEEN_CALLS_MS)
 
-  // F2: the billed submit tool. {} carries no prompt and no model, so it must be
-  // refused at validation; src/host/minimax-code/video-tool.ts always sends both,
-  // so this is strictly weaker than any request the product makes.
+  // F2: the billed submit tool. {} carries no prompt and no model, so it must be refused at validation;
+  // src/host/minimax-code/video-tool.ts always sends both, so this is strictly weaker than any request the product
+  // makes.
   const submitProbe = await callTool({
     id: 'F2-submit_video_generation-empty',
     region,
@@ -585,9 +466,8 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
   })
   await wait(BETWEEN_CALLS_MS)
 
-  // F4: the presigned-upload broker. It is absent from the upstream 18-tool table
-  // this repo read, and its presence decides whether a local file can ever reach
-  // videos_understand.
+  // F4: the presigned-upload broker. It is absent from the upstream 18-tool table this repo read, and its presence
+  // decides whether a local file can ever reach videos_understand.
   const uploadProbe = await callTool({
     id: 'F4-get_upload_url-empty',
     region,
@@ -598,8 +478,8 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
     timeoutMs: FREE_TIMEOUT_MS,
   })
 
-  // A 2xx with a task id would mean {} really did create a task. Recorded, never
-  // repeated: the whole point of the guard is that the spend already happened.
+  // A 2xx with a task id would mean {} really did create a task. Recorded, never repeated: the whole point of the
+  // guard is that the spend already happened.
   const accidentalTaskId = firstString(submitProbe.body, ['task_id', 'taskId'])
   if (accidentalTaskId !== undefined) {
     submitted = true
@@ -608,12 +488,10 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
   }
   emit('[probe] F-probe create-a-task? submit-{} task_id=' + (accidentalTaskId === undefined ? 'no' : 'YES'))
 
-  // =========================================================================
-  // STEP 2 - exactly one real submit
-  // =========================================================================
 
-  // The usage read is taken HERE, after the free probes and immediately before
-  // the spend, so the delta describes the generation and nothing else.
+
+  // The usage read is taken HERE, after the free probes and immediately before the spend, so the delta describes the
+  // generation and nothing else.
   const quotaBefore = await readQuota(accessToken, region)
   emit('')
   emit('[probe] ===== STEP 2: one real submit =====')
@@ -621,7 +499,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
 
   let taskId: string | undefined = accidentalTaskId
   if (taskId === undefined && EXISTING_TASK_ID !== '') {
-    // Free path: re-measure the terminal shape of a task an earlier run paid for.
+    // Free path: re-measure the terminal shape of a task a paid run already created.
     taskId = EXISTING_TASK_ID
     emit('[probe] adopting EXISTING task from DSH_PROBE_VIDEO_TASK: len=' + taskId.length)
   }
@@ -658,9 +536,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
     }
   }
 
-  // =========================================================================
-  // STEP 3 - the poll
-  // =========================================================================
+
 
   let videoUrl: string | undefined
   let terminalStatus = ''
@@ -682,17 +558,16 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
         body: { task_id: taskId, model: 'MiniMax-H3' },
         note: 'poll #' + poll,
         timeoutMs: FREE_TIMEOUT_MS,
-        // The full field dump on the first poll and on every change of shape;
-        // a compact line otherwise. Each poll is still logged either way.
+        // The full field dump on the first poll and on every change of shape; a compact line otherwise. Each poll is still
+        // logged either way.
         dumpFields: false,
       })
       const body = queried.body ?? {}
       const status = firstString(body, ['status', 'task_status'])
       if (status !== undefined && !observedStatuses.includes(status)) observedStatuses.push(status)
-      // Dump the WHOLE envelope on the first poll and on every status change.
-      // The terminal answer is the one the parent agent has to parse, and it is a
-      // different document from the running one - a compact line would hide
-      // exactly the field (video_url) the question is about.
+      // Dump the WHOLE envelope on the first poll and on every status change. The terminal answer is the one the parent
+      // agent has to parse, and it is a different document from the running one - a compact line would hide exactly the
+      // field (video_url) the question is about.
       if (poll === 1 || status !== lastSignature) {
         for (const field of fieldsOf(body)) {
           emit('[probe]     ' + field.path + ': ' + field.type + (field.value === '' ? '' : ' = ' + field.value))
@@ -722,9 +597,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
     emit('[probe] video_url: ' + (videoUrl === undefined ? '(none)' : describeUrl(videoUrl)))
   }
 
-  // =========================================================================
-  // STEP 4 - the artifact: ranged GET, then the whole file into a temp dir
-  // =========================================================================
+
 
   let localPath: string | undefined
   let downloadBytes = 0
@@ -734,8 +607,8 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
     emit('')
     emit('[probe] ===== STEP 4: the artifact =====')
 
-    // A ranged GET first: proves the object is fetchable and tells us how big it
-    // is, without paying the bandwidth of the whole clip to learn only that.
+    // A ranged GET first: proves the object is fetchable and tells us how big it is, without paying the bandwidth of
+    // the whole clip to learn only that.
     try {
       const ranged = await fetchFn(videoUrl, {
         headers: { range: 'bytes=0-' + (RANGE_PROBE_BYTES - 1) },
@@ -757,9 +630,8 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
         + oneLine(error instanceof Error ? error.message : String(error), 200))
     }
 
-    // The whole file, so the byte count and the container header are facts rather
-    // than extrapolations. It lands in os.tmpdir(), NEVER in the source tree, and
-    // the name carries nothing but the run.
+    // The whole file, so the byte count and the container header are facts rather than extrapolations. It lands in
+    // os.tmpdir(), NEVER in the source tree, and the name carries nothing but the run.
     try {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'minimax-video-probe-'))
       const target = path.join(dir, 'generated.mp4')
@@ -781,17 +653,14 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
         + oneLine(error instanceof Error ? error.message : String(error), 200))
     }
 
-    // =======================================================================
-    // STEP 5 - can videos_understand read this clip?
-    // =======================================================================
+
 
     emit('')
     emit('[probe] ===== STEP 5: videos_understand over the generated clip =====')
 
-    // U1 is the CONTROL: it sends the body src/host/minimax-code/video-tool.ts
-    // sends today (a flat file_url inside video_info). F1's refusal already said
-    // the key is url or file, so this call exists to measure what the WRONG shape
-    // costs - and the answer matters, because the cost is an HTTP 200.
+    // U1 is the CONTROL: it sends the body src/host/minimax-code/video-tool.ts sends (a flat file_url inside
+    // video_info). F1's refusal already said the key is url or file, so this call exists to measure what the WRONG
+    // shape costs - and the answer matters, because the cost is an HTTP 200.
     const understood = await callTool({
       id: 'U1-videos_understand-file_url',
       region,
@@ -802,10 +671,9 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
       timeoutMs: FREE_TIMEOUT_MS,
     })
 
-    // U2 uses the shape the server itself named in F1. The URL handed over is the
-    // one the bucket served the bytes from, so a success here means 'url' works for
-    // an OSS object; it does NOT prove it works for an arbitrary third-party URL,
-    // and the doc records that limit rather than generalising from one hit.
+    // U2 uses the shape the server itself named in F1. The URL handed over is the one the bucket served the bytes from,
+    // so a success here means 'url' works for an OSS object; it does NOT prove it works for an arbitrary third-party
+    // URL, and the doc records that limit rather than generalising from one hit.
     const understoodUrl = await callTool({
       id: 'U2-videos_understand-url-key',
       region,
@@ -816,8 +684,8 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
       timeoutMs: FREE_TIMEOUT_MS,
     })
 
-    // The reading path the server's own error message prescribes, and the one a
-    // caller can always reach: base64 inline, for anything up to 600 KiB.
+    // The reading path the server's own error message prescribes, and the one a caller can always reach: base64 inline,
+    // for anything up to 600 KiB.
     let inlineOk = false
     if (localPath !== undefined) {
       const bytes = await fs.readFile(localPath)
@@ -848,9 +716,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
     emit('[probe] U3 accepted=' + inlineOk + ' (a 200 with results[].success=false is still a refusal)')
   }
 
-  // =========================================================================
-  // STEP 6 - what did it cost
-  // =========================================================================
+
 
   await wait(BETWEEN_CALLS_MS)
   const quotaAfter = await readQuota(accessToken, region)
@@ -866,9 +732,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
   }
   emit('[probe] (the usage endpoint is a coarse snapshot; a zero delta is not proof of a zero cost)')
 
-  // =========================================================================
-  // Summary
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== summary =====')
@@ -896,7 +760,7 @@ test('minimax code matrix video tools: shapes, one real generation, and the arti
       + ' ftyp@4=' + JSON.stringify(Buffer.from(headHex, 'hex').slice(4, 8).toString('latin1'))))
   emit('[probe] transcript: ' + transcriptPath)
 
-  // Written LAST so a crash mid-run still leaves the lines that already happened;
-  // the doc is rebuilt from this file, never from a copy-paste of a terminal.
+  // Written LAST so a crash mid-run still leaves the lines that already happened; the doc is rebuilt from this file,
+  // never from a copy-paste of a terminal.
   await fs.writeFile(transcriptPath, transcript.join('\n') + '\n', 'utf8')
 }, 900_000)

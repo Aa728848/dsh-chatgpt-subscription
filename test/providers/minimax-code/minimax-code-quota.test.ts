@@ -83,9 +83,8 @@ describe('MiniMax Token Plan quota mapping', () => {
   })
 
   it('reads the ambiguous usage_count the same way whichever meaning the service uses', () => {
-    // The service reports this field as REMAINING in older responses and as USED
-    // in newer ones. The explicit percentage is what disambiguates, and both
-    // encodings of "250 of 1000 used" must land on the same numbers.
+    // The service reports this field as REMAINING in older responses and as USED in newer ones. The explicit percentage
+    // is what disambiguates, and both encodings of "250 of 1000 used" must land on the same numbers.
     const asUsed = parseTokenPlanQuota(payload([row({ current_interval_usage_count: 250 })]))!
     const asRemaining = parseTokenPlanQuota(payload([row({ current_interval_usage_count: 750 })]))!
     expect(asUsed.windows![0]!.used).toBe(250)
@@ -94,8 +93,8 @@ describe('MiniMax Token Plan quota mapping', () => {
   })
 
   it('gives up on the counts rather than guessing when they match neither reading', () => {
-    // 400/1000 is 40% used or 60% left; a reported 75% agrees with neither, so
-    // the counts are dropped and only the percentage survives.
+    // 400/1000 is 40% used or 60% left; a reported 75% agrees with neither, so the counts are dropped and only the
+    // percentage survives.
     const quota = parseTokenPlanQuota(payload([row({
       current_interval_usage_count: 400,
       current_interval_remaining_percent: 75,
@@ -111,9 +110,8 @@ describe('MiniMax Token Plan quota mapping', () => {
   })
 
   it('does not read "no bucket in this plan" as unlimited', () => {
-    // Status 3 with both totals zero is the service's other use of that status:
-    // a model this plan does not cover. Rendering it as an unlimited bar would
-    // promise quota the user does not have.
+    // Status 3 with both totals zero is the service's other use of that status: a model this plan does not cover.
+    // Rendering it as an unlimited bar would promise quota the user does not have.
     const quota = parseTokenPlanQuota(payload([row({
       current_interval_total_count: 0,
       current_weekly_total_count: 0,
@@ -163,8 +161,7 @@ describe('MiniMax Token Plan quota fetch', () => {
     const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       tried.push(url)
-      // The first candidate for cn is api.minimax.cn; refuse it so the fallback
-      // has to be used.
+      // The first candidate for cn is api.minimax.cn; refuse it so the fallback has to be used.
       return url.includes('api.minimax.cn')
         ? new Response('nope', { status: 404 })
         : Response.json(payload([row()]))
@@ -175,17 +172,15 @@ describe('MiniMax Token Plan quota fetch', () => {
     expect(tried[0]).toContain('api.minimax.cn')
     expect(tried[1]).toContain('api.minimaxi.com')
 
-    // The winner is probed first from now on: a forced read must not walk the
-    // candidates again.
+    // The winner is probed first from now on: a forced read must not walk the candidates again.
     tried.length = 0
     await fetchTokenPlanQuota(credential('cn'), { fetchFn, force: true })
     expect(tried).toEqual([tokenPlanRemainsUrl('https://api.minimaxi.com')])
   })
 
   it('does NOT send the official client attribution headers unless opted in', async () => {
-    // These literals tag a request as first-party MiniMax. The package refuses to
-    // forge that by default (see the product-token note in types.ts), so the
-    // default request must carry none of them.
+    // These literals tag a request as first-party MiniMax. The package refuses to forge that by default (see the
+    // product-token note in types.ts), so the default request must carry none of them.
     const seen: Array<Record<string, string>> = []
     const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       seen.push((init?.headers ?? {}) as Record<string, string>)
@@ -225,11 +220,9 @@ describe('MiniMax Token Plan quota fetch', () => {
     expect(seen[0]!.headers.accept).toBe('application/json')
   })
 
-  // The usage path is served by the API hosts, not by the agent hosts this line
-  // posts Messages to. Measured against a live cn credential: api.minimax.cn
-  // answers this path with the real model_remains document, while both agent
-  // origins answer 404 for it. Naming the host family in a test is what keeps the
-  // next edit from reintroducing the guess that produced this line.
+  // The usage path is served by the API hosts, not by the agent hosts this line posts Messages to. Measured against a
+  // live cn credential: api.minimax.cn answers this path with the real model_remains document, while both agent
+  // origins answer 404 for it.
   it('asks the API hosts for usage, never the agent hosts', () => {
     for (const region of ['cn', 'global'] as const) {
       for (const host of quotaHostCandidates(region)) {
@@ -252,10 +245,9 @@ describe('MiniMax Token Plan quota fetch', () => {
   })
 
   it('recognises the platform refusing this line credential type', async () => {
-    // Measured against the live PLATFORM endpoint (/v1/token_plan/remains): HTTP 200
-    // and puts the verdict in base_resp. Every candidate host says the same thing
-    // for an mcode token, so treating ok as success would walk the whole list for
-    // an answer that cannot differ, and would leave the card unable to say why.
+    // Measured against the live PLATFORM endpoint (/v1/token_plan/remains): HTTP 200 and puts the verdict in base_resp.
+    // Every candidate host says the same thing for an mcode token, so treating ok as success would walk the whole list
+    // for an answer that cannot differ, and would leave the card unable to say why.
     let calls = 0
     const fetchFn = vi.fn(async () => {
       calls += 1
@@ -292,17 +284,12 @@ describe('MiniMax Token Plan quota fetch', () => {
     expect(calls).toBe(quotaHostCandidates('global').length)
   })
 
-  // ---- The one-hour boundary ------------------------------------------------
-  //
-  // These three tests are the regression suite for the failure a user actually
-  // hit: at the one-hour mark the access token expires, the usage read is
-  // refused with 401, and the card reported that a perfectly signed-in account
-  // needed to sign in again while its quota box emptied.
+  // At the one-hour mark the access token expires and the usage read answers 401; a refused bearer
+  // must be renewed without walking the host list and emptying the card's quota box.
 
   it('renews a refused bearer and retries instead of walking the host list', async () => {
-    // The refused token is answered with 401 on the FIRST host. Renewing must
-    // retry the SAME host: the previous code treated 401 as a wrong host and
-    // exhausted every candidate, which is what erased the snapshot.
+    // Renewing must retry the SAME host. Treating a 401 as a wrong host exhausts every candidate
+    // and erases the snapshot.
     const seen: string[] = []
     const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       seen.push(String(input))
@@ -321,8 +308,8 @@ describe('MiniMax Token Plan quota fetch', () => {
 
     expect(quota).not.toBeNull()
     expect(getQuotaUnavailable()).toBeNull()
-    // Exactly one host was asked about: the credential was the problem, and the
-    // second request went back to the host that had already refused.
+    // Exactly one host was asked about: the credential was the problem, and the second request went back to the host
+    // that had already refused.
     expect(seen).toEqual([
       tokenPlanRemainsUrl('https://api.minimax.cn'),
       tokenPlanRemainsUrl('https://api.minimax.cn'),
@@ -330,9 +317,8 @@ describe('MiniMax Token Plan quota fetch', () => {
   })
 
   it('keeps the last good quota when the next read is refused', async () => {
-    // The reported symptom, exactly: a working quota box disappearing at the
-    // one-hour boundary. A failed read carries no information about the previous
-    // one, so the numbers that parsed must survive it.
+    // The reported symptom, exactly: a working quota box disappearing at the one-hour boundary. A failed read carries
+    // no information about the previous one, so the numbers that parsed must survive it.
     let refused = false
     const fetchFn = vi.fn(async () => refused
       ? new Response('unauthorized', { status: 401 })
@@ -353,16 +339,15 @@ describe('MiniMax Token Plan quota fetch', () => {
     expect(after).not.toBeNull()
     expect(after!.usedPercent).toBe(25)
     expect(getCachedQuota()).not.toBeNull()
-    // 'stale', because a good snapshot is still being served and the card must say
-    // so. What it must NOT report is 'unreachable' - that is what the card rendered
-    // as "sign in again" for a healthy account.
+    // 'stale', because a good snapshot is still being served and the card must say so. What it must NOT report is
+    // 'unreachable' - that is what the card rendered as "sign in again" for a healthy account.
     expect(getQuotaUnavailable()).toBe('stale')
     expect(getQuotaUnavailable()).not.toBe('unreachable')
   })
 
   it('calls a stale snapshot old without dropping it', async () => {
-    // Once a refresh has failed but a good snapshot exists, the card is told the
-    // numbers are stale - it keeps rendering them AND says so.
+    // Once a refresh has failed but a good snapshot exists, the card is told the numbers are stale - it keeps rendering
+    // them AND says so.
     let refused = false
     const fetchFn = vi.fn(async () => refused
       ? new Response('unauthorized', { status: 401 })
@@ -387,9 +372,8 @@ describe('MiniMax Token Plan quota fetch', () => {
   })
 
   it('retries a stale snapshot on the success cadence, not the failure backoff', async () => {
-    // A 10-minute backoff here would leave the card showing known-old figures for
-    // ten minutes AFTER the token had been repaired - exactly the window in which
-    // the user needs to be told it recovered.
+    // A 10-minute backoff here would leave the card showing known-old figures for ten minutes AFTER the token had been
+    // repaired - exactly the window in which the user needs to be told it recovered.
     let calls = 0
     let refuse = false
     const fetchFn = vi.fn(async () => {
@@ -397,8 +381,8 @@ describe('MiniMax Token Plan quota fetch', () => {
       return refuse ? new Response('unauthorized', { status: 401 }) : Response.json(payload([row()]))
     }) as unknown as typeof fetch
 
-    // A good snapshot first, so the failure below leaves a STALE one (which
-    // carries a value) rather than a bare 'token-expired' (which does not).
+    // A good snapshot first, so the failure below leaves a STALE one (which carries a value) rather than a bare
+    // 'token-expired' (which does not).
     await fetchTokenPlanQuota(credential('cn'), { fetchFn, force: true })
     expect(getQuotaUnavailable()).toBeNull()
 
@@ -410,10 +394,8 @@ describe('MiniMax Token Plan quota fetch', () => {
     })
     expect(getQuotaUnavailable()).toBe('stale')
 
-    // A stale snapshot keeps the 60 s SUCCESS cadence rather than the ten-minute
-    // failure backoff. At 61 s the poll must go back out; under the old TTL it
-    // would still have been suppressed, leaving known-old figures on screen for
-    // another nine minutes after the token had been repaired.
+    // A stale snapshot keeps the 60 s success cadence, not the ten-minute failure backoff: at 61 s
+    // the poll must go out, or repaired credentials leave old figures on screen.
     const realNow = Date.now
     let clock = realNow() + 61_000
     const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock)
@@ -438,9 +420,8 @@ describe('MiniMax Token Plan quota fetch', () => {
   })
 
   it('backs off a token-expired read that has nothing to fall back on', async () => {
-    // The counterpart: with no previous snapshot to preserve, a refused bearer
-    // has nothing to show either way, so the failure cache applies and the card
-    // is not made to re-probe on every 60 s poll.
+    // The counterpart: with no previous snapshot to preserve, a refused bearer has nothing to show either way, so the
+    // failure cache applies and the card is not made to re-probe on every 60 s poll.
     let calls = 0
     const fetchFn = vi.fn(async () => {
       calls += 1
@@ -566,18 +547,16 @@ describe('MiniMax Token Plan quota route', () => {
 
   it('never lets a status read reach the network for usage', async () => {
     const fetchFn = vi.fn(async () => Response.json(payload([row()]))) as unknown as typeof fetch
-    // No fetchFn seam: the status reader must not fetch even though a credential
-    // exists, because it is polled and a usage timeout would sit in the middle of
-    // every poll.
+    // No fetchFn seam: the status reader must not fetch even though a credential exists, because it is polled and a
+    // usage timeout would sit in the middle of every poll.
     const status = await getMinimaxCodeWebStatus(new MinimaxCodeCredentialStore())
     expect(status.quota).toBeUndefined()
     expect((fetchFn as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(0)
   })
 
-  // Cold start is the case that was broken: the snapshot cache lives in module
-  // state, so a fresh process answers the first /status with no quota at all while
-  // the read that would fill it runs behind the answer. The card could not tell
-  // that apart from "there is no data", and sat there until its 60 s tick.
+  // Cold start is the case that was broken: the snapshot cache lives in module state, so a fresh process answers the
+  // first /status with no quota at all while the read that would fill it runs behind the answer. The card could not
+  // tell that apart from "there is no data", and sat there until its 60 s tick.
   it('fills the snapshot on the FIRST /status, so a cold card is never empty', async () => {
     const fetchFn = vi.fn(async () => Response.json(payload([row()]))) as unknown as typeof fetch
     const { handler } = await harness({ fetchFn })
@@ -590,16 +569,15 @@ describe('MiniMax Token Plan quota route', () => {
   })
 
   it('reports a background refresh so the card can ask again', async () => {
-    // Only Date is faked, so the gate below is still driven by real promises and
-    // no timer is left hanging.
+    // Only Date is faked, so the gate below is still driven by real promises and no timer is left hanging.
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       let release: (() => void) | undefined
       const gate = new Promise<void>((resolve) => { release = resolve })
       let calls = 0
       const fetchFn = vi.fn(async () => {
-        // The first read fills the cache; every later one blocks, so a refresh
-        // started behind an answer is guaranteed to still be running.
+        // The first read fills the cache; every later one blocks, so a refresh started behind an answer is guaranteed to
+        // still be running.
         calls += 1
         if (calls > 1) await gate
         return Response.json(payload([row()]))
@@ -609,8 +587,8 @@ describe('MiniMax Token Plan quota route', () => {
       await handler(request({ url: '/minimax-code/api/quota' }), exchange().response)
       expect(getCachedQuota()).not.toBeNull()
 
-      // Age the snapshot past its TTL. The route then has something to render
-      // AND has a reason to re-read, which is the only case it backgrounds.
+      // Age the snapshot past its TTL. The route then has something to render AND has a reason to re-read, which is the
+      // only case it backgrounds.
       vi.setSystemTime(Date.now() + 10 * 60_000)
 
       const held = exchange()

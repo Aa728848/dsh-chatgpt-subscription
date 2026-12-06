@@ -1,26 +1,5 @@
-/**
- * Step Code（Step Plan 订阅）线路的凭据 / 模型设置 / 偏好三件套。
- *
- * 本线路的凭据有一个别的线路都没有的性质，先说清楚，因为它决定了本文件几乎所有设计：
- *
- * **凭据是静态的。** Step 的 api_key 不是会话令牌——它不轮换、不刷新、不过期
- * （逐字：官方把它存成 `expires: Number.MAX_SAFE_INTEGER`，`step-provider/index.ts:367`，
- * 且 `refreshStepOAuth` 对任何别的 refresh 一律抛错）。所以：
- *
- * - 本文件**没有** refresh 相关的一切（没有提前刷新量、没有抖动、没有刷新链）；
- * - 号池不得因为 `expires` 是 MAX_SAFE_INTEGER 就判成异常——那正是「永不过期」的写法；
- * - 号池不得轮换它，一个池里的账号只有「能用」与「被用户撤销」两种状态，
- *   后者由上游拒绝表现为鉴权失败，不是本地时钟到期。
- *
- * 第二件必须记住的事：**本线路自己拥有它的凭据副本，但从不拥有 stepcode 的文件**。
- * adopt 只是把 `~/.stepcode/auth.json` 读成一份快照存进本插件自己的凭据存储
- * （波次 2A 的 `adopt.ts` 只读、不写、不删）。所以这里落盘的 adopt 凭据带
- * `adopted / source / sourcePath` 三个判别式字段，与其它线路的 adopt 语义一致。
- *
- * 三件套的分工与兄弟线路一致：凭据走 DPAPI / Keychain / Secret Service；
- * 模型设置是明文 JSON，带写后回读校验；偏好在 harness 还提供 register 接缝时注册进
- * 设置文档，没有就落回那个 JSON 文件。
- */
+
+/** 凭据静态、永不过期、永不刷新；本插件只持有副本。 */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -48,12 +27,7 @@ import {
 import { DEFAULT_VISIBLE_MODEL_IDS, listModelIds } from './model-catalog.ts'
 import { PROVIDER_ID, STATIC_EXPIRES_AT, normalizeProfile } from './types.ts'
 
-/** 本线路在设置文档里注册的命名空间。 */
 export const STEP_CODE_PREFERENCES_NAMESPACE = 'dsh-step-code'
-
-// ---------------------------------------------------------------------------
-// 凭据
-// ---------------------------------------------------------------------------
 
 /**
  * 这份凭据是从哪条路来的。
@@ -61,14 +35,9 @@ export const STEP_CODE_PREFERENCES_NAMESPACE = 'dsh-step-code'
  * - `browser`：云端轮询登录换到的 api_key。
  * - `manual`：用户手动粘贴的开放平台 API Key（按量计费）。
  * - `adopt`：从本机 stepcode 客户端读来的登录态快照。
- *
- * 它与 `profile` 是**两件事**：`profile` 决定打哪个端点，`origin` 决定这份东西
- * 本插件能不能对它做任何写操作。adopt 来的那份是别人登录态的拷贝，
- * 本插件对它连写都不写（上游那边才是权威）。
  */
 export type StepCodeCredentialOrigin = 'browser' | 'manual' | 'adopt'
 
-/** 本线路读 stepcode 登录态时的来源标记（与 `src/host/token-store.ts` 的 adopt 判别式同构）。 */
 export const STEPCODE_CREDENTIAL_SOURCE = 'stepcode-client'
 
 /**
@@ -76,13 +45,7 @@ export const STEPCODE_CREDENTIAL_SOURCE = 'stepcode-client'
  *
  * 真正发请求只用 `apiKey` 一个字段（Bearer）。其余字段分三类：
  *
- * - **非机密的账号事实**（`uid` / `accountName`）：卡片渲染与诊断用；
- * - **路由事实**（`profile`）：它唯一决定区域与两个 base，见 `./types.ts` 的 `PROFILE_HOSTS`；
- * - adopt 判别式（`adopted` / `source` / `sourcePath`）：见文件头。
- *
- * **刻意不落 `refreshToken` / `expiresAt`**：它们对静态凭据没有意义，而落两个永远为
- * 常量的字段只会诱使后来的代码写出「检查过期 → 刷新」这条在这条线路上永远走不通的分支。
- * 需要表达「永不过期」时读 `STATIC_EXPIRES_AT` 与 `STATIC_REFRESH_TOKEN` 常量。
+ * - **非机密的账号事实**（`uid` / `accountName`）：卡片渲染与诊断用。
  */
 export interface StepCodeCredentials {
   /** 真正发请求用的 Key。Host-only，永不过这条边界。 */
@@ -90,11 +53,8 @@ export interface StepCodeCredentials {
   origin: StepCodeCredentialOrigin
   /** 凭据自述的 profile；**区域与端点都由它唯一决定**，不另存一份。 */
   profile: StepCodeProfile
-  /** 上游可选的账号标识（已按长度与字符集过滤）；没有时为 null。 */
   uid: string | null
-  /** 控制台侧的账号显示名（非机密）；没有时为 null。 */
   accountName: string | null
-  /** 本插件接管这份凭据的时刻（Unix 毫秒）。 */
   authenticatedAt: number
 
   // --- adopt 判别式：另外两条路来的凭据没有这三个字段 ------------------------
@@ -103,9 +63,7 @@ export interface StepCodeCredentials {
    * 而这条判断一旦失效就是对本插件不拥有的登录态做一次写操作。
    */
   adopted?: true
-  /** 恒为 {@link STEPCODE_CREDENTIAL_SOURCE}。 */
   source?: typeof STEPCODE_CREDENTIAL_SOURCE
-  /** 读的是哪个文件，卡片照它显示。 */
   sourcePath?: string
 }
 
@@ -138,10 +96,6 @@ function isOrigin(value: unknown): value is StepCodeCredentialOrigin {
  * 缺的字段一律拒绝而不是补默认值：缺 `apiKey` 的凭据发出去一定是一次 401，
  * 而「给它编一个 profile」只会把请求静默打到另一个区域的端点上——
  * 那是一次跨区请求，不是一次本地失败。
- *
- * `profile` 认不出来时**拒绝**而不是回落到默认 profile：默认 profile 是给
- * 「凭据没自述区域」的猜测准备的（`DEFAULT_PROFILE`），而落盘的凭据总该自述；
- * 猜错的代价是一次拿国区凭据去打国际区端点的明确鉴权失败，排查成本远高于让它重新登录。
  */
 export function parseStepCodeCredentials(value: unknown): StepCodeCredentials {
   if (!isRecord(value)) throw new Error(t('sc.credentialPayloadInvalid', { provider: 'Step Code' }))
@@ -170,7 +124,6 @@ export function parseStepCodeCredentials(value: unknown): StepCodeCredentials {
   return credentials
 }
 
-/** 一份值是否带着 adopt 判别式（本地判读，供落盘解析用）。 */
 function isAdoptedSnapshot(value: Record<string, unknown>): boolean {
   return value.adopted === true && value.source === STEPCODE_CREDENTIAL_SOURCE
 }
@@ -203,7 +156,6 @@ export function stepCodeCredentialsExpireAt(_credentials: StepCodeCredentials): 
  * 它存在的意义与上面那个一样：号池的 `needsRefresh` 钩子是可选的，
  * 本线路提供它并如实回答「不需要」，是为了让「不刷新」成为**一个被断言的事实**
  * 而不是「没实现那个钩子」。真接上刷新钩子的后果是：一次必然失败的刷新
- * （上游没有刷新端点，`refreshStepOAuth` 直接抛错）会把一个能用的账号标成 expired。
  */
 export function stepCodeCredentialsNeedRefresh(
   _credentials: StepCodeCredentials,
@@ -229,7 +181,6 @@ export function credentialsFromLogin(input: {
   }
 }
 
-/** 手动粘贴的开放平台 Key → 落盘形态。 */
 export function credentialsFromApiKey(input: {
   apiKey: string
   profile: StepCodeProfile
@@ -274,7 +225,6 @@ export function credentialPath(): string {
   return path.join(dshHomeDir(), 'storages', 'step-code-credentials.json')
 }
 
-/** 模型设置文件路径。 */
 export function modelSettingsPath(): string {
   return path.join(dshHomeDir(), 'storages', 'step-code-models.json')
 }
@@ -285,9 +235,6 @@ export function modelSettingsPath(): string {
  * 分开是因为两者性质不同：线路凭据是「一把长期 Key」，额度凭据是
  * 「一次账号密码会话换来的 Oasis-Token」，后者会过期、会需要重登。
  * 合成一份会让「删掉额度登录」变成「登出整条线路」，而这两件事在用户看来完全无关。
- *
- * 它的内容**只存在于 host**：共享契约里的 `StepCodeQuotaCredentialStatusDto`
- * 只下发「有没有、从哪来、什么时候过期、上次读它出了什么问题」。
  */
 export function quotaCredentialPath(): string {
   return path.join(dshHomeDir(), 'storages', 'step-code-quota-credential.json')
@@ -333,15 +280,9 @@ function serialize<T>(key: string, operation: () => Promise<T>): Promise<T> {
  *
  * 与兄弟线路同构：写入之后回读比对，避免「写成功了但下一次启动读到的是别的东西」；
  * 按路径排队，避免两个同时落地的写互相丢掉。
- *
- * **没有明文迁移分支**——这是本线路与 glm / kimi 的唯一结构差异，而且是刻意的：
- * 那两条线路的历史上真的存在过明文凭据文件要迁移，本线路从未发布过，
- * 一个「读明文再删掉它」的分支在这里只会是一段永不执行的死代码，
- * 以及一个将来可能被人加上去的、写 stepcode 文件的机会。
  */
 export class StepCodeCredentialStore {
-  // 显式声明而不是构造函数参数属性：Node 的类型擦除加载器不接受参数属性，
-  // 而这个包是被直接以 TypeScript 形式导入的。
+  // 显式声明而不是构造函数参数属性：Node 的类型擦除加载器不接受参数属性。
   private readonly filePath: string
   private readonly backend: CredentialStore<StepCodeCredentials>
 
@@ -351,7 +292,6 @@ export class StepCodeCredentialStore {
       ?? createCredentialBackend(filePath, parseStepCodeCredentials, 'Step Code')
   }
 
-  /** 人可读的存储位置说明（Windows DPAPI / macOS Keychain / Linux Secret Service）。 */
   path(): string {
     if (process.platform === 'win32') return this.filePath + '.dpapi'
     const kind = process.platform === 'darwin' ? 'Keychain' : 'Secret Service'
@@ -378,30 +318,18 @@ export class StepCodeCredentialStore {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 额度凭据（只存在于 host）
-// ---------------------------------------------------------------------------
-
 /**
  * 开发者中心的额度凭据。
  *
  * 它等价于一次账号密码会话：`Oasis-Token` 是登录态，`deviceId` 必须与该 token 的
- * `device_id` claim 一致（计划 `5、`10 风险 5），少一个都不行。
- *
- * `source` 如实记录它是怎么来的——自动登录失败时的手动粘贴兜底是这条线路的
- * 正路之一（不是降级的临时措施），所以两种来源在卡片上是并列的。
- *
- * **绝不进入任何共享契约**：契约里只有它的状态 DTO。
+ * `device_id` claim 一致，少一个都不行。
  */
 export interface StepCodeQuotaCredential {
-  /** `Oasis-Token`。Host-only。 */
   token: string
   /** `Oasis-Webid`：必须与 token 的 `device_id` claim 一致。 */
   deviceId: string
-  /** 登录用到的账号（非机密，用于卡片显示是哪一路凭据在服务）。 */
   account: string | null
   source: 'auto' | 'manual'
-  /** 过期时刻（Unix 毫秒）；上游未给出时为 null。 */
   expiresAt: number | null
 }
 
@@ -462,10 +390,6 @@ export class StepCodeQuotaCredentialStore {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 模型设置与偏好
-// ---------------------------------------------------------------------------
-
 /**
  * 本线路设置文档里**用户自己**的那一半。
  *
@@ -473,35 +397,19 @@ export class StepCodeQuotaCredentialStore {
  * 落后一个版本的设置文件读到这份构建已经不再服务的模型列表。
  */
 export interface StepCodeModelSettings {
-  /** 线路总开关。只有显式 false 才是关闭。 */
   enabled?: boolean
-  /**
-   * 用户勾选的模型 id；缺省或空数组 = **不过滤（全选）**，非空 = 显式选择。
-   *
-   * 为什么不是三态（`null` = 不过滤）：冻结契约里的
-   * `StepCodeSettingsUpdateDto.enabledModelIds` 是 `string[]`，没有 null 这一格；
-   * 而本线路的目录**登录后才运行时发现**，一个刚装上还没登录的用户手里必然只有一个
-   * 空数组。把空数组读成「一个都不启用」会让设置页在用户还没登录时就显示成
-   * 「已禁用全部模型」——那是关于目录的谎报，目录这时根本还不存在。
-   * 真要把模型全关，关线路总开关（`enabled`）是明确且语义正确的那一个动作。
-   *
-   * 字段**可选**是同一件事的另一半：它必须能区分「用户没选过」与「用户选了空集」。
-   * 装配侧（`catalogModelOptions`）与本文件的合并逻辑都以这条注释为准。
-   */
+    /**
+     * 用户勾选的模型 id；缺省或空数组 = **不过滤（全选）**，非空 = 显式选择。
+     * 为什么不是三态（`null` = 不过滤）：冻结契约里的
+     */
   enabledModelIds?: string[]
-  /** 逐模型上下文窗口覆盖；缺省用目录声明值。 */
   contextWindowOverrides: Record<string, number>
-  /** 会话没指定档位时用的档位；null 表示各模型用自己的默认。 */
   defaultReasoningEffort: StepCodeReasoningEffort | null
-  /** 手动指定下一个请求使用的账号；null 交回号池调度。 */
   selectedAccountId: string | null
-  /** 请求侧是否发送缓存参数（默认 false，见共享契约的缓存一节）。 */
   cacheRequestParams: boolean
-  /** 是否自动领取额度活动包；默认关闭。 */
   autoClaimCampaigns: boolean
 }
 
-/** 一个设置补丁。 */
 export interface StepCodeSettingsPatch {
   enabled?: boolean
   enabledModelIds?: string[]
@@ -539,8 +447,6 @@ export function defaultStepCodeModelSettings(): StepCodeModelSettings {
   return {
     enabled: true,
     // 出厂值取自**随包**目录（此刻是空数组），因此等价于「不过滤」。
-    // 它不取自运行时目录：那会让「用户没选过」与「用户选了运行时目录里的某个 id」
-    // 这两件事互相污染（同 glm 线路把随包目录排除在设置文档之外的同一条理由）。
     enabledModelIds: [...DEFAULT_ENABLED_MODEL_IDS],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
@@ -574,7 +480,6 @@ export function parseStepCodeModelSettings(value: unknown): StepCodeModelSetting
   }
   return {
     // 只有显式 false 才是关闭：键缺失是出厂状态，把它读成「关」会让一个从没碰过开关的
-    // 用户看不到任何模型。
     enabled: value.enabled !== false,
     enabledModelIds,
     contextWindowOverrides,
@@ -682,23 +587,13 @@ export class StepCodeModelSettingsStore {
 /**
  * 把模型选择绑到 DSH 设置文档（harness 还提供 register 接缝时），
  * 否则绑到凭据旁边的 JSON 文件。
- *
- * ⚠ **scope 形状里的 `enabledModelIds` 是 optional，而 schemastery 会把
- * 缺省的 `z.array(z.string())` 归一化成 `[]`**（实测：空对象经过一个
- * 只有 `z.array(z.string())` 的 object 会得到 `{ ids: [] }`）。
- * 所以这里**不给它写 `.default()`**，缺省就让它读成空数组——
- * 而空数组在本线路的语义里正好就是「不过滤」（见 {@link StepCodeModelSettings}）。
- * 外面那个类型断言是必需的：schemastery 的输出类型会把这个键声明成必填，
- * 而运行时它是可缺省的，不断言就是一处类型层面的谎报。
  */
 export function registerStepCodePreferenceStore(
   settings?: unknown,
   fallbackStore: StepCodeModelSettingsStore = new StepCodeModelSettingsStore(),
 ): StepCodePreferenceStore {
   if (!hasRegister(settings)) {
-    // 没有设置命名空间可写时，凭据旁边的 JSON 文件就是 store。它在这里被读一次，
-    // 于是上一次运行保存的选择在这一次启动后仍然有效；这次读不被 await，
-    // 免得在启动时装配插件的一方被一次磁盘读挡住，`status()` 在它落定前先回答默认值。
+    // 没有设置命名空间可写时，凭据旁边的 JSON 文件就是 store。它在这里被读一次。
     let snapshot: StepCodeModelSettings = defaultStepCodeModelSettings()
     const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
     return {
@@ -760,7 +655,6 @@ export function registerStepCodePreferenceStore(
     ready: async () => undefined,
     status: currentValue,
     update: async (patch) => {
-      // 只读一次：两次读一个活的 scope 可能跨过另一个订阅者的写入，
       // 拿第二读去合并、第一读去落盘，正是这个 store 要避免的丢失更新。
       const normalized = mergeStepCodeSettings(currentValue(), patch)
       await scope.update({
@@ -773,7 +667,6 @@ export function registerStepCodePreferenceStore(
         autoClaimCampaigns: normalized.autoClaimCampaigns === true,
       })
       // 同时镜像进文件，这样下一次跑在没有 register 接缝的 harness 上时用户的选择还在。
-      // 镜像是尽力而为的：刚刚成功落盘的是注册文档。
       void fallbackStore.updateSettings(patch).catch(() => undefined)
       return normalized
     },

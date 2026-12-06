@@ -1,30 +1,3 @@
-/**
- * Dispatch 模型面契约测试。
- *
- * 这份用例盯住的是**模型看得见的那一面**：preset 的两份副本（YAML 与运行时声明）、
- * persona 里点名的工具与词表、授权描述在 PTC 与 Native 两侧的写法、以及几处
- * 常驻字节的预算。
- *
- * ## 为什么要有这一份
- *
- * preset 同一份东西存在两处（`presets/dispatch/agent.cordis.yml` 与
- * `src/host/agent-preset.ts` 的 `DISPATCH_PRESET`），旧代 harness 拷 YAML、
- * 新代 harness 注册声明——**落进模型的词表因此有两个来源**。只对拍文本块不够：
- * 加一行工具、改一个 config 键、动一个 `disabled`，都可能只落一侧，于是两个代次
- * 的模型学到两套不同的调度纪律，而测试全绿。
- *
- * 所以这里按**行**对拍：id、name、disabled、isolate、config 逐项比，并让失败信息
- * 直接指出是哪一行、哪个字段、两侧各是什么。
- *
- * ## 纪律
- *
- * - 不连网络、不调真实模型、不读 `~/.dsh`：全部是静态装配。
- * - 不加依赖：YAML 由测试内一个最小解析器读，只认这份 preset 用到的语法
- *   （块标量、缩进映射、序列、`!!js` 表达式）。
- * - 不引入 UI。
- *
- * @module dsh-chatgpt-subscription/test/dispatch-model-surface-contract
- */
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -72,46 +45,28 @@ import { DISPATCH_GUARD_DENIAL_PREFIX } from '../../src/host/runtime/dispatch-le
 import { parentSessionIdOfSession, sessionIdOf } from '../../src/host/runtime/dispatch-ledger/binding.ts'
 import { createDispatchLedgerCache, type DispatchLedgerSessionLike } from '../../src/host/runtime/dispatch-ledger/guard.ts'
 
-// ── 最小 YAML 解析（测试内，不加依赖）────────────────────────────────────
 
-/** 一行记号。 */
 interface Token {
-  /** 缩进列数。 */
   indent: number
-  /** 去掉缩进后的正文。 */
   text: string
-  /** 块标量（`key: |`）展开后的正文。 */
   block?: string
-  /** 是否是序列项。 */
   seq?: boolean
-  /** 序列项所属序列的基准缩进。 */
   base?: number
 }
 
-/** 标量：字符串。 */
 type Scalar = string
-/** 映射。 */
 interface Mapping { [key: string]: Value }
-/** 序列；preset 行是映射项，nativeTools 等配置是标量项。 */
 type Sequence = Value[]
-/** 解析出的值。 */
 type Value = Scalar | Mapping | Sequence
 
-/** 判断一个值是不是映射。 */
 function isMapping(value: unknown): value is Mapping {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** 判断一个值是不是序列。 */
 function isSequence(value: unknown): value is Sequence {
   return Array.isArray(value)
 }
 
-/**
- * 去掉一层引号。
- * @param text - 原始标量文本。
- * @returns 引号剥掉后的文本；没有引号时原样返回。
- */
 function unquote(text: string): string {
   if (text.length < 2) return text
   const first = text[0]
@@ -120,15 +75,6 @@ function unquote(text: string): string {
   return text
 }
 
-/**
- * 把 YAML 文本切成记号。
- *
- * 块标量（`prefix: |`、`section: |`）按**首个非空行的缩进**整体取出——那才是
- * YAML 的块标量缩进规则，也是这两份 preset 里两个大文本块的实际缩进（6 与 14）。
- * 块标量内部的 `#` 不是注释，所以注释只在这一层之外剥。
- * @param yaml - 源文本。
- * @returns 记号表。
- */
 function tokenize(yaml: string): Token[] {
   const lines = yaml.split('\n')
   const tokens: Token[] = []
@@ -166,7 +112,6 @@ function tokenize(yaml: string): Token[] {
     tokens.push({ indent, text })
     index += 1
   }
-  // 序列项 `- id: x` 展开成一项：条目自身的键落在 `-` 之后的列。
   return tokens.map(token => (
     token.text.startsWith('- ')
       ? { indent: token.indent + 2, text: token.text.slice(2).trim(), seq: true, base: token.indent }
@@ -174,13 +119,6 @@ function tokenize(yaml: string): Token[] {
   ))
 }
 
-/**
- * 解析一个映射块。
- * @param tokens - 记号表。
- * @param index - 起点。
- * @param indent - 该映射的缩进。
- * @returns 映射与下一个记号的位置。
- */
 function parseMapping(tokens: Token[], index: number, indent: number, allowSeqHead = false): { value: Mapping; next: number } {
   const map: Mapping = {}
   let cursor = index
@@ -215,13 +153,6 @@ function parseMapping(tokens: Token[], index: number, indent: number, allowSeqHe
   return { value: map, next: cursor }
 }
 
-/**
- * 解析一个序列块。
- * @param tokens - 记号表。
- * @param index - 起点。
- * @param base - 序列的基准缩进。
- * @returns 序列与下一个记号的位置。
- */
 function parseSequence(tokens: Token[], index: number, base: number): { value: Sequence; next: number } {
   const items: Sequence = []
   let cursor = index
@@ -242,12 +173,6 @@ function parseSequence(tokens: Token[], index: number, base: number): { value: S
   return { value: items, next: cursor }
 }
 
-/**
- * 解析任意一个值（映射或序列）。
- * @param tokens - 记号表。
- * @param index - 起点。
- * @returns 值与下一个记号的位置。
- */
 function parseValue(tokens: Token[], index: number): { value: Value; next: number } {
   const token = tokens[index]
   if (token === undefined) return { value: {}, next: index }
@@ -255,36 +180,19 @@ function parseValue(tokens: Token[], index: number): { value: Value; next: numbe
   return parseMapping(tokens, index, token.indent)
 }
 
-/**
- * 解析一份 YAML 文档。
- * @param yaml - 源文本。
- * @returns 文档根节点。
- */
 function parseDocument(yaml: string): Value {
   return parseValue(tokenize(yaml), 0).value
 }
 
-/** 一行 preset 的视图。 */
 interface RowView {
-  /** 行 id。 */
   id: string
-  /** 行挂载的包。 */
   name: string
-  /** `disabled:` 的原始文本（`!!js` 表达式或布尔字面量）。 */
   disabled?: string
-  /** `group:` 的原始文本。 */
   group?: string
-  /** `isolate:` 的服务名映射。 */
   isolate?: Mapping
-  /** `config:` 的内容。 */
   config?: Value
 }
 
-/**
- * 把序列读成行视图。
- * @param sequence - 序列。
- * @returns 行视图表。
- */
 function rowViews(sequence: Sequence): RowView[] {
   return sequence.map(item => {
     if (!isMapping(item)) throw new Error('a preset row sequence must contain mappings')
@@ -299,12 +207,6 @@ function rowViews(sequence: Sequence): RowView[] {
   })
 }
 
-/**
- * 递归找一行。
- * @param rows - 行表。
- * @param id - 行 id。
- * @returns 找到的行；没有时 undefined。
- */
 function findRow(rows: readonly RowView[], id: string): RowView | undefined {
   for (const row of rows) {
     if (row.id === id) return row
@@ -316,12 +218,6 @@ function findRow(rows: readonly RowView[], id: string): RowView | undefined {
   return undefined
 }
 
-/**
- * 声明侧递归找一行。
- * @param rows - 行表。
- * @param id - 行 id。
- * @returns 找到的行；没有时 undefined。
- */
 function declaredRow(rows: readonly PresetRow[], id: string): PresetRow | undefined {
   for (const row of rows) {
     if (row.id === id) return row
@@ -334,12 +230,9 @@ function declaredRow(rows: readonly PresetRow[], id: string): PresetRow | undefi
 }
 
 /**
- * 两侧**故意**不同的包名。
- *
- * 只有一处：`workflow-worker-thread` 行在 YAML 里写的是 0.1.6 之前的拼法，在声明里
- * 写的是 0.1.7 之后的拼法——preset-sync 在部署时按安装的 harness 重写 YAML
- * （`src/host/preset-sync.ts` 的 `RENAMED_PACKAGES`）。所以这一行两侧本来就不同，
- * 而且必须**仍然是这两个拼法**：换成第三个拼法，sync 就再也认不出来了。
+ * The one intentional package-name difference: the `workflow-worker-thread`
+ * row keeps both spellings recognized through `RENAMED_PACKAGES`, so either
+ * installed name still maps to this row.
  */
 const RENAMED_PACKAGE_ROWS: Readonly<Record<string, readonly [string, string]>> = Object.freeze({
   'workflow-worker-thread': [
@@ -348,39 +241,21 @@ const RENAMED_PACKAGE_ROWS: Readonly<Record<string, readonly [string, string]>> 
   ],
 })
 
-/**
- * 这一行的包名差异是不是那处"故意的差异"。
- * @param id - 行 id。
- * @param yamlName - YAML 侧的包名。
- * @param declName - 声明侧的包名。
- * @returns 是那处差异时为 true。
- */
 function renamedPackageRow(id: string, yamlName: string, declName: string): boolean {
   const pair = RENAMED_PACKAGE_ROWS[id]
   if (pair === undefined) return false
   return (yamlName === pair[0] && declName === pair[1]) || (yamlName === pair[1] && declName === pair[0])
 }
 
-/**
- * 求值 preset 里的 `disabled:` 表达式。
- * @param text - 表达式文本。
- * @returns 该行在此平台上是否停用。
- */
 function disabledValue(text: string): boolean {
   if (text === 'true') return true
   if (text === 'false') return false
-  // 宿主运行期按 `profileContext` 决定的门禁（声明侧由 `registerPreset` 注入 `hasProfileContext`）。
   if (/^!!js\s+["']?!ctx\.get\('profileContext'\)["']?$/.test(text)) return false
   const expression = /^!!js\s+process\.platform\s*(===|!==)\s*'win32'$/.exec(text)
   if (expression === null) throw new Error(`the preset carries an unknown disabled expression: ${text}`)
   return expression[1] === '===' ? process.platform === 'win32' : process.platform !== 'win32'
 }
 
-/**
- * 把一个值缩成一句可读的说明。
- * @param value - 候选值。
- * @returns 简短文本。
- */
 function brief(value: unknown): string {
   if (typeof value === 'string') {
     return value.length > 80
@@ -391,13 +266,6 @@ function brief(value: unknown): string {
   return text.length > 120 ? `«${text.length} 字符» ${text.slice(0, 100)}…` : text
 }
 
-/**
- * 对拍两侧的 `config`。
- * @param yaml - YAML 侧的 config。
- * @param decl - 声明侧的 config。
- * @param where - 出错时用的定位前缀。
- * @returns 不一致的说明；空表表示一致。
- */
 function diffConfig(yaml: Value | undefined, decl: unknown, where: string): string[] {
   const problems: string[] = []
   if (Array.isArray(decl) && decl.every(value => typeof value !== 'object' || value === null)) {
@@ -473,7 +341,6 @@ function diffConfig(yaml: Value | undefined, decl: unknown, where: string): stri
       problems.push(`${where}.config.${key}: YAML 侧不是标量（${brief(yamlValue)}）`)
       continue
     }
-    // 尾部换行是模板字面量的书写痕迹，不是内容：两侧一律按"去掉尾部换行"再比。
     const left = unquote(yamlValue).replace(/\n+$/, '')
     const right = String(declValue).replace(/\n+$/, '')
     if (left !== right) {
@@ -483,13 +350,6 @@ function diffConfig(yaml: Value | undefined, decl: unknown, where: string): stri
   return problems
 }
 
-/**
- * 对拍两侧的行表。
- * @param yaml - YAML 侧的行。
- * @param decl - 声明侧的行。
- * @param trail - 出错时用的定位前缀。
- * @returns 不一致的说明；空表表示一致。
- */
 function diffRows(yaml: readonly RowView[], decl: readonly PresetRow[], trail: string): string[] {
   const problems: string[] = []
   if (yaml.length !== decl.length) {
@@ -534,8 +394,6 @@ function diffRows(yaml: readonly RowView[], decl: readonly PresetRow[], trail: s
         }
       }
     }
-    // `skill-filesystem.config.customSkillDirs` 在 YAML 侧用运行期 `!!js` 解析内置 skills 目录，
-    // 在声明侧由 `registerPreset()` 运行期通过 `resolveBuiltinAgentPresetSkillsDir()` 注入。
     const isDynamicBuiltinSkills = row.id === 'skill-filesystem'
       && other.config === undefined
       && typeof row.config === 'object' && row.config !== null && !Array.isArray(row.config)
@@ -548,7 +406,6 @@ function diffRows(yaml: readonly RowView[], decl: readonly PresetRow[], trail: s
   return problems
 }
 
-// ── 这份 preset 的两份副本 ────────────────────────────────────────────────
 
 const presetRoot = bundledPresetsRoot()
 const agentYmlPath = join(presetRoot, DISPATCH_PRESET_ID, 'agent.cordis.yml')
@@ -563,16 +420,13 @@ const yamlRows = rowViews(yamlDocument)
 const metaDocument = parseDocument(metaYml)
 if (!isMapping(metaDocument)) throw new Error('preset.yml is not a mapping')
 
-/** 声明侧的 persona 前缀。 */
 function declaredPersona(): string {
   const row = declaredRow(DISPATCH_PRESET.plugins, 'persona')
   const config = row?.config as { prefix?: unknown } | undefined
   if (typeof config?.prefix !== 'string') throw new Error('the declaration carries no persona prefix')
-  // 尾部换行按仓库既有约定去掉：YAML 块标量天然不带，声明的模板字面量带。
   return config.prefix.replace(/\n+$/, '')
 }
 
-/** YAML 侧的 persona 前缀。 */
 function yamlPersona(): string {
   const row = findRow(yamlRows, 'persona')
   const config = row?.config
@@ -582,7 +436,6 @@ function yamlPersona(): string {
   return prefix
 }
 
-/** 声明侧的 plan-mode section。 */
 function declaredSection(): string {
   const row = declaredRow(DISPATCH_PRESET.plugins, 'plan-mode')
   const config = row?.config as { section?: unknown } | undefined
@@ -590,7 +443,6 @@ function declaredSection(): string {
   return config.section.replace(/\n+$/, '')
 }
 
-/** YAML 侧的 plan-mode section。 */
 function yamlSection(): string {
   const row = findRow(yamlRows, 'plan-mode')
   const config = row?.config
@@ -600,24 +452,12 @@ function yamlSection(): string {
   return section
 }
 
-/**
- * persona 里的一行。
- * @param persona - persona 正文。
- * @param marker - 行内标记。
- * @returns 那一行。
- */
 function personaLine(persona: string, marker: string): string {
   const line = persona.split('\n').find(candidate => candidate.includes(marker))
   if (line === undefined) throw new Error(`the persona carries no "${marker}" line`)
   return line
 }
 
-/**
- * 报出两段文本的第一个差异位置。
- * @param left - 左文本。
- * @param right - 右文本。
- * @returns 差异说明；一致时 undefined。
- */
 function firstDifference(left: string, right: string): string | undefined {
   if (left === right) return undefined
   let index = 0
@@ -627,7 +467,6 @@ function firstDifference(left: string, right: string): string | undefined {
     + `YAML: …${window(left)}…；声明: …${window(right)}…`
 }
 
-// ── 1. 两份副本 ───────────────────────────────────────────────────────────
 
 describe('the two shipped copies of the dispatch preset', () => {
   it('keeps every row in step, field by field', () => {
@@ -723,7 +562,6 @@ describe('the dispatch workflow disciplines', () => {
   })
 })
 
-// ── 2. 词表：工具名与状态词 ───────────────────────────────────────────────
 
 describe('the vocabulary the model reads', () => {
   it('lists exactly the coordinator-only tools the execution guard blocks', () => {
@@ -741,8 +579,6 @@ describe('the vocabulary the model reads', () => {
   })
 
   it('uses the report status vocabulary the mandate schema accepts', () => {
-    // 状态词要同时满足三方：persona 的报告协议、守卫的拒绝文案、Mandate v2 的
-    // 头部 schema。三者不一致时，模型写出的 status 会当场被判"头部损坏"。
     const line = personaLine(declaredPersona(), '[Subagent Report Protocol]')
     const match = /status: ([a-z_ |]+)/.exec(line)
     expect(match, 'the persona carries no report status vocabulary').not.toBeNull()
@@ -767,9 +603,6 @@ describe('the vocabulary the model reads', () => {
   })
 
   it('names the ledger tool once, and keeps it out of the preset rows', () => {
-    // dispatch_ledger 是宿主在**根**注册面上一次性注册的全局静态工具：它不进
-    // preset 的行表，所以两个 preset 之间的工具表不因它而变，Kimi 的前缀缓存
-    // 也就不会因此重建。有人手滑加一行 preset 工具行，这条会当场变红。
     expect(DISPATCH_LEDGER_TOOL).toBe('dispatch_ledger')
     const persona = declaredPersona()
     const mentions = persona.split('\n').filter(line => line.includes(DISPATCH_LEDGER_TOOL))
@@ -780,7 +613,6 @@ describe('the vocabulary the model reads', () => {
 
     for (const row of yamlRows) {
       expect(row.name, `preset 行 "${row.id}" 挂载了 ${DISPATCH_LEDGER_TOOL}`).not.toContain(DISPATCH_LEDGER_TOOL)
-      // code-mode 的 nativeTools 只是引用根工具的白名单，不是再注册一次账本工具。
       if (row.id !== 'code-mode') {
         expect(brief(row.config), `preset 行 "${row.id}" 的 config 里出现了 ${DISPATCH_LEDGER_TOOL}`)
           .not.toContain(DISPATCH_LEDGER_TOOL)
@@ -792,13 +624,10 @@ describe('the vocabulary the model reads', () => {
   })
 
   it('keeps the delegation tool names the ledger watches in step with the preset', () => {
-    // 账本守卫盯着 subagent / subagent_fork 两种派发；preset 挂的正是这两个。
-    // 对不上时，一次带头的派发要么不被校验，要么把别的工具当成派发。
     const declared = findRow(yamlRows, 'tool-subagent')
     expect(declared, 'preset 里没有 tool-subagent 行').toBeDefined()
     const fork = findRow(yamlRows, 'tool-subagent-fork')
     expect(fork, 'preset 里没有 tool-subagent-fork 行').toBeDefined()
-    // preset 声明给这两个工具的模型侧名字。
     const toolNames = [declared!, fork!].map(row => {
       const config = row.config
       if (!isMapping(config)) throw new Error(`preset 行 "${row.id}" 没有 config`)
@@ -813,7 +642,6 @@ describe('the vocabulary the model reads', () => {
   })
 })
 
-// ── 3. Mandate v2 协议 ───────────────────────────────────────────────────
 
 describe('the mandate protocol', () => {
   it('states every rejection code the guard can produce', () => {
@@ -881,14 +709,9 @@ describe('the mandate protocol', () => {
   })
 })
 
-// ── 4. 授权描述：PTC 与 Native 两侧 ───────────────────────────────────────
 
 describe('the authorized subagent descriptions', () => {
   it('leaves no advisory or optional wording on either tool surface', () => {
-    // 上游的工具描述写着"目录成员仅供参考""选择子模型是可选的"——在有白名单的
-    // 会话里这两句都是假的，而且会把调度者带偏（省略路由，或去翻本地配置）。
-    // 插件在 system-prompt/assemble 上原位重写 PTC 的 tools:sdk 段与 Native 的
-    // 工具 schema，两侧都要干净。
     const upstreamCatalog = 'Discover LLM routes for subagents without changing the current Agent. '
       + 'Catalog membership is advisory: an adapter may accept an unlisted model id.'
     const upstreamSubagent = 'Delegate a self-contained task. '
@@ -963,12 +786,9 @@ describe('the authorized subagent descriptions', () => {
   })
 })
 
-// ── 5. 血缘：三个读取者看同一份头部 ───────────────────────────────────────
 
 describe('the lineage the three readers share', () => {
   it('reads the same lineage fields for a delegated child', () => {
-    // 授权、守卫、账本三处都靠 `session.header` 里的 origin 与 parentSession 判断
-    // "这是谁派出来的"。三处读的不是同一处，血缘就会在某一处断掉。
     const root = {
       id: 'root-1',
       header: { origin: 'root' },
@@ -988,15 +808,12 @@ describe('the lineage the three readers share', () => {
     }
     const sessions = { get: (id: string) => (id === 'root-1' ? root : undefined) }
 
-    // 守卫：持久血缘写着 origin=subagent 就是子代理。
     expect(isDelegatedCaller({ session: child })).toBe(true)
     expect(isDelegatedCaller({ session: root })).toBe(false)
 
-    // 账本：parentSession 指回谁。
     expect(sessionIdOf(child)).toBe('child-1')
     expect(parentSessionIdOfSession(child)).toBe('root-1')
 
-    // 授权：子代理沿 parentSession 继承根会话的白名单，主模型取的是**根**的。
     expect(authorizedRoutesFor({ session: child }, sessions))
       .toEqual([{ provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' }])
     const resolved = resolveRootSessionAndMainRoute({ session: child }, sessions)
@@ -1009,12 +826,6 @@ describe('the lineage the three readers share', () => {
 
 describe('the resident character budgets', () => {
   it('keeps the persona prefix and the guide line inside their budgets', () => {
-    // persona 是每一步都重发的常驻字节：system 段或工具表一变，Kimi 的整个前缀
-    // 缓存就归零。所以它的长度是被测出来的，不是估出来的。R0.5 闸门删除后，任务板契约
-    // 改由 [Agent Teams Board] 段承载（board is bookkeeping, ledger stays
-    // authoritative）。R-W 补上 [Silent child] 兜底后 dispatch 前缀是 16046，
-    // 17200 是新的天花板；文档里的 persona 上限是 18500，班组模式（dispatch + R-T
-    // 增量，约 17782）由 agent-preset.test.ts 单独守那条更高的线。
     const budget = 17200
     for (const [name, persona] of [['YAML', yamlPersona()], ['声明', declaredPersona()]] as const) {
       expect(persona.length, `${name} 侧 persona 超出 ${budget} 字符预算（还差 ${persona.length - budget}）`)
@@ -1027,22 +838,11 @@ describe('the resident character budgets', () => {
   })
 })
 
-// ── 测试内的替身 ──────────────────────────────────────────────────────────
 
-/**
- * 造一份最小的会话记录。
- * @param id - 会话 id。
- * @returns 会话记录。
- */
 function fakeSession(id: string): DispatchLedgerSessionLike {
   return { id, header: {}, events: [], snapshotEvents: () => [] }
 }
 
-/**
- * 造一份带 status 的报告头文本。
- * @param status - 报告状态。
- * @returns 头部文本。
- */
 function reportHeader(status: string): string {
   const fields = {
     v: 2,
@@ -1058,11 +858,6 @@ function reportHeader(status: string): string {
   return MANDATE_FENCE_OPEN + '\n' + JSON.stringify(fields) + '\n' + MANDATE_FENCE_CLOSE + '\nbody'
 }
 
-/**
- * 问一次执行期守卫：子代理调用主控专用工具时它说什么。
- * @param toolName - 被调用的工具名。
- * @returns 拒绝文案；放行时 undefined。
- */
 function delegatedDenial(toolName: string): string | undefined {
   let registered: ((execution: unknown) => string | undefined) | undefined
   const tools = {

@@ -61,7 +61,6 @@ export function saveCachedSummaries(providers: readonly HubProviderSummaryDto[])
   try {
     globalThis.localStorage?.setItem(HUB_OVERVIEW_CACHE_STORAGE_KEY, JSON.stringify(providers))
   } catch {
-    // Storage may be unavailable in privacy mode.
   }
 }
 
@@ -81,7 +80,6 @@ export function saveCachedProxySnapshot(snapshot: LineProxySnapshot): void {
   try {
     globalThis.localStorage?.setItem(HUB_PROXY_CACHE_STORAGE_KEY, JSON.stringify(snapshot))
   } catch {
-    // Storage may be unavailable in privacy mode.
   }
 }
 
@@ -116,7 +114,6 @@ export function saveProviderOrder(providers: readonly HubProviderDescriptor[]): 
       JSON.stringify(providers.map((provider) => provider.id)),
     )
   } catch {
-    // Storage may be unavailable in privacy mode.
   }
 }
 

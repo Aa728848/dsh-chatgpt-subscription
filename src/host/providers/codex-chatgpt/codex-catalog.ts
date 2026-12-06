@@ -12,11 +12,9 @@ const CATALOG_TTL_MS = 15 * 60_000
 /** Network budget for one listing call; a slow endpoint must not block a picker. */
 const DISCOVERY_TIMEOUT_MS = 15_000
 /**
- * Snapshot scope.
- *
- * The Codex listing is account-scoped (each plan sees its own models), so the
- * persisted snapshot is filed under the account it was fetched for. Without the
- * scope a rehydrated listing from one account would answer another's picker.
+ * Snapshot scope. The Codex listing is account-scoped (each plan sees its own models), so the
+ * persisted snapshot is filed under the account it was fetched for. Without the scope a
+ * rehydrated listing from one account would answer another's picker.
  */
 const SNAPSHOT_SCOPE = 'chatgpt-codex'
 
@@ -30,14 +28,10 @@ export interface CodexCatalogEntry {
   /** Reasoning levels the listing says the model accepts; absent when it stated none. */
   reasoningEfforts?: readonly string[]
   defaultReasoningEffort?: string | null
-  /**
-   * Whether the listing says the model speaks the Responses Lite protocol.
-   *
-   * `undefined` when the listing stated nothing: the live listing is the
-   * authority on what this plan serves, but it is not the authority on what a
-   * model this line has never heard of speaks, so an absent flag falls back to
-   * the shipped table instead of being read as "not Lite".
-   */
+  /** Whether the listing says the model speaks the Responses Lite protocol. `undefined` when the
+   * listing stated nothing: the live listing is the authority on what this plan serves, but it
+   * is not the authority on what a model this line has never heard of speaks, so an absent flag
+   * falls back to the shipped table instead of being read as "not Lite". */
   useResponsesLite?: boolean
   /** Server-stated automatic compaction threshold; null when absent. */
   autoCompactTokenLimit?: number | null
@@ -53,17 +47,11 @@ interface CatalogCache {
   live: boolean
 }
 
-/**
- * How many accounts' listings are held at once.
- *
- * One slot was enough while a workspace id was mistaken for an account, because
- * every member of a workspace then shared one. It is not enough now: a pool
- * rotates between accounts, and a single slot would have each rotation evict the
- * other account's listing and re-fetch it, which turns the 15-minute TTL into
- * "no cache at all" for exactly the multi-account setup this line supports. The
- * bound is the pool's own order of magnitude, so a real composition always fits
- * and a pathological one only loses the coldest entry.
- */
+/** How many accounts' listings are held at once. One slot was enough while a workspace id was
+ * mistaken for an account, because every member of a workspace then shared one. It is not
+ * enough now: a pool rotates between accounts, and a single slot would have each rotation
+ * evict the other account's listing and re-fetch it, which turns the 15-minute TTL into "no
+ * cache at all" for exactly the multi-account setup this line supports. */
 const CATALOG_CACHE_ACCOUNTS = 8
 
 /** Listings held per login identity; see {@link CATALOG_CACHE_ACCOUNTS}. */
@@ -71,7 +59,6 @@ const catalogCache = new Map<string, CatalogCache>()
 /** The entry {@link getCachedCatalog} answers with: the one a load last wrote. */
 let latestKey: string | null = null
 const catalogInFlight = new Map<string, Promise<readonly CodexCatalogEntry[]>>()
-/** Snapshots already read back from disk, per identity. */
 const snapshotRehydrated = new Map<string, Promise<void>>()
 
 /** Drop the cached listing, forcing the next load to hit the network. */
@@ -82,19 +69,13 @@ export function clearCachedCatalog(): void {
 }
 
 /**
- * The listing currently held, or undefined before the first load.
- *
- * "Currently held" is the entry a load wrote last: a picker asks what the
- * account serving it can call, and that is the account whose listing was fetched
- * most recently. Callers that need a catalog with no credential read the shipped
- * table directly; returning it here under a different entry type would force
- * every one of them to convert it.
+ * Callers that need a catalog with no credential read the shipped table directly; returning it
+ * here under a different entry type would force every one of them to convert it.
  */
 export function getCachedCatalog(): readonly CodexCatalogEntry[] | undefined {
   return latestKey === null ? undefined : catalogCache.get(latestKey)?.models
 }
 
-/** Whether the held listing is the shipped table standing in for a failed call. */
 export function isCatalogFallback(): boolean {
   const latest = latestKey === null ? undefined : catalogCache.get(latestKey)
   return latest !== undefined && !latest.live
@@ -107,19 +88,11 @@ export interface CodexCatalogLoadOptions {
   force?: boolean
 }
 
-/**
- * Read the models this subscription can call.
- *
- * The shipped table in `shared/model-catalog.ts` stays the floor: it is what
- * answers a picker before the first sign-in, and what a failed listing falls
- * back to. The subscription listing is the authority once one is available,
- * because only the backend knows which models a plan currently serves and at
- * what context window — the reason subscription-only models exist at all.
- *
- * Single-flighted per account, because the harness resolves every model of every
- * provider when it builds the picker; without that, one picker build is one
- * round trip per model.
- */
+/** Read the models this subscription can call. The shipped table in `shared/model-catalog.ts`
+ * stays the floor: it is what answers a picker before the first sign-in, and what a failed
+ * listing falls back to. Single-flighted per account, because the harness resolves every model
+ * of every provider when it builds the picker; without that, one picker build is one round
+ * trip per model. */
 export function loadCodexCatalog(
   credentials: StoredOAuthCredentials,
   options: CodexCatalogLoadOptions = {},
@@ -203,13 +176,10 @@ async function performCatalogLoad(
   return models
 }
 
-/**
- * File one listing under its identity, keeping the map bounded.
- *
- * Eviction is oldest-fetch-first, which is the entry a rotation is least likely to
- * ask for next; the bound exists so a composition that signs in far more accounts
- * than the pool holds cannot grow this map without end.
- */
+/** File one listing under its identity, keeping the map bounded. Eviction is
+ * oldest-fetch-first, which is the entry a rotation is least likely to ask for next; the bound
+ * exists so a composition that signs in far more accounts than the pool holds cannot grow this
+ * map without end. */
 function remember(key: string, entry: CatalogCache): void {
   catalogCache.set(key, entry)
   latestKey = key
@@ -223,10 +193,9 @@ function remember(key: string, entry: CatalogCache): void {
 }
 
 /**
- * Seed the in-memory cache from the last persisted listing.
- *
- * Best effort by construction: a missing or malformed snapshot leaves the cache
- * cold, and the caller then simply makes the network call.
+ * Seed the in-memory cache from the last persisted listing. Best effort by construction: a
+ * missing or malformed snapshot leaves the cache cold, and the caller then simply makes the
+ * network call.
  */
 async function rehydrateSnapshot(key: string): Promise<void> {
   const snapshot = await readCatalogSnapshot(
@@ -241,10 +210,8 @@ async function rehydrateSnapshot(key: string): Promise<void> {
 }
 
 /**
- * Read the listing payload.
- *
- * The documented shape is `{ models: [...] }`, but a bare array is accepted too
- * so a backend that flattens the envelope does not read as an empty catalog.
+ * Read the listing payload. The documented shape is `{ models: [...] }`, but a bare array is
+ * accepted too so a backend that flattens the envelope does not read as an empty catalog.
  */
 export function parseListing(payload: unknown): CodexCatalogEntry[] {
   const record = asRecord(payload)
@@ -253,14 +220,10 @@ export function parseListing(payload: unknown): CodexCatalogEntry[] {
   return models.flatMap((item) => parseListingEntry(item))
 }
 
-/**
- * One listing entry.
- *
- * Only fields the backend actually documents are read. A model id this line has
- * never heard of still produces an entry, because the listing is the authority
- * on what the account may call — but every capability it does not state falls
- * back to a conservative answer rather than to a guess.
- */
+/** One listing entry. Only fields the backend actually documents are read. A model id this line
+ * has never heard of still produces an entry, because the listing is the authority on what the
+ * account may call — but every capability it does not state falls back to a conservative
+ * answer rather than to a guess. */
 function parseListingEntry(value: unknown): CodexCatalogEntry[] {
   const record = asRecord(value)
   if (record === undefined) return []
@@ -306,10 +269,9 @@ function parseModalities(value: unknown): ('text' | 'image')[] | null {
 }
 
 /**
- * Reasoning levels the listing states, in the order it stated them.
- *
- * The backend writes each level as `{ "effort": "high" }`; a bare string is
- * accepted too, since that is the other spelling seen in the wild.
+ * Reasoning levels the listing states, in the order it stated them. The backend writes each
+ * level as `{ "effort": "high" }`; a bare string is accepted too, since that is the other
+ * spelling seen in the wild.
  */
 function parseEfforts(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null
@@ -321,20 +283,10 @@ function parseEfforts(value: unknown): string[] | null {
   return out.length > 0 ? out : null
 }
 
-/**
- * Cache identity for one credential.
- *
- * The listing is served per PLAN, and a plan belongs to the local login — the
- * workspace id alone is not an identity here either: two members of one workspace
- * can hold different plans, so filing both listings under the workspace would let
- * one member's picker answer with models the other member's plan does not serve.
- * The key is therefore the same composite identity the pool dedupes on, and its
- * digest form is what keeps the persisted snapshot's file name both distinct after
- * `catalogSnapshotName` folds it and free of an email address.
- *
- * `'default'` answers a credential that states nothing about itself, which is the
- * single pre-sign-in case this loader ever sees.
- */
+/** Cache identity for one credential. The listing is served per PLAN, and a plan belongs to the
+ * local login — the workspace id alone is not an identity here either: two members of one
+ * workspace can hold different plans, so filing both listings under the workspace would let
+ * one member's picker answer with models the other member's plan does not serve. */
 function accountKeyFor(credentials: StoredOAuthCredentials): string {
   return codexAccountIdentity(credentials) ?? 'default'
 }

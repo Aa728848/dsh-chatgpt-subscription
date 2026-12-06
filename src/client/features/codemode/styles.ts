@@ -1,11 +1,4 @@
-/**
- * `code_run` 工具行样式表 —— 对齐宿主内置 `run_code`（`DisclosureRow` + `ToolRow` +
- * `CodeBlock` + `CodeToolbar`）的视觉令牌与排版节奏。
- *
- * 所有颜色、字号与圆角均直接引用宿主 `--dsw-*` / `--dsh-*` / `--shiki-*` CSS 变量。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/codemode/styles
- */
+/** `code_run` 工具行样式表，对齐宿主 `run_code`；颜色全部引用宿主 CSS 变量。 */
 
 import { installPluginStyle } from '../../common/plugin-style.ts'
 

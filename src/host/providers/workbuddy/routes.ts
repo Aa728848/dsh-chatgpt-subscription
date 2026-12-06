@@ -101,12 +101,9 @@ async function readRequestJson(request: IncomingMessage): Promise<Record<string,
 }
 
 /**
- * The selection the card should show.
- *
- * A stored list that still equals the shipped default has never been edited, so
- * it cannot know about models the catalog has since added; treating it as
- * "everything this account can call" keeps a first run from hiding models
- * behind an unedited default. Any explicit edit is honoured exactly.
+ * The selection the card should show. An unedited stored list follows the current catalog, so a
+ * first run cannot hide models this account can call. An explicit edit is returned exactly as
+ * stored.
  */
 export function resolveEnabledModelIds(
   stored: readonly string[],
@@ -120,18 +117,10 @@ export function resolveEnabledModelIds(
 }
 
 /**
- * Build the model options the settings card renders.
- *
- * Order comes from the caller, which passes a vendor-grouped list so a family
- * is not interleaved with the next one; this preserves whatever order it is
- * given rather than imposing a second one.
- *
- * `credits` is passed through whole, every region the entry carries. Trimming
- * it to one account's region is tempting and wrong: this DTO is also read with
- * no account in hand (the harness resolves a model list before a credential is
- * chosen), and such a caller would be told nothing rather than everything. The
- * region key the reader actually has is already on each entry as `regions`, so
- * picking a value is the renderer's job, not this one's.
+ * Build the model options the settings card renders. `credits` is passed through whole, every region
+ * the entry carries. Trimming it to one account's region is tempting and wrong: this DTO is also read
+ * with no account in hand (the harness resolves a model list before a credential is chosen), and such
+ * a caller would be told nothing rather than everything.
  */
 export function buildModelOptions(
   catalog: readonly WorkBuddyModelEntry[],
@@ -158,7 +147,7 @@ export function buildModelOptions(
       regions: [...entry.regions],
       // Key order follows the entry. An entry that published nothing — the
       // shipped fallback for an id no catalog rates, or the synthetic entry an
-      // unknown id resolves to — keeps the field OFF rather than shipping `{}`:
+      // unknown id resolves to — keeps the field OFF rather than shipping `{}`.
       // the contract defines absence as "nothing usable was published", and two
       // spellings of that one fact would leave every reader testing for both.
       ...(entry.credits === undefined || Object.keys(entry.credits).length === 0
@@ -319,12 +308,10 @@ export function registerWorkBuddyRoutes(
           await store.read({ force: true, accountId: settings.selectedAccountId, hiddenAccountIds: settings.hiddenAccountIds }).catch(() => null)
           const credentials = await store.read({ accountId: settings.selectedAccountId, hiddenAccountIds: settings.hiddenAccountIds })
           const cached = getCachedQuotaFor(credentials === null ? null : accountFromCredentials(credentials).id)
-          // A snapshot that belongs to another account (or none at all) must be
-          // fetched before the card renders; an aged snapshot of the same
-          // account answers now and refreshes behind it. The lookup is keyed by
-          // account, so a snapshot remembered for a sibling account is neither
-          // served here nor thrown away: the account card draws each account's
-          // own reading.
+          // A snapshot that belongs to another account (or none at all) must be fetched before the card renders.
+          // an aged snapshot of the same account answers now and refreshes behind it. The lookup is keyed by
+          // account, so a snapshot remembered for a sibling account is neither served here nor thrown away: the
+          // account card draws each account's own reading.
           if (credentials !== null && (cached === undefined || Date.now() - (cached.fetchedAt || 0) > QUOTA_CACHE_TTL_MS)) {
             const refresh = (): Promise<unknown> =>
               fetchAccountQuota(store, fetchFn, false, settings.selectedAccountId, settings.hiddenAccountIds)
@@ -449,9 +436,8 @@ export function registerWorkBuddyRoutes(
               return sendJson(response, 400, { ok: false, error: 'Desktop accounts cannot be deleted by this plugin; hide the account instead.' })
             }
             await store.deleteManaged(accountId)
-            // The pool is the routing table; a credential removed from the
-            // store must leave it too, or the next request would pick a
-            // row whose credential no longer exists.
+            // The pool is the routing table; a credential removed from the store must leave it too,
+            // or the next request would pick a row whose credential is gone.
             if (pool !== undefined) {
               await pool.read()
                 .then((data) => data.accounts.some((account) => account.id === accountId))
@@ -526,7 +512,7 @@ export function registerWorkBuddyRoutes(
             headers: workBuddyHeaders(
               credentials,
               { accept: 'text/event-stream', 'user-agent': CLIENT_USER_AGENT },
-              // A probe belongs to no conversation, so the scoped ids are random;
+              // A probe belongs to no conversation, so the scoped ids are random.
               // the group itself is what the gateway checks for.
               {}
             ),
@@ -649,7 +635,7 @@ export function registerWorkBuddyRoutes(
           if (keyStore === undefined) return sendJson(response, 400, { ok: false, error: 'At-rest key storage is not installed.' })
           if (method === 'DELETE') {
             await keyStore.clear()
-            // Sealed accounts became unreadable with the key gone, so the caches
+            // Sealed accounts are unreadable with the key gone, so the caches
             // that hold credentials must not outlive it.
             store.invalidate()
             clearCachedQuota()

@@ -1,7 +1,6 @@
 /**
- * Get this plugin's bundled agent presets in front of the running harness:
- * either declared at runtime, or copied into the harness-home preset root.
- * @module dsh-chatgpt-subscription/preset-sync
+ * Put this package's bundled agent presets in front of the running harness, either by
+ * runtime declaration or by copying into the harness-home preset root.
  */
 
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
@@ -10,96 +9,47 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url'
 import type { PresetHost, PresetInstall } from './agent-preset.ts'
 
-/** The preset directory this package ships. */
 export const BUNDLED_PRESET_IDS: readonly string[] = ['dispatch', 'reverse', 'explore']
 
-/** Previously bundled preset ids retired from the discovery root. */
+/** Retired preset ids still removed from the discovery root. */
 export const RETIRED_PRESET_IDS: readonly string[] = ['team', 'worker', 'verifier']
 
-/** Clock tolerance for the mtime fast path before falling through to a byte compare. */
 const MTIME_TOLERANCE_MS = 1000
 
-/** Extensions whose text may name a package. */
 const REWRITABLE_EXTENSIONS: readonly string[] = ['.yml', '.yaml']
 
-/**
- * Package names the harness renamed, mapped to the name that replaced each.
- *
- * Harness 0.1.6 renamed `workflow-worker-thread` to `workflow-ptc`; every
- * earlier release ships only the former. The bundled preset carries the
- * earlier spelling, which the sync replaces when the installation ships the
- * later one.
- */
+/** Packages renamed across harness releases, mapped to the current spelling. */
 const RENAMED_PACKAGES: ReadonlyMap<string, string> = new Map([
   ['@deepseek-ai/dsh-workflow-worker-thread', '@deepseek-ai/dsh-workflow-ptc'],
 ])
 
 /**
- * Packages whose row some supported harness generation does not ship at all.
- *
- * An enabled row naming a package the installation cannot resolve makes the
- * whole preset unresolvable — the roster reports it broken, which is worse than
- * a missing row because a broken preset can be neither selected nor copied. The
- * roster skips a `disabled` row in that check, so the sync disables a row whose
- * package is absent, and the next boot that ships the package re-enables it.
- *
- * The set is deliberately explicit rather than "every row that fails to
- * resolve": a resolver that fails on a working installation would then strip
- * the preset down to nothing, a quieter failure than the one it fixes.
+ * Rows some supported harness generation does not ship. An unresolved enabled row makes
+ * the whole preset unresolvable, so such rows must be disabled instead.
  */
 const OPTIONALLY_ABSENT_PACKAGES: readonly string[] = [
-  // Published from harness 0.1.5-alpha.2; the shipped `ptc` preset gained this
-  // row in 0.1.5-rc.1, the shape this preset was written against.
   '@deepseek-ai/dsh-tool-present',
-  // Official `ptc` preset optional rows introduced across 0.2.x generations.
   '@deepseek-ai/dsh-tool-schedule',
   '@deepseek-ai/dsh-tool-document',
   '@deepseek-ai/dsh-plugin-manager/tools',
-  // Harness 0.2.1-rc.3 folded this tool into the main subagent-control entry
-  // and removed the standalone export. Older generations still need the row.
   '@deepseek-ai/dsh-tool-subagent-control/list-agents',
-  // This plugin's own subpath export, and the only entry here that is not a
-  // harness package. It is absent whenever the *plugin* on disk predates it: a
-  // synced preset tree outlives the version that wrote it, and a downgrade or an
-  // older profile copy leaves the row naming an export nothing provides. Without
-  // this entry that stale row marks the whole preset broken — unselectable and
-  // uncopyable — instead of losing only the plan-mode pipeline.
+  // This plugin's own subpath exports. A synced preset tree can outlive the plugin build
+  // that wrote it, so a missing export disables only that row instead of breaking the preset.
   '@eddyskywalker/dsh-chatgpt-subscription/plan-mode-pipeline',
-  // The two forked preset services this plugin ships. Same reasoning as the
-  // pipeline row above: a synced preset tree outlives the version that wrote
-  // it, so a downgrade or an older profile copy leaves these rows naming
-  // exports nothing provides. Without these entries that stale row marks the
-  // whole preset broken — unselectable and uncopyable — instead of losing only
-  // the forked plan-mode service or the forked pruner.
   '@eddyskywalker/dsh-chatgpt-subscription/plan-mode',
   '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner',
   '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
-  // The explore Supervisor row. A synced explore tree can outlive a plugin build
-  // that does not ship `lib/supervisor.js`, so the same stale-row protection is
-  // required or the whole explore preset becomes unresolvable after a downgrade.
   '@eddyskywalker/dsh-chatgpt-subscription/supervisor',
 ]
 
-/**
- * Harness home directory, matching the host's resolution.
- */
+/** Harness home directory, matching the host's resolution. */
 function dshHomeDir(): string {
   return process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
 }
 
 /**
- * The harness entry script's directory, when this process is the harness.
- *
- * The harness keeps its own packages in the `node_modules` tree of its
- * installation — a global npm prefix, an npx cache, or a checkout — which no
- * profile directory, cwd, or plugin package root necessarily reaches: the
- * plugin lives in the profile's own dependency tree, and Node resolution from
- * here never crosses into the harness's. The CLI entry script always sits
- * inside that tree, so its directory is the one candidate guaranteed to reach
- * the packages the harness ships. Symlinks are resolved because an npm bin
- * shim may point into the tree from outside it.
- * @param entryScript - `process.argv[1]` of the running harness.
- * @returns the entry script's real directory, or `undefined` when there is none.
+ * The harness entry script's directory when this process is the harness. Packages live
+ * beside the installation, not in this plugin's dependency tree.
  */
 function harnessEntryDir(entryScript: string | undefined): string | undefined {
   if (!entryScript) return undefined
@@ -111,10 +61,6 @@ function harnessEntryDir(entryScript: string | undefined): string | undefined {
   }
 }
 
-/**
- * Candidate directories where the running harness or profile packages reside.
- * @param entryScript - harness CLI entry script, defaults to this process's.
- */
 export function candidatePackageRoots(entryScript: string | undefined = process.argv[1]): string[] {
   const roots = new Set<string>()
   const entryDir = harnessEntryDir(entryScript)
@@ -142,7 +88,6 @@ export function candidatePackageRoots(entryScript: string | undefined = process.
   return [...roots]
 }
 
-/** Every string target inside a conditional or array export target. */
 function exportTargets(value: unknown): string[] {
   if (typeof value === 'string') return [value]
   if (Array.isArray(value)) return value.flatMap(exportTargets)
@@ -150,18 +95,13 @@ function exportTargets(value: unknown): string[] {
   return []
 }
 
-/** The package-name portion of a bare package or package-subpath specifier. */
 function packageNameOf(specifier: string): string {
   return specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/')
 }
 
 /**
- * Whether a package or exported subpath is installed in any candidate node_modules tree.
- * A subpath needs its own exact `exports` key; the package root alone is not enough.
- *
- * The nearest manifest on each Node resolution chain is authoritative. Looking
- * farther out after that manifest rejects a subpath would let an unrelated old
- * installation resurrect an export the running package deliberately removed.
+ * Whether a package or exported subpath is installed in any candidate node_modules
+ * tree. A subpath needs its own exact exports key; the package root is not enough.
  */
 export function packageInstalled(
   specifier: string,
@@ -181,9 +121,8 @@ export function packageInstalled(
           if (exports === undefined) return false
           const key = `.${subpath}`
           if (Object.prototype.hasOwnProperty.call(exports, key)) return true
-          // Node allows a wildcard export (`./src/*`). Treating only exact keys as
-          // installed made capability probes miss a shipped source file and fall
-          // back to a weaker preset on every installation that uses one.
+          // Wildcard exports count as installed; otherwise capability probes miss shipped source
+          // files and fall back to a weaker preset.
           for (const [pattern, target] of Object.entries(exports)) {
             const star = pattern.indexOf('*')
             if (star < 0) continue
@@ -207,34 +146,21 @@ export function packageInstalled(
 }
 
 /**
- * Packages the preset intentionally loads from the plugin's own dependency
- * closure rather than the harness installation. Every other harness row must
- * resolve where the registry mounts it, not merely beside this plugin.
- *
- * The native executor is deliberately **absent** from this list. Code Mode must
- * drive the kernel's own instance, so a resolution that lands in a copy beside
- * this plugin is the desynchronised duplicate the probe exists to reject: that
- * is exactly the failure an install-time dependency produced, where a pinned
- * copy shadowed the running desktop kernel and broke the preset on every
- * version drift. Requiring the plugin-side probe to land in the harness tree
- * also keeps the gate and the loader in agreement — the `code-mode` row's
- * static import resolves from this package, so a package it cannot reach must
- * never be judged mountable.
+ * Packages intentionally loaded from this plugin's dependency closure. Every other
+ * harness row must resolve from the installation that mounts the preset.
  */
 const PLUGIN_RESOLVED_PACKAGES: readonly string[] = [
   '@eddyskywalker/dsh-chatgpt-subscription',
 ]
 
-/** Whether `candidate` is `root` itself or one of its descendants. */
 function pathInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate)
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 /**
- * Whether a plugin-side resolution points into the package the harness's own
- * entry script reaches. Walking ancestors mirrors Node's node_modules lookup;
- * the CLI commonly sits in `bin/`, beside rather than inside node_modules.
+ * Whether a plugin-side resolution points into the harness installation, walking
+ * ancestors the way Node resolves node_modules.
  */
 function resolvedFromHarness(resolved: unknown, entryDir: string, specifier: string): boolean {
   if (typeof resolved !== 'string') return false
@@ -254,18 +180,11 @@ function resolvedFromHarness(resolved: unknown, entryDir: string, specifier: str
   }
 }
 
-/** One module-resolution attempt, injectable so stale-tree cases are testable. */
 type ModuleResolver = (specifier: string) => unknown
 
 /**
- * Resolve against the installation that will actually mount the preset.
- *
- * `import.meta.resolve` is based at this plugin, while the harness mounts
- * runtime-declared preset rows from its own context. A successful plugin-side
- * resolution is therefore not sufficient for a harness package: an old copy in
- * the profile tree must not override the running harness's missing export.
- * The plugin's own rows are the deliberate exception. With no harness entry,
- * retain the legacy local probe behavior.
+ * Resolve against the installation that actually mounts the preset: `import.meta.resolve`
+ * is based at this plugin, while the harness mounts rows from its own context.
  */
 export function resolvesFromInstallation(
   specifier: string,
@@ -282,7 +201,6 @@ export function resolvesFromInstallation(
       resolved = resolveFromPlugin(specifier)
       didResolve = true
     } catch {
-      // Fall through to the installation-tree result below.
     }
   }
 
@@ -294,25 +212,15 @@ export function resolvesFromInstallation(
   return didResolve && resolvedFromHarness(resolved, entryDir, specifier)
 }
 
-/**
- * Whether a bare specifier resolves in the installation that mounts presets.
- * @param specifier - bare package specifier.
- * @returns whether the specifier resolves.
- */
+/** Whether a bare specifier resolves in the installation that mounts presets. */
 export function resolvesFromHere(specifier: string): boolean {
   const resolveFromPlugin = (import.meta as { resolve?: ModuleResolver }).resolve
   return resolvesFromInstallation(specifier, process.argv[1], resolveFromPlugin)
 }
 
 /**
- * Point every renamed package name at the spelling this installation ships.
- *
- * A name that still resolves is left alone, and so is a rename whose
- * replacement does not resolve: with neither spelling present the preset is
- * unresolvable either way, and rewriting would only hide which name was tried.
- * @param content - bundled preset file text.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns the text to write, equal to `content` when no rename applies.
+ * Point every renamed package at the spelling this installation ships. A name that still
+ * resolves is left alone, as is a rename whose replacement does not resolve.
  */
 export function reconcilePackageNames(content: string, resolves: (specifier: string) => boolean): string {
   let out = content
@@ -326,21 +234,18 @@ export function reconcilePackageNames(content: string, resolves: (specifier: str
   return out
 }
 
-/** Leading spaces of one line — the indentation its YAML keys share. */
 function indentationOf(line: string): number {
   return line.length - line.trimStart().length
 }
 
-/** The package a row line mounts, when the line is a row's `name:` key. */
 function rowPackageName(line: string): string | undefined {
   return /^\s*name:\s*'([^']+)'\s*$/.exec(line)?.[1]
 }
 
-/** Whether the row whose `name:` key sits at `index` already declares `disabled`. */
 function rowDeclaresDisabled(lines: readonly string[], index: number): boolean {
   const indent = indentationOf(lines[index] ?? '')
-  // The row's own keys sit at the name key's indentation: a deeper line belongs
-  // to a nested value, a shallower one starts the next row.
+  // A row's own keys sit at the name key's indentation; deeper lines are nested values
+  // and shallower lines start the next row.
   for (const line of lines.slice(index + 1)) {
     if (line.trim() === '') continue
     const own = indentationOf(line)
@@ -350,12 +255,7 @@ function rowDeclaresDisabled(lines: readonly string[], index: number): boolean {
   return false
 }
 
-/**
- * Disable every row whose package this installation does not ship.
- * @param content - preset file text.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns the text to write, equal to `content` when no row is affected.
- */
+/** Disable every row whose package this installation does not ship. */
 function disableRowsForAbsentPackages(content: string, resolves: (specifier: string) => boolean): string {
   const lines = content.split('\n')
   const out: string[] = []
@@ -369,48 +269,27 @@ function disableRowsForAbsentPackages(content: string, resolves: (specifier: str
   return out.join('\n')
 }
 
-/**
- * Reconcile one bundled preset file with the packages this installation ships:
- * a renamed package takes the spelling it carries, and a row it cannot mount is
- * disabled rather than left to mark the whole preset unresolvable.
- * @param content - bundled preset file text.
- * @param resolves - whether a bare specifier resolves in this installation.
- * @returns the text to write.
- */
+/** Reconcile one bundled preset file: apply renames, then disable unmountable rows. */
 export function reconcilePreset(content: string, resolves: (specifier: string) => boolean): string {
   return disableRowsForAbsentPackages(reconcilePackageNames(content, resolves), resolves)
 }
 
-/** One preset file's text, rewritten for the running installation. */
 export type PresetFileRewrite = (relativePath: string, content: string) => string
 
-/** Rewrite bundled preset text for the packages this installation ships. */
 export const rewritePresetFile: PresetFileRewrite = (_relativePath, content) =>
   reconcilePreset(content, resolvesFromHere)
 
-/** One sync run's outcome, grouped for diagnostics. */
 export interface PresetSyncResult {
-  /** Preset ids whose tree was (re)written this run. */
   synced: string[]
-  /** Preset ids already current — nothing copied. */
   current: string[]
-  /** Preset ids that failed, with the underlying error message. */
   failed: { id: string; error: string }[]
-  /** Previously bundled preset ids removed from the target root this run. */
+  /** Retired preset ids removed from the target root this run. */
   retired: string[]
 }
 
 /**
- * The package root, found by walking up from this module to the nearest
- * `package.json`.
- *
- * A fixed `../presets/` is wrong here: this module sits two levels below the
- * package root under `src/host/` but is bundled flat into `lib/`, so the same
- * relative specifier resolves to a different directory in each layout. Walking
- * up is layout-independent — it holds under `src/`, under the bundled
- * `lib/`, and when the package is reached through a pnpm symlink or a
- * Windows junction.
- * @returns absolute package root path.
+ * The package root, found by walking up to the nearest package.json. A fixed relative path
+ * is wrong under both `src/host/` and bundled `lib/`.
  */
 export function packageRoot(): string {
   let dir = fileURLToPath(new URL('.', import.meta.url))
@@ -422,17 +301,14 @@ export function packageRoot(): string {
   }
 }
 
-/** Absolute path of the `presets/` directory shipped inside this package. */
 export function bundledPresetsRoot(): string {
   return join(packageRoot(), 'presets')
 }
 
-/** The harness-home agent-presets discovery root this plugin syncs into. */
 export function presetTargetRoot(home: string): string {
   return join(home, '.agent-presets')
 }
 
-/** Every file below `root`, as absolute paths. */
 function filesUnder(root: string): string[] {
   const out: string[] = []
   const walk = (dir: string): void => {
@@ -447,9 +323,8 @@ function filesUnder(root: string): string[] {
 }
 
 /**
- * Whether two files are byte-identical. Size and mtime only rule a pair out
- * cheaply; an equal size and close mtime still fall through to a byte compare
- * so a content difference is never missed.
+ * Whether two files are byte-identical. Size and mtime only rule a pair out cheaply; an
+ * equal size and close mtime still fall through to a byte compare.
  */
 function sameFile(a: string, b: string): boolean {
   const sourceStat = statSync(a)
@@ -482,13 +357,8 @@ function pruneExtras(root: string, keep: ReadonlySet<string>): void {
 }
 
 /**
- * Remove one retired preset tree without a recursive delete or following links.
- *
- * The whole tree is inspected first. Any symbolic link or unknown entry aborts
- * the retirement before one file is removed, so a stale preset can never reach
- * through a junction into an unrelated directory.
- * @param root - the retired preset directory.
- * @throws when the tree contains a link or an entry that is neither file nor directory.
+ * Remove one retired preset tree without a recursive delete or following links. The whole
+ * tree is inspected first; any link or unknown entry aborts before one file is removed.
  */
 function removeRetiredPresetTree(root: string): void {
   const pending = [root]
@@ -516,7 +386,6 @@ function removeRetiredPresetTree(root: string): void {
   for (let index = pending.length - 1; index >= 0; index -= 1) rmdirSync(pending[index]!)
 }
 
-/** Copy the tree under `sourceDir` into `targetDir`, creating it as needed. */
 function copyTreeSync(sourceDir: string, targetDir: string): void {
   mkdirSync(targetDir, { recursive: true })
   for (const entry of readdirSync(sourceDir)) {
@@ -532,13 +401,7 @@ function copyTreeSync(sourceDir: string, targetDir: string): void {
   }
 }
 
-/**
- * Text files below `sourceDir` whose content `rewrite` changes, keyed by path
- * relative to `sourceDir`.
- * @param sourceDir - bundled preset directory.
- * @param rewrite - text rewrite for the running installation.
- * @returns replacement text per changed file.
- */
+/** Text files whose content the rewrite changes, keyed by path relative to the source. */
 function collectRewrites(sourceDir: string, rewrite: PresetFileRewrite): Map<string, string> {
   const rewrites = new Map<string, string>()
   for (const file of filesUnder(sourceDir)) {
@@ -550,18 +413,11 @@ function collectRewrites(sourceDir: string, rewrite: PresetFileRewrite): Map<str
   return rewrites
 }
 
-/** Write the replacement text of every rewritten file below `targetDir`. */
 function writeRewrites(targetDir: string, rewrites: ReadonlyMap<string, string>): void {
   for (const [rel, content] of rewrites) writeFileSync(join(targetDir, rel), content)
 }
 
-/**
- * Copy `sourceDir` into `targetDir` idempotently.
- * @param sourceDir - bundled preset directory.
- * @param targetDir - discovery-root directory for the same preset id.
- * @param rewrites - replacement text by path relative to `sourceDir`; a rewritten file is compared by content, since its target carries no source mtime.
- * @returns whether anything was written.
- */
+/** Copy a preset tree idempotently and write only files whose rewritten text changed. */
 export function syncOnePreset(
   sourceDir: string,
   targetDir: string,
@@ -616,14 +472,8 @@ export function syncOnePreset(
 }
 
 /**
- * Sync every bundled preset into `targetRoot`, then remove ids named in
- * `retire` that the bundle no longer ships. Only those exact ids are removed;
- * every other target directory is left alone.
- * @param sourceRoot - this package's bundled `presets/` directory.
- * @param targetRoot - harness-home agent-presets discovery root.
- * @param retire - previously bundled preset ids to remove when absent from the source.
- * @param rewrite - rewrites preset text for the running installation; omission copies the bundle verbatim.
- * @returns the grouped outcome of the run.
+ * Sync every bundled preset into `targetRoot`, then remove retired ids the bundle no longer
+ * ships. Only those exact ids are removed; every other target directory is left alone.
  */
 export function syncPresetTrees(
   sourceRoot: string,
@@ -666,16 +516,8 @@ export function syncPresetTrees(
 }
 
 /**
- * Make this package's bundled agent presets available on the running harness.
- *
- * The harness-home copy is the mechanism for every generation before 0.1.7,
- * and the fallback for one whose runtime declaration is missing or unusable.
- * It is skipped entirely when the declaration already took the presets: a
- * harness that registers presets from a plugin row reads no discovery root, so
- * the copy would write files nothing reads.
- * @param host - plugin context: the effect seam and the logger.
- * @param install - what the runtime declaration attempt reported.
- * @returns the effect body's disposer, for `ctx.effect`.
+ * Make the bundled presets available on the running harness: runtime declaration where
+ * supported, harness-home copy as the fallback for older generations.
  */
 export function installBundledPresets(host: PresetHost, install: PresetInstall): () => void {
   if (install === 'registered') return () => undefined
@@ -689,8 +531,8 @@ export function installBundledPresets(host: PresetHost, install: PresetInstall):
       host.logger.info(`[dsh-chatgpt-subscription] agent presets synced into ${target}: ${result.synced.join(', ')}`)
     }
   } catch (error) {
-    // A read-only home or a locked directory must not fail plugin load:
-    // the preset is a convenience, not a capability this plugin provides.
+    // A read-only home or locked directory must not fail plugin load: the preset is a
+    // convenience, not a capability this plugin provides.
     host.logger.warn(`[dsh-chatgpt-subscription] agent preset sync skipped: ${String(error)}`)
   }
   return () => undefined

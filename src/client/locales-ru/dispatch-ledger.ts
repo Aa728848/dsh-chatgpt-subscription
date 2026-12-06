@@ -1,8 +1,4 @@
-/**
- * Russian dictionary for the dispatch-ledger namespace.
- *
- * Key set and order mirror the `zh` source; meaning follows `en`.
- */
+/** Russian dictionary for the dispatch-ledger namespace. */
 import type { DispatchLedgerLocaleKey } from '../features/dispatch-ledger/locales.ts'
 
 export const dictionary: Record<DispatchLedgerLocaleKey, string> = {

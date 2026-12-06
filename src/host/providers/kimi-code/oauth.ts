@@ -44,15 +44,9 @@ import type { KimiCodeLoginFlowStatus, KimiCodeRegion } from '../../../shared/ki
 const OAUTH_TIMEOUT_MS = 30_000
 
 /**
- * HTTP statuses a refresh treats as transient.
- *
- * A 429 or any 5xx says nothing about the refresh token itself — the endpoint
- * is busy or briefly broken — so the same token is worth retrying. 401/403 and
+ * HTTP statuses a refresh treats as transient. A 429 or any 5xx says nothing about the refresh token
+ * itself — the endpoint is busy or briefly broken — so the same token is worth retrying. 401/403 and
  * an `invalid_grant` body are the only verdicts that the token is dead.
- *
- * A 408 (the endpoint gave up waiting for the request) belongs to the same
- * class: it describes the server's mood, not the token, and it is the status a
- * proxy in front of the OAuth host reports when the upstream was slow.
  */
 const RETRYABLE_REFRESH_STATUSES = new Set([408, 429, 500, 502, 503, 504])
 
@@ -147,22 +141,11 @@ function hasHeaderName(headers: Record<string, string>, name: string): boolean {
 }
 
 /**
- * Extra headers the deployment supplies through KIMI_CODE_CUSTOM_HEADERS.
- *
- * The format is the official client's: newline-separated `Name: Value` lines,
- * exactly as `ANTHROPIC_CUSTOM_HEADERS` carries them. A line without a colon
- * is skipped, and both the name and the value are trimmed. The name keeps the
- * casing the deployment wrote, because that is the header the deployment
- * expects to see on the wire.
- *
- * The value is filtered through {@link asciiHeaderValue}, so a value with
- * nothing printable left in it is dropped instead of being sent as an empty
- * header.
- *
- * These headers form the LOWEST-precedence layer: the Kimi device identity
- * headers and the caller's own headers both override them.
- *
- * @param env environment the variable is read from, injectable for tests.
+ * Extra headers the deployment supplies through KIMI_CODE_CUSTOM_HEADERS. The format is the official client's: newline-separated `Name: Value` lines,
+ * exactly as `ANTHROPIC_CUSTOM_HEADERS` carries them. A line without a colon is skipped, and both the name and the value are trimmed. The name keeps
+ * the casing the deployment wrote, because that is the header the deployment expects to see on the wire. The value is filtered through {@link
+ * asciiHeaderValue}, so a value with nothing printable left in it is dropped instead of being sent as an empty header. These headers form the
+ * LOWEST-precedence layer: the Kimi device identity headers and the caller's own headers both override them.
  */
 export function parseKimiCodeCustomHeaders(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const raw = env[KIMI_CODE_CUSTOM_HEADERS_ENV]?.trim()
@@ -222,20 +205,11 @@ export async function getDeviceId(): Promise<string> {
 }
 
 /**
- * Identity headers every Kimi Code OAuth and account request carries.
- *
- * Three layers, lowest precedence first:
- *
- * 1. the deployment's own `KIMI_CODE_CUSTOM_HEADERS`, so a gateway in front of
- *    this route can ask for one extra header without a plugin release;
- * 2. the Kimi device identity, which the service uses to attribute usage to an
- *    installation;
- * 3. the caller's own headers, which carry the credentials.
- *
- * A header name is matched across the layers without regard to case, so a
- * custom `User-Agent` cannot sit next to the identity `user-agent` and have
- * the last value win by accident: the higher layer replaces the lower one
- * outright instead of adding a second copy of the same header.
+ * Identity headers every Kimi Code OAuth and account request carries. Three layers, lowest precedence
+ * first: the caller's own headers, which carry the credentials. A header name is matched across the
+ * layers without regard to case, so a custom `User-Agent` cannot sit next to the identity `user-agent`
+ * and have the last value win by accident: the higher layer replaces the lower one outright instead of
+ * adding a second copy of the same header.
  */
 export async function kimiIdentityHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
   const deviceId = await getDeviceId()
@@ -540,14 +514,11 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * The attempt budget one refresh runs on.
- *
- * Absent means the provider's own default ({@link REFRESH_MAX_RETRIES}). A
- * budget that is not a positive integer is refused outright rather than
- * silently repaired: a caller that asks for zero attempts wants no refresh at
- * all, and a caller that asks for a negative or fractional number has a bug.
- * Quietly turning either into the default would hide that bug behind requests
- * the caller never intended to make.
+ * The attempt budget one refresh runs on. Absent means the provider's own default ({@link
+ * REFRESH_MAX_RETRIES}). A budget that is not a positive integer is refused outright rather than
+ * silently repaired: a caller that asks for zero attempts wants no refresh at all, and a caller that
+ * asks for a negative or fractional number has a bug. Quietly turning either into the default would
+ * hide that bug behind requests the caller never intended to make.
  */
 function resolveRefreshMaxAttempts(maxAttempts: number | undefined): number {
   if (maxAttempts === undefined) return REFRESH_MAX_RETRIES
@@ -560,16 +531,10 @@ function resolveRefreshMaxAttempts(maxAttempts: number | undefined): number {
 }
 
 /**
- * Refresh an access token, with the official client's bounded retry.
- *
- * Only a transient status or a transport failure is retried; a 401/403 (or an
- * `invalid_grant` body) is a verdict that the refresh token is dead and stops
- * immediately, because retrying it can never succeed.
- *
- * `maxAttempts` states the budget explicitly. A caller that already owns a
- * retry loop — the harness retrying a model request — sets it to 1, so the two
- * budgets do not multiply: the inner loop would otherwise spend the upstream
- * three times over on every attempt the outer loop already counts.
+ * Refresh an access token, with the official client's bounded retry. Only a transient status or a
+ * transport failure is retried; a 401/403 (or an `invalid_grant` body) is a verdict that the refresh
+ * token is dead and stops immediately, because retrying it can never succeed. `maxAttempts` states the
+ * budget explicitly.
  */
 export async function refreshAccessToken(
   refreshToken: string,
@@ -636,9 +601,6 @@ export async function refreshAccessToken(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Token lifecycle
-// ---------------------------------------------------------------------------
 
 /** One in-flight refresh, so concurrent callers share a single request. */
 let inFlightRefresh: Promise<KimiCodeCredentials> | null = null
@@ -735,9 +697,6 @@ export async function ensureAccessToken(
   return pending
 }
 
-// ---------------------------------------------------------------------------
-// Login flow
-// ---------------------------------------------------------------------------
 
 let webLoginFlow: KimiCodeLoginFlowStatus = { status: 'idle' }
 let activeLoginAbort: AbortController | null = null

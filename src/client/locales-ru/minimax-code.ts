@@ -1,9 +1,4 @@
-/**
- * Russian dictionary for the MiniMax Code namespace.
- *
- * Key set and order mirror `minimax-code/locales.ts` `zh`; the meaning comes from
- * `en`, which is the source of truth. Placeholders are kept verbatim.
- */
+/** Russian dictionary for MiniMax Code; placeholders stay verbatim. */
 import type { MinimaxCodeLocaleKey } from '../providers/minimax-code/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 

@@ -18,19 +18,14 @@ export const COMMAND_CODE_PREFERENCES_NAMESPACE = 'dsh-command-code'
 
 export type { CommandCodeReasoningEffort }
 
-/** Runtime membership test for one stored effort value. */
 function isReasoningEffort(value: unknown): value is CommandCodeReasoningEffort {
   return typeof value === 'string' && (COMMAND_CODE_REASONING_EFFORTS as readonly string[]).includes(value)
 }
 
-/**
- * One stored Command Code credential.
- *
- * The provider API authenticates with a bearer API key rather than the rotating
- * OAuth pair the other routes in this plugin store, so there is no refresh
- * token and nothing expires. The browser sign-in returns the same key a user
- * can paste by hand, which is why both paths converge on this shape.
- */
+/** One stored Command Code credential. The provider API authenticates with a bearer API key
+ * rather than the rotating OAuth pair the other routes in this plugin store, so there is no
+ * refresh token and nothing expires. The browser sign-in returns the same key a user can paste
+ * by hand, which is why both paths converge on this shape. */
 export interface CommandCodeCredentials {
   /** Bearer key issued by Command Code Studio. Host-only; never sent to a browser. */
   apiKey: string
@@ -43,7 +38,6 @@ export interface CommandCodeCredentials {
   planId?: string
   /** Unix milliseconds the key was obtained. */
   authenticatedAt?: number
-  /** Which API deployment the key belongs to. */
   apiEnv?: CommandCodeApiEnv
 }
 
@@ -52,10 +46,9 @@ export interface CommandCodeCatalogModel {
   name?: string
   contextWindow?: number
   /**
-   * Endpoints the provider published for this model, verbatim.
-   *
-   * Absent means the listing said nothing, and the adapter then routes on the
-   * shipped table instead — never on a guess about an unlisted model.
+   * Endpoints the provider published for this model, verbatim. Absent means the listing said
+   * nothing, and the adapter then routes on the shipped table instead — never on a guess about
+   * an unlisted model.
    */
   supportedEndpoints?: string[]
 }

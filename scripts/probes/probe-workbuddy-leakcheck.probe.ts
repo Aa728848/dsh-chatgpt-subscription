@@ -1,10 +1,7 @@
 /**
- * WS-6 companion: scan every WS-6 artifact for a credential, using the
- * credentials DECRYPTED by the plugin's own token store (the on-disk pool file
- * is encrypted, so a raw regex over it finds nothing and proves nothing).
- *
- * Zero requests. Run after the other probes:
- *   npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-leakcheck.probe.ts
+ * Scan every probe artifact for a credential using the pool's decrypted values; a raw regex over
+ * the encrypted file cannot prove absence. Zero requests; prints only pass/fail counts. Run after
+ * the other probes: npx vitest run --config vitest.probe.config.ts scripts/probes/probe-workbuddy-leakcheck.probe.ts
  */
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'

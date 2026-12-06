@@ -47,11 +47,8 @@ interface LoginPollStatus {
   progress?: string
 }
 
-/**
- * Route name shown next to a model.
- *
- * The three routes are not interchangeable: the provider serves each model on
- * exactly one and rejects the others, so the label states which one this model
+/** Route name shown next to a model. The three routes are not interchangeable: the provider serves
+ * each model on exactly one and rejects the others, so the label states which one this model
  * actually uses.
  */
 function wireLabel(wire: CommandCodeWire, t: { wireAnthropic: string; wireOpenai: string; wireResponses: string }): string {
@@ -174,7 +171,6 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
     }
   }
 
-  /** One account-level action on the shared pool card. */
   const handleAccountAction = async (
     action: 'set-primary' | 'delete' | 'clear-cooldown',
     accountId: string,
@@ -211,11 +207,8 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
     }
   }
 
-  /**
-   * Re-authorize one key.
-   *
-   * Nothing is deleted: the failure marker is cleared and the ordinary sign-in
-   * flow runs again, so the account keeps its alias and place in the rotation.
+  /** Re-authorize one key. Nothing is deleted: the failure marker is cleared and the ordinary
+   * sign-in flow runs again, so the account keeps its alias and place in the rotation.
    */
   const handleRelogin = (accountId: string) => {
     void (async () => {
@@ -384,7 +377,7 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
     }
   }
 
-  /** Clear every stored override, including models the picker no longer shows. */
+  /** Clear every stored override, including models absent from the picker. */
   const handleResetAllContextWindows = async () => {
     const models = Object.keys(status?.contextWindowOverrides ?? {})
     if (models.length === 0) return
@@ -603,11 +596,8 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
           </button>
         </div>
         <p className="dsha-muted">{t.quotaDesc}</p>
-        {/* The progress bars moved into each account card: quota follows the
-            account, so a bar here could only ever describe whichever account
-            happened to be active when the snapshot was read. What stays is what
-            has no per-account bar to live in — the credits, the meters that
-            state no share, and the freshness of this reading. */}
+        {/* Quota bars live on each account card because quota follows the account.
+            This block keeps only facts without a per-account bar: credits, shareless meters and reading freshness. */}
         <p className="dsha-muted">{t.quotaFactsScope}</p>
 
         {!status?.authenticated ? (

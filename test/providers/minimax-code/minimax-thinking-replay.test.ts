@@ -121,8 +121,8 @@ describe('minimax thinking replay', () => {
             ],
             source: { kind: 'model', replayState: finish?.replayState },
           },
-          // The call is answered: the wire requires every `tool_use` to have its
-          // result, and an unanswered one is an orphan the mapper now drops.
+          // The call is answered: the wire requires every `tool_use` to have its result, and an unanswered one is an orphan
+          // the mapper now drops.
           {
             role: 'user',
             content: [{ type: 'tool-result', toolCallId: 'toolu_1', content: [{ type: 'text', text: 'result' }] }],
@@ -261,9 +261,8 @@ describe('minimax thinking replay', () => {
 
     const messages = replayed.messages as Array<{ role: string; content: unknown[] }>
     const assistant = messages.find(m => m.role === 'assistant')
-    // The signed block belongs to the OTHER model, so it must NOT be replayed
-    // as one - but the reasoning it carried must not vanish either: it
-    // degrades to plain text, which is what the official agent does.
+    // The signed block belongs to the OTHER model, so it must NOT be replayed as one - but the reasoning it carried
+    // must not vanish either: it degrades to plain text, which is what the official agent does.
     expect(assistant?.content ?? []).toEqual([{ type: 'text', text: 'm3 thought' }])
   })
 
@@ -300,10 +299,9 @@ describe('minimax thinking replay', () => {
 
     const messages = replayed.messages as Array<{ role: string; content: unknown[] }>
     const assistant = messages.find(m => m.role === 'assistant')
-    // The account pool rotated between the two turns. The ROUTE and the MODEL
-    // are the same, so the signed block still belongs to this conversation:
-    // throwing it away because a different account paid for it deleted the
-    // model's own reasoning from the history and made it redo the work.
+    // The account pool rotated between the two turns. The ROUTE and the MODEL are the same, so the signed block still
+    // belongs to this conversation: throwing it away because a different account paid for it deleted the model's own
+    // reasoning from the history and made it redo the work.
     expect(assistant?.content ?? []).toEqual([
       { type: 'thinking', thinking: 'account A thought', signature: 'sig-A' },
     ])
@@ -335,8 +333,8 @@ describe('minimax thinking replay', () => {
 
     const messages = replayed.messages as Array<{ role: string; content: unknown[] }>
     const assistant = messages.find(m => m.role === 'assistant')
-    // The stored state carries no provenance at all, so it must NOT be replayed
-    // as a signed block - but the reasoning it holds still belongs to the turn.
+    // The stored state carries no provenance at all, so it must NOT be replayed as a signed block - but the reasoning
+    // it holds still belongs to the turn.
     expect(assistant?.content ?? []).toEqual([{ type: 'text', text: 'unscoped' }])
   })
 
@@ -478,9 +476,8 @@ describe('minimax thinking replay', () => {
 
     const messages = replayed.messages as Array<{ role: string; content: unknown[] }>
     const assistant = messages.find(m => m.role === 'assistant')
-    // The history no longer matches the block the model signed, so the SIGNED
-    // block cannot be replayed. The reasoning it carried is still the model's
-    // own words, so it degrades to plain text rather than disappearing.
+    // The history no longer matches the block the model signed, so the SIGNED block cannot be replayed. The reasoning
+    // it carried is still the model's own words, so it degrades to plain text rather than disappearing.
     expect(assistant?.content ?? []).toEqual([{ type: 'text', text: 'altered compacted text' }])
   })
 
@@ -617,9 +614,8 @@ describe('minimax thinking replay', () => {
     const attempt0Assistant = capturedBodies[0].body.messages.find((m: any) => m.role === 'assistant')
     expect(attempt0Assistant.content.some((b: any) => b.type === 'thinking')).toBe(true)
 
-    // Attempt 1 body was REBUILT with renewedOwner -> the prior signed thinking
-    // block STILL replays: the route and the model are the same, so a renewed
-    // credential does not make the model's own reasoning foreign.
+    // Attempt 1 body was REBUILT with renewedOwner -> the prior signed thinking block STILL replays: the route and the
+    // model are the same, so a renewed credential does not make the model's own reasoning foreign.
     const attempt1Assistant = capturedBodies[1].body.messages.find((m: any) => m.role === 'assistant')
     expect(attempt1Assistant.content.some((b: any) => b.type === 'thinking')).toBe(true)
 
@@ -739,9 +735,8 @@ describe('minimax thinking replay', () => {
   })
 
   it('degrades a thinking block with no signature to plain text', () => {
-    // The service streamed reasoning but signed nothing, so there is no block
-    // this route may replay. The reasoning is still the model's own words, and
-    // dropping it would delete it from the conversation.
+    // The service streamed reasoning but signed nothing, so there is no block this route may replay. The reasoning is
+    // still the model's own words, and dropping it would delete it from the conversation.
     const state = createStreamState({ model: 'minimax-M3', authOwner: 'owner-unsigned', route: PROVIDER_ID })
     const send = (event: unknown) => processMinimaxStreamLine('data: ' + JSON.stringify(event), state)
     const out = [
@@ -776,8 +771,8 @@ describe('minimax thinking replay', () => {
   })
 
   it('drops a redacted block that belongs to another model, with no text to keep', () => {
-    // A redacted block carries no visible text, so there is nothing to fall
-    // back to: it is dropped rather than turned into a text block.
+    // A redacted block carries no visible text, so there is nothing to fall back to: it is dropped rather than turned
+    // into a text block.
     const state = createStreamState({ model: 'minimax-M3', authOwner: 'owner-redacted-cross', route: PROVIDER_ID })
     const send = (event: unknown) => processMinimaxStreamLine('data: ' + JSON.stringify(event), state)
     const out = [

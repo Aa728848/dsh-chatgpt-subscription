@@ -166,7 +166,7 @@ describe('CodexChatGptAdapter', () => {
         capabilities?: (model: string) => { useResponsesLite: boolean },
       ) => {
         resolve = capabilities
-        return (async function* noChunks() { /* the call is never read here */ })()
+        return (async function* noChunks() {   })()
       },
     } as never
     const listing = [{
@@ -180,7 +180,7 @@ describe('CodexChatGptAdapter', () => {
 
     const prepared = await adapter.prepareCall(PROVIDER_ID, 'gpt-6-astra')
     expect(prepared.model.context?.contextWindow).toBe(400_000)
-    for await (const _chunk of prepared.stream({} as never)) { /* drain */ }
+    for await (const _chunk of prepared.stream({} as never)) {   }
 
     expect(resolve?.('gpt-6-astra')).toMatchObject({
       useResponsesLite: false,

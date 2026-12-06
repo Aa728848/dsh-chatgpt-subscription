@@ -52,12 +52,10 @@ export const zh = {
   proxyDetectedEffective: '（已自动生效）',
   proxyNoneDetected: '未检测到系统代理，将使用直连',
   proxyDirectHint: '本插件的全部请求将直接连接，不经过任何代理服务器。',
-  // Where the account pool is stored: the selection control and everything that
-  // explains it. The card names the store this host actually resolved — `keyring`
-  // is three different stores depending on the platform — because an account that
-  // cannot be saved is the failure this whole control exists to fix. A change made
-  // here takes effect at once; a `poolStorage` written into the profile only takes
-  // effect on the next plugin apply.
+  // Where the account pool is stored: the selection control and everything that explains it. The card names the
+  // store this host actually resolved — `keyring` is three different stores depending on the platform — because
+  // an account that cannot be saved is the failure this whole control exists to fix. A change made here takes
+  // effect at once; a `poolStorage` written into the profile only takes effect on the next plugin apply.
   poolStorageTitle: '账号存储位置',
   poolStorageKeyring: '桌面密钥环',
   poolStorageCredentials: 'DSH 凭据库',

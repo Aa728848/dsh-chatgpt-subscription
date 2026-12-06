@@ -1,8 +1,3 @@
-/**
- * 「排在第 N 位」的观察缓存。
- *
- * 钉的是：只记上游真给的队列位置（0 与缺失都不是位置）、会过期、成功即清。
- */
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   QODER_QUEUE_SNAPSHOT_TTL_MS,

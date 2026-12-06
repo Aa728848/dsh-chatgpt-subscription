@@ -1,29 +1,3 @@
-/**
- * Daily check-in scheduler for the MiniMax Code line.
- *
- * The wire half lives in ./checkin-gateway.ts (official-client recipe,
- * verified live); this module is the host-owned daily pass around it.
- *
- * - **Both regions.** The official client's public gateway has an origin per
- *   region, so an account signs in against its own region's origin. There is
- *   no CN-only carve-out: the CLI ships the same surface
- *   worldwide.
- * - **Idempotent.** The panel is read first; an account whose today is already
- *   claimed (by anyone) is only recorded. A duplicate claim answers
- *   `claim_result: 2` (AlreadyClaimed), which is a success, never a retry.
- * - **Patient with the day.** A today that is neither claimable nor claimed
- *   (upcoming/disabled) is parked and re-checked on an hourly cadence rather
- *   than abandoned: the activity flips on its own schedule, and the host
- *   usually boots before it does.
- * - **Bounded.** A failing account is retried at most {@link CHECKIN_ATTEMPT_CAP}
- *   times a day, so a broken account cannot turn the ten-minute tick into a
- *   request loop. A manual run ignores the cap and the toggle, like the card's
- *   "check in now", and is queued behind an in-flight run.
- *
- * Credentials stay host-side: the only write beyond the state file is the
- * account pool's own refresh write-back, reused here unchanged through
- * `getFreshCredential` / `renewCredential`.
- */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -45,17 +19,13 @@ import {
 } from './checkin-gateway.ts'
 
 /**
- * Scheduler cadence. The first tick at host startup is the daily run; the
- * interval keeps a long-lived process signing in on later days without a
- * restart. Idle ticks cost no requests — the day state short-circuits them.
+ * Scheduler cadence; idle ticks make no requests because the day state short-circuits them.
  */
 export const CHECKIN_TICK_MS = 10 * 60 * 1000
 /** Daily retry ceiling for one account after a failed attempt. */
 export const CHECKIN_ATTEMPT_CAP = 3
 /**
- * How long a not-yet-claimable today waits before the panel is polled again.
- * The activity opens on its own schedule, and the first answer of the day is
- * frequently "not open yet".
+ * Recheck a not-yet-claimable day hourly; it opens on its own schedule.
  */
 export const CHECKIN_INACTIVE_RECHECK_MS = 60 * 60 * 1000
 
@@ -74,50 +44,28 @@ export function localDateString(nowMs: number): string {
 
 /** One account's check-in bookkeeping for one local day. */
 interface CheckinAccountState {
-  /** Local date this entry describes; an older entry is yesterday's news. */
   date: string
-  /** Confirmed signed in today, so nothing more to do until tomorrow. */
   done: boolean
-  /** Failed attempts today, capped at {@link CHECKIN_ATTEMPT_CAP} for automatic runs. */
   attempts: number
-  /** Today is neither claimable nor claimed; re-checked on the slow cadence. */
   inactive?: boolean
-  /** Unix ms the inactive answer was recorded; throttles the re-check. */
   inactiveAt?: number
   lastError?: string
   streakDays?: number
-  /** Points a fresh claim granted today; absent when today was already claimed. */
   claimedPoints?: number
 }
 
-/** Cached identity for one account; survives the per-day entries. */
 interface CheckinIdentityState {
   realUserID: string
   region: MinimaxCodeRegion
   /**
-   * {@link checkinAccountIdentity} of the credential this realUserID was
-   * resolved with — the account this entry is FOR. Absent only on a state
-   * document written before the field existed, which is why an absent value is
-   * adopted rather than treated as a mismatch.
+   * Identity of the credential this realUserID was resolved with; an absent value from older state is adopted.
    */
   accountIdentity?: string
 }
 
 /**
- * The check-in refused to act because the account changed **halfway through one
- * attempt**.
- *
- * This is deliberately NOT the "the pool row was re-pointed at another account"
- * case: that one is a legitimate state change and the entry re-synchronises to
- * it (see {@link MinimaxCodeCheckinService['identityFor']}). What this class
- * reports is the one case that must never self-heal — a forced 401 renewal that
- * answers with a different account — because the panel was already read for one
- * account and the claim would post as another.
- *
- * Its own class so the caller can tell it apart from a transport failure: it is
- * never retried, and never recorded as "nothing to do today". The message
- * carries only non-secret facts — the account keys each side resolved to — and
- * never a token.
+ * The account changed during one attempt, for example a forced renewal returned another account.
+ * Never retried and never recorded as an inactive day; the message carries only non-secret identity keys.
  */
 export class MinimaxCodeCheckinAccountMismatchError extends Error {
   constructor(
@@ -176,12 +124,9 @@ export interface MinimaxCodeCheckinServiceOptions {
   /** Live preference, re-read on every tick so the toggle applies at once. */
   settings: () => { enabled: boolean }
   /**
-   * Resolves once the preference store has read its stored document, so the
-   * startup pass cannot act on a default the stored document is about to
-   * overwrite. Optional for callers whose settings are already in memory.
+   * Resolves after stored preferences load, so startup cannot act on defaults that are about to be replaced.
    */
   ready?: () => Promise<void>
-  /** Clock injection for tests. */
   now?: () => number
   /** `desktop_version` the wire request reports; the plugin version in production. */
   appVersion?: string
@@ -192,26 +137,8 @@ export interface MinimaxCodeCheckinServiceOptions {
 }
 
 /**
- * Refuse to act when the credential drifted away from the account this attempt
- * started on.
- *
- * This is the narrow, intra-attempt half of the account guard. The wide half —
- * "the pool row was re-pointed at another account" — is a legitimate state
- * change that `identityFor` re-synchronises to; this one is the case that must
- * never self-heal, because by the time it fires the panel and the claim would
- * belong to two different accounts.
- *
- * The comparison is on {@link checkinAccountIdentity}, which is deliberately
- * the ROTATION key rather than an account id: a rotated token of the same
- * sign-in passes by construction, and only a different sign-in fails. What it
- * cannot promise is that the sign-in behind a key is still the same person —
- * see the note on `native:<region>:<recordKey>` in {@link checkinAccountIdentity}
- * — which is exactly why the authoritative account fact in this file stays the
- * resolved `realUserID`, and why this check is a guard rail rather than the
- * identity system.
- *
- * With no key on either side there is nothing to compare, and comparing keys
- * that were absent when the attempt began would refuse a legitimate re-sync.
+ * Refuse when the credential no longer matches the sign-in this attempt started on.
+ * A same-sign-in rotation passes; a different sign-in never self-heals. Absent keys are not compared.
  */
 function assertSameAccount(
   accountId: string,
@@ -224,8 +151,7 @@ function assertSameAccount(
 }
 
 /**
- * The check-in scheduler. One instance per plugin load; the host owns the
- * interval and clears it from the same `ctx.effect` that created it.
+ * One scheduler per plugin load; the host owns and clears its interval.
  */
 export class MinimaxCodeCheckinService {
   private readonly fetchFn: typeof fetch
@@ -257,17 +183,11 @@ export class MinimaxCodeCheckinService {
   }
 
   /**
-   * One scheduler pass. Automatic passes honour the toggle and the retry cap;
-   * a manual pass (`manual: true`, the card's "check in now") ignores both
-   * but still respects an account already signed in today.
-   *
-   * A manual pass that lands while a run is already in flight is *queued*, not
-   * absorbed: joining the running pass would silently discard the one thing the
-   * button promises, that the retry cap and the toggle are bypassed now.
+   * One scheduler pass. Manual passes bypass the toggle and retry cap but queue behind an
+   * in-flight run instead of being absorbed.
    */
   async tick(manual = false): Promise<void> {
-    // An automatic tick is already-running-or-pending work: another would only
-    // re-scan a day the first one settles, so it joins instead of queueing.
+    // An automatic tick joins existing work; a second scan would only repeat the same day.
     if (!manual && (this.queue.length > 0 || this.draining !== null)) {
       return this.draining ?? Promise.resolve()
     }
@@ -287,14 +207,11 @@ export class MinimaxCodeCheckinService {
     for (;;) {
       const manual = this.queue.shift()
       if (manual === undefined) {
-        // Clearing the handle synchronously with observing the empty queue is
-        // what stops a tick landing exactly as the queue drains from joining a
-        // loop that has already finished, and losing its work.
+        // Clear the handle while observing the empty queue, or a tick can join a loop that already ended.
         this.draining = null
         return
       }
-      // A pass must not kill the loop; run() contains its own failures, but a
-      // surprise here would otherwise strand every pass queued behind it.
+      // A pass must not kill the drain loop and strand queued work.
       try {
         await this.run(manual)
       } catch (error) {
@@ -304,10 +221,7 @@ export class MinimaxCodeCheckinService {
   }
 
   private async run(manual: boolean): Promise<void> {
-    // The preference store warms up asynchronously on harnesses without the
-    // register seam. Reading `settings()` before that read settles answers
-    // from shipped defaults, which is how a user who had turned check-in off
-    // still got signed in once on every restart.
+    // Wait for stored preferences; shipped defaults could otherwise sign in an account the user disabled.
     await this.ready()
     const settings = this.options.settings()
     if (!manual && !settings.enabled) return
@@ -326,14 +240,12 @@ export class MinimaxCodeCheckinService {
       const sameDay = existing?.date === today
       if (sameDay && existing.done) continue
       if (!manual && sameDay && existing.attempts >= CHECKIN_ATTEMPT_CAP) continue
-      // An inactive today is re-checked on its own slow cadence rather than
-      // every ten minutes, and a manual pass always overrides the throttle.
+      // Respect the inactive recheck cadence unless this is a manual pass.
       if (!manual && sameDay && existing.inactive === true
         && nowMs - (existing.inactiveAt ?? 0) < CHECKIN_INACTIVE_RECHECK_MS) continue
       await this.checkinOne(account, today, nowMs)
     }
-    // Recorded on every pass, including the idle ones, so the card can show a
-    // real "last run" instead of resetting to "never" on each restart.
+    // Record every pass so the card shows a real last-run time across restarts.
     this.lastRunAt = nowMs
     await this.save()
   }
@@ -356,10 +268,7 @@ export class MinimaxCodeCheckinService {
   ): Promise<{ identity: CheckinIdentityState; changedFrom: string | undefined }> {
     const credentialIdentity = checkinAccountIdentity(credentials)
     const cached = this.identities[account.id]
-    // Reusable only while the pin still describes the credential in hand. Two
-    // absent keys count as a match (a credential with no stable identity has
-    // nothing to pin), which is what keeps such an account from re-resolving on
-    // every single pass.
+    // Reuse the pin only while it still describes the credential in hand; absent keys match.
     if (cached !== undefined && cached.region === region && cached.accountIdentity === credentialIdentity) {
       return { identity: cached, changedFrom: undefined }
     }
@@ -373,8 +282,7 @@ export class MinimaxCodeCheckinService {
       ...(credentialIdentity === undefined ? {} : { accountIdentity: credentialIdentity }),
     }
     this.identities[account.id] = next
-    // Reported only for a real change of account. An entry that was merely
-    // unpinned is a format upgrade, not something worth a warning.
+    // Warn only for a real account change, not an upgrade from an unpinned entry.
     const changedFrom = cached?.accountIdentity !== undefined && cached.accountIdentity !== credentialIdentity
       ? cached.accountIdentity
       : undefined
@@ -390,27 +298,17 @@ export class MinimaxCodeCheckinService {
     this.state[account.id] = entry
     const region: MinimaxCodeRegion = isRegion(account.region) ? account.region : 'cn'
     try {
-      // getFreshCredential serializes refreshes per account and writes the
-      // rotated token back through the pool; the check-in never refreshes
-      // itself. It also renews BEFORE expiry now, so a scheduled check-in is not
-      // the caller that discovers a spent refresh token.
+      // The pool serializes refreshes and writes rotated tokens back; the check-in never refreshes itself.
       const credentials = await this.pool.getFreshCredential(account.id, this.fetchFn)
       try {
         await this.attemptOnce(account, entry, credentials, region, nowMs)
       } catch (error) {
-        // A token the server revoked early still looks unexpired locally, so
-        // the first 401 — from the identity, status, or claim call alike — is
-        // answered with one forced renewal and one retry rather than a burned
-        // attempt. The renewal goes through the pool, so the rotated token is
-        // written back the same way a scheduled refresh would write it.
+        // A revoked-but-unexpired token gets one forced renewal and one retry before counting as a failed attempt.
         if (!(error instanceof MinimaxCodeCheckinHttpError) || (error.status !== 401 && error.status !== 403)) throw error
-        // The identity cache may name the account the dead token belonged to;
-        // dropping it is what lets the retry resolve the identity afresh.
+        // Drop the cached identity so the retry resolves it afresh.
         delete this.identities[account.id]
         const renewed = await this.pool.renewCredential(account.id, this.fetchFn)
-        // A renewal that lands on a different account than the one that asked is
-        // not a renewal of this sign-in; handing it over anyway is precisely the
-        // cross-account claim the retry must not make.
+        // A renewal that returns another account must not be used for this claim.
         const beforeRenewal = checkinAccountIdentity(credentials)
         const afterRenewal = checkinAccountIdentity(renewed)
         if (beforeRenewal !== undefined && afterRenewal !== undefined && beforeRenewal !== afterRenewal) {
@@ -421,10 +319,7 @@ export class MinimaxCodeCheckinService {
     } catch (error) {
       entry.attempts += 1
       entry.lastError = error instanceof Error ? error.message : String(error)
-      // A thrown attempt is a FAILURE, not a parked day. An `inactive` recorded by
-      // an earlier pass of the same day would otherwise outlive it, and the card
-      // would keep reporting the account as skipped — which is exactly the
-      // reading an account mismatch must never produce.
+      // A thrown attempt is a failure, not an inactive day.
       entry.inactive = false
       delete entry.inactiveAt
       this.logger?.warn(`[minimax-code-checkin] ${account.id} attempt ${entry.attempts}/${CHECKIN_ATTEMPT_CAP} failed: ${entry.lastError}`)
@@ -432,9 +327,7 @@ export class MinimaxCodeCheckinService {
   }
 
   /**
-   * One full try for one account: identity, panel, and — when today is
-   * claimable — the claim. Settles the entry on every outcome; throws for the
-   * caller's renew-and-retry or attempt bookkeeping.
+   * One full attempt: resolve identity, read the panel, then claim when possible; settles the day entry.
    */
   private async attemptOnce(
     account: MinimaxCodeAccountSummaryDto,
@@ -445,15 +338,13 @@ export class MinimaxCodeCheckinService {
   ): Promise<void> {
     const { identity, changedFrom } = await this.identityFor(account, credentials, region)
     if (changedFrom !== undefined) {
-      // Non-secret facts only: the account keys and the pool row id. Neither the
-      // token nor the resolved realUserID is logged.
+      // Log only account keys and row id, never tokens or realUserID.
       this.logger?.warn(
         `[minimax-code-checkin] ${account.id} account changed since the last pass (${changedFrom} -> `
         + `${checkinAccountIdentity(credentials) ?? 'unknown'}); entry re-synced to the credential now held`,
       )
     }
-    // The identity just resolved IS the account this attempt signs in, and the
-    // credential that resolved it is the only one allowed to act for it.
+    // The credential that resolved the identity is the only one allowed to act for it.
     const pinned = checkinAccountIdentity(credentials)
     const panel = await this.panel(account, credentials, identity, region, pinned)
     if (this.recordPanelOutcome(entry, panel, account.id, nowMs)) return
@@ -464,10 +355,7 @@ export class MinimaxCodeCheckinService {
   }
 
   /**
-   * The status call, against the current credential.
-   *
-   * The guard runs BEFORE the panel is read: the credential making this request
-   * must still be the one the identity was resolved with a moment ago.
+   * Status call for the current credential; the identity guard runs before the panel is read.
    */
   private async panel(
     account: MinimaxCodeAccountSummaryDto,
@@ -484,12 +372,7 @@ export class MinimaxCodeCheckinService {
   }
 
   /**
-   * The claim call, against the current credential.
-   *
-   * The guard runs again here — the pair the official client protects
-   * (`getSigninPanel` then `claimSignin`) — so a panel read for one account can
-   * never be followed by a claim posted as another, and both calls carry the
-   * same identity value by construction.
+   * Claim call, guarded again so a panel read for one account cannot be followed by another account claim.
    */
   private async claim(
     account: MinimaxCodeAccountSummaryDto,
@@ -506,11 +389,7 @@ export class MinimaxCodeCheckinService {
   }
 
   /**
-   * Fold one panel into the day's entry.
-   *
-   * Returns true when the entry is settled for the day (claimed already, or
-   * parked inactive): the caller then skips the claim. Today claimable is the
-   * one answer that returns false.
+   * Fold a panel into the day entry; true means the day is settled and the claim can be skipped.
    */
   private recordPanelOutcome(entry: CheckinAccountState, panel: SigninPanel, accountId: string, nowMs: number): boolean {
     const today = panel.days.find((day) => day.is_today)
@@ -520,9 +399,7 @@ export class MinimaxCodeCheckinService {
       return true
     }
     if (today?.status !== SIGNIN_DAY_CLAIMABLE) {
-      // Recorded, not terminal: the activity opens on its own schedule, and
-      // the host usually boots before it does. Only the re-check throttle
-      // (and a manual pass) stands between this answer and another try.
+      // Parked, not terminal: the activity may open later; the throttle and manual passes allow a retry.
       entry.inactive = true
       entry.inactiveAt = nowMs
       delete entry.lastError
@@ -544,12 +421,10 @@ export class MinimaxCodeCheckinService {
   }
 
   /**
-   * The aggregate the settings card renders. Reads only local state and the
-   * account list; it never spends a network request.
+   * Local-only summary for the settings card; never spends a network request.
    */
   async summary(): Promise<MinimaxCodeCheckinSummary> {
-    // Same warmup as a pass: the card must not render the shipped default while
-    // the stored document — the user's actual choice — is still being read.
+    // Wait for stored preferences before rendering the card.
     await this.ready()
     await this.load()
     const settings = this.options.settings()
@@ -563,8 +438,7 @@ export class MinimaxCodeCheckinService {
     for (const account of accounts) {
       const entry = this.state[account.id]
       if (entry?.date !== today) continue
-      // An active entry can carry stale `inactive` bookkeeping from an earlier
-      // pass the same day, so the terminal sign-in is checked first.
+      // A completed entry wins over stale inactive bookkeeping from an earlier pass.
       if (entry.done) {
         doneToday += 1
         if (entry.streakDays !== undefined) streakDays = Math.max(streakDays ?? 0, entry.streakDays)
@@ -593,8 +467,7 @@ export class MinimaxCodeCheckinService {
     try {
       const parsed = JSON.parse(await fs.readFile(this.statePath, 'utf8')) as unknown
       if (isRecord(parsed)) {
-        // Persisted so the card shows a real "last run" after a restart instead
-        // of claiming the scheduler has never run.
+        // Persist last-run time so a restart does not reset it.
         const lastRunAt = asCount(parsed.lastRunAt)
         if (lastRunAt !== undefined) this.lastRunAt = lastRunAt
         if (isRecord(parsed.accounts)) {

@@ -1,18 +1,3 @@
-/**
- * 程序内检索的**行为基线**。
- *
- * 分两组，各自回答一个不同的问题：
- *
- * 1. **英文关键词**（模型按说明段被要求写的形态）：名字/描述/参数名三种线索都要能命中，
- *    门槛卡在 top1 ≥ 14/16、top8 = 16/16。这是检索算法本身的健康度。
- * 2. **中文口语**（用户在对话里怎么说）：检索**不要求命中**——跨语言交给模型翻译，工具层
- *    只保证「不空手而归」，即零命中时必须退化为按 namespace 分组的浏览清单。
- *
- * 这两组的差别是刻意的：如果哪天有人往检索里加回一张中英对照表，第 2 组会变绿，但
- * 第 1 组才是真实主路径；而第 2 组的门槛只锁「不空手」，不会逼着后来者继续穷举。
- *
- * @module test/codemode-retrieval
- */
 import { describe, expect, it } from 'vitest'
 import { createDiscoveryDefinitions } from '../../src/host/runtime/codemode/discovery.ts'
 import { createRules } from '../../src/host/runtime/codemode/rules.ts'
@@ -72,7 +57,6 @@ const englishQueries: [string, string][] = [
   ['mcp__okx__get_ticker', 'mcp__okx__get_ticker'],
 ]
 
-/** 跑一组查询，返回统计与逐条结果。 */
 async function runQueries(queries: readonly [string, string][]) {
   const rules = createRules({})
   const defs = createDiscoveryDefinitions(rules, () => catalog, () => null) as {
@@ -114,19 +98,12 @@ describe('程序内检索的行为基线', () => {
     const search = defs.find((definition) => definition.name === 'code_tools_search')!
     for (const query of ['查币价 BTC', '找联系人', '把文件挪到别处', '下单买 100 USDT']) {
       const { tools, fallback } = await search.execute({ query, limit: 8 })
-      // 允许命中（例如中文描述的工具），但绝不允许返回空数组。
       expect(tools.length, query).toBeGreaterThan(0)
       if (fallback === true) expect(tools.length, query).toBeLessThanOrEqual(8)
     }
   })
 })
 
-/**
- * 结果的形状：模型要能一眼看出「这个工具在哪个 namespace、回什么」。
- *
- * 检索名次是另一组测试的事，这里只锁字段：`namespace` 每个命中都要有，`output` 只在工具
- * 真的声明了输出 schema 时出现——绝不为了让字段整齐而编造一个。
- */
 describe('程序内检索结果的形状', () => {
   const shapedCatalog = [
     {

@@ -41,8 +41,8 @@ describe('startWebProviderReconciler', () => {
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
-  // A pass runs while the loader may be restarting the very entry it reads, and a
-  // store that throws must not cost every later pass its turn.
+  // A pass may run while the loader restarts the entry it reads; a throwing store
+  // must not cost every later pass its turn.
   it('keeps checking after a pass throws', () => {
     const reconcile = vi.fn(() => { throw new Error('entry mid-restart') })
     const stop = startWebProviderReconciler({ reconcile, intervalMs: 1_000 })

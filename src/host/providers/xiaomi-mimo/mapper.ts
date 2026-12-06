@@ -1,4 +1,4 @@
-/** Qwen4 Chat Completions wire mapping. No network I/O lives here. */
+/** Xiaomi MiMo Chat Completions wire mapping. No network I/O lives here. */
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -505,7 +505,7 @@ export function readXiaomiMimoCacheUsage(state: XiaomiMimoStreamState): XiaomiMi
 }
 export function classifyXiaomiMimoFailure(status: number, detail: string): LlmError {
   let parsed: unknown = undefined
-  try { parsed = JSON.parse(detail) as unknown } catch { /* text below */ }
+  try { parsed = JSON.parse(detail) as unknown } catch {  }
   const record = isRecord(parsed) ? parsed : undefined
   const error = isRecord(record?.error) ? record.error : record
   const message = asString(error?.message) ?? detail.slice(0, 600) ?? 'HTTP ' + status

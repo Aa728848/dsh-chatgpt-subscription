@@ -1,37 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PostToolDecision, ToolDefinition, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 
-/**
- * 宿主半边接线：post-execute 的新结果投影、线路识别、开关的即时生效、提示词分节、
- * 工具注册，以及可选服务缺席时的降级。
- *
- * 核心半边（`../src/host/cache-warmup/index.ts`）在这里整个被替换成**替身**：本职
- * 只负责接线，投影策略与存储属于核心，混进来只会让一条断言同时受两处改动影响。
- * 替身也让这些用例在核心还没落地时就能写——契约由共享接口约定钉住。
- *
- * 假 ctx 做成**真实 Cordis 的形状**：可选服务只出现在 `get()` 后面。直接读属性在
- * 真宿主上会抛 `cannot get property "..." without inject`，一次就把整个插件打成
- * degraded，所以测试必须能复现那个边界。
- */
 
-/** 核心替身的共享状态；`vi.hoisted` 让 mock 工厂够得着它。 */
 const core = vi.hoisted(() => {
   const calls: Array<Record<string, unknown>> = []
   const state = { throwOnProject: false, throwOnConstruct: false, changedOnProject: true }
-  /** 预算与快照同形：核心约定这两者都描述 maxChars / warmup / 命中率。 */
   const budget = { maxChars: 4000, warmup: false, consecutiveHits: 2, hitRatio: 0.6 }
   /**
-   * 回归样本：一段形如真实崩溃消息的异常正文。
-   *
-   * 三样都在里面——绝对路径、形似凭据的串、以及工具结果的原文——因为这三样正是
-   * 评审指出的泄漏面：`error.message` 一旦拼进宿主日志，它们会一起进去。
-   */
-  const sensitive = {
+   * A crash-shaped message carrying an absolute path, credential-like text and
+   * raw tool output must not leak through `error.message` into host logs.
+   */  const sensitive = {
     path: 'C:\\Users\\A\\Documents\\secret\\credentials.json',
     token: 'sk-live-SECRET-TOKEN',
     body: 'RAW-FULL-RESULT-BODY',
   }
-  /** 完整消息：ENOENT + 绝对路径 + 形似凭据的串 + 结果原文，全在同一行。 */
   const sensitiveMessage =
     'ENOENT: no such file or directory, open ' + sensitive.path
     + ' (' + sensitive.token + ') while rendering ' + sensitive.body
@@ -60,7 +42,6 @@ vi.mock('../../src/host/runtime/cache-warmup/index.ts', () => ({
   },
   FileResultReferenceStore: class {
     constructor() {
-      // 模拟"这台主机上建不出引用存储"：消息里带着路径与原文，正好用来验证日志。
       if (core.state.throwOnConstruct) {
         throw Object.assign(new Error(core.sensitiveMessage), { code: 'EROOT' })
       }
@@ -92,35 +73,24 @@ import { CACHE_WARMUP_RESULT_TOOL } from '../../src/host/runtime/cache-warmup/re
 import { CACHE_WARMUP_DEFAULTS } from '../../src/host/runtime/cache-warmup/index.ts'
 import { cacheWarmupErrorLabel } from '../../src/host/runtime/cache-warmup/logging.ts'
 
-/** post-execute 监听器的签名（只用得到这三样）。 */
 type PostExecuteListener = (
   exec: ToolExecution,
   result: Readonly<ToolExecutionResult>,
   next: () => Promise<PostToolDecision>,
 ) => Promise<PostToolDecision>
 
-/** 一个用例里收集的 disposer，用完统一释放。 */
 let disposers: Array<() => void> = []
 
-/** 当前设置；对象本身可变，用来模拟 volatile 活引用在会话中途被改写。 */
 let settings: { enabled: boolean, retrievalEnabled?: boolean, providers?: readonly string[] }
 
-/** 断言"投影没有被调用"用的计数。 */
 const projectionCalls = (): number => core.calls.length
 
-/** 一次成功工具结果的形状。 */
 const fullResult = (): Readonly<ToolExecutionResult> => ({
   isError: false,
   content: [{ type: 'text', text: 'FULL-RESULT-BODY' }],
   value: { rows: [1, 2, 3] },
 } as unknown as Readonly<ToolExecutionResult>)
 
-/**
- * 造一次 `run_code` 执行。
- * @param provider - 会话被告知的线路。
- * @param sessionId - 会话 id；传 `undefined` 模拟拿不到会话。
- * @returns post-execute 需要的执行字段子集。
- */
 const runCodeExec = (provider = 'kimi-code', sessionId: string | undefined = 'sess-1'): ToolExecution => ({
   name: 'run_code',
   arguments: {},
@@ -134,16 +104,9 @@ const runCodeExec = (provider = 'kimi-code', sessionId: string | undefined = 'se
   },
 } as unknown as ToolExecution)
 
-/**
- * 造一次 `code_run`（Code Mode 预设下的程序传输）执行。
- * @param provider - 会话被告知的线路。
- * @param sessionId - 会话 id；传 `undefined` 模拟拿不到会话。
- * @returns post-execute 需要的执行字段子集。
- */
 const codeRunExec = (provider = 'kimi-code', sessionId: string | undefined = 'sess-1'): ToolExecution =>
   ({ ...runCodeExec(provider, sessionId), name: 'code_run' } as unknown as ToolExecution)
 
-/** 造一次带最新用户意图的直接检索执行。 */
 const retrievalExec = (name: string, userText: string): ToolExecution => ({
   name,
   arguments: {},
@@ -158,34 +121,21 @@ const retrievalExec = (name: string, userText: string): ToolExecution => ({
   },
 } as unknown as ToolExecution)
 
-/** 假存储：本文件的所有断言都走注入的那一个。 */
 const fakeStore = {
   put: () => Promise.resolve('ref://fake/0'),
   page: () => Promise.resolve({ complete: true }),
   release: () => Promise.resolve(true),
 }
 
-/** 假宿主上下文。 */
 interface FakeHost {
-  /** 交给 ctx.get 的服务表。 */
   services: Map<string, unknown>
-  /** 注册上来的工具。 */
   tools: Map<string, ToolDefinition>
-  /** 注册上来的提示词分节。 */
   sections: Map<string, { name: string, order: number, text: () => string }>
-  /** 注册上来的 post-execute 监听器。 */
   listeners: Map<string, PostExecuteListener>
-  /** logger.info 收到的行。 */
   info: string[]
-  /** logger.warn 收到的行。 */
   warnings: string[]
 }
 
-/**
- * 造一个假宿主上下文。
- * @param options - 想提供哪些可选服务。
- * @returns 上下文与断言用的探针。
- */
 function makeHost(options: { tools?: boolean, systemPrompt?: boolean } = {}): { ctx: unknown, host: FakeHost } {
   const host: FakeHost = {
     services: new Map<string, unknown>(),
@@ -230,18 +180,9 @@ function makeHost(options: { tools?: boolean, systemPrompt?: boolean } = {}): { 
   return { ctx, host }
 }
 
-/**
- * 装一次，并把 post-execute 监听器取出来。
- * @param options - 想提供哪些可选服务，以及存储是否缺席。
- * @returns 假宿主与监听器。
- */
 function install(options: {
   tools?: boolean,
   systemPrompt?: boolean,
-  /**
-   * 存储来源：`injected`（默认，可用替身）、`absent`（注入返回 undefined）、
-   * `throwing`（注入直接抛异常）、`default`（不注入，交给 install 自己构造）。
-   */
   store?: 'injected' | 'absent' | 'throwing' | 'default',
 } = {}): {
   host: FakeHost,
@@ -266,7 +207,6 @@ function install(options: {
   return { host, listener }
 }
 
-/** `next()` 交回同一个决策对象：用来断言"原样返回"。 */
 const acceptAll = (decision: PostToolDecision) => () => Promise.resolve(decision)
 
 beforeEach(() => {
@@ -284,7 +224,6 @@ afterEach(() => {
     try {
       dispose()
     } catch {
-      // 卸载失败与断言无关，吞掉即可。
     }
   }
   disposers = []
@@ -304,14 +243,12 @@ describe('cache warmup host integration', () => {
     const { listener } = install()
     const decision: PostToolDecision = { kind: 'accept', value: { ok: true } }
     const returned = await listener(runCodeExec(), fullResult(), acceptAll(decision))
-    // 核心真的换了内容：换成带预览的 accept 决策。
     expect(projectionCalls()).toBe(1)
     expect(JSON.stringify(returned)).toContain('PREVIEW')
     expect(returned.kind === 'accept' ? returned.value : undefined).toBeUndefined()
   })
 
   it('keeps decision.value when the core leaves the content alone', async () => {
-    // 核心没生成预览：原决策对象原样交回，value 一点不丢。
     core.state.changedOnProject = false
     const { listener } = install()
     const decision: PostToolDecision = { kind: 'accept', value: { ok: true } }
@@ -374,8 +311,6 @@ describe('cache warmup host integration', () => {
   })
 
   it('projects a value-carrying run_code even when navigation is false', async () => {
-    // 日志开关开着时，意图是编辑（navigation === false）也不挡：
-    // value 不再是门，核心没换内容时 value 才原样保留。
     settings = { enabled: true, retrievalEnabled: true }
     const { listener } = install()
     const decision: PostToolDecision = { kind: 'accept', value: { path: 'src/a.ts', lines: [] } }
@@ -386,8 +321,6 @@ describe('cache warmup host integration', () => {
   })
 
   it('still rejects a value-carrying PTC read with editing intent on the retrieval path alone', async () => {
-    // 只开检索开关时，编辑意图仍然挡住 PTC 检索投影 —— 旧的日志开关关闭，
-    // value 不再是门，但意图仍然是门。
     settings = { enabled: false, retrievalEnabled: true }
     const { listener } = install()
     const decision: PostToolDecision = { kind: 'accept', value: { path: 'src/a.ts', lines: [] } }
@@ -429,7 +362,6 @@ describe('cache warmup host integration', () => {
     const original: PostToolDecision = { kind: 'accept', content: [{ type: 'text', text: 'ORIGINAL' }] }
     const returned = await listener(codeRunExec(), fullResult(), acceptAll(original))
     expect(projectionCalls()).toBe(1)
-    // 交给核心的就是这条传输自己的名字：预设换了，接线一个字都不用改。
     expect((core.calls[0] as { toolName?: string }).toolName).toBe('code_run')
     expect(JSON.stringify(returned)).toContain('PREVIEW')
     expect(JSON.stringify(returned)).not.toContain('ORIGINAL')
@@ -480,7 +412,6 @@ describe('cache warmup host integration', () => {
   })
 
   it('leaves near-miss tool names untouched', async () => {
-    // 精确匹配：近似名不算程序传输，一行都不改。
     const { listener } = install()
     const decision: PostToolDecision = { kind: 'accept' }
     for (const name of ['code_runner', 'run_code_v2', 'read']) {
@@ -515,12 +446,10 @@ describe('cache warmup host integration', () => {
 
     expect(returned.kind).toBe('accept')
     expect(projectionCalls()).toBe(1)
-    // 只替换 content：value 不存在，additionalContexts 是**同一个引用**。
     expect(returned.kind === 'accept' ? returned.value : undefined).toBeUndefined()
     expect(returned.kind === 'accept' ? returned.additionalContexts : undefined).toBe(contexts)
     expect(JSON.stringify(returned)).toContain('PREVIEW')
     expect(JSON.stringify(returned)).not.toContain('ORIGINAL')
-    // 交给核心的是未被替换的原始内容与这条线路的名字。
     const input = core.calls[0] as { toolName?: string, provider?: string, sessionId?: string, isError?: boolean }
     expect(input.toolName).toBe('run_code')
     expect(input.provider).toBe('kimi-code')
@@ -539,7 +468,6 @@ describe('cache warmup host integration', () => {
   it('keeps the original decision when the session cannot be resolved', async () => {
     const { listener } = install()
     const decision: PostToolDecision = { kind: 'accept' }
-    // 没有 session.header.id，也没有 agent.id：会话拿不到就不投影。
     const exec = {
       name: 'run_code',
       arguments: {},
@@ -568,10 +496,8 @@ describe('cache warmup host integration', () => {
     settings = { enabled: false }
     const second: PostToolDecision = { kind: 'accept', content: [{ type: 'text', text: 'ORIGINAL-2' }] }
     const untouched = await listener(runCodeExec(), fullResult(), acceptAll(second))
-    // 关闭之后：新结果原样，投影一次都没多调。
     expect(untouched).toBe(second)
     expect(projectionCalls()).toBe(1)
-    // 已经投影过的那个结果仍然是它当时的形状（历史不随开关改变）。
     expect(JSON.stringify(projected)).toContain('PREVIEW')
 
     settings = { enabled: true }
@@ -593,13 +519,11 @@ describe('cache warmup host integration', () => {
     core.state.throwOnProject = true
     const decision: PostToolDecision = { kind: 'accept' }
     const returned = await listener(runCodeExec(), fullResult(), acceptAll(decision))
-    // 降级行为不变：原样返回，不把错误重新抛出去。
     expect(returned).toBe(decision)
     const line = host.warnings.find(entry => entry.includes('cache warmup projection skipped'))
     expect(line).toBeDefined()
     // 只留稳定身份。
     expect(line).toContain('Error')
-    // 绝对路径、形似凭据的串、结果原文，连系统调用的名字都不许进日志。
     expect(line).not.toContain(core.sensitive.path)
     expect(line).not.toContain(core.sensitive.token)
     expect(line).not.toContain(core.sensitive.body)
@@ -650,7 +574,6 @@ describe('cache warmup host integration', () => {
     expect(line).toContain('"event":"projection"')
     expect(line).toContain('"strategy":"preview"')
     expect(line).toContain('"inputChars":100')
-    // 原文一个字都不许进日志。
     expect(line).not.toContain('FULL-RESULT-BODY')
     expect(line).not.toContain('PREVIEW')
   })
@@ -665,7 +588,6 @@ describe('cache warmup host integration', () => {
     expect(exits).toHaveLength(1)
     // 连续命中 2 条 = 核心契约的 consecutiveHitsRequired，算"稳住了"。
     expect(exits[0]).toContain('"reason":"settled"')
-    // 已经退出之后再投影不会再发第二条。
     await listener(runCodeExec(), fullResult(), acceptAll({ kind: 'accept' }))
     expect(host.info.filter(line => line.includes('"event":"warmup-exit"'))).toHaveLength(1)
   })
@@ -682,7 +604,6 @@ describe('cache warmup host integration', () => {
     expect(section?.text()).toBe(text)
     expect(text).toContain('cache_warmup_result')
 
-    // 受控线路会话渲染引导词且整场会话锁定，非受控线路（如 openai / 非准入官方模型）返回空串节省系统提示词 token
     const kimiScope = { session: { header: { id: 's-kimi' }, requestHeader: () => ({ config: { provider: 'kimi-code', model: 'k3.1-pro' } }) } }
     const uncontrolledScope = { session: { header: { id: 's-openai' }, requestHeader: () => ({ config: { provider: 'openai', model: 'gpt-5' } }) } }
     const renderWithContext = section?.text as (context?: unknown) => string
@@ -714,13 +635,11 @@ describe('cache warmup host integration', () => {
     })
     expect(throwing.provider).toBe('kimi-code')
     expect(throwing.sessionId).toBe('sess-2')
-    // 两处都没有 provider 时返回空对象，调用方据此放手。
     expect(cacheWarmupRouteOf({}).provider).toBeUndefined()
   })
 
   it('starts quietly when the optional services are absent', async () => {
     const { host } = install({ tools: false, systemPrompt: false })
-    // 没有 tools / systemPrompt：什么也不注册，但挂载本身不抛。
     expect(host.tools.size).toBe(0)
     expect(host.sections.size).toBe(0)
     expect(host.listeners.has('tools/post-execute')).toBe(true)
@@ -736,7 +655,6 @@ describe('cache warmup host integration', () => {
       settings: () => settings,
       store: () => fakeStore as never,
     })
-    // 挂载本身不抛，交回来的仍然是一个可用的卸载函数。
     expect(typeof dispose).toBe('function')
     disposers.push(dispose)
   })
@@ -777,7 +695,7 @@ describe('cache warmup host integration', () => {
     expect(core.calls.map(call => call.navigation)).toEqual([true, true])
 
     // 低于最小预热预算时不额外调用核心；高于候选线但仍在当前预算内的结果，
-    // 由核心自身的 verbatim-small 规则逐字返回（投影核心测试覆盖）。
+    // The core's verbatim-small rule returns the original result.
     const exec = retrievalExec('grep', '把本项目的所有issues全部解决')
     const text = 'x'.repeat(CACHE_WARMUP_DEFAULTS.warmupMaxChars - 1)
     const result: Readonly<ToolExecutionResult> = {

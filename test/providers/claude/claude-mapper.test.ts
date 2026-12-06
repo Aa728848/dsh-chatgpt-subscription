@@ -1,35 +1,6 @@
 /**
- * Tests for the Claude subscription wire mapper.
- *
- * WHAT THESE TESTS ARE FOR. Each one is named after the property it protects,
- * because every property below is one a plausible implementation gets WRONG in
- * a way no type checker can see:
- *
- *   1. the Claude Code identity block must be system[0] on EVERY request - a
- *      subscription request without it is rejected, and the realistic way the
- *      bug appears is an "if the caller stated a prompt" guard around it;
- *   2. a signed thinking block must be replayed VERBATIM across a tool loop,
- *      because a replayed thinking block without its signature is a 400 and
- *      dropping it breaks multi-turn tool use under extended thinking;
- *   3. input_json_delta fragments are concatenated and parsed ONCE, at block
- *      stop - parsing per fragment silently invents tool arguments;
- *   4. the thinking dispatch honors a disable request only where the catalog
- *      allows it, and otherwise keeps the model's normal form;
- *   5. the budget arithmetic is transcribed, not re-derived, and its two traps
- *      (an undefined cap coerced to 0, an unresolved cap) both produce a
- *      request with no room for an answer;
- *   6. the usage counters are DISJOINT - input_tokens excludes the cache
- *      counters - so summing them double-counts every cached turn;
- *   7. the stream is LINE-oriented (event: / data: pairs), and a stream that
- *      ends without message_stop is a severed reply, not a completed answer;
- *   8. the request carries cache_control breakpoints BY DEFAULT, on the last
- *      system block, the last blocks of the latest two user messages and the last tool,
- *      and never more than the wire's limit of four. The server caches nothing
- *      without a breakpoint, so an opt-in marker that the adapter forgets to
- *      turn on is exactly the bug these tests now lock out.
- *
- * Everything runs offline against fixtures written down here. Nothing in this
- * file touches the network or a credential.
+ * Wire mapper fidelity: identity is system[0], thinking replay is verbatim, and tool JSON is parsed once at block stop.
+ * Cache breakpoints are on by default (at most four); usage counters are disjoint and streams are line-oriented.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -99,12 +70,7 @@ function body(overrides: Record<string, unknown> = {}, request: Record<string, u
 }
 
 /**
- * A capability table whose row says the model does NOT reason.
- *
- * No shipped row claims that today: an id this line has never heard of
- * inherits the current-model template, and every current-generation model
- * reasons. The 'no thinking field at all' branch is still a real one, so it
- * is still reachable — through an explicit table.
+ * Explicit table because no shipped row is non-thinking; an unknown id inherits the current-model template.
  */
 const NON_THINKING_CATALOG: ClaudeModelEntry[] = [{
   id: 'claude-plain-x',
@@ -146,7 +112,6 @@ function feed(lines: readonly string[], state: ClaudeStreamState) {
   return chunks
 }
 
-/** Assemble a chunk list into blocks plus the replay envelope, as the loop does. */
 function assemble(chunks: readonly ReturnType<typeof closeStream>[number][]) {
   const assembler = new BlockAssembler()
   for (const chunk of chunks) assembler.push(chunk)
@@ -178,9 +143,8 @@ function messageStart(usage: Record<string, unknown> = START_USAGE): unknown {
 
 describe('Claude request body', () => {
   it('posts a streaming Messages body with the resolved cap and no thinking for a non-thinking model', () => {
-    // An id this line has never heard of inherits the current-model template
-    // and DOES reason, so a model that does not reason comes from an explicit
-    // table. No shipped row claims that today.
+    // An id this line has never heard of inherits the current-model template and DOES reason,
+    // so a non-thinking model must come from an explicit table; the shipped catalog has no such row.
     const built = body({ model: 'claude-plain-x', maxTokens: 4096 }, { catalog: NON_THINKING_CATALOG })
     expect(built.model).toBe('claude-plain-x')
     // 4096 is the caller's cap AND the ceiling, so it is what goes on the wire.
@@ -188,13 +152,8 @@ describe('Claude request body', () => {
     expect(built.stream).toBe(true)
     expect(built.thinking).toBeUndefined()
     expect(built.output_config).toBeUndefined()
-    // The tail block carries the cache marker because caching is now the DEFAULT
-    // for every request built here. The full shape is still asserted on purpose:
-    // this is the request the adapter posts, and a marker on the wrong block is
-    // as much a bug as no marker at all.
-    // The id is outside the shipped table, but even a current model cannot put
-    // the loop's LEADING system prompt at messages[0]: it has no preceding user
-    // turn, so it folds into the top-level system field.
+    // The tail carries the cache marker because caching is the default.
+    // The leading system prompt folds into the top-level system field, never messages[0].
     expect(messagesOf(built)).toEqual([
       { role: 'user', content: [{ type: 'text', text: 'hello', cache_control: { type: 'ephemeral', ttl: '5m' } }] },
     ])
@@ -290,11 +249,8 @@ describe('The Claude Code identity block', () => {
   })
 
   it('places the ephemeral cache marker on the LAST system block, by default', () => {
-    // THE REGRESSION THIS FILE EXISTS FOR. This assertion used to read "the
-    // default is off: the plain builder must not put a marker anywhere", which
-    // encoded the bug: with no marker on the wire the server caches nothing, so
-    // every turn was billed as fresh input and cache_read_input_tokens never
-    // appeared. The default is now ON, and only an explicit false opts out.
+    // Cache markers are ON by default: without one the server caches nothing, so every turn is billed as fresh input.
+    // Only an explicit `false` opts out.
     const on = body()
     const system = systemBlocksOf(on)
     // The marker goes on the LAST block, so it also covers the identity block
@@ -302,10 +258,8 @@ describe('The Claude Code identity block', () => {
     expect(system[0]).toEqual({ type: 'text', text: CLAUDE_CODE_IDENTITY_TEXT })
     expect(system[1]).toEqual({ type: 'text', text: 'You are DSH.', cache_control: { type: 'ephemeral', ttl: '5m' } })
 
-    // The opt-OUT is what removes it.
     expect(JSON.stringify(buildClaudeRequestBody(options(), undefined, { cacheControl: false }))).not.toContain('cache_control')
 
-    // With no caller prompt there is only the identity block, and it is last.
     const solo = buildClaudeSystemBlocks(options({ system: undefined, messages: [] }) as unknown as GenerateOptions)
     expect(solo).toHaveLength(1)
     expect(solo[0]!.cache_control).toEqual({ type: 'ephemeral', ttl: '5m' })
@@ -338,8 +292,7 @@ describe('Prompt-cache breakpoints', () => {
   }
 
   it('marks all three sites on a DEFAULT request, with no option stated', () => {
-    // No third argument at all: this is the plain call the adapter makes, and it
-    // is the request shape that showed no cache hits before the fix.
+    // The plain call the adapter makes, with no caller option: cache breakpoints must appear by default.
     const built = buildClaudeRequestBody(options({
       model: 'claude-opus-5-5',
       tools: TOOLS,
@@ -361,13 +314,11 @@ describe('Prompt-cache breakpoints', () => {
     expect(lastUser.role).toBe('user')
     expect(lastUser.content[lastUser.content.length - 1]!.cache_control).toEqual({ type: 'ephemeral', ttl: '5m' })
 
-    // (3) the last tool — the tool table stays inside the prefix.
     const tools = built.tools as Array<Record<string, unknown>>
     expect(tools).toHaveLength(2)
     expect(tools[0]!.cache_control).toBeUndefined()
     expect(tools[1]!.cache_control).toEqual({ type: 'ephemeral', ttl: '5m' })
 
-    // Three sites, three markers, one each.
     expect(countClaudeCacheBreakpoints(built)).toBe(3)
   })
 
@@ -442,7 +393,6 @@ describe('Prompt-cache breakpoints', () => {
     const toolResult = messages[2]!.content[0]!
     expect(toolResult.type).toBe('tool_result')
     expect(toolResult.cache_control).toEqual({ type: 'ephemeral', ttl: '5m' })
-    // The text turn BEFORE it keeps the preceding breakpoint for the next read.
     expect(messages[0]!.content[0]!.cache_control).toEqual({ type: 'ephemeral', ttl: '5m' })
   })
 
@@ -488,7 +438,6 @@ describe('Prompt-cache breakpoints', () => {
     // "<= 3" assertion written by hand.
     expect(countClaudeCacheBreakpoints(built)).toBeLessThanOrEqual(MAX_CACHE_BREAKPOINTS)
     expect(MAX_CACHE_BREAKPOINTS).toBe(4)
-    // System + tools + the latest two user turns saturate the four-marker budget.
     expect(countClaudeCacheBreakpoints(built)).toBe(4)
     const messages = messagesOf(built)
     const lastBlock = messages[messages.length - 1]!.content.at(-1)!
@@ -660,14 +609,12 @@ describe('Thinking dispatch - the four catalog cases', () => {
   })
 
   it('sends the disable request only where the model allows it', () => {
-    // canDisableThinking: true -> the caller's ask is honored...
     const haiku = body({ model: 'claude-haiku-4-5', reasoningEffort: 'none' as ReasoningEffortId })
     expect(thinkingOf(haiku)).toEqual({ type: 'disabled' })
     expect(haiku.output_config).toBeUndefined()
     const sonnet = body({ model: 'claude-sonnet-4-6', reasoningEffort: 'off' as ReasoningEffortId })
     expect(thinkingOf(sonnet)).toEqual({ type: 'disabled' })
 
-    // ...and where the model forbids it, the model's own form is used instead.
     const fable = body({ model: 'claude-fable-5', reasoningEffort: 'none' as ReasoningEffortId })
     expect(thinkingOf(fable)).toEqual({ type: 'adaptive', display: 'summarized' })
     expect(JSON.stringify(fable)).not.toContain('disabled')
@@ -710,10 +657,8 @@ describe('Thinking budget arithmetic (transcribed from the catalog)', () => {
   })
 
   it('adjusts the ceiling the way the reference does, in both branches', () => {
-    // undefined base cap -> the MODEL cap wins and the budget fits inside it.
     expect(adjustMaxTokensForThinking(undefined, 64_000, 'medium'))
       .toEqual({ maxTokens: 64_000, thinkingBudget: 8192 })
-    // A resolved base cap adds the budget to it, bounded by the model cap.
     expect(adjustMaxTokensForThinking(4096, 64_000, 'medium'))
       .toEqual({ maxTokens: 12_288, thinkingBudget: 8192 })
     expect(adjustMaxTokensForThinking(200_000, 64_000, 'medium'))
@@ -721,7 +666,6 @@ describe('Thinking budget arithmetic (transcribed from the catalog)', () => {
   })
 
   it('shrinks the budget when the ceiling itself is too small for it', () => {
-    // modelMax below the budget: 4096 <= 8192, so the budget keeps 1024 of room.
     expect(adjustMaxTokensForThinking(4096, 4096, 'medium'))
       .toEqual({ maxTokens: 4096, thinkingBudget: 3072 })
     expect(adjustMaxTokensForThinking(undefined, 2048, 'medium'))
@@ -742,12 +686,10 @@ describe('Thinking budget arithmetic (transcribed from the catalog)', () => {
 
 describe('The response ceiling', () => {
   it('is inflated by the thinking budget ONLY for a request that will think', () => {
-    // A non-thinking model must ask for exactly the cap it was given.
     const plain = body({ model: 'claude-plain-x', maxTokens: 4096 }, { catalog: NON_THINKING_CATALOG })
     expect(plain.max_tokens).toBe(4096)
     expect(claudeRequestThinks('claude-plain-x', 'high', NON_THINKING_CATALOG)).toBe(false)
 
-    // A thinking model's ceiling grows to hold the budget.
     const thinking = body({ model: 'claude-haiku-4-5', reasoningEffort: 'medium' as ReasoningEffortId, maxTokens: 4096 })
     expect(thinking.max_tokens).toBe(12_288)
     expect(claudeRequestThinks('claude-haiku-4-5', 'medium')).toBe(true)
@@ -763,7 +705,6 @@ describe('The response ceiling', () => {
     // grows even though the caller asked for no thinking.
     const forced = body({ model: 'claude-sonnet-4-6', reasoningEffort: 'none' as ReasoningEffortId, maxTokens: 4096 })
     expect(thinkingOf(forced)).toEqual({ type: 'disabled' })
-    // Opus 5 accepts the disable request, so its ceiling is not inflated.
     const midConvo = body({ model: 'claude-opus-5', reasoningEffort: 'none' as ReasoningEffortId, maxTokens: 4096 })
     expect(midConvo.max_tokens).toBe(4096)
     expect(thinkingOf(midConvo)!.type).toBe('disabled')
@@ -771,7 +712,6 @@ describe('The response ceiling', () => {
   })
 
   it('never lets the ceiling exceed the model cap or fall below the caller cap', () => {
-    // 200_000 + 16384 is above the model's own 128_000, so the model cap wins.
     const high = body({ model: 'claude-fable-5', reasoningEffort: 'high' as ReasoningEffortId, maxTokens: 200_000 })
     expect(high.max_tokens).toBe(128_000)
     const defaulted = body({ model: 'claude-fable-5' })
@@ -900,7 +840,6 @@ describe('Message projection', () => {
     expect(messages[1]!.content).toEqual([
       { type: 'tool_result', tool_use_id: 'a', content: 'boom', is_error: true },
       { type: 'tool_result', tool_use_id: 'b', content: 'fine' },
-      // The marker sits on the tail of the MERGED turn, which is the text turn.
       { type: 'text', text: 'and now?', cache_control: { type: 'ephemeral', ttl: '5m' } },
     ])
   })
@@ -977,12 +916,10 @@ describe('Thinking-block replay across a tool loop', () => {
       signature: 'sig-abc',
     })
     expect(messages[1]!.content[1]).toEqual({ type: 'text', text: 'Listing now.' })
-    // The tool call goes back out in the CANONICAL spelling with its parsed input.
     expect(messages[1]!.content[2]).toEqual({ type: 'tool_use', id: 'toolu_01', name: 'Bash', input: { command: 'ls' } })
     expect(messages[2]!.content).toEqual([
       { type: 'tool_result', tool_use_id: 'toolu_01', content: 'a.txt b.txt', cache_control: { type: 'ephemeral', ttl: '5m' } },
     ])
-    // And thinking is still requested for the continued generation.
     expect(thinkingOf(second)).toEqual({ type: 'adaptive', display: 'summarized' })
     expect(outputConfigOf(second)).toEqual({ effort: 'high' })
   })
@@ -1107,12 +1044,10 @@ describe('Tool-name normalization', () => {
     }) as unknown as GenerateOptions, undefined, { toolNames: names })
     expect((built.tools as Array<Record<string, unknown>>).map((tool) => tool.name)).toEqual(['read', 'READ'])
 
-    // The same rule catches a collision that exists only under case folding.
     const folded = claudeToolNames([{ name: 'bash' }, { name: 'Bash' }])
     expect(folded.enabled).toBe(false)
     expect(claudeWireToolName('bash', folded)).toBe('bash')
     expect(claudeWireToolName('Bash', folded)).toBe('Bash')
-    // Distinct tools are not a collision.
     expect(claudeToolNames([{ name: 'read' }, { name: 'write' }]).enabled).toBe(true)
   })
 
@@ -1194,8 +1129,7 @@ describe('Request images', () => {
   })
 
   it('never sends an empty text block in an image tool result — an image-only result gets a placeholder', () => {
-    // Upstream rejects an empty text block, and the result stays in history, so
-    // one screenshot-only result used to fail that turn and every later one.
+    // Upstream rejects empty text blocks, and a tool result stays in history, so an image-only result needs a placeholder.
     const built = buildClaudeRequestBody(options({
       messages: [
         { role: 'user', source: { kind: 'tool', callId: 'a' }, content: [
@@ -1239,14 +1173,12 @@ describe('Request images', () => {
     const content = (offloaded.messages[0]!.content as unknown as Array<Record<string, unknown>>)
     expect(String(content[0]!.text)).toContain('[image omitted')
     expect(content[1]).toEqual(durableMessages[0]!.content[1])
-    // The durable history the caller handed in is untouched.
     expect(durableMessages[0]!.content[0]).toEqual({ type: 'image', attachment: { attachmentId: 'huge', mediaType: 'image/png', bytes: 9_000_000 } })
     // Under the cap, nothing is rewritten at all: the same options object comes
     // back rather than a copy with a rewritten message.
     const small = options({ messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'image', data: 'AAA' }] }] }) as unknown as GenerateOptions
     expect(offloadOldestRequestImages(small)).toBe(small)
     expect(MAX_REQUEST_IMAGE_BYTES).toBe(8 * 1024 * 1024)
-    // 9,000,000 raw bytes expand to 12,000,000 base64 characters, over the cap.
     expect(Math.ceil(9_000_000 / 3) * 4).toBeGreaterThan(MAX_REQUEST_IMAGE_BYTES)
   })
 })
@@ -1264,7 +1196,6 @@ describe('Request image edge limits', () => {
     return { type: 'image', attachment: { attachmentId: id, mediaType: 'image/png', bytes: 3, width, height, name: id + '.png' } }
   }
 
-  /** `count` small screenshots, each in its own user message. */
   function history(count: number) {
     return Array.from({ length: count }, (_, index) => ({
       role: 'user', source: { kind: 'user' }, content: [shot('small-' + index, 1440, 1100)],
@@ -1272,10 +1203,7 @@ describe('Request image edge limits', () => {
   }
 
   /**
-   * The call and the result that carries the wide comparison image, as read_image
-   * delivers it. The call travels with the result because a bare tool result is
-   * not a legal request: the wire rejects a result that follows no call, so the
-   * mapper repairs the pairing and the image would never reach the assertion.
+   * Call and image tool result together: the wire rejects a result that follows no call.
    */
   function wideToolResult() {
     return [
@@ -1430,7 +1358,6 @@ describe('Request image edge limits', () => {
     expect(unsupported.reads).not.toContain('wide')
     expect(JSON.stringify(buildClaudeRequestBody(request, images))).toContain('wide.png could not be read')
 
-    // A version that still exceeds the ceiling is not sent either.
     const tooLarge = recordingReader(async () => ({ width: 2904, height: 1272, mediaType: 'image/png', data: VERSION }))
     expect((await resolveRequestImages(request, tooLarge.reader)).get('wide')).toEqual({ kind: 'unavailable' })
   })
@@ -1595,9 +1522,8 @@ describe('Per-image and per-request image budgets', () => {
   })
 
   it('measures the REQUEST budget against the resolved payload, not the stored estimate', () => {
-    // THE ORDER MATTERS. The stored estimate says 12 MB, which is over the
-    // 8 MB request ceiling, so the old measurement dropped an image whose
-    // resolved payload is four bytes.
+    // Measure the resolved payload, not the stored estimate: the estimate can exceed the request ceiling
+    // for an image that is actually tiny.
     const messages = [{ role: 'user' as const, source: { kind: 'user' }, content: [
       { type: 'image' as const, attachment: { attachmentId: 'huge', mediaType: 'image/png', bytes: 9_000_000 } },
     ] }]
@@ -1607,7 +1533,6 @@ describe('Per-image and per-request image budgets', () => {
     // is over the ceiling.
     expect(offloadOldestRequestImages(request)).not.toBe(request)
 
-    // With the resolution the payload is tiny, so the image stays.
     const resolved: ResolvedRequestImages = new Map([
       ['huge', { kind: 'inline', mediaType: 'image/png', data: 'AAAA' }],
     ])
@@ -1633,9 +1558,7 @@ describe('SSE state machine', () => {
     expect(feed([': keep-alive', '', 'data: {"type":"future_thing","payload":1}'], state)).toEqual([])
     expect(state.finished).toBe(false)
     expect(state.hasContent).toBe(false)
-    // A malformed payload is skipped rather than thrown on.
     expect(feed(['data: {not json'], state)).toEqual([])
-    // The 'event:' line alone never produces anything, even for a known type.
     expect(feed(['event: content_block_stop'], state)).toEqual([])
   })
 
@@ -1682,7 +1605,6 @@ describe('SSE state machine', () => {
     const finish = chunks.find((chunk) => chunk.type === 'finish')
     expect(finish !== undefined && finish.type === 'finish' ? finish.reason : undefined).toEqual({ kind: 'tool-calls' })
 
-    // One closeStream call after the body ends is a no-op, not a second finish.
     expect(closeStream(state)).toEqual([])
   })
 
@@ -1697,7 +1619,6 @@ describe('SSE state machine', () => {
     ], state)
     expect(opened).toEqual([{ type: 'block-start', index: 0, blockType: 'reasoning' }])
 
-    // Each delta is emitted on arrival, before the block closes.
     expect(feed(eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'first ' } }), state))
       .toEqual([{ type: 'reasoning-delta', index: 0, text: 'first ' }])
     expect(feed(eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'second' } }), state))
@@ -1776,7 +1697,6 @@ describe('SSE state machine', () => {
       ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"file_' } }),
       ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: 'path":"a",' } }),
     ], state)
-    // Nothing is assembled before the block closes.
     expect(opening.filter((chunk) => chunk.type === 'block-end')).toEqual([])
     // The first delta is the (empty) seed from content_block_start, so a stream
     // whose input is complete at the start block is not mistaken for one whose
@@ -1868,12 +1788,10 @@ describe('SSE state machine', () => {
       ...eventLines({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
       ...eventLines({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'half an ans' } }),
     ], truncated)
-    // The flush itself does not judge completeness...
     const flushed = closeStream(truncated)
     expect(flushed.filter((chunk) => chunk.type === 'block-end')).toEqual([
       { type: 'block-end', index: 0, block: { type: 'text', text: 'half an ans' } },
     ])
-    // ...the verdict is separate, and a severed reply is not a finished answer.
     expect(() => assertStreamComplete(truncated)).toThrow(/terminal event/)
     expect(() => assertStreamComplete(createStreamState())).toThrow(/terminal event/)
   })
@@ -1901,18 +1819,7 @@ describe('SSE state machine', () => {
 
 describe('The finish chunk survives DSH\'s lossless-JSON check', () => {
   /**
-   * The harness validates EVERY stream chunk as lossless JSON before the
-   * session log accepts it, and throws "Assistant stream chunk must be
-   * losslessly JSON-serializable" - failing the caller's whole turn - over a
-   * single value JSON cannot carry. This is a transcription of those rules, so
-   * the assertions below fail for the same reason the harness would, rather
-   * than for a hand-written property that could drift from it.
-   *
-   * Its own `snapshotJsonValue`/`isJsonValue` live in the harness's internal
-   * JSON-value module, which no published entry point re-exports, so the rules
-   * are restated here. The cases that matter are the ones JSON.parse produces:
-   * `undefined` (a parse miss or a reserved slot), `-0`, and out-of-range
-   * literals that parse to a non-finite number.
+   * Restates the harness's lossless-JSON stream rule: `undefined`, `-0`, and non-finite numbers fail the whole turn.
    */
   function losslessJsonReason(value: unknown): string | undefined {
     const ancestors = new Set<object>()
@@ -1962,23 +1869,14 @@ describe('The finish chunk survives DSH\'s lossless-JSON check', () => {
     return finish as unknown as Record<string, unknown>
   }
 
-  /**
-   * The replay envelope's block entries, read with the whole `finish` chunk
-   * narrowed first: `ReplayEnvelope.blocks` is `readonly unknown[] | undefined`,
-   * so reading it needs the chunk in hand rather than a cast on the field.
-   */
+  /** Replay block entries, read after narrowing `finish` because `ReplayEnvelope.blocks` is optional. */
   function replayBlocksOf(finish: Record<string, unknown>): unknown[] {
     const state = finish.replayState as { blocks?: readonly unknown[] } | undefined
     return [...(state?.blocks ?? [])]
   }
 
   /**
-   * A stream whose blocks cover every kind that writes a replay slot.
-   *
-   * Deliberately WITHOUT message_stop: the caller closes the stream itself, so a
-   * test can still mutate state between the last block and the terminal chunk.
-   * (A real stream ends with message_stop, which closes the stream in-line and
-   * makes a later closeStream a documented no-op.)
+   * A stream covering every replay-slot kind, deliberately without `message_stop` so the test can mutate state before closing.
    */
   const everyBlockKind = (toolInput: string): string[] => [
     ...eventLines(messageStart()),
@@ -1996,10 +1894,8 @@ describe('The finish chunk survives DSH\'s lossless-JSON check', () => {
   ]
 
   it('emits a finish chunk that is lossless JSON for every block kind', () => {
-    // The regression: the text and tool-call branches used to reserve their
-    // replay slot with `undefined`, so ANY answer containing text or a tool call
-    // failed the caller's turn. Reproduced on this machine as 6 of 6 affected
-    // turns across 5 sessions.
+    // Text and tool-call branches must reserve their replay slot with `null`; an undefined slot is not lossless JSON
+    // and fails the caller's whole turn.
     const finish = finishOf(everyBlockKind('{"file_path":"a"}'))
     expect(losslessJsonReason(finish)).toBeUndefined()
     expect(finish.replayState).toEqual({
@@ -2030,8 +1926,8 @@ describe('The finish chunk survives DSH\'s lossless-JSON check', () => {
   })
 
   it('turns a tool call with no arguments and an unparseable one into a JSON-safe empty input', () => {
-    // safeJsonParse returns undefined for a missing or malformed fragment; that
-    // used to be written straight into `input`.
+    // `safeJsonParse` returns undefined for a missing or malformed fragment; writing that into `input` would put
+    // an invalid value on the wire.
     for (const raw of ['', '{not json', '{"a":1,"b":']) {
       const finish = finishOf(everyBlockKind(raw))
       expect(losslessJsonReason(finish)).toBeUndefined()
@@ -2040,9 +1936,8 @@ describe('The finish chunk survives DSH\'s lossless-JSON check', () => {
   })
 
   it('keeps a parsed tool input that JSON.parse accepts but a JSON round trip does not preserve', () => {
-    // JSON.parse is not a safe source: it accepts -0 and out-of-range literals,
-    // so a model emitting {"n":-0} or {"n":1e999} used to reach the harness as a
-    // negative zero or an Infinity and reject the chunk.
+    // JSON.parse accepts -0 and out-of-range literals, so normalize them before emitting; otherwise the chunk
+    // is not lossless JSON and the harness rejects it.
     const finish = finishOf(everyBlockKind('{"neg":-0,"big":1e999,"ok":1}'))
     expect(losslessJsonReason(finish)).toBeUndefined()
     const blocks = replayBlocksOf(finish)
@@ -2111,14 +2006,8 @@ describe('The finish chunk survives DSH\'s lossless-JSON check', () => {
   })
 
   it('densifies a real forgotten slot, not just an explicitly undefined one', () => {
-    // The test above assigns `undefined`, which is the SHAPE the bug happened
-    // to take. What a producer that "forgets to write a slot" actually leaves is
-    // a HOLE, and the two are not the same value: index 2 below is never
-    // touched, so the array is sparse. This matters because
-    // Array.prototype.map - which the guard originally used - SKIPS holes and
-    // leaves them holes, so the emitted envelope would still be a sparse array
-    // and DSH would reject the whole turn. Verified against the harness's real
-    // snapshotJsonValue: a hole is rejected, an explicit undefined slot is not.
+    // A missing slot is a HOLE, not explicit `undefined`; `Array.prototype.map` skips holes and leaves a sparse array the harness rejects.
+    // The guard must materialize every index so JSON round trips stay aligned.
     const state = createStreamState()
     feed([
       ...eventLines(messageStart()),
@@ -2285,10 +2174,8 @@ describe('The four modes as complete bodies', () => {
   it('adaptive emits the plain adaptive form with an effort-named output_config', () => {
     const built = requestFor('claude-sonnet-4-6', 'high')
     expect(claudeThinkingMode('claude-sonnet-4-6')).toBe('adaptive')
-    // The ceiling still grows by the level's budget, which is the reference's
-    // own unconditional behaviour on the caller side (catalog RULE 4, lines
-    // 676-685): max_tokens is a ceiling, and the form that spends it here is
-    // chosen by the model rather than by this module.
+    // The ceiling still grows by the level's budget per the catalog rule: max_tokens is a ceiling,
+    // and the model chooses how to spend it.
     expect(built.max_tokens).toBe(8000 + 16_384)
     expect(built.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
     expect(built.output_config).toEqual({ effort: 'high' })

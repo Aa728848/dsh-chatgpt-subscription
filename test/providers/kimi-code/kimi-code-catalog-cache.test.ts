@@ -1,17 +1,9 @@
 /**
- * Regression tests for the per-model credential read in the Kimi Code catalog.
- *
- * `loadProviderModels` used to acquire an access token before consulting its
- * 30-minute catalog cache. Acquiring a token reads the credential store, which
- * on Windows is a DPAPI unprotect through a spawned `powershell.exe` (~200 ms).
- * DSH resolves every model of every registered provider when it builds the
- * picker catalog, and each resolution calls in here, so a warm catalog still
- * cost one process launch per model — the picker took seconds to open and never
- * got faster on a second open.
- *
- * These tests pin the ordering, not the wall-clock: the credential store is
- * wrapped so any read is counted, and the cache is asserted to serve a repeated
- * call with zero reads.
+ * 30-minute catalog cache. Acquiring a token reads the credential store, which on Windows is a DPAPI unprotect through a spawned
+ * `powershell.exe` (~200 ms). DSH resolves every model of every registered provider when it builds the picker catalog, and each
+ * resolution calls in here, so a warm catalog still cost one process launch per model — the picker took seconds to open and never
+ * got faster on a second open. These tests pin the ordering, not the wall-clock: the credential store is wrapped so any read is
+ * counted, and the cache is asserted to serve a repeated call with zero reads.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -82,16 +74,8 @@ afterEach(async () => {
   clearCachedCatalog()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  // The persisted snapshot is part of the cache now: one test's listing must
-  // never stand in for the next, exactly like a process restart would not see
-  // it. Without this the no-store case would rehydrate the previous snapshot.
-  //
-  // The write itself is fire-and-forget on the fetch path, so a pending one has
-  // to settle first — otherwise it lands after this cleanup and recreates the
-  // file the next test is asserting is absent. A fixed sleep only made that
-  // likely; this waits for the writes themselves. It also covers the
-  // stale-while-revalidate refresh a previous test left in flight, whose write
-  // is only queued once its fetch resolves.
+  // Clear the persisted snapshot between tests. Wait for fire-and-forget writes and in-flight
+  // revalidation first, or a late write recreates the file this cleanup asserts absent.
   await flushCatalogSnapshots()
   await fs.rm(snapshotFile(), { force: true })
 })
@@ -216,7 +200,7 @@ describe('Kimi Code catalog caching', () => {
   it('does not let a fetch that was in flight republish a cleared catalog', async () => {
     const { store } = countedStore()
     // Hold the listing open so the clear lands while the fetch is in flight —
-    // the shape that used to leave a stale snapshot behind for the next test.
+
     let release: (() => void) | undefined
     const gate = new Promise<void>((resolve) => { release = resolve })
     const fetchFn = vi.fn(async () => { await gate; return listingResponse() })

@@ -14,12 +14,9 @@ type Props = PropsRuntime<'conversation.input.right'> & PropsLocale<typeof NS_KI
   loadModelDirectory: () => void
 }
 
-/**
- * Pick the most meaningful number for the badge.
- *
- * The shortest window is the one a user spends down first and the one that
- * blocks work soonest, so it wins over the longer pools; the 7-day allowance
- * shows only when no 5-hour window is reported.
+/** Pick the most meaningful number for the badge. The shortest window is the one a user spends
+ * down first and the one that blocks work soonest, so it wins over the longer pools; the 7-day
+ * allowance shows only when no 5-hour window is reported.
  */
 export function selectBadgeFacts(status: KimiCodeWebStatus | null): ComposerQuotaFacts | null {
   const quota = status?.quota

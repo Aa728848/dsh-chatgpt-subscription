@@ -18,11 +18,8 @@ export interface AdvisorLlm {
 }
 
 /**
- * The advisor's own usage, with absent counters left out rather than set to `undefined`.
- *
- * `TokenUsage` makes the cache counters optional, so a provider that reports no cache
- * figures leaves them undefined — and an undefined member is not lossless JSON, which
- * costs the tool call its whole result after the answer has already been paid for.
+ * The advisor's own usage, with absent counters omitted rather than set to
+ * `undefined`: an undefined member would overwrite a real cache figure downstream.
  */
 function usageOf(usage: TokenUsage | undefined): AdvisorTokenUsage | undefined {
   if (usage === undefined) return undefined
@@ -53,7 +50,6 @@ export async function requestAdvisor(options: {
   sessionId: GenerateOptions['sessionId']
   question: string
   signal: AbortSignal
-  /** 顾问反馈使用的语言；缺省跟随用户语言。 */
   language?: ProgressUpdateLanguage
 }): Promise<AdvisorResult> {
   if (options.signal.aborted) return { status: 'cancelled', advice: '', advisor: options.route, detail: 'Advisor consultation was cancelled.' }
@@ -93,26 +89,23 @@ export async function requestAdvisor(options: {
         }
         const advice = (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).trim()
         const spent = usageOf(usage)
-        // Reasoning shares the provider's output ceiling, so an empty answer that stopped at
-        // max-tokens was cut off mid-thought rather than refused: name the real cause so the
-        // caller raises the limit or lowers the effort instead of believing the model balked.
+        // Reasoning shares the provider's output ceiling, so an empty answer stopped at
+        // max-tokens was cut off mid-thought, not refused. Name the cause so the caller
+        // raises the limit or lowers effort instead of believing the model declined.
         if (advice === '' && finishKind === 'max-tokens') {
           return {
             status: 'truncated', advice, advisor: options.route,
             detail: 'The advisor spent its whole output limit on reasoning and produced no answer. Raise the advisor output limit or lower its reasoning effort.',
-            // Absent rather than undefined: see usageOf.
             ...(spent === undefined ? {} : { usage: spent }),
             omittedMessages: options.transcript.omittedMessages,
           }
         }
-        // An empty answer is a real outcome, not a transport failure: it is reported
-        // as a declined review so the main agent keeps its own judgment instead of
-        // treating an unreadable advisor as an error to retry.
+        // An empty answer is a real outcome, not a transport failure: report it as a
+        // declined review so the main agent keeps its judgment instead of retrying.
         return {
           status: advice === '' ? 'declined' : finishKind === 'max-tokens' ? 'truncated' : 'ok',
           advice,
           advisor: options.route,
-          // Absent rather than undefined: see usageOf.
           ...(spent === undefined ? {} : { usage: spent }),
           omittedMessages: options.transcript.omittedMessages,
         }

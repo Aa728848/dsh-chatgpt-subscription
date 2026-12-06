@@ -1,4 +1,3 @@
-/** Mount the explore-only Supervisor tool and its session projection. @module */
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -40,7 +39,7 @@ function contentText(content: unknown): string {
 }
 
 function logWarn(ctx: Context, message: string): void {
-  try { ctx.logger.warn('[dsh-chatgpt-subscription] ' + message) } catch { /* logger is optional in tests */ }
+  try { ctx.logger.warn('[dsh-chatgpt-subscription] ' + message) } catch {  }
 }
 
 function within(root: string, target: string): boolean {
@@ -68,9 +67,9 @@ async function resolveArtifactPath(ctx: Context, input: { path: string; signal: 
 }
 
 /**
- * Install the supervisor tool when the host has the projection service.
- * The tool is published synchronously so the first tool table already contains
- * it; the projection handle may resolve later and the disposer releases both.
+ * Install the supervisor tool when the host has the projection service. Publish
+ * the tool synchronously so the first tool table contains it; the projection may
+ * resolve later, and one disposer releases both.
  */
 export function installSupervisor(ctx: Context): () => void {
   const projections = ctx.get('sessionProjections') as SessionProjectionsLike | undefined
@@ -142,8 +141,8 @@ export function installSupervisor(ctx: Context): () => void {
     try {
       const candidate = await Promise.resolve(registration) as ProjectionHandleLike | (() => void)
       if (typeof candidate === 'function') {
-        // Older projection registrations return a disposer; read through the
-        // registry's legacy stateOf path for those hosts.
+        // Older projection registrations return a disposer; read through the registry's
+        // legacy stateOf path for those hosts.
         const registry = projections as unknown as { stateOf?: (session: unknown, key: string) => unknown }
         handle = { stateOf: (session) => (registry.stateOf?.(session, 'supervisor') as SupervisorState | undefined) ?? emptySupervisorState() }
         const legacy = candidate as unknown as { dispose?: () => Promise<void> }

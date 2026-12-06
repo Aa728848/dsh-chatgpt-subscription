@@ -1,23 +1,15 @@
-/**
- * Replace the compaction directive DSH ships with one that reads better.
- * @module dsh-chatgpt-subscription/compaction-prompt
- */
+/** Replace DSH's shipped compaction directive with a more concise one. */
 
 /**
- * First line of the directive DSH ships.
- *
- * Matched as a prefix rather than the whole text: the harness owns that
- * constant and may reword its later sections without warning, and a matcher
- * pinned to the full string would silently stop replacing anything.
+ * Matched as a prefix because the harness may reword later sections; a full-text
+ * matcher would silently stop replacing anything.
  */
 export const SHIPPED_INSTRUCTION_OPENING =
   'You are now acting as a compaction engine for this AI coding assistant.'
 
-/** First line of the shortened compaction directive shipped starting in DSH 0.2.3-alpha.4. */
 export const SHIPPED_INSTRUCTION_OPENING_V2 =
   'You are performing a CONTEXT CHECKPOINT COMPACTION.'
 
-/** All known shipped compaction directive openings across supported harness generations. */
 export const SHIPPED_INSTRUCTION_OPENINGS: readonly string[] = Object.freeze([
   SHIPPED_INSTRUCTION_OPENING,
   SHIPPED_INSTRUCTION_OPENING_V2,
@@ -27,10 +19,9 @@ function startsWithShippedInstruction(text: string): boolean {
   return SHIPPED_INSTRUCTION_OPENINGS.some((opening) => text.startsWith(opening))
 }
 
-/** Marker the harness wraps a prior checkpoint in; the replacement must keep folding it. */
+/** Marker wrapping a prior checkpoint; the replacement must keep folding it. */
 export const PRIOR_CHECKPOINT_OPEN_TAG = '<compacted-summary>'
 
-/** The replacement directive. */
 export const COMPACTION_INSTRUCTION = [
   'You are about to run out of context. Create a handoff summary for the model that will resume this work after the earlier conversation is cleared.',
   '',
@@ -55,23 +46,17 @@ export const COMPACTION_INSTRUCTION = [
   `- If the conversation already contains a ${PRIOR_CHECKPOINT_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary.`,
 ].join('\n')
 
-/** One text-bearing content block, as the splice reads it. */
 export interface PromptBlock {
   readonly type?: string | undefined
   readonly text?: string | undefined
 }
 
-/** One request message, narrowed to what the splice needs. */
 export interface PromptMessage {
   readonly role?: string | undefined
   readonly content?: readonly PromptBlock[] | undefined
 }
 
-/**
- * Whether one message carries DSH's shipped directive.
- * @param message - one request message.
- * @returns whether its text opens with {@link SHIPPED_INSTRUCTION_OPENING}.
- */
+/** Whether a message opens with DSH's shipped directive. */
 export function carriesShippedInstruction(message: PromptMessage): boolean {
   if (message.role !== 'user') return false
   for (const block of message.content ?? []) {
@@ -83,15 +68,9 @@ export function carriesShippedInstruction(message: PromptMessage): boolean {
 }
 
 /**
- * Splice the replacement directive into the conversation's final message.
- *
- * Every earlier message is returned by reference, unchanged: that is the whole
- * cache argument for doing this at the last message instead of rebuilding the
- * request. Returns the original array when no message carries the shipped
- * directive, so a host that reworded it (or a call that is not a compaction)
- * costs nothing and stays on the harness's own text.
- * @param messages - the compaction request's messages.
- * @returns messages whose final shipped directive is replaced, or the input.
+ * Every earlier message is returned by reference unchanged, which is the cache
+ * argument for splicing only the last message. Returns the input when no message
+ * carries the shipped directive.
  */
 export function replaceCompactionInstruction<M extends PromptMessage>(
   messages: readonly M[],
@@ -110,49 +89,38 @@ export function replaceCompactionInstruction<M extends PromptMessage>(
   return next
 }
 
-/** The `llm/stream` options this splice reads and rewrites. */
 export interface PromptStreamOptions {
-  /** `compaction` on an auxiliary summary call; absent on a conversation turn. */
   readonly purpose?: string | undefined
   /**
-   * Ordered request messages; the last one carries the summarization directive.
-   *
-   * Deliberately NOT readonly: assigning it is how the splice hands the
-   * rewritten request downstream, because `next()` takes no arguments. The
-   * harness types the same field as a mutable array for the same reason.
+   * Mutable because `next()` takes no arguments: assigning this is how the splice
+   * hands the rewritten request downstream.
    */
   messages?: readonly PromptMessage[]
 }
 
-/** A chunk as it crosses the stream boundary; the splice never inspects one. */
 export interface PromptChunk {
   readonly type: string
 }
 
-/** The `llm/stream` waterfall listener this module registers. */
 export type PromptStreamListener = (
   options: PromptStreamOptions,
   next: () => AsyncIterable<PromptChunk>,
 ) => AsyncIterable<PromptChunk>
 
-/** The context surface this splice needs, declared structurally per harness generation. */
 export interface PromptContext {
   on?(
     event: 'llm/stream',
     listener: PromptStreamListener,
     options?: { readonly global?: boolean },
   ): unknown
-  /** Service lookup, so a frozen request can be re-dispatched through `llm.stream`. */
   get?(name: string): unknown
   logger?: { warn(message: string): void } | undefined
 }
 
-/** Live handle: teardown for the registered listener. */
 export interface PromptHandle {
   dispose(): void
 }
 
-/** Resolve the `llm` service from a structural context, when the host exposes one. */
 function resolveLlm(ctx: PromptContext): { stream?: (options: unknown) => AsyncIterable<PromptChunk> } | undefined {
   const get = ctx.get
   if (typeof get !== 'function') return undefined
@@ -167,21 +135,14 @@ function resolveLlm(ctx: PromptContext): { stream?: (options: unknown) => AsyncI
 }
 
 /**
- * Install the `llm/stream` listener that swaps the directive in place.
- *
- * The rewrite happens on the request object the waterfall already carries,
- * because `next()` takes no arguments. When the loop has already frozen that
- * object (it does so before dispatch), the spliced copy is re-dispatched through
- * `llm.stream` instead; the second pass finds no shipped directive, so the
- * listener cannot wrap the replacement in itself.
- * @param ctx - structural context: the event bus and a logger.
- * @returns the live handle, or undefined on a host with no event bus.
+ * Rewrite the request object the waterfall carries. If the loop already froze it,
+ * re-dispatch the spliced copy through `llm.stream`; the second pass finds no
+ * shipped directive, so the listener cannot wrap itself.
  */
 export function installCompactionPrompt(ctx: PromptContext): PromptHandle | undefined {
   const on = ctx.on
   if (typeof on !== 'function') return undefined
-  // Marks a request already spliced, so a listener chain that revisits the same
-  // object cannot wrap the replacement in itself.
+  // Marks a request already spliced, so a revisited object is not wrapped again.
   const spliced = new WeakSet<object>()
 
   const listener: PromptStreamListener = async function* replaceByStream(options, next) {
@@ -189,12 +150,11 @@ export function installCompactionPrompt(ctx: PromptContext): PromptHandle | unde
     const messages = options.messages
     if (messages === undefined || messages.length === 0) return yield* next()
     const replaced = replaceCompactionInstruction(messages)
-    // No shipped directive found: the harness reworded it, or this is not the
-    // call shape we know. Leaving it alone keeps the harness's own text.
+    // No directive means the harness reworded it or this is another call shape;
+    // leaving it alone preserves the harness's own text.
     if (replaced === messages) return yield* next()
     if (Object.isFrozen(options)) {
-      // The loop freezes the request before dispatch, so the spliced copy has to
-      // be re-dispatched rather than assigned onto the frozen original.
+      // The loop freezes requests before dispatch, so re-dispatch rather than assign.
       const service = resolveLlm(ctx)
       if (service === undefined || typeof service.stream !== 'function') {
         ctx.logger?.warn(

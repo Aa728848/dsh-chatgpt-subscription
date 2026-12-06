@@ -58,14 +58,11 @@ export interface AtpAdapterOptions {
   promptCache?: PromptCacheOverride
 }
 
-/**
- * Explicit prefix-cache markers are opt-in. The line's implicit cache needs no field and the
- * two modes are mutually exclusive, so a marker is sent for two independent reasons: the user
- * turned it on in the card, or the plugin configuration forces this line into explicit mode.
- * Off is the default because Alibaba documents explicit caching for the OpenAI-compatible
- * protocol, while this line calls a *plan* endpoint whose acceptance of a content-block
- * marker has never been observed (see docs/alibaba-token-plan-line-plan.md).
- */
+/** Explicit prefix-cache markers are opt-in. The line's implicit cache needs no field and the two modes are
+ * mutually exclusive, so a marker is sent for two independent reasons: the user turned it on in the card, or the
+ * plugin configuration forces this line into explicit mode. Off is the default because Alibaba documents
+ * explicit caching for the OpenAI-compatible protocol, while this line calls a *plan* endpoint whose acceptance
+ * of a content-block marker has never been observed (see docs/alibaba-token-plan-line-plan.md). */
 export function atpExplicitCacheEnabled(
   settings: Pick<AtpSettings, 'explicitCache'>,
   override: PromptCacheOverride | undefined,

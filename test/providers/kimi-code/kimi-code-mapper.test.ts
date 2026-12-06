@@ -894,13 +894,9 @@ describe('the side-channel title request', () => {
   })
 
   /**
-   * The request the harness sends to ask a model for a session title.
-   *
-   * It runs on this route under the conversation's session id, but it is a
-   * DIFFERENT conversation: a different system prompt, and no tools at all.
-   *
-   * @param sessionId - The conversation whose title is being asked for.
-   * @returns The options of that request.
+   * The request the harness sends to ask a model for a session title. It runs on this route under the
+   * conversation's session id, but it is a DIFFERENT conversation: a different system prompt, and no
+   * tools at all.
    */
   function titleRequest(sessionId: string): GenerateOptions {
     return options({

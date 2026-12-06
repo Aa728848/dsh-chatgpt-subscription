@@ -5,18 +5,7 @@ import { NUDGE_THRESHOLD } from '../../src/host/runtime/progress-updates/store.t
 import { PROGRESS_UPDATES_PATH, PROGRESS_API_PREFIX } from '../../src/host/runtime/progress-updates/routes.ts'
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
 
-/**
- * 宿主半边的两条真实链路：
- *
- * 1. **设置项的活引用**：loader 把 `volatile()` 字段解析成一个 `{ get() }` 引用，
- *    设置保存时就地写进这个引用，不重挂插件行。所以「打开开关 → 工具真的开始
- *    工作」必须靠每次重读引用，这份测试钉的就是这条路径。
- * 2. **进展到浏览器的唯一通道**：`GET /api/dsh-progress-updates/updates`。
- *    浏览器是另一个运行时，只能走同源 HTTP；这里直接调 route handler，验证写入
- *    的进展能被读回来，并验证 loopback 信任栅栏。
- */
 
-/** loader 交给插件的那种活引用：值可以被持有者就地更新。 */
 function liveRef<T>(initial: T): { get(): T, set(next: T): void } {
   let current = initial
   return { get: () => current, set: (next) => { current = next } }
@@ -24,12 +13,6 @@ function liveRef<T>(initial: T): { get(): T, set(next: T): void } {
 
 const disposers: Array<() => void> = []
 
-/**
- * effect 的替身：跑一次副作用函数，把它的 disposer 收进 disposers。
- * 只依赖模块级的 disposers，不捕获任何用例局部变量，所以放在模块作用域。
- * @param fn - 要跑的副作用函数。
- * @returns 副作用函数交回的 disposer，原样返回给插件。
- */
 const effect = (fn: () => unknown) => {
   const disposer = fn()
   disposers.push(disposer as () => void)
@@ -42,7 +25,6 @@ interface FakeRoute {
   handler: (req: never, res: never) => void
 }
 
-/** 最小宿主上下文：四个可选服务都只从 `get()` 后面出现（真实 Cordis 的形状）。 */
 function makeCtx() {
   const tools = new Map<string, { name: string, execute: (args: never, exec: never) => Promise<unknown> }>()
   const sections = new Map<string, { name: string, text: string | ((context: unknown) => string) }>()
@@ -87,12 +69,6 @@ function makeCtx() {
     tools,
     sections,
     routes,
-    /**
-     * 调一次真实的 route handler。
-     * @param url - 请求 URL（含 query）。
-     * @param request - 覆盖默认请求字段。
-     * @returns 状态码与解析后的响应体。
-     */
     callRoute(url: string, request: Record<string, unknown> = {}): { status: number, body: unknown } {
       const route = [...routes.values()][0]
       if (route === undefined) throw new Error('no route registered')
@@ -127,11 +103,6 @@ afterEach(() => {
   disposeAll()
 })
 
-/**
- * 按本插件 Config 字段的形状挂载一次。
- * @param enabled - 总开关，可以是活引用。
- * @returns 假 ctx 与探针。
- */
 function mount(enabled: boolean | { get(): boolean }) {
   const fake = makeCtx()
   installProgressUpdates(fake.ctx as never, {
@@ -140,14 +111,8 @@ function mount(enabled: boolean | { get(): boolean }) {
   return fake
 }
 
-/**
- * 三个设置字段仍声明在**核心入口**：实现搬到了独立的 loader 行，字段却留在
- * `src/index.ts` 的 Config 里——profile 的 patch 层按 id 替换整行 config，用户的
- * profile 早就在核心行写了 `progressUpdates`，字段搬走就会被那条 patch 抹成默认值。
- */
 describe('插件 Config：两个字段都是活引用', () => {
   it('解析出来的就是 { get() } 引用，默认开启、阈值 24', () => {
-    // 默认开启：装上插件即开箱可用，用户可随时在设置里关掉。
     const parsed = Config({})
     expect(parsed.progressUpdates?.get()).toBe(true)
     expect(parsed.progressUpdatesNudgeThreshold?.get()).toBe(NUDGE_THRESHOLD)
@@ -180,10 +145,8 @@ describe('开关：loader 的活引用', () => {
     const fake = mount(enabled)
     const tool = fake.tools.get(NOTIFY_USER_TOOL)!
     expect(await tool.execute({ message: '第一条' } as never, {} as never)).toEqual({ displayed: true })
-    // 设置保存：loader 把新值就地写进同一个引用，不重挂插件行。
     enabled.set(false)
     expect(await tool.execute({ message: '第二条' } as never, {} as never)).toEqual({ displayed: false })
-    // 再打开也能立刻生效。
     enabled.set(true)
     expect(await tool.execute({ message: '第三条' } as never, {} as never)).toEqual({ displayed: true })
   })

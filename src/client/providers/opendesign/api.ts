@@ -11,12 +11,6 @@ import {
 
 const api = createLineApi(OPENDESIGN_ROUTE_PREFIX, 'OpenDesign')
 
-/**
- * The OpenDesign settings API, as the card uses it.
- *
- * Deliberately the same envelope and the same fetch shape every other provider
- * section uses, so the shared account-pool card and this helper read alike.
- */
 export class OpenDesignApi {
   status(): Promise<OpenDesignWebStatus> {
     return api.get<OpenDesignWebStatus>('/status')
@@ -33,7 +27,6 @@ export class OpenDesignApi {
     return api.post<OpenDesignWebStatus>('/accounts', { action, ...body })
   }
 
-  /** Verify a key without storing it; the host answers the verdict directly. */
   testKey(body: { apiKey?: string; accountId?: string; baseURL?: string }): Promise<OpenDesignAuthResult> {
     return api.post<OpenDesignAuthResult>('/accounts', { action: 'test', ...body })
   }
@@ -43,7 +36,6 @@ export class OpenDesignApi {
     return api.post<OpenDesignLoginFlowDto>('/login/start', {})
   }
 
-  /** One poll of the pending sign-in; the host throttles it to the advertised interval. */
   loginStatus(id: string): Promise<OpenDesignLoginFlowDto> {
     return api.get(`/login/status?id=${encodeURIComponent(id)}`)
   }

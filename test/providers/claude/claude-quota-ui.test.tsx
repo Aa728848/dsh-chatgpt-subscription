@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Where the Claude line draws quota progress.
- *
- * Quota follows the ACCOUNT, so the bars belong to the account rows and the
- * page-level block keeps only facts that have no per-account bar to live in.
- * This file pins that split at the DOM level, because it is exactly the kind of
- * change a later edit reverts by accident: a bar drawn once at page level looks
- * fine in a screenshot and is wrong for every account but the active one.
+ * Quota belongs to account rows; the page block keeps only facts with no per-account bar.
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -147,7 +141,6 @@ describe('claude quota, drawn in the account rows', () => {
     expect(block.textContent).toContain(zh.extraUsage)
     expect(block.textContent).toContain(zh.updatedAt.replace('{time}', ''))
 
-    // And the note explains that these facts belong to the current account only.
     expect(node.textContent).toContain(zh.quotaFactsScope)
   })
 })

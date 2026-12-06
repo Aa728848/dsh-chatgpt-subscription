@@ -1,10 +1,6 @@
-/**
- * Public host/client contract for the 腾讯 TokenHub（Token Plan）线路.
- *
- * Nothing secret crosses this boundary: the plan inference key, the account SecretId /
- * SecretKey and every signed control-plane payload stay host-side. Every upstream
- * constant used here is sourced in docs/tencent-tokenhub-line-plan.md.
- */
+/** Public host/client contract for the 腾讯 TokenHub（Token Plan）线路. Nothing secret crosses this boundary:
+ * the plan inference key, the account SecretId / SecretKey and every signed control-plane payload stay
+ * host-side. Every upstream constant used here is sourced in docs/tencent-tokenhub-line-plan.md. */
 
 export const TENCENT_TOKENHUB_PROVIDER_ID = 'tencent-tokenhub'
 export const TENCENT_TOKENHUB_PROVIDER_NAME = '腾讯 TokenHub（Token Plan）'

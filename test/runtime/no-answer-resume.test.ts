@@ -15,7 +15,6 @@ import {
 
 const SESSION = 'session-1'
 
-/** The failure the reporting line emits for a turn that produced no answer. */
 function answerlessFinish(): ResumeChunk {
   return {
     type: 'finish',
@@ -30,7 +29,6 @@ function answerlessFinish(): ResumeChunk {
   }
 }
 
-/** A reasoning-only response, which is the shape that failure describes. */
 const ANSWERLESS: ResumeChunk[] = [
   { type: 'block-start', blockType: 'reasoning' },
   { type: 'reasoning-delta', text: 'Let me read lines 130-160 of the upstream preset.' },
@@ -38,7 +36,6 @@ const ANSWERLESS: ResumeChunk[] = [
   answerlessFinish(),
 ]
 
-/** A healthy response that carried text. */
 const ANSWERED: ResumeChunk[] = [
   { type: 'block-start', blockType: 'text' },
   { type: 'text-delta', text: 'Done.' },
@@ -49,11 +46,8 @@ const ANSWERED: ResumeChunk[] = [
 interface Harness {
   ctx: NoAnswerResumeContext
   listener: () => ResumeStreamListener
-  /** The registry the hook resolves Agents through, so a test can swap one in. */
   agents: Map<string, ResumeAgentLike>
-  /** Deliver `agent/disposed`, as the harness does when a session closes. */
   disposed: (agent: ResumeAgentLike) => void
-  /** Listeners still registered on each event. */
   listeners: () => { stream: number; disposed: number }
   warns: string[]
   infos: string[]
@@ -138,17 +132,14 @@ async function run(
   return seen
 }
 
-/** Let every already-queued microtask and promise callback run. */
 async function settle(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await Promise.resolve()
 }
 
-/** A completed turn that failed for a reason the provider did not describe. */
 const TIMEOUT: ResumeChunk[] = [
   { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT', message: 'the request timed out' } } },
 ]
 
-/** Run one completed turn and let the resume it queued reach the Agent. */
 async function runTurn(
   listener: ResumeStreamListener,
   chunks: ResumeChunk[],
@@ -161,11 +152,6 @@ async function runTurn(
   await settle()
 }
 
-/**
- * Read part of a response and then walk away from it, the way the harness
- * agent-loop does when the user presses Stop: the iterator is closed mid-answer
- * and the finish chunk the stream was about to deliver never arrives.
- */
 async function abandon(
   listener: ResumeStreamListener,
   chunks: ResumeChunk[],
@@ -186,7 +172,6 @@ async function abandon(
   return seen
 }
 
-/** Read part of a response that then fails upstream, mid-answer. */
 async function failMidStream(
   listener: ResumeStreamListener,
   chunks: ResumeChunk[],
@@ -304,8 +289,6 @@ describe('no-answer resume', () => {
     const { agent, steered, goIdle } = makeAgent(SESSION)
     const harness = makeHarness(new Map([[SESSION, agent]]))
     installNoAnswerResume(harness.ctx, { maxResumes: 2 })
-    // The chunks look like the answerless turn right up to the one the caller
-    // walked away from.
     expect(await abandon(harness.listener(), ANSWERLESS, 3)).toHaveLength(3)
     await runTurn(harness.listener(), ANSWERLESS, goIdle)
     await runTurn(harness.listener(), ANSWERLESS, goIdle)
@@ -339,8 +322,6 @@ describe('no-answer resume', () => {
     installNoAnswerResume(harness.ctx, { maxResumes: 2 })
     await runTurn(harness.listener(), ANSWERLESS, goIdle)
     await expect(failMidStream(harness.listener(), ANSWERED, 2)).rejects.toThrow(/upstream reset/)
-    // A thrown response is an interrupted one: it neither resets nor spends,
-    // and it is not a give-up worth logging.
     expect(harness.warns).toEqual([])
     await runTurn(harness.listener(), ANSWERLESS, goIdle)
     await run(harness.listener(), ANSWERLESS)
@@ -375,7 +356,6 @@ describe('no-answer resume', () => {
     const dispose = installNoAnswerResume(harness.ctx)
     await run(harness.listener(), ANSWERLESS)
     await settle()
-    // Queued on the Agent's idleness, which has not arrived.
     expect(steered).toHaveLength(0)
     dispose?.()
     goIdle()

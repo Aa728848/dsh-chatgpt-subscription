@@ -1,16 +1,3 @@
-/**
- * Qoder COSY 签名与 body codec 的 byte-exact 已知答案测试。
- *
- * 期望值全部来自 Liki4/qodercli2api 的全合成 frozen fixtures（qodercli v1.1.34
- * 互操作基线），本仓库 vendored 在 test/fixtures/qoder/ 下：
- *
- * - credential.json：adopt 文件的 AES-128-CBC 信封（key=IV=machine_id 前 16 字符）；
- * - runtime-fields.json：runtime auth fields（熵 tape → AES key → encrypt_user_info）；
- * - infer-user-no-org.json：完整请求的 URL、18 个头、编码 body 与签名。
- *
- * fixture 是合成的（仓库明说没有任何真实凭据），所以这里跑的是算法一致性，
- * 不是凭据有效性。
- */
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -43,7 +30,6 @@ describe('qoder cosy: frozen fixture vectors', () => {
       input: { machine_key: string; plain: string }
       expected: { decrypted: string; encrypted: string }
     }
-    // machine_id 前 16 个字符的 raw UTF-8 字节 = key = IV。
     const decrypted = decryptQoderAdoptPayload(f.expected.encrypted, f.input.machine_key)
     expect(decrypted).toBe(f.input.plain)
     expect(decrypted).toBe(f.expected.decrypted)
@@ -62,25 +48,18 @@ describe('qoder cosy: frozen fixture vectors', () => {
     const tape = f.transcript.entropy_reads.map((read) => Buffer.from(read.bytes, 'base64'))
     let cursor = 0
     const fields = generateQoderRuntimeAuthFields(f.input.raw, () => tape[cursor++]!)
-    // AES 是确定性的：同 key 同明文必同密文。
     expect(fields.encryptUserInfo).toBe(f.expected.encrypt_user_info)
-    // RSA PKCS#1 v1.5 的 PS 是不可注入的随机（Node 不接受 tape），所以 key 只能断言
-    // 形状：128 字节（RSA-1024）的 strict padded Base64。逐字节的期望值在 fixture 里，
-    // 它只能由持有同一 RNG tape 的 oracle 复现。
     expect(Buffer.from(fields.key, 'base64')).toHaveLength(128)
   })
 
   it('masked bytes 与 request UUID 的官方变换', () => {
-    // 熵 01..10 反转+掩码后 hex 前 16 字符是 runtime key（runtime-fields.json 的输入）。
     const masked = qoderMaskedBytes(Buffer.from('AQIDBAUGBwgJCgsMDQ4PEA==', 'base64'))
     expect(masked.toString('hex').slice(0, 16)).toBe('100f0e0d0c0b4a09')
-    // infer-user-no-org.json 的第三次熵读是 COSY request UUID 的原料。
     const f = fixture('infer-user-no-org.json') as unknown as {
       transcript: { entropy_reads: Array<{ bytes: string }> }
       expected: { header: Record<string, string[]> }
     }
     const uuid = qoderRequestUuid(Buffer.from(f.transcript.entropy_reads[2]!.bytes, 'base64'))
-    // Authorization payload 里的 requestId 就是它。
     const authorization = f.expected.header['Authorization']![0]!
     const payloadB64 = authorization.slice('Bearer COSY.'.length, authorization.lastIndexOf('.'))
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64').toString('utf8')) as { requestId: string }
@@ -115,9 +94,6 @@ describe('qoder cosy: frozen fixture vectors', () => {
       transcript: { unix_milli: number[] }
       expected: { url: string; header: Record<string, string[]>; body_string: string }
     }
-    // fixture 语义（docs/oauth.md §6 / inference-protocol.md §3.0）：context 保留调用方的
-    // encrypt_user_info / key，它们直接进 payload 与签名。所以这里按官方五段 canonical 形
-    // 直接对照签名；buildQoderCosyHeaders 的对应路径由「头的条件 presence 矩阵」用例覆盖。
     const encoded = encodeQoderBody(f.input.body_raw)
     const payloadB64 = Buffer.from(
       '{"version":"v1","requestId":"8d8c8b8a-8988-4786-8584-838281807f7e","info":"synthetic-caller-info-not-effective","cosyVersion":"1.1.34","ideVersion":""}',
@@ -163,7 +139,6 @@ describe('qoder cosy: 头的条件 presence 矩阵', () => {
     expect(headers['Cosy-MachineToken']).toBeUndefined()
     expect(headers['Cosy-MachineType']).toBeUndefined()
     expect(headers['Cosy-MachineOS']).toBe(qoderMachineOS())
-    // 17 个固定头 + Content-Type（本函数对带 body 的 POST 补上它）。
     expect(Object.keys(headers)).toHaveLength(17)
     expect(headers['Cosy-Data-Policy']).toBe('disagree')
     expect(headers['Cosy-User']).toBe('u-1')

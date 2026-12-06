@@ -1,17 +1,7 @@
 /**
- * Pure wire mapping for the claude-api line: DSH GenerateOptions -> the body of
- * POST <baseUrl>/v1/messages?beta=true in the official Claude Code shape.
- *
- * SPEC: docs/claude-api-line-plan.md (request shape / beta rules / message mapping). Wire constants and
- * the identity/billing/fingerprint functions are frozen in ./types.ts; per-model
- * capabilities are frozen in ./model-catalog.ts. This module holds no credential,
- * performs no I/O and is deterministic: the same (options, images, context) always
- * produces the same body, byte for byte.
- *
- * Reference implementations read but NOT imported: relayone/mapper-anthropic.ts
- * (closest template; it drops system/developer messages, this line must not) and
- * claude/mapper.ts (system-in-place rule, tool changes, placeholder tool, cache
- * breakpoints, signed-thinking replay).
+ * Pure DSH -> Claude Messages request mapping. No credential or I/O; identical
+ * inputs produce a byte-identical body. Constants and capabilities live in
+ * ./types.ts and ./model-catalog.ts. See docs/claude-api-line-plan.md.
  */
 
 import {
@@ -120,10 +110,8 @@ function endsInServerToolResult(message: Message): boolean {
 }
 
 /**
- * The vendor placement rule for a content-bearing system message: immediately after a
- * user turn (tool results included) or an assistant turn ending in a server tool result,
- * and either last or immediately before an assistant turn. Never first, never between a
- * tool_use and its tool_result (both already excluded by the predecessor rule).
+ * Content-bearing system messages may follow a user or a server-tool-result assistant
+ * turn, and must be last or precede an assistant turn; never split tool_use/result.
  */
 function legalSystemSlot(wire: readonly Message[], index: number): boolean {
   const previous = wire[index - 1]
@@ -134,10 +122,8 @@ function legalSystemSlot(wire: readonly Message[], index: number): boolean {
 }
 
 /**
- * Indices of system messages that KEEP their place. Adjacent system messages are judged
- * AS A GROUP (spec): the run is legal when its first member follows a user turn and its
- * last member precedes an assistant turn or ends the list. A model without
- * midConversationSystem folds every system message into the top-level system block.
+ * System runs that keep their slot: first follows a user turn and last precedes an
+ * assistant turn or ends the list. Other models fold all systems.
  */
 function systemMessagesInPlace(messages: readonly Message[], entry: ClaudeApiModelEntry): ReadonlySet<number> {
   const inPlace = new Set<number>()
@@ -212,11 +198,8 @@ function textOf(content: readonly ContentBlock[]): string {
 }
 
 /**
- * The user's OWN first prompt text: the first non-reminder text block of the first user
- * turn that carries one. Tool-result turns are skipped, and so are <system-reminder>
- * blocks placed ahead of the user's text (the capture shows both in the first turn).
- * CHOICE: a reminder-only user turn is skipped entirely and the scan continues, because
- * DSH appends reminder-only records that contain no user text at all.
+ * First non-reminder text of the first user turn with text; tool results and leading
+ * reminders are skipped, and reminder-only turns continue the scan.
  */
 export function claudeApiFirstUserText(options: GenerateOptions): string {
   return claudeCodeFirstUserText(options.messages)
@@ -332,10 +315,8 @@ function systemContent(message: Message, images: ResolvedRequestImages, entry: C
 }
 
 /**
- * One assistant turn. A claude-api replay envelope is replayed VERBATIM (it carries the
- * signed thinking blocks, server_tool_use and its result blocks exactly as the wire sent
- * them). Without an envelope, reasoning blocks replay only when they carry a signature;
- * unsigned thinking is dropped rather than sent unsigned (a 400 upstream).
+ * Assistant turn. Replay the wire envelope verbatim; without one, replay only signed
+ * reasoning blocks, since unsigned thinking is a 400.
  */
 function assistantContent(message: Message): Block[] {
   const replay = replayBlocksOf(message)
@@ -428,11 +409,8 @@ function selectedEffort(options: GenerateOptions, settings: ClaudeApiSettings, e
 interface ThinkingFields { thinking?: Block; outputConfig?: Block; enabled: boolean; budget: number }
 
 /**
- * The thinking form per the catalog: adaptive / budget / none. block_binding drop_block
- * is sent ONLY on the adaptive form of preservedThinking models: a live request answered
- * 400 "thinking.disabled.block_binding: Extra inputs are not permitted", so the disabled
- * and budget forms never carry it. A disable request is sent only where canDisableThinking
- * allows it; otherwise the model's own form is used.
+ * Thinking form: adaptive, budget or none. Send block_binding only on adaptive
+ * preservedThinking requests; disabling is used only where the model permits it.
  */
 function thinkingFields(options: GenerateOptions, settings: ClaudeApiSettings, entry: ClaudeApiModelEntry): ThinkingFields {
   const effort = selectedEffort(options, settings, entry)
@@ -462,10 +440,8 @@ function cacheMarker(settings: ClaudeApiSettings): Block {
 const CACHE_MARKABLE_BLOCK_TYPES: ReadonlySet<string> = new Set(['text', 'image', 'tool_result'])
 
 /**
- * Cache breakpoints on the FINISHED body: the system-prompt block, the last blocks of
- * the latest two user turns, and the last non-deferred tool - at most four.
- * '5m' writes { type: 'ephemeral' } with NO ttl field; deferred tools and clear_at
- * messages never carry a marker.
+ * Breakpoints on the finished body: system, two latest user tails and last non-deferred
+ * tool, at most four. `5m` omits ttl; deferred tools and clear_at carry no marker.
  */
 function markCacheBreakpoints(body: Record<string, unknown>, settings: ClaudeApiSettings): void {
   const marker = cacheMarker(settings)
@@ -554,12 +530,9 @@ export function buildClaudeApiRequest(
   const settings = context.settings
   const firstUserText = claudeApiFirstUserText(options)
 
-  // Decide the head replacement FIRST. On the wire the checkpoint becomes an ASSISTANT
-  // message holding the compaction block, so every placement rule (in-place system,
-  // turn-scoped, tool-change slot) is judged against that wire role, not the checkpoint's
-  // user role: a system message directly after the block is not in a legal slot.
-  // Leading system messages always fold (no predecessor), so the first non-system message
-  // is the first wire entry.
+  // Replace the checkpoint head first: on the wire it is an assistant message, so
+  // placement rules use that role. Leading systems fold, making the first non-system
+  // message the first wire entry.
   const leadingEnd = leadingSystemEndIndex(options.messages)
   const headIndex = leadingEnd < options.messages.length ? leadingEnd : -1
   const headMessage = headIndex >= 0 ? options.messages[headIndex] : undefined

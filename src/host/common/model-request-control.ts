@@ -4,13 +4,13 @@ import { ConcurrencyGate } from './concurrency-gate.ts'
 export const CONTROLLED_PROVIDERS = ['codex-chatgpt', 'claude', 'kimi-code', 'minimax-code', 'command-code', 'ollama', 'glm-coding-plan', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'claude-api', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'sub2api', 'chatgpt-api', 'codearts'] as const
 export type ControlledProvider = typeof CONTROLLED_PROVIDERS[number]
 export interface ModelRequestLimits {
-  /** Per credential limits, not guessed subscription entitlements. Zero disables. */
+  /** Per-credential limits, not guessed entitlements; zero disables. */
   default?: number
   providers?: Partial<Record<ControlledProvider, number>>
   queueTimeoutMs?: number
 }
 
-/** Explicit deployment configuration. Invalid values fail closed at startup. */
+/** Explicit deployment config; invalid values fail closed at startup. */
 export function readModelRequestLimits(env: NodeJS.ProcessEnv = process.env): ModelRequestLimits {
   const raw = env.DSH_PROVIDER_CONCURRENCY
   if (!raw) return {}
@@ -35,22 +35,12 @@ export function readModelRequestLimits(env: NodeJS.ProcessEnv = process.env): Mo
 }
 
 /**
- * Qoder's own generation endpoint.
- *
- * The line speaks a COSY-signed protocol of its own -- a POST to
- * `{inference}/algo/api/v2/service/pro/sse/agent_chat_generation` -- so no
- * OpenAI/Anthropic-shaped suffix names it. Without this the provider's
- * concurrency limit was configurable but never applied to a single Qoder
- * request.
- *
- * Only the GENERATION path is named here. The catalog
- * (`/algo/api/v2/model/list`), the quota (`/api/v2/quota/usage`) and the
- * credential calls (`/api/v1/jobToken/exchange`, `/api/v1/userinfo`) are
- * reads a refresh or a quota card must never queue behind.
+ * Qoder's COSY-signed generation endpoint has no OpenAI/Anthropic suffix;
+ * naming it here is what makes its concurrency limit apply. Only generation is
+ * limited: catalog, quota and credential calls must never queue behind it.
  */
 const QODER_GENERATION_PATH = '/algo/api/v2/service/pro/sse/agent_chat_generation'
 
-/** Only generation POSTs are limited; token refresh/catalog/quota must never wait behind them. */
 export function isModelRequest(input: Parameters<typeof fetch>[0], init?: RequestInit): boolean {
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
   if (method.toUpperCase() !== 'POST') return false
@@ -67,7 +57,7 @@ export interface ModelRequestControlOptions {
   gate?: ConcurrencyGate
 }
 
-/** Hold a slot until EOF, cancel, abort or failure, never merely until response headers. */
+/** Hold a slot until EOF, cancel, abort or failure, not merely until headers. */
 export function createControlledModelFetch(baseFetch: typeof fetch, options: ModelRequestControlOptions): typeof fetch {
   const gate = options.gate ?? new ConcurrencyGate()
   const limit = options.limits.providers?.[options.provider] ?? options.limits.default ?? 0
@@ -76,7 +66,7 @@ export function createControlledModelFetch(baseFetch: typeof fetch, options: Mod
   return async (input, init) => {
     if (!isModelRequest(input, init)) return baseFetch(input, init)
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-    // Token rotation intentionally starts a fresh credential scope. No secret is exposed or logged.
+    // Token rotation starts a fresh credential scope; no secret is exposed or logged.
     const credential = headers.get('authorization') ?? headers.get('x-api-key') ?? ''
     const key = options.provider + ':' + createHash('sha256').update(credential).digest('hex')
     gate.setLimit(key, limit)
@@ -108,7 +98,7 @@ export function createControlledModelFetch(baseFetch: typeof fetch, options: Mod
       const reason = signal?.reason ?? new DOMException('Aborted', 'AbortError')
       finish()
       if (reader) void reader.cancel(reason).catch(() => undefined).finally(() => { try { reader?.releaseLock() } catch {} })
-      try { controller?.error(reason) } catch { /* already closed */ }
+      try { controller?.error(reason) } catch {  }
     }
     signal?.addEventListener('abort', abort, { once: true })
     try {
@@ -130,7 +120,7 @@ export function createControlledModelFetch(baseFetch: typeof fetch, options: Mod
         async cancel(reason) { finish(); try { await reader!.cancel(reason) } finally { reader!.releaseLock() } },
       }, { highWaterMark: 0 })
       const wrapped = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers })
-      // Preserve metadata read by redirect/fallback code without altering response body semantics.
+      // Preserve metadata used by redirect/fallback code; the body stays semantics-identical.
       for (const name of ['url', 'redirected', 'type'] as const) Object.defineProperty(wrapped, name, { value: response[name] })
       return wrapped
     } catch (error) { finish(); throw error }

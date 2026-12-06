@@ -1,4 +1,3 @@
-/** Goal acceptance coverage derived only from verified Findings. @module */
 import { ReverseError, type ReverseAcceptanceCoverage, type ReverseNode, type ReverseState } from './types.ts'
 
 function criteriaIds(node: ReverseNode): readonly string[] {
@@ -8,7 +7,7 @@ function criteriaIds(node: ReverseNode): readonly string[] {
 
 /**
  * Compute criterion coverage. When `findingIds` is supplied, only those verified
- * Findings may satisfy the Goal, so a finish intent cannot cite unrelated work.
+ * Findings may satisfy the Goal, so finish cannot cite unrelated work.
  */
 export function acceptanceCoverage(state: ReverseState, findingIds?: readonly string[]): ReverseAcceptanceCoverage[] {
   const allowed = findingIds === undefined ? undefined : new Set(findingIds)
@@ -24,7 +23,6 @@ export function acceptanceCoverage(state: ReverseState, findingIds?: readonly st
   })
 }
 
-/** Required criteria that still lack a verified Finding. */
 export function missingRequiredCriteria(state: ReverseState, findingIds?: readonly string[]): string[] {
   return acceptanceCoverage(state, findingIds)
     .filter(item => item.criterion.required && !item.covered)
@@ -49,7 +47,6 @@ export function flagPattern(flagFormat: string): RegExp {
   return new RegExp(`${pattern}$`)
 }
 
-/** Jeopardy completion needs a verified Finding whose submitted flag matches the configured format. */
 export function validateJeopardySubmission(state: ReverseState, findingIds: readonly string[]): void {
   const goal = state.goal
   if (goal?.engagement !== 'jeopardy') return

@@ -1,15 +1,3 @@
-/**
- * Qoder mapper 的测试：RemoteChatAsk 信封的装配，与信封 SSE 的解析。
- *
- * 钉的是这条线路不同于任何兄弟线路的地方：
- *
- *   1. 信封字段集与取值（agent_id 常量、session_type 'qodercli'、version '3'、
- *      system 同时进顶层字段与领头消息）；
- *   2. 思考控制只在推理模型上发出，档位先收敛到模型真实梯子；
- *   3. 响应是**信封 SSE**：外层 data:{body: "<inner json>"}，inner 才是 OpenAI chunk；
- *      [DONE] 两种形态都结束，event:finish 是权威终止；
- *   4. usage 口径：prompt_tokens 含 cached_tokens，DSH 互斥计数所以减回去。
- */
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_QODER_WIRE_REQUEST_OPTIONS,
@@ -62,9 +50,7 @@ describe('buildQoderChatRequest', () => {
     const messages = body.messages as Array<Record<string, unknown>>
     expect(messages[0]).toEqual({ role: 'system', content: 'be helpful' })
     expect(messages[1]).toEqual({ role: 'user', content: '你好' })
-    // model_config 还原成上游形状。
     expect(body.model_config).toMatchObject({ key: 'lite', format: 'openai', source: 'system', enable: true })
-    // request_id 每次唯一（上游对重复值报 code 103）。
     const again = buildQoderChatRequest(options(), undefined as never, DEFAULT_QODER_WIRE_REQUEST_OPTIONS, CTX)
     expect(body.request_id).not.toBe(again.request_id)
   })
@@ -158,7 +144,6 @@ describe('buildQoderChatRequest', () => {
     // 自家品牌豁免，普通 Qoder 请求的前缀缓存不被无谓扰动。
     expect(guarded).toContain('You are Qoder,')
     expect(body.system).toBe('')
-    // 幂等：再次经过守卫不会继续插空格。
     expect(neutralizeQoderIdentityPhrases(guarded)).toBe(guarded)
   })
 
@@ -184,7 +169,6 @@ describe('buildQoderChatRequest', () => {
 })
 
 describe('buildQoderChatRequest 的 session_id：稳定段按「账号 + 模型」', () => {
-  /** 同一段会话、同一个模型，只换账号。 */
   const sessionIdFor = (uid: string | null | undefined, modelKey = 'lite'): string => {
     const body = buildQoderChatRequest(
       options(),
@@ -204,7 +188,6 @@ describe('buildQoderChatRequest 的 session_id：稳定段按「账号 + 模型�
     const second = sessionIdFor('u-2')
 
     expect(first).not.toBe(second)
-    // 变的只是稳定段；宿主给的那一段（会话段）不变。
     expect(first.split('-').slice(1)).toEqual(second.split('-').slice(1))
   })
 
@@ -236,7 +219,6 @@ describe('resolveQoderThinking', () => {
   })
 
   it('effort 形态：收敛到模型真实梯子后才发 reasoning_effort', () => {
-    // medium 不在 [low, high] 上：平手向上取到 high。
     expect(resolveQoderThinking('medium', effortModel)).toEqual({ enable_thinking: true, reasoning_effort: 'high' })
     expect(resolveQoderThinking('low', effortModel)).toEqual({ enable_thinking: true, reasoning_effort: 'low' })
   })
@@ -247,11 +229,6 @@ describe('resolveQoderThinking', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 信封 SSE 解析
-// ---------------------------------------------------------------------------
-
-/** 包一帧信封。 */
 function envelope(inner: unknown, statusCodeValue = 200): string {
   return 'data:' + JSON.stringify({
     headers: { 'Content-Type': ['application/json'] },
@@ -279,7 +256,6 @@ describe('processQoderStreamLine（信封 SSE）', () => {
       .filter((chunk) => (chunk as { type: string }).type === 'block-end')
       .map((chunk) => (chunk as { block: Record<string, unknown> }).block)
       .filter((block) => block.type === 'tool-call')
-    // 被顶掉的那次调用保留自己的 id / 名字 / 参数，两次调用不串味。
     expect(blocks).toEqual([
       { type: 'tool-call', id: 'call_00_a', name: 'progress_update', arguments: '{"title":"x"}' },
       { type: 'tool-call', id: 'call_01_b', name: 'code_run', arguments: '{"code":"1"}' },
@@ -346,7 +322,6 @@ describe('processQoderStreamLine（信封 SSE）', () => {
         prompt_tokens_details: { cached_tokens: 40 },
       },
     }), state)) out.push(chunk)
-    // [DONE] 的信封形态结束。
     for (const chunk of processQoderStreamLine(envelope('[DONE]'), state)) out.push(chunk)
 
     const types = out.map((chunk) => (chunk as { type: string }).type)
@@ -399,7 +374,6 @@ describe('processQoderStreamLine（信封 SSE）', () => {
     const state = createQoderStreamState()
     processQoderStreamLine(envelope({ choices: [{ delta: { content: '半句' } }] }), state)
     expect(() => assertQoderStreamComplete(state)).toThrowError(/terminal event/)
-    // closeQoderStream 在截断时仍然能收尾（finish 以 stop 落地）。
     const chunks = closeQoderStream(state)
     expect(chunks.some((chunk) => chunk.type === 'finish')).toBe(true)
   })
@@ -430,7 +404,6 @@ describe('classifyQoderFailure', () => {
     expect(classifyQoderFailure(429, '').code).toBe('RATE_LIMIT')
     expect(classifyQoderFailure(500, '').code).toBe('SERVER')
     expect(classifyQoderFailure(404, '').code).toBe('NOT_FOUND')
-    // code 105（Login expired）即便包在 200 态文案里也归 AUTH。
     expect(classifyQoderFailure(400, '{"code":"105","message":"Login expired"}').code).toBe('AUTH')
     // code 103（重复 request_id）不是可安全自动重试的状态。
     expect(classifyQoderFailure(400, '{"code":"103"}').code).toBe('PROVIDER_ERROR')
@@ -450,7 +423,6 @@ describe('classifyQoderFailure', () => {
     expect(failure.message).toContain('排队')
     expect(failure.message).toContain('3239')
     expect(failure.message).toContain('不需要重新登录')
-    // 上游给了等待秒数，就照它说（交给 harness 的重试策略）。
     expect(failure.failure.providerRetryAfterMs).toBe(30_000)
   })
 
@@ -513,7 +485,6 @@ describe('classifyQoderFailure', () => {
 })
 
 describe('错误信封里的失败事实（issue #74）', () => {
-  /** 包一帧错误信封（statusCodeValue != 200）。 */
   function errorEnvelope(body: unknown, statusCodeValue: number, extra: Record<string, unknown> = {}): string {
     return 'data:' + JSON.stringify({
       headers: { 'Content-Type': ['application/json'] },
@@ -524,7 +495,6 @@ describe('错误信封里的失败事实（issue #74）', () => {
     })
   }
 
-  /** 跑一帧并把抛出的错误抓回来（没抛就是 undefined）。 */
   function catchOf(line: string): { code?: string; message?: string } | undefined {
     try {
       processQoderStreamLine(line, createQoderStreamState())
@@ -568,7 +538,6 @@ describe('错误信封里的失败事实（issue #74）', () => {
   })
 
   it('上游拼写变体 REOSURCE_LIMIT 及多层 JSON 字符串嵌套也能识别为排队（SERVER）而非 AUTH', () => {
-    // 1. REOSURCE_LIMIT 拼写变体
     const typo = catchOf(errorEnvelope({
       code: 403,
       subCode: 'REOSURCE_LIMIT',
@@ -576,7 +545,6 @@ describe('错误信封里的失败事实（issue #74）', () => {
     expect(typo?.code).toBe('SERVER')
     expect(typo?.message).toContain('排队')
 
-    // 2. 三层嵌套（body 里某个字段又是 JSON 字符串）
     const nested = catchOf(errorEnvelope({
       code: 403,
       message: JSON.stringify({
@@ -590,7 +558,6 @@ describe('错误信封里的失败事实（issue #74）', () => {
     expect(nested?.code).toBe('SERVER')
     expect(nested?.message).toContain('512')
 
-    // 3. statusCodeValue 仍是 200，但内层直接返回排队错误载荷（无 choices/usage）
     const inBand200 = catchOf(envelope({
       code: 403,
       error: {

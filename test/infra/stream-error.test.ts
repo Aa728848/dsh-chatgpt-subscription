@@ -8,12 +8,9 @@ import {
 } from '../../src/host/common/stream-error.ts'
 
 /**
- * A line's own failure classifier, reduced to the shape the helpers ask for.
- *
- * It mirrors the rule the lines actually own: a 429 that names a spent balance
- * is not a rate limit. That single rule is what the helpers exist to preserve
- * - an in-band failure must produce the same verdict its status delivery would,
- * or the retry policy acts on a verdict the HTTP path would never have given.
+ * A line's failure classifier, reduced to the helper's shape. A 429 naming a spent
+ * balance is not a rate limit, so in-band failure must reach the same verdict as
+ * status delivery.
  */
 function classify(status: number, bodyText: string): { code: string; retryable: boolean } {
   if (status === 429 && /balance|recharge|arrears/i.test(bodyText)) {
@@ -34,8 +31,8 @@ describe('in-band error helpers', () => {
   })
 
   it('refuses to name a status for anything else', () => {
-    // A fallback here would file a type from the future, or a credential
-    // refusal, as a retryable server error - strictly worse than not retrying.
+    // A fallback would file an unknown type, or a credential refusal, as a retryable
+    // server error.
     for (const type of ['invalid_request_error', 'authentication_error', 'request_too_large', 'some_future_error']) {
       expect(inBandAnthropicStatus({ type, message: 'nope' })).toBeNull()
     }
@@ -45,9 +42,8 @@ describe('in-band error helpers', () => {
   })
 
   it('reads BOTH structured fields of a Responses error', () => {
-    // The body this plugin's own retry-policy docstring quotes names `type`, not
-    // `code`, and its message carries none of the prose the heuristic looks for:
-    // reading `code` alone missed it, which is why both are read.
+    // The retry-policy body names `type`, not `code`, and its message lacks the usual
+    // prose, so both fields are read.
     const documented = {
       message: 'Upstream model provider is temporarily unavailable. Please try again in a moment.',
       type: 'server_error',
@@ -55,8 +51,7 @@ describe('in-band error helpers', () => {
     expect(inBandResponsesCode(documented, documented.message)).toBe('SERVER')
     expect(inBandResponsesCode({ code: 'server_error', message: 'x' }, 'x')).toBe('SERVER')
     expect(inBandResponsesCode({ code: 'rate_limit_exceeded', message: 'x' }, 'x')).toBe('RATE_LIMIT')
-    // A bare-string envelope carries no object at all, so the prose is the only
-    // evidence there is.
+    // A bare-string envelope carries no object, so the prose is the only evidence.
     expect(inBandResponsesCode(null, 'The engine is currently overloaded.')).toBe('SERVER')
     expect(inBandResponsesCode(null, 'Rate limit exceeded for this key')).toBe('RATE_LIMIT')
     expect(inBandResponsesCode({ code: 'invalid_request' }, 'bad request')).toBeNull()
@@ -68,7 +63,6 @@ describe('in-band error helpers', () => {
     expect(reclassified.code).toBe('SERVER')
     expect(reclassified.message).toBe(thrown.message)
     expect(reclassified.cause).toBe(thrown)
-    // No synthetic status: the response really was a 200.
     expect((reclassified as { failure?: { status?: number } }).failure?.status).toBeUndefined()
   })
 
@@ -80,14 +74,11 @@ describe('in-band error helpers', () => {
   })
 
   it('asks the line classifier about a Responses verdict instead of trusting it', () => {
-    // The heuristic says "worth retrying"; only the classifier knows that a 429
-    // naming a spent balance is not. Trusting the heuristic here is how an
-    // in-band delivery ends up the one delivery with its own opinion - and it
-    // would also leave a `classify` parameter declared and never called.
+    // Trust the classifier, not the heuristic: a 429 with spent-balance wording is
+    // not retryable, even when delivered in-band.
     const rawError = { code: 'rate_limit_exceeded', message: 'insufficient balance, please recharge your account' }
     const thrown = new LlmError('responses stream failed: insufficient balance', 'PROVIDER_ERROR')
     expect(reclassifyInBandResponsesError(thrown, rawError, rawError.message, classify)).toBe(thrown)
-    // The same envelope without the balance wording is a real rate limit.
     const transient = { code: 'rate_limit_exceeded', message: 'Too many requests' }
     expect(reclassifyInBandResponsesError(thrown, transient, transient.message, classify).code).toBe('RATE_LIMIT')
   })

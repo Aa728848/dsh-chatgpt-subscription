@@ -1,10 +1,3 @@
-/**
- * A compaction summary follows the session's own effort on Codex/ChatGPT.
- *
- * The Responses body carries the effort inside its `reasoning` block, which is
- * part of what the backend caches against. An unnamed compaction that sent no
- * effort would diverge from the main turn's body and re-read the conversation.
- */
 import { describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { CodexChatGptAdapter } from '../../../src/host/providers/codex-chatgpt/adapter.ts'
@@ -39,7 +32,7 @@ async function send(adapter: CodexChatGptAdapter, overrides: Record<string, unkn
     messages: [{ role: 'user', content: 'hi' }],
     ...overrides,
   } as unknown as GenerateOptions
-  for await (const _chunk of adapter.stream(options)) { /* drain */ }
+  for await (const _chunk of adapter.stream(options)) {   }
 }
 
 function effortOf(body: Record<string, unknown>): unknown {

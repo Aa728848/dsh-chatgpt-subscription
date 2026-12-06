@@ -1,6 +1,6 @@
 import type { QianfanLocaleKey } from '../providers/qianfan-token-plan/locales.ts'
 
-/** Russian dictionary for the Qianfan Token Plan card. */
+/** Russian dictionary for Qianfan Token Plan. */
 export const dictionary: Record<QianfanLocaleKey, string> = {
   title: "Qianfan Token Plan (Baidu)",
   pageDesc: "Ключ тарифа для моделей Qianfan; расход смотрите в Baidu Cloud.",

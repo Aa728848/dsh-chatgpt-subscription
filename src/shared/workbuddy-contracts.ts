@@ -45,35 +45,19 @@ export type WorkBuddyOutboundProduct = 'cli' | 'workbuddy' | 'vscode'
 export type WorkBuddyOutboundSetting = 'auto' | WorkBuddyOutboundProduct
 
 /**
- * Consumption multiplier of one model, per region.
- *
- * The subscription publishes a \`credits\` string per model in its own
- * \`/v3/config\` catalog — \`x0.79 credits\`, \`x6.67\` — which is the relative rate at
- * which that model consumes the package allowance. The official CodeBuddy
- * client renders it as \`6.67x\` beside the model in its picker; this route
- * carries the same fact to the settings card, so a model's cost is visible at
- * the moment it is chosen rather than only on the bill.
- *
- * Keyed by region because the two backends do not always agree: measured
- * 2026-10-09, \`deepseek-v4.1-flash\` is \`0.11\` on cn against \`0.00\` on intl. A
- * region the catalog did not name for this model is absent rather than guessed,
- * and a model whose publisher declares no usable rate (\`default-model\` ships an
- * empty string) carries no entry at all.
- *
- * Values are the bare numeric form (\`'0.79'\`), never the wire spelling: the
- * label and the \`x\` suffix belong to whichever surface renders it.
+ * Consumption multiplier of one model, per region. `/v3/config` publishes a `credits` string per
+ * model (`x0.79 credits`, `x6.67`), the rate at which it consumes the package allowance; the
+ * official client renders it as `6.67x`. Keyed by region because the backends differ
+ * (`deepseek-v4.1-flash`: `0.11` on cn, `0.00` on intl); an unnamed region is absent, not guessed.
+ * Values are bare numerics (`'0.79'`), never the wire spelling.
  */
 export type WorkBuddyModelCredits = Partial<Record<WorkBuddyRegion, string>>
 
 /**
- * Parse one gateway \`credits\` string into the bare multiplier it names.
- *
- * Measured shapes: \`x6.67\` (intl), \`x0.79 credits\` (cn), and \`''\` for a model
- * whose publisher declares no rate. \`x0.00\` is deliberately kept — it is a real
- * declaration ("this model does not consume allowance"), not a missing value,
- * so it must not be confused with the empty string that means nothing is known.
- *
- * The return is \`null\` rather than \`0\` for anything unparseable, so a caller can
+ * Parse one gateway \`credits\` string into the bare multiplier it names. Measured shapes: \`x6.67\` (intl), \`x0.79
+ * credits\` (cn), and \`''\` for a model whose publisher declares no rate. \`x0.00\` is deliberately kept — it is a real
+ * declaration ("this model does not consume allowance"), not a missing value, so it must not be confused with the empty
+ * string that means nothing is known. The return is \`null\` rather than \`0\` for anything unparseable, so a caller can
  * tell "no rate published" from "a rate of zero".
  */
 export function parseWorkBuddyCreditMultiplier(raw: unknown): string | null {
@@ -86,55 +70,37 @@ export function parseWorkBuddyCreditMultiplier(raw: unknown): string | null {
 }
 
 /**
- * Reasoning levels this route can name.
- *
- * Deliberately the widest set any model declares, so a saved default is not
- * discarded merely because the model that suggested it is no longer selected.
- * The settings card renders the subset the account's models actually declare.
+ * Reasoning levels this route can name. Deliberately the widest set any model declares, so a
+ * saved default survives a model switch. The settings card renders the subset the account's
+ * models actually declare.
  */
 export type WorkBuddyReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /**
- * Every level this route can name, in escalating order (the card's sort key).
- *
- * `none` is the one level that is not a rung of any ladder: it is the measured
- * spelling that turns the reasoning trace OFF upstream (`reasoning_effort:
- * "none"`, the value the sibling gateway sends on its own cheap calls). It is
- * only ever offered on a model the catalog marks `canDisableThinking`, so it
- * sorts below everything and is never used to converge a level onto a ladder.
+ * Every level this route can name, in escalating order (the card's sort key). `none` is not a rung
+ * of any ladder: it is the spelling that turns the reasoning trace OFF upstream (`reasoning_effort:
+ * "none"`, the value the sibling gateway sends on cheap calls). It is offered only on a model the
+ * catalog marks `canDisableThinking`, so it sorts below everything and never converges a level onto
+ * a ladder.
  */
 export const WORKBUDDY_REASONING_EFFORTS: readonly WorkBuddyReasoningEffort[] =
   ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
 /**
- * Ladder of a WorkBuddy model that leaves the level choice to the gateway.
- *
- * `/v3/config` publishes a model's ladder in two shapes: an explicit
- * `supportedEfforts` list, or a lone `{ effort }` field that names only the
- * DEFAULT. Conflating them was a real bug — the lone field first became a
- * one-entry ladder, which rejected an explicit `low`; widening it to every
- * level this route can name then advertised `minimal`/`xhigh` on a model that
- * has three. Measured against the live gateway, such a model accepts exactly
- * `low`/`high`/`max` — the same three `glm-5.3-flash` and
- * `kimi-k2.8-preview` declare explicitly — and every other value is routed
- * into the nearest of them rather than honoured as a level of its own.
+ * Ladder of a WorkBuddy model that leaves the level choice to the gateway. `/v3/config` publishes
+ * either an explicit `supportedEfforts` list or a lone `{ effort }` default. A lone default is not
+ * a one-entry ladder: the model accepts the standard `low`/`high`/`max` rungs, and every other
+ * value is snapped to the nearest rung rather than honoured.
  */
 export const WORKBUDDY_STANDARD_EFFORTS: readonly WorkBuddyReasoningEffort[] =
   ['low', 'high', 'max']
 
 /**
- * Snap a level onto the nearest rung a model's ladder actually exposes.
- *
- * The gateway names a default from a wider vocabulary than the ladder it
- * publishes for the same model: an effort-only entry — the shape `kimi-k3`
- * publishes — names a single default while exposing only `low`/`high`/`max`.
- * Letting an unlisted value through is not cosmetic — a default outside the
- * ladder is discarded by the level-resolution step, the request then carries no
- * `reasoning_effort`, and the model returns an EMPTY `reasoning_content`
- * (measured on `minimax-m3` while that id was still served: 0 characters across
- * three samples, versus 282-659 with the field). Ties resolve upward, which is
- * the mapping the sibling Kimi line documents for `medium`. A ladder that names
- * no level (a text-only model) yields nothing to converge to.
+ * Snap a level onto the nearest rung a model's ladder actually exposes. The gateway names a default from a wider vocabulary than the ladder it publishes for the same model: an
+ * effort-only entry — the shape `kimi-k3` publishes — names a single default while exposing only `low`/`high`/`max`. Letting an unlisted value through is not cosmetic — a
+ * default outside the ladder is discarded by the level-resolution step, the request then carries no `reasoning_effort`, and the model returns an EMPTY `reasoning_content`
+ * (measured on `minimax-m3` while that id was still served: 0 characters across three samples, versus 282-659 with the field). Ties resolve upward, which is the mapping the
+ * sibling Kimi line documents for `medium`. A ladder that names no level (a text-only model) yields nothing to converge to.
  */
 export function convergeWorkBuddyEffort(
   effort: string,
@@ -180,12 +146,9 @@ export interface WorkBuddyModelOption {
   /** Regions that serve this model; the account's own region must be listed. */
   regions: WorkBuddyRegion[]
   /**
-   * Consumption multiplier per region, as the gateway declares it.
-   *
-   * Absent when nothing usable was published for this model — an unreachable
-   * gateway served by the shipped fallback for a model it does not rate, or an
-   * account whose region is not among the keys. The card must then show no
-   * multiplier rather than a placeholder: a guessed rate on a spend figure is
+   * Consumption multiplier per region, as the gateway declares it. Absent when nothing usable was published for this model —
+   * an unreachable gateway served by the shipped fallback for a model it does not rate, or an account whose region is not
+   * among the keys. The card must then show no multiplier rather than a placeholder: a guessed rate on a spend figure is
    * worse than a missing one.
    */
   credits?: WorkBuddyModelCredits
@@ -218,11 +181,9 @@ export interface WorkBuddyCheckinSummary {
   /** Accounts confirmed signed in today (already signed, or signed by a run). */
   doneToday: number
   /**
-   * Accounts whose activity reported no entitlement today.
-   *
-   * Kept apart from {@link doneToday} because "the activity is inactive" is not
-   * "you are checked in": counting them together let the card claim a sign-in
-   * that never happened.
+   * Accounts whose activity reported no entitlement today. Kept apart from {@link doneToday}:
+   * "the activity is inactive" is not "you are checked in", so they must not be counted as a
+   * sign-in.
    */
   skippedToday: number
   /** Accounts that exhausted today's retry cap without signing in. */
@@ -301,13 +262,10 @@ export interface WorkBuddyAccountSummaryDto extends PoolAccountSummaryDto {
    */
   hidden?: boolean
   /**
-   * Models this account is parked on, as the line's pool knows them.
-   *
-   * Line-private on purpose: the shared `PoolAccountSummaryDto` carries no
-   * per-model cooldown, because a model park is a fact about THIS gateway's
-   * account × model metering and nothing else. Widening the shared DTO would
-   * make every other line answer a field it never fills; this extension keeps
-   * the fact where it belongs and still reaches the routes and the card.
+   * Models this account is parked on, as the line's pool knows them. Line-private on purpose: the shared
+   * `PoolAccountSummaryDto` carries no per-model cooldown, because a model park is a fact about THIS gateway's account ×
+   * model metering and nothing else. Widening the shared DTO would make every other line answer a field it never fills; this
+   * extension keeps the fact where it belongs and still reaches the routes and the card.
    */
   modelCooldowns?: WorkBuddyModelCooldownDto[]
   /**
@@ -431,27 +389,11 @@ export interface WorkBuddyConnectionDto {
 }
 
 /**
- * Gateway code for an account the subscription itself refuses to serve.
- *
- * Distinct from every code the host names elsewhere: `11102` is one model the
- * region does not serve and `6004` is a usage window, while this one bars the
- * ACCOUNT — the pool must stop selecting it rather than park one model on it.
- *
- * PROVENANCE — read from upstream source, not inferred:
- *
- * - `magpie-community/plugins` @ `1e7122e1`, `packages/workbuddy/index.mjs`
- *   L2770-2780 defines the code as the gateway's restricted-account signal
- *   (`RESTRICTED_CODE = 11140`) together with the wording a restricted account
- *   is answered with — the account is barred from being served, not one model
- *   parked.
- * - `ardeyouxipianyi/workbuddy2api-hub` @ `1ea7f61e`, `wb_proxy.py`
- *   L14253-14333 handles the same code, so the classification (account-scoped
- *   rather than model-scoped) is corroborated by two independent clients rather
- *   than by a single reading.
- *
- * Still open, and stated as open: the exact `msg` text and the reset instant a
- * LIVE gateway attaches to the code are a measurement this wave does not make.
- * Treat `11140` as "account barred" — do not parse its message for a duration.
+ * Gateway code for an account the subscription itself refuses to serve. Distinct from every code the host names elsewhere: `11102` is one model the region does not serve and `6004` is a usage window, while this one bars the ACCOUNT — the
+ * pool must stop selecting it rather than park one model on it. PROVENANCE — read from upstream source, not inferred: - `magpie-community/plugins` @ `1e7122e1`, `packages/workbuddy/index.mjs` L2770-2780 defines the code as the gateway's
+ * restricted-account signal (`RESTRICTED_CODE = 11140`) together with the wording a restricted account is answered with — the account is barred from being served, not one model parked. - `ardeyouxipianyi/workbuddy2api-hub` @ `1ea7f61e`,
+ * `wb_proxy.py` L14253-14333 handles the same code, so the classification (account-scoped rather than model-scoped) is corroborated by two independent clients rather than by a single reading. Still open, and stated as open: the exact `msg`
+ * text and the reset instant a LIVE gateway attaches to the code are a measurement this wave does not make. Treat `11140` as "account barred" — do not parse its message for a duration.
  */
 export const WORKBUDDY_RESTRICTED_ACCOUNT_CODE = 11140 as const
 
@@ -507,17 +449,11 @@ export interface WorkBuddyPoolStateDto {
   /** Account ids currently barred by a {@link WorkBuddyAccountRestrictionDto}. */
   restrictedAccountIds?: string[]
   /**
-   * Which backend holds the pool document, and whether it encrypts it at rest.
-   *
-   * Deliberately the SHARED `PoolStorageDto` (`src/shared/contracts.ts`), not a
-   * line-private copy. The account-pool storage choice is one deployment fact —
-   * `mode: 'keyring' | 'credentials'` resolved to `backend: 'keyring' |
-   * 'credentials' | 'dpapi' | 'keychain'`, with `encrypted` and an
-   * `unavailable` reason code — and every line's card has to answer it the same
-   * way. A line-private shape would let a card name a store the host is not
-   * actually using, which is the one thing this field exists to prevent.
-   *
-   * Absent means the host predates pool persistence — not "unencrypted".
+   * Which backend holds the pool document, and whether it encrypts it at rest. Deliberately the SHARED `PoolStorageDto`
+   * (`src/shared/contracts.ts`), not a line-private copy. The account-pool storage choice is one deployment fact — `mode: 'keyring' |
+   * 'credentials'` resolved to `backend: 'keyring' | 'credentials' | 'dpapi' | 'keychain'`, with `encrypted` and an `unavailable` reason code —
+   * and every line's card has to answer it the same way. A line-private shape would let a card name a store the host is not actually using, which
+   * is the one thing this field exists to prevent. Absent means the host predates pool persistence — not "unencrypted".
    */
   storage?: PoolStorageDto
 }
@@ -538,39 +474,27 @@ export function liveWorkBuddyModelCooldowns(
 }
 
 /**
- * Which wire protocol one model is served on.
- *
- * The subscription speaks two. OpenAI chat completions serves its own models;
- * Anthropic's Messages shape serves the Claude models of the CHINA deployment,
- * beside them on the same host. Everything downstream — routes, adapter,
- * mapper — picks its path and its reasoning field from here, never from a model
- * name spelled out again, so the two vocabularies cannot drift apart.
+ * Which wire protocol one model is served on. The subscription speaks two. OpenAI chat completions serves its own models;
+ * Anthropic's Messages shape serves the Claude models of the CHINA deployment, beside them on the same host. Everything
+ * downstream — routes, adapter, mapper — picks its path and its reasoning field from here, never from a model name spelled
+ * out again, so the two vocabularies cannot drift apart.
  */
 export type WorkBuddyModelProtocol = 'chat-completions' | 'anthropic-messages'
 
 /**
- * Regions that answer `/v1/messages`.
- *
- * Measured on 2026-10-24: only the China deployment (`copilot.tencent.com`)
- * serves Messages. The international deployment answers "404 Route Not Found"
- * to `/v1/messages`, `/v2/messages` and `/v1/messages?beta=true` whatever
- * the model, so a Claude model there stays on chat completions.
- *
- * Source: `magpie-community/plugins@1e7122e1`, `packages/workbuddy/index.mjs`
- * L132-157 (`apiMessages` = `<endpoint>/v1`, `nativeOf`, and the 404 note).
+ * Regions that answer `/v1/messages`. Measured on 2026-10-24: only the China deployment (`copilot.tencent.com`) serves
+ * Messages. The international deployment answers "404 Route Not Found" to `/v1/messages`, `/v2/messages` and
+ * `/v1/messages?beta=true` whatever the model, so a Claude model there stays on chat completions. Source:
+ * `magpie-community/plugins@1e7122e1`, `packages/workbuddy/index.mjs` L132-157 (`apiMessages` = `<endpoint>/v1`,
+ * `nativeOf`, and the 404 note).
  */
 export const WORKBUDDY_MESSAGES_REGIONS: readonly WorkBuddyRegion[] = ['cn']
 
 /**
- * How each protocol accepts a reasoning level.
- *
- * This difference is why a Claude model is not merely a path change: chat
- * completions takes a `reasoning_effort` field, while Anthropic's shape asks
- * for thinking (`thinking.type: adaptive` plus `output_config.effort`). The
- * upstream client measured the chat endpoint answering the same at every level,
- * which is the other half of the same fact.
- *
- * Source: same file, L134-139.
+ * How each protocol accepts a reasoning level. This difference is why a Claude model is not merely a path change: chat
+ * completions takes a `reasoning_effort` field, while Anthropic's shape asks for thinking (`thinking.type: adaptive` plus
+ * `output_config.effort`). The upstream client measured the chat endpoint answering the same at every level, which is the
+ * other half of the same fact. Source: same file, L134-139.
  */
 export const WORKBUDDY_PROTOCOL_REASONING: Readonly<
   Record<WorkBuddyModelProtocol, 'chat-effort' | 'anthropic-thinking'>
@@ -595,13 +519,10 @@ export function isWorkBuddyClaudeModel(model: string): boolean {
 }
 
 /**
- * Route one model on one region.
- *
- * The rule is the upstream client's own (`nativeOf`): a Claude model on a
- * deployment that serves Messages goes to Messages; everything else — and every
- * model on the international deployment — stays on chat completions. Total and
- * pure, so the mapper wave never has to ask the network which path a model takes
- * or re-derive the rule privately.
+ * Route one model on one region. The rule is the upstream client's own (`nativeOf`): a Claude model on a deployment that
+ * serves Messages goes to Messages; everything else — and every model on the international deployment — stays on chat
+ * completions. Total and pure, so the mapper wave never has to ask the network which path a model takes or re-derive the
+ * rule privately.
  */
 export function workBuddyModelRoute(
   model: string,

@@ -1,11 +1,8 @@
 /**
- * The composer badge's number.
- *
- * The badge shows the share that is LEFT, computed as `100 - used`. That
- * subtraction is where binary floating point shows up (`100 - 8.04` is
- * `91.96000000000001`), so a badge built by string interpolation displayed a
- * long decimal for some readings and looked fine for others. Both the badge and
- * its tooltip must carry the rounded figure, while the level grading keeps
+ * The composer badge's number. The badge shows the share that is LEFT, computed as `100 - used`. That
+ * subtraction is where binary floating point shows up (`100 - 8.04` is `91.96000000000001`), so a
+ * badge built by string interpolation displayed a long decimal for some readings and looked fine for
+ * others. Both the badge and its tooltip must carry the rounded figure, while the level grading keeps
  * using the raw share.
  */
 import { describe, expect, it } from 'vitest'

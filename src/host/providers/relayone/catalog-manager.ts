@@ -29,12 +29,9 @@ import {
 } from './types.ts'
 
 /**
- * The key the catalog is currently scoped to.
- *
- * A pool answers with the digest of whichever account would serve the next
- * request, which is what every snapshot name and every change-detection check
- * below already keys on: listing models is not metered, so the pool's
- * routing state is deliberately not consulted here.
+ * A pool answers with the digest of whichever account would serve the next request, which is
+ * what every snapshot name and every change-detection check below already keys on: listing
+ * models is not metered, so the pool's routing state is deliberately not consulted here.
  */
 async function catalogCredentials(
   source: RelayOneCredentialStore | RelayOneAccountPool,

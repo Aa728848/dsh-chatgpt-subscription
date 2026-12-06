@@ -18,15 +18,9 @@ type BusyAction = 'login' | 'device-login' | 'token' | 'quota' | 'reset-credit' 
   | 'set-primary' | 'delete' | 'clear-cooldown' | 'strategy' | 'adopt' | 'adopt-disable' | 'file-import' | 'storage' | null
 type Translate = Props['t']
 
-/**
- * The device panel: the host's answer, plus the grant's deadline on this
- * browser's clock.
- *
- * The host states the deadline together with its own `now`, so the remaining
- * time is `expiresAt - now` — measured from the moment the answer arrived, with
- * this browser's elapsed time. Comparing the host's `expiresAt` against the
- * browser's wall clock instead rendered a wrong countdown whenever the two
- * clocks disagreed, which is the normal case for a remote/headless host.
+/** The device panel: the host's answer, plus the grant's deadline on this browser's clock. The
+ * host states the deadline together with its own `now`, so the remaining time is `expiresAt -
+ * now` — measured from the moment the answer arrived, with this browser's elapsed time.
  */
 interface DevicePanel {
   login: DeviceLoginDto
@@ -38,14 +32,10 @@ function panelDeadlineMs(login: DeviceLoginDto): number {
   return Date.now() + (login.expiresAt - login.now) * 1000
 }
 
-/**
- * The sentence the card shows about where the pool actually lives.
- *
- * One key per BACKEND, not per configured value: `keyring` resolves to the Secret
- * Service on Linux, DPAPI on Windows and the Keychain on macOS, so a user looking
- * at "saving failed" needs to know which store answered, not which one was asked
- * for. Every branch is spelled out, so a new backend cannot reach the card as an
- * untranslated fallback.
+/** The sentence the card shows about where the pool actually lives. One key per BACKEND, not per
+ * configured value: `keyring` resolves to the Secret Service on Linux, DPAPI on Windows and the
+ * Keychain on macOS, so a user looking at "saving failed" needs to know which store answered, not
+ * which one was asked for.
  */
 function poolStorageBackendLabel(storage: PoolStorageDto, t: Translate): string {
   switch (storage.backend) {
@@ -71,13 +61,8 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
   const apiRef = useRef(new SubscriptionApi())
   const eventSourceRef = useRef<EventSource | null>(null)
   const credentialFileInputRef = useRef<HTMLInputElement>(null)
-  /**
-   * The flow the card knows it started.
-   *
-   * Cancel used to read the id from the last status answer, which is a race the
-   * user could lose: the panel is on screen the instant the host answers, and a
-   * Cancel pressed before the status reload finished went nowhere. The id the
-   * start route just returned is the truth about what is running.
+  /** The flow the card knows it started. The id the start route just returned is the truth about
+   * what is running.
    */
   const loginIdRef = useRef<string | null>(null)
   /** Follow-up poll owed while the host refreshes the quota behind an answer. */
@@ -206,12 +191,9 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     }
   }
 
-  /**
-   * The third way in: a code the user types on their own machine.
-   *
-   * Nothing is opened and nothing is listened on locally — that is the whole
-   * point of this path on a server — so the answer is immediately shown instead
-   * of being handed to a popup.
+  /** The third way in: a code the user types on their own machine. Nothing is opened and nothing is
+   * listened on locally — that is the whole point of this path on a server — so the answer is
+   * immediately shown instead of being handed to a popup.
    */
   const startDeviceLogin = async (): Promise<void> => {
     setBusy('device-login')
@@ -236,13 +218,10 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     }
   }
 
-  /**
-   * Copy one of the panel's two values.
-   *
-   * One handler for both buttons, because they are the same action and must look
-   * and behave identically. The code is stripped of whitespace on the way out:
-   * what the panel renders is a code in a box, and a copied value with a stray
-   * space or line break is refused by the page the user pastes it into.
+  /** Copy one of the panel's two values. One handler for both buttons, because they are the same
+   * action and must look and behave identically. The code is stripped of whitespace on the way out:
+   * what the panel renders is a code in a box, and a copied value with a stray space or line break
+   * is refused by the page the user pastes it into.
    */
   const copyDeviceValue = async (field: 'code' | 'link'): Promise<void> => {
     if (deviceLogin === null) return
@@ -266,14 +245,10 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     }, 1_500)
   }
 
-  /**
-   * Stop the running sign-in, or close a panel that has nothing left to stop.
-   *
-   * A terminal failure ends the flow on the host (`activeLogin` is empty) and the
-   * card forgets the id with it — but the panel stays open on purpose, because
-   * the code is still the only thing that explains what happened. Cancel is the
-   * only control on it, so with nothing to cancel it has to mean "close", or an
-   * expired code could only be got rid of by starting a new sign-in.
+  /** Stop the running sign-in, or close a panel that has nothing left to stop. A terminal failure
+   * ends the flow on the host (`activeLogin` is empty) and the card forgets the id with it — but
+   * the panel stays open on purpose, because the code is still the only thing that explains what
+   * happened.
    */
   const cancelLogin = async (): Promise<void> => {
     const loginId = loginIdRef.current ?? status?.login.loginId
@@ -360,7 +335,7 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     setContextDrafts((drafts) => ({ ...drafts, [model]: formatCapacity(resolveCodexCatalogEntry(model).contextWindow) }))
   }
 
-  /** Clear every stored override, including models the picker no longer shows. */
+  /** Clear every stored override, including models absent from the picker. */
   const resetAllContextWindows = async (): Promise<void> => {
     const models = Object.keys(status?.preferences.contextWindowOverrides ?? {})
     if (models.length === 0) return
@@ -369,19 +344,9 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     setContextDrafts({})
   }
 
-  /**
-   * Read this card's proxy snapshot.
-   *
-   * Kept beside the tab's own status because the shared section renders from
-   * `GET /proxy`, the same route every other line card reads: one document, one
-   * meaning, and saving on any card is visible to the rest.
-   */
-  /**
-   * This card's proxy snapshot, taken from the status it already reads.
-   *
-   * The shared section can read `/proxy` on its own, but this tab answers from
-   * one status document; a second request per render would double the polling
-   * for data the status already carries.
+  /** This card's proxy snapshot comes from the status it already reads.
+   * The shared section normally reads `GET /proxy`; a second request per render would duplicate
+   * polling for data already present, and one status document keeps saves consistent across cards.
    */
   const proxySnapshot = useMemo<LineProxySnapshot | null>(() => {
     if (status === null) return null
@@ -443,16 +408,9 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     })
   }
 
-  /**
-   * Forget every imported snapshot: the undo for the local sign-in import below.
-   *
-   * ONE control for the whole pool rather than one per row, because the host's
-   * route deliberately ignores an accountId and clears every imported row at once.
-   * That is not an oversight to route around: the pool refuses to delete an
-   * adopted credential, so a per-row control here could only ever be a button that
-   * silently clears its neighbours — a worse bug than offering no button at all.
-   * The Codex CLI's own file is not deleted, rewritten or moved by this; it only
-   * makes this plugin forget the copy it took.
+  /** Forget every imported snapshot: the undo for the local sign-in import below. ONE control for
+   * the whole pool rather than one per row, because the host's route deliberately ignores an
+   * accountId and clears every imported row at once.
    */
   const stopImporting = async (): Promise<void> => {
     await run('adopt-disable', async () => {
@@ -460,15 +418,10 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     })
   }
 
-  /**
-   * Copy this machine's Codex CLI sign-in into the pool as a snapshot.
-   *
-   * The status is re-read rather than taken from the route's answer: the route
-   * answers with the pool's refreshed status, which knows nothing about the
-   * CLI file, so adopting from its value would flip the block to "not detected"
-   * one click after the import succeeded. The file is still there — the import
-   * copies it — so /status is the answer that tells the truth, and the row the
-   * account just created comes back with it.
+  /** Copy this machine's Codex CLI sign-in into the pool as a snapshot. The status is re-read rather
+   * than taken from the route's answer: the route answers with the pool's refreshed status, which
+   * knows nothing about the CLI file, so adopting from its value would flip the block to "not
+   * detected" one click after the import succeeded.
    */
   const importLocalSignIn = async (): Promise<void> => {
     await run('adopt', async () => {
@@ -497,13 +450,10 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     })
   }
 
-  /**
-   * Move the pool to the other store.
-   *
-   * Nothing is copied: the accounts saved in the store being left stay there and
-   * reappear if the choice is switched back, which is what the warning under the
-   * select says. The route answers with the refreshed status, so the card renames
-   * the store in use in the same render.
+  /** Move the pool to the other store. The route answers with the refreshed status, so the card
+   * renames the store in use in the same render. Nothing is copied: the accounts saved in the store
+   * being left stay there and reappear if the choice is switched back, which is what the warning
+   * under the select says.
    */
   const changePoolStorage = async (mode: PoolStorageMode): Promise<void> => {
     await run('storage', async () => {
@@ -512,11 +462,8 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
     })
   }
 
-  /**
-   * Re-authorize one account.
-   *
-   * The failure marker is cleared first and nothing is deleted: the account
-   * keeps its alias and place in the rotation.
+  /** Re-authorize one account. The failure marker is cleared first and nothing is deleted: the
+   * account keeps its alias and place in the rotation.
    */
   const relogin = (accountId: string): void => {
     void (async () => {
@@ -600,14 +547,12 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
         onSetStrategy={(strategy) => void setRotationStrategy(strategy)}
         showQuota
         renderLoginActions={() => (
-          // The pool card's own login row, in the shape the Claude section uses:
-          // the sign-in keeps the primary treatment, and a sign-in that already
-          // exists on this machine sits beside it as the alternative way in.
-          //
-          // The first button REPRODUCES the shared card's default login button
-          // (same classes, same label, same disable rule), because taking the row
-          // over means reproducing it — nothing about signing in changes here.
+          // The pool card's own login row, in the shape the Claude section uses: the sign-in keeps the primary
+          // treatment, and a sign-in that already exists on this machine sits beside it as the alternative way in. The
+          // first button REPRODUCES the shared card's default login button (same classes, same label, same disable
+          // rule), because taking the row over means reproducing it — nothing about signing in changes here.
           <div className="dsha-account-add-actions dsh-codex-login-actions">
+            {/* Keep each visible label short and the full sentence in aria-label/title so the three-entry row fits unwrapped. */}
             <button
               className="dsha-btn dsha-btn-primary"
               disabled={busy !== null}
@@ -615,31 +560,8 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
             >
               {login?.active ? t('pending') : t('addAccount')}
             </button>
-            {/* The second entry: a local Codex CLI sign-in can be imported instead
-                of running a fresh ChatGPT OAuth flow.
-
-                ALWAYS RENDERED, exactly as the Claude section renders its own —
-                including when the host found no sign-in, which is the decision
-                stated here rather than left to drift: a button that DISAPPEARS
-                when there is nothing to import cannot answer whether one exists,
-                and "is my CLI signed in here?" is the question this row is here to
-                answer. Clicking it with nothing there is not a dead end and needs
-                no substitute prose: the host refuses in a sentence, and that
-                sentence lands in the card's existing error strip. */}
-            {/* The device-code path, kept between the two existing entries: it is
-                the same sign-in as the primary button, obtained without a
-                loopback listener, so a host with no browser on it (or a page
-                served over HTTPS, which cannot reach localhost:1455 at all) can
-                still add an account.
-
-                Disabled for EVERY busy action, including its own: the two
-                starts are mutually exclusive on the host, and a button that
-                stays clickable while its request is in flight is a second
-                request nobody meant to send. */}
-            {/* Three entries share one row, so each one's visible text is the
-                short form and its aria-label keeps the full sentence: the row
-                has to fit without wrapping on a normal settings pane, and a row
-                that wraps stops reading as a set of alternatives. */}
+            {/* Device-code sign-in avoids a loopback listener, so a host with no browser or an HTTPS page
+                that cannot reach localhost:1455 can still add an account. */}
             <button
               className="dsha-btn"
               disabled={busy !== null}
@@ -649,6 +571,8 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
             >
               {busy === 'device-login' ? t('deviceCodeLoginStarting') : t('deviceCodeLogin')}
             </button>
+            {/* Local Codex CLI import is an alternative to a fresh OAuth flow. It stays visible when no
+                local sign-in exists: the host refuses in a sentence that lands in the existing error strip. */}
             <button
               className="dsha-btn"
               disabled={busy !== null}
@@ -743,15 +667,10 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
             </div>
           </>
         ) : null}
-        {/* Where the pool is kept — and the one control in this card that can fix
-            the failure a user cannot diagnose from it: the token exchange succeeds,
-            the write does not, and the store the pool tried is the answer.
-
-            The select states the CONFIGURED choice; the line under it states the
-            store this host actually resolved, because `keyring` is three different
-            stores depending on the platform, and because a configured store that is
-            not there (a server with no secret service) has to say so where the
-            switch is, not in a log. */}
+        {/* Where the pool is kept — and the one control in this card that can fix the failure a user
+         * cannot diagnose from it: the token exchange succeeds, the write does not, and the store the
+         * pool tried is the answer.
+         */}
         {status?.poolStorage !== undefined ? (
           <div data-dsh-pool-storage={status.poolStorage.backend}>
             <div className="dsha-pref-row">
@@ -804,16 +723,14 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
         </div>
       </Section>
 
-      {/* The ChatGPT line's own proxy choice. The shared setting this card used
-          to own is gone: every line now carries its own, and the bypass list is
-          the one piece that stays global (the card says so). */}
+      {/* The ChatGPT line owns its proxy choice; every line carries one, while the bypass list remains global.
+       */}
       <LineProxySection
         line="codex-chatgpt"
         idPrefix="codex-chatgpt"
         snapshot={proxySnapshot}
         onSave={async (patch) => { await updatePreferences(patch) }}
       />
-
 
       <Section title={t('enhancements')}>
         <div className="dsha-pref-row">
@@ -927,11 +844,8 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
 
       <Section title={t('quota')} aside={<Button disabled={!status?.authenticated || busy !== null} onClick={refreshQuota}>{busy === 'quota' ? t('refreshing') : t('refreshQuota')}</Button>}>
         <p className="dsha-muted">{t('quotaIntro')}</p>
-        {/* The progress bars moved into each account card: quota follows the
-            account, so a bar here could only ever describe whichever account
-            happened to be active when the snapshot was read. What stays is what
-            has no per-account bar to live in — the plan, the credits, the
-            monthly spend, the reset cards and the freshness of this reading. */}
+        {/* Quota bars live on each account card because quota follows the account.
+            This block keeps only facts without a per-account bar: plan, credits, monthly spend, reset cards and reading freshness. */}
         <p className="dsha-muted">{poolLabels.quotaFactsScope}</p>
         {quota?.state === 'signed-out' || !status?.authenticated ? <p className="dsh-codex-empty">{t('quotaSignedOut')}</p> : null}
         {quota?.buckets?.map((bucket) => <QuotaFact key={bucket.id} label={bucket.name} value={bucket.planType ?? '—'} />)}
@@ -980,19 +894,9 @@ const FETCH_MODE_LABELS = {
   dsh: 'fetchModeDsh',
 } as const
 
-/**
- * Read-only view of the fetch selection, shown under the search source.
- *
- * Both blocks are optional on the status DTO, so every row is rendered only from
- * a value the host actually reported. That distinction is load-bearing: a
- * missing `switcher` means the host tells us nothing and the row stays hidden,
- * while a reported `configuredFetchProvider: null` is a real answer — the host
- * pinned no provider, which is the DSH default. Guessing an id there would claim
- * a provider the settings page never observed.
- *
- * Nothing here is editable: the mode and the limits live in the plugin Config,
- * not in the preferences this card sits in, so the numbers cannot be mistaken for
- * a setting that this page can change.
+/** Read-only view of the fetch selection, shown under the search source. Both blocks are optional
+ * on the status DTO, so every row is rendered only from a value the host actually reported.
+ * Guessing an id there would claim a provider the settings page never observed.
  */
 export function FetchProviderStatusCard({ status, t }: { status: PluginStatusDto | null | undefined; t: Translate }): React.JSX.Element | null {
   const switcher = status?.switcher
@@ -1117,12 +1021,10 @@ function individualLimitLabel(limit: NonNullable<PluginStatusDto['quota']['indiv
   return parts.length > 0 ? parts.join(' · ') : t('unknown')
 }
 
-/**
- * `m:ss` left on the grant, floored at zero — the panel's countdown.
- *
- * Both arguments are on the same clock: `deadlineMs` was derived from the host's
- * `expiresAt - now` pair when the answer arrived (see {@link panelDeadlineMs}),
- * so this subtraction never mixes a host timestamp with a browser one.
+/** `m:ss` left on the grant, floored at zero — the panel's countdown. Both arguments are on the
+ * same clock: `deadlineMs` was derived from the host's `expiresAt - now` pair when the answer
+ * arrived (see {@link panelDeadlineMs}), so this subtraction never mixes a host timestamp with a
+ * browser one.
  */
 function formatRemaining(deadlineMs: number, nowMs: number): string {
   const total = Math.max(0, Math.floor(deadlineMs - nowMs) / 1000)
@@ -1131,13 +1033,8 @@ function formatRemaining(deadlineMs: number, nowMs: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
-/**
- * The panel's copy control, used twice.
- *
- * One component rather than two buttons with the same classes: the two icons sat
- * at different sizes in the first version, and the only durable fix is that there
- * is exactly one of them. The tooltip never changes — the tick is the feedback,
- * so the affordance keeps saying what it does.
+/** The panel's copy control, used twice. The tooltip never changes — the tick is the feedback, so
+ * the affordance keeps saying what it does.
  */
 function CopyButton({ copied, label, onClick }: { copied: boolean; label: string; onClick: () => void }): React.JSX.Element {
   return (

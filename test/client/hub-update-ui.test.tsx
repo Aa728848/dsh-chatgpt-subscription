@@ -10,7 +10,7 @@ import type { UpdateApplyDto, UpdateCheckDto, UpdateFailureDto } from '../../src
 
 const t = ((key: keyof typeof zh) => zh[key]) as never
 
-/** One check answer, with the fields each outcome cares about spelled out. */
+/** One check answer, with the fields each outcome cares about. */
 function checkDto(overrides: Partial<UpdateCheckDto> = {}): UpdateCheckDto {
   return {
     current: '0.34.0',
@@ -42,7 +42,7 @@ describe('UpdateCheck', () => {
     globalThis.fetch = originalFetch
   })
 
-  /** A Host that answers the check with `check` and the apply with `apply`. */
+  /** A Host answering the check with `check` and the apply with `apply`. */
   function mockHost(options: {
     check?: UpdateCheckDto | 'network-failure'
     apply?: { ok: true; value: UpdateApplyDto } | UpdateFailureDto
@@ -68,18 +68,15 @@ describe('UpdateCheck', () => {
 
   const button = (): HTMLButtonElement => container.querySelector('.dsh-hub-update-button')!
   const control = (): Element => container.querySelector('.dsh-hub-update')!
-  /** The row pairing the status line with the icon button. */
   const row = (): Element => container.querySelector('.dsh-hub-update-row')!
   const status = (): string => container.querySelector('.dsh-hub-update-state')?.textContent ?? ''
   const command = (): string => container.querySelector('.dsh-hub-update-command')?.textContent ?? ''
-  /** One element's children by their first class, in DOM order. */
   const classesOf = (element: Element): string[] => [...element.children].map((node) => node.className.split(' ')[0] ?? '')
-  /** The icon's accessible name: the only place the state is spelled out now. */
+  /** The icon's accessible name, the only place the state is spelled out. */
   const name = (): string | null => button().getAttribute('aria-label')
 
   async function clickButton(): Promise<void> {
     await act(async () => button().click())
-    // Let the awaited fetch settle inside the same act boundary.
     await act(async () => { await Promise.resolve() })
   }
 
@@ -87,7 +84,7 @@ describe('UpdateCheck', () => {
     const calls = mockHost({ check: checkDto() })
     await render()
     expect(calls).toEqual([])
-    // The icon carries its meaning in the accessible name, not in visible text.
+    // The icon carries its meaning in the accessible name, not visible text.
     expect(button().textContent).toBe('')
     expect(name()).toBe(zh.hubUpdateCheck)
     expect(button().title).toBe(zh.hubUpdateCheck)
@@ -103,20 +100,18 @@ describe('UpdateCheck', () => {
     expect(icon).not.toBeNull()
     expect(icon?.getAttribute('viewBox')).toBe('0 0 16 16')
     expect(icon?.getAttribute('stroke')).toBe('currentColor')
-    // The label lives in the accessible name only; nothing is rendered as text.
     expect(button().textContent).toBe('')
   })
 
   it('marks the offer with a dot instead of widening the button', async () => {
     mockHost({ check: checkDto() })
     await render()
-    // Before the check there is nothing to offer, so no dot.
     expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
     await clickButton()
-    // One click can install: the accent dot appears, the icon keeps its size.
+    // One click can install: the accent dot appears and the icon keeps its size.
     expect(container.querySelector('.dsh-hub-update-dot')).not.toBeNull()
     expect(name()).toBe('更新到 v0.99.0')
-    // The dot is inside the button, next to the icon rather than in place of it.
+    // The dot sits inside the button beside the icon.
     expect(button().querySelector('.dsh-hub-update-dot')).not.toBeNull()
     expect(button().querySelector('svg')).not.toBeNull()
   })
@@ -136,8 +131,7 @@ describe('UpdateCheck', () => {
     // Before any answer the icon is alone, holding the row's right edge.
     expect(classesOf(row())).toEqual(['dsh-hub-update-button'])
     await clickButton()
-    // A line of text appears on its left, and the icon is still the last child:
-    // the text grows leftwards into the free space instead of pushing it aside.
+    // Text appears on its left while the icon stays the last child, so the row does not shift.
     expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-button'])
   })
 
@@ -145,10 +139,9 @@ describe('UpdateCheck', () => {
     mockHost({ check: checkDto({ canApply: false, reason: 'development-install', installKind: 'link' }) })
     await render()
     await clickButton()
-    // The control is a column: the status row, then the command beneath it.
+    // The control is a column: status row, then command.
     expect(classesOf(control())).toEqual(['dsh-hub-update-row', 'dsh-hub-update-command'])
     expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-button'])
-    // The command keeps the properties that make it copyable and wrappable.
     const code = container.querySelector('.dsh-hub-update-command')!
     expect(code.tagName).toBe('CODE')
     expect(code.textContent).not.toBe('')
@@ -165,7 +158,6 @@ describe('UpdateCheck', () => {
     // The error is a sibling before the icon, not a line under it.
     expect(classesOf(row())).toEqual(['dsh-hub-update-state', 'dsh-hub-update-state', 'dsh-hub-update-button'])
     expect(row().lastElementChild?.className).toBe('dsh-hub-update-button')
-    // …and it is still the red one.
     expect(container.querySelectorAll('.dsh-hub-note-danger')).toHaveLength(1)
   })
 
@@ -174,7 +166,7 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     expect(calls).toEqual([{ url: '/api/dsh-chatgpt-subscription/update/check', method: 'GET' }])
-    // The button offers the specific version rather than a generic "update".
+    // The button names the specific version rather than a generic "update".
     expect(name()).toBe('更新到 v0.99.0')
     expect(status()).toContain('0.99.0')
     expect(status()).toContain('0.34.0')
@@ -197,7 +189,7 @@ describe('UpdateCheck', () => {
     expect(name()).toBe(zh.hubUpdateCheck)
     expect(status()).toBe('有新版本 0.99.0；当前是本地链接安装，无法自动更新')
     expect(command()).toBe('dsh plugin add @eddyskywalker/dsh-chatgpt-subscription@latest')
-    // The command is a read-only element the user can select, not a button.
+    // The command is selectable read-only text, not a button.
     expect(container.querySelector('.dsh-hub-update-command')?.tagName).toBe('CODE')
   })
 
@@ -215,7 +207,6 @@ describe('UpdateCheck', () => {
     await render()
     await clickButton()
     expect(status()).toBe(zh.hubUpdateCheckFailed)
-    // The failure line is the danger color, in the same small line.
     expect(container.querySelector('.dsh-hub-update-state')?.className).toContain('dsh-hub-note-danger')
     expect(command()).toBe('')
   })
@@ -235,7 +226,6 @@ describe('UpdateCheck', () => {
     const post = calls.find((call) => call.method === 'POST')
     expect(post?.url).toBe('/api/dsh-chatgpt-subscription/update/apply')
     expect(status()).toBe('已安装 v0.35.0，重启宿主后生效')
-    // The offer is gone once the install settled.
     expect(name()).toBe(zh.hubUpdateCheck)
     expect(container.querySelector('.dsh-hub-update-dot')).toBeNull()
   })
@@ -281,7 +271,7 @@ describe('UpdateCheck', () => {
     await clickButton()
     await clickButton()
     const alert = container.querySelector('[role="alert"]')
-    // The red line says the update failed AND which version is running again.
+    // The red line says the update failed and which version is running again.
     expect(alert?.textContent).toContain('更新失败，已恢复 v0.34.0')
     expect(alert?.textContent).toContain('pnpm: ENOSPC')
     expect(alert?.className).toContain('dsh-hub-note-danger')
@@ -305,10 +295,9 @@ describe('UpdateCheck', () => {
     await clickButton()
     const alert = container.querySelector('[role="alert"]')
     expect(alert?.textContent).toContain(zh.hubUpdateFailedRollbackFailed)
-    // The manual recovery command reaches the user verbatim.
     expect(alert?.textContent).toContain(recovery)
     expect(alert?.className).toContain('dsh-hub-note-danger')
-    // The offer stays: retrying is still possible once the Host is fixed.
+    // The offer stays: retrying is possible once the Host is fixed.
     expect(name()).toBe('更新到 v0.99.0')
   })
 
@@ -323,7 +312,6 @@ describe('UpdateCheck', () => {
     const alert = container.querySelector('[role="alert"]')
     expect(alert?.textContent).toBe('pnpm: ENOSPC')
     expect(alert?.className).toContain('dsh-hub-note-danger')
-    // Back to the offer: the user can retry without another check.
     expect(name()).toBe('更新到 v0.99.0')
     expect(button().disabled).toBe(false)
   })
@@ -334,7 +322,7 @@ describe('UpdateCheck', () => {
     await render()
     await act(async () => button().click())
     expect(button().disabled).toBe(true)
-    // The wait is shown by the ring turning, not by the control changing size.
+    // The wait is the ring turning, not the control changing size.
     expect(button().className).toContain('dsh-hub-update-busy')
     expect(name()).toBe(zh.hubUpdateChecking)
     await act(async () => {
@@ -342,7 +330,6 @@ describe('UpdateCheck', () => {
       await Promise.resolve()
     })
     expect(button().disabled).toBe(false)
-    // The rotation class goes away with the request.
     expect(button().className).not.toContain('dsh-hub-update-busy')
   })
 })
@@ -369,7 +356,7 @@ describe('where the control lives', () => {
     globalThis.fetch = vi.fn(async () => Response.json({ ok: true, value: { providers: [] } })) as typeof fetch
     await act(async () => root.render(createElement(HubOverview, { t, onOpen: () => undefined } as never)))
     expect(container.querySelector('.dsh-hub-overview')).not.toBeNull()
-    // The control belongs to the section header, not to the overview body.
+    // The control belongs to the section header, not the overview body.
     expect(container.querySelector('.dsh-hub-update')).toBeNull()
     expect(container.querySelector('.dsh-hub-hintrow')).toBeNull()
   })
@@ -381,11 +368,8 @@ describe('where the control lives', () => {
     const header = container.querySelector('.dsh-codex-page > header')!
     expect(header.className).toContain('dsh-hub-head')
     expect(header.querySelector('#dsh-hub-title')?.textContent).toBe(zh.hubTitle)
-    // The control is the header's last child: the right-hand side, where the
-    // icon holds still.
     expect(header.lastElementChild?.className).toBe('dsh-hub-update')
     expect(header.lastElementChild?.querySelector('.dsh-hub-update-button')).not.toBeNull()
-    // The overview sits below the header without duplicating the update control.
     expect(container.querySelector('.dsh-hub-overview')).not.toBeNull()
     expect(container.querySelector('.dsh-hub-overview .dsh-hub-update')).toBeNull()
   })

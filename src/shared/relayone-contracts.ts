@@ -57,15 +57,12 @@ export interface RelayOneQuotaDto {
 export interface RelayOneAccountSummaryDto extends PoolAccountSummaryDto {}
 
 /**
- * Account actions the card may send.
- *
- * `add` is the one that takes a key: the pool is how a user enters several
- * keys, and `test` verifies one without storing it.
+ * Account actions the card may send. `add` is the one that takes a key: the pool is how a user
+ * enters several keys, and `test` verifies one without storing it.
  */
 export type RelayOneAccountAction =
   | 'add'
   | 'test'
-  /** Make this key the one every request uses. */
   | 'use'
   | 'set-primary'
   | 'set-alias'
@@ -77,7 +74,7 @@ export interface RelayOneStatusDto {
   enabled: boolean
   authenticated: boolean
   storagePath: string
-  /** The pool slice: every key this line can rotate through. */
+  /** The pool slice: every stored key this line can switch between. */
   accounts: RelayOneAccountSummaryDto[]
   activeAccountId?: string
   rotationStrategy: AccountPoolStatusDto['rotationStrategy']

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-// The resolver is the one thing here that reaches the network, so it is the one thing stubbed:
-// a name this machine cannot resolve must not fail a request the proxy could have served.
+// The resolver is the only network dependency here, so it is stubbed: an
+// unresolvable name must not fail a request the proxy could serve.
 const dns = vi.hoisted(() => ({ fail: true }))
 vi.mock('node:dns/promises', () => ({
   lookup: async () => {
@@ -151,8 +151,6 @@ describe('assertPublicFetchTarget', () => {
   })
 
   describe('a proxy that fakes IPv6 too (mihomo/Clash fake-ip-range6)', () => {
-    // The exact answer a machine with `fake-ip-range6: fc00::/18` returned for
-    // platform.claude.com - refused before, so every proxied fetch failed there.
     it('accepts an fc00:: answer beside the IPv4 fake-ip answer', () => {
       expect(() => assertPublicFetchTarget('platform.claude.com', ['198.18.0.116', 'fc00::75'])).not.toThrow()
       expect(() => assertPublicFetchTarget('github.com', ['fc00::4b', '198.18.0.74'])).not.toThrow()
@@ -164,7 +162,7 @@ describe('assertPublicFetchTarget', () => {
     })
 
     it('does not let the proof wave through any other private answer', () => {
-      // fd00::/8 is the assigned unique-local half: real LAN hosts live there.
+      // fd00::/8 is unique-local space where real LAN hosts live, so it is rejected.
       expect(() => assertPublicFetchTarget('mixed.example', ['198.18.0.116', 'fd12:3456:789a::1'])).toThrowError(/non-public/)
       expect(() => assertPublicFetchTarget('mixed.example', ['198.18.0.116', '10.0.0.5'])).toThrowError(/non-public/)
       expect(() => assertPublicFetchTarget('mixed.example', ['198.18.0.116', '::1'])).toThrowError(/non-public/)

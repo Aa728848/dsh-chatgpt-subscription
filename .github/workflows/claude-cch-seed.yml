@@ -2,7 +2,7 @@ name: Claude Code cch seed
 
 on:
   schedule:
-    # npm does not emit an event into this repository; poll upstream every six hours.
+    # npm emits no event here; poll upstream every six hours.
     - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:

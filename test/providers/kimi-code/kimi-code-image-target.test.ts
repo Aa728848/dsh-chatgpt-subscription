@@ -1,17 +1,9 @@
 /**
- * Why the kimi-code route asks for a longer request version than every other
- * route, and why the SAME ceiling has to reach the wire.
- *
- * Kimi's own CLI downscales an oversized image to a 2000 px long edge by default,
- * so a screenshot its client sends at 2000 px must not be handed to this route at
- * the shared 1024 px ceiling. The encoded-byte target stays the shared 256 KiB
- * one, and an image that already fits is sent as stored — those two are what the
- * request-version budget and the body-fit guard are built on.
- *
- * The declaration (`imageRequestTarget`) and the request itself
- * (`resolveRequestImages`) are asserted against each other on purpose: deriving
- * the target from one ceiling and validating the returned version against another
- * discards a correct 2000 px version as if the store had ignored the request.
+ * Why the kimi-code route asks for a longer request version than every other route, and why the SAME ceiling has to reach the wire. Kimi's own CLI downscales an oversized
+ * image to a 2000 px long edge by default, so a screenshot its client sends at 2000 px must not be handed to this route at the shared 1024 px ceiling. The encoded-byte target
+ * stays the shared 256 KiB one, and an image that already fits is sent as stored — those two are what the request-version budget and the body-fit guard are built on. The
+ * declaration (`imageRequestTarget`) and the request itself (`resolveRequestImages`) are asserted against each other on purpose: deriving the target from one ceiling and
+ * validating the returned version against another discards a correct 2000 px version as if the store had ignored the request.
  */
 import { describe, expect, it } from 'vitest'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -58,7 +50,7 @@ function originalTarget(width: number | undefined, height: number | undefined, b
 
 describe('kimi-code image request target', () => {
   it('asks for a 2000 px long edge instead of the shared 1024 px', () => {
-    // 2048x1024 used to come back as 1024x512: the exact case this change is for.
+
     expect(targetOf(ref({ width: 2048, height: 1024 }))).toEqual(expectedTarget(2048, 1024))
     expect(targetOf(ref({ width: 2048, height: 1024 }))!.width).toBe(CLI_EDGE)
   })
@@ -71,7 +63,7 @@ describe('kimi-code image request target', () => {
   })
 
   it('no longer scales an image whose long edge is between 1025 and 2000', () => {
-    // The band the old shared ceiling reshaped and the official one does not.
+
     for (const [width, height] of [[1440, 1000], [1920, 1080], [2000, 1500], [1500, 2000]]) {
       expect(targetOf(ref({ width, height, bytes: 420_000 }))).toEqual(originalTarget(width, height, 420_000))
     }
@@ -196,7 +188,7 @@ describe('kimi-code wire path uses the same 2000 px edge', () => {
 
   it('keeps a version that is exactly at this route ceiling', async () => {
     // Validating the returned version against the shared 1024 constant is what
-    // used to turn this correct 2000 px version into an unavailable image.
+
     const attachments = store(oversized)
     const resolved = await resolveRequestImages(
       generateOptions(imageMessage(oversized)),

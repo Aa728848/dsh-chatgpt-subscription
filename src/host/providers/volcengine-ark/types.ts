@@ -1,4 +1,3 @@
-/** Host-only constants for the Volcengine Ark line. */
 import { VOLCENGINE_ARK_PROVIDER_ID, VOLCENGINE_ARK_PROVIDER_NAME, type ArkPlanId } from '../../../shared/volcengine-ark-contracts.ts'
 
 export const PROVIDER_ID = VOLCENGINE_ARK_PROVIDER_ID

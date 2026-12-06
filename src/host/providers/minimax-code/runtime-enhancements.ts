@@ -1,7 +1,3 @@
-/**
- * MiniMax Code 会话的运行时增强：参数修复、PTC 直调提醒、工具级失控守卫。
- * @module dsh-chatgpt-subscription/host/minimax-code/runtime-enhancements
- */
 
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -89,18 +85,8 @@ interface AgentLike {
 }
 
 /**
- * 读一次工具调用所属的线路。
- *
- * provider 的四个来源按可靠性排序：**请求头快照**（唯一反映「已经真的路由到
- * 哪个 provider」的那一份）→ **模型选择面**（首步还没有请求头时唯一还能说出
- * 这一场走哪条线路的地方）→ **agent 选项**（还没发出请求时唯一的意图）→
- * **agent 自身的 provider 字段**（最后的兜底）。
- *
- * 每一处读取都独立 try/catch：任何一处抛错都只是「这一处读不到」，不改变
- * 其余来源的行为，也不让整次读取失败。
- *
- * @param agent - 事件里的调用方 agent。
- * @returns 线路信息；读不到的字段省略。
+ * 读取工具调用所属线路，按可靠性依次尝试请求头快照、模型选择面、agent 选项和 agent provider；
+ * 任一来源抛错都不影响其他来源。
  */
 export function minimaxSessionRouteOf(agent: unknown): MinimaxSessionRoute {
   const record = isRecord(agent) ? (agent as unknown as AgentLike) : undefined
@@ -149,10 +135,7 @@ export function isMinimaxSession(agent: unknown): boolean {
 }
 
 /**
- * 判断一次工具调用是否应启用 MiniMax 无损参数强转修复。
- *
- * 覆盖 `minimax-code` 整条线路，以及任意聚合线路（如 `command-code`、`workbuddy`）
- * 上正在运行 MiniMax M2.5/M2.7/M3/M3.1 模型的会话。
+ * 判断是否对这次工具调用启用 MiniMax 无损参数修复：整条 minimax-code 线路，或聚合线路上的 MiniMax 模型。
  */
 export function isMinimaxArgumentRepairSession(agent: unknown): boolean {
   const route = minimaxSessionRouteOf(agent)
@@ -164,10 +147,7 @@ export function isMinimaxArgumentRepairSession(agent: unknown): boolean {
 const NUMERIC_STRING = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u
 
 /**
- * 顶层已知的数字字段（没有 schema 时按字段名强转）。
- *
- * 这些是本宿主工具面里**本来就该是数字**的字段：模型把它们写成字符串时，
- * schema 校验会直接失败，而它们强转回来是**无损**的。
+ * 无 schema 时按字段名强转的顶层数字字段：模型写成字符串时校验会失败，转回无损。
  */
 export const NUMERIC_TOOL_FIELDS: readonly string[] = Object.freeze([
   'offset',
@@ -184,10 +164,7 @@ export const NUMERIC_TOOL_FIELDS: readonly string[] = Object.freeze([
 ])
 
 /**
- * 顶层已知的布尔字段（没有 schema 时按字段名强转）。
- *
- * 只有字面 `"true"` / `"false"` 才转：别的写法（`"1"`、`"yes"`）在布尔
- * 字段上是**有歧义**的，转过去等于替模型猜了一个开关的状态。
+ * 无 schema 时按字段名强转的顶层布尔字段；只接受 `"true"` / `"false"`，避免猜测。
  */
 export const BOOLEAN_TOOL_FIELDS: readonly string[] = Object.freeze([
   'replace_all',
@@ -206,20 +183,7 @@ export interface MinimaxArgumentRepair {
 }
 
 /**
- * 按 schema 强转一个值，并把强转过程记进 `fixes`。
- *
- * 只认三种形状：
- *
- * - `type: 'array'`：值是单键对象 `{ item: X }` 时拆包（官方 Pi 的
- *   `item_wrapper` 形状），然后按 `items` 递归每个元素；
- * - `type: 'number' | 'integer'`：值是**无损**数字字符串时转成数字
- *   （`integer` 还要求转出来确实是整数，`"2.5"` 不转）；
- * - `type: 'boolean'`：值是 `"true"` / `"false"` 时转成布尔。
- *
- * @param value - 当前值。
- * @param schema - 这一层的 JSON Schema。
- * @param fixes - 修复项累加器。
- * @returns 强转后的值。
+ * 按 schema 做无损强转并记录修复项：拆 `{ item: X }`、数字字符串转数字、布尔字符串转布尔。
  */
 function coerceBySchema(value: unknown, schema: unknown, fixes: string[]): unknown {
   if (!isRecord(schema)) return value
@@ -291,11 +255,7 @@ function coerceBySchema(value: unknown, schema: unknown, fixes: string[]): unkno
 }
 
 /**
- * 没有 schema 时按字段名做的顶层强转。
- *
- * 只动**顶层**的已知字段：嵌套结构没有 schema 就没有依据，猜不得。
- * @param args - 参数副本。
- * @param fixes - 修复项累加器。
+ * 无 schema 时只按字段名强转顶层已知字段；嵌套结构没有依据，不做猜测。
  */
 function coerceByKnownFields(args: Record<string, unknown>, fixes: string[]): void {
   for (const field of NUMERIC_TOOL_FIELDS) {
@@ -319,24 +279,8 @@ function coerceByKnownFields(args: Record<string, unknown>, fixes: string[]): vo
 }
 
 /**
- * 修复一次工具调用的参数。
- *
- * 三步，顺序固定：
- *
- * 1. **`edits` 字符串解析**（官方 `edit-prepare-arguments.ts`）：`edits` 是
- *    JSON 字符串时解析回数组。解析失败就**原样留着**，让 schema 校验照常报错
- *    ——在这里猜一个数组比不猜更糟。
- * 2. **按 schema 强转**（官方 `direct-call-arguments.ts` / `input-validation.ts`）：
- *    `item_wrapper` 拆包、数字字符串转数字、布尔字符串转布尔，并递归进
- *    `properties` 与 `items`。
- * 3. **按字段名强转**：**没有传 schema** 时才做，因为那时唯一的依据就是字段名。
- *
- * 入参**不被修改**：返回值是一份新对象。
- *
- * @param toolName - 工具名（只用于日志与将来按工具定制规则）。
- * @param args - 原始参数。
- * @param schema - 该工具的 JSON Schema（参数面），可选。
- * @returns 修复后的参数与修复项列表。
+ * 固定顺序修复工具参数：先解析 `edits` JSON 字符串，再按 schema 强转，最后在无 schema 时按字段名强转。
+ * 解析失败保持原样；入参不被修改。
  */
 export function repairMinimaxToolArguments(
   toolName: string,
@@ -384,10 +328,7 @@ function tryParseJson(text: string): unknown {
 }
 
 /**
- * 直接调用需要提醒的工具名。
- *
- * 这些是**原生**工具：在 PTC 模式里模型只能直接调 `run_code`，原生工具要
- * 从 `run_code` 程序里调。
+ * PTC 模式下需要提醒改用 `run_code` 的原生工具名。
  */
 export const DIRECT_CALL_REMINDER_TOOLS: readonly string[] = Object.freeze([
   'read',
@@ -427,18 +368,7 @@ function directCallExampleOf(toolName: string): string {
 }
 
 /**
- * 渲染 PTC 直调提醒。
- *
- * 文案与官方 `direct-call-reminder.ts` 同形：
- *
- * ```text
- * <system-reminder>
- * Do not call read directly in this turn. Call it inside run_code: await tools.read({ file_path: "README.md" }). Put your next tool calls in one run_code program.
- * </system-reminder>
- * ```
- *
- * @param toolNames - 被直接调用的工具名。
- * @returns 提醒正文。
+ * 渲染 PTC 直调提醒，文案与官方 direct-call-reminder 同形。
  */
 export function renderDirectCallReminder(toolNames: readonly string[]): string {
   const names = [...new Set(toolNames.filter(name => name !== ''))]
@@ -487,10 +417,7 @@ export {
 }
 
 /**
- * 造一台 MiniMax Code 会话的工具级失控守卫（实现已下沉至共享内核 `tool-runaway.ts`）。
- *
- * @param options - 守卫选项。
- * @returns 守卫。
+ * 为 MiniMax Code 会话创建工具级失控守卫（实现位于共享 `tool-runaway.ts`）。
  */
 export function createMinimaxRunawayGuard(
   options: MinimaxRunawayGuardOptions = {},
@@ -538,22 +465,8 @@ function toolsServiceOf(ctx: MinimaxRuntimeEnhancementsContext): ToolsLike | und
 }
 
 /**
- * 判断一个会话是不是处于 PTC 模式（模型只能直接调 `run_code`）。
- *
- * 三个来源，按可靠性排序：
- *
- * 1. **注册表自己的判定面**（结构探测 `modeFor`）：这是宿主真正用来决定
- *    「这个作用域是 native 还是 ptc」的那一个函数，读到的就是事实。
- * 2. **保留通道的可见性**（公开 API `get('run_code', scope)`）：`run_code` 这条
- *    传输通道只对 PTC 作用域可见，所以「能不能查到它」就是同一个问题的公开问法。
- * 3. **agent 自己声明的呈现模式**：宿主选项里直接写了 `ptc` 时的兜底。
- *
- * 读不出来时**当作不是 PTC**：提醒是加法，不是减法，宁可少提醒也不要在
- * native 会话里催模型去用 `run_code`。
- *
- * @param agent - 调用方 agent。
- * @param tools - 工具注册面。
- * @returns 处于 PTC 模式时为 true。
+ * 判断会话是否处于 PTC：优先注册表 `modeFor`，其次 `run_code` 可见性，最后 agent 声明。
+ * 读不出来按非 PTC 处理。
  */
 export function isPtcSessionOf(agent: unknown, tools: unknown): boolean {
   const mode = declaredModeOf(tools, agent)
@@ -563,10 +476,7 @@ export function isPtcSessionOf(agent: unknown, tools: unknown): boolean {
 }
 
 /**
- * 读注册表自己的呈现模式判定面。
- * @param tools - 工具注册面。
- * @param agent - 调用方 agent。
- * @returns true/false 表示读到了；undefined 表示这一代宿主没有这条接缝。
+ * 读注册表的呈现模式判定；undefined 表示该宿主没有这条接缝。
  */
 function declaredModeOf(tools: unknown, agent: unknown): boolean | undefined {
   const record = isRecord(tools) ? (tools as { modeFor?: (scope: unknown) => unknown }) : undefined
@@ -583,10 +493,7 @@ function declaredModeOf(tools: unknown, agent: unknown): boolean | undefined {
 }
 
 /**
- * 看 `run_code` 这条保留通道对这个作用域是否可见。
- * @param tools - 工具注册面。
- * @param agent - 调用方 agent。
- * @returns true/false 表示读到了；undefined 表示这一代宿主没有这条接缝。
+ * `run_code` 对当前作用域是否可见；undefined 表示该宿主没有这条接缝。
  */
 function runCodeTransportVisible(tools: unknown, agent: unknown): boolean | undefined {
   const record = isRecord(tools) ? (tools as { get?: (name: string, scope?: unknown) => unknown }) : undefined
@@ -625,14 +532,7 @@ function declaredPresentationOf(agent: unknown): 'ptc' | 'native' | undefined {
 }
 
 /**
- * 判断一次工具执行是不是「模型直接调了原生工具」。
- *
- * 直接调用的判据是**没有父调用**：嵌套调用（`run_code` 程序里的子调用）带
- * 父标记，直接调用不带。DSH 用 `parent` 这枚不透明令牌，官方 minimax-code
- * 用 `parentToolCallId`，两个都认。
- *
- * @param exec - 工具执行。
- * @returns 直接调用时为 true。
+ * 直接调用的判据是没有父调用；同时识别 DSH `parent` 和官方 `parentToolCallId`。
  */
 export function isDirectToolCall(exec: unknown): boolean {
   const record = isRecord(exec) ? exec : undefined
@@ -655,10 +555,7 @@ export function directCallToolNameOf(exec: unknown): string | undefined {
 }
 
 /**
- * 把一条 post-execute 决策接上附加上下文，保住它原有的形状。
- * @param decision - `next()` 交回来的决策。
- * @param contexts - 要追加的上下文。
- * @returns 追加后的决策。
+ * 把附加上下文接到 post-execute 决策上，并保持其原有形状。
  */
 function withAdditionalContexts(decision: PostToolDecision, contexts: UserMessage[]): PostToolDecision {
   const additionalContexts = [...decision.additionalContexts ?? [], ...contexts]
@@ -707,11 +604,7 @@ function createRunawayReminder(reminder: MinimaxRunawayReminder): UserMessage {
 }
 
 /**
- * 找一次工具调用的参数 schema。
- * @param tools - 工具注册面。
- * @param name - 工具名。
- * @param agent - 调用方 agent。
- * @returns JSON Schema；找不到时为 undefined。
+ * 读取一次工具调用的参数 schema，找不到时为 undefined。
  */
 function schemaOf(tools: ToolsLike | undefined, name: string, agent: unknown): unknown {
   const get = tools?.get
@@ -726,14 +619,7 @@ function schemaOf(tools: ToolsLike | undefined, name: string, agent: unknown): u
 }
 
 /**
- * 就地把一次执行的参数改成修复后的形状。
- *
- * **尽力而为**：新一代宿主把执行参数**冻结**了（`deepFreeze`），写回会抛，
- * 于是这次修复在那一代上落不了地 —— 但函数本身不抛，调用方也拿不到错误。
- * 老一代宿主不冻结参数时，写回是真正生效的。
- *
- * @param execution - 工具执行。
- * @param tools - 工具注册面。
+ * 尽力把修复后的参数写回执行；新宿主会冻结执行参数，写回失败时保持静默。
  */
 function repairExecutionArguments(execution: unknown, tools: ToolsLike | undefined): void {
   const record = isRecord(execution) ? execution : undefined
@@ -758,11 +644,7 @@ function repairExecutionArguments(execution: unknown, tools: ToolsLike | undefin
 }
 
 /**
- * 装上 MiniMax Code 的运行时增强。
- *
- * @param ctx - 宿主插件上下文。
- * @param options - 增强选项。
- * @returns 卸载函数。
+ * 安装 MiniMax Code 运行时增强，返回卸载函数。
  */
 export function installMinimaxRuntimeEnhancements(
   ctx: MinimaxRuntimeEnhancementsContext,

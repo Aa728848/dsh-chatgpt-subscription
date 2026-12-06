@@ -12,29 +12,24 @@ import {
 } from '../../src/host/runtime/guards/dispatch-execution-guard.ts'
 import { Config } from '../../src/index.ts'
 
-/** 一次守卫执行（只带守卫要读的三样东西）。 */
 interface Exec {
   name: string
   arguments?: unknown
   agent?: unknown
 }
 
-/** 一个子代理：持久会话血缘写着 origin=subagent。 */
 function subagentAgent(id = 'child-1'): Record<string, unknown> {
   return { id, session: { header: { id, origin: 'subagent' } } }
 }
 
-/** 一个主控 agent：会话血缘里没有 origin。 */
 function rootAgent(id = 'root-1'): Record<string, unknown> {
   return { id, session: { header: { id } } }
 }
 
-/** 一个只带 id 的裸 agent（没有 session）。 */
 function bareAgent(id = 'bare-1'): Record<string, unknown> {
   return { id }
 }
 
-/** 造一台记录守卫调用的宿主上下文。 */
 function host(options: {
   agents?: unknown
   subagents?: unknown
@@ -368,7 +363,6 @@ describe('调度执行守卫：volatile 开关与零缓存漂移', () => {
     expect(guard()({ name: 'ask_user_question', arguments: {}, agent })).toContain('DELEGATED_CALLER')
     enabled = false
     expect(guard()({ name: 'ask_user_question', arguments: {}, agent })).toBeUndefined()
-    // 工具声明面一个字节都没动过：definitions 与 register 都没被调用。
     expect(definitionsCalls()).toBe(0)
     expect(registerCalls()).toBe(0)
   })
@@ -408,7 +402,6 @@ describe('调度执行守卫：volatile 开关与零缓存漂移', () => {
   })
 })
 
-/** 一道结构规整的候选方案题。 */
 function canonicalArgs(): Record<string, unknown> {
   return {
     questions: [
@@ -425,14 +418,6 @@ function canonicalArgs(): Record<string, unknown> {
   }
 }
 
-/**
- * 生产里真实出现过的畸形载荷（会话 session-ab0f77e6 的 seq 350 / 355）。
- *
- * 三个问题问的是**同一件事**，选项字段全摊在问题对象上，还带着被截断的键名
- * `"options [{"` 与全角冒号键名 `"options："`；`id` 分别是 `":"` 与空串。
- *
- * @returns 那份载荷的结构副本。
- */
 function productionMalformedArgs(): Record<string, unknown> {
   const question = '#2021 推荐重绘左右跑动帧……你希望采用哪种方案？'
   return {
@@ -512,7 +497,6 @@ describe('validateAskUserQuestionArgs：主控提问载荷的结构校验', () =
     const reason = validateAskUserQuestionArgs(productionMalformedArgs())
     expect(reason).toBeDefined()
     expect(reason).toContain('INVALID_USER_QUESTION')
-    // 摊平的选项字段要点名：错位键名是模型改对它的唯一线索。
     expect(reason).toContain('collapsed into the question object')
     expect(reason).toContain('"options": [{"label"')
   })
@@ -585,7 +569,6 @@ describe('validateAskUserQuestionArgs：主控提问载荷的结构校验', () =
 
   it('同一批里问题正文重复（含空白差异）被拒，并指向 options', () => {
     const text = '#2021 推荐重绘左右跑动帧……你希望采用哪种方案？'
-    // 只换了空白（换行 / 尾部空格），归一化后仍是同一道题。
     const variant = '#2021\n推荐重绘左右跑动帧……你希望采用哪种方案？  '
     const reason = validateAskUserQuestionArgs({
       questions: [

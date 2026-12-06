@@ -1,21 +1,5 @@
-/**
- * 参考媒体的**输入区**：浏览、拖拽、粘贴三个入口共用一个落脚点。
- *
- * ## 为什么是一个自建组件而不是三个输入框
- *
- * 参数面板里四类参考媒体（首帧、末帧、参考图/视频/音频）此前是四排纯文本框，
- * 用户要自己去资源管理器里复制路径。现在每一类都变成一块「媒体块」：一条条已收下
- * 的路径显示成可移除的标签，右上角是「浏览…」，整块可以拖入文件，也可以直接
- * 粘贴路径或链接。
- *
- * ## 「浏览」为什么用 `<input type="file">`
- *
- * 桌面端没有向网页暴露「选文件」的原生对话框 IPC（只有目录选择器）。而浏览器
- * 自带的 `<input type="file">` 在桌面端同样能拿到文件对象——本机路径由宿主桥
- * `__DSH_HOST_PATHS__.pathFor` 还原。网页端拿不到路径时如实提示，而不是让用户
- * 以为已经加上了。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/minimax-code/video-media-dropzone
+/** One media block combines browse, drag/drop and paste for reference media instead of making users copy paths by hand.
+ * Browser file inputs expose no local path on the web, so the host path bridge is used when available and missing paths are reported rather than invented.
  */
 
 import { useCallback, useRef, useState } from 'react'
@@ -60,11 +44,7 @@ export interface MediaDropZoneProps {
   readonly listWorkspace?: WorkspaceLister | undefined
 }
 
-/**
- * 一块媒体输入：已收下的条目 + 浏览按钮 + 拖拽与粘贴。
- *
- * @param props - 标题、当前路径、变更回调、接受的类型。
- * @returns 媒体块。
+/** 一块媒体输入：已收下的条目 + 浏览按钮 + 拖拽与粘贴。
  */
 export function MediaDropZone({
   label, paths, onChange, accept, id, t, hint, multiple = true, listWorkspace,
@@ -87,11 +67,8 @@ export function MediaDropZone({
     else if (intake.paths.length > 0) setNotice(null)
   }, [onChange, paths, t])
 
-  /**
-   * 输入变化时刷新 `@` 候选。
-   *
-   * 规则只有一条：**光标所在的这一行**以 `@` 开头才算引用；`@` 后面到行尾就是
-   * 目录片段。没有 lister（宿主没装 remote）时直接清空候选——输入框本身照常可用。
+  /** 输入变化时刷新 `@` 候选。 规则只有一条：**光标所在的这一行**以 `@` 开头才算引用；`@` 后面到行尾就是 目录片段。没有 lister（宿主没装
+   * remote）时直接清空候选——输入框本身照常可用。
    */
   const refreshSuggestions = useCallback((value: string) => {
     const at = value.lastIndexOf('@')
@@ -248,7 +225,7 @@ export function MediaDropZone({
               setSuggestions([])
             }}
             onBlur={() => {
-              // 候选项用 mousedown 抢在 blur 之前落地，这里稍等一拍再收。
+              // 候选项用 mousedown 抢在 blur 前落地，这里稍等一拍再收。
               window.setTimeout(() => { setSuggestions([]) }, 120)
             }}
             onKeyDown={(event) => {

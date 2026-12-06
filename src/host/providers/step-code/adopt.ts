@@ -1,9 +1,6 @@
-/**
- * adopt：只读导入本机已登录的 stepcode 客户端登录态。
- */
 
-// 绝不要把这一行放宽成 fs 命名空间对象，也不要用 star-import 引入 node:fs/promises：
-// 「按名导入」正是上面「永不写入」那条规则可被一眼看出的形式。
+/** 只读导入本机客户端登录态；仅在用户显式 opt in 后调用，永不写入。 */
+
 import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -27,33 +24,21 @@ import {
 } from './types.ts'
 import { stepCodeCredentialFromLogin, type StepCodeStoredCredential } from './oauth.ts'
 
-// ---------------------------------------------------------------------------
-// 路径（逐字 step/environment.ts 与 step/auth.ts）
-// ---------------------------------------------------------------------------
-
-/** stepcode 客户端改名前用的配置目录（逐字 LEGACY_RENAMED_CONFIG_DIR，environment.ts:9）。 */
 export const LEGACY_RENAMED_CONFIG_DIR = '.step-harness'
 
 /**
- * 显式指定 auth.json 路径的环境变量（逐字 `getStepAuthPath`，auth.ts:18-20）。
- *
  * 有了它，本模块（以及测试）不必碰开发者的真实 profile 就能被驱动；
  * 它也是官方自己给「嵌入式宿主」留的口子。
  */
 export const STEPCODE_AUTH_PATH_ENV = 'STEPCODE_AUTH_PATH'
 
-/** 显式指定旧登录态路径的环境变量（逐字 getLegacyStepAuthPaths，auth.ts:29-32）。 */
 export const STEPCODE_LEGACY_AUTH_PATH_ENV = 'STEPCODE_LEGACY_AUTH_PATH'
 
-/** 配置目录名的环境覆盖（逐字 resolveStepConfigDir，environment.ts:30-32）。 */
 export const STEPCODE_CONFIG_DIR_ENV = 'STEPCODE_CONFIG_DIR'
 
-/** agent 目录名的环境覆盖（逐字 resolveStepConfigRoot，environment.ts:48-57）。 */
 export const STEP_CODING_AGENT_DIR_ENV = 'STEP_CODING_AGENT_DIR'
 
 /**
- * stepcode 客户端的家目录（逐字 resolveStepHomeDir，environment.ts:25-27）。
- *
  * 读的是 HOME / USERPROFILE 再退到 os.homedir()——与官方同一口径，所以 Windows 上
  * 拿到的是 %USERPROFILE%、POSIX 上是 ~。
  */
@@ -62,12 +47,6 @@ export function stepCodeHomeDir(env: NodeJS.ProcessEnv = process.env): string {
   return home === '' ? os.homedir() : home
 }
 
-/**
- * stepcode 配置根目录（auth.json 与它同级放着，逐字 resolveStepConfigRoot）。
- *
- * 环境覆盖优先：官方把 `STEP_CODING_AGENT_DIR` 解析成绝对路径再取父目录，
- * 因为「textual 的 ..」会落到进程工作目录旁边。本文件照抄那个顺序。
- */
 export function stepCodeConfigRoot(env: NodeJS.ProcessEnv = process.env): string {
   const override = (env[STEP_CODING_AGENT_DIR_ENV] ?? '').trim()
   if (override !== '') {
@@ -82,14 +61,6 @@ export function stepCodeConfigRoot(env: NodeJS.ProcessEnv = process.env): string
 
 /**
  * adopt 会读的每一个路径，按优先级排列。
- *
- * 顺序逐字照抄官方 `getLegacyStepAuthPaths`（auth.ts:29-44）给的理由：canonical root
- * 那个文件排在最前，因为它是「需要就地归一化的旧形状」；剩下的覆盖上一个版本写下的文件。
- *
- * 前三条来自 `types.ts` 的 STEPCODE_ADOPT_PATHS（相对配置根目录的片段）；后两条是
- * 改名前的 `.step-harness` 根，官方仍在扫，本插件也扫——多看一个只读文件没有代价。
- *
- * 纯函数、不碰文件系统：只为渲染卡片调它也是安全的，优先级因此可以脱离磁盘被测试。
  */
 export function stepCodeAdoptPaths(env: NodeJS.ProcessEnv = process.env): readonly string[] {
   const explicitLegacy = (env[STEPCODE_LEGACY_AUTH_PATH_ENV] ?? '').trim()
@@ -117,25 +88,17 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 /**
- * 客户端模板文件里的占位符（逐字 auth.ts:203,220）。
- *
  * 它是一个**看起来像凭据**的字符串：不排除它，`{ "apiKey": "<your_api_key>" }`
  * 会被当成一次成功的 adopt，然后把一个 401 发到上游。
  */
 export const STEPCODE_PLACEHOLDER_KEY = '<your_api_key>'
 
-/** uid 的收窄：长度 <= UID_MAX_LENGTH 且 /^[\w.@:-]+$/，不合格整个丢弃。 */
 function readBoundedUid(value: unknown): string | undefined {
   const text = nonEmptyString(value)
   if (text === undefined) return undefined
   return text.length > UID_MAX_LENGTH || !UID_PATTERN.test(text) ? undefined : text
 }
 
-// ---------------------------------------------------------------------------
-// 两代形状
-// ---------------------------------------------------------------------------
-
-/** adopt 成功时带走的凭据：凭据 + 它是从哪儿、哪个文件捡来的。 */
 export interface StepCodeAdoptedCredential {
   /**
    * 池里的判别式，恒为 true。
@@ -144,15 +107,11 @@ export interface StepCodeAdoptedCredential {
    * 语义与本插件自己登出来的账号不同（后者只删本插件自己的文件）。
    */
   readonly adopted: true
-  /** 来源标识，供卡片与池记录。 */
   readonly source: typeof STEPCODE_ADOPT_SOURCE
-  /** 读到的确切路径，卡片可以把它显示给用户。 */
   readonly sourcePath: string
-  /** 本线路的凭据形态（oauth + 静态哨兵 + MAX_SAFE_INTEGER）。 */
   readonly credentials: StepCodeStoredCredential
 }
 
-/** adopt 快照的来源标识。 */
 export const STEPCODE_ADOPT_SOURCE = 'stepcode-client'
 
 /** adopt 失败原因，直接取自冻结契约的 StepCodeAdoptResultDto['reason']，不另立一套。 */
@@ -183,14 +142,10 @@ export type StepCodeAdoptParse =
   | { readonly ok: true; readonly adopted: StepCodeAdoptedCredential }
   | { readonly ok: false; readonly reason: StepCodeAdoptReason }
 
-/** pi 形状里本线路的条目键（逐字 auth.ts:211 的 `record[STEP_PROVIDER_ID]`）。 */
 const PI_CREDENTIAL_KEY = 'step'
 
 /**
  * 认出一个 api_key：非空、且不是模板占位符。
- *
- * 官方两处都判了 `<your_api_key>`（auth.ts:203,220），本插件照抄：不判它就会把一份
- * 没登录过的客户端文件当成有效登录态。
  */
 function readApiKey(value: unknown): string | undefined {
   const text = nonEmptyString(value)
@@ -200,19 +155,7 @@ function readApiKey(value: unknown): string | undefined {
 
 /**
  * 把一份已读入的登录态文档解析成本线路的 adopt 结果。
- *
  * 纯函数、导出：两代形状的规则可以脱离文件系统被测试（测试用夹具驱动它）。
- *
- * 顺序照抄官方 `readLegacyStepCredential`（auth.ts:193-235）：
- *
- * 1. 顶层 `{ apiKey, profile?, uid? }`（StepCode 自己写的老文件）；
- * 2. `{ step: { type:'oauth', access|refresh|expires|profile|uid } }`（pi 形状；
- *    官方在那里也认 `key`，auth.ts:214-220）；
- * 3. 都不匹配时：有别的 provider 条目 → `not-a-stepcode-login`（契约给的那个例子），
- *    否则 → `invalid-credentials`。
- *
- * 认出形状但**没有 profile** 时是 `unsupported-shape`：见模块头的规则 4。
- * uid 不合格只丢弃 uid，不丢掉整份登录态（uid 只影响账号显示与去重）。
  */
 export function parseAdoptedStepCodeCredential(value: unknown, sourcePath: string): StepCodeAdoptParse {
   if (!isRecord(value)) return { ok: false, reason: 'invalid-credentials' }
@@ -235,7 +178,6 @@ export function parseAdoptedStepCodeCredential(value: unknown, sourcePath: strin
 
   const stored = value[PI_CREDENTIAL_KEY]
   if (isRecord(stored)) {
-    // pi 形状：access 优先，key 是官方也认的另一种写法（auth.ts:214-220）。
     const apiKey = readApiKey(stored.access) ?? readApiKey(stored.key)
     if (apiKey === undefined) return { ok: false, reason: 'invalid-credentials' }
     const profile = normalizeProfile(stored.profile)
@@ -252,17 +194,11 @@ export function parseAdoptedStepCodeCredential(value: unknown, sourcePath: strin
     }
   }
 
-  // 一份 pi auth.json 可以装着好几个 provider 的条目；里面有别的条目而没有 step，
-  // 说明「这个文件在，但它不是一份 Step 登录态」——与「读不懂」是两种下一步。
+  // 一份 pi auth.json 可以装着好几个 provider 的条目；里面有别的条目而没有 step。
   const hasOtherProvider = Object.values(value).some((entry) => isRecord(entry))
   return { ok: false, reason: hasOtherProvider ? 'not-a-stepcode-login' : 'invalid-credentials' }
 }
 
-// ---------------------------------------------------------------------------
-// 读取
-// ---------------------------------------------------------------------------
-
-/** 一个路径上是否存在普通文件（stat，不是 lstat：符号链接是合法布局）。 */
 async function existsAsFile(candidate: string): Promise<boolean> {
   try {
     return (await stat(candidate)).isFile()
@@ -276,8 +212,6 @@ async function existsAsFile(candidate: string): Promise<boolean> {
  *
  * 启动路径安全：它**从不**打开候选文件去读，所以没 opt in 的用户，令牌内容根本没被碰过——
  * 既不被它读，也不被渲染卡片的路由读。只 stat，透露的是存在与时间戳，没有别的。
- *
- * 刻意**不**在这里回答「有效 / 过期 / 是不是 JSON」：那需要它存在的目的就是避免的那次读。
  */
 export async function stepCodeAdoptPresence(
   paths: readonly string[] = stepCodeAdoptPaths(),
@@ -295,15 +229,11 @@ export async function stepCodeAdoptPresence(
  * 契约里的一切都是公开信息）。
  */
 export interface StepCodeAdoptOutcome {
-  /** 卡片渲染用；不含任何凭据。 */
   readonly result: StepCodeAdoptResultDto
-  /** 成功时才有：带来源标记的凭据，交给号池或凭据存储落盘。 */
   readonly adopted?: StepCodeAdoptedCredential
-  /** 实际读到的文件（设置卡片要把它显示出来）。 */
   readonly sourcePath?: string
 }
 
-/** 没找到文件时的结论：attempted 为 false——我们根本没有尝试读任何东西。 */
 function absence(paths: readonly string[]): StepCodeAdoptOutcome {
   return {
     result: { attempted: false, adopted: false, reason: 'no-credentials-file' },
@@ -312,7 +242,6 @@ function absence(paths: readonly string[]): StepCodeAdoptOutcome {
 }
 
 export interface StepCodeAdoptOptions {
-  /** 候选路径；缺省 stepCodeAdoptPaths()（测试注入夹具路径）。 */
   paths?: readonly string[]
   /** 环境变量读取处；缺省 process.env，且**调用时**读取。 */
   env?: NodeJS.ProcessEnv
@@ -321,14 +250,7 @@ export interface StepCodeAdoptOptions {
 /**
  * 只读导入本机 stepcode 登录态；第一个可用候选获胜。
  *
- * **只在用户显式 opt in 之后调用**（见模块头规则 2）。
- *
- * 永不抛出、永不拒绝：文件不存在、读不了、不是 JSON、形状不认识、解不出 profile——
- * 全部是一个带 reason 的值。设置路由不能因为用户文件正在被写就整个失败。
- *
- * 两个候选路径的失败被区分开：一个文件读不出来（invalid-credentials）会继续看下一个，
- * 而**全部**候选都失败时，返回的是第一个真实失败的原因——「有文件但读不出来」
- * 与「根本没有文件」给用户的下一步不同。
+ * **只在用户显式 opt in 之后调用**。
  */
 export async function adoptStepCodeSignIn(
   options: StepCodeAdoptOptions = {},

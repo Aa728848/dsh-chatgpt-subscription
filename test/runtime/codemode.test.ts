@@ -1,15 +1,4 @@
 // @vitest-environment node
-/**
- * Code Mode 的规则、遮蔽与传输契约。
- *
- * 这里的重点不是覆盖面，而是三条**不能退化**的契约：
- *
- * 1. 说明段逐字节恒定（kimi-code / minimax-code 的前缀缓存靠它）；
- * 2. 归属判定只在能确认时遮蔽（读不到归属绝不能误遮蔽）；
- * 3. 程序内子调用放行、模型直呼被拒。
- *
- * @module test/codemode
- */
 
 import { describe, expect, it } from 'vitest'
 
@@ -48,7 +37,6 @@ describe('Code Mode 说明段', () => {
     const first = buildCodemodeSectionText(input)
     const second = buildCodemodeSectionText(input)
     expect(second).toBe(first)
-    // MCP 挂载 / 卸载不会出现在这段正文里：没有计数，也没有 namespace 清单。
     expect(first).not.toMatch(/\\d+ tool/)
     expect(first).not.toContain('mcp__')
     expect(first).toContain(rules.options.runToolName)
@@ -67,8 +55,8 @@ describe('Code Mode 说明段', () => {
   it('示例读 glob 结果的 paths 字段，而不是把整个信封当数组', () => {
     const rules = createRules({})
     const base = { runToolName: rules.options.runToolName, metaTools: rules.options.metaTools }
-    // 回归：typed tool output 之后 `glob` 回 `{ root, paths }`。示例若写 `files.map(...)`，
-    // 照抄的程序会以 `files.map is not a function` 整段失败（曾让每次新会话的启动探测崩掉）。
+    // `glob` returns `{ root, paths }`; treating the envelope as an array fails with
+    // `files.map is not a function`, so the example must destructure `paths`.
     const js = buildCodemodeSectionText({ ...base, programFormat: 'function-body' })
     expect(js).toContain('const { paths } = await tools.glob')
     expect(js).not.toContain('files.map')
@@ -81,9 +69,8 @@ describe('Code Mode 说明段', () => {
   it('示例读 read 结果的 lines[].text，而不是把信封当字符串', () => {
     const rules = createRules({})
     const base = { runToolName: rules.options.runToolName, metaTools: rules.options.metaTools }
-    // 回归：`tools.read` 回 `{ path, offset, lines: [{ number, text }], totalLines }`。
-    // 照抄 `r.includes(...)` / `r.split(...)` / `r.splitlines()` 的程序 100% 抛
-    // `includes is not a function`，所以示例与说明段都不许出现这些写法。
+    // `tools.read` returns `{ path, offset, lines: [{ number, text }], totalLines }`.
+    // Calling string methods on that envelope throws, so examples must use `lines[].text`.
     const js = buildCodemodeSectionText({ ...base, programFormat: 'function-body' })
     expect(js).toContain('const pages = await Promise.all(paths.map((p) => tools.read({ file_path: p })))')
     expect(js).toContain('return pages.flatMap((r) => r.lines.filter((l) => l.text.includes("TODO")).map((l) => l.text))')
@@ -101,12 +88,10 @@ describe('Code Mode 说明段', () => {
     const rules = createRules({})
     const input = { runToolName: rules.options.runToolName, metaTools: rules.options.metaTools, programFormat: 'function-body' }
     const text = buildCodemodeSectionText(input)
-    // 信封：模型最常搞错的就是把 read / grep 的结果当字符串或数组。
     expect(text).toContain('`glob` → `{ root, paths }`')
     expect(text).toContain('`grep` → `{ matches: [{ path, lineNumber, line }] }`')
     expect(text).toContain('`read` → `{ path, offset, lines: [{ number, text }], totalLines }`')
     expect(text).toContain('`bash` / `pwsh` → foreground `{ kind, cwd, exitCode, stdout: { text, truncated }, stderr: { text, truncated } }`')
-    // 发现工具：list / search / describe 的返回形状连同 output 字段一起点名。
     const [listTool, searchTool, describeTool] = rules.options.metaTools
     expect(text).toContain('`' + String(listTool) + '` answers `{ tools: [{ name, description, namespace }] }`')
     expect(text).toContain('`' + String(searchTool) + '` answers `{ tools: [{ name, namespace, description, parameters, output? }], fallback? }`')
@@ -247,7 +232,6 @@ describe('遮蔽规则', () => {
     expect(isMaskedName('progress_update', rules, view)).toBe(false)
     expect(isMaskedName('structured_output', rules, view)).toBe(false)
     expect(isMaskedName('win_bash', rules, view)).toBe(false)
-    // 发现工具仅在 code_run 程序内部调用，不在顶层列表额外占用固定前缀。
     expect(isMaskedName('code_tools_search', rules, view)).toBe(true)
     expect(isMaskedName('code_tools_list', rules, view)).toBe(true)
   })
@@ -299,7 +283,6 @@ describe('执行器', () => {
     { name: 'code_run', description: 'program', parameters: {} },
   ]
 
-  /** 一个只记录调用的委托执行器。 */
   function delegate() {
     const seen: string[][] = []
     return {
@@ -492,7 +475,6 @@ describe('程序传输', () => {
   const rules = createRules({})
   const catalog = [{ name: 'read', description: 'read a file', parameters: {} }]
 
-  /** 一个只在程序里跑一次 tools.read 的运行时。 */
   function runtime(calls: unknown[]) {
     return {
       language: 'typescript',
@@ -716,8 +698,6 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     const run = definition.execute as (args: unknown, exec: unknown) => Promise<unknown>
     const exec = { callId: 'outer', signal: new AbortController().signal }
     await expect(run({ code: '  ', description: 'x' }, exec)).rejects.toThrow(/invalid code/)
-    // description 现在可以兜底（summary → 简报标题 → 源码首行）：空串不再整段拒绝，
-    // 执行一路走到「没有运行时」这一步。
     await expect(run({ code: 'x', description: '' }, exec)).rejects.toThrow(/no PTC runtime/)
     await expect(run({ code: 'x', description: 'd', timeoutMs: -1 }, exec)).rejects.toThrow(/invalid timeoutMs/)
     await expect(run({ code: 'x', description: 'd' }, exec)).rejects.toThrow(/no PTC runtime/)
@@ -785,7 +765,6 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
     const exec = { callId: 'outer', signal: new AbortController().signal }
     // `program` 是认识的别名：不再报错，直接走到执行（这里只有「没有运行时」拦路）。
     await expect(run({ program: 'return 1', description: 'x' }, exec)).rejects.toThrow(/no PTC runtime/)
-    // 完全陌生的键才回显，让模型知道该改哪个字段。
     await expect(run({ scratch: 'return 1', description: 'x' }, exec)).rejects
       .toThrow(/invalid code: expected a non-empty string \(received keys: scratch, description; pass program source in "code"\)/)
   })
@@ -838,7 +817,6 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
       catalog: () => laneCatalog,
       stateOwner: () => ({}),
       releaseOwner: async () => undefined,
-      /** 提交阶段的第一步（内核的 `tools/ptc-dispatch-log` 瀑布）。 */
       shapeDispatchLog: async (dispatch: { name: string; content: readonly unknown[] }) => {
         committed.push(dispatch.name)
         return dispatch.content
@@ -1028,11 +1006,6 @@ it('程序内的清单快照与绑定一致：运行中改执行器级清单不�
   })
 })
 
-/**
- * 子调用回放：内核的 PTC 传输会为每条子调用写一对 `tool/ptc-dispatch-start` /
- * `tool/ptc-dispatch`，界面靠它把子调用画到父调用下面。本行的程序不走那条传输，
- * 所以要在这里把这一对补齐——而且必须补得**诚实**。
- */
 describe('子调用回放', () => {
   const rules = createRules({})
   const catalog = [
@@ -1040,7 +1013,6 @@ describe('子调用回放', () => {
     { name: 'edit', description: 'edit a file', parameters: {}, isConcurrencySafe: () => false },
   ]
 
-  /** 收集 append 的假会话。 */
   function fakeSession() {
     const events: { type: string; data: Record<string, unknown> }[] = []
     return {
@@ -1051,7 +1023,6 @@ describe('子调用回放', () => {
     }
   }
 
-  /** 一个按脚本调用程序内工具的运行环境。 */
   function runtimeOf(script: (tools: Record<string, (args: unknown) => Promise<unknown>>) => Promise<unknown>) {
     return {
       language: 'typescript',
@@ -1063,7 +1034,6 @@ describe('子调用回放', () => {
     }
   }
 
-  /** 跑一段程序。 */
   async function run(
     runtime: unknown,
     callTool: (request: { name: string; args: unknown; callId: string }) => Promise<unknown>,
@@ -1095,7 +1065,6 @@ describe('子调用回放', () => {
       arguments: { file_path: 'a.ts' },
     })
     expect(settle!.data).toMatchObject({ subCallId: 'outer-1:ptc:1', name: 'read', isError: false })
-    // 内容块原样进回放：没有它，界面展开是一具空壳。
     expect(settle!.data['content']).toEqual([{ type: 'text', text: 'body' }])
   })
 
@@ -1204,7 +1173,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       job_id: 'job-1',
       timeout_ms: 3000,
     })
-    // 已提供规范键时不覆盖
     expect(normalizeSubCallArgs({ name: 'read', description: '', parameters: {} }, {
       file_path: 'canonical.ts',
       path: 'ignored.ts',
@@ -1215,7 +1183,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
   })
 
   it('子调用入参容错：Shell 必填标题、apply_patch 字符串与 web_search 单查询', () => {
-    // DSH 真实形态：属性名 → 参数规格，必填写在属性上。
     const pwshEntry = {
       name: 'pwsh',
       description: 'powershell',
@@ -1264,7 +1231,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
           } catch (error) {
             expect(error).toBeInstanceOf(ToolCallLimitExceededError)
           }
-          // 模拟 ptc-runtime-node 常驻进程被 abort 后返回泛化的 execution canceled 消息
           return {
             logs: [],
             error: { kind: 'abort', message: 'execution canceled; retained variables were preserved' },
@@ -1342,7 +1308,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       { callId: 'outer', signal: new AbortController().signal, agent: { session: { append() {} } } },
     )
     expect(output.result).toBe('fast-value')
-    // 程序拿到返回值时，慢速日志落盘尚未完成；但整个 code_run 返回时 drain 已将其排空。
     expect(programSawLogSettled).toBe(false)
     expect(logSettled).toBe(true)
   })
@@ -1380,12 +1345,10 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       },
     }
 
-    // 多次获取 owner 只在原初 provider 上登记一次 agent.ctx.effect
     retention.owner(agent)
     retention.owner(agent)
     expect(agentDisposers).toHaveLength(1)
 
-    // 前序已 abort 的在飞调用排空前，新调用在 awaitPredecessors 等待
     const c1 = new AbortController()
     const untrack1 = retention.trackRun({ agent, controller: c1, signal: c1.signal, mode: 'workspace-write' })
     c1.abort(new Error('cancelled'))
@@ -1399,7 +1362,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     await waitPromise
     expect(secondAdmitted).toBe(true)
 
-    // reset 失败时阻塞后续调用，重试成功后恢复并注入通知
     failRelease = true
     await expect(retention.reset(agent, () => injected.push('notified'))).rejects.toThrow(/process kill timeout/)
     await expect(retention.awaitPredecessors(agent, new AbortController().signal))
@@ -1497,10 +1459,8 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       .toBe('const a = 1;\n({ a, b: 2 })\n')
     expect(sanitizeReplTopLevelReturn('const a = 1;\nreturn;\n', 'repl', 'typescript'))
       .toBe('const a = 1;\nundefined\n')
-    // 函数内部的 return 不受影响
     const withInnerFn = 'const fn = () => { return { ok: true } };\nfn()'
     expect(sanitizeReplTopLevelReturn(withInnerFn, 'scoped-repl', 'typescript')).toBe(withInnerFn)
-    // function-body 或 python 不改写
     expect(sanitizeReplTopLevelReturn('return 42', 'function-body', 'typescript')).toBe('return 42')
     expect(sanitizeReplTopLevelReturn('return 42', 'scoped-repl', 'python')).toBe('return 42')
 
@@ -1526,7 +1486,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     }, { callId: 'c-repl', signal: new AbortController().signal })
     expect(seenPrograms).toEqual(['const v = await tools.read({ file_path: "a.ts" });\n({ v })'])
     expect(out.logs).toEqual(['done'])
-    // output 文本与 result 文本一致时不重复渲染两遍
     const rendered = definition.output.render({}, out)
     expect(rendered).toEqual([{ type: 'text', text: 'done' }])
   })
@@ -1583,7 +1542,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       { type: 'image', attachment: imgRef },
       { type: 'text', text: 'after image\n' },
     ])
-    // 消费一次后即清理 WeakMap
     expect(definition.projectContent(execOk, { isError: false, content: [] })).toBeUndefined()
 
     shouldFail = true
@@ -1598,7 +1556,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       caught = error
     }
     expect(caught).toBeInstanceOf(CodeRunFailedError)
-    // 含有图片块时错误文本不重复拼接 Captured output:，交由 projectContent 按序附在错误块后
     expect((caught as Error).message).toBe('program failed (exception): AssertionError: bad')
     const projectedFail = definition.projectContent(execFail, {
       isError: true,
@@ -1656,7 +1613,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
           const first = await readImage({ file_path: 'a.png' })
           const second = await readImage({ file_path: 'b.jpg' })
           receivedByProgram.push(first, second)
-          // 程序只显式 inspect 了第一张图，漏掉了第二张图
           return {
             output: [{ type: 'image' as const, attachment: img1 }],
           }
@@ -1676,7 +1632,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     expect((receivedByProgram[0] as Record<symbol, unknown>)[PTC_IMAGE_TAG]).toBe(true)
     expect((receivedByProgram[0] as PtcImageLike).path).toBe('a.png')
     expect((receivedByProgram[0] as PtcImageLike).width).toBe(64)
-    // 第一张图已被 inspect，不走 deferContext；第二张图未被 inspect，自动由 deferContext 兜底补发
     expect(deferred).toEqual([
       { kind: 'deferred-image', content: [{ type: 'image', attachment: img2 }] },
     ])
@@ -1697,7 +1652,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       stateOwner: () => ({}),
       releaseOwner: async () => undefined,
       async callTool(req: { args: Record<string, unknown> }) {
-        // 模拟工具实现原地篡改入参对象
         req.args['file_path'] = 'MUTATED_BY_TOOL'
         req.args['injected'] = 'bad'
         return { value: 'ok', content: [{ type: 'text', text: 'ok' }] }
@@ -1732,7 +1686,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
           if (modeRef.explicit) {
             return {
               output: [{ type: 'text' as const, text: 'summary: 2 items\n' }],
-              // 模拟模型最后一行写了 state.cached = hugePayload 产生了巨大隐式完成值
               value: { hugeCache: ['a', 'b', 'c'] },
             }
           }
@@ -1773,7 +1726,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       callTool: async () => ({ value: 'ok' }),
     })
 
-    // 1. 运行时缺失 -> CodemodeContextUnavailableError (TOOL_CONTEXT_UNAVAILABLE)
     const noRuntimeDef = createTransportDefinition(makeHost(undefined) as never, createRules({}))
     const runNoRuntime = noRuntimeDef.execute as (args: unknown, exec: unknown) => Promise<unknown>
     await expect(runNoRuntime({ code: '1', description: 'd' }, { callId: 'c1', signal: new AbortController().signal }))
@@ -1782,7 +1734,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
         && err.name === 'ToolContextUnavailableError'
         && err.code === 'TOOL_CONTEXT_UNAVAILABLE')
 
-    // 2. 参数不合法 -> CodemodeArgsError (INVALID_ARGS)
     await expect(runNoRuntime(null, { callId: 'c2', signal: new AbortController().signal }))
       .rejects.toSatisfy((err: unknown) =>
         err instanceof CodemodeArgsError && err.name === 'ToolArgsError' && err.code === 'INVALID_ARGS')
@@ -1790,7 +1741,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
       .rejects.toSatisfy((err: unknown) =>
         err instanceof CodemodeArgsError && err.code === 'INVALID_ARGS')
 
-    // 3. sandboxMode 为 undefined 时，即使仅单传 sandbox_permissions 也不先追问 justification，直接拒绝不可用
     const noSandboxDef = createTransportDefinition(makeHost({
       language: 'typescript',
       programFormat: 'scoped-repl',
@@ -1807,7 +1757,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
         && err.code === 'INVALID_ARGS'
         && err.message.includes('sandbox_permissions and justification are not available for this PTC runtime'))
 
-    // 4. 支持 sandboxMode 时先走配对校验并抛出 SandboxEscalationError
     const withSandboxDef = createTransportDefinition(makeHost({
       language: 'typescript',
       programFormat: 'scoped-repl',
@@ -1824,7 +1773,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
   })
 
   it('0.2.3: substituteProgramImages 兼容真实 ImageAttachmentRef(bytes) 并对未替换图片安全降级', async () => {
-    // 真实 @deepseek-ai/dsh-attachment 的 ImageAttachmentRef 使用 bytes 字段且无 kind
     const realImgA = {
       attachmentId: 'sha256:real_a',
       mediaType: 'image/png',
@@ -1855,7 +1803,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     expect(replacedItem).toBeInstanceOf(PtcImageLike)
     expect(replacedItem.path).toBe('/sandbox/a.png')
 
-    // 若嵌套图片中有一张无法转换为程序图片，返回 undefined，整份内容保留给 deferContext
     const partial = substituteProgramImages(
       { items: [{ type: 'image', attachment: realImgA }, { type: 'image', attachment: realImgB }] },
       [realImgA, realImgB],
@@ -1863,7 +1810,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     )
     expect(partial).toBeUndefined()
 
-    // 端到端通过通用工具（非 read_image/cua）返回嵌套真实 ImageAttachmentRef
     const deferred: unknown[] = []
     let receivedValue: unknown
     const host = {
@@ -1886,7 +1832,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
         programFormat: 'scoped-repl',
         async run(spec: { bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
           receivedValue = await spec.bindings[0]!.functions['capture_ui']!({})
-          // 漏调 inspect -> 触发 deferContext 兜底
           return { output: [] }
         },
       }),
@@ -2024,7 +1969,6 @@ describe('DSH 内核 PTC 机制对齐与宿主层入参别名容错', () => {
     expect(received['obj']).toEqual({ __wrapped: true, value: { total: 7 }, text: 'total=7' })
     expect(received['str']).toBe('plain-string')
 
-    // retention.dispose() 后抛出 CODE_RUN_UNAVAILABLE
     const retention = createRetention(() => undefined)
     await retention.dispose()
     await expect(retention.awaitPredecessors({ session: { id: 's-disposed' } }, new AbortController().signal))

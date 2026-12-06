@@ -15,20 +15,14 @@ type HubView = { view: 'overview' } | { view: 'detail'; id: HubProviderId }
 
 const STORAGE_KEY = 'dsh-chatgpt-subscription:hub-view'
 
-/**
- * The detail page a user was last on survives a settings-page remount, so a
- * provider toggle deep in a detail page never throws them back to the
- * overview. Session storage, not local: a new browser session starts at the
- * overview, which is the page's whole point.
- */
+/** The last detail page survives a settings remount, so a provider toggle never throws the user back to the overview. Session storage, not local: a new browser session starts at the overview. */
 function readStoredView(): HubView {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY)
     if (raw === null) return { view: 'overview' }
     const parsed = JSON.parse(raw) as { view?: string; id?: string }
     if (parsed.view !== 'detail' || typeof parsed.id !== 'string') return { view: 'overview' }
-    // A provider the registry no longer knows (renamed, removed) falls back
-    // to the overview rather than stranding the page on an empty panel.
+    // A provider the registry no longer knows (renamed or removed) falls back to the overview rather than an empty panel.
     return hubProviderDescriptor(parsed.id) === undefined ? { view: 'overview' } : { view: 'detail', id: parsed.id as HubProviderId }
   } catch {
     return { view: 'overview' }
@@ -45,14 +39,7 @@ function storeView(view: HubView): void {
 
 const BACK_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4l-4 4 4 4"/></svg>'
 
-/**
- * Single settings page hosting every subscription provider. The opening
- * screen is the overview — one card per line with its enable switch and
- * account count — and picking a card replaces it with that line's detail
- * page under a back bar. Only the active view is mounted, mirroring the
- * shell's behavior of mounting just the selected settings page (each
- * provider section refetches its status on mount).
- */
+/** One settings page for every provider: the overview opens first, and picking a card replaces it with that line's detail page. Only the active view is mounted, so each provider refetches its status on entry. */
 export function ProviderHubSection({ t, onModelChange, ...runtime }: Props): React.JSX.Element {
   const [view, setView] = useState<HubView>(readStoredView)
   const [query, setQuery] = useState('')

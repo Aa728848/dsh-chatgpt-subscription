@@ -1,6 +1,3 @@
-/**
- * 浏览器 OAuth 登录（ZCode 平台中转轮询）。
- */
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -21,15 +18,8 @@ import {
   cliPollUrl,
 } from './types.ts'
 
-// ---------------------------------------------------------------------------
-// 错误类型
-// ---------------------------------------------------------------------------
-
 /**
  * 致命的登录失败：重试同一个流程不会改变结果。
- *
- * 计划 §3.1 的三条致命语义（4xx、信封 `code !== 0`、未知 status）都归到这里，
- * 另外开流响应的字段校验失败也是同一类——上游已经给了结论，只是结论是「你发的请求不对」。
  */
 export class GlmLoginFatalError extends Error {
   constructor(message: string) {
@@ -38,11 +28,6 @@ export class GlmLoginFatalError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 小工具
-// ---------------------------------------------------------------------------
-
-/** 把调用方的取消信号与本次请求的超时合成一个。 */
 function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout])
@@ -64,11 +49,6 @@ function asNumber(value: unknown): number | undefined {
 
 /**
  * 剥掉业务信封，取真正承载字段的那一层。
- *
- * 上游有两种可能的形状（**未验证**：计划 §3.1 逐字记录的是平铺的
- * `{flow_id, authorize_url, ...}`，而 Z.ai 系端点普遍再包一层 `{code, data}`）。
- * 所以判据是「顶层有没有我要的字段」：有就原样用，没有才去 `data` 里找。
- * 两种形状都不满足时返回 undefined，交给调用方按「畸形 200」处理。
  */
 function unwrapBody(
   payload: Record<string, unknown>,
@@ -81,10 +61,6 @@ function unwrapBody(
 
 /**
  * 读出信封里的业务码。
- *
- * 计划 §3.1 写的是「信封 `code !== 0` 一律致命」，所以这里**只**认 0 与 '0'：
- * 别的数值（含 200）在这个控制面上都算异常，宁可当成致命也不要当成成功。
- * 没有 `code` 字段时返回 undefined，交给调用方按平铺响应处理。
  */
 function readEnvelopeCode(payload: Record<string, unknown>): number | string | undefined {
   const code = payload['code']
@@ -93,19 +69,11 @@ function readEnvelopeCode(payload: Record<string, unknown>): number | string | u
   return undefined
 }
 
-// ---------------------------------------------------------------------------
-// 开流
-// ---------------------------------------------------------------------------
-
-/** 一次开流的上游响应，字段名来自 `CLI_INIT_RESPONSE_FIELDS`（逐字：`cli-oauth.ts:138,172`）。 */
 export interface GlmCliInit {
   flowId: string
   authorizeUrl: string
-  /** 上游失效时刻（Unix 毫秒，由 `expires_at` 秒换算）。 */
   expiresAt: number
-  /** 上游建议的轮询间隔（秒）；实际间隔还要过 `POLL_MIN_INTERVAL_MS` 下限。 */
   pollIntervalSec: number
-  /** 本次流程的 pollToken，只有开流与轮询会用到它。 */
   pollToken: string
 }
 
@@ -119,7 +87,6 @@ export interface GlmRequestOptions {
 
 function cliHeaders(pollToken: string): Record<string, string> {
   return {
-    // 逐字（`cli-oauth.ts:98`）：开流与轮询都用同一个 Bearer pollToken。
     authorization: 'Bearer ' + pollToken,
     accept: 'application/json',
     'user-agent': USER_AGENT,
@@ -165,8 +132,6 @@ export async function requestCliInit(
     throw new GlmLoginFatalError('ZCode 开流响应不是对象，缺少 ' + Object.values(CLI_INIT_RESPONSE_FIELDS).join(' / '))
   }
 
-  // 四个字段缺一不可（逐字：`cli-oauth.ts:138,172`）。缺任何一个都意味着
-  // 本插件拿不到轮询地址或失效时刻，继续下去只能空转到超时，所以当场判致命。
   const flowId = asString(body[CLI_INIT_RESPONSE_FIELDS.flowId])
   const authorizeUrl = asString(body[CLI_INIT_RESPONSE_FIELDS.authorizeUrl])
   const expiresAtSec = asNumber(body[CLI_INIT_RESPONSE_FIELDS.expiresAt])
@@ -189,11 +154,6 @@ export async function requestCliInit(
   }
 }
 
-// ---------------------------------------------------------------------------
-// 轮询
-// ---------------------------------------------------------------------------
-
-/** 就绪载荷里 `user` 的子字段（逐字：计划 §3.1 的 `user:{user_id,email,name,avatar}`）。 */
 const CLI_USER_FIELDS = {
   userId: 'user_id',
   email: 'email',
@@ -203,37 +163,24 @@ const CLI_USER_FIELDS = {
 
 /**
  * 上游的「还没好」状态字面量。
- *
- * **未验证**：计划 §3.1 与 `types.ts` 只逐字记录了 `ready`（`CLI_READY_STATUS`），
- * `pending` 是按同构实现取的。取错的后果是：真正的 pending 会被判成「未知 status」而致命，
- * 卡片立刻报错而不是继续等——所以这里把未知值按致命处理（计划 §3.1 的原话），
- * 上游若换了字面量，日志里会出现这条致命原因，届时改这一行即可。
  */
 const CLI_PENDING_STATUS = 'pending'
 
 /** 一次登录成功后的凭据。host 侧专用，**不进任何共享契约**。 */
 export interface GlmCliCredentials {
   region: GlmRegion
-  /** 兑换链的输入（计划 §3.2）：它是 `POST /api/auth/z/login` 的 `token`。 */
   accessToken: string
   /**
    * 上游同包下发的 refresh_token。
-   *
-   * **没有**对应的刷新接口（计划 §3.6：官方 `oauthService.ts:972-975` 直接抛错），
-   * 所以这个值只做留档与诊断，**不要**据此实现任何刷新路径。
    */
   refreshToken: string | null
   /**
    * 就绪载荷里的 `token`（ZCode 平台自己的 JWT）。
-   *
-   * 本线路不拿它做任何鉴权，只留档：计划 §9 明确记录 `data.token` 的完整 payload
-   * 未验证，缺一份真实的解码样本。
    */
   zcodeToken: string | null
   userId: string | null
   email: string | null
   displayName: string | null
-  /** 上游给了头像地址时只记「有」，不落原始字节。 */
   hasAvatar: boolean
   authenticatedAt: number
 }
@@ -245,10 +192,6 @@ export type GlmPollOutcome =
 
 /**
  * 解析就绪载荷。
- *
- * 只有 `{provider 键}.access_token` 是硬要求：它一丢，兑换链就没有输入，
- * 而按计划 §3.1 的错误语义这属于「畸形 200」，应当按 pending 重试到超时，
- * 而不是让用户拿着一个半成品凭据进对话。其余字段缺失只降级为 null。
  */
 function parseReadyCredentials(
   payload: Record<string, unknown>,
@@ -279,10 +222,6 @@ function parseReadyCredentials(
 
 /**
  * 轮询一次：`GET {ZCODE_API_BASE}/oauth/cli/poll/{flow_id}`。
- *
- * 返回值只有 pending / ready 两种；「该停了」的情况按计划 §3.1 分三类抛出：
- * 4xx（除 408/429）与未知 status 抛 {@link GlmLoginFatalError}，
- * 而 5xx、网络错误与畸形 200 都返回 pending——这四种在上游眼里都是「这次没有结论」。
  */
 export async function pollCliFlow(
   flow: { flowId: string; pollToken: string; region: GlmRegion },
@@ -340,7 +279,6 @@ export async function pollCliFlow(
   if (status === CLI_READY_STATUS) {
     const credentials = parseReadyCredentials(root, flow.region, Date.now())
     if (credentials === null) {
-      // 就绪却没有可用的 access_token：上游改了载荷形状，属于畸形 200，按 pending 重试。
       return { kind: 'pending', progress: t('glm.readyNoToken') }
     }
     return { kind: 'ready', credentials }
@@ -351,13 +289,7 @@ export async function pollCliFlow(
   )
 }
 
-// ---------------------------------------------------------------------------
-// 登录流程状态机
-// ---------------------------------------------------------------------------
-
 /**
- * 截止时刻：`min(now + 5min, expires_at * 1000)`（逐字：`auth-login.ts:41`）。
- *
  * 取小者的理由写在 `OAUTH_FLOW_TIMEOUT_MS` 的注释里：`expires_at` 才是上游真正的失效时刻，
  * 本地 5 分钟只是兜底。
  */
@@ -365,12 +297,10 @@ export function flowDeadlineMs(now: number, expiresAt: number): number {
   return Math.min(now + OAUTH_FLOW_TIMEOUT_MS, expiresAt)
 }
 
-/** 轮询间隔：`max(1000ms, poll_interval_sec * 1000)`（逐字：`cli-oauth.ts:106-115`）。 */
 export function pollIntervalMs(pollIntervalSec: number): number {
   return Math.max(POLL_MIN_INTERVAL_MS, pollIntervalSec * 1000)
 }
 
-/** 一次登录流程的对外状态：冻结契约的 `GlmLoginFlowStatus` 加上本插件自己的会话 id。 */
 export interface GlmWebLogin extends GlmLoginFlowStatus {
   /**
    * 本次流程的会话 id。卡片轮询与取消都用它；
@@ -378,7 +308,6 @@ export interface GlmWebLogin extends GlmLoginFlowStatus {
    * 不该出现在共享契约里。
    */
   loginId: string
-  /** 就绪时的凭据；其它状态为 null。这个字段**不出这个模块**。 */
   credentials: GlmCliCredentials | null
 }
 
@@ -393,13 +322,11 @@ interface LoginSession {
   /** 下一次轮询允许的最早时刻，防止卡片把上游打成限流。 */
   nextPollAt: number
   status: GlmLoginFlowStatus
-  /** 用户手工粘回来的回调 code；它使下一次轮询立刻发生。永不出现在状态快照里。 */
   manualCode: string | null
 }
 
 const loginSessions = new Map<string, LoginSession>()
 
-/** 最近一次开流的会话 id；无参数读状态时用它（照 kimi-code 的单流程卡片语义）。 */
 let latestLoginId: string | null = null
 
 /** 丢掉已经越过截止时刻的会话，避免卡片重开后读到一条死流程。 */
@@ -410,14 +337,11 @@ function pruneLoginSessions(now: number = Date.now()): void {
   if (latestLoginId !== null && !loginSessions.has(latestLoginId)) latestLoginId = null
 }
 
-/** 登录选项。 */
 export interface BeginWebLoginOptions extends GlmRequestOptions {
   region?: GlmRegion
-  /** 打开浏览器的方式；缺省用本平台的 `openBrowser`。测试注入一个空函数即可。 */
   openBrowser?: (url: string) => void
 }
 
-/** 把会话状态投影成对外快照（浅拷贝，调用方改不到内部状态）。 */
 function snapshot(session: LoginSession, credentials: GlmCliCredentials | null = null): GlmWebLogin {
   return { ...session.status, loginId: session.loginId, credentials }
 }
@@ -463,19 +387,16 @@ export async function beginWebLogin(options: BeginWebLoginOptions = {}): Promise
     try {
       open(init.authorizeUrl)
     } catch {
-      // 同上，URL 就在状态里。
     }
     return snapshot(session)
   } catch (error) {
     // 开流失败没有会话可更新（会话是开流成功之后才有的），所以这里只有一件事可做：
-    // 清掉「最近一次流程」的指向，别让上一次的死流程顶替这次的开流，
     // 然后把原因原样抛给路由层——卡片是从那次 HTTP 失败里读原因的，不是从状态里。
     latestLoginId = null
     throw error
   }
 }
 
-/** 读某次登录（或最近一次）的公开状态。 */
 export function getWebLoginStatus(loginId?: string): GlmWebLogin | null {
   const id = loginId ?? latestLoginId
   if (id === null || id === undefined) return null
@@ -501,8 +422,6 @@ export function resetWebLogins(): void {
 
 export interface PollWebLoginOptions extends GlmRequestOptions {
   /**
-   * 就绪后把凭据交出去（W6 在这里落盘并把账号加进号池）。
-   *
    * 本模块**不持有凭据存储**，所以持久化失败不吞：吞掉的话卡片会显示
    * 「登录成功」而凭据根本没落盘。
    */
@@ -532,7 +451,6 @@ export async function pollWebLogin(
   }
 
   // 超时检查排在清扫之前：清扫会顺手删掉过期会话，而「超时」与「被取消」
-  // 在卡片上是两条不同的下一步（前者只要重新开一次流）。
   if (now >= session.deadline) {
     loginSessions.delete(loginId)
     if (latestLoginId === loginId) latestLoginId = null
@@ -549,8 +467,6 @@ export async function pollWebLogin(
 
   // 卡片轮询得比间隔还快时，这里回答 pending，而不是替上游把限流打出来。
   if (session.manualCode === null && now < session.nextPollAt) return snapshot(session)
-  // 手工粘贴只豁免**这一次**间隔：连续豁免会让卡片按自己的节奏打上游，
-  // 而上游正是靠这个间隔自我保护的。
   session.manualCode = null
 
   try {
@@ -589,18 +505,11 @@ export async function pollWebLogin(
   }
 }
 
-// ---------------------------------------------------------------------------
-// 手工粘贴兜底
-// ---------------------------------------------------------------------------
-
 /**
  * 从用户粘回来的东西里取出授权码。
  *
  * 两种输入都是自然的（照 9ad8a53 那份 `extractAuthorizationCode` 的思路）：
  * 地址栏里回不来的那串裸 code，以及整条回调 URL。
- * 回调 URL 有两个易错点，都在这里兜住：自定义 scheme（`zcode://oauth/callback?code=…`）
- * 的 query 一样能解析，而有些浏览器把参数放进 fragment（`#code=…`）。
- * 认不出来的输入返回空串——宁可让调用方报「这不像授权码」，也不要把它当 code 提交上去。
  */
 export function extractAuthorizationCode(raw: string): string {
   const trimmed = raw.trim()
@@ -620,12 +529,10 @@ export function extractAuthorizationCode(raw: string): string {
       return ''
     }
   }
-  // 形如 `code=…&state=…` 的裸查询串。
   if (trimmed.includes('=')) {
     const fromQuery = new URLSearchParams(trimmed).get('code')
     return fromQuery === null ? '' : fromQuery.trim()
   }
-  // 裸 code：没有 '=' 就没有参数表可解析。
   return trimmed
 }
 
@@ -658,13 +565,6 @@ export function extractAuthorizationError(raw: string): string {
  *
  * 存在的理由：防火墙或远程会话下浏览器可能走不到中转页，这时卡片会一直 pending 到超时，
  * 而用户手上明明已经有一个 code。
- *
- * 它做的事是**强制立刻复查一次平台流程**，不是自己拿 code 去换 token——
- * 授权码是服务端中转页（`{zcode.z.ai}/app/oauth/login?redirect=zcode://oauth/callback`）
- * 用同一个 code 换掉的，计划 §3.1 只逐字记录了 `cli/init` 与 `cli/poll` 两个端点，
- * 客户端直换端点**未验证**。所以 code 在本插件里的唯一作用是「上游可能已经就绪了，去看一眼」。
- *
- * @throws 没有进行中的流程，或粘贴内容里既没有 code 也没有 error。
  */
 export function submitLoginCode(raw: string, options: { loginId?: string } = {}): GlmWebLogin {
   const id = options.loginId ?? latestLoginId
@@ -691,16 +591,11 @@ export function submitLoginCode(raw: string, options: { loginId?: string } = {})
   if (code === '') {
     throw new Error(t('glm.notAuthorizationCode'))
   }
-  // code 是凭据：只留在会话内部，不进状态快照、不进任何错误消息。
   session.manualCode = code
   session.nextPollAt = 0
   session.status = { ...session.status, progress: t('glm.callbackReceived') }
   return snapshot(session)
 }
-
-// ---------------------------------------------------------------------------
-// 打开浏览器
-// ---------------------------------------------------------------------------
 
 /**
  * 用平台默认浏览器打开一个 URL。
@@ -722,6 +617,5 @@ export function openBrowser(url: string): void {
       spawn('xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => undefined).unref()
     }
   } catch {
-    // 尽力而为：URL 同时在登录状态里，用户可以自己打开。
   }
 }

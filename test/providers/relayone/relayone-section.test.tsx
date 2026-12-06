@@ -75,8 +75,6 @@ describe('RelayOne settings section', () => {
     expect(container.textContent).toContain('gpt-6-astra')
     expect(container.textContent).toContain('OpenAI · Responses · openai')
     expect(container.querySelector('.dshro-media select')).not.toBeNull()
-    // The line now rotates several keys, so the shared account-pool card is
-    // part of this skeleton; it used to be absent when the line held one key.
     expect(container.textContent).toContain('API Key 号池')
   })
   it('shows actionable signed-out and empty-media states without fake counts', async () => {
@@ -133,7 +131,6 @@ describe('RelayOne settings section', () => {
       },
     }))
     await render()
-    // The old line-level row above the pool is gone.
     expect(container.querySelector('.dshro-quota-row')).toBeNull()
     const cards = [...container.querySelectorAll<HTMLElement>('.dsha-account-card')]
     const active = cards.find(card => card.textContent?.includes('主号'))!

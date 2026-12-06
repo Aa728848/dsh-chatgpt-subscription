@@ -1,4 +1,3 @@
-/** Public host/client contract for the independent ChatGPT API line. */
 import type { AccountRotationStrategy, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 
 export const CHATGPT_API_PROVIDER_ID = 'chatgpt-api'

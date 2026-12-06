@@ -1,13 +1,7 @@
 /**
- * One-shot probe: the model list the settings picker renders for an account,
- * in the order it renders it.
- *
- * Reads the live catalog the way the card does, then prints the offered rows
- * with their vendor, because the ordering is the thing worth eyeballing:
- * whether a family's models sit together and whether the gateway's own ranking
- * survived inside each family.
- *
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-picker.probe.ts
+ * Print the model rows the settings picker offers for one account, in order, with vendor, so family
+ * grouping and gateway ranking can be inspected. Read-only; prints no credential. Run: npx vitest
+ * run --config vitest.probe.config.ts scripts/probes/probe-workbuddy-picker.probe.ts
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'

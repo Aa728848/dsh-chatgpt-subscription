@@ -139,7 +139,7 @@ describe('parsePlanName and parsePlanLevel', () => {
   })
 
   it('maps a machine membership code to its marketing name', () => {
-    // \`/usages\` dropped \`user_level_name\`, so a raw enum is often all it sends;
+    // \`/usages\` dropped \`user_level_name\`, so a raw enum is often all it sends.
     // showing "LEVEL_ADVANCED" to a user would be useless.
     expect(parsePlanName({ user: { membership: { level: 'LEVEL_ADVANCED' } } })).toBe('Allegro')
   })

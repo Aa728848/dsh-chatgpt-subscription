@@ -1,10 +1,4 @@
-/**
- * The Claude subscription settings card.
- *
- * Markup only: every piece of state, every effect and every request this card
- * makes lives in 'useClaudeSection.ts', which returns one named shape the JSX
- * below reads. The two files are the split of a single 900-line component — the
- * behaviour is unchanged, and this one should stay render-shaped.
+/** Markup-only Claude settings card; state, effects and requests live in `useClaudeSection.ts` and are read as one named shape.
  */
 import React from 'react'
 import type {
@@ -23,13 +17,10 @@ import { zh, NS_CLAUDE } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
 
-/**
- * Display label per thinking level.
- *
- * The locale dictionary only accepts flat string values, so this table lives
- * with the control that renders it — the same arrangement every sibling uses.
- * Every level the wire can name is listed, 'xhigh' included: filtering a level
- * out here would hide a choice the host would accept and a catalog may expose.
+/** Display label per thinking level. The locale dictionary only accepts flat string values, so
+ * this table lives with the control that renders it — the same arrangement every sibling uses.
+ * Every level the wire can name is listed, 'xhigh' included: filtering a level out here would
+ * hide a choice the host would accept and a catalog may expose.
  */
 const EFFORT_LABELS: Record<ClaudeReasoningEffort, string> = {
   low: zh.effortLow,
@@ -458,12 +449,9 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
           </button>
         </div>
         <p className="dsha-muted">{t.quotaDesc}</p>
-        {/* The progress bars moved into each account card: quota follows the
-            account, so a bar here could only ever describe whichever account
-            happened to be active when the snapshot was read. What stays is what
-            has no per-account bar to live in — the extra-usage meter's own
-            facts, the rate-limit status, the representative window and the
-            freshness of this reading. */}
+        {/* What stays is what has no per-account bar to live in — the extra-usage meter's own facts, the
+         * rate-limit status, the representative window and the freshness of this reading.
+         */}
         <p className="dsha-muted">{t.quotaFactsScope}</p>
 
         {/* A refresh running behind the answer is rendered beside the snapshot

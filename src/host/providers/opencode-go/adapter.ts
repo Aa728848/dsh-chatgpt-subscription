@@ -29,12 +29,9 @@ export interface OpenCodeGoAdapterOptions {
   promptCache?: PromptCacheOverride
 }
 
-/**
- * Body wording that marks a 429 as a shared upstream overload rather than an
- * account's own rate limit. OpenCode Go answers both with 429, so only the body
- * separates them; cooling an account for an overload would take it out of
- * rotation for a condition no local action can change.
- */
+/** Body wording that marks a 429 as a shared upstream overload rather than an account's own rate limit.
+ * OpenCode Go answers both with 429, so only the body separates them; cooling an account for an
+ * overload would take it out of rotation for a condition no local action can change. */
 const UPSTREAM_OVERLOAD_PATTERNS = [
   /\binference service is overloaded\b/i,
   /\bengine is (?:currently )?overloaded\b/i,

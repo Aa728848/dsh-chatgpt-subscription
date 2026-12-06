@@ -16,7 +16,6 @@ import type { DispatchLedgerEventLike } from '../../src/host/runtime/dispatch-le
 
 const POLICY = dispatchPolicyDescriptor({ tools: ['subagent', 'subagent_fork'], routes: [] })
 
-/** 一份合法的派发头字段。 */
 function dispatchFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -35,7 +34,6 @@ function dispatchFields(overrides: Record<string, unknown> = {}): Record<string,
   }
 }
 
-/** 一份合法的报告头字段。 */
 function reportFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -51,7 +49,6 @@ function reportFields(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-/** 一份合法的续派头字段。 */
 function steerFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -67,17 +64,14 @@ function steerFields(overrides: Record<string, unknown> = {}): Record<string, un
   }
 }
 
-/** 把字段包成一段带头部的文本。 */
 function withHeader(fields: Record<string, unknown>, body = 'do the work'): string {
   return MANDATE_FENCE_OPEN + '\n' + JSON.stringify(fields) + '\n' + MANDATE_FENCE_CLOSE + '\n' + body
 }
 
-/** 命名空间键。 */
 function nsOf(brief_id: string, run_id: string, idem: string): string {
   return brief_id + '\u0000' + run_id + '\u0000' + idem
 }
 
-/** 一次原生工具调用。 */
 function nativeCall(
   seq: number,
   callId: string,
@@ -92,7 +86,6 @@ function nativeCall(
   }
 }
 
-/** 一次原生工具结果。 */
 function nativeResult(
   seq: number,
   callId: string,
@@ -118,7 +111,6 @@ function nativeResult(
   }
 }
 
-/** 一次子代理收到的派发提示词事件。 */
 function childPromptEvent(seq: number, prompt: string): DispatchLedgerEventLike {
   return {
     type: 'user/message',
@@ -133,7 +125,6 @@ function childPromptEvent(seq: number, prompt: string): DispatchLedgerEventLike 
   }
 }
 
-/** 造一个会话。 */
 function makeSession(
   id: string,
   events: DispatchLedgerEventLike[],
@@ -147,7 +138,6 @@ function makeSession(
   }
 }
 
-/** 造一台守卫与它的会话注册表。 */
 function harness(sessions: Record<string, DispatchLedgerSessionLike> = {}) {
   const registry: DispatchLedgerSessions = {
     get: (id: string) => sessions[id],
@@ -162,7 +152,6 @@ function harness(sessions: Record<string, DispatchLedgerSessionLike> = {}) {
   return { registry, cache, guard }
 }
 
-/** 一条执行。 */
 function dispatch(prompt: string, session: DispatchLedgerSessionLike, callId: string): DispatchGuardExecution {
   return { name: 'subagent', arguments: { prompt }, agent: { session }, callId }
 }
@@ -477,7 +466,6 @@ describe('调度账本守卫：装配与缓存', () => {
 })
 
 describe('调度账本守卫：容量边界（排除本次调用自己）', () => {
-  /** 造 n 条已释放的运行，分布在 briefs 个工作项里。 */
   function releasedRuns(count: number, briefs: number): DispatchLedgerEventLike[] {
     const events: DispatchLedgerEventLike[] = []
     for (let index = 0; index < count; index += 1) {
@@ -534,7 +522,6 @@ describe('调度账本守卫：容量边界（排除本次调用自己）', () =
 describe('调度账本守卫：预约兜底（老代没有 ptc-start）', () => {
   it('本次调用还没入账时，并行同命名空间的第二次被拒', () => {
     const { guard } = harness()
-    // 日志里**没有**这次调用：模拟老代没有 ptc-dispatch-start 的窗口。
     const session = makeSession('dispatcher-1', [])
     const prompt = withHeader(dispatchFields())
     expect(guard(dispatch(prompt, session, 'call-a'))).toBeUndefined()
@@ -560,7 +547,6 @@ describe('调度账本守卫：预约兜底（老代没有 ptc-start）', () => 
       policy: { id: POLICY.id, version: POLICY.version, sha256: 'f'.repeat(64) },
     }))
     expect(guard(dispatch(stale, session, 'call-a'))).toContain('MANDATE_POLICY_STALE')
-    // 先前那次被拒，没有留下预约：合法调用仍然放行。
     expect(guard(dispatch(withHeader(dispatchFields()), session, 'call-b'))).toBeUndefined()
   })
 })
@@ -592,8 +578,6 @@ describe('调度账本守卫：prompt_ref 快照校验', () => {
 })
 
 describe('调度账本守卫：派发前被拒的命名空间允许重试', () => {
-  // 现场原样（`session-9e27d9f1`）：模型先把路由传给 subagent_fork，被模型选择
-  // 守卫拒掉；改成 subagent 之后沿用同一命名空间，旧实现撞 MANDATE_DUPLICATE。
   const selectionDenial = 'Error: subagent model selection: "subagent_fork" always runs on the calling agent\'s own route and accepts no provider/model.'
 
   it('fork 带路由被拒之后，同一命名空间的 subagent 重试放行', () => {
@@ -607,8 +591,6 @@ describe('调度账本守卫：派发前被拒的命名空间允许重试', () =
   })
 
   it('真实写入顺序下也放行：本次调用自己的 tool/call 已经在日志里', () => {
-    // 宿主先写 tool/call 再跑守卫，所以那条待结算 attempt 早在账本里；它会把
-    // denied 的运行重新算成 booked，只看 state 就会把这次重试重新判成重复。
     const { guard } = harness()
     const prompt = withHeader(dispatchFields())
     const session = makeSession('dispatcher-1', [
@@ -620,14 +602,12 @@ describe('调度账本守卫：派发前被拒的命名空间允许重试', () =
   })
 
   it('那次被拒调用留下的预约同样不能挡住重试', () => {
-    // 账本守卫对第一次 fork 调用是放行的（它看不见模型守卫会拒），于是建了预约。
     const { guard } = harness()
     const prompt = withHeader(dispatchFields())
     const forkOnly = makeSession('dispatcher-1', [nativeCall(1, 'call-fork', prompt, 'subagent_fork')])
     expect(guard({
       name: 'subagent_fork', arguments: { prompt }, agent: { session: forkOnly }, callId: 'call-fork',
     })).toBeUndefined()
-    // 随后模型守卫拒掉它；修正后的调用沿用同一套 id。
     const afterDenial = makeSession('dispatcher-1', [
       nativeCall(1, 'call-fork', prompt, 'subagent_fork'),
       nativeResult(2, 'call-fork', true, selectionDenial),
@@ -661,7 +641,6 @@ describe('调度账本守卫：派发前被拒的命名空间允许重试', () =
   })
 
   it('派发本身失败（released）仍然永不可复用', () => {
-    // released ≠ denied：那次调用真的被执行了、只是失败了，命名空间照样占着。
     const { guard } = harness()
     const prompt = withHeader(dispatchFields())
     const session = makeSession('dispatcher-1', [

@@ -13,7 +13,6 @@ import {
   type PromptStreamOptions,
 } from '../../src/host/infra/hub/compaction-prompt.ts'
 
-/** The first line of the directive DSH's summarizer actually ships. */
 const SHIPPED = [
   SHIPPED_INSTRUCTION_OPENING + ' Condense the conversation ABOVE into a structured checkpoint.',
   '',
@@ -109,8 +108,6 @@ describe('splicing it into a request', () => {
     const messages = compactionMessages()
     const next = replaceCompactionInstruction(messages)
     expect(next).toHaveLength(messages.length)
-    // Identity, not deep equality: the cache argument for splicing the LAST
-    // message only works if every earlier message is the same object.
     expect(next[0]).toBe(messages[0])
     expect(next[1]).toBe(messages[1])
     expect(next[2]).toBe(messages[2])
@@ -152,7 +149,7 @@ describe('the llm/stream listener', () => {
     const { listener } = harness()
     const messages = compactionMessages()
     const options: PromptStreamOptions = { messages }
-    for await (const _chunk of listener()(options, once)) { /* drain */ }
+    for await (const _chunk of listener()(options, once)) {  }
     expect(options.messages).toBe(messages)
     expect((options.messages![3]!.content![0] as { text: string }).text).toBe(SHIPPED)
   })
@@ -162,8 +159,7 @@ describe('the llm/stream listener', () => {
     const { listener } = harness({ llm: { stream: (options: PromptStreamOptions) => { dispatched.push(options); return once() } } })
     const messages = compactionMessages()
     const options: PromptStreamOptions = Object.freeze({ purpose: 'compaction', messages })
-    for await (const _chunk of listener()(options, once)) { /* drain */ }
-    // The frozen original keeps the shipped text; the copy carries the replacement.
+    for await (const _chunk of listener()(options, once)) {  }
     expect((messages[3]!.content![0] as { text: string }).text).toBe(SHIPPED)
     expect(dispatched).toHaveLength(1)
     expect((dispatched[0]!.messages![3]!.content![0] as { text: string }).text).toBe(COMPACTION_INSTRUCTION)
@@ -173,7 +169,7 @@ describe('the llm/stream listener', () => {
     const { listener, warnings } = harness()
     const messages = compactionMessages()
     const options: PromptStreamOptions = Object.freeze({ purpose: 'compaction', messages })
-    for await (const _chunk of listener()(options, once)) { /* drain */ }
+    for await (const _chunk of listener()(options, once)) {  }
     expect((messages[3]!.content![0] as { text: string }).text).toBe(SHIPPED)
     expect(warnings.join('\n')).toContain('frozen')
   })
@@ -182,9 +178,9 @@ describe('the llm/stream listener', () => {
     const { listener } = harness()
     const options: PromptStreamOptions = { purpose: 'compaction', messages: compactionMessages() }
     const registered = listener()
-    for await (const _chunk of registered(options, once)) { /* drain */ }
+    for await (const _chunk of registered(options, once)) {  }
     const afterFirst = (options.messages![3]!.content![0] as { text: string }).text
-    for await (const _chunk of registered(options, once)) { /* drain */ }
+    for await (const _chunk of registered(options, once)) {  }
     expect((options.messages![3]!.content![0] as { text: string }).text).toBe(afterFirst)
   })
 })

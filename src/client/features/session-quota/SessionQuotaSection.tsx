@@ -14,12 +14,7 @@ export interface SessionQuotaSlotProps {
 
 const NOOP = (): void => {}
 
-/**
- * Subscription quota card rendered inside DSH's native session details panel
- * (`conversation.session.panel.section`). Returns null when the active session
- * is not on a supported subscription line or has nothing to report, so the host
- * panel hides the section automatically.
- */
+/** Subscription quota card in the native session details panel; returns null when the session has no supported line or nothing to report. */
 export function SessionQuotaSection(props: SessionQuotaSlotProps): React.JSX.Element | null {
   const dict = useLineDict(NS_SESSION_QUOTA, zh)
   if (!props.directory) return null
@@ -109,10 +104,6 @@ function SessionQuotaSectionBody({
   </div>
 }
 
-/**
- * Trailing summary reading shown on the right side of the section header when
- * folded (`conversation.session.panel.section.actions`).
- */
 export function SessionQuotaReading(props: SessionQuotaSlotProps): React.JSX.Element | null {
   const dict = useLineDict(NS_SESSION_QUOTA, zh)
   if (!props.directory) return null

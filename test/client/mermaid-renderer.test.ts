@@ -3,25 +3,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { sanitizeSvg } from '../../src/client/features/mermaid/sanitize.ts'
 import { findMermaidCandidate } from '../../src/client/features/mermaid/renderer.ts'
 
-/** 主聊天区 banner 上真实显示的语言文案：mermaid 不在 highlighter 的语言表里，显示的是占位符。 */
+/** The real main-chat banner text: mermaid is absent from the highlighter aliases, so the label is a placeholder. */
 const PLACEHOLDER_ZH = '代码块'
 const PLACEHOLDER_EN = 'Code block'
 
-/**
- * 平台主聊天区的代码块 DOM（ui-primitives 的 CodeBlock，toolbar 形态）：
- * `div.md-code-block > div.bannerWrap > div[data-code-block-banner] > div > span`。
- *
- * 注意 banner 里显示什么：mermaid 不在 `LANG_ALIASES`（ui-primitives 的 highlight.ts）里，
- * `CodeToolbar` 于是走 `supportsHighlighting(lang) ? lang : labels.codeLabel` 的 false 分支，
- * 显示 codeBlock.title 的占位文案「代码块」/「Code block」。**真实主聊天区不会出现
- * 「mermaid」这串文本**，所以默认参数用占位符，只有专门验证标签判据的用例才传 'mermaid'。
- *
- * 复制按钮和语言标签是兄弟节点，banner 的 textContent 因此是「代码块复制」；语言只在
- * [data-code-block-banner] 的第一个元素子节点里。
- *
- * @param shownLanguage - banner 上显示的语言文案。
- * @param code - 代码正文。
- */
+/** The main-chat CodeBlock banner DOM; the language lives in the first element child, while the copy button is a sibling. */
 function platformCodeBlock(shownLanguage: string, code: string): { host: HTMLElement; codeEl: HTMLElement } {
   const host = document.createElement('div')
   host.className = 'md-code-block'
@@ -57,13 +43,6 @@ function platformCodeBlock(shownLanguage: string, code: string): { host: HTMLEle
   return { host, codeEl }
 }
 
-/**
- * 平台的旧 banner 形态（toolbarLabels 缺省时走 CodeBlock 的 div.banner 分支）：
- * 这里 [data-code-block-banner] 的第一个元素子节点本身就是语言，没有 heading 包裹。
- *
- * @param shownLanguage - banner 上显示的语言文案。
- * @param code - 代码正文。
- */
 function legacyCodeBlock(shownLanguage: string, code: string): { host: HTMLElement; codeEl: HTMLElement } {
   const host = document.createElement('div')
   host.className = 'md-code-block'
@@ -93,12 +72,6 @@ function legacyCodeBlock(shownLanguage: string, code: string): { host: HTMLEleme
   return { host, codeEl }
 }
 
-/**
- * 进展正文那种「pre 外面还套了一层 div」的代码块（MarkdownLite 的 data-dsh-part 形状）。
- *
- * @param shownLanguage - 语言标题；null 表示没有语言标签。
- * @param code - 代码正文。
- */
 function progressCodeBlock(shownLanguage: string | null, code: string): { host: HTMLElement; codeEl: HTMLElement } {
   const host = document.createElement('div')
   host.setAttribute('data-dsh-part', 'md-code-block')
@@ -125,8 +98,7 @@ afterEach(() => {
 })
 
 describe('findMermaidCandidate — 真实主聊天区形状（banner 显示占位文案）', () => {
-  // 这两个 placeholder 都不是合法的语言 id：中文不以 a-z 开头，英文含空格。
-  // 它们读不成语言标签，于是判断回落到正文关键字 —— 这正是 mermaid 块在主聊天区实际走的路径。
+  // Neither placeholder is a language id, so detection falls back to body keywords, which is what the main chat actually does.
   for (const placeholder of [PLACEHOLDER_ZH, PLACEHOLDER_EN]) {
     describe(`banner 显示「${placeholder}」`, () => {
       const cases = [
@@ -176,8 +148,6 @@ describe('findMermaidCandidate — 真实主聊天区形状（banner 显示占�
 
 describe('findMermaidCandidate — 语言标签判据', () => {
   it('标签为 mermaid 时一票通过：正文不以任何关键字开头也识别', () => {
-    // 理论上存在、平台实际不产生此文本（mermaid 不在 highlighter 语言表里，显示的是占位符）。
-    // 保留它是为了守住「万一将来平台支持 mermaid 高亮」这条路径。
     const { host, codeEl } = platformCodeBlock('mermaid', '  "A" --> "B"')
     document.body.appendChild(host)
     expect(findMermaidCandidate(codeEl)?.host).toBe(host)
@@ -220,7 +190,7 @@ describe('findMermaidCandidate — 关键字判据的边界', () => {
   it('未闭合的 frontmatter 不会吞掉整段正文', () => {
     const { host, codeEl } = platformCodeBlock(PLACEHOLDER_ZH, '---\ntitle: x\nflowchart LR')
     document.body.appendChild(host)
-    // 没有第二个 --- 收尾时只跳首行，下一行 title: 不是关键字，因此不识别
+    // Without a closing frontmatter fence only the first line is skipped; the next line is not a keyword.
     expect(findMermaidCandidate(codeEl)).toBeNull()
   })
 

@@ -14,11 +14,9 @@ type Props = PropsRuntime<'conversation.input.right'> & PropsLocale<typeof NS_CO
   loadModelDirectory: () => void
 }
 
-/**
- * Pick the most meaningful number for the badge.
- *
- * A bounded usage window is the number a user actually spends down, so it wins
- * over a credit balance; the balance shows only when no window is reported.
+/** Pick the most meaningful number for the badge. A bounded usage window is the number a user
+ * actually spends down, so it wins over a credit balance; the balance shows only when no window
+ * is reported.
  */
 export function selectBadgeFacts(status: CommandCodeWebStatus | null): ComposerQuotaFacts | null {
   const quota = status?.quota

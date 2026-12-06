@@ -1,34 +1,6 @@
 /**
- * Tests for the Claude subscription credential and model-settings store.
- *
- * WHAT THIS FILE PROVES.
- *
- * 1. Identity: one account saving a SECOND, rotated refresh token updates the
- *    record it already has instead of adding a second one — the ghost-account
- *    failure the two-layer design exists to remove — and the alias set is only
- *    ever grown.
- * 2. The one case that does NOT merge. A credential stating neither a uuid nor
- *    an address is recognised by `seed:<sha256(refresh token)>`, which a re-login
- *    changes, so it IS stored as a second record. The test asserts that
- *    honestly rather than pretending otherwise: this is the documented limitation
- *    the settings card has to resolve with a manual merge.
- * 3. Storage: the encrypted backend is the only place a token ends up, the
- *    plaintext file is a migration source that survives a failed verification,
- *    and writes are serialised per path.
- * 4. Settings persist, `null` drops a context-window override, and the register
- *    seam is used when the harness offers one.
- * 5. A settings document written by an EARLIER build — one still carrying a key
- *    this build no longer knows, as every user who acknowledged an older
- *    release's notice has on disk — is read successfully, with every field it
- *    does have preserved. Both settings readers are asserted, because a
- *    persisted document reaches the store through whichever one the harness
- *    gives it.
- *
- * WHAT THIS FILE DOES NOT DO: it never claims a platform's cryptography works.
- * Everything above runs against an in-memory backend, so nothing here is
- * evidence about DPAPI, the Keychain or the Secret Service. The only assertions
- * that touch a real backend are the ones that also run against the platform's
- * own store; they are marked as such below.
+ * Credential identity merges on uuid/address/seed aliases; seed-only re-logins intentionally do not merge.
+ * Tokens live only in the encrypted backend; settings tolerate unknown legacy keys.
  */
 
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -78,7 +50,6 @@ async function settingsFilePath(): Promise<string> {
   return join(directory, 'claude-models.json')
 }
 
-/** A valid credential with every optional field overridable. */
 function credential(overrides: Partial<ClaudeCredentials> = {}): ClaudeCredentials {
   return {
     accessToken: 'access-token-secret',
@@ -122,10 +93,6 @@ function expectedStoragesPath(file: string): string {
   if (home === '') throw new Error('the shared test setup must pin DSH_HOME')
   return join(home, 'storages', file)
 }
-
-// ---------------------------------------------------------------------------
-// Parsing
-// ---------------------------------------------------------------------------
 
 describe('claude credential parsing', () => {
   it('refuses a credential that lacks user:inference instead of accepting it silently', () => {
@@ -192,10 +159,6 @@ describe('claude credential parsing', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Identity
-// ---------------------------------------------------------------------------
-
 describe('claude account identity', () => {
   it('mints an internal id of the documented shape, different on every call', () => {
     const first = createInternalId()
@@ -240,10 +203,6 @@ describe('claude account identity', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The credential document: identity resolution end to end
-// ---------------------------------------------------------------------------
-
 describe('claude credential document / identity resolution', () => {
   it('MERGES one account across two DIFFERENT refresh tokens that share a uuid', async () => {
     const path = await legacyPath()
@@ -253,7 +212,6 @@ describe('claude credential document / identity resolution', () => {
     const first = await store.saveAccount(identifiedCredential('refresh-token-one'))
     const second = await store.saveAccount(identifiedCredential('refresh-token-two'))
 
-    // One record, same immutable id, and the newer token is the one stored.
     expect(second.internalId).toBe(first.internalId)
     expect(second.credentials.refreshToken).toBe('refresh-token-two')
     expect(await store.listAccounts()).toHaveLength(1)
@@ -302,7 +260,6 @@ describe('claude credential document / identity resolution', () => {
     const first = await store.saveAccount(seedOnlyCredential('token-one'))
     const merged = await store.saveAccount(seedOnlyCredential('token-two'), { internalId: first.internalId })
 
-    // This is the manual merge the card offers; the store only executes it.
     expect(merged.internalId).toBe(first.internalId)
     expect(merged.identityKeys).toEqual(['seed:' + seedOf('token-one'), 'seed:' + seedOf('token-two')])
     expect(await store.listAccounts()).toHaveLength(1)
@@ -433,7 +390,6 @@ describe('claude credential document / identity resolution', () => {
     expect(await store.deleteAccount(first.internalId)).toBe(true)
     const remaining = await store.listAccounts()
     expect(remaining.map((account) => account.internalId)).toEqual([second.internalId])
-    // An id nothing matches changes nothing at all.
     expect(await store.deleteAccount(first.internalId)).toBe(false)
     expect(await store.listAccounts()).toHaveLength(1)
   })
@@ -464,10 +420,6 @@ describe('claude credential document / identity resolution', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Storage: migration, verification, paths
-// ---------------------------------------------------------------------------
-
 describe('claude credential storage', () => {
   it('migrates a pre-two-layer plaintext credential into a record with a minted id', async () => {
     const path = await legacyPath()
@@ -486,7 +438,6 @@ describe('claude credential storage', () => {
     expect(backend.save).toHaveBeenCalledTimes(1)
     // The plaintext is gone only after the encrypted write verified.
     await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
-    // A second read is served from the ciphertext and writes nothing again.
     expect((await new FileCredentialStore(path, backend).read())?.accounts[0]?.internalId).toBe(record.internalId)
     expect(backend.save).toHaveBeenCalledTimes(1)
   })
@@ -586,10 +537,6 @@ describe('claude credential storage', () => {
     expect(await readdir(join(path, '..'))).toEqual([])
   })
 })
-
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
 
 describe('claude model settings', () => {
   it('ships the documented defaults', () => {
@@ -776,17 +723,8 @@ describe('registerClaudePreferenceStore', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The real platform backend, where there is one to exercise
-// ---------------------------------------------------------------------------
-
 describe.skipIf(process.platform !== 'win32')('claude credential storage / Windows DPAPI', () => {
-  /**
-   * The ONLY test in this file that asserts anything about a real platform's
-   * cryptography. It is skipped everywhere but Windows, and it is the reason the
-   * module builds its own backend on this platform: a green run elsewhere is
-   * evidence about the in-memory backend and nothing more.
-   */
+  /** The only test touching real platform cryptography; skipped outside Windows. */
   it('keeps bearer tokens out of the plaintext file it migrates from', async () => {
     const path = await legacyPath()
     await writeFile(path, JSON.stringify(credential()))

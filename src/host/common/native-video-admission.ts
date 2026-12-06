@@ -1,14 +1,7 @@
 /**
- * Admit a composer video as model-visible video input.
- *
- * DSH calls `agent/pre-step` with the messages just claimed from the inbox,
- * before the request reaches the LLM service and before FileBlocks are projected
- * to handle text. That is the last point where a native attachment can be
- * widened into this plugin's `video` block. A plugin-sourced context message is
- * appended, so the client keeps the user's file card and the model receives the
- * actual clip.
- *
- * @module dsh-chatgpt-subscription/native-video-admission
+ * Widens a native composer video into a plugin `video` block at `agent/pre-step`,
+ * the last point before FileBlocks become handle text and before the LLM call.
+ * The user's file card stays in the transcript; the model receives the clip.
  */
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
@@ -16,19 +9,18 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { collectNativeVideoBlocks, videoMediaTypeForFileName } from './native-video.ts'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from './llm-compat.ts'
 
-/** The subset of the host context this installer needs. */
 interface AdmissionContext {
   on?: (event: string, listener: (payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) => unknown
 }
 
-/** Model resolution seam: only routes that really declare video get a block. */
+/** Only routes that really declare video get a block. */
 export type ResolveModelModalities = (
   provider: string,
   model: string,
   signal?: AbortSignal,
 ) => Promise<{ readonly inputModalities?: readonly string[] }>
 
-/** Route limits: provider id to the largest native file that route reads. */
+/** Provider id to the largest native file that route reads. */
 export type NativeVideoLimits = Readonly<Record<string, number>>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -49,13 +41,6 @@ function messageHasVideoFile(messages: readonly unknown[], maxBytes: number): bo
   return false
 }
 
-/**
- * Install the pre-step widening for the routes listed in `limits`.
- *
- * @param ctx - plugin context (only `on` is read structurally).
- * @param limits - video-capable provider ids and their native read caps.
- * @param resolveModelInfo - exact model capability lookup.
- */
 export function installNativeVideoAdmission(
   ctx: unknown,
   limits: NativeVideoLimits,
@@ -71,8 +56,8 @@ export function installNativeVideoAdmission(
     const maxBytes = limits[provider]
     if (maxBytes === undefined) return next()
     if (!Array.isArray(payload.messages) || !messageHasVideoFile(payload.messages, maxBytes)) return next()
-    // Cross-realm signals are not `instanceof AbortSignal`; the host already
-    // narrowed this field, so pass it through structurally.
+    // Cross-realm signals fail `instanceof`; the host already narrowed this field,
+    // so pass it through structurally.
     const signal = isRecord(payload.signal) && typeof payload.signal.aborted === 'boolean'
       ? payload.signal as unknown as AbortSignal
       : undefined

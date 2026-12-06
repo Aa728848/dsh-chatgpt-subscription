@@ -1,12 +1,3 @@
-/**
- * T2 线协议映射守卫测试：Step Code（Step Plan 订阅）线路的 **host 侧线协议映射**
- * （请求体构造 / prompt_cache_key 截断 / 用量解析 / SSE 流解析 / 失败归类）。
- *
- * 全部离线：mapper 是纯函数（自己不做任何 I/O），这里只喂本地构造的
- * `Record<string, unknown>` 与字符串行，**不发任何网络请求**、不需要任何凭据。
- *
- * 每条 `it` 的标题就是被断言的那条事实本身，脱离本文件也能读懂「上游 / 契约要求的是什么」。
- */
 
 import { describe, expect, it } from 'vitest'
 import { LlmError } from '@deepseek-ai/dsh-llm'
@@ -49,11 +40,6 @@ import {
   STEP_CODE_REASONING_EFFORTS,
 } from '../../../src/shared/step-code-contracts.ts'
 
-// ---------------------------------------------------------------------------
-// 本地构造的输入
-// ---------------------------------------------------------------------------
-
-/** `GenerateOptions` 上档位与会话 id 都是品牌化的字符串；测试只需要裸值。 */
 const effort = (value: string): NonNullable<GenerateOptions['reasoningEffort']> =>
   value as NonNullable<GenerateOptions['reasoningEffort']>
 
@@ -69,17 +55,14 @@ function options(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
   } as GenerateOptions
 }
 
-/** 工具参数按两条 SSE 分片下发；分片边界由模型决定，一个 JSON 的引号可以跨片。 */
 const ARG_HEAD = '{"pa'
 const ARG_TAIL = 'th":"a"}'
 const OTHER_ARG_HEAD = '{"q'
 const OTHER_ARG_TAIL = '":1}'
 
-/** 一条 Chat Completions 的 SSE 行，带 `data:` 前缀与 JSON 载荷。 */
 const frame = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
   `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }], ...extra })}`
 
-/** 从流里取出某一种 delta 的文本，按出现顺序。窄化全部走 StreamChunk 的判别式，不靠断言。 */
 function deltaTexts(chunks: StreamChunk[], kind: 'text-delta' | 'reasoning-delta'): string[] {
   return chunks.flatMap((chunk) => (chunk.type === kind ? [chunk.text] : []))
 }
@@ -120,29 +103,21 @@ const CATALOG_ENTRY: StepCodeModelEntry = {
   description: null,
 }
 
-// ---------------------------------------------------------------------------
-// 1. 请求体构造
-// ---------------------------------------------------------------------------
-
 describe('Step Code 请求体：输出上限与流式标志', () => {
   it('输出上限字段是 max_tokens，且绝不出现 OpenAI o 系列的 max_completion_tokens', () => {
     const payload = buildChatRequest(options({ maxTokens: 4096 }))
 
     expect(payload.max_tokens).toBe(4096)
-    // Step 的 Chat Completions 文档只定义 max_tokens；官方客户端按检测到的
-    // compat.maxTokensField 选字段，本线路把文档里那一个写死，不做每请求检测。
+
     expect(payload).not.toHaveProperty('max_completion_tokens')
   })
 
   it('★ 没有 cap 时请求体**不带** max_tokens：上下文窗口是 host 元数据，不是 wire 上限', () => {
-    // 端点不报输出上限（官方客户端在 Step 端点也不发这个字段），所以「没有 cap」
-    // 是这条线的常态。旧实现把窗口（等于上下文窗口，256000）当 wire 默认发出去，
-    // 那是拿一个自己编的数去限上游：模型真实输出上限更小时，上游会直接拒这一请求。
     const payload = buildChatRequest(options())
 
     expect(payload).not.toHaveProperty('max_tokens')
     expect(payload).not.toHaveProperty('max_completion_tokens')
-    // 窗口兜底本身仍然存在（设置面与 host 元数据要用），它只是不再上 wire。
+
     expect(defaultMaxTokens()).toBe(MODEL_DEFAULTS.contextWindow)
   })
 
@@ -209,7 +184,7 @@ describe('Step Code 请求体：缓存参数默认全关', () => {
     )
 
     expect(payload.prompt_cache_key).toBe('sess-cache')
-    // 打开的只是这一个字段：retention(24h) 是未文档化字段，cache_control 是别的线上才有的。
+
     expect(payload).not.toHaveProperty('prompt_cache_retention')
     expect(payload).not.toHaveProperty('cache_control')
   })
@@ -293,7 +268,7 @@ describe('stepCodeRequestOptionsFor：目录事实逐字段复制，能力位留
     const withoutCap = stepCodeRequestOptionsFor({ ...CATALOG_ENTRY, maxOutputTokens: undefined })
 
     expect(Object.keys(withoutCap)).not.toContain('maxOutputTokens')
-    // 窗口派生的那个数仍然在目录行上（设置面与 host 元数据要用），只是不在这儿。
+
     expect(CATALOG_ENTRY.defaultMaxTokens).toBe(32_768)
   })
 
@@ -323,10 +298,6 @@ describe('stepCodeRequestOptionsFor：目录事实逐字段复制，能力位留
   })
 })
 
-// ---------------------------------------------------------------------------
-// 2. clampStepCodePromptCacheKey：按码点截断
-// ---------------------------------------------------------------------------
-
 describe('prompt_cache_key 的长度上限按码点算，不按 UTF-16 单元算', () => {
   it('纯 ASCII 超长串截到 64 个字符', () => {
     const clamped = clampStepCodePromptCacheKey('a'.repeat(200))
@@ -336,8 +307,7 @@ describe('prompt_cache_key 的长度上限按码点算，不按 UTF-16 单元算
   })
 
   it('★ emoji 串截出 64 个码点、128 个 UTF-16 单元：绝不在代理对中间下刀', () => {
-    // 按 UTF-16 单元截会得到 32 个 emoji（64 个单元），并且可能落在一个代理对的
-    // 正中间——那时线上是一个**半个**代理对，网关会拒。
+
     const clamped = clampStepCodePromptCacheKey('🚀'.repeat(200)) ?? ''
 
     expect([...clamped].length).toBe(64)
@@ -349,7 +319,7 @@ describe('prompt_cache_key 的长度上限按码点算，不按 UTF-16 单元算
     const clamped = clampStepCodePromptCacheKey('中🚀'.repeat(100)) ?? ''
 
     expect([...clamped].length).toBe(64)
-    // 中(1) + 🚀(2) = 每组 3 个单元；64 个码点 = 32 组 = 96 个单元。
+
     expect(clamped.length).toBe(96)
     expect(clamped).toBe('中🚀'.repeat(32))
   })
@@ -378,10 +348,6 @@ describe('prompt_cache_key 的长度上限按码点算，不按 UTF-16 单元算
   })
 })
 
-// ---------------------------------------------------------------------------
-// 3. 用量解析
-// ---------------------------------------------------------------------------
-
 describe('缓存读入量的五级解析链', () => {
   it('第一级：OpenAI 规范的 prompt_tokens_details.cached_tokens 同时压过其余三条', () => {
     const usage = {
@@ -401,8 +367,7 @@ describe('缓存读入量的五级解析链', () => {
   })
 
   it('★ 第三级：顶层 cached_tokens 是 Step 官方文档唯一给出的字段，命中判据就是它 > 0', () => {
-    // 本线路区别于仓库现行诊断层（common/request-diagnostics.ts 那一支没有这一级）的关键点：
-    // 只把它当别人的兜底，上游真的只报这个字段时卡片就会显示「没命中」。
+
     const usage = { cached_tokens: 333, prompt_cache_hit_tokens: 444 }
 
     expect(readCacheReadTokens(usage)).toBe(333)
@@ -494,10 +459,6 @@ describe('parseStepCodeUsage：归一化成互斥的 DSH 计数', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 4. 流解析
-// ---------------------------------------------------------------------------
-
 describe('Step Code SSE 流：思考与正文是两个独立的块', () => {
   it('delta.reasoning_content 走思考块，delta.content 走文本块，两者不混在一个块里', () => {
     const state = createStreamState()
@@ -516,7 +477,7 @@ describe('Step Code SSE 流：思考与正文是两个独立的块', () => {
   })
 
   it('★ delta.reasoning（前置网关用的新拼写）同样被认成思考块', () => {
-    // 只认 reasoning_content 的话，一个换个字段名的网关会让思考模型静默变成没有思考块。
+
     const state = createStreamState()
     const out = processStreamLine(frame({ reasoning: '换了个字段名' }), state)
 
@@ -545,7 +506,7 @@ describe('Step Code SSE 流：tool_calls 分片聚合', () => {
     const blocks = [...blockEnds(out), ...blockEnds(done)]
     const argumentsText = blocks.map((block) => (block.type === 'tool-call' ? block.arguments : '')).join('')
 
-    // 参数原样保留：parse/序列化一个来回会改写大数、转义与键序，而执行侧是按字符串比对的。
+
     expect(argumentsText).toBe('{"path":"a"}')
     expect(JSON.parse(argumentsText)).toEqual({ path: 'a' })
     expect(blocks.map((block) => (block.type === 'tool-call' ? block.name : '')).join('')).toBe('read_file')
@@ -691,7 +652,7 @@ describe('Step Code SSE 流：用量与终止顺序', () => {
       frame({ tool_calls: [{ index: 0, id: 'c', function: { name: 'f', arguments: '{}' } }] }),
       toolState,
     )
-    // [DONE] 本身就把终止块刷出来了，所以 finish 从这一次调用里读。
+
     expect(finishReasonOf(processStreamLine('data: [DONE]', toolState))).toEqual({ kind: 'tool-calls' })
   })
 
@@ -707,10 +668,6 @@ describe('Step Code SSE 流：用量与终止顺序', () => {
     expect(() => assertStreamComplete(settled)).not.toThrow()
   })
 })
-
-// ---------------------------------------------------------------------------
-// 5. 失败归类
-// ---------------------------------------------------------------------------
 
 describe('classifyStepCodeFailure：失败落进 harness 的共享词汇', () => {
   it('429 归可重试类 RATE_LIMIT', () => {

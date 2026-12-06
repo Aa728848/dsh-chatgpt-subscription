@@ -1,16 +1,9 @@
 /**
- * Tool results that carry pixels: does a `read_image` result actually reach the agent?
- *
- * The bridge hands a DSH tool call to the harness and answers the ACP agent with
- * whatever the harness produced. A `read_image` produces an image block, and an
- * image block has no text part - so a result path that keeps only text answered
- * with an empty result, which an agent reports as "the tool returned nothing".
- * Users read that as the model being unable to see images.
- *
- * This test drives the whole round trip against a scripted ACP server that really
- * calls the bridge over HTTP: the server reads the descriptor out of
- * `session/new`, posts a `tools/call`, and prints what came back. Nothing is
- * mocked, so a regression in either half shows up here.
+ * Tool results that carry pixels: does a `read_image` result actually reach the agent? The bridge hands a DSH tool call to the harness and answers
+ * the ACP agent with whatever the harness produced. A `read_image` produces an image block, and an image block has no text part - so a result path
+ * that keeps only text answered with an empty result, which an agent reports as "the tool returned nothing". Users read that as the model being
+ * unable to see images. This test drives the whole round trip against a scripted ACP server that really calls the bridge over HTTP: the server
+ * reads the descriptor out of `session/new`, posts a `tools/call`, and prints what came back.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -138,9 +131,8 @@ describe('a tool result that carries an image', () => {
         ],
         tools: [{ name: 'read_image', description: 'read an image', parameters: { type: 'object', properties: {} } }],
       } as never))
-      // The server echoes what the bridge answered. An image block means the
-      // pixels survived the round trip; a bare text block with an empty string is
-      // exactly the bug this test exists for.
+      // The server echoes what the bridge answered. An image block means the pixels survived
+      // the round trip; a bare text block with an empty string is what this test catches.
       expect(second.text).toContain('GOT=')
       expect(second.text).toContain('image:image/png:')
       expect(second.text).toContain(PNG_BASE64.slice(0, 24))

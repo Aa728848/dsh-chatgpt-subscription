@@ -110,10 +110,6 @@ function parseSettingsPatch(body: Record<string, unknown>): OpenCodeZenSettingsP
  * The card is how a keyless install first uses the line, so this route is registered
  * unconditionally; only the mutations carry the same-origin check.
  */
-/**
- * The card is how a keyless install first uses the line, so this route is registered
- * unconditionally; only the mutations carry the same-origin check.
- */
 export function registerOpenCodeZenRoutes(
   ctx: Context,
   store: OpenCodeZenCredentialStore = new OpenCodeZenCredentialStore(),

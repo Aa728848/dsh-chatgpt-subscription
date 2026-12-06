@@ -121,12 +121,9 @@ function fallbackCatalog(): KimiCodeCatalogModel[] {
 }
 
 /**
- * The selection the card should show.
- *
- * A stored list that still equals the shipped default has never been edited, so
- * it cannot know about models the live catalog has since added; treating it as
- * "everything currently offered" keeps a first run from hiding the whole
- * catalog behind an unedited default. Any explicit edit is honoured exactly.
+ * The selection the card should show. An unedited stored list follows the current catalog, so a
+ * first run cannot hide newly offered models behind the shipped default. An explicit edit is
+ * returned exactly as stored.
  */
 export function resolveEnabledModelIds(
   stored: readonly string[],
@@ -166,13 +163,13 @@ export interface KimiCodeStatusOptions {
    */
   sessionId?: string
   /**
-   * 打开授权页的方式；缺省用 oauth.ts 的平台实现。
+   * 打开授权页的方式；缺省用平台的 OAuth 实现。
    *
    * 这一栏只是给测试留的口子：/login 会走 beginWebLogin，而它的缺省分支会真的
    * spawn 浏览器（本文件的 /login 被十几条用例打中，将来只要有人补一条就会在
    * 跑测试的机器上弹出窗口，而写用例的人不会事先知道）。
    *
-   * 生产装配（src/index.ts）不传这个字段，所以**生产行为一点没变**：该开还是开。
+   * 生产装配不传这个字段，所以**生产行为一点没变**：该开还是开。
    */
   openBrowser?: (url: string) => void
 }
@@ -271,13 +268,11 @@ export async function getKimiCodeWebStatus(
 }
 
 /**
- * Rolling cache totals for one session, or null while nothing has reported usage.
- *
- * The session is a query parameter because the numbers are now per session: a
- * host running several conversations at once cannot present one merged hit
- * ratio as if it described any of them. With no session named the route still
- * answers with the process aggregate, which is the right answer for a settings
- * card that is not showing a specific conversation.
+ * Rolling cache totals for one session, or null while nothing has reported usage. The session is a
+ * query parameter because the numbers are now per session: a host running several conversations at
+ * once cannot present one merged hit ratio as if it described any of them. With no session named the
+ * route still answers with the process aggregate, which is the right answer for a settings card that
+ * is not showing a specific conversation.
  */
 function warmupStatusOf(sessionId?: string): KimiCodeCacheStatsDto['warmup'] {
   const targetSession = sessionId?.trim() || cacheWarmupUsageSessions()[0]?.sessionId
@@ -302,13 +297,9 @@ function warmupStatusOf(sessionId?: string): KimiCodeCacheStatsDto['warmup'] {
 }
 
 /**
- * How much of this conversation's first prompt was served from cache.
- *
- * Read from the durable record on BOTH paths, because the in-memory totals carry
- * rolling sums only: the first request's own numbers exist exactly once, at the
- * turn that closed it, and the record is where the adapter filed them. A record
- * written before this field existed simply has nothing to say, which is the
- * honest answer for a conversation that started under an older build.
+ * How much of this conversation's first prompt was served from cache. Read from the durable record on
+ * BOTH paths, because the in-memory totals carry rolling sums only: the first request's own numbers
+ * exist exactly once, at the turn that closed it, and the record is where the adapter filed them.
  */
 function openingInheritanceOf(sessionId?: string): KimiCodeCacheStatsDto['opening'] {
   const durable = sessionCacheState.read(sessionId)
@@ -373,20 +364,8 @@ function cacheStatsOrNull(sessionId?: string): KimiCodeCacheStatsDto | null {
     // enforces: a card that shows the budget without showing what it cost
     // cannot say whether the conversation is close to losing a picture.
     imageBudget: imageBudgetOf(sessionId),
-    // The three write counters are real values now, from two places the mapper
-    // owns: the TOTAL comes from the wire's own usage field
-    // (cache_creation_input_tokens on Anthropic, prompt_tokens_details.
-    // cache_write_tokens on chat-completions), and the 5m/1h SPLIT comes from
-    // the Msh-Usage-Cache-Write-Tokens-5m / -1h response headers — the body
-    // never states the split. All three are already rolling totals in `stats`;
-    // they are named here so the DTO's write counters stay visible in one place
-    // instead of two of them hiding in a spread.
-    //
-    // The total is null when no request behind it stated the field, because 0
-    // then describes silence rather than a reading: this line's chat wire has no
-    // write field at all, and a card that prints 0 for it claims a measurement
-    // the service never made. The tier splits stay numbers — the contract
-    // defines an absent header as silence and they are never drawn alone.
+    // Write totals come from wire usage; 5m/1h splits come from response headers. Keep the total null
+    // when unreported because zero would claim a measurement; tier splits stay numeric but are never shown alone.
     cacheWriteTokens: cacheWriteReported ? stats.cacheWriteTokens : null,
     cacheWrite5mTokens: stats.cacheWrite5mTokens,
     cacheWrite1hTokens: stats.cacheWrite1hTokens,
@@ -459,14 +438,11 @@ function durableCacheStats(sessionId?: string): KimiCodeCacheStatsDto | null {
 }
 
 /**
- * The image budget this route enforces and what the last turn of one session
- * spent of it.
- *
- * The live numbers win over the durable ones, because the durable record
- * describes the last run of this machine and the live numbers describe the
- * request that actually went out. The ceilings are read from the environment
- * every time, so a deployment that pinned a different budget sees its own
- * number rather than the built-in one.
+ * The image budget this route enforces and what the last turn of one session spent of it. The live
+ * numbers win over the durable ones, because the durable record describes the last run of this machine
+ * and the live numbers describe the request that actually went out. The ceilings are read from the
+ * environment every time, so a deployment that pinned a different budget sees its own number rather
+ * than the built-in one.
  */
 function imageBudgetOf(sessionId?: string): NonNullable<KimiCodeCacheStatsDto['imageBudget']> {
   const live = getSessionImageBudgetStats(sessionId)
@@ -508,16 +484,10 @@ function hitRatioOf(cached: number, fresh: number): number | null {
 }
 
 /**
- * Name the account a re-authorization has to sign back in as.
- *
- * `relogin` on the card clears one row's failure marker and then runs an ordinary
- * device-code sign-in, which authorizes whichever account the browser already
- * is. Without this check the pool could accept a DIFFERENT account, replace that
- * account's row and move the rotation with it, while the row the user clicked
- * stayed broken — the card then looked like the pool had switched on its own.
- *
- * The comparison is over identity, never tokens: the account id the token
- * carries, and only when neither side carries one, the address.
+ * Name the account a re-authorization has to sign back in as. `relogin` on the card clears one row's
+ * failure marker and then runs an ordinary device-code sign-in, which authorizes whichever account the
+ * browser already is. The comparison is over identity, never tokens: the account id the token carries,
+ * and only when neither side carries one, the address.
  */
 async function signInGuard(
   pool: KimiCodeAccountPool,
@@ -618,13 +588,11 @@ export function registerKimiCodeRoutes(
   const nameProbes = new Set<string>()
 
   /**
-   * One profile read for a row still carrying the sign-in placeholder.
-   *
-   * The quota read is the natural place to learn a name, but it happens only
-   * when the snapshot is stale — and not at all while the usage call is failing
-   * — so a fresh cache could hold the card at `账号 N` for as long as the TTL
-   * lasts. This reads `/me` with the token the status call already holds, once
-   * per account, and reports whether the row was renamed.
+   * One profile read for a row still carrying the sign-in placeholder. The quota read is the natural
+   * place to learn a name, but it happens only when the snapshot is stale — and not at all while the
+   * usage call is failing — so a fresh cache could hold the card at `账号 N` for as long as the TTL lasts.
+   * This reads `/me` with the token the status call already holds, once per account, and reports whether
+   * the row was renamed.
    */
   const probeName = async (
     target: { id: string | undefined; credentials: KimiCodeCredentials | undefined },
@@ -650,16 +618,11 @@ export function registerKimiCodeRoutes(
   }
 
   /**
-   * The credential the active account should be used with right now.
-   *
-   * Every card path goes through the pool here. A pool owns both the rotation
-   * and the write-back, so handing out {@link activeAccount}'s stored value
-   * meant the card kept presenting an access token that expired fifteen minutes
-   * after the last model request, and read the 401 it earned as a credential the
-   * user had to replace by signing in again.
-   *
-   * Without a pool there is no rotation to consult: the single-credential store
-   * renews itself while the quota is fetched.
+   * The credential the active account should be used with right now. Every card path goes through the pool here. A pool
+   * owns both the rotation and the write-back, so handing out {@link activeAccount}'s stored value meant the card kept
+   * presenting an access token that expired fifteen minutes after the last model request, and read the 401 it earned as a
+   * credential the user had to replace by signing in again. Without a pool there is no rotation to consult: the
+   * single-credential store renews itself while the quota is fetched.
    */
   const effectiveCredentials = async (
     target: { id: string | undefined; credentials: KimiCodeCredentials | undefined },
@@ -692,12 +655,10 @@ export function registerKimiCodeRoutes(
           if (method !== 'GET') return sendMethodNotAllowed(response)
           const poolActive = await activeAccount()
           const cached = getCachedQuotaFor(poolActive.id ?? null)
-          // A failed refresh must not fail the status call, but it must not
-          // vanish either: the reason travels with the status so the card can
-          // show why the quota is missing instead of an empty panel. A snapshot
-          // that exists answers now and refreshes behind it; only a missing one
-          // is worth waiting for, because the card has nothing to render without
-          // it.
+          // A failed refresh must not fail the status call, but it must not vanish either: the reason travels
+          // with the status so the card can show why the quota is missing instead of an empty panel. A snapshot
+          // that exists answers now and refreshes behind it; only a missing one is worth waiting for, because
+          // the card has nothing to render without it.
           if (poolActive.credentials !== undefined
             && (cached === null || Date.now() - (cached.fetchedAt || 0) > QUOTA_CACHE_TTL_MS)) {
             const refresh = async (): Promise<unknown> => {
@@ -760,8 +721,8 @@ export function registerKimiCodeRoutes(
               const profile = await fetchProfile(store, { fetchFn, credentials }).catch(() => null)
               return profile === null ? credentials : credentialsWithProfile(credentials, profile)
             },
-            // 显式注入了就用注入的那一份；没注入就是 undefined，oauth.ts 那边
-            // 「注入的 ?? 平台默认」取到的还是平台默认——与改动之前逐字一样。
+            // An explicit injection supplies its own saver; without one, `oauth.ts`
+            // keeps the platform default.
             ...(accountPool === undefined ? {} : { onSave: (credentials) => accountPool.addAccount(credentials) }),
           })
           return sendJson(response, 200, { ok: true, value })

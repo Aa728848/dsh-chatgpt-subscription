@@ -1,12 +1,8 @@
 /**
- * Durable ACP conversation state for cross-process resume.
- *
- * The ACP server can restore a conversation after its process exits, but only if
- * the client remembers the server-issued session id and can prove that the DSH
- * history is still the prefix that session already saw. This file stores exactly
- * that pointer and proof - never a transcript and never a credential.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/session-state
+ * Durable ACP conversation state for cross-process resume. The ACP server can restore a conversation
+ * after its process exits, but only if the client remembers the server-issued session id and can prove
+ * that the DSH history is still the prefix that session already saw. This file stores exactly that
+ * pointer and proof - never a transcript and never a credential.
  */
 
 import fs from 'node:fs/promises'
@@ -48,7 +44,7 @@ export interface AcpSessionStateStore {
   read(dshSessionId: string): Promise<AcpSessionRef | undefined>
   /** Store the pointer from a completed turn. */
   write(dshSessionId: string, ref: Omit<AcpSessionRef, 'updatedAt'>): Promise<void>
-  /** Forget a pointer that can no longer be resumed. */
+
   delete(dshSessionId: string): Promise<void>
   /** Forget every pointer, e.g. after signing out of the account. */
   clear(): Promise<void>

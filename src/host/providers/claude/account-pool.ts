@@ -1,6 +1,3 @@
-/**
- * The Claude subscription line's account pool.
- */
 
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
@@ -46,33 +43,18 @@ const KEYCHAIN_SERVICE = 'dsh-claude-pool'
 const SEED_ALIAS_PREFIX = 'seed:'
 
 /**
- * How early this pool refreshes, mirroring 'oauth.ts''s own REFRESH_MARGIN_MS.
- *
- * A mirror rather than an import because the frozen module keeps that constant
- * private, and this chunk's rule is to mirror the five-minute margin rather than
- * invent one. The consequence is stated rather than hidden: 'oauth.ts' ALREADY
- * subtracts the same five minutes when it stamps expiresAt, so a credential this
- * pool refreshes is refreshed roughly ten minutes ahead of the real expiry. That
- * direction is the safe one for this line — a refresh that arrives early costs
- * one rotation, while one that arrives late costs a 401 in the middle of a turn.
+ * Refresh five minutes early, mirroring oauth.ts's private margin. oauth.ts already
+ * subtracts it from expiresAt, so this refreshes ~10 minutes early; an early rotation
+ * is cheaper than a 401 mid-turn.
  */
 export const CLAUDE_REFRESH_MARGIN_MS = 300_000
 
-/**
- * Message raised when the pool holds no account at all.
- *
- * Word for word the string 'oauth.ts' raises when its store is empty, so a user
- * who reads either one is sent to the same place.
- */
+/** Same wording as oauth.ts so an empty pool and an empty store point to one remedy. */
 export const CLAUDE_EMPTY_POOL_MESSAGE = 'Not signed in to Claude. Sign in from Settings > Claude.'
 
 /**
- * Message for a credential that cannot reach /v1/messages at all.
- *
- * 'user:inference' is the scope that makes a token a SUBSCRIPTION credential;
- * without it the credential authenticates but is not entitled to the routes this
- * provider exists to serve, so the account is listed and refused rather than
- * retried.
+ * `user:inference` is what makes a token a subscription credential. Without it
+ * the account still authenticates, but cannot serve this provider's routes.
  */
 export function claudeNonSubscriptionReason(): string {
   return 'This Claude credential is not a subscription credential: it does not carry the '
@@ -80,38 +62,17 @@ export function claudeNonSubscriptionReason(): string {
 }
 
 /**
- * Message raised if a refresh of a still-valid adopted snapshot were ever
- * attempted.
- *
- * Unreachable through this pool's own paths (see the module comment); it exists
- * because 'unreachable' is a claim the guard has to be able to make good on.
+ * Guard for a refresh of an adopted snapshot. The pool paths cannot reach it;
+ * it exists so the guard's "unreachable" claim can be enforced.
  */
 export const ADOPTED_NEVER_REFRESHED_MESSAGE =
   'The sign-in imported from Claude Code is never refreshed by this plugin: Claude '
   + 'Code refreshes the same rotating token, and two refreshers would invalidate each '
   + 'other. Sign in again in Claude Code, then import the new sign-in from this settings card.'
 
-// ---------------------------------------------------------------------------
-// Credential shape carried by a pooled account
-// ---------------------------------------------------------------------------
-
 /**
- * The adoption markers, as they hang off a credential stored by this pool.
- *
- * FLATTENED onto the credential, unlike the snapshot 'adopt.ts' returns, which
- * nests the token under 'credentials'. Two reasons, both structural:
- *
- * - the pool's hooks (needsRefresh, refresh, authRejectedReason) receive the
- *   CREDENTIAL and never the account record, so the marker has to be reachable
- *   from there;
- * - every other field this line reads (expiresAt, accessToken) sits at the top
- *   level, and a second nesting level would mean two shapes for one account.
- *
- * The predicate is therefore {@link isAdoptedPoolCredential} rather than
- * 'adopt.ts''s own isAdoptedClaudeCredential, which additionally requires that
- * nested 'credentials' record and so answers false for this spelling. The FIELDS
- * it tests — adopted === true and source === 'claude-code' — are the same two,
- * and the source constant is imported from that module rather than re-typed.
+ * Adoption markers flattened because hooks receive the credential. adopt.ts's
+ * predicate expects a nested credential record and does not match this shape.
  */
 export interface ClaudeAdoptedCredentialMarkers {
   adopted?: true
@@ -119,56 +80,31 @@ export interface ClaudeAdoptedCredentialMarkers {
   sourcePath?: string
 }
 
-/** One pooled credential: the stored credential, plus the markers above. */
 export type ClaudePoolCredentials = ClaudeCredentials & ClaudeAdoptedCredentialMarkers
 
-/** Where a pooled account's credential came from. */
 export type ClaudePoolAccountSource = 'managed' | typeof CLAUDE_CODE_CREDENTIAL_SOURCE
 
-/** One pooled Claude account: the credential plus the facts the card renders. */
 export interface ClaudePoolAccount extends PoolAccountShape<ClaudeCredentials> {
   /**
-   * Append-only alias set, mirroring the credential document's own.
-   *
-   * Kept on the row so a merge (or the explicit
-   * {@link ClaudeAccountPool.mergeAccounts}) can carry an alias across instead of
-   * losing the only handle a seed-only snapshot has.
+   * Append-only aliases kept on the row so a merge can carry a seed-only
+   * snapshot's only handle across instead of losing it.
    */
   identityKeys: string[]
   /** Which store owns the credential. Only managed rows may be refreshed. */
   source: ClaudePoolAccountSource
-  /**
-   * Whether this row is a borrowed snapshot.
-   *
-   * Required rather than optional: every construction site has to state it, which
-   * is what keeps a stale true from surviving an in-place re-authorization.
-   */
+  /** Required so every construction site states it and a stale true cannot survive re-authorization. */
   adopted: boolean
-  /** Claude Code file an adopted snapshot was read from; absent for managed rows. */
   sourcePath?: string
-  /** Address the sign-in reported, when it reported one. */
   email?: string
-  /** Subscription tier the exchange reported, verbatim ('max', 'pro', ...). */
   subscriptionType?: string
-  /** Display form of {@link subscriptionType}; the card's plan badge. */
   planLabel?: string
 }
 
-/**
- * One account as the Claude settings card renders it.
- *
- * Declared here rather than under 'src/shared/': this slice is the pool's own
- * vocabulary, and a later chunk imports it from this module instead of growing a
- * second copy that drifts.
- */
+/** Account row rendered by the settings card. */
 export interface ClaudeAccountSummaryDto extends PoolAccountSummaryDto {
-  /** Where the credential came from; a card offers different actions per source. */
   source?: ClaudePoolAccountSource
-  /** Whether this row is a snapshot borrowed from a local Claude Code sign-in. */
   adopted?: boolean
-  /** The Claude Code file an adopted snapshot was read from. */
   sourcePath?: string
-  /** Subscription tier, from the credential itself. */
   subscriptionType?: string
 }
 
@@ -177,15 +113,10 @@ export function claudePoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'claude-pool.json')
 }
 
-// ---------------------------------------------------------------------------
-// Credential parsing
-// ---------------------------------------------------------------------------
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** A trimmed, non-empty string, or nothing. */
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
@@ -200,27 +131,14 @@ function claudeEmailFor(credentials: Pick<ClaudeCredentials, 'account'>): string
   return nonEmptyString(account?.email_address) ?? nonEmptyString(account?.emailAddress)
 }
 
-/** Name an account whose credential states nothing the user would recognize. */
 function claudeAliasFor(credentials: ClaudeCredentials, position: number): string {
   return claudeEmailFor(credentials) ?? '账号 ' + position
 }
 
 /**
- * Parse one stored credential TOLERANTLY; null when the row cannot serve.
- *
- * Deliberately not 'token-store.ts''s parseClaudeCredentials, and the difference
- * is the point:
- *
- * - that parser is STRICT and refuses a credential with no 'user:inference'
- *   scope, which is right for the document it guards but would DELETE the row
- *   here. This pool has to be able to LIST a credential it refuses, so the
- *   refusal can be reported with a reason (see {@link claudeAuthRejectedReason})
- *   instead of the account silently vanishing from the card.
- * - an adopted snapshot states no scopes at all when Claude Code's document did
- *   not, and 'adopt.ts' refuses to invent them.
- *
- * What is still refused, because such a row could never serve a request: a
- * missing token, or an expiry that is not a finite number.
+ * Parse a stored credential tolerantly; null when it cannot serve. Unlike the
+ * strict document parser, an unentitled credential is LISTED so the card can
+ * report why. Adopted snapshots may carry no scopes at all.
  */
 export function parseClaudePoolCredentials(value: unknown): ClaudePoolCredentials | null {
   if (!isRecord(value)) return null
@@ -272,23 +190,7 @@ export function parseClaudePoolCredentials(value: unknown): ClaudePoolCredential
   return credentials
 }
 
-/**
- * Prefix of the id this pool gives a borrowed snapshot.
- *
- * A snapshot has no credential-document record, so there is no internalId to
- * adopt; the pool has to name it. The name is WHERE IT CAME FROM rather than a
- * digest of its tokens, and that choice is load-bearing: Claude Code refreshes
- * its own file, so a re-import of an unchanged sign-in carries a DIFFERENT
- * refresh token and therefore a different 'seed:' alias. Keying on the source
- * file is what makes "import it again after signing in again in Claude Code" an
- * UPDATE of the row the user already has, instead of a new row every time.
- *
- * The residual, stated rather than hidden: two accounts imported one after the
- * other from the SAME path are one row, because the row means 'the sign-in that
- * file currently holds' — which is exactly what a borrowed snapshot is. And a
- * snapshot whose route did not record a path at all shares the 'unstated' name
- * with any other such snapshot, so those collapse into one row too.
- */
+/** Prefix for a borrowed snapshot, which has no credential-document record to name it. */
 export const ADOPTED_ACCOUNT_KEY_PREFIX = 'adopted:'
 
 /** The pool's own name for a borrowed snapshot. Never a token digest. */
@@ -297,70 +199,38 @@ export function adoptedPoolAccountKey(credentials: ClaudeCredentials): string {
   return ADOPTED_ACCOUNT_KEY_PREFIX + (nonEmptyString(marker.sourcePath) ?? 'unstated')
 }
 
-/**
- * Whether a pooled credential is an adopted snapshot.
- *
- * The two fields, and only those two: a plain credential has no 'adopted' field
- * and must never be mistaken for a snapshot, because treating a plugin-owned
- * account as disposable would refuse to refresh an account the user added here.
- */
+/** Adopted only when both fields say so; a plain credential must never be mistaken for one. */
 export function isAdoptedPoolCredential(credentials: ClaudeCredentials): boolean {
   const marker = credentials as ClaudePoolCredentials
   return marker.adopted === true && marker.source === CLAUDE_CODE_CREDENTIAL_SOURCE
 }
 
-/**
- * Whether an adopted snapshot's access token is already unusable.
- *
- * 'adopt.ts''s own predicate, reached by handing it the shape it reads
- * ({ credentials }) — this pool keeps the token at the top level (see
- * {@link ClaudeAdoptedCredentialMarkers}), so the wrapper is the seam rather
- * than a second copy of the rule.
- */
+/** Adopted snapshot expiry test, handed adopt.ts's nested credential shape. */
 function adoptedCredentialExpired(credentials: ClaudeCredentials): boolean {
   return isAdoptedCredentialExpired({ credentials })
 }
 
 /**
- * Whether a credential must be refreshed before the next request.
- *
- * FALSE for every adopted snapshot, valid or expired. That is this chunk's core
- * rule: an adopted credential is borrowed for exactly as long as Claude Code
- * vouched for it, and this pool has no business rotating a token another process
- * is rotating too. See the module comment.
+ * False for every adopted snapshot, valid or expired: this plugin must never
+ * rotate a token Claude Code also refreshes.
  */
 export function claudeNeedsRefresh(credentials: ClaudeCredentials, now: number): boolean {
   if (isAdoptedPoolCredential(credentials)) return false
   return credentials.expiresAt - now <= CLAUDE_REFRESH_MARGIN_MS
 }
 
-/**
- * Why a stored credential is already known to be unusable, or nothing.
- *
- * Reported purely — nothing is written here — and consulted by the core for both
- * routing eligibility and credential usability, which is what makes an expired
- * snapshot non-routable without a write on every read.
- *
- * Order matters: the expired-snapshot hint comes first because it is the
- * actionable one (the remedy is in Claude Code, not here).
- */
+/** Why a stored credential cannot serve, or nothing. Read-only. */
 export function claudeAuthRejectedReason(credentials: ClaudeCredentials): string | undefined {
   if (isAdoptedPoolCredential(credentials)) {
-    // The scope gate below is deliberately NOT applied to a borrowed snapshot,
-    // and the reason is a fact about what adoption can know rather than a
-    // concession: 'adopt.ts' refuses to invent scopes its document did not
-    // state, so 'no scopes' here usually means 'we did not read them', not
-    // 'this token is unentitled'. Applying the gate would make adoption useless
-    // in exactly the case it exists for. The token is Claude Code's own; if the
-    // account really is unentitled, the request gets a 403 and the account is
-    // marked through the ordinary credential-failure path.
+    // Do not apply the scope gate to adopted snapshots: adoption cannot know whether
+    // scopes were absent or unentitled. An unentitled token gets a 403 and follows the
+    // ordinary credential-failure path.
     return adoptedCredentialExpired(credentials) ? ADOPTED_CREDENTIAL_EXPIRED_HINT : undefined
   }
   if (!isSubscriptionCredential(credentials)) return claudeNonSubscriptionReason()
   return undefined
 }
 
-/** Validate and normalize one whole pool document. */
 export function parseClaudePoolData(value: unknown): PoolData<ClaudePoolAccount> {
   if (!isRecord(value)) throw new Error('Claude pool payload is invalid')
   const accounts: ClaudePoolAccount[] = []
@@ -415,7 +285,6 @@ export function parseClaudePoolData(value: unknown): PoolData<ClaudePoolAccount>
   return result
 }
 
-/** Build a pool row from a record of the credential document. */
 function poolAccountForRecord(record: ClaudeAccountRecord, isPrimary: boolean): ClaudePoolAccount {
   const credentials = record.credentials
   const account: ClaudePoolAccount = {
@@ -440,24 +309,9 @@ function poolAccountForRecord(record: ClaudeAccountRecord, isPrimary: boolean): 
   return account
 }
 
-// ---------------------------------------------------------------------------
-// The document seam
-// ---------------------------------------------------------------------------
-
 /**
- * The two-method credential store 'oauth.ts' wants, addressed at ONE account.
- *
- * See the module comment for why this bridge exists at all. The id is the
- * document's own immutable internalId, which is also the pool row's id, so a
- * refresh driven through here lands in the very record the pool lists — no
- * second key space.
- *
- * write goes through saveAccount(credentials, { internalId }) rather than
- * replacing the document, so the record keeps its append-only alias set and
- * whatever a later chunk hung on it. It does NOT special-case an adopted
- * snapshot: nothing in the pool ever asks this adapter to write one (the refresh
- * guard refuses first), and silently discarding a caller's write would be a
- * worse failure than the store's own strict validation.
+ * oauth.ts's two-method store, addressed at one account. The id is the document's
+ * immutable internalId, so the pool and document agree on the key.
  */
 export class ClaudeCredentialStoreAdapter implements ClaudeTokenStore {
   constructor(
@@ -477,43 +331,16 @@ export class ClaudeCredentialStoreAdapter implements ClaudeTokenStore {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Rotation contract
-// ---------------------------------------------------------------------------
-
 /**
- * What the adapter must do with the account that produced a failed request.
- *
- * THE CONTRACT, and it is the adapter's to honour rather than this module's to
- * enforce:
- *
- * - switch accounts, or cool one down, ONLY for a CREDENTIAL failure or an
- *   ACCOUNT-SCOPED rate limit. Both are attributable to one account, so another
- *   account can plausibly serve the same request.
- * - NEVER rotate on a global rate limit, an overload (529), a server error, a
- *   transport failure, or a malformed request. None of them is any account's
- *   fault, and rotating would spend the whole pool against a wall every account
- *   is behind — while cooling accounts down would take the line offline with a
- *   cooldown nobody earned.
- *
- * The rule is NOT re-derived here: 'client.ts' classifyFailure already answers
- * it, and ClaudeFailure.accountScoped is precisely 'this is THIS account's own
- * spent window' (true only for rate_limit_account, and a 429 carrying no unified
- * rate-limit header is deliberately classified GLOBAL). The helper below is that
- * flag applied to a decision, so the adapter has one place to ask.
+ * Account-failure contract: switch accounts or cool one down only for endpoint
+ * or credential failures; request-content failures stay on the current account.
  */
 export type ClaudeAccountRotationAction =
   | { action: 'mark-auth-failed'; status: AccountAuthStatus }
   | { action: 'cool-down'; durationMs: number }
   | { action: 'none' }
 
-/**
- * Fallback cooldown for an account-scoped 429 that named no retry-after.
- *
- * Fifteen minutes mirrors the core's own assumption in its all-unavailable
- * message, so a pool that falls back computes the wait a user would have been
- * shown anyway.
- */
+/** Cooldown for an account 429 with no retry-after; 15 minutes matches the core's own fallback. */
 export const CLAUDE_DEFAULT_COOLDOWN_MS = 900_000
 
 /**
@@ -540,10 +367,6 @@ export function claudeAccountRotationAction(
   return { action: 'none' }
 }
 
-// ---------------------------------------------------------------------------
-// The pool
-// ---------------------------------------------------------------------------
-
 /** Raised when a refresh of an adopted snapshot is attempted. Never a 401. */
 export class ClaudeAdoptedCredentialError extends ClaudeUnauthorizedError {
   constructor(message: string) {
@@ -562,29 +385,16 @@ export interface ClaudeAccountPoolOptions {
   /** The account the card pinned, or null for automatic selection. */
   preferAccountId?: () => string | null
   /**
-   * Test seam for the token exchange itself.
-   *
-   * Replacing it does NOT bypass the adopted guard or the per-account
-   * single-flight above it, and the document write-back still happens: the seam
-   * is the network call, not the policy.
+   * Test seam for the exchange only. Adopted guards and per-account single-flight
+   * still apply, and the document write-back still happens.
    */
   refreshCredentials?: (credentials: ClaudeCredentials, fetchFn: typeof fetch) => Promise<ClaudeCredentials>
 }
 
 /**
- * Refresh one managed credential through 'oauth.ts''s own refresh path.
- *
- * The merge below mirrors what 'oauth.ts' does inside ensureAccessToken (that
- * code is private, and its single-flight is process-wide — see the module
- * comment for why this pool cannot use that function). Two fields are KEPT when
- * the response omits them, and both are correctness rather than politeness:
- *
- * - the refresh token, because a rotation endpoint that answers without one
- *   means 'keep the one you have'; storing an empty string would make an
- *   otherwise healthy account unusable.
- * - the scopes, because dropping 'user:inference' would turn the credential into
- *   one the routing check refuses, i.e. the row would go non-routable right
- *   after a successful refresh.
+ * Refresh one managed credential through oauth.ts's refresh path. The merge
+ * mirrors ensureAccessToken's private update; the shared core provides the
+ * single-flight and disk write-back.
  */
 async function refreshClaudeCredential(
   credentials: ClaudeCredentials,
@@ -615,25 +425,7 @@ async function refreshClaudeCredential(
   }
 }
 
-/**
- * One account's own newest quota snapshot, in the shape the account card draws.
- *
- * The snapshot comes from 'client.ts''s per-account cache, and this is where
- * this line's own numbers are translated into the shared shape. Every judgement
- * below trades a possibly-nice-looking bar for an honest one:
- *
- * - a window whose consumed share nobody measured is DROPPED (`quotaWindow`
- *   returns null), because "0% used" and "not stated" are different claims;
- * - the share falls back to `100 - remainingPercent` only when that field was
- *   stated; when the payload stated NEITHER share there is nothing to draw;
- * - the read time is the full read's own `fetchedAt`, or — for a snapshot that
- *   only response headers ever kept warm, which performed no full read — the
- *   `observedAt` instant those numbers arrived. Either way it is when this line
- *   saw the numbers, never when upstream served them.
- *
- * A null snapshot means "this account was never read", which `poolQuota` reports
- * as undefined so the card can say exactly that instead of drawing a zero.
- */
+/** One account's newest quota snapshot, translated from client.ts's per-account cache. */
 export function claudePoolQuota(snapshot: ClaudeAccountQuota | null): PoolAccountQuotaDto | undefined {
   if (snapshot === null) return undefined
   return poolQuota(snapshot.fetchedAt ?? snapshot.observedAt, snapshot.windows.map((window) => quotaWindow(
@@ -650,11 +442,8 @@ export function claudePoolQuota(snapshot: ClaudeAccountQuota | null): PoolAccoun
 }
 
 /**
- * The Claude subscription account pool.
- *
- * Read the module comment first: it carries the two rules this class exists to
- * enforce — an adopted snapshot is never refreshed, and one account has one key
- * — together with the reasoning behind both.
+ * Subscription account pool. Two invariants: an adopted snapshot is never
+ * refreshed, and one account has one immutable key.
  */
 export class ClaudeAccountPool extends AccountPoolCore<
   ClaudeCredentials,
@@ -664,27 +453,13 @@ export class ClaudeAccountPool extends AccountPoolCore<
   private readonly store: FileCredentialStore
   private readonly refreshSeam: (credentials: ClaudeCredentials, fetchFn: typeof fetch) => Promise<ClaudeCredentials>
   /**
-   * Identity alias -> internalId of the record that owns it.
-   *
-   * Rebuilt from the pool's own rows on every {@link read}, and additionally fed
-   * by {@link addAccount} from the credential document, which is what lets an
-   * incoming credential be resolved to an existing record BEFORE the core has to
-   * decide whether this is a new account.
-   *
-   * Entries are never pruned, deliberately. Dropping a live row's alias would
-   * make the very next credential for that account look new, which is the ghost
-   * row this index exists to prevent; a stale entry is overwritten by the next
-   * {@link read}, because a live row always re-indexes its own aliases.
+   * Identity alias -> internalId, rebuilt on every read. addAccount also feeds it
+   * from the document, which may know a record before the pool does.
    */
   private readonly recordIds = new Map<string, string>()
   /**
-   * One in-flight refresh per account.
-   *
-   * The refresh token rotates, so two concurrent callers refreshing one account
-   * would spend it twice: the second exchange carries a token the first already
-   * rotated away, the endpoint answers with a final verdict, and the account is
-   * marked expired immediately after a refresh that in fact succeeded. Keyed by
-   * the record's id — never by a token — so it cannot mix two accounts up.
+   * One in-flight refresh per account. Refresh tokens rotate, so concurrent
+   * refreshes would spend the token twice and invalidate one result.
    */
 
   constructor(options: ClaudeAccountPoolOptions = {}) {
@@ -698,29 +473,12 @@ export class ClaudeAccountPool extends AccountPoolCore<
       keychainService: KEYCHAIN_SERVICE,
       parsePoolData: parseClaudePoolData,
 
-      // ---- identity: always the record's immutable internalId -------------
-      //
-      // What is NOT used here, in either hook, is a token or a digest of one.
-      // The refresh token rotates on every refresh, so keying on it would mint a
-      // new account per refresh — the ghost row the two-layer identity design
-      // exists to remove. A 'seed:' alias IS such a digest, so this pool consults
-      // one only as a LOOKUP into its own index, never returns it, and never
-      // compares two of them for equality.
-      //
-      // dedupeKey answers with a record id where it can, which is what makes two
-      // ACTIVE and one REFRESHED credential one row. It has one extra answer
-      // available to it, though, because the core refuses to update an account it
-      // cannot key: a borrowed snapshot is additionally filed under its SOURCE
-      // FILE (see poolKeyFor). Without that, every re-import — which the expiry
-      // hint explicitly tells the user to perform, and which always arrives with
-      // a rotated token and therefore a new seed — would add a row.
+      // Identity is always the record's immutable internalId; never a token or digest.
+      // Seed aliases are lookup-only. Adopted rows are also keyed by source file so a
+      // re-import with a rotated token updates the same row.
       dedupeKey: (credentials) => this.poolKeyFor(credentials),
-      // NOT poolKeyFor, deliberately. A dedupe key may be a source-file name,
-      // while an ACCOUNT ID must be something the settings document can pin and
-      // the credential document can address by. Every path into the core seeds
-      // this index with the real id first (see addAccount and addAdoptedAccount),
-      // so this answers with one — and answers nothing, rather than something
-      // unusable, if it somehow has none.
+      // Account id must be addressable by settings and credentials, unlike a source-file
+      // dedupe key. Every add path seeds this index with the real id first.
       accountId: (credentials) => this.recordIdsFor(credentials),
       defaultAlias: (credentials, position) => claudeAliasFor(credentials, position),
       createAccount: ({ id, alias, credentials, addedAt, isPrimary, existing }) => {
@@ -768,7 +526,6 @@ export class ClaudeAccountPool extends AccountPoolCore<
       authRejectedReason: (credentials) => claudeAuthRejectedReason(credentials),
 
       // ---- the pre-pool credential document --------------------------------
-      //
       // Projecting it keeps an existing sign-in working with no migration step,
       // and it projects the record's OWN internalId as the account id, so the
       // pool row and the document record are addressable by one value from the
@@ -850,28 +607,16 @@ export class ClaudeAccountPool extends AccountPoolCore<
     this.refreshSeam = refreshSeam
   }
 
-  /** The credential document this pool mirrors into. */
   mirrorStore(): FileCredentialStore {
     return this.store
   }
 
-  /**
-   * The two-method store 'oauth.ts' needs, addressed at one account.
-   *
-   * The seam in one place: the sign-in flow (and any later route that acts on a
-   * single account) never has to know the document layout.
-   */
+  /** Single-account store for oauth.ts; routes need not know the document layout. */
   credentialStoreFor(accountId: string): ClaudeTokenStore {
     return new ClaudeCredentialStoreAdapter(this.store, accountId)
   }
 
-  /**
-   * Read the pool, re-indexing the identity aliases on the way.
-   *
-   * Every routing decision goes through this method, so this is where the index
-   * {@link recordIdsFor} reads is kept in step with the rows that actually exist.
-   * See the recordIds field for why entries are not pruned.
-   */
+  /** Read the pool and re-index aliases; every routing decision passes through here. */
   protected override async loadPoolData(): Promise<PoolData<ClaudePoolAccount>> {
     const data = await super.loadPoolData()
     for (const account of data.accounts) this.indexAccount(account)
@@ -879,21 +624,14 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Add or re-authorize one account.
-   *
-   * The override exists for ONE reason: the account's id must be the credential
-   * document's internalId, and only this method can look that value up before
-   * the core has decided whether the account is new. See the module comment's
-   * 'one account, one key' section.
+   * Add or re-authorize one account. The id override is required because the
+   * account id must be the credential document's internalId, resolved before the
+   * core decides on a row.
    */
   override async addAccount(credentials: ClaudeCredentials, alias?: string): Promise<ClaudePoolAccount> {
-    // Managed: the credential document is the authority on the id, and the
-    // pool's dedupe key IS that id — so the record has to be resolved before the
-    // core decides on the row. Resolution here is pure: the document is READ,
-    // never written, because a write that happened before the pool commit would
-    // leave an orphan credential behind whenever the commit refused (a full pool,
-    // a failed encrypted write). The document is written post-commit, by
-    // credentialsCommitted, which the core runs only once the pool write verified.
+    // Resolve the managed record before the core decides on the row. Read-only here:
+    // writing before the pool commit could orphan a credential; credentialsCommitted
+    // writes after the pool write verifies.
     return this.updatePool((data) => this.addManagedAccount(data, credentials, alias))
       .catch((error: unknown) => {
         // Never leave an alias pointing at an id that was never committed.
@@ -911,10 +649,9 @@ export class ClaudeAccountPool extends AccountPoolCore<
       return this.addAdoptedAccount(credentials, data, alias)
     }
 
-    // The document is no longer written before this point, so the guard its parse
-    // used to perform has to be performed here: a credential without the
-    // 'user:inference' scope cannot serve /v1/messages at all, and a row holding
-    // one would only fail later with a far less useful message.
+    // Enforce the document parser's scope guard here: a credential without
+    // 'user:inference' cannot serve /v1/messages, and listing it would only fail later
+    // with a less useful message.
     parseClaudeCredentials(credentials)
 
     const knownId = await this.recordIdFor(credentials)
@@ -944,12 +681,8 @@ export class ClaudeAccountPool extends AccountPoolCore<
       const row = data.accounts.find((account) => account.id === knownId)
       if (row !== undefined) {
         row.id = record.internalId
-        // MANAGED BEATS ADOPTED, applied. The row this credential landed on was
-        // a borrowed snapshot: it has to take the managed tokens and drop the
-        // borrowed marker, or the account stays frozen out of refreshing — and,
-        // just as important here, its dedupe key stays the snapshot's source file
-        // rather than the id the core is about to look for, which is what would
-        // turn this very re-key into a duplicate row.
+        // Managed beats adopted: take managed tokens, drop the borrowed marker and re-key
+        // from the source file to the real id, or the row stays frozen and duplicated.
         row.credentials = credentials
         row.adopted = false
         row.source = 'managed'
@@ -963,25 +696,9 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Add, or re-import, one borrowed Claude Code snapshot.
-   *
-   * A snapshot is never written into this plugin's credential document — it is
-   * not this line's sign-in to keep — so its row is named by WHERE IT CAME FROM
-   * (see {@link adoptedPoolAccountKey}) and there is nothing to reconcile with
-   * the document.
-   *
-   * MANAGED BEATS ADOPTED, and this is where the two actually meet. A snapshot
-   * resolves to an existing row through its token seed, which is how an account
-   * imported here and then signed in through THIS plugin is recognized as one
-   * account: the row it lands on is already plugin-owned, and overwriting it with
-   * a borrowed credential would freeze that account until the snapshot expired —
-   * silently, and for no reason the user could see. So the snapshot contributes
-   * only what is new evidence (its aliases) and refuses to touch anything else.
-   *
-   * The id is resolved BEFORE the core is asked whether the account is already
-   * pooled, because the core computes the dedupe key at the TOP of its own
-   * addAccount: a key that only becomes known afterwards misses its one chance to
-   * answer, and every repeated import would add a row.
+   * Add or re-import a borrowed Claude Code snapshot. It is never written into this
+   * plugin's credential document; the source file names the row so a re-import
+   * after token rotation updates the same account.
    */
   private async addAdoptedAccount(
     credentials: ClaudeCredentials,
@@ -1009,17 +726,9 @@ export class ClaudeAccountPool extends AccountPoolCore<
     }
 
     if (candidateId === undefined) {
-      // The store's OWN format, minted through the store's own public entry
-      // point for it: a borrowed row has no credential-document record, so the
-      // pool has to name it, and naming it anything other than a 'cl_' id would
-      // make it unaddressable by the settings document later.
-      //
-      // Judgement call, stated: minting through 'createInternalId' rather than
-      // through the store's protected 'createAccountId' (which the store's own
-      // comment offers as the single minting seam) means a test that subclasses
-      // FileCredentialStore to make ids deterministic will not cover ADOPTED
-      // rows. That is the price of not touching the frozen module, and it costs
-      // nothing functionally — ids are opaque either way.
+      // Mint a store-shaped `cl_` id through createInternalId. It bypasses the store's
+      // protected minting seam, so subclassed deterministic ids do not cover adopted rows;
+      // ids stay opaque, so this costs nothing functionally.
       const minted = createInternalId()
       this.indexCredential(credentials, minted)
       this.recordIds.set(sourceKey, minted)
@@ -1036,23 +745,8 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Merge two rows that are one account.
-   *
-   * This is the user's remedy for the identity limitation 'token-store.ts'
-   * documents: a credential stating neither a uuid nor an address has only a
-   * token digest to go on, so a re-login produces a second record, and nothing
-   * can tell that apart from a genuinely different account. The same applies to
-   * an imported snapshot, which Claude Code's document gives no identity to.
-   *
-   * THE MANAGED ROW WINS THE CREDENTIAL — by construction, not by argument
-   * order. Only a plugin-owned credential may ever be refreshed, so a merge that
-   * kept a snapshot's tokens would leave the account frozen until it expired, for
-   * no reason the user could see. When BOTH rows are snapshots there is nothing
-   * to promote and the marker survives; otherwise the merged record is
-   * plugin-owned and refreshable again.
-   *
-   * The keeper's id, alias and ordering are kept, since those are what the
-   * settings document pins and what the user recognizes.
+   * Merge two rows that are one account, repairing the case where a credential
+   * states neither uuid nor address and only a token digest could identify it.
    */
   async mergeAccounts(keepAccountId: string, dropAccountId: string): Promise<ClaudePoolAccount> {
     if (keepAccountId === dropAccountId) throw new Error('A Claude pool merge needs two different accounts.')
@@ -1158,12 +852,8 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Fold two document records into the one the merged pool row points at.
-   *
-   * The alias sets are unioned rather than replaced, mirroring the document's own
-   * append-only rule: the discarded record's aliases are the only handles a
-   * seed-only credential has, and losing them would make the merged account
-   * unrecognizable to its own next refresh.
+   * Fold document records into the surviving one, unioning aliases so the discarded
+   * record's handles are not lost.
    */
   private async reconcileMergedDocument(
     keep: ClaudePoolAccount,
@@ -1198,15 +888,7 @@ export class ClaudeAccountPool extends AccountPoolCore<
     await this.store.write(next)
   }
 
-  /**
-   * Drop an imported snapshot from the pool.
-   *
-   * A separate action because {@link deleteAccount} refuses one: the row is a
-   * borrowed snapshot, and a card must not destroy an account this plugin did
-   * not create with the same button that deletes its own. This is what an
-   * import card's 'remove import' calls; Claude Code's own file is touched by
-   * neither path.
-   */
+  /** Remove an imported snapshot. Separate from deleteAccount, which refuses borrowed rows. */
   async removeImportedAccount(accountId: string): Promise<void> {
     return this.updatePool((data) => {
       const target = data.accounts.find((account) => account.id === accountId)
@@ -1223,14 +905,8 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Delete one plugin-owned account.
-   *
-   * Refused for an imported snapshot, which this plugin did not sign in: the
-   * card offers
-   * {@link removeImportedAccount} there instead. A managed account is removed
-   * from the credential document as well, so the two stores cannot disagree
-   * about which accounts exist — the pre-pool projection would otherwise hand
-   * back a credential the user just deleted.
+   * Delete a plugin-owned account; imported snapshots use removeImportedAccount.
+   * The credential document must not keep a deleted account alive.
    */
   override async deleteAccount(accountId: string): Promise<void> {
     return this.updatePool((data) => {
@@ -1246,15 +922,7 @@ export class ClaudeAccountPool extends AccountPoolCore<
     })
   }
 
-  /**
-   * The immutable id of the record that owns a credential, or nothing.
-   *
-   * Resolution order mirrors 'token-store.ts''s own identity rules, minus the
-   * part that must never be a key: a strong alias ('uuid:..', 'email:..') is
-   * looked up first, and the 'seed:' digest is consulted ONLY as a lookup, so a
-   * credential stating no real identity still finds its record without the pool
-   * ever keying an account on a rotating token.
-   */
+  /** Immutable record id for a credential, or nothing; strong aliases before seed digests. */
   private async recordIdFor(credentials: ClaudeCredentials): Promise<string | undefined> {
     const known = this.recordIdsFor(credentials)
     if (known !== undefined) return known
@@ -1269,20 +937,8 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * The key the pool files a credential under, or nothing.
-   *
-   * A MANAGED credential is named by the credential document's immutable
-   * internalId, so the pool and the document agree on one key — and that value is
-   * already known here, because a managed credential reaches this point only
-   * after the document has stored it and handed its id back.
-   *
-   * A BORROWED SNAPSHOT has no document record, so it cannot be named by one. It
-   * is named by its source file instead ({@link adoptedPoolAccountKey}), which is
-   * a fact the credential always carries. Answering `undefined` here for a
-   * snapshot would be fatal rather than cautious: the core treats `undefined` as
-   * `no dedupe key`, so every import would land as a brand new row — including
-   * the re-import this line's own instructions tell the user to perform after
-   * signing in again in Claude Code.
+   * Pool key for a credential: a managed row uses the document internalId; an
+   * adopted row also needs its source file so re-imports collapse to one row.
    */
   private poolKeyFor(credentials: ClaudeCredentials): string | undefined {
     // Identity first, whichever kind of row it belongs to. A snapshot that DOES
@@ -1296,15 +952,7 @@ export class ClaudeAccountPool extends AccountPoolCore<
     return undefined
   }
 
-  /**
-   * The id this process already knows for a credential, or nothing.
-   *
-   * Resolution order mirrors 'token-store.ts''s own identity rules, minus the
-   * part that must never be a key: a strong alias ('uuid:..', 'email:..') is
-   * looked up first, and the 'seed:' digest is consulted ONLY as a lookup, so a
-   * credential stating no real identity still finds its record without the pool
-   * ever keying an account on a rotating token.
-   */
+  /** Record id already known for this credential, or nothing. */
   private recordIdsFor(credentials: ClaudeCredentials): string | undefined {
     const keys = identityKeysFor(credentials)
     for (const key of keys) {
@@ -1340,13 +988,8 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Refresh one account's credential, and nothing else.
-   *
-   * Two guards live here and both are load-bearing:
-   *
-   * 1. an adopted snapshot is refused outright (see the module comment);
-   * 2. a second caller for the SAME account joins the first one's rotation
-   *    instead of spending the rotating token twice.
+   * Refresh one account only. Adopted snapshots are refused; concurrent callers for
+   * one account join the same in-flight refresh.
    */
   private refreshCredentials(credentials: ClaudeCredentials, fetchFn: typeof fetch): Promise<ClaudeCredentials> {
     if (isAdoptedPoolCredential(credentials)) {
@@ -1358,14 +1001,7 @@ export class ClaudeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * The hook is the NETWORK call only.
-   *
-   * Single-flight and the write-back are the shared core's: a rotating token is
-   * spent once per generation across every pool instance, and the rotated pair
-   * is committed to the pool before this plugin's credential document is
-   * touched. That document write is what stops the pre-pool projection from
-   * handing out a token the rotation already spent, and it is deliberately
-   * best-effort: the credential WAS refreshed and the pool holds it, so a
-   * mirror that could not be written must not fail a servable request.
+   * This hook performs the NETWORK exchange only. Single-flight and write-back
+   * belong to the shared core, so a rotating token is spent once.
    */
 }

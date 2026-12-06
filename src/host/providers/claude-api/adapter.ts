@@ -85,9 +85,10 @@ const MAX_COOLDOWN_MS = 60 * 60_000
 /** Wait-time keepalive evidence; only this line's MAIN turns write it. */
 const claudeApiCacheActivity = promptCacheActivityStore(PROVIDER_ID)
 
-/** Model-level refusals ("'<model>' does not support ... compaction ...") describe the
- * model and last for the process; parameter/beta-level refusals describe the endpoint,
- * which may be upgraded, and expire after the TTL. */
+/**
+ * Model-level refusals last for the process; parameter/beta refusals describe an
+ * endpoint and expire after the TTL.
+ */
 export function claudeApiUnsupportedUntil(now: number, bodyText: string): number | null {
   const haystack = bodyText.toLowerCase()
   if (haystack.includes('compaction') && haystack.includes('does not support')) return null
@@ -100,8 +101,10 @@ export function isClaudeApiSpeedUnsupported(bodyText: string): boolean {
   return haystack.includes('speed') && haystack.includes('does not support')
 }
 
-/** The verified "model rejects the system role inside messages" refusal. A placement
- * error ("role 'system' must follow ...") is a request bug, NOT a model limitation. */
+/**
+ * Verified system-role refusal. A placement error is a request bug, not a model
+ * limitation.
+ */
 export function isClaudeApiSystemRoleUnsupported(bodyText: string): boolean {
   const haystack = bodyText.toLowerCase()
   return haystack.includes("role 'system'") && haystack.includes('is not supported')

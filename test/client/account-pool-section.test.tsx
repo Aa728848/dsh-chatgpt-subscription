@@ -18,14 +18,7 @@ const now = Date.now()
 /** React's act() only drives updates when the environment says so. */
 let originalActEnvironment: boolean | undefined
 
-/**
- * The clock is pinned for every test.
- *
- * A cooldown that counts seconds is only exact against a fixed clock: left to
- * the wall clock, the text a test asserts on depends on how long the test
- * itself took, and "剩 1 分 30 秒" can be "剩 1 分 29 秒" by the time the next
- * line runs.
- */
+/** Pin the clock: a seconds-counting badge would otherwise make assertions depend on test duration. */
 beforeEach(() => {
   originalActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -64,12 +57,12 @@ function propsFor(overrides: Partial<AccountPoolSectionProps> = {}): AccountPool
   }
 }
 
-/** The card as the server renders it: effects do not run, so no timer ticks. */
+/** Server render: effects do not run, so no timer ticks. */
 function render(overrides: Partial<AccountPoolSectionProps> = {}): string {
   return renderToStaticMarkup(<AccountPoolSection {...propsFor(overrides)} />)
 }
 
-/** The card as the browser runs it: mounted, so its effects do run. */
+/** Browser render: mounted, so effects run. */
 async function mount(overrides: Partial<AccountPoolSectionProps> = {}): Promise<HTMLElement> {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -102,9 +95,7 @@ describe('AccountPoolSection', () => {
   })
 
   it('names the address once, even when the alias is that address', () => {
-    // Most lines sign in with an address and alias the account with it, so the
-    // card's title already IS the address; printing "邮箱: <same>" under it is
-    // the same fact twice.
+    // A title that already is the alias must not repeat the address as a second fact.
     const titled = render({ accounts: [account({ alias: 'me@example.com', email: 'me@example.com' })] })
     expect(titled.match(/me@example\.com/g)).toHaveLength(1)
     // A nickname alias still gets the address beside it.
@@ -124,8 +115,7 @@ describe('AccountPoolSection', () => {
   })
 
   it('counts the cooldown down to the second and drops the badge when it lifts', async () => {
-    // The card's own clock drives the badge: the number moves every second on
-    // its own, and the badge disappears when the cooldown is over - no refetch.
+    // The card's own clock moves the badge every second and removes it when the cooldown ends, with no refetch.
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(now)
     const container = await mount({
@@ -136,10 +126,10 @@ describe('AccountPoolSection', () => {
     expect(badge()).toBe('冷却中（剩 1 分 30 秒）')
     await act(async () => { vi.advanceTimersByTime(1_000) })
     expect(badge()).toBe('冷却中（剩 1 分 29 秒）')
-    // Exactly a minute left: the seconds are dropped instead of shown as zero.
+    // Exactly a minute left: seconds are dropped, not shown as zero.
     await act(async () => { vi.advanceTimersByTime(29_000) })
     expect(badge()).toBe('冷却中（剩 1 分）')
-    // Under a minute: the seconds alone, because "剩 1 分" here would be a lie.
+    // Under a minute: seconds alone, because "1 min" here would be a lie.
     await act(async () => { vi.advanceTimersByTime(30_000) })
     expect(badge()).toBe('冷却中（剩 30 秒）')
     // The cooldown is over, so the badge goes away by itself.
@@ -197,9 +187,7 @@ describe('AccountPoolSection', () => {
     expect(html).toContain('disabled=""')
   })
   it('never offers Delete for an account the plugin does not own', () => {
-    // A line that adopts a desktop client's own accounts is not their owner.
-    // Deleting one would strand that client's session, so the card must not
-    // offer it and the provider supplies its own action instead.
+    // An account adopted from a desktop client is not this line's to delete, so the card must not offer it.
     const foreign = render({ accounts: [account({ removable: false })] })
     expect(foreign).not.toContain(accountPoolZh.deleteAccount)
 
@@ -215,7 +203,7 @@ describe('AccountPoolSection', () => {
     })
     expect(html).toContain('隐藏')
     expect(html).toContain('添加国区账号')
-    // A provider that renders its own entry points replaces the generic one.
+    // A provider with its own entry points replaces the generic button.
     expect(html).not.toContain(accountPoolZh.addAccount)
   })
 
@@ -243,8 +231,7 @@ describe('AccountPoolSection', () => {
         account({ id: 'acc_2', isPrimary: false, alias: '备用', quota: { fetchedAt: now, windows: [{ label: 'Weekly', usedPercent: 90, windowDurationMins: 10_080, resetsAt: null }] } }),
       ],
     })
-    // Two accounts, two independent readings — not one line-level figure drawn
-    // twice.
+    // Two accounts, two independent readings, not one line-level figure drawn twice.
     expect(html.match(/dsha-account-quota-row/g)).toHaveLength(2)
     expect(html).toContain('40%')
     expect(html).toContain('Weekly')
@@ -255,13 +242,11 @@ describe('AccountPoolSection', () => {
     const reading = account({ quota: { fetchedAt: now, windows: [{ label: '', usedPercent: 5, windowDurationMins: 300, resetsAt: null }] } })
     const never = account({ id: 'acc_2', isPrimary: false, alias: '备用' })
 
-    // One sibling with a snapshot proves the line reads quota per account, so
-    // the account it has not read yet may say so.
+    // One sibling snapshot proves the line reads per-account quota, so an unread account may say so.
     const mixed = render({ accounts: [reading, never] })
     expect(mixed).toContain(accountPoolZh.quotaNone)
 
-    // A line with no quota concept at all (Ollama: spend, no allowance) must
-    // not grow a "not read yet" row on every account.
+    // A line with no quota concept must not grow a "not read yet" row on every account.
     expect(render({ accounts: [never] })).not.toContain(accountPoolZh.quotaNone)
     expect(render({ accounts: [never], showQuota: true })).toContain(accountPoolZh.quotaNone)
   })

@@ -3,24 +3,10 @@ import { CONTEXT_HEADROOM_TOKENS, maxOutputTokensFor } from '../../../src/host/p
 import { KIMI_CODE_MODELS } from '../../../src/host/providers/kimi-code/model-catalog.ts'
 
 /**
- * `defaultMaxTokens` has a second consumer inside DSH that the Kimi route's
- * own tests never see: `dsh-compaction-basic` subtracts it from the context
- * window to decide when a session is under pressure.
- *
- *   messageBudget = contextWindow - reservedCompletionTokens
- *   pressureBudget = messageBudget - headroomTokens
- *
- * `reservedCompletionTokens` falls back to the adapter's `defaultMaxTokens`
- * when a session sets no explicit `maxTokens`, which is the default for every
- * Kimi model. So the number `maxOutputTokensFor` returns is not only the wire
- * cap - it is the harness's output reservation, and a value that tracks the
- * window from below leaves no message budget to compact against.
- *
- * These assertions restate the harness arithmetic rather than importing it, so
- * the failure stays visible when the harness defaults move.
+ * `maxOutputTokensFor` is also DSH compaction's reserved completion budget. It must leave message and
+ * pressure budgets after harness headroom; these assertions restate that arithmetic so changed harness
+ * defaults fail visibly.
  */
-
-/** Harness defaults from dsh-compaction-basic: 8 * 65536 = 65_536, auto on. */
 const HARNESS_HEADROOM_TOKENS = 65_536
 const HARNESS_THRESHOLD_RATIO = 0.8
 const HARNESS_RETAIN_RATIO = 0.16

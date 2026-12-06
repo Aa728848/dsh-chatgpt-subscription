@@ -1,10 +1,4 @@
-/**
- * Code Mode `code_run` 子调用活动归类与客户端会话事件观察辅助。
- *
- * 对齐 DSH 0.2.3-alpha.4 `ui-tool` 的 `sub-call-activity.ts` 与 `ProgramCallRow`，
- * 让自定义传输工具 `code_run` 在折叠态标题行也能概括子调用的活动与次数（如 `读取 ×3`），
- * 并在“完全展开”工作步骤模式下自动展开。
- */
+/** `code_run` 子调用活动概括与客户端会话事件读取，对齐 DSH `ui-tool` 的 `sub-call-activity`。 */
 
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
@@ -138,7 +132,6 @@ export function classifySubCallActivity(toolName: string): CodeRunSubCallActivit
   return undefined
 }
 
-/** 所有直接子调用共享同一活动类型时返回该类型，否则返回 `undefined`。 */
 export function sharedSubCallActivity(toolNames: readonly string[]): CodeRunSubCallActivity | undefined {
   let shared: CodeRunSubCallActivity | undefined
   for (const name of toolNames) {
@@ -150,7 +143,6 @@ export function sharedSubCallActivity(toolNames: readonly string[]): CodeRunSubC
   return shared
 }
 
-/** 构造 `code_run` 标题文本（含共享活动与 `×N` 次数）。 */
 export function formatCodeRunActivityTitle(
   subCallNames: readonly string[],
   t: (key: LocaleKey) => string,
@@ -200,7 +192,6 @@ function unwrapEvent(entry: ClientEventEntryLike): { readonly type?: unknown; re
   return undefined
 }
 
-/** 从客户端会话事件窗口中提取指定 `parentCallId` 的直接 PTC 子调用工具名列表（按启动顺序去重）。 */
 export function extractDirectSubCallNames(
   entries: readonly ClientEventEntryLike[] | undefined,
   parentCallId: string,
@@ -234,7 +225,7 @@ function sameStringList(left: readonly string[], right: readonly string[]): bool
   return left.length === right.length && left.every((item, index) => item === right[index])
 }
 
-/** 构造供 `CodeRunToolView` 注入的 `useSubCalls` hook（零延长会话生命周期，旧代无 `binding()` 时静默返回空列表）。 */
+/** 零延长会话生命周期；旧代无 `binding()` 时静默返回空列表。 */
 export function createUseCodeRunSubCalls(
   sessions: SessionsServiceLike | undefined,
   sessionId: unknown,
@@ -292,7 +283,6 @@ function readTranscriptViewVerbose(ctx: { get?(name: string): unknown }): boolea
   }
 }
 
-/** 构造供 `CodeRunToolView` 注入的 `useProgramCallsOpen` hook，同步宿主 `ui-chat.transcriptView === 'verbose'`。 */
 export function createUseProgramCallsOpen(ctx: { get?(name: string): unknown }): () => boolean {
   return function useProgramCallsOpen(): boolean {
     const subscribe = useCallback((listener: () => void) => {
@@ -314,7 +304,6 @@ export interface PluginIslandActivity {
   readonly status: 'queued' | 'running' | 'stopping' | 'done' | 'failed'
 }
 
-/** 从客户端会话事件窗口中提取匹配指定工具名集合的活跃（未结算）调用列表。 */
 export function extractRunningToolActivities(
   entries: readonly ClientEventEntryLike[] | undefined,
   toolNames: ReadonlySet<string>,

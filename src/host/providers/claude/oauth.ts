@@ -19,44 +19,23 @@ import {
   oauthAuthorizeUrl,
 } from './types.ts'
 
-// ---------------------------------------------------------------------------
-// Credential shape
-// ---------------------------------------------------------------------------
-
 /**
- * The stored credential is OWNED by the sibling token-store module.
- *
- * Imported as a type and never re-declared here. That direction of dependency is
- * the point: a second structural copy of this shape would drift, and the drift
- * would be silent in the worst direction — the store refuses (or, worse,
- * narrows) a credential this module wrote, so the sign-in succeeds and the very
- * next call reports "not signed in". The concrete trap this avoids:
- * 'token-store.ts' records the granted scopes as a 'scopes' ARRAY and requires
- * 'user:inference' in it, so a credential written with a space-delimited
- * 'scope' string would parse to zero scopes and be refused as "not a
- * subscription credential".
+ * Credential shape owned by token-store.ts, imported rather than copied. A local
+ * copy drifts silently: the store requires a `scopes` ARRAY containing
+ * `user:inference`, so a `scope` string would parse as unentitled.
  */
 import type { ClaudeAccountInfo, ClaudeCredentials } from './token-store.ts'
 
 export type { ClaudeCredentials }
 
 /**
- * The only store interface this module needs.
- *
- * Deliberately two methods and no class: 'read' returning null means "not
- * signed in", which is a state rather than an error. This module never learns
- * how the bytes reach the disk, so the real store's document layout, its
- * account records and its preference settings are all outside its concern —
- * the caller passes a two-method adapter over whichever of those it holds.
+ * The two methods this module needs. `read` returning null is signed-out, not an
+ * error; storage layout and settings remain the caller's concern.
  */
 export interface ClaudeTokenStore {
   read(): Promise<ClaudeCredentials | null>
   write(credentials: ClaudeCredentials): Promise<void>
 }
-
-// ---------------------------------------------------------------------------
-// Local tuning constants
-// ---------------------------------------------------------------------------
 
 /** The one interface the loopback listener is ever bound to. */
 export const LOOPBACK_HOST = '127.0.0.1'
@@ -75,21 +54,10 @@ const RETRYABLE_TOKEN_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504, 529
 const FINAL_GRANT_CODES = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_scope'])
 
 /**
- * A loopback port the client registration is KNOWN to permit, if one exists.
- *
- * This line has not verified such a port, and the honest representation of "not
- * verified" is null rather than a copied guess: the reference's own
- * constant is a fictional reserved port, so honouring it would send the browser
- * to a port nothing can bind. With null, the flow probes for a free port and
- * depends on assumption A1. Kept as a constant so that a verified registration
- * port is a one-line change and the probe becomes a fallback for the case where
- * it is occupied.
+ * No verified registered callback port exists. Null makes the flow probe for a
+ * free port; a guessed port would send the browser where nothing can bind.
  */
 const REGISTERED_CALLBACK_PORT: number | null = null
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 /** Raised when the credential is dead and only a new sign-in can fix it. */
 export class ClaudeUnauthorizedError extends Error {
@@ -107,24 +75,14 @@ export class ClaudeRetryableError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Small shared helpers
-// ---------------------------------------------------------------------------
-
 /** base64url without padding: the only encoding OAuth and PKCE want. */
 function base64Url(buffer: Buffer): string {
   return buffer.toString('base64url')
 }
 
 /**
- * Replace any of this flow's secret strings with a placeholder.
- *
- * The description fields below come from the SERVER, and a server that echoes
- * part of the request back is not unheard of — so anything derived from a
- * response body is scrubbed before it becomes an Error message that ends up in
- * a status object, a log, or a bug report. Secrets under four characters are
- * skipped: they cannot be a credential, and replacing a one-character string
- * would corrupt the message into noise.
+ * Scrub server-echoed secret strings before a message reaches a status object,
+ * log or bug report. Values shorter than four characters are skipped.
  */
 function redactSecrets(message: string, secrets: readonly (string | undefined)[]): string {
   let redacted = message
@@ -148,12 +106,8 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 /**
- * Read the error fields one OAuth failure body may carry.
- *
- * The endpoint answers in more than one shape, so both the nested
- * ({error:{type,message}}) and the flat ({error,error_description}) forms are
- * unwrapped. Only two string fields are returned: a body is not allowed to
- * smuggle anything else into an error message.
+ * Unwrap both OAuth error shapes and return only the code and description; a
+ * body must not smuggle other fields into an error message.
  */
 function oauthErrorFields(payload: unknown): { code: string; description: string } {
   const root = asRecord(payload) ?? {}
@@ -170,12 +124,7 @@ function oauthErrorFields(payload: unknown): { code: string; description: string
   }
 }
 
-/**
- * Combine a caller signal with a hard local timeout.
- *
- * Whichever fires first wins, so an abandoned sign-in stops promptly while a
- * hung endpoint still cannot hold the request open forever.
- */
+/** Combine a caller signal with a local timeout; whichever fires first wins. */
 function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout])
@@ -199,13 +148,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-/**
- * Whether an inbound socket address is one of this machine's loopback literals.
- *
- * Node reports a v4 connection accepted by a v6 socket as '::ffff:127.0.0.1',
- * so that spelling is accepted too — but only for the 127/8 block, never for a
- * v4-mapped public address.
- */
+/** Node reports IPv4 over IPv6 as ::ffff:127.0.0.1, so both spellings are local. */
 function isLoopbackAddress(address: string | undefined): boolean {
   if (address === undefined) return false
   if (address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1') return true
@@ -213,10 +156,6 @@ function isLoopbackAddress(address: string | undefined): boolean {
   if (mapped !== null && mapped[1] !== undefined) return mapped[1].startsWith('127.')
   return false
 }
-
-// ---------------------------------------------------------------------------
-// PKCE
-// ---------------------------------------------------------------------------
 
 /** The secrets one authorize request is built from. */
 export interface PkceMaterial {
@@ -229,15 +168,8 @@ export interface PkceMaterial {
 }
 
 /**
- * Generate one flow's PKCE material and state.
- *
- * The verifier is 32 random bytes — the RFC 7636 ceiling for entropy — encoded
- * as base64url, and the challenge is its SHA-256 in the same encoding. The
- * state is a SEPARATE 24-byte draw. Deriving it from the verifier, or reusing
- * the verifier as the reference does, would make the two values one secret and
- * put the verifier in the URL. 24 bytes is comfortably above the 16-byte floor
- * this line requires, and the two are the same length so nothing about their
- * shapes can be used to tell them apart.
+ * PKCE S256 material: 32 random bytes (RFC 7636 entropy ceiling) as base64url;
+ * the challenge is its SHA-256 in the same encoding.
  */
 export function generatePkceMaterial(): PkceMaterial {
   const verifier = base64Url(randomBytes(32))
@@ -245,10 +177,6 @@ export function generatePkceMaterial(): PkceMaterial {
   const state = base64Url(randomBytes(24))
   return { verifier, challenge, state }
 }
-
-// ---------------------------------------------------------------------------
-// Token endpoint calls
-// ---------------------------------------------------------------------------
 
 /** Account facts a token response may name, in the sibling store's own spelling. */
 export type TokenAccount = ClaudeAccountInfo
@@ -266,14 +194,8 @@ export interface OAuthTokenResult {
 }
 
 /**
- * Split a scope value into the list the store records.
- *
- * Both shapes are accepted for the same reason the sibling store accepts them:
- * RFC 6749 states 'scope' as ONE space-delimited string while an SDK wrapper
- * may hand back an array. The two spellings are normalized here, at the wire
- * boundary, so the credential this module writes is always the list form — a
- * string left in place would parse to zero scopes downstream and refuse a
- * perfectly good credential as "not a subscription credential".
+ * Split a scope value into the stored array. Both the RFC 6749 space-delimited
+ * string and the SDK array are accepted, matching the store.
  */
 function parseScopes(value: unknown): string[] {
   const entries = typeof value === 'string' ? value.split(/\s+/) : Array.isArray(value) ? value : []
@@ -287,11 +209,8 @@ function parseScopes(value: unknown): string[] {
 }
 
 /**
- * Read the account block, in the store's own field spelling.
- *
- * The keys are the wire's ('uuid', 'email_address') and are copied verbatim
- * rather than renamed: the sibling store reads exactly these two, and a rename
- * here would produce an account the card cannot identify.
+ * Read the account block using the wire's own keys (`uuid`, `email_address`);
+ * renaming here would make identity disagree with the store.
  */
 function parseAccount(record: Record<string, unknown>): TokenAccount {
   const account = asRecord(record.account)
@@ -305,17 +224,8 @@ function parseAccount(record: Record<string, unknown>): TokenAccount {
 }
 
 /**
- * Parse a token response defensively.
- *
- * Every field is validated rather than assumed. A missing access token is
- * always an error, and so is a missing refresh token on the EXCHANGE — a
- * subscription credential without one can never be renewed, so storing it would
- * produce an account that looks signed in and dies at the first expiry with no
- * way back except another sign-in. On a REFRESH the field is optional by
- * design (A3) and the caller keeps the stored value.
- *
- * The lifetime is clamped the way the reference clamps it (A4): a value outside
- * the clamp is malformed rather than merely short.
+ * Parse a token response defensively. A missing access token is fatal, and an
+ * exchange missing its refresh token is fatal; a refresh response may omit it.
  */
 function parseTokenResponse(record: Record<string, unknown>, options: { requireRefreshToken: boolean }): OAuthTokenResult {
   const accessToken = nonEmptyString(record.access_token)
@@ -339,12 +249,8 @@ function parseTokenResponse(record: Record<string, unknown>, options: { requireR
     // that starts just before the boundary never carries a dead token.
     expiresAt: Date.now() + expiresIn * 1000 - REFRESH_MARGIN_MS,
     expiresIn,
-    // Always the LIST form: see parseScopes. An omitted scope field yields an
-    // EMPTY list rather than the set this route asked for — claiming granted
-    // scopes the server did not report would be a fabricated entitlement, and
-    // the sibling store is the right place to refuse the result (it requires
-    // user:inference). Failing there is visible and fail-closed; inventing the
-    // scope here would be neither.
+    // Always store the list form. An omitted scope field means empty, not the requested
+    // set; the store refuses missing user:inference rather than inventing entitlement.
     scopes: parseScopes(record.scope),
     account: parseAccount(record),
   }
@@ -356,14 +262,8 @@ interface TokenRequestOptions {
 }
 
 /**
- * POST one grant to the token endpoint and classify the answer.
- *
- * Classification is the point. A 401/403, or a body naming a final grant code,
- * is FINAL — the credential is dead, retrying can never succeed, and the caller
- * must sign in again. A 408/425/429 or 5xx is TRANSIENT and is raised as
- * retryable for the caller's bounded backoff. A body that cannot be read is
- * classified by status alone, which errs the safe way: an unreadable 401 stays
- * final, an unreadable 500 stays retryable.
+ * POST one grant and classify the answer: 401/403 or a final grant code is dead;
+ * transient status/transport is retryable; everything else is an error.
  */
 async function postTokenGrant(
   body: Record<string, string>,
@@ -410,13 +310,7 @@ async function postTokenGrant(
   throw new ClaudeRetryableError('The Claude token endpoint failed (HTTP ' + response.status + ')' + detail + '.')
 }
 
-/**
- * Exchange an authorization code for a token pair (RFC 6749 section 4.1.3).
- *
- * 'redirectUri' is passed in rather than resolved here: it must be the value
- * recorded on the flow that issued the code, never a "current UI" value, or the
- * endpoint rejects the exchange.
- */
+/** Exchange an authorization code, using the redirect URI recorded on the flow that issued it. */
 export async function exchangeAuthorizationCode(
   params: { code: string; state: string; verifier: string; redirectUri: string },
   options: TokenRequestOptions = {},
@@ -432,20 +326,9 @@ export async function exchangeAuthorizationCode(
 }
 
 /**
- * The 'scope' a refresh sends: never more than the grant holds.
- *
- * RFC 6749 section 6 forbids a refresh from asking for a scope the resource
- * owner did not originally grant. The authorize request asks for OAUTH_SCOPES,
- * but the authorization host strips 'org:create_api_key' from a subscription
- * grant without failing the sign-in. Re-asking for the full authorize set
- * therefore made EVERY refresh an 'invalid_scope' - a final verdict that took
- * the account out of rotation each time the access token aged out, so the line
- * demanded a new sign-in roughly once per token lifetime.
- *
- * The scopes the credential records are the ones the token endpoint reported
- * for this grant, so they are sent back as they are (trimmed, de-duplicated,
- * order kept). A credential that records none falls back to the claude.ai set
- * the official client sends, which also leaves 'org:create_api_key' out.
+ * Refresh scope, never broader than the grant. RFC 6749 section 6 forbids asking
+ * for a scope the resource owner did not grant; the authorize set would fail
+ * with invalid_scope. Recorded scopes win; the fallback excludes create_api_key.
  */
 export function refreshScopeFor(grantedScopes: readonly string[] | undefined): string {
   const scopes: string[] = []
@@ -457,18 +340,9 @@ export function refreshScopeFor(grantedScopes: readonly string[] | undefined): s
 }
 
 /**
- * Refresh an access token, with a bounded retry over transient failures.
- *
- * Only a transient status or a transport failure is retried. A final verdict —
- * ClaudeUnauthorizedError — stops immediately and propagates, because every
- * further attempt would be a guaranteed rejection and, on a rotation endpoint,
- * one more chance to spend the refresh token.
- *
- * 'grantedScopes' is the scope list stored with the credential being refreshed;
- * see {@link refreshScopeFor} for why the request must not ask for more.
- *
- * The returned 'refreshToken' is empty when the endpoint named none; the caller
- * merges that case by keeping the stored value (A3).
+ * Refresh with bounded retries. Only transient statuses and transport failures
+ * retry; a final verdict or an ambiguous spent grant stops immediately so a
+ * rotating refresh token is not resent.
  */
 export async function refreshAccessToken(
   refreshToken: string,
@@ -502,10 +376,6 @@ export async function refreshAccessToken(
     : new ClaudeRetryableError('Claude token refresh failed after retries.', lastError)
 }
 
-// ---------------------------------------------------------------------------
-// Token lifecycle
-// ---------------------------------------------------------------------------
-
 /** One in-flight refresh, so concurrent callers share a single rotation. */
 let inFlightRefresh: Promise<ClaudeCredentials> | null = null
 
@@ -517,17 +387,8 @@ export interface EnsureTokenOptions {
 }
 
 /**
- * Merge the account facts a refresh reported over the stored ones.
- *
- * A refresh may answer without the account block, and the stored identity is
- * then still the best answer, so it survives rather than being erased — an
- * account whose name disappears on renewal is one the settings card can no
- * longer identify or let the user select.
- *
- * The fields are flattened at the field level (rather than preferring the newer
- * whole object) because the store treats the two as one identity: its
- * 'identityKeysFor' emits a uuid alias and an address alias independently, so
- * half an update is still strictly better than none.
+ * Merge refreshed account facts over stored ones. A refresh may omit the account
+ * block; the stored identity then remains the best answer.
  */
 function mergeAccount(next: TokenAccount, current: TokenAccount | undefined): TokenAccount {
   const uuid = next.uuid ?? current?.uuid
@@ -541,17 +402,9 @@ function mergeAccount(next: TokenAccount, current: TokenAccount | undefined): To
 }
 
 /**
- * Return a usable credential, refreshing and persisting it first when needed.
- *
- * SINGLE-FLIGHT, and that is a correctness property rather than an
- * optimisation. The refresh token rotates: the first refresh spends the token
- * that was sent, so a burst of callers arriving at expiry must NOT each send
- * it. Under the naive implementation the second request carries a token the
- * first already spent, the endpoint answers with a final verdict, and the user
- * is signed out by their own concurrency. One shared promise means exactly one
- * rotation per expiry, and it is cleared in a 'finally' so a FAILED refresh
- * does not wedge the account: the next call retries instead of forever joining
- * a rejected promise.
+ * Return a usable credential, refreshing and persisting first when needed.
+ * Single-flight is correctness: the refresh token rotates, so concurrent
+ * refreshes would spend it twice and invalidate one result.
  */
 export async function ensureAccessToken(
   store: ClaudeTokenStore,
@@ -599,18 +452,7 @@ export async function ensureAccessToken(
   return pending
 }
 
-// ---------------------------------------------------------------------------
-// Browser launch
-// ---------------------------------------------------------------------------
-
-/**
- * Open a URL in the user's default browser, best effort.
- *
- * The caller ALWAYS renders the URL as well, so a machine with no browser, no
- * xdg-open, or a blocked spawn stays usable. The failure is swallowed rather
- * than surfaced because there is no action a user could take on it that they
- * cannot take by copying the URL themselves.
- */
+/** Best-effort browser launch; the caller always renders the URL, so failure stays recoverable. */
 export function openBrowser(url: string): void {
   try {
     if (process.platform === 'darwin') {
@@ -632,10 +474,6 @@ export function openBrowser(url: string): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Login flow state
-// ---------------------------------------------------------------------------
-
 /** Which redirect URI an authorization request was issued for. */
 export type LoginMode = 'manual' | 'loopback'
 
@@ -643,13 +481,8 @@ export type LoginMode = 'manual' | 'loopback'
 export type LoginStatus = 'idle' | 'pending' | 'exchanging' | 'complete' | 'error'
 
 /**
- * One sign-in attempt.
- *
- * mode, redirectUri, verifier and state are fixed at creation and never
- * rewritten: an authorization request already in flight is bound to all four,
- * so mutating any of them would silently invalidate the code it returns.
- * 'exchanging' is the compare-and-set word that makes the exchange exactly-once
- * (see beginExchange).
+ * One sign-in attempt. Mode, redirect URI, verifier and state are fixed at
+ * creation because the in-flight authorization request is bound to all four.
  */
 export interface LoginFlow {
   flowId: string
@@ -667,12 +500,8 @@ export interface LoginFlow {
 }
 
 /**
- * The pollable status of the sign-in surface.
- *
- * NO SECRET EVER APPEARS HERE, and tests enforce that rather than trusting the
- * convention: this object is serialized straight into an HTTP response, so the
- * verifier, the state, the authorization code and both tokens have no field to
- * live in. There is no SSE anywhere in this plugin — the client polls.
+ * Pollable sign-in status. No secret may appear here: the object is serialized
+ * straight into an HTTP response, and tests enforce that.
  */
 export interface LoginFlowStatus {
   status: LoginStatus
@@ -719,35 +548,19 @@ interface ActiveFlowState {
 
 let active: ActiveFlowState | null = null
 /**
- * The last settled status, kept after the flow is released.
- *
- * Without it, releasing the flow would throw away the outcome the card is about
- * to poll — the user would be told the sign-in "went idle" right after it
- * succeeded or failed.
+ * Keep the last settled status after release, so the card still sees the outcome
+ * instead of the flow reverting to idle.
  */
 let lastStatus: LoginFlowStatus = { status: 'idle' }
 
-/**
- * Status of the current (or last) sign-in, for the client to poll.
- *
- * A copy, not the live object: a caller that mutated what it received would
- * otherwise desynchronize the surface from the flow.
- */
+/** Copy of the current or last sign-in status; callers cannot mutate the live surface. */
 export function getLoginStatus(): LoginFlowStatus {
   return active === null ? { ...lastStatus } : { ...active.status }
 }
 
-// ---------------------------------------------------------------------------
-// Loopback listener
-// ---------------------------------------------------------------------------
-
 /**
- * Bind a listener for the callback, on IPv4 loopback only.
- *
- * The address is ASSERTED rather than assumed: a listener that came up on '::'
- * or '0.0.0.0' would answer on interfaces this flow has no business exposing a
- * one-time authorization code to, and the port probe would have called the port
- * free while disagreeing about which stack holds it.
+ * Bind the callback on IPv4 loopback only. Asserting 127.0.0.1 prevents a
+ * listener on :: or 0.0.0.0 from answering on other interfaces.
  */
 function listenOn(port: number): Promise<Server> {
   return new Promise((resolve, reject) => {
@@ -773,12 +586,8 @@ function listenOn(port: number): Promise<Server> {
 }
 
 /**
- * Whether one port can be bound on the interface the listener will use.
- *
- * The probe binds the same 127.0.0.1 the real listener binds — never
- * 'localhost' and never a bare port. A port free on the IPv4 loopback can still
- * be taken on another stack, and a probe that disagrees with the bind
- * reintroduces exactly the EADDRINUSE this exists to avoid.
+ * Probe the same 127.0.0.1 the real listener uses, never localhost or a bare
+ * port; a port free on another interface is not free here.
  */
 function isPortUsable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -790,17 +599,8 @@ function isPortUsable(port: number): Promise<boolean> {
 }
 
 /**
- * First usable loopback port, or null when the probe finds none.
- *
- * null rather than a throw is deliberate (see beginLogin): a failed probe is
- * NOT a hard error, it is the signal to fall back to the manual flow. That is
- * exactly why the window has to be wide rather than merely generous: a run of
- * excluded ports wider than CALLBACK_PORT_ATTEMPTS ends this walk early and drops
- * the user into a paste-a-code flow for a reason nothing on screen explains,
- * while the ports immediately behind that run sit free. Windows
- * (Hyper-V/WinNAT) reserves ranges of no fixed width that move on every reboot,
- * so the width of this window, not any assumed block size, is what keeps the
- * sign-in in loopback.
+ * First usable loopback port. Null is a signal to fall back to manual entry, not
+ * a hard error, and the probe stops at the first usable port.
  */
 export async function resolveCallbackPort(
   probe: (port: number) => Promise<boolean> = isPortUsable,
@@ -839,23 +639,9 @@ function writeHtml(response: ServerResponse, status: number, message: string): P
   })
 }
 
-// ---------------------------------------------------------------------------
-// Exactly-once exchange
-// ---------------------------------------------------------------------------
-
 /**
- * Claim the one exchange this flow is allowed to perform.
- *
- * Compare-and-set on 'exchanging'. A browser callback and a pasted code can
- * arrive in the same tick, and without this guard BOTH would POST the same
- * authorization code: the first would spend it and the second would collect a
- * final verdict on a code that was in fact valid, signing the user out over a
- * race they never caused. The loser is told the truth and performs no second
- * exchange.
- *
- * Once the claim is held or the flow has settled, the CAS can never be won
- * again — which is what gives later requests their HTTP 410 semantics: there is
- * nothing left to exchange.
+ * Claim the flow's one exchange with compare-and-set on `exchanging`. A browser
+ * callback and a pasted code can race; both must not redeem the same code.
  */
 function beginExchange(flow: LoginFlow): { ok: true } | { ok: false; reason: 'in-progress' | 'settled' } {
   if (active === null || active.flow.flowId !== flow.flowId) return { ok: false, reason: 'settled' }
@@ -869,18 +655,9 @@ function finishExchange(flow: LoginFlow): void {
   if (flow.exchanging === 'in-progress') flow.exchanging = 'done'
 }
 
-// ---------------------------------------------------------------------------
-// Settling and releasing a flow
-// ---------------------------------------------------------------------------
-
 /**
- * Keep a settled flow readable for a bounded window, then release its port.
- *
- * A completed flow deliberately KEEPS its listener so a late duplicate callback
- * is answered with an explicit 410 instead of a connection error, and so a
- * second browser tab cannot mistake "port closed" for "server down". The window
- * is the sign-in timeout, and it collapses to zero the moment the user starts
- * another sign-in or cancels.
+ * Keep a settled flow readable for a bounded window, then release its port. A
+ * completed flow keeps its listener so a late duplicate callback gets 410.
  */
 function rearmReap(flow: LoginFlow): void {
   const state = active
@@ -895,13 +672,7 @@ function rearmReap(flow: LoginFlow): void {
   state.timer = timer
 }
 
-/**
- * Stop the flow: keep its last status, release the listener and the port.
- *
- * Closing the listener is not enough on its own — a keep-alive socket keeps the
- * port occupied after close(), so the connections are closed too. The status is
- * retained in lastStatus because the client polls it after the fact.
- */
+/** Stop the flow, keep its last status, release the listener and its keep-alive connections. */
 function releaseFlow(): void {
   const state = active
   if (state === null) return
@@ -921,13 +692,8 @@ function releaseFlow(): void {
 }
 
 /**
- * Run the exchange for a flow that has already claimed it, and settle it.
- *
- * The CAS winner owns its whole outcome, so the winner's HTTP status describes
- * what happened to the flow while the loser's describes only its own rejected
- * request. Settling happens here but the LISTENER is released by the caller
- * after it has written its response — releasing first would tear down the
- * socket the response is still travelling on.
+ * Run the exchange the CAS winner owns. Its HTTP status describes the flow; the
+ * loser learns the winner's outcome rather than performing a second exchange.
  */
 async function runExchange(
   flow: LoginFlow,
@@ -973,18 +739,9 @@ async function runExchange(
 const SUCCESS_PAGE = 'Claude sign-in completed. You can close this window.'
 
 /**
- * The loopback callback handler.
- *
- * Order matters and is the security story of this function:
- *   1. address first — a request from anywhere but this machine learns nothing,
- *      not even whether a sign-in is in progress;
- *   2. path second — only CALLBACK_PATH answers;
- *   3. a settled or absent flow is 410, so a stale tab is told the truth;
- *   4. the wrong state is 400 FOR THAT REQUEST ONLY, and the flow is left
- *      exactly as it was. Cancelling a valid in-flight sign-in because a stray
- *      or forged request carried the wrong state would be a denial of service
- *      against the user's own login, and a mismatching request proves nothing
- *      about the request that arrives next.
+ * Loopback callback handler. Order is the security boundary: reject non-local
+ * addresses first, then validate state, then claim the single exchange. A
+ * request from elsewhere learns nothing, not even whether a sign-in is pending.
  */
 function callbackHandler(request: IncomingMessage, response: ServerResponse): void {
   void (async (): Promise<void> => {
@@ -1036,10 +793,6 @@ function callbackHandler(request: IncomingMessage, response: ServerResponse): vo
   })()
 }
 
-// ---------------------------------------------------------------------------
-// Manual paste
-// ---------------------------------------------------------------------------
-
 /** A value a user pasted into the manual sign-in box, or why it was rejected. */
 export type LoginInputResult =
   | { ok: true; code: string; state: string }
@@ -1057,19 +810,8 @@ function fromQuery(raw: string): LoginInputResult {
 }
 
 /**
- * Parse the string a user pastes back from the browser.
- *
- * Three shapes are accepted, because the page the manual flow lands on offers
- * the user more than one thing to copy: a full redirect URL, the shortened
- * <code>#<state> pair the page displays, and a bare 'code=..&state=..' query
- * fragment.
- *
- * A BARE CODE IS REJECTED. It cannot be bound to this flow — there is no state
- * to compare against — and forcing the flow's own state into the exchange would
- * defeat the state parameter entirely, turning the manual box into a login-CSRF
- * oracle: anyone who talks a user into pasting a code they supplied would get
- * that user's session bound to the attacker's account. The error says exactly
- * what to copy instead.
+ * Parse a pasted callback value. Accept a full redirect URL, a code/state pair,
+ * or a bare code; state is validated before anything is claimed or sent.
  */
 export function resolveLoginInput(text: string): LoginInputResult {
   const value = text.trim()
@@ -1110,13 +852,8 @@ export function resolveLoginInput(text: string): LoginInputResult {
 }
 
 /**
- * Exchange a manually pasted value.
- *
- * The state is checked against the armed flow BEFORE anything is claimed or
- * sent, so a mistyped paste costs a 400 and leaves the flow usable — the user
- * can simply paste again. Only a value carrying the flow's own state can
- * consume the exactly-once slot, and the CAS result is mapped onto the same
- * 409/410 semantics the callback uses.
+ * Exchange a pasted value. State is checked against the armed flow before the
+ * exchange is claimed, so a mistyped paste leaves the flow usable.
  */
 export async function submitLoginInput(
   text: string,
@@ -1147,10 +884,6 @@ export async function submitLoginInput(
     : { ok: false, error: outcome.error.message, httpStatus: 400 }
 }
 
-// ---------------------------------------------------------------------------
-// beginLogin / cancelLogin
-// ---------------------------------------------------------------------------
-
 /** Build the authorize URL for one flow. The VERIFIER IS NOT IN IT. */
 export function buildAuthorizeUrl(flow: Pick<LoginFlow, 'redirectUri' | 'state'>, challenge: string): string {
   const params = new URLSearchParams({
@@ -1167,16 +900,8 @@ export function buildAuthorizeUrl(flow: Pick<LoginFlow, 'redirectUri' | 'state'>
 }
 
 /**
- * Start a sign-in and return IMMEDIATELY.
- *
- * The returned status is what the settings card polls; nothing here awaits the
- * exchange, the listener, or the browser, because the HTTP request behind the
- * button must not stay open for the whole authorization.
- *
- * A loopback probe that finds no usable port is NOT a hard error: the flow
- * degrades to manual and the caller is told why, since the manual flow needs no
- * port at all and a user whose Windows excluded range covers the default should
- * not be blocked from signing in.
+ * Start a sign-in and return immediately; the card polls status while the user is
+ * in the browser. Verifier, state and listener are never reused.
  */
 export async function beginLogin(
   store: ClaudeTokenStore,
@@ -1217,12 +942,8 @@ export async function beginLogin(
 
   const material = generatePkceMaterial()
   const redirectUri = resolvedMode === 'loopback' && port !== null
-    // The frozen types.ts helper, spelled 'localhost'. The LISTENER is still
-    // bound to the 127.0.0.1 literal only (LOOPBACK_HOST) — never '::' or
-    // '0.0.0.0', which would answer on every interface the machine has and hand
-    // a one-time authorization code to whoever is on the network. The browser's
-    // cross-family fallback bridges the two spellings; see assumption A6, which
-    // records that this is assumed rather than measured.
+    // The redirect uses 'localhost', but the listener binds only 127.0.0.1, never :: or
+    // 0.0.0.0; a one-time authorization code must not be exposed to the network.
     ? loopbackRedirectUri(port)
     : OAUTH_MANUAL_REDIRECT_URI
 
@@ -1301,15 +1022,7 @@ export async function beginLogin(
   return { ...state.status }
 }
 
-/**
- * Abandon the current sign-in and return to idle.
- *
- * Aborts the flow's controller (so an in-flight exchange or timer stops),
- * closes the listener AND its connections (a closed listener with a live
- * keep-alive socket still holds the port), and clears the flow so the next
- * beginLogin starts from a clean slate instead of inheriting a spent
- * exactly-once slot.
- */
+/** Abandon the current sign-in, aborting its exchange/timer and closing the listener and connections. */
 export function cancelLogin(): void {
   const state = active
   if (state === null) return

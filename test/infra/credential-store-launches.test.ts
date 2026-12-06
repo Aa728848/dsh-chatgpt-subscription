@@ -1,14 +1,7 @@
 /**
- * Regression tests for credential reads that must not launch a process twice.
- *
- * Each uncached read is a process launch — `powershell.exe` for DPAPI on
- * Windows, `secret-tool` for the Linux Secret Service. A settings request reads
- * the same stored value more than once (a status card asks the pool twice), so
- * the count of launches is the assertion surface here: one unchanged value must
- * cost one launch no matter how many times a request reads it.
- *
- * The spawned helper is mocked so the test asserts launch counts rather than
- * touching real keyrings or DPAPI.
+ * One unchanged credential value must cost one helper launch no matter how many
+ * times a request reads it; the spawned helper is mocked so launch count is the
+ * assertion surface.
  */
 
 import { EventEmitter } from 'node:events'
@@ -70,7 +63,6 @@ describe.skipIf(process.platform !== 'win32')('WindowsDpapiCredentialStore launc
     expect(await store.load()).toEqual({ accessToken: 'token-1' })
     expect(launches()).toBe(1)
 
-    // The settings request shape: the same value read again, and again.
     expect(await store.load()).toEqual({ accessToken: 'token-1' })
     expect(await store.load()).toEqual({ accessToken: 'token-1' })
     expect(launches()).toBe(1)
@@ -151,8 +143,8 @@ describe('SecretServiceCredentialStore launches', () => {
     await instance.load()
     expect(launches()).toBe(1)
 
-    // A save probes the previous entry first: that probe is what names the
-    // shard generation a chunked value must clean up after the new one lands.
+    // A save probes the previous entry first; that generation names the shard a
+    // chunked value must clean up after the new one lands.
     helperResult(1)
     helperResult(0)
     await instance.save({ access: 'rotated-access' })

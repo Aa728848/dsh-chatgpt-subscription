@@ -147,7 +147,6 @@ describe('settled-job-guard：子代理中断重唤醒后的已结算后台任�
     }
     const guard = installSettledJobGuard(ctx)
 
-    // 另一会话即使传入这个 jobId，它自己的日志里没有、就算伪造在日志里 owner 也不匹配。
     expect(() => jobs.kill(settledId, 'other-session')).toThrow(`unknown job ${settledId}`)
     expect(findSettledJobInSession(session, settledId, 'other-session')).toBeUndefined()
     expect(() => jobs.kill('win-bash-never-existed', ownerId)).toThrow('unknown job win-bash-never-existed')

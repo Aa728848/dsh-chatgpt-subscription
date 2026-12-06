@@ -1,15 +1,4 @@
-/**
- * 轻量同步语法高亮分词器（TypeScript / JavaScript 与 Python），直接输出宿主主题的
- * `--shiki-*` CSS 变量颜色。
- *
- * 选择内建词法扫描而非打包整套 Shiki 引擎：
- * 1. 宿主样式表（`ui-theme`）已在全局 `:root` 提供 `--shiki-*` 令牌，明暗主题自动切换零色差；
- * 2. 同步零延迟、零额外 bundle 体积，流式 `preparing` 阶段亦可逐帧平滑着色；
- * 3. 覆盖 `code_run` 常见语法：单双引号字符串、嵌套 `${...}` 模板字符串、正则表达式字面量、
- *    单/多行注释、Python 三引号字符串、关键字、内置常量、数字、函数调用与标点符号。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/codemode/highlight
- */
+/** 轻量同步分词器（TS/JS/Python），直接输出宿主 `--shiki-*` 主题变量。不打包 Shiki：宿主已在 `:root` 提供令牌，同步零延迟也适合流式 `preparing`。 */
 
 export type CodeLanguage = 'typescript' | 'python'
 
@@ -29,7 +18,6 @@ export interface HighlightToken {
   readonly kind: HighlightTokenKind
 }
 
-/** 宿主 `ui-theme/src/styles/shiki.css` 定义的标准变量表（带合理回退色以兼容测试环境）。 */
 export const SHIKI_TOKEN_COLORS: Readonly<Record<HighlightTokenKind, string | undefined>> = {
   plain: undefined,
   keyword: 'var(--shiki-token-keyword, #d6336c)',
@@ -70,19 +58,14 @@ const PY_CONSTANTS = new Set([
   'True', 'False', 'None', 'self', 'cls', 'Ellipsis', 'NotImplemented',
 ])
 
-/** 允许紧跟正则表达式字面量的前置关键字。 */
 const REGEX_PRECEDING_KEYWORDS = new Set([
   'return', 'throw', 'case', 'in', 'of', 'typeof', 'instanceof', 'void', 'delete', 'new', 'yield', 'await',
 ])
 
-/** 允许紧跟正则表达式字面量的末尾标点字符。 */
 const REGEX_PRECEDING_PUNCT = new Set([
   '(', '[', '{', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '%', '<', '>',
 ])
 
-/**
- * 将完整源码切分为带颜色类别的跨行数组（每个子数组代表源码的一行）。
- */
 export function tokenizeCodeLines(code: string, language: CodeLanguage = 'typescript'): HighlightToken[][] {
   const normalized = code.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   const trimmed = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized
@@ -166,9 +149,6 @@ function scanNumber(src: string, start: number): number {
   return i
 }
 
-/**
- * 尝试从 `start`（`src[start] === '/'`）扫描单行正则表达式字面量；不合法时返回 -1。
- */
 function tryScanRegexLiteral(src: string, start: number): number {
   let i = start + 1
   let inCharClass = false
@@ -240,7 +220,6 @@ function scanTypeScript(src: string): HighlightToken[] {
     const ch = src[i]!
     const code = src.charCodeAt(i)
 
-    // 空白与换行
     if (ch === ' ' || ch === '\t' || ch === '\n') {
       let end = i + 1
       while (end < src.length && (src[end] === ' ' || src[end] === '\t' || src[end] === '\n')) end += 1
@@ -249,7 +228,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 单行注释
     if (ch === '/' && src[i + 1] === '/') {
       const nl = src.indexOf('\n', i + 2)
       const end = nl === -1 ? src.length : nl
@@ -258,7 +236,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 多行注释
     if (ch === '/' && src[i + 1] === '*') {
       const close = src.indexOf('*/', i + 2)
       const end = close === -1 ? src.length : close + 2
@@ -267,7 +244,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 正则表达式字面量
     if (ch === '/' && canStartRegex) {
       const regexEnd = tryScanRegexLiteral(src, i)
       if (regexEnd > i) {
@@ -278,7 +254,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       }
     }
 
-    // 单双引号字符串
     if (ch === '"' || ch === "'") {
       let end = i + 1
       while (end < src.length) {
@@ -296,14 +271,12 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 模板字符串起始
     if (ch === '`') {
       pushToken(tokens, '`', 'string')
       i = scanTemplateBody(i + 1)
       continue
     }
 
-    // 模板插值 `${ ... }` 的花括号配对恢复
     if (ch === '{' && templateBraceStack.length > 0) {
       templateBraceStack[templateBraceStack.length - 1]! += 1
       pushToken(tokens, '{', 'punctuation')
@@ -326,7 +299,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 数字
     if (isDigit(code) || (ch === '.' && i + 1 < src.length && isDigit(src.charCodeAt(i + 1)))) {
       const end = scanNumber(src, i)
       pushToken(tokens, src.slice(i, end), 'constant')
@@ -335,7 +307,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 标识符 / 关键字 / 常量 / 函数调用
     if (isIdentStart(code)) {
       let end = i + 1
       while (end < src.length && isIdentPart(src.charCodeAt(end))) end += 1
@@ -366,7 +337,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 装饰器 @name
     if (ch === '@' && i + 1 < src.length && isIdentStart(src.charCodeAt(i + 1))) {
       let end = i + 2
       while (end < src.length && isIdentPart(src.charCodeAt(end))) end += 1
@@ -376,7 +346,6 @@ function scanTypeScript(src: string): HighlightToken[] {
       continue
     }
 
-    // 其余标点与运算符
     pushToken(tokens, ch, 'punctuation')
     canStartRegex = REGEX_PRECEDING_PUNCT.has(ch)
     i += 1
@@ -409,7 +378,6 @@ function scanPython(src: string): HighlightToken[] {
       continue
     }
 
-    // 字符串前缀 r/f/b/u + 单双引号 / 三引号
     let strStart = i
     if (/[rRfFbBuU]/.test(ch)) {
       let p = i + 1

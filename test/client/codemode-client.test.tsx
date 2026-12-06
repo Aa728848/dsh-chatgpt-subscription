@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-/**
- * 客户端 `code_run` 语法高亮卡片与槽位注册验收测试。
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -83,7 +80,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     expect(flat.some((token) => token.text === 'await' && token.kind === 'keyword')).toBe(true)
     expect(flat.some((token) => token.text === 'win_bash' && token.kind === 'function')).toBe(true)
     expect(flat.some((token) => token.text.includes('/catalogVersion:') && token.kind === 'string-expression')).toBe(true)
-    // 模板字符串插值 `${patterns.length}` 内部恢复为代码 token，而非整段吃进 string
+    // Template interpolation restores code inside `${...}` instead of swallowing it as string text.
     expect(flat.some((token) => token.text === 'patterns' && token.kind === 'plain')).toBe(true)
     expect(SHIKI_TOKEN_COLORS.keyword).toContain('var(--shiki-token-keyword')
 
@@ -119,12 +116,11 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
       }))
     })
 
-    // 折叠态：标题是「代码」，摘要是 description，不包含原始 JSON 键名 timeoutMs
+    // Collapsed: title "code", description as summary, no raw JSON key.
     expect(container.textContent).toContain('代码')
     expect(container.textContent).toContain('提取官方 catalogVersion')
     expect(container.querySelector('.dshc-code-card')).toBeNull()
 
-    // 点击标题行展开
     const row = container.querySelector('[data-disclosure-row]') as HTMLElement
     expect(row).not.toBeNull()
     act(() => {
@@ -133,20 +129,18 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
 
     const pre = container.querySelector('pre.shiki') as HTMLElement
     expect(pre).not.toBeNull()
-    // 代码区只渲染剥离后的纯源码，不渲染外层 JSON 包装的 timeoutMs: 120000
+    // Only stripped source renders, without the outer JSON wrapper.
     expect(pre.textContent).toBe(code)
     expect(pre.textContent).not.toContain('timeoutMs')
-    // 关键字 span 带有 --shiki-token-keyword 颜色
     const spans = Array.from(pre.querySelectorAll('span'))
     expect(spans.some((el) => el.textContent === 'const' && el.getAttribute('style')?.includes('--shiki-token-keyword'))).toBe(true)
 
-    // 独立输出区展示结果文本
+    // The separate output area shows the result text.
     const outLabel = container.querySelector('.dshc-code-io-label')
     const outText = container.querySelector('.dshc-code-io-text')
     expect(outLabel?.textContent).toBe('输出')
     expect(outText?.textContent).toBe('b21583dbdf3e90f95560cf976a9d952223')
 
-    // 换行按钮切换 data-code-wrap
     const card = container.querySelector('.dshc-code-card') as HTMLElement
     expect(card.getAttribute('data-code-wrap')).toBe('true')
     const wrapBtn = container.querySelector('.dshc-code-action') as HTMLButtonElement
@@ -155,7 +149,6 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     })
     expect(card.getAttribute('data-code-wrap')).toBe('false')
 
-    // 轨迹检查按钮触发回调
     const inspectBtn = container.querySelector('.dshc-code-inspect-btn') as HTMLButtonElement
     act(() => {
       inspectBtn.click()
@@ -270,7 +263,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     expect(container.textContent).toContain('读取 ×3')
     expect(container.querySelector('.dshc-code-card')).toBeNull()
 
-    // 切入 verbose（完全展开）：自动展开且点击标题行不折叠
+    // Verbose auto-expands and disables collapse from the title.
     act(() => {
       root.render(createElement(CodeRunToolView, {
         callId: 'call-act',
@@ -286,7 +279,7 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
     })
     expect(container.querySelector('.dshc-code-card')).not.toBeNull()
 
-    // 退出 verbose：恢复用户原先的折叠态
+    // Leaving verbose restores the user's previous collapsed state.
     act(() => {
       root.render(createElement(CodeRunToolView, {
         callId: 'call-act',
@@ -300,12 +293,12 @@ describe('code_run 客户端语法高亮与槽位对齐', () => {
   })
 
   it('installSessionIslandActivities：宿主支持 sessionActivities 时注册来源与图标，旧代静默跳过', () => {
-    // 旧代无 inject：不抛错、不注册任何槽位
+    // Older generation without inject: no throw and no slot registrations.
     const legacySlots = { inject: vi.fn(), register: vi.fn() }
     installSessionIslandActivities({ slots: legacySlots })
     expect(legacySlots.inject).not.toHaveBeenCalled()
 
-    // 新代提供 sessionActivities：注册 2 个来源与 2 个 keyed 图标
+    // New sessionActivities: two sources and two keyed icons.
     const sources: Array<{ id: string; title: () => string }> = []
     const slotIcons: Array<{ name: string; key: string }> = []
     installSessionIslandActivities({

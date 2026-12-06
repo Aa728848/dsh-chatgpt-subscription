@@ -52,24 +52,13 @@ import {
 import { WIDGET_BOARD_PROVIDER } from '../../src/host/runtime/widget-board/line-contracts.ts'
 import { LIVE_STATUS_PAYLOADS } from './widget-board-lines.fixtures.ts'
 
-/**
- * The line registry, its normalizers and the registrations they back.
- *
- * The fixtures are REAL `GET /status` answers captured from a running host, so
- * every assertion below is grounded in what a line actually sends: the unit
- * disagreements, the per-account readings, the nulls, and the sentinel dates.
- * Nothing here reaches a network: the HTTP half is a fake `fetch`, the account
- * half a fake pool.
- */
 
-/** The `value` of one line's captured status payload. */
 function statusOf(line: string): unknown {
   const entry = LIVE_STATUS_PAYLOADS[line] as { value?: unknown } | undefined
   if (entry === undefined) throw new Error('no fixture for ' + line)
   return entry.value
 }
 
-/** The whole captured envelope, as the route answers it. */
 function envelopeOf(line: string): unknown {
   return LIVE_STATUS_PAYLOADS[line]
 }
@@ -102,7 +91,6 @@ describe('line quota normalizers', () => {
     expect(facts.quota?.credits).toEqual({ unlimited: false, balance: '75.00 CNY' })
     expect(facts.quota?.fetchedAt).toBe(1792658462522)
     expect(facts.planLabel).toBe('Allegro')
-    // The line states a nickname and no email; that is what it gets to name.
     expect(facts.accountLabel).toBe('快跑')
   })
 
@@ -119,8 +107,6 @@ describe('line quota normalizers', () => {
 
   it('reports Command Code credit meters that measured nothing as no bars', () => {
     const facts = normalizeCommandCodeQuota(statusOf('command-code'))
-    // Every meter states a null usedFraction: a spend meter, not a bounded
-    // allowance, so nothing becomes a bar.
     expect(facts.quota?.windows).toEqual([])
     expect(facts.quota?.credits).toEqual({ unlimited: false, balance: '0' })
     expect(facts.accountLabel).toBe('1729375685@qq.com')
@@ -128,7 +114,6 @@ describe('line quota normalizers', () => {
 
   it('reports a signed-out line as null quota with no error', () => {
     const facts = normalizeClaudeQuota(statusOf('claude'))
-    // A first read before the line's own POST /quota: nothing measured yet.
     expect(facts.quota).toBe(null)
     expect(facts.error).toBe(null)
     expect(facts.signedIn).toBe(false)
@@ -145,7 +130,6 @@ describe('line quota normalizers', () => {
 
   it('drops the Qoder never-expires sentinel and keeps the credit balance', () => {
     const facts = normalizeQoderQuota(statusOf('qoder'))
-    // total 0 is a stated zero, not a percentage: no bar, but the balance is real.
     expect(facts.quota?.windows).toEqual([])
     expect(facts.quota?.credits).toEqual({ unlimited: false, balance: '0 credits' })
     expect(facts.quota?.fetchedAt).toBe(1792658467268)
@@ -201,7 +185,6 @@ describe('line quota normalizers', () => {
       { label: '5 hour', usedPercent: 12.5, windowMinutes: 300, resetsAt: Date.parse('2026-10-22T12:25:00Z') },
       { label: 'Weekly', usedPercent: 60, windowMinutes: 10080, resetsAt: Date.parse('2026-10-24T06:23:12Z') },
     ])
-    // The ACTIVE account's reading, not the first row's.
     expect(facts.quota?.fetchedAt).toBe(2)
   })
 
@@ -225,8 +208,6 @@ describe('line quota normalizers', () => {
         ],
       },
     })
-    // No codingPlan on the reading is no window: the balance is what this line
-    // can state, and an empty list is the honest way to say "unmeasured".
     expect(facts.quota?.windows).toEqual([])
     expect(facts.quota?.credits).toEqual({ unlimited: false, balance: '12.34 USD' })
     expect(facts.planLabel).toBe('free')
@@ -248,8 +229,6 @@ describe('line quota normalizers', () => {
             error: '',
             fetchedAt: 5,
             billing: { plan: 'go' },
-            // The real allowance: two integer amounts per window, lengths in
-            // SECONDS, resets as ISO.
             codingPlan: {
               tier: 'go',
               error: '',
@@ -263,13 +242,9 @@ describe('line quota normalizers', () => {
       },
     })
     expect(facts.quota?.windows).toEqual([
-      // 100 of 1000 spent is 10 % USED — the console's 90 % remaining is
-      // 100 − this, derived by whoever prints it. The label stays empty: the
-      // card words the window from its length.
       { label: '', usedPercent: 10, windowMinutes: 300, resetsAt: Date.parse('2026-10-21T08:00:00.000Z') },
       { label: '', usedPercent: 19, windowMinutes: 10080, resetsAt: Date.parse('2026-10-27T00:00:00.000Z') },
     ])
-    // The wallet balance is a different quantity from a window's allowance.
     expect(facts.quota?.credits).toEqual({ unlimited: false, balance: '1.5000 USD' })
     expect(facts.quota?.error).toBe(null)
     expect(facts.planLabel).toBe('go')
@@ -296,10 +271,8 @@ describe('line quota normalizers', () => {
         ],
       },
     })
-    // No padded 0 % bar: an empty list plus the reason is the whole answer.
     expect(facts.quota?.windows).toEqual([])
     expect(facts.quota?.error).toContain('coding_plan_configuration_unavailable')
-    // The wallet read is unaffected by the plan's refusal.
     expect(facts.quota?.credits).toEqual({ unlimited: false, balance: '1.5000 USD' })
   })
 
@@ -357,18 +330,13 @@ describe('line quota normalizers', () => {
   })
 
   it('derives a Qoder account share only from a bounded bucket', () => {
-    // The same rule the line-level normalizer applies, applied to ONE account's
-    // snapshot: total and used, or nothing. A never-expires sentinel still goes.
     expect(qoderAccountQuotaReading({
       buckets: [{ kind: 'personal', total: 100, used: 40, remaining: 60 }],
       expiresAt: 253402214400000,
-      // No window list: this line has no percentage windows to list.
     })).toEqual({ usedPercent: 40, resetsAt: null, windows: [] })
-    // remaining alone, with no allowance to divide by, is a balance and not a bar.
     expect(qoderAccountQuotaReading({
       buckets: [{ kind: 'personal', total: 0, remaining: 500, unit: 'credits' }],
     })).toBe(null)
-    // A bucket that states both amounts has its share derived, and the reset kept.
     expect(qoderAccountQuotaReading({
       buckets: [{ kind: 'add-on', total: 200, remaining: 50 }],
       expiresAt: 1_790_000_000_000,
@@ -379,14 +347,11 @@ describe('line quota normalizers', () => {
   })
 
   it('draws a MiniMax account 5-hour window, not its weekly one', () => {
-    // Both windows are always stated; the row is the tight one.
     expect(minimaxAccountQuotaReading({
       windows: [
         { key: 'interval', usedPercent: 12, remainingPercent: 88, resetsAtMs: 5 },
         { key: 'weekly', usedPercent: 90, remainingPercent: 10, resetsAtMs: 9 },
       ],
-      // The bar is the 5-hour window, and the list behind it is EVERY window the
-      // line stated, named the same way the line-level normalizer names them.
     })).toEqual({
       usedPercent: 12,
       resetsAt: 5,
@@ -395,7 +360,6 @@ describe('line quota normalizers', () => {
         { label: '每周', usedPercent: 90, windowMinutes: 10_080, resetsAt: 9 },
       ],
     })
-    // A remaining-only window is inverted rather than left unread.
     expect(minimaxAccountQuotaReading({
       windows: [{ key: 'interval', remainingPercent: 88, resetsAtMs: 7 }],
     })).toEqual({
@@ -403,11 +367,9 @@ describe('line quota normalizers', () => {
       resetsAt: 7,
       windows: [{ label: '5 小时', usedPercent: 12, windowMinutes: 300, resetsAt: 7 }],
     })
-    // An unlimited window measured nothing: no bar, and no invented zero.
     expect(minimaxAccountQuotaReading({
       windows: [{ key: 'interval', remainingPercent: null, unlimited: true }],
     })).toBe(null)
-    // A snapshot with no window detail states one headline, which is the 5-hour one.
     expect(minimaxAccountQuotaReading({ usedPercent: 14, resetsAtMs: 3, windows: [] }))
       .toEqual({
         usedPercent: 14,
@@ -415,20 +377,11 @@ describe('line quota normalizers', () => {
         // The one window that headline describes, so the bar and the list agree.
         windows: [{ label: '5 小时', usedPercent: 14, windowMinutes: 300, resetsAt: 3 }],
       })
-    // Nothing measurable anywhere is still nothing: no bar, and no padded list.
     expect(minimaxAccountQuotaReading({ windows: [] })).toBe(null)
     expect(minimaxAccountQuotaReading(null)).toBe(null)
   })
 })
 
-/**
- * One fake pool, recording what the registry asked it to do.
- *
- * `credential` is the per-account resolver the pool kernel exposes as
- * `getFreshCredential`; a test that does not pass one gets the same method,
- * answering for every account, because the registry only calls it for a line
- * that opted into a per-account read.
- */
 function fakePool(options: {
   accounts: PoolAccountSummaryDto[]
   rotationStrategy?: AccountRotationStrategy
@@ -467,13 +420,11 @@ function fakePool(options: {
   return { source, calls }
 }
 
-/** One recorded HTTP call. */
 interface HttpCall {
   url: string
   init: RequestInit | undefined
 }
 
-/** A fake fetch that answers from a table and records every call. */
 function fakeFetch(answer: (call: HttpCall) => Response | Promise<Response>) {
   const calls: HttpCall[] = []
   const fetchFn = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -484,7 +435,6 @@ function fakeFetch(answer: (call: HttpCall) => Response | Promise<Response>) {
   return { calls, fetchFn: fetchFn as unknown as typeof fetch }
 }
 
-/** A JSON response, the way the routes answer. */
 function jsonResponse(body: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -493,7 +443,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response
 }
 
-/** A registry over one line, with the pool and fetch the test owns. */
 function registryFor(options: {
   line: string
   pool?: LineAccountSource
@@ -538,8 +487,6 @@ describe('line registry', () => {
     expect(card.strategy).toBe('sequential')
     expect(card.error).toBe(null)
     expect(card.quota?.windows).toHaveLength(1)
-    // The account row draws the ACCOUNT's own newest snapshot, in the pool
-    // DTO's milliseconds — not the line's seconds.
     expect(card.accounts).toEqual([{
       id: 'acc_6dfc46661c96',
       label: 'cchen2422@gmail.com',
@@ -551,7 +498,6 @@ describe('line registry', () => {
       usedPercent: 0,
       resetsAt: 1795250462000,
     }])
-    // One request, addressed at the line's own route, and nothing else.
     expect(http.calls.map((call) => call.url)).toEqual(['http://127.0.0.1:3080/api/dsh-chatgpt-subscription/status'])
     expect(http.calls[0]?.init?.method).toBe('GET')
     // The card's own key set is the schema's required set: a field added to one
@@ -631,7 +577,6 @@ describe('line registry', () => {
       ['GET', 'http://127.0.0.1:3080/api/dsh-chatgpt-subscription/status'],
     ])
     const headers = http.calls[0]?.init?.headers as Record<string, string>
-    // The routes compare this against the Host they were addressed to.
     expect(headers.origin).toBe('http://127.0.0.1:3080')
     expect(headers['content-type']).toBe('application/json')
     expect(card.quota?.windows).toHaveLength(1)
@@ -644,7 +589,6 @@ describe('line registry', () => {
       : jsonResponse(envelopeOf('codex'))))
     const card = await registryFor({ line: 'codex', fetchFn: http.fetchFn }).refresh('codex')
     expect(card.quota?.windows).toHaveLength(1)
-    // What the card shows is still true, it is just not newer.
     expect(card.error).toBe(null)
   })
 
@@ -714,7 +658,6 @@ describe('line registry', () => {
     expect(ids).toEqual([
       'codex', 'claude', 'glm-coding-plan', 'step-code', 'qoder',
       'cline-pass', 'opendesign', 'kimi-code', 'minimax-code', 'command-code',
-      // Appended last: a new line joins the end so no shipped card moves.
       'antigravity-acp',
     ])
     for (const definition of LINE_DEFINITIONS) {
@@ -725,17 +668,7 @@ describe('line registry', () => {
   })
 })
 
-/**
- * The OPTIONAL per-account quota hook.
- *
- * Shape C's `accounts[].usedPercent` used to be answerable for exactly one
- * account — the one the pool happened to read — so a two-account line drew one
- * bar and one blank. These tests are about the extension that fixes that, and
- * about the three promises it makes: an account's own numbers, a failure that
- * stays on its own row, and a line that never opted in behaving as before.
- */
 describe('per-account quota hook', () => {
-  /** Two accounts; only the first has a pool snapshot, like a real second row. */
   const twoAccounts: PoolAccountSummaryDto[] = [
     {
       id: 'acc_a',
@@ -747,7 +680,6 @@ describe('per-account quota hook', () => {
     { id: 'acc_b', alias: 'second', isPrimary: false, email: 'second@example.com' },
   ]
 
-  /** A Qoder-shaped snapshot whose share is the number the test picks. */
   function qoderSnapshot(used: number, expiresAt: number): unknown {
     return { buckets: [{ kind: 'personal', total: 100, used, remaining: 100 - used }], expiresAt }
   }
@@ -775,7 +707,6 @@ describe('per-account quota hook', () => {
     // Both rows were read, each with ITS OWN credential: a reading made for one
     // account and drawn on another is the bug being fixed.
     expect(asked.sort()).toEqual(['acc_a/token-acc_a', 'acc_b/token-acc_b'])
-    // Reading quota is not serving a request: no pin was moved.
     expect(pool.calls.setPrimary).toEqual([])
     expect(card.error).toBe(null)
   })
@@ -797,7 +728,6 @@ describe('per-account quota hook', () => {
     const card = await registry.read('qoder')
     // The failed row falls back to the snapshot the pool already had…
     expect(card.accounts[0]).toMatchObject({ id: 'acc_a', usedPercent: 10, resetsAt: 111 })
-    // …the healthy one still gets its own numbers…
     expect(card.accounts[1]).toMatchObject({ id: 'acc_b', usedPercent: 60, resetsAt: 2_000 })
     // …and a quota read that failed is not the card's error: nothing is broken.
     expect(card.error).toBe(null)
@@ -839,10 +769,8 @@ describe('per-account quota hook', () => {
     })
     const first = await registry.read('qoder')
     const second = await registry.read('qoder')
-    // Two accounts, ONE read each, and the second card is answered from the cache.
     expect(reads).toBe(2)
     expect(second.accounts).toEqual(first.accounts)
-    // The floor the board's 60 s poll depends on, asserted rather than assumed.
     expect(LINE_ACCOUNT_QUOTA_CACHE_MS).toBeGreaterThanOrEqual(60_000)
     // A failure is remembered for a much shorter time, so an account that
     // recovered is not hidden behind a minute of a blank row.
@@ -932,9 +860,7 @@ describe('per-account quota hook', () => {
       accountQuotaClients: { qoder: async () => await new Promise<never>(() => undefined) },
     }).read('qoder')
     expect(Date.now() - started).toBeLessThan(3_000)
-    // The account with no snapshot keeps "nobody measured this"…
     expect(card.accounts[1]).toMatchObject({ id: 'acc_b', usedPercent: null, resetsAt: null })
-    // …the one that had a snapshot keeps it, and the card is not an error.
     expect(card.accounts[0]).toMatchObject({ id: 'acc_a', usedPercent: 10 })
     expect(card.error).toBe(null)
   })
@@ -972,7 +898,6 @@ describe('per-account quota hook', () => {
     // It can never be SHORTER than one row's budget, or a cold first read would
     // be cut off before its single account could answer.
     expect(LINE_ACCOUNT_QUOTA_WHOLE_BUDGET_MS).toBeGreaterThanOrEqual(LINE_ACCOUNT_QUOTA_TIMEOUT_MS)
-    // The number it removes: six accounts, two at a time, was 15 s.
     const unbounded = Math.ceil(6 / LINE_ACCOUNT_QUOTA_CONCURRENCY) * LINE_ACCOUNT_QUOTA_TIMEOUT_MS
     expect(unbounded).toBe(15_000)
     expect(LINE_ACCOUNT_QUOTA_WHOLE_BUDGET_MS).toBeLessThan(unbounded)
@@ -1007,10 +932,8 @@ describe('per-account quota hook', () => {
     }).read('qoder')
     // Not 3 s: the card paid one stage budget, not one row budget per pair.
     expect(Date.now() - started).toBeLessThan(1_000)
-    // Every account still has a row…
     expect(card.accounts.map((account) => account.id))
       .toEqual(['acc_1', 'acc_2', 'acc_3', 'acc_4', 'acc_5', 'acc_6'])
-    // …the rows that came back have their numbers…
     expect(card.accounts.slice(0, 2).map((account) => account.usedPercent)).toEqual([25, 25])
     // …and the rows the budget never reached are BLANK, not wrong and not errors:
     // no bar, no window list, and the card itself is not in an error state.
@@ -1048,7 +971,6 @@ describe('per-account quota hook', () => {
         },
       },
     }).read('qoder')
-    // ceil(6 / 2) × 200 ms = 600 ms unbounded; the stage closed at 260 ms.
     expect(Date.now() - started).toBeLessThan(500)
     expect(card.accounts.slice(0, 2).map((account) => account.usedPercent)).toEqual([25, 25])
     expect(card.accounts.slice(2).map((account) => account.usedPercent)).toEqual([null, null, null, null])
@@ -1082,9 +1004,7 @@ describe('per-account quota hook', () => {
     // The number the acceptance asks for: 6 s plus a little slack, never 15 s.
     expect(elapsed).toBeGreaterThanOrEqual(LINE_ACCOUNT_QUOTA_TIMEOUT_MS)
     expect(elapsed).toBeLessThanOrEqual(LINE_ACCOUNT_QUOTA_WHOLE_BUDGET_MS + 1_500)
-    // The two rows that answered before the deadline are filled in…
     expect(card.accounts.slice(0, 2).map((account) => account.usedPercent)).toEqual([25, 25])
-    // …the four that did not are blank and silent.
     expect(card.accounts.slice(2).map((account) => account.usedPercent)).toEqual([null, null, null, null])
     expect(card.error).toBe(null)
   }, 20_000)
@@ -1120,9 +1040,7 @@ describe('per-account quota hook', () => {
     }).read('qoder')
     // Exactly the cap, not ten.
     expect(asked).toHaveLength(LINE_ACCOUNT_QUOTA_MAX_ACCOUNTS)
-    // The primary goes first even though the pool lists it last…
     expect(asked[0]).toBe('acc_j')
-    // …then the eight most recently used, which excludes the two coldest rows.
     expect([...asked].sort()).toEqual(['acc_b', 'acc_c', 'acc_d', 'acc_e', 'acc_f', 'acc_h', 'acc_i', 'acc_j'])
     expect(asked).not.toContain('acc_g')
     expect(asked).not.toContain('acc_a')
@@ -1162,7 +1080,6 @@ describe('per-account quota hook', () => {
     const first = await registry.read('qoder')
     expect(asked).toHaveLength(6)
     expect(first.accounts.map((account) => account.usedPercent)).toEqual([40, 40, 40, 40, 40, 40])
-    // The second read asks nobody: every row was read and remembered per account.
     const second = await registry.read('qoder')
     expect(asked).toHaveLength(6)
     expect(second.accounts).toEqual(first.accounts)
@@ -1203,7 +1120,6 @@ describe('per-account quota hook', () => {
       accountQuotaClients: {
         'minimax-code': async (_credentials, { accountId }) => {
           seen.push(accountId)
-          // The line's own parsed shape, weekly window deliberately tighter.
           return {
             windows: [
               { key: 'interval', usedPercent: accountId === 'acc_a' ? 12 : 34, remainingPercent: 0, resetsAtMs: 5 },
@@ -1244,7 +1160,6 @@ describe('per-account quota hook', () => {
         }),
       },
     }).read('minimax-code')
-    // 2 windows vs 2 windows, each row with its own two.
     expect(card.accounts.map((account) => account.windows)).toEqual([
       [
         { label: '5 小时', usedPercent: 12, windowMinutes: 300, resetsAt: 5 },
@@ -1272,8 +1187,6 @@ describe('per-account quota hook', () => {
     // acc_b never had a snapshot, so it has nothing — and says exactly that
     // instead of drawing a bar nobody measured.
     expect(card.accounts[1]).toMatchObject({ id: 'acc_b', usedPercent: null, resetsAt: null, windows: [] })
-    // acc_a keeps the snapshot the pool already held, while its LIST is still the
-    // empty answer this read gave: the bar and the list are separate facts.
     expect(card.accounts[0]).toMatchObject({ id: 'acc_a', usedPercent: 10, windows: [] })
     expect(card.error).toBe(null)
   })
@@ -1300,7 +1213,6 @@ describe('per-account quota hook', () => {
     // exactly why an undeclared key would otherwise be rejected.
     expect(accounts.items.additionalProperties).toBe(false)
     expect(accounts.items.properties.windows?.type).toBe('array')
-    // The list's own items carry the same four fields as `quota.windows` …
     expect(accounts.items.properties.windows?.items?.required)
       .toEqual(['label', 'usedPercent', 'windowMinutes', 'resetsAt'])
     // … and the list is NOT required, because the nine lines without a hook omit it.
@@ -1318,7 +1230,6 @@ describe('line card props', () => {
   })
 })
 
-/** A board that records what one widget-type registration was handed. */
 function fakeBoard() {
   const groups: Array<{
     dataSources?: WidgetBoardDataSourceRegistration[]
@@ -1340,7 +1251,6 @@ function fakeBoard() {
   return { service: service as unknown as WidgetBoardService, groups }
 }
 
-/** A host context whose inject hands over the board. */
 function fakeContext(service: WidgetBoardService): WidgetBoardContext {
   const scope: WidgetBoardScope = {
     get: (name: string) => (name === 'widgetBoard' ? service : undefined),
@@ -1410,8 +1320,6 @@ describe('line card registrations', () => {
         fetchFn: http.fetchFn,
         definitions: LINE_DEFINITIONS.filter((definition) => definition.id === 'minimax-code'),
         accountQuotaClients: {
-          // Spelled out: the registration call is cast, so nothing here is
-          // contextually typed.
           'minimax-code': async (_credentials: unknown, { accountId }: { accountId: string }) => ({
             windows: [{ key: 'interval', usedPercent: accountId === 'acc_a' ? 20 : 40, resetsAtMs: 5 }],
           }),
@@ -1433,8 +1341,6 @@ describe('line card registrations', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
     const group = board.groups[0]
-    // One card per line is the whole contribution: with no registry there is
-    // nothing to register, and no ChatGPT-only source standing in for it.
     expect(group?.dataSources).toEqual([])
     expect(group?.capabilities).toEqual([])
   })

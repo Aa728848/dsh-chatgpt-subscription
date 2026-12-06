@@ -1,7 +1,3 @@
-/**
- * OpenDesign wire mapping: request construction, tool-call message grouping,
- * SSE translation, usage accounting and error classification.
- */
 import { describe, expect, it } from 'vitest'
 import {
   buildOpenDesignBody,
@@ -336,8 +332,7 @@ describe('streamErrorCode', () => {
   })
 
   it('a 403 that names no credential is not an authentication failure', () => {
-    // This is the whole bug: `403` alone used to mean AUTH, and AUTH parks the
-    // account. A gate that forbids a model answers the same status.
+    // A gate that forbids a model answers the same status.
     expect(streamErrorCode('forbidden', 403)).toBe('HTTP_403')
     expect(streamErrorCode('access denied', 403)).toBe('HTTP_403')
   })
@@ -364,15 +359,6 @@ describe('parseServerSentEvents', () => {
   })
 })
 
-/**
- * The parser contract belongs to the parser, not to this line's tolerance.
- *
- * A body that ends without `[DONE]` is reported by THROWING `STREAM_CLOSED`;
- * whether such an ending was a complete answer is decided in `translate`, which
- * is the only place that has the frames (`finish_reason`). Swallowing the
- * signal here silently widened the parser for every caller, including the ones
- * that only want frames and never see a finish reason.
- */
 describe('parseServerSentEvents at a clean end of stream', () => {
   it('still raises STREAM_CLOSED when [DONE] never arrives', async () => {
     const body = new ReadableStream<Uint8Array>({
@@ -610,18 +596,6 @@ describe('translate without the [DONE] sentinel', () => {
   })
 })
 
-/**
- * The output-budget field, by the official OpenDesign rule.
- *
- * Transcribed from the official baseline (nexu-io/open-design,
- * `apps/daemon/src/integrations/openai-chat-token-params.ts`): only the newer
- * chat-completions families reject the legacy field, and the id is matched at
- * its START — so `gpt-5`, `gpt-5.6-luna` and `o3-mini` take
- * `max_completion_tokens`, while `gpt-6-luna`, `openai/gpt-5` and `o2` keep
- * `max_tokens`. The generic OpenAI-compatible path stays on the legacy field by
- * default, which is why a gateway that refuses it is answered by the one
- * downgrade replay rather than by a wider guess.
- */
 describe('OpenDesign output budget field', () => {
   function bodyFor(model: string): OpenDesignWireBody {
     return buildOpenDesignBody(options({ model }), { maxTokens: 8192 }, NO_RESOLVED_IMAGES)
@@ -649,13 +623,6 @@ describe('OpenDesign output budget field', () => {
   })
 })
 
-/**
- * The ONE refusal that earns a replay.
- *
- * The official baseline names the field it rejects and the field it wants, and
- * only that wording may be answered by a second request. Any other 400 is the
- * caller's mistake and is never replayed.
- */
 describe('OpenDesign unsupported max_tokens wording', () => {
   it('recognises the official refusal', () => {
     expect(isUnsupportedMaxTokensError(
@@ -671,16 +638,6 @@ describe('OpenDesign unsupported max_tokens wording', () => {
   })
 })
 
-/**
- * The overflow wording is the SHARED one.
- *
- * Every other line of this plugin reads a provider refusal through
- * `common/context-overflow.ts`, so the same sentence means the same thing
- * everywhere. This line carried a private regex that missed most of the shared
- * vocabulary — the canonical "prompt is too long" and "request exceeded model
- * token limit" phrasings both fell through to the plain 400 branch, where no
- * compaction recovery runs.
- */
 describe('OpenDesign context overflow wording', () => {
   it.each([
     "This model's maximum context length is 8192 tokens, however you requested 12000 tokens.",
@@ -705,14 +662,6 @@ describe('OpenDesign context overflow wording', () => {
     expect(streamErrorCode('bad request', 400)).toBe('INVALID_REQUEST')
   })
 
-  /**
-   * The wording the SHARED detector does not know.
-   *
-   * The shared vocabulary replaced a private regex that also recognised this
-   * phrase. The shared detector does not know it, so it is kept explicitly: a
-   * refusal that used to recover must not fall through to the plain 400 branch
-   * and lose its compaction recovery.
-   */
   it('still reads the wording the shared detector does not know', () => {
     expect(streamErrorCode('too many tokens', 400)).toBe('CONTEXT_WINDOW_EXCEEDED')
     expect(streamErrorCode('too many tokens in the request', 400)).toBe('CONTEXT_WINDOW_EXCEEDED')

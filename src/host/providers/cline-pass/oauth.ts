@@ -1,28 +1,3 @@
-/**
- * Cline account sign-in: WorkOS device authorization followed by Cline's token
- * registration, plus the refresh chain.
- *
- * The official clients implement exactly this sequence (Cline repo
- * `sdk/packages/core/src/auth/cline.ts` + `auth/provider-auth-registry.ts`):
- *
- * 1. `POST https://api.workos.com/user_management/authorize/device` with the
- *    public client id → `device_code`, `user_code`, `verification_uri_complete`;
- * 2. the user confirms the code in a browser;
- * 3. `POST https://api.workos.com/user_management/authenticate` polls the device
- *    grant → WorkOS `access_token` / `refresh_token`;
- * 4. `POST {cline}/api/v1/auth/register` exchanges those for Cline's own session
- *    (access, rotating refresh, expiry, user info);
- * 5. later, `POST {cline}/api/v1/auth/refresh` renews it.
- *
- * The chat bearer is `workos:<access>` — the prefix is part of the token the
- * official clients send, not a display detail. See `formatClineApiKey` in the
- * same repo.
- *
- * The constants below are transcribed from
- * `sdk/packages/shared/src/runtime/cline-environment.ts` (production entry).
- *
- * @module dsh-chatgpt-subscription/cline-pass-oauth
- */
 import {
   type ClinePassOAuthCredentials,
   jwtExpiryMs,
@@ -122,7 +97,6 @@ function errorDetails(payload: Record<string, unknown>): { code?: string; messag
   return { message: nonEmpty(payload.message) ?? nonEmpty(payload.error_description) }
 }
 
-/** Step 1: ask WorkOS for a device code. */
 export async function startClinePassDeviceAuth(
   fetchFn: typeof fetch,
   { signal, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
@@ -157,7 +131,6 @@ export async function startClinePassDeviceAuth(
   }
 }
 
-/** Step 3: one poll of the WorkOS device grant. */
 async function pollWorkOSDevice(
   fetchFn: typeof fetch,
   deviceCode: string,
@@ -264,7 +237,6 @@ function toOAuthCredentials(
   }
 }
 
-/** Step 4: exchange WorkOS tokens for a Cline session. */
 export async function registerClinePassTokens(
   fetchFn: typeof fetch,
   {
@@ -352,21 +324,16 @@ interface InternalFlow {
 
 export interface ClinePassLoginOptions {
   fetchFn: typeof fetch
-  /** The line's current chat base URL. */
   baseURL(): string
   /** Persist a newly signed-in account; throws make the flow fail. */
   onLogin(credentials: ClinePassOAuthCredentials): Promise<void>
   logger?: { warn(message: string, ...args: unknown[]): void }
 }
 
-/**
- * One device-code sign-in at a time.
- *
- * Polling is driven by the card (`GET /login/status`): each request makes at
- * most one WorkOS call, and only after the advertised interval has elapsed. A
- * host restart therefore loses the pending flow rather than keeping a poll loop
- * alive with no reader — the same contract the Step Code line uses.
- */
+/** One device-code sign-in at a time. Polling is driven by the card (`GET /login/status`): each
+ * request makes at most one WorkOS call, and only after the advertised interval has elapsed. A
+ * host restart therefore loses the pending flow rather than keeping a poll loop alive with no
+ * reader — the same contract the Step Code line uses. */
 export class ClinePassLoginManager {
   private flow: InternalFlow | null = null
   private sequence = 0
@@ -375,8 +342,6 @@ export class ClinePassLoginManager {
 
   /** Start a new flow, cancelling any previous one. */
   async begin({ signal }: { signal?: AbortSignal } = {}): Promise<ClinePassLoginFlow> {
-    // A second sign-in replaces the first; the old flow must reach a terminal
-    // state so a late poll from it cannot resurrect an abandoned attempt.
     if (this.flow !== null && this.flow.dto.status === 'pending') this.flow.dto.status = 'cancelled'
     const device = await startClinePassDeviceAuth(this.options.fetchFn, { signal })
     const id = `cline-${Date.now().toString(36)}-${(this.sequence += 1)}`
@@ -407,10 +372,8 @@ export class ClinePassLoginManager {
   }
 
   /**
-   * Advance one flow and return its state.
-   *
-   * A flow the caller does not name is not advanced: two cards (or a stale one)
-   * cannot spend each other's polls.
+   * Advance one flow and return its state. A flow the caller does not name is not advanced: two
+   * cards (or a stale one) cannot spend each other's polls.
    */
   async status(id: string, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<ClinePassLoginFlow> {
     const flow = this.flow

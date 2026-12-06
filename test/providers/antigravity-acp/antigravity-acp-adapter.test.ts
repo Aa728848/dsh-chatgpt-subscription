@@ -254,10 +254,9 @@ describe('AntigravityAcpAdapter', () => {
   })
 
   it('declares a context window even when the catalogue cannot be read', async () => {
-    // The bug behind #119: an ACP model resolved without a `context` made every
-    // switch into the line fail with MODEL_SWITCH_COMPACTION_FAILED before the
-    // first token, because dsh-compaction-basic refuses a route with no capacity.
-    // A failed catalogue read must not be able to put the line in that state.
+    // An ACP model resolved without a `context` would make every switch fail with
+    // MODEL_SWITCH_COMPACTION_FAILED before the first token, because dsh-compaction-basic
+    // refuses a route with no capacity. A failed catalogue read must not create that state.
     const harness = adapterHarness({
       loadCatalog: async () => {
         throw new Error('offline')
@@ -336,9 +335,7 @@ describe('AntigravityAcpAdapter', () => {
       },
     })
     try {
-      // Before the fix the catalogue was read first: a line the user had switched
-      // off still resolved the executable and spawned `agy` for every picker
-      // refresh, then threw the answer away.
+      // A disabled line returns no models without resolving the executable or spawning `agy`.
       await harness.settings.update({ enabled: false })
       expect(await harness.adapter.listModels('antigravity-acp')).toEqual([])
       expect(catalogReads).toBe(0)
@@ -513,7 +510,7 @@ describe('AntigravityAcpAdapter', () => {
   it('drops frames addressed to a session while this turn has none yet', async () => {
     // The reuse window: a warm process is rewired and then \`session/new\` answers.
     // Anything addressed in between belongs to the conversation it was running
-    // before, and "we have no id yet" used to let it through.
+
     const space = reuseHarness()
     try {
       await collect(space.adapter.stream(optionsOf() as never))

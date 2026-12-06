@@ -1,11 +1,7 @@
 /**
- * Persistence for server-compaction blocks of the claude-api line. A block is keyed by
- * the SHA-256 of its TRIMMED content, so a checkpoint summary that was edited by even
- * one character is not found and the request falls back to the text form. The file is
- * owner-only (0600), capped at 200 entries and 30 days, and written atomically.
- *
- * The writer/reader pair (serializeClaudeApiCompactionBlocks / parseClaudeApiCompactionBlocks)
- * is the whole persistence contract and is tested as a pair through the production writer.
+ * Persistence for server-compaction blocks. Keys hash the TRIMMED content, so an
+ * edited summary falls back to text form. The file is owner-only, capped at 200
+ * entries/30 days and written atomically.
  */
 
 import fs from 'node:fs/promises'
@@ -49,9 +45,8 @@ export function serializeClaudeApiCompactionBlocks(blocks: Readonly<Record<strin
 }
 
 /**
- * Reader half: the inverse of serializeClaudeApiCompactionBlocks after JSON.parse.
- * Damaged entries are dropped, and an entry whose key does not match its content is
- * dropped too (the key IS the integrity check).
+ * Reader half. Damaged entries are dropped, and so is any entry whose key does not
+ * match its content: the key is the integrity check.
  */
 export function parseClaudeApiCompactionBlocks(value: unknown): Record<string, StoredBlock> {
   const result: Record<string, StoredBlock> = {}
@@ -102,10 +97,9 @@ export class ClaudeApiCompactionStore {
   }
 
   /**
-   * Synchronous, from memory: the adapter warms the store at startup. A block is returned
-   * only for the SAME scope (credential fingerprint + endpoint) it was stored under;
-   * entries without a scope are never found. The model is deliberately not part of the
-   * match: upstream accepts a block on another model that supports compaction.
+   * Lookup is synchronous from the startup warm-up. A block matches only its
+   * credential fingerprint + endpoint; the model is deliberately not part of the
+   * key because upstream accepts a supported block across models.
    */
   lookup(summary: string, scope: string): StoredBlock | undefined {
     const block = this.blocks.get(compactionBlockKey(summary))

@@ -1,13 +1,5 @@
-/**
- * GLM（ZCode 账号）设置卡片的状态、副作用与动作。
- *
- * 与 MiniMax Code / Step Code 同样的分工：这个文件是行为，GlmCodingPlanSection.tsx
+/** GLM（ZCode 账号）设置卡片的状态、副作用与动作。 与 MiniMax Code / Step Code 同样的分工：这个文件是行为，GlmCodingPlanSection.tsx
  * 是渲染，两者之间只通过下面这一个具名结构交接，卡片因此保持「只画」的状态。
- *
- * 一条设计约束贯穿全文件：**能力与文案都不在本文件重算**。模型行的一句话描述来自
- * 契约里的 GlmModelOption.hint（host 由随包目录生成），配额窗口名由共享配额条按
- * windowDurationMins 本地化；客户端一旦自己推断能力，就等于把「能力不得从模型名推断」
- * 这条规则（计划 §7）重新打开。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
@@ -38,11 +30,7 @@ export type Translate = (key: keyof typeof zh) => string
 /** 本卡片的字典；身份稳定，依赖它的 effect 才不会每次渲染重建。 */
 export const fallbackTranslate: Translate = (key) => zh[key]
 
-/**
- * 共享账号池卡片需要的标签集，按本卡片的字典逐键查出来。
- *
- * 从共享 ZH 标签对象自身的键推导，因此共享卡片新增一个标签而这里漏掉时
- * 是编译错误，而不是页面上少一句话。
+/** 共享账号池卡片需要的标签集，按本卡片的字典逐键查出来。 从共享 ZH 标签对象自身的键推导，因此共享卡片新增一个标签而这里漏掉时 是编译错误，而不是页面上少一句话。
  */
 function accountPoolLabelsFor(t: Translate): AccountPoolLabels {
   return {
@@ -81,13 +69,9 @@ function accountPoolLabelsFor(t: Translate): AccountPoolLabels {
   }
 }
 
-/**
- * host 下发的号池行 → 契约里带区域的那一行。
- *
- * 冻结契约写的是 `accounts?: PoolAccountSummaryDto[]`（GlmStatusDto 继承的是
- * Partial<AccountPoolStatusDto>），元素类型是最小的 PoolAccountSummaryDto，
- * GlmAccountSummaryDto 是它的**扩展**而不是它的元素类型；契约已冻结，所以这里在
- * 客户端补齐：region 等 host 确实下发的字段原样取，只有缺失时才回落到当前区域。
+/** host 下发的号池行 → 契约里带区域的那一行。 冻结契约写的是 `accounts?: PoolAccountSummaryDto[]`（GlmStatusDto 继承的是
+ * Partial<AccountPoolStatusDto>），元素类型是最小的 PoolAccountSummaryDto， GlmAccountSummaryDto
+ * 是它的**扩展**而不是它的元素类型；契约已冻结，所以这里在 客户端补齐：region 等 host 确实下发的字段原样取，只有缺失时才回落到当前区域。
  */
 function glmAccounts(status: GlmStatusDto | null): GlmAccountSummaryDto[] {
   const fallback = status?.region ?? 'cn'
@@ -169,15 +153,15 @@ export function useGlmCodingPlanSection({ onModelChange }: GlmCodingPlanSectionP
   const [connection, setConnection] = useState<GlmConnectionDto | null>(null)
   const [adoptResult, setAdoptResult] = useState<GlmAdoptResultDto | null>(null)
   const [pasteValue, setPasteValue] = useState('')
-  // 手工粘贴兜底的展开态。功能不删（回调被拦时它是唯一出路），只是没有进行中
-  // 的流程时不再常年占版面；流程一开始（pending / error）自动展开，结束后自动收起。
+  // 手工粘贴兜底始终保留：回调被拦时它是唯一出路。默认收起，登录进入
+  // pending / error 时自动展开，结束后收起。
   const [pasteOpen, setPasteOpen] = useState(false)
   const [region, setRegionState] = useState<GlmRegion>('cn')
   const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
   const [savingModel, setSavingModel] = useState<string | null>(null)
 
-  // 用户是否亲手选过区域。没选过时跟随 host 下发的 status.region，选过之后
-  // 不再被 60 秒一次的静默刷新改回去。
+  // 区域只在用户未亲手选择时跟随 host 下发的 status.region；手选后
+  // 60 秒静默刷新不会改回。
   const regionTouched = useRef(false)
   // 上游在应答背后刷新配额时的补读，一次只挂一个。
   const quotaFollowUp = useRef<QuotaFollowUp | undefined>(undefined)
@@ -231,7 +215,7 @@ export function useGlmCodingPlanSection({ onModelChange }: GlmCodingPlanSectionP
             setError(poll.error ?? t('loginError'))
           }
         } catch {
-          // 轮询失败是暂时性的：5xx 与畸形应答都按 pending 处理，下一拍重试。
+          // 轮询失败按可恢复处理：5xx 与畸形应答保持 pending，下一拍重试。
         }
       })()
     }, LOGIN_POLL_INTERVAL_MS)

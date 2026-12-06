@@ -1,21 +1,7 @@
 /**
- * Regression tests for the persisted catalog snapshot.
- *
- * The in-memory catalog caches start cold: the first model resolution after a
- * restart waited on the upstream listing before it could answer, and an
- * unreachable endpoint turned that wait into the full discovery timeout — the
- * settings page stalled and "the model server is unavailable" showed on a
- * fresh install. The last successful listing is now persisted under
- * `<DSH_HOME>/storages/` and rehydrated on the first cache miss of a process.
- *
- * These tests pin the behavior, not the storage format: a snapshot written by
- * one process is served by the next without a network call, an expired
- * snapshot still answers while the refresh runs behind it, and a corrupt or
- * missing file never fails the caller.
- *
- * The shared setup gives every file a private `$DSH_HOME`; within this file,
- * each test starts from an empty `storages` directory so a snapshot one test
- * wrote never stands in for the next one.
+ * Persisted snapshots keep a cold first resolution off the network and serve an
+ * expired listing while it refreshes. A corrupt or missing snapshot never fails
+ * the caller, and snapshots are scoped per region.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,8 +41,7 @@ describe('catalog size for the hub overview', () => {
   })
 
   it('reports a catalog nobody has synced as unknown, not as zero', () => {
-    // The overview card hides the model count for a null; a zero would claim the
-    // line offers no models, which is a different — and usually false — statement.
+    // A null count hides the number; zero would falsely claim the line offers no models.
     expect(catalogTotal(0)).toBeNull()
   })
 })
@@ -70,10 +55,8 @@ afterEach(async () => {
   kimi.clearCachedCatalog()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  // The catalog write inside loadProviderModels is fire-and-forget; let any
-  // pending one settle before clearing the directory, or it would recreate the
-  // file after the cleanup and leak into the next test. Waiting on the writes
-  // themselves is what makes that deterministic rather than likely.
+  // Catalog writes are fire-and-forget; flush them before cleanup so a late write
+  // cannot recreate the file in the next test.
   await flushCatalogSnapshots()
   await fs.rm(storages(), { recursive: true, force: true })
 })
@@ -108,21 +91,17 @@ describe('command-code persisted catalog', () => {
       { status: 200 },
     ))
 
-    // First process: cold cache, one network fetch, snapshot written.
     const first = await commandCode.loadProviderModels({ fetchFn })
     expect(first.map((m) => m.id)).toEqual(['cc-1', 'cc-2'])
     expect(fetchFn).toHaveBeenCalledTimes(1)
-    // The snapshot write inside loadProviderModels is fire-and-forget.
     await vi.waitFor(async () => {
       expect((await readCatalogSnapshot(catalogSnapshotName('command-code', 'prod'), countModels))?.fetchedAt).toBeGreaterThan(0)
     })
 
-    // Simulate the next process: the in-memory cache starts cold again.
     commandCode.clearCachedCatalog()
     const fetchFn2 = vi.fn(async () => new Response('{}', { status: 500 }))
     const second = await commandCode.loadProviderModels({ fetchFn: fetchFn2 })
     expect(second.map((m) => m.id)).toEqual(['cc-1', 'cc-2'])
-    // The stale answer came from the snapshot; the refresh ran behind it.
     expect(fetchFn2).toHaveBeenCalledTimes(1)
   })
 
@@ -143,8 +122,6 @@ describe('kimi-code persisted catalog', () => {
   }
 
   it('persists a fetched listing and serves it to the next process', async () => {
-    // A store whose reads succeed without a real credential file, mirroring a
-    // signed-in process (the real store reads a DPAPI/keychain blob).
     const store = new FileCredentialStore(path.join(os.tmpdir(), `kc-snap-${Date.now()}.json`))
     vi.spyOn(store, 'read').mockResolvedValue({
       accessToken: 'at-1',
@@ -160,14 +137,10 @@ describe('kimi-code persisted catalog', () => {
 
     const first = await kimi.loadProviderModels({ fetchFn, region: 'global', store })
     expect(first.map((m) => m.id)).toEqual(['k3', 'kimi-for-coding'])
-    // The snapshot write inside loadProviderModels is fire-and-forget.
     await vi.waitFor(async () => {
       expect((await readCatalogSnapshot(catalogSnapshotName('kimi-code', 'global'), countModels))?.fetchedAt).toBeGreaterThan(0)
     })
 
-    // Simulate the next process: no store to acquire a token from, yet the
-    // persisted listing still answers — that is the fix, no network in the
-    // cold path.
     kimi.clearCachedCatalog()
     const fetchFn2 = vi.fn(async () => new Response('{}', { status: 500 }))
     const second = await kimi.loadProviderModels({ fetchFn: fetchFn2, region: 'global' })
@@ -180,30 +153,22 @@ describe('kimi-code persisted catalog', () => {
   })
 
   it('never serves one region a snapshot fetched for another', async () => {
-    // A snapshot that exists only under the mainland-cn scope. The global
-    // caller must not be answered by it: the regions are different services,
-    // so a cn model id and context window are not a global model. Serving it
-    // also skipped the credential read that would have named the real account.
+    // A mainland-cn snapshot must not answer a global caller: regions are distinct
+    // services, and serving it would skip the credential read naming the account.
     await writeRaw(catalogSnapshotName('kimi-code', 'mainland-cn'), {
       fetchedAt: Date.now(),
       models: [{ id: 'cn-only', contextWindow: 262_144 }],
     })
     const fetchFn = vi.fn(async () => new Response('{}', { status: 500 }))
     expect(await kimi.loadProviderModels({ fetchFn, region: 'global' })).toEqual([])
-    // ...while its own region still rehydrates it.
     kimi.clearCachedCatalog()
     const sameRegion = await kimi.loadProviderModels({ fetchFn, region: 'mainland-cn' })
     expect(sameRegion.map((m) => m.id)).toEqual(['cn-only'])
   })
 
   it('serves a snapshot written before a newer catalog column existed', async () => {
-    // Forward compatibility for a column the entry type gained later:
-    // `parsePersistedCatalogModels` keeps only the entries carrying the two
-    // required keys (an id and a positive context window) before casting the
-    // rest, so a snapshot from an older install rehydrates with the newer
-    // column simply absent. The required behavior is "this entry carries no
-    // value for that column" — not a throw, and not a fabricated one — so the
-    // picker keeps working across an upgrade.
+    // Snapshots may lack optional columns; entries with an id and a positive context
+    // window still rehydrate, with missing values left undefined.
     await writeRaw(catalogSnapshotName('kimi-code', 'global'), {
       fetchedAt: Date.now(),
       models: [{ id: 'kimi-legacy', name: 'Legacy', contextWindow: 100_000 }],
@@ -213,7 +178,6 @@ describe('kimi-code persisted catalog', () => {
     const legacy = models.find((model) => model.id === 'kimi-legacy')!
     expect(legacy).toBeDefined()
     expect(legacy.contextWindow).toBe(100_000)
-    // The columns that arrived later, and that the old document never had.
     expect(legacy.minimumPlan).toBeUndefined()
     expect(legacy.supportsVideo).toBeUndefined()
   })
@@ -226,8 +190,7 @@ describe('catalogSnapshotName', () => {
   })
 
   it('folds a scope that could not be a file name into one that is', () => {
-    // A scope is never a path fragment: separators and traversal are folded,
-    // so no scope can write outside `storages`.
+    // Scope names are sanitized so no snapshot path can leave `storages`.
     expect(catalogSnapshotName('kimi-code', '../evil')).toBe('kimi-code-evil')
     expect(catalogSnapshotName('kimi-code', 'a/b')).toBe('kimi-code-a_b')
     const path1 = catalogSnapshotPath(catalogSnapshotName('kimi-code', '../evil'))

@@ -1,13 +1,3 @@
-/**
- * Merge the shipped catalog, the live scan and the user's per-model override into
- * the descriptor the harness validates.
- *
- * Context window and output cap are provider facts, not preferences: the harness
- * sizes its prompt budget against `context.contextWindow`, so an understated
- * window silently truncates history.
- *
- * @module dsh-chatgpt-subscription/cline-pass-catalog
- */
 import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
@@ -38,15 +28,11 @@ function definedOnly<T extends Record<string, unknown>>(value: T | undefined): P
   return result as Partial<T>
 }
 
-/**
- * The output budget to advertise for one model.
- *
- * `defaultMaxTokens` is what a request asks for, not what the model can emit, and
- * the harness spends it twice: it fills a request's `max_tokens` from it and
- * reserves the same number as completion room before deciding to compact. So the
- * published output ceiling clamps the configured budget rather than becoming it,
- * and a budget is never taken past half the window.
- */
+/** The output budget to advertise for one model. `defaultMaxTokens` is what a request asks for,
+ * not what the model can emit, and the harness spends it twice: it fills a request's
+ * `max_tokens` from it and reserves the same number as completion room before deciding to
+ * compact. So the published output ceiling clamps the configured budget rather than becoming
+ * it, and a budget is never taken past half the window. */
 export function resolveOutputBudget(budget: number | undefined, ceiling: number | undefined, contextWindow: number): number | undefined {
   const wanted = Number.isFinite(budget) && (budget ?? 0) > 0 ? budget : undefined
   const most = Number.isFinite(ceiling) && (ceiling ?? 0) > 0 ? ceiling : undefined
@@ -61,22 +47,14 @@ function allEfforts(): readonly string[] {
   return REASONING_EFFORTS.map((effort) => effort.id)
 }
 
-/**
- * Resolve the metadata one model is advertised with.
- *
- * Precedence per field: the user's override, then the shipped table, then what
- * the last official scan published, then the entry the last gateway catalog sync
- * stored, then the route-wide fallback.
- *
- * The live scan sits below the shipped table because the shipped entry is
- * curated: a community catalog reports extra modalities and underscore-free
- * spellings the seam or the provider's label does not want. It exists to cover
- * what the table cannot know — a model published after this release.
- */
+/** Resolve the metadata one model is advertised with. Precedence per field: the user's
+ * override, then the shipped table, then what the last official scan published, then the entry
+ * the last gateway catalog sync stored, then the route-wide fallback. The live scan sits below
+ * the shipped table because the shipped entry is curated: a community catalog reports extra
+ * modalities and underscore-free spellings the seam or the provider's label does not want. */
 export function resolveModelInfo(
   model: string,
   options: {
-    /** Display name for the bare id. */
     displayName: string
     /** Entries persisted by the last catalog sync. */
     synced: readonly ClinePassCatalogModel[]
@@ -86,7 +64,6 @@ export function resolveModelInfo(
     contextWindowOverride?: number
     /** Route-wide fallback window. */
     defaultContextWindow?: number
-    /** Route-wide output budget. */
     defaultMaxTokens?: number
   },
 ): ClinePassModelInfo {

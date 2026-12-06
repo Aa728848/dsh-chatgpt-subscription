@@ -1,14 +1,6 @@
 /**
- * The MiniMax Code reset-card surface.
- *
- * Every fetch here is MOCKED, and that is not merely good hygiene for this
- * repository: the third of these endpoints spends a real card. A test that
- * reached the service would consume a card the user actually owns, so the whole
- * file runs against an injected `fetchFn` and never touches the network.
- *
- * The fixtures are the real response documents, transcribed verbatim from a live
- * account, so the parse assertions are pinned to the shape the service actually
- * sends rather than to a shape this plugin would have chosen.
+ * The MiniMax Code reset-card surface. Every fetch here is MOCKED, and that is not merely good hygiene for this
+ * repository: the third of these endpoints spends a real card.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
@@ -142,17 +134,16 @@ describe('MiniMax reset-card reads', () => {
       RESET_CARD_LIST_PATH,
       RESET_CARD_FLOWS_PATH,
     ])
-    // The credential never leaves this process in a log line or an error; the
-    // bearer is the only credential field the route accepts.
+    // The credential never leaves this process in a log line or an error; the bearer is the only credential field the
+    // route accepts.
     expect(calls[0]!.headers.authorization).toBe('Bearer at-reset')
     expect(calls[0]!.headers.token).toBeUndefined()
     expect(calls[0]!.headers.yy).toBeUndefined()
   })
 
   it('always sends create_time on the flow read, because the service rejects it without one', async () => {
-    // Measured: omitting the parameter answers HTTP 200 with
-    // base_resp.status_code 2013 "invalid params", so the window start is part
-    // of the request, not an optimisation.
+    // Measured: omitting the parameter answers HTTP 200 with base_resp.status_code 2013 "invalid params", so the window
+    // start is part of the request, not an optimisation.
     const { calls, fetchFn } = resetCardFetch()
     await fetchResetCards(credential(), { fetchFn, nowMs: () => NOW })
 
@@ -170,8 +161,8 @@ describe('MiniMax reset-card reads', () => {
       }),
     })
 
-    // status_code !== 0 is a REFUSAL that arrives with HTTP 200, so reading it
-    // as an empty card list would tell the user their cards are gone.
+    // status_code !== 0 is a REFUSAL that arrives with HTTP 200, so reading it as an empty card list would tell the
+    // user their cards are gone.
     await expect(fetchResetCards(credential(), { fetchFn, nowMs: () => NOW }))
       .rejects.toBeInstanceOf(MinimaxCodeResetCardError)
   })
@@ -193,8 +184,8 @@ describe('MiniMax reset-card reads', () => {
   })
 
   it('degrades the flow read to an empty history and keeps the cards', async () => {
-    // The flow is context, the card list is the point: a user whose history read
-    // is refused must still see (and be able to press) the card they hold.
+    // The flow is context, the card list is the point: a user whose history read is refused must still see (and be able
+    // to press) the card they hold.
     const { fetchFn } = resetCardFetch({
       [RESET_CARD_FLOWS_PATH]: () => Response.json({
         base_resp: { status_code: 2013, status_msg: 'invalid params' },
@@ -242,9 +233,8 @@ describe('MiniMax reset-card reads', () => {
   })
 
   it('falls back to the next host when the first refuses the route', async () => {
-    // cn lists two measured candidates, api.minimax.cn first. A 401 on the
-    // first says that host does not serve this route, not that the credential is
-    // bad, so the second must be tried and the panel still produced.
+    // cn lists two measured candidates, api.minimax.cn first. A 401 on the first says that host does not serve this
+    // route, not that the credential is bad, so the second must be tried and the panel still produced.
     const seen: string[] = []
     const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
@@ -258,8 +248,7 @@ describe('MiniMax reset-card reads', () => {
     expect(panel.cards).toHaveLength(1)
     expect(seen[0]).toBe('api.minimax.cn')
     expect(seen).toContain('api.minimaxi.com')
-    // And the winner is remembered, so the next read does not re-probe the host
-    // that answered 401.
+    // And the winner is remembered, so the next read does not re-probe the host that answered 401.
     expect(resetCardHost()).toBe('https://api.minimaxi.com')
     seen.length = 0
     await fetchResetCards(credential('cn'), { fetchFn, nowMs: () => NOW })
@@ -279,9 +268,8 @@ describe('MiniMax reset-card use', () => {
   afterEach(() => clearResetCardHost())
 
   it('passes every one of the six outcomes through unchanged', async () => {
-    // They are NOT collapsed: REPLAYED / LOCK_BUSY / RETRYABLE_FAIL all mean
-    // "possibly spent, confirm with THIS card", which a boolean would erase and
-    // turn into "use another card" — really spending another one.
+    // They are NOT collapsed: REPLAYED / LOCK_BUSY / RETRYABLE_FAIL all mean "possibly spent, confirm with THIS card",
+    // which a boolean would erase and turn into "use another card" — really spending another one.
     const outcomes = ['SUCCESS', 'REPLAYED', 'EXPIRED', 'NOT_FOUND', 'RETRYABLE_FAIL', 'LOCK_BUSY'] as const
     for (const outcome of outcomes) {
       clearResetCardHost()
@@ -298,8 +286,8 @@ describe('MiniMax reset-card use', () => {
   })
 
   it('sends the card own source_type and out_biz_no verbatim, with no invented request id', async () => {
-    // The idempotency key is the card's. A self-minted id is a key the service
-    // has never seen, so a second click would really spend a second card.
+    // The idempotency key is the card's. A self-minted id is a key the service has never seen, so a second click would
+    // really spend a second card.
     const { calls, fetchFn } = resetCardFetch()
     await useResetCard(
       credential(),
@@ -459,8 +447,8 @@ describe('MiniMax reset-card routes', () => {
       request({
         url: '/minimax-code/api/reset-cards/use',
         method: 'POST',
-        // The client tries to spend a card of its own choosing. The host must
-        // ignore both fields and spend the one its own panel read.
+        // The client tries to spend a card of its own choosing. The host must ignore both fields and spend the one its own
+        // panel read.
         body: { cardId: '680', out_biz_no: 'forged:9', source_type: 'forged' },
       }),
       res.response,

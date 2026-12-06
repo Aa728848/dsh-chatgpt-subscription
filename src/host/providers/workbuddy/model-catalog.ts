@@ -25,13 +25,10 @@ export interface WorkBuddyModelEntry {
   /** Regions whose backend serves this id. */
   regions: readonly WorkBuddyRegion[]
   /**
-   * Consumption multiplier per region, as `/v3/config` publishes it.
-   *
-   * Optional on purpose: the multiplier is the one field the gateway may omit
-   * for a model it otherwise describes (`default-model` ships an empty string),
-   * so every catalog literal in this repo — test fixtures and the live parser
-   * alike — must stay valid without it. Absent therefore means "nothing usable
-   * was published", never "zero": `x0.00` is a real declaration and is kept.
+   * Consumption multiplier per region, as `/v3/config` publishes it. Optional on purpose: the multiplier
+   * is the one field the gateway may omit for a model it otherwise describes (`default-model` ships an
+   * empty string), so every catalog literal in this repo — test fixtures and the live parser alike —
+   * must stay valid without it.
    */
   credits?: WorkBuddyModelCredits
   /** Whether the model accepts image input. */
@@ -47,21 +44,11 @@ export interface WorkBuddyModelEntry {
 }
 
 /**
- * Models the gateway serves but does not publish in `/v3/config`.
- *
- * The catalog is a published list, not the served one: measured 2026-10-09 on
- * the international backend, `gpt-6-sol`, `gpt-6-luna` and `gemini-3.8-flash`
- * all answered a normal streaming completion with 200 while being absent from
- * `/v3/config` entirely, and a reachable gateway *replaces* the shipped table
- * with that list — so a row living only in the fallback would drop out of the
- * picker the moment the catalog loaded.
- *
- * The list is empty as of the 2026-11-16 read: all three ids are published now,
- * with figures measured on the wire, and their rows therefore live in
- * {@link FALLBACK_MODELS} like any other. The seam stays rather than being
- * deleted because the gap it covers belongs to the gateway, not to those three
- * models: the next id it serves without listing belongs here, and
- * {@link withUnpublishedModels} is what keeps such a row offered.
+ * Models the gateway serves but does not publish in `/v3/config`. and `gemini-3.8-flash` all answered a normal streaming completion with 200 while being absent from
+ * `/v3/config` entirely, and a reachable gateway *replaces* the shipped table with that list — so a row living only in the fallback would drop out of the picker the
+ * moment the catalog loaded. The list is empty as of the 2026-11-16 read: all three ids are published now, with figures measured on the wire, and their rows therefore
+ * live in {@link FALLBACK_MODELS} like any other. The seam stays rather than being deleted because the gap it covers belongs to the gateway, not to those three models:
+ * the next id it serves without listing belongs here, and {@link withUnpublishedModels} is what keeps such a row offered.
  */
 export const UNPUBLISHED_MODELS: readonly WorkBuddyModelEntry[] = []
 
@@ -192,7 +179,7 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     canDisableThinking: true,
     description: 'OpenAI 旗舰模型，擅长复杂推理与长程任务',
   },
-    // The preview build. cn replaced it with `hy4std` and the `hy4flash` pair;
+    // The preview build. cn replaced it with `hy4std` and the `hy4flash` pair.
     // intl keeps serving it, so this row is intl-only and must not be offered
     // to cn.
   {
@@ -402,7 +389,7 @@ export const FALLBACK_MODELS: readonly WorkBuddyModelEntry[] = [
     canDisableThinking: false,
     description: 'SpaceXAI 打造的前沿模型，专为编程、智能体任务及知识型工作而设计。',
   },
-    // Served but unpublished on the 2026-10-09 read, published by 2026-11-04;
+    // Served but unpublished on the 2026-10-09 read, published by 2026-11-04.
     // the window inherited from `gemini-3.5-flash` is replaced by the real one.
   {
     id: 'gemini-3.8-flash',
@@ -823,14 +810,10 @@ export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = [
 ]
 
 /**
- * Default selections this table used to ship.
- *
- * "Never edited" is recognised by matching the CURRENT shipped set, so replacing
- * the set outright would turn every existing install into what looks like a user
- * who hand-picked a short list — and the picker would quietly narrow to it,
- * because the 2026-11-04 refresh dropped two of the retired ids outright
- * (`kimi-k2.6` is gone from both regions, `hy4-preview` is intl-only now).
- * Keeping the retired sets here is what lets the default move without that.
+ * "Never edited" is recognised by matching the CURRENT shipped set, so replacing the set outright
+ * would turn every existing install into what looks like a user who hand-picked a short list — and the
+ * picker would quietly narrow to it, because the 2026-11-04 refresh dropped two of the retired ids
+ * outright (`kimi-k2.6` is gone from both regions, `hy4-preview` is intl-only now).
  */
 const RETIRED_DEFAULT_SELECTIONS: readonly (readonly string[])[] = [
   ['glm-5.3', 'deepseek-v4.1-flash', 'hy4-preview', 'kimi-k2.6'],
@@ -855,14 +838,11 @@ export function isUntouchedModelSelection(stored: readonly string[]): boolean {
 export const WORKBUDDY_MODEL_IDS: readonly string[] = FALLBACK_MODELS.map((model) => model.id)
 
 /**
- * Add the served-but-unpublished models to a live `/v3/config` catalog.
- *
- * A reachable gateway replaces the shipped table with the list it publishes, so
- * a model it serves without listing ({@link UNPUBLISHED_MODELS}) would drop out
- * of the picker the moment the catalog loads. Merging here keeps it offered.
- *
- * A published entry always wins: the gateway is the authority on anything it
- * does describe, so these rows only fill ids the payload is silent about.
+ * Add the served-but-unpublished models to a live `/v3/config` catalog. A reachable gateway replaces
+ * the shipped table with the list it publishes, so a model it serves without listing ({@link
+ * UNPUBLISHED_MODELS}) would drop out of the picker the moment the catalog loads. Merging here keeps
+ * it offered. A published entry always wins: the gateway is the authority on anything it does
+ * describe, so these rows only fill ids the payload is silent about.
  */
 export function withUnpublishedModels(
   catalog: readonly WorkBuddyModelEntry[],
@@ -924,21 +904,10 @@ export function isWorkBuddyModelId(
 }
 
 /**
- * Vendor families, resolved from a model id.
- *
- * The gateway orders `/v3/config` the way it feels like, which interleaves
- * vendors: a DeepSeek row, then a GPT row, then two Hunyuan rows, then a Kimi
- * row, then three more GPT rows. In a picker that reads as noise — the eye
- * cannot tell that the GPT entries belong together — so the list is grouped by
- * family before it is shown.
- *
- * The rules are ordered, first match wins. Only families this subscription
- * actually serves are listed: a rule for a model that cannot appear would be a
- * guess about a future catalog.
- *
- * An id no rule claims is its own family rather than a shared `other` bucket, so
- * an unrecognised model keeps its place in the order instead of being swept into
- * a pile of models it has nothing to do with.
+ * Vendor families, resolved from a model id. In a picker that reads as noise — the eye cannot tell
+ * that the GPT entries belong together — so the list is grouped by family before it is shown. The
+ * rules are ordered, first match wins. Only families this subscription actually serves are listed: a
+ * rule for a model that cannot appear would be a guess about a future catalog.
  */
 const WORKBUDDY_VENDOR_RULES: ReadonlyArray<{ re: RegExp; family: string }> = [
   // WorkBuddy's own routing aliases, which are not a vendor at all — they
@@ -981,17 +950,10 @@ function versionSegments(id: string): number[] {
 }
 
 /**
- * Order two models of one family, newest generation first.
- *
- * Catalog order alone is not good enough. The models served but not published
- * are appended after the published list, which left `gpt-6-sol` below
- * `gpt-5.4` — the newest models at the bottom of their own group. Comparing the
- * numeric segments puts every GPT-6 row together and ahead of every GPT-5 one,
- * and leaves an id whose version cannot be read (an alias, a nickname) in the
- * catalog's own order rather than guessing where it belongs.
- *
- * Ties keep catalog order, so `deepseek-v4.1-flash` still leads its
- * `-flash-sg` sibling.
+ * Order two models of one family, newest generation first. Catalog order alone is not good enough. The
+ * models served but not published are appended after the published list, which left `gpt-6-sol` below
+ * `gpt-5.4` — the newest models at the bottom of their own group. Ties keep catalog order, so
+ * `deepseek-v4.1-flash` still leads its `-flash-sg` sibling.
  */
 function compareWithinFamily(a: { id: string }, b: { id: string }): number {
   const left = versionSegments(a.id)

@@ -1,17 +1,3 @@
-/**
- * Real GET /status payloads, captured from a running host.
- *
- * These are the fixture, not hand-written minimal objects, because the whole
- * point of the normalizers is the mismatch between what the lines actually
- * send: seconds vs milliseconds vs ISO, used percent vs used fraction vs
- * remaining share, per-account readings, and quota: null on a first read.
- * A synthetic object would encode the same assumptions as the mapper and
- * could never fail.
- *
- * Trimmed only by dropping keys no normalizer reads (catalogs, settings
- * documents, proxy diagnostics, legal notices); every value a mapper or a
- * test relies on is exactly what the host sent.
- */
 export const LIVE_STATUS_PAYLOADS: Readonly<Record<string, unknown>> = {
   "codex": {
     "ok": true,

@@ -1,7 +1,3 @@
-/**
- * Generation history for the MiniMax Code video tools.
- * @module dsh-chatgpt-subscription/minimax-code/video-history
- */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -19,11 +15,7 @@ const PROVIDER_ID = 'minimax-code'
 export const MAX_VIDEO_HISTORY_ENTRIES = 100
 
 /**
- * One finished generation.
- *
- * Every field except `durationSeconds` is always present: a row without them could
- * not be rendered as a row at all, so a document missing one is treated as
- * corrupt and dropped rather than repaired with a guess.
+ * One finished generation; all fields except duration are required, so a missing field means drop the row.
  */
 export interface MinimaxVideoHistoryEntry {
   /** Unix milliseconds the clip finished writing. */
@@ -76,16 +68,7 @@ function asFiniteNumber(value: unknown): number | undefined {
 }
 
 /**
- * Validate and normalize one stored row.
- *
- * A row that cannot be rendered is DROPPED rather than repaired: the history is a
- * convenience, and inventing a byte count or a path would put a row in front of
- * the user that describes nothing. Nothing here throws - the whole document goes
- * through this per row, and one corrupt row must not hide the ninety-nine good
- * ones beside it.
- *
- * @param value - one parsed row.
- * @returns the normalized entry, or undefined to drop it.
+ * Normalize one row, dropping it when it cannot be rendered; never fail the rest of the ledger.
  */
 export function parseHistoryEntry(value: unknown): MinimaxVideoHistoryEntry | undefined {
   if (!isRecord(value)) return undefined
@@ -110,15 +93,7 @@ export function parseHistoryEntry(value: unknown): MinimaxVideoHistoryEntry | un
 }
 
 /**
- * Normalize a whole parsed document.
- *
- * A document this build cannot recognise yields an EMPTY history rather than an
- * error: the file is read on every settings-card view and after every generation,
- * and a hand-edited or forward-versioned file must degrade to "no history yet"
- * instead of making the card unusable.
- *
- * @param value - parsed JSON, or anything else.
- * @returns the normalized document.
+ * Normalize a document; unrecognized versions degrade to an empty history instead of an error.
  */
 export function parseHistoryDocument(value: unknown): MinimaxVideoHistoryDocument {
   if (!isRecord(value) || !Array.isArray(value.entries)) return { version: 1, entries: [] }
@@ -133,17 +108,7 @@ export function parseHistoryDocument(value: unknown): MinimaxVideoHistoryDocumen
 }
 
 /**
- * Prepend one record and trim the tail.
- *
- * Newest first, so the card renders the most recent clip without sorting, and a
- * duplicate task id REPLACES its earlier row: a generation retried after a
- * timeout settles on the same upstream task, and two rows for one clip would
- * count one generation twice.
- *
- * @param document - the current document.
- * @param record - the generation to add.
- * @param now - timestamp to stamp it with.
- * @returns the next document.
+ * Prepend a record, trim the tail, and replace a duplicate task id so a retry never counts one clip twice.
  */
 export function appendHistoryEntry(
   document: MinimaxVideoHistoryDocument,
@@ -164,15 +129,7 @@ export function appendHistoryEntry(
 }
 
 /**
- * Write one file through a temporary sibling plus `rename`.
- *
- * The temporary lives in the same directory so the rename stays on one volume,
- * which is what makes it atomic: a crash mid-write leaves the previous history
- * byte-for-byte intact rather than a truncated document. Same shape as the
- * credential store's writer in `token-store.ts`.
- *
- * @param filePath - destination.
- * @param contents - complete file contents.
+ * Write through a same-directory temporary file and rename, preserving the previous history on crash.
  */
 async function writeFileAtomic(filePath: string, contents: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true })
@@ -195,22 +152,12 @@ function historyAccount(filePath: string): string {
 }
 
 /**
- * The platform backend for one history file, or undefined when this host has none.
- *
- * Mirrors `createCredentialBackend` in the sibling lines: DPAPI on Windows,
- * Keychain on macOS, Secret Service on Linux. An unsupported platform gets
- * `undefined` and the plaintext path instead of an exception, so the tools keep
- * recording history on a host nobody tested.
- *
- * @param filePath - the plaintext-form path the backend is keyed on.
- * @returns a credential backend, or undefined.
+ * Create the platform credential backend when available; unsupported hosts fall back to plaintext.
  */
 function createHistoryBackend(
   filePath: string,
 ): CredentialStore<MinimaxVideoHistoryDocument> | undefined {
-  // Same three-way matrix as `createCredentialBackend` in the sibling stores and
-  // as the shared pool core (`common/account-pool.ts:1038-1048`): everything under
-  // `storages/` is written through the platform backend.
+  // Use the platform backend for everything under `storages/`, matching the sibling stores.
   try {
     if (process.platform === 'win32') {
       return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parseHistoryDocument)
@@ -222,22 +169,15 @@ function createHistoryBackend(
       return new SecretServiceCredentialStore(PROVIDER_ID, historyAccount(filePath), parseHistoryDocument)
     }
   } catch {
-    // A backend that cannot even CONSTRUCT here (no helper binary, no keyring
-    // daemon) degrades to the plaintext file below rather than taking the video
-    // tools down with it. This is the Linux-CI case: the Secret Service store
-    // constructs fine without a keyring and only fails when it first talks to it,
-    // which `read`/`write` below already tolerate.
+    // A backend that cannot even construct (no helper binary or keyring) degrades to the
+    // plaintext file rather than taking the video tools down with it; a store that only
+    // fails when first used is tolerated by read/write below.
   }
   return undefined
 }
 
 /**
- * The generation ledger for this machine.
- *
- * Reads and writes are serialized per file so two generations settling at once
- * cannot each read the same document and have the second silently discard the
- * first. The queue is process-wide and keyed by resolved path, exactly like the
- * credential store's.
+ * Generation ledger with per-file serialized reads and writes, so concurrent settlements cannot lose rows.
  */
 export class MinimaxVideoHistoryStore {
   private readonly filePath: string
@@ -272,12 +212,7 @@ export class MinimaxVideoHistoryStore {
   }
 
   /**
-   * Read the ledger.
-   *
-   * Never throws: a missing, unreadable or corrupt file yields an empty history, so
-   * one bad write cannot make the video tools or the settings card fail.
-   *
-   * @returns the stored document.
+   * Read the ledger; missing or corrupt history yields an empty document.
    */
   async read(): Promise<MinimaxVideoHistoryDocument> {
     try {
@@ -288,10 +223,7 @@ export class MinimaxVideoHistoryStore {
       const raw = await fs.readFile(this.filePath, 'utf8')
       return parseHistoryDocument(JSON.parse(raw) as unknown)
     } catch {
-      // A backend that is present but unreachable (no keyring session on a CI box,
-      // a locked DPAPI profile) lands here. Returning an empty history is the only
-      // answer that keeps the card and the tools working; `record` reports the
-      // real failure separately through `lastMinimaxVideoHistoryFailure`.
+      // An unreachable backend still yields an empty history; record reports the failure separately.
       return { version: 1, entries: [] }
     }
   }
@@ -306,15 +238,7 @@ export class MinimaxVideoHistoryStore {
   }
 
   /**
-   * Record one finished generation.
-   *
-   * Read-modify-write under the per-file queue. A failure to record is REPORTED to
-   * the caller but is never allowed to fail a generation that already succeeded:
-   * the video is on disk and paid for either way.
-   *
-   * @param record - the generation to add.
-   * @param now - timestamp override for tests.
-   * @returns the document as written.
+   * Record one generation under the per-file queue; a recording failure never fails a successful generation.
    */
   record(record: MinimaxVideoHistoryRecord, now: number = Date.now()): Promise<MinimaxVideoHistoryDocument> {
     return this.serialize(async () => {
@@ -336,10 +260,7 @@ export class MinimaxVideoHistoryStore {
   }
 
   /**
-   * Run one operation after everything already queued for this file.
-   *
-   * @param operation - the read-modify-write.
-   * @returns its result.
+   * Run an operation after all work already queued for this file.
    */
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const key = path.resolve(this.filePath)
@@ -354,13 +275,7 @@ export class MinimaxVideoHistoryStore {
 }
 
 /**
- * A store that keeps the ledger in memory and writes nothing.
- *
- * Two callers use it. A test that exercises a generation end to end does not want
- * either side effect of the real store: on Windows every uncached read spawns a
- * `powershell.exe` DPAPI helper, and either way the row lands in the developer's
- * personal `$DSH_HOME`. And a host with no platform backend and an unwritable home
- * still gets a readable history for the length of the process.
+ * In-memory ledger for tests and hosts without a writable platform backend.
  */
 export class InMemoryVideoHistoryStore {
   private document: MinimaxVideoHistoryDocument = { version: 1, entries: [] }
@@ -386,11 +301,7 @@ export class InMemoryVideoHistoryStore {
   }
 
   /**
-   * Append one row in memory.
-   *
-   * @param record - the generation.
-   * @param now - timestamp to stamp it with.
-   * @returns the document as stored.
+   * Append one row in memory and return the stored document.
    */
   async record(record: MinimaxVideoHistoryRecord, now: number = Date.now()): Promise<MinimaxVideoHistoryDocument> {
     this.document = appendHistoryEntry(this.document, record, now)
@@ -405,25 +316,12 @@ export type MinimaxVideoHistoryPort = Pick<
 >
 
 /**
- * The store the routes and the video tool share.
- *
- * One instance per process: the tool appends to it and the route reads it, and two
- * instances would each hold their own write queue for the same file - which is
- * exactly the interleaving the queue exists to prevent.
+ * One store per process, shared by the tool writer and route reader.
  */
 let sharedStore: MinimaxVideoHistoryPort | undefined
 
 /**
- * The process-wide history store.
- *
- * A test run gets the in-memory store unless something installed one explicitly.
- * That default is deliberate rather than convenient: the video tool's own test
- * suite drives real generations through this hook, and on Windows each row would
- * otherwise spawn a DPAPI helper and append to the developer's real ledger. A
- * suite that WANTS the file behaviour installs a store through
- * {@link setMinimaxVideoHistoryStore} and gets exactly that.
- *
- * @returns the process-wide store.
+ * Return the process-wide store; tests default to in-memory so they do not write the developer real ledger.
  */
 export function minimaxVideoHistory(): MinimaxVideoHistoryPort {
   sharedStore ??= process.env.VITEST === undefined || process.env.VITEST === ''
@@ -442,15 +340,7 @@ export function setMinimaxVideoHistoryStore(store: MinimaxVideoHistoryPort | und
 }
 
 /**
- * Record one finished generation, never throwing.
- *
- * Called from the video tool right after the clip is on disk. A recording failure
- * must not turn a SUCCESSFUL generation into an error the user sees: the clip
- * exists and the quota is spent either way, so the failure is logged and dropped.
- *
- * @param record - the generation.
- * @param logger - the host logger, when the caller has one.
- * @returns whether the row was written.
+ * Record a finished generation without throwing; the clip exists and was billed regardless.
  */
 export async function recordMinimaxVideoGeneration(
   record: MinimaxVideoHistoryRecord,
@@ -467,12 +357,7 @@ export async function recordMinimaxVideoGeneration(
 }
 
 /**
- * Why the last recording failed, for a caller that wants to say so.
- *
- * Kept as module state rather than thrown because the failure has no place in the
- * tool result: the clip is on disk and paid for, so reporting an error there would
- * describe the generation as failed. The settings card surfaces it instead, on the
- * history section, where a user looking at an empty ledger can find the reason.
+ * Last recording failure, surfaced by the settings card instead of the tool result.
  */
 let lastHistoryFailure: string | undefined
 

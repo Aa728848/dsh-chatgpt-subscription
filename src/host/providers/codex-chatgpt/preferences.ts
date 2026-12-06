@@ -47,10 +47,9 @@ export interface PreferenceStoreHandle extends SubscriptionPreferenceStore {
 type PreferenceSettings = Omit<SubscriptionPreferencesDto, 'writable'>
 
 /**
- * Bind the preferences to the settings namespace when the harness still offers
- * the register seam, and to the plugin-owned JSON document when it does not
- * (harness 0.1.7 replaced the seam with Config-field forms).
- * @param settings - Live `ctx.settings` service of either harness generation.
+ * Bind the preferences to the settings namespace when the harness still offers the register
+ * seam, and to the plugin-owned JSON document when it does not (harness 0.1.7 replaced the
+ * seam with Config-field forms).
  */
 export function registerPreferenceStore(settings?: unknown): PreferenceStoreHandle {
   // Every catalog model is configurable, and no key carries a default: an
@@ -120,14 +119,10 @@ export function registerPreferenceStore(settings?: unknown): PreferenceStoreHand
 class SettingsPreferenceStore implements PreferenceStoreHandle {
   /** One-shot load plus the one-time per-line proxy migration it triggers. */
   private hydrated: Promise<void> | undefined
-  /**
-   * True while the one-time migration writes.
-   *
-   * That write is bookkeeping, not a user change: waking the preference
-   * watchers with it would restart the web provider selection during the
-   * profile composition window, which is exactly the startup race those
-   * watchers' deferral exists to avoid.
-   */
+  /** True while the one-time migration writes. That write is bookkeeping, not a user change:
+   * waking the preference watchers with it would restart the web provider selection during the
+   * profile composition window, which is exactly the startup race those watchers' deferral
+   * exists to avoid. */
   private migrating = false
 
   /**
@@ -144,19 +139,11 @@ class SettingsPreferenceStore implements PreferenceStoreHandle {
     return this.hydrated
   }
 
-  /**
-   * Copy the retired shared proxy setting onto every provider line, once.
-   *
-   * Before per-line proxies there was one `proxyMode`/`customProxyUrl` pair that
-   * every line shared. Leaving those values where they are would be a silent
-   * behaviour change at upgrade: the fields stay for export compatibility, but
-   * nothing reads them any more, so every line would quietly fall back to
-   * `auto`. The migration makes each line state the value it was already using.
-   *
-   * Idempotent by construction: a document that carries ANY per-line entry has
-   * already been migrated (or has been edited since), and is never touched —
-   * re-running this on a user's own choices would silently undo them.
-   */
+  /** Copy the retired shared proxy setting onto every provider line, once. Before per-line
+   * proxies there was one `proxyMode`/`customProxyUrl` pair that every line shared. Leaving
+   * those values where they are would be a silent behaviour change at upgrade: the fields stay
+   * for export compatibility, but nothing reads them any more, so every line would quietly fall
+   * back to `auto`. The migration makes each line state the value it was already using. */
   private async migrateLineProxies(): Promise<void> {
     const current = this.scope.get()
     if (Object.keys(current.lineProxies ?? {}).length > 0) return

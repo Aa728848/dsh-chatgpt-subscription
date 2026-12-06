@@ -1,16 +1,3 @@
-/**
- * Transport for the Cline gateway and its public catalogs. Transport only: no
- * pinning, retry, or failover policy lives here (see `adapter.ts`).
- *
- * - `POST {baseURL}/chat/completions` — the gateway
- * - `GET  {baseURL}/models` — the gateway's own catalog
- * - `GET  {baseURL}/users/me/plan/usage-limits` — the account's quota windows
- * - `GET  api.cline.bot/…/recommended-models` — official subscription list
- * - `GET  models.dev/api.json` — community registry, a metadata backstop
- * - `GET  ai-gateway.vercel.sh/v1/models` — the upstream's own catalog
- *
- * @module dsh-chatgpt-subscription/cline-pass-client
- */
 import {
   MODELS_DEV_URL,
   RECOMMENDED_MODELS_URL,
@@ -91,7 +78,6 @@ export async function sendJSON(
   return { status: response.status, ok: response.ok, json, text }
 }
 
-/** Send one chat completion, non-streaming. */
 export async function chatCompletion({
   fetchFn,
   baseURL,
@@ -110,7 +96,6 @@ export async function chatCompletion({
   return await sendJSON(fetchFn, chatURL(baseURL), { method: 'POST', apiKey, body, signal, timeoutMs })
 }
 
-/** Open a streaming chat completion and hand back the live response. */
 export async function openChatStream({
   fetchFn,
   baseURL,
@@ -159,14 +144,11 @@ function modelMetadata(entry: Record<string, unknown>): ClinePassDiscoveredModel
   return meta
 }
 
-/**
- * The reasoning levels one model offers, from the upstream's `reasoning_options`.
- *
- * A `toggle` entry is the model's on/off switch, which in the harness vocabulary
- * is `none`. A model published with only a toggle names no levels at all, so it
- * returns undefined rather than an invented list — narrowing it to a lone `none`
- * would take away the switch the catalog just described.
- */
+/** The reasoning levels one model offers, from the upstream's `reasoning_options`. A `toggle`
+ * entry is the model's on/off switch, which in the harness vocabulary is `none`. A model
+ * published with only a toggle names no levels at all, so it returns undefined rather than an
+ * invented list — narrowing it to a lone `none` would take away the switch the catalog just
+ * described. */
 function effortsFromOptions(options: unknown): string[] | undefined {
   if (!Array.isArray(options)) return undefined
   const levels = new Set<string>()
@@ -183,15 +165,11 @@ function effortsFromOptions(options: unknown): string[] | undefined {
   return ordered.length > 0 ? ordered : undefined
 }
 
-/**
- * The gateway's own catalog: ids with whatever metadata the endpoint publishes.
- *
- * The metadata is the reason this is not an id list. A marketplace model that
- * exists only in this catalog has no other source, so an id-only answer left it
- * sized by the 128k default — an 8x under-estimate on a 1M model, which the
- * harness then fills with a matching completion reserve and compacts far too
- * early.
- */
+/** The gateway's own catalog: ids with whatever metadata the endpoint publishes. The metadata
+ * is the reason this is not an id list. A marketplace model that exists only in this catalog
+ * has no other source, so an id-only answer left it sized by the 128k default — an 8x
+ * under-estimate on a 1M model, which the harness then fills with a matching completion
+ * reserve and compacts far too early. */
 export interface ClinePassGatewayCatalog {
   ids: string[]
   models: Record<string, ClinePassDiscoveredModel>
@@ -235,14 +213,10 @@ export interface ClinePassRawUsageLimit {
   resetsAt: string
 }
 
-/**
- * Read the account's official quota consumption.
- *
- * The gateway answers with `{ success, data: { limits: [{ type, percentUsed,
- * resetsAt }] } }`, where `type` is `five_hour`, `weekly` or `monthly`. A refusal
- * is reported as data, never thrown: the card shows quota beside controls that
- * keep working without it.
- */
+/** Read the account's official quota consumption. The gateway answers with `{ success, data: {
+ * limits: [{ type, percentUsed, resetsAt }] } }`, where `type` is `five_hour`, `weekly` or
+ * `monthly`. A refusal is reported as data, never thrown: the card shows quota beside controls
+ * that keep working without it. */
 export async function fetchUsageLimits({
   fetchFn,
   baseURL,
@@ -325,7 +299,7 @@ export async function fetchOfficialModels({
         sources.push('cline.api')
       }
     }
-  } catch { /* source unavailable */ }
+  } catch {   }
   try {
     const response = await fetchFn(MODELS_DEV_URL, { signal: withTimeout(signal, timeoutMs) })
     if (response.ok) {
@@ -339,14 +313,12 @@ export async function fetchOfficialModels({
         sources.push('models.dev')
       }
     }
-  } catch { /* source unavailable */ }
-  // The upstream's own catalog, matched by the id's tail: `cline-pass/glm-5.3`
-  // and `zai/glm-5.3` are the same model reached through the same gateway. It is
-  // also the only source that describes a model published after this release.
-  //
-  // Its output cap is deliberately NOT taken: it disagrees with the published one
-  // and it moves, and adopting it would silently resize every request's
-  // completion reserve.
+  } catch {}
+  // The upstream's own catalog, matched by the id's tail: `cline-pass/glm-5.3` and
+  // `zai/glm-5.3` are the same model reached through the same gateway. It is also the only
+  // source that describes a model published after this release. Its output cap is
+  // deliberately NOT taken: it disagrees with the published one and it moves, and adopting
+  // it would silently resize every request's completion reserve.
   const upstreamByTail = new Map<string, ClinePassDiscoveredModel>()
   try {
     const response = await fetchFn(VERCEL_MODELS_URL, { signal: withTimeout(signal, timeoutMs) })
@@ -364,7 +336,7 @@ export async function fetchOfficialModels({
       }
       if (upstreamByTail.size > 0) sources.push('vercel')
     }
-  } catch { /* source unavailable */ }
+  } catch {}
   const models = [...found.keys()].filter((id) => /^cline-pass\/[a-z0-9._-]+$/.test(id))
   const catalog: Record<string, ClinePassDiscoveredModel> = {}
   for (const id of models) {

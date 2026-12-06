@@ -1,16 +1,6 @@
 /**
- * DeepSeek V4.1 Flash 实验性推理风格示范（默认关闭）。
- *
- * V4.1 Flash 在带工具的请求里保留全部历史思考，并会延续历史思考的写法。本模块在
- * 对话请求的最前面插入固定的示范对话，让模型把精简的笔记式思考当作自己的先例。
- * 示范只改本次请求、不写入会话；正文逐字节恒定，前缀缓存每步都能命中。
- *
- * 同一组示范也供其它已验证模型使用（默认关闭，由模型清单选择），但每个模型只
- * 放行实测能把它作为思考送达的线路；MiniMax-M4 目前只有 Qoder（`reasoning_content`）
- * 与 minimax-code（未签名 `thinking` 块）。MiniMax-M3.1-Flash 的实网对照没有稳定
- * 改善——它会把示范当成归档练习讨论——因此不进入可选清单，并在运行期拒绝。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/reasoning-seed
+ * 实验性推理风格示范（默认关闭）：在请求前插入固定的精简思考对话，让模型把笔记式
+ * 思考当作先例。示范只改本次请求、不写入会话，正文逐字节恒定以保持前缀缓存命中。
  */
 import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
 import {
@@ -26,19 +16,17 @@ import { isDeepSeekV41Flash } from './match.ts'
 
 export { REASONING_SEED_SOURCE_KIND }
 
-/** 示范消息 id 前缀；用于识别已插入的示范，避免重复插入。 */
 export const REASONING_SEED_ID_PREFIX = 'dsh-reasoning-seed-'
 
-/** 一组示范对话：用户提示与电报体思考；原始回复不进入请求，避免首句接续。 */
 export interface ReasoningSeedExchange {
   readonly user: string
   readonly reasoning: string
   readonly reply: string
 }
 
-/** 固定示范正文。改动它会让所有已开启会话的前缀缓存失效一次。 */
-// 规模与写法按实测定：短小的整理式计划压不住模型自身写法；需要保留真实精简思考中的自我核对、
-// 犹豫与修正过程。以下文本仅保留这种语言形式，项目名与具体符号均已泛化；每段标明练习回合。
+/** 固定示范正文；改动它会让所有已开启会话的前缀缓存失效一次。 */
+// 短小的整理式计划压不住模型自身写法，示范保留了真实思考中的自我核对与修正；
+// 项目名与具体符号均已泛化。
 export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object.freeze([
   {
     user: 'Practice round 1, unrelated to the real request: plan the next move.',
@@ -123,15 +111,8 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 ])
 
 /**
- * 线路如何把示范思考带给模型：
- * - `native`：适配器把任何历史 reasoning 原样作为思考发送；
- * - `envelope`：适配器只回放本线路本模型的思考，需附上同线路同模型的回放信封；
- * - `marker`：Chat 映射器只认示范标记并补发 `reasoning_content`；标记不带线路与 blocks，
- *   避免被这些线路的签名回放读取器当成原生回放。
- * - `unsigned-thinking`：Messages 协议线路，种子以未签名 `thinking` 块回放；附与
- *   `envelope` 相同的信封，只为让映射器认出这是示范而不是模型自己的思考。
- * 其余线路不插入：WorkBuddy 实测会丢弃历史 `reasoning_content`（国区 prompt_tokens +2，
- * 同文放正文 +1042），其他非插件线路可能把无签名思考改写成正文。
+ * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
+ * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；签名思考无法注入。
  */
 export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'unsigned-thinking'
 
@@ -145,17 +126,9 @@ const ENVELOPE_PROVIDERS: ReadonlySet<string> = new Set([
 const MARKER_PROVIDERS: ReadonlySet<string> = new Set(['opencode-zen', 'opencode-go', 'relayone', 'command-code', 'codearts'])
 const UNSIGNED_THINKING_PROVIDERS: ReadonlySet<string> = new Set(['minimax-code'])
 
-/**
- * 实测能把示范作为思考送给 MiniMax-M4 的线路：Qoder（`reasoning_content`）与
- * minimax-code（未签名 `thinking` 块）。其余线路即使目录里有 M4 也不放行。
- */
+/** 实测能把示范作为思考送给 MiniMax-M4 的线路：Qoder 与 minimax-code。 */
 
 
-/**
- * 读取一条线路的示范承载方式。
- * @param provider - 线路 id。
- * @returns 承载方式；线路无法承载时返回 undefined。
- */
 export function reasoningSeedCarriage(provider: unknown): ReasoningSeedCarriage | undefined {
   if (typeof provider !== 'string') return undefined
   const id = provider.trim().toLowerCase()
@@ -166,7 +139,6 @@ export function reasoningSeedCarriage(provider: unknown): ReasoningSeedCarriage 
   return undefined
 }
 
-/** 示范消息的结构化形状（与宿主 `Message` 兼容的最小子集）。 */
 export interface SeedMessage {
   readonly id?: string | undefined
   readonly role?: string | undefined
@@ -174,12 +146,7 @@ export interface SeedMessage {
   readonly source?: unknown
 }
 
-/**
- * 为指定线路与模型构造示范消息。
- * @param provider - 线路 id。
- * @param model - 本次请求的模型 id；信封线路据此判断是否回放。
- * @returns 交替排列的用户与助手示范消息；线路无法承载时为空数组。
- */
+/** 为指定线路与模型构造示范消息；线路无法承载时返回空数组。 */
 export function buildReasoningSeedMessages(provider: string, model: string): SeedMessage[] {
   const carriage = reasoningSeedCarriage(provider)
   if (carriage === undefined) return []
@@ -193,7 +160,7 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
     {
       id: `${REASONING_SEED_ID_PREFIX}assistant-${index + 1}`,
       role: 'assistant',
-      // 只回放原始 K3.1 思考；可见 reply 会让模型把本次首句答成示范答案。
+      // 只回放原始 K3.1 思考；可见 reply 会让模型把首句答成示范答案。
       content: [{ type: 'reasoning', text: exchange.reasoning }],
       source: {
         kind: 'model',
@@ -235,25 +202,13 @@ function isLiveUserTurn(message: SeedMessage): boolean {
   return message.role === 'user' && (source === undefined || source.kind === 'user')
 }
 
-/** 首条用户消息前插入的示范组数；首步需要足够剂量建立写法。 */
 export const REASONING_SEED_INITIAL_EXCHANGES = 5
 
-/** 首组之后，每经过多少条原始对话消息再插入一组示范。 */
 export const REASONING_SEED_MESSAGE_STRIDE = 2
 
 /**
- * 把固定示范分散到对话中：首条用户消息前插入
- * {@link REASONING_SEED_INITIAL_EXCHANGES} 组，之后每隔
- * {@link REASONING_SEED_MESSAGE_STRIDE} 条原始消息再插入一组，最多用完示范列表。
- *
- * 插入位置只由原始消息序号决定。历史增长不会移动旧示范，因此已有前缀缓存保持命中；
- * 同时较近的示范能对抗模型近期长思考的自我强化。工具调用与其结果之间不插入。
- * 宿主提醒不计入间隔，也不会把示范移动到真人消息之后；每组后的边界声明示范不构成当前任务。
- * 前导段之后若不是用户消息（例如开头就有 developer 工具变更），按原样返回。
- * @param messages - 本次请求的消息。
- * @param provider - 线路 id。
- * @param model - 模型 id。
- * @returns 插入示范后的新数组；不适用时返回原数组。
+ * 把示范分散到对话中：首条用户消息前插入一组，之后按原始消息序号每隔固定条数
+ * 再插入。历史增长不移动旧示范，已有前缀缓存继续命中；工具调用与其结果之间不插入。
  */
 export function insertReasoningSeed<M extends SeedMessage>(
   messages: readonly M[],
@@ -277,7 +232,7 @@ export function insertReasoningSeed<M extends SeedMessage>(
     exchange += 1
   }
   const insertBoundary = (): void => {
-    // 宿主提醒紧邻真实请求，明确示范已结束，且示范里的工具与旧任务不得续作。
+    // 宿主提醒紧邻真实请求，明确示范已结束，示范里的工具与旧任务不得续作。
     out.push({
       id: `${REASONING_SEED_ID_PREFIX}boundary`, role: 'user',
       content: [{ type: 'text', text: `<system-reminder>\n${REASONING_SEED_SCOPE}\n</system-reminder>` }],
@@ -306,21 +261,14 @@ export function insertReasoningSeed<M extends SeedMessage>(
   return out
 }
 
-/** 插件配置中实验开关的 volatile 字段形状。 */
 export interface ReasoningSeedConfigFields {
-  /** 具体供应商模型路线；未设置时回退到下面的两个旧开关。 */
   readonly reasoningSeedTargets?: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined
-  /** 旧版 DeepSeek 开关，仅用于新字段缺席时的兼容。 */
   readonly deepseekV41FlashReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
-  /** 旧版 MiniMax M4 开关，仅用于新字段缺席时的兼容。 */
   readonly minimaxM4ReasoningSeed?: boolean | { get(): boolean | undefined } | undefined
 }
 
-/** 当前生效的示范选择：具体路线，或旧开关展开出的整族模型。 */
 export interface ReasoningSeedSelection {
-  /** 新配置的具体路线；存在时完全接管，空数组表示全部关闭。 */
   readonly targets?: readonly ReasoningSeedTarget[]
-  /** 旧开关兼容态：启用整个模型家族在全部承载线路上的示范。 */
   readonly models?: readonly ReasoningSeedModelId[]
 }
 
@@ -335,11 +283,6 @@ function readSeedSwitch(field: boolean | { get(): boolean | undefined } | undefi
   return field === true
 }
 
-/**
- * 读取具体供应商模型路线。
- * @param field - 配置里的普通数组或 volatile 活引用。
- * @returns 新字段已配置时返回其值（可能为空数组）；未配置时返回 undefined。
- */
 function readSeedTargets(
   field: readonly ReasoningSeedTarget[] | { get(): readonly ReasoningSeedTarget[] | undefined } | undefined,
 ): readonly ReasoningSeedTarget[] | undefined {
@@ -358,12 +301,8 @@ function readSeedTargets(
 }
 
 /**
- * 解析当前应生效的示范选择。
- *
- * 新字段一旦存在就完全接管（空数组表示全部关闭）；只有新字段缺席时，才把
- * 两个旧布尔开关转成模型家族集合，保证升级前的配置继续工作。
- * @param config - 插件配置切片。
- * @returns 具体路线，或旧开关展开出的模型集合。
+ * 新字段一旦存在就完全接管（空数组表示全部关闭）；只有新字段缺席时，才把两个旧
+ * 布尔开关转成模型家族集合，保证升级前的配置继续工作。
  */
 export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields): ReasoningSeedSelection {
   const configured = readSeedTargets(config?.reasoningSeedTargets)
@@ -375,64 +314,49 @@ export function resolveReasoningSeedSelection(config?: ReasoningSeedConfigFields
   return { models: REASONING_SEED_MODEL_IDS.filter((id) => legacy.has(id)) }
 }
 
-/** 监听器读取并改写的 `llm/stream` 请求字段。 */
 export interface ReasoningSeedStreamOptions {
   readonly provider?: string | undefined
   readonly model?: string | undefined
   readonly purpose?: string | undefined
   readonly reasoningEffort?: unknown
   readonly tools?: readonly unknown[] | undefined
-  /** 刻意可写：`next()` 不接收参数，改写请求只能赋值本字段。 */
   messages?: readonly SeedMessage[]
 }
 
-/** 跨越流边界的分片；监听器从不读取。 */
 export interface ReasoningSeedChunk {
   readonly type: string
 }
 
-/** 本模块注册的 `llm/stream` 瀑布监听器。 */
 export type ReasoningSeedStreamListener = (
   options: ReasoningSeedStreamOptions,
   next: () => AsyncIterable<ReasoningSeedChunk>,
 ) => AsyncIterable<ReasoningSeedChunk>
 
-/** 结构化宿主上下文。 */
 export interface ReasoningSeedContext {
   on?(
     event: 'llm/stream',
     listener: ReasoningSeedStreamListener,
     options?: { readonly global?: boolean },
   ): unknown
-  /** Service lookup, so a frozen request can be re-dispatched through `llm.stream`. */
   get?(name: string): unknown
 }
 
-/** 安装选项。 */
 export interface ReasoningSeedOptions {
-  /** 当前生效的示范选择（活引用读取器）；缺席或抛错时视为全部关闭。 */
   readonly selection?: () => ReasoningSeedSelection
-  /** 线路运行时附加门控，例如 Command Code 只有 ZDR 路由才转发历史思考。 */
   readonly allowProvider?: (provider: string) => boolean
 }
 
 const THINKING_OFF: ReadonlySet<string> = new Set(['off', 'none', 'disabled'])
 
-/** 一次请求是否运行在 MiniMax-M4 上（精确型号，未登记的变体不算）。 */
 export function isMinimaxM4SeedModel(model: unknown, provider?: unknown): boolean {
   return matchOpenModelFamily(model, provider) === 'minimax-m4'
 }
 
-/** 模型是否是 GLM-5.4（能力绑定模型，不绑定具体线路）。 */
 export function isGlm54SeedModel(model: unknown): boolean {
   return matchOpenModelFamily(model) === 'glm-54'
 }
 
-/**
- * 一次请求是否运行在 MiniMax-M3.1-Flash 上（含 Preview 别名、命名空间与 :free 变体）。
- *
- * 该型号已从可选示范清单移除；这个判定保留下来，专门用于运行期拦截旧配置。
- */
+/** 该型号已从可选清单移除；判定保留用于拦截旧配置。 */
 export function isMinimaxM31SeedModel(model: unknown): boolean {
   if (typeof model !== 'string') return false
   const id = model.trim().toLowerCase()
@@ -444,12 +368,6 @@ export function isMinimaxM31SeedModel(model: unknown): boolean {
     || bare === 'minimax-m3-1-flash-preview'
 }
 
-/**
- * 判断请求属于哪个可配置的示范模型。
- * @param model - 模型 id。
- * @param provider - 线路 id。
- * @returns 模型 id；不属于清单内的模型时返回 undefined。
- */
 export function reasoningSeedModelOf(model: unknown, provider?: unknown): ReasoningSeedModelId | undefined {
   if (isDeepSeekV41Flash(model, provider)) return 'deepseek-v41-flash'
   if (isMinimaxM4SeedModel(model, provider)) return 'minimax-m4'
@@ -457,24 +375,16 @@ export function reasoningSeedModelOf(model: unknown, provider?: unknown): Reason
   return undefined
 }
 
-/** 旧布尔开关历史上只覆盖这两个模型家族；新的已验证模型需要显式选择。 */
 const LEGACY_REASONING_SEED_MODELS: ReadonlySet<ReasoningSeedModelId> = new Set(['deepseek-v41-flash', 'minimax-m4'])
 
-/**
- * 判断某个已验证模型是否属于旧开关的默认覆盖范围。
- * @param family - 已验证模型家族。
- * @returns 旧开关是否默认启用该模型。
- */
 export function isLegacyReasoningSeedModel(family: ReasoningSeedModelId): boolean {
   return LEGACY_REASONING_SEED_MODELS.has(family)
 }
 
 export interface ReasoningSeedSupport {
-  /** 已验证过的模型家族；未知但可承载的模型没有这一项。 */
   readonly family?: ReasoningSeedModelId
 }
 
-/** 已经实测不可用、或使用签名/加密思考而无法注入的模型。 */
 function isBlockedSeedModel(model: unknown): boolean {
   if (typeof model !== 'string') return false
   const id = model.trim().toLowerCase().replace(/[\s_]+/g, '-')
@@ -486,17 +396,11 @@ function isBlockedSeedModel(model: unknown): boolean {
   if (leaf === 'qwen4-max' || leaf === 'deepseek-v4-pro' || leaf.startsWith('deepseek-v4-pro-')) return true
   if (/^step-5(?:$|[-.])/.test(leaf)) return true
   if (/^kimi-k3[.-]1(?:$|[-.])/.test(leaf) || /^k3[.-]1(?:$|[-.])/.test(leaf)) return true
-  // 思考块需要上游签名或密文，无法由本地示范伪造；即使线路支持回放也不能注入。
+  // 思考块需要上游签名或密文，无法由本地示范伪造，即使线路支持回放也不能注入。
   return leaf.includes('claude') || leaf.includes('gpt') || leaf.includes('gemini') || leaf.includes('codex')
     || /^o[134](?:$|[-.])/.test(leaf)
 }
 
-/**
- * 判断一条具体路线是否能承载示范回放。
- * @param provider - 线路 id。
- * @param model - 该线路目录里的模型 id。
- * @returns 可承载时的描述；其余情况返回 undefined。
- */
 export function reasoningSeedSupport(provider: unknown, model: unknown): ReasoningSeedSupport | undefined {
   if (reasoningSeedCarriage(provider) === undefined) return undefined
   if (isBlockedSeedModel(model)) return undefined
@@ -507,19 +411,12 @@ export function reasoningSeedSupport(provider: unknown, model: unknown): Reasoni
 
 const DEFAULT_SEED_SELECTION: ReasoningSeedSelection = { models: REASONING_SEED_MODEL_IDS }
 
-/**
- * 判断一次请求是否应插入示范。
- * @param options - `llm/stream` 请求。
- * @param allowProvider - 线路运行时附加门控。
- * @param selection - 当前启用的具体路线，或旧开关展开出的模型集合。
- * @returns 应插入时返回 true。
- */
 export function shouldSeedRequest(
   options: ReasoningSeedStreamOptions,
   allowProvider?: (provider: string) => boolean,
   selection: ReasoningSeedSelection = DEFAULT_SEED_SELECTION,
 ): boolean {
-  // 摘要、标题等辅助请求不是对话；它们的提示词自成一体。
+  // 摘要、标题等辅助请求不是对话，它们的提示词自成一体。
   if (options.purpose !== undefined) return false
   if (typeof options.provider !== 'string' || options.provider.trim() === '') return false
   const provider = options.provider.trim().toLowerCase()
@@ -533,19 +430,12 @@ export function shouldSeedRequest(
     return false
   }
   if (allowProvider !== undefined && !allowProvider(provider)) return false
-  // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见。
+  // 不带工具时 V4.1 只保留最后一轮思考，示范不会被看见；关闭思考时历史思考块可能被拒收。
   if (options.tools === undefined || options.tools.length === 0) return false
-  // 关闭思考时历史思考块可能被拒收。
   if (typeof options.reasoningEffort === 'string' && THINKING_OFF.has(options.reasoningEffort.trim().toLowerCase())) return false
   return true
 }
 
-/**
- * 安装实验性推理风格示范监听器。
- * @param ctx - 结构化宿主上下文。
- * @param options - 开关。
- * @returns 释放函数。
- */
 export function installDeepSeekV41FlashReasoningSeed(
   ctx: unknown,
   options: ReasoningSeedOptions = {},
@@ -586,15 +476,13 @@ export function installDeepSeekV41FlashReasoningSeed(
     const messages = request.messages
     if (messages === undefined || messages.length === 0) return yield* next()
     const seeded = insertReasoningSeed(messages, request.provider as string, request.model as string)
-    // Already seeded, or a leading shape this module leaves alone.
     if (seeded === messages) return yield* next()
     if (!Object.isFrozen(request)) {
       request.messages = seeded
       return yield* next()
     }
-    // The loop freezes the request before dispatch, so the seeded copy has to be
-    // re-dispatched instead of assigned. Re-entry terminates because the seeded
-    // messages make insertReasoningSeed a no-op on the second pass.
+    // The loop freezes the request before dispatch, so the seeded copy must be re-dispatched.
+    // Re-entry terminates because the seeded messages make the next pass a no-op.
     const service = llm()
     if (service === undefined || typeof service.stream !== 'function') return yield* next()
     yield* service.stream({ ...request, messages: seeded })

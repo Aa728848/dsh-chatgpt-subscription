@@ -1,9 +1,7 @@
 /**
- * Keep fixed defaults only when they fit DSH compaction-basic's default policy.
- * This is host metadata, NEVER a wire cap. Callers must retain their original
- * wire fallback when the metadata is omitted. Explicit request caps still win.
- * Custom compaction policies and windows too small even at zero reservation
- * require deployment configuration; do not invent a larger context window.
+ * Host metadata, NEVER a wire cap. Defaults must fit compaction-basic's policy;
+ * callers keep their original fallback when metadata is omitted, and explicit
+ * request caps win.
  */
 export function outputReservation(contextWindow: number, maxTokens: number): { defaultMaxTokens?: number } {
   const messageBudget = contextWindow - maxTokens

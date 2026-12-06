@@ -31,11 +31,8 @@ function countClips(options: GenerateOptions): number {
 }
 
 /**
- * The shared layer, tested once against a caller that is not its own line.
- *
- * Kimi is the origin of this code and minimax the second user, so the tests that
- * matter most are the ones that would fail if a shared change quietly assumed
- * Kimi's wire - the base64 framing in particular, which is the one thing the two
+ * The shared video layer is tested against minimax as a second caller, so a shared
+ * change cannot silently assume Kimi's wire. Base64 framing is the one field the
  * endpoints spell differently.
  */
 describe('shared video request layer', () => {
@@ -75,9 +72,8 @@ describe('shared video request layer', () => {
       true,
       videoOmissionText,
     )
-    // MiniMax decodes this field as bare base64: a data-URL prefix fails at the
-    // ':' because it is not a base64 character. Kimi's video_url is the shape
-    // that DOES take a data URL, so the framing is deliberately not shared.
+    // MiniMax decodes bare base64 and fails on a data-URL's `:`; Kimi's `video_url`
+    // accepts a data URL, so framing is deliberately not shared.
     expect('inline' in outcome && outcome.inline.data).toBe('AQID')
   })
 

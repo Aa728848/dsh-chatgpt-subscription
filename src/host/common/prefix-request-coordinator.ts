@@ -1,7 +1,6 @@
 /**
- * Bounded coordination for requests that share an upstream prefix cache.
- * A missing warm TTL still permits in-flight de-duplication, but never claims
- * that a completed request left the service warm.
+ * Bounded coordination for requests sharing an upstream prefix cache. A missing
+ * warm TTL still permits in-flight de-duplication but never claims warmth.
  */
 
 export interface PrefixRequestLease {
@@ -43,7 +42,6 @@ export class PrefixRequestCoordinator {
     this.now = options.now ?? Date.now
   }
 
-  /** Join or lead one cold prefix group. */
   async acquire(groupKey: string | undefined, signal: AbortSignal, warmTtlMs?: number): Promise<PrefixRequestLease> {
     if (groupKey === undefined || groupKey === '') return NOOP_LEASE
     if (warmTtlMs !== undefined && this.isWarm(groupKey, warmTtlMs)) return NOOP_LEASE
@@ -56,7 +54,6 @@ export class PrefixRequestCoordinator {
     return this.open(this.leaders, groupKey, warmTtlMs)
   }
 
-  /** Serialize first-turn bursts on one account/model without a warm cache claim. */
   async acquireBurst(key: string, signal: AbortSignal): Promise<PrefixRequestLease> {
     if (key === '') return NOOP_LEASE
     while (true) {
@@ -69,7 +66,7 @@ export class PrefixRequestCoordinator {
     return this.open(this.bursts, key)
   }
 
-  /** A main request owns the prefill slot until its response headers arrive. */
+  /** A main request owns the prefill slot until response headers arrive. */
   registerMainSession(sessionId: string): PrefixRequestLease {
     if (sessionId.trim() === '') return NOOP_LEASE
     const key = sessionId.trim()
@@ -77,7 +74,7 @@ export class PrefixRequestCoordinator {
     return this.open(this.mainHeaders, key)
   }
 
-  /** An auxiliary title request waits briefly for the main request's headers. */
+  /** Ancillary requests wait briefly for the main request's headers. */
   async waitForMainSession(sessionId: string, signal: AbortSignal): Promise<void> {
     const existing = this.mainHeaders.get(sessionId.trim())
     if (existing !== undefined) await this.race(existing.promise, signal)
@@ -88,7 +85,6 @@ export class PrefixRequestCoordinator {
     return warmedAt !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 && at - warmedAt < ttlMs
   }
 
-  /** Release every waiter and clear all process-local evidence. */
   reset(): void {
     for (const store of [this.leaders, this.bursts, this.mainHeaders]) {
       for (const entry of [...store.values()]) entry.release()
@@ -124,7 +120,7 @@ export class PrefixRequestCoordinator {
     }
   }
 
-  /** Wait for a leader, the bounded budget, or caller cancellation; clean every listener. */
+  /** Wait for a leader, the bounded budget, or cancellation; clean every listener. */
   private async race(leader: Promise<void>, signal: AbortSignal): Promise<void> {
     const cleanups: Array<() => void> = []
     const budget = new Promise<void>(resolve => {
@@ -147,12 +143,10 @@ export class PrefixRequestCoordinator {
   }
 }
 
-/** Cheap structural gate for auxiliary calls; provider-specific legacy probes may extend it. */
 export function isAuxiliaryRequest(options: { readonly purpose?: unknown }): boolean {
   return options.purpose !== undefined
 }
 
-/** Coordinate one fetch through response headers, releasing on every outcome. */
 export async function fetchWithPrefixCoordination(
   fetchFn: typeof fetch,
   coordinator: PrefixRequestCoordinator,

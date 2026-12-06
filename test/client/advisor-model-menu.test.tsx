@@ -153,8 +153,7 @@ describe('Advisor effort seat under the Claude skin', () => {
       root.render(<AdvisorEffortTrigger sessionId="s1" directory={directory()} load={vi.fn()} locked={false} reportFailure={vi.fn()} t={t} api={api} />)
     })
     const trigger = container.querySelector<HTMLButtonElement>('.dshadv-effort-trigger')!
-    // The rung's place on the skin's accent ramp travels with the seat, so the
-    // skin's stylesheet can colour it without owning the state.
+    // The skin's accent-ramp position travels with the seat, so its stylesheet can colour it without owning the state.
     expect(trigger.getAttribute('data-tint')).toBe('')
     expect(trigger.style.getPropertyValue('--dshadv-effort-tint')).toBe('0')
     await act(async () => { trigger.click() })

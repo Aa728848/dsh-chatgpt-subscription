@@ -1,12 +1,6 @@
 /**
- * Verification probe: does the NEW request shape (the one the mapper now
- * builds) actually put the reasoning in the thinking channel, and does the
- * off switch still turn thinking off?
- *
- * The bodies come from the real `buildMinimaxRequest` with no hand-patching,
- * so what is measured is exactly what the adapter would send.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-new-shape
+ * Verification probe: does the mapper's request shape put reasoning in the thinking channel, and does
+ * the off switch disable thinking? Bodies come from `buildMinimaxRequest` without hand-patching.
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'
@@ -94,8 +88,8 @@ async function run(url: string, headers: Record<string, string>, label: string, 
 }
 
 test('the new minimax request shape end to end', async () => {
-  // The pool, not the bare store: the native MiniMax Code auth directory is
-  // gone on this machine, and the plugin's own pool still holds the sessions.
+  // The pool, not the bare store: the native MiniMax Code auth directory is gone on this machine, and the plugin's
+  // own pool still holds the sessions.
   const pool = new MinimaxCodeAccountPool({ store: new MinimaxCodeCredentialStore() })
   const credentials = await pool.getFreshCredential(undefined, fetchFn)
   const url = messagesUrl(credentials.region)

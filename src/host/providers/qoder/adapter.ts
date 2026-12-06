@@ -1,29 +1,3 @@
-/**
- * Qoder（订阅）线路的 DSH 适配器。
- *
- * 形状与 Step Code / GLM 同构（\`extends LlmAdapter\`：listModels / resolveModel /
- * prepareCall / stream / catalog / credentialFor），但它**不碰任何协议细节**：
- *
- * - 请求体、流解析、用量与错误分类全部来自 \`./mapper.ts\`；
- * - COSY 签名与 body 编码全部来自 \`./cosy.ts\`；
- * - URL 与目录缓存全部来自 \`./client.ts\`；
- * - 目录的归一化全部来自 \`./model-catalog.ts\`。
- *
- * 也就是说本文件只回答三件事：**这一行请求用哪个目录行**、**用哪把凭据**、
- * **失败之后换不换账号**。任何一份签名、编码或 JSON 解析在这里出现第二遍，
- * 就等于给线路造了第二条会漂移的真相。
- *
- * 三处刻意如此：
- *
- * 1. **请求凭据只从 \`credentialFor()\` 取，目录元数据只从 \`metadataCredential()\` 取。**
- *    前者有号池时轮转（核心自己处理刷新），后者刻意走非轮转读取：DSH 会为每个模型
- *    调用一次元数据解析，元数据读取更新轮转状态就会把一次目录构建放大成多次加密落盘。
- *    没有池时两者都读单凭据存储（无头 host 与测试的形态）。
- * 2. **请求路径不联网。** 目录只读 \`client.ts\` 的进程内缓存，随包目录兜底；
- *    实时目录是 \`/catalog/refresh\` 与登录/adopt 的产物。
- * 3. **缓存用量在本进程累计。** 累计器住在本文件（流的末端是唯一知道用量帧的地方），
- *    \`/status\` 由 \`readQoderCacheStats()\` 读它；路由不另算第二套口径。
- */
 
 import {
   LlmAdapter,
@@ -112,8 +86,6 @@ import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import type { QoderCacheStatsDto, QoderRegion } from '../../../shared/qoder-contracts.ts'
 
 /**
- * 这条路由的瞬时故障重试策略，与兄弟线路逐字一致。
- *
  * 刻意不在集合里：AUTH（被拒的 token 每次都一样，而它只能重新授权）、
  * PROVIDER_ERROR（400 或套餐拒绝）、ABORTED（调用方自己取消）。
  */
@@ -154,17 +126,6 @@ export function cachedQoderModelCatalog(region: QoderRegion): readonly QoderMode
  *
  * 适配器的过滤（listModels）与状态面的勾选标记（getQoderStatus）都从这里读，
  * 免得两边各写一份「兜底阶段要不要按白名单筛」而慢慢漂开。
- *
- * - 实时目录：按白名单收敛 + 过滤（上游下线一个模型后，那份残留 id 不该再占名额，
- *   也不该让「已选 N / M」的分子大于目录条目数）；
- * - 兜底表：**不按白名单筛**，全部返回（它是能力占位，且与白名单不是同一套 id
- *   词汇表——见 client.ts 的 qoderCatalogIsLive）；
- * - `[]`（用户明确全关）与 `null`（不过滤）在两种阶段下的含义都不变：全关就是全关。
- *
- * @param stored 用户存下来的选择（三态）。
- * @param live   当前拿到的是实时目录（true）还是随包兜底表（false）。
- * @param catalog 当前这一份目录（兜底阶段它只用来决定「有没有条目可给」）。
- * @returns 收敛后的白名单；`null` = 不过滤。
  */
 export function convergeQoderSelection(
   stored: readonly string[] | null,
@@ -173,10 +134,7 @@ export function convergeQoderSelection(
 ): string[] | null {
   if (live) return convergeQoderEnabledModelIds(stored, catalog.map((entry) => entry.id))
   // 兜底表阶段只有 `[]` 还能表达出确定的意思（全关），其余一律当成「不过滤」：
-  //
-  // - `null`（没挑过）本来就是不过滤，原样返回 null；
   // - 非空白名单**不能**拿去筛兜底表，也不能原样交回给调用方去筛——两种写法结果一样，
-  //   都是「按一套错词汇过滤」，于是本函数的下游（listModels）返回 0 个模型，
   //   DSH 把整个 provider 分组过滤掉。所以这里直接返回 null：占位期间全部可用。
   return stored === null || stored.length > 0 ? null : []
 }
@@ -193,12 +151,7 @@ export function qoderCatalogSize(): number {
     : bundledQoderCatalog('global'))
 }
 
-// ---------------------------------------------------------------------------
-// 进程内缓存用量累计
-// ---------------------------------------------------------------------------
-
 interface QoderCacheTotals {
-  /** 本轮聚合的 prompt token（未命中 + 缓存读入 + 写侧）。 */
   promptTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
@@ -218,7 +171,6 @@ let cacheTotals: QoderCacheTotals = {
   requests: 0,
 }
 
-/** 记下一次请求的用量（流读到终止帧之后调用）。 */
 export function rememberQoderCacheUsage(usage: {
   inputTokens: number
   outputTokens: number
@@ -242,7 +194,6 @@ export function rememberQoderCacheUsage(usage: {
  */
 let replayTotals: QoderReplayDiagnostics = { skippedForeignReasoning: 0, skippedUnmarkedReasoning: 0, skippedEmptyReasoning: 0 }
 
-/** 记下一次请求构建时跳过的推理回放（每次请求调用一次）。 */
 export function rememberQoderReplayDiagnostics(diagnostics: QoderReplayDiagnostics): void {
   replayTotals = {
     skippedForeignReasoning: replayTotals.skippedForeignReasoning + diagnostics.skippedForeignReasoning,
@@ -269,13 +220,7 @@ export function readQoderCacheStats(): QoderCacheStatsDto | undefined {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 适配器
-// ---------------------------------------------------------------------------
-
-/** 一行请求要用的凭据：发请求只需要 client.ts 认得的那份切片。 */
 export interface QoderPickedCredential {
-  /** 号池里的账号 id；无池（单凭据路径）时为 null。 */
   accountId: string | null
   credentials: QoderUpstreamCredential
 }
@@ -286,10 +231,6 @@ export interface QoderPickedCredential {
  * 上游建议 30 秒，而本线路交给 harness 的三次重试（1.5s/3s/6s，合计约 10 秒）在远早于
  * 建议时间就打完了，用户因此看到一条「终态失败」——真机上同一账号用官方 CLI 立刻能跑通。
  * 所以等待必须由本线路自己做过，且必须有界。
- *
- * 与空闲看门狗的关系：看门狗（STREAM_IDLE_TIMEOUT_MS，120 秒）量的是**上游沉默**，
- * 本回合自己最多等 45 秒仍落在它之内，因此不需要放宽它；等待期间也**不** pulse activity
- * （那等于用自己的 sleep 骗过看门狗）。取消与看门狗共用同一个 signal。
  */
 export const QODER_QUEUE_WAIT_CAP_MS = 45_000
 /**
@@ -308,7 +249,6 @@ export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
  * 又不会让用户在没有反馈的情况下被挂几分钟。
  */
 export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 90_000
-/** 服务级排队最多等待次数（90 秒 / 30 秒）。 */
 export const QODER_OUTAGE_WAITS_MAX = 3
 
 /** 环境开关：fast = 不等待，立即把排队错误交给宿主；wait = 按预算等待。 */
@@ -356,7 +296,6 @@ export function qoderQueueWaitMs(
   return Math.min(seconds * 1000, QODER_QUEUE_WAIT_CAP_MS, remaining)
 }
 
-/** 可取消的等待：signal 一响就以 ABORTED 结束，不把用户锁在不可中断的 sleep 里。 */
 export function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   const aborted = (): LlmError =>
     new LlmError(t('qo.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED')
@@ -377,11 +316,8 @@ export function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 export interface QoderAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
-  /** 多账号号池；缺省走单凭据路径（无头 host 与测试）。 */
   accountPool?: QoderAccountPool
-  /** 排队等待的实现；测试注入以免真等 30 秒。缺省为可取消的真实定时器。 */
   queueSleep?: (ms: number, signal: AbortSignal) => Promise<void>
-  /** 同一对话优先回到上一轮账号，保护上游前缀缓存；默认开启。 */
   cacheAffinity?: () => boolean
   /** 诊断缝：只在部署显式开启时记录首字三段耗时。 */
   timing?: (record: StreamTimingRecord) => void
@@ -468,7 +404,6 @@ export class QoderAdapter extends LlmAdapter {
     return this.options.cacheAffinity?.() !== false
   }
 
-  /** 当前目录里这个公开模型 id 只存在于哪些区域；两区都有时返回两个。 */
   private modelRegions(model: string): QoderRegion[] {
     const regions: QoderRegion[] = []
     for (const region of ['global', 'cn'] as const) {
@@ -511,14 +446,10 @@ export class QoderAdapter extends LlmAdapter {
     return { accountId: null, credentials: upstreamCredentialOf(stored) }
   }
 
-  /**
+    /**
    * 元数据读取用的凭据：只回答区域，不参与轮转记账。
    *
    * `listModels` / `resolveModel` 会被 DSH 的目录构建对每个模型调用一次。
-   * 它们若走 {@link credentialFor}，`getEffectiveAccount` 就会为每次调用更新
-   * `lastUsedAt` 并落盘；Windows 上一次落盘要三次 DPAPI 子进程，目录构建因此
-   * 从毫秒级变成秒级。这里改用号池的非轮转读取入口（`getCredentialAccount`），
-   * 它仍会在凭据临近过期时刷新，但不会改写轮转状态。
    */
   private async metadataCredential(): Promise<QoderUpstreamCredential> {
     if (this.accountPool !== null) {
@@ -539,27 +470,11 @@ export class QoderAdapter extends LlmAdapter {
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const prov = provider || PROVIDER_ID
     const settings = await this.settings()
-    // 总开关关掉后本线路在选择器里一个模型都不出现（与兄弟线路逐字一致）。
     if (settings.enabled === false) return []
     const credentials = await this.metadataCredential().catch(() => null)
     if (credentials === null) return []
     const region = credentials.region
     const available = this.catalog(region)
-    // 三态：null / undefined = 不过滤（全选），[] = 用户全关，非空 = 白名单。
-    //
-    // **收敛只在实时目录上做，兜底表不做白名单过滤。** 理由是两套 id 词汇表不是同一套：
-    // 白名单是用户对着**某一版实时目录**勾出来的 id（= 上游 display_name 去空白），而随包
-    // 兜底表照录 pi-provider 的静态表，同一批模型在两边叫法不同（`DeepSeek-Flash` 对
-    // `DeepSeek-V4-Flash`、`Qwen3.8-Flash` 对 `Qwen3.8-Max`/Plus，证据见
-    // client.ts 的 qoderCatalogIsLive）。冷启动时进程里没有实时目录、只有兜底表，拿白名单
-    // 去筛它必然收敛成 `[]`，于是本函数返回 0 个模型——DSH 会把整个 provider 分组过滤掉，
-    // 模型选择器里连 Qoder 都不剩（这就是「重启后 Qoder 整个消失」）。
-    //
-    // 兜底表是**能力占位**，不是这个账号此刻真实可用的集合，用一份只对某一版目录有意义的
-    // 白名单去筛它没有意义：占位期间让全部模型都能被选中是可接受的，实时目录一到就收敛成
-    // 真实集合（那时白名单与目录同源，收敛才有内容）。
-    //
-    // 唯一的例外是 `[]`：全关是**用户明确的意图**，与词汇表无关，兜底阶段同样生效。
     const selected = convergeQoderSelection(
       settings.enabledModelIds ?? null,
       qoderCatalogIsLive(region),
@@ -572,7 +487,6 @@ export class QoderAdapter extends LlmAdapter {
         provider: prov,
         id: model.id,
         name: model.name,
-        // 收不收图按目录逐行声明（is_vl），不从模型名推断。
         inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
       }))
   }
@@ -589,7 +503,6 @@ export class QoderAdapter extends LlmAdapter {
       ? override
       : entry.defaultContextWindow
     const efforts = entry.reasoningEfforts
-    // 用户配置的那一档优先；模型不认就交回上游自己的默认（发一个上游拒收的值更糟）。
     const configured = settings.defaultReasoningEffort
     const defaultEffortId = configured !== null && configured !== undefined && efforts.includes(configured)
       ? ReasoningEffortId(configured)
@@ -672,20 +585,9 @@ export class QoderAdapter extends LlmAdapter {
     return undefined
   }
 
-  /**
-   * 一次请求的完整往返：选账号 → 定目录行 → 编码+签名 → 发 → 解析信封流。
-   *
-   * 账号轮转与模型排队轮询都在首包送出前完成：
-   *
-   * - 429 / QUOTA / AUTH（不论来自 HTTP 状态码还是 HTTP 200 的首帧错误信封）会把当前账号
-   *   移出本次请求，由池里下一个可用账号重试；
-   * - 上游报模型排队（10605 / RESOURCE_LIMIT / REOSURCE_LIMIT）时，按本线路已启用模型列表
-   *   顺序轮询切换到下一个可用模型；所有候选都排队时立即上抛，不附带超长退避等待以免卡住手动切换。
-   *
-   * 编码与签名的顺序是协议事实（inference-protocol.md §3-§4）：先 JSON.stringify
-   * 一次拿到字节，codec 编码这同一份字节，签名覆盖编码后的字符串——任何中间的
-   * 一道 re-marshal 都会让签名的字节与发送的字节漂移。
-   */
+    /**
+     * 一次请求的完整往返：选账号 → 定目录行 → 编码+签名 → 发 → 解析信封流。
+     */
   private async *requestStream(
     options: GenerateOptions,
     signal: AbortSignal,
@@ -695,11 +597,8 @@ export class QoderAdapter extends LlmAdapter {
     const requestStartedAt = Date.now()
     const settings = await this.settings()
     const normalized = normalizeGenerateOptions(options)
-    // 图片**先解析**，再把**同一份解析结果**交给预算关卡。
-    //
     // 顺序反了，预算量的是**存储字节**：一张 5 MB 的截图会被算成 ~6.7 MB 的 base64，
     // 于是「缩放后其实只有 ~350 KB、装得下」的图被当成超限而丢掉。
-    // 先解析再量，量的就是**真正上线的字节**，缩放后的图不再被误丢。
     const images = await resolveRequestImages(normalized, this.options.attachments, signal)
     const requestOptions = offloadOldestQoderRequestImages(normalized, images)
 
@@ -720,7 +619,6 @@ export class QoderAdapter extends LlmAdapter {
     let terminalKind: 'tool-calls' | 'max-tokens' | 'stop' | 'error' | 'aborted' | null = null
     let streamFailed = false
 
-    /** 排队被观察到时才建立租约；没有排队的普通请求不产生任何额外上游调用。 */
     const ensureQueueLease = (): QoderQueueLease | undefined => {
       if (currentRequestSetId === undefined || currentRequestId === undefined) return undefined
       const uid = picked.credentials.uid
@@ -814,7 +712,6 @@ export class QoderAdapter extends LlmAdapter {
           }
         }
         // 没有可换的候选：照上游自己给的秒数等一次，而不是用 1.5s/3s/6s 的退避硬撞。
-        // 等待有界且可取消（signal 与看门狗共用），期间不 pulse activity。
         const waitMs = qoderQueueWaitMs(hint, queueWaits, queueWaitedMs)
         if (waitMs > 0) {
           // 排队等待是上游仍在正常应答的真实活动，不能让 120 秒空闲看门狗
@@ -827,7 +724,6 @@ export class QoderAdapter extends LlmAdapter {
           queueWaitedMs += waitMs
           return true
         }
-        // 已经等过仍然排队：明确告诉用户「等过了」，且不再带等待提示让 harness 重复等一遍。
         if (queueWaits > 0) throw qoderQueueExhaustedError(failure, queueWaits, queueWaitedMs)
         return false
       }
@@ -911,7 +807,6 @@ export class QoderAdapter extends LlmAdapter {
           cosyVersion: getQoderCosyVersion(),
           businessBeginAt,
           sessionId: options.sessionId,
-          // 当前账号：会话稳定段按「账号 + 模型」算，换账号就得换一段。
           uid: picked.credentials.uid,
           // 诊断只进本进程的计数器，不进 body：body 的字节是被签名覆盖的那一份。
           replay,
@@ -933,8 +828,7 @@ export class QoderAdapter extends LlmAdapter {
         modelKey: entry.upstreamKey,
         modelSource: entry.source,
       })
-      // 压缩发生在 COSY 编码与签名之后：签名覆盖的仍是 encodedBody，
-      // 传输层只把同一份 ASCII 字节换成 zstd 信封。官方客户端同样带这一层。
+      // 压缩发生在 COSY 编码与签名之后：签名覆盖的仍是 encodedBody。
       const wireBody = await qoderWireBody(encodedBody, url)
       if (wireBody.compressed) headers['Content-Encoding'] = 'zstd'
 
@@ -982,7 +876,6 @@ export class QoderAdapter extends LlmAdapter {
         throw failure
       }
 
-      // 真的拿到内容了：队列已经过去，胶囊上的旧位置该收起来。
       clearQoderQueuePosition()
       if (response.body === null) {
         emitTiming('error')
@@ -1000,14 +893,12 @@ export class QoderAdapter extends LlmAdapter {
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
-          // 传输层收到字节就是连接还活着的证据：心跳帧不产生任何可展示 chunk，
           // 计时判据因此下沉到传输层，而不是解析器是否产出。
           if (value !== undefined && value.byteLength > 0) activity?.pulse()
           buffer += decoder.decode(value, { stream: true })
           const lines = buffer.split('\n')
           buffer = lines.pop() ?? ''
           for (const line of lines) {
-            // 每个完整帧各上报一次；纯注释帧正是展示层计时会误判成静默的那种。
             activity?.pulse()
             observeQueueComment(line)
             for (const chunk of processQoderStreamLine(line, state)) {

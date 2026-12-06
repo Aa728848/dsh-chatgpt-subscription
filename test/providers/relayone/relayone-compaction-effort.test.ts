@@ -1,10 +1,3 @@
-/**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request. The effort is part of
- * what the upstream caches the prefix against, so an auxiliary call at a
- * different level re-reads the whole conversation cold.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'

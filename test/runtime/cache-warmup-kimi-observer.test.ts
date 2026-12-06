@@ -1,16 +1,3 @@
-/**
- * The Kimi line's cache-warmup observation.
- *
- * `noteSessionCacheState` already files a durable per-session record at the end
- * of a turn. This file asserts the ONE thing that was added on top of it: the
- * same numbers are handed to the cache-warmup usage registry, once, after that
- * write — and that nothing about the existing record moved (its fields, its
- * order, its early return, the drift warning it already printed).
- *
- * The registry is read back through its own public reader rather than through a
- * spy wherever that is possible, so the assertions describe what a consumer
- * would actually see instead of what a mock was told.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -66,14 +53,6 @@ function credentials(): KimiCodeCredentials {
   }
 }
 
-/**
- * One finished chat-completions turn whose usage splits cleanly.
- *
- * `prompt_tokens` is the TOTAL input on this wire, so with 300 of it served from
- * the prefix cache the fresh half is 400 - 300 - 0 = 100. Keeping the cache
- * write at 0 means each of the three numbers the observation passes through is
- * a different value, so a swapped field cannot pass unnoticed.
- */
 const TURN = [
   { choices: [{ delta: { content: 'hi' } }] },
   {
@@ -129,14 +108,6 @@ function generateOptions(overrides: Record<string, unknown> = {}): HarnessGenera
   } as unknown as HarnessGenerateOptions
 }
 
-/**
- * Watch the durable write without replacing it.
- *
- * The wrapped implementation still calls through, and records how many
- * cache-warmup reports the session had AT THAT MOMENT — which is the only way
- * to tell "the observation ran after the write" from "the observation ran, and
- * so did the write", since both are side effects of the same turn.
- */
 function captureDurableWrite() {
   const realWrite = sessionCacheState.write.bind(sessionCacheState)
   const reportsAtWrite: number[] = []
@@ -159,7 +130,6 @@ describe('the Kimi cache-warmup observation', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]).toMatchObject({
       sessionId: session,
-      // unused prompt, cache hit, output — three distinct numbers, each its own field
       inputTokens: 100,
       cacheReadTokens: 300,
       outputTokens: 10,
@@ -174,7 +144,6 @@ describe('the Kimi cache-warmup observation', () => {
     expect(reports[0]!.at).toBe(record.lastActiveAt)
     expect(record.updatedAt).toBe(record.lastActiveAt)
 
-    // Reading the registry back changed nothing about the turn's own accounting.
     expect(getCacheStats(session)).toMatchObject({
       requests: 1,
       cachedTokens: 300,
@@ -224,15 +193,6 @@ describe('the Kimi cache-warmup observation', () => {
 
     await drain(adapter.stream(generateOptions({ sessionId: session })))
 
-    // The whole record, field for field: observation still happens only after the
-    // durable write. `lastDrift` is present because the mapper attributes a cause
-    // to EVERY request — this one is a session's first, so it carries
-    // 'first-request' rather than a real prefix break. The two `firstRequest*`
-    // fields are this turn's opening measurement; the two `lastRequest*` fields
-    // are the new per-request continuation counters, with no previous baseline
-    // on a first request. `cacheWriteReported` is set because this fixture's
-    // usage states `cache_write_tokens: 0` — an explicit zero is a reading, and
-    // the flag is what lets the card tell it from a wire that says nothing.
     expect(writeSpy.mock.calls[0]).toEqual([session, {
       lastActiveAt: expect.any(Number),
       totalTokens: 400,

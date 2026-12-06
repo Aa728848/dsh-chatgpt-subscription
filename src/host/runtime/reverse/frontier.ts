@@ -1,4 +1,3 @@
-/** Pure graph-to-frontier projection with deterministic route scoring. @module */
 import { actionId as makeActionId, cellId } from './ids.ts'
 import { routeForNode, scoreRoute } from './route-policy.ts'
 import type { ReverseAction, ReverseNode, ReverseState } from './types.ts'
@@ -11,7 +10,6 @@ export interface FrontierOptions {
   readonly eliteCap?: number
   /** Hide actions holding a live claim; claim arbitration still uses the full projection. */
   readonly excludeClaimed?: boolean
-  /** Clock override for deterministic claim-filter tests. */
   readonly now?: number
 }
 

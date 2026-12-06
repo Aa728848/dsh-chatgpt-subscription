@@ -15,7 +15,6 @@ describe('per-account quota normalization', () => {
   it('reads a reset instant in seconds or in milliseconds', () => {
     expect(quotaResetMs(2_000_000_000)).toBe(2_000_000_000_000)
     expect(quotaResetMs(2_000_000_000_000)).toBe(2_000_000_000_000)
-    // Nothing stated, or a time that cannot be one, is not a reset moment.
     expect(quotaResetMs(null)).toBeNull()
     expect(quotaResetMs(undefined)).toBeNull()
     expect(quotaResetMs(0)).toBeNull()
@@ -24,8 +23,7 @@ describe('per-account quota normalization', () => {
   })
 
   it('drops a window whose share was never measured, instead of calling it zero', () => {
-    // "0% used" and "nobody measured this" are different claims; only one of
-    // them may reach a progress bar.
+    // Zero used differs from unmeasured; only a measured value may reach the progress bar.
     expect(quotaWindow('5 小时', null)).toBeNull()
     expect(quotaWindow('5 小时', undefined)).toBeNull()
     expect(quotaWindow('5 小时', Number.NaN)).toBeNull()
@@ -45,7 +43,6 @@ describe('per-account quota normalization', () => {
   it('refuses a snapshot with no read time, and keeps one that merely has no windows', () => {
     expect(poolQuota(null, [])).toBeUndefined()
     expect(poolQuota(0, [])).toBeUndefined()
-    // Read, and it stated nothing: that is a fact the card can show.
     expect(poolQuota(1_700_000_000_000, [])).toEqual({ windows: [], fetchedAt: 1_700_000_000_000 })
     expect(poolQuota(1_700_000_000_000, [null, quotaWindow('w', 5)])?.windows).toHaveLength(1)
   })
@@ -70,8 +67,7 @@ describe('ChatGPT snapshot as a per-account quota', () => {
   })
 
   it('falls back to the primary/secondary pair, exactly as the quota card does', () => {
-    // Older payloads carry no `windows` list. Reading only that field would
-    // leave the account row emptier than the card it belongs to.
+    // Payloads without `windows` still carry the legacy fields the row needs.
     const quota = codexAccountQuota({
       fetchedAt: 1_700_000_000_000,
       usage: usage([bucket({

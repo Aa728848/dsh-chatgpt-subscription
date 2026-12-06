@@ -252,13 +252,6 @@ describe('Cline Pass stream translation', () => {
   })
 })
 
-/**
- * The confirmed Cline Pass fixes, one targeted case each.
- *
- * Wire shapes are written as literals on purpose: a shared generation-bound
- * factory would let a passing test say more about the factory than about the
- * bytes this route sends.
- */
 describe('Cline Pass DeepSeek thinking switch', () => {
   function wireBody(model: string, reasoningEffort: string): ClinePassWireBody {
     return buildClinePassBody({
@@ -370,21 +363,11 @@ describe('Cline Pass missing [DONE]', () => {
       for await (const _chunk of translate(parseServerSentEvents(sseBody([
         'data: {"choices":[{"delta":{"content":"partial"}}]}',
         '',
-      ].join('\n\n'))))) { /* drain */ }
+      ].join('\n\n'))))) {   }
     })()).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
   })
 })
 
-/**
- * The output-budget field, by the official Cline rule.
- *
- * Transcribed from the official baseline (cline/cline@ca7402c,
- * `sdk/packages/llms/src/providers/model-facts.ts`): the o-series (o1/o3/o4) and
- * gpt-5 and every later single-digit family reject `max_tokens` and require
- * `max_completion_tokens`. The boundaries are non-alphanumeric on BOTH sides, so
- * `gpt-4o`, `gpt-35-turbo`, `yolo1` and `chatgpt-5` never match, while
- * `openai/o3-mini`, `azure-o1` and `gpt-5.2` do.
- */
 describe('Cline Pass output budget field', () => {
   function bodyFor(model: string): ClinePassWireBody {
     return buildClinePassBody({
@@ -418,16 +401,6 @@ describe('Cline Pass output budget field', () => {
   })
 })
 
-/**
- * The overflow wording is the SHARED one.
- *
- * Every other line of this plugin reads a provider refusal through
- * `common/context-overflow.ts`, so the same sentence means the same thing
- * everywhere. This line carried a private regex that missed most of the shared
- * vocabulary — the canonical "prompt is too long" and "request exceeded model
- * token limit" phrasings both fell through to the plain 400 branch, where no
- * compaction recovery runs.
- */
 describe('Cline Pass context overflow wording', () => {
   it.each([
     "This model's maximum context length is 8192 tokens, however you requested 12000 tokens.",
@@ -452,14 +425,6 @@ describe('Cline Pass context overflow wording', () => {
     expect(streamErrorCode('bad request', 400)).toBe('INVALID_REQUEST')
   })
 
-  /**
-   * The wording the SHARED detector does not know.
-   *
-   * The shared vocabulary replaced a private regex that also recognised this
-   * phrase. The shared detector does not know it, so it is kept explicitly: a
-   * refusal that used to recover must not fall through to the plain 400 branch
-   * and lose its compaction recovery.
-   */
   it('still reads the wording the shared detector does not know', () => {
     expect(streamErrorCode('too many tokens', 400)).toBe('CONTEXT_WINDOW_EXCEEDED')
     expect(streamErrorCode('too many tokens in the request', 400)).toBe('CONTEXT_WINDOW_EXCEEDED')

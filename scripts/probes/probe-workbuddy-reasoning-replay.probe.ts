@@ -1,16 +1,8 @@
 /**
- * Does WorkBuddy's chat endpoint feed historical `reasoning_content` to DeepSeek V4.1 Flash?
- *
- * Oracle: `usage.prompt_tokens`. The same tool-loop history is sent three times —
- * without reasoning, with a ~3 KB `reasoning_content` on the assistant turn, and with
- * the same text appended to that turn's `content` as a control. If the field reaches
- * the model, its delta matches the control's; a dropped field adds zero.
- *
- * Safeguards: dry run unless `PROBE_REASONING_REPLAY=1`; one account per region, three
- * requests per region, each capped at PROBE_MAX_TOKENS; no token/uid/path is printed.
- *
- * Run:
- *   PROBE_REASONING_REPLAY=1 npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-workbuddy-reasoning-replay.probe.ts
+ * Does WorkBuddy feed historical `reasoning_content` to DeepSeek V4.1 Flash? `usage.prompt_tokens`
+ * is the oracle: the same tool-loop history is sent without reasoning, with a ~3 KB field, and
+ * with the text in `content` as control. Dry run unless `PROBE_REASONING_REPLAY=1`; one account
+ * per region, three requests per region, capped by `PROBE_MAX_TOKENS`; prints no token/uid/path.
  */
 import { randomUUID } from 'node:crypto'
 import { test } from 'vitest'

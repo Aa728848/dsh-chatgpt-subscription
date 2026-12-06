@@ -1,25 +1,7 @@
-/**
- * One line's host routes, behind one reader.
- *
- * Ten copies of this reader had drifted into ten slightly different ones, and
- * the differences were all failure handling — the part nobody looks at until it
- * fires:
- *
- *   - nine of them read `json.error` as a string. That is the sibling lines'
- *     shape, but the ChatGPT routes answer `{ ok: false, error: { code, message } }`,
- *     so a structured refusal rendered as "[object Object]";
- *   - one of them tolerated an empty body and a non-JSON body, which is exactly
- *     what a stale host half produces (the browser reads client assets from disk
- *     on demand; the host loads them only at startup). The other nine turned it
- *     into a bare parse crash with no way to tell what happened.
- *
- * This is the union: both error shapes, both degenerate bodies, and the same
- * sentence for the same failure on every line.
- */
+/** One line-route reader: accepts both error envelopes and empty or non-JSON bodies as the same failure. */
 import type { PublicErrorDto } from '../../shared/contracts.ts'
 
 export interface LineApi {
-  /** Any route under the line's prefix, unwrapping whichever envelope arrives. */
   request<T>(path: string, init?: RequestInit): Promise<T>
   get<T>(path: string): Promise<T>
   post<T>(path: string, body?: object): Promise<T>
@@ -31,10 +13,6 @@ interface Envelope {
   error?: unknown
 }
 
-/**
- * A route's error field is a plain string on some routes and a structured
- * `PublicErrorDto` on others; the card must not care which one arrived.
- */
 function errorMessage(value: unknown, fallback: string): string {
   if (typeof value === 'string' && value !== '') return value
   if (value !== null && typeof value === 'object') {
@@ -72,9 +50,8 @@ export function createLineApi(prefix: string, label: string): LineApi {
     }
 
     const envelope = body as Envelope | null
-    // A boolean `ok` is what declares the envelope — not the presence of
-    // `value`: a refusal carries `error` and no `value` at all, and demanding
-    // both made a 200-with-`ok:false` answer look like a successful payload.
+    // A boolean `ok` declares the envelope; a refusal carries `error` and no `value`.
+    // Demanding both made a 200-with-`ok:false` answer look like a successful payload.
     const isEnvelope = envelope !== null && typeof envelope === 'object' && typeof envelope.ok === 'boolean'
     if (isEnvelope) {
       if (!response.ok || envelope.ok === false) {

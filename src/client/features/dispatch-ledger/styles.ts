@@ -1,4 +1,3 @@
-/** 派发卡片的样式表。 */
 import { installPluginStyle } from '../../common/plugin-style.ts'
 
 const CSS = `
@@ -26,7 +25,7 @@ const CSS = `
 .dshc-mandate-note{font-size:11px;opacity:.6}
 `
 
-/** 安装样式（重复调用是幂等的）。 */
+/** Idempotent style install. */
 export function installDispatchLedgerStyles(): void {
   installPluginStyle('dispatch-ledger', CSS)
 }

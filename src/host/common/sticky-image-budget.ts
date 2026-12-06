@@ -1,4 +1,3 @@
-/** Durable dropped-image identities for a provider's sticky budget. */
 import path from 'node:path'
 import { dshHomeDir } from './home.ts'
 import { CommonSessionCacheStateStore } from './session-cache-state.ts'
@@ -35,7 +34,6 @@ export class StickyImageBudgetStore {
     })
   }
 
-  /** Identities already omitted in this session, including before a restart. */
   priorDroppedKeys(sessionId?: string): ReadonlySet<string> {
     if (sessionId === undefined || sessionId.trim() === '') return new Set()
     return new Set(this.store.read(sessionId)?.budgetDropped ?? [])

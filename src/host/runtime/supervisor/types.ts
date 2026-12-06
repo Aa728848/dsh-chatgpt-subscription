@@ -1,4 +1,3 @@
-/** Side-effect-free contracts for the general Supervisor state. @module */
 
 export const SUPERVISOR_PROJECTION_KEY = 'supervisor' as const
 export const SUPERVISOR_STATE_VERSION = 3
@@ -51,7 +50,6 @@ export interface SupervisorAcceptance {
 export interface SupervisorState {
   readonly contract?: SupervisorContract
   readonly actions: Readonly<Record<string, SupervisorActionRecord>>
-  /** Every accepted Action registration, including repeated fingerprints. */
   readonly actionCount: number
   readonly open: readonly string[]
   readonly artifacts: readonly SupervisorArtifact[]
@@ -104,7 +102,6 @@ export function emptySupervisorState(): SupervisorState {
   }
 }
 
-/** Stable input used to deduplicate one bounded Action. */
 export function fingerprintOf(input: SupervisorActionInput): string {
   const normalized = {
     action: input.action.trim(),
@@ -117,17 +114,14 @@ export function fingerprintOf(input: SupervisorActionInput): string {
   return JSON.stringify(normalized)
 }
 
-/** Read a non-empty string from model input. */
 export function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
-/** Read a string array from model input. */
 export function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean) : []
 }
 
-/** Parse the model's supervisor arguments into a command. */
 export function commandOf(value: unknown): SupervisorCommand | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const action = stringOf((value as { action?: unknown }).action)

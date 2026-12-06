@@ -1,8 +1,4 @@
-/**
- * Shared per-provider polling cache for the session quota panel section and its
- * folded-header summary reading, so both surfaces stay in sync without issuing
- * duplicate status requests.
- */
+/** Shared per-provider polling cache for the panel section and folded summary, so both surfaces stay in sync. */
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SnapshotStore } from '../../providers/codex-chatgpt/store.ts'
@@ -150,7 +146,6 @@ export function useSessionQuota(
   }
 }
 
-/** Test-only helper to clear cached provider entries between unit tests. */
 export function resetSessionQuotaCacheForTest(): void {
   for (const entry of entries.values()) {
     if (entry.timer !== null) window.clearInterval(entry.timer)

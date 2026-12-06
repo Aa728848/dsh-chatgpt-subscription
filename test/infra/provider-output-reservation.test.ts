@@ -14,11 +14,8 @@ import { CODEX_MODEL_CATALOG, codexModelMaxTokens } from '../../src/shared/model
 afterEach(() => vi.restoreAllMocks())
 
 /**
- * One provider line's row in the table below.
- *
- * `cap` is the output cap the provider OFFICIALLY declares. `undefined` means
- * the provider declares none at all: that cap belongs to the provider, so the
- * host reserves nothing and publishes no default for such a model.
+ * One provider row. `cap` is the provider's declared output cap; `undefined`
+ * means it declares none, so the host reserves and publishes no default.
  */
 interface ProviderRow {
   provider: string
@@ -34,11 +31,8 @@ function valid(window: number, cap: number) {
 }
 
 /**
- * What one row publishes as its fixed output reservation.
- *
- * A row whose provider declares no cap reserves nothing - not even a default
- * the host made up - and a declared cap is published only while it still fits
- * DSH's compaction headroom.
+ * A declared cap is reserved only while it fits DSH's compaction headroom;
+ * a provider that declares none reserves nothing.
  */
 function reserved(row: ProviderRow): number | undefined {
   if (row.cap === undefined) return undefined
@@ -60,8 +54,8 @@ async function resolve(row: ProviderRow, window = row.window) {
   const adapter = row.provider === 'command' ? new CommandCodeAdapter()
     : row.provider === 'claude' ? new ClaudeAdapter()
       : row.provider === 'glm' ? new GlmCodingPlanAdapter() : new OllamaAdapter()
-  // Isolate metadata resolution from disk, credentials and network. Real methods
-  // under test are resolveModel/prepareCall, including every provider boundary.
+  // Isolate metadata resolution from disk, credentials and network while exercising
+  // resolveModel/prepareCall through every provider boundary.
   const seam = adapter as any
   if (row.provider !== 'ollama') vi.spyOn(seam, 'settings').mockResolvedValue(settings)
   if (row.provider === 'command') vi.spyOn(seam, 'catalog').mockResolvedValue(COMMAND)
@@ -103,9 +97,8 @@ describe('all provider fixed output reservations', () => {
 })
 
 describe('command line output reservations', () => {
-  // The official registry is the only authority for which models declare a
-  // cap, so every entry it carries is checked here - including the ones the
-  // picker hides - and a catalog refresh cannot quietly change the contract.
+  // The official registry alone declares caps, so every entry is checked here,
+  // including hidden ones, and a catalog refresh cannot silently change the contract.
   const commandRows: ProviderRow[] = COMMAND_CODE_MODELS.flatMap(model =>
     model.contextWindow === null
       ? []
@@ -116,12 +109,11 @@ describe('command line output reservations', () => {
     const info = await resolve(row)
     expect(info.context?.contextWindow).toBe(row.window)
     if (row.cap === undefined) {
-      // The registry declares no cap, so the provider decides it: the host
-      // publishes no default at all instead of a number nobody published.
+      // This provider declares no cap, so the host publishes no default instead of
+      // inventing a number.
       expect(info.defaultMaxTokens).toBeUndefined()
       expect(info).not.toHaveProperty('defaultMaxTokens')
     } else {
-      // A declared cap is published exactly as the shared reservation rule says.
       const expected = outputReservation(row.window, row.cap).defaultMaxTokens
       expect(info.defaultMaxTokens).toBe(expected)
       if (expected === undefined) expect(info).not.toHaveProperty('defaultMaxTokens')

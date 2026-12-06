@@ -1,10 +1,6 @@
-/**
- * Public host/client contract for the Xiaomi MiMo Token Plan line.
- *
- * No API key or request body crosses this boundary. Upstream facts are recorded
- * in docs/xiaomi-mimo-line-plan.md with their source, and anything unverified
- * there is left out of this DTO instead of being guessed.
- */
+/** Public host/client contract for the Xiaomi MiMo Token Plan line. No API key or request body crosses
+ * this boundary. Upstream facts are recorded in docs/xiaomi-mimo-line-plan.md with their source, and
+ * anything unverified there is left out of this DTO instead of being guessed. */
 
 export const XIAOMI_MIMO_PROVIDER_ID = 'xiaomi-mimo'
 export const XIAOMI_MIMO_PROVIDER_NAME = 'Xiaomi MiMo Token Plan（小米）'

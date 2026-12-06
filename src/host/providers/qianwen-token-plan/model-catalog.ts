@@ -1,12 +1,10 @@
 import type { QianwenModelOption, QianwenReasoningEffort } from '../../../shared/qianwen-token-plan-contracts.ts'
 import { QIANWEN_REASONING_EFFORTS } from '../../../shared/qianwen-token-plan-contracts.ts'
 
-/**
- * Every general-chat row carries the documented `reasoning_effort` ladder, so the composer
- * offers a thinking control for the whole plan catalogue instead of the Qwen rows only.
- * `thinkingDisableable` decides whether `none` (thinking off) belongs to that row's ladder.
- * Auto is routed upstream and an undeclared id is not described here, so both ship no ladder.
- */
+/** Every general-chat row carries the documented `reasoning_effort` ladder, so the composer offers a
+ * thinking control for the whole plan catalogue instead of the Qwen rows only. `thinkingDisableable`
+ * decides whether `none` (thinking off) belongs to that row's ladder. Auto is routed upstream and an
+ * undeclared id is not described here, so both ship no ladder. */
 
 export type QianwenPlanAvailability = 'personal-and-team' | 'team-only'
 export interface QianwenModelEntry {

@@ -1,4 +1,4 @@
-/** Russian dictionary for the Xiaomi MiMo Token Plan card. */
+/** Russian dictionary for Xiaomi MiMo Token Plan. */
 import type { XiaomiMimoLocaleKey } from '../providers/xiaomi-mimo/locales.ts'
 export const dictionary: Record<XiaomiMimoLocaleKey, string> = {
   title: 'Xiaomi MiMo Token Plan', pageDesc: 'Ключ тарифа для MiMo: кеш, размышления и визуальный бюджет.', loading: 'Загрузка…', moreNotes: 'Подробнее',

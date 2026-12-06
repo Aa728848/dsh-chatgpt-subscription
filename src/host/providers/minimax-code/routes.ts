@@ -1,29 +1,3 @@
-/**
- * Web routes for the MiniMax Code line.
- *
- * The six routes below are the frozen contract the client half consumes (brief
- * section 3). Their paths, request bodies and verdicts are therefore not free:
- * this file implements them as specified rather than as this line might prefer.
- *
- * Response envelope: every route answers \`{ ok: true, value: <payload> }\`, which is
- * what the sibling lines in this package use. The three routes whose contract names
- * a top-level key as well (\`/login/start\` -> \`login\`, \`/login/poll\` -> \`status\` and
- * \`account\`, \`/test\` -> \`ok\`/\`model\`/\`error\`) carry that key at the top level too,
- * so a client written against either reading resolves. \`/test\` is the one route
- * where the envelope's \`ok\` cannot double as the payload's: its contract defines
- * \`ok\` as the probe verdict, so the envelope there is the verdict itself and the
- * duplicate lives under \`value\`.
- *
- * Mounting: the routes are registered under BOTH the contract prefix and the
- * sibling-line convention, because the two disagree in this repository and the
- * client half must not be able to miss them for that reason alone.
- *
- * \`/models\` and \`/settings\` are the model-settings half every sibling line has and
- * this one shipped without. They are two names for one route because the sibling
- * cards disagree about which to call: kimi-code and claude call it \`/models\`,
- * command-code calls it \`/settings\`. Serving both costs one string
- * comparison and removes a client-side special case.
- */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -136,13 +110,7 @@ export function subPathOf(requestUrl: string): string {
 }
 
 /**
- * The stored selection, however this deployment persists it.
- *
- * The routes accept either shape so a composition that still has the register
- * settings seam and one that only has the file both work: the caller passes
- * whichever it wired, and nothing in this file needs to know which it got. The
- * patch type is the store's own, deliberately, so a field added to the settings
- * document cannot become one this route accepts but the stores silently drop.
+ * The stored model selection, however this deployment persists it; the patch type stays the store own.
  */
 export interface MinimaxCodeSettingsSource {
   /** Current selection: a value on the register seam, a read on the file store. */
@@ -151,11 +119,8 @@ export interface MinimaxCodeSettingsSource {
 }
 
 /**
- * Default source: the JSON file beside the credentials.
- *
- * Wrapped rather than used directly because the file store reads
- * asynchronously while a registered scope reads from memory; this collapses the
- * two into the one promise-shaped call the routes make. */
+ * Default JSON-file settings source, normalized to the one promise-shaped call the routes use.
+ */
 function fileSettingsSource(store: MinimaxCodeModelSettingsStore): MinimaxCodeSettingsSource {
   return {
     status: () => store.read(),
@@ -178,21 +143,11 @@ export interface MinimaxCodeStatusOptions {
   /** Diagnostic when another plugin owns the provider route; re-read on every status. */
   conflict?: string | null | (() => string | null)
   /**
-   * Where the model selection lives.
-   *
-   * Omitted, the routes read the default settings file, which is what a caller
-   * that only wants the connection half of the card gets. The plugin entry
-   * supplies the same store the adapter was built with, so the card and the
-   * request path can never read two different selections.
+   * Where the model selection lives; omitted reads the default settings file.
    */
   settings?: MinimaxCodeSettingsSource
   /**
-   * The account pool, when this process installed one.
-   *
-   * Omitting it is a supported posture: the line then behaves as the
-   * single-credential route it was before the pool existed, and the status
-   * reports `poolInstalled: false` so the card can say so rather than render an
-   * empty account list that looks like a bug.
+   * Optional account pool; without it the route keeps single-credential behavior and reports poolInstalled false.
    */
   accountPool?: MinimaxCodeAccountPool
   /** Daily check-in scheduler; absent leaves the card's check-in row empty. */
@@ -263,16 +218,9 @@ export async function getMinimaxCodeWebStatus(
     ),
     contextWindowOverrides: settings.contextWindowOverrides,
     defaultReasoningEffort: settings.defaultReasoningEffort,
-    // True only for a credential in force that this plugin itself wrote, and may
-    // therefore revoke and delete. A native `~/.minimax/auth` sign-in is reused
-    // and renewed in place, but the desktop app owns it: the card must offer no
-    // sign-out that would destroy it, and with no credential at all there is no
-    // ownership to report.
+    // Only a plugin-owned file may be signed out and deleted; native auth.json belongs to the desktop app.
     ownedByPlugin: credentials !== null && source === 'file',
-    // The last usage snapshot, read WITHOUT touching the network: this function is
-    // polled by the card, and a usage read that failed would otherwise put a
-    // timeout in the middle of every poll. The registered route refreshes the
-    // snapshot in the background and `/quota` forces one on demand.
+    // Read the cached quota without network I/O; the registered route refreshes in the background.
     ...(quota === null ? {} : { quota }),
     ...(quotaUnavailable === null ? {} : { quotaUnavailable }),
     checkin,
@@ -287,9 +235,7 @@ export function registerMinimaxCodeRoutes(
   preferences?: MinimaxCodePreferenceStore,
 ): () => void {
   const fetchFn = options.fetchFn ?? fetch
-  // The registered scope when the harness still has one, the JSON file beside the
-  // credentials otherwise. Both are handed to getMinimaxCodeWebStatus explicitly
-  // so the status the card renders and the store a POST writes are the same one.
+  // Use the same settings source for rendering and POST writes.
   const settings: MinimaxCodeSettingsSource = options.settings
     ?? (preferences === undefined ? fileSettingsSource(modelSettings) : registeredSettingsSource(preferences))
   // The account half, as one handler the parent dispatches to. It shares this
@@ -304,33 +250,17 @@ export function registerMinimaxCodeRoutes(
   const minimaxVideoHistoryInstance = (): MinimaxVideoHistoryPort => minimaxVideoHistory()
 
   /**
-   * Refresh the Token Plan usage snapshot, returning the fresh value.
-   *
-   * Only a real composition refreshes: `options.fetchFn` being supplied is the
-   * marker, so a test that registers these routes without one never reaches the
-   * network, and the status route reads the snapshot through the cache instead.
+   * Refresh the usage snapshot; only a composition with fetchFn may touch the network.
    */
   const refreshQuota = async (force: boolean): Promise<MinimaxCodeQuota | null> => {
-    // The credential comes from the POOL when one is installed, exactly as a model
-    // request does. Reading it from the single-credential file instead made this a
-    // second, independent rotation authority: the pool and the usage read would
-    // each present the same refresh token at the top of the hour, one of them would
-    // lose with `invalid_grant`, and a healthy account would be reported as needing
-    // a new sign-in. With the pool in charge there is one rotation per session, and
-    // `ensureAccessToken` stays as the fallback for a composition without a pool.
-    //
-    // The account the credential belongs to comes back with it: quota follows the
-    // account, so the snapshot is remembered against that row and cannot be shown
-    // on a row a rotation moved to.
+    // Take the credential from the pool so usage reads join its single rotation authority;
+    // remember the snapshot against the account it was read for.
     const target = await (options.accountPool === undefined
       ? ensureAccessToken(store, { fetchFn }).then((credentials) => ({ accountId: undefined, credentials })).catch(() => null)
       : options.accountPool.getQuotaReadTarget(fetchFn).catch(() => null))
     if (target === null) return null
     const credentials = target.credentials
-    // The read below is asynchronous, and a rotation can land while it is
-    // flight: its 401 would then be about a token that is no longer the one on
-    // file. Answering that with "the access token expired" is what put a sign-in
-    // prompt in front of a healthy session.
+    // Record the refresh token used, so a late 401 from an old token is not reported as expiry.
     const readToken = credentials.refreshToken
     const isCredentialStale = async (): Promise<boolean> => {
       const live = await store.readFresh().catch(() => null)
@@ -341,10 +271,7 @@ export function registerMinimaxCodeRoutes(
       force,
       isCredentialStale,
       ...(target.accountId === undefined ? {} : { accountId: target.accountId }),
-      // The retry after a 401/403. Forced, because the whole point is that the
-      // token on hand is the one that was just refused. It renews the SAME
-      // account: another account's fresh token would answer a refusal that was
-      // never about it, and its numbers would be recorded as this row's.
+      // On 401/403 renew the same account; another account fresh token would answer the wrong refusal.
       renewCredential: async () => await (options.accountPool === undefined
         ? ensureAccessToken(store, { fetchFn, force: true })
         : options.accountPool.renewCredential(target.accountId, fetchFn)).catch(() => null),
@@ -352,29 +279,12 @@ export function registerMinimaxCodeRoutes(
   }
 
   /**
-   * The in-flight usage read, so the card can be told one is running.
-   *
-   * This line previously fired the background read with a bare `void`, which
-   * discarded the only fact the card needed: nothing. On a cold start there is no
-   * snapshot yet, so the answer carried `quota: undefined` and the refresh that
-   * would fill it was already running but invisible. The card then showed "no
-   * usage data" until its next 60 s poll — which, on a page opened right after a
-   * restart, is most of a minute of a quota box the user just signed in to fill.
-   * Every sibling line reports the flag and the client schedules a short
-   * follow-up (see QuotaRefresh and client/common/quota-follow-up.ts); this one
-   * had neither half.
+   * Track the in-flight usage read so the card can show a refresh and schedule a follow-up poll.
    */
   const quotaRefresh = new QuotaRefresh()
 
   /**
-   * The credential a reset-card call presents, read the same way `refreshQuota`
-   * reads one.
-   *
-   * The pool is the rotation authority when it is installed, so the reset-card
-   * surface must take its credential from the same place a model request would:
-   * a second, independent reader would be a second refresh-token authority, and
-   * two of them presenting the same rotating token is how a healthy account ends
-   * up reported as needing a new sign-in.
+   * Read reset-card credentials through the pool for the same single-rotation reason as quota reads.
    */
   const readResetCardCredential = async (): Promise<MinimaxCodeCredentials | null> => {
     if (options.accountPool !== undefined) {
@@ -394,16 +304,8 @@ export function registerMinimaxCodeRoutes(
     try {
       if (path === 'accounts') return accountsHandler(request, response)
 
-      // The generation ledger the settings card's history section renders.
-      //
-      // READ-ONLY ON PURPOSE: the rows are written by the video tool itself, right
-      // after the clip lands on disk, so this route has no POST half. A browser
-      // that could append a row could claim a generation never made, and the row
-      // would then describe a file that does not exist.
-      //
-      // A missing or unreadable history answers `{ ok: true, value: { entries: [] } }`
-      // rather than an error: the section renders "nothing yet" either way, and a
-      // 500 here would make an empty ledger look like a broken plugin.
+      // Video history is read-only: rows are written by the video tool after the file exists.
+      // A missing ledger returns an empty list rather than an error.
       if (path === 'video-history') {
         if (method !== 'GET') return sendMethodNotAllowed(response)
         const history = minimaxVideoHistoryInstance()
@@ -422,16 +324,7 @@ export function registerMinimaxCodeRoutes(
 
       if (path === '' || path === 'status') {
         if (method !== 'GET') return sendMethodNotAllowed(response)
-        // Refresh usage BEHIND the answer rather than inside it. Awaiting here would
-        // put a network timeout in the middle of a poll whenever the usage host is
-        // unreachable, and the card is polled; the snapshot it already had is
-        // rendered now and the refreshed one arrives on the follow-up poll (or at
-        // once from `/quota`).
-        //
-        // A card with NO snapshot has nothing to render meanwhile, so that first
-        // read is awaited rather than backgrounded: the answer must not go out
-        // reporting an empty quota box when the numbers were one request away. It
-        // costs one upstream round trip exactly once per snapshot lifetime.
+        // Refresh quota in the background once a snapshot exists; await only the first read so the card is not empty.
         if (options.fetchFn !== undefined) {
           if (getCachedQuota() === null) await quotaRefresh.run(() => refreshQuota(false))
           else quotaRefresh.start(() => refreshQuota(false))
@@ -446,13 +339,7 @@ export function registerMinimaxCodeRoutes(
       if (path === 'quota') {
         if (method !== 'GET' && method !== 'POST') return sendMethodNotAllowed(response)
         if (method === 'POST' && !isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // A failed usage read is not a failed request: the contract makes `quota`
-        // optional, so the card renders "no data" exactly as it does before the
-        // first snapshot, and nothing about the connection half is affected.
-        //
-        // `run` rather than the bare call this used to make, so a read that THROWS
-        // is recorded instead of surfacing as an unhandled rejection on a promise
-        // nothing was awaiting.
+        // A failed quota read degrades the optional quota, never the request; record thrown failures.
         await quotaRefresh.run(() => refreshQuota(method === 'POST'))
         const value = await getMinimaxCodeWebStatus(store, options, settings)
         return sendJson(response, 200, {
@@ -479,11 +366,7 @@ export function registerMinimaxCodeRoutes(
         if (typeof body.contextWindowOverrides === 'object' && body.contextWindowOverrides !== null) {
           const overrides: ContextWindowOverridePatch = {}
           for (const [key, raw] of Object.entries(body.contextWindowOverrides as Record<string, unknown>)) {
-            // `null` is the card's "restore the catalog default" and has to
-            // survive normalization so the store can delete exactly that key. A
-            // bad number is dropped rather than corrected: the route cannot know
-            // which window the user meant, and a value under MIN_CONTEXT_WINDOW
-            // is refused by the merge anyway.
+            // Preserve null as the restore-default value and drop invalid numbers rather than guessing a window.
             if (raw === null) overrides[key] = null
             else if (typeof raw === 'number' && Number.isFinite(raw) && raw >= MIN_CONTEXT_WINDOW) {
               overrides[key] = Math.floor(raw)
@@ -502,10 +385,7 @@ export function registerMinimaxCodeRoutes(
           if (typeof raw.enabled === 'boolean') patch.checkin = { enabled: raw.enabled }
         }
         await settings.update(patch)
-        // DSH rebuilds the model picker on this event. Only the two fields that
-        // change which models exist are worth waking it for; a window override or
-        // an effort change alters no picker entry, and emitting for them would
-        // make every keystroke in the card's window field rebuild the list.
+        // Emit the picker event only for fields that change which models exist.
         if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {
           ctx.emit?.('llm/adapters-updated')
         }
@@ -513,18 +393,7 @@ export function registerMinimaxCodeRoutes(
         return sendJson(response, 200, { ok: true, value })
       }
 
-      // ---- The reset-card panel ------------------------------------------------
-      //
-      // Two routes, shaped like the ChatGPT line's own reset-credit pair
-      // (`/quota/reset-credit/use` in src/host/routes.ts): a GET that renders
-      // what the account holds, and a POST that spends one card.
-      //
-      // The POST takes a `cardId` and NOTHING ELSE. The idempotency key
-      // (`out_biz_no`) is a field of the card, and it is the one field a client
-      // must never be handed the power to invent: a made-up key is a card the
-      // service has no record of, so it would spend a card the user did not
-      // choose. The host therefore looks the card up in its own freshly read
-      // panel and spends the one it found.
+      // Reset cards: GET the panel, POST only a cardId; the host looks up the idempotency key itself.
       if (path === 'reset-cards') {
         if (method !== 'GET') return sendMethodNotAllowed(response)
         const credentials = await readResetCardCredential()
@@ -550,10 +419,7 @@ export function registerMinimaxCodeRoutes(
           return sendJson(response, 404, { ok: false, error: 'No reset card with that id is currently available.' })
         }
         const outcome = await useResetCard(credentials, { sourceType: card.sourceType, outBizNo: card.outBizNo }, { fetchFn })
-        // Re-read so the panel reflects the card's new state. A failure of THIS
-        // read is not a failure of the spend — the service already gave its
-        // verdict — so the pre-spend panel is served rather than turning a
-        // successful use into an error the user would answer by pressing again.
+        // Re-read the panel after spending; a refresh failure must not turn a successful spend into an error.
         const after = await fetchResetCards(credentials, { fetchFn }).catch(() => before)
         const value: MinimaxCodeResetResultDto = { outcome, cards: after }
         return sendJson(response, 200, { ok: true, value, ...value })
@@ -592,10 +458,7 @@ export function registerMinimaxCodeRoutes(
         if (loginId === '') {
           return sendJson(response, 400, { ok: false, error: 'loginId is required.' })
         }
-        // A sign-in started from this card is a new account, so it joins the pool
-        // as its own row. Without this the pool would keep serving the accounts it
-        // already had and the new session would exist only as the mirror file —
-        // which is exactly the "multi-account sign-in is not wired" gap.
+        // A sign-in started from the card joins the pool as its own account.
         const accountPool = options.accountPool
         const outcome = await pollWebLogin(store, loginId, {
           fetchFn,
@@ -632,15 +495,7 @@ export function registerMinimaxCodeRoutes(
       if (path === 'logout') {
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // Sign-out is scoped to what this plugin owns. MiniMax Code's own
-        // `auth.json` is the desktop app's session, not this plugin's: revoking
-        // its refresh token would sign the user out of the application they are
-        // running, and deleting the file would do the same — and so would
-        // revoking a credential this plugin reads but does not own (such
-        // accounts are hidden, never deleted). A sign-out
-        // revokes and deletes only when the credential in force is the plugin's
-        // own file; a native credential is reported as still in force instead of
-        // being silently destroyed.
+        // Sign-out only what this plugin owns; a native auth.json remains in force.
         const source = await store.activeSource().catch(() => 'file' as const)
         if (source === 'minimax-native') {
           latestLogin = null

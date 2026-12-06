@@ -1,4 +1,3 @@
-/** Host-only constants for the Xiaomi MiMo Token Plan line. */
 import {
   XIAOMI_MIMO_PROVIDER_ID,
   XIAOMI_MIMO_PROVIDER_NAME,
@@ -9,10 +8,9 @@ export const PROVIDER_ID = XIAOMI_MIMO_PROVIDER_ID
 export const PROVIDER_NAME = XIAOMI_MIMO_PROVIDER_NAME
 
 /**
- * A Token Plan key is served only by its own region's host, so the host is a
- * stored setting (see the plan document for the source of each host).
- * Pay-as-you-go (api.xiaomimimo.com) is deliberately not a deployment of this
- * line: it is a different product with different billing.
+ * A Token Plan key is served only by its own region's host, so region is a stored
+ * setting. Pay-as-you-go (api.xiaomimimo.com) is a different product with different
+ * billing and is deliberately not a deployment here.
  */
 const REGION_HOSTS: Readonly<Record<XiaomiMimoRegion, string>> = {
   cn: 'https://token-plan-cn.xiaomimimo.com',
@@ -30,7 +28,6 @@ export interface XiaomiMimoEndpoints {
   chatUrl: string
   responsesUrl: string
   modelsUrl: string
-  /** Anthropic Messages root, kept for the connection probe and future use. */
   anthropicUrl: string
 }
 

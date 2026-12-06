@@ -48,9 +48,8 @@ export interface VideoModelRule {
 }
 
 /**
- * 实测的每模型规则，逐字抄自宿主 `MINIMAX_VIDEO_MODEL_RULES`。
- *
- * 抄错一个字的表现是「客户端放行 → 服务端计费后拒绝」，所以这里连顺序都不改。
+ * 每模型规则必须与宿主规则表完全一致。顺序也是契约：客户端放行后，服务端会按同一规则
+ * 计费并拒绝不合法请求。
  */
 export const VIDEO_MODEL_RULES: readonly VideoModelRule[] = [
   {
@@ -81,14 +80,8 @@ export function videoModelRule(model: string): VideoModelRule | undefined {
   return VIDEO_MODEL_RULES.find(rule => rule.model === model)
 }
 
-/**
- * 一个模型可以选的时长，**从短到长、去重后**给选择器用。
- *
- * 区间型的模型给的是 1 秒一档的整数刻度（服务端接受区间内任意整数），取值集型的
+/** 一个模型可以选的时长，**从短到长、去重后**给选择器用。 区间型的模型给的是 1 秒一档的整数刻度（服务端接受区间内任意整数），取值集型的
  * 模型只有那几个值。两者都返回数组，表单因此不必分支。
- *
- * @param model - 模型 id。
- * @returns 合法时长列表；模型未知时为空。
  */
 export function durationChoices(model: string): readonly number[] {
   const rule = videoModelRule(model)
@@ -99,14 +92,7 @@ export function durationChoices(model: string): readonly number[] {
   return values
 }
 
-/**
- * 一个模型的默认时长。
- *
- * 区间型的模型取**下界**：那是最便宜的一次生成，也是用户第一次点开表单时最不
- * 容易心疼的值。取值集型的模型取第一个值（Hailuo 的 6）。
- *
- * @param model - 模型 id。
- * @returns 默认时长；模型未知时为 undefined。
+/** 一个模型的默认时长。
  */
 export function defaultDuration(model: string): number | undefined {
   const rule = videoModelRule(model)
@@ -114,14 +100,7 @@ export function defaultDuration(model: string): number | undefined {
   return rule.duration.kind === 'values' ? rule.duration.values[0] : rule.duration.min
 }
 
-/**
- * 一个模型的默认分辨率。
- *
- * 取**该模型自己的**第一项，而不是宿主的 `2K`：2K 是 H3 专属，H3-Max 与 Hailuo
- * 都没有，硬套过去就是一个必被拒绝的默认值。
- *
- * @param model - 模型 id。
- * @returns 默认分辨率；模型未知时为 undefined。
+/** Use the model's own first resolution rather than the host's `2K` default: 2K belongs to the H3 family, while H3-Max and Hailuo would reject it.
  */
 export function defaultResolution(model: string): MinimaxVideoResolution | undefined {
   return videoModelRule(model)?.resolutions[0]
@@ -154,13 +133,7 @@ function countPaths(values: readonly string[] | undefined): number {
   return values.filter(hasPath).length
 }
 
-/**
- * 这份媒体输入决定的两件事：有没有首帧、有没有参考媒体。
- *
- * 两个布尔直接对应用户能看见的那句提示，以及比例能不能选。
- *
- * @param media - 表单里的媒体路径。
- * @returns 两个判定。
+/** 这份媒体输入决定的两件事：有没有首帧、有没有参考媒体。 两个布尔直接对应用户能看见的那句提示，以及比例能不能选。
  */
 export function mediaPresence(media: VideoMediaInput): { hasKeyframes: boolean; hasReferences: boolean } {
   const hasKeyframes = hasPath(media.inputImagePath) || hasPath(media.lastFrameImagePath)
@@ -182,21 +155,7 @@ export interface VideoRatioChoice {
   readonly options: readonly MinimaxVideoRatio[]
 }
 
-/**
- * 决定比例这一栏的形态，**在表单层就把联动做掉**。
- *
- * 三条规则与宿主 {@link resolveVideoSubmissionRatio} 一一对应，只是把「静默改写」
- * 换成「当场显示」：
- *
- * 1. **有首帧** → 强制 `adaptive`，不给选。用户选了也会被改写，所以干脆不给。
- * 2. **有参考媒体** → 默认 `adaptive`，但**可以改**：上游对这个分支是
- *    `ratio ?? 'adaptive'`，用户给了就照发。所以这里列出的每一个拼写都是
- *    真正会发出去的那个。
- * 3. **纯文本** → 默认 `16:9`（H3 家族）或「不发」（Hailuo），**`adaptive` 不可选**
- *    ——服务端没有可自适应的对象，选了必被拒。
- *
- * @param input - 模型、用户当前选的比例、媒体在场情况。
- * @returns 这一栏的形态。
+/** Ratio resolution mirrors the host: a first frame forces `adaptive`; reference media defaults to `adaptive` but stays selectable; text-only H3 defaults to `16:9` and excludes `adaptive`, while Hailuo omits `ratio`.
  */
 export function resolveVideoRatioChoice(input: {
   readonly model: MinimaxVideoModel
@@ -238,14 +197,7 @@ export function resolveVideoRatioChoice(input: {
   }
 }
 
-/**
- * 把多行文本框切成路径数组。
- *
- * 一行一条，去掉首尾空白，丢掉空行。**不做**通配符展开、不做存在性检查：路径
- * 由宿主在提交时解析，浏览器里没有工作区文件系统。
- *
- * @param text - 多行文本。
- * @returns 路径数组。
+/** 把多行文本框切成路径数组。 一行一条，去掉首尾空白，丢掉空行。**不做**通配符展开、不做存在性检查：路径 由宿主在提交时解析，浏览器里没有工作区文件系统。
  */
 export function parsePathLines(text: string): string[] {
   return text
@@ -254,11 +206,7 @@ export function parsePathLines(text: string): string[] {
     .filter(line => line !== '')
 }
 
-/**
- * 表单的一项校验失败。
- *
- * 文案在 locales 里，这里只带**哪一条**坏了和它的参数——错误文案的格式（中文
- * 最多两句、结尾不加句号）留给字典管。
+/** 表单的一项校验失败。 文案在 locales 里，这里只带**哪一条**坏了和它的参数——错误文案的格式（中文 最多两句、结尾不加句号）留给字典管。
  */
 export interface VideoFormIssue {
   readonly code:
@@ -285,17 +233,9 @@ export interface VideoFormValues {
   readonly media: VideoMediaInput
 }
 
-/**
- * 校验整个表单。
- *
- * 顺序照着服务端自己的检查顺序（model → duration → resolution → prompt → ratio），
- * 因为报告一条服务端根本不会提的规则，比不报告更糟。
- *
- * **提示词为空是唯一挡住提交的理由**；其余都是本地就拦下的、必然被拒的组合
- * （参考媒体给了 Hailuo、条数超限），拦下来只为省一次计费请求。
- *
- * @param values - 表单值。
- * @returns 问题列表；空数组表示可以提交。
+/** 校验整个表单。 顺序照着服务端自己的检查顺序（model → duration → resolution → prompt → ratio），
+ * 因为报告一条服务端根本不会提的规则，比不报告更糟。 **提示词为空是唯一挡住提交的理由**；其余都是本地就拦下的、必然被拒的组合 （参考媒体给了
+ * Hailuo、条数超限），拦下来只为省一次计费请求。
  */
 export function validateVideoForm(values: VideoFormValues): readonly VideoFormIssue[] {
   const issues: VideoFormIssue[] = []
@@ -337,41 +277,16 @@ export function validateVideoForm(values: VideoFormValues): readonly VideoFormIs
   return issues
 }
 
-/**
- * 表单是否满足**提交**的最低条件。
- *
- * 比 {@link validateVideoForm} 宽：那个列表里除了提示词以外的问题都会在提交时被
- * 服务端拒绝，而这里只回答「按钮能不能亮」。真正挡住生成的是提示词——那一条
- * 是任务书里点名的：**缺提示词时不能提交**。
- *
- * @param values - 表单值。
- * @returns 能否提交。
+/** 表单是否满足**提交**的最低条件。 比 {@link validateVideoForm} 宽：那个列表里除了提示词以外的问题都会在提交时被
+ * 服务端拒绝，而这里只回答「按钮能不能亮」。真正挡住生成的是提示词——那一条 是任务书里点名的：**缺提示词时不能提交**。
  */
 export function canSubmitVideoForm(values: VideoFormValues): boolean {
   return values.prompt.trim() !== ''
 }
 
-/**
- * 把表单拼成一句**给模型看**的话，填进输入框。
- *
- * ## 为什么是这个形状
- *
- * 工具是模型自主调用的，所以这段文字要同时做到三件事：点名工具、把参数写成模型
- * 抄得下来的形态、说清「只发一次」。用等号写字段是刻意的——模型最容易照抄的就是
- * 这种形如签名的行。
- *
- * 比例**只在真的会发出去时才写**：纯文本 + Hailuo 的最终比例是 undefined（宿主
- * 不发这个字段，服务端用自己的默认），这时候替用户编一个 16:9 就是在描述一次
- * 不会发生的请求。
- *
- * ## 「只发一次」为什么必须写进去
- *
- * 提交是**计费**且**终态**的：重发不是续传，是再买一次生成。宿主自己的守卫也只
- * 在同一 session 同一 turn 内生效（`videoSubmissionKey`），换个 turn 就拦不住了。
- * 把这句话交给模型，是这道防线上客户端能出力的那一半。
- *
- * @param values - 表单值（应已通过 {@link resolveVideoRatioChoice} 归一化）。
- * @returns 填进输入框的整段文本。
+/** 把表单拼成一句**给模型看**的话，填进输入框。 提交是**计费**且**终态**的：重发不是续传，是再买一次生成。宿主自己的守卫也只 在同一 session 同一 turn
+ * 内生效（`videoSubmissionKey`），换个 turn 就拦不住了。 比例**只在真的会发出去时才写**：纯文本 + Hailuo 的最终比例是 undefined（宿主
+ * 不发这个字段，服务端用自己的默认），这时候替用户编一个 16:9 就是在描述一次 不会发生的请求。
  */
 export function buildVideoDraftText(values: VideoFormValues): string {
   const { hasKeyframes, hasReferences } = mediaPresence(values.media)
@@ -417,11 +332,7 @@ export function buildVideoDraftText(values: VideoFormValues): string {
   return lines.join('\n')
 }
 
-/**
- * 设置页「默认参数」里存的东西。
- *
- * 与 {@link VideoFormValues} 分开：这是**跨会话**的偏好，没有提示词，也没有媒体
- * 路径（那些是一次生成的事）。
+/** 设置页「默认参数」里存的东西。 与 {@link VideoFormValues} 分开：这是**跨会话**的偏好，没有提示词，也没有媒体 路径（那些是一次生成的事）。
  */
 export interface VideoDefaults {
   readonly model: MinimaxVideoModel
@@ -430,15 +341,8 @@ export interface VideoDefaults {
   readonly watermark: boolean
 }
 
-/**
- * 归一化一份默认参数。
- *
- * 存在的理由是**模型换了而时长没跟着换**：用户把默认模型从 H3 改成 Hailuo，原来
- * 的 8 秒就不合法了。这里当场把它换成新模型的默认值，而不是把非法值一路带到表单
- * 里，再让用户在弹窗里看到一条自己没设过的错误。
- *
- * @param value - 任意解析出来的对象。
- * @returns 一份自洽的默认参数。
+/** 归一化一份默认参数。 存在的理由是**模型换了而时长没跟着换**：用户把默认模型从 H3 改成 Hailuo，原来 的 8
+ * 秒就不合法了。这里当场把它换成新模型的默认值，而不是把非法值一路带到表单 里，再让用户在弹窗里看到一条自己没设过的错误。
  */
 export function normalizeVideoDefaults(value: unknown): VideoDefaults {
   const record = typeof value === 'object' && value !== null && !Array.isArray(value)

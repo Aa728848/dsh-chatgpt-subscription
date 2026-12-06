@@ -11,18 +11,10 @@ import {
   violationText,
 } from '../../src/host/runtime/guards/subagent-route-audit.ts'
 
-/**
- * The shapes below are the real durable ones: a parent records one
- * `subagent/catalog` event per continuable child, and the child records one
- * `subagent/descriptor` whose `agentProvider`/`agentModel` are its resolved
- * route. The `kimi-code/k3` parent and `claude`-only allowlist reproduce
- * the live fork escape this audit exists to surface.
- */
 
 const SONNET: AuditedRoute = { provider: 'claude', model: 'claude-sonnet-4-6' }
 const ALLOWED: AuditedRoute[] = [SONNET, { provider: 'command-code', model: 'deepseek/deepseek-v4.1-flash' }]
 
-/** A session whose log and header are plain fixtures. */
 function session(
   id: string,
   events: unknown[],
@@ -37,7 +29,6 @@ function session(
   } as AuditedSession
 }
 
-/** A real-Session-shaped double: no public events field, only snapshotEvents(). */
 function snapshotSession(
   id: string,
   events: unknown[],
@@ -50,7 +41,6 @@ function snapshotSession(
   } as AuditedSession
 }
 
-/** Registry double backed by an id map, with the listing the audit sweeps. */
 function registry(entries: AuditedSession[]): AuditedSessions & { list(): AuditedSession[] } {
   const byId = new Map(entries.map(entry => [String(entry.id), entry]))
   return {
@@ -74,8 +64,8 @@ describe('subagent route audit', () => {
   })
 
   it('reads policy, catalog, and descriptors from real Session snapshots', () => {
-    // The published Session prototype has snapshotEvents(), not an events field.
-    // Keep these doubles snapshot-only so the old implementation goes empty.
+    // The published Session prototype exposes `snapshotEvents()`, not an events field;
+    // the doubles must match that surface.
     const parent = snapshotSession('p', [policyEvent, catalogEvent('c1')])
     const child = snapshotSession('c1', [descriptorEvent({
       provider: 'spawn', agentProvider: 'codex-chatgpt', agentModel: 'gpt-6-astra', label: 'routed',
@@ -120,7 +110,6 @@ describe('subagent route audit', () => {
       .toEqual({ provider: 'a', model: 'b', sameAsParent: false })
     expect(effectiveRouteOf({ childId: 'c', parentId: 'p' }, sessions))
       .toEqual({ provider: 'kimi-code', model: 'k3', sameAsParent: true })
-    // A child on the parent's own route reports equality, even when it declared it.
     expect(effectiveRouteOf({ childId: 'c', parentId: 'p', childProvider: 'kimi-code', childModel: 'k3' }, sessions))
       .toEqual({ provider: 'kimi-code', model: 'k3', sameAsParent: true })
     // An unresolvable parent yields an unresolved route rather than a guess,
@@ -172,7 +161,6 @@ describe('subagent route audit', () => {
     expect(auditChildRoutes(parent, sessions, [])).toEqual([])
     expect(auditChildRoutes(parent, sessions, [], { enforceEmptyAllowlist: true }).map(v => v.finding.childId))
       .toEqual(['c1'])
-    // A header-less parent leaves the route unknown: advisory means no accusation.
     const bare = session('p', [catalogEvent('c1')])
     expect(auditChildRoutes(bare, registry([bare, child]), ALLOWED)).toEqual([])
     expect(violationText({

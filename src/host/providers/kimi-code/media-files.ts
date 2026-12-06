@@ -1,6 +1,5 @@
 /**
  * Kimi Code hosted-file (media upload) client.
- * @module dsh-chatgpt-subscription/kimi-media-files
  */
 
 import { createHash } from 'node:crypto'
@@ -87,16 +86,13 @@ export interface KimiMediaUploadRequest {
   /** Coding API base, with or without a trailing slash and with or without `/v1`. */
   readonly baseUrl: string
   /**
-   * Opaque, stable identifier of the ACCOUNT the bytes are uploaded under.
-   *
-   * It scopes the cache: an id minted for one account is never handed to
-   * another, because nothing here proves the gateway shares ids across accounts.
-   * It must identify the account (a user id, an account slot index) and must
-   * NEVER be the access token — {@link KimiMediaFilesUploader.upload} refuses
-   * that, so a token cannot end up inside a cache key by accident.
+   * Opaque, stable identifier of the ACCOUNT the bytes are uploaded under. It scopes the cache: an id
+   * minted for one account is never handed to another, because nothing here proves the gateway shares
+   * ids across accounts. It must identify the account (a user id, an account slot index) and must NEVER
+   * be the access token — {@link KimiMediaFilesUploader.upload} refuses that, so a token cannot end up
+   * inside a cache key by accident.
    */
   readonly accountScope: string
-  /** Complete file bytes. */
   readonly data: Uint8Array
   /** Media type, such as `image/png` or `video/mp4`. */
   readonly mediaType: string
@@ -131,19 +127,11 @@ interface ResolvedUpload {
   readonly key: string
 }
 
-// ---------------------------------------------------------------------------
-// URL
-// ---------------------------------------------------------------------------
 
 /**
- * The upload URL for one coding base.
- *
- * The base this line resolves normally carries neither a version nor a trailing
- * slash (`https://api.kimi.com/coding`), so the measured route is built by
- * appending `/v1/files` and the answer is `.../coding/v1/files`. A caller that
- * passes a base which ALREADY ends in `/v1` — the official client's own
- * KIMI_CODE_BASE_URL shape — gets the prefix removed once rather than doubled:
- * `.../coding/v1/v1/files` is a 404 that reads like a missing route.
+ * The upload URL for one coding base. The base this line resolves normally carries neither a version
+ * nor a trailing slash (`https://api.kimi.com/coding`), so the measured route is built by appending
+ * `/v1/files` and the answer is `.../coding/v1/files`.
  */
 export function filesUploadUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '')
@@ -158,9 +146,6 @@ export function filesUploadUrl(baseUrl: string): string {
   return base + FILES_UPLOAD_PATH
 }
 
-// ---------------------------------------------------------------------------
-// Media type
-// ---------------------------------------------------------------------------
 
 /** The upload purpose one media type maps to, or undefined when unsupported. */
 export function mediaKindFor(mediaType: string): KimiMediaKind | undefined {
@@ -189,13 +174,10 @@ const MEDIA_TYPE_FILENAMES: Record<string, string> = {
 }
 
 /**
- * The name the file part carries.
- *
- * A caller-supplied name is reduced to its leaf and stripped of control
- * characters: the part name is metadata, never a path, so a Windows-style
- * source name must not travel with its directories. Nothing depends on the
- * extension, but a reviewer looking at a captured request benefits from a real
- * one, and some gateways sniff it.
+ * The name the file part carries. A caller-supplied name is reduced to its leaf and stripped of
+ * control characters: the part name is metadata, never a path, so a Windows-style source name must not
+ * travel with its directories. Nothing depends on the extension, but a reviewer looking at a captured
+ * request benefits from a real one, and some gateways sniff it.
  */
 function filenameFor(kind: KimiMediaKind, mediaType: string, provided?: string): string {
   const fallback = MEDIA_TYPE_FILENAMES[mediaType.trim().toLowerCase()]
@@ -206,18 +188,10 @@ function filenameFor(kind: KimiMediaKind, mediaType: string, provided?: string):
   return safe === '' ? fallback : safe
 }
 
-// ---------------------------------------------------------------------------
-// Redaction
-// ---------------------------------------------------------------------------
 
 /**
- * Remove anything token-shaped from a string that may reach a log or an error.
- *
- * The token this upload used is removed by exact match first — a body echoing
- * the request, a proxy page quoting the Authorization header, or a service that
- * reflects the credential all end up here — then the generic shapes (bearer
- * values, JWTs, e-mail addresses) are blanked. The result is whitespace-flattened
- * and bounded so one refusal cannot become a wall of text.
+ * Remove anything token-shaped from a string that may reach a log or an error. The result is
+ * whitespace-flattened and bounded so one refusal cannot become a wall of text.
  */
 function redact(text: string, token: string, limit = 240): string {
   let out = text
@@ -267,9 +241,6 @@ function bodyDigest(raw: string, token: string): string {
   return redact(text, token)
 }
 
-// ---------------------------------------------------------------------------
-// Response id
-// ---------------------------------------------------------------------------
 
 /** Keys the id was measured to hide behind, besides a top-level one. */
 const NESTED_ID_KEYS = ['data', 'file', 'result'] as const
@@ -316,9 +287,6 @@ export function fileReference(id: string): string {
   return FILE_REF_SCHEME + id
 }
 
-// ---------------------------------------------------------------------------
-// Cache key
-// ---------------------------------------------------------------------------
 
 /** Hex SHA-256 of the bytes; the content half of the key. */
 function contentSha256(data: Uint8Array): string {
@@ -326,23 +294,10 @@ function contentSha256(data: Uint8Array): string {
 }
 
 /**
- * The cache key for one upload.
- *
- * Five things, and each of them is load-bearing:
- *
- * - ACCOUNT SCOPE, because an id minted for one account is never assumed to be
- *   readable by another (see {@link KimiMediaUploadRequest.accountScope});
- * - BASE URL (normalized through {@link filesUploadUrl}, so a trailing slash
- *   cannot split one endpoint into two slots), because two regions or two
- *   deployments are two distinct file stores;
- * - MEDIA KIND and MEDIA TYPE, because the same bytes uploaded as an image and
- *   as a video are two different resources as far as the purpose is concerned;
- * - CONTENT SHA-256, so identical bytes reuse one upload and any change at all
- *   misses the cache.
- *
- * The access token is NOT part of it: a key is written to memory only, but a
- * token in a key is a token in the next dump, and the account is already
- * identified by its scope. `|` cannot appear in a scope because the scope is
+ * The cache key for one upload. Five things, and each of them is load-bearing: CONTENT SHA-256, so
+ * identical bytes reuse one upload and any change at all misses the cache. The access token is NOT
+ * part of it: a key is written to memory only, but a token in a key is a token in the next dump, and
+ * the account is already identified by its scope. `|` cannot appear in a scope because the scope is
  * sanitized here.
  */
 export function mediaFileCacheKey(input: {
@@ -363,9 +318,6 @@ export function mediaFileCacheKey(input: {
   ].join('|')
 }
 
-// ---------------------------------------------------------------------------
-// Uploader
-// ---------------------------------------------------------------------------
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -391,19 +343,11 @@ function abortError(signal?: AbortSignal): Error {
 }
 
 /**
- * Uploads one media file per distinct key, caching and single-flighting them.
- *
- * Two behaviours are deliberate and easy to get wrong:
- *
- * 1. SINGLE FLIGHT. Concurrent callers with the same key share one request.
- *    A caller that aborts stops waiting immediately and gets an AbortError, but
- *    the shared request is only cancelled once NO caller is still waiting — so
- *    one cancelled turn does not fail another turn that wants the same clip.
- * 2. NO TTL. A successful reference is cached until it is evicted by the LRU
- *    ceiling. Inventing an expiry would either expire a live id (a failed turn)
- *    or outlive it silently; nothing here measured a lifetime, so nothing here
- *    pretends to know one. A reference the service later rejects is dropped with
- *    {@link forget} by whoever sees that rejection.
+ * Uploads one media file per distinct key, caching and single-flighting them. Two behaviours are
+ * deliberate and easy to get wrong: SINGLE FLIGHT. Concurrent callers with the same key share one
+ * request. A caller that aborts stops waiting immediately and gets an AbortError, but the shared
+ * request is only cancelled once NO caller is still waiting — so one cancelled turn does not fail
+ * another turn that wants the same clip.
  */
 export class KimiMediaFilesUploader {
   private readonly fetchFn: typeof fetch

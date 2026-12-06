@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The Ollama tab counts what each key has spent.
- *
- * These pin the distinction the card depends on: Ollama reports token counts per
- * response but publishes no account quota anywhere, so the card may show what has
- * been consumed and must not imply a remaining balance it cannot know.
- */
 import { describe, expect, it } from 'vitest'
 import { startChat, type OllamaStreamEvent } from '../../../src/host/providers/ollama/client.ts'
 import { formatTokens } from '../../../src/client/providers/ollama/OllamaSection.tsx'

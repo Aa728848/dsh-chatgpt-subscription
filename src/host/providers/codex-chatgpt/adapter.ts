@@ -63,23 +63,17 @@ export class CodexChatGptAdapter extends LlmAdapter {
     return resolveCodexModel(model, this.preferences, await this.catalog(signal))
   }
 
-  /**
-   * The live listing, or undefined when this line has no way to fetch one.
-   *
-   * Never throws: a listing failure must not become a failed picker or a
-   * rejected model resolution. `loadCodexCatalog` already answers with the
-   * shipped table on failure, so the catch here only covers a throwing loader.
-   */
+  /** The live listing, or undefined when this line has no way to fetch one. Never throws: a
+   * listing failure must not become a failed picker or a rejected model resolution.
+   * `loadCodexCatalog` already answers with the shipped table on failure, so the catch here only
+   * covers a throwing loader. */
   private async catalog(signal?: AbortSignal): Promise<readonly CodexCatalogEntry[] | undefined> {
     if (this.loadCatalog === undefined) return undefined
     return this.loadCatalog({ signal }).catch(() => undefined)
   }
 
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
-    // ONE listing for this call, bound to it. The model the picker shows and
-    // the protocol the request speaks have to come from the same listing: a
-    // fallback model resolved against a listing the request never saw is a
-    // request whose shape was decided by a catalog that is no longer current.
+    // ONE listing for this call, bound to it.
     const catalog = await this.catalog(signal)
     return {
       model: resolveCodexModel(model, this.preferences, catalog),

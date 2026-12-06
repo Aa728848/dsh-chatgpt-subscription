@@ -1,15 +1,7 @@
 /**
- * The Ark plans' model table.
- *
- * The plans publish no usable listing: Coding's /models answers Ark's general
- * catalog (not the plan's models) and Agent's answers 404 (magpie
- * internal/provider/presets.go, `volcengine` preset). So the table below is the
- * source of truth and it is never filtered against a live listing.
- *
- * Model ids and image support: volcengine docs/82379/1925114 (Coding Plan) and
- * /2366394 (Agent Plan), transcribed from magpie's arkPlanModels / arkPlanImages.
- * Context windows and output caps are NOT published by the plans; the values are
- * conservative local budgets (and overridable per model in the settings card).
+ * The plans publish no usable listing: Coding's /models is Ark's general catalog and
+ * Agent's 404s, so this table is the source of truth, never filtered. Ids/image support
+ * follow magpie; windows and caps are conservative local budgets, overridable per model.
  */
 import type { ArkModelOption, ArkReasoningEffort } from '../../../shared/volcengine-ark-contracts.ts'
 import { ARK_REASONING_EFFORTS } from '../../../shared/volcengine-ark-contracts.ts'
@@ -87,9 +79,7 @@ export function catalogModelOptions(settings: { enabledModelIds?: readonly strin
   }))
 }
 
-/* ------------------------------------------------------------------ */
 /* Catalog snapshot: written and read by the pair below, never by hand. */
-/* ------------------------------------------------------------------ */
 
 export const ARK_CATALOG_SNAPSHOT_VERSION = 1
 
@@ -123,7 +113,6 @@ export function snapshotFromCatalog(capturedAt: number, acknowledgedIds: readonl
   }
 }
 
-/** The writer half of the codec. */
 export function serializeArkCatalogSnapshot(snapshot: ArkCatalogSnapshot): string {
   return JSON.stringify({
     version: ARK_CATALOG_SNAPSHOT_VERSION,
@@ -165,7 +154,7 @@ export function parseArkCatalogSnapshot(text: unknown): ArkCatalogSnapshot | nul
   return { version: ARK_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, acknowledgedIds, models }
 }
 
-/** A snapshot may describe a model the bundled table has since dropped; it never adds one. */
+/** A snapshot may describe a model absent from the bundled table; it never adds one. */
 export function catalogFromSnapshot(snapshot: ArkCatalogSnapshot | null): ArkModelEntry[] | null {
   if (snapshot === null) return null
   const known = new Map(ARK_MODEL_CATALOG.map(item => [item.id, item]))

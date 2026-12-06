@@ -36,7 +36,6 @@ export function opendesignPoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'opendesign-pool.json')
 }
 
-/** The credential name a deployment can export instead of pasting a key. */
 export const OPENDESIGN_API_KEY_ENV = 'OPENDESIGN_API_KEY'
 
 /** The launching environment's key, projected as the primary account on read. */
@@ -103,11 +102,9 @@ export interface OpenDesignAccountPoolOptions {
 }
 
 /**
- * OpenDesign's account pool.
- *
- * One credential kind only: a static API key. None of the kernel's refresh
- * hooks apply, so they are simply not wired — a key has no expiry to refresh
- * against, and a rejected key is replaced, not refreshed.
+ * OpenDesign's account pool. One credential kind only: a static API key. None of the kernel's
+ * refresh hooks apply, so they are simply not wired — a key has no expiry to refresh against,
+ * and a rejected key is replaced, not refreshed.
  */
 export class OpenDesignAccountPool extends AccountPoolCore<
   OpenDesignCredentials,
@@ -187,10 +184,8 @@ export class OpenDesignAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Pick the key for the next request, skipping accounts already tried.
-   *
-   * The credential carries its own base-URL override, so the account and the key
-   * are returned together.
+   * Pick the key for the next request, skipping accounts already tried. The credential carries
+   * its own base-URL override, so the account and the key are returned together.
    */
   async getEffectiveCredential(
     excludeIds?: ReadonlySet<string>,

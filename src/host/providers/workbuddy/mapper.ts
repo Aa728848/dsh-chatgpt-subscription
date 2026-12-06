@@ -1,23 +1,8 @@
 /**
- * Wire mapping for the WorkBuddy / CodeBuddy subscription chat endpoint.
- *
- * The endpoint is OpenAI Chat Completions shaped, but with three measured
- * deviations from the OpenAI default that this module exists to absorb:
- *
- * 1. **Stream only.** `stream: false` answers 400 `code 11101`. The request
- *    builder therefore always sends `stream: true`, and there is no
- *    non-streaming code path to keep in sync.
- * 2. **A leading system message is mandatory on the international backend.**
- *    A request whose first message is a user turn answers 400 `code 11128`
- *    ("first message is not system prompt"). {@link buildChatRequest} injects
- *    one when the caller supplied none, so a hand-built one-shot request cannot
- *    trip this. Note that the same code is also the gateway's channel-verification
- *    refusal (`msg: "conversation id missing"`), which the conversation header
- *    group this route sends is what satisfies — see `conversationHeaders` in
- *    `client.ts`. A history that is already correct can still answer 11128 for
- *    that second reason, so the code alone does not implicate the messages.
- * 3. **Reasoning rides `delta.reasoning_content`,** not OpenAI's
- *    `reasoning_summary`, and is emitted as its own DSH reasoning block.
+ * Wire mapping for the WorkBuddy / CodeBuddy subscription chat endpoint. The endpoint is OpenAI Chat
+ * Completions shaped, but with three measured deviations from the OpenAI default that this module
+ * exists to absorb: **Stream only.** `stream: false` answers 400 `code 11101`. The request builder
+ * therefore always sends `stream: true`, and there is no non-streaming code path to keep in sync.
  */
 
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
@@ -80,19 +65,11 @@ function stripNulls(text: string): string {
 }
 
 /**
- * Exact third-party coding-agent identity preambles the WorkBuddy gateway WAF
- * blocks with HTTP 400 `code 11128` ("Illegal API invocation from an unapproved
- * channel") when they appear verbatim in outbound `system` or `assistant`
- * messages (or serialized tool-call arguments).
- *
- * Each entry replaces only the confirmed contiguous trigger phrase with a
- * neutral wording so the surrounding instructions keep their meaning:
- * - `You are an AI agent powered by DeepSeek Harness.` (measured on CN
- *   `copilot.tencent.com`: exact line triggers 11128 in system/assistant;
- *   `AI assistant` passes 200 on both CN and INTL).
- * - Claude Code, Codex CLI, OhMyOpenCode, and `x-anthropic-billing-header`
- *   (measured on both CN and INTL gateways: each triggers 11128 verbatim and
- *   passes 200 after the minimal rewrite).
+ * Exact third-party coding-agent identity preambles the WorkBuddy gateway WAF blocks with HTTP 400
+ * `code 11128` ("Illegal API invocation from an unapproved channel") when they appear verbatim in
+ * outbound `system` or `assistant` messages (or serialized tool-call arguments). Each entry replaces
+ * only the confirmed contiguous trigger phrase with a neutral wording so the surrounding instructions
+ * keep their meaning.
  */
 const IDENTITY_FINGERPRINT_REWRITES: readonly (readonly [string, string])[] = [
   [
@@ -142,23 +119,13 @@ export function sanitizeText(text: string): string {
  */
 const IMPLICIT_SYSTEM_PROMPT = 'You are a helpful assistant.'
 
-// ---------------------------------------------------------------------------
-// Durable request images
-// ---------------------------------------------------------------------------
 
 /**
- * The image seam is the SHARED kernel's, not this route's own.
- *
- * The old copy here carried a private 12 MB budget while the shared kernel
- * bounds a request at {@link MAX_REQUEST_IMAGE_BYTES} (1.5 MB), and the adapter
- * answered no `imageRequestTarget` at all — so the harness downscaled for a
- * ceiling this mapper never applied, and the body could still exceed the one
- * the kernel had already paid for. Re-exporting the kernel here keeps the
- * projection, the budget and the target a single number.
- *
- * What stays route-specific is only what the WIRE shape needs ({@link
- * MAX_REQUEST_IMAGE_BYTES} is imported for the doc link and the tests that pin
- * it): the chat and Messages builders both consume the same resolution.
+ * The image seam is the SHARED kernel's, not this route's own. {@link MAX_REQUEST_IMAGE_BYTES} (1.5 MB), and the adapter answered no
+ * `imageRequestTarget` at all — so the harness downscaled for a ceiling this mapper never applied, and the body could still exceed the
+ * one the kernel had already paid for. Re-exporting the kernel here keeps the projection, the budget and the target a single number.
+ * What stays route-specific is only what the WIRE shape needs ({@link MAX_REQUEST_IMAGE_BYTES} is imported for the doc link and the
+ * tests that pin it): the chat and Messages builders both consume the same resolution.
  */
 export {
   MAX_REQUEST_IMAGE_BYTES,
@@ -174,9 +141,6 @@ export {
 }
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages }
 
-// ---------------------------------------------------------------------------
-// Message projection
-// ---------------------------------------------------------------------------
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -268,9 +232,6 @@ function leadingSystemText(options: GenerateOptions): string | undefined {
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
 
-// ---------------------------------------------------------------------------
-// OpenAI Chat Completions request
-// ---------------------------------------------------------------------------
 
 type OpenAIMessage = Record<string, unknown>
 
@@ -318,9 +279,6 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
   return { content: textParts.join(''), toolCalls }
 }
 
-// ---------------------------------------------------------------------------
-// History repair
-// ---------------------------------------------------------------------------
 
 /** Whether one wire message is an assistant turn. */
 function isAssistantTurn(message: OpenAIMessage): boolean {
@@ -358,15 +316,10 @@ function appendAssistantText(base: string, extra: string): string {
 }
 
 /**
- * Fold adjacent assistant turns that each carry tool calls into one turn.
- *
- * A parallel batch the harness serialized as two assistant messages is one
- * batch to the upstream, and only one assistant turn may declare it: a gateway
- * that sees the batch split rejects every later turn of that conversation. Text
- * is concatenated and the calls are appended in order, ids untouched. A tool
- * result between two assistant turns is what proves they are separate turns,
- * so only the immediately adjacent run is merged — the following tool results
- * keep their own order.
+ * Fold adjacent assistant turns that each carry tool calls into one turn. A parallel batch the harness
+ * serialized as two assistant messages is one batch to the upstream, and only one assistant turn may
+ * declare it: a gateway that sees the batch split rejects every later turn of that conversation. Text
+ * is concatenated and the calls are appended in order, ids untouched.
  */
 function mergeSplitToolCallBatches(messages: readonly OpenAIMessage[]): OpenAIMessage[] {
   const repaired: OpenAIMessage[] = []
@@ -396,17 +349,10 @@ function mergeSplitToolCallBatches(messages: readonly OpenAIMessage[]): OpenAIMe
 }
 
 /**
- * The text an assistant tool call is answered with when its result never came.
- *
- * This text is invented on purpose, exactly as the sibling gateway invents it:
- * an interrupted run leaves the call declared with no `role: "tool"` reply, and
- * the upstream rejects the whole turn rather than the missing result. Sending a
- * sentence the model can read beats both alternatives — dropping the call
- * silently rewrites history the model already saw (and leaves the *next*
- * assistant turn referring to a call that is no longer there), while dropping
- * the turn throws away the rest of the conversation's context. The wording is
- * deliberately unlike a real tool output: it is short, says it failed, and
- * carries no content that could be mistaken for a result.
+ * The text an assistant tool call is answered with when its result never came. This text is invented
+ * on purpose, exactly as the sibling gateway invents it: an interrupted run leaves the call declared
+ * with no `role: "tool"` reply, and the upstream rejects the whole turn rather than the missing
+ * result.
  */
 const NO_TOOL_RESULT_TEXT = '[no result: the tool call did not complete]'
 
@@ -508,24 +454,20 @@ export function buildChatRequest(
   }
 
   const effort = options.reasoningEffort === undefined ? undefined : String(options.reasoningEffort)
-  // Two repairs run between the projection and the body, in this order: a batch
-  // that was split is folded back into one assistant turn, then every call that
-  // turn declares is guaranteed an answer. Nothing else is invented: an empty
-  // `reasoning_content` backfill was measured against both deployments on
-  // 2026-10-18 and neither requires it, so the field is not sent
-  // (`scripts/probe-workbuddy-assumptions.probe.ts`).
+  // Two repairs run between the projection and the body, in this order: a batch that was split is folded
+  // back into one assistant turn, then every call that turn declares is guaranteed an answer. Nothing
+  // else is invented: an empty `reasoning_content` backfill is not required by either deployment, so
+  // the field is not sent.
   const repairedMessages = fillMissingToolResults(mergeSplitToolCallBatches(messages))
   const body: Record<string, unknown> = {
     model: options.model,
     messages: repairedMessages,
     stream: true,
     stream_options: { include_usage: true },
-    // The desktop client asks the gateway to hold the conversation's prompt
-    // cache for the long window on every chat it sends; without the field the
-    // gateway falls back to its own default and a long agent session re-sends
-    // its prefix uncached on each step. The value is part of the verified
-    // desktop request form rather than a preference, which is why it is a
-    // constant here and not a setting.
+    // The desktop client asks the gateway to hold the conversation's prompt cache for the long window on
+    // every chat it sends; without the field the gateway falls back to its own default and a long agent
+    // session re-sends its prefix uncached on each step. The value is part of the verified desktop request
+    // form rather than a preference, which is why it is a constant here and not a setting.
     cache_retention: LONG_CACHE_RETENTION,
     max_tokens: clampMinimumOutput(options.model, options.maxTokens ?? maxOutputTokensFor(options.model)),
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
@@ -544,9 +486,6 @@ export function buildChatRequest(
   return body
 }
 
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
 
 interface PendingToolCall {
   blockIndex: number
@@ -605,14 +544,9 @@ export function createStreamState(): WorkBuddyStreamState {
 }
 
 /**
- * Smallest output request the GPT-family upstreams accept.
- *
- * Measured upstream behaviour (also pinned by workbuddy2api-hub as #364/#252):
- * a `gpt-*` model rejects `max_tokens` below 16 with 400
+ * Smallest output request the GPT-family upstreams accept: a `gpt-*` model rejects `max_tokens`
+ * below 16 with 400
  * `integer_below_min_value`, while every other family accepts a small value.
- * This route only ever asks for a small cap on purpose — the connection probe and
- * an output-limit probe both do — so the floor is applied here rather than left
- * for each caller to remember.
  */
 const MINIMUM_GPT_MAX_TOKENS = 16
 
@@ -838,12 +772,11 @@ function applyToolDelta(entry: Record<string, unknown>, state: WorkBuddyStreamSt
 
   let call = state.toolCalls.get(wireIndex)
   const incomingId = asString(entry.id)
-  // A gateway that omits `index` (or repeats `0`) while streaming a second
-  // parallel call would otherwise fold two calls into one block: the later id
-  // and name would overwrite the earlier ones and both argument fragments would
-  // concatenate into `{...}{...}`, which is not JSON. A different non-empty id
-  // behind an already settled id IS a new call, so the superseded one is closed
-  // here and the new one opens its own block.
+  // A gateway that omits `index` (or repeats `0`) while streaming a second parallel call would otherwise
+  // fold two calls into one block: the later id and name would overwrite the earlier ones and both
+  // argument fragments would concatenate into `{...}{...}`, which is not JSON. A different non-empty id
+  // behind an already settled id IS a new call, so the superseded one is closed here and the new one
+  // opens its own block.
   if (call !== undefined && incomingId !== undefined && call.id !== `call_${wireIndex}` && incomingId !== call.id) {
     const closedBlock: OutboundContentBlock = {
       type: 'tool-call',
@@ -943,18 +876,13 @@ export function assertStreamComplete(state: WorkBuddyStreamState): void {
 }
 
 
-// ---------------------------------------------------------------------------
-// 11128: moving a refused system prompt into the user's words
-// ---------------------------------------------------------------------------
 
 /**
- * The neutral system prompt left in the leading position after a move.
- *
- * Both builds require a system message to be FIRST (a history that opens with a
- * user turn answers 11128 "first message is not system prompt"), so the move
- * cannot simply delete the leading turn. Measured wording: the sibling
- * implementation sends exactly this line, and it changes nothing a user would
- * notice while satisfying the shape check.
+ * The neutral system prompt left in the leading position after a move. Both builds require a system
+ * message to be FIRST (a history that opens with a user turn answers 11128 "first message is not
+ * system prompt"), so the move cannot simply delete the leading turn. Measured wording: the sibling
+ * implementation sends exactly this line, and it changes nothing a user would notice while satisfying
+ * the shape check.
  */
 const RELOCATION_DEFAULT_SYSTEM = IMPLICIT_SYSTEM_PROMPT
 
@@ -963,14 +891,10 @@ const INSTRUCTIONS_OPEN = '<instructions>\n'
 const INSTRUCTIONS_CLOSE = '\n</instructions>'
 
 /**
- * The two wordings of the gateway's channel refusal.
- *
- * ONLY this 11128 is repairable by moving the system prompt. The code is
- * overloaded upstream: `msg: "conversation id missing"` is the answer to a
- * request missing the conversation header group (fix belongs in `client.ts`),
- * and the system-first wording is the history check. Neither may trigger a
- * message move — moving for them would spend the one retry on a request the move
- * cannot fix.
+ * The two wordings of the gateway's channel refusal. ONLY this 11128 is repairable by moving the
+ * system prompt. The code is overloaded upstream: `msg: "conversation id missing"` is the answer to a
+ * request missing the conversation header group (fix belongs in `client.ts`), and the system-first
+ * wording is the history check.
  */
 const CHANNEL_REFUSAL_RE = /unapproved channel|illegal api invocation/i
 
@@ -1024,18 +948,10 @@ export function chatSystemKey(body: unknown): string {
 }
 
 /**
- * Move a chat's system prompt into the first user turn, in INSTRUCTIONS tags,
- * and leave the neutral default in the leading system position.
- *
- * A system message LATER in the history becomes a user message where it stands:
- * the gateway refuses those too, and the position is meaningful to the model, so
- * it is rewritten rather than lifted out and merged. String content is prefixed
- * with the tagged text and a blank line; block content gets one extra leading
- * text part, which is what keeps images and tool parts exactly where they were.
- *
- * Returns the new body as JSON, or NULL when there is nothing to move — a caller
- * that gets null must not retry, because the second request would be the first
- * one again.
+ * Move a chat's system prompt into the first user turn, in INSTRUCTIONS tags, and leave the neutral
+ * default in the leading system position. A system message LATER in the history becomes a user message
+ * where it stands: the gateway refuses those too, and the position is meaningful to the model, so it
+ * is rewritten rather than lifted out and merged.
  */
 export function relocateSystemToInstructions(body: unknown): string | null {
   const chat = chatBodyOf(body)
@@ -1081,17 +997,10 @@ export function relocateSystemToInstructions(body: unknown): string | null {
 }
 
 /**
- * The id one USER SEND is known by, for the request-id header family.
- *
- * Derived from the harness history rather than from a clock or a counter: every
- * tool step of one send appends to the history AFTER the user's own last
- * message, so the same key is computed for all of them, and the user's next
- * message is what changes it. Tool-result turns are skipped because they are the
- * harness answering the model, not the user speaking — including them would give
- * each tool step its own id, which is the behaviour this exists to prevent.
- *
- * Empty when there is no user turn to name, which the caller reads as "make a
- * fresh id for this request" (config probes, compactions, and one-shot calls).
+ * The id one USER SEND is known by, for the request-id header family. Derived from the harness history
+ * rather than from a clock or a counter: every tool step of one send appends to the history AFTER the
+ * user's own last message, so the same key is computed for all of them, and the user's next message is
+ * what changes it.
  */
 export function userTurnKey(options: GenerateOptions): string {
   for (let index = options.messages.length - 1; index >= 0; index -= 1) {
@@ -1106,9 +1015,6 @@ export function userTurnKey(options: GenerateOptions): string {
   return ''
 }
 
-// ---------------------------------------------------------------------------
-// Anthropic Messages request (domestic Claude models)
-// ---------------------------------------------------------------------------
 
 /**
  * `anthropic-version` the Messages surface requires.
@@ -1120,13 +1026,10 @@ export function userTurnKey(options: GenerateOptions): string {
 export const ANTHROPIC_VERSION = '2023-06-01'
 
 /**
- * Thinking control the Messages surface takes.
- *
- * Not the chat endpoint's `reasoning_effort`: Messages asks for thinking
- * (`thinking.type: 'adaptive'`) and expresses the LEVEL in
- * `output_config.effort`. Sending the chat spelling here is what made an
- * effort pick do nothing, and 'max' is a legal level of this ladder, so it is
- * carried verbatim rather than filtered through the chat ladder.
+ * Thinking control the Messages surface takes. Not the chat endpoint's `reasoning_effort`: Messages
+ * asks for thinking (`thinking.type: 'adaptive'`) and expresses the LEVEL in `output_config.effort`.
+ * Sending the chat spelling here is what made an effort pick do nothing, and 'max' is a legal level of
+ * this ladder, so it is carried verbatim rather than filtered through the chat ladder.
  */
 export const MESSAGES_THINKING_FIELD = 'thinking'
 export const MESSAGES_EFFORT_FIELD = 'output_config'
@@ -1145,13 +1048,11 @@ export interface MessagesRequestOptions {
 type AnthropicBlock = Record<string, unknown>
 
 /**
- * Whether a history reasoning block may be replayed.
- *
- * A signed thinking block is the one Messages accepts back, so it is replayed
- * with its signature intact. An unsigned one is dropped: the surface refuses a
- * thinking block it cannot verify (11159), and a block with no signature cannot
- * be verified by anyone. This is the rule the reference implementation applies
- * to a forwarded body, expressed against the blocks the harness keeps.
+ * Whether a history reasoning block may be replayed. A signed thinking block is the one Messages
+ * accepts back, so it is replayed with its signature intact. An unsigned one is dropped: the surface
+ * refuses a thinking block it cannot verify (11159), and a block with no signature cannot be verified
+ * by anyone. This is the rule the reference implementation applies to a forwarded body, expressed
+ * against the blocks the harness keeps.
  */
 function isReplayableThinking(block: Record<string, unknown>): boolean {
   return block.type === 'reasoning' && asString(block.signature) !== undefined
@@ -1266,15 +1167,9 @@ function mergeAnthropicMessages(entries: Array<{ role: 'user' | 'assistant'; con
 }
 
 /**
- * Build one `/v1/messages` body.
- *
- * `stream: true` is mandatory: the adapter reads every response as SSE, and a
- * non-streaming answer is one JSON document with no `data:` lines, no
- * `message_stop` and no `stop_reason`.
- *
- * The system prompt travels as the top-level `system` string — the surface has
- * a field for it, so the chat endpoint's "the first message must be a system
- * turn" requirement does not exist here and no relocation is ever needed.
+ * Build one `/v1/messages` body. The system prompt travels as the top-level `system` string — the
+ * surface has a field for it, so the chat endpoint's "the first message must be a system turn"
+ * requirement does not exist here and no relocation is ever needed.
  */
 export function buildMessagesRequest(
   options: GenerateOptions,
@@ -1348,9 +1243,6 @@ function leadingSystemTextRaw(options: GenerateOptions): string | undefined {
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
 
-// ---------------------------------------------------------------------------
-// Anthropic Messages streaming
-// ---------------------------------------------------------------------------
 
 interface MessagesTextBlock {
   index: number

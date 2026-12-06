@@ -1,6 +1,3 @@
-/**
- * Upstream HTTP surface of the Claude subscription line.
- */
 
 import { createHash } from 'node:crypto'
 import {
@@ -40,14 +37,10 @@ import { ClaudeCodeVersionResolver, type ClaudeCodeVersionSelection } from '../_
 import { signClaudeCodeRequest } from '../_claude-shared/claude-code-cch.ts'
 import type { ClaudeCredentials } from './token-store.ts'
 
-// ---------------------------------------------------------------------------
-// Small shape helpers
-//
-// Every parse in this file is defensive by construction: the payloads come off
-// the wire and this line supports several harness generations, so a shape that
-// is not what was documented has to degrade to "not stated" rather than throw
-// somewhere the caller cannot see it.
-// ---------------------------------------------------------------------------
+/**
+ * Parsers are defensive by construction: wire payloads and several harness
+ * generations mean an unexpected shape degrades to "not stated", never throws.
+ */
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -64,13 +57,7 @@ function asString(value: unknown): string | undefined {
   return trimmed === '' ? undefined : trimmed
 }
 
-/**
- * A finite number, or undefined.
- *
- * A numeric STRING is accepted because a JSON payload is not the only thing
- * that reaches these parsers — a header value is a string by definition, and
- * `Number('')` is 0, which is why the blank check comes first.
- */
+/** A finite number, or undefined. Numeric strings are accepted for header values. */
 function asNumber(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
   if (typeof value === 'string' && value.trim() !== '') {
@@ -98,22 +85,12 @@ function now(): number {
   return Date.now()
 }
 
-// ---------------------------------------------------------------------------
-// Request headers
-// ---------------------------------------------------------------------------
-
 /** A flat, lower-cased header map, ready for `fetch`. */
 export type ClaudeRequestHeaders = Record<string, string>
 
 /**
- * Which product string a request reports as.
- *
- * `cli` is the Messages-API identity: `claude-cli/<v> (external, cli)`. The
- * subscription usage endpoint is a different surface and the reference reports
- * a different product there — `claude-code/<v>` — so the choice is a parameter
- * rather than a constant. Reporting the wrong one is not fatal on the usage
- * route, but it is also not free: the route is behind the same gateway that
- * enforces the reported-version floor.
+ * `cli` is the Messages-API identity; the usage endpoint reports the Claude Code
+ * product identity instead. Both are captured, not interchangeable.
  */
 export type ClaudeUserAgentKind = 'cli' | 'code'
 
@@ -150,12 +127,7 @@ export interface ClaudeHeaderOptions {
   extra?: Record<string, string>
 }
 
-/**
- * The `anthropic-beta` set for one request, in a stable order.
- *
- * The server parses this as a set, but the plugin keeps the capture-backed order
- * so Opus/Haiku fixtures can detect accidental reordering.
- */
+/** One request's beta set in capture order; a stable order makes reordering visible in fixtures. */
 export function claudeBetas(options: Pick<ClaudeHeaderOptions, 'model' | 'cacheTtl' | 'toolChanges' | 'thinkingTokenCount' | 'cacheKeepalive' | 'fastMode'> = {}): string[] {
   const base = claudeCodeFirstPartyBetas({
     auth: 'oauth',
@@ -176,16 +148,8 @@ export function claudeUserAgent(kind: ClaudeUserAgentKind = 'cli', version = cla
 }
 
 /**
- * Build the headers for one subscription request.
- *
- * The single builder for every surface this module touches — the Messages API,
- * the model listing, the usage read, and the probe. `extra` is how a caller
- * adds a header this module does not own (a streaming `accept`, an
- * `anthropic-beta` the adapter negotiated) without a second builder drifting
- * away from this one.
- *
- * @param accessToken - a CURRENT OAuth access token. This function does not
- *   check expiry; the caller owns refresh.
+ * Build headers for every surface in this module. `extra` is merged, lower-cased
+ * and stripped of x-api-key: this line authenticates only with a bearer token.
  */
 export function buildClaudeHeaders(accessToken: string, options: ClaudeHeaderOptions = {}): ClaudeRequestHeaders {
   const method = (options.method ?? 'POST').toUpperCase()
@@ -210,13 +174,8 @@ export function buildClaudeHeaders(accessToken: string, options: ClaudeHeaderOpt
 }
 
 /**
- * Merge `extra` over a base map, lower-casing keys and refusing `x-api-key`.
- *
- * The refusal is the point. This line authenticates with a bearer token; a
- * request carrying both `authorization` and `x-api-key` is a documented 401
- * cause, and the realistic route back to that state is a caller spreading a
- * header map it built for another provider. Dropping the key here turns a
- * confusing 401 into a request that simply works.
+ * Merge extra headers, lower-casing keys and refusing x-api-key. Sending both
+ * authorization and an API key would blur which credential the line used.
  */
 function mergeHeaders(base: ClaudeRequestHeaders, extra: Record<string, string> | undefined): ClaudeRequestHeaders {
   const merged: ClaudeRequestHeaders = {}
@@ -229,10 +188,6 @@ function mergeHeaders(base: ClaudeRequestHeaders, extra: Record<string, string> 
   for (const [key, value] of Object.entries(extra ?? {})) put(key, value)
   return merged
 }
-
-// ---------------------------------------------------------------------------
-// Model listing
-// ---------------------------------------------------------------------------
 
 interface CatalogCache {
   at: number
@@ -272,12 +227,8 @@ interface ListingEntry {
 }
 
 /**
- * Read one entry of the live listing.
- *
- * The window is accepted under four spellings. The reference snapshot and the
- * documented listing do not agree on a field name, and a payload that switched
- * spelling would otherwise read as "no window stated" — which is survivable but
- * silently throws away the one thing the listing is authoritative for.
+ * Read one listing entry. The window is accepted under four spellings because
+ * the reference snapshot and documented listing disagree on the field name.
  */
 function parseListingEntry(value: unknown): ListingEntry | undefined {
   const record = asRecord(value)
@@ -291,39 +242,15 @@ function parseListingEntry(value: unknown): ListingEntry | undefined {
   return { id, contextWindow: window !== undefined && window > 0 ? window : null }
 }
 
-/**
- * Whether one listing id names a Claude or Anthropic model.
- *
- * TRANSCRIBED from the official client's own model discovery, which keeps an
- * entry when its id contains `claude` or `anthropic` ANYWHERE in the string,
- * matched case-insensitively, and ignores everything else. A provider-prefixed
- * id such as `vertex_ai/claude-sonnet-4-6` or `bedrock/anthropic.claude-sonnet-4-5`
- * passes; an id that contains neither substring does not.
- */
+/** Transcribed from official discovery: keep ids containing `claude` or `anthropic` anywhere. */
 export function isClaudeModelId(id: string): boolean {
   const lowered = id.toLowerCase()
   return lowered.includes('claude') || lowered.includes('anthropic')
 }
 
 /**
- * Fold the live listing onto the frozen capability table.
- *
- * `contextWindow` is the ONLY field the listing may write. Everything else is
- * copied from `resolveClaudeModel`, which returns the catalog entry for a known
- * id and the current-model template for an unknown one — so an id this line has
- * never heard of inherits the shape of the current generation (adaptive
- * thinking, the full effort ladder, image support, a 1M window) instead of
- * inheriting invented capabilities from the listing. The listing's own
- * `context_window` overrides the WINDOW and nothing else.
- *
- * The catalog is NOT widened by the listing: the returned array contains exactly
- * the ids the server named, because the listing is the authority on what this
- * account may call. (The fallback path is what keeps a failed call from
- * narrowing it to nothing.)
- *
- * Entries whose id names no Claude or Anthropic model are IGNORED, exactly as
- * the official client's discovery ignores them: a listing that also names
- * something else must not put that something else in this line's picker.
+ * Fold the live listing onto the frozen table. `contextWindow` is the only field
+ * the listing may write; every capability stays catalog-owned.
  */
 export function mergeListingIntoCatalog(listing: readonly ListingEntry[]): ClaudeModelEntry[] {
   const merged: ClaudeModelEntry[] = []
@@ -348,22 +275,8 @@ export interface CatalogLoadOptions {
 }
 
 /**
- * Read the models the signed-in account can call.
- *
- * Cached for {@link CATALOG_CACHE_TTL_MS} and single-flighted per credential,
- * because the harness resolves EVERY model of EVERY provider when it builds the
- * picker — without both, one picker build is one network round trip per model.
- *
- * A failure is cached too, deliberately. The last successful live listing stays
- * in place when one exists; only a first failure uses the shipped table. NOT
- * caching the failure would put a dead endpoint behind fourteen sequential
- * 20-second timeouts on every picker build.
- * {@link clearCachedCatalog} is the escape hatch: the sign-in path calls it so a
- * user who just authenticated does not sit behind a failure recorded before
- * they did.
- *
- * @param credentials - a current subscription credential; it selects the cache
- *   entry, since a different account can see a different listing.
+ * Read models the account can call, cached and single-flighted per credential:
+ * the harness resolves every model of every provider on each refresh.
  */
 export function loadCatalog(
   credentials: ClaudeCredentials,
@@ -448,37 +361,22 @@ async function performCatalogLoad(
   return models
 }
 
-// ---------------------------------------------------------------------------
-// Quota — the usage read
-// ---------------------------------------------------------------------------
-
 /**
- * One account window, normalized.
- *
- * The three numeric fields are null TOGETHER, and null means "the source did
- * not say" — which is a different statement from 0, "nothing used". Collapsing
- * them would turn a payload that omitted a window into a confident zero.
+ * One normalized window. The numeric fields are null together; null means the
+ * source did not say, not zero. Percent division happens exactly once.
  */
 export interface ClaudeUsageWindow {
-  /** Wire key: `five_hour`, `seven_day`, `seven_day_sonnet`. */
   id: string
-  /** Display label. */
   label: string
-  /** Nominal length of the window in minutes, or null when unknown. */
   windowMinutes: number | null
   /** Fraction of the window consumed, 0-1. Percent divided by 100 at this boundary. */
   usedFraction: number | null
-  /** Percent of the window consumed, 0-100. */
   usedPercent: number | null
-  /** Percent of the window still available, 0-100. */
   remainingPercent: number | null
-  /** ISO 8601 instant the window resets, or null. */
   resetsAt: string | null
-  /** Which source these numbers came from. */
   source: 'usage' | 'headers'
 }
 
-/** The account's pay-as-you-go overage pool, as the usage payload states it. */
 export interface ClaudeExtraUsage {
   isEnabled: boolean
   monthlyLimit: number | null
@@ -487,22 +385,13 @@ export interface ClaudeExtraUsage {
   utilization: number | null
 }
 
-/** The whole quota snapshot the settings card and the composer badge read. */
 export interface ClaudeAccountQuota {
   windows: ClaudeUsageWindow[]
   extraUsage: ClaudeExtraUsage | null
-  /**
-   * Epoch ms of the last successful FULL usage read.
-   *
-   * Null when only response headers have ever been seen. This is the field that
-   * decides whether the next read may be satisfied from headers alone.
-   */
+  /** Epoch ms of the last FULL usage read; decides whether headers alone may answer. */
   fetchedAt: number | null
-  /** Epoch ms of the most recent update from any source. */
   observedAt: number
-  /** Unified rate-limit status the headers last reported, when they did. */
   status: string | null
-  /** Window the headers last named as representative, when they did. */
   representativeClaim: string | null
 }
 
@@ -513,12 +402,7 @@ const PAYLOAD_WINDOWS: readonly { key: string; label: string; minutes: number | 
   { key: 'seven_day_sonnet', label: 'Weekly (Sonnet)', minutes: 10_080 },
 ]
 
-/**
- * Build a window from a PERCENT-USED input.
- *
- * Every payload-derived window goes through here, and the division by 100
- * happens exactly once. Nothing downstream should ever see the raw percent.
- */
+/** Build a window from percent-used; divide by 100 here and nowhere downstream. */
 function windowFromPercent(
   id: string,
   label: string,
@@ -554,13 +438,8 @@ export function tightestQuotaWindow(windows: readonly ClaudeUsageWindow[]): Clau
 }
 
 /**
- * Read the usage payload's known keys, and only its known keys.
- *
- * The key set varies by account type and the payload also carries churning
- * feature-flag codenames; anything not named below is ignored, because reading
- * an unknown key as a window is how a wrong number gets on the card. A known
- * key that is `null` (the documented state of `seven_day_sonnet`) yields no
- * window at all rather than a zeroed one.
+ * Read only known keys. The payload varies by account type and carries churning
+ * feature-flag codenames; unknown keys are ignored.
  */
 export function parseUsagePayload(payload: unknown): {
   windows: ClaudeUsageWindow[]
@@ -578,13 +457,8 @@ export function parseUsagePayload(payload: unknown): {
     windows.push(windowFromPercent(descriptor.key, descriptor.label, descriptor.minutes, utilization, resetsAt, 'usage'))
   }
 
-  // `limits[]` is a secondary shape this module has NO fixture for. It is read
-  // narrowly on purpose: an entry must carry a recognizable kind AND a field
-  // literally named `percent` (a percent by its own name, like the sibling
-  // windows in the same payload). Anything else — including a `utilization`
-  // field, whose unit is NOT stated in this shape — is dropped rather than
-  // guessed, because a dropped entry falls back to the three canonical windows
-  // while a guessed one puts a wrong number on the card.
+  // `limits[]` is secondary and unfixtured: accept only a recognized kind plus a
+  // literal `percent`; drop `utilization` because this shape does not state its unit.
   const limits = Array.isArray(root.limits) ? root.limits : []
   const seen = new Set(windows.map((window) => window.id))
   for (const entry of limits) {
@@ -612,19 +486,12 @@ export function parseUsagePayload(payload: unknown): {
   return { windows, extraUsage }
 }
 
-// ---------------------------------------------------------------------------
-// Quota — the unified response headers
-// ---------------------------------------------------------------------------
-
 /** Prefix every unified rate-limit header shares. */
 export const QUOTA_HEADER_PREFIX = 'anthropic-ratelimit-unified-'
 
 /**
- * Anything header-shaped.
- *
- * A `Headers` (what `fetch` returns) or a plain map (what a test or a
- * hand-built call site has). Both are read case-insensitively, because HTTP
- * header names are case-insensitive and a plain map from a caller often is not.
+ * Accept a `Headers` or plain map, case-insensitively. HTTP header names are
+ * case-insensitive and both shapes occur in production and tests.
  */
 export type ClaudeHeaderSource = Headers | Record<string, string | readonly string[] | undefined>
 
@@ -654,12 +521,8 @@ function readHeader(headers: ClaudeHeaderSource, name: string): string | null {
 }
 
 /**
- * Sanity ceiling for an epoch-SECONDS reset instant: 2100-01-01T00:00:00Z.
- *
- * The header carries seconds, so a value that is really milliseconds would land
- * tens of thousands of years out. Rather than auto-detecting the unit — which
- * would silently accept a wrong one — an implausible instant is dropped and the
- * caller renders "reset time unknown".
+ * Epoch-SECONDS sanity ceiling (2100-01-01). A millisecond value would land tens
+ * of thousands of years out, so out-of-range resets become "not stated".
  */
 const MAX_RESET_EPOCH_SECONDS = 4_102_444_800
 
@@ -670,30 +533,25 @@ export function epochSecondsToIso(value: number | undefined): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null
 }
 
-/** One window as the unified response headers state it. */
 export interface ClaudeHeaderQuotaWindow {
   id: string
   label: string
   windowMinutes: number | null
   /** The header's own unit: a FRACTION, 0-1. */
   usedFraction: number
-  /** The same number as a percent, 0-100. Derived here and nowhere else. */
   usedPercent: number
   remainingPercent: number
   /** ISO 8601, converted from the header's epoch SECONDS. */
   resetsAt: string | null
-  /** Always `headers`: what this window is made of, for the merged DTO. */
   source: 'headers'
 }
 
-/** Everything the unified rate-limit headers said about one response. */
 export interface ClaudeQuotaHeaderReading {
   windows: ClaudeHeaderQuotaWindow[]
   /** `anthropic-ratelimit-unified-status` — e.g. a rejected/allowed verdict. */
   status: string | null
   /** `anthropic-ratelimit-unified-representative-claim` — the window that speaks for the response. */
   representativeClaim: string | null
-  /** The overage headers, when the response carried any. */
   overage: { status: string | null; utilization: number | null } | null
 }
 
@@ -704,12 +562,8 @@ const HEADER_WINDOW_SUFFIXES: readonly { suffix: string; id: string; label: stri
 ]
 
 /**
- * Read the unified rate-limit headers off any response.
- *
- * THIS is the boundary where the header FRACTION becomes a fraction in the
- * normalized DTO — it is never divided or multiplied again downstream. The
- * sibling `resets_at` field in the usage payload is ISO while the header reset
- * is epoch seconds; both land on the DTO as ISO.
+ * Read unified rate-limit headers. The header FRACTION becomes a fraction in the
+ * DTO here and is never scaled again downstream.
  */
 export function parseQuotaHeaders(headers: ClaudeHeaderSource): ClaudeQuotaHeaderReading {
   const windows: ClaudeHeaderQuotaWindow[] = []
@@ -740,10 +594,6 @@ export function parseQuotaHeaders(headers: ClaudeHeaderSource): ClaudeQuotaHeade
   }
 }
 
-// ---------------------------------------------------------------------------
-// Quota — cache
-// ---------------------------------------------------------------------------
-
 interface QuotaCacheEntry {
   quota: ClaudeAccountQuota
   key: string
@@ -754,46 +604,23 @@ interface QuotaCacheEntry {
 }
 
 /**
- * Cache key of one account's snapshot.
- *
- * A pool row id when the caller names one — that is the identity that survives a
- * token refresh and the one the account card asks with — and otherwise the
- * credential's token tail, which is all a single-credential process has. The
- * `acc:` prefix keeps the two apart, so no row id can ever be answered with an
- * entry written under a token tail.
+ * Cache key for one account snapshot: the pool row id when known, otherwise the
+ * credential tail. The row id survives token rotation.
  */
 function quotaEntryKey(accountId: string | undefined, credentials: Pick<ClaudeCredentials, 'accessToken'>): string {
   return accountId === undefined || accountId === '' ? accountKeyFor(credentials) : `acc:${accountId}`
 }
 
-/**
- * How many accounts' snapshots are remembered.
- *
- * Mirrors the bound the ChatGPT line's usage service applies to its own
- * per-account map: room for every account a user is likely to pool, and no way
- * for a long-lived process to accumulate one snapshot per token it has seen.
- */
+/** Bound on remembered accounts, mirroring the ChatGPT usage service; prevents per-token growth. */
 const QUOTA_ACCOUNT_LIMIT = 20
 
 /**
- * The newest snapshot of each account, keyed by {@link quotaEntryKey}.
- *
- * ONE ENTRY PER ACCOUNT rather than one slot for the line: quota follows the
- * account, and rotation decides which account spends the next request, so a
- * single slot could only ever describe whichever account was read last. This is
- * a memory read only — the settings card builds its account list from it, and
- * that must never cost one upstream request per pooled account.
+ * Newest snapshot per account, keyed by {@link quotaEntryKey}. Quota follows the
+ * account, not the last read; this is memory only and never fetches for the card.
  */
 const quotaCache = new Map<string, QuotaCacheEntry>()
 
-/**
- * Key of the entry written most recently.
- *
- * The pre-pool card asks "whatever was read last", and a header reading that
- * names no account may only merge into the snapshot it was read beside. Both
- * need the last WRITE rather than a scan: two accounts can be written inside one
- * millisecond, and a tie would otherwise be broken by map order.
- */
+/** Key of the most recent write, for the pre-pool "last read" and unnamed header merges. */
 let quotaLastKey: string | null = null
 
 const quotaInFlight = new Map<string, Promise<ClaudeAccountQuota>>()
@@ -809,13 +636,7 @@ function newestQuotaEntry(): QuotaCacheEntry | null {
   return quotaLastKey === null ? null : quotaCache.get(quotaLastKey) ?? null
 }
 
-/**
- * Remember one account's newest snapshot, bounded to the accounts in use.
- *
- * The oldest entry is measured by {@link QuotaCacheEntry.observedAt} rather than
- * by `fetchedAt`: a snapshot kept warm by response headers has no full read
- * behind it at all, and it is still the newest thing known about that account.
- */
+/** Remember an account's newest snapshot; evict by observedAt, not fetchedAt. */
 function rememberQuota(entry: QuotaCacheEntry): void {
   quotaCache.set(entry.key, entry)
   quotaLastKey = entry.key
@@ -828,14 +649,8 @@ function rememberQuota(entry: QuotaCacheEntry): void {
 }
 
 /**
- * The cached snapshot, optionally only when it belongs to this credential.
- *
- * With one stored account the argument is unnecessary; it exists so a later
- * pool chunk cannot render one account's usage under another account's name.
- * Given a credential the answer is THAT account's own newest snapshot, which is
- * what keeps two pooled accounts apart: a later read of a different account
- * cannot displace it. Without one the pre-pool answer is kept — whatever was
- * written last — because the single-account card has no identity to ask with.
+ * Cached snapshot, optionally scoped to a credential. The pool asks by row id so
+ * accounts cannot borrow each other's usage; no key returns the last written entry.
  */
 export function getCachedQuota(credentials?: Pick<ClaudeCredentials, 'accessToken'>): ClaudeAccountQuota | null {
   if (credentials === undefined) return newestQuotaEntry()?.quota ?? null
@@ -843,25 +658,16 @@ export function getCachedQuota(credentials?: Pick<ClaudeCredentials, 'accessToke
 }
 
 /**
- * The newest snapshot held for one credential's account, for display only.
- *
- * The token-tail form, kept for a composition with a single stored credential.
- * A pooled caller asks {@link cachedQuotaForPool} with the row id instead: a
- * token is rotated by every refresh, so an entry filed under a tail is lost the
- * moment the account renews.
+ * Newest snapshot for a credential tail, display only. Pool callers use the row id
+ * because every refresh rotates the token tail.
  */
 export function cachedQuotaFor(credentials: Pick<ClaudeCredentials, 'accessToken'>): ClaudeAccountQuota | null {
   return quotaCache.get(accountKeyFor(credentials))?.quota ?? null
 }
 
 /**
- * The newest snapshot held for one pool row, for display only.
- *
- * The pool asks here while it builds the account list for the settings card, so
- * this is a pure memory read: it never fetches. Null means nothing was ever read
- * for this account, which is a different statement from "nothing used". A row id
- * that is undefined falls back to the credential's own tail, which is what a
- * composition without a pool has.
+ * Newest snapshot for a pool row, memory only. Null means never read, not zero
+ * usage; an undefined row falls back to the credential tail.
  */
 export function cachedQuotaForPool(
   accountId: string | undefined,
@@ -876,30 +682,14 @@ export interface QuotaFetchOptions {
   signal?: AbortSignal
   /** Bypass the cache and read the usage endpoint now. */
   force?: boolean
-  /**
-   * Pool row this read is made for, when a pool is in charge.
-   *
-   * The snapshot is then remembered against the row rather than against the
-   * access token, so the row keeps its meters across the token rotations that
-   * every refresh performs.
-   */
+  /** Pool row this read belongs to; storing by row id keeps meters across token rotations. */
   accountId?: string
 }
 
 /**
- * Read the account's usage meters.
- *
- * Cached for {@link QUOTA_CACHE_TTL_MS} and single-flighted per credential. The
- * cache is served only while BOTH clocks are inside their windows: a snapshot
- * kept warm by response headers still triggers a full read once the last real
- * read is older than {@link QUOTA_FULL_REFRESH_MS}, which is what stops a busy
- * conversation from pinning the card to numbers that arrived as a side effect.
- *
- * A failure never blanks the card: an existing snapshot for the same credential
- * is returned instead, because a transient outage says nothing about the
- * account's real usage. The exception is a credential failure, which is always
- * surfaced — hiding a revoked credential behind stale numbers is how a user ends
- * up staring at a card that claims they are fine.
+ * Read usage meters, cached and single-flighted. Serve cache only while both clocks
+ * are valid; a header-warmed entry still forces a full read after the refresh TTL.
+ * A failure returns the same account's snapshot; credential failures are surfaced.
  */
 export function fetchAccountQuota(
   credentials: ClaudeCredentials,
@@ -946,8 +736,7 @@ async function performQuotaFetch(
   try {
     response = await fetchFn(API_BASE + USAGE_PATH, {
       method: 'GET',
-      // The usage route is the one surface the reference reports as
-      // `claude-code/<v>` rather than the Messages-API identity.
+      // The usage route requires the Claude Code user-agent identity.
       headers: buildClaudeHeaders(credentials.accessToken, { method: 'GET', userAgent: 'code' }),
       signal: timeoutSignal(options.signal, DISCOVERY_TIMEOUT_MS),
     })
@@ -988,25 +777,9 @@ async function performQuotaFetch(
 }
 
 /**
- * Fold the unified response headers of any response into the cached snapshot.
- *
- * Called on every `/v1/messages` response — including 200s, which is where the
- * numbers usually come from. It advances `observedAt` and NOT `fullReadAt`, so
- * header data can satisfy the composer badge while the card is still required to
- * perform a real read once the last one is older than
- * {@link QUOTA_FULL_REFRESH_MS}.
- *
- * @param headers - response headers of a model call.
- * @param accountKey - the account those headers belong to, as
- *   {@link accountKeyFor} derives it. Omitted, the reading is filed under
- *   whoever the newest snapshot already belongs to — the correct answer for the
- *   single-account case, and a reading whose account cannot be determined is
- *   filed under none rather than under the wrong one. When it is given and
- *   disagrees with that newest snapshot's account the reading is DISCARDED
- *   rather than merged: an unnamed reading merges into the snapshot it was read
- *   beside, so admitting one that is known to belong elsewhere is how two
- *   accounts' windows would end up in one entry.
- * @returns the updated snapshot, or null when the headers carried nothing usable.
+ * Fold unified headers into the cached snapshot. Headers advance observedAt, not
+ * fullReadAt, so a full read is still due after the TTL. An explicit account key
+ * that disagrees with the latest snapshot is discarded rather than merged.
  */
 export function recordQuotaFromHeaders(
   headers: ClaudeHeaderSource,
@@ -1093,14 +866,8 @@ export interface ProbeOptions {
   fetchFn?: typeof fetch
   signal?: AbortSignal
   /**
-   * Model to probe with.
-   *
-   * Defaults to the cheapest id in the shipped table. A probe is a connectivity
-   * and credential check, and the widest-entitlement model answers it on every
-   * plan; a caller that wants to prove a SPECIFIC model's entitlement passes it
-   * here. The default haiku id exercises the captured haiku beta order; pass a
-   * selected model to
-   * probe the exact header set that model's real calls will use.
+   * Probe model; defaults to the cheapest shipped id. Callers can name a selected
+   * model to prove that model's entitlement and exact header set.
    */
   model?: string
   /** Shared first-party version and host-only install id. */
@@ -1114,15 +881,8 @@ export interface ProbeOptions {
 export const PROBE_DEFAULT_MODEL = 'claude-haiku-4-5'
 
 /**
- * Prove the credential works and measure how long the round trip took.
- *
- * One non-streaming POST with `max_tokens: 1` — the smallest request the
- * Messages API accepts, which keeps a probe from consuming anything meaningful
- * even when it is run from the settings card on every save.
- *
- * An upstream rejection is RETURNED, not thrown: the card's whole job here is to
- * render the reason, and a thrown error would have to be caught and unwrapped at
- * every call site to say the same thing.
+ * Prove the credential with one non-streaming one-token request. A rejection is
+ * returned, not thrown, so the card can render the reason.
  */
 export async function probeConnection(
   credentials: ClaudeCredentials,
@@ -1177,19 +937,8 @@ export async function probeConnection(
 // ---------------------------------------------------------------------------
 
 /**
- * What a caller should DO about a failure — the taxonomy, not the message.
- *
- * - `credential` — the stored credential is finished (401/403). Final: retrying
- *   cannot help, and the user has to sign in again.
- * - `request` — this request was wrong (400/404/413/422). Not retryable, and
- *   for this line often a client-version or parameter problem.
- * - `rate_limit_account` — a usage WINDOW OF THIS ACCOUNT is spent. Switching
- *   accounts is what fixes it.
- * - `rate_limit_global` — a limit that is not attributable to this account's
- *   window. Switching accounts would burn the pool against a wall.
- * - `overloaded` — transient capacity shortage. Retryable, not account-specific.
- * - `server` — a 5xx that is not an overload. Retryable.
- * - `network` — no response arrived at all. Retryable.
+ * Failure taxonomy: credential, request, account/global rate limit, overloaded,
+ * server or network. Only account rate-limit allows switching accounts.
  */
 export type ClaudeFailureKind =
   | 'credential'
@@ -1211,12 +960,7 @@ export interface ClaudeFailure {
   message: string
   /** Whether repeating the SAME request could succeed. */
   retryable: boolean
-  /**
-   * Whether the failure is attributable to this ACCOUNT's own usage window.
-   *
-   * This is the field a pool switches accounts on. It is true only for
-   * `rate_limit_account`.
-   */
+  /** True only for `rate_limit_account`; this is the field a pool switches on. */
   accountScoped: boolean
   /** Whether the body's code was the reported-client-version floor. */
   clientVersionTooOld: boolean
@@ -1268,14 +1012,7 @@ function readErrorEnvelope(bodyText: string): { type: ClaudeErrorType | null; me
   }
 }
 
-/**
- * An ISO 8601 instant named inside an error message.
- *
- * Anthropic's rate-limit message sometimes states when the window resets in
- * prose ("... will reset at 2025-01-01T00:00:00Z"). The regex demands a full
- * date AND time with a zone, which is what keeps it from matching an unrelated
- * number in the text; a message that phrases it loosely simply yields null.
- */
+/** Extract a full ISO instant from rate-limit prose; absent date, time or zone yields null. */
 const ISO_INSTANT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/
 
 function retryAfterMs(value: string | null): number | null {
@@ -1287,14 +1024,8 @@ function retryAfterMs(value: string | null): number | null {
 }
 
 /**
- * Whether a 429 is THIS ACCOUNT's spent window rather than a global limit.
- *
- * The evidence is the unified rate-limit headers, and the rule errs toward
- * "global" on purpose. A response that names a window at 100% — or that reports
- * the verdict `rejected` — is this account's own window, and a pool may rotate.
- * A 429 that carries NO unified header at all is not attributable to any window
- * of this account, and treating it as account-scoped would rotate through every
- * account in the pool against a wall none of them can pass.
+ * A 429 is account-scoped only when headers name a spent/100% window or `rejected`;
+ * no unified header means global, and rotating would burn the pool against a wall.
  */
 function rateLimitIsAccountScoped(reading: ClaudeQuotaHeaderReading): boolean {
   if (reading.status !== null && reading.status.toLowerCase() === 'rejected') return true
@@ -1302,18 +1033,8 @@ function rateLimitIsAccountScoped(reading: ClaudeQuotaHeaderReading): boolean {
 }
 
 /**
- * Classify one failed response.
- *
- * The body is authoritative and the status is the fallback, because Anthropic's
- * statuses are coarse: several unrelated conditions share a status while
- * `error.type` names the real one. Both paths are exercised by tests with real
- * response fixtures.
- *
- * @param status - HTTP status.
- * @param bodyText - the response body as text. A body this function cannot
- *   parse costs a more precise `type`, never a wrong classification.
- * @param headers - response headers, read for the unified rate-limit verdict and
- *   for `retry-after`.
+ * Classify a failed response: body `error.type` is authoritative, status is the
+ * fallback. An unparseable body costs precision, not correctness.
  */
 export function classifyFailure(
   status: number,

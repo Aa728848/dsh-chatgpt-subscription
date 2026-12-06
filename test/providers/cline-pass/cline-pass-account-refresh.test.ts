@@ -1,8 +1,3 @@
-/**
- * OAuth sessions through the shared pool: an expired access token refreshes and
- * is persisted, while a rejected grant marks the account instead of logging in
- * again silently.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'

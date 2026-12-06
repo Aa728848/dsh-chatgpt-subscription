@@ -11,11 +11,9 @@ export interface RelayOneMediaStores {
   settingsStore: RelayOneSettingsStore
   catalog: RelayOneCatalogManager
   /**
-   * The multi-key pool, when this line runs one.
-   *
-   * Media generation is not metered against a chat rate-limit window, so the
-   * pool is asked for any usable key rather than for the next rotation slot: a
-   * key that is resting after a 429 can still draw an image perfectly well.
+   * The multi-key pool, when this line runs one. Media generation is not metered against a chat
+   * rate-limit window, so the pool is asked for any usable key rather than for the next rotation
+   * slot: a key that is resting after a 429 can still draw an image perfectly well.
    */
   pool?: RelayOneAccountPool | null
 }

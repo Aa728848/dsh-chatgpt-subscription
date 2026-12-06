@@ -1,30 +1,6 @@
 /**
- * DeepSeek V4.1 Flash 专属入库前“自描述观测头”与官方线路失控提醒。
- *
- * ## 论文机制对应（arXiv:2609.19969）
- *
- * 1. **对抗 CED 单向静态编码 & CSA2 FP4 8-token 块检索漏召回**：
- *    20 层 Causal Encoder 编码历史工具结果时并不知道几十轮后会被如何检索，
- *    且全局 KV 经 FP4 (E2M1) 量化并受限于 2,048 块粗排候选池。在根级大块
- *    工具结果（≥ 1,200 字符）**首次写入历史之前**（`tools/post-execute`），
- *    于首行前置一行 ~15–20 tokens 的高对比度结构化元数据头：
- *    `[OBS | tool=<name> | target=<summary> | status=ok|error]`
- *    不裁剪、不改写正文，也不事后回改历史（0% 破前缀缓存），为稀疏索引器提供
- *    清晰可命中的倒排语义锚。
- * 2. **绝不触碰 PTC / Code Mode 内部结构化 `value`**：
- *    当 `exec.parent !== undefined`（嵌套子调用）或 `decision.value !== undefined`
- *    （结构化值返回）时彻底放行，保证程序化执行返回值类型 100% 不受影响。
- * 3. **官方 DeepSeek 线路的失控提醒补齐**：
- *    `CONTROLLED_PROVIDERS` 已由共享 `installKimiRepeatBreaker` 覆盖；官方内置的
- *    `deepseek-official` / `deepseek-account` 线路不在其中。本模块复用共享
- *    `createToolRunawayGuard` 仅为官方线路上的 V4.1 Flash 提供温和分级提醒
- *    （绝不强停、绝不重复提醒已受控线路）。
- *
- * ## 绝对隔离
- *
- * 非 DeepSeek V4.1 Flash 会话立即原样返回 `decision` 引用，零改动、零分配。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/observation-tagger
+ * V4.1 Flash 入库前的单行自描述观测头，以及官方线路的工具失控提醒。观测头让后续
+ * 检索不必只靠静态编码猜测大块工具结果的内容；只处理根级长文本，不改脚本内子调用。
  */
 import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -38,13 +14,12 @@ import {
 import { DEEPSEEK_OFFICIAL_PROVIDERS, isDeepSeekV41Flash, readScopeRoute } from './match.ts'
 import { isRealUserMessage } from './goal-intake.ts'
 
-/** 观测头前缀（用于幂等防重复）。 */
 export const OBSERVATION_HEADER_PREFIX = '[OBS | '
 
-/** 触发前置自描述观测头的最小文本字符数（小结果直接可见，无需加头占空间）。 */
+/** 触发观测头的最小文本长度；小结果直接可见，不必占空间。 */
 export const OBSERVATION_TAG_MIN_CHARS = 1200
 
-/** 允许加自描述观测头的根级高噪声/长文工具集合。 */
+/** 允许加观测头的根级高噪声/长文工具集合。 */
 export const OBSERVATION_TAG_TOOLS: ReadonlySet<string> = new Set([
   'read',
   'grep',
@@ -60,12 +35,11 @@ export const OBSERVATION_TAG_TOOLS: ReadonlySet<string> = new Set([
   'cache_warmup_result',
 ])
 
-/** 官方 DeepSeek V4.1 Flash 失控提醒的来源 kind。 */
 export const DEEPSEEK_V41_FLASH_RUNAWAY_SOURCE_KIND = 'deepseek-v41-flash-runaway'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** 仅针对官方 DeepSeek 线路 V4.1 Flash 的工具失控温和提醒。 */
+    /** 仅官方第一方 DeepSeek 线路需要补充工具失控提醒。 */
     'deepseek-v41-flash-runaway': { kind: 'deepseek-v41-flash-runaway' } & { form?: 'notice'; summary?: string }
   }
 }
@@ -76,11 +50,8 @@ interface EventHostLike {
 }
 
 export interface ObservationTaggerOptions {
-  /** 活引用读取器；返回 false 时彻底旁路。默认 true。 */
   readonly enabled?: () => boolean
-  /** 工具失控提醒开关（复用主插件 `toolRunawayGuard` 活引用）。默认 true。 */
   readonly runawayEnabled?: () => boolean
-  /** 最小打标字符阈值（测试可覆写，默认 1200）。 */
   readonly minChars?: number
 }
 
@@ -103,7 +74,6 @@ function compactSingleLine(value: string, maxChars: number): string {
   return cleaned.slice(0, maxChars - 3).trimEnd() + '...'
 }
 
-/** 从工具入参提取紧凑目标标签，用于生成高对比度观测头。 */
 export function summarizeToolTarget(toolName: string, args: unknown): string | undefined {
   if (!isRecord(args)) return undefined
   for (const key of ['path', 'file_path', 'filePath', 'url', 'query', 'pattern', 'description', 'command', 'refId']) {
@@ -120,7 +90,6 @@ export function summarizeToolTarget(toolName: string, args: unknown): string | u
   return undefined
 }
 
-/** 构造单行自描述观测头。 */
 export function buildObservationHeader(toolName: string, args: unknown, isError: boolean): string {
   const target = summarizeToolTarget(toolName, args)
   const parts = [`tool=${toolName}`]
@@ -178,7 +147,6 @@ function subscribe(
         try {
           host.off?.(event, listener)
         } catch {
-          // 忽略已移除监听。
         }
       }
     } catch {
@@ -188,9 +156,7 @@ function subscribe(
   return undefined
 }
 
-/**
- * 安装仅对 DeepSeek V4.1 Flash 生效的入库前自描述观测头与官方线路失控提醒器。
- */
+/** 安装仅对 V4.1 Flash 生效的观测头与官方线路失控提醒。 */
 export function installDeepSeekV41FlashObservationTagger(
   ctx: unknown,
   options: ObservationTaggerOptions = {},
@@ -218,7 +184,7 @@ export function installDeepSeekV41FlashObservationTagger(
     if (disposed || !isEnabled(options.enabled)) return decision
     if (decision.kind !== 'accept') return decision
 
-    // 嵌套在 PTC / Code Mode 脚本内部的子调用绝不改写，保证脚本拿到原始结构化值。
+    // 嵌套在 PTC / Code Mode 脚本里的子调用不改写，保证脚本拿到原始结构化值。
     if ((exec as { parent?: unknown })?.parent !== undefined) return decision
 
     const route = readScopeRoute(exec.agent)
@@ -226,7 +192,6 @@ export function installDeepSeekV41FlashObservationTagger(
 
     let nextDecision: PostToolDecision = decision
 
-    // 1. 若面向模型的文本块达到阈值且 decision 未携带互斥的 `value`，前置单行自描述索引头。
     if (
       OBSERVATION_TAG_TOOLS.has(exec.name)
       && (decision as { value?: unknown }).value === undefined
@@ -245,7 +210,6 @@ export function installDeepSeekV41FlashObservationTagger(
       }
     }
 
-    // 2. 仅为官方 DeepSeek 第一方线路补齐失控提醒（其它受控线路已由共享守卫覆盖）。
     if (
       isEnabled(options.runawayEnabled)
       && route.provider !== undefined
@@ -284,7 +248,8 @@ export function installDeepSeekV41FlashObservationTagger(
       && isDeepSeekV41Flash(route.model, route.provider)
     ) {
       const messages = Array.isArray(payload?.messages) ? payload.messages : []
-      // 用白名单而非仅排除 `form === 'notice'`，避免 `todo-reminder` / `runtime-context`（`form: 'snapshot'`）误重置计数器。
+      // 用白名单而非只排除 `form === 'notice'`，避免 `todo-reminder` / `runtime-context`
+      // 这类 snapshot 误重置计数器。
       if (messages.some(isRealUserMessage)) {
         runawayGuards.get(route.sessionId)?.reset()
       }
@@ -308,7 +273,6 @@ export function installDeepSeekV41FlashObservationTagger(
       try {
         off?.()
       } catch {
-        // 忽略卸载期单点异常。
       }
     }
     runawayGuards.clear()

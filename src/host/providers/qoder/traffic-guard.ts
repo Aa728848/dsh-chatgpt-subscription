@@ -1,10 +1,7 @@
-/** Qoder 生成请求的按账号流量整形；目录、额度等旁路请求不排队。 */
 import { createHash } from 'node:crypto'
 
 export interface QoderTrafficGuardOptions {
-  /** 主请求 + 一个辅助请求；仍可用环境变量收紧。 */
   maxConcurrency?: number
-  /** 同一账号两次请求开始之间的最小间隔；默认 400ms。 */
   minGapMs?: number
   /** 本地等待上限；超时 fail-open，避免把首字耗在本地队列。 */
   waitMs?: number
@@ -29,7 +26,6 @@ function isGenerationRequest(input: Parameters<typeof fetch>[0], init?: Paramete
   return (init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase() === 'POST'
 }
 
-/** COSY Authorization 每次随机；Cosy-User 才是稳定的账号身份。 */
 function accountKey(input: Parameters<typeof fetch>[0], headers: ConstructorParameters<typeof Headers>[0] | undefined): string {
   const uid = new Headers(headers).get('cosy-user')?.trim()
   if (uid) {
@@ -61,7 +57,6 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-/** 包一层 fetch：生成请求按账号整形，响应体关闭后才释放槽位。 */
 export function createQoderTrafficGuardFetch(
   baseFetch: typeof fetch,
   options: QoderTrafficGuardOptions = {},

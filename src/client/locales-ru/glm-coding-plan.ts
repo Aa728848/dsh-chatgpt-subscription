@@ -1,10 +1,4 @@
-/**
- * Russian wording for the GLM Coding Plan namespace.
- *
- * Key set and order follow the `zh` object key for key; the meaning is taken
- * from `en`. Shared account-pool labels come from `account-pool.ts` so this
- * line cannot drift from the other provider tabs.
- */
+/** Russian dictionary for GLM Coding Plan. */
 import type { GlmCodingPlanLocaleKey } from '../providers/glm-coding-plan/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 

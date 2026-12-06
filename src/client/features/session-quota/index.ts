@@ -1,11 +1,4 @@
-/**
- * Registers the subscription quota card into DSH's native session details panel
- * (`conversation.session.panel.section` and `.section.actions`).
- *
- * On older harnesses that do not declare those slots, `slots.inject` never
- * invokes the callback, `isSessionPanelQuotaActive()` stays false, and the
- * bottom `conversation.input.right` composer capsules remain visible as before.
- */
+/** Registers the quota card in the native session panel; if the slots are absent, the composer capsules stay visible. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import { NS_SESSION_QUOTA, zh } from './locales.ts'

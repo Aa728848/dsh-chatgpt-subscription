@@ -1,10 +1,3 @@
-/**
- * Cline Pass wire protocol: response routing observation and error parsing.
- * Client-side upstream selection is deliberately not part of this module; Cline
- * owns routing and every request uses its automatic route.
- *
- * @module dsh-chatgpt-subscription/cline-pass-protocol
- */
 import { isClinePassAnonymousUpstream } from '../../../shared/cline-pass-contracts.ts'
 
 /** Which pipeline the gateway routed one response through. */
@@ -21,14 +14,10 @@ export interface RoutingFacts {
   finalProviderName: string | null
   fallbacks: string[]
   plan: string
-  /**
-   * First-party DeepSeek fingerprint, when the answer carries one.
-   *
-   * `provider_metadata.deepseek.systemFingerprint` is the only field that
-   * proves the answer came from first-party DeepSeek; the top-level
-   * `system_fingerprint` is minted by the gateway per request and says
-   * nothing about the upstream.
-   */
+  /** First-party DeepSeek fingerprint, when the answer carries one.
+   * `provider_metadata.deepseek.systemFingerprint` is the only field that proves the answer came
+   * from first-party DeepSeek; the top-level `system_fingerprint` is minted by the gateway per
+   * request and says nothing about the upstream. */
   fingerprint: string | null
   /** Whether the serving channel is the gateway's anonymous contributor route. */
   anonymous: boolean

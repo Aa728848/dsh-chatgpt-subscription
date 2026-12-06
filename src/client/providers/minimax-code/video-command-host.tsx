@@ -11,44 +11,24 @@ import { workspaceListerFor } from './video-workspace.ts'
 import { readVideoDefaults } from './video-defaults-store.ts'
 import { normalizeVideoDefaults, type VideoDefaults } from './video-form-rules.ts'
 
-/** 一次「打开表单」请求。 */
 interface OpenRequest {
   readonly defaults: VideoDefaults
   readonly seedPrompt: string
 }
 
-/** 容器登记给命令回调的那个句柄。 */
 type OpenFormHandle = (sessionId: string, defaults: VideoDefaults) => void
 
-/**
- * 当前挂着的容器句柄。
- *
- * 模块级的可变引用是刻意的：命令回调由宿主持有，它没有别的通道能碰到 React 树。
- * 只允许一个值，因为一个浏览器页只有一棵树、一个面板。
+/** 当前挂着的容器句柄。 模块级的可变引用是刻意的：命令回调由宿主持有，它没有别的通道能碰到 React 树。 只允许一个值，因为一个浏览器页只有一棵树、一个面板。
  */
 let activeHandle: OpenFormHandle | undefined
 
-/**
- * 打开参数面板。
- *
- * 没有容器挂着时什么也不做——插件被禁用、或页面还没挂载时调到这里，静默即可；
- * 抛错只会让一次斜杠菜单点击变成控制台里的一条异常。
- *
- * @param sessionId - 会话 id。
- * @param defaults - 表单起手值。
+/** 打开参数面板。 没有容器挂着时什么也不做——插件被禁用、或页面还没挂载时调到这里，静默即可； 抛错只会让一次斜杠菜单点击变成控制台里的一条异常。
  */
 export function openVideoForm(sessionId: string, defaults: VideoDefaults): void {
   activeHandle?.(sessionId, defaults)
 }
 
-/**
- * 构造面板容器。
- *
- * 常驻挂载、`open` 为 false 时渲染出 null，而不是按需创建：请求来自命令回调，
- * 那时组件树已经渲染完了，没有第二次渲染去创建它。
- *
- * @param ctx - 浏览器根上下文；提交时用它把文本写进对应会话的输入框。
- * @returns 一个不需要 props 的组件。
+/** 构造面板容器。 常驻挂载、`open` 为 false 时渲染出 null，而不是按需创建：请求来自命令回调， 那时组件树已经渲染完了，没有第二次渲染去创建它。
  */
 export function createVideoCommandHost(ctx: ClientContext): () => React.JSX.Element | null {
   return function VideoCommandHost(): React.JSX.Element | null {
@@ -109,14 +89,8 @@ interface CommandUiRegistry {
   register?: (contribution: unknown) => () => void
 }
 
-/**
- * 从上下文里取 `commandUi`。
- *
- * 属性读只在 `'commandUi'` 已写进当前 scope 的 `inject` 名单时合法；本插件的静态
- * `inject` 不包含它（以免无 `ui-commands` 的旧宿主卡在 pending），直接读
- * `ctx.commandUi` 会被 Cordis 的属性守卫当场抛错、使整个插件 fiber 落入
- * `failed`。因此这里先试属性（供 `ctx.inject(['commandUi'], scope => …)` 的子
- * scope 与测试替身使用）、失败再退回 `get('commandUi')`。
+/** Property access is legal only when `commandUi` is in the scope's `inject` list; static `inject` omits it so hosts without ui-commands do not stall.
+ * Try the property for injected scopes and test doubles, then fall back to `get('commandUi')`.
  */
 function commandUiOf(scope: ClientContext): CommandUiRegistry | undefined {
   try {
@@ -132,18 +106,9 @@ function commandUiOf(scope: ClientContext): CommandUiRegistry | undefined {
   }
 }
 
-/**
- * 把 `/video` 命令挂到宿主的命令服务上。
- *
- * 与宿主 `ui-message-feedback` 的 `/feedback` 装饰同一种接线方式：若 `commandUi`
- * 已经在位（或当前是无 `inject` 能力的测试替身），就地注册；若 `commandUi` 晚于
- * 本插件激活，则经 `ctx.inject(['commandUi'], scope => …)` 在它上线时补注册。
- *
- * 注册失败只吞掉：宿主这一版可能没有 `commandUi`（它由 `ui-commands` 提供），一个
- * 可选依赖缺席不该让整个插件 apply 失败。
- *
- * @param ctx - 浏览器根上下文。
- * @returns 卸载函数；服务缺席时是一个空操作。
+/** 把 `/video` 命令挂到宿主的命令服务上。 与宿主 `ui-message-feedback` 的 `/feedback` 装饰同一种接线方式：若 `commandUi`
+ * 已经在位（或当前是无 `inject` 能力的测试替身），就地注册；若 `commandUi` 晚于 本插件激活，则经 `ctx.inject(['commandUi'], scope =>
+ * …)` 在它上线时补注册。
  */
 export function installVideoCommand(ctx: ClientContext): () => void {
   const registerOn = (scope: ClientContext): (() => void) => {

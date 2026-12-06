@@ -179,8 +179,8 @@ function subscribe(host: unknown, event: string, listener: (...args: never[]) =>
       const handle = options === undefined ? on(event, listener) : on(event, listener, options)
       if (typeof handle === 'function') return handle as () => void
       if (isRecord(handle) && typeof handle['dispose'] === 'function') return () => { (handle['dispose'] as () => void)() }
-      return () => { try { (host['off'] as ((name: string, fn: unknown) => unknown) | undefined)?.(event, listener) } catch { /* ignore */ } }
-    } catch { /* try the next event shape */ }
+      return () => { try { (host['off'] as ((name: string, fn: unknown) => unknown) | undefined)?.(event, listener) } catch {  } }
+    } catch {  }
   }
   return undefined
 }
@@ -341,7 +341,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         for (const ref of references) if (ref.kind === 'subagent') state.activeSubagents.delete(ref.runId)
       }
     } else if (sourceKind === 'session-auto-resume') {
-      // Host 重启后原有内存态后台作业与子代理均已中断，解除全部未决等待并落盘审计记录。
+      // Host 重启会中断内存态后台作业与子代理，解除全部未决等待并落盘审计记录。
       state.activeSubagents.clear()
       for (const pendingWait of state.waits) {
         if (pendingWait.resolved) continue
@@ -454,7 +454,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
     const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0 && acceptanceStatus !== 'verified'
     if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined) return
-    // 普通待办提醒仍尊重“本回合已用工具”；交付门禁必须继续核对显式契约。
+    // 普通待办提醒尊重“本回合已用工具”；交付门禁必须继续核对显式契约。
     if (facts.hasTools && !deliveryGate) return
     if (!question && !incomplete && !deliveryGate) return
     const agent = agentFor(id)
@@ -520,8 +520,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
       return line
     }
     const filterBlockText = (text: string): string => {
-      // `block-end` carries the authoritative block text, so the same filter
-      // must run over the complete block instead of only its deltas.
+      // `block-end` carries the authoritative block text, so filter the complete block, not deltas.
       const parts = text.split(/(\r?\n)/)
       let fenced = false
       let output = ''
@@ -546,8 +545,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     for await (const chunk of next()) {
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.length > 0) {
         const nextIndex = typeof chunk.index === 'number' ? chunk.index : textIndex
-        // Consecutive text blocks can arrive without an intervening block-end:
-        // flush the old partial line with the old index before switching.
+        // Consecutive text blocks can arrive without block-end: flush the old partial line with
+        // the old index before switching.
         if (nextIndex !== textIndex && markerBuffer.length > 0) {
           const pending = flushPending()
           if (pending !== undefined) yield pending
@@ -563,8 +562,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         if (text.length > 0) yield { ...chunk, text }
         continue
       }
-      // Flush before block-end / usage / finish so no delta is emitted after
-      // the terminal chunk and the buffered line keeps its original index.
+      // Flush before block-end / usage / finish so no delta is emitted after the terminal chunk
+      // and the buffered line keeps its original index.
       const pending = flushPending()
       if (pending !== undefined) yield pending
       if (chunk.type === 'block-end' && isRecord(chunk.block) && chunk.block['type'] === 'text' && typeof chunk.block['text'] === 'string') {
@@ -609,7 +608,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     if (disposed) return
     disposed = true
     for (const off of [offSession, offStream, offDispose, offAssemble, offSubagentStart, offSubagentEnd]) {
-      try { off?.() } catch { /* ignore unload errors */ }
+      try { off?.() } catch {  }
     }
     states.clear()
     agents.clear()

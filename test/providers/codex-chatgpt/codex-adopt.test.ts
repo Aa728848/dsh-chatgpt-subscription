@@ -1,45 +1,3 @@
-/**
- * Tests for OPT-IN adoption of a pre-existing Codex CLI sign-in.
- *
- * WHAT THIS FILE PROVES.
- *
- * 1. THE TRAP. A Codex auth.json may carry tokens that are not the ChatGPT
- *    subscription sign-in — an API key record, a third party's entry — so a
- *    fixture holding BOTH must come back with the tokens block, whichever one the
- *    serializer wrote first. Both orderings are covered, because a lazy tree walk
- *    would answer correctly for one of them by luck and wrongly for the other.
- * 2. THE MAPPING is exact, including expiresAt in EPOCH MILLISECONDS derived from
- *    the access token's own 'exp' claim. A seconds-versus-milliseconds bug is
- *    silent in one direction, so the assertion is written against the exact number
- *    rather than against a range.
- * 3. Presence is content-free. codexCliCredentialPresence() answers yes/no
- *    without reading any file: readFile is a spy here and is asserted NOT to have
- *    been called. A second test makes the same point observably, with a fixture
- *    that is not even JSON but is still reported present.
- * 4. The reader never writes. The credential file's bytes, size and mtime are
- *    identical before and after both entry points run, the directory gains no
- *    entry, and a source-level guard asserts the module imports exactly readFile
- *    and stat from node:fs/promises and contains no write API at all.
- * 5. An unrecognised shape yields undefined and NEVER throws: wrong types, a
- *    missing token block, a missing token, a blank token, a non-chatgpt auth_mode,
- *    a JWT with no usable exp, a non-JSON file, a directory in the file's place,
- *    an empty file, and a file that does not exist.
- * 6. The adopted marker exists and is not confused with a plugin-owned account.
- *
- * WHAT THIS FILE DOES NOT PROVE, and must not be read as proving. Every fixture
- * below is one this test wrote. The document shape and the file layout are
- * assembled from the mapping a user verified by hand against their own
- * `~/.codex/auth.json`, NOT from a captured file written by a running CLI on this
- * machine. These tests therefore establish that the parser and the reader behave
- * as designed against that shape. A layout difference in a future CLI would
- * surface as undefined (see 5), which is the intended failure mode rather than a
- * silent misread.
- *
- * This file mocks node:fs/promises, and only for the two call-through spies in 3.
- * Every test still reads and writes real temporary files through the delegated
- * originals, so the fixtures are ordinary files on disk rather than in-memory
- * fakes.
- */
 
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -81,14 +39,6 @@ const ACCESS_EXP_SECONDS = 2_000_000_000
 const ACCESS_EXP_MS = ACCESS_EXP_SECONDS * 1000
 const ID_EXP_SECONDS = 1_900_000_000
 
-/**
- * A real-shaped JWT for the given claims.
- *
- * The header and signature are placeholder text: this module decodes the payload
- * and verifies nothing, and a test must not pretend otherwise by shipping a
- * signature it could not produce. What the reader reads is the payload, so that is
- * what the fixture makes real.
- */
 function jwt(claims: Record<string, unknown>): string {
   const segment = (value: object): string => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
   return [segment({ alg: 'RS256', typ: 'JWT' }), segment(claims), 'not-a-signature'].join('.')

@@ -1,24 +1,7 @@
 /**
- * Sign-in for the Antigravity (ACP) line.
- *
- * This line owns no credentials. The official `agy` process signs itself in,
- * stores its own token in its own store, and refreshes it on its own schedule;
- * what this module can do is *start* that sign-in, forward any authorization
- * URL the official process prints, pipe a pasted authorization code straight
- * to that live process's stdin, and *ask* whether sign-in worked.
- *
- * Two invariants follow:
- *
- * - **Only official `agy` flows are used.** Protocol methods run through ACP
- *   `authenticate`; link/code sign-in and forced re-login (when the server
- *   advertises `terminal-login`) run `agy acp --login` with stdin kept open so
- *   the CLI does not exit immediately on EOF and its printed `https://` URL is
- *   preserved.
- * - **"Signed in" is a probe, not a flag.** There is no local state to read: the
- *   only truthful answer comes from asking the agent to create a session, which
- *   is what {@link probeAuth} does.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/login
+ * Sign-in for Antigravity (ACP). The official `agy` process owns the credential store; this
+ * module only starts its flow, forwards its URL/code, and probes whether sign-in succeeded.
+ * Protocol flows use ACP `authenticate`; terminal login keeps stdin open for the CLI.
  */
 
 import { spawn } from 'node:child_process'
@@ -321,16 +304,10 @@ export function createLoginManager(options?: { onAuthChanged?: () => void }): Ac
 }
 
 /**
- * Start the official sign-in.
- *
- * Protocol-driven methods run through ACP `authenticate`. A server that only
- * offers `terminal-login` — or an explicit `mode: 'terminal'` / `relogin: true`
- * request when `terminal-login` is advertised — runs `agy acp --login` while
- * keeping stdin open and capturing any printed official `https://` auth URL.
- *
- * @param launch - The resolved executable.
- * @param options - Optional mode / re-login hints.
- * @returns whether a process was started, any captured official auth URL, and any early error.
+ * Start the official sign-in. Protocol-driven methods run through ACP `authenticate`. A server that
+ * only offers `terminal-login` — or an explicit `mode: 'terminal'` / `relogin: true` request when
+ * `terminal-login` is advertised — runs `agy acp --login` while keeping stdin open and capturing any
+ * printed official `https://` auth URL.
  */
 export async function startLogin(
   launch: AcpLaunch,
@@ -421,16 +398,10 @@ async function startLoginInternal(
 }
 
 /**
- * End the official sign-in through the ACP `logout` method.
- *
- * The ACP specification allows this only after the agent advertises
- * `agentCapabilities.auth.logout`; older servers simply keep the terminal
- * instruction on the card. As with sign-in, the official process owns the
- * credential store and performs the erase itself.
- *
- * @param launch - The resolved executable.
- * @param createClient - Test seam for the ACP connection.
- * @returns whether the agent confirmed sign-out, and why it did not.
+ * End the official sign-in through the ACP `logout` method. The ACP specification allows this only
+ * after the agent advertises `agentCapabilities.auth.logout`; older servers simply keep the terminal
+ * instruction on the card. As with sign-in, the official process owns the credential store and
+ * performs the erase itself.
  */
 export async function logout(
   launch: AcpLaunch,
@@ -662,7 +633,6 @@ function watchTerminalLauncher(
         try {
           child.kill()
         } catch {
-          // Ignore already-exited child.
         }
         await settlesWithin(done, 1_500)
         if (!exited) {
@@ -796,15 +766,9 @@ function watchTerminalLauncher(
 }
 
 /**
- * Ask the agent whether it currently holds usable credentials.
- *
- * A session is created and immediately abandoned: that is the smallest request
- * that exercises the whole credential path (the server needs the account to build
- * a session, including its model list and tier).
- *
- * @param client - A freshly spawned client.
- * @param signal - Cancellation.
- * @returns The auth state and, when signed in, the tier the server reported.
+ * Ask the agent whether it currently holds usable credentials. A session is created and immediately
+ * abandoned: that is the smallest request that exercises the whole credential path (the server needs
+ * the account to build a session, including its model list and tier).
  */
 export async function probeAuth(client: AcpClient, signal?: AbortSignal): Promise<AntigravityAcpAuthDto> {
   try {

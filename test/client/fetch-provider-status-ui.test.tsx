@@ -14,7 +14,7 @@ declare global {
 
 const t = ((key: keyof typeof zh) => zh[key]) as never
 
-/** A host that reports the full fetch diagnostics, as the current route does. */
+/** A host reporting the full fetch diagnostics, as the current route does. */
 const fullStatus = (overrides: Record<string, unknown> = {}): unknown => ({
   switcher: {
     state: 'applied',
@@ -58,11 +58,7 @@ describe('fetch provider status card', () => {
     }
   })
 
-  /**
-   * The load-bearing distinction: a reported `null` is the host saying it pinned
-   * no provider, while no `switcher` at all means the host said nothing. The
-   * second must not borrow the first's label.
-   */
+  /** A reported `null` means the host pinned no provider; no `switcher` at all means it said nothing, and the second must not borrow the first's label. */
   it('reads a reported null provider as the DSH default and an absent switcher as unknown', () => {
     const reported = renderToStaticMarkup(<FetchProviderStatusCard status={fullStatus({
       switcher: { state: 'idle', configuredSearchProvider: null, configuredFetchProvider: null },
@@ -74,7 +70,7 @@ describe('fetch provider status card', () => {
     expect(absent).not.toContain(zh.fetchConfiguredProvider)
     expect(absent).not.toContain(zh.fetchProviderDshDefault)
     expect(absent).not.toContain(zh.switcherState)
-    // The mode it did report is still shown.
+    // The reported mode is still shown.
     expect(absent).toContain(zh.fetchModeAuto)
 
     const nullSwitcher = renderToStaticMarkup(<FetchProviderStatusCard status={fullStatus({ switcher: null }) as never} t={t} />)
@@ -131,10 +127,6 @@ describe('search source wording', () => {
   })
 })
 
-/**
- * Mount the tab over a fake host, the way the settings page does, so the card is
- * checked in its real place: after the search-source selector it belongs to.
- */
 async function mountSection(status: Record<string, unknown>): Promise<{ container: HTMLElement; teardown: () => Promise<void> }> {
   const originalActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
   const originalFetch = globalThis.fetch
@@ -198,7 +190,7 @@ describe('per-line proxy card', () => {
     })
     const select = host.querySelector('select[aria-label="' + zh.proxyMode + '"]') as HTMLSelectElement
     expect(select.value).toBe('direct')
-    // The bypass list is the shared one, shown on this card too.
+    // The shared bypass list also appears on this card.
     expect((host.querySelector('#codex-chatgpt-no-proxy') as HTMLInputElement).value).toBe('corp.example')
     expect(host.textContent).toContain(zh.proxyDirectActive)
 
@@ -254,8 +246,7 @@ describe('proxy bypass card', () => {
       expect(input!.getAttribute('placeholder')).toBe(zh.noProxyPlaceholder)
       expect(container.textContent).toContain(zh.noProxyHint)
 
-      // Saving posts the raw draft; the host canonicalizes and the answer is
-      // what the field then shows.
+      // Saving posts the raw draft; the host canonicalizes and its answer is what the field then shows.
       const calls: Array<{ url: string; body: unknown }> = []
       const answering = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ url: String(input), body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) })

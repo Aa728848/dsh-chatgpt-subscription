@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-/**
- * 会话面板「进展更新」分栏的行为验收：空态、标题回退、展开/收起、
- * 拖选保护与 Markdown 正文。
- */
+/** Session-panel Progress Updates section: empty state, title fallback, expand/collapse, drag-selection protection and Markdown body. */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

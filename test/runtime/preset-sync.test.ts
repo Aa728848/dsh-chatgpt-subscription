@@ -18,7 +18,6 @@ import {
   syncPresetTrees,
 } from '../../src/host/runtime/presets/preset-sync.ts'
 
-/** The optional-peer package Code Mode delegates its program sub-calls to. */
 const NATIVE_EXECUTOR = '@deepseek-ai/dsh-tool-executor-native'
 
 const roots: string[] = []
@@ -29,7 +28,6 @@ function tempDir(): string {
   return dir
 }
 
-/** Remove one temporary tree file by file, refusing links instead of following them. */
 function removeTempTree(root: string): void {
   const stat = lstatSync(root)
   if (stat.isSymbolicLink()) throw new Error(`temporary cleanup refused a symbolic link: ${root}`)
@@ -38,7 +36,6 @@ function removeTempTree(root: string): void {
   rmdirSync(root)
 }
 
-/** Lay out a source preset tree and return its root. */
 function sourceTree(files: Record<string, string>): string {
   const root = tempDir()
   for (const [rel, content] of Object.entries(files)) {
@@ -90,7 +87,6 @@ describe('syncPresetTrees', () => {
     expect(first.failed).toEqual([])
     expect(readFileSync(join(target, 'alpha', 'agent.cordis.yml'), 'utf8')).toBe('name: x\n')
 
-    // A second run is a no-op: the tree is already byte-identical.
     const second = syncPresetTrees(source, target)
     expect(second.synced).toEqual([])
     expect(second.current).toEqual(['alpha'])
@@ -185,7 +181,6 @@ describe('syncPresetTrees', () => {
     // The rewritten target is what the next run expects, so it is not a difference.
     expect(syncPresetTrees(source, target, [], rename)).toMatchObject({ synced: [], current: ['alpha'] })
 
-    // An installation that no longer applies the rewrite brings the target back.
     expect(syncPresetTrees(source, target, [], (_rel, content) => content).synced).toEqual(['alpha'])
     expect(readFileSync(join(target, 'alpha', 'agent.cordis.yml'), 'utf8')).toBe('row: bundled\n')
   })
@@ -261,8 +256,6 @@ describe('resolution from the installation that mounts the preset', () => {
 
     expect(resolvesFromInstallation(LEGACY_LIST_AGENTS, entry, () => staleResolution)).toBe(false)
 
-    // The same stale profile remains harmless when an older harness really
-    // ships the export: the harness manifest, not the plugin location, wins.
     writeFileSync(join(current, 'package.json'), JSON.stringify({
       exports: { '.': './lib/index.js', './list-agents': './lib/list-agents.js' },
     }))
@@ -278,18 +271,11 @@ describe('resolution from the installation that mounts the preset', () => {
   })
 
   it('refuses a native executor that only resolves beside the plugin', () => {
-    // Regression for the reported install shape: the plugin used to carry the
-    // executor as a real dependency, so a pinned copy sat in the profile and
-    // shadowed the running kernel. Judging that copy mountable is what let the
-    // two versions drift apart; only the harness's own copy may count.
     const root = tempDir()
     const entry = harnessEntry(root)
     const beside = pathToFileURL(join(root, 'profile', 'plugin-dependency', 'native-executor.js')).href
     expect(resolvesFromInstallation(NATIVE_EXECUTOR, entry, () => beside)).toBe(false)
 
-    // The harness's own copy is the one that counts, whether it is found by
-    // walking down from the entry script or by the plugin-side probe landing
-    // inside that same tree.
     const hosted = join(root, 'harness', 'node_modules', '@deepseek-ai', 'dsh-tool-executor-native')
     mkdirSync(hosted, { recursive: true })
     writeFileSync(join(hosted, 'package.json'), JSON.stringify({ exports: { '.': './lib/index.js' } }))
@@ -307,13 +293,11 @@ describe('resolution from the installation that mounts the preset', () => {
   })
 })
 
-/** A readable filename for the plugin-resolution test above. */
 function packageNameForTest(specifier: string): string {
   return specifier.replaceAll('/', '-').replaceAll('@', '')
 }
 
 describe('package name reconciliation', () => {
-  /** The row the dispatch preset carries, naming the package as it was up to harness 0.1.5. */
   const BUNDLED_ROW = "      name: '@deepseek-ai/dsh-workflow-worker-thread'\n"
   const RENAMED = '@deepseek-ai/dsh-workflow-worker-thread'
   const CURRENT = '@deepseek-ai/dsh-workflow-ptc'
@@ -412,7 +396,6 @@ describe('package name reconciliation', () => {
 })
 
 describe('rows the installation cannot mount', () => {
-  /** The row whose package the oldest supported harness does not ship at all. */
   const PRESENT = '@deepseek-ai/dsh-tool-present'
   const PRESENT_ROW = `- id: present\n  name: '${PRESENT}'\n`
 
@@ -475,11 +458,6 @@ describe('rows the installation cannot mount', () => {
       .toBe(LEGACY_LIST_AGENTS_ROW)
   })
 
-  /**
-   * The plan-mode pipeline row, which this plugin's own subpath export backs.
-   * No harness generation ships it, so it is the one entry of the optional set
-   * whose absence comes from the *plugin* version rather than the harness.
-   */
   const PIPELINE = '@eddyskywalker/dsh-chatgpt-subscription/plan-mode-pipeline'
   const PIPELINE_ROW = `    - id: plan-mode-pipeline\n      name: '${PIPELINE}'\n`
 
@@ -491,11 +469,6 @@ describe('rows the installation cannot mount', () => {
     expect(reconcilePreset(PIPELINE_ROW, name => name === PIPELINE)).toBe(PIPELINE_ROW)
   })
 
-  /**
-   * The two forked preset services, backed by this plugin's own subpath
-   * exports. They are absent whenever the *plugin* on disk predates them, so
-   * they belong to the same optional set as the pipeline row above.
-   */
   const FORKED_ROWS: readonly { id: string; specifier: string }[] = [
     { id: 'plan-mode', specifier: '@eddyskywalker/dsh-chatgpt-subscription/plan-mode' },
     { id: 'tool-result-pruner', specifier: '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner' },
@@ -545,7 +518,6 @@ describe('the bundled composition against the package sets harness generations s
   const PRESENT = '@deepseek-ai/dsh-tool-present'
   const WORKFLOW_BEFORE_RENAME = '@deepseek-ai/dsh-workflow-worker-thread'
 
-  /** Package sets a supported harness generation presents, by what it does not ship. */
   const GENERATIONS: readonly { label: string; lacks: readonly string[] }[] = [
     { label: 'one shipping every referenced package', lacks: [] },
     { label: '0.1.6, which renamed the workflow engine', lacks: [WORKFLOW_BEFORE_RENAME] },
@@ -553,13 +525,8 @@ describe('the bundled composition against the package sets harness generations s
     { label: 'one missing both', lacks: [WORKFLOW_BEFORE_RENAME, PRESENT] },
   ]
 
-  /** Indentation of one line. */
   const indentation = (line: string): number => line.length - line.trimStart().length
 
-  /**
-   * Whether the loader would start the row whose `name:` key sits at `index`:
-   * the roster's own rule, which skips exactly the rows declaring `disabled`.
-   */
   function rowStarts(lines: readonly string[], index: number): boolean {
     const indent = indentation(lines[index] ?? '')
     for (const line of lines.slice(index + 1)) {
@@ -572,7 +539,6 @@ describe('the bundled composition against the package sets harness generations s
     return true
   }
 
-  /** Every row the roster would refuse to mount, by its own rule. */
   function unmountableRows(content: string, ships: (name: string) => boolean): string[] {
     const lines = content.split('\n')
     const found: string[] = []

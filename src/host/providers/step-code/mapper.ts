@@ -1,7 +1,3 @@
-/**
- * Wire mapping for the Step Code (Step Plan subscription) chat endpoint.
- * @module dsh-chatgpt-subscription/step-code-mapper
- */
 
 import {
   CHAT_COMPLETIONS_PATH,
@@ -48,18 +44,12 @@ import {
 
 // Re-exported so this line keeps one import surface for its own adapter: the
 // path it must call, the ladder it may send, and the cache constants its card
-// has to label honestly.
 export { CHAT_COMPLETIONS_PATH, STEP_CODE_EFFORTS, STEP_CODE_CACHE_WRITE_NOTE }
 export { STEP_CODE_CACHE_READ_FIELD_ORDER, STEP_CODE_PROMPT_CACHE_KEY_MAX_LENGTH }
 export { resolveRequestImages }
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages, StepCodeReasoningEffort }
 
-/** One selectable thinking level on the Step endpoint. */
 export type { StepCodeReasoningEffort as StepCodeEffort }
-
-// ---------------------------------------------------------------------------
-// Small readers
-// ---------------------------------------------------------------------------
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -77,12 +67,10 @@ function safeJsonParse(text: string): unknown {
   }
 }
 
-/** Drop NUL, which several gateways reject inside a prompt or an argument. */
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
 }
 
-/** A finite non-negative provider counter, or undefined so a chain can skip it. */
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
@@ -91,7 +79,6 @@ function numberOr(value: unknown, fallback: number): number {
   return optionalNumber(value) ?? fallback
 }
 
-/** Read a dotted path such as `prompt_tokens_details.cached_tokens`. */
 function numberAtPath(source: Record<string, unknown>, path: string): number | undefined {
   let cursor: unknown = source
   for (const key of path.split('.')) {
@@ -101,20 +88,12 @@ function numberAtPath(source: Record<string, unknown>, path: string): number | u
   return optionalNumber(cursor)
 }
 
-// ---------------------------------------------------------------------------
-// Route constants
-// ---------------------------------------------------------------------------
-
 /**
  * Price of one million tokens on every Step model: zero, read from the catalog.
  *
  * `MODEL_DEFAULTS.cost` hardwires `{ input: 0, output: 0, cacheRead: 0,
  * cacheWrite: 0 }` — the upstream table was never filled in, and Step Plan is a
  * subscription rather than a metered SKU. Deriving the number from that table
- * keeps this value honest if the table is ever completed: a route that
- * multiplied tokens by an invented rate would show a plausible, wrong number,
- * while zero is the only defensible one. The card shows the token dimension
- * alone (see `STEP_CODE_PRICING_STATUS` in the shared contracts).
  */
 export const STEP_CODE_PRICE_PER_MILLION_TOKENS = MODEL_DEFAULTS.cost.input
 
@@ -124,8 +103,6 @@ export const STEP_CODE_PRICE_PER_MILLION_TOKENS = MODEL_DEFAULTS.cost.input
  * Step publishes no per-request image ceiling, so this is a defensive budget
  * rather than a documented limit: it mirrors the sibling OpenAI-shaped routes'
  * budget (12 MB) and exists so a runaway conversation degrades to placeholders
- * instead of growing a body the transport has to carry. Lower it once a real
- * Step ceiling has been measured — the offload mechanism itself is shared.
  */
 export const STEP_CODE_MAX_REQUEST_IMAGE_BYTES = 12 * 1024 * 1024
 
@@ -135,17 +112,9 @@ export const STEP_CODE_MAX_REQUEST_IMAGE_BYTES = 12 * 1024 * 1024
  */
 export const STEP_CODE_SHARED_IMAGE_BUDGET = SHARED_IMAGE_BUDGET
 
-// ---------------------------------------------------------------------------
-// Request images
-// ---------------------------------------------------------------------------
-
 /**
  * Replace the oldest inline images with a visible placeholder once one request
  * would exceed {@link STEP_CODE_MAX_REQUEST_IMAGE_BYTES}.
- *
- * Durable history is untouched; only the request about to be sent changes, and
- * the budget is passed in rather than inherited so this route's ceiling and the
- * shared default stay two separate decisions.
  */
 export function offloadOldestStepCodeRequestImages(
   options: GenerateOptions,
@@ -153,10 +122,6 @@ export function offloadOldestStepCodeRequestImages(
 ): GenerateOptions {
   return offloadOldestImagesWithinBudget(options, STEP_CODE_MAX_REQUEST_IMAGE_BYTES, images)
 }
-
-// ---------------------------------------------------------------------------
-// Message projection
-// ---------------------------------------------------------------------------
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -177,7 +142,6 @@ function toolResultText(blocks: unknown): string {
       if (!isRecord(block)) return ''
       if (block.type === 'text' && typeof block.text === 'string') return sanitizeText(block.text)
       if (block.type === 'tool-result') return toolResultText(block.content)
-      // A tool-result image is named, not inlined: a `role: "tool"` message can
       // only carry text, so its pixels ride a separate user message.
       if (block.type === 'image') return `[image: ${attachmentLabel(block) ?? 'attached image'}]`
       return ''
@@ -185,7 +149,6 @@ function toolResultText(blocks: unknown): string {
     .join('')
 }
 
-/** Text standing in for an image this request cannot send. */
 function visionRefusalText(block: Record<string, unknown>, supportsImages: boolean): string {
   if (!supportsImages) {
     const label = attachmentLabel(block)
@@ -195,7 +158,6 @@ function visionRefusalText(block: Record<string, unknown>, supportsImages: boole
   return unavailableImageText(block)
 }
 
-/** `image_url` blocks for one tool result; they ride a user message. */
 function toolResultImageBlocks(
   blocks: unknown,
   images: ResolvedRequestImages,
@@ -257,7 +219,6 @@ function nonSystemMessages(options: GenerateOptions): Message[] {
   return out
 }
 
-/** Collect leading contiguous system contributions into the single leading system message. */
 function leadingSystemText(options: GenerateOptions): string | undefined {
   const parts: string[] = []
   if (typeof options.system === 'string' && options.system.trim() !== '') parts.push(options.system)
@@ -268,10 +229,6 @@ function leadingSystemText(options: GenerateOptions): string | undefined {
   }
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
-
-// ---------------------------------------------------------------------------
-// OpenAI Chat Completions request
-// ---------------------------------------------------------------------------
 
 type OpenAIMessage = Record<string, unknown>
 
@@ -325,15 +282,11 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
 }
 
 /**
- * Reasoning effort to put on the wire, or undefined to omit the field.
+ * Reasoning effort for the wire, or undefined to omit the field.
  *
- * Delegates to the line's own {@link convergeStepCodeEffort}, which snaps the
- * caller's effort onto the ladder THIS model declared in
- * `reasoning_effort_support_list` and answers null for an empty ladder. Two
- * outcomes matter here and both mean "do not send": an absent/blank request, and
- * a model that declares no effort field at all. Nothing outside the declared
- * ladder ever reaches the body — an effort the endpoint does not list is a
- * rejected request, not a rounded-down preference.
+ * Delegates to `convergeStepCodeEffort`, which snaps the caller's effort onto
+ * the model's declared ladder. An empty ladder, a blank request, or a model with
+ * no effort field all mean: send nothing rather than an unsupported value.
  */
 export function resolveStepCodeReasoningEffort(
   requested: unknown,
@@ -347,16 +300,8 @@ export function resolveStepCodeReasoningEffort(
 
 /**
  * `prompt_cache_key` for this request, or undefined to send no cache field.
- *
  * THE default is undefined. Step's server-side cache is automatic and takes no
  * parameter, and the official client sends no cache parameter to a Step endpoint
- * at all — `prompt_cache_key` is gated on
- * `baseUrl.includes("api.openai.com")` (`openai-completions.ts:799-801`),
- * session-affinity headers are disabled for Step, and `prompt_cache_retention`
- * (24h) is an undocumented field this route never sends either. The key is
- * therefore behind the caller's explicit `cacheRequestParams` flag, so a
- * deployment that measured the endpoint's acceptance can turn it on and one that
- * did not sends exactly what the official client sends.
  */
 export function stepCodePromptCacheKey(
   options: GenerateOptions,
@@ -385,18 +330,14 @@ export function clampStepCodePromptCacheKey(sessionId: string | undefined): stri
   return codePoints.slice(0, STEP_CODE_PROMPT_CACHE_KEY_MAX_LENGTH).join('')
 }
 
-/** Per-request knobs the wire needs but the conversation does not carry. */
 export interface StepCodeRequestOptions {
-  /** Whether the selected model declares image input (`enable_vision_input`). */
+
   supportsImages?: boolean
   /**
    * The REAL output ceiling the endpoint declared for this model.
    *
    * Absent means "this endpoint declares no output cap" — and then the wire
    * carries no `max_tokens` at all, so the upstream applies its own default.
-   * The context window is NOT a cap: it is host metadata about how much the
-   * model can read, and sending it as an output limit means inventing a number
-   * to constrain the upstream.
    */
   maxOutputTokens?: number
   /**
@@ -414,7 +355,6 @@ export interface StepCodeRequestOptions {
   cacheRequestParams?: boolean
 }
 
-/** Factory defaults: images gated off, no cache parameter, no ladder. */
 export const DEFAULT_STEP_CODE_REQUEST_OPTIONS: StepCodeRequestOptions = {
   supportsImages: false,
   cacheRequestParams: false,
@@ -422,13 +362,7 @@ export const DEFAULT_STEP_CODE_REQUEST_OPTIONS: StepCodeRequestOptions = {
 
 /**
  * The wire knobs for one catalog row.
- *
  * Exists so the field-by-field copy from a catalog entry lives in exactly one
- * place: the adapter resolves the entry and only has to add the two things that
- * are not model properties — the cache capability bit and a caller override of
- * the output ceiling. An unknown model yields the undeclared row's facts (no
- * ladder, no images), which is what makes "never send a field the endpoint does
- * not declare" the default path rather than a special case.
  */
 export function stepCodeRequestOptionsFor(
   entry: StepCodeModelEntry | undefined,
@@ -438,9 +372,6 @@ export function stepCodeRequestOptionsFor(
     ? { supportsImages: false, reasoningEfforts: [] }
     : {
         supportsImages: entry.supportsImages,
-        // Only a DECLARED cap travels. The window-derived `defaultMaxTokens` on
-        // the entry stays host-side; putting it here is what used to make every
-        // request carry a made-up output ceiling.
         ...(entry.maxOutputTokens === undefined ? {} : { maxOutputTokens: entry.maxOutputTokens }),
         reasoningEfforts: entry.reasoningEfforts,
       }
@@ -453,15 +384,6 @@ export function stepCodeRequestOptionsFor(
 
 /**
  * Build one `{base}/v1/chat/completions` body.
- *
- * Always `stream: true` with `stream_options: { include_usage: true }`: the
- * cache numbers this line exists to report arrive on the terminal frame, and
- * there is no non-streaming path to keep in sync. The output cap is
- * `max_tokens`, the field Step documents (see the module note).
- *
- * Session-folded tool history has no field on this wire, so the complete tool
- * declarations are sent every request — the documented behaviour of omitting
- * `toolHistory`, not a silent drop of it.
  */
 export function buildChatRequest(
   options: GenerateOptions,
@@ -512,13 +434,10 @@ export function buildChatRequest(
   const effort = resolveStepCodeReasoningEffort(options.reasoningEffort, request.reasoningEfforts ?? [])
   const cacheKey = stepCodePromptCacheKey(options, request)
   // The output cap is sent ONLY when one really exists: the caller's own
-  // request, or a ceiling the endpoint declared for this model.
-  //
-  // The context window is NOT one. It is host metadata about how much the
-  // model can READ, and turning it into `max_tokens` means constraining the
-  // upstream with a number we made up — which is exactly what a model with a
-  // smaller real output ceiling rejects. With no cap the field is simply
-  // absent and the upstream applies its own default.
+  // request, or a ceiling the endpoint declared for this model. The context
+  // window is NOT one: it is host metadata about how much the model can read,
+  // and turning it into `max_tokens` constrains the upstream with an invented
+  // number, which a model with a smaller real ceiling rejects.
   const maxTokens = options.maxTokens ?? request.maxOutputTokens
 
   return {
@@ -549,15 +468,10 @@ export function buildChatRequest(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Usage
-// ---------------------------------------------------------------------------
-
-/** One usage frame read off the wire, already normalized. */
 export interface StepCodeParsedUsage {
-  /** The endpoint's aggregate prompt count, before the cache split. */
+
   promptTokens: number
-  /** Uncached input, disjoint from the two cache buckets. */
+
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
@@ -568,17 +482,6 @@ export interface StepCodeParsedUsage {
 /**
  * Cache reads for one usage frame, walking the frozen
  * `STEP_CODE_CACHE_READ_FIELD_ORDER`.
- *
- * The order is NOT restated here — it is the shared contract's array, walked in
- * order — for two reasons. The third rung is the one this route lives or dies by:
- * top-level `usage.cached_tokens` is the field Step's documentation shows and
- * the one its hit criterion (`> 0`) is written against, while the repository's
- * shared diagnostic chain (`common/request-diagnostics.ts:406-409`) has no rung
- * for it. And a second hand-written list of the same four names is exactly the
- * shape that rots the first time upstream reorders or extends it.
- *
- * The fifth rung is `0`, meaning "the endpoint reported nothing" rather than
- * "nothing hit"; hit or miss is judged against the prefix length upstream.
  */
 export function readCacheReadTokens(usage: Record<string, unknown>): number {
   for (const path of STEP_CODE_CACHE_READ_FIELD_ORDER) {
@@ -590,13 +493,8 @@ export function readCacheReadTokens(usage: Record<string, unknown>): number {
 
 /**
  * Normalize one `usage` object into DSH's disjoint counters.
- *
  * Cache writes are read only from `prompt_tokens_details.cache_write_tokens`,
  * which this endpoint never reports (automatic prefix cache), so the value is 0
- * here — see {@link STEP_CODE_CACHE_WRITE_NOTE}. It still takes part in the
- * subtraction so an endpoint that does report one is accounted correctly.
- * Reasoning tokens are OpenAI's own detail field; completion_tokens already
- * includes them, so nothing is subtracted there.
  */
 export function parseStepCodeUsage(raw: unknown): StepCodeParsedUsage | undefined {
   if (!isRecord(raw)) return undefined
@@ -617,10 +515,6 @@ export function parseStepCodeUsage(raw: unknown): StepCodeParsedUsage | undefine
   }
 }
 
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
-
 interface PendingToolCall {
   blockIndex: number
   id: string
@@ -629,18 +523,17 @@ interface PendingToolCall {
   started: boolean
 }
 
-/** Accumulated state of one Step streaming response. */
 export interface StepCodeStreamState {
   blocks: OutboundContentBlock[]
   current: OpenTextBlock | null
-  /** wire tool index -> accumulating call. */
+
   toolCalls: Map<number, PendingToolCall>
   hasContent: boolean
   hasToolCall: boolean
   finishReason: string | null
-  /** The `[DONE]` sentinel arrived. */
+
   done: boolean
-  /** Terminal chunks were already emitted. */
+
   finished: boolean
   inputTokens: number
   outputTokens: number
@@ -717,10 +610,6 @@ function openTextBlock(
 /**
  * Append one delta to the open block of `type`, opening one when the stream
  * switched kind.
- *
- * Reasoning and text stay separate DSH blocks because a model may think out loud
- * before answering, and a consumer that wants only the answer must be able to
- * drop the thinking without parsing it out of a text run.
  */
 function appendTextDelta(
   state: StepCodeStreamState,
@@ -772,11 +661,10 @@ function applyToolDelta(entry: Record<string, unknown>, state: StepCodeStreamSta
   let call = state.toolCalls.get(wireIndex)
   const incomingId = asString(entry.id)
   // A gateway that omits `index` (or repeats `0`) while streaming a second
-  // parallel call would otherwise fold two calls into one block: the later id
-  // and name would overwrite the earlier ones and both argument fragments would
-  // concatenate into `{...}{...}`, which is not JSON. A different non-empty id
-  // behind an already settled id IS a new call, so the superseded one is closed
-  // here and the new one opens its own block.
+  // parallel call would fold two calls into one block: the later id and name
+  // would overwrite the earlier ones, and both argument fragments would
+  // concatenate into `{...}{...}`. A different non-empty id behind an already
+  // settled id IS a new call, so close the superseded one and open another.
   if (call !== undefined && incomingId !== undefined && call.id !== `call_${wireIndex}` && incomingId !== call.id) {
     const closedBlock: OutboundContentBlock = {
       type: 'tool-call',
@@ -836,8 +724,6 @@ function applyToolDelta(entry: Record<string, unknown>, state: StepCodeStreamSta
  * Heartbeats and comment frames (": ping") carry no `data:` prefix and produce
  * nothing here. The caller pulses its idle watchdog on bytes and on complete
  * frames, so a keep-alive neither becomes content nor stalls the stream: an empty
- * payload and a frame with no choices both fall through to an empty chunk list,
- * which is a no-op rather than an end-of-stream.
  */
 export function processStreamLine(line: string, state: StepCodeStreamState): StreamChunk[] {
   const trimmed = line.trim()
@@ -913,7 +799,6 @@ export function processStreamLine(line: string, state: StepCodeStreamState): Str
   return out
 }
 
-/** The DSH accounting for one response, with cache fields omitted when zero. */
 export function streamTokenUsage(state: StepCodeStreamState): TokenUsage {
   return {
     inputTokens: state.inputTokens,
@@ -959,11 +844,6 @@ export function assertStreamComplete(state: StepCodeStreamState): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Failures
-// ---------------------------------------------------------------------------
-
-/** How much of a failing body is quoted back in a message. */
 const MAX_FAILURE_DETAIL_LENGTH = 600
 
 /**
@@ -972,8 +852,6 @@ const MAX_FAILURE_DETAIL_LENGTH = 600
  * The codes are the harness's shared vocabulary rather than this line's own, so
  * the account pool recognises `AUTH` ("this account must sign in again") and no
  * retry set picks up an exhausted-plan verdict. Context overflow is reclassified
- * through `isHttpContextOverflow` so the harness can compact and retry instead
- * of showing the user a raw window error.
  */
 export function classifyStepCodeFailure(status: number, detail: string): LlmError {
   const trimmed = detail.trim().slice(0, MAX_FAILURE_DETAIL_LENGTH)

@@ -1,11 +1,9 @@
 /**
- * The catalogue reader against a scripted ACP server.
- *
- * The shape that matters here is the server's own nesting: the tier-suffixed ids
- * live under `models.availableModels`, while `session/set_config_option` takes
- * the base ids from `configOptions[model].options`. Reading the wrong one is not
- * an error anywhere - it just produces models with an empty thinking ladder,
- * which is exactly the failure this test pins.
+ * The catalogue reader against a scripted ACP server. The shape that matters here is the server's own
+ * nesting: the tier-suffixed ids live under `models.availableModels`, while
+ * `session/set_config_option` takes the base ids from `configOptions[model].options`. Reading the
+ * wrong one is not an error anywhere - it just produces models with an empty thinking ladder, which is
+ * exactly the failure this test pins.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

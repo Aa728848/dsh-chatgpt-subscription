@@ -1,4 +1,3 @@
-/** CodeArts credit quota parsing and per-account cache. */
 import type { PoolAccountQuotaDto } from '../../../shared/account-pool-contracts.ts'
 import type { CodeartsCredentials } from './token-store.ts'
 import { fetchSignedCodeartsJson } from './http.ts'

@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The image Tool view is dispatched at every stage the harness reports.
- *
- * Harness 0.1.7-rc.1 replaced the running-call shape with a phase union: a view
- * is now rendered while its call is still *preparing*, and a preparing block
- * carries no `argsRaw` at all. Each stage's wire shape is written literally
- * here, because a harness factory would only produce the installed
- * generation's shape — the one thing this file must not depend on.
- */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -177,12 +168,6 @@ describe('image Tool view dispatch stages', () => {
     expect(summary()).toBeNull()
   })
 })
-/**
- * The head is one line at every width, and a running call reserves its tray.
- *
- * A 320px column is where this card used to break: nothing in the head held its
- * own size, so the label was squeezed until each character sat on its own row.
- */
 describe('image Tool view layout', () => {
   it('keeps dot and label at full size and ellipsizes only the summary', async () => {
     const long = 'a very long prompt '.repeat(20)

@@ -34,9 +34,8 @@ export interface RelayOneQuotaOptions {
 async function quotaCredentials(
   source: RelayOneCredentialStore | RelayOneAccountPool,
 ): Promise<RelayOneCredentials | null> {
-  // The primary key, not the rotating one: a quota figure that jumped between
-  // keys whenever round-robin picked another account would describe none of
-  // them. The card states that these facts describe the current key.
+  // The selected key, not an arbitrary pooled one: a quota figure that jumped
+  // between keys would describe none of them. The card names the key it covers.
   if ('stableCredential' in source) return source.stableCredential().catch(() => null)
   return source.read().catch(() => null)
 }

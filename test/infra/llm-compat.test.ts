@@ -1,12 +1,6 @@
 /**
- * The version bridge the mappers read through.
- *
- * Harness 0.1.7 made a tool result a first-class `role: 'tool'` message and
- * removed the `tool-result` content block from its `ContentBlockMap`. This
- * package still supports 0.1.5/0.1.6, where that block inside a user message is
- * the only spelling, so every adapter normalizes the harness request once at its
- * boundary. These cases pin the contract that makes both generations reach the
- * mappers as one conversation.
+ * Harness generations differ in how tool results are delivered; adapters
+ * normalize once at the boundary so mappers see one conversation.
  */
 import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -19,12 +13,8 @@ import {
 import type { Message } from '../../src/host/common/llm-compat.ts'
 
 /**
- * The 0.1.7 tool result as the harness delivers it: a first-class tool message.
- *
- * Written out rather than built by the installed harness's own factory, whose
- * spelling differs per generation (before 0.1.7 that factory returned a user
- * message holding the result block), so this case pins the bridge — not
- * whichever harness happens to be installed.
+ * A 0.1.7+ first-class tool message, written explicitly so the test pins the
+ * bridge rather than whichever harness factory is installed.
  */
 function createToolResultMessage(input: { callId: string; content: readonly unknown[]; isError?: boolean }): unknown {
   return {
@@ -37,7 +27,7 @@ function createToolResultMessage(input: { callId: string; content: readonly unkn
   }
 }
 
-/** The spelling every harness generation before 0.1.7 delivered for one tool result. */
+/** The legacy harness spelling for one tool result. */
 function legacyToolResultMessage(content: readonly unknown[], isError = false): Message {
   return {
     id: 'm3',
@@ -84,11 +74,9 @@ describe('normalizeMessages', () => {
     expect(normalized?.source).toEqual({ kind: 'tool', callId: 'call_1' })
   })
 
-  // A `role: 'tool'` message whose call id never made it to the message level,
-  // because the harness left it inside the result block. Traced from a live
-  // WorkBuddy session that failed with `11148` ("tool calls and tool results do
-  // not match"): the id read back empty, every result became an orphan, and the
-  // repair pass answered every declared call with a fabricated "[no result]".
+  // A `role: 'tool'` message can carry its call id only inside the result block.
+  // Reading it back empty orphans every result and makes the repair pass answer
+  // declared calls with "[no result]".
   it('recovers the call id from the result block inside the message body', () => {
     const [normalized] = normalizeMessages([{
       id: 'm3',
@@ -117,8 +105,6 @@ describe('normalizeMessages', () => {
       content: [{ type: 'tool-result', toolCallId: 'call_1', content: [{ type: 'text', text: 'ok' }] }],
     }])
 
-    // One wrapper, not a wrapper inside a wrapper: nesting would show the
-    // gateway a result whose body is another result.
     expect(normalized?.content).toHaveLength(1)
     expect(normalized?.content[0]).toEqual({
       type: 'tool-result',

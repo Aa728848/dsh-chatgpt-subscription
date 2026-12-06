@@ -1,21 +1,3 @@
-/**
- * Qoder（订阅）线路的模型目录：目录解析、能力装配、随包兜底表。
- *
- * 存在的原因是本线路的一条硬规则（与兄弟线路同源）：**能力不得从模型名推断**。
- * 能力字段一律来自 `GET {base}/algo/api/v2/model/list?Encode=1` 的端点字段
- * （`is_vl` / `is_reasoning` / `thinking_config` / `context_config`），拿不到的走区域兜底。
- *
- * ## 随包兜底表
- *
- * 与 step-code 不同，本线路**有**一张随包表：Qoder 的目录请求需要 COSY 签名，
- * 没登录就拿不到目录，而官方 CLI 要求先登录才可用——随包表让「还没登录」的
- * 选择器不为空。表的内容照录 pi-provider-qoder `src/catalog.ts` 的
- * `staticModels` / `staticCnModels`（逐条在注释里给出处）；它是**能力兜底**，
- * 不是权威列表——登录后的运行时目录随时顶替它（client.ts 的缓存与快照）。
- *
- * 真正保证「取不到目录时选择器不为空」的另一半是 {@link undeclaredQoderModelEntry}：
- * 上游给什么 id 就以未声明行进入目录，不猜窗口、不认图、不发档位。
- */
 
 import type {
   QoderModelOption,
@@ -27,10 +9,6 @@ import {
   QODER_MAX_OUTPUT_TOKENS,
 } from './types.ts'
 
-// ---------------------------------------------------------------------------
-// 一行模型能力
-// ---------------------------------------------------------------------------
-
 /**
  * 一行模型能力。与 `QoderModelOption` 同义，去掉的只是「用户设置」那一半
  * （见 {@link catalogModelOptions}）。多了两个只在 host 侧有意义的字段：
@@ -38,41 +16,26 @@ import {
  * `source`（`X-Model-Source` 头与 `model_config.source` 的取值）。
  */
 export interface QoderModelEntry {
-  /** 公开 id：上游 `display_name` 去空白。 */
   id: string
-  /** 显示名（上游 `display_name` 原样）。 */
   name: string
-  /** 上行请求用的上游 key（`X-Model-Key` 与 `model_config.key`）。 */
   upstreamKey: string
-  /** 模型来源（`X-Model-Source`，通常 `system` 或 `custom`；pi-provider stream.ts）。 */
   source: string
-  /** 一句话能力描述：思考形态 / 可选档位 / 输入模态 / 上下文窗口。由 {@link describeQoderModel} 生成。 */
   hint: string
-  /** 服务该模型的区域。 */
   regions: readonly QoderRegion[]
-  /** 该模型是否推理模型（目录 `is_reasoning` / `thinking_config` 存在）；`model_config` 照它填。 */
   reasoning: boolean
-  /** 该模型**真实**接受的思考档位梯子；空数组 = 不发任何思考控制字段。 */
   reasoningEfforts: readonly QoderReasoningEffort[]
-  /** 思考能否关闭（目录 `thinking_config.disabled` 存在与否）。 */
   thinkingDisableable: boolean
-  /** 是否接受 image 输入（目录 `is_vl`）。 */
   supportsImages: boolean
   /** 上下文窗口：`context_config` 里最大的 `token_count`，没有时走区域兜底。 */
   defaultContextWindow: number
-  /** 调用方不指定输出上限时的输出上限（目录不报，取文档化上限 131072）。 */
   defaultMaxTokens: number
-  /** 上游描述；没有逐字来源时为 null（不编文案）。 */
   description: string | null
   /** 目录 `price_factor`；0 是免费而不是缺失。 */
   priceFactor?: number
-  /** 活动前倍率（`original_price_factor` / `before_promotion_price_factor`）。 */
   originalPriceFactor?: number
-  /** 错峰活动；字段缺失时整段不出现。 */
   promotion?: QoderModelPromotion
 }
 
-/** 目录 `promotion` 字段中本卡片会展示的部分。 */
 export interface QoderModelPromotion {
   active?: boolean
   discountFactor?: number
@@ -81,33 +44,23 @@ export interface QoderModelPromotion {
   windowEnd?: string
 }
 
-/** 一行能力去掉 `hint` 的样子：hint 由 {@link withHint} 从其余字段生成，不手写。 */
 export type QoderModelFacts = Omit<QoderModelEntry, 'hint'>
 
 /**
  * 给一行能力补上生成的 hint。
  *
- * hint 刻意**不**写进表里的字面量：能力字段要当事实用，而文案是给人看的派生值——
- * 生成让「文案与能力表漂移」在结构上不可能发生（同 step-code 的 withHint）。
+ * hint 刻意**不**写进表里的字面量：能力字段要当事实用，而文案是给人看的派生值；
+ * 从同一行生成可让两者在结构上不可能漂移。
  */
 function withHint(facts: QoderModelFacts): QoderModelEntry {
   // 随包兜底表也守同一条工作预算：目录里写 1M 不等于一次请求该按 1M 建会话
-  // （理由见 {@link qoderContextWindowCap}）。用户在设置里的逐模型覆盖仍可放宽。
   const contextWindow = capQoderContextWindow(facts.defaultContextWindow)
   const entry: QoderModelEntry = { ...facts, defaultContextWindow: contextWindow, hint: '' }
   return { ...entry, hint: describeQoderModel(entry) }
 }
 
-// ---------------------------------------------------------------------------
-// 上游目录的解析
-// ---------------------------------------------------------------------------
-
 /**
  * 上游 `/algo/api/v2/model/list` 的一个条目（**任何字段都可能缺失**）。
- *
- * 逐字 pi-provider `catalog.ts` 的 `QoderModelEntry`。`max_input_tokens` 是陈旧的
- * 180K 地板（pi-provider 注释：even for models that accept 1M-token prompts），
- * 所以上下文窗口只信 `context_config` 里最大的 `token_count`。
  */
 export interface QoderUpstreamModelRecord {
   key?: unknown
@@ -152,10 +105,6 @@ function promotionOf(value: unknown): QoderModelPromotion | undefined {
   return Object.keys(promotion).length === 0 ? undefined : promotion
 }
 
-/**
- * 上游 `display_name` → 公开模型 id：去掉全部空白字符
- * （逐字 pi-provider `toQoderModelId`：`replace(/\s+/g, "")`）。
- */
 export function toQoderModelId(displayName: string | undefined): string {
   return (displayName || 'QoderModel').replace(/\s+/g, '')
 }
@@ -166,8 +115,6 @@ export function toQoderModelId(displayName: string | undefined): string {
  * Qoder 桌面客户端 0.6.2 的 `qodercli.log` 对 `mmodel_latest`（MiniMax-M4）
  * 记录的是 `window=200000, window_source=caller`；而本插件按目录的 1M 建会话时，
  * 上下文越滚越大，首字延迟从 3 秒涨到 45 秒以上。默认取 500K 作为长上下文
- * 与首字延迟的折中，DSH 才会在上下文变得不可用之前触发压缩。需要更大窗口的
- * 部署可用 `DSH_QODER_CONTEXT_WINDOW_CAP` 放宽，用户在设置里写的逐模型覆盖仍然优先。
  */
 export const QODER_DEFAULT_CONTEXT_WINDOW_CAP = 500_000
 
@@ -190,7 +137,6 @@ export function capQoderContextWindow(value: number, env: NodeJS.ProcessEnv = pr
   return value >= 1_000_000 ? qoderContextWindowCap(env) : value
 }
 
-/** 上游 `context_config` → 上下文窗口：所有选项里最大的 `token_count`（pi-provider `contextWindowFromCatalog`）。 */
 export function contextWindowFromRecord(record: QoderUpstreamModelRecord, region: QoderRegion): number {
   const config = record.context_config
   if (isRecord(config)) {
@@ -226,16 +172,6 @@ const QODER_EFFORT_NAMES: ReadonlyMap<string, QoderReasoningEffort> = new Map([
 
 /**
  * 上游 `thinking_config` → 本线路的档位梯子。
- *
- * 逐字 pi-provider `buildThinkingLevelMap` 的两种形态：
- *
- * - **effort 形态**：`thinking_config.enabled.efforts` 的键集就是这个模型完整的档位集合
- *   （`none`/关闭值不在这个集合里，它在 `thinking_config.disabled` 里）；
- * - **toggle 形态**：`enabled` 存在但没有 `efforts`——只有开/关，没有档位，
- *   梯子为空而 `thinkingDisableable` 照 `disabled` 是否存在决定。
- *
- * 认不出的档位名被丢弃而不是猜：上游加了一个我们没命名过的档位时，
- * 猜一个近似的会让用户选到模型可能拒绝的值。
  */
 export function readQoderThinkingConfig(record: QoderUpstreamModelRecord): {
   efforts: readonly QoderReasoningEffort[]
@@ -267,17 +203,6 @@ export function readQoderThinkingConfig(record: QoderUpstreamModelRecord): {
 
 /**
  * 一行能力 → 落盘快照的条目：**快照读取侧的反格式**。
- *
- * 写成一处而不是各写一遍，是因为写入侧（client.ts 的 refreshQoderModelCatalog）与
- * 读取侧（rehydrateQoderCatalogFromSnapshot）必须**互为反函数**。这两侧曾经对不上，
- * 后果是静默的：写入侧存的是上游原始形状（`display_name` / `context_config`），
- * 读取侧却拿 {@link parseQoderModelListing} 去解析它——那个解析器只认 `payload.chat`，
- * 于是**任何**快照都解析成空数组，被当作「没有可用的快照」丢掉。冷启动于是永远
- * 从兜底表起步，而磁盘上那份真实目录一次都没被读回来过。
- *
- * 形状与 {@link entryFromQoderRecord} 的输入完全对齐（`key` + `display_name` +
- * `context_config.token_count`），所以真实载荷与快照走的是同一个解析器，字段缺了
- * 也走同一套兜底。
  */
 export function persistedQoderModelRecord(entry: QoderModelEntry): QoderUpstreamModelRecord {
   return {
@@ -288,11 +213,9 @@ export function persistedQoderModelRecord(entry: QoderModelEntry): QoderUpstream
     is_vl: entry.supportsImages,
     // 取 `reasoning` 而不是 `reasoningEfforts.length > 0`：toggle 形态的推理模型
     // （只有开/关、没有档位梯子）的 efforts 本来就是空数组，按梯子写会把它的
-    // 推理能力在快照里抹掉，回读出来就变成一个「不推理」的模型。
     is_reasoning: entry.reasoning,
     // 梯子也必须落盘。早先这一侧只写 `is_reasoning`，而回读侧的梯子只从
     // `thinking_config.enabled.efforts` 取——于是重启后快照里的推理模型全部变成
-    // 「无档位」：模型是真推理模型，档位却在磁盘上被丢了。这里按上游的 effort
     // 形态把它写回去，读侧仍是同一个 readQoderThinkingConfig，读写互为反函数。
     ...(entry.reasoning ? { thinking_config: thinkingConfigOf(entry) } : {}),
     context_config: { default: { token_count: entry.defaultContextWindow, is_default: true } },
@@ -323,8 +246,6 @@ function thinkingConfigOf(entry: QoderModelEntry): Record<string, unknown> {
  * 单独一个函数而不是把 {@link parseQoderModelListing} 放宽成「也认得裸数组」：
  * 那个函数读的是上游应答（`{ chat: [...] }`）的契约，让它同时接受另一种形状，
  * 下一次有人改上游解析规则时就会顺手改坏快照的回读。两个形状，两个入口，一处口径。
- *
- * @returns 解析出的能力行；一个都解析不出时是空数组（调用方据此判「没有可用快照」）。
  */
 export function parsePersistedQoderModelEntries(
   value: unknown,
@@ -345,15 +266,6 @@ export function parsePersistedQoderModelEntries(
 
 /**
  * 上游一个条目 → 一行能力。
- *
- * 每一个字段都按「端点说了就用，没说就走兜底」的顺序取值（计划 §4）：
- *
- * - 公开 id：`display_name` 去空白；上行 key：`key`。两者缺一不可——
- *   只有 id 没有 key 的条目发不出请求（`X-Model-Key` 是它的取值），跳过而不是猜。
- * - `enable === false` 的条目跳过：它明说自己不可用。
- * - 上下文窗口：`context_config` 最大 `token_count` → 区域兜底。
- * - 思考：`thinking_config` / `is_reasoning`；输入模态：`is_vl`。
- * - 输出上限：目录不报，取 {@link QODER_MAX_OUTPUT_TOKENS}。
  */
 export function entryFromQoderRecord(
   record: QoderUpstreamModelRecord,
@@ -391,11 +303,6 @@ export function entryFromQoderRecord(
 
 /**
  * 解析上游 `GET {base}/algo/api/v2/model/list?Encode=1` 的应答。
- *
- * 应答形状 `{ chat: [...] }`（逐字 pi-provider `updateQoderModelsCache` 的读取）。
- * 无 key / 无 display_name / 显式 `enable:false` 的条目被丢弃。
- *
- * @returns 能力行，顺序与上游一致；解析不出任何东西时是空数组。
  */
 export function parseQoderModelListing(payload: unknown, region: QoderRegion): QoderModelEntry[] {
   if (!isRecord(payload)) return []
@@ -412,11 +319,6 @@ export function parseQoderModelListing(payload: unknown, region: QoderRegion): Q
   return entries
 }
 
-// ---------------------------------------------------------------------------
-// 随包兜底表（照录 pi-provider staticModels / staticCnModels，逐条给出处）
-// ---------------------------------------------------------------------------
-
-/** 两个区域都在表里的一行公共形状。 */
 interface StaticSeed {
   id: string
   upstreamKey: string
@@ -432,11 +334,6 @@ interface StaticSeed {
   thinkingDisableable?: boolean
 }
 
-/**
- * 全球区随包兜底（照录 pi-provider `staticModels`，2026-06 抓取；
- * 档位梯子按 `supportsEffort` 给全档——pi-provider 的 thinkingLevelMap 对 effort
- * 形态逐模型下发，这里随包表没有逐模型数据，给全档并在注释里说明）。
- */
 const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
   // These are routing tiers, not models: the backend behind a tier can change
   // without the tier id changing. The bundled table therefore claims no
@@ -460,12 +357,9 @@ const STATIC_GLOBAL_SEEDS: readonly StaticSeed[] = [
   { id: 'Kimi-K2.8-Preview', upstreamKey: 'kmodel', name: 'Kimi-K2.8-Preview', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'Kimi-K3.1-Pro', upstreamKey: 'kmodel_latest', name: 'Kimi-K3.1-Pro', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'MiniMax-M3', upstreamKey: 'mmodel', name: 'MiniMax-M3', reasoning: true, supportsEffort: false, supportsImages: true },
-  // 2026-12-03 live catalog: key mmodel_latest, 1M window, image input, five
-  // efforts, and no disabled block, so thinking is forced rather than toggleable.
   { id: 'MiniMax-M4', upstreamKey: 'mmodel_latest', name: 'MiniMax-M4', reasoning: true, supportsEffort: true, supportsImages: true, thinkingDisableable: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
 ]
 
-/** 中国站随包兜底（照录 pi-provider `staticCnModels`，2026-06 抓取）。 */
 const STATIC_CN_SEEDS: readonly StaticSeed[] = [
   // Dynamic routing tiers: no capability is attached to the tier itself.
   { id: 'Auto', upstreamKey: 'auto', name: 'Auto', reasoning: false, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
@@ -477,16 +371,11 @@ const STATIC_CN_SEEDS: readonly StaticSeed[] = [
   { id: 'DeepSeek-V4-Flash', upstreamKey: 'dfmodel', name: 'DeepSeek-V4-Flash', reasoning: true, supportsEffort: true, supportsImages: true, efforts: ['low', 'high', 'max'] },
   { id: 'GLM-5.4', upstreamKey: 'gmodel_latest', name: 'GLM-5.4', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 200_000 },
   { id: 'Kimi-K2.7-Code', upstreamKey: 'kmodel', name: 'Kimi-K2.7-Code', reasoning: true, supportsEffort: false, supportsImages: true, contextWindow: 256_000 },
-  // CN 目录对 mmodel 报 200K（pi-provider 注释逐字）。
   { id: 'MiniMax-M2.7', upstreamKey: 'mmodel', name: 'MiniMax-M2.7', reasoning: true, supportsEffort: false, supportsImages: false, contextWindow: 200_000 },
 ]
 
 /**
  * 随包表的档位梯子：effort 形态给全档（`low` 到 `max`），toggle 形态给空。
- *
- * ⚠ 这是兜底表的**保守声明**，不是逐模型的端点事实：随包表没有
- * `thinking_config.enabled.efforts` 的逐模型数据，给全档让收敛函数有东西可落；
- * 运行时目录一旦读到，逐模型的真实梯子就顶替这张表（计划 §4）。
  */
 const STATIC_EFFORT_LADDER: readonly QoderReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
@@ -511,7 +400,6 @@ function seedToEntry(seed: StaticSeed, region: QoderRegion): QoderModelEntry {
 /** 随包发布的全球区目录（能力兜底，登录后被运行时目录顶替）。 */
 export const QODER_MODEL_CATALOG_GLOBAL: readonly QoderModelEntry[] = STATIC_GLOBAL_SEEDS.map((seed) => seedToEntry(seed, 'global'))
 
-/** 随包发布的中国站目录。 */
 export const QODER_MODEL_CATALOG_CN: readonly QoderModelEntry[] = STATIC_CN_SEEDS.map((seed) => seedToEntry(seed, 'cn'))
 
 /** 一个区域的随包兜底表。 */
@@ -519,17 +407,8 @@ export function bundledQoderCatalog(region: QoderRegion): readonly QoderModelEnt
   return region === 'cn' ? QODER_MODEL_CATALOG_CN : QODER_MODEL_CATALOG_GLOBAL
 }
 
-/**
- * 首次安装默认勾选的模型。
- *
- * 本线路的三态里「没挑过」是 `null`（不过滤），不是一张 id 表，所以这里刻意是
- * 空数组、且**不再**参与设置装配——它只是历史常量，保留是为了不打断已有的导入面。
- */
+/** 首次安装默认勾选的模型；三态用 `null` 表示“没挑过”，所以这里是空数组。 */
 export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = []
-
-// ---------------------------------------------------------------------------
-// 未声明行
-// ---------------------------------------------------------------------------
 
 /**
  * 未知模型的**未声明**行。
@@ -548,7 +427,6 @@ export function undeclaredQoderModelEntry(
     id: name,
     name,
     // 公开 id 是 display_name 去空白，上行 key 与它的关系只有目录知道；
-    // 未声明行没有目录条目，key 只能按 id 原样发（上游不认就 404，如实报回来）。
     upstreamKey: options.upstreamKey ?? name,
     source: 'system',
     regions: [region],
@@ -581,7 +459,6 @@ export function resolveQoderModel(
     ?? undeclaredQoderModelEntry(wanted, { region })
 }
 
-/** 该模型真实接受的思考档位；不在目录里时是空数组（即「不发任何思考控制字段」）。 */
 export function qoderReasoningEfforts(
   id: string,
   catalog: readonly QoderModelEntry[],
@@ -603,25 +480,13 @@ export function defaultContextWindowFor(
   return resolveQoderModel(id, catalog, region).defaultContextWindow
 }
 
-/** 目录里的全部公开 id。 */
 export function listModelIds(catalog: readonly QoderModelEntry[]): string[] {
   return catalog.map((model) => model.id)
 }
 
 /**
  * 把用户存下来的白名单收敛到「这个部署此刻真的有的模型」上。
- *
  * 为什么必须收敛：白名单是用户昨天在**昨天的目录**上勾的，而本线路的目录是登录后
- * 从上游实时发现的（随包表只是兜底）。上游下线一个模型、或用户换了一个区登录，
- * 残留的 id 就会一直留在设置里——它既让「已选 N / M」的分子大于目录条目数，
- * 也让卡片上出现一个勾着却根本不存在的行。
- *
- * 口径只有这一处：适配器的过滤（listModels）与状态面的勾选标记（getQoderStatus）
- * 都从这里读，避免两边各写一份「什么算可用」而慢慢漂移。
- *
- * @param stored - 存下来的选择：`null` = 不过滤（原样返回 null），否则是白名单。
- * @param available - 当前目录里真实存在的 id。
- * @returns `null`（不过滤）或收敛后的白名单；保持 `stored` 的顺序并去重。
  */
 export function convergeQoderEnabledModelIds(
   stored: readonly string[] | null,
@@ -640,12 +505,10 @@ export function convergeQoderEnabledModelIds(
   return converged
 }
 
-/** 目录条目数，供 hub 概览显示「M 个模型可用」。 */
 export function catalogSize(catalog: readonly QoderModelEntry[]): number {
   return catalog.length
 }
 
-/** {@link catalogSize} 的别名（与兄弟线路的调用形状一致）。 */
 export const catalogTotal = catalogSize
 
 /**
@@ -677,21 +540,15 @@ export function describeQoderModel(entry: QoderModelEntry, prefix?: string): str
     .join('｜')
 }
 
-// ---------------------------------------------------------------------------
-// 目录 + 用户设置 → 设置面下发
-// ---------------------------------------------------------------------------
-
-/** 用户设置对目录装配的两处覆盖。 */
 export interface QoderCatalogOptionOverrides {
   /**
    * 用户勾选的模型 id，**三态**（与 token-store 的 `QoderModelSettings` 同源）：
    *
-   * - `null` / 缺省 = 不过滤，目录里的每一行都勾上；
-   * - `[]` = 用户明确全关，一个都不勾；
+   * - `null` / 缺省 = 不过滤，目录里的每一行都勾上。
+   * - `[]` = 用户明确全关，一个都不勾。
    * - 非空 = 白名单，只有列出的那些勾上。
    */
   enabledModelIds?: readonly string[] | null
-  /** 逐模型上下文窗口覆盖；null / 非正数表示用目录默认值。 */
   contextWindowOverrides?: Readonly<Record<string, number | null | undefined>>
 }
 

@@ -33,29 +33,19 @@ import type { MinimaxCodeLocaleKey } from './locales.ts'
 // 老调用方（以及文档）仍然可以从面板模块取这张表；定义已经搬进 video-presets.ts。
 export { defaultPreset, videoPresets, type VideoPreset } from './video-presets.ts'
 
-/** 翻译函数的座位：参数化的键允许带模板参数。 */
 export type Translate = (key: MinimaxCodeLocaleKey, params?: Record<string, string | number>) => string
 
-/** 弹窗的全部入参。 */
 export interface VideoFormDialogProps {
-  /** 是否显示。 */
+
   readonly open: boolean
   /** 关闭（Escape、点浮层外、取消按钮都走这里）。 */
   readonly onClose: () => void
-  /**
-   * 提交：把拼好的那段话交给调用方。
-   *
-   * **返回 false 表示没有填进去**（这个会话没有输入框），弹窗据此显示一句错误而
-   * 不是假装成功。
+  /** 提交：把拼好的那段话交给调用方。 **返回 false 表示没有填进去**（这个会话没有输入框），弹窗据此显示一句错误而 不是假装成功。
    */
   readonly onSubmit: (text: string) => boolean
-  /** 初始值：设置页里的默认参数。 */
+
   readonly defaults?: VideoDefaults
-  /**
-   * 打开时输入框里已有的文字。
-   *
-   * 有的话直接当成画面描述带进来——用户常常先写了一句话才想起要用面板，把那段
-   * 话再抄一遍是最没必要的一次劳动。
+  /** 打开时输入框里已有的文字。 有的话直接当成画面描述带进来——用户常常先写了一句话才想起要用面板，把那段 话再抄一遍是最没必要的一次劳动。
    */
   readonly seedPrompt?: string
   /**
@@ -64,7 +54,7 @@ export interface VideoFormDialogProps {
    * 缺席时媒体块退化为「拖拽 / 粘贴 / 手填路径」，不报错。
    */
   readonly listWorkspace?: WorkspaceLister | undefined
-  /** 翻译函数。 */
+
   readonly t: Translate
 }
 
@@ -84,11 +74,7 @@ function issueText(issue: VideoFormIssue, t: Translate): string {
   }
 }
 
-/**
- * 参数面板。
- *
- * 受控到组件内部：`/video` 只负责开与关，表单状态活在这里，关闭即丢弃——一次
- * 生成填一次参数，没有「上次填到一半」的语义要维护。
+/** 参数面板。 受控到组件内部：`/video` 只负责开与关，表单状态活在这里，关闭即丢弃——一次 生成填一次参数，没有「上次填到一半」的语义要维护。
  */
 export function VideoFormDialog({
   open, onClose, onSubmit, defaults, seedPrompt, listWorkspace, t,
@@ -119,12 +105,7 @@ export function VideoFormDialog({
   const durationId = 'dshm-video-duration'
   const resolutionId = 'dshm-video-resolution'
 
-  // 打开时做三件事，**顺序即语义**：
-  //
-  // 1. **把上一次的输入清掉**。组件是常驻的（命令回调没有第二次渲染去创建它），
-  //    所以不重置的话，用户取消一次、再打开会看到上一轮的残留。
-  // 2. 记住「是谁打开的」，关闭时把焦点还回去。
-  // 3. 把焦点送进面板；输入框里已有的文字当成画面描述带进来。
+  // Opening the panel clears the previous draft, remembers the opener so focus can return, and moves focus into the form.
   useEffect(() => {
     if (!open) return
     const seed = normalizeVideoDefaults(defaults ?? {})
@@ -369,12 +350,9 @@ export function VideoFormDialog({
 
             <div className="dshm-video-field">
               <label className="dshm-video-field-label" htmlFor={resolutionId}>{t('videoResolutionLabel')}</label>
-              {/*
-                分辨率这一栏只有模型自己的合法集：三个模型的集合两两不同，用一张
-                并集去列会让 H3-Max 的用户选到 2K，然后被服务端在计费之后拒掉。
-                H3 家族的省略值不是「不发」而是 2K（宿主 resolveVideoSubmissionResolution），
-                所以这里永远带上一个值，用户看到的就是真正会发出去的那个。
-              */}
+              {/* 分辨率这一栏只有模型自己的合法集：三个模型的集合两两不同，用一张 并集去列会让 H3-Max 的用户选到 2K，然后被服务端在计费之后拒掉。 H3 家族的省略值不是「不发」而是 2K（宿主
+               * resolveVideoSubmissionResolution）， 所以这里永远带上一个值，用户看到的就是真正会发出去的那个。
+               */}
               <select
                 id={resolutionId}
                 className="dshm-video-input"
@@ -389,12 +367,9 @@ export function VideoFormDialog({
             </div>
           </div>
 
-          {/*
-            比例这一栏有两种形态，由 resolveVideoRatioChoice 决定：
-            - 锁死（给了首帧）→ 只显示结果和一个理由，不给选；
-            - 可选 → 给选择器，且纯文本时 adaptive 根本不在选项里。
-            这一条就是「不给用户选一个会被改写的比例」的落点。
-          */}
+          {/* 比例这一栏有两种形态，由 resolveVideoRatioChoice 决定： - 锁死（给了首帧）→ 只显示结果和一个理由，不给选； - 可选 → 给选择器，且纯文本时 adaptive
+           * 根本不在选项里。 这一条就是「不给用户选一个会被改写的比例」的落点。
+           */}
           <div className="dshm-video-field dshm-video-ratio">
             <label className="dshm-video-field-label" htmlFor={ratioId}>{t('videoRatioLabel')}</label>
             {ratioChoice.selectable

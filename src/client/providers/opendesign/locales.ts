@@ -240,8 +240,6 @@ export const en = {
   limitQuota: 'Plan and credit reads cover browser-signed-in accounts only; a pasted API key has no control key, so see usage in the OpenDesign Cloud console.',
 } as const
 
-// Same shape every other provider locale exports: the host selects the active
-// locale and the section reads the flat dictionary through it.
 export const dictionaries = {
   zh,
   'zh-CN': zh,

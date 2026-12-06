@@ -1,10 +1,5 @@
 #!/usr/bin/env node
 
-/**
- * release.mjs
- * 自动化发版辅助脚本：更新版本号、归档更新日志、门禁检查、构建、Git Commit & Tag
- */
-
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,7 +43,6 @@ async function main() {
   targetVersion = targetVersion.replace(/^v/, '');
   console.log(`\x1b[32m目标版本: ${targetVersion}\x1b[0m`);
 
-  // 1. 更新 package.json
   if (pkg.version !== targetVersion) {
     pkg.version = targetVersion;
     fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
@@ -86,7 +80,6 @@ async function main() {
     }
   }
 
-  // 2. 更新 CHANGELOG.md (归档 Unreleased)
   if (fs.existsSync(changelogPath)) {
     let changelog = fs.readFileSync(changelogPath, 'utf8');
     const today = new Date().toISOString().split('T')[0];
@@ -104,13 +97,11 @@ async function main() {
     }
   }
 
-  // 3. 执行门禁检查
   console.log('\n[3/5] 执行全量类型检查与单元测试...');
   run('npx tsc -b --force');
   run('npm run typecheck');
   run('npm test');
 
-  // 4. 清理旧产物并构建
   console.log('\n[4/5] 清理 lib 并重新纯净构建...');
   const libDir = path.join(projectRoot, 'lib');
   if (fs.existsSync(libDir)) {
@@ -119,7 +110,6 @@ async function main() {
   run('npm run build');
   run('npm pack --dry-run');
 
-  // 5. Git Commit & Tag
   console.log('\n[5/5] Git 提交与打 Tag...');
   const releaseFiles = ['package.json', 'src/compat.ts', 'docs/CHANGELOG.md'];
   if (fs.existsSync(lockPath)) releaseFiles.push('package-lock.json');

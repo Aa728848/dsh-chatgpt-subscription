@@ -1,11 +1,6 @@
 /**
- * A sign-in opens the authorization page ONCE.
- *
- * The settings card opens the page itself (`window.open`, which the desktop
- * shell hands to the system browser). The Claude, Command Code and GLM hosts used
- * to open the same URL again from `/login`, so every sign-in showed the user two
- * identical login pages. These tests pin the host side: `/login` must answer the
- * URL for the card and launch nothing on its own.
+ * `/login` returns the authorization URL for the settings card and launches
+ * nothing itself, so a sign-in opens exactly one page.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,8 +11,8 @@ import type { Context } from '@deepseek-ai/cordis'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
-  // A browser launch is recorded and NOT performed (a failing run must not open
-  // real windows); anything else runs for real.
+  // Record browser launches without performing them; a failing run must not open a
+  // real window. Other commands run for real.
   const inert = { on: () => inert, unref: () => inert }
   const spawn = vi.fn((command: string, ...rest: unknown[]) => (['cmd', 'open', 'xdg-open'].includes(command)
     ? inert
@@ -28,9 +23,7 @@ vi.mock('../../src/host/providers/glm-coding-plan/oauth.ts', async (importOrigin
   const actual = await importOriginal<typeof import('../../src/host/providers/glm-coding-plan/oauth.ts')>()
   return {
     ...actual,
-    // Same reason as the Command Code stub below: the flow itself talks to the
-    // upstream and keeps polling, and what is under test here is the route's
-    // choice of opener, not the flow.
+    // The flow itself polls upstream; this test covers the route's choice of opener.
     beginWebLogin: vi.fn(async () => ({
       status: 'pending',
       loginId: 'login-1',
@@ -44,8 +37,7 @@ vi.mock('../../src/host/providers/command-code/oauth.ts', async (importOriginal)
   const actual = await importOriginal<typeof import('../../src/host/providers/command-code/oauth.ts')>()
   return {
     ...actual,
-    // The real flow binds a callback listener and offers no cancel; the route's
-    // choice of opener is what this file is about, so the flow itself is stubbed.
+    // The real flow offers no cancel, so stub it and test only the route's opener.
     beginWebLogin: vi.fn(async () => ({ status: 'pending', authUrl: 'https://commandcode.ai/auth?x=1' })),
   }
 })
@@ -234,12 +226,10 @@ describe('a sign-in opens the login page once', () => {
   })
 
   it('Qoder: /login/start answers the authorize URL for the card and launches no browser of its own', async () => {
-    // 设备流会一直轮询：fetch 回答 404（pending），让流程停在 pending——
-    // 这个用例钉的是「路由自己不启动浏览器」，不是流程本身。
+    // The device flow stays pending; the assertion is that the route starts no browser.
     const fetchFn = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch
     const handler = capture((ctx) => registerQoderRoutes(
       ctx,
-      // 这条路由只读登录状态与设置：设置源给最小形状即可。
       { status: () => ({}) as never, update: () => ({}) as never },
       { fetchFn },
     ))

@@ -23,14 +23,10 @@ function tmp(prefix: string): string {
 }
 
 /**
- * In-memory encrypted backend for the stored credential.
- *
- * The platform backends are not interchangeable under CI: Windows DPAPI and the
- * macOS Keychain both work headlessly, but the Linux Secret Service needs
- * `secret-tool` and an unlocked keyring that `ubuntu-latest` does not have, so
- * its `load()` rejects. Without this, the routes that read the store for real —
- * the model toggle below is the one — failed on the host keyring being absent
- * rather than on route behaviour.
+ * In-memory encrypted backend for the stored credential. The platform backends are not interchangeable
+ * under CI: Windows DPAPI and the macOS Keychain both work headlessly, but the Linux Secret Service
+ * needs `secret-tool` and an unlocked keyring that `ubuntu-latest` does not have, so its `load()`
+ * rejects.
  */
 class MemoryCredentialBackend {
   private data: KimiCodeCredentials | null = null
@@ -232,7 +228,7 @@ describe('Kimi Code settings routes', () => {
 
     expect(captured.status).toBe(200)
     const value = (captured.body as { value: { connected: boolean; latencyMs: number; account: unknown } }).value
-    // The handler used to have no return statement at all, so the route hung.
+
     expect(value.connected).toBe(true)
     expect(value.latencyMs).toBeGreaterThanOrEqual(0)
     expect(value.account).toMatchObject({ userId: 'u_123' })
@@ -434,19 +430,16 @@ describe('Kimi Code settings routes', () => {
     const durableCache = (durable.captured.body as { value: { cache: { continuation?: unknown; lastRequest?: unknown; cacheWriteTokens?: unknown } } }).value.cache
     expect(durableCache.continuation).toEqual(expected)
     expect(durableCache.lastRequest).toEqual(lastRequest)
-    // The same answer survives a restart: a record written before the flag
+
     // existed must not start claiming zero writes.
     expect(durableCache.cacheWriteTokens).toBeNull()
   })
 
   /**
-   * What the status card says about the image budget.
-   *
-   * The budget is the number of bytes one request may carry in images, and a
-   * conversation that crosses it loses the OLDEST pictures — which rewrites the
-   * cached prefix and shows up as a cache miss the service did not cause. The
-   * card therefore has to name the ceiling AND the cause, or a user reading a
-   * miss has nothing to connect it to.
+   * What the status card says about the image budget. The budget is the number of bytes one request may carry in images, and
+   * a conversation that crosses it loses the OLDEST pictures — which rewrites the cached prefix and shows up as a cache miss
+   * the service did not cause. The card therefore has to name the ceiling AND the cause, or a user reading a miss has
+   * nothing to connect it to.
    */
   it('names the ceiling, what the last turn spent of it, and the offload that broke the prefix', async () => {
     const session = 'session-image-budget-fixture'
@@ -495,13 +488,10 @@ describe('Kimi Code settings routes', () => {
 })
 
 /**
- * The name shown on the account card.
- *
- * Sign-in can only title a row from its token, and a phone-signed-in account
- * carries no address, so the row read `账号 N` for good: the nickname exists
- * only on `/me`, which the quota read asks, and nothing carried the answer back.
- * This drives the real route so the whole chain is pinned — refresh → profile →
- * pool row → the list the card renders.
+ * The name shown on the account card. Sign-in can only title a row from its token, and a
+ * phone-signed-in account carries no address, so the row read `账号 N` for good: the nickname exists
+ * only on `/me`, which the quota read asks, and nothing carried the answer back. This drives the real
+ * route so the whole chain is pinned — refresh → profile → pool row → the list the card renders.
  */
 describe('Kimi Code routes learn the account name', () => {
   it('titles a placeholder row with the nickname the status refresh read', async () => {

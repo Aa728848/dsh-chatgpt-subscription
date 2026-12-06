@@ -97,7 +97,7 @@ describe('session quota panel', () => {
       locale: { bind: () => (k: keyof typeof zh) => zh[k] },
       slots: {
         inject() {
-          // older harness never invokes callback for unknown slot
+          // An older harness never invokes the callback for an unknown slot.
         },
         register: vi.fn(),
       },
@@ -202,14 +202,14 @@ describe('session quota panel', () => {
       )
     })
 
-    // Section and Reading share one single provider fetch
+    // Section and summary share one provider fetch.
     expect(readStatus).toHaveBeenCalledTimes(1)
     expect(container.querySelectorAll('.dsh-sq-bar-item')).toHaveLength(2)
     expect(container.querySelector('.dsh-sq-tier')?.textContent).toBe('Pro')
     expect(container.querySelector('.dsh-sq-reading')?.textContent).toContain('41%')
     expect(container.querySelector('.dsh-sq-reading-mini')).not.toBeNull()
 
-    // Clicking refresh triggers forced refresh
+    // Clicking refresh triggers a forced refresh.
     const refreshBtn = container.querySelector<HTMLButtonElement>('.dsh-sq-refresh')
     expect(refreshBtn).not.toBeNull()
     await act(async () => {

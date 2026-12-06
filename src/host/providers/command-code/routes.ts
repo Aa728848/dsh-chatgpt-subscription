@@ -84,18 +84,7 @@ function fallbackCatalog(): CommandCodeCatalogModel[] {
 }
 
 /**
- * The selection the card should show.
- *
- * A stored list that still equals the shipped default has never been edited, so
- * it cannot know about models the live catalog has since added; treating it as
- * "everything currently offered" keeps a first run from hiding the whole
- * catalog behind an unedited default. Any explicit edit is honoured exactly.
- *
- * The default the PREVIOUS release shipped counts as well: a catalog refresh
- * moves models in and out of the default, and a user who never touched the
- * selection still carries the old list. Calling that list edited would hide
- * every model the refresh added behind a list nobody touched, so the ids the
- * refresh moved are used to rebuild the previous default and compare with it.
+ * The selection the card should show. Any explicit edit is honoured exactly.
  */
 export function resolveEnabledModelIds(
   stored: readonly string[],
@@ -110,13 +99,10 @@ export function resolveEnabledModelIds(
   return stored.filter((id) => known.has(id))
 }
 
-/**
- * Whether a stored selection still is a shipped default.
- *
- * Walk the recorded catalog refreshes newest-first. Each step reconstructs one
- * earlier default, so users who never edited either the immediate previous
- * release or an older recorded release still receive the current catalog.
- */
+/** Whether a stored selection still is a shipped default. Walk the recorded catalog refreshes
+ * newest-first. Each step reconstructs one earlier default, so users who never edited either
+ * the immediate previous release or an older recorded release still receive the current
+ * catalog. */
 function isUneditedSelection(stored: readonly string[], shipped: ReadonlySet<string>): boolean {
   if (stored.length === 0) return false
   if (sameSelection(stored, shipped)) return true
@@ -136,16 +122,13 @@ function sameSelection(stored: readonly string[], other: ReadonlySet<string>): b
 
 export interface CommandCodeStatusOptions {
   fetchFn?: typeof fetch
-  /** Whether this plugin currently owns the provider route; re-read on every status. */
   serving?: boolean | (() => boolean)
   /** Diagnostic when another plugin owns the provider route; re-read on every status. */
   conflict?: string | null | (() => string | null)
   /**
-   * Account pool instance used for multi-account management.
-   *
-   * Only the plugin entry installs one, because it owns the pool's storage. A
-   * caller that passes none keeps the single-key behavior, and no code path
-   * invents pool state that would outlive the process.
+   * Account pool instance used for multi-account management. Only the plugin entry installs one,
+   * because it owns the pool's storage. A caller that passes none keeps the single-key behavior,
+   * and no code path invents pool state that would outlive the process.
    */
   accountPool?: CommandCodeAccountPool
   /** Whether Zero Data Retention (ZDR) routing is active for Command Code requests. */
@@ -257,10 +240,9 @@ export function registerCommandCodeRoutes(
   const readStatus = (): Promise<CommandCodeWebStatus> =>
     getCommandCodeWebStatus(store, modelSettings, preferences, options, accountPool)
   /**
-   * Read the credential of the account that would serve the next request.
-   *
-   * Quota belongs to a key, not to the file the plugin cached a key in: with a
-   * pool the active account is the one whose usage the card renders.
+   * Read the credential of the account that would serve the next request. Quota belongs to a
+   * key, not to the file the plugin cached a key in: with a pool the active account is the one
+   * whose usage the card renders.
    */
   const quotaStore = {
     read: async () => {

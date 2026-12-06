@@ -1,4 +1,3 @@
-/** Model-facing supervisor tool, mounted by the explore preset only. @module */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -16,11 +15,8 @@ import {
 export const SUPERVISOR_TOOL = 'supervisor'
 
 export interface SupervisorToolDeps {
-  /** Read the projected state for the calling session. */
   readonly stateOf: (session: unknown) => SupervisorState
-  /** Run a declared command through the session's existing shell tool. */
   readonly runCommand: (input: { command: string; workdir?: string; signal: AbortSignal; agent: unknown }) => Promise<{ exitCode: number; output: string }>
-  /** Resolve one reported Artifact inside the calling session's working directory. */
   readonly resolveArtifactPath: (input: { path: string; signal: AbortSignal; agent: unknown }) => Promise<string>
 }
 

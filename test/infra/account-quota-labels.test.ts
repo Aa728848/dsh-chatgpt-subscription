@@ -8,17 +8,9 @@ import { en as minimaxEn, zh as minimaxZh } from '../../src/client/providers/min
 import { en as ollamaEn, zh as ollamaZh } from '../../src/client/providers/ollama/locales.ts'
 
 /**
- * The shared card's quota labels, in the order its markup uses them.
- *
- * A tab may reword a shared label — that is what the spread-and-override in each
- * `locales.ts` is for. What it must NOT do is define a key of the same name for
- * its own page: the spread is silent, so the tab's own entry wins and the shared
- * card renders the tab's wording with placeholders the card never fills. That is
- * how `quotaUsed` (`'已用 {percent}%'` on the MiniMax tab) reached the shared
- * progress bar's aria-label as `… 25% 已用 {percent}%`.
- *
- * These keys are asserted equal, so a future collision fails here instead of
- * shipping a screen reader a template.
+ * Shared quota labels must keep the card's markup order and placeholders.
+ * A tab may reword them through its locale spread, but a same-named key on its
+ * own page can shadow the shared label and leave `{percent}` uninterpolated.
  */
 const SHARED_QUOTA_KEYS = [
   'accountQuota',
@@ -31,31 +23,18 @@ const SHARED_QUOTA_KEYS = [
   'quotaFactsScope',
 ] as const satisfies readonly (keyof AccountPoolLabels)[]
 
-/**
- * The cooldown labels the shared card counts down with.
- *
- * The same rule as the quota labels above, and for the same reason: the shared
- * card renders them, so a tab that defines one of them for its own page would
- * have the card speak with the tab's words - and with placeholders the card
- * never fills.
- */
+/** Cooldown labels follow the same spread-and-override rule as quota labels. */
 const SHARED_COOLDOWN_KEYS = [
   'cooldownLeft',
   'cooldownRemaining',
   'cooldownRemainingSeconds',
 ] as const satisfies readonly (keyof AccountPoolLabels)[]
 
-/** Every shared label the card renders, in the order the two lists name them. */
 const SHARED_KEYS = [...SHARED_QUOTA_KEYS, ...SHARED_COOLDOWN_KEYS]
 
 /**
- * Tabs whose locale dictionary carries the shared set (spread in `locales.ts`).
- *
- * A tab that does not spread the shared set there is deliberately absent from
- * this table: it keeps its labels module-private inside its own card instead
- * (where the card's state and actions already live) and overrides the few keys
- * it means to override. A locale entry there cannot shadow a shared label, and
- * the overrides sit in one small function where they are visible.
+ * Tabs that spread the shared locale set; others keep labels module-private so
+ * their entries cannot shadow a shared label.
  */
 const TABS: Record<string, { zh: Record<string, string>; en: Record<string, string> }> = {
   chatgpt: { zh: chatgptZh, en: chatgptEn },

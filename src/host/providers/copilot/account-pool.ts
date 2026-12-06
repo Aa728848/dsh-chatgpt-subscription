@@ -29,12 +29,9 @@ export function copilotPoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'copilot-pool.json')
 }
 
-/**
- * Identity two credentials share when they are the same GitHub account.
- *
- * Not the token: a second device-flow sign-in for the same login gets a
- * different `ghu_` value and must update the existing row, not add a duplicate.
- */
+/** Identity two credentials share when they are the same GitHub account. Not the token: a second
+ * device-flow sign-in for the same login gets a different `ghu_` value and must update the existing
+ * row, not add a duplicate. */
 export function copilotAccountKey(credentials: CopilotCredentials): string {
   return 'gh:' + credentials.host.toLowerCase() + ':' + credentials.login.toLowerCase()
 }
@@ -99,13 +96,9 @@ export function parseCopilotPoolData(value: unknown): PoolData<CopilotPoolAccoun
   return result
 }
 
-/**
- * Quota as the shared account card draws it.
- *
- * Copilot publishes no window LENGTH, only a reset instant, so the duration is
- * left absent rather than guessed: a bar that names the wrong window length is
- * worse than a bar that names none.
- */
+/** Quota as the shared account card draws it. Copilot publishes no window LENGTH, only a reset instant,
+ * so the duration is left absent rather than guessed: a bar that names the wrong window length is
+ * worse than a bar that names none. */
 export function copilotAccountQuota(account: CopilotPoolAccount): CopilotAccountSummaryDto['quota'] {
   const snapshots = account.quota
   if (snapshots === undefined || snapshots.length === 0) return undefined

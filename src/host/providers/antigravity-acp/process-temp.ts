@@ -1,11 +1,9 @@
 /**
- * Per-process temporary storage for the official Antigravity executable.
- *
- * The standalone Windows server is a PyInstaller onefile: it unpacks a large
- * `_MEI` tree beneath TMP/TEMP and removes that tree itself during a graceful
- * exit. Keeping every launch under DSH's own cache prevents a killed or polled
- * process from writing into the user's system TEMP. Cleanup here is deliberately
- * non-recursive: only the empty run directory owned by this module is removed.
+ * Per-process temporary storage for the official Antigravity executable. The standalone Windows server
+ * is a PyInstaller onefile: it unpacks a large `_MEI` tree beneath TMP/TEMP and removes that tree
+ * itself during a graceful exit. Keeping every launch under DSH's own cache prevents a killed or
+ * polled process from writing into the user's system TEMP. Cleanup here is deliberately non-recursive:
+ * only the empty run directory owned by this module is removed.
  */
 import { mkdirSync, mkdtempSync, rmdirSync } from 'node:fs'
 import path from 'node:path'

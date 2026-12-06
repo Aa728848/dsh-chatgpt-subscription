@@ -48,14 +48,10 @@ function ambientCredentials(): ClinePassCredentials | null {
   return value === undefined || value === '' ? null : { kind: 'api-key', apiKey: value }
 }
 
-/**
- * Stable identity of one key.
- *
- * Cline hands the user a bare key and nothing else — no account id, no email —
- * so the key's own digest is the only identity available. It is never written
- * anywhere: it exists to tell two pasted keys apart inside the pool document,
- * and it is not a credential and cannot be used as one.
- */
+/** Stable identity of one key. Cline hands the user a bare key and nothing else — no account
+ * id, no email — so the key's own digest is the only identity available. It is never written
+ * anywhere: it exists to tell two pasted keys apart inside the pool document, and it is not a
+ * credential and cannot be used as one. */
 export function clinePassAccountKey(credentials: ClinePassCredentials): string {
   return credentialsIdentity(credentials)
 }
@@ -115,10 +111,8 @@ export interface ClinePassAccountPoolOptions {
 }
 
 /**
- * Cline Pass's account pool.
- *
- * Two credential kinds share one pool: an OAuth session (WorkOS device sign-in,
- * rotating refresh token, expiry) and a legacy static API key. The kernel's
+ * Cline Pass's account pool. Two credential kinds share one pool: an OAuth session (WorkOS
+ * device sign-in, rotating refresh token, expiry) and a legacy static API key. The kernel's
  * refresh hooks are wired for the first and are no-ops for the second.
  */
 export class ClinePassAccountPool extends AccountPoolCore<
@@ -149,8 +143,6 @@ export class ClinePassAccountPool extends AccountPoolCore<
       expiresAt: (credentials) => credentialsExpiresAt(credentials),
       needsRefresh: (credentials, now) =>
         isOAuthCredentials(credentials) && clinePassNeedsRefresh(credentials, now),
-      // The refresh token rotates on every exchange, so the kernel's conditional
-      // commit is what keeps a concurrent request from spending the old one.
       refresh: async (credentials, fetchFn) => {
         if (!isOAuthCredentials(credentials)) return credentials
         const baseURL = credentials.baseURL?.trim() || options.baseURL?.() || DEFAULT_BASE_URL
@@ -229,10 +221,8 @@ export class ClinePassAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Pick the key for the next request, skipping accounts already tried.
-   *
-   * The credential carries its own base-URL override, so the account and the key
-   * are returned together.
+   * Pick the key for the next request, skipping accounts already tried. The credential carries
+   * its own base-URL override, so the account and the key are returned together.
    */
   async getEffectiveCredential(
     excludeIds?: ReadonlySet<string>,

@@ -20,16 +20,10 @@ describe('createCodexSearchProvider', () => {
     expect(result.sources[0].url).toBe('https://example.com/item1')
   })
 
-  // The response shape the live endpoint actually returns, captured from
-  // /alpha/search. It has three top-level fields - 'encrypted_output' (an
-  // opaque blob), 'output' (the answer, with inline citation markers) and
-  // 'results' (the source list) - and NOT the 'output_text' the mock above
-  // uses.
-  //
-  // Reading only the mocked shape meant every real search came back with NO
-  // answer text: the sources arrived, the summary did not, and the harness
-  // tool reported a bare source list that reads like a search which simply
-  // found nothing to say.
+  // The response shape the live endpoint actually returns, captured from /alpha/search. It
+  // has three top-level fields - 'encrypted_output' (an opaque blob), 'output' (the answer,
+  // with inline citation markers) and 'results' (the source list) - and NOT the
+  // 'output_text' the mock above uses.
   it('reads the answer and the sources out of the live response shape', async () => {
     const oauth = { credentials: vi.fn(async () => ({ accessToken: 'secret', expiresAt: Date.now() + 10_000 })) } as never
     const fetchFn = vi.fn(async () => new Response(JSON.stringify({
@@ -58,12 +52,9 @@ describe('createCodexSearchProvider', () => {
     expect(result.sources[0].snippet).toContain('Pushing the Frontier')
   })
 
-  // The request body IS the contract with /alpha/search, and that endpoint
-  // rejects unknown parameters rather than ignoring them. A field added here
-  // for a reason that has since expired is not a no-op: it is a 400 on every
-  // subscription search, which is what happened to the hard-coded
-  // `max_output_tokens: 4096`. Asserting the whole body, rather than one
-  // field's absence, is what makes the next one of these loud.
+  // The request body is the contract with `/alpha/search`, which rejects unknown parameters.
+  // Asserting the whole body makes any future extra field fail loudly instead of becoming a
+  // 400 on every subscription search.
   it('sends exactly the body the search endpoint accepts, and no output cap', async () => {
     const oauth = { credentials: vi.fn(async () => ({ accessToken: 'secret', expiresAt: Date.now() + 10_000 })) } as never
     const fetchFn = vi.fn(async () => new Response(JSON.stringify({ sources: [] }), {
@@ -95,8 +86,6 @@ describe('createCodexSearchProvider', () => {
   })
 
   it('asks for a credential as a tool, not as a metered request', async () => {
-    // Regression: search used to ask as a request, so a Codex quota cooldown
-    // disabled web search with a "credentials are required" message.
     const credentials = vi.fn(async () => ({ accessToken: 'secret', expiresAt: Date.now() + 10_000 }))
     const fetchFn = vi.fn(async () => new Response(JSON.stringify({ sources: [] }), {
       status: 200,

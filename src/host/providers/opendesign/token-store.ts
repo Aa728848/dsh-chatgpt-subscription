@@ -29,10 +29,8 @@ interface OpenDesignCredentialBase {
 }
 
 /**
- * One stored OpenDesign API key.
- *
- * The gateway authenticates with a static key, so there is no refresh token and
- * nothing expires. The key is host-only and never crosses to a browser; the
+ * One stored OpenDesign API key. The gateway authenticates with a static key, so there is no
+ * refresh token and nothing expires. The key is host-only and never crosses to a browser; the
  * settings card renders the alias and the account row, never this value.
  */
 export interface OpenDesignApiKeyCredentials extends OpenDesignCredentialBase {
@@ -42,15 +40,9 @@ export interface OpenDesignApiKeyCredentials extends OpenDesignCredentialBase {
   apiKey: string
 }
 
-/**
- * One account signed in through browser device authorization.
- *
- * The approval issues a pair (upstream issue nexu-io/open-design#8870): a
- * `vela_ctrl_…` control key that reads the control plane (wallet balance and
- * friends) and an `sk-amr-…` runtime key that serves the link gateway. Neither
- * carries a published expiry, so there is no refresh lifecycle here — a revoked
- * key is replaced by signing in again, not refreshed.
- */
+/** One account signed in through browser device authorization. Approval issues a
+ * `vela_ctrl_…` control key for the control plane and an `sk-amr-…` runtime key for the link
+ * gateway. Neither has a published expiry; a revoked key is replaced by signing in again. */
 export interface OpenDesignOAuthCredentials extends OpenDesignCredentialBase {
   kind: 'oauth'
   /** Control-plane bearer (`vela_ctrl_…`): wallet reads, never chat. */
@@ -63,7 +55,6 @@ export interface OpenDesignOAuthCredentials extends OpenDesignCredentialBase {
 
 export type OpenDesignCredentials = OpenDesignApiKeyCredentials | OpenDesignOAuthCredentials
 
-/** Whether one credential is a device-flow session rather than a pasted key. */
 export function isOpenDesignOAuthCredentials(credentials: OpenDesignCredentials): credentials is OpenDesignOAuthCredentials {
   return credentials.kind === 'oauth'
 }
@@ -78,14 +69,10 @@ export function controlKeyFor(credentials: OpenDesignCredentials): string | unde
   return isOpenDesignOAuthCredentials(credentials) ? credentials.controlKey : undefined
 }
 
-/**
- * Stable identity of one key.
- *
- * The console hands the user a bare key and the gateway answers no profile for
- * it, so the key's own digest is the only identity available. It is never
- * written anywhere: it exists to tell two pasted keys apart inside the pool
- * document, and it is not a credential and cannot be used as one.
- */
+/** Stable identity of one key. The console hands the user a bare key and the gateway answers no
+ * profile for it, so the key's own digest is the only identity available. It is never written
+ * anywhere: it exists to tell two pasted keys apart inside the pool document, and it is not a
+ * credential and cannot be used as one. */
 export function credentialsIdentity(credentials: OpenDesignCredentials): string {
   if (isOpenDesignOAuthCredentials(credentials)) {
     if (credentials.user?.id !== undefined && credentials.user.id !== '') return `amr-user:${credentials.user.id}`
@@ -114,19 +101,11 @@ export interface OpenDesignCatalogModel {
   input?: string[]
 }
 
-/**
- * Everything this line stores besides credentials.
- *
- * `enabledModelIds === null` is "no filter": every known model, including ones
- * a later sync adds. An array is an explicit selection, and an empty one
- * switches every model off. Modelling "all" as null rather than as an explicit
- * all-ids list means a model the service adds later is not silently hidden by a
- * selection made before it existed.
- *
- * The synced catalog lives in this same document (`catalogModels`), so a
- * restart rehydrates it from a local read with no network in the path — the
- * picker never has to wait on the gateway to show what was already discovered.
- */
+/** Everything this line stores besides credentials. `enabledModelIds === null` is "no filter":
+ * every known model, including ones a later sync adds. An array is an explicit selection, and
+ * an empty one switches every model off. Modelling "all" as null rather than as an explicit
+ * all-ids list means a model the service adds later is not silently hidden by a selection made
+ * before it existed. */
 export interface OpenDesignModelSettings {
   enabled: boolean
   baseURL: string
@@ -134,26 +113,11 @@ export interface OpenDesignModelSettings {
   catalogModels: OpenDesignCatalogModel[]
   /** Models the route must not advertise even though it still knows them. */
   hiddenModels: string[]
-  /**
-   * The ids the last successful catalog scan really returned; `null` before one.
-   *
-   * The PLAN, not the line, decides which models are served, and the ids a scan
-   * returns ARE that decision — the gateway listing "supplies the ids this key's
-   * plan really serves" (see the sync's own comment in routes.ts). Three states,
-   * kept apart on purpose:
-   *
-   * - `null`: no scan has ever succeeded. Nobody measured anything, so nothing is
-   *   filtered on this ground and a fresh install advertises the shipped table.
-   * - an array: the union of every id the last successful scan returned. An id
-   *   outside it is not served by this plan and is not advertised, unless the user
-   *   forced it visible ({@link forceVisibleModels}).
-   * - `[]` stays an array for the same reason an empty `enabledModelIds` does: a
-   *   measurement that returned nothing must not decay into "never measured",
-   *   which would silently re-show every model.
-   *
-   * A failed scan never clears it — the previous measurement stands rather than a
-   * network error switching the filter off.
-   */
+  /** The ids the last successful catalog scan really returned; `null` before one. The PLAN, not
+   * the line, decides which models are served, and the ids a scan returns ARE that decision —
+   * the gateway listing "supplies the ids this key's plan really serves" (see the sync's own
+   * comment in routes.ts). Three states, kept apart on purpose: - `null`: no scan has ever
+   * succeeded. */
   servedModelIds: string[] | null
   /** Ids the user force-shows even though the plan's last scan did not list them. */
   forceVisibleModels: string[]
@@ -191,7 +155,6 @@ function optionalString(record: Record<string, unknown>, key: string, what: stri
   return value
 }
 
-/** Validate one stored credential: a device-flow session or a static API key. */
 export function parseOpenDesignCredentials(value: unknown): OpenDesignCredentials {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error('OpenDesign credential payload is invalid')
@@ -242,11 +205,9 @@ export function parseOpenDesignCredentials(value: unknown): OpenDesignCredential
 }
 
 /**
- * The OS credential backend for this platform.
- *
- * Same matrix as every other line here: DPAPI on Windows, Keychain on macOS,
- * Secret Service on Linux. The plaintext JSON file is a migration source only,
- * never the live store.
+ * The OS credential backend for this platform. Same matrix as every other line here: DPAPI on
+ * Windows, Keychain on macOS, Secret Service on Linux. The plaintext JSON file is a migration
+ * source only, never the live store.
  */
 function createCredentialBackend(filePath: string): CredentialStore<OpenDesignCredentials> {
   if (process.platform === 'win32') {
@@ -319,10 +280,8 @@ function readCatalogModels(value: unknown): OpenDesignCatalogModel[] {
 }
 
 /**
- * One stored id list, normalized: non-empty strings only, deduplicated, and
- * `null` when the value is not a list at all.
- *
- * `null` and `[]` stay distinct here; see the tri-state note on
+ * One stored id list, normalized: non-empty strings only, deduplicated, and `null` when the
+ * value is not a list at all. `null` and `[]` stay distinct here; see the tri-state note on
  * {@link OpenDesignModelSettings.servedModelIds}.
  */
 function readIdList(value: unknown): string[] | null {
@@ -373,39 +332,22 @@ export function parseOpenDesignModelSettings(value: unknown): OpenDesignModelSet
   }
 }
 
-/** The document a fresh install starts from. */
 export function defaultOpenDesignModelSettings(): OpenDesignModelSettings {
   return parseOpenDesignModelSettings({})
 }
 
-/**
- * Model and connection settings, bound to a JSON file beside the encrypted
- * credential store.
- *
- * The file is written atomically (temp + rename) so a crash mid-write leaves the
- * previous document intact rather than a truncated one that reads as "reset all
- * settings", and writes are SERIALIZED behind one queue so two read→compute→write
- * cycles can never interleave and erase each other's fields. Reads do not queue:
- * see {@link OpenDesignModelSettingsStore.pending}.
- */
+/** Model and connection settings, bound to a JSON file beside the encrypted credential store.
+ * The file is written atomically (temp + rename) so a crash mid-write leaves the previous
+ * document intact rather than a truncated one that reads as "reset all settings", and writes
+ * are SERIALIZED behind one queue so two read→compute→write cycles can never interleave and
+ * erase each other's fields. */
 export class OpenDesignModelSettingsStore implements OpenDesignPreferenceStore {
   private cached: OpenDesignModelSettings | null = null
   private loadPromise: Promise<OpenDesignModelSettings> | null = null
-  /**
-   * Tail of the write queue.
-   *
-   * Every mutator derives a WHOLE document from the one it read, so two of them in
-   * flight at once each erase the other's fields. That is not hypothetical here:
-   * the catalog sync is fire-and-forget (`void syncCatalog()` on account add and on
-   * a completed sign-in), so it really can land between a selection change's read
-   * and its write. Each mutation therefore runs its entire read → compute → write
-   * inside one turn of this queue.
-   *
-   * `read()` stays OUTSIDE the queue on purpose: it is the hot path (every status
-   * request, every keystroke-driven checkbox), and waiting behind a write would buy
-   * nothing — by the time a queued operation runs, every write queued before it has
-   * already landed, so the plain read it performs IS the in-lock read.
-   */
+  /** Tail of the write queue. Every mutator derives a WHOLE document from the one it read, so two
+   * of them in flight at once each erase the other's fields. That is not hypothetical here: the
+   * catalog sync is fire-and-forget (`void syncCatalog()` on account add and on a completed
+   * sign-in), so it really can land between a selection change's read and its write. */
   private pending: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly filePath = modelSettingsPath()) {}
@@ -420,11 +362,6 @@ export class OpenDesignModelSettingsStore implements OpenDesignPreferenceStore {
 
   /**
    * Read the document at activation time, synchronously.
-   *
-   * Synchronous by contract, so it cannot join the write queue — and it does not
-   * need to: it only READS, a rename makes the file either the old or the new
-   * document (never a half-written one), and a queued write assigns `cached` after
-   * that rename, so a reading taken mid-write is superseded by the write's own.
    */
   readSync(): OpenDesignModelSettings {
     if (this.cached !== null) return this.cached
@@ -461,13 +398,10 @@ export class OpenDesignModelSettingsStore implements OpenDesignPreferenceStore {
     return this.cached
   }
 
-  /**
-   * Run one operation with exclusive access to the document.
-   *
-   * The queue's tail never carries a rejection: an operation that throws rejects
-   * its OWN caller only, and the tail is flattened to a fulfilled promise right
-   * afterwards, so a failed write cannot poison the writes queued behind it.
-   */
+  /** Run one operation with exclusive access to the document. The queue's tail never carries a
+   * rejection: an operation that throws rejects its OWN caller only, and the tail is flattened
+   * to a fulfilled promise right afterwards, so a failed write cannot poison the writes queued
+   * behind it. */
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.pending.then(operation)
     this.pending = result.then(() => undefined, () => undefined)
@@ -479,13 +413,10 @@ export class OpenDesignModelSettingsStore implements OpenDesignPreferenceStore {
     return await this.exclusive(() => this.writeUnlocked(settings))
   }
 
-  /**
-   * The file half of a write, for callers that ALREADY hold the queue.
-   *
-   * No public mutator may call another one: awaiting a queued mutator from inside
-   * `exclusive` would wait for a queue position behind itself and deadlock. That is
-   * why every mutator below composes `read()` with THIS, never with `write()`.
-   */
+  /** The file half of a write, for callers that ALREADY hold the queue. No public mutator may
+   * call another one: awaiting a queued mutator from inside `exclusive` would wait for a queue
+   * position behind itself and deadlock. That is why every mutator below composes `read()` with
+   * THIS, never with `write()`. */
   private async writeUnlocked(settings: OpenDesignModelSettings): Promise<OpenDesignModelSettings> {
     await fs.mkdir(path.dirname(this.filePath), { recursive: true })
     const tmp = `${this.filePath}.tmp.${Date.now()}`
@@ -511,14 +442,10 @@ export class OpenDesignModelSettingsStore implements OpenDesignPreferenceStore {
     })
   }
 
-  /**
-   * Record a catalog sync without touching the user's selection.
-   *
-   * `servedModelIds` is written only when the caller actually measured it: a sync
-   * in which every scan failed must leave the previous measurement standing rather
-   * than clearing the filter, so `undefined` keeps the stored value while an array
-   * (including an empty one) replaces it.
-   */
+  /** Record a catalog sync without touching the user's selection. `servedModelIds` is written
+   * only when the caller actually measured it: a sync in which every scan failed must leave the
+   * previous measurement standing rather than clearing the filter, so `undefined` keeps the
+   * stored value while an array (including an empty one) replaces it. */
   async storeCatalog(models: OpenDesignCatalogModel[], servedModelIds?: string[] | null): Promise<OpenDesignModelSettings> {
     return await this.exclusive(async () => {
       const current = await this.read()
@@ -528,20 +455,11 @@ export class OpenDesignModelSettingsStore implements OpenDesignPreferenceStore {
     })
   }
 
-  /**
-   * Replace the model selection, dropping any forced reveal it excludes.
-   *
-   * One `read` for both the prune input and the write baseline, so the two cannot
-   * disagree: computing the prune outside and then patching would read the document
-   * twice, and a forced reveal added in that gap would be recorded and then erased
-   * by the second read's snapshot.
-   *
-   * The prune belongs to the selection rather than to `models/visibility` because
-   * the card's only un-tick path is the selection patch: it removes the id from the
-   * whitelist and never posts `{visible:false}`, so a forced reveal would otherwise
-   * outlive the tick that asked for it. `null` is "no filter" — not a "keep only
-   * these" statement — so it prunes nothing.
-   */
+  /** Replace the model selection, dropping any forced reveal it excludes. The prune belongs to
+   * the selection rather than to `models/visibility` because the card's only un-tick path is the
+   * selection patch: it removes the id from the whitelist and never posts `{visible:false}`, so
+   * a forced reveal would otherwise outlive the tick that asked for it. `null` is "no filter" —
+   * not a "keep only these" statement — so it prunes nothing. */
   async selectModels(ids: string[] | null): Promise<OpenDesignModelSettings> {
     return await this.exclusive(async () => {
       const current = await this.read()

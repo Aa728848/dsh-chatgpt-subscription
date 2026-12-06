@@ -14,15 +14,11 @@ export type Sub2ApiResolvedProtocol = Exclude<Sub2ApiProtocol, 'auto'>
 export type Sub2ApiBaseUrlError = 'empty' | 'invalid' | 'scheme' | 'credentials' | 'query'
 export type Sub2ApiBaseUrlResult = { ok: true; value: string } | { ok: false; reason: Sub2ApiBaseUrlError }
 
-/**
- * Normalize a Sub2API deployment URL to an origin plus optional path prefix.
- *
- * Sub2API exposes its OpenAI-compatible gateway under `/v1`, so a user who copies
- * that base URL is accepted and the trailing `/v1` is dropped: every request this
- * line builds appends the documented path itself. Plain HTTP is allowed because a
- * self-hosted LAN deployment is a legitimate setup; credentials, query strings
- * and fragments are refused because they would silently rewrite the request.
- */
+/** Normalize a Sub2API deployment URL to an origin plus optional path prefix. Sub2API exposes its
+ * OpenAI-compatible gateway under `/v1`, so a user who copies that base URL is accepted and the
+ * trailing `/v1` is dropped: every request this line builds appends the documented path itself. Plain
+ * HTTP is allowed because a self-hosted LAN deployment is a legitimate setup; credentials, query
+ * strings and fragments are refused because they would silently rewrite the request. */
 export function normalizeSub2ApiBaseUrl(input: unknown): Sub2ApiBaseUrlResult {
   if (typeof input !== 'string' || input.trim() === '') return { ok: false, reason: 'empty' }
   let url: URL

@@ -1,7 +1,3 @@
-/**
- * 每日签到（领 Credits）：按区域选 OpenAPI 主机、头不带签名、只认 `campaigns[]`、
- * 「能不能领」听上游的 `claimable`，失败一律上抛不编成功。
- */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -86,7 +82,6 @@ describe('Qoder 签到', () => {
           startAt: 1796263200,
           endAt: 1796349540,
           benefit: { kind: 'CREDITS', amount: 100, validity: { days: 30 } },
-          // 展示位里同样有带 id 的对象：当成活动的话，卡片会对它们发领取请求。
           placements: [{
             id: 'banner-1',
             content: { zh: { title: '每天领 100 Credits' }, en: { title: 'Claim 100 Credits Daily' } },
@@ -106,7 +101,6 @@ describe('Qoder 签到', () => {
         rewardCredits: 100,
       },
     ])
-    // 旧实现会在这里把 `{ data: { results: [...] } }` 当成活动——那不是上游的形状。
     expect(parseQoderCampaigns({ data: { results: [{ id: 'c-1' }] } })).toEqual([])
     expect(parseQoderCampaigns(null)).toEqual([])
   })

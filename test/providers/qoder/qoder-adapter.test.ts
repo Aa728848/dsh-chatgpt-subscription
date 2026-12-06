@@ -1,11 +1,3 @@
-/**
- * Qoder 适配器的端到端测试（mock fetch）：
- * 一次请求从 GenerateOptions 走到 COSY 签名 + 编码 body 的 POST，
- * 再把信封 SSE 拆回 DSH chunks。
- *
- * 这是把 cosy.ts 与 mapper.ts 缝在一起的那一层测试：请求侧的签名形状与
- * 响应侧的信封解析在同一拍里被看见。
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QoderAdapter } from '../../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
@@ -49,7 +41,6 @@ function credentials(): QoderCredentials {
   }
 }
 
-/** 信封 SSE 的一帧。 */
 function frame(inner: unknown): string {
   return 'data:' + JSON.stringify({
     headers: { 'Content-Type': ['application/json'] },
@@ -59,7 +50,6 @@ function frame(inner: unknown): string {
   }) + '\n'
 }
 
-/** 一次完整的回答：两段文本 + 一帧 usage + [DONE]。 */
 const ANSWER_SSE =
   frame({ id: 'rsp-1', model: 'lite', choices: [{ delta: { content: '你好' } }] })
   + frame({ id: 'rsp-1', choices: [{ delta: { content: '，世界' }, finish_reason: 'stop' }],
@@ -120,17 +110,14 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       chunks.push(chunk as Record<string, unknown>)
     }
 
-    // 请求侧：URL 是对话端点，头是 COSY 形状，body 是编码后的 ASCII。
     expect(seenUrl).toBe('https://api3.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1')
     expect(seenHeaders['authorization']).toMatch(/^Bearer COSY\.[A-Za-z0-9+/=]+\.[0-9a-f]{32}$/)
     expect(seenHeaders['cosy-user']).toBe('u-1')
     expect(seenHeaders['x-model-key']).toBe('lite')
     expect(seenHeaders['accept']).toBe('text/event-stream')
-    // 编码 body 不含标准 base64 的 '+' '/'（被自定义 alphabet 换掉）。
     expect(seenBody.length).toBeGreaterThan(0)
     expect(seenBody).not.toMatch(/[+/=]/)
 
-    // 响应侧：文本增量与 usage 都在，finish 收尾。
     const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
     expect(text).toBe('你好，世界')
     const usage = chunks.find((chunk) => chunk.type === 'usage') as { usage: { inputTokens: number; outputTokens: number } }
@@ -256,7 +243,6 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       undefined,
       { accountPool: pool, fetchFn: (async () => new Response('{}')) as unknown as typeof fetch },
     )
-    // 随包兜底表：全球区目录。
     const listed = await adapter.listModels('qoder')
     expect(listed.length).toBeGreaterThan(0)
     expect(listed.some((model) => model.id === 'Lite')).toBe(true)
@@ -277,22 +263,17 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       { accountPool: pool, fetchFn: (async () => new Response('{}')) as unknown as typeof fetch },
     )
 
-    // 出厂：null = 不过滤，兜底目录里的每一行都在。
     expect((await settingsStore.read()).enabledModelIds).toBeNull()
     const all = await adapter.listModels('qoder')
     expect(all.length).toBeGreaterThan(0)
 
-    // [] = 用户明确全关：一个模型都不暴露（这正是旧语义下点不出来的状态）。
     await settingsStore.updateSettings({ enabledModelIds: [] })
     expect(await adapter.listModels('qoder')).toEqual([])
 
-    // 白名单在**兜底表阶段**不负责过滤：这里没有实时目录，白名单是另一套词汇，
-    // 拿它筛兜底表只会把这一行整个筛没（见下面「白名单只在实时目录上收敛」那一组，
-    // 那里钉的是实时目录存在时照旧收敛过滤）。
+    // 拿它筛兜底表只会把这一行整个筛没（见下面「白名单只在实时目录上收敛」那一组）。
     await settingsStore.updateSettings({ enabledModelIds: ['Lite', 'gone-from-upstream'] })
     expect((await adapter.listModels('qoder')).length).toBe(all.length)
 
-    // 回到 null：又变成全部可用。
     await settingsStore.updateSettings({ enabledModelIds: null })
     expect((await adapter.listModels('qoder')).length).toBe(all.length)
   })
@@ -301,7 +282,6 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-queue-'))
     const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
     await pool.addAccount(credentials())
-    // 上游把排队信息装在 **HTTP 200 的 SSE 错误信封** 里（statusCodeValue: 403）。
     const fetchFn = (async () => new Response(
       'data:' + JSON.stringify({
         headers: { 'Content-Type': ['application/json'] },
@@ -374,7 +354,6 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       const modelKey = headers['x-model-key'] ?? ''
       requestedModelKeys.push(modelKey)
       if (modelKey === 'dfmodel') {
-        // 第一个模型返回排队（HTTP 200 + statusCodeValue 403 + REOSURCE_LIMIT）
         return new Response(
           'data:' + JSON.stringify({
             headers: { 'Content-Type': ['application/json'] },
@@ -417,7 +396,6 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       chunks.push(chunk as Record<string, unknown>)
     }
 
-    // 第一次请求 dfmodel 排队后，自动轮询切到下一个已启用模型 qfmodel 并成功返回内容。
     expect(requestedModelKeys).toEqual(['dfmodel', 'qfmodel'])
     const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
     expect(text).toBe('你好，世界')
@@ -583,7 +561,6 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
       expect(account?.authStatus).toBeUndefined()
       expect(account?.cooldownUntil).toBeGreaterThan(Date.now())
 
-      // 冷却到点后不需要重新登录：同一个账号再次被选中并成功返回。
       vi.setSystemTime((account?.cooldownUntil ?? Date.now()) + 1)
       const retry = await adapter.prepareCall('qoder', 'Lite')
       const chunks: Array<Record<string, unknown>> = []
@@ -603,16 +580,8 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 会话亲和与图片预算
-// ---------------------------------------------------------------------------
-
 /**
  * 反解 Qoder 的 body codec（`encodeQoderBody` 的逆运算）。
- *
- * 它是**可逆的确定性编码，不是加密**（docs/qoder-line-plan.md §3.4）：
- * raw bytes → standard padded Base64 → 字母表逐位置映射（`=`→`$`）→ 外三段交换。
- * 三段交换是对合运算（施加两次回到原处），所以还原用的是同一个公式。
  */
 function decodeQoderBody(encoded: string): Record<string, unknown> {
   const reverse = new Map<string, string>()
@@ -628,7 +597,6 @@ function decodeQoderBody(encoded: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(original, 'base64').toString('utf8')) as Record<string, unknown>
 }
 
-/** 一个账号、一个适配器、一次请求；返回解出来的请求体。 */
 async function postOnce(options: {
   uid?: string | null
   attachments?: unknown
@@ -677,7 +645,6 @@ describe('QoderAdapter：session_id 的稳定段按「账号 + 模型」', () =>
     const second = await postOnce({ uid: 'u-2' })
 
     expect(first.session_id).not.toBe(second.session_id)
-    // 稳定段按账号走；会话段（宿主给的）不变。
     expect((first.session_id as string).split('-').slice(1))
       .toEqual((second.session_id as string).split('-').slice(1))
   })
@@ -690,7 +657,6 @@ describe('QoderAdapter：session_id 的稳定段按「账号 + 模型」', () =>
 })
 
 describe('QoderAdapter：图片预算按真正上线的字节算', () => {
-  /** 存储态 12 MB、请求版本 9.5 MB 的旧图（base64 约 12.67 MB）。 */
   const OLD_BIG_IMAGE = {
     attachmentId: 'img-old',
     mediaType: 'image/png',
@@ -754,7 +720,6 @@ describe('QoderAdapter：图片预算按真正上线的字节算', () => {
         role: 'user',
         content: [{
           type: 'image',
-          // 存储态 20 MB（按存储字节量就超预算了），请求版本只有几十字节。
           attachment: { ...OLD_BIG_IMAGE, attachmentId: 'img-one', bytes: 20_000_000 },
         }],
       }],
@@ -765,10 +730,6 @@ describe('QoderAdapter：图片预算按真正上线的字节算', () => {
     expect(serialized).not.toContain('image omitted to keep the request within its size limit')
   })
 })
-
-// ---------------------------------------------------------------------------
-// 冷启动回归：兜底表阶段不按白名单收敛
-// ---------------------------------------------------------------------------
 
 /**
  * 一个里外都自洽的适配器 + 设置存储：凭据在号池里，目录缓存由用例自己决定。
@@ -808,27 +769,14 @@ describe('QoderAdapter.listModels：白名单只在实时目录上收敛', () =>
     clearCachedQoderModelCatalog()
   })
 
-  /**
-   * 冷启动回归（这一条是本轮修的缺陷本身）。
-   *
-   * 白名单里的 `DeepSeek-Flash` 来自**实时目录**的词汇表（上游 display_name 去空白），
-   * 而随包兜底表把同一批模型叫 `DeepSeek-V4-Flash`。旧实现在冷启动时拿白名单去收敛
-   * 兜底表，两边 id 对不上 → 收敛成 `[]` → listModels 返回 0 个模型 → DSH 把整个
-   * provider 分组过滤掉，模型选择器里连 Qoder 都不剩。
-   *
-   * 兜底表是能力占位，不是这个账号真实可用的集合，不该被一份只对某一版目录有意义的
-   * 白名单筛掉：占位期间全部返回，实时目录一到再收敛成真实集合。
-   */
   it('冷启动回归：无实时目录 + 白名单是实时目录词汇 → 返回兜底表全部模型，不为空', async () => {
     const { adapter, settingsStore } = await listModelsRig()
     await settingsStore.updateSettings({ enabledModelIds: ['DeepSeek-Flash'] })
 
     const listed = await adapter.listModels('qoder')
-    // 变红的那条断言就是这一行：旧实现这里是 0。
     expect(listed.length).toBeGreaterThan(0)
     expect(listed.length).toBe(bundledQoderCatalog('global').length)
     expect(listed.map((model) => model.id)).toEqual(bundledQoderCatalog('global').map((entry) => entry.id))
-    // 兜底表里那一行真的在（白名单里的另一个词汇不会把它顶掉）。
     expect(listed.some((model) => model.id === 'DeepSeek-V4-Flash')).toBe(true)
   })
 
@@ -844,8 +792,6 @@ describe('QoderAdapter.listModels：白名单只在实时目录上收敛', () =>
     await settingsStore.updateSettings({ enabledModelIds: ['Lite', 'gone-from-upstream'] })
 
     // 把实时目录灌进进程内缓存（登录/adopt，或应答背后那次自动刷新，都是这个效果）。
-    // 兜底表里根本没有 'DeepSeek-Flash' 这个名字，所以下面那条断言顺带证明了
-    // 「这时的目录确实来自上游」——它只能是实时目录。
     await loadQoderModelCatalog(
       { accessToken: 'jt-test', region: 'global', uid: 'u-1', email: null, accountName: null },
       { fetchFn },
@@ -859,7 +805,6 @@ describe('QoderAdapter.listModels：白名单只在实时目录上收敛', () =>
 
   it('冷启动的 null（不过滤）与实时目录的 null 走同一条路：都是全部可用', async () => {
     const { adapter, settingsStore } = await listModelsRig()
-    // 出厂值就是 null。
     expect((await settingsStore.read()).enabledModelIds).toBeNull()
     expect((await adapter.listModels('qoder')).length).toBe(bundledQoderCatalog('global').length)
   })
@@ -880,7 +825,6 @@ describe('QoderAdapter.listModels：白名单只在实时目录上收敛', () =>
     await adapter.listModels('qoder')
     await adapter.resolveModel('qoder', 'Lite')
 
-    // 旧实现会为每次读取更新 lastUsedAt，因此这里会多出写次数。
     expect(backend.saveCount).toBe(savesAfterLogin)
   })
 })

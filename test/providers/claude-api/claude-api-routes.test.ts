@@ -259,7 +259,6 @@ describe('Claude API HTTP routes', () => {
     expect(backup.json.value.accounts).toHaveLength(2)
     expect(backup.body).not.toContain('sk-main')
     expect(backup.body).not.toContain('sk-backup')
-    // Adding a backup account leaves the primary-scoped catalog untouched.
     expect(f.emit.mock.calls.length).toBe(emitCountAfterPrimary)
     const backupId = backup.json.value.accounts.find((account: any) => account.alias === 'Backup').id
     const promoted = await f.invoke('POST', '/accounts', { action: 'set-primary', accountId: backupId })

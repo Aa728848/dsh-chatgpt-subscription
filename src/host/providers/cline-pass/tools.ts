@@ -1,12 +1,3 @@
-/**
- * The model-facing `cline_pass_*` management tools.
- *
- * They manage accounts, model visibility and diagnostics. Registration is
- * optional and read at startup (see `exposeTools`) so a conversation that never
- * manages the route does not carry these schemas in every request's tool list.
- *
- * @module dsh-chatgpt-subscription/cline-pass-tools
- */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -73,7 +64,6 @@ export interface ClinePassToolsOptions {
   store: ClinePassStore
   engine: ClinePassEngine
   status(): Promise<ClinePassWebStatus>
-  /** Whether the route is currently served by this plugin. */
   serving(): boolean
 }
 
@@ -452,7 +442,6 @@ export function registerClinePassTools(ctx: Context, options: ClinePassToolsOpti
   return disposers
 }
 
-/** Every id the visibility toggle may act on, including shipped ones. */
 function currentModelsForVisibility(settings: { catalogModels: Array<{ id: string; origin?: 'official' | 'custom' | 'gateway' }>; hiddenModels: string[] }): string[] {
   const ids = new Set<string>(DEFAULT_MODELS)
   for (const model of listedClinePassCatalogModels(settings)) ids.add(model.id)

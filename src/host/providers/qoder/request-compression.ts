@@ -1,17 +1,5 @@
-/**
- * Qoder 生成请求的可选 zstd 压缩。
- *
- * 官方客户端发出的模型请求带 `Content-Encoding: zstd`；同一段 100K token 的
- * 提示在未压缩时会把上传体积放大到数百 KB，并更容易被上游放进托管排队。
- * 这里只压缩**已经 COSY 编码后的 ASCII body**，签名仍覆盖未压缩的那份字节，
- * 因此压缩只改变传输层，不改变协议身份。
- *
- * 失败一律回到 identity：上游拒绝压缩时禁用该端点 30 分钟，避免每次请求都
- * 多打一枪；真正的错误仍由适配器按原路径分类。
- */
 import * as zlib from 'node:zlib'
 
-/** 低于这个体积不值得压缩（zstd 头与 CPU 成本会吃掉收益）。 */
 export const QODER_COMPRESSION_MIN_CHARS = 4_096
 /** 端点拒绝压缩后的冷却时间。 */
 export const QODER_COMPRESSION_DISABLE_MS = 30 * 60_000
@@ -80,7 +68,6 @@ function zstdCompress(input: Buffer): Promise<Buffer> {
   })
 }
 
-/** 把编码后的 body 变成要发送的字节；无法压缩时原样返回字符串。 */
 export async function qoderWireBody(encodedBody: string, url: string, env: NodeJS.ProcessEnv = process.env): Promise<QoderWireBody> {
   const originalBytes = Buffer.byteLength(encodedBody, 'utf8')
   const key = endpointKey(url)

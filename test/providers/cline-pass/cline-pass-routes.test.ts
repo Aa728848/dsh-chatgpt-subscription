@@ -1,10 +1,3 @@
-/**
- * The Cline Pass settings API: envelope shape, account handling, model tests,
- * visibility and the no-secret boundary.
- *
- * Nothing here reaches Cline: the engine is a double, the pool and credential
- * store are in-memory, and the model settings file lives in a temp directory.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'

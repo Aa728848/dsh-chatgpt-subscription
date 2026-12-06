@@ -12,18 +12,7 @@ import { MAX_UPDATES, type ProgressUpdate } from '../../src/host/runtime/progres
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
 import { CONSULT_ADVISOR_TOOL_NAME } from '../../src/shared/advisor-contracts.ts'
 
-/**
- * 会话投影单元：把日志里的 `progress_update` 调用折叠成进展。
- *
- * 这是**持久化**的落点 —— 面板重开对话、刷新页面、宿主重启之后还能看到历史，
- * 全靠这里折得对。所以这份测试钉两类东西：
- *
- * 1. 折叠出来的东西对（字段、顺序、id 稳定、环形缓冲截断）；
- * 2. 折叠**绝不抛错**，且对无关事件返回**同一个引用** —— `apply` 跑在日志重放
- *    路径上，抛一次就毁掉整条折叠链，而引用变了会让下游白白算一遍。
- */
 
-/** 造一条会话事件（形状取自 `SessionEventMap` 的 `tool/call`）。 */
 function toolCall(seq: number, name: string, args: unknown, time = 1_000 + seq) {
   return {
     type: 'tool/call',
@@ -39,12 +28,10 @@ function toolCall(seq: number, name: string, args: unknown, time = 1_000 + seq) 
   }
 }
 
-/** 造一条 `progress_update` 的 tool/call。 */
 function progressCall(seq: number, payload: unknown, time?: number) {
   return toolCall(seq, NOTIFY_USER_TOOL, payload, time)
 }
 
-/** 从空日志起折一段事件。 */
 function fold(
   events: readonly unknown[],
   header: { id?: string } = { id: 'root' },
@@ -65,7 +52,6 @@ describe('投影单元：折叠 tool/call 事件', () => {
     expect(update.at).toBe(1_700_000_000_000)
     // id 来自 seq，不是时间戳：重放必须得到完全相同的 id。
     expect(update.id).toBe('pu-7-root')
-    // source 是会话头里的 id：合并整棵委派树时靠它区分各会话的进展。
     expect(update.source).toBe('root')
   })
 
@@ -86,9 +72,6 @@ describe('投影单元：折叠 tool/call 事件', () => {
   })
 
   it('PTC 形态：run_code 里发出的 progress_update（tool/ptc-dispatch）也折得出来', () => {
-    // 线上默认是 PTC 模式：模型只看得见 run_code，progress_update 作为程序里的
-    // 子调用发出，日志里落的是 tool/ptc-dispatch（参数**已解析成对象**）。
-    // 只认 tool/call 的话，最常见的那条路径会一条都折不出来。
     const unit = progressUpdatesProjection()
     const event = {
       type: 'tool/ptc-dispatch',
@@ -197,8 +180,6 @@ describe('投影单元：折叠 tool/call 事件', () => {
     expect(unit.key).toBe(PROGRESS_UPDATES_PROJECTION_KEY)
     expect(unit.key).toBe('progressUpdates')
     expect(unit.stateVersion).toBe(PROGRESS_UPDATES_STATE_VERSION)
-    // 3：多认了 PTC 的 tool/ptc-dispatch，以及原生/ PTC 的顾问反馈。这个数字只在折叠语义真的变了时
-    // 才该动 —— 它同时是缓存里那一行的失效开关（版本不符会被丢弃重折）。
     expect(unit.stateVersion).toBe(3)
   })
 
@@ -237,7 +218,6 @@ describe('投影单元：无关事件返回同一个引用', () => {
     const state = unit.init({ id: 'root' }, 0)
     const other = toolCall(1, 'read', { file_path: 'x' })
     expect(Object.is(unit.apply(state, other as never), state)).toBe(true)
-    // 大小写不同、前缀相同的名字都不算。
     expect(Object.is(unit.apply(state, toolCall(2, 'progress_update_v2', { message: 'm' }) as never), state)).toBe(true)
   })
 
@@ -251,7 +231,6 @@ describe('投影单元：无关事件返回同一个引用', () => {
       toolCall(4, NOTIFY_USER_TOOL, 'null'),
       toolCall(5, NOTIFY_USER_TOOL, { title: '没有正文' }),
       toolCall(6, NOTIFY_USER_TOOL, { message: 42 }),
-      // data 本身不是对象
       { type: 'tool/call', seq: 7, time: 7, data: null },
       { type: 'tool/call', seq: 8, time: 8 },
     ]
@@ -277,7 +256,6 @@ describe('投影单元：环形缓冲与 id 稳定性', () => {
       progressCall(index + 1, { message: '第 ' + (index + 1) + ' 条' }))
     const state = fold(events)
     expect(state.updates).toHaveLength(MAX_UPDATES)
-    // 最新一条留下，最早的那 7 条被丢掉。
     expect(state.updates[MAX_UPDATES - 1]!.message).toBe('第 ' + (MAX_UPDATES + 7) + ' 条')
     expect(state.updates[0]!.message).toBe('第 8 条')
     expect(state.updates.map(update => update.id)).not.toContain('pu-1-root')
@@ -345,7 +323,6 @@ describe('投影读取与合并', () => {
       Array.from({ length: MAX_UPDATES }, (_, index) => ({ id: prefix + index, message: prefix + index, at: at + index }))
     const merged = mergeProjectedUpdates([many('a', 0), many('b', 0)])
     expect(merged).toHaveLength(MAX_UPDATES)
-    // 留下的是 at 最大的那批。
     expect(merged[merged.length - 1]!.at).toBe(MAX_UPDATES - 1)
   })
 

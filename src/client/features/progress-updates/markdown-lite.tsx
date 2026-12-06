@@ -1,36 +1,14 @@
-/**
- * 进展正文的轻量 Markdown 渲染。
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/progress-updates/markdown-lite
- */
-
 import { createElement } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import katex from 'katex'
 
-/**
- * 行内标记：反引号代码、`$…$`、`\(…\)`、双星号粗体。四者可混排。
- *
- * `$` 的两个环视是刻意的反误伤：开 `$` 后面不能紧跟空白（否则「价格 $ 5」被吞），
- * 闭 `$` 前面不能是空白、后面不能紧跟数字——「价格 $5 到 $10」里第一个 `$` 找不到
- * 合格闭合、第二个 `$` 后面紧跟数字，于是整串保持纯文本。体积内也排除 `$`，
- * 于是「第一个 `$` 配不上就去找更远那个」这种跨段吞并不会发生。
- *
- * 反引号与 `$` 同处一条交替式：谁先命中谁先消费，因此写在行内代码里的 `$x$` 仍旧
- * 留作代码，不会被拆成公式。
- */
+/** Inline markers: code spans, `$…$`, `\(…\)` and `**bold**`, mixable. The `$` lookarounds avoid swallowing prices, and code wins when both start at the same point. */
 const INLINE = /(`[^`]+`)|(\$(?![\s$])[^$\n]*[^\s$\n]\$(?![\d$]))|(\\\([^\n]+?\\\))|(\*\*[^*]+\*\*)/g
 
-/** 围栏代码块与语言标签共用的等宽字体栈：只用系统自带字体，不引外部字体。 */
+/** System monospace stack only; no external font. */
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
 
-/**
- * 一条 `style` 属性串 → React 的 style 对象。
- *
- * KaTeX 只会写出「连字符命名 + 普通声明」的样式，不会出现自定义属性或无名声明，
- * 因此把连字符转驼峰就是全部映射。
- * @param css - `style` 属性的原文。
- * @returns 可直接挂到元素上的样式对象。
- */
+/** KaTeX emits hyphenated plain declarations only, so camel-casing is the whole mapping. */
 function styleObject(css: string): CSSProperties {
   const style: Record<string, string> = {}
   for (const declaration of css.split(';')) {
@@ -43,15 +21,7 @@ function styleObject(css: string): CSSProperties {
   return style
 }
 
-/**
- * 一个 DOM 节点 → React 节点（文本节点原样透传）。
- *
- * 节点种类用数字常量而不是 `Node.TEXT_NODE` 这类全局：本模块在只实现了部分 DOM 的
- * 环境里也要能加载，少依赖一个全局少一处惊吓。
- * @param node - KaTeX 输出解析出来的节点。
- * @param key - 同级节点的序号，作为 React key。
- * @returns 对应的 React 节点。
- */
+/** Numeric node kinds instead of `Node.*` globals keep this module loadable with a partial DOM. */
 function domToReact(node: ChildNode, key: number): ReactNode {
   if (node.nodeType === 3) return node.textContent
   if (node.nodeType !== 1) return null
@@ -68,18 +38,7 @@ function domToReact(node: ChildNode, key: number): ReactNode {
     : createElement(element.localName, props, ...children)
 }
 
-/**
- * TeX 源码 → React 元素（KaTeX 渲染）。
- *
- * 三段式降级与平台 `ui-primitives` 的 `renderTexToReact` 一致：先严格渲染（语法错就抛），
- * 抛了再以 `strict:'ignore'` 渲染一次（这一趟 KaTeX 自己把错误画成红字），两趟都没成
- * （只有 KaTeX 内部错误能走到这里）才由本函数给一个 `katex-error` 的 span 兜底——**永远不把
- * 异常抛给调用方**：流式输出里一条还没闭合的公式不该炸掉整条进展。
- *
- * @param tex - TeX 源码。
- * @param displayMode - 块级（独占一行居中）还是行内。
- * @returns 元素树；渲染失败时是带原文的错误 span。
- */
+/** Three-stage KaTeX fallback: strict, then ignore-errors, then an error span; a streaming unclosed formula must never throw. */
 function renderTexToReact(tex: string, displayMode: boolean): ReactNode {
   let html: string
   try {
@@ -99,12 +58,6 @@ function renderTexToReact(tex: string, displayMode: boolean): ReactNode {
   return [...parsed.body.childNodes].map(domToReact)
 }
 
-/**
- * 渲染一段行内文本。
- * @param text - 原始行内文本。
- * @param keyPrefix - 生成 React key 的前缀。
- * @returns 由文本、code、公式、strong 组成的节点数组。
- */
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = []
   let last = 0
@@ -117,10 +70,8 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     if (match[1] !== undefined) {
       nodes.push(<code key={key} data-dsh-part="md-code">{whole.slice(1, -1)}</code>)
     } else if (match[2] !== undefined) {
-      // $…$：剥掉两侧各一个 $
       nodes.push(<span key={key} data-dsh-part="md-math">{renderTexToReact(whole.slice(1, -1), false)}</span>)
     } else if (match[3] !== undefined) {
-      // \(…\)：剥掉两侧各两个字符
       nodes.push(<span key={key} data-dsh-part="md-math">{renderTexToReact(whole.slice(2, -2), false)}</span>)
     } else {
       nodes.push(<strong key={key} data-dsh-part="md-strong">{whole.slice(2, -2)}</strong>)
@@ -132,10 +83,8 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes
 }
 
-/** 表格里一列的对齐方式；GFM 分隔行的 `:---` / `:---:` / `---:` 决定。 */
 export type ColumnAlign = 'left' | 'center' | 'right'
 
-/** 块级解析的一个中间行类型。 */
 type Block =
   | { kind: 'p', lines: string[] }
   | { kind: 'ul', items: string[] }
@@ -145,23 +94,13 @@ type Block =
   | { kind: 'code', lang: string, code: string }
   | { kind: 'math', tex: string }
 
-/** 围栏代码块的开标记：三个及以上的反引号或波浪号，后面是语言标签（可空）。 */
 const FENCE_OPEN = /^(`{3,}|~{3,})\s*(.*)$/
 
-/** 块级公式的开标记：`$$` 或 `\[`，同一行后面可能已经跟着公式体。 */
 const MATH_OPEN = /^(\$\$|\\\[)([\s\S]*)$/
 
-/** GFM 分隔行：至少一个 `-` 的单元格，形如 `| --- | :--: | ---: |`。 */
 const TABLE_SEPARATOR = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/
 
-/**
- * 一行表格 → 单元格数组。
- *
- * 先按未转义的 `|` 切，再剥掉首尾因为 `| a | b |` 这种写法留下的空单元；
- * `\|` 是单元格里的字面量竖线，切之前先换成占位符，切完再换回来。
- * @param line - 表格的一行原文。
- * @returns 去掉两侧空白的单元格。
- */
+/** Split on unescaped pipes, then drop the empty edge cells; `\|` is a literal pipe, swapped for a placeholder around the split. */
 export function splitRow(line: string): string[] {
   const PH = '\u0000'
   const cells = line.replaceAll('\\|', PH).split('|').map((cell) => cell.replaceAll(PH, '|').trim())
@@ -170,11 +109,6 @@ export function splitRow(line: string): string[] {
   return cells
 }
 
-/**
- * 分隔行的每个单元格 → 对齐方式。
- * @param line - 分隔行原文。
- * @returns 与列一一对应的对齐方式；缺省 left。
- */
 export function alignmentsOf(line: string): ColumnAlign[] {
   return splitRow(line).map((cell) => {
     const left = cell.startsWith(':')
@@ -185,37 +119,17 @@ export function alignmentsOf(line: string): ColumnAlign[] {
   })
 }
 
-/**
- * 判断某一行是不是表格的分隔行（表格识别的前瞻条件之一）。
- * @param line - 待判定的行（已 trim）。
- * @returns 是分隔行则为 true。
- */
 function isSeparator(line: string): boolean {
   return line.includes('-') && TABLE_SEPARATOR.test(line)
 }
 
-/**
- * 判断某一行是不是围栏代码块的闭合行。
- *
- * 规则照 CommonMark：同一种字符、不短于开标记、整行没有别的内容——所以四反引号块里的
- * 三反引号行不算闭合，而 ``` 后面跟着语言词的那行也不算，否则正文里紧挨着的下一个
- * 代码块会被前一块的头吞掉。
- * @param line - 待判定的行（已 trim）。
- * @param char - 开标记用的字符（反引号或波浪号）。
- * @param minLength - 开标记的长度。
- * @returns 是闭合行则为 true。
- */
+/** CommonMark closing fence: same character, at least as long, nothing else on the line. Otherwise an inner fence or a language-tagged opener would end the block. */
 function isFenceClose(line: string, char: string, minLength: number): boolean {
   if (line.length < minLength) return false
   for (const each of line) if (each !== char) return false
   return true
 }
 
-/**
- * 把正文切成块。
- * @param source - Markdown 原文。
- * @returns 按出现顺序排列的块。
- */
 export function parseBlocks(source: string): Block[] {
   const blocks: Block[] = []
   let paragraph: string[] = []
@@ -237,35 +151,27 @@ export function parseBlocks(source: string): Block[] {
       continue
     }
 
-    /**
-     * 围栏代码块排在段落与表格之前认：开标记就是行首的三连（及以上）反引号或波浪号。
-     * 流式输出会先给出一个**没有闭合**的开标记，所以扫到末尾也没配到闭合行时，把剩下
-     * 的全部吞进代码体——让三反引号露在正文里，比少显示几行代码更糟。
-     */
+    /** Fences are recognised before paragraphs; an unclosed opener from a stream swallows the rest rather than exposing the fence text. */
     const fence = FENCE_OPEN.exec(trimmed)
     if (fence !== null) {
       flushParagraph()
       const marker = fence[1]
       const fenceChar = marker.slice(0, 1)
       const info = fence[2].trim()
-      // 语言标签只取信息串的第一个词：后面跟的 title="…" 之类不是这里要表达的东西
+      // Only the first word of the info string is the language label.
       const lang = info === '' ? '' : info.split(/\s+/)[0]
       const body: string[] = []
       index += 1
       while (index < rows.length && !isFenceClose(rows[index].trim(), fenceChar, marker.length)) {
-        // 代码体逐字保留（含行尾空白与缩进）：代码里的一致性比「看起来整齐」重要
+        // Preserve code-body whitespace verbatim; consistency inside code matters more than tidy output.
         body.push(rows[index])
         index += 1
       }
-      // 闭合行交给外层 for 的 index += 1 跳过；没闭合时 index 已经是 rows.length
       blocks.push({ kind: 'code', lang, code: body.join('\n') })
       continue
     }
 
-    /**
-     * 块级公式：`$$` 与 `\[`。三种写法都要吃下——单行写全、开标记独占一行、开标记后面
-     * 直接跟公式体；同样要接住还没闭合的流式中途态。
-     */
+    /** Block math (`$$`, `\[`) in one-line, standalone-opener and body-on-opener forms, including the unclosed streaming state. */
     const math = MATH_OPEN.exec(trimmed)
     if (math !== null) {
       flushParagraph()
@@ -292,10 +198,7 @@ export function parseBlocks(source: string): Block[] {
       continue
     }
 
-    /**
-     * 表格必须**在当前行前瞻两行**才认：本行是表头、下一行是分隔行、两侧管道符
-     * 数目对得上。只凭「这行有 |」不行——普通正文里一个竖线不该把后文变成表格。
-     */
+    /** A table needs the current row plus a matching separator row two rows ahead; a lone pipe in prose must not start one. */
     const next = index + 1 < rows.length ? rows[index + 1].trim() : ''
     if (trimmed.includes('|') && isSeparator(next)) {
       const header = splitRow(trimmed)
@@ -310,7 +213,6 @@ export function parseBlocks(source: string): Block[] {
           body.push(splitRow(rowLine))
           index += 1
         }
-        // 上面的 while 退出时 index 停在首条非表格行上，外层 for 的 index += 1 会跳过它
         index -= 1
         blocks.push({ kind: 'table', header, aligns, rows: body })
         continue
@@ -348,11 +250,6 @@ export function parseBlocks(source: string): Block[] {
   return blocks
 }
 
-/**
- * 把一条进展的正文渲染成 React 元素。
- * @param props - 正文原文。
- * @returns 块级元素；空正文渲染空片段。
- */
 export function MarkdownLite({ text }: { text: string }): ReactNode {
   const blocks = parseBlocks(text)
   return (
@@ -365,11 +262,9 @@ export function MarkdownLite({ text }: { text: string }): ReactNode {
         }
         if (block.kind === 'code') {
           return (
-            /* 横向滚动挂在外层容器、而不只挂在 pre 上：Flex/Grid 项目的隐式最小尺寸是内容
-               宽度，而两个正文容器（progress-row 与侧栏面板）都带 overflowWrap，一行很长的
-               代码会把整列撑宽。这一层先把宽度钉在可用宽度内，pre 里的长行才滚得起来。 */
+            /* Horizontal scrolling lives on the outer container: flex/grid items have content-based min width, and both body containers wrap long code otherwise. */
             <div key={key} data-dsh-part="md-code-block" style={{ margin: '6px 0', maxWidth: '100%', minWidth: 0, overflowX: 'auto' }}>
-              {/* 语言标签只是标题：不做语法高亮，用户已明确不引入 shiki */}
+              {/* The language label is a heading only; no shiki, by explicit user request. */}
               {block.lang !== '' && (
                 <div
                   data-dsh-part="md-code-lang"
@@ -392,7 +287,7 @@ export function MarkdownLite({ text }: { text: string }): ReactNode {
                   padding: '8px 10px',
                 }}
               >
-                {/* 代码体不解析行内标记与公式：原文怎么写就怎么显示 */}
+                {/* Code bodies render verbatim: no inline markers or formulas. */}
                 <code data-dsh-part="md-code-fence" style={{ fontFamily: MONO, whiteSpace: 'pre' }}>{block.code}</code>
               </pre>
             </div>
@@ -406,7 +301,7 @@ export function MarkdownLite({ text }: { text: string }): ReactNode {
           )
         }
         if (block.kind === 'table') {
-          /** 单元格：行内标记照常解析，对齐落到 style 上（表格里没有 class 可挂）。 */
+          /** Cells parse inline markers; alignment goes on `style` because tables have no class. */
           const cellStyle = (column: number): { textAlign: ColumnAlign, padding: string, verticalAlign: 'top' } => ({
             textAlign: block.aligns[column] ?? 'left',
             padding: '3px 8px',
@@ -431,7 +326,7 @@ export function MarkdownLite({ text }: { text: string }): ReactNode {
                 <tbody>
                   {block.rows.map((row, rowIndex) => (
                     <tr key={key + '-r' + String(rowIndex)}>
-                      {/* 数据行可能比表头短（Markdown 允许），缺的格子用空单元补齐，列数才对齐 */}
+                      {/* A short data row is padded with empty cells so columns line up. */}
                       {block.header.map((_, column) => (
                         <td
                           key={key + '-r' + String(rowIndex) + '-' + String(column)}

@@ -29,9 +29,6 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-//
-// Doubles
-//
 
 interface ToyCredentials {
   access: string
@@ -98,12 +95,8 @@ class FakeKeyring<T = unknown> implements ProbeableKeyringStore<T> {
 }
 
 /**
- * A keyring that records every call it receives.
- *
- * Used to prove a NEGATIVE: with the credential store chosen, no path — read,
- * save, or a refresh writing its rotated token back — may reach the Secret
- * Service. A tripwire is the only way to assert that, because "the pool worked"
- * is equally true when it works through the wrong store.
+ * A keyring that records every call: a tripwire proving the credential-store
+ * path never reaches Secret Service, even for reads or rotated writes.
  */
 class TripwireKeyring<T> implements ProbeableKeyringStore<T> {
   readonly calls: string[] = []
@@ -136,19 +129,9 @@ class TripwireKeyring<T> implements ProbeableKeyringStore<T> {
 const SEAM_KEY_SEGMENT = /^[a-z][a-z0-9-]*$/
 
 /**
- * DSH's credential seam, in memory.
- *
- * Deliberately only the record half: `readRecord` / `modifyRecord` /
- * `deleteRecord`, exactly the three calls `credentials-compat.ts` states. A seam
- * double that also offered `set`/`unset` would let a mistake in the plugin pass by
- * calling a method the real `CredentialProvider` has but the pool must not use.
- *
- * And it validates keys the way the REAL seam does, which is not pedantry: the
- * seam's write path does not check a key, so a bad key is written happily and only
- * fails on the next start, when the whole record document is parsed — taking every
- * other credential on the host with it. A double that accepted anything made the
- * tests blind to exactly that, because both sides of the assertion were written by
- * the same expression.
+ * The credential seam's record half, in memory and with the real key grammar.
+ * Accepting arbitrary keys would hide a bad key that only fails on the next
+ * start, when parsing the record document takes every credential with it.
  */
 class FakeCredentialsSeam {
   readonly records = new Map<string, { kind: 'grant'; payload: unknown }>()
@@ -199,14 +182,10 @@ function request<T>(overrides: Partial<Parameters<typeof resolvePoolStorage<T>>[
   }
 }
 
-//
-// Selection: the configured mode, per platform
-//
 
 describe('account pool storage selection', () => {
   it('defaults to the platform keyring when nothing is configured', async () => {
-    // The default is the whole compatibility promise: an install that never
-    // mentions `poolStorage` keeps the store it always had.
+    // The default keeps the store an install that never mentions `poolStorage` always had.
     const desktop = new FakeKeyring()
     const win = await resolvePoolStorage(request<unknown>({ platform: 'win32', desktopStore: desktop }))
     expect(win.storage).toMatchObject({ mode: 'keyring', backend: 'dpapi', encrypted: true })
@@ -223,8 +202,8 @@ describe('account pool storage selection', () => {
   })
 
   it('keeps the credential store available on Windows and macOS', async () => {
-    // DSH's own store is not platform-bound, so a macOS or Windows server can
-    // choose it too — and choosing it must not touch DPAPI or the Keychain.
+    // DSH's own store is not platform-bound, so choosing it on macOS or Windows must
+    // not touch DPAPI or the Keychain.
     for (const platform of ['win32', 'darwin'] as NodeJS.Platform[]) {
       const seam = new FakeCredentialsSeam()
       const resolution = await resolvePoolStorage(request<unknown>({
@@ -263,8 +242,8 @@ describe('account pool storage selection', () => {
 
   it('reports an explicit credentials choice on a harness that has no credential store', async () => {
     const resolution = await resolvePoolStorage(request<unknown>({ platform: 'linux', mode: 'credentials' }))
-    // Not silently replaced by the keyring: the card must say what was asked for
-    // and why it could not be had.
+    // Do not silently substitute the keyring: the card must state what was asked for
+    // and why it was unavailable.
     expect(resolution.storage).toMatchObject({
       mode: 'credentials',
       backend: 'credentials',
@@ -276,9 +255,6 @@ describe('account pool storage selection', () => {
   })
 })
 
-//
-// The server case this option exists for
-//
 
 describe('a Linux host with no secret service', () => {
   /** `secret-tool` absent: the spawn fails with ENOENT, as on a server without libsecret. */
@@ -312,9 +288,8 @@ describe('a Linux host with no secret service', () => {
   }
 
   it('treats an empty lookup as a keyring that answers, and a message as one that does not', async () => {
-    // Nothing stored: exit 1 with empty stderr. The daemon answered — that is the
-    // whole question, and calling it "no keyring" would push every desktop user's
-    // pool off its keyring on first start.
+    // Exit 1 with empty stderr means the daemon answered and nothing is stored.
+    // Calling that "no keyring" would push desktop users off the keyring.
     secretToolAnswered(1)
     expect(await realKeyring().ping()).toEqual({ available: true })
 
@@ -335,8 +310,8 @@ describe('a Linux host with no secret service', () => {
     }))
 
     expect(resolution.storage).toMatchObject({ mode: 'keyring', backend: 'keyring', unavailable: 'keyring-unreachable' })
-    // The store is the keyring, not the credential store: a silent fallback would
-    // move the accounts somewhere the card does not name.
+    // The store is the keyring, not the credential store; a silent fallback would move
+    // accounts somewhere the card does not name.
     await expect(resolution.store.save({ version: 1, rotationStrategy: 'sequential', accounts: [] }))
       .rejects.toThrow('Switch "Account storage" to the DSH credential store')
     expect(seam.records.size).toBe(0)
@@ -356,15 +331,12 @@ describe('a Linux host with no secret service', () => {
     const document = { version: 1 as const, rotationStrategy: 'sequential' as const, accounts: [] }
     await resolution.store.save(document)
     expect(await resolution.store.load()).toEqual(document)
-    // The prefixed id, not the bare digest: `04b082e7…`-style digests are not legal
-    // seam segments, and the double now rejects them the way the real seam does.
+    // The prefixed id, not the bare digest: digit-leading digests are illegal seam
+    // segments.
     expect(seam.records.get('dsh-chatgpt-subscription/pool-account-digest')?.payload).toEqual(document)
   })
 })
 
-//
-// The decision is taken once
-//
 
 describe('the resolved backend is cached per process', () => {
   const buildHooks = (
@@ -388,15 +360,14 @@ describe('the resolved backend is cached per process', () => {
     const keyring = new FakeKeyring<ToyPool>()
     const seam = new FakeCredentialsSeam()
     configurePoolStorage({ mode: () => 'keyring', credentials: () => seam, logger: silentLogger })
-    // `platform` pinned: this asserts the Linux keyring branch, and an ambient
-    // `process.platform` would silently assert the DPAPI one on a Windows runner.
+    // Pin `platform`: an ambient Windows runner would otherwise assert the DPAPI branch.
     const pool = new AccountPoolCore(buildHooks({ platform: 'linux', keyring }))
 
     await pool.addAccount({
       access: 'a', refresh: 'r', expiresAt: Date.now() + 3_600_000, email: 'a@example.com',
     })
-    // Three request-path reads, one decision: a per-request probe would be a
-    // `secret-tool` launch per model call and could hand one turn two stores.
+    // Three request-path reads make one decision; a per-request probe would launch
+    // `secret-tool` per model call and could hand one turn two stores.
     for (let index = 0; index < 3; index += 1) await pool.getEffectiveAccount()
     expect(keyring.pings).toBe(1)
   })
@@ -410,16 +381,14 @@ describe('the resolved backend is cached per process', () => {
     expect(await pool.poolStorage()).toMatchObject({ backend: 'keyring' })
     expect(keyring.pings).toBe(1)
 
-    // What the settings route does after storing the new choice.
     poolStorageChanged()
     configurePoolStorage({ mode: () => 'credentials', credentials: () => seam, logger: silentLogger })
     expect(await pool.poolStorage()).toMatchObject({ backend: 'credentials' })
   })
 
   it('picks up a credentials service that mounts after the plugin was applied', async () => {
-    // The service is not in `inject`, so nothing orders it before `apply`. A getter
-    // is what lets the second resolve see it; a value captured once would report
-    // `no-credentials-service` for the life of the process.
+    // The service is not injected, so a getter lets a later resolve see it; a value
+    // captured once would report `no-credentials-service` forever.
     let seam: FakeCredentialsSeam | undefined
     configurePoolStorage({ mode: () => 'credentials', credentials: () => seam, logger: silentLogger })
     const keyring = new FakeKeyring<ToyPool>(null, false)
@@ -437,7 +406,6 @@ describe('the resolved backend is cached per process', () => {
     expect(mounted).toMatchObject({ mode: 'credentials', backend: 'credentials', encrypted: false })
     expect(mounted?.unavailable).toBeUndefined()
 
-    // And it is usable at once, not merely reported as such.
     await pool.addAccount({ access: 'a', refresh: 'r', expiresAt: Date.now() + 3_600_000, email: 'late@example.com' })
     expect(seam.records.size).toBe(1)
   })
@@ -454,7 +422,6 @@ describe('the resolved backend is cached per process', () => {
       await pool.listAccounts()
       expect(keyring.pings).toBe(1)
 
-      // The login keyring is unlocked; nothing about the setting changed.
       keyring.available = true
       vi.advanceTimersByTime(UNUSABLE_BACKEND_RETRY_MS)
       const recovered = await pool.poolStorage()
@@ -465,7 +432,6 @@ describe('the resolved backend is cached per process', () => {
       await pool.addAccount({ access: 'a', refresh: 'r', expiresAt: Date.now() + 3_600_000, email: 'a@example.com' })
       expect(await pool.listAccounts()).toHaveLength(1)
 
-      // Once usable, the store is cached again for the life of the process.
       vi.advanceTimersByTime(UNUSABLE_BACKEND_RETRY_MS * 10)
       await pool.listAccounts()
       expect(keyring.pings).toBe(2)
@@ -475,9 +441,8 @@ describe('the resolved backend is cached per process', () => {
   })
 
   it('names the platform keyring for a caller-supplied store', async () => {
-    // `hooks.backend` replaces the store, not the choice; inventing
-    // `{ backend: 'keyring', encrypted: false }` for it named an unencrypted keyring
-    // that does not exist, and the wrong store on Windows and macOS.
+    // `hooks.backend` replaces the store but not the choice; inventing a keyring
+    // backend would name an encrypted store that does not exist.
     for (const [platform, backend] of [['win32', 'dpapi'], ['darwin', 'keychain'], ['linux', 'keyring']] as const) {
       const pool = new AccountPoolCore(buildHooks({ platform, backend: new FakeKeyring<ToyPool>() }))
       expect(await pool.poolStorage()).toEqual({ mode: 'keyring', backend, encrypted: true })
@@ -485,18 +450,12 @@ describe('the resolved backend is cached per process', () => {
   })
 })
 
-//
-// The record key: the one thing here that can destroy a host's credentials
-//
 
 describe('the pool record key', () => {
   it('keeps the digest inside the seam grammar when it starts with a digit or a letter', async () => {
-    // Real digests: `04b082e7…` is what `minimax-code-pool.json` hashes to on this
-    // host and `165dd7f2…` what `codex-pool.json` does. 62.5% of sha256 digests
-    // start with a digit, and the seam rejects `04b082e7…` as a segment — so the
-    // prefix is the difference between a working pool and a credential document
-    // that stops loading on the next start.
-    // Two digit-leading digests (illegal as a segment) and one letter-leading.
+    // Real digests can start with a digit, which the seam rejects as a segment; the
+    // `pool-` prefix keeps the address legal. Test both digit-leading digests and a
+    // letter-leading one.
     expect(isCredentialKeySegment('04b082e7deadbeef')).toBe(false)
     expect(isCredentialKeySegment('bf13945fdeadbeef')).toBe(true)
     for (const digest of ['04b082e7deadbeef', '165dd7f2deadbeef', 'bf13945fdeadbeef']) {
@@ -509,8 +468,7 @@ describe('the pool record key', () => {
       expect(store.recordKey()).toBe(`dsh-chatgpt-subscription/pool-${digest}`)
       expect(store.recordKey()).toMatch(/^[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*$/)
 
-      // The double validates the key like the real seam, so this is the seam's
-      // own rule applied to the address the pool really uses.
+      // The double applies the real seam's key rule to the address the pool actually uses.
       const document = { version: 1 as const, rotationStrategy: 'sequential' as const, accounts: [] }
       await store.save(document)
       expect(await store.load()).toEqual(document)
@@ -519,8 +477,8 @@ describe('the pool record key', () => {
   })
 
   it('refuses to build a key the seam would reject, instead of handing it over', () => {
-    // Locally, in the line that named the segment: a bad key must never reach a
-    // seam whose write path does not validate it.
+    // Validate locally in the line that names the segment: the seam's write path does
+    // not check keys.
     expect(() => credentialsRecordKey('dsh-chatgpt-subscription', '04b082e7deadbeef')).toThrow(TypeError)
     expect(() => credentialsRecordKey('Dsh-Chat', 'pool-04b0')).toThrow(/must match/)
     expect(() => credentialsRecordKey('dsh-chatgpt-subscription', 'pool_04b0')).toThrow(TypeError)
@@ -528,7 +486,6 @@ describe('the pool record key', () => {
   })
 
   it('is enforced by the double, so a bare digest cannot pass unnoticed', async () => {
-    // The shape of regression this test exists for: the seam double is the only
     // witness, and it has to reject what the real seam rejects.
     const seam = new FakeCredentialsSeam()
     const store = new CredentialsRecordStore(seam, 'dsh-chatgpt-subscription/04b082e7deadbeef', parseToyPool)
@@ -538,9 +495,6 @@ describe('the pool record key', () => {
   })
 })
 
-//
-// The credential-store backend itself
-//
 
 describe('CredentialsRecordStore', () => {
   const key = credentialsRecordKey('dsh-chatgpt-subscription', 'account-digest')
@@ -566,8 +520,7 @@ describe('CredentialsRecordStore', () => {
 
     expect(seam.records.get(key)?.kind).toBe('grant')
     expect(await store.load()).toEqual(document)
-    // The payload crosses the seam as plain JSON: the record space promises a JSON
-    // round trip and nothing else, and a `undefined` field would vanish silently.
+    // The payload crosses the seam as plain JSON; an `undefined` field would vanish silently.
     expect(JSON.parse(JSON.stringify(seam.records.get(key)?.payload))).toEqual(document)
 
     await store.clear()
@@ -599,16 +552,11 @@ describe('CredentialsRecordStore', () => {
   })
 })
 
-//
-// Through the pool core
-//
 
 describe('AccountPoolCore over the credential store', () => {
-  // The pool addresses its record by `pool-` plus the digest of its own file: the
-  // prefix is what makes the id a legal seam segment (`account-digest` below is a
-  // fixed stand-in only for the tests that call `resolvePoolStorage` directly).
-  // Spelled out here rather than rebuilt with the production helper, so the
-  // address itself is asserted and not just compared to itself.
+  // The pool address is `pool-` plus its file digest; the prefix makes a legal seam
+  // segment. Spelled out rather than rebuilt by the production helper so the address
+  // itself is asserted.
   const recordKey = `dsh-chatgpt-subscription/pool-${poolCredentialAccount('/tmp/toy-pool.json')}`
 
   const buildHooks = (
@@ -648,7 +596,6 @@ describe('AccountPoolCore over the credential store', () => {
     expect(data.accounts[0]!.credentials.email).toBe('acc1@example.com')
     expect(seam.records.size).toBe(1)
 
-    // A second instance over the same seam (a restart) reads the same accounts.
     const restarted = new AccountPoolCore(buildHooks({ keyring: new FakeKeyring<ToyPool>(null, false) }))
     expect((await restarted.read()).accounts).toHaveLength(1)
   })
@@ -668,21 +615,18 @@ describe('AccountPoolCore over the credential store', () => {
   it('stays on the platform store when the deployment pins `keyring`', async () => {
     const keyring = new FakeKeyring<ToyPool>(null, false)
     configurePoolStorage({ mode: () => 'keyring', credentials: () => new FakeCredentialsSeam(), logger: silentLogger })
-    // Pinned: the DTO asserted below is the Linux one (`keyring` + the probe
-    // reason), and an ambient Windows runner resolves `dpapi` with no probe.
+    // Pin `platform`: the DTO below is Linux-specific, while an ambient Windows runner
+    // would resolve `dpapi` with no probe.
     const pool = new AccountPoolCore(buildHooks({ platform: 'linux', keyring }))
     expect(await pool.poolStorage()).toEqual({ mode: 'keyring', backend: 'keyring', encrypted: true, unavailable: 'keyring-unreachable' })
-    // And the honest refusal with the hint, not a silent success somewhere else.
     await expect(pool.addAccount(credential(1)))
       .rejects.toThrow('Switch "Account storage" to the DSH credential store')
   })
 
   it('refuses writes on a store it declared unusable, while reads still project', async () => {
-    // Two halves of one rule. A store the resolver declared unusable keeps its
-    // documented reading — the line still shows what it has outside the pool, which
-    // is what keeps a headless install usable — but a WRITE built from that read
-    // would replace a document nobody can see with one built out of nothing, so it
-    // refuses with the reason the card also shows.
+    // An unusable store keeps its documented read so headless installs stay usable,
+    // but a write built on that read would replace a document nobody can see, so it
+    // refuses with the visible reason.
     const legacy = vi.fn(async () => ({
       id: 'acc_legacy',
       alias: 'legacy',
@@ -711,7 +655,6 @@ describe('AccountPoolCore over the credential store', () => {
     configurePoolStorage({ mode: () => 'credentials', credentials: () => seam, logger: silentLogger })
     const pool = new AccountPoolCore(buildHooks())
     await expect(pool.addAccount(credential(1))).rejects.toThrow(/not writable/)
-    // Nothing is left behind to be mistaken for a saved account.
     expect(await seam.readRecord(recordKey)).toBeUndefined()
   })
 
@@ -722,13 +665,11 @@ describe('AccountPoolCore over the credential store', () => {
     const pool = new AccountPoolCore(buildHooks({ keyring, refresh: vi.fn() }))
 
     await pool.addAccount(credential(1))
-    // A request path, not a settings read: this is the call the adapter makes per
-    // model request, and it must serve the token that was just saved.
+    // A request-path read, not a settings read: it must serve the token just saved.
     const served = await pool.getEffectiveAccount()
     expect(served.credentials.access).toBe('access-1')
     expect(keyring.calls).toEqual([])
 
-    // A restart re-resolves the backend from scratch and must find the account.
     const restarted = new AccountPoolCore(buildHooks({ keyring, refresh: vi.fn() }))
     expect((await restarted.getEffectiveAccount()).credentials.access).toBe('access-1')
     expect(keyring.calls).toEqual([])
@@ -744,7 +685,6 @@ describe('AccountPoolCore over the credential store', () => {
       refresh: `rotated-${credentials.refresh}`,
       expiresAt: Date.now() + 3_600_000,
     }))
-    // Already inside the refresh margin, so the first request rotates the token.
     const pool = new AccountPoolCore(buildHooks({ keyring, refresh }))
 
     await pool.addAccount({ ...credential(1), expiresAt: Date.now() + 1_000 })
@@ -752,21 +692,17 @@ describe('AccountPoolCore over the credential store', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(served.credentials.access).toBe('refreshed-access-1')
 
-    // The rotation landed in DSH's credential store — the store the next process
-    // will read — and nowhere else.
+    // The rotated token landed in DSH's credential store, the store the next process
+    // will read, and nowhere else.
     const stored = await new CredentialsRecordStore(seam, recordKey, parseToyPool).load()
     expect(stored?.accounts[0]!.credentials.refresh).toBe('rotated-refresh-1')
     expect(stored?.accounts[0]!.credentials.access).toBe('refreshed-access-1')
     expect(keyring.calls).toEqual([])
 
-    // And the rotated token is what the pool serves afterwards, from the store.
     expect((await pool.read()).accounts[0]!.credentials.refresh).toBe('rotated-refresh-1')
   })
 })
 
-//
-// A store that did not answer is not an empty pool
-//
 
 describe('an unreadable pool store', () => {
   /** A store that holds a document but cannot be read right now: a keyring that did not answer. */
@@ -808,9 +744,8 @@ describe('an unreadable pool store', () => {
   })
 
   it('refuses a rotation-strategy write instead of saving an empty document', async () => {
-    // The reproduced loss: read fails, the error is swallowed as "no accounts",
-    // the mutator edits that empty pool and the write lands — the user sees only
-    // "keyring did not answer" and has no accounts left.
+    // A failed read must not become an empty pool: the mutator would write that
+    // emptiness over the unreadable document and erase the accounts.
     const store = new UnreadableStore(live())
     const pool = new AccountPoolCore(hooks({
       backend: store as unknown as CredentialStore<ToyPool>,
@@ -844,15 +779,13 @@ describe('an unreadable pool store', () => {
       legacyAccount: async () => account(9),
     }))
 
-    // Not the legacy single-credential projection, not an empty list: the reason.
     await expect(pool.listAccounts()).rejects.toThrow('keyring did not answer')
     await expect(pool.read()).rejects.toThrow('keyring did not answer')
     await expect(pool.getEffectiveAccount()).rejects.toThrow('keyring did not answer')
   })
 
   it('still recovers a document that does not parse, and repairs it on the next write', async () => {
-    // The other half of the rule: a CORRUPT document is what a write repairs, so
-    // it must stay recoverable — otherwise one bad byte locks the pool for good.
+    // A corrupt document must stay writable, or one bad byte locks the pool for good.
     class CorruptOnceStore implements CredentialStore<ToyPool> {
       corrupt = true
       document: ToyPool | null = null
@@ -884,9 +817,6 @@ describe('an unreadable pool store', () => {
   })
 })
 
-//
-// The ChatGPT pool, on its own hooks
-//
 
 describe('CodexAccountPool over the credential store', () => {
   it('serves a request and writes a rotated refresh token into DSH credentials', async () => {
@@ -902,7 +832,6 @@ describe('CodexAccountPool over the credential store', () => {
       }),
     })
 
-    // Inside the refresh margin: the first request rotates the pair.
     await pool.addAccount({
       accessToken: 'access',
       refreshToken: 'refresh',
@@ -923,9 +852,6 @@ describe('CodexAccountPool over the credential store', () => {
   })
 })
 
-//
-// The seam lookup itself
-//
 
 describe('asCredentialsSeam', () => {
   it('accepts the record half and refuses a partial service', () => {
@@ -934,8 +860,8 @@ describe('asCredentialsSeam', () => {
     expect(asCredentialsSeam(undefined)).toBeUndefined()
     expect(asCredentialsSeam(null)).toBeUndefined()
     expect(asCredentialsSeam({ readRecord: async () => undefined })).toBeUndefined()
-    // A `set`/`unset`-only service is the reference half, not the record half: the
-    // pool must not be written through an environment-variable-shaped slot.
+    // A `set`/`unset`-only service is the reference half; the pool must not write
+    // through an environment-variable-shaped slot.
     expect(asCredentialsSeam({ resolve: async () => undefined, set: async () => undefined })).toBeUndefined()
   })
 })

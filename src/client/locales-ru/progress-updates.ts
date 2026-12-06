@@ -1,8 +1,4 @@
-/**
- * Russian dictionary for the progress-updates namespace.
- *
- * Key set and order mirror the `zh` source; meaning follows `en`.
- */
+/** Russian dictionary for progress-updates. */
 import type { ProgressUpdatesLocaleKey } from '../features/progress-updates/locales.ts'
 
 export const dictionary: Record<ProgressUpdatesLocaleKey, string> = {

@@ -1,20 +1,14 @@
-/**
- * Public host/client contract for the LongCat line (美团 LongCat 开放平台).
- *
- * Nothing secret crosses this boundary: the API key never leaves the host, and every
- * upstream constant used here is sourced in docs/longcat-line-plan.md.
- */
+/** Public host/client contract for the LongCat line (美团 LongCat 开放平台). Nothing secret crosses this
+ * boundary: the API key never leaves the host, and every upstream constant used here is sourced in
+ * docs/longcat-line-plan.md. */
 
 export const LONGCAT_PROVIDER_ID = 'longcat'
 export const LONGCAT_PROVIDER_NAME = 'LongCat'
 export const LONGCAT_ROUTE_PREFIX = '/longcat/api'
 
-/**
- * LongCat's OpenAI-compatible endpoint takes a thinking *switch* (`thinking.type`).
- * The field name is not documented for this vendor (see the plan doc's
- * left-unverified list), so it is only sent when the user picks a state explicitly;
- * the default sends nothing and lets the upstream decide.
- */
+/** LongCat's OpenAI-compatible endpoint takes a thinking *switch* (`thinking.type`). The field name is
+ * not documented for this vendor (see the plan doc's left-unverified list), so it is only sent when
+ * the user picks a state explicitly; the default sends nothing and lets the upstream decide. */
 export type LongcatReasoningEffort = 'none' | 'high'
 export const LONGCAT_REASONING_EFFORTS: readonly LongcatReasoningEffort[] = ['none', 'high']
 export function isLongcatReasoningEffort(value: unknown): value is LongcatReasoningEffort {

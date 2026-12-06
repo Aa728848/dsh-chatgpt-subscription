@@ -1,11 +1,3 @@
-/**
- * Qoder 额度快照的归一化（issue #74）。
- *
- * 钉的是上游另外报的那两个**账号层面**的事实：额度用尽（isQuotaExceeded）与
- * 升级页（upgradeUrl）。此前这两个字段在产物里一次都没出现，于是三只桶全是 0 时
- * 卡片显示「还有额度」，而上游其实已经把请求拒了——用户于是去重建令牌，
- * 而令牌一直是好的。
- */
 import { describe, expect, it } from 'vitest'
 import { normalizeQoderQuotaSnapshot } from '../../../src/host/providers/qoder/client.ts'
 
@@ -18,7 +10,6 @@ describe('normalizeQoderQuotaSnapshot', () => {
     }, 'global', 1)
     expect(snapshot?.quotaExceeded).toBe(true)
     expect(snapshot?.upgradeUrl).toBe('https://qoder.com/pricing?client=qoder')
-    // 桶照旧：上游没报的数字保持缺失，绝不发明。
     expect(snapshot?.buckets).toEqual([
       { kind: 'personal', total: 0, used: null, remaining: 0, unit: null },
     ])

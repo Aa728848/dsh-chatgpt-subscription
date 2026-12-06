@@ -1,13 +1,4 @@
-/**
- * DSH 0.2.3-alpha.4+ 会话岛（`sessionActivities`）可选集成。
- *
- * 在会话面板收起时，通过 `ctx.sessionActivities.registerSource` 与 keyed 插槽
- * `conversation.session.panel.activity.icon` 在胶囊上实时显示正在运行中的：
- * - 顾问评审（`consult_advisor`）
- * - 长耗时媒体任务（图片 / 视频 / 音频生成与理解）
- *
- * 通过 `ctx.inject(['sessionActivities'], ...)` 可选挂载，旧代宿主缺少该服务时静默跳过。
- */
+/** Optional session-island integration: running advisor reviews and long media tasks on the collapsed panel capsule; skipped when the host lacks `sessionActivities`. */
 
 import type { ReactElement } from 'react'
 import { NS, type LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
@@ -138,7 +129,6 @@ interface SessionIslandContextLike {
   }) => void): unknown
 }
 
-/** 可选挂载会话岛活动来源与图标；旧代宿主缺少 `sessionActivities` 时静默跳过。 */
 export function installSessionIslandActivities(ctx: SessionIslandContextLike): void {
   const t = typeof ctx.locale?.bind === 'function'
     ? ctx.locale.bind(NS)

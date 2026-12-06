@@ -1,20 +1,9 @@
 /**
- * One-shot probe: read the \`credits\` multiplier every model in the live
- * \`/v3/config\` catalog declares, per region, in the exact shape
- * \`FALLBACK_MODELS\` transcribes it.
- *
- * The consumption multiplier is published only on the wire: the shipped
- * fallback table copies it verbatim, and a price change upstream makes that
- * copy stale. This prints the table to transcribe again, plus the two facts the
- * transcription cannot guess — which ids only one region serves, and which ids
- * the two regions rate DIFFERENTLY (measured 2026-10-09:
- * \`deepseek-v4.1-flash\` is 0.11 on cn against 0.00 on intl, so a single scalar
- * per id would be wrong for every account in one of the two regions).
- *
- * Read-only with respect to the repository and the credential files. Prints
- * model ids and their published multipliers — never a credential.
- *
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-credits.probe.ts
+ * Print the `credits` multiplier every model in the live `/v3/config` catalog declares, per region,
+ * in the shape `FALLBACK_MODELS` transcribes it, so the table can be refreshed from a real read.
+ * The two regions can rate the same id differently, so one scalar per id is wrong. Read-only;
+ * prints model ids and multipliers, never a credential. Run: npx vitest run --config
+ * vitest.probe.config.ts scripts/probes/probe-workbuddy-credits.probe.ts
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'

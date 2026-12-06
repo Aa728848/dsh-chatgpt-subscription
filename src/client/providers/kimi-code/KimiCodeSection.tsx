@@ -31,25 +31,19 @@ interface Props {
   loadModelDirectory?: () => void
 }
 
-/**
- * One token count as the card prints it.
- *
- * A reported zero prints as "0": zero writes is a reading, while a blank cell
- * reads as "nothing was measured", and the two are different claims. Only a
- * number this build cannot read at all falls back to "暂无".
+/** One token count as the card prints it. Only a number this build cannot read at all falls back
+ * to "暂无". A reported zero prints as "0": zero writes is a reading, while a blank cell reads as
+ * "nothing was measured", and the two are different claims.
  */
 function tokenCount(value: number | null | undefined, t: typeof zh): string {
   if (value === null) return t.metricNotReported
   return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString() : t.unknownMetric
 }
 
-/**
- * One byte count as the card prints it.
- *
- * The image budget is a byte budget, so a raw number would be unreadable: the
- * cap sits in the megabytes while a single image can be in the kilobytes.
- * A value the card cannot read prints as "0 B" rather than "NaN B" — an
- * absent measurement is not a measurement of zero bytes.
+/** One byte count as the card prints it. A value the card cannot read prints as "0 B" rather than
+ * "NaN B" — an absent measurement is not a measurement of zero bytes. The image budget is a byte
+ * budget, so a raw number would be unreadable: the cap sits in the megabytes while a single image
+ * can be in the kilobytes.
  */
 function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
@@ -152,8 +146,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
   const [apiKeyValue, setApiKeyValue] = useState('')
   // The API-key row a new key replaces, or null when the key adds an account.
   const [apiKeyTarget, setApiKeyTarget] = useState<string | null>(null)
-  // Result of an explicit connection test. The button used to end silently on
-  // success, which is indistinguishable from a click that never registered.
+  // The explicit connection test keeps its result visible; a silent success is indistinguishable from a click that did nothing.
   const [connectionNotice, setConnectionNotice] = useState<string | null>(null)
   // The compaction card below reads this plugin's own preferences rather than
   // this line's status: the route is a plugin-level setting, scoped by the host
@@ -164,15 +157,10 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
   /** Follow-up poll owed while the host refreshes the quota behind an answer. */
   const quotaFollowUp = useRef<QuotaFollowUp | null>(null)
 
-  /**
-   * Which status answer may still be applied.
-   *
-   * A read goes out on a timer, on tab focus and after a quota refresh, and its
-   * answer can land AFTER the answer to a switch the user made in between.
-   * Applying that older document put the previous account back on screen, which
-   * reads as the pool having switched on its own. So every explicit action
-   * retires whatever read is still in flight, and a read applies its answer only
-   * while it is still the newest one.
+  /** Which status answer may still be applied. So every explicit action retires whatever read is
+   * still in flight, and a read applies its answer only while it is still the newest one. A read
+   * goes out on a timer, on tab focus and after a quota refresh, and its answer can land AFTER the
+   * answer to a switch the user made in between.
    */
   const statusGeneration = useRef(0)
 
@@ -304,7 +292,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     }
   }
 
-  /** One account-level action on the shared pool card. */
   const handleAccountAction = async (
     action: 'set-primary' | 'delete' | 'clear-cooldown',
     accountId: string,
@@ -377,13 +364,10 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     }
   }
 
-  /**
-   * Re-authorize one account.
-   *
-   * Nothing is deleted: the failure marker is cleared and the device-code flow
-   * runs again, so the account keeps its alias and place in the rotation. An
-   * API-key account cannot be restored by a device-code sign-in (that would add
-   * a second, OAuth row), so it opens the key field bound to that row instead.
+  /** Re-authorize one account. Nothing is deleted: the failure marker is cleared and the device-code
+   * flow runs again, so the account keeps its alias and place in the rotation. An API-key account
+   * cannot be restored by a device-code sign-in (that would add a second, OAuth row), so it opens
+   * the key field bound to that row instead.
    */
   const handleRelogin = (accountId: string) => {
     if (status?.accounts?.find((entry) => entry.id === accountId)?.authKind === 'api-key') {
@@ -557,7 +541,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     }
   }
 
-  /** Clear every stored override, including models the picker no longer shows. */
+  /** Clear every stored override, including models absent from the picker. */
   const handleResetAllContextWindows = async () => {
     const models = Object.keys(status?.contextWindowOverrides ?? {})
     if (models.length === 0) return
@@ -604,9 +588,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
   // so a model that only thinks simply leaves no "thinking off" to pick.
   const offeredEfforts = effortOptions(models)
   const savedEffort = status?.defaultReasoningEffort ?? null
-  // A level the checked models no longer accept stays visible and flagged: the
-  // stored setting is still there, and an option that vanished would leave the
-  // select rendering nothing at all.
+  // A level the checked models do not accept stays visible and flagged; hiding it would leave the stored setting unrepresented.
   const staleEffort = savedEffort !== null && !offeredEfforts.includes(savedEffort) ? savedEffort : null
   const thinkingOnly = thinkingOnlyModels(models.filter((model) => model.enabled))
 
@@ -817,13 +799,11 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
                 <span className="dsha-value">{driftLabel(status.cache.lastDrift, t)}</span>
               </div>
             )}
-            {/* How much of the FIRST request already came out of cache. It sits
-                beside the drift row because it answers the neighbouring
-                question: drift says whether the prefix held, this says whether
-                the conversation started warm at all — the only visible trace of
-                a prefix inherited from another conversation on the same
-                account. Absent for a conversation whose first request predates
-                this measurement. */}
+            {/* How much of the FIRST request already came out of cache. It sits beside the drift row because
+             * it answers the neighbouring question: drift says whether the prefix held, this says whether the
+             * conversation started warm at all — the only visible trace of a prefix inherited from another
+             * conversation on the same account.
+             */}
             {status.cache.opening !== undefined && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.cacheOpening}</span>
@@ -835,10 +815,9 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
                 </span>
               </div>
             )}
-            {/* The rolling ratio includes newly appended tool results. This row
-                answers a different question: how much of the PREVIOUS prompt
-                survived into the latest request, and how much new input that
-                request actually added. Older records simply omit the row. */}
+            {/* The rolling ratio includes newly appended tool results.
+             * This row isolates how much of the previous prompt survived and how much input was new; records without the measurement omit it.
+             */}
             {status.cache.continuation !== undefined && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.cacheContinuation}</span>
@@ -854,17 +833,10 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             {status.cache.lastRequest !== undefined && (
               <KimiLatestRequestRows status={status} request={status.cache.lastRequest} t={t} />
             )}
-            {/* The write side gets its own row rather than a slot in the meter:
-                a write is billed separately from a fresh prompt token, and
-                folding it into the fresh count would make the hit ratio above
-                describe something other than what it says. A reported zero
-                still renders as 0 (see `tokenCount`), but the host sends null
-                when no request behind the total ever stated the field — this
-                line's chat wire has no write field at all — and that prints as
-                「未报告」 instead of inventing a zero. Only the total is drawn:
-                the 5m/1h split the response headers carry is still reported by
-                the host, but the number a user acts on is the sum, and the tier
-                wording invited more questions than it answered. */}
+            {/* The write side gets its own row rather than a slot in the meter: a write is billed separately
+             * from a fresh prompt token, and folding it into the fresh count would make the hit ratio above
+             * describe something other than what it says.
+             */}
             <div className="dsha-row">
               <span className="dsha-label">{t.cacheWrite}</span>
               <span className="dsha-value">{tokenCount(status.cache.cacheWriteTokens, t)}</span>

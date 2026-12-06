@@ -1,18 +1,3 @@
-/**
- * The Codex line's request-image budget and the transport failure it explains.
- *
- * Issue #50 reported two separate defects in one symptom — a long image-heavy
- * session failing intermittently with nothing but "Codex could not be reached.":
- *
- * 1. The request path reported a transport failure without its cause, so a body
- *    the transport refused looked identical to a dead network.
- * 2. The line had NO request-level image bound at all, so the body grew with the
- *    number of images ever read and eventually exceeded what the transport
- *    accepts.
- *
- * These tests pin both, and the budget ones are load-bearing: reverting the
- * offload makes them fail with the over-budget request still intact.
- */
 import { describe, expect, it, vi } from 'vitest'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions as MapperGenerateOptions } from '../../../src/host/common/llm-compat.ts'
@@ -119,9 +104,7 @@ describe('maxRequestImageBytes', () => {
 
 describe('Codex request image budget is enforced on the built payload', () => {
   it('bounds an image-heavy conversation instead of sending it unbounded', async () => {
-    // 40 pasted images, each about 200 KB of base64: ~8 MB of images against a
-    // 2 MB budget. Before the fix the whole 8 MB went out and the transport
-    // refused it.
+    // 40 pasted images, each about 200 KB of base64: ~8 MB of images against a 2 MB budget.
     const perImage = 200_000
     const messages = Array.from({ length: 40 }, (_, index) => ({
       id: 'm' + index,
@@ -195,7 +178,7 @@ describe('Codex request-path transport failures keep their cause', () => {
     const failure = await collectFailure(async () => {
       for await (const _chunk of client.stream({
         provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [{ role: 'user', content: 'hi' }],
-      } as unknown as GenerateOptions)) { /* drain */ }
+      } as unknown as GenerateOptions)) {   }
     })
 
     expect(failure.code).toBe('NETWORK')
@@ -212,7 +195,7 @@ describe('Codex request-path transport failures keep their cause', () => {
       for await (const _chunk of client.stream({
         provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [{ role: 'user', content: 'hi' }],
         signal: controller.signal,
-      } as unknown as GenerateOptions)) { /* drain */ }
+      } as unknown as GenerateOptions)) {   }
     })
 
     // A caller abort is a cancellation, not a transport fault: the signal's own

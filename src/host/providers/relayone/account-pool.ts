@@ -1,24 +1,3 @@
-/**
- * The RelayOne account pool: several API keys behind one line.
- *
- * RelayOne is a New API / one-api style gateway: a user is handed a bare
- * `sk-…` token and nothing else — no account id, no email. That shapes the pool
- * the same way it shaped Cline Pass's:
- *
- * - identity is the key's own digest, never a stored secret;
- * - there is no token refresh — a key either authenticates or it does not;
- * - the pre-pool single-key file stays readable, so an install that already
- *   pasted one key becomes the primary account instead of losing it.
- *
- * Unlike every other pooled line, this one does NOT rotate automatically. The
- * user switches between stored keys by hand: the active account serves every
- * request until they pick another one. That is a deliberate product decision —
- * a RelayOne token is billed per key, so a request silently landing on a
- * different key than the one the user selected is the wrong behaviour here.
- *
- * Storage, validation and eligibility are still the kernel's
- * (`AccountPoolCore`); only selection and the key handling below are this line's.
- */
 import path from 'node:path'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { dshHomeDir } from '../../common/home.ts'
@@ -50,14 +29,10 @@ export function relayOnePoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'relayone-pool.json')
 }
 
-/**
- * Stable identity of one key.
- *
- * RelayOne hands the user a bare token and nothing else, so the key's digest is
- * the only identity available. It is never written anywhere a user can read it
- * back, and it is not a credential: it exists to tell two pasted keys apart
- * inside the pool document and to scope the catalog snapshot per account.
- */
+/** Stable identity of one key. RelayOne hands the user a bare token and nothing else, so the
+ * key's digest is the only identity available. It is never written anywhere a user can read it
+ * back, and it is not a credential: it exists to tell two pasted keys apart inside the pool
+ * document and to scope the catalog snapshot per account. */
 export function relayOneAccountKey(credentials: RelayOneCredentials): string {
   return relayOneCredentialFingerprint(credentials)
 }
@@ -74,11 +49,9 @@ function optionalString(record: Record<string, unknown>, key: string): string | 
 }
 
 /**
- * Validate one whole pool document.
- *
- * An unreadable key is dropped rather than thrown out of the whole document: a
- * pool that lost one row to a truncated write must still serve the others, and
- * the row is re-addable by pasting the key again.
+ * Validate one whole pool document. An unreadable key is dropped rather than thrown out of the
+ * whole document: a pool that lost one row to a truncated write must still serve the others,
+ * and the row is re-addable by pasting the key again.
  */
 export function parseRelayOnePoolData(value: unknown): PoolData<RelayOnePoolAccount> {
   if (!isRecord(value)) throw new Error('MOSBRIDGE pool payload is invalid.')
@@ -118,14 +91,10 @@ export function parseRelayOnePoolData(value: unknown): PoolData<RelayOnePoolAcco
 }
 
 export interface RelayOneAccountPoolOptions {
-  /**
-   * Pre-pool single-key store the pool mirrors its primary account into.
-   *
-   * It stays the migration source: a deployment that pasted one key before the
-   * pool existed still has that file, and `legacyAccount` reads it. Passing
-   * `null` disables the mirror entirely, which is what the media tools do when
-   * they were handed a pool and no store.
-   */
+  /** Pre-pool single-key store the pool mirrors its primary account into. It stays the migration
+   * source: a deployment that pasted one key before the pool existed still has that file, and
+   * `legacyAccount` reads it. Passing `null` disables the mirror entirely, which is what the
+   * media tools do when they were handed a pool and no store. */
   store?: RelayOneCredentialStore | null
   /** Test seam; production resolves the platform backend from the pool path. */
   backend?: CredentialStore<PoolData<RelayOnePoolAccount>>
@@ -133,11 +102,8 @@ export interface RelayOneAccountPoolOptions {
 }
 
 /**
- * RelayOne's account pool.
- *
- * There is no refresh hook on purpose: a New API token has no expiry the client
- * can renew, so an account whose key is refused is marked and rotated past
- * rather than silently retried forever.
+ * RelayOne's account pool. There is no refresh hook: a New API token cannot be
+ * renewed, so a refused key is marked for the card instead of retried forever.
  */
 export class RelayOneAccountPool extends AccountPoolCore<
   RelayOneCredentials,
@@ -208,16 +174,8 @@ export class RelayOneAccountPool extends AccountPoolCore<
   }
 
   /**
-   * The key that serves requests right now.
-   *
-   * This is the MANUAL selection, never a rotation: the user switched to one
-   * key, and that key answers every request until they switch again. A key that
-   * was rejected or is resting is still reported as the selection — the card
-   * shows its state and offers the next one — because silently answering from a
-   * different key would spend an account the user did not choose.
-   *
-   * @throws LlmError with `AUTH` when the pool holds no key at all, or when the
-   *   selected key's credential was rejected upstream.
+   * The key that serves requests right now. This is the MANUAL selection, never a rotation: the
+   * user switched to one key, and that key answers every request until they switch again.
    */
   async getEffectiveCredential(
     _excludeIds?: ReadonlySet<string>,
@@ -251,10 +209,8 @@ export class RelayOneAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Make one key the active one.
-   *
-   * This is the whole "switch key" feature: the selection is persisted, so it
-   * survives a restart, and the next request uses it.
+   * Make one key the active one. This is the whole "switch key" feature: the selection is
+   * persisted, so it survives a restart, and the next request uses it.
    */
   async switchTo(accountId: string): Promise<void> {
     await this.updatePool((data) => {
@@ -266,13 +222,9 @@ export class RelayOneAccountPool extends AccountPoolCore<
   }
 
   /**
-   * A key for work that is not a metered model request — the catalog listing,
-   * the quota read and the media tools.
-   *
-   * Those tools ask "may I have a usable key?" rather than "which account should
-   * serve this request?", so a cooldown (rotation bookkeeping) must not take the
-   * model list down with it. Returns null instead of throwing, because a line
-   * with no key configured is a state the card renders, not an error.
+   * A key for work that is not a metered model request — the catalog listing, the quota read and
+   * the media tools. Those tools ask "may I have a usable key?" Returns null instead of
+   * throwing, because a line with no key configured is a state the card renders, not an error.
    */
   async anyCredential(fetchFn: typeof fetch = fetch): Promise<RelayOneCredentials | null> {
     const effective = await this.getCredentialAccount(fetchFn).catch(() => null)
@@ -280,19 +232,9 @@ export class RelayOneAccountPool extends AccountPoolCore<
   }
 
   /**
-   * The key that describes the line as a whole, for work that is NOT a request.
-   *
-   * A catalog listing and a quota figure are read once and cached, but under
-   * round-robin `anyCredential` answers with a different key on every call:
-   * both are scoped by key, so the scope would change on each read and the
-   * manager would discard the catalog it had just loaded and report "no models"
-   * until the next refresh landed. That is a flapping model list, not a
-   * rotation.
-   *
-   * The SELECTED account is the stable answer: under manual switching it is the
-   * key that serves requests and the one the panel describes, and it changes
-   * only when the user changes it. Falling back to the primary and then the
-   * first row keeps a pool that has no explicit selection readable.
+   * Stable key for non-request work (catalog listing, quota read). Those reads are cached per
+   * key, so an unstable choice would discard a freshly loaded catalog and flap the model list.
+   * Use the selected account, then the primary, then the first row.
    */
   async stableCredential(): Promise<RelayOneCredentials | null> {
     const data = await this.read().catch(() => null)
@@ -316,10 +258,8 @@ export class RelayOneAccountPool extends AccountPoolCore<
   }
 
   /**
-   * The stored strategy, always `sequential`.
-   *
-   * Kept because the shared pool DTO carries the field; this line never offers
-   * a choice, and the card hides the picker.
+   * The stored strategy, always `sequential`. Kept because the shared pool DTO carries the
+   * field; this line never offers a choice, and the card hides the picker.
    */
   async strategy(): Promise<AccountRotationStrategy> {
     return 'sequential'
@@ -340,11 +280,9 @@ export class RelayOneAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Forget the auth verdict on one account after a successful call.
-   *
-   * A transient 401 (an upstream restart, a gateway bug) marks the key; without
-   * this, one blip would keep a perfectly good key out of rotation until the
-   * user restarted the host.
+   * Forget the auth verdict on one account after a successful call. A transient 401 (an upstream
+   * restart, a gateway bug) marks the key; without this, one blip would keep a perfectly good
+   * key out of rotation until the user restarted the host.
    */
   async clearRejected(accountId: string): Promise<void> {
     const data = await this.read().catch(() => null)

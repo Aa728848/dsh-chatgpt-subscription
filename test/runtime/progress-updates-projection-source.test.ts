@@ -4,37 +4,19 @@ import { PROGRESS_UPDATES_PROJECTION_KEY, type ProgressUpdatesProjectionDefiniti
 import type { ProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
 
-/**
- * 取数优先级：**先会话投影、后进程内 Map**。
- *
- * 面板在重开对话、刷新页面、宿主重启之后还能看到历史，靠的就是这条顺序 ——
- * 投影是从已持久化的会话日志折出来的，而内存 `stores` 一重启就空了。
- *
- * 这里用一套假服务驱动**真实的** `installProgressUpdates`：假 `sessionProjections`
- * 收下登记上来的定义、自己按事件折一遍（这样测的是本模块的折叠在真实挂载路径
- * 上的行为），假 `sessions` 提供活跃会话与血缘。插件拿到的上下文刻意做成真实
- * Cordis 的形状：可选服务只从 `get()` 后面出现。
- */
 
-/** 一条会话记录：投影按对象寻址，血缘按 header 走。 */
 interface FakeSession {
   header: { id: string, parentSession?: string }
 }
 
-/** 一个已登记的投影单元 + 它折出来的状态（按会话 id 分桶）。 */
 interface FakeRegistry {
   definitions: ProgressUpdatesProjectionDefinition[]
-  /** 每个会话的事件序列，用来重折。 */
   logs: Map<string, unknown[]>
-  /** 登记一个单元（真实服务的 `register` 形状）。 */
   register(definition: ProgressUpdatesProjectionDefinition): () => void
-  /** 往某个会话的日志里追加一条事件，并把它折进该会话的状态。 */
   append(session: FakeSession, event: unknown): void
-  /** 某个会话的折叠状态（真实服务的 `stateOf` 形状）。 */
   stateOf(session: unknown, key: string): unknown
 }
 
-/** 造一份假投影服务。 */
 function makeRegistry(): FakeRegistry {
   const definitions: ProgressUpdatesProjectionDefinition[] = []
   const logs = new Map<string, unknown[]>()
@@ -53,7 +35,6 @@ function makeRegistry(): FakeRegistry {
     logs,
     register(definition) {
       definitions.push(definition)
-      // 登记之后按已有日志补折一次（真实服务是惰性建 cell，效果一致）。
       for (const id of logs.keys()) {
         const session = { header: { id } }
         let state = definition.init(session.header, 0)
@@ -75,19 +56,12 @@ function makeRegistry(): FakeRegistry {
   }
 }
 
-/** 造一条 progress_update 的 tool/call 事件。 */
 function progressCall(seq: number, payload: { title?: string, message: string }, time = 1_000 + seq) {
   return { type: 'tool/call', seq, time, data: { turn: 1, step: 1, callId: 'c' + seq, name: NOTIFY_USER_TOOL, arguments: JSON.stringify(payload) } }
 }
 
-/** 每个用例收集的 disposer，用完统一释放。 */
 const disposers: Array<() => void> = []
 
-/**
- * effect 的替身：跑一次副作用函数，把它的 disposer 收进 disposers。
- * @param fn - 要跑的副作用函数。
- * @returns 副作用函数交回的 disposer。
- */
 const effect = (fn: () => unknown) => {
   const disposer = fn()
   disposers.push(disposer as () => void)
@@ -99,15 +73,9 @@ interface FakeRoute {
   handler: (req: never, res: never) => void
 }
 
-/** 当前用例的会话表与投影服务（用例之间重建）。 */
 let sessionTable: Map<string, FakeSession>
 let registry: FakeRegistry | undefined
 
-/**
- * 造一个假宿主上下文。
- * @param withProjections - 是否提供 `sessionProjections` 服务（false 模拟老宿主）。
- * @returns 假 ctx 与探针。
- */
 function makeCtx(withProjections: boolean) {
   const tools = new Map<string, { name: string, execute: (args: never, exec: never) => Promise<unknown> }>()
   const routes = new Map<string, FakeRoute>()
@@ -144,11 +112,6 @@ function makeCtx(withProjections: boolean) {
   return {
     ctx,
     tools,
-    /**
-     * 走真实的 route handler 读一次面板数据。
-     * @param session - 查询的会话 id。
-     * @returns 路由交出的进展列表。
-     */
     read(session: string): ProgressUpdate[] {
       const route = [...routes.values()][0]
       if (route === undefined) throw new Error('no route registered')
@@ -165,11 +128,6 @@ function makeCtx(withProjections: boolean) {
   }
 }
 
-/**
- * 挂载一次。
- * @param withProjections - 是否提供 `sessionProjections` 服务。
- * @returns 假 ctx 与探针。
- */
 function mount(withProjections = true) {
   const fake = makeCtx(withProjections)
   installProgressUpdates(fake.ctx as never, {
@@ -209,7 +167,6 @@ describe('取数优先级：投影优先', () => {
   it('挂载时就把投影登记给会话投影服务（键是 progressUpdates）', () => {
     mount()
     expect(registry!.definitions.map(definition => definition.key)).toEqual([PROGRESS_UPDATES_PROJECTION_KEY])
-    // 卸载时注销：投影单元的生命周期跟着插件行走。
     disposeAll()
     expect(registry!.definitions).toHaveLength(0)
   })
@@ -227,12 +184,8 @@ describe('取数优先级：投影优先', () => {
     registry!.append(grandchild, progressCall(2, { message: '孙会话更早' }, 100))
 
     const fake = mount()
-    // 按 at 升序：子会话的进展落在它真正发生的那个时间点上。
     expect(fake.read('root').map(update => update.message))
       .toEqual(['孙会话更早', '子会话先汇报', '主会话后汇报'])
-    // 用子会话 id 查询拿到的是**它自己那一支**（自身 + 子孙），不是整棵树：
-    // 折叠是按会话各折各的，读值时才合并 —— 一个子会话的进展本来就不该把
-    // 它的祖先与兄弟会话的进展一并带出来。
     expect(fake.read('child').map(update => update.message)).toEqual(['孙会话更早', '子会话先汇报'])
   })
 
@@ -277,7 +230,6 @@ describe('降级：投影取不到时回退内存', () => {
   })
 
   it('会话不在 sessions 里（历史会话还没 attach）时回退内存，且不抛错', async () => {
-    // 日志里有进展，但 sessions.get() 认不出这个 id。
     const ghost: FakeSession = { header: { id: 'ghost' } }
     registry!.append(ghost, progressCall(1, { message: '日志里的' }, 100))
     const fake = mount()

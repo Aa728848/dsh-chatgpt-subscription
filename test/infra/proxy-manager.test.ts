@@ -21,15 +21,9 @@ import {
 } from '../../src/host/infra/network/proxy-manager.ts'
 
 /**
- * 本文件不许真的跑系统探测命令。
- *
- * `detectSystemProxy()` 的 win32 分支跑 `reg query`、macOS 分支跑 `scutil`、Linux 分支跑
- * `gsettings`；放任它们真跑，等于让每次 `npm test` 在跑测试的机器上 fork 真实进程。
- * 这里换成「记录 + 固定回显」的替身：#19 / #91 的回归点（探测必须带 `windowsHide`，
- * 且不再经过 `cmd.exe`）于是变成一条可以断言的调用记录。
- *
- * 夹具只能写死在这里：`vi.mock` 的工厂会被提升到全部 import 之前求值，引用外面的
- * `const` 会撞上 TDZ。
+ * Never run real system probes here: win32 would spawn `reg query`, macOS
+ * `scutil`, Linux `gsettings`. The stub records calls and returns fixed output,
+ * so probe flags and command shape stay assertable without side effects.
  */
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -231,19 +225,15 @@ describe('ProxyManager', () => {
       systemProxyDetector: () => 'http://127.0.0.1:7890',
     })
 
-    // Auto mode returns detected system proxy
     expect(manager.resolveActiveProxyUrl()).toBe('http://127.0.0.1:7890')
 
-    // Direct mode returns null
     mode = 'direct'
     expect(manager.resolveActiveProxyUrl()).toBeNull()
 
-    // Custom mode returns customProxyUrl
     mode = 'custom'
     customUrl = '127.0.0.1:8888'
     expect(manager.resolveActiveProxyUrl()).toBe('http://127.0.0.1:8888')
 
-    // Custom mode with empty URL returns null
     customUrl = ''
     expect(manager.resolveActiveProxyUrl()).toBeNull()
 
@@ -274,8 +264,8 @@ describe('ProxyManager', () => {
     const seen: string[] = []
     const stop = manager.onSystemProxyDetected(proxy => seen.push(proxy))
 
-    // A detection that finds nothing is indistinguishable from one that failed, so it announces
-    // nothing and no consumer tears down the route it already chose.
+    // A probe that finds nothing is indistinguishable from one that failed, so it
+    // announces nothing and no consumer tears down its chosen route.
     expect(manager.getSystemProxy()).toBeNull()
     expect(seen).toEqual([])
 
@@ -327,14 +317,9 @@ describe('ProxyManager', () => {
   })
 
   it('waits out a slow TLS handshake to the origin behind the proxy', async () => {
-    // A proxy that opens the tunnel and then stalls, so the TLS handshake
-    // with the origin never completes.
-    //
-    // undici's default connect budget is 10s, and it covers that handshake,
-    // not merely the hop to the proxy: a proxy whose route to chatgpt.com
-    // went through a slow node measured 1.2s to 18s for it, so the default
-    // killed requests that would have succeeded seconds later - and killed
-    // them as an opaque 'fetch failed' that never named the proxy.
+    // The proxy opens the tunnel then stalls, so the TLS handshake never completes.
+    // undici's 10 s connect budget covers that handshake, not merely the hop to the
+    // proxy, and killed requests that would have succeeded seconds later.
     const sockets: net.Socket[] = []
     const server = net.createServer((socket) => {
       sockets.push(socket)
@@ -363,8 +348,8 @@ describe('ProxyManager', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()))
 
     expect(error).toBeTruthy()
-    // The stall, not a timeout: the budget outlived undici's 10s default, so
-    // the handshake was still in flight when the proxy tore the tunnel down.
+    // The stall outlived undici's 10 s default, so a teardown later proves the larger
+    // connect budget was in force.
     expect(elapsed).toBeGreaterThan(10_000)
     const code = (error as { cause?: { code?: string } }).cause?.code
     expect(code).not.toBe('UND_ERR_CONNECT_TIMEOUT')
@@ -449,7 +434,6 @@ describe('Linux GNOME Proxy Parser', () => {
   it('ignores a PAC URL, a disabled proxy, and an unreadable gsettings', () => {
     expect(parseLinuxSystemProxy(reader({ 'org.gnome.system.proxy mode': "'auto'" }))).toBeNull()
     expect(parseLinuxSystemProxy(reader({ 'org.gnome.system.proxy mode': "'none'" }))).toBeNull()
-    // The headless case: no dconf session to ask, and gsettings is not installed.
     expect(parseLinuxSystemProxy(() => null)).toBeNull()
   })
 
@@ -521,7 +505,6 @@ describe('System probe launch shape (#19 / #91)', () => {
   })
 
   it('hides the console window of the Linux gsettings probe', () => {
-    // 替身对每个键都回同一个值，于是解析不出可用代理，探测按设计回落到环境变量。
     expect(detectSystemProxy('linux', { HTTPS_PROXY: 'http://127.0.0.1:9999' })).toBe('http://127.0.0.1:9999')
 
     const probe = probeCall()
@@ -600,7 +583,6 @@ describe('ProxyManager bypass path', () => {
     expect(await response.text()).toBe('local')
     expect(baseFetch).toHaveBeenCalledTimes(1)
 
-    // A Request carries the same URL and must bypass just the same.
     await manager.createFetch()(new Request('http://localhost:11434/api/chat'))
     expect(baseFetch).toHaveBeenCalledTimes(2)
 
@@ -650,13 +632,12 @@ describe('ProxyManager bypass path', () => {
       systemProxyDetector: () => 'http://127.0.0.1:7890',
     })
 
-    // Two lines behind two different proxies, one direct, one untouched (auto).
     expect(manager.resolveActiveProxyUrl('codex-chatgpt')).toBe('http://127.0.0.1:7001')
     expect(manager.resolveActiveProxyUrl('claude-subscription')).toBe('http://127.0.0.1:7002')
     expect(manager.resolveActiveProxyUrl('kimi-code')).toBeNull()
     expect(manager.resolveActiveProxyUrl('ollama')).toBe('http://127.0.0.1:7890')
 
-    // A custom line with no address is a direct connection, like the old setting.
+    // A custom line with no address connects directly.
     const incomplete = new ProxyManager({
       getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null, noProxy: null, lineProxies: { ollama: { mode: 'custom', customProxyUrl: null } } }),
       systemProxyDetector: () => 'http://127.0.0.1:7890',
@@ -690,7 +671,6 @@ describe('ProxyManager bypass path', () => {
 
     await manager.createFetch({ line: 'codex-chatgpt' })('https://api.example.com/v1')
     await manager.createFetch({ line: 'kimi-code' })('https://api.example.com/v1')
-    // Same line, same pool: the dispatcher identity is stable across fetches.
     await manager.createFetch({ line: 'codex-chatgpt' })('https://api.example.com/v1')
     expect(dispatchers).toHaveLength(3)
     expect(dispatchers[0]).not.toBe(dispatchers[1])
@@ -707,7 +687,6 @@ describe('ProxyManager bypass path', () => {
       noProxyReader: () => 'corp.example',
     })
     expect(manager.getNoProxyList()).toBe('corp.example, copilot.tencent.com')
-    // The card's host bypasses even though the deployment list never named it.
     expect(await (await manager.createFetch()('https://copilot.tencent.com/v2/chat/completions')).text()).toBe('direct')
     expect(baseFetch).toHaveBeenCalledTimes(1)
     manager.dispose()
@@ -740,7 +719,6 @@ describe('ProxyManager bypass path', () => {
     })
     expect(manager.getNoProxyList()).toBe('corp.example')
     list = 'other.example'
-    // Cached for the TTL, so the new value is invisible until a forced read.
     expect(manager.getNoProxyList()).toBe('corp.example')
     expect(manager.getNoProxyList(true)).toBe('other.example')
 
@@ -776,8 +754,8 @@ describe('ProxyManager destroyed-client recovery', () => {
     const manager = managerWith(proxyFetchFn)
     const response = await manager.createFetch()('https://api.example.com/v1/chat/completions')
     expect(await response.text()).toBe('ok')
-    // One replay, on a NEW agent: reusing the cached one is what would keep the
-    // line broken until a restart.
+    // One replay on a NEW agent; reusing the cached agent would leave the line broken
+    // until restart.
     expect(proxyFetchFn).toHaveBeenCalledTimes(2)
     expect(dispatchers[0]).not.toBe(dispatchers[1])
     manager.dispose()
@@ -805,8 +783,8 @@ describe('ProxyManager protocol pinning', () => {
   }
 
   it('states allowH2 only when HTTP/1.1 is pinned', () => {
-    // An absent key leaves undici's negotiation exactly as it was; only the
-    // explicit `false` takes h2 out of the tunnel's ALPN offer.
+    // An absent key leaves undici's negotiation untouched; only explicit `false` takes
+    // h2 out of the tunnel's ALPN offer.
     expect(proxyAgentOptions(PROXY)).toEqual({ uri: PROXY, connectTimeout: 60_000 })
     expect(proxyAgentOptions(PROXY, true)).toEqual({ uri: PROXY, connectTimeout: 60_000 })
     expect(proxyAgentOptions(PROXY, false)).toEqual({ uri: PROXY, connectTimeout: 60_000, allowH2: false })
@@ -827,7 +805,6 @@ describe('ProxyManager protocol pinning', () => {
     await pinned('https://api.example.com/v1')
     await pinned('https://api.example.com/v1')
 
-    // Same policy reuses its agent; the h1 pin must never land on the h2 pool.
     expect(dispatchers[0]).toBe(dispatchers[1])
     expect(dispatchers[2]).toBe(dispatchers[3])
     expect(dispatchers[0]).not.toBe(dispatchers[2])
@@ -866,9 +843,8 @@ describe('ProxyManager credential pools', () => {
 
     expect(dispatchers[0]).toBeInstanceOf(ProxyAgent)
     expect(dispatchers[0]).toBe(dispatchers[1])
-    // A second account must not ride the first account's connection: one
-    // connection carrying several `Authorization` values is a rotation, which no
-    // native client ever produces.
+    // A second account must not ride the first account's connection: one connection
+    // carrying several `Authorization` values is a rotation no native client produces.
     expect(dispatchers[2]).not.toBe(dispatchers[0])
     manager.dispose()
   })
@@ -883,8 +859,8 @@ describe('ProxyManager credential pools', () => {
     await fetchWith('https://api.example.com/v1', { headers: bearer('token-a') })
     await fetchWith('https://api.example.com/v1', { headers: bearer('token-b') })
 
-    // Node's global fetch has one process-wide pool, so a credentialed request
-    // cannot be given a private connection through it.
+    // Node's global fetch has one process-wide pool, so a credentialed request cannot
+    // get a private connection through it.
     expect(baseFetch).not.toHaveBeenCalled()
     expect(dispatchers[0]).toBeInstanceOf(Agent)
     expect(dispatchers[0]).not.toBeInstanceOf(ProxyAgent)
@@ -903,8 +879,8 @@ describe('ProxyManager credential pools', () => {
       headers: { 'User-Agent': 'electron-builder' },
     })
 
-    // The Hub manifest read carries no credential, so it belongs to no account
-    // and must not mint a pool per install.
+    // A credential-free Hub manifest belongs to no account and must not mint a pool
+    // per install.
     expect(await response.text()).toBe('shared')
     expect(baseFetch).toHaveBeenCalledTimes(1)
     expect(dispatchers).toHaveLength(0)
@@ -946,7 +922,6 @@ describe('ProxyManager native request shape', () => {
       port: 443,
       servername: 'cloudcode-pa.googleapis.com',
     })
-    // The whole point: no ALPN extension is offered at all.
     expect('ALPNProtocols' in seen[0]).toBe(false)
   })
 
@@ -1011,7 +986,6 @@ describe('ProxyManager native request shape', () => {
     expect(baseFetch).not.toHaveBeenCalled()
     const shaped = dispatchers[0] as { dispatch?: unknown; wrapped?: unknown }
     expect(typeof shaped.dispatch).toBe('function')
-    // The wrapper filters headers; the pooled agent underneath is what connects.
     expect(shaped.wrapped).toBeInstanceOf(ProxyAgent)
     manager.dispose()
   })

@@ -1,6 +1,6 @@
 /**
- * Generic bounded, durable session state for cache diagnostics and sticky media.
- * One provider owns one document; records remain keyed by session inside it.
+ * Bounded durable state per provider; records are keyed by session inside one
+ * document.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -56,7 +56,6 @@ export class CommonSessionCacheStateStore<T extends SessionCacheRecordShape> {
     this.schedule()
   }
 
-  /** Update an existing record; absence is not created implicitly. */
   update(sessionId: string, update: (record: T) => T): boolean {
     const key = sessionId.trim()
     if (key === '') return false
@@ -90,7 +89,7 @@ export class CommonSessionCacheStateStore<T extends SessionCacheRecordShape> {
         }
       }
     } catch {
-      // Missing/corrupt diagnostic state reads as empty and never fails a turn.
+      // Missing or corrupt diagnostic state reads as empty and never fails a turn.
     }
     this.document = { version: 1, sessions }
     return this.document

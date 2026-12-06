@@ -1,20 +1,6 @@
 /**
- * The Claude line's per-account quota cache and the snapshot each row carries.
- *
- * WHY THIS FILE EXISTS. Quota follows the ACCOUNT, not the line: rotation
- * decides which account spends the next request, so a single-slot cache could
- * only ever describe whichever account was read last. Two properties have to
- * hold for the account card to be honest, and neither is visible to a type
- * checker:
- *
- *   1. two accounts' readings never displace one another, and the map is
- *      bounded so a long-lived host cannot accumulate one snapshot per token it
- *      has ever seen;
- *   2. a window whose consumed share nobody measured is DROPPED from the row
- *      rather than drawn as 0% — "not stated" and "nothing used" are different
- *      claims, and a bar is the one place the difference becomes a lie.
- *
- * Everything runs against an injected fetch. No test here touches the network.
+ * Quota is per account, so each snapshot keeps its own row and the cache is bounded.
+ * An unstated utilization is dropped, never drawn as 0%.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
@@ -132,11 +118,9 @@ describe('claude per-account quota cache', () => {
     await readQuota(first, usagePayload({ five_hour: { utilization: 20, resets_at: RESET_ISO } }))
     await readQuota(second, usagePayload({ five_hour: { utilization: 90, resets_at: RESET_ISO } }))
 
-    // The later read of the OTHER account does not displace the first one.
     expect(cachedQuotaFor(first)?.windows[0]?.usedPercent).toBe(20)
     expect(getCachedQuota(first)?.windows[0]?.usedPercent).toBe(20)
     expect(getCachedQuota(second)?.windows[0]?.usedPercent).toBe(90)
-    // Without a credential the pre-pool answer is kept: whatever was read last.
     expect(getCachedQuota()?.windows[0]?.usedPercent).toBe(90)
   })
 
@@ -154,7 +138,6 @@ describe('claude per-account quota cache', () => {
     const credentials = Array.from({ length: 21 }, (_, index) => credential(index + 1))
     for (const entry of credentials) await readQuota(entry, usagePayload())
 
-    // The cap is 20, so the very first reading is gone and the second survives.
     expect(cachedQuotaFor(credentials[0]!)).toBeNull()
     expect(cachedQuotaFor(credentials[1]!)).not.toBeNull()
     expect(cachedQuotaFor(credentials[20]!)).not.toBeNull()
@@ -166,12 +149,9 @@ describe('claude pool-row keying', () => {
     const before = credential(1)
     await readQuota(before, usagePayload({ five_hour: { utilization: 33, resets_at: RESET_ISO } }), 'acc_row_1')
 
-    // The pool refreshed the token: the row is the same, the credential is not.
     const rotated: ClaudeCredentials = { ...before, accessToken: 'at-1-rotated', refreshToken: 'rt-1-rotated' }
     expect(cachedQuotaForPool('acc_row_1', rotated)?.windows[0]?.usedPercent)
       .toBe(33)
-    // The token-tail form has nothing for the new token, and another row is never
-    // answered with this reading.
     expect(cachedQuotaFor(rotated)).toBeNull()
     expect(cachedQuotaForPool('acc_row_2', rotated)).toBeNull()
   })
@@ -182,10 +162,8 @@ describe('claude pool-row keying', () => {
     await readQuota(first, usagePayload({ five_hour: { utilization: 20, resets_at: RESET_ISO } }), 'acc_row_1')
     await readQuota(second, usagePayload({ five_hour: { utilization: 90, resets_at: RESET_ISO } }), 'acc_row_2')
 
-    // Both rows keep their own reading; the second read did not overwrite the first.
     expect(cachedQuotaForPool('acc_row_1', first)?.windows[0]?.usedPercent).toBe(20)
     expect(cachedQuotaForPool('acc_row_2', second)?.windows[0]?.usedPercent).toBe(90)
-    // A row whose credential names no row of its own falls back to its token tail.
     expect(cachedQuotaForPool(undefined, first)).toBeNull()
   })
 })
@@ -199,8 +177,6 @@ describe('claudePoolQuota', () => {
     const quota = claudePoolQuota(snapshot([
       window({ usedFraction: null, usedPercent: null, remainingPercent: null, resetsAt: null }),
     ]))
-    // The snapshot itself exists — it has a read time — but it carries no
-    // window to draw, which is the honest outcome, not a 0% bar.
     expect(quota?.windows).toEqual([])
     expect(quota?.fetchedAt).toBe(RESET_MS - 60_000)
   })
@@ -213,8 +189,6 @@ describe('claudePoolQuota', () => {
   })
 
   it('files a header-only reading under when those numbers were seen', () => {
-    // No full read behind it: `fetchedAt` is null and `observedAt` is the only
-    // honest read time, so the row says when this line last saw the numbers.
     const quota = claudePoolQuota(snapshot([window()], { fetchedAt: null, observedAt: 1_700_000_000_000 }))
     expect(quota?.fetchedAt).toBe(1_700_000_000_000)
   })
@@ -225,13 +199,9 @@ describe('claude account rows carry their own quota', () => {
     const accounts = pool()
     const first = await accounts.addAccount(credential(1))
     const second = await accounts.addAccount(credential(2))
-    // Nothing has been read yet. "Never read" is not "nothing used", so the row
-    // is silent rather than reporting a zero.
     expect((await accounts.listAccounts()).every((entry) => entry.quota === undefined)).toBe(true)
 
     const stored = (await accounts.read()).accounts.find((entry) => entry.id === first.id)!
-    // The route reads with the row id it resolved, which is what the summary asks
-    // with too.
     await readQuota(stored.credentials, usagePayload(), first.id)
 
     const byId = new Map((await accounts.listAccounts()).map((entry) => [entry.id, entry]))
@@ -251,8 +221,6 @@ describe('claude account rows carry their own quota', () => {
     const account = await accounts.addAccount(credential(1))
     const stored = (await accounts.read()).accounts.find((entry) => entry.id === account.id)!
 
-    // `five_hour` is present but states no utilization: the payload is silent
-    // about that window, which is not the same as it being empty.
     await readQuota(stored.credentials, usagePayload({ five_hour: {} }), account.id)
 
     const quota = (await accounts.listAccounts()).find((entry) => entry.id === account.id)?.quota
@@ -264,8 +232,6 @@ describe('claude account rows carry their own quota', () => {
     await accounts.addAccount(credential(1))
     await accounts.addAccount(credential(2))
 
-    // Opening the settings card must not cost one usage request per pooled
-    // account, so the whole list is built from what is already remembered.
     const upstream = vi.fn(async () => { throw new Error('the card must not read upstream') })
     const realFetch = globalThis.fetch
     globalThis.fetch = upstream as unknown as typeof fetch

@@ -1,15 +1,3 @@
-/**
- * The device-code sign-in: the one ChatGPT sign-in a headless host can finish.
- *
- * The browser flow redirects to a fixed `http://localhost:1455/auth/callback`,
- * which a server cannot serve and an HTTPS page cannot reach, so the only way to
- * add an account there is the device grant. These tests hold the parts that make
- * it safe: the poll cadence, the deadline, cancellation, and the rule that a
- * token answer which is not a credential never becomes an account.
- *
- * Everything runs on a fake clock and a fake fetch — no real network, no real
- * waiting, and the assertions are about requests actually made.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   OAUTH_DEVICE_TOKEN_URL,
@@ -185,9 +173,7 @@ describe('device-code sign-in', () => {
   })
 
   it('treats a failure status as a failure even when its body looks pending', async () => {
-    // 401 with a body that says `pending` — the shape that used to be read as
-    // "not yet" and retried until the deadline, which hid an invalid user code
-    // for fifteen minutes. One poll, one terminal error, nothing else asked.
+    // One poll, one terminal error, nothing else asked.
     const { fetchFn, calls } = fakeFetch({
       device: [{ status: 401, body: { status: 'pending', error: { code: 'invalid_grant' } } }],
       token: TOKENS,
@@ -322,8 +308,6 @@ describe('device-code sign-in', () => {
   })
 
   it('falls back to the default interval when the grant states no usable one', async () => {
-    // The cadence is the host's business and the DTO no longer carries it, so the
-    // default is asserted where it is observable: the first poll.
     const missing = fakeFetch({ usercode: usercodeReply({ interval: undefined }), device: [PENDING] })
     const svc = service({ fetchFn: missing.fetchFn })
     await svc.startDeviceLogin()
@@ -383,10 +367,8 @@ describe('device-code sign-in', () => {
   })
 
   it('aborts the confirmation request that is in flight when the sign-in is cancelled', async () => {
-    // The token request never answers on its own: the only thing that can settle
-    // it is the abort the service is supposed to send. The other stubs in this
-    // file resolve immediately and ignore `init.signal`, so dropping the
-    // AbortController entirely used to leave them all green.
+    // The token request never answers on its own: the only thing that can settle it is the
+    // abort the service is supposed to send.
     let inFlight: AbortSignal | undefined
     let settledBy: string | undefined
     const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
@@ -455,9 +437,6 @@ describe('device-code sign-in', () => {
       if (url === OAUTH_DEVICE_USERCODE_URL) return Response.json(BODY_OF(usercodeReply()))
       if (url === OAUTH_DEVICE_TOKEN_URL) return Response.json(BODY_OF(GRANT))
       if (url === OAUTH_TOKEN_URL) {
-        // The 200 is already in hand here: cancelling inside `json()` lands in
-        // exactly the window the old code got wrong — after the token answer,
-        // before the write.
         return {
           ok: true,
           status: 200,

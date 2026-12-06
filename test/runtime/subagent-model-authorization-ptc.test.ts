@@ -16,27 +16,16 @@ import {
 } from '../../src/host/runtime/guards/subagent-model-authorization.ts'
 
 /**
- * The PT C ("run_code") transport dispatches every tool the program calls back
- * through the same registry scheduler a direct call uses, so the authorization
- * guard must deny an unauthorized delegation reached from inside a program too.
- * These tests drive a real ToolRuntime in `ptc` mode with a fake code runtime
- * that calls the bound `subagent` function, which is the only way to prove the
- * nested path is covered rather than assuming it.
+ * PTC dispatches every program sub-call through the same registry scheduler
+ * as a direct call, so the authorization guard must reject an unauthorized
+ * delegation from inside a program too.
  */
-
-/** Tool-presentation mode that routes direct calls through `run_code`. */
 const CODE_MODE = 'ptc' as const
 
 const SONNET: AllowedModelRoute = { provider: 'claude', model: 'claude-sonnet-4-6' }
 const DEEPSEEK_OPTIONS = { provider: 'deepseek-official', model: 'deepseek-flash' }
 const NO_SESSIONS: SessionsResolver = { get: () => undefined }
 
-/**
- * Scriptable PTC runtime whose `run` drives the bound tool functions. The
- * resolver supplies the directory and deadline every `PtcRunSpec` requires;
- * the run itself only has to expose the `tools` binding namespace to the
- * program under test.
- */
 class FakeRuntime extends PtcRuntime {
   readonly language = 'typescript'
   readonly isolation = 'fake'
@@ -52,11 +41,9 @@ class FakeRuntime extends PtcRuntime {
   }
 }
 
-/** Appended events observed on the fake Session, in order. */
 let appended: { type: string; data: unknown }[] = []
 const agentContexts: Context[] = []
 
-/** Minimal Session double carrying one durable route-policy event. */
 function session(routes: readonly AllowedModelRoute[]): PolicySession {
   const events = [{ type: 'subagent/model-selection-policy', data: { allowedModels: [...routes] } }]
   return {
@@ -68,7 +55,6 @@ function session(routes: readonly AllowedModelRoute[]): PolicySession {
   } as PolicySession
 }
 
-/** Calling agent whose Session recorded the allowlist the delegation tool snapshots. */
 function recordingAgent(routes: readonly AllowedModelRoute[]): Agent {
   const ctx = new Context()
   agentContexts.push(ctx)
@@ -80,11 +66,6 @@ function recordingAgent(routes: readonly AllowedModelRoute[]): Agent {
   } as unknown as Agent
 }
 
-/**
- * Mount the real tool runtime and fake PTC runtime across all three harness
- * generations: 0.2.3-alpha.3+ (`dsh-tool-registry-ptc`), 0.2.2–0.2.3-alpha.2
- * (`dsh-tool-executor-ptc`), or older `ToolRuntime({ mode: 'ptc' })`.
- */
 async function setup(): Promise<{ ctx: Context; runtime: FakeRuntime; mode: 'registry' | 'executor' | 'legacy' }> {
   const ctx = new Context()
   ctx.provide('workingDirectory', {
@@ -101,7 +82,6 @@ async function setup(): Promise<{ ctx: Context; runtime: FakeRuntime; mode: 'reg
       import.meta.resolve(ptcExecutorPkg)
       mode = 'executor'
     } catch {
-      // Harnesses before 0.2.2 select PTC through ToolRuntime's own mode config.
     }
   }
   try {
@@ -131,7 +111,6 @@ async function setup(): Promise<{ ctx: Context; runtime: FakeRuntime; mode: 'reg
   return { ctx, runtime, mode }
 }
 
-/** Register the delegation tool the program is allowed to call. */
 function registerSubagent(ctx: Context, calls: unknown[]): void {
   ctx.tools.register(defineTool({
     name: 'subagent',
@@ -155,7 +134,6 @@ function registerSubagent(ctx: Context, calls: unknown[]): void {
 
 const batchedRuntimes = new WeakSet<FakeRuntime>()
 
-/** Dispatch `run_code` the way the model would, then read what the program observed. */
 async function runCode(
   ctx: Context,
   agent: Agent,

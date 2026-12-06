@@ -33,9 +33,8 @@ function AdvisorReasoningSlider({ selection, directory, pending, locked, update,
   const fillRef = useRef<HTMLDivElement | null>(null)
   const knobRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
-  // The drag writes the knob straight to the DOM every frame: routing each
-  // pointermove through React state re-rendered the whole pane and made the
-  // travel visibly stutter. Only the settled level goes back through state.
+  // The drag writes straight to the DOM: routing every pointermove through React state stutters the travel.
+  // Only the settled level goes back through state.
   const dragging = useRef(false)
   const disabled = locked || pending
   const current = Math.max(0, efforts.findIndex((effort: ReasoningEffort) => effort.id === (selection.reasoningEffort ?? model?.reasoning?.defaultEffort ?? efforts[0]!.id)))
@@ -47,7 +46,7 @@ function AdvisorReasoningSlider({ selection, directory, pending, locked, update,
     const next = efforts[Math.max(0, Math.min(efforts.length - 1, index))]!
     if (next.id !== selection.reasoningEffort) update({ selection: { ...selection, reasoningEffort: next.id } })
   }
-  /** Paint one ratio onto the knob, the fill and the apex tint without React. */
+  /** Paint one ratio onto the knob, fill and apex tint without React. */
   const paint = (ratio: number): void => {
     const clamped = Math.max(0, Math.min(1, ratio))
     const track = trackRef.current
@@ -59,8 +58,7 @@ function AdvisorReasoningSlider({ selection, directory, pending, locked, update,
     if (rootRef.current !== null) {
       const tinted = efforts.length > 1 ? Math.round(clamped * 100) : 100
       rootRef.current.style.setProperty('--dshadv-effort-tint', String(tinted))
-      // The apex attribute drives the top rung's glow; keep it on the node the
-      // stylesheet reads rather than relying on a later React render to set it.
+      // The apex attribute sits on the node the stylesheet reads, not on a later React render.
       if (clamped >= 0.999) rootRef.current.setAttribute('data-apex', '')
       else rootRef.current.removeAttribute('data-apex')
     }
@@ -182,7 +180,7 @@ function useAdvisorState(sessionId: string, api: AdvisorApi, reportFailure: (mes
   style?: React.CSSProperties
 }
 
-/** Shared popover motion: hover opens, a short grace period closes, Escape closes. */
+/** Hover opens, a short grace period closes, Escape closes. */
 function usePanelMotion(): PanelMotion & { anchor: React.MutableRefObject<HTMLButtonElement | null> } {
   const anchor = useRef<HTMLButtonElement | null>(null)
   const [open, setOpen] = useState(false)
@@ -196,12 +194,10 @@ function usePanelMotion(): PanelMotion & { anchor: React.MutableRefObject<HTMLBu
     setStyle({
       position: 'fixed',
       width,
-      // Right-align to the seat: these seats sit at the toolbar's right end, so
-      // left-aligning would push the panel far to the right of its own trigger.
+      // Right-align to the seat: left-aligning would push the panel past its trigger.
       left: Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8)),
       bottom: Math.max(8, window.innerHeight - rect.top + 8),
-      // Use all the room between the seat and the viewport top, so the catalog is
-      // shown without an inner scrollbar unless the viewport itself is short.
+      // Use all the room between seat and viewport top; inner scroll only when the viewport itself is short.
       maxHeight: Math.max(160, rect.top - 24),
     })
     setOpen(true)
@@ -220,7 +216,7 @@ export interface AdvisorTriggerProps extends AdvisorInjected {
   api?: AdvisorApi
 }
 
-/** Model seat: enable switch plus the advisor model list. No reasoning control. */
+/** Model seat: enable switch plus the advisor model list, with no reasoning control. */
 export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Element | null {
   const { sessionId, locked, reportFailure, t } = props
   const api = props.api ?? advisorApi
@@ -245,8 +241,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   }, [open])
   if (state === null || state.sessionId !== sessionId) return null
   const selected = state.selection
-  // While Advisor is off there is nothing to pick yet: the seat reads as a plain
-  // "Advisor" switch and the catalog stays closed, so it cannot imply a choice.
+  // While Advisor is off the catalog stays closed and the seat reads as a plain "Advisor" switch.
   const caption = !state.enabled ? t('label') : selected === null ? t('enableFirst') : selected.model
   return <>
     <button
@@ -280,11 +275,7 @@ export function AdvisorModelTrigger(props: AdvisorTriggerProps): React.JSX.Eleme
   </>
 }
 
-/**
- * The resting rung's place on the skin's accent ramp (0-100), or null while the
- * seat rests in its own ink. Mirrors the skin's own ladder rule: the switch-off
- * levels carry no strength, so they take no colour.
- */
+/** Resting rung's place on the skin accent ramp (0-100), or null for switch-off levels that carry no strength. */
 function restingTint(efforts: ReasoningEffort[], id: string | undefined): number | null {
   if (id === undefined || id === 'none' || id === 'off') return null
   const at = efforts.findIndex((effort: ReasoningEffort) => effort.id === id)
@@ -298,7 +289,6 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
   const api = props.api ?? advisorApi
   const { anchor, open, style, openPanel, close, cancelClose, scheduleClose } = usePanelMotion()
   const { state, pending, update } = useAdvisorState(sessionId, api, reportFailure, t)
-  /** Whether the skin's own effort card can host this seat (skin-effort-card.ts). */
   const [skinFailed, setSkinFailed] = useState(false)
   const skin = !skinFailed && canMountSkinEffortCard()
   const cardRef = useRef<HTMLDivElement | null>(null)
@@ -329,8 +319,7 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
     }
   }, [open])
   const snapshot = useSyncExternalStore((cb) => props.directory.subscribe(cb), () => props.directory.getSnapshot())
-  // The skin's card is mounted once per opening and repainted on every seat
-  // change: remounting it would restart its entrance and its top-rung field.
+  // Mount the skin card once per opening: remounting restarts its entrance and top-rung field.
   useEffect(() => {
     if (!open || !skin) return
     const card = cardRef.current
@@ -399,7 +388,6 @@ export function AdvisorEffortTrigger(props: AdvisorTriggerProps): React.JSX.Elem
     </div>, document.body)}
   </>
 }
-/** Fold state is shared with the skin's own picker, so both remember one choice. */
 const GROUP_EXPANDED_KEY = 'dsh-claude-style:model-group-expanded:'
 
 function readGroupExpanded(id: string): boolean {
@@ -410,11 +398,7 @@ function writeGroupExpanded(id: string, open: boolean): void {
   try { localStorage.setItem(GROUP_EXPANDED_KEY + id, String(open)) } catch { /* a fold is not worth failing over */ }
 }
 
-/**
- * One provider group, foldable like the skin's picker: the caret sits on the
- * rule and the rows hide behind it. Class names are the skin's own, so the
- * caret, rule and spacing are drawn by the skin rather than by this plugin.
- */
+/** One provider group, foldable with the skin's own class names for the caret, rule and spacing. */
 function CatalogGroupSection({ id, name, children }: { id: string; name: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(() => readGroupExpanded(id))
   const [contentId] = useState(() => `dshadv-group-${id}`)
@@ -460,8 +444,7 @@ export function AdvisorModelPane(props: AdvisorPaneProps): React.JSX.Element | n
       {visibleGroups.map((group: ProviderGroup) => <CatalogGroupSection key={group.id} id={group.id} name={group.name}>
         {group.models.map((model: CatalogModel) => {
           const checked = selection?.provider === group.id && selection?.model === model.id
-          // Name-only rows: the advisor list is a chooser, and a subtitle under
-          // every entry made picking the right line slower to scan.
+          // Name-only rows: a subtitle under every entry made the advisor list slower to scan.
           return <button key={model.id} type="button" role="menuitemradio" aria-label={model.name} aria-checked={checked} className="dshadv-choice dsh-claude-popover-item dsh-claude-model-option" disabled={locked || pending} onClick={() => update({ selection: { provider: group.id, model: model.id, reasoningEffort: model.reasoning?.defaultEffort } })}>
             <span className="dshadv-model-copy dsh-claude-model-copy">
               <span className="dsh-claude-model-line"><span className="dsh-claude-model-name">{model.name}</span></span>

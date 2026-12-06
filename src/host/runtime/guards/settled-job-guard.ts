@@ -1,18 +1,11 @@
-/**
- * 「已结算后台任务跨回合幂等守卫」——消除子代理/会话中断重唤醒后的假性 `unknown job` 报错。
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/settled-job-guard
- */
+// 只恢复登记在当前 caller 名下的已结算任务，避免重唤醒后重复执行或报假的 unknown job。
 
-/** 守卫句柄。 */
 export interface SettledJobGuard {
-  /** 还原被包装的 `jobs` 方法（幂等）。 */
   dispose(): void
 }
 
-/** 终态后台任务状态集合。 */
 type TerminalJobStatus = 'completed' | 'failed' | 'killed'
 
-/** 重建的最小 `JobView` 结构（对齐 `@deepseek-ai/dsh-jobs` 的只读投影契约）。 */
 export interface RecoveredJobView {
   readonly id: string
   readonly kind: string
@@ -28,14 +21,12 @@ export interface RecoveredJobView {
   }
 }
 
-/** 重建的最小 `JobRead` 结构。 */
 export interface RecoveredJobRead {
   readonly chunks: readonly never[]
   readonly lossy: false
   readonly job: RecoveredJobView
 }
 
-/** `ctx.jobs` 上本守卫包装的四个方法签名。 */
 interface JobsServiceLike {
   kill?(id: unknown, caller?: unknown, reason?: unknown): unknown
   get?(id: unknown, caller?: unknown): unknown
@@ -43,15 +34,12 @@ interface JobsServiceLike {
   wait?(id: unknown, timeoutMs: unknown, caller?: unknown, signal?: unknown): Promise<unknown>
 }
 
-/** 注入面（老代宿主未必有 `ctx.inject`）。 */
 interface InjectHostLike {
   inject?(deps: string[], callback: (scope: unknown) => void): unknown
 }
 
-/** 一个未绑定的方法（`this` 由调用点决定）。 */
 type UnboundMethod = (this: unknown, ...args: unknown[]) => unknown
 
-/** 一个待包装的方法定位信息。 */
 interface MethodTarget {
   readonly holder: object
   readonly name: string
@@ -82,9 +70,6 @@ function isUnknownJobError(error: unknown, id: string): boolean {
   return error.message === `unknown job ${id}`
 }
 
-/**
- * 通过 `agents` 或 `sessions` 服务定位 `caller` 对应的会话对象。
- */
 function resolveCallerSession(ctx: unknown, caller: string): unknown {
   const agents = serviceOf<{ get?(id: string): unknown }>(ctx, 'agents')
   if (typeof agents?.get === 'function') {
@@ -107,11 +92,6 @@ function resolveCallerSession(ctx: unknown, caller: string): unknown {
   return undefined
 }
 
-/**
- * 从调用方自己的持久会话日志里倒序查找已落盘的 `job/settled` 记录。
- *
- * 严格校验 `owner === caller`：无主或归属其它会话的任务绝不跨会话恢复。
- */
 export function findSettledJobInSession(
   session: unknown,
   jobId: string,
@@ -227,12 +207,6 @@ function markPatched(patched: WeakMap<object, Set<string>>, holder: object, name
   set.add(name)
 }
 
-/**
- * 安装「已结算后台任务跨回合幂等守卫」。
- *
- * @param ctx - 宿主上下文。
- * @returns 守卫句柄。
- */
 export function installSettledJobGuard(ctx: unknown): SettledJobGuard {
   const restores: (() => void)[] = []
   const patchedMethods = new WeakMap<object, Set<string>>()

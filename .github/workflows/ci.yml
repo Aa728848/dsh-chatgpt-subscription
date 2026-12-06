@@ -23,8 +23,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      # The bundle tests import lib/index.js, which is generated and no longer
-      # committed, so the build has to land before the suite runs.
+      # Bundle tests import generated lib/index.js, so build before test.
       - run: npm run build
       - run: npm test
       - run: npm pack --dry-run

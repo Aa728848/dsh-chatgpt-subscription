@@ -1,4 +1,3 @@
-/** Goal templates and structured acceptance contracts for supported engagements. @module */
 import { shortHash } from './ids.ts'
 import { ReverseError, type ReverseCriterion, type ReverseGoal } from './types.ts'
 

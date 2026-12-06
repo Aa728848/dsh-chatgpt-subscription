@@ -39,13 +39,6 @@ function imageTurn(): never {
 
 const store = { readImage: async () => ({ ref: ATTACHMENT, data: PNG }) }
 
-/**
- * What `/api/show` says about a model it has nothing to say about.
- *
- * The thinking ladder this line offers is read from the service's own metadata,
- * so a test double has to answer that read the way the service does for a model
- * with no `thinking` field: successfully, and with nothing in it.
- */
 function noThinkingMetadata(): Response {
   return new Response(JSON.stringify({ details: {} }), {
     status: 200,

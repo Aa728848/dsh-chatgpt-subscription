@@ -1,24 +1,15 @@
-/**
- * Public host/client contract for the Alibaba Token Plan line (阿里云百炼 / 阿里云 /
- * Qwen Cloud 的 Token Plan 订阅).
- *
- * Nothing secret crosses this boundary: the plan inference key and the account AccessKey
- * pair stay host-side, and so does every signed control-plane payload. Every upstream
- * constant used here is sourced in docs/alibaba-token-plan-line-plan.md.
- */
+/** Public host/client contract for the Alibaba Token Plan line (阿里云百炼 / 阿里云 / Qwen Cloud 的 Token Plan
+ * 订阅). Nothing secret crosses this boundary: the plan inference key and the account AccessKey pair
+ * stay host-side, and so does every signed control-plane payload. Every upstream constant used here is
+ * sourced in docs/alibaba-token-plan-line-plan.md. */
 
 export const ALIBABA_TOKEN_PLAN_PROVIDER_ID = 'alibaba-token-plan'
 export const ALIBABA_TOKEN_PLAN_PROVIDER_NAME = '阿里云百炼（Token Plan）'
 export const ALIBABA_TOKEN_PLAN_ROUTE_PREFIX = '/alibaba-token-plan/api'
 
-/**
- * One line, three deployments of the same product. Each deployment is a different host
- * serving the same plan family, and a key bought on one is refused at the other two:
- *
- *   bailian   Alibaba Cloud Bailian (China),  token-plan.cn-beijing.maas.aliyuncs.com
- *   alibaba   Alibaba Cloud Model Studio (international), token-plan.ap-southeast-1.…
- *   qwencloud Qwen Cloud (international),     token-plan.maas.qwencloudapi.com
- *
+/** Three deployments, one product family; a key bought on one is refused by the other two.
+ * bailian: token-plan.cn-beijing.maas.aliyuncs.com
+ * alibaba: token-plan.ap-southeast-1.… ; qwencloud: token-plan.maas.qwencloudapi.com
  * See docs/alibaba-token-plan-line-plan.md for the source of each host.
  */
 export type AtpDeploymentId = 'bailian' | 'alibaba' | 'qwencloud'

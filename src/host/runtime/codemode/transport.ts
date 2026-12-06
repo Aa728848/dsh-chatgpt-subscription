@@ -1,25 +1,4 @@
-/**
- * Code Mode 的程序传输工具 `code_run`。
- *
- * 工具名不是 `run_code`：那个名字被内核保留（`tools.register()` 会抛错），所以本包
- * 用自己的名字注册同一件事——把模型写的一段程序交给 `ctx.ptcRuntime` 执行，程序里的每次
- * `tools.<name>(args)` 都是一次真实的工具调用。
- *
- * ## 与内核 PTC `run_code` 对齐的使用配置
- *
- * 1. **运行时感知 Schema**：按 `ptcRuntime` 的语言（TypeScript / Python）、程序形态
- *    （`function-body` / 常驻 REPL）与沙箱支持动态投影描述和参数。模型可见参数为必填的
- *    `code`、可选的 `description` / `timeoutMs`，以及单次提权的 `sandbox_permissions` +
- *    `justification`；只发元数据时按参数错误拒绝，不执行程序。
- *    同一部署下静态恒定，不会扰动前缀缓存。
- * 2. **完整子调用调度与上下文转发**：只读并发上限受 `maxParallelSubCalls` 约束，写类调用等待
- *    在飞调用排空后独占执行；程序结算时中止悬空请求并等待已启动子调用落盘；子调用产生的图片块、
- *    `additionalContexts` 与 `concludesTurn` 原样转交给外层步骤。
- * 3. **展示元数据与输出格式化**：声明 `presentCall` 与 `output.presentationMeta`（记录语言），
- *    深层 JSON 结果控制缩进上限，失败时保留已捕获输出与沙箱诊断信息。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/codemode/transport
- */
+// code_run 按运行时语言与沙箱动态投影参数，但部署内静态恒定；子调用按提交顺序落副作用，日志异步排空。
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -28,31 +7,14 @@ import { ADVISOR_TOOL_TIMEOUT_MS } from '../../../shared/advisor-contracts.ts'
 import { NESTED_CALL_ID_MARKER, markNested } from './executor.ts'
 import type { CodemodeRules } from './rules.ts'
 
-/**
- * 本次程序运行看到的工具清单快照。
- *
- * 绑定函数在程序开始那一刻按当时的清单建好，此后程序内**只能**调这份清单里的名字。检索却
- * 读的是执行器级的“最新清单”：同一预设下主代理与子代理并发时，另一个会话的一次装配就会把
- * 它覆盖掉，于是程序可能搜到一个自己调不到的名字（`tools.xxx is not a function`）。
- *
- * 用 AsyncLocalStorage 把快照挂到这次运行上，程序内的检索与绑定因此读同一份清单：搜得到
- * 就调得动，调不到就搜不到。
- */
 const catalogScope = new AsyncLocalStorage<readonly CatalogEntry[]>()
 
-/** 追踪同步触发 `workspace-root/change` 的那一次子调用，使其在工作区切换时仍能上报结果。 */
 const dispatchScope = new AsyncLocalStorage<AbortController>()
 
-/**
- * 读当前程序运行的清单快照。
- *
- * @returns 程序运行期间是这次运行的快照；程序之外为 `undefined`。
- */
 export function currentCatalogSnapshot(): readonly CatalogEntry[] | undefined {
   return catalogScope.getStore()
 }
 
-/** 传输工具名（与 {@link DEFAULT_RUN_TOOL_NAME} 一致，导出方便测试引用）。 */
 export const TRANSPORT_TOOL_NAME = 'code_run'
 
 // The outer tool must permit every explicit PTC budget; ordinary programs keep the runtime default.
@@ -60,18 +22,11 @@ const TRANSPORT_TOOL_TIMEOUT_MS = 600_000
 // 放宽到任意 consult_advisor 引用：解构、方括号或换行调用也要触发延长。
 const ADVISOR_CALL_PATTERN = /\bconsult_advisor\b/
 
-/** 进展汇报工具名：融合参数里救回来的简报用它补发。 */
 const PROGRESS_UPDATE_TOOL = 'progress_update'
 
-/** 允许单次提权的目标沙箱模式（对齐 `@deepseek-ai/dsh-sandbox` 的 `ESCALATION_TARGETS`）。 */
 export const ESCALATION_TARGETS = Object.freeze(['workspace-write', 'danger-full-access'] as const)
 export type EscalationTargetMode = (typeof ESCALATION_TARGETS)[number]
 
-/**
- * 子调用配额耗尽时的宿主中止原因（对齐 `@deepseek-ai/dsh-tool-executor-ptc` 的 `ToolCallLimitExceededError`）。
- *
- * 超出的那一次调用不会派发；结算阶段识别此错误并保留完整诊断，防止常驻模式下的泛化取消文案吞掉真实原因。
- */
 export class ToolCallLimitExceededError extends Error {
   constructor(limit: number, callNumber: number, callsPerMinute: number, runToolName = TRANSPORT_TOOL_NAME) {
     super(
@@ -83,19 +38,10 @@ export class ToolCallLimitExceededError extends Error {
   }
 }
 
-/**
- * 所有 {@link CodeRunFailedError} 错误码（对齐内核 `@deepseek-ai/dsh-tool-executor-ptc`）：
- * - `CODE_RUN_FAILED`：程序运行自身失败，或运行时抛出未带业务码的异常；
- * - `CODE_RUN_UNAVAILABLE`：执行器在运行启动前已被销毁。
- */
 export const CODE_RUN_ERROR_CODES = ['CODE_RUN_FAILED', 'CODE_RUN_UNAVAILABLE'] as const
 
-/** {@link CodeRunFailedError} 的业务码。 */
 export type CodeRunErrorCode = (typeof CODE_RUN_ERROR_CODES)[number]
 
-/**
- * 程序运行自身失败或不可用时抛出的结构化错误（对齐内核 `CodeRunFailedError`）。
- */
 export class CodeRunFailedError extends HarnessError {
   override readonly code: CodeRunErrorCode
 
@@ -108,7 +54,6 @@ export class CodeRunFailedError extends HarnessError {
   }
 }
 
-/** 已提交的工作区根目录切换（如 `cd` / worktree / SSH 主机切换）中断了当前程序（对齐内核 `WorkspaceRootChanged`）。 */
 export class WorkspaceRootChangedError extends CodeRunFailedError {
   constructor(message: string) {
     super(message, 'CODE_RUN_FAILED')
@@ -116,9 +61,6 @@ export class WorkspaceRootChangedError extends CodeRunFailedError {
   }
 }
 
-/**
- * 常驻环境重置不支持或失败时抛出的结构化错误（对齐内核 `CodeResetFailedError`，`code: 'CODE_RESET_FAILED'`）。
- */
 export class CodeResetFailedError extends HarnessError {
   constructor(message: string) {
     super(message, 'CODE_RESET_FAILED')
@@ -126,9 +68,6 @@ export class CodeResetFailedError extends HarnessError {
   }
 }
 
-/**
- * Code Mode 参数校验失败（对齐 `@deepseek-ai/dsh-tools` 的 `ToolArgsError`，`code: 'INVALID_ARGS'`）。
- */
 export class CodemodeArgsError extends HarnessError {
   readonly violations: readonly string[]
 
@@ -139,9 +78,6 @@ export class CodemodeArgsError extends HarnessError {
   }
 }
 
-/**
- * Code Mode 缺少必须宿主上下文时抛出的结构化错误（对齐 `@deepseek-ai/dsh-tools` 的 `ToolContextUnavailableError`）。
- */
 export class CodemodeContextUnavailableError extends HarnessError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, 'TOOL_CONTEXT_UNAVAILABLE', options)
@@ -149,16 +85,12 @@ export class CodemodeContextUnavailableError extends HarnessError {
   }
 }
 
-/** 沙箱提权结构化错误码（对齐 `@deepseek-ai/dsh-sandbox` 的 `SandboxEscalationErrorCode`）。 */
 export type SandboxEscalationErrorCode =
   | 'SANDBOX_ESCALATION_INVALID_ARGUMENT'
   | 'SANDBOX_ESCALATION_UNAVAILABLE'
   | 'SANDBOX_ESCALATION_REJECTED'
   | 'SANDBOX_ESCALATION_CANCELLED'
 
-/**
- * 单次沙箱提权未获准时抛出的结构化错误（对齐 `@deepseek-ai/dsh-sandbox` 的 `SandboxEscalationError`）。
- */
 export class SandboxEscalationError extends HarnessError {
   override readonly code: SandboxEscalationErrorCode
 
@@ -169,292 +101,144 @@ export class SandboxEscalationError extends HarnessError {
   }
 }
 
-/** 与内核 `run_code` 一致的 `description` 参数说明。 */
 const DESCRIPTION_PARAM_DESCRIPTION =
   'Clear, concise description of what this program does in active voice, '
   + '5-10 words (shown in the UI). '
   + 'Examples: "Count TODO markers across packages"; '
   + '"Read failing test and its fixture"; "Rename config key in every cordis.yml".'
 
-/** 程序里可调用的一个工具（结构描述，只读需要的字段）。 */
 export interface CatalogEntry {
-  /** 工具名。 */
   readonly name: string
-  /** 面向模型的描述。 */
   readonly description: string
-  /** 完整参数 JSON Schema。 */
   readonly parameters: unknown
-  /** 工具声明的输出 JSON Schema（没有声明时省略）。 */
   readonly output?: unknown
-  /** 并发分类（内核约定：只有 true 表示可并发）。 */
   readonly isConcurrencySafe?: (args: unknown) => boolean
 }
 
-/**
- * 一次运行拿到的会话级授权。
- *
- * 两项都取自**会话**而不是部署默认值：文件策略决定程序拿到的沙盒模式与写根，目录决定程序
- * 从哪里开始（`cd` 过的会话不会退回初始目录）。取不到就留空，交给内核兜底。
- */
 export interface RunAuthority {
-  /** 会话当前工作目录。 */
   readonly cwd?: string
-  /** 会话级文件策略。 */
   readonly sandboxPolicy?: unknown
 }
 
-/** 单次程序沙箱提权的请求入参。 */
 export interface SandboxEscalationInput {
-  /** 目标沙箱模式。 */
   readonly requestedMode: EscalationTargetMode
-  /** 模型给出的单句理由。 */
   readonly justification: string
-  /** 会话当前的生效策略对象。 */
   readonly standingPolicy: unknown
-  /** 调用方 agent。 */
   readonly agent: unknown
-  /** 本次外层调用 id。 */
   readonly callId: string
-  /** 传输工具名。 */
   readonly toolName: string
-  /** 取消信号。 */
   readonly signal: AbortSignal
 }
 
-/** 一条子调用回放记录的内容投影（内核 `tools/ptc-dispatch-log` 瀑布的入参）。 */
 export interface DispatchLogShape {
-  /** 调用方 agent。 */
   readonly agent: unknown
-  /** 子调用的工具名。 */
   readonly name: string
-  /** 已规范化的子调用参数。 */
   readonly arguments: unknown
-  /** 子调用是否失败。 */
   readonly isError: boolean
-  /** 已裁剪的面向前模型内容块。 */
   readonly content: readonly unknown[]
 }
 
-/** 一只在飞程序运行的登记信息：入口据此响应会话级沙箱策略变更并协调前序取消排空。 */
 export interface ActiveRunHandle {
-  /** 调用方 agent（入口用它定位会话）。 */
   readonly agent: unknown
-  /** 这轮运行的取消入口：abort 会连同程序与已排队子调用一起停下。 */
   readonly controller: AbortController
-  /** 融合了外层取消与本轮 controller 的信号，供前序排空判据读取。 */
   readonly signal?: AbortSignal
-  /** 这轮运行生效的沙箱模式；`undefined` 表示运行时不接管沙箱模式。 */
   readonly mode?: string
-  /** 仅因 `workspace-root/change` 触发的程序级取消入口（保留提交切换的那个子调用继续完成）。 */
   readonly workspaceController?: AbortController
-  /** 这轮运行生效的工作区根目录；用于与 `workspace-root/change` 的 `cwd` 比对。 */
   readonly workspaceRoot?: string
 }
 
-/** 程序的运行环境句柄：由入口提供，传输层只调用。 */
 export interface CodemodeHost {
-  /** 当前可调用的工具清单（支持按调用方 agent 与步骤 toolSet 动态解析，含被遮蔽工具）。 */
   catalog(agent?: unknown, toolSet?: unknown): readonly CatalogEntry[]
-  /** 执行一次子调用（内部走 `ctx.tools.execute()`）。 */
   callTool(request: CallToolRequest): Promise<CallToolOutcome>
-  /** 读 PTC 运行时（结构探测）。 */
   runtime(): PtcRuntimeLike | undefined
-  /** 常驻环境的 owner（缺省用调用方 agent 当 owner）。 */
   stateOwner(agent: unknown): object
-  /** 程序结束时释放 owner 的常驻环境。 */
   releaseOwner(owner: object): Promise<void>
-  /**
-   * 新调用进入前等待同会话已取消的前序运行与进行中的环境重置排空（对齐 `PtcCalls.run`）。
-   */
   awaitPredecessors?(agent: unknown, signal: AbortSignal): Promise<void>
-  /**
-   * 取这次运行的会话级授权（目录 + 文件策略）。
-   *
-   * 老代 harness 没有 `sandboxPolicy` / `workingDirectory` 服务，此时返回 `undefined`，
-   * 由 `runtime.resolve()` 或运行时自身兜底即可。
-   */
   runAuthority?(agent: unknown, signal: AbortSignal): Promise<RunAuthority | undefined> | RunAuthority | undefined
-  /**
-   * 审批并应用单次沙箱提权（返回替换了 `mode` 的新策略对象）。
-   */
   escalateSandbox?(input: SandboxEscalationInput): Promise<unknown>
-  /**
-   * 将携带图片块的子调用内容包装成可投递给 `exec.deferContext` 的合法用户消息。
-   */
   createImageContext?(content: readonly unknown[]): unknown
-  /**
-   * 将图片附件包装成程序内可操作的一等公民 `PtcImage` 对象（DSH 0.2.2-rc.2+ TypeScript 运行时）。
-   *
-   * 返回 `undefined` 时保持工具原始返回值，并通过 `deferContext` 直接附带图片上下文。
-   */
   programImage?(attachment: unknown, fallbackPath?: string): unknown
-  /**
-   * 将工具成功返回的对象/数组与其面向模型的纯文本渲染绑定为 `PtcInspectableValue`
-   * （DSH 0.2.3+ PR #8447），使程序内直接 `inspect(val)` 时按工具原生文本格式展示。
-   *
-   * 老代运行时未导出 `PtcInspectableValue` 时返回 `undefined` 或原对象。
-   */
   inspectableValue?(value: object, text: string): unknown
-  /**
-   * 重写一条子调用回放记录的内容块（内核 `tools/ptc-dispatch-log` 瀑布）。
-   *
-   * 实现**必须**自己吞掉监听器的失败并回落到原始内容（内核 `ptc.ts` 同此）：这里决定的
-   * 只是日志长什么样，落盘失败不许影响程序结果。
-   */
   shapeDispatchLog?(dispatch: DispatchLogShape): Promise<readonly unknown[]>
-  /**
-   * 登记一只在飞的运行，返回的 disposer 在运行结算时调用。
-   *
-   * 入口靠它拿到「这一轮跑在哪个会话、生效模式是什么、怎么取消」，从而在会话的
-   * `sandbox/mode` 事件与这轮运行不一致时取消它。
-   */
   trackRun?(run: ActiveRunHandle): () => void
 }
 
-/** 一次子调用请求。 */
 export interface CallToolRequest {
-  /** 工具名。 */
   readonly name: string
-  /** 已校验的参数对象。 */
   readonly args: unknown
-  /** 子调用 id（`<outer>:ptc:<n>`）。 */
   readonly callId: string
-  /** 取消信号（已带嵌套标记）。 */
   readonly signal: AbortSignal
-  /** 调用方 agent。 */
   readonly agent: unknown
-  /** 步骤准入集合（DSH <= 0.2.3-alpha.2）。 */
   readonly toolSet: unknown
-  /** 步骤声明句柄（DSH 0.2.3-alpha.3+）。 */
   readonly toolStep?: unknown
-  /** 根工具调用 id（DSH 0.2.3+）。 */
   readonly rootCallId?: unknown
-  /** 外层执行令牌（DSH 0.2.3+，用于构造 `parent: { token, environment }`）。 */
   readonly token?: unknown
-  /** 外层调用绑定的非本地执行环境目标（DSH 0.2.3-alpha.4+）。 */
   readonly environment?: unknown
 }
 
-/** 一次子调用的结果。 */
 export interface CallToolOutcome {
-  /** 失败时的错误文本。 */
   readonly error?: string
-  /** 成功时的值。 */
   readonly value?: unknown
-  /** 成功时的文本内容（没有 value 时用它）。 */
   readonly text?: string
-  /**
-   * 面向前模型的内容块，原样进回放事件。
-   *
-   * 程序拿的是 `value` / `text`，这两条是给**界面**与**图片附件传递**的。
-   */
   readonly content?: readonly unknown[]
-  /** 工具自带的展示元数据，原样进回放事件。 */
   readonly meta?: unknown
-  /** 失败身份（名称 / 业务码 / 原始细节），原样进回放事件。 */
   readonly errorInfo?: { readonly name: string; readonly code: string; readonly reason?: string }
-  /** 子调用产生的延迟上下文（如催促消息），转交给外层步骤。 */
   readonly additionalContexts?: readonly unknown[]
-  /** 子调用是否要求结束当前回合（如用户撤回审批）。 */
   readonly concluded?: boolean
 }
 
-/** 一次运行请求（也覆盖 {@link PtcRuntimeLike.resolve} 的产物）。 */
 export interface PtcRunRequestLike {
-  /** 程序源码。 */
   readonly program: string
-  /** 程序里可见的绑定命名空间。 */
   readonly bindings: readonly unknown[]
-  /** 常驻环境的 owner。 */
   readonly stateOwner?: object
-  /** 程序起点目录。 */
   readonly cwd?: string
-  /** 已解析的文件策略（DSH 0.2.2 起 `run()` 只接受 resolve() 的产物）。 */
   readonly sandboxPolicy?: unknown
-  /** 超时预算；`null` 表示不限。 */
   readonly timeoutMs?: number | null
-  /** 取消信号。 */
   readonly signal?: AbortSignal
 }
 
-/** PTC 运行时里本模块会读到的那部分（结构契约）。 */
 export interface PtcRuntimeLike {
-  /** 源码语言（`typescript` / `python`）。 */
   readonly language?: string
-  /** 程序形态（`function-body` / `repl`）。 */
   readonly programFormat?: string
-  /** 运行时附加的执行说明文本。 */
   readonly executionInstructions?: string
-  /** 运行时是否执行沙箱隔离（非 `undefined` 表示启用）。 */
   readonly sandboxMode?: unknown
-  /** 运行时是否保留跨次执行状态。 */
   readonly retainsState?: boolean
-  /** 超时预算。 */
   readonly timeout?: { readonly defaultMs: number; readonly maxMs: number }
-  /** 常驻状态释放。 */
   release?(owner: object): Promise<void>
-  /**
-   * 解析目录、超时与文件策略。
-   *
-   * DSH 0.2.2 起内核把「解析」与「执行」拆开：`run()` 只接受这一步的产物，直接喂原始请求
-   * 会抛 `ptc-runtime-node: run requires a resolved sandbox policy`。老代运行时没有这个方法，
-   * 那时 `run()` 自己兜底。
-   */
   resolve?(request: PtcRunRequestLike): PtcRunRequestLike
-  /** 执行一段程序。 */
   run(request: PtcRunRequestLike): Promise<PtcRunResultLike>
 }
 
-/** 沙箱执行状态摘要。 */
 export interface PtcSandboxSummary {
   readonly mode: string
   readonly denied: boolean
   readonly enforcement?: 'full' | 'partial'
 }
 
-/** 运行时有序输出流中的单个输出块（DSH 0.2.2-rc.2+ `inspect` / `console` / `PtcImage`）。 */
 export type PtcOutputBlock =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'image'; readonly attachment: unknown }
 
-/** 一次程序运行的结果（同时兼容旧代 `logs: string[]` 与新代 `output: PtcOutputBlock[]`）。 */
 export interface PtcRunResultLike {
-  /** 程序返回值。 */
   readonly value?: unknown
-  /** 旧代（<= 0.2.2-rc.1）捕获的日志行。 */
   readonly logs?: readonly string[]
-  /** 新代（0.2.2-rc.2+）有序图文混排输出块。 */
   readonly output?: readonly PtcOutputBlock[]
-  /** 新代（0.2.3+）捕获输出超过上限被截断的标记。 */
   readonly outputTruncated?: boolean
-  /** 失败信息。 */
   readonly error?: { readonly kind: string; readonly message: string }
-  /** 文件策略与观察到的拒绝。 */
   readonly sandbox?: PtcSandboxSummary
 }
 
-/** 一次传输调用的规范化结果。 */
 export interface TransportOutput {
-  /** 程序捕获的输出。 */
   readonly logs: readonly string[]
-  /** 程序返回值。 */
   readonly result?: unknown
-  /** 捕获输出是否因超出上限而被截断（DSH 0.2.3+）。 */
   readonly outputTruncated?: boolean
-  /** 文件沙箱观察。 */
   readonly sandbox?: PtcSandboxSummary
 }
 
-/** 输出被截断时追加给模型的标准提示（对齐内核 `ptc.ts`）。 */
 const OUTPUT_TRUNCATED_NOTICE = 'Program completed. Output was truncated; read current state for missing information without repeating completed actions.'
 
-/** 与 `@deepseek-ai/dsh-ptc-runtime` 的 `PTC_IMAGE_TAG` 对齐的跨包协议符号。 */
 export const PTC_IMAGE_TAG = Symbol.for('dsh.ptc.image')
 
-/**
- * 图片附件引用结构（同时兼容真实 DSH `@deepseek-ai/dsh-attachment` 的 `ImageAttachmentRef`
- * `{ attachmentId, mediaType, bytes, width, height }` 与早期测试桩 `{ kind: 'image-attachment', byteLength }`）。
- */
 export interface PtcImageAttachmentRefLike {
   readonly kind?: 'image-attachment'
   readonly attachmentId: string
@@ -466,9 +250,6 @@ export interface PtcImageAttachmentRefLike {
   readonly name?: string
 }
 
-/**
- * 程序内一等公民图片句柄的跨代兜底类（无宿主 `PtcImage` 导出时使用）。
- */
 export class PtcImageLike {
   readonly [PTC_IMAGE_TAG] = true
   readonly path: string
@@ -496,7 +277,6 @@ export class PtcImageLike {
   }
 }
 
-/** 判定一个值是否为合法的 `ImageAttachmentRef`（兼容真实 `bytes` 与测试桩 `byteLength`）。 */
 export function isImageAttachmentRefLike(value: unknown): value is PtcImageAttachmentRefLike {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
@@ -509,13 +289,6 @@ export function isImageAttachmentRefLike(value: unknown): value is PtcImageAttac
     && typeof size === 'number' && Number.isInteger(size) && size > 0
 }
 
-/**
- * 将工具返回 JSON 中嵌套的 `{ type: 'image', attachment }` 替换为程序图片句柄
- * （对齐内核 `packages/core/tool-executor-ptc/src/program-images.ts`）。
- *
- * 只有当结果内容块中的**每一张**图片都成功替换时才返回替换后的值与替换 id 列表；
- * 任一结果图片缺失或无法映射为程序图片时返回 `undefined`，交给调用方走 `deferContext` 兜底。
- */
 export function substituteProgramImages(
   value: unknown,
   images: readonly PtcImageAttachmentRefLike[],
@@ -563,7 +336,6 @@ export function substituteProgramImages(
   return { value: mappedValue, substitutedIds: [...substituted] }
 }
 
-/** 语言相关的工具描述与 `code` 参数描述（对齐内核 `ptc.ts`）。 */
 interface TransportFlavor {
   readonly description: string
   readonly codeDescription: string
@@ -662,13 +434,6 @@ function buildTransportParameters(runtime: PtcRuntimeLike | undefined): Record<s
   }
 }
 
-/**
- * 造 `code_run` 的工具定义。
- *
- * @param host - 运行环境句柄。
- * @param rules - 已归一化的规则。
- * @returns 可直接交给 `ctx.tools.register()` 的原始定义。
- */
 export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRules) {
   const runToolName = rules.options.runToolName
   const inspections = new WeakMap<object, { readonly blocks: readonly unknown[]; readonly appendToError?: boolean }>()
@@ -921,7 +686,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
           runController.signal.addEventListener('abort', stopSubDispatch, { once: true })
           const subSignal = markNested(AbortSignal.any([exec.signal, subController.signal])) ?? toolBaseSignal
           return lane.schedule({
-            // 并发模式在队列头部真正启动时才求值（对齐内核 `ptc.ts:461` 惰性分类）。
+            // 并发分类在队列头部真正启动时才求值，保证前序调用的状态变更可被观察。
             classify: () => (isConcurrencySafe(definitions.get(entry.name), parsed) ? 'parallel' : 'exclusive'),
             // start 记在 lane 里而不是提交时：排队中被放弃的调用一条都不写（内核同此）。
             start() {
@@ -945,14 +710,7 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
                 runController.signal.removeEventListener('abort', stopSubDispatch)
               }
             },
-            /**
-             * 提交阶段：按**提交顺序**逐条执行，落在会话里的副作用因此与提交顺序一致。
-             *
-             * 对齐内核 `ptc.ts:537-634`：延迟上下文（图片与 `additionalContexts`）与 `concludeTurn`
-             * 按提交顺序同步生效后，**立刻**向程序返回子调用结果，避免慢速日志落盘监听器阻塞程序
-             * 后续执行；`shapeDispatchLog` 与 `tool/ptc-dispatch` 事件通过带背压的有序 `logWork`
-             * 队列异步结算，并在 `lane.drain()` 中完整排空。
-             */
+            // 提交阶段按提交顺序执行，落在会话里的副作用因此有序；结果立刻返回程序，日志由有界队列异步排空。
             commit(parked, enqueueLog): unknown {
               // body 抛错（提交被取消、approval 拒绝等）：成对收尾，否则界面留下一条永远
               // 不收尾的行。
@@ -1066,15 +824,8 @@ export function createTransportDefinition(host: CodemodeHost, rules: CodemodeRul
       }
 
       try {
-        /**
-         * 跑一次程序：每次重取会话授权，因为重试发生在策略变更之后。
-         *
-         * 单次沙箱提权（`sandbox_permissions`）只在第一次进入前审批一次，且提权后的单次执行不传
-         * `stateOwner`，避免把单次授权固化到常驻环境中（对齐内核 `ptc.ts`）。
-         */
         let approvedEscalatedMode: EscalationTargetMode | undefined
         let lastRunEscalated = false
-        /** 提前登记在飞调用，使目录解析与沙箱提权审批等待期也能响应 `reset()`、`sandbox/mode` 与 `workspace-root/change` 变更。 */
         let untrackRun: () => void = host.trackRun?.({
           agent: exec.agent,
           controller: runController,
@@ -1309,18 +1060,15 @@ function safeRuntime(host: CodemodeHost): PtcRuntimeLike | undefined {
   }
 }
 
-/** 只有明确声明了 `timeout: undefined` 自身属性（而非测试假对象省略字段）才视作不支持 `timeoutMs`。 */
 function isStrictTimeoutUnsupported(runtime: PtcRuntimeLike): boolean {
   return Object.prototype.hasOwnProperty.call(runtime, 'timeout') && runtime.timeout === undefined
 }
 
-/** 判断运行时是否显式不支持单次沙箱提权参数（Python 运行时或显式声明 `sandboxMode: undefined`）。 */
 function isStrictSandboxUnsupported(runtime: PtcRuntimeLike): boolean {
   return runtime.language === 'python'
     || (Object.prototype.hasOwnProperty.call(runtime, 'sandboxMode') && runtime.sandboxMode === undefined)
 }
 
-/** 将 `attempt()` 阶段的底层运行异常按上游 `ptc.ts:668` 契约分类并抛出。 */
 function rethrowClassifiedRunError(error: unknown, execSignal: AbortSignal, runtime: PtcRuntimeLike): never {
   if (error instanceof HarnessError) throw error
   if (execSignal.aborted) {
@@ -1332,7 +1080,6 @@ function rethrowClassifiedRunError(error: unknown, execSignal: AbortSignal, runt
   throw new CodeRunFailedError('code run failed: ' + messageOf(error), { cause: error })
 }
 
-/** 判定结构化 `result.output` 是否已经包含显式输出（图片或非空文本）。 */
 function hasExplicitOutputBlocks(blocks: readonly PtcOutputBlock[]): boolean {
   return blocks.some((block) =>
     block.type === 'image' || (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0),
@@ -1373,9 +1120,6 @@ function isTextContentBlock(block: unknown): block is { readonly type: 'text'; r
     && typeof (block as { readonly text?: unknown }).text === 'string'
 }
 
-/**
- * 从运行结果提取面向 `TransportOutput.logs` 的字符串数组（兼容旧代 `logs` 与新代 `output`）。
- */
 function extractLogsList(result: PtcRunResultLike): string[] {
   if (Array.isArray(result.logs)) return [...result.logs]
   if (!Array.isArray(result.output)) return []
@@ -1388,12 +1132,6 @@ function extractLogsList(result: PtcRunResultLike): string[] {
   return logs
 }
 
-/**
- * 提取运行失败时内联在 `CodeRunFailedError.message` 中的已捕获文本。
- *
- * 当新代 `result.output` 含有图片块时，报错前的文本与图片已通过 `projectContent` 按序附在
- * 错误内容块之后，错误消息本身不再重复拼接 `Captured output:`（对齐内核 `ptc.ts:783`）。
- */
 function extractCapturedErrorText(result: PtcRunResultLike, hasImages: boolean): string {
   if (hasImages) return ''
   if (Array.isArray(result.logs) && result.logs.length > 0) {
@@ -1407,9 +1145,6 @@ function extractCapturedErrorText(result: PtcRunResultLike, hasImages: boolean):
   return joined.endsWith('\n') ? joined.slice(0, -1) : joined
 }
 
-/**
- * 将新代 `result.output` 渲染为有序图文内容块列表（对齐内核 `ptc.ts` 的 `renderRunOutput`）。
- */
 function renderStructuredOutputBlocks(
   blocks: readonly PtcOutputBlock[],
   resultValue: unknown,
@@ -1467,9 +1202,6 @@ function renderStructuredOutputBlocks(
   return out
 }
 
-/**
- * 将失败运行已捕获的图文输出块合并为追加在错误块之后的投影块（对齐内核 `ptc.ts`）。
- */
 function renderFailureOutputBlocks(
   blocks: readonly PtcOutputBlock[],
 ): { readonly type: string; readonly [key: string]: unknown }[] {
@@ -1501,66 +1233,36 @@ function resolveSubCallBudget(spec: PtcRunRequestLike, rules: CodemodeRules): nu
   return rules.options.maxSubCalls
 }
 
-/** 一次传输调用的执行上下文（结构描述）。 */
 export interface TransportExecution {
-  /** 本次调用的 id。 */
   readonly callId: string
-  /** 取消信号。 */
   readonly signal: AbortSignal
-  /** 调用方 agent。 */
   readonly agent?: unknown
-  /** 步骤准入集合（DSH <= 0.2.3-alpha.2）。 */
   readonly toolSet?: unknown
-  /** 步骤声明句柄（DSH 0.2.3-alpha.3+）。 */
   readonly toolStep?: unknown
-  /** 根工具调用 id（DSH 0.2.3+）。 */
   readonly rootCallId?: unknown
-  /** 外层执行令牌（DSH 0.2.3+）。 */
   readonly token?: unknown
-  /** 外层调用绑定的非本地执行环境目标（DSH 0.2.3-alpha.4+）。 */
   readonly environment?: unknown
-  /** 附加延迟上下文（图片块、催促通知等）。 */
   deferContext?(message: unknown): void
-  /** 请求在当前批结算后结束回合。 */
   concludeTurn?(): void
 }
 
-/** 一条子调用在会话里的回放记录。 */
 interface DispatchLog {
-  /** 子调用进入执行 lane。 */
   start(): void
-  /** 子调用结算（成功或失败，恰好一次）。 */
   settle(outcome: CallToolOutcome): void
 }
 
-/** 没有会话可写时的空记录。 */
 const NO_DISPATCH_LOG: DispatchLog = Object.freeze({ start() {}, settle() {} })
 
-/**
- * 一条子调用的回放记录正文。
- *
- * 字段与内核自己那两条事件逐字对齐：界面靠 `parentCallId` 把它挂到父调用下面，靠
- * `subCallId` 把 start 与 settle 配成一条。
- */
 interface DispatchLogEntry {
-  /** 调用树的根 id。 */
   readonly rootCallId: string
-  /** 父调用（`code_run` 自己）的 id。 */
   readonly parentCallId: string
-  /** 子调用 id（`<父>:ptc:<n>`）。 */
   readonly subCallId: string
-  /** 工具名。 */
   readonly name: string
-  /** 已规范化的参数。 */
   readonly arguments: unknown
 }
 
-/** 回放里单个文本块的上限：日志要有界，程序拿到的值不受影响。 */
 const DISPATCH_LOG_TEXT_LIMIT = 8000
 
-/**
- * 造一条子调用的回放记录。
- */
 function createDispatchLog(agent: unknown, entry: DispatchLogEntry): DispatchLog {
   const session = typeof agent === 'object' && agent !== null
     ? (agent as { session?: { append?: (type: string, data: unknown) => void } }).session
@@ -1598,9 +1300,6 @@ function createDispatchLog(agent: unknown, entry: DispatchLogEntry): DispatchLog
   }
 }
 
-/**
- * 把内容块裁到日志能承受的长度。
- */
 function clipContent(content: readonly unknown[] | undefined): readonly unknown[] {
   if (content === undefined) return []
   return content.map((block) => {
@@ -1612,21 +1311,16 @@ function clipContent(content: readonly unknown[] | undefined): readonly unknown[
   })
 }
 
-/**
- * 一条调用所属调用树的根 id。
- */
 function rootCallIdOf(callId: string): string {
   const at = callId.indexOf(NESTED_CALL_ID_MARKER)
   return at > 0 ? callId.slice(0, at) : callId
 }
 
-/** 内核在常驻环境遇到策略变更时的拒绝文本；其余异常一律原样上抛。 */
 function isRetainedPolicyChange(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return message.includes('release the retained environment before changing its sandbox policy')
 }
 
-/** 校验单次沙箱提权参数配对（对齐 `@deepseek-ai/dsh-sandbox` 的 `validateEscalationArgs`）。 */
 export function validateEscalationArgs(
   sandboxPermissions: unknown,
   justification: unknown,
@@ -1652,12 +1346,10 @@ export function validateEscalationArgs(
   }
 }
 
-/** 程序源码可能出现的键名。模型偶尔把源码写进 `program` / `source` / `script`。 */
 const CODE_KEYS: readonly string[] = Object.freeze([
   'code', 'program', 'source', 'script', 'code_run', 'codecode', 'program_source', 'programSource',
 ])
 
-/** 模型把 Shell 工具入参直接发给 `code_run` 时可能出现的键。 */
 const SHELL_ARG_KEYS: ReadonlySet<string> = new Set([
   'command',
   'workdir', 'cwd', 'workingDirectory', 'working_directory',
@@ -1666,125 +1358,84 @@ const SHELL_ARG_KEYS: ReadonlySet<string> = new Set([
   'description', 'desc', 'summary',
 ])
 
-/** 可接住直接 Shell 调用的工具名；顺序即同场竞争时的优先级。 */
 const SHELL_TOOL_NAMES: readonly string[] = Object.freeze(['win_bash', 'bash', 'pwsh'])
 
-/** 模型把文件工具入参直接发给 `code_run` 时可能出现的键。 */
 const FILE_ARG_KEYS: ReadonlySet<string> = new Set([
   'file_path', 'path', 'pattern', 'include',
   'old_string', 'new_string', 'content', 'input',
 ])
 
-/** 可接住直接文件工具调用的工具名；顺序即同场竞争时的优先级。 */
 const FILE_TOOL_NAMES: readonly string[] = Object.freeze([
   'edit', 'write', 'read', 'read_image', 'apply_patch', 'grep', 'glob',
 ])
 
-/** `code_run` 自己用于卡片标题、不属于目标文件工具的键。 */
 const DIRECT_META_KEYS: ReadonlySet<string> = new Set(['description', 'desc', 'summary'])
 
-/** 模型把「先汇报再执行」写成一次调用时，简报落在 `progress_update` 的那两个键上。 */
 const NARRATION_TITLE_KEY = 'title'
 
-/** 见 {@link NARRATION_TITLE_KEY}。 */
 const NARRATION_MESSAGE_KEY = 'message'
 
-/** 只有这些字段、没有程序的调用：当作可恢复的缺参，不当执行失败。 */
 const METADATA_ONLY_KEYS: ReadonlySet<string> = new Set([
   'description', 'desc', 'summary', 'timeoutMs', 'timeout_ms',
 ])
-/** 描述之外的占位值只有在很短且不像程序时才按缺码处理。 */
 const MAX_PLACEHOLDER_VALUE_CHARS = 80
 const MISSING_CODE_WINDOW_CALLS = 10
 const MISSING_CODE_WINDOW_ALERT = 3
 
-/** 回显原始参数时最多带多少字符。 */
 const RAW_EXCERPT_LIMIT = 120
 
-/** 模型在同一次调用里顺手写的进展简报。 */
 interface Narration {
-  /** 简报标题。 */
   readonly title: string
-  /** 简报正文。 */
   readonly message: string
 }
 
-/** 参数是怎么读出来的：原生对象、字符串里的 JSON、两段拼接、从损坏负载里补读的字段、或只有一段纯程序。 */
 type ArgumentsOrigin = 'object' | 'json' | 'fused' | 'spliced' | 'bare'
 
-/** 一次参数解析的结果。 */
 interface ParsedArguments {
-  /** 已解析的参数对象。 */
   readonly record: Record<string, unknown>
-  /** 从融合文本里救回来的进展简报。 */
   readonly narration?: Narration
-  /** 参数的来源形态。 */
   readonly origin: ArgumentsOrigin
-  /** 原始参数的文本形态，只用于错误回显。 */
   readonly raw: string
 }
 
-/** 校验并读出的工具入参。 */
 interface TransportInput {
-  /** 程序源码。 */
   code: string
-  /** 一句话描述（缺失时从源码首行或简报标题兜底）。 */
   description: string
-  /** 单次运行的时间预算。 */
   timeoutMs?: number
-  /** 未经配对校验的原始 `sandbox_permissions` 入参。 */
   rawSandboxPermissions?: unknown
-  /** 未经配对校验的原始 `justification` 入参。 */
   rawJustification?: unknown
-  /** 需要补发的进展简报。 */
   narration?: Narration
 }
 
-/** 一次「把 Shell 工具参数误发成 code_run」的入参。 */
 interface DirectShellCall {
-  /** 已解析的参数对象。 */
   readonly record: Record<string, unknown>
-  /** 从 `description` / `desc` / `summary` 里读到的卡片标题。 */
   readonly description?: string
-  /** 原始参数的文本形态，只用于拒绝时回显。 */
   readonly raw: string
 }
 
-/** 一次「把文件工具参数误发成 code_run」的入参。 */
 interface DirectFileCall {
-  /** 已解析的参数对象。 */
   readonly record: Record<string, unknown>
-  /** 从 `description` / `desc` / `summary` 里读到的卡片标题。 */
   readonly description?: string
-  /** 原始参数的文本形态，只用于拒绝时回显。 */
   readonly raw: string
-  /** 参数里顺手夹带的进展简报。 */
   readonly narration?: Narration
 }
 
-/** 一次只带调用元数据、没有程序源码的调用。 */
 interface MetadataOnlyCall {
-  /** 模型写的 UI 摘要（若有）。 */
   readonly description?: string
-  /** 模型写的单次超时预算（若合法）。 */
   readonly timeoutMs?: number
-  /** 收到的元数据键，用于错误回显。 */
   readonly keys: readonly string[]
 }
 
-/** 同一会话的缺码统计：累计次数用于升级，调用窗口用于覆盖“一错一对”。 */
 interface OmissionState {
   count: number
   calls: number
   recent: number[]
 }
 
-/** 一个值是不是普通对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** 尝试解析一段 JSON 文本。 */
 function tryJson(text: string): unknown {
   try {
     return JSON.parse(text) as unknown
@@ -1793,15 +1444,6 @@ function tryJson(text: string): unknown {
   }
 }
 
-/**
- * 切出一段文本里的顶层平衡 JSON 对象片段。
- *
- * 模型偶尔把两次调用的参数写进同一段文本（`{"title":…,"message":…}{"code":…}`），
- * 整段 `JSON.parse` 必然失败；按花括号配对切出来的每一段却都还能解析，程序因此可救。
- *
- * @param text - 待切分的原始参数文本。
- * @returns 按出现顺序排列的片段（字符串内的花括号不算）。
- */
 function topLevelJsonObjects(text: string): string[] {
   const fragments: string[] = []
   let depth = 0
@@ -1836,13 +1478,6 @@ function topLevelJsonObjects(text: string): string[] {
   return fragments
 }
 
-/**
- * 从一个参数对象里读出程序源码。
- *
- * `content` 是模型把「写文件」参数误发进 `code_run` 时最常见的键，但也可能真的是
- * 文件正文。只有它明显像一段程序时才当源码，否则留给调用方报参数错误，绝不执行
- * 一段普通文本。
- */
 function codeOf(record: Record<string, unknown>): string | undefined {
   for (const key of CODE_KEYS) {
     const value = record[key]
@@ -1860,7 +1495,6 @@ function codeOf(record: Record<string, unknown>): string | undefined {
   return undefined
 }
 
-/** 从一个参数对象里读出进展简报（`title` / `message` 至少有一个）。 */
 function narrationOf(record: Record<string, unknown>): Narration | undefined {
   const title = stringOf(record[NARRATION_TITLE_KEY])
   const message = stringOf(record[NARRATION_MESSAGE_KEY])
@@ -1869,18 +1503,15 @@ function narrationOf(record: Record<string, unknown>): Narration | undefined {
   return { title: lead, message: message ?? title! }
 }
 
-/** 一个非空字符串（**不裁剪**内容，源码要原样送出）。 */
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined
 }
 
-/** 错误回显里的一段原始文本。 */
 function excerpt(text: string): string {
   const flat = text.replace(/[\r\n]+/g, '⏎').replace(/\s+/g, ' ').trim()
   return flat.length <= RAW_EXCERPT_LIMIT ? flat : flat.slice(0, RAW_EXCERPT_LIMIT) + '…'
 }
 
-/** 参数完全不成形时的错误。 */
 function invalidArgumentsError(args: unknown, raw: string, keys?: readonly string[]): Error {
   const head = 'codemode: invalid arguments: expected an object with "code" and "description"'
   if (args === null) return new CodemodeArgsError(head + ' (received null)')
@@ -1890,7 +1521,6 @@ function invalidArgumentsError(args: unknown, raw: string, keys?: readonly strin
   return new CodemodeArgsError(head + ' (received a string that is not a JSON object: ' + excerpt(raw) + ')')
 }
 
-/** 参数里没有程序源码、又不是可救形态时的错误。 */
 function missingCodeError(record: Record<string, unknown>, raw: string): Error {
   const keys = Object.keys(record)
   const note = keys.length === 0
@@ -1901,17 +1531,6 @@ function missingCodeError(record: Record<string, unknown>, raw: string): Error {
   return new CodemodeArgsError('codemode: invalid code: expected a non-empty string' + note)
 }
 
-/**
- * 认出「Shell 工具参数被直接发进 code_run」的形态。
- *
- * 审计（session-4ad29c19 turn 后期，约 37 万 token）：模型连续 11 次把
- * `description`/`command`/`workdir` 直接发给 `code_run`，即使错误已要求程序源码，
- * 下一步仍重复同一形状。这里只接受字段集合完全吻合、且可选键类型正确的壳状参数；
- * 多一个陌生键就交给原来的拒绝路径，绝不把畸形对象猜成命令。
- *
- * @param args - 工具收到的原始参数。
- * @returns 壳状调用；不像时返回 `undefined`。
- */
 function directShellCallOf(args: unknown): DirectShellCall | undefined {
   let parsed: ParsedArguments
   try {
@@ -1944,7 +1563,6 @@ function directShellCallOf(args: unknown): DirectShellCall | undefined {
   }
 }
 
-/** 在工具清单里挑一个能承接 Shell 参数的工具。 */
 function shellToolOf(catalog: readonly CatalogEntry[]): CatalogEntry | undefined {
   for (const name of SHELL_TOOL_NAMES) {
     const entry = catalog.find((candidate) => candidate.name === name)
@@ -1953,7 +1571,6 @@ function shellToolOf(catalog: readonly CatalogEntry[]): CatalogEntry | undefined
   return undefined
 }
 
-/** 把壳状参数包成一条调用真实 Shell 工具的程序。 */
 function shellProgramFor(entry: CatalogEntry, record: Record<string, unknown>): string {
   const workdir = record['workdir'] ?? record['cwd'] ?? record['workingDirectory'] ?? record['working_directory']
   const timeoutMs = record['timeoutMs'] ?? record['timeout_ms']
@@ -1965,7 +1582,6 @@ function shellProgramFor(entry: CatalogEntry, record: Record<string, unknown>): 
   return 'return await tools.' + entry.name + '(' + JSON.stringify(args) + ')'
 }
 
-/** 把壳状调用读成程序传输的标题（真正源码要等工具清单才能生成）。 */
 function readShellArguments(direct: DirectShellCall): TransportInput {
   const command = stringOf(direct.record['command']) ?? ''
   return {
@@ -1974,13 +1590,6 @@ function readShellArguments(direct: DirectShellCall): TransportInput {
   }
 }
 
-/**
- * 认出「文件工具参数被直接发进 code_run」的形态。
- *
- * 与 Shell 兜底同一条审计线：模型经常把 `edit` / `write` / `read` 的参数直接发给
- * `code_run`，此时它已经表达了完整意图，只差一层 `tools.<name>(...)` 包装。这里只收
- * 可识别的文件参数字段；是否真的执行由清单里的目标工具与严格形状共同决定。
- */
 function directFileCallOf(args: unknown): DirectFileCall | undefined {
   let parsed: ParsedArguments
   try {
@@ -2011,17 +1620,10 @@ function directFileCallOf(args: unknown): DirectFileCall | undefined {
   }
 }
 
-/** 参数 schema 里不属于工具参数的元键（扁平 schema 形态下需要排除）。 */
 const SCHEMA_META_KEYS: ReadonlySet<string> = new Set([
   'type', 'properties', 'required', 'additionalProperties', '$schema', 'title', 'description',
 ])
 
-/**
- * 对象参数 schema 的顶层属性与必填项。
- *
- * 兼容宿主的两种真实形态：标准 JSON Schema 的 `{ type, properties, required }`，
- * 以及 DSH 工具定义常用的「属性名 → 参数规格」扁平对象（必填写在属性上）。
- */
 function objectShapeOf(parameters: unknown): { properties: ReadonlySet<string>; required: ReadonlySet<string> } | undefined {
   if (!isRecord(parameters)) return undefined
   const nested = isRecord(parameters['properties']) ? parameters['properties'] : undefined
@@ -2039,21 +1641,11 @@ function objectShapeOf(parameters: unknown): { properties: ReadonlySet<string>; 
   return { properties, required }
 }
 
-/** 一次文件工具兜底要执行的目标与已归一化的参数。 */
 interface DirectFileTarget {
-  /** 承接这次调用的文件工具。 */
   readonly entry: CatalogEntry
-  /** 已按目标工具 schema 归一化别名的参数。 */
   readonly args: Record<string, unknown>
 }
 
-/**
- * 找出唯一的文件工具承接者。
- *
- * 不允许「看起来像」就猜：参数里每个非标题键都必须出现在该工具的 properties 中，
- * 且该工具声明的 required 必须齐全；多个候选同时成立时按 {@link FILE_TOOL_NAMES}
- * 的优先级取第一个（例如只有 `file_path` 时优先 `read`，不是 `read_image`）。
- */
 function directFileToolOf(catalog: readonly CatalogEntry[], direct: DirectFileCall): DirectFileTarget | undefined {
   for (const name of FILE_TOOL_NAMES) {
     const entry = catalog.find((candidate) => candidate.name === name)
@@ -2071,7 +1663,6 @@ function directFileToolOf(catalog: readonly CatalogEntry[], direct: DirectFileCa
   return undefined
 }
 
-/** 把文件工具参数包成一条调用真实工具的程序。 */
 function fileProgramFor(entry: CatalogEntry, record: Record<string, unknown>): string {
   const args: Record<string, unknown> = {}
   for (const key of Object.keys(record)) {
@@ -2080,7 +1671,6 @@ function fileProgramFor(entry: CatalogEntry, record: Record<string, unknown>): s
   return 'return await tools.' + entry.name + '(' + JSON.stringify(args) + ')'
 }
 
-/** 把文件工具调用读成程序传输的标题（真正源码要等工具清单才能生成）。 */
 function readFileArguments(direct: DirectFileCall): TransportInput {
   return {
     code: '',
@@ -2089,7 +1679,6 @@ function readFileArguments(direct: DirectFileCall): TransportInput {
   }
 }
 
-/** content 被当成程序源码的兼容路径；显式源码键与文件写入不算。 */
 function contentProgramCallOf(args: unknown): boolean {
   let parsed: ParsedArguments
   try {
@@ -2103,45 +1692,18 @@ function contentProgramCallOf(args: unknown): boolean {
   return typeof content === 'string' && codeOf(record) === content
 }
 
-/** 一段文本像不像程序源码（模型把源码直接发成字符串时判这个）。 */
 function looksLikeProgram(text: string): boolean {
   return text.includes('\n') || /\b(await|return|const|let|function|import|console\.)\b/.test(text)
 }
 
-/** Shell command 中混入了应在 PTC 运行时执行的工具程序。 */
 function isToolProgram(text: string): boolean {
   return /^(?:(?:return(?:\s+await)?|await)\s+tools(?:\.|\[)|(?:const|let)\s+[A-Za-z_$][\w$]*\s*=\s*await\s+tools(?:\.|\[))/.test(text.trim())
 }
 
-/**
- * 参数文本像不像一次**被切坏**的工具调用。
- *
- * 审计里量到的真实形态（`opendesign/deepseek-v4.1-flash-eco`）：
- * `{"code_badge_none">\n</｜｜DSML｜｜: "…", "code": "<完整程序>"}` —— 对象头被网关或模型的
- * DSML 残留污染，但 `"code"` 的值本身是好的。这种文本如果落到「纯程序文本」兜底，会被整段
- * 当源码编译，报一个与真实原因无关的语法错，还丢掉那段能跑的程序。
- *
- * 只认两种证据：以 `{"` 开头的对象形态（合法游离程序不会这样开头），或正文里带 DSML 残留。
- * 不用泛化的 `</` 判据——一段真程序里写 HTML 字符串是正常的。
- *
- * @param text - 已裁剪首尾空白的参数文本。
- * @returns 是否按「损坏负载」处理。
- */
 function looksDamagedArguments(text: string): boolean {
   return text.startsWith('{"') || text.includes('DSML') || text.includes('\uff5c')
 }
 
-/**
- * 从一段不保证合法的文本里取出一个 JSON 字符串成员的值。
- *
- * 键名必须带引号（`"code": "…"`），值必须是**完整闭合**的 JSON 字符串字面量；扫描器按
- * JSON 的转义规则走，遇到未转义的 `"` 才收尾，再从该字面量 `JSON.parse` 解码，
- * 因此不会被值内部的引号或反斜杠骗到。
- *
- * @param text - 待扫描的文本。
- * @param key - 成员键名（不带引号）。
- * @returns 解码后的字符串，或找不到 / 解不开时为 `undefined`。
- */
 function splicedMember(text: string, key: string): string | undefined {
   const needle = '"' + key + '"'
   let from = 0
@@ -2174,36 +1736,18 @@ function splicedMember(text: string, key: string): string | undefined {
   }
 }
 
-/** 参数是「被切坏的 JSON」时的错误：说明形态，并把下一步写清楚。 */
 function damagedArgumentsError(args: unknown, raw: string): Error {
   return new CodemodeArgsError(invalidArgumentsError(args, raw).message
     + '; the payload looks damaged (embedded tool-call markup or a truncated JSON object)'
     + ' — resend one complete call with "code" holding the program source')
 }
 
-/** 从源码首行兜底出一句描述。 */
 function descriptionFromCode(code: string): string {
   const first = code.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? ''
   const cleaned = first.replace(/^(\/\/|#)\s*/, '').slice(0, 80)
   return cleaned.length > 0 ? cleaned : 'code program'
 }
 
-/**
- * 把工具收到的原始参数读成一个对象。
- *
- * ## 为什么要容错
- *
- * 模型有四种真实存在的发送形态，照搬内核 PTC 的严格 schema 会把它们全判死：
- *
- * 1. **原生对象**（正常）；
- * 2. **字符串里的 JSON**（执行器把解析失败的文本原样传下来）；
- * 3. **两段 JSON 拼接**——`{"title":…,"message":…}{"code":…}`，模型想在同一次调用里
- *    既汇报又执行，整段解析必失败，但按花括号切开后两段都合法（实测 7/7 可救）；
- * 4. **只有一段纯程序**（模型直接把源码当参数发）。
- *
- * @param args - 工具收到的原始参数。
- * @returns 参数对象、可选的简报与来源形态。
- */
 function parseArguments(args: unknown): ParsedArguments {
   if (isRecord(args)) return { record: args, origin: 'object', raw: '' }
   if (typeof args !== 'string') throw invalidArgumentsError(args, '')
@@ -2270,7 +1814,6 @@ function parseArguments(args: unknown): ParsedArguments {
   throw invalidArgumentsError(args, raw, keysOf(fragments))
 }
 
-/** 把若干 JSON 片段里出现过的键并起来（错误回显用）。 */
 function keysOf(fragments: readonly string[]): string[] {
   const keys = new Set<string>()
   for (const fragment of fragments) {
@@ -2281,16 +1824,6 @@ function keysOf(fragments: readonly string[]): string[] {
   return [...keys]
 }
 
-/**
- * 识别「只发了调用元数据、没有程序」的入参。
- *
- * 这是模型把 `code_run` 当成计划播报通道时的真实形状（当前会话里 7 次调用只带
- * `description` + `timeoutMs`）。它没有副作用，也没有可运行的程序；按参数错误拒绝，
- * 让模型在下一次调用里补上 `code`，而不是把描述当成一次已完成的工作。
- *
- * @param args - 工具收到的原始参数。
- * @returns 元数据调用；含程序、文件或 Shell 语义时返回 `undefined`。
- */
 function metadataOnlyCallOf(args: unknown): MetadataOnlyCall | undefined {
   let parsed: ParsedArguments
   try {
@@ -2328,7 +1861,6 @@ function metadataOnlyCallOf(args: unknown): MetadataOnlyCall | undefined {
   }
 }
 
-/** 只报元数据、没有程序的调用错误：参数无效，程序从未执行。 */
 function metadataOnlyError(call: MetadataOnlyCall, count: number, runToolName: string): Error {
   const received = call.keys.length === 0 ? '' : ' (received keys: ' + call.keys.join(', ') + ')'
   const repeated = count > 1
@@ -2344,7 +1876,6 @@ function metadataOnlyError(call: MetadataOnlyCall, count: number, runToolName: s
   )
 }
 
-/** 校验并读出工具参数。 */
 function readArguments(args: unknown): TransportInput {
   const parsed = parseArguments(args)
   const record = parsed.record
@@ -2375,17 +1906,6 @@ function readArguments(args: unknown): TransportInput {
   }
 }
 
-/**
- * 把救回来的进展简报补发成一次 `progress_update`。
- *
- * 简报只影响界面，因此这里的任何失败都被吞掉：发不出去（没有投影、没有服务端、外层已取消）
- * 绝不能连累这次程序。
- *
- * @param host - 运行环境句柄。
- * @param narration - 从融合参数里救回来的简报。
- * @param exec - 本次执行上下文。
- * @param signal - 已带嵌套标记的取消信号。
- */
 async function forwardNarration(
   host: CodemodeHost,
   narration: Narration,
@@ -2412,7 +1932,6 @@ async function forwardNarration(
   }
 }
 
-/** 子调用参数必须是可无损 JSON 化的值。 */
 function losslessArgs(value: unknown): unknown {
   if (value === undefined) return {}
   try {
@@ -2422,10 +1941,6 @@ function losslessArgs(value: unknown): unknown {
   }
 }
 
-/**
- * 归一化子调用参数并生成两份独立深拷贝（`dispatched` 供工具执行，`logged` 供回放落盘），
- * 防止工具内部原地修改 `args` 对象污染 `tool/ptc-dispatch` 回放日志（对齐内核 `ptc.ts:864`）。
- */
 function normalizeSubCallArgsPair(
   entry: CatalogEntry | undefined,
   rawArgs: unknown,
@@ -2438,14 +1953,6 @@ function normalizeSubCallArgsPair(
   }
 }
 
-/**
- * 在常驻 REPL（`repl` / `scoped-repl` / `script`）模式下自动剥离模型误写的末尾顶层 `return`。
- *
- * DSH 0.2.2-rc.2 起常驻模式默认使用 `scoped-repl`（直接作为顶层脚本求值，不再套外层 `async function`），
- * 顶层 `return` 会触发编译期 `SyntaxError: Return statement is not allowed here`。此函数仅在最后一条
- * 顶层语句（括号深度为 0）以 `return` 开头且其后无其他顶层语句时，将其安全改写为顶层末尾表达式（若以
- * `{` 开头则包裹 `(...)` 避免被解析为代码块），既保住顶层绑定跨调用存活，又保留末尾表达式的完成值。
- */
 export function sanitizeReplTopLevelReturn(
   code: string,
   programFormat: string | undefined,
@@ -2647,26 +2154,10 @@ function analyzeTopLevelReturnTail(
   return { exprStart, exprEnd: len, statementEnd: len }
 }
 
-/** 内置按单文件 `file_path` 寻址的工具名。 */
 const FILE_PATH_TOOLS: ReadonlySet<string> = new Set(['read', 'edit', 'write', 'read_image'])
 
-/** 内置按目录/目标 `path` 寻址的检索工具名。 */
 const SEARCH_PATH_TOOLS: ReadonlySet<string> = new Set(['glob', 'grep'])
 
-/**
- * 宿主层子调用入参别名容错：把模型在 `code_run` 内高频写错的参数键名映射到工具真实声明的键名。
- *
- * 审计证据（`session-e190c243` seq 171-182 等）：模型在 `Promise.all` 里容易把 `tools.read` 的
- * `file_path` 写成 `glob`/`grep` 的 `path`（或反过来），或者把 snake_case 写成 camelCase，导致整段
- * 程序因单个属性名不匹配而抛 `ToolCallError: invalid arguments: missing required property "file_path"`。
- *
- * 规则：仅当目标规范键尚未提供（`=== undefined`）、别名键存在且类型匹配、且别名键本身不是该工具声明的
- * 独立参数时，才把值搬运到规范键并删掉多余别名键（防止 `additionalProperties: false` 拒收）。
- *
- * @param entry - 工具清单条目（含参数 schema）。
- * @param value - 已脱离引用的 JSON 参数值。
- * @returns 归一化后的参数值。
- */
 export function normalizeSubCallArgs(entry: CatalogEntry | undefined, value: unknown): unknown {
   if (entry?.name === 'apply_patch' && typeof value === 'string' && value.trim().length > 0) {
     return { input: value }
@@ -2759,7 +2250,6 @@ export function normalizeSubCallArgs(entry: CatalogEntry | undefined, value: unk
   return out
 }
 
-/** 一个工具的调用是否可以与兄弟调用重叠（只有明确 true 才算）。 */
 function isConcurrencySafe(entry: CatalogEntry | undefined, args: unknown): boolean {
   if (entry === undefined || typeof entry.isConcurrencySafe !== 'function') return false
   try {
@@ -2769,38 +2259,15 @@ function isConcurrencySafe(entry: CatalogEntry | undefined, args: unknown): bool
   }
 }
 
-/**
- * 子调用的并发、提交顺序与互斥屏障（对齐内核 `ptc.ts` 的 ordered commit lane + `logWork` 背压）。
- *
- * - `classify()` 在队列头部真正出队启动时惰性求值，保证前序调用产生的状态变更可被观察；
- * - `start()`（记 start 事件 + 启动 body）在 lane 里按提交顺序执行：`parallel` body 之间
- *   可以并发重叠，最多 `maxParallel` 个同时在飞；
- * - `commit()`（转发图片/附加上下文 + `concludeTurn` + 放行互斥屏障）按**提交顺序**逐条执行，
- *   并在同步完成上下文挂载后**立刻**将结果返回给程序；`shapeDispatchLog` 与 settle 事件作为
- *   有序后台 `logWork` 执行，超出 `maxParallel` 时在提交车道施加背压；
- * - `exclusive` 调用等所有在飞 body 结算后独占运行，并独占到自己 commit 完成才放行后续；
- * - 排队期间若外层运行已中止，直接放弃且不启动任务（未启动调用零 `start` 事件）；
- * - `drain()` 等到 lane 彻底静止且所有后台 `logWork` 落盘完成才返回。
- *
- * @param maxParallel - 同时在飞的上限（同时作为 `logWork` 背压上限）。
- * @param isAborted - 外层运行是否已中止。
- * @returns 调度入口与排空。
- */
+// 并发 body 可重叠，start/commit 与日志任务按提交顺序结算；外层中止后未启动调用不产生事件。
 function createCommitLane(maxParallel: number, isAborted: () => boolean) {
-  /** body 的结局：成功值或抛出的错误。 */
   type Parked<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
-  /** 入队一条按提交顺序串行化落盘的异步日志任务。 */
   type EnqueueLog = (work: () => Promise<void>) => void
   interface Task<T, R> {
-    /** 启动前惰性判定并发模式（默认按入参决定）。 */
     classify?(): 'parallel' | 'exclusive'
-    /** 有序预执行：记 start 事件。 */
     start(): void
-    /** 并发执行的 body：真正调用工具。 */
     body(): Promise<T>
-    /** 有序提交：转发上下文、登记后台回放落盘、并立即给出程序拿到的值。 */
     commit(parked: Parked<T>, enqueueLog: EnqueueLog): R | Promise<R>
-    /** 排队中被放弃（运行已结束）时抛出的错误。 */
     abandon(): never
   }
   interface Entry {
@@ -2837,10 +2304,6 @@ function createCommitLane(maxParallel: number, isAborted: () => boolean) {
     logWork.add(tracked)
   }
 
-  /**
-   * 唯一的有序车道：每一轮先提交队首已结算的调用，再在有空位时启动下一个排队调用，
-   * 否则睡到「有 body 结算或有新提交」为止。三条队列全空即静止。
-   */
   const drive = (): Promise<void> => {
     if (driving) return driverRun
     driving = true
@@ -2928,7 +2391,7 @@ function createCommitLane(maxParallel: number, isAborted: () => boolean) {
             } catch (error: unknown) {
               reject(error)
             }
-            // 对齐内核 `ptc.ts:633`：当待落盘日志任务超过并发上限时施加背压。
+            // 待落盘日志任务超过并发上限时施加背压。
             while (logWork.size > cap) {
               await Promise.race(logWork)
             }
@@ -2955,11 +2418,6 @@ function createCommitLane(maxParallel: number, isAborted: () => boolean) {
   }
 }
 
-/**
- * 回放内容的投影：先按日志上限裁剪，再交给入口的 `tools/ptc-dispatch-log` 瀑布。
- *
- * 瀑布失败**不**影响这条记录：回落裁剪后的原始内容（内核 `ptc.ts` 同此）。
- */
 async function shapeDispatchContent(host: CodemodeHost, dispatch: DispatchLogShape): Promise<readonly unknown[]> {
   if (typeof host.shapeDispatchLog !== 'function') return dispatch.content
   try {
@@ -2970,7 +2428,6 @@ async function shapeDispatchContent(host: CodemodeHost, dispatch: DispatchLogSha
   }
 }
 
-/** 一个抛出值的消息。 */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -2978,7 +2435,6 @@ function messageOf(error: unknown): string {
 const JSON_INDENT = '  '
 const MAX_JSON_INDENT_CHARS = 10
 
-/** 迭代式 JSON 渲染：与内核 `ptc.ts` 一致，深于 5 层后自动紧凑化，防止深层缩进膨胀。 */
 function renderProgramValue(value: unknown): string {
   if (typeof value === 'string') return value
   let normalized: unknown

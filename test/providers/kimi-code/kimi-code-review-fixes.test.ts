@@ -70,8 +70,9 @@ describe('live listing can turn the capability OFF (explicit false wins)', () =>
 
 describe('a declaration carrier does not duplicate its system text', () => {
   it('ships the text exactly once, at the declaration position', () => {
-    // Previously the text was folded into the leading system prompt AND
-    // re-emitted at the slot, so the same instruction appeared twice.
+
+    // The declaration text ships at the slot and is not re-emitted in the leading prompt, so the
+    // instruction appears once.
     const body = buildOpenAIRequest(
       options({ messages: [declaration('search_docs', 'UNIQUE_INSTRUCTION'), { role: 'user', content: [{ type: 'text', text: 'go' }] } as Message] }),
       new Map(), true, { messageTools: true },
@@ -101,9 +102,9 @@ describe('the Anthropic wire reports declarations it cannot carry', () => {
   })
 
   it('keeps carrier text that only the OpenAI path would otherwise re-emit', () => {
-    // Regression: leadingSystemText skips declaration carriers on BOTH wires,
-    // but only the OpenAI path re-emits the text at the carrier slot. This wire
-    // then lost the text entirely, silently changing what the model was told.
+
+    // Only the OpenAI path re-emits carrier text at the slot; the Anthropic wire must keep it in
+    // the leading prompt.
     const body = buildAnthropicRequest(options({
       messages: [declaration('search_docs', 'CARRIER_INSTRUCTION')],
     }))

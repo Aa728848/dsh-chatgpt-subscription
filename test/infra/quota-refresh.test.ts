@@ -1,11 +1,6 @@
 /**
- * Regression tests for the background quota refresh.
- *
- * A status card used to block on the upstream quota request whenever its
- * snapshot had aged past the line's TTL — measured at up to 3.6 s on a real
- * machine. A snapshot that exists answers immediately instead, with the refresh
- * running behind it, and the outcome is remembered so a refresh that keeps
- * failing cannot look like a snapshot that never aged.
+ * A cached snapshot answers immediately while its refresh runs behind it;
+ * refreshed numbers are remembered so repeated failures stay visibly stale.
  */
 
 import { describe, expect, it, vi } from 'vitest'
@@ -30,8 +25,8 @@ describe('QuotaRefresh', () => {
     const refresh = new QuotaRefresh()
     const gate = deferred()
     refresh.start(() => gate.promise)
-    // The caller has already answered; the flag is what asks the client to come
-    // back when the refresh lands.
+    // The caller already answered; the flag asks the client to come back when the
+    // refresh lands.
     expect(refresh.refreshing).toBe(true)
     gate.resolve()
     await gate.promise

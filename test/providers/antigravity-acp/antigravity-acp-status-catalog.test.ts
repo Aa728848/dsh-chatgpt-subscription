@@ -1,12 +1,7 @@
 /**
- * "Nothing synced" vs "nothing selected" - two empty states that used to collapse
- * into one, with a dead end behind it.
- *
- * The card shows the model checklist only when the status carries models. The
- * status used to carry the FILTERED list, so a user who had cleared every model
- * (`enabledModelIds: []`) got `models: []` back, the checklist disappeared, and
- * the empty message claimed the list had never been synced - with no control left
- * to select anything again.
+ * "Nothing synced" and "nothing selected" are distinct empty states. The card shows the model
+ * checklist only when the status carries models, so a cleared selection must still return the full
+ * list and a way to select again.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'

@@ -1,8 +1,6 @@
 /**
- * Capture and re-derive Claude Code's version-bound cch seed without credentials.
- *
- * Node 22.19+ runs this file directly. The default scanner reads x86-64 movabs
- * immediates; --range is the deliberate byte-by-byte fallback for new compilers.
+ * Re-derive Claude Code's version-bound cch seed without credentials.
+ * Node 22.19+ runs this file directly; --range is the byte-wise fallback.
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -83,7 +81,6 @@ export function loadCchSamples(directory: string): CchSample[] {
   return samples
 }
 
-/** Read every x86-64 REX.W movabs immediate, regardless of instruction alignment. */
 export function x64MovabsSeedCandidates(binary: Buffer): SeedCandidate[] {
   const candidates: SeedCandidate[] = []
   for (let index = 0; index + 10 <= binary.length; index += 1) {
@@ -134,7 +131,6 @@ async function stopProcess(child: ReturnType<typeof spawn>): Promise<void> {
   await Promise.race([once(child, 'exit'), delay(2_000)])
 }
 
-/** Capture only loopback requests. Isolated config directories are left to OS temp cleanup. */
 export async function captureClaudeCode(options: {
   binary: string
   out: string

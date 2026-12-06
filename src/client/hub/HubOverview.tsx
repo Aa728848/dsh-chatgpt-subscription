@@ -1,10 +1,4 @@
-/**
- * Magpie-inspired subscription hub overview:
- * - Model-aware search and multi-select batch mode (hosted in the section header or inline)
- * - Rounded card container for enabled providers (logo doubles as drag handle + right-click sort menu)
- * - Collapsible "Turned off" group (auto-expanded while searching)
- * - Inline bottom "+ Add provider" unroll sheet grouping all 17 lines by category
- */
+/** Subscription hub overview: model search, multi-select batch mode, provider cards, turned-off group and add-provider sheet. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { ROUTE_PREFIX } from '../../compat.ts'
@@ -375,8 +369,7 @@ export function HubOverview({
     })
     setAddSheetOpen(false)
     setAddSheetQuery('')
-    // Adding only puts the line on the overview; a line that is switched off
-    // lands in "Turned off", so unfold it to show where the pick went.
+    // Adding only puts the line on the overview; a switched-off line lands in "Turned off", so unfold it to show where the pick went.
     const summary = summaries?.get(descriptor.id)
     if (summary !== undefined && summary.canToggle && !summary.enabled) setOffFolded(false)
     setJustAddedId(descriptor.id)

@@ -1,4 +1,3 @@
-/** Fail-closed scope checks for reverse actions. @module */
 import { isAbsolute, relative, resolve } from 'node:path'
 import { ReverseError, type ReverseScope } from './types.ts'
 

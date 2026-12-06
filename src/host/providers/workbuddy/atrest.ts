@@ -1,29 +1,9 @@
 /**
- * `$wbEncrypted` at-rest credential envelope.
- *
- * The CodeBuddy/WorkBuddy desktop client stopped writing plaintext tokens on
- * 2026-09-24: `auth.accessToken` / `auth.refreshToken` became
- * `{"$wbEncrypted": 1, "envelope": base64}` (the domestic build also seals
- * `nickname` / `phoneNumber`). Reading such a file the way this plugin used to
- * yields the envelope TEXT as the bearer token, so every request answers 401 —
- * the adoption path has to decrypt before it can use the credential.
- *
- * The scheme below is transcribed from the client's `packages/at-rest-crypto`
- * as reimplemented by workbuddy2api-hub (`wb_atrest.py`, MIT); the framing
- * constants are the part that must match byte for byte:
- *
- *     key      = sha256(atRestSecretKey as an ASCII string)   # the protector key
- *     keyId    = sha256(key).hex[0..16]                       # `protectorKeyId`
- *     AAD      = "WB-AAD\0" | 0x01 | LP(fileMagic) | LP("sym-v1")
- *                | u32(suite) | LP(keyId) | framingCode | 0x00 | 0x00
- *     envelope = base64(JSON{suite, keyId, nonce, authTag, ciphertext})  # AES-256-GCM
- *     framing  : the keyblob's wrapped master key is `WBEF1`/1, a sealed `.info`
- *                field is `WBEV1`/2 — the SAME protector key opens both.
- *
- * Key material never leaves the process and is never logged: the user pastes it
- * once, it is stored through the platform credential store (DPAPI / Keychain /
- * Secret Service), and every read re-validates it against the client's own
- * keyblob when that file exists.
+ * `$wbEncrypted` at-rest credential envelope used by the desktop client since 2026-09-24 (`auth.accessToken` / `refreshToken`,
+ * and `nickname` / `phoneNumber` in the domestic build). Treating the envelope text as a bearer token yields 401, so adoption
+ * must decrypt first. The framing is byte-compatible with `at-rest-crypto` (see workbuddy2api-hub's `wb_atrest.py`):
+ * AES-256-GCM under a master key derived from sha256(secret), with `WBEF1` keyblobs and `WBEV1` sealed fields sharing one
+ * protector key. Key material stays in the platform store and is never logged.
  */
 
 import { createDecipheriv, createHash } from 'node:crypto';
@@ -195,7 +175,12 @@ export function parseKeyText(text: string): Buffer {
   );
 }
 
-/** Directories the desktop client may keep its `keyblob` in. */
+/**
+ * Validate a protector key against the client's own keyblob. This is the check that turns a typo into an error instead of
+ * a mystery: the key must match the `static-v1` slot's `protectorKeyId` and must unwrap a 32-byte master whose derived id
+ * matches the blob's own `keyId`. Returns `false` when there is no keyblob to check against (the desktop client is not
+ * installed on this machine) — absence of evidence, not evidence of a bad key.
+ */
 function configDirCandidates(): string[] {
   const override = process.env['WORKBUDDY_CONFIG_DIR'] ?? process.env['CODEBUDDY_CONFIG_DIR'];
   if (override !== undefined && override.trim() !== '') return [path.resolve(override.trim())];
@@ -235,13 +220,9 @@ async function loadKeyBlob(): Promise<KeyBlob | null> {
 }
 
 /**
- * Validate a protector key against the client's own keyblob.
- *
- * This is the check that turns a typo into an error instead of a mystery: the
- * key must match the `static-v1` slot's `protectorKeyId` and must unwrap a
- * 32-byte master whose derived id matches the blob's own `keyId`. Returns
- * `false` when there is no keyblob to check against (the desktop client is not
- * installed on this machine) — absence of evidence, not evidence of a bad key.
+ * Validate a protector key against the client's own keyblob. This is the check that turns a typo into
+ * an error instead of a mystery: the key must match the `static-v1` slot's `protectorKeyId` and must
+ * unwrap a 32-byte master whose derived id matches the blob's own `keyId`.
  */
 export async function verifyKeyAgainstKeyBlob(key: Buffer): Promise<boolean> {
   const blob = await loadKeyBlob();

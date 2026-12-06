@@ -1,4 +1,3 @@
-/** Discover the first model the live LLM registry can serve, in selector order. */
 import type { AdvisorRoute } from '../../../shared/advisor-contracts.ts'
 
 /** The two read-only LLM registry members this fallback needs. */
@@ -8,11 +7,8 @@ export interface AdvisorCatalogReader {
 }
 
 /**
- * Pick the first advertised model without changing model-selection order.
- * A provider that cannot list its catalog is skipped rather than failing the
- * whole fallback, because one disabled route must not hide the next one.
- * @param catalog - live LLM registry, absent in isolated tests.
- * @returns the first usable provider/model route, or null when none is listed.
+ * Pick the first model the live registry can serve, in selector order. A provider
+ * whose catalog cannot be listed is skipped so one disabled route cannot hide the next.
  */
 export async function firstAvailableAdvisorRoute(catalog: AdvisorCatalogReader | undefined): Promise<AdvisorRoute | null> {
   if (catalog === undefined) return null

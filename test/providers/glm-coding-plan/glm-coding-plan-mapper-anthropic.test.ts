@@ -1,10 +1,3 @@
-/**
- * W3a：GLM（ZCode 账号）线路 Anthropic Messages 面映射的离线测试。
- *
- * 全部离线：不发任何请求、不读任何凭据、不依赖网络。SSE 载荷是手写的脱敏 fixture，
- * 形状照 Anthropic Messages 公开协议写，本线路网关的具体发包形状属于未验证项（见
- * `src/host/glm-coding-plan/mapper-anthropic.ts` 文件头）。
- */
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions, Message, StreamChunk } from '../../../src/host/common/llm-compat.ts'
 import {
@@ -27,10 +20,8 @@ import {
 import { ERROR_CODE, GLM_CODING_EFFORTS } from '../../../src/host/providers/glm-coding-plan/types.ts'
 import { CONTEXT_OVERFLOW_CODE } from '../../../src/host/common/context-overflow.ts'
 
-/** 线路级词汇表（`types.ts` 重导出共享契约那一份，这里不另写字面量）。 */
 const LADDER = [...GLM_CODING_EFFORTS]
 
-/** `convergeGlmEffort` 内部的跨表排名，用来断言「没有越档升高」。 */
 const RANK: Readonly<Record<string, number>> = {
   none: 0,
   minimal: 1,
@@ -52,12 +43,10 @@ function options(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
   } as GenerateOptions
 }
 
-/** 一行 SSE：`data:` 前缀 + JSON 载荷。 */
 function line(payload: Record<string, unknown>): string {
   return 'data: ' + JSON.stringify(payload)
 }
 
-/** 把一串事件喂进状态，返回全程的 DSH 块。 */
 function run(lines: readonly string[]): StreamChunk[] {
   const state = createGlmAnthropicStreamState()
   const chunks = lines.flatMap((entry) => processGlmAnthropicStreamLine(entry, state))
@@ -84,8 +73,6 @@ describe('认证头是双头且同值', () => {
   const key = 'id-abc.secret-xyz'
 
   it('同时带 x-api-key 与 Authorization: Bearer，且是同一个值', () => {
-    // 官方源码逐字：Anthropic 兼容网关会同时读取 x-api-key 和 Bearer Authorization
-    // （model/model-execution.ts:425-437）。少一个就是 401 AUTH_MISSING(1001)。
     const headers = glmAnthropicHeaders(key)
     expect(headers['x-api-key']).toBe(key)
     expect(headers.authorization).toBe('Bearer ' + key)
@@ -124,14 +111,12 @@ describe('思考档位跨两套词汇表收敛', () => {
   })
 
   it('越档反例：minimal 收敛到 low，绝不被抬成 high', () => {
-    // 本仓库记录过的 bug：只排 low/high/max 时 minimal 属于「未识别」，
     // 未识别一律落中档，于是 minimal 被发成 high——想得更久还多计费。
     expect(glmEffortForLadder(LADDER, 'minimal')).toBe('low')
     expect(glmEffortForLadder(LADDER, 'minimal')).not.toBe('high')
   })
 
   it('none 在不支持关闭思考的模型上收敛到最低档（GLM-5.3 家族）', () => {
-    // 官方规则集里 .*glm-5\.3.* 的 reasoningLevel.values 是 ["low","high","max"]，
     // 没有 disabled——所以这一族收到 none 时只能收敛到 low，不能变成「关闭」。
     expect(glmEffortForLadder(LADDER, 'none')).toBe('low')
     expect(RANK[glmEffortForLadder(LADDER, 'none')!]).toBeLessThanOrEqual(RANK['low']!)
@@ -170,13 +155,10 @@ describe('思考档位跨两套词汇表收敛', () => {
   })
 
   it('思考控制在不支持关闭思考的模型上恒开，档位走 output_config.effort', () => {
-    // 官方 .*glm-5\.3.* 的 map 逐字：
-    //   {"thinking":{"type":"enabled"},"output_config":{"effort": reasoningLevel}}
     const control = glmThinkingControl(LADDER, 'minimal')
     expect(control.thinking).toBe(true)
     expect(control.fields.thinking).toEqual({ type: 'enabled' })
     expect(control.fields.output_config).toEqual({ effort: 'low' })
-    // 顶层 reasoning_effort 不再出现：官方全仓零命中。
     expect(control.fields.reasoning_effort).toBeUndefined()
     expect(JSON.stringify(control.fields)).not.toContain('disabled')
   })
@@ -197,7 +179,6 @@ describe('思考档位跨两套词汇表收敛', () => {
 
 describe('请求体投影', () => {
   it('模型 id 逐字下发，映射层不得替换', () => {
-    // 两区模型 id 不一致（计划 R8）；目录给了什么就发什么。
     const body = buildGlmAnthropicRequest(options({ model: 'glm-5.3-flash' }), { ladder: LADDER })
     expect(body.model).toBe('glm-5.3-flash')
     const unknown = buildGlmAnthropicRequest(options({ model: 'glm-9.9-experimental' }), { ladder: LADDER })
@@ -320,7 +301,6 @@ describe('流式响应：思考 / 文本 / 工具各占各的块', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-start', index: 2, blockType: 'tool-call' }))
     expect(chunks).toContainEqual({ type: 'reasoning-delta', index: 0, text: '先想一下' })
     expect(chunks).toContainEqual({ type: 'text-delta', index: 1, text: '答案是 42' })
-    // 思考文本没有漏进正文块，正文也没有漏进思考块。
     expect(chunks).toContainEqual({ type: 'block-end', index: 0, block: { type: 'reasoning', text: '先想一下' } })
     expect(chunks).toContainEqual({ type: 'block-end', index: 1, block: { type: 'text', text: '答案是 42' } })
   })
@@ -448,7 +428,6 @@ describe('usage 在 finish 之前，finish 之后不再有块', () => {
 
   it('没有 usage 就不发 usage 块（零值 usage 是谎报）', () => {
     const chunks = run([
-      // message_start 连 usage 对象都没给：这条流从头到尾没有任何计数。
       line({ type: 'message_start', message: { id: 'msg_1', role: 'assistant' } }),
       line({ type: 'content_block_start', index: 0, content_block: { type: 'text' } }),
       line({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '好' } }),
@@ -477,7 +456,6 @@ describe('usage 在 finish 之前，finish 之后不再有块', () => {
 })
 
 describe('官方对齐：effort 出口与逐模型关思考', () => {
-  /** GLM-5.2 在官方规则集里的 reasoningLevel.values：["disabled","high","max"]。 */
   const LADDER_52 = ['high', 'max']
 
   it('GLM-5.3 家族恒开，档位只出现在 output_config', () => {
@@ -491,7 +469,6 @@ describe('官方对齐：effort 出口与逐模型关思考', () => {
   })
 
   it('GLM-5.2 关思考时只发 thinking.type: disabled，不带 output_config', () => {
-    // 官方 .*GLM-5\.2.* 的 map：disabled 分支里没有 output_config。
     const body = buildGlmAnthropicRequest(
       options({ reasoningEffort: 'none' as never }),
       { ladder: LADDER_52, thinkingDisableable: true },
@@ -510,7 +487,6 @@ describe('官方对齐：effort 出口与逐模型关思考', () => {
   })
 
   it('不声明可关的模型收到 none 时不发 disabled（仍收敛到最低档）', () => {
-    // 官方 .*glm-5\.3.* 的 map 没有 disabled 分支：发 disabled 会被上游当错误拒。
     const body = buildGlmAnthropicRequest(
       options({ reasoningEffort: 'none' as never }),
       { ladder: LADDER, thinkingDisableable: false },
@@ -521,7 +497,6 @@ describe('官方对齐：effort 出口与逐模型关思考', () => {
   })
 
   it('GLM-5-Turbo（无档位梯子）关思考时只发 disabled', () => {
-    // 官方 .*GLM-5-Turbo.* 的 reasoningLevel.values 是 ["disabled","enabled"]：开关型。
     const body = buildGlmAnthropicRequest(
       options({ reasoningEffort: 'none' as never }),
       { ladder: [], thinkingDisableable: true },
@@ -572,7 +547,6 @@ describe('官方对齐：system 块数组与缓存断点', () => {
       text: '历史提示词',
       cache_control: { type: 'ephemeral' },
     })
-    // 只换形状不换内容：各块文字拼起来与旧的单字符串逐字相同。
     expect(system.map((block) => String(block.text)).join('')).toBe('顶层提示词\n\n历史提示词')
   })
 
@@ -645,8 +619,6 @@ describe('官方对齐：system 块数组与缓存断点', () => {
 
 describe('业务错误码分类（ERROR_CODE 表）', () => {
   it('可重试集合与官方客户端的业务码表一致', () => {
-    // 官方（zai-org/ZCode 的 failure-provider-business-codes.ts）把 1302/1303/1305
-    // 与两条 500 恢复类判成可恢复，其余业务码一律终局。
     const retryable = new Set([
       'RATE_LIMITED',
       'RATE_LIMIT_TRANSIENT',
@@ -663,7 +635,6 @@ describe('业务错误码分类（ERROR_CODE 表）', () => {
   })
 
   it('llmCode 与可重试性一致：不可重试的一律不在重试集合里', () => {
-    // 宿主按 LlmError.code 判可重试（重试集合见 src/host/glm-coding-plan/adapter.ts），
     // 所以判「不可重试」的码绝不能落在 RATE_LIMIT / SERVER 上。
     const retryableCodes = new Set(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
     for (const [name, code] of Object.entries(ERROR_CODE)) {

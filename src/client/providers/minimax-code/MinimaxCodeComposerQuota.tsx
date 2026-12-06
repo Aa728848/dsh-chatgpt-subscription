@@ -13,14 +13,8 @@ type Props = PropsRuntime<'conversation.input.right'> & PropsLocale<typeof NS_MI
   loadModelDirectory: () => void
 }
 
-/**
- * Pick the badge facts for one status answer, or nothing at all.
- *
- * Quota is optional in the contract, and the usage read is allowed to fail (the
- * endpoint is undocumented and which host serves this subscription is
- * unmeasured), so a status without quota means the badge has nothing to say: it
- * is not rendered, rather than showing a placeholder that would read as a broken
- * meter. Callers must treat null as "hide the badge".
+/** Pick the badge facts for one status answer, or nothing at all. Callers must treat null as "hide
+ * the badge".
  */
 export function selectBadgeFacts(status: MinimaxCodeWebStatus | null): ComposerQuotaFacts | null {
   const quota = status?.quota

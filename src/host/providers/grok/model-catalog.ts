@@ -1,4 +1,3 @@
-/** Grok catalog: official Grok Build defaults plus the live /v1/models listing. */
 import { catalogSnapshotName, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import {
   GROK_REASONING_EFFORTS,

@@ -1,4 +1,4 @@
-/** Russian wording of the shared model checklist's split vendor view. */
+/** Russian wording for the shared checklist's vendor view. */
 import type { ModelChecklistLocaleKey } from '../common/model-checklist-labels.ts'
 
 export const dictionary: Record<ModelChecklistLocaleKey, string> = {

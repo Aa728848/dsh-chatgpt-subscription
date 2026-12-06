@@ -1,12 +1,3 @@
-/**
- * The Cline Pass quota snapshot: who refreshes it, and when.
- *
- * A status read answers the cache and schedules one read behind it; the explicit
- * action reads now. Both go through the same single flight, so the property
- * under test here is not merely "the meters move" but "they never fan out one
- * upstream call per poll". Nothing reaches Cline: the fetch is a double, the
- * pool is in-memory, and the settings file lives in a temp directory.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'

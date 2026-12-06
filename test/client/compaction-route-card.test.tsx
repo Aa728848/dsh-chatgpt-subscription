@@ -1,23 +1,10 @@
 // @vitest-environment jsdom
-/**
- * The compaction-model card: what it sends when a route is chosen, and what it
- * warns about before the user finds out the hard way.
- *
- * Two behaviours are pinned here that the settings page depends on:
- *
- * - mounting the card must cost no request (the settings page is opened for
- *   unrelated reasons, and every other card counts its own fetches), so the
- *   directory is read only once the user opens the picker;
- * - a saved route that the directory no longer offers still reads as
- *   configured, because a blank card would look like "nothing is set" while
- *   the host keeps summarizing on it.
- */
+/** Compaction-model card: what it sends when a route is chosen and what it warns about. Mounting costs no request; an unavailable saved route still reads as configured. */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CompactionRouteCard, type CompactionRouteCardLabels } from '../../src/client/features/CompactionRouteCard.tsx'
-// The card is offered on the Kimi Code tab, so its labels come from that tab's
-// dictionary rather than from the plugin-level one it used to read.
+// The card is on the Kimi Code tab, so its labels come from that tab's dictionary.
 import { zh } from '../../src/client/providers/kimi-code/locales.ts'
 import type {
   CompactionCandidatesDto,
@@ -176,7 +163,7 @@ describe('compaction route card', () => {
     await choose(node, LABELS.provider, 'opendesign')
     await choose(node, LABELS.model, 'deepseek-v4.1-flash')
     expect(node.textContent).toContain(LABELS.noVideo)
-    // A model that does declare video carries no such warning.
+    // A model that declares video carries no such warning.
     await choose(node, LABELS.model, 'k3')
     expect(node.textContent).not.toContain(LABELS.noVideo)
   })

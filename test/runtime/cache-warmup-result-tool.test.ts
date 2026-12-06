@@ -2,35 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 
-/**
- * `cache_warmup_result` 的补读面：分页、释放、越权拒绝，以及"错误是值不是异常"。
- *
- * 存储在这里是完全可控的替身（`store.page` / `store.release` 都是 spy），所以每条
- * 断言都能分清"工具做了什么"和"存储做了什么"——越权那几条尤其重要：拒绝必须发生
- * 在碰存储**之前**，否则一条被拒绝的调用仍然会在别人的引用上留下痕迹。
- */
 
 import { createCacheWarmupResultTool, type CacheWarmupResultValue } from '../../src/host/runtime/cache-warmup/result-tool.ts'
 
-/** 本文件固定服务的线路。 */
 const PROVIDER = 'kimi-code'
 
-/** 一次 page 调用收到的请求（spy 捕获）。 */
 let pageRequests: Array<Record<string, unknown>>
 
-/** 一次 release 调用收到的请求。 */
 let releaseRequests: Array<Record<string, unknown>>
 
-/** 当前线路；用例可以按需改写。 */
 let route: { provider?: string, sessionId?: string }
 
-/** 当前存储：`undefined` 模拟这台主机上没有引用存储。 */
 let store: { page: (request: Record<string, unknown>) => Promise<unknown>, release: (request: Record<string, unknown>) => Promise<unknown> } | undefined
 
-/** 工具产出的指标日志事件。 */
 let logged: Array<Record<string, unknown>>
 
-/** 造一次调用。 */
 function makeTool(allowProvider?: (provider: string) => boolean): ToolDefinition {
   return createCacheWarmupResultTool({
     provider: PROVIDER,
@@ -41,21 +27,11 @@ function makeTool(allowProvider?: (provider: string) => boolean): ToolDefinition
   })
 }
 
-/**
- * 执行一次工具。
- * @param args - 模型给的参数。
- * @returns 规范值。
- */
 async function run(args: Record<string, unknown>): Promise<CacheWarmupResultValue> {
   const tool = makeTool()
   return await tool.execute(args, { agent: undefined } as never) as CacheWarmupResultValue
 }
 
-/**
- * 渲染一次输出。
- * @param value - 规范值。
- * @returns 模型看到的正文。
- */
 function render(value: CacheWarmupResultValue): string {
   const tool = makeTool()
   const blocks = tool.output.render({}, value as never) as ContentBlock[]
@@ -88,10 +64,8 @@ describe('cache_warmup_result page', () => {
     expect(value.omitted).toBe(40)
     expect(value.text).toBe('SLICE')
     expect(value.chars).toBe('SLICE'.length)
-    // 会话来自当前线路，不是从 refId 里解析出来的。
     expect(pageRequests[0]?.sessionId).toBe('sess-1')
     expect(pageRequests[0]?.refId).toBe('ref://sess-1/abc')
-    // 调用方没给的参数不出现在请求里（交给存储默认值）。
     expect(Object.keys(pageRequests[0] ?? {}).sort()).toEqual(['refId', 'sessionId'])
   })
 

@@ -1,19 +1,7 @@
 /**
- * One-shot probe: does the MiniMax Code subscription endpoint honour explicit
- * `cache_control` breakpoints on its Anthropic Messages dialect?
- *
- * The mapper now sends breakpoints by default, but the subscription endpoint
- * (`/mavis/api/v1/llm/v1/messages`) is not the public API, and its caching
- * behaviour has never been measured. This probe settles it with two identical
- * live requests: the first should CREATE the cache, the second should READ it.
- * Both bodies are built by the real `buildMinimaxRequest`, so the probe also
- * exercises the exact bytes the adapter sends.
- *
- * Read-only with respect to the repository and the credential files (a token
- * refresh, when due, is written back the same way the adapter writes it).
- * Printed values are statuses and usage counters only — never a token.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-cache
+ * One-shot probe: does the MiniMax Code subscription endpoint honour explicit `cache_control` breakpoints on
+ * its Anthropic Messages dialect? The mapper now sends breakpoints by default, but the subscription endpoint
+ * (`/mavis/api/v1/llm/v1/messages`) is not the public API, and its caching behaviour has never been measured.
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'
@@ -31,20 +19,16 @@ const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', cus
 const fetchFn = proxy.createFetch()
 
 /**
- * A stable, comfortably oversized system prompt. MiniMax documents a minimum
- * input size before caching applies at all, so the filler must clear any
- * plausible threshold (Anthropic's own floor is 1024 tokens).
+ * A stable, comfortably oversized system prompt. MiniMax documents a minimum input size before caching applies
+ * at all, so the filler must clear any plausible threshold (Anthropic's own floor is 1024 tokens).
  */
 const SYSTEM_FILLER =
   'You are a careful measurement subject in a cache probe. This sentence exists only to give the prefix size. '
 const SYSTEM = SYSTEM_FILLER.repeat(300)
 
 function probeOptions(): GenerateOptions {
-  // Typed as the mapper's own input instead of cast to it: `GenerateOptions`
-  // carries the harness's required `provider`, so a hand-written harness-shaped
-  // literal no longer overlaps with it and the old `as GenerateOptions` stopped
-  // being a widening cast (TS2352). Building the real type keeps the probe honest
-  // when the harness adds another required field.
+  // Build the mapper's real input rather than casting: `GenerateOptions` requires `provider`, so a
+  // hand-written literal is not a widening cast (TS2352).
   return {
     provider: 'minimax-code',
     model: MODEL,
@@ -131,8 +115,8 @@ test('minimax subscription endpoint honours explicit cache_control breakpoints',
   console.log('[probe]   ' + fmt('message_delta.usage', second.report.messageDeltaUsage))
 
   const usageOf = (report: UsageReport): Record<string, number> => {
-    // The endpoint sends a zero stub at message_start and the real counters at
-    // message_delta, so the delta wins when it exists.
+    // The endpoint sends a zero stub at message_start and the real counters at message_delta, so the delta wins when it
+    // exists.
     return ((report.messageDeltaUsage ?? report.messageStartUsage) ?? {}) as Record<string, number>
   }
   const read1 = usageOf(first.report).cache_read_input_tokens ?? 0

@@ -1,23 +1,7 @@
 /**
- * Finding, and when necessary fetching, the official Antigravity CLI executable.
- *
- * Three rules shape this module:
- *
- * 1. **A usable local CLI wins.** Most people who want this line already have
- *    Antigravity installed, and running their own signed binary is both more
- *    honest and more current than a copy this plugin fetched. The download is a
- *    fallback, not the default.
- * 2. **The published archive is verified, never trusted.** The `sha256` comes
- *    from the official ACP Registry entry and is pinned in this file; a byte that
- *    does not match is deleted, not executed. Redirects are refused so a moved
- *    archive cannot redirect the fetch somewhere else.
- * 3. **Nothing is installed system-wide.** The extracted files live under
- *    `<DSH_HOME>/cache/antigravity-acp/<version>/`, are never copied into PATH,
- *    and are removed by name on failure - this repository forbids recursive
- *    deletion, and a cache directory is exactly where a stray recursive delete
- *    would do the most damage.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/binary
+ * Resolve the official Antigravity executable. A usable local CLI wins; a download is pinned by
+ * version and SHA-256, stays under DSH's cache, and is never installed system-wide. Failed
+ * extraction removes named files only; this module never recursively deletes.
  */
 
 import { createHash } from 'node:crypto'
@@ -32,21 +16,16 @@ import { createAcpProcessTemp } from './process-temp.ts'
 export interface AcpBinaryRelease {
   /** Registry version this entry describes. */
   version: string
-  /** Archive URL. */
   url: string
-  /** sha256 of the archive, as the registry publishes it. */
+  /** Expected SHA-256 of the archive; a mismatch is never executed. */
   sha256: string
   /** Executable inside the extracted archive, relative to the extraction root. */
   executable: string
 }
 
 /**
- * The registry entry this build was verified against.
- *
- * Source: `https://github.com/agentclientprotocol/registry` →
- * `antigravity-acp/agent.json`, latest entry checked against the official Registry.
- * the archive is fetched from `dl.google.com` at install time and is never
- * redistributed with this package.
+ * Registry version pinned by this build. The archive is fetched from `dl.google.com` on
+ * demand and is not redistributed with the package.
  */
 export const ACP_BINARY_VERSION = '1.5.2'
 
@@ -93,7 +72,6 @@ export const ACP_BINARY_RELEASES: Readonly<Record<string, AcpBinaryRelease>> = {
 /** Largest archive this line will download; the Windows build is ~80 MB. */
 export const ACP_MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 
-/** A resolved executable. */
 export interface ResolvedAcpBinary {
   /** Absolute path to the executable. */
   path: string
@@ -125,7 +103,7 @@ export interface AcpBinaryDiagnostics {
   /** The failure that ended the search, when nothing usable was found. */
   error?: string
   /**
-   * True when the search stopped short of installing: nothing local was found and
+   * True when the search ended before installing: nothing local was found and
    * this read was not allowed to download. The card says so instead of claiming
    * the download failed - it was never attempted.
    */
@@ -138,22 +116,16 @@ export interface AcpBinaryOptions {
   platform?: string
   /** Directory the download cache lives in. */
   cacheRoot?(): string
-  /** `fetch` implementation. */
   fetchFn?: typeof fetch
-  /** Environment the `DSH_ANTIGRAVITY_ACP_BIN` override is read from. */
+  /** Environment consulted for the executable override. */
   env?: NodeJS.ProcessEnv
-  /** Home directory used to find `~/.gemini/bin/agy`. */
+
   home?(): string
   /** Reads the CLI version; returns undefined when the binary does not answer. */
   readVersion?(command: string): Promise<string | undefined>
   /**
-   * Whether a missing executable may be downloaded.
-   *
-   * A *passive* read (the settings card rendering, the composer badge polling) may
-   * not: downloading a ~100 MB archive is an action, and it used to happen behind
-   * a page render for a user who had not asked for anything. Only an explicit
-   * action - a refresh click, the self-check, or an actual turn - sets this true.
-   * Defaults to true so every existing caller keeps the active behaviour.
+   * Whether a missing executable may be downloaded. Passive reads defer installation; only
+   * explicit refresh, self-check, or turn requests may fetch it. Defaults to true.
    */
   download?: boolean
 }
@@ -179,17 +151,10 @@ export function cachedExecutablePath(root: string, release: AcpBinaryRelease): s
 }
 
 /**
- * Resolve the executable this line should run.
- *
- * Order: an explicit setting, the environment override, the local Antigravity
- * CLI, then the verified download. A candidate that exists but does not answer
- * `--version` is skipped rather than reported as usable - a broken shim on PATH
- * is the commonest way this goes wrong, and failing at resolution is a far better
- * error than failing mid-turn.
- *
- * @param configured - An absolute path the user set, or `null`.
- * @param options - Test seams.
- * @returns The executable and how it was found, plus what was tried.
+ * Resolve the executable this line should run. Order: an explicit setting, the environment override,
+ * the local Antigravity CLI, then the verified download. A candidate that exists but does not answer
+ * `--version` is skipped rather than reported as usable - a broken shim on PATH is the commonest way
+ * this goes wrong, and failing at resolution is a far better error than failing mid-turn.
  */
 export async function resolveAcpBinary(
   configured: string | null,
@@ -256,16 +221,11 @@ export async function resolveAcpBinary(
 }
 
 /**
- * A cached answer to "which executable may this line run?".
- *
- * Resolution touches the disk once per candidate and spawns `agy --version` to
- * prove the file answers, which is not something a page render should do. The
- * answer is therefore reused for a few minutes; a change of `binaryPath` and the
- * refresh click invalidate or force it.
- *
- * A cached *passive* answer is never served to an active caller: if the reading
- * was taken without permission to download and found nothing, a turn asking the
- * same question must still be allowed to fetch the release.
+ * A cached answer to "which executable may this line run?". Resolution touches the disk once per
+ * candidate and spawns `agy --version` to prove the file answers, which is not something a page render
+ * should do. A cached *passive* answer is never served to an active caller: if the reading was taken
+ * without permission to download and found nothing, a turn asking the same question must still be
+ * allowed to fetch the release.
  */
 export class AcpBinaryCache {
   private value: AcpBinaryResolution | undefined
@@ -275,11 +235,7 @@ export class AcpBinaryCache {
   /** Whether the in-flight read is allowed to install. */
   private inflightDownload = false
 
-  /**
-   * @param resolve - Reads the real answer; called at most once per window.
-   * @param now - Clock seam.
-   * @param ttlMs - How long one answer stays valid.
-   */
+
   constructor(
     private readonly resolve: (options: { download?: boolean }) => Promise<AcpBinaryResolution>,
     private readonly now: () => number = Date.now,
@@ -294,9 +250,6 @@ export class AcpBinaryCache {
 
   /**
    * Read the resolution, reusing a valid answer or one in-flight read.
-   *
-   * @param options - `force` re-reads the disk; `download` allows fetching a release.
-   * @returns The executable (when one was found) and what was tried.
    */
   async read(options: { force?: boolean; download?: boolean } = {}): Promise<AcpBinaryResolution> {
     if (options.force !== true) {
@@ -340,16 +293,9 @@ export class AcpBinaryCache {
 }
 
 /**
- * Download and extract one release.
- *
- * The archive is fetched whole (bounded), hashed, and only then extracted; an
- * entry whose path escapes the extraction root is skipped, and a mismatched hash
- * deletes the archive by name and throws.
- *
- * @param release - Registry entry to fetch.
- * @param root - Cache root.
- * @param fetchFn - `fetch` implementation.
- * @returns Absolute path of the extracted executable.
+ * Download and extract one release. The archive is fetched whole (bounded), hashed, and only then
+ * extracted; an entry whose path escapes the extraction root is skipped, and a mismatched hash deletes
+ * the archive by name and throws.
  */
 export async function downloadRelease(release: AcpBinaryRelease, root: string, fetchFn: typeof fetch): Promise<string> {
   const directory = path.join(root, release.version)
@@ -418,14 +364,9 @@ async function readCliVersion(command: string): Promise<string | undefined> {
 }
 
 /**
- * Extract the entries of a ZIP this line downloaded itself.
- *
- * Deliberately narrow: stored or deflated entries only, no encryption, no path
- * outside the destination. The archive comes from a pinned URL with a verified
- * hash, so this is defence in depth rather than the only barrier.
- *
- * @param archivePath - The verified archive.
- * @param destination - Extraction root.
+ * Extract the entries of a ZIP this line downloaded itself. Deliberately narrow: stored or deflated
+ * entries only, no encryption, no path outside the destination. The archive comes from a pinned URL
+ * with a verified hash, so this is defence in depth rather than the only barrier.
  */
 export async function extractZipEntries(archivePath: string, destination: string): Promise<void> {
   const { inflateRawSync } = await import('node:zlib')

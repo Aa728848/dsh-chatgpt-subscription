@@ -1,12 +1,8 @@
-/**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request, and this line falls back to
- * the configured default. When the session ran at a different level, the compaction
- * body carried the default instead — a different `reasoning_effort`, so the
- * upstream re-read the whole conversation cold. This proves the compaction body
- * carries the main turn's level, not the settings default.
- */
+/** A compaction summary follows the session's own effort. The harness names no effort on a compaction
+ * request, and this line falls back to the configured default. When the session ran at a different
+ * level, the compaction body carried the default instead — a different `reasoning_effort`, so the
+ * upstream re-read the whole conversation cold. This proves the compaction body carries the main
+ * turn's level, not the settings default. */
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'

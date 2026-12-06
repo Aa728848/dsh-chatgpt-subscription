@@ -1,16 +1,4 @@
-/**
- * 结果引用存储：内容寻址、原子写入、按字节安全分页。
- *
- * 三条不变量：
- *
- * 1. **原文逐字保存**。文件名是原文 UTF-8 字节的 sha256，所以同一份内容重复入库是幂等的，
- *    也不可能有一条引用悄悄指向别的字节。
- * 2. **历史 preview 与存储生命周期无关**。过期/淘汰/释放只影响「还能不能读到原文」，
- *    已经写进历史的那段预览文本是常量 —— 本模块从不接触历史。
- * 3. **只删具体文件**。淘汰按 mtime 逐个 `rm` 文件，绝不递归删除任何目录。
- *
- * @module dsh-chatgpt-subscription/host/cache-warmup/store
- */
+// 文件名是原文字节的 sha256；原文原样保存，淘汰只删具体文件，历史 preview 与存储生命周期无关。
 
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -27,36 +15,20 @@ import {
   type StoredResultReference,
 } from './contracts.ts'
 
-/** 会话 id 的合法形状：单个路径段，不允许分隔符与 `..`。 */
 const SESSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
-/** `ref://<session>/<sha256>`。 */
 const REFERENCE_PATTERN = /^ref:\/\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([0-9a-f]{64})$/
 
-/** 引用前缀。 */
 export const RESULT_REFERENCE_PREFIX = 'ref://'
 
-/** 原文文件后缀。 */
 const RESULT_SUFFIX = '.txt'
 
-/** 临时文件标记（原子写入的中转，永不被分页读到）。 */
 const TMP_MARKER = '.tmp.'
 
-/**
- * 拼一条引用。digest 必须是 64 位小写十六进制，否则分页时会拒绝解析。
- * @param sessionId - 会话 id。
- * @param digest - 原文 sha256。
- * @returns `ref://<session>/<digest>`。
- */
 export function formatResultRefId(sessionId: string, digest: string): string {
   return `${RESULT_REFERENCE_PREFIX}${sessionId}/${digest}`
 }
 
-/**
- * 解析一条引用。
- * @param refId - 待解析的引用。
- * @returns 会话与 digest；形状不合法时 undefined。
- */
 export function parseResultRefId(refId: string): { sessionId: string; digest: string } | undefined {
   if (typeof refId !== 'string') return undefined
   const match = REFERENCE_PATTERN.exec(refId)
@@ -64,32 +36,18 @@ export function parseResultRefId(refId: string): { sessionId: string; digest: st
   return { sessionId: match[1]!, digest: match[2]! }
 }
 
-/** `FileResultReferenceStore` 的构造选项；全部可选，零参构造走 {@link defaultResultStoreRootDir}。 */
 export interface FileResultReferenceStoreOptions {
-  /** 根目录；不传则用 `<DSH_HOME>/storages/cache-warmup`。 */
   rootDir?: string
-  /** 单结果字节上限。 */
   maxResultBytes?: number
-  /** 每 session 字节总量上限。 */
   maxSessionBytes?: number
-  /** 引用有效期（毫秒）；不传表示不过期。 */
   ttlMs?: number
-  /** 时钟（毫秒），只用于有效期判定与记录时刻；测试可注入。 */
   now?: () => number
 }
 
-/**
- * 默认根目录。
- *
- * 每次调用都重新解析 `DSH_HOME`，所以构造之后再改环境变量（测试、多 profile）
- * 仍然生效；这也是零参构造能安全地只拿一个惰性默认值的原因。
- * @returns 默认根目录的绝对路径。
- */
 export function defaultResultStoreRootDir(): string {
   return path.join(dshHomeDir(), 'storages', 'cache-warmup')
 }
 
-/** 校验会话 id 形状，非法直接拒绝（路径穿越在这里被挡住）。 */
 function assertSessionId(sessionId: unknown): string {
   if (typeof sessionId !== 'string' || !SESSION_PATTERN.test(sessionId)) {
     throw new CacheWarmupStoreError('session id is not a single safe path segment', 'SESSION_INVALID')
@@ -97,7 +55,6 @@ function assertSessionId(sessionId: unknown): string {
   return sessionId
 }
 
-/** 把 limit 收进 [1, 512]。 */
 function clampLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return CACHE_WARMUP_DEFAULTS.pageLimitDefault
   const rounded = Math.floor(limit)
@@ -105,7 +62,6 @@ function clampLimit(limit: number | undefined): number {
   return Math.min(rounded, CACHE_WARMUP_DEFAULTS.pageLimitMax)
 }
 
-/** 把 maxBytes 收进 [1, 65536]。 */
 function clampMaxBytes(maxBytes: number | undefined): number {
   if (maxBytes === undefined || !Number.isFinite(maxBytes)) return CACHE_WARMUP_DEFAULTS.pageMaxBytesDefault
   const rounded = Math.floor(maxBytes)
@@ -113,15 +69,6 @@ function clampMaxBytes(maxBytes: number | undefined): number {
   return Math.min(rounded, CACHE_WARMUP_DEFAULTS.pageMaxBytesMax)
 }
 
-/**
- * 判断一段文本是否为不含真实换行（或几乎全在一行内）的 JSON 转义文本。
- *
- * 当 `run_code` 返回 `JSON.stringify({ stdout: "a\nb\nc..." })` 时，原文逐字保存在
- * 存储里（不改任何字节），但整份文本里没有真 `\n`，只有字面量两字符序列 `\n`。
- * 若只数真 `\n`，`limit: 64` 行会退化成一次吐完 `maxBytes`。识别出这种形态后，
- * `pageText` 和 `countLines` 把未转义的 `\n`（即前面有奇数个 `\` 的 `n`）也算作逻辑换行，
- * 既 100% 保持「翻页拼起来逐字节等于原文」，又让 `limit` 行上限对单行 JSON 同样生效。
- */
 function usesEscapedNewlines(text: string): boolean {
   if (text.length < 4) return false
   let realNewlines = 0
@@ -134,7 +81,6 @@ function usesEscapedNewlines(text: string): boolean {
   return text.includes('\\n')
 }
 
-/** 判断 `text[index]`（已知为 `'n'`）是否构成一个 JSON 转义换行 `\n`（前面紧邻奇数个 `\`）。 */
 function isEscapedNewlineAt(text: string, index: number): boolean {
   let backslashes = 0
   for (let cursor = index - 1; cursor >= 0 && text.charCodeAt(cursor) === 92; cursor -= 1) {
@@ -143,7 +89,6 @@ function isEscapedNewlineAt(text: string, index: number): boolean {
   return (backslashes & 1) === 1
 }
 
-/** 一段文本的行数（末尾没有换行也算一行；支持单行 JSON 内的转义 `\n`）。 */
 function countLines(text: string, escapedMode = usesEscapedNewlines(text)): number {
   if (text === '') return 0
   let lines = 0
@@ -160,12 +105,6 @@ function countLines(text: string, escapedMode = usesEscapedNewlines(text)): numb
   return endsWithNewline ? lines : lines + 1
 }
 
-/**
- * 向上查找某 UTF-8 字节偏移所在逻辑行的行首字节偏移。
- *
- * 与 {@link countLines} / {@link pageText} 保持一致：支持真实换行 `\n` 以及
- * 单行 JSON 里的转义换行 `\n`（前面紧邻奇数个 `\`）。
- */
 function findLineStartByte(buffer: Buffer, fromByte: number, escapedMode: boolean): number {
   for (let cursor = fromByte - 1; cursor >= 0; cursor -= 1) {
     const byte = buffer[cursor]
@@ -181,14 +120,6 @@ function findLineStartByte(buffer: Buffer, fromByte: number, escapedMode: boolea
   return 0
 }
 
-/**
- * 按 UTF-8 字节安全分页（可选按字面量 `query` 定位首个匹配行）。
- *
- * `offset` 是字节偏移，必须落在字符边界上（上一页的 `nextOffset` 天然满足）；
- * 每页最多 `limit` 行且不超过 `maxBytes` 字节，任何一页都不会把一个字符切成两半。
- * 两个上限谁先到就在谁那里收手，`nextOffset` 精确指回同一位置，所以
- * 「两次翻页拼起来等于原文」是构造出来的性质，不是巧合。
- */
 function pageText(args: {
   sessionId: string
   refId: string
@@ -305,12 +236,6 @@ function pageText(args: {
   }
 }
 
-/**
- * 结构化行分页：先可靠解析，再按 `fields`/`equals` 过滤，最后按行取一页。
- *
- * 解析不可信就抛 `NOT_STRUCTURED`，而不是退回文本模式 —— 调用方要的是「按字段取」，
- * 悄悄给回一段原文等于让它以为字段过滤生效了。
- */
 function pageStructured(args: {
   sessionId: string
   refId: string
@@ -400,23 +325,14 @@ function pageStructured(args: {
   }
 }
 
-/**
- * 文件系统结果存储。
- *
- * 目录布局：`<rootDir>/<sessionId>/<sha256>.txt`。会话 id 已经是单个安全路径段，
- * 所以「另一个 session 的引用」在路径上就构造不出来；即便如此 page 仍然先做归属校验，
- * 免得将来换布局时丢掉这道闸。
- */
 export class FileResultReferenceStore implements ResultReferenceStore {
   private readonly options: FileResultReferenceStoreOptions
   private resolvedRootDir: string | undefined
 
-  /** @param options - 根目录与上限；全部可选。 */
   constructor(options: FileResultReferenceStoreOptions = {}) {
     this.options = { ...options }
   }
 
-  /** 当前生效的根目录。 */
   rootDir(): string {
     const configured = this.options.rootDir
     if (configured !== undefined && configured.trim() !== '') return path.resolve(configured)
@@ -424,40 +340,28 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     return this.resolvedRootDir
   }
 
-  /** 单结果字节上限。 */
   private maxResultBytes(): number {
     const value = this.options.maxResultBytes
     return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : CACHE_WARMUP_DEFAULTS.maxResultBytes
   }
 
-  /** 每 session 字节总量上限。 */
   private maxSessionBytes(): number {
     const value = this.options.maxSessionBytes
     return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : CACHE_WARMUP_DEFAULTS.maxSessionBytes
   }
 
-  /** 当前时钟。 */
   private now(): number {
     return this.options.now === undefined ? Date.now() : this.options.now()
   }
 
-  /** 一个会话的目录。 */
   private sessionDir(sessionId: string): string {
     return path.join(this.rootDir(), sessionId)
   }
 
-  /** 一个会话里一个 digest 的文件路径。 */
   private fileFor(sessionId: string, digest: string): string {
     return path.join(this.sessionDir(sessionId), digest + RESULT_SUFFIX)
   }
 
-  /**
-   * 保存原文。
-   *
-   * 幂等：文件已存在就直接返回同一个 refId，不重写、不改 mtime。
-   * 原子：先写同目录的临时文件再 rename，读到一半的引用不可能存在。
-   * 权限：写 0600（Windows 上是尽力而为，测试按平台跳过权限断言）。
-   */
   async put(input: ResultPutInput): Promise<StoredResultReference> {
     const sessionId = assertSessionId(input.sessionId)
     if (typeof input.content !== 'string') {
@@ -494,12 +398,6 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     return { refId, sessionId, digest, bytes: bytes.length, chars: input.content.length, at, created: true }
   }
 
-  /**
-   * 按 session 预算淘汰最旧的原文。
-   *
-   * 只按 mtime 从旧到新单个删除；删的是具体文件，路径来自 readdir，不含目录递归。
-   * 淘汰永远不改任何历史 preview —— 那是调用方已经拿走的文本。
-   */
   private async enforceSessionBudget(dir: string, incoming: number, keep: string): Promise<void> {
     const budget = this.maxSessionBytes()
     if (incoming > budget) {
@@ -533,11 +431,6 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     }
   }
 
-  /**
-   * 读一页。
-   *
-   * 归属校验在碰文件系统之前完成：别人的引用不会告诉你它存在不存在。
-   */
   async page(input: ResultPageQuery): Promise<ResultPage> {
     const sessionId = assertSessionId(input.sessionId)
     const parsed = parseResultRefId(input.refId)
@@ -586,10 +479,6 @@ export class FileResultReferenceStore implements ResultReferenceStore {
     return pageText({ sessionId, refId: input.refId, text, buffer, offset, limit, maxBytes, query: input.query })
   }
 
-  /**
-   * 释放一条引用：只删这一个具体文件，缺了就当已经释放（返回 false）。
-   * 清理路径上不抛文件系统错误，免得在 finally 里把原始异常顶掉。
-   */
   async release(input: { sessionId: string; refId: string }): Promise<boolean> {
     const sessionId = assertSessionId(input.sessionId)
     const parsed = parseResultRefId(input.refId)

@@ -1,9 +1,4 @@
-/**
- * 浏览器侧读取「精简思考示范」的供应商模型目录。
- *
- * 目录由宿主按 LLM 注册表生成；这里只做同源请求与结构校验，不在客户端重复
- * 判断模型能力，避免两套识别规则漂移。
- */
+/** Reads the host's reasoning-seed catalog; validation only, no client-side capability rules. */
 import {
   REASONING_SEED_ROUTES_RELATIVE_PATH,
   isReasoningSeedRouteOption,
@@ -11,11 +6,7 @@ import {
   type ReasoningSeedRouteOption,
 } from '../../../shared/reasoning-seed-models.ts'
 
-/**
- * 解析目录响应；坏条目被丢弃，而不是让整个设置页报错。
- * @param body - 宿主响应 JSON。
- * @returns 去重后的可回放路线。
- */
+/** Bad entries are dropped rather than failing the whole settings page. */
 export function parseReasoningSeedRoutesResponse(body: unknown): ReasoningSeedRouteOption[] {
   if (typeof body !== 'object' || body === null) return []
   const routes = (body as { routes?: unknown }).routes
@@ -39,30 +30,60 @@ export function parseReasoningSeedRoutesResponse(body: unknown): ReasoningSeedRo
   return out
 }
 
-/** 目录请求的上限；上游目录卡住时设置页仍能退出加载态。 */
+/** Catalog request cap so a stuck upstream still leaves the loading state. */
 export const REASONING_SEED_CATALOG_TIMEOUT_MS = 20_000
 
-/**
- * 读取宿主当前可用的示范回放路线。
- * @param fetchImpl - 可注入的 fetch，缺省使用全局实现。
- * @returns 已校验的路线列表。
- */
+/** 目录仍在后台预热时的重试间隔；每次 HTTP 请求本身保持短响应。 */
+export const REASONING_SEED_CATALOG_POLL_INTERVAL_MS = 100
+
+function hasPendingCatalog(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null) return false
+  const pending = (body as { pending?: unknown }).pending
+  return Array.isArray(pending) && pending.length > 0
+}
+
+export interface ReasoningSeedCatalogFetchOptions {
+  readonly pollIntervalMs?: number
+  /** 每次响应都上报当前可用目录，设置页可在慢线路完成前先展示已有路线。 */
+  readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
+}
+
 export async function fetchReasoningSeedRoutes(
   fetchImpl: typeof globalThis.fetch | undefined = globalThis.fetch,
+  options: ReasoningSeedCatalogFetchOptions = {},
 ): Promise<readonly ReasoningSeedRouteOption[]> {
   if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable')
   const controller = new AbortController()
-  const timeout = globalThis.setTimeout(() => { controller.abort() }, REASONING_SEED_CATALOG_TIMEOUT_MS)
+  let timeout: ReturnType<typeof globalThis.setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = globalThis.setTimeout(() => {
+      controller.abort()
+      reject(new Error('reasoning seed catalog timed out'))
+    }, REASONING_SEED_CATALOG_TIMEOUT_MS)
+  })
+  const pollIntervalMs = options.pollIntervalMs ?? REASONING_SEED_CATALOG_POLL_INTERVAL_MS
   try {
-    const response = await fetchImpl(REASONING_SEED_ROUTES_RELATIVE_PATH, {
-      method: 'GET',
-      headers: { accept: 'application/json' },
-      credentials: 'same-origin',
-      signal: controller.signal,
-    })
-    if (!response.ok) throw new Error(`reasoning seed catalog returned ${response.status}`)
-    return parseReasoningSeedRoutesResponse(await response.json())
+    for (;;) {
+      const response = await Promise.race([
+        fetchImpl(REASONING_SEED_ROUTES_RELATIVE_PATH, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          credentials: 'same-origin',
+          signal: controller.signal,
+        }),
+        deadline,
+      ])
+      if (!response.ok) throw new Error(`reasoning seed catalog returned ${response.status}`)
+      const body: unknown = await Promise.race([response.json(), deadline])
+      const routes = parseReasoningSeedRoutesResponse(body)
+      options.onRoutes?.(routes)
+      if (!hasPendingCatalog(body)) return routes
+      await Promise.race([
+        new Promise<void>((resolve) => { globalThis.setTimeout(resolve, pollIntervalMs) }),
+        deadline,
+      ])
+    }
   } finally {
-    globalThis.clearTimeout(timeout)
+    if (timeout !== undefined) globalThis.clearTimeout(timeout)
   }
 }

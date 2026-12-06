@@ -1,12 +1,6 @@
 /**
- * Request-side machinery for video input, shared by every line that accepts it.
- *
- * Everything here walks ContentBlocks and base64-encodes bytes; none of it knows
- * which provider it is serving. A line contributes the two things that DO differ:
- * the wording for a video it cannot send, and the byte budget its endpoint
- * tolerates.
- *
- * @module dsh-chatgpt-subscription/video-request
+ * Request-side video traversal and base64 encoding, shared by every accepting
+ * line; providers contribute only omission wording and their byte budget.
  */
 
 import type { ContentBlock, GenerateOptions } from './llm-compat.ts'
@@ -40,7 +34,6 @@ function collectVideoRefs(content: unknown, refs: Map<string, VideoAttachmentRef
     if (attachment) refs.set(attachment.attachmentId, attachment)
   }
 }
-/** Base64 length of one video occurrence, or undefined when it states none. */
 function requestVideoBytes(block: Record<string, unknown>): number | undefined {
   const inline = asString(block.data) || asString(block.base64)
   if (inline) return inline.length
@@ -57,40 +50,25 @@ function collectRequestVideoBytes(content: unknown, lengths: number[]): void {
   }
 }
 
-/**
- * One durable video resolved for an in-flight request, or proven unreadable.
- *
- * The shape mirrors the image counterpart so the two media kinds travel the
- * same path and differ only in the wire part each produces.
- */
+/** Mirrors the image shape so both media kinds share one path. */
 export type ResolvedRequestVideo =
   | { readonly kind: 'inline'; readonly mediaType: string; readonly data: string }
   | { readonly kind: 'unavailable' }
 
-/** Resolved videos keyed by attachment id; consumed by one request build. */
 export type ResolvedRequestVideos = ReadonlyMap<string, ResolvedRequestVideo>
 
 const NO_RESOLVED_VIDEOS: ResolvedRequestVideos = new Map()
 
 /**
- * Attachment seam for video bytes.
- *
- * A video reference can name this plugin's own store or a verbatim DSH file
- * attachment. The reader is an injected seam because the bytes live behind two
- * different services; absent means every video resolves to `unavailable` and the
- * model is told the clip is missing, which is strictly better than silently
- * sending a request with no video at all.
+ * Bytes live behind this plugin's store or a DSH attachment, hence an injected
+ * reader. Absent makes videos `unavailable`, which is safer than silently sending
+ * a request with no video.
  */
 export type AttachmentVideoReader = {
   readVideo(ref: VideoAttachmentRef, signal?: AbortSignal): Promise<{ data: Uint8Array; mediaType: string }>
 }
 
-/**
- * Read every durable `{ type: 'video', attachment }` block one request carries.
- *
- * An unreadable clip resolves to `unavailable` rather than disappearing, so the
- * model is told the video is missing instead of answering about a blank.
- */
+/** An unreadable clip becomes `unavailable`, not a disappearing block. */
 export async function resolveRequestVideos(
   options: GenerateOptions,
   attachments: AttachmentVideoReader | undefined,
@@ -114,8 +92,8 @@ export async function resolveRequestVideos(
         data: Buffer.from(stored.data).toString('base64'),
       })
     } catch (error) {
-      // A cancellation is not a read failure: turning it into a placeholder
-      // would answer a turn the caller deliberately stopped.
+      // Cancellation is not a read failure: a placeholder would answer a turn the
+      // caller deliberately stopped.
       if (isAbortLike(error, signal)) throw error
       resolved.set(attachmentId, { kind: 'unavailable' })
     }
@@ -123,14 +101,12 @@ export async function resolveRequestVideos(
   return resolved
 }
 
-/** Whether one failure is a cancellation rather than a real read failure. */
 function isAbortLike(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted === true) return true
   if (typeof error !== 'object' || error === null) return false
   return (error as { name?: unknown }).name === 'AbortError'
 }
 
-/** True when the request carries any video occurrence at all. */
 export function requestHasVideo(options: GenerateOptions): boolean {
   return options.messages.some((message) => Array.isArray(message.content)
     && message.content.some((block) => isRecord(block) && block.type === 'video'))
@@ -146,14 +122,8 @@ function omittedSizeText(): string {
 }
 
 /**
- * Drop the oldest videos once one request would exceed `maxBytes` of base64
- * video data, replacing each with a text placeholder.
- *
- * Durable history is untouched; only the request about to be sent changes.
- * Images are left alone — they have their own, much smaller budget and their own
- * offload pass.
- *
- * @param maxBytes - the endpoint's base64 video budget.
+ * Drop the oldest videos past the base64 budget, replacing them with placeholders;
+ * durable history is untouched. Images have their own budget and offload pass.
  */
 export function offloadOldestRequestVideos(
   options: GenerateOptions,
@@ -188,19 +158,11 @@ export function offloadOldestRequestVideos(
   return { ...options, messages }
 }
 
-/** One video block resolved for the wire, or the reason it cannot be sent. */
 export type ResolvedVideoBlock =
   | { readonly inline: { readonly mediaType: string; readonly data: string } }
   | { readonly omission: string }
 
-/**
- * Resolve one video block for the wire, or explain why it cannot be sent.
- *
- * @param block - the durable video occurrence.
- * @param videos - videos read for this request.
- * @param videoAccepted - whether the selected model declares video input.
- * @param omit - the line's wording for a video it cannot send.
- */
+/** Resolve one video for the wire, or explain why it cannot be sent. */
 export function videoBlockToInline(
   block: Record<string, unknown>,
   videos: ResolvedRequestVideos,

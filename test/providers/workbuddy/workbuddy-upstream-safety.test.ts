@@ -160,7 +160,7 @@ describe('account safety on the wire', () => {
       fetchFn: (async () => { throw new TypeError('fetch failed') }) as unknown as typeof fetch,
     })
     await expect((async () => {
-      for await (const _chunk of adapter.stream(options())) { /* drain */ }
+      for await (const _chunk of adapter.stream(options())) { }
     })()).rejects.toMatchObject({ code: 'TRANSPORT' })
 
     const data = await pool.read()

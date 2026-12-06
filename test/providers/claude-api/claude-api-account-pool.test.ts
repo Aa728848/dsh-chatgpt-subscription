@@ -54,7 +54,7 @@ describe('ClaudeApiAccountPool', () => {
     expect(summaries[0]).toMatchObject({ baseUrl: 'https://legacy.example', isPrimary: true })
     expect(JSON.stringify(summaries)).not.toContain('sk-legacy')
     expect(JSON.stringify(summaries)).not.toContain('apiKey')
-    // Reads are idempotent and do not persist a second migration row.
+    // Reads are idempotent and leave the stored row count unchanged.
     expect((await f.pool.read()).accounts).toHaveLength(1)
   })
 

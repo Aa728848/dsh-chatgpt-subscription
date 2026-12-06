@@ -1,17 +1,9 @@
 /**
- * Credential preparation for a Kimi Code model request.
- *
- * The question this file answers is not "does a refresh work" — the OAuth tests
- * answer that — but "how many times does one upstream hiccup cost the
- * service".
- *
- * Two budgets exist and they used to multiply. The provider's own refresh
- * budget is three attempts; the harness's native retry of a model request is
- * `maxRetries: 3`, so four attempts. A refresh that retried INSIDE the
- * request therefore spent twelve POSTs where four were intended.
- *
- * Everything here is offline: the OAuth host and the coding host are stubbed,
- * no test reads a real credential, and no test opens a socket.
+ * Credential preparation for a Kimi Code model request. The question this file answers is not "does a refresh work" — the OAuth
+ * tests answer that — but "how many times does one upstream hiccup cost the service". The provider's own refresh budget is three
+ * attempts; the harness's native retry of a model request is `maxRetries: 3`, so four attempts. A refresh that retried INSIDE the
+ * request therefore spent twelve POSTs where four were intended. Everything here is offline: the OAuth host and the coding host
+ * are stubbed, no test reads a real credential, and no test opens a socket.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
@@ -130,15 +122,10 @@ function transportStub(failure: unknown): { posts: string[]; fetchFn: typeof fet
 }
 
 /**
- * Run one operation with the retry backoff collapsed.
- *
- * The backoff is real (1s, then 2s), and a test that paid it four times over
- * would spend half a minute proving arithmetic. The clock is moved instead,
- * so the retry LADDER is still walked — only the waiting is skipped.
- *
- * The clock is moved in small steps, and the event loop is given a real turn
- * between them: the chain schedules its next timer only after the previous
- * await has resolved, so one big jump would land before that timer exists.
+ * Run one operation with the retry backoff collapsed. The clock is moved instead, so the retry LADDER
+ * is still walked — only the waiting is skipped. The clock is moved in small steps, and the event loop
+ * is given a real turn between them: the chain schedules its next timer only after the previous await
+ * has resolved, so one big jump would land before that timer exists.
  */
 async function withFastClock<T>(run: () => Promise<T>): Promise<T> {
   const realSetTimeout = globalThis.setTimeout
@@ -216,7 +203,7 @@ function generateOptions(model: string): GenerateOptions {
 }
 
 async function drain(stream: AsyncIterable<unknown>): Promise<void> {
-  for await (const _chunk of stream) { /* drain */ }
+  for await (const _chunk of stream) { }
 }
 
 /** The adapter a model request runs through, with both transports stubbed. */

@@ -9,13 +9,6 @@ import {
 } from '../../../src/host/providers/command-code/client.ts'
 import { commandCodePlanLabel, resolveCommandCodePlan } from '../../../src/host/providers/command-code/plans.ts'
 
-/**
- * The shapes below were captured verbatim from the live service on a signed-in
- * GOAT account. They are the regression fixtures for the two bugs this file
- * locks down: the credit card printed `meter-1`/`meter-2` because the window
- * keys carry no display string, and the plan row was blank because the service
- * reports only the machine id `individual-goat`.
- */
 const CREDITS = {
   credits: {
     belowThreshold: false,
@@ -106,7 +99,6 @@ describe('Command Code credit windows', () => {
   it('labels the 5-hour and weekly windows instead of numbering them', () => {
     const meters = parseMeters(CREDITS)
     const ids = meters.map((meter) => meter.id)
-    // The bug: these used to come back as `meter-1` / `meter-2`.
     expect(ids).not.toContain('meter-1')
     expect(ids).not.toContain('meter-2')
     expect(ids).toContain('fiveHour')

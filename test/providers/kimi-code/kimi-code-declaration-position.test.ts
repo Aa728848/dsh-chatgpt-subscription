@@ -1,14 +1,8 @@
 /**
- * Regression tests for the two defects the first cut of the dynamic-tool and
- * video support shipped with. Both were invisible to tests that called the
- * mapper directly, because both live in how a real DSH history reaches it:
- *
- * 1. declarations were collected and emitted at the front of the request, but
- *    the feature exists to keep the cached prefix stable - a declaration must
- *    stay at the position it was first sent, or the cache is invalidated;
- * 2. isAbort used instanceof Error, and DSH's own LlmError is not an Error
- *    subclass, so a real cancellation was converted into a model-visible
- *    'could not be read' placeholder instead of aborting the turn.
+ * Tests for two invariants of dynamic-tool and video support. Both live in how a real DSH history
+ * reaches the mapper: a declaration must stay at the position it was first sent, or the cached
+ * prefix is invalidated; and a cancellation must abort the turn rather than become a model-visible
+ * "could not be read" placeholder, because DSH's LlmError is not an Error subclass.
  */
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'

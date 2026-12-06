@@ -121,7 +121,7 @@ describe('WorkBuddy output reservation', () => {
     vi.spyOn(adapter as any, 'catalog').mockResolvedValue([{ ...CATALOG[0], contextWindow: 200_000, maxTokens: 128_000 }])
     expect(await adapter.resolveModel('workbuddy-subscription', 'glm-5.3')).not.toHaveProperty('defaultMaxTokens')
     for await (const _chunk of adapter.stream({ provider: 'workbuddy-subscription', model: 'glm-5.3', maxTokens,
-      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] } as GenerateOptions)) { /* consume */ }
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] } as GenerateOptions)) { }
     expect(bodies[0]?.max_tokens).toBe(maxTokens ?? 128_000)
   })
 })
@@ -155,7 +155,7 @@ describe('WorkBuddy failure classification', () => {
   })
 
   it('does NOT read an application-layer 403 as a dead credential', () => {
-    // Issue #53, first half, with the body measured in the field: a middleware
+
     // owning compression on the lane refused the call with its own STRING code
     // and an explicit "not retryable". Filed as INVALID_CREDENTIAL this marked
     // EVERY pooled account expired in turn and made the whole line unrecoverable
@@ -208,8 +208,8 @@ describe('WorkBuddy failure classification', () => {
   it('explains a wrong-region or unentitled model rather than calling it transient', () => {
     const error = classifyFailure(400, '{"code":11102,"msg":"model [x] service info not found"}')
     expect(error.code).toBe('PROVIDER_ERROR')
-    // 11102 covers both "wrong region" and "plan does not include it"; the fix
-    // is the same, so the message names both rather than guessing.
+    // 11102 covers both "wrong region" and "plan does not include it"; the remedy is the same,
+    // so the message names both rather than guessing.
     expect(error.message).toMatch(/region/i)
     expect(error.message).toMatch(/plan/i)
   })
@@ -369,7 +369,7 @@ describe('WorkBuddy adapter streaming', () => {
     } as unknown as GenerateOptions
 
     await expect(async () => {
-      for await (const _chunk of adapter.stream(options)) { /* drain */ }
+      for await (const _chunk of adapter.stream(options)) { }
     }).rejects.toMatchObject({ code: 'MISSING_CREDENTIAL' })
   })
 
@@ -433,11 +433,11 @@ describe('WorkBuddy adapter streaming', () => {
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     }) as unknown as GenerateOptions
 
-    for await (const _chunk of adapter.stream(options('session-a'))) { /* drain */ }
+    for await (const _chunk of adapter.stream(options('session-a'))) { }
     const first = seen[0]!
-    for await (const _chunk of adapter.stream(options('session-a'))) { /* drain */ }
+    for await (const _chunk of adapter.stream(options('session-a'))) { }
     const second = seen[1]!
-    for await (const _chunk of adapter.stream(options('session-b'))) { /* drain */ }
+    for await (const _chunk of adapter.stream(options('session-b'))) { }
     const other = seen[2]!
 
     // The harness session id is what the gateway sees as the conversation, so two
@@ -459,9 +459,9 @@ describe('WorkBuddy adapter streaming', () => {
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     } as unknown as GenerateOptions
 
-    for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    for await (const _chunk of adapter.stream(options)) { }
 
-    // A hard 300s deadline would cut off a long but actively streaming turn;
+    // A hard 300s deadline would cut off a long but actively streaming turn.
     // the watchdog renews its own timer as long as chunks arrive.
     expect(timeoutSpy.mock.calls.map(([ms]) => ms)).not.toContain(300_000)
   })
@@ -490,7 +490,7 @@ describe('WorkBuddy adapter streaming', () => {
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     } as unknown as GenerateOptions
 
-    for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    for await (const _chunk of adapter.stream(options)) { }
 
     expect(urls[0]).toContain('/v2/plugin/auth/token/refresh')
     expect(urls[1]).toContain('/v2/chat/completions')
@@ -510,7 +510,7 @@ describe('WorkBuddy adapter streaming', () => {
     } as unknown as GenerateOptions
 
     await expect(async () => {
-      for await (const _chunk of adapter.stream(options)) { /* drain */ }
+      for await (const _chunk of adapter.stream(options)) { }
     }).rejects.toBeInstanceOf(LlmError)
   })
 
@@ -529,7 +529,7 @@ describe('WorkBuddy adapter streaming', () => {
     } as unknown as GenerateOptions
 
     await expect(async () => {
-      for await (const _chunk of adapter.stream(options)) { /* drain */ }
+      for await (const _chunk of adapter.stream(options)) { }
     }).rejects.toMatchObject({ code: 'PROVIDER_ERROR' })
   })
 })
@@ -581,23 +581,19 @@ describe('WorkBuddy reasoning effort on the wire', () => {
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
       ...extra,
     } as unknown as GenerateOptions
-    for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    for await (const _chunk of adapter.stream(options)) { }
     if (body === null) throw new Error('the adapter sent no chat request')
     return body
   }
 
   it('materializes the catalog default when the caller names no effort', async () => {
-    // Regression: `stream()` used to consult only the user's global preference,
-    // so a model whose catalog default is `high` sent no effort at all and the
-    // endpoint answered with empty reasoning_content.
+    // The catalog default is materialized when the caller names no effort.
     const body = await capture('glm-5.3')
     expect(body.reasoning_effort).toBe('high')
   })
 
   it('lets an explicit caller effort win over the catalog default', async () => {
-    // Regression: a model whose gateway entry carries only `{ effort: 'high' }`
-    // was given a one-entry ladder, so an explicit `low` was rejected as
-    // unsupported and silently replaced by the default.
+    // An explicit caller effort wins over the catalog default.
     expect((await capture('glm-5.3', { reasoningEffort: 'low' })).reasoning_effort).toBe('low')
     expect((await capture('glm-5.3', { reasoningEffort: 'max' })).reasoning_effort).toBe('max')
   })
@@ -628,7 +624,7 @@ describe('WorkBuddy reasoning effort on the wire', () => {
       model: 'off-ladder',
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     } as unknown as GenerateOptions
-    for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    for await (const _chunk of adapter.stream(options)) { }
     expect(body!.reasoning_effort).toBe('high')
   })
 
@@ -652,7 +648,7 @@ describe('WorkBuddy reasoning effort on the wire', () => {
       model: 'plain',
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     } as unknown as GenerateOptions
-    for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    for await (const _chunk of adapter.stream(options)) { }
   })
 
   it('ignores a configured level the model does not accept', async () => {
@@ -687,7 +683,7 @@ describe('WorkBuddy reasoning effort on the wire', () => {
       model: 'glm-5.3',
       messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
     } as unknown as GenerateOptions
-    for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    for await (const _chunk of adapter.stream(options)) { }
     // `xhigh` is outside this model's ladder, so the catalog default is used.
     expect(body!.reasoning_effort).toBe('high')
   })

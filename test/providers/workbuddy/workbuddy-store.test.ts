@@ -182,14 +182,11 @@ describe('WorkBuddy credential scanning', () => {
     const store = createWorkBuddyStore(dir, 60_000)
     expect((await store.read())?.accessToken).toBe('first')
 
-    // The change detector compares mtimes, and a filesystem timestamp is coarse:
-    // two writes inside one tick are recorded with the SAME value, so a rewrite
-    // that lands in the same tick as the scan is invisible to it. Measured on
-    // Windows, that is 2 writes in 3 at sub-millisecond spacing, which is why
-    // this assertion used to fail intermittently in CI. The rewrite therefore
-    // states its modification time explicitly instead of racing the clock - the
-    // behaviour under test (a file the store can SEE changed is rescanned without
-    // `force`) is unchanged.
+    // The change detector compares mtimes, and a filesystem timestamp is coarse: two writes inside one
+    // tick are recorded with the SAME value, so a rewrite that lands in the same tick as the scan is
+    // invisible to it. The rewrite therefore states its modification time explicitly instead of racing the
+    // clock - the behaviour under test (a file the store can SEE changed is rescanned without `force`) is
+    // unchanged.
     const scannedAt = (await fs.stat(file)).mtimeMs
     await fs.writeFile(file, JSON.stringify(credentialFile({ accessToken: 'second' })), 'utf8')
     await fs.utimes(file, new Date(scannedAt + 5_000), new Date(scannedAt + 5_000))
@@ -282,7 +279,7 @@ describe('WorkBuddy managed credential store', () => {
   })
 
   it('recovers the uid of a managed row stored under a display name', async () => {
-    // A row written by the old name-fallback still holds the real uid in its
+
     // own token, which is what lets the heal re-key it without re-login.
     const uuid = '1fb74d2b-3883-43b2-a3a3-417e04e49531'
     let value: any = {
@@ -532,8 +529,7 @@ describe('WorkBuddy line-private pool contracts', () => {
 
 describe('WorkBuddy fallback catalog', () => {
   it('carries the gateway-reported context windows, not vendor guesses', () => {
-    // These two were wrong in an earlier hand-written revision: the gateway
-    // serves GLM-5.3 and Kimi K3 at 1M, not 200K/256K.
+    // The gateway reports both GLM-5.3 and Kimi K3 at 1M; vendor guesses of 200K/256K are wrong.
     expect(resolveWorkBuddyModel('glm-5.3').contextWindow).toBe(1_000_000)
     expect(resolveWorkBuddyModel('kimi-k3').contextWindow).toBe(1_000_000)
   })
@@ -559,12 +555,11 @@ describe('WorkBuddy fallback catalog', () => {
   })
 
   it('resolves every model default onto a level its own ladder exposes', () => {
-    // The transcribed table keeps the gateway's own `effort` value verbatim
-    // (`medium` for a dozen entries that expose only low/high/max), and the
-    // gateway itself routes such a value onto the nearest rung. Resolution is
-    // the choke point that guarantees what reaches a request is a real level:
-    // a default outside the ladder would otherwise be dropped, leaving the
-    // request with no `reasoning_effort` and the model with empty reasoning.
+    // The transcribed table keeps the gateway's own `effort` value verbatim (`medium` for a dozen entries
+    // that expose only low/high/max), and the gateway itself routes such a value onto the nearest rung.
+    // Resolution is the choke point that guarantees what reaches a request is a real level: a default
+    // outside the ladder would otherwise be dropped, leaving the request with no `reasoning_effort` and
+    // the model with empty reasoning.
     const violations = FALLBACK_MODELS
       .map((model) => resolveWorkBuddyModel(model.id))
       .filter((model) => model.defaultReasoningEffort !== null
@@ -631,7 +626,7 @@ describe('WorkBuddy fallback catalog', () => {
     expect(resolveWorkBuddyModel('kimi-k3.1-pro').contextWindow).toBe(300000)
     expect(resolveWorkBuddyModel('kimi-k3.1-pro').maxContextWindow).toBe(1000000)
     // The 2026-11-16 read widened both `glm-5.2` ladders (intl `high`/`xhigh`,
-    // cn `low`/`high`/`max`) but their intersection is still the lone `high`;
+    // cn `low`/`high`/`max`) but their intersection is still the lone `high`.
     // cn's new `max` default for `glm-5.3` likewise stays `high` in the merge,
     // and `deepseek-v4.1-flash` may switch thinking off on cn but not on intl.
     expect(resolveWorkBuddyModel('glm-5.2').reasoningEfforts).toEqual(['high'])
@@ -677,13 +672,9 @@ describe('WorkBuddy fallback catalog', () => {
   })
 
   it('keeps the ids that used to be served without being published', () => {
-    // Measured 2026-10-09 on the international backend: these answered a normal
-    // streaming completion with 200 while `/v3/config` said nothing about them,
-    // so their windows and ladders had to be inherited from a sibling. The
-    // 2026-11-04 read publishes all three, which makes them ordinary catalog
-    // rows — and the figures below are now the measured ones, not the inherited
-    // ones (`gpt-6-sol` serves a 1M window, not the 400000 it was credited with,
-    // and its ladder has four rungs rather than `gpt-6-astra`'s five).
+
+    // 200 while `/v3/config` said nothing about them, so their windows and ladders had to be inherited
+    // from a sibling.
     const intl = modelsForRegion('intl').map((m) => m.id)
     const cn = modelsForRegion('cn').map((m) => m.id)
     for (const id of ['gpt-6-sol', 'gpt-6-luna', 'gemini-3.8-flash']) {
@@ -752,14 +743,10 @@ describe('WorkBuddy fallback catalog', () => {
 })
 
 /**
- * A settings service that behaves like the harness's register seam.
- *
- * The scope owns the defaults exactly as the real one does: `get()` runs the
- * namespace schema over whatever was stored, so a key the user never wrote
- * answers with its schema default — which is precisely how "the document has no
- * marker" reaches the migration. `update` merges the document the store hands
- * over, and `writes` counts how many times it happened, so "migrated once, then
- * never again" is observable from outside the store.
+ * A settings service that behaves like the harness's register seam. The scope owns the defaults
+ * exactly as the real one does: `get()` runs the namespace schema over whatever was stored, so a key
+ * the user never wrote answers with its schema default — which is precisely how "the document has no
+ * marker" reaches the migration.
  */
 function fakeRegisterSeam(initial: Record<string, unknown> = {}) {
   let stored: Record<string, unknown> = { ...initial }

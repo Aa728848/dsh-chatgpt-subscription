@@ -1,15 +1,6 @@
-/**
- * Qoder（订阅）设置卡片的状态、副作用与动作。
- *
- * 与 GLM / Step Code 同样的分工：这个文件是行为，QoderSection.tsx
- * 是渲染，两者之间只通过下面这一个具名结构交接，卡片因此保持「只画」的状态。
- *
- * 一条设计约束贯穿全文件：**能力与文案都不在本文件重算**。模型行的一句话描述来自
- * 契约里的 QoderModelOption.hint（host 由运行时发现的目录生成），客户端一旦自己
- * 推断能力，就等于把「能力不得从模型名推断」这条规则重新打开。
- *
- * 凭据边界：PAT 只存在于 submitPaste 的局部变量与受控输入框里，提交时随 POST 体
- * 一次性交给 host，随即被清空。它不进 URL、不写日志、没有任何持久化写入。
+/** Qoder（订阅）设置卡片的状态、副作用与动作。 一条设计约束贯穿全文件：**能力与文案都不在本文件重算**。模型行的一句话描述来自 契约里的
+ * QoderModelOption.hint（host 由运行时发现的目录生成），客户端一旦自己 推断能力，就等于把「能力不得从模型名推断」这条规则重新打开。 凭据边界：PAT 只存在于
+ * submitPaste 的局部变量与受控输入框里，提交时随 POST 体 一次性交给 host，随即被清空。它不进 URL、不写日志、没有任何持久化写入。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
@@ -41,11 +32,7 @@ export type Translate = (key: keyof typeof zh) => string
 /** 本卡片的字典；身份稳定，依赖它的 effect 才不会每次渲染重建。 */
 export const fallbackTranslate: Translate = (key) => zh[key]
 
-/**
- * 共享账号池卡片需要的标签集，按本卡片的字典逐键查出来。
- *
- * 从共享标签对象自身的键推导，因此共享卡片新增一个标签而这里漏掉时是编译错误，
- * 而不是页面上少一句话。
+/** 共享账号池卡片需要的标签集，按本卡片的字典逐键查出来。 从共享标签对象自身的键推导，因此共享卡片新增一个标签而这里漏掉时是编译错误， 而不是页面上少一句话。
  */
 function accountPoolLabelsFor(t: Translate): AccountPoolLabels {
   return {
@@ -84,14 +71,9 @@ function accountPoolLabelsFor(t: Translate): AccountPoolLabels {
   }
 }
 
-/**
- * host 下发的号池行 → 契约里带区域与来源的那一行。
- *
- * 冻结契约写的是 accounts?: PoolAccountSummaryDto[]（QoderStatusDto 继承的是
- * Partial<AccountPoolStatusDto>），元素类型是最小的 PoolAccountSummaryDto，
- * QoderAccountSummaryDto 是它的**扩展**而不是它的元素类型；契约已冻结，所以这里在
- * 客户端补齐：region / origin 等 host 确实下发的字段原样取，只有缺失时才回落到当前
- * 选择的区域。
+/** host 下发的号池行 → 契约里带区域与来源的那一行。 冻结契约写的是 accounts?: PoolAccountSummaryDto[]（QoderStatusDto 继承的是
+ * Partial<AccountPoolStatusDto>），元素类型是最小的 PoolAccountSummaryDto， QoderAccountSummaryDto
+ * 是它的**扩展**而不是它的元素类型；契约已冻结，所以这里在 客户端补齐：region / origin 等 host 确实下发的字段原样取，只有缺失时才回落到当前 选择的区域。
  */
 function qoderAccounts(status: QoderStatusDto | null, fallbackRegion: QoderRegion): QoderAccountSummaryDto[] {
   type Extra = Partial<Pick<QoderAccountSummaryDto, 'region' | 'origin' | 'accountName'>>
@@ -107,11 +89,7 @@ function qoderAccounts(status: QoderStatusDto | null, fallbackRegion: QoderRegio
   })
 }
 
-/**
- * 本线路的缓存统计（本机自报，token 维度）。
- *
- * 三个数都是 token，没有金额：Qoder 订阅没有公开的 token 单价（计划 §5），
- * 拿编的费率算出「省了 N 元」是撒谎。
+/** Cache counts are token-only: Qoder publishes no token price, so no currency figure is invented.
  */
 export interface QoderCacheObservation {
   at: number
@@ -142,11 +120,7 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-/**
- * 从一份 status 里取缓存统计；取不到返回 null。
- *
- * 返回 null 而不是零值对象，是因为「上游没报」与「报了个 0」在卡片上必须长得不一样：
- * 前者显示占位符，后者显示真实的 0%。
+/** 从一份 status 里取缓存统计；取不到返回 null。 返回 null 而不是零值对象，是因为「上游没报」与「报了个 0」在卡片上必须长得不一样： 前者显示占位符，后者显示真实的 0%。
  */
 export function readCacheStats(status: QoderStatusDto | null): QoderCacheStats | null {
   const carrier = status?.cacheStats
@@ -273,40 +247,26 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
   const [connection, setConnection] = useState<QoderConnectionDto | null>(null)
   const [adoptResult, setAdoptResult] = useState<QoderAdoptResultDto | null>(null)
   const [pasteValue, setPasteValue] = useState('')
-  // 手工粘贴兜底的展开态。功能不删（浏览器打不开时它是唯一出路），只是没有进行中
-  // 的流程时不再常年占版面；流程一开始（pending / error）自动展开，结束后自动收起。
+  // 手工粘贴兜底始终保留：浏览器打不开时它是唯一出路。默认收起，登录进入
+  // pending / error 时自动展开，结束后收起。
   const [pasteOpen, setPasteOpen] = useState(false)
   const [region, setRegionState] = useState<QoderRegion>('global')
   const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
   const [savingModel, setSavingModel] = useState<string | null>(null)
 
-  // 用户是否亲手选过区域。没选过时跟随 host 下发的 status.region，选过之后
-  // 不再被 60 秒一次的静默刷新改回去。
+  // 区域只在用户未亲手选择时跟随 host 下发的 status.region；手选后
+  // 60 秒静默刷新不会改回。
   const regionTouched = useRef(false)
   // 上游在应答背后刷新配额时的补读，一次只挂一个。
   const quotaFollowUp = useRef<QuotaFollowUp | undefined>(undefined)
-  /**
-   * 首屏那次目录补拉是否已经试过。**一次就够，且只试一次**。
-   *
-   * 用 ref 而不是 state：这个判断要在异步回调里立刻生效，state 的下一次渲染
-   * 之前读到的还是旧值，那一拍足以让 60 秒轮询与首屏各拉一次。
-   *
-   * 为什么需要它而不是靠 catalogRefreshing：那个字段是**当下这一刻**的事实，
-   * 一次失败的补拉之后它仍会是 true（缓存依然是空的），没有这个 ref 就会变成
-   * 「每一拍都补拉一次」——把一次静默优化做成了对上游的压测。
+  /** 首屏那次目录补拉是否已经试过。**一次就够，且只试一次**。 为什么需要它而不是靠 catalogRefreshing：那个字段是**当下这一刻**的事实， 一次失败的补拉之后它仍会是
+   * true（缓存依然是空的），没有这个 ref 就会变成 「每一拍都补拉一次」——把一次静默优化做成了对上游的压测。
    */
   const catalogPullAttempted = useRef(false)
 
-  /**
-   * 静默补拉一次模型目录。
-   *
-   * host 的 GET /status 只读缓存（缓存为空时选择器显示随包兜底表），真实目录
-   * 的刷新排在应答背后——**这是对的**，但它意味着首屏拿到的很可能是兜底表，
-   * 而要等 60 秒轮询才会被顶掉。这里补一次，让用户打开页面就看到真实目录。
-   *
-   * 与手动「刷新目录」按钮的唯一区别是**没有** busy 与 error：这条路径没有
-   * 用户在看，失败时选择器继续用兜底表就够了（兜底表存在的理由就是这个）。
-   * 失败也不重试：重试的责任在 60 秒轮询与用户手上的按钮。
+  /** 静默补拉一次模型目录。 host 的 GET /status 只读缓存（缓存为空时选择器显示随包兜底表），真实目录
+   * 的刷新排在应答背后——**这是对的**，但它意味着首屏拿到的很可能是兜底表， 而要等 60 秒轮询才会被顶掉。这里补一次，让用户打开页面就看到真实目录。
+   * 与手动「刷新目录」按钮的唯一区别是**没有** busy 与 error：这条路径没有 用户在看，失败时选择器继续用兜底表就够了（兜底表存在的理由就是这个）。
    */
   const pullCatalogQuietly = useCallback(async (): Promise<void> => {
     if (catalogPullAttempted.current) return
@@ -331,7 +291,7 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
       quotaFollowUp.current.observe(next.quotaRefreshing === true, () => { void loadStatus(true) })
       // 首屏（以及任何一次）拿到「目录正在/将要刷新」= 你看到的还是兜底表，
       // 补拉一次把它换掉。catalogPullAttempted 保证这在整个挂载期内只发生一次，
-      // 所以这里不需要判断是不是第一次渲染。
+      // 因此这里无需再判断调用先后。
       if (next.catalogRefreshing === true) void pullCatalogQuietly()
     } catch (cause) {
       if (!quiet) setError(messageOf(cause))
@@ -372,7 +332,7 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
             setError(poll.error ?? t('loginError'))
           }
         } catch {
-          // 轮询失败是暂时性的：5xx 与畸形应答都按 pending 处理，下一拍重试。
+          // 轮询失败按可恢复处理：5xx 与畸形应答保持 pending，下一拍重试。
         }
       })()
     }, LOGIN_POLL_INTERVAL_MS)
@@ -444,7 +404,7 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
     } catch (cause) {
       setError(messageOf(cause))
     } finally {
-      // 无论成败都不再保留这串 PAT：它已经提交过，或已经被拒了。
+      // 无论成败都不在页面保留这串 PAT：它已提交，或已被拒。
       setPasteValue('')
       setBusy(null)
     }
@@ -492,12 +452,8 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
     }
   }
 
-  /**
-   * 一个模型勾选补丁；host 回整份新状态，卡片因此不必猜哪些 id 最终生效。
-   *
-   * 语义是**三态**：`null` = 不过滤（全部可用），`[]` = 用户明确全关，
-   * 非空 = 白名单。所以「全不选」提交的是空数组，它真的意味着**一个模型都不可用**；
-   * 要恢复全部请点「全选」（提交目录里的全部 id）。
+  /** 一个模型勾选补丁；host 回整份新状态，卡片因此不必猜哪些 id 最终生效。 语义是**三态**：`null` = 不过滤（全部可用），`[]` = 用户明确全关， 非空 =
+   * 白名单。所以「全不选」提交的是空数组，它真的意味着**一个模型都不可用**； 要恢复全部请点「全选」（提交目录里的全部 id）。
    */
   const applyEnabledModels = async (enabledModelIds: string[] | null): Promise<void> => {
     try {
@@ -522,8 +478,7 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
 
   const setAllModels = (enabled: boolean): void => {
     if (status === null || status.models.length === 0) return
-    // 「全不选」提交空数组 = 全部不可用（不是「回到不过滤」，那是三态之前的老语义）；
-    // 「全选」提交全部 id = 显式白名单，等价于不过滤但读得出来是用户按的。
+    // “全不选” submits an empty array, which means every model is unavailable; “全选” submits the full explicit id list.
     void applyEnabledModels(enabled ? status.models.map((model) => model.id) : [])
   }
 

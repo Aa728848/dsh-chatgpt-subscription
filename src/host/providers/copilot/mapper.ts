@@ -4,13 +4,9 @@ import type { CopilotReasoningEffort } from '../../../shared/copilot-contracts.t
 import { PROVIDER_NAME, type CopilotQuotaSnapshotWire } from './types.ts'
 import { t } from '../../common/i18n/index.ts'
 
-/**
- * The wire shapes this line speaks, declared here rather than borrowed.
- *
- * The mapper is the only place that knows OpenAI's chat-completions JSON, and it
- * is unit-tested against these DTOs — so the adapter above it cannot quietly
- * change the payload without the mapper's tests noticing.
- */
+/** The wire shapes this line speaks, declared here rather than borrowed. The mapper is the only place
+ * that knows OpenAI's chat-completions JSON, and it is unit-tested against these DTOs — so the adapter
+ * above it cannot quietly change the payload without the mapper's tests noticing. */
 export type CopilotContentPart =
   | { type: 'text'; text: string }
   | { type: 'image_url'; image_url: { url: string; detail?: 'low' | 'high' | 'auto' } }
@@ -73,17 +69,10 @@ function isSendable(message: CopilotChatMessage): boolean {
   return message.content.length > 0
 }
 
-/**
- * Build the chat-completions body.
- *
- * Three rules carry the subscription's quirks:
- * - `reasoning_effort` is sent ONLY for a model that declares support, because
- *   the others answer 400 for the field.
- * - `max_tokens` is sent only when the caller states one; Copilot's endpoint
- *   rejects an explicit output cap on several models (magpie copilot_*.go notes
- *   the same class of refusal for the Responses flavour).
- * - tools travel as `function` entries with `tool_choice: 'auto'`; no parallel
- *   flag is invented, since the listing does not always state one.
+/** Build the chat-completions body.
+ * `reasoning_effort` is sent only when the model declares support; others answer 400.
+ * `max_tokens` is sent only when the caller states one; several models reject a cap.
+ * Tools travel as `function` entries with `tool_choice: 'auto'`; no parallel flag is invented.
  */
 export function buildCopilotChatRequest(input: CopilotRequestInput): CopilotBuiltRequest {
   const messages = input.messages.filter(isSendable).map(wireMessage)
@@ -125,15 +114,9 @@ function brandedToolCallId(value: string): ToolCallId {
   return value as unknown as ToolCallId
 }
 
-/**
- * Project the harness' own message list onto the wire DTOs.
- *
- * Deliberately structural and defensive: the harness message shape is wider
- * than this line's (`developer` roles, block content, attachments), so every
- * field is narrowed at runtime and an unknown shape is dropped rather than
- * sent as something the endpoint will reject. The exact projection is listed
- * under "left unverified" in the line plan — the pure mapper below it is what
- * the tests pin.
+/** Project the harness message list onto the wire DTOs. The harness shape is wider
+ * (`developer` roles, block content, attachments), so narrow every field at runtime and
+ * drop unknown shapes rather than sending something the endpoint rejects.
  */
 export function projectDshMessages(messages: readonly unknown[]): CopilotChatMessage[] {
   const out: CopilotChatMessage[] = []
@@ -195,13 +178,9 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-/**
- * Read OpenAI's `usage` block.
- *
- * Counts are DISJOINT in this repo: `prompt_tokens` includes the cached share,
- * so the cached part is subtracted out of `inputTokens` and reported separately.
- * Reporting a folded total would double-count every cached token in the meter.
- */
+/** Read OpenAI's `usage` block. Counts are DISJOINT in this repo: `prompt_tokens` includes the cached
+ * share, so the cached part is subtracted out of `inputTokens` and reported separately. Reporting a
+ * folded total would double-count every cached token in the meter. */
 export function copilotUsage(usage: unknown): TokenUsage | null {
   if (typeof usage !== 'object' || usage === null || Array.isArray(usage)) return null
   const record = usage as Record<string, unknown>
@@ -236,13 +215,9 @@ function finishChunk(state: CopilotStreamState): StreamChunk {
   return { type: 'finish', reason }
 }
 
-/**
- * Parse one SSE line into zero or more chunks.
- *
- * Only `data:` payloads matter; comments, blank lines, `event:` names and the
- * `[DONE]` sentinel carry no content. An unparsable payload is skipped rather
- * than thrown: a keep-alive that looks like JSON must not kill a live stream.
- */
+/** Parse one SSE line into zero or more chunks. Only `data:` payloads matter; comments, blank lines,
+ * `event:` names and the `[DONE]` sentinel carry no content. An unparsable payload is skipped rather
+ * than thrown: a keep-alive that looks like JSON must not kill a live stream. */
 export function processCopilotStreamLine(line: string, state: CopilotStreamState): StreamChunk[] {
   const trimmed = line.trim()
   if (trimmed === '' || trimmed.startsWith(':')) return []
@@ -330,13 +305,9 @@ export function assertCopilotStreamComplete(state: CopilotStreamState): void {
   }
 }
 
-/**
- * Classify a non-2xx answer.
- *
- * 401/403 means the credential itself is the problem (expired or plan-less), 429
- * is rate limiting the pool should cool down for, and everything else is the
- * provider's own 5xx/4xx.
- */
+/** Classify a non-2xx answer. 401/403 means the credential itself is the problem (expired or
+ * plan-less), 429 is rate limiting the pool should cool down for, and everything else is the
+ * provider's own 5xx/4xx. */
 export function classifyCopilotFailure(status: number, body: string): LlmError {
   const detail = body.trim() === '' ? 'HTTP ' + status : 'HTTP ' + status + ': ' + body.trim().slice(0, 300)
   if (status === 401 || status === 403) return new LlmError(PROVIDER_NAME + ' rejected the credential (' + detail + ').', 'AUTH')

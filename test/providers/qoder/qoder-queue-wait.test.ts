@@ -1,9 +1,3 @@
-/**
- * 上游排队时的等待策略：照上游给的秒数等，而不是用 1.5s/3s/6s 的退避硬撞。
- *
- * 真机症状：上游 403 说「RESOURCE_LIMIT / 队列 0 人 / 建议 30 秒后再试」，harness 的三次
- * 重试在约 10 秒内打完，用户看到的是一条终态失败；同一账号在官方 CLI 里立刻能跑通。
- */
 import { describe, expect, it } from 'vitest'
 import { QoderAdapter } from '../../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
@@ -52,7 +46,6 @@ const ANSWER_SSE =
     usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 } })
   + 'data:[DONE]\n'
 
-/** 上游的排队信封：字段与真机报文一致。 */
 function queueSse(options: { queueCount?: number; serviceAvailable?: boolean; retryAfterSeconds?: number }): string {
   return frame({
     code: 10605,
@@ -65,7 +58,6 @@ function queueSse(options: { queueCount?: number; serviceAvailable?: boolean; re
 }
 
 interface HarnessOptions {
-  /** 第 N 次（从 0 起）agent_chat_generation 请求返回什么。 */
   respond: (attempt: number) => string
   enabledModelIds?: string[] | null
   queueSleep?: (ms: number, signal: AbortSignal, attempt: number) => Promise<void>
@@ -208,7 +200,6 @@ describe('上游排队的等待策略', () => {
     })
     const result = await h.run()
     expect(result.error?.code).toBe('PROVIDER_ERROR')
-    // 40 + 40 = 80，第三次只剩 10 秒可用（累计上限 90）。
     expect(h.sleeps).toEqual([40_000, 40_000, 10_000])
   })
 })

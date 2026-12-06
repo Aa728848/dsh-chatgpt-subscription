@@ -27,10 +27,7 @@ const blocksOf = (body: Record<string, unknown>, role: string): Record<string, u
 const wireTools = (body: Record<string, unknown>) => (body['tools'] ?? []) as Record<string, unknown>[]
 
 /**
- * A tool change on this wire rides a `role: "system"` message, and the
- * declaration list at the head never changes. Both halves are load-bearing: the
- * head is the cached prefix, and the block is what the vendor reads as the
- * change.
+ * A tool change rides a `role: "system"` message; the declaration head stays unchanged because it is the cached prefix.
  */
 describe('claude tool changes ride the history, not the head', () => {
   afterEach(() => {

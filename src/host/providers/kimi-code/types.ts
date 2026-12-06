@@ -1,21 +1,9 @@
 /**
- * Static facts about the Kimi Code provider API.
- *
- * Kimi Code is the subscription product (https://www.kimi.com/code); it is a
- * different system from the pay-as-you-go Moonshot Open Platform, and its keys
- * and base URLs are not interchangeable. The facts below are transcribed from
- * the official CLI sources and documentation:
- *
- * - the OAuth device flow lives on auth.kimi.com and is implemented by
- *   MoonshotAI/kimi-cli in src/kimi_cli/auth/oauth.py;
- * - the managed provider is configured as type "kimi", an OpenAI-compatible
- *   client, against https://api.kimi.com/coding/v1;
- * - the same service documents https://api.kimi.com/coding/ as an Anthropic
- *   Messages base URL for third-party tools;
- * - account quota comes from GET /coding/v1/usages.
- *
- * See https://www.kimi.com/code/docs/en/kimi-code/models.html and
- * https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
+ * Static facts about the Kimi Code provider API. Kimi Code is the subscription product
+ * (https://www.kimi.com/code); it is a different system from the pay-as-you-go Moonshot Open Platform,
+ * and its keys and base URLs are not interchangeable. The facts below are transcribed from the
+ * official CLI sources and documentation: the managed provider is configured as type "kimi", an
+ * OpenAI-compatible client, against https://api.kimi.com/coding/v1.
  */
 
 import type {
@@ -86,16 +74,10 @@ export const HEADER_MSH_OS_VERSION = 'x-msh-os-version'
 export const HEADER_MSH_DEVICE_ID = 'x-msh-device-id'
 
 /**
- * Environment variable carrying extra headers for every Kimi Code request.
- *
- * The official client reads newline-separated `Name: Value` lines from
- * `KIMI_CODE_CUSTOM_HEADERS` (it mirrors `ANTHROPIC_CUSTOM_HEADERS`) and
- * applies them to every outbound request, the `/models` listing included.
- *
- * These headers are the LOWEST-precedence layer: the Kimi device identity
- * headers and the caller's own headers both override them, so a deployment can
- * add a header for one gateway without being able to weaken the identity the
- * service attributes usage to.
+ * Environment variable carrying extra headers for every Kimi Code request. The official client reads
+ * newline-separated `Name: Value` lines from `KIMI_CODE_CUSTOM_HEADERS` (it mirrors
+ * `ANTHROPIC_CUSTOM_HEADERS`) and applies them to every outbound request, the `/models` listing
+ * included.
  */
 export const KIMI_CODE_CUSTOM_HEADERS_ENV = 'KIMI_CODE_CUSTOM_HEADERS'
 
@@ -132,22 +114,10 @@ export const DEFAULT_MAX_TOKENS = 32_768
 export const DEFAULT_CONTEXT_WINDOW = 262_144
 
 /**
- * How long a request may go without a single byte before the watchdog aborts it.
- *
- * Strictly INSIDE the transport's own deadline on purpose. undici answers a
- * stalled HTTP/2 stream at exactly 300 s, so the 300 s this line used to carry
- * never decided the outcome: both timers expired together, the transport error
- * won the race, and the turn paid the full five minutes of silence before DSH
- * heard about it — reported as a severed connection rather than a stalled one.
- *
- * 120 s is measured, not guessed. Over the 104 requests of the session that
- * prompted this value, the longest wait from a step starting to its first chunk
- * was 65 s (a 210k-token prompt) and the longest silence once chunks were
- * flowing was 6.4 s across 6,539 measured gaps. The adapter pulses the watchdog
- * when the response headers arrive, so the pre-first-byte window and the
- * in-stream window are budgeted separately: a slow prefill is not read as a dead
- * stream, while a stream that opens and then goes quiet is caught in two minutes
- * instead of five.
+ * How long a request may go without a single byte before the watchdog aborts it. Over the 104 requests
+ * of the session that prompted this value, the longest wait from a step starting to its first chunk
+ * was 65 s (a 210k-token prompt) and the longest silence once chunks were flowing was 6.4 s across
+ * 6,539 measured gaps.
  */
 export const STREAM_IDLE_TIMEOUT_MS = 120_000
 export const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT'
@@ -212,43 +182,21 @@ export function anthropicUrl(suffix: string, region: KimiCodeRegion = 'mainland-
 export const ANTHROPIC_MESSAGES_PATH = '/v1/messages?beta=true'
 
 
-// ---------------------------------------------------------------------------
-// Byte ceilings
-// ---------------------------------------------------------------------------
 
 /**
- * Byte ceiling this route enforces on one text/image request body.
- *
- * Named with the DEFAULT_ prefix, like the MiniMax and Codex resolvers, because
- * the budget belongs to the gateway in front of the route rather than to the
- * shared image machinery: common/request-images.ts keeps Kimi's figures as the
- * default arguments of functions other routes call with their own number.
- *
- * DSH_KIMI_CODE_MAX_BODY_BYTES pins a different ceiling for a deployment that has
- * measured one — a proxy or gateway in front of this route. It is parsed as bytes
- * and ignored when it is not a positive finite number, so a typo cannot silently
- * disable the guard.
- *
- * It covers the text/image tier only. A request carrying video goes to
- * MAX_VIDEO_MESSAGE_BODY_BYTES, which has no override on any route: one variable
- * spanning both tiers could not express "relax the text ceiling, leave the video
- * one alone", and a value chosen for a 2 MB conversation would collapse the video
- * tier with it. MiniMax's video budget is likewise a bare constant.
- *
- * The text/image tier is now graded by model: this constant is what the 256K
- * models keep and what an unknown model falls back to, while the 1M models
- * declare their own, larger ceiling in the registry. {@link maxRequestBodyBytesFor}
- * is the resolver that applies that grade.
+ * Body ceiling for one text/image request on this route. The budget belongs to the gateway, not the shared image machinery; the
+ * DEFAULT_ prefix marks the value other routes may override. The text/image tier is graded by model: this is the 256K and
+ * unknown-model floor, while 1M models declare a larger ceiling and {@link maxRequestBodyBytesFor} resolves it.
+ * DSH_KIMI_CODE_MAX_BODY_BYTES pins a measured deployment ceiling and is ignored when not a positive finite number. Video uses
+ * MAX_VIDEO_MESSAGE_BODY_BYTES, which has no override because one variable cannot safely span both tiers.
  */
 export const DEFAULT_MAX_MESSAGE_BODY_BYTES = MAX_MESSAGE_BODY_BYTES
 
 /**
- * Ceiling this process enforces when the caller has no model to key on.
- *
- * Kept alongside {@link maxRequestBodyBytesFor} rather than folded into it: this
- * is the answer for "what does this deployment allow at all", which the video
- * budget and the settings reporting paths need without naming a model. A request
- * that DOES name one goes through the per-model resolver below, so a 1M-tier
+ * Ceiling this process enforces when the caller has no model to key on. Kept alongside {@link
+ * maxRequestBodyBytesFor} rather than folded into it: this is the answer for "what does this
+ * deployment allow at all", which the video budget and the settings reporting paths need without
+ * naming a model. A request that DOES name one goes through the per-model resolver below, so a 1M-tier
  * session gets its own tier instead of this floor.
  */
 export function maxMessageBodyBytes(env: NodeJS.ProcessEnv = process.env): number {
@@ -260,25 +208,11 @@ export function maxMessageBodyBytes(env: NodeJS.ProcessEnv = process.env): numbe
 }
 
 /**
- * Request-body ceiling for one model, in precedence order.
- *
- * The middleware gateway that rejects a body is shared and the sessions are not:
- * a 1M-tier session produces several megabytes of conversation the 256K tier
- * cannot, so one number for both either starves the long tier or leaves the
- * short one unguarded. Hence three sources, highest priority first:
- *
- * 1. DSH_KIMI_CODE_MAX_BODY_BYTES — a measured figure for THIS deployment, so it
- *    wins over every per-model default. It still has to be a positive integer:
- *    a typo falls through to the model's own default rather than switching the
- *    guard off, which is the one failure this variable must never cause;
- * 2. the model's {@link KimiCodeCatalogModel.maxRequestBodyBytes};
- * 3. {@link DEFAULT_MAX_MESSAGE_BODY_BYTES}, for a model the registry does not
- *    know — an unknown id keeps the most conservative ceiling rather than
- *    inheriting a long-context allowance nothing has vouched for.
- *
- * @param model the registry row for the model being called, or undefined when
- * the id is not one this route ships.
- * @param env environment the override is read from, injectable for tests.
+ * Request-body ceiling for one model, in precedence order. The middleware gateway that rejects a body
+ * is shared and the sessions are not: a 1M-tier session produces several megabytes of conversation the
+ * 256K tier cannot, so one number for both either starves the long tier or leaves the short one
+ * unguarded. Hence three sources, highest priority first: the model's {@link
+ * KimiCodeCatalogModel.maxRequestBodyBytes}.
  */
 export function maxRequestBodyBytesFor(
   model: KimiCodeCatalogModel | undefined,
@@ -309,17 +243,10 @@ export function wireBytesPerToken(env: NodeJS.ProcessEnv = process.env): number 
 }
 
 /**
- * Token ceiling the body limit implies at the configured density, or undefined
- * when folding is off.
- *
- * The gateway in front of this route counts BYTES while DSH's compaction
- * thresholds count metered tokens taken from the window an adapter declares, and
- * the two never meet on their own. Expressing the byte ceiling in the unit the
- * host acts on is the same budget-first rule the official kimi-cli applies in
- * `soul/compaction.py::should_auto_compact` — it compacts at 85% of the window or
- * with 50K tokens left and never special-cases 2097152. This route applies that
- * rule only when a deployment asks for it, because "smaller window" is a
- * behaviour change to the model's advertised capacity, not a bug fix.
+ * Token ceiling the body limit implies at the configured density, or undefined when folding is off.
+ * Expressing the byte ceiling in the unit the host acts on is the same budget-first rule the official
+ * kimi-cli applies in `soul/compaction.py::should_auto_compact` — it compacts at 85% of the window or
+ * with 50K tokens left and never special-cases 2097152.
  */
 export function byteDerivedTokenCap(env: NodeJS.ProcessEnv = process.env): number | undefined {
   const bytesPerToken = wireBytesPerToken(env)
@@ -330,25 +257,11 @@ export function byteDerivedTokenCap(env: NodeJS.ProcessEnv = process.env): numbe
 }
 
 /**
- * Context window this route will actually honour for one model.
- *
- * Both what `resolveModel` reports to DSH — which is where the compaction
- * threshold is computed — and what the request builder budgets against, so the
- * promise and the budget cannot drift apart.
- *
- * With folding OFF, which is the default, this is the declared window itself,
- * including a window the user overrode by hand: the vendor's figure and the
- * user's explicit choice are both respected, and a session that outgrows them is
- * recovered at the byte wall rather than pre-emptively summarized.
- *
- * With folding ON it is the smaller of the declared window and
- * {@link byteDerivedTokenCap}: one number for both readers, so what the host
- * believes the model can hold is what the guard lets it send.
- *
- * A window that is missing, zero, negative or not finite is not trusted. It falls
- * back to {@link DEFAULT_CONTEXT_WINDOW} (or to the byte-derived cap when that is
- * smaller), and the result never drops below 1 so no caller ends up with an empty
- * window.
+ * Context window this route will actually honour for one model. Both what `resolveModel` reports to DSH — which is where the compaction threshold is computed — and what the request builder budgets against, so the
+ * promise and the budget cannot drift apart. With folding OFF, which is the default, this is the declared window itself, including a window the user overrode by hand: the vendor's figure and the user's explicit
+ * choice are both respected, and a session that outgrows them is recovered at the byte wall rather than pre-emptively summarized. With folding ON it is the smaller of the declared window and {@link
+ * byteDerivedTokenCap}: one number for both readers, so what the host believes the model can hold is what the guard lets it send. A window that is missing, zero, negative or not finite is not trusted. It falls
+ * back to {@link DEFAULT_CONTEXT_WINDOW} (or to the byte-derived cap when that is smaller), and the result never drops below 1 so no caller ends up with an empty window.
  */
 export function effectiveContextWindow(
   tokenWindow: number,
@@ -362,17 +275,10 @@ export function effectiveContextWindow(
 }
 
 /**
- * Base64 image payload one request on this route may carry.
- *
- * Kimi's own CLI budgets request media at 20 MiB (REQUEST_MEDIA_BUDGET_BYTES),
- * and this route now speaks the same number. The previous 1.5 MB figure was
- * Kimi's TEXT-and-image body ceiling applied to the images alone, which threw
- * away pictures the service was perfectly willing to accept: a conversation
- * that carried three screenshots lost two of them to a limit that never
- * existed upstream.
- *
- * DSH_KIMI_CODE_MAX_IMAGE_BYTES overrides it under the same rules: ignored,
- * never applied as a disabled guard.
+ * Base64 image payload one request on this route may carry. The previous 1.5 MB figure was Kimi's
+ * TEXT-and-image body ceiling applied to the images alone, which threw away pictures the service was
+ * perfectly willing to accept: a conversation that carried three screenshots lost two of them to a
+ * limit that never existed upstream.
  */
 export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024
 
@@ -396,13 +302,10 @@ export function maxRequestImageBytes(env: NodeJS.ProcessEnv = process.env): numb
 }
 
 /**
- * The low-water mark this process enforces, honouring the deployment override.
- *
- * Half of whatever the deployment pinned, so an override moves both marks
- * together: a deployment that lowers the ceiling to 4 MB gets a 2 MB low mark
- * rather than the built-in 10 MB, which would let every request sit above the
- * mark it is supposed to recover to. A deployment that pins nothing gets
- * Kimi's own 10 MiB.
+ * The low-water mark this process enforces, honouring the deployment override. Half of whatever the
+ * deployment pinned, so an override moves both marks together: a deployment that lowers the ceiling to
+ * 4 MB gets a 2 MB low mark rather than the built-in 10 MB, which would let every request sit above
+ * the mark it is supposed to recover to. A deployment that pins nothing gets Kimi's own 10 MiB.
  */
 export function lowRequestImageBytes(env: NodeJS.ProcessEnv = process.env): number {
   const raw = (env.DSH_KIMI_CODE_MAX_IMAGE_BYTES ?? '').trim()
@@ -416,14 +319,9 @@ export function lowRequestImageBytes(env: NodeJS.ProcessEnv = process.env): numb
 export const ANTHROPIC_VERSION = '2023-06-01'
 
 /**
- * Which wire dialect a model id is served over.
- *
- * Always the OpenAI-compatible chat completions dialect: this line uses that one
- * protocol for every model, K3.1 Pro included, which is what the official agent
- * configures for the managed provider (`type = "kimi"`). The Anthropic Messages
- * dialect remains reachable only when a live listing declares it for an id
- * (see `wireForCatalogEntry`), so the answer here is a constant rather than a
- * per-model table.
+ * Which wire dialect a model id is served over. Always the OpenAI-compatible chat completions dialect:
+ * this line uses that one protocol for every model, K3.1 Pro included, which is what the official
+ * agent configures for the managed provider (`type = "kimi"`).
  */
 export function wireForModel(_modelId: string): KimiCodeWire {
   return 'openai'
@@ -445,12 +343,8 @@ export function reasoningEffortsFor(modelId: string): string[] {
 }
 
 /**
- * Thinking level one model uses when the conversation does not pick one.
- *
- * A declared default that the resolved effort list no longer contains is
- * dropped rather than carried through: with `only` in force the list can lose
- * `none`, and a default naming a level the model can no longer be asked for
- * would fail on the first turn that relied on it.
+ * Thinking level one model uses when the conversation does not pick one. dropped rather than carried
+ * through: with `only` in force the list can lose would fail on the first turn that relied on it.
  */
 export function defaultReasoningEffortFor(modelId: string): KimiCodeReasoningEffort | undefined {
   const declared = kimiCodeModelDef(modelId)?.defaultReasoningEffort ?? undefined
@@ -512,21 +406,11 @@ function lowestAllowedThinkingEffort(
 }
 
 /**
- * Raise a disabled-thinking request to the lowest level the model can actually run.
- *
- * Asking a thinking-only model for `none` is refused by the service with
- * HTTP 400 ("K3.1 Pro does not support disabled thinking mode"), and the user's
- * real intent there is "don't spend my quota on thinking", not "fail the turn".
- * So the effort is lifted to the lowest valid non-`none` level (`low` for the
- * K3.1 pair) instead of jumping to `max`, consulting the live catalog entry
- * first when provided so newly published or updated models follow the server's
- * declaration. The lift is REPORTED through `coercedFrom` so a caller can tell
- * the user what happened instead of silently spending more than they asked for.
- *
- * A model that does not declare `only`, and any effort other than `none`, is
- * returned untouched. When a thinking-only row leaves no valid non-`none` level
- * the effort becomes `undefined`, which sends no level at all and leaves the
- * service on its own default — still never a disabled-thinking request.
+ * Raise a disabled-thinking request to the lowest level the model can actually run. Asking a
+ * thinking-only model for `none` is refused by the service with HTTP 400 ("K3.1 Pro does not support
+ * disabled thinking mode"), and the user's real intent there is "don't spend my quota on thinking",
+ * not "fail the turn". A model that does not declare `only`, and any effort other than `none`, is
+ * returned untouched.
  */
 export function coerceThinkingEffort(
   modelId: string,
@@ -556,24 +440,20 @@ export function inputModalitiesFor(modelId: string): Array<'text' | 'image' | 'v
 }
 
 /**
- * Room a request must leave below its context window.
- *
- * The service rejects a request whose prompt plus requested output exceeds the
- * model's window ("Your request exceeded model token limit: 262144"), so the
- * output cap is derived from the window rather than fixed. 4,096 tokens is the
- * headroom reserved for the prompt on a request that declares no size — the same
- * shape the official client's completion budgeting uses.
+ * Room a request must leave below its context window. The service rejects a request whose prompt plus
+ * requested output exceeds the model's window ("Your request exceeded model token limit: 262144"), so
+ * the output cap is derived from the window rather than fixed. 4,096 tokens is the headroom reserved
+ * for the prompt on a request that declares no size — the same shape the official client's completion
+ * budgeting uses.
  */
 export const CONTEXT_HEADROOM_TOKENS = 4_096
 
 /**
- * Output cap one request asks for when the caller omits one.
- *
- * The K3 family reasons by default and `reasoning_content` is billed as output,
- * so a fixed 32K cap silently truncates a long `max`-effort turn mid-thought and
- * returns a `length` finish — the official client instead caps output at the
- * model's context window (clamped to window − prompt). The declared floor is
- * kept as a minimum so a small window cannot starve the answer.
+ * Output cap one request asks for when the caller omits one. The K3 family reasons by default and
+ * `reasoning_content` is billed as output, so a fixed 32K cap silently truncates a long `max`-effort
+ * turn mid-thought and returns a `length` finish — the official client instead caps output at the
+ * model's context window (clamped to window − prompt). The declared floor is kept as a minimum so a
+ * small window cannot starve the answer.
  */
 export function maxOutputTokensFor(modelId: string, contextWindow?: number): number {
   const declared = kimiCodeModelDef(modelId)?.maxTokens ?? DEFAULT_MAX_TOKENS

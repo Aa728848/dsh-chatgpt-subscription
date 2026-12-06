@@ -47,12 +47,10 @@ function tmpFile(name: string): string {
   return path.join(os.tmpdir(), name + '-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.json')
 }
 
-/** A stored credential document, backed by memory. */
 function documentStore(): FileCredentialStore {
   return new FileCredentialStore(tmpFile('claude-doc'), new MemoryBackend() as never)
 }
 
-/** A managed credential for account n, with the scopes a subscription needs. */
 function managed(n: number, overrides: Partial<ClaudeCredentials> = {}): ClaudeCredentials {
   return {
     accessToken: 'at-' + n,
@@ -85,7 +83,6 @@ function adoptedCredentials(
   } as ClaudeCredentials
 }
 
-/** The same snapshot shape, read from a different Claude Code config home. */
 function withSourcePath(credentials: ClaudeCredentials, sourcePath: string): ClaudeCredentials {
   return { ...credentials, sourcePath } as ClaudeCredentials
 }
@@ -153,7 +150,6 @@ describe('ClaudeAccountPool — identity', () => {
     const again = await pool.addAccount(managed(1, { account: undefined }))
     expect(again.id).toBe(first.id)
     expect(await pool.listAccounts()).toHaveLength(1)
-    // The id is the document's id, not a seed digest.
     expect(again.id.startsWith('cl_')).toBe(true)
   })
 
@@ -192,7 +188,6 @@ describe('ClaudeAccountPool — identity', () => {
     const account = await pool.addAccount(managed(1))
     await pool.deleteAccount(account.id)
     expect(await store.listAccounts()).toEqual([])
-    // And the projection does not resurrect it.
     expect((await pool.read()).accounts).toEqual([])
   })
 })
@@ -217,7 +212,6 @@ describe('ClaudeAccountPool — an adopted snapshot is a snapshot', () => {
     // makes the assertion above about the ADOPTED rule rather than about expiry.
     expect(claudeNeedsRefresh(managed(9, { expiresAt: Date.now() - 60_000 }), Date.now())).toBe(true)
 
-    // 2. Routing refuses it with the hint that sends the user back to CLAUDE CODE.
     const summaries = await pool.listAccounts()
     expect(summaries[0]).toMatchObject({
       authStatus: 'expired',
@@ -225,10 +219,8 @@ describe('ClaudeAccountPool — an adopted snapshot is a snapshot', () => {
       adopted: true,
       removable: false,
     })
-    // AUTH, not RATE_LIMIT: nothing here is cooling down, so the honest answer
-    // is "this credential needs a new sign-in". The old expectation of
-    // RATE_LIMIT was the aggregate-error bug this change fixes — every
-    // all-accounts-unavailable reason reported itself as a rate limit.
+    // AUTH, not RATE_LIMIT: nothing here is cooling down, so the honest answer is
+    // "this credential needs a new sign-in"; a rate limit would mean a cooldown exists.
     await expect(pool.getEffectiveAccount()).rejects.toMatchObject({ code: 'AUTH', failure: { status: 401 } })
     expect(refresh).not.toHaveBeenCalled()
 
@@ -279,7 +271,6 @@ describe('ClaudeAccountPool — an adopted snapshot is a snapshot', () => {
       credentials: { accessToken: 'adopted-at-3' },
     })
 
-    // An EXPIRED one is the case that refuses, and it refuses with the hint.
     const dead = await pool.addAccount(adoptedCredentials(4, Date.now() - 1))
     expect((await pool.listAccounts()).find((entry) => entry.id === dead.id)).toMatchObject({
       authStatus: 'expired',
@@ -298,9 +289,8 @@ describe('ClaudeAccountPool — an adopted snapshot is a snapshot', () => {
     expect(claudeAuthRejectedReason(managed(4, { scopes: ['user:inference'] }))).toBeUndefined()
     await expect(pool.addAccount(scopeless)).rejects.toThrow(/not a subscription credential/)
 
-    // A stored credential that is scopeless but MANAGED (only reachable from a
-    // document written before the scope gate, or hand-edited) is still listed and
-    // refused with the reason, rather than silently vanishing from the card.
+    // A scopeless MANAGED credential (legacy or hand-edited) is still listed and refused with the reason,
+    // rather than silently vanishing from the card.
     await (pool as unknown as { write: (d: unknown) => Promise<void> }).write({
       version: 1,
       rotationStrategy: 'sequential',
@@ -317,9 +307,7 @@ describe('ClaudeAccountPool — an adopted snapshot is a snapshot', () => {
     const rows = await pool.listAccounts()
     expect(rows).toHaveLength(1)
     expect(rows[0]!.id).toBe('cl_' + 'a'.repeat(20))
-    // The reason is a rejected credential, and nothing is cooling down, so the
-    // refusal is AUTH. It used to say RATE_LIMIT, which sent the user looking
-    // for a rate limit this account never hit.
+    // The reason is a rejected credential and nothing is cooling down, so the refusal is AUTH.
     await expect(pool.getEffectiveAccount()).rejects.toMatchObject({ code: 'AUTH', failure: { status: 401 } })
     expect(await store.listAccounts()).toEqual([])
   })
@@ -371,7 +359,6 @@ describe('ClaudeAccountPool — an adopted snapshot is a snapshot', () => {
 
     await pool.removeImportedAccount(account.id)
     expect(await pool.listAccounts()).toEqual([])
-    // The managed action is refused on an adopted row, and vice versa.
     const managedAccount = await pool.addAccount(managed(6))
     await expect(pool.removeImportedAccount(managedAccount.id)).rejects.toThrow(/signed in through this plugin/)
   })
@@ -422,7 +409,6 @@ describe('ClaudeAccountPool — managed beats adopted', () => {
     await pool.updateAccountCredentials(merged.id, expiring)
     expect(claudeNeedsRefresh(expiring, Date.now())).toBe(true)
 
-    // ...and refresh actually runs, against the managed refresh token.
     await pool.getEffectiveAccount()
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(refresh.mock.calls[0]![0].refreshToken).toBe('rt-1')
@@ -515,7 +501,6 @@ describe('ClaudeAccountPool — managed beats adopted', () => {
     expect(merged.identityKeys).toContain('uuid:uuid-1')
     expect(await pool.listAccounts()).toHaveLength(1)
 
-    // Refreshable again, and the expiry check says so.
     const expiring = { ...managed(1), expiresAt: Date.now() + 1_000 }
     const updated = await pool.updateAccountCredentials(merged.id, expiring)
     expect(updated).toBeDefined()
@@ -550,7 +535,6 @@ describe('ClaudeAccountPool — the credential document seam', () => {
     expect(records.find((r) => r.internalId === first.internalId)?.credentials.accessToken).toBe('at-1')
     const updated = records.find((r) => r.internalId === second.internalId)!
     expect(updated.credentials.accessToken).toBe('rotated')
-    // The alias set is merged, not replaced.
     expect(updated.identityKeys).toContain('uuid:uuid-2')
 
     expect(await new ClaudeCredentialStoreAdapter(store, createInternalId()).read()).toBeNull()

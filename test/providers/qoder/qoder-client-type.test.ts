@@ -1,9 +1,3 @@
-/**
- * 协议族（cosy-clienttype）的回落判定。
- *
- * 钉的是：请求成功且拿到目录就用新族；**只有上游答了空目录**才用旧族再探一次；请求本身
- * 失败（离线/鉴权）不探测，直接交给随包兜底；判定结果在进程内记住且只探一次。
- */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { resolveQoderCatalog, type QoderCatalogEntry } from '../../../src/host/providers/qoder/client.ts'
 import { qoderActiveClientType, resetQoderClientType } from '../../../src/host/providers/qoder/client-type.ts'
@@ -12,7 +6,6 @@ import { COSY_CLIENT_TYPE, COSY_CLIENT_TYPE_LEGACY } from '../../../src/host/pro
 type ProbeResult = { ok: boolean; entries: QoderCatalogEntry[] }
 type Probe = (clientType: string) => Promise<ProbeResult>
 
-/** 记录每次探测用了哪一族的探针：`table` 给条数，缺省 0 条但成功。 */
 function probeOf(
   table: Record<string, number>,
   options: { fail?: boolean } = {},
@@ -22,7 +15,6 @@ function probeOf(
     calls.push(clientType)
     if (options.fail === true) return { ok: false, entries: [] }
     const count = table[clientType] ?? 0
-    // 判定只看条数，不读字段：形状用断言造假数据即可。
     const entries = Array.from({ length: count }, (_, index) => ({ id: clientType + '-' + index })) as unknown as QoderCatalogEntry[]
     return { ok: true, entries }
   }
@@ -47,7 +39,6 @@ describe('Qoder 协议族回落', () => {
     const entries = await resolveQoderCatalog(probe)
     expect(entries).toHaveLength(5)
     expect(calls).toEqual([COSY_CLIENT_TYPE, COSY_CLIENT_TYPE_LEGACY])
-    // 判定被记住：后续请求直接用旧族（对话请求的头也走同一个取值）。
     expect(qoderActiveClientType()).toBe(COSY_CLIENT_TYPE_LEGACY)
   })
 

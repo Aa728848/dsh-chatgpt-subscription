@@ -43,7 +43,7 @@ afterEach(() => {
 
 describe('membershipLevelName', () => {
   it('maps every documented level code to its marketing name', () => {
-    // \`/usages\` dropped \`user_level_name\`, so the code is often all there is;
+    // \`/usages\` dropped \`user_level_name\`, so the code is often all there is.
     // without this the card would render a raw enum.
     expect(membershipLevelName('LEVEL_STANDARD')).toBe('Moderato')
     expect(membershipLevelName('LEVEL_MODERATO')).toBe('Moderato')

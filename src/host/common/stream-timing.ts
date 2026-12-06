@@ -1,25 +1,19 @@
 /**
- * Optional stream timing record for diagnosing a slow first token.
- *
- * The three waits are kept separate on purpose: credential/body preparation,
- * response headers (network + upstream prefill), and the gap from headers to the
- * first content chunk (queue heartbeat / silent prefill). A single total hides
- * which of them is responsible.
+ * Keep the three waits separate: preparation, response headers, and headers to
+ * first content. A single total hides which one is slow.
  */
 export type StreamTimingOutcome = 'completed' | 'error' | 'aborted'
 
 export interface StreamTimingRecord {
   provider: string
   model: string
-  /** Which network attempt this record describes; qoder may retry before content. */
   attempt?: number
-  /** Stream start → immediately before the fetch call. */
+  /** Stream start to immediately before fetch. */
   preFetchMs: number
-  /** Fetch start → response headers. Null when no response arrived. */
+  /** Fetch start to response headers; null when no response arrived. */
   headersMs: number | null
-  /** Response headers → first content chunk. Null when the stream produced none. */
+  /** Headers to first content chunk; null when none arrived. */
   firstContentMs: number | null
-  /** Stream start → the record was written. */
   totalMs: number
   outcome: StreamTimingOutcome
 }

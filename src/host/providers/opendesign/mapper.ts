@@ -1,15 +1,3 @@
-/**
- * OpenDesign wire mapping: the harness conversation in, an OpenAI-compatible
- * `chat/completions` body out; decoded SSE frames in, harness stream chunks out.
- *
- * The request order rules matter more than they look: an assistant message
- * carrying `tool_calls` must be followed immediately by one `tool` message per
- * call id, or a validating gateway rejects the whole request with "insufficient
- * tool messages following tool_calls message". Everything that would otherwise
- * land inside that run is held back until the group closes.
- *
- * @module dsh-chatgpt-subscription/opendesign-mapper
- */
 import {
   EMPTY_RESPONSE_CODE,
   ToolCallId,
@@ -39,16 +27,6 @@ const openDesignReasoningDialect = new ReasoningKeyDialect()
 /** The sentence a no-content finish carries, shared with the sibling lines. */
 export const NO_ANSWER_PHRASE = 'ended the turn without an answer or a tool call'
 
-/**
- * The one wording the shared detector does not know.
- *
- * `common/context-overflow.ts` reads the provider wording every other line of
- * this plugin reads, but it does not know this line's older phrase. Dropping it
- * would turn a refusal that used to recover into a plain 400, so the exact
- * wording is kept beside the shared judgement — and ONLY that wording: the
- * other phrases the old private regex carried are either already in the shared
- * vocabulary or were the over-broad guesses this change removed.
- */
 const LEGACY_TOO_MANY_TOKENS = /too many tokens/i
 
 /** One OpenAI wire message. */
@@ -80,10 +58,8 @@ export interface OpenDesignWireBody {
   thinking?: { type: 'disabled' }
 }
 
-/** Lead-in text for the user message that carries images recovered from tool results. */
 const TOOL_RESULT_IMAGE_TEXT = 'Attached image(s) from tool result:'
 
-/** Join a message's text blocks. */
 function flattenText(blocks: readonly CompatContentBlock[] | undefined): string {
   return (blocks ?? []).filter((block) => block.type === 'text').map((block) => block.text).join('')
 }
@@ -100,13 +76,10 @@ function replayableReasoning(message: Message, content: readonly CompatContentBl
   return content.filter((block) => block.type === 'reasoning').map((block) => block.text).join('')
 }
 
-/**
- * Convert one assistant message, keeping tool calls and same-model reasoning.
- *
- * The gateway streams reasoning as `reasoning`, but DeepSeek replays it only
- * when the same text arrives as `reasoning_content` (upstream #9618). Echoing
- * the observed field therefore loses the plan after every tool call.
- */
+/** Convert one assistant message, keeping tool calls and same-model reasoning. The gateway
+ * streams reasoning as `reasoning`, but DeepSeek replays it only when the same text arrives as
+ * `reasoning_content`. Echoing the observed field therefore loses the plan
+ * after every tool call. */
 function serializeAssistant(message: Message, reasoningField: string, model: string | undefined): OpenDesignWireMessage {
   const content = message.content ?? []
   const text = flattenText(content)
@@ -132,7 +105,6 @@ function imagePart(block: unknown, images: ResolvedRequestImages): Record<string
   return { type: 'image_url', image_url: { url: `data:${inline.mediaType};base64,${inline.data}` } }
 }
 
-/** Recursively collect image parts from blocks, including nested tool results. */
 function collectImageParts(blocks: unknown, images: ResolvedRequestImages, target: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
   if (!Array.isArray(blocks)) return target
   for (const block of blocks) {
@@ -143,7 +115,6 @@ function collectImageParts(blocks: unknown, images: ResolvedRequestImages, targe
   return target
 }
 
-/** Names of the tools one developer message adds at its own history position. */
 function toolAdditionNames(message: Message): string[] {
   const names: string[] = []
   for (const block of message.content as unknown as readonly Record<string, unknown>[]) {
@@ -155,7 +126,6 @@ function toolAdditionNames(message: Message): string[] {
   return names
 }
 
-/** Names of the tools one developer message revokes at its own history position. */
 function toolRemovalNames(message: Message): string[] {
   const names: string[] = []
   for (const block of message.content as unknown as readonly Record<string, unknown>[]) {
@@ -167,15 +137,11 @@ function toolRemovalNames(message: Message): string[] {
   return names
 }
 
-/**
- * The model-facing note that announces tools a conversation just gained.
- *
- * This route declares `toolUpdate: 'in-history'`, so the harness states an
- * addition as a block at its own history position instead of rewriting the whole
- * request's tool list. OpenAI has no message-level tool declaration, so the
- * change travels as this sentence: it costs one short system turn and leaves the
- * top-level `tools` array — and therefore the prefix cache — intact.
- */
+/** The model-facing note that announces tools a conversation just gained. This route declares
+ * `toolUpdate: 'in-history'`, so the harness states an addition as a block at its own history
+ * position instead of rewriting the whole request's tool list. OpenAI has no message-level
+ * tool declaration, so the change travels as this sentence: it costs one short system turn and
+ * leaves the top-level `tools` array — and therefore the prefix cache — intact. */
 function additionNotice(names: readonly string[]): string {
   const list = names.map((name) => '"' + name + '"').join(', ')
   return names.length === 1
@@ -184,11 +150,9 @@ function additionNotice(names: readonly string[]): string {
 }
 
 /**
- * The model-facing note that revokes one or more tools.
- *
- * Imperative and unambiguous on purpose: the tool is still in the declaration
- * list, so this sentence is the only thing between the model and a call that
- * would fail.
+ * The model-facing note that revokes one or more tools. Imperative and unambiguous on purpose:
+ * the tool is still in the declaration list, so this sentence is the only thing between the
+ * model and a call that would fail.
  */
 function removalNotice(names: readonly string[]): string {
   const list = names.map((name) => '"' + name + '"').join(', ')
@@ -197,27 +161,10 @@ function removalNotice(names: readonly string[]): string {
     : '[' + list + ' are no longer available. Do not call them again: any call will fail.]'
 }
 
-/**
- * Convert the harness conversation to wire messages.
- *
- * Tool results become standalone `role: 'tool'` messages. A user message
- * carrying an image switches to the OpenAI content-part array; a text-only one
- * keeps the plain-string form. An image nested in a tool result has no OpenAI
- * `tool` wire spelling, so it rides a following user message instead — the same
- * shape the shipped adapters use. Deferring that message until the next non-tool
- * message keeps a parallel group's answers contiguous.
- *
- * `developer` becomes `system`: the newer OpenAI spelling is not accepted by
- * every OpenAI-compatible gateway, while `system` is. A tool addition or
- * removal carried by such a message is replayed as its own system sentence —
- * the `in-history` shape this route declares — and ordinary text is kept
- * beside it. A message that contributes neither is dropped rather than sent as
- * an empty system turn.
- *
- * A user message that carries no text and no image contributes nothing to a
- * chat request, so it is dropped too; a pure tool-result message never took that
- * path, because its answers travel as `tool` messages.
- */
+/** Convert the harness conversation to wire messages. A user message carrying an image switches
+ * to the OpenAI content-part array; a text-only one keeps the plain-string form. An image
+ * nested in a tool result has no OpenAI `tool` wire spelling, so it rides a following user
+ * message instead — the same shape the shipped adapters use. */
 export function serializeMessages(
   messages: readonly Message[],
   images: ResolvedRequestImages,
@@ -226,7 +173,6 @@ export function serializeMessages(
 ): OpenDesignWireMessage[] {
   const wire: OpenDesignWireMessage[] = []
   let pendingToolImages: Array<Record<string, unknown>> = []
-  /** Call ids of the most recent assistant tool_calls still awaiting an answer. */
   let awaiting: string[] = []
   /** Messages held back so they cannot split the group; emitted in order. */
   let deferred: OpenDesignWireMessage[] = []
@@ -283,8 +229,7 @@ export function serializeMessages(
     }
     if (message.role === 'assistant') {
       flushToolImages()
-      // A turn boundary. Anything still held belongs before the new turn, and an
-      // unanswered group from the previous turn can no longer be answered.
+      // A turn boundary.
       flushDeferred()
       wire.push(serializeAssistant(message, reasoningField, model))
       awaiting = (message.content ?? []).filter((block) => block.type === 'tool-call').map((block) => block.id)
@@ -315,34 +260,20 @@ export function serializeMessages(
   return wire
 }
 
-/**
- * Whether one model id is a DeepSeek model.
- *
- * The vendor prefix is stripped before the compare, so the bare wire id this
- * line ships (`deepseek-v4.1-flash`) and a vendor-qualified spelling
- * (`deepseek/deepseek-v4-pro`, as a sibling registry writes it) both match,
- * while an id that merely mentions the word — a gateway alias such as
- * `my-deepseek-proxy` — does not. Only DeepSeek's own chat endpoint documents
- * the `thinking` field, which is why the translation below is scoped to it
- * rather than applied to every model that offers a `none` level.
- */
+/** Whether one model id is a DeepSeek model. The vendor prefix is stripped before the compare,
+ * so the bare wire id this line ships (`deepseek-v4.1-flash`) and a vendor-qualified spelling
+ * (`deepseek/deepseek-v4-pro`, as a sibling registry writes it) both match, while an id that
+ * merely mentions the word — a gateway alias such as `my-deepseek-proxy` — does not. */
 export function isDeepSeekModel(model: string): boolean {
   const id = String(model ?? '').trim().toLowerCase()
   const bare = id.slice(Math.max(id.lastIndexOf('/'), id.lastIndexOf(':')) + 1)
   return bare.startsWith('deepseek')
 }
 
-/**
- * Whether one model id names a family that refuses the legacy output-budget
- * field.
- *
- * Transcribed from the official OpenDesign baseline (nexu-io/open-design,
- * `apps/daemon/src/integrations/openai-chat-token-params.ts`): only the newer
- * chat-completions families reject `max_tokens`. The generic OpenAI-compatible
- * path stays on the legacy field by default, so the id is matched at its START
- * — `gpt-5`, `gpt-5.6-luna` and `o3-mini` take `max_completion_tokens`, while
- * `gpt-6-luna`, `openai/gpt-5` and `o2` keep `max_tokens`.
- */
+/** Whether one model id names a family that refuses the legacy output-budget field. Transcribed
+ * from the official OpenDesign baseline (nexu-io/open-design,
+ * `apps/daemon/src/integrations/openai-chat-token-params.ts`): only the newer chat-completions
+ * families reject `max_tokens`. */
 export function usesMaxCompletionTokens(model: string): boolean {
   const normalized = model.trim().toLowerCase()
   return /^gpt-5(?:[.-]|$)/.test(normalized)
@@ -351,14 +282,10 @@ export function usesMaxCompletionTokens(model: string): boolean {
     || /^o4(?:[.-]|$)/.test(normalized)
 }
 
-/**
- * Whether one gateway refusal is the official "use max_completion_tokens"
- * wording.
- *
- * Transcribed from the official OpenDesign baseline: the refusal names the
- * field it rejects AND the field it wants. That wording is the only one a
- * request may be replayed for — any other 400 is the caller's mistake.
- */
+/** Whether one gateway refusal is the official "use max_completion_tokens" wording. Transcribed
+ * from the official OpenDesign baseline: the refusal names the field it rejects AND the field
+ * it wants. That wording is the only one a request may be replayed for — any other 400 is the
+ * caller's mistake. */
 export function isUnsupportedMaxTokensError(detail: string): boolean {
   const normalized = detail.toLowerCase()
   return normalized.includes('unsupported parameter')
@@ -366,13 +293,10 @@ export function isUnsupportedMaxTokensError(detail: string): boolean {
     && normalized.includes('max_completion_tokens')
 }
 
-/**
- * The same request with its output budget moved to the newer field.
- *
- * This is the ONE downgrade a request may make: the gateway refused the
- * legacy field by name, so the budget travels in the field it asked for
- * instead. A body that never carried the legacy field is returned unchanged.
- */
+/** The same request with its output budget moved to the newer field. This is the ONE downgrade
+ * a request may make: the gateway refused the legacy field by name, so the budget travels in
+ * the field it asked for instead. A body that never carried the legacy field is returned
+ * unchanged. */
 export function withCompletionTokens(body: OpenDesignWireBody): OpenDesignWireBody {
   if (body.max_tokens === undefined) return body
   const { max_tokens: maxTokens, ...rest } = body
@@ -391,9 +315,6 @@ function openDesignToolParameters(parameters: Record<string, unknown>): Record<s
 
 /**
  * Build the wire request for one harness call.
- * @param options - the harness request (model, system, history, tools, sampling).
- * @param connection - resolved connection facts (default output budget).
- * @param images - attachmentId → prepared request version.
  */
 export function buildOpenDesignBody(
   options: GenerateOptions,
@@ -403,7 +324,7 @@ export function buildOpenDesignBody(
   const messages: OpenDesignWireMessage[] = []
   if (options.system !== undefined && options.system !== '') messages.push({ role: 'system', content: options.system })
   // DeepSeek's documented replay field is `reasoning_content`, even though
-  // this gateway streams the text as `reasoning` (#9618). Other model families
+  // this gateway streams the text as `reasoning`. Other model families
   // keep the dialect they actually were observed speaking.
   const reasoningField = isDeepSeekModel(options.model) ? 'reasoning_content' : openDesignReasoningDialect.outboundKey()
   messages.push(...serializeMessages(options.messages, images, reasoningField, options.model))
@@ -442,7 +363,6 @@ export function buildOpenDesignBody(
   }
 }
 
-/** Map an OpenAI `finish_reason` to the harness finish reason. */
 export function mapFinishReason(reason: string): StreamChunk & { type: 'finish' } {
   switch (reason) {
     case 'stop':
@@ -460,10 +380,9 @@ export function mapFinishReason(reason: string): StreamChunk & { type: 'finish' 
 }
 
 /**
- * Map OpenAI usage fields to disjoint harness counts.
- *
- * `prompt_tokens` includes cache hits per the OpenAI convention, and the harness
- * counts are disjoint, so cached tokens are subtracted out of `inputTokens`.
+ * Map OpenAI usage fields to disjoint harness counts. `prompt_tokens` includes cache hits per
+ * the OpenAI convention, and the harness counts are disjoint, so cached tokens are subtracted
+ * out of `inputTokens`.
  */
 export function mapUsage(usage: Record<string, unknown> | null | undefined): TokenUsage {
   const promptDetails = isRecord(usage?.prompt_tokens_details) ? usage.prompt_tokens_details : undefined
@@ -490,10 +409,9 @@ function acceptIdentity(current: string | undefined, incoming: unknown): string 
 }
 
 /**
- * Read one delta's reasoning text, tolerating both wire spellings.
- *
- * Prefers the string field, and falls back to joining the `reasoning_details`
- * parts, which is where a gateway that omits the flat field puts the same text.
+ * Read one delta's reasoning text, tolerating both wire spellings. Prefers the string field,
+ * and falls back to joining the `reasoning_details` parts, which is where a gateway that omits
+ * the flat field puts the same text.
  */
 export function reasoningOf(delta: Record<string, unknown>): string | undefined {
   openDesignReasoningDialect.observe(delta)
@@ -524,18 +442,11 @@ export function isErrorPayload(payload: unknown): payload is { error: unknown } 
   return isRecord(payload) && payload.error !== undefined && payload.choices === undefined
 }
 
-/**
- * Wording the gateway uses when the membership tier does not include a MODEL.
- *
- * This is the one refusal a healthy key earns. `tier_request_kind_not_entitled`
- * ("membership tier \"go\" is not entitled to use this model for
- * chat_completions") and `tier_model_not_entitled` ("Go/Plus 用户不允许访问最贵的
- * 模型") are verdicts about the PLAN and the MODEL, and the very same key keeps
- * serving every model that tier does include. Filed as a rejected credential,
- * one attempt at a model the plan withholds parks an account that was never
- * broken, and the card then says "replace it from the account card" — which is
- * the one action that cannot help.
- */
+/** Wording the gateway uses when the membership tier does not include a MODEL. This is the one
+ * refusal a healthy key earns. `tier_request_kind_not_entitled` ("membership tier \"go\" is
+ * not entitled to use this model for chat_completions") and `tier_model_not_entitled`
+ * ("Go/Plus 用户不允许访问最贵的 模型") are verdicts about the PLAN and the MODEL, and the very same key
+ * keeps serving every model that tier does include. */
 const MODEL_ENTITLEMENT_DENIAL =
   /tier_[a-z_]*not_entitled|not\s+entitled\s+to\s+use\s+this\s+model|membership\s+tier|upgrade_required|plan\s+does\s+not\s+include/i
 
@@ -545,31 +456,20 @@ export function isModelEntitlementDenial(message: string, status?: number): bool
   return MODEL_ENTITLEMENT_DENIAL.test(String(message ?? ''))
 }
 
-/**
- * Whether one refusal is about the credential at all.
- *
- * A 401 is unambiguous: the gateway did not accept the key. A 403 is not. The
- * gateway also uses it for "this plan does not include this model", and that is
- * exactly how OpenDesign answers an entitlement denial, so the status alone
- * cannot decide. Every 403 used to read as a rejected key, which stood healthy
- * accounts down over a refusal that only ever concerned one model; the payload
- * now has to name the credential. `command-code` reached the same verdict for
- * the same reason (see `isCommandCodeModelAccessDenied`).
- */
+/** Whether one refusal is about the credential at all. A 401 is unambiguous: the gateway did
+ * not accept the key. A 403 is not. The gateway also uses it for "this plan does not include
+ * this model", and that is exactly how OpenDesign answers an entitlement denial, so the status
+ * alone cannot decide. */
 export function isAuthenticationError(message: string, status?: number): boolean {
   if (status === 401) return true
   return /missing_api_key|invalid_api_key|unauthenticated|unauthorized|invalid\s*(?:api\s*key|token)|api key not found|(?:revoked|expired)_key|key\s+(?:was\s+)?(?:revoked|expired)|token\s+expired/i.test(message)
 }
 
-/**
- * Map a gateway error payload to a stable harness code.
- *
- * OpenDesign meters in dollar-denominated credits, so the exhausted state reads
- * as an insufficient-balance/credits refusal, not a window name: 402, or the
- * gateway's own wording about credits/balance running out, is QUOTA. Anything
- * merely mentioning a plan or a limit is NOT — a temporary billing-lookup
- * failure must not stand an account down.
- */
+/** Map a gateway error payload to a stable harness code. OpenDesign meters in
+ * dollar-denominated credits, so the exhausted state reads as an insufficient-balance/credits
+ * refusal, not a window name: 402, or the gateway's own wording about credits/balance running
+ * out, is QUOTA. Anything merely mentioning a plan or a limit is NOT — a temporary
+ * billing-lookup failure must not stand an account down. */
 export function streamErrorCode(message: string, status?: number): string {
   const detail = String(message ?? '')
   const spent = /(?:insufficient|out of|exhaust\w*|deplet\w*|spent|used up|run out)[\s\S]{0,60}?(?:credit|balance|quota)|(?:credit|balance|quota)[\s\S]{0,60}?(?:insufficient|exhaust\w*|deplet\w*|spent|used up|run(?:ning)? out)/i.test(detail)
@@ -592,19 +492,11 @@ export function streamErrorCode(message: string, status?: number): string {
   return 'UPSTREAM'
 }
 
-/**
- * Parse an SSE body into decoded JSON frames.
- *
- * The parser's contract is the sibling line's and stays unsoftened: a body that
- * ends without `[DONE]` is reported by THROWING `STREAM_CLOSED` after its last
- * frame. An SSE parser cannot tell a gateway that closes politely after the
- * terminal frame from a truncated response, because it never interprets
- * `finish_reason` — so it must not decide that question for its callers either.
- * That verdict belongs to {@link translate}, which has the frames, and absorbs
- * this one code from its input.
- * @param body - a web ReadableStream of UTF-8 bytes.
- * @returns every `data:` payload up to `[DONE]`, then throws `STREAM_CLOSED`.
- */
+/** Parse an SSE body into decoded JSON frames. The parser's contract is the sibling line's and
+ * stays unsoftened: a body that ends without `[DONE]` is reported by THROWING `STREAM_CLOSED`
+ * after its last frame. An SSE parser cannot tell a gateway that closes politely after the
+ * terminal frame from a truncated response, because it never interprets `finish_reason` — so
+ * it must not decide that question for its callers either. */
 export async function* parseServerSentEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<unknown | '[DONE]'> {
   const decoder = new TextDecoder()
   let buffer = ''
@@ -650,29 +542,18 @@ export async function* parseServerSentEvents(body: ReadableStream<Uint8Array>): 
   throw new LlmError('stream ended without [DONE]', 'STREAM_CLOSED')
 }
 
-/**
- * Whether one failure is the SSE parser's own "the body ended without [DONE]".
- *
- * Structural rather than `instanceof`: what has to match is the CODE the parser
- * assigns, and a second copy of this module (or a harness generation that ships
- * its own LlmError class) would fail an identity test on a value that is
- * otherwise exactly the signal this decision is about.
- */
+/** Whether one failure is the SSE parser's own "the body ended without [DONE]". Structural
+ * rather than `instanceof`: what has to match is the CODE the parser assigns, and a second
+ * copy of this module (or a harness generation that ships its own LlmError class) would fail
+ * an identity test on a value that is otherwise exactly the signal this decision is about. */
 function isMissingSentinel(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'STREAM_CLOSED'
 }
 
 /**
- * End the payload iteration instead of throwing when a body stops without the
- * sentinel.
- *
- * The parser can only report "no [DONE] arrived" by throwing, and that is NOT a
- * failure on its own: the gateway sometimes closes the response right after the
- * terminal frame. Whether the response actually completed is decided by the
- * frames that were seen, which is knowledge this generator does not have — so it
- * only removes the transport signal and leaves the verdict to {@link translate}.
- * Every other failure passes through untouched, including the error frames a 200
- * body can carry.
+ * End the payload iteration instead of throwing when a body stops without the sentinel. The
+ * parser can only report "no [DONE] arrived" by throwing, and that is NOT a failure on its
+ * own: the gateway sometimes closes the response right after the terminal frame.
  */
 async function* tolerateMissingSentinel(
   payloads: AsyncIterable<unknown | '[DONE]'>,
@@ -684,7 +565,6 @@ async function* tolerateMissingSentinel(
   }
 }
 
-/** Assemble the terminal content block for one open block. */
 function closeBlock(block: { kind: 'text' | 'reasoning' | 'tool-call'; text: string; callId?: string; name?: string }): ContentBlock {
   switch (block.kind) {
     case 'text':
@@ -696,26 +576,10 @@ function closeBlock(block: { kind: 'text' | 'reasoning' | 'tool-call'; text: str
   }
 }
 
-/**
- * Translate decoded SSE payloads into harness stream chunks.
- *
- * Deltas stream through as they arrive; block ends, usage and the finish reason
- * are all deferred to the end of the answer, so no chunk ever follows `finish`.
- * A completion with no content at all becomes an `EMPTY_RESPONSE` error finish
- * rather than a silent empty message.
- *
- * The end of the answer is either the `[DONE]` sentinel or the end of the body
- * AFTER a terminal `finish_reason` arrived. Some gateways close the socket
- * instead of writing the sentinel, and failing such an answer threw away content
- * the caller had already received.
- *
- * The parser still raises `STREAM_CLOSED` for a body with no sentinel — that is
- * its contract and it is not widened here. The signal is absorbed where the
- * frames are available instead (see {@link tolerateMissingSentinel}), and only
- * then does the finish reason decide: a body that stated one closes like any
- * other, and a body that never stated one is truncation and still fails with
- * `STREAM_CLOSED`. No other input failure is absorbed.
- */
+/** Translate decoded SSE payloads into harness stream chunks. Deltas stream through as they
+ * arrive; block ends, usage and the finish reason are all deferred to the end of the answer,
+ * so no chunk ever follows `finish`. A completion with no content at all becomes an
+ * `EMPTY_RESPONSE` error finish rather than a silent empty message. */
 export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>, model?: string): AsyncGenerator<StreamChunk> {
   let nextIndex = 0
   type OpenText = { index: number; kind: 'text'; text: string }
@@ -801,13 +665,10 @@ export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>, mo
         if (!isRecord(call)) continue
         const index = Number(call.index ?? 0)
         let block = toolBlocks.get(index)
-        // A gateway that omits `index` (or repeats `0`) while streaming a second
-        // parallel call would otherwise fold two calls into one block: the later
-        // id and name would overwrite the earlier ones and both argument
-        // fragments would concatenate into `{...}{...}`, which is not JSON. A
-        // different non-empty id behind an already settled id IS a new call, so
-        // it opens its own block here; the superseded block stays in `order` and
-        // still receives its own block-end in the terminal chunks.
+        // A gateway that omits `index` (or repeats `0`) while streaming a second parallel call
+        // would otherwise fold two calls into one block: the later id and name would overwrite the
+        // earlier ones and both argument fragments would concatenate into `{...}{...}`, which is
+        // not JSON.
         if (
           block !== undefined &&
           typeof call.id === 'string' &&

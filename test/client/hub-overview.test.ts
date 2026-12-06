@@ -70,7 +70,7 @@ describe('hub overview route', () => {
     expect(ollama.enabledModelCount).toBe(3)
     expect(ollama.totalModelCount).toBe(8)
     expect(ollama.error).toBeUndefined()
-    // The overview carries no credentials: only the summary fields exist.
+    // The overview carries no credentials: only summary fields exist.
     expect(Object.keys(ollama).sort()).toEqual([
       'accountCount', 'authenticated', 'canToggle', 'enabled', 'enabledModelCount', 'id', 'providerId', 'totalModelCount',
     ])
@@ -100,8 +100,7 @@ describe('hub overview route', () => {
   })
 
   it('keeps a switchless line reported as enabled when its own store cannot be read', async () => {
-    // `enabled` is false only where a switch exists to be off: a line without one
-    // is always servable, and the failure is what `error` is for.
+    // `enabled` is false only where a switch exists to turn off; a line without one is always servable, and failures use `error`.
     const { origin } = mount([source('ollama', { canToggle: false }, async () => { throw new Error('unreadable') })])
     const body = await (await fetch(`${await origin}${HUB_OVERVIEW_PATH}`)).json() as { value: HubOverviewDto }
     expect(body.value.providers[0]).toMatchObject({ id: 'ollama', canToggle: false, enabled: true, error: true })
@@ -129,7 +128,7 @@ describe('hub overview route', () => {
     const response = await fetch(`${await origin}${HUB_OVERVIEW_PATH}`)
     expect(response.status).toBe(200)
     expect(slowStarted).toBe(2)
-    // Two 60ms reads in parallel land well under their serialized 120ms.
+    // Two 60 ms reads run in parallel, well under their serialized 120 ms.
     expect(Date.now() - started).toBeLessThan(120)
   })
 

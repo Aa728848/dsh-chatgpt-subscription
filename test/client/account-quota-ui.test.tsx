@@ -32,13 +32,12 @@ describe('account quota formatting', () => {
     const now = Date.parse('2030-06-15T00:00:00Z')
     const relative = (value: number, unit: Intl.RelativeTimeFormatUnit): string =>
       new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(value, unit)
-    // Minutes in the last stretch, hours for a short window, days for a long one
-    // — the same reading the page block gives, never an absolute date.
+    // Minutes in the last stretch, hours for a short window, days for a long one; never an absolute date.
     expect(formatQuotaReset(now + 12 * 60_000, now)).toBe(relative(12, 'minute'))
     expect(formatQuotaReset(now + 90 * 60_000, now)).toBe(relative(2, 'hour'))
     expect(formatQuotaReset(now + 72 * 3_600_000, now)).toBe(relative(3, 'day'))
     expect(formatQuotaReset(now + 7 * 86_400_000, now)).toBe(relative(7, 'day'))
-    // A window that already reopened, or that never stated one, shows a dash.
+    // A window that already reopened, or never stated one, shows a dash.
     expect(formatQuotaReset(now - 1000, now)).toBe('—')
     expect(formatQuotaReset(null, now)).toBe('—')
   })
@@ -89,7 +88,7 @@ describe('AccountQuota', () => {
     expect(bar.getAttribute('aria-valuenow')).toBe('42')
     expect(bar.getAttribute('aria-label')).toContain(accountPoolZh.quotaUsed)
     expect((bar.querySelector('.dsha-account-quota-fill') as HTMLElement).style.width).toBe('42%')
-    // The warning thresholds match the page-level bars: 100% is the danger level.
+    // Warning thresholds match the page-level bars: 100% is the danger level.
     expect(rows[1]!.getAttribute('data-level')).toBe('danger')
     expect(rows[0]!.getAttribute('data-level')).toBe('normal')
   })

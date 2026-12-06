@@ -1,8 +1,6 @@
-/**
- * adopt：只读导入本机已登录的 qodercli 客户端登录态。
- */
 
-// 绝不要把这一行放宽成 fs 命名空间对象：「按名导入」正是「永不写入」可被一眼看出的形式。
+/** 只读导入本机客户端登录态；仅在用户显式 opt in 后调用，永不写入。 */
+
 import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,14 +18,8 @@ import { decryptQoderAdoptPayload } from './cosy.ts'
 import { fetchQoderUserInfo, type QoderRequestOptions } from './client.ts'
 import { qoderExpiresAtFrom, QODER_CLI_CREDENTIAL_SOURCE, type QoderCredentials } from './token-store.ts'
 
-// ---------------------------------------------------------------------------
-// 路径
-// ---------------------------------------------------------------------------
-
-/** 显式指定 qodercli 凭据文件路径的环境变量（测试与嵌入式宿主的口子；非官方变量）。 */
 export const QODER_AUTH_PATH_ENV = 'QODER_CLI_AUTH_PATH'
 
-/** 显式指定 qodercli machine_id 路径的环境变量（同上）。 */
 export const QODER_MACHINE_ID_PATH_ENV = 'QODER_CLI_MACHINE_ID_PATH'
 
 /** qodercli 的家目录（HOME / USERPROFILE 再退到 os.homedir()，与兄弟线路同一口径）。 */
@@ -43,7 +35,6 @@ export function qoderCliAuthPath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(qoderCliHomeDir(env), QODER_CONFIG_DIR, '.auth', QODER_AUTH_FILE)
 }
 
-/** qodercli 的 machine_id 文件路径。 */
 export function qoderCliMachineIdFilePath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = (env[QODER_MACHINE_ID_PATH_ENV] ?? '').trim()
   if (explicit !== '') return explicit
@@ -58,19 +49,10 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value !== 'string' ? undefined : value.trim() === '' ? undefined : value.trim()
 }
 
-// ---------------------------------------------------------------------------
-// 解密后的 UserInfo → 凭据
-// ---------------------------------------------------------------------------
-
-/** adopt 成功时带走的凭据：凭据 + 它是从哪个文件捡来的。 */
 export interface QoderAdoptedCredential {
-  /** 池里的判别式，恒为 true。 */
   readonly adopted: true
-  /** 来源标识，供卡片与池记录。 */
   readonly source: typeof QODER_CLI_CREDENTIAL_SOURCE
-  /** 读到的确切路径，卡片可以把它显示给用户。 */
   readonly sourcePath: string
-  /** 本线路的凭据形态。 */
   readonly credentials: QoderCredentials
 }
 
@@ -101,7 +83,7 @@ export type QoderAdoptParse =
   | { readonly ok: false; readonly reason: QoderAdoptReason }
 
 /**
- * 从 UserInfo 里读出的凭据材料（区域还没定：格式里没有这个字段，见规则 4）。
+ * 从 UserInfo 里读出的凭据材料（区域还没定：格式里没有这个字段，由 userinfo 探测决定）。
  */
 export interface QoderAdoptMaterial {
   accessToken: string
@@ -119,14 +101,6 @@ export interface QoderAdoptMaterial {
  * 把一份已解密的 UserInfo JSON 解析成凭据材料。
  *
  * 纯函数、导出：格式规则可以脱离文件系统与网络被测试。
- *
- * 字段逐字按 qodercli2api 的 fixture 与 pi-provider 的 UserInfo 形状读取，全部按
- * 「可能缺失」处理（计划 §9 风险 5：这份载荷没有逐字 schema）：
- *
- * - \`access_token\`（fixture 明文里有）优先，\`security_oauth_token\` 兜底
- *   （docs/oauth.md §6：OpenAPI 鉴权用 \`security_oauth_token ?? access_token\`）；
- * - \`refresh_token\`、\`uid\`、\`name\`、\`email\`、\`organization_id\`、
- *   \`organization_tags\`、\`data_policy_agreed\`、\`expire_time\` 都可能没有。
  */
 export function parseQoderAdoptedUserInfo(value: unknown): QoderAdoptParse {
   if (!isRecord(value)) return { ok: false, reason: 'invalid-credentials' }
@@ -151,11 +125,6 @@ export function parseQoderAdoptedUserInfo(value: unknown): QoderAdoptParse {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 读取
-// ---------------------------------------------------------------------------
-
-/** 一个路径上是否存在普通文件（stat，不是 lstat：符号链接是合法布局）。 */
 async function existsAsFile(candidate: string): Promise<boolean> {
   try {
     return (await stat(candidate)).isFile()
@@ -175,29 +144,21 @@ export async function qoderAdoptPresence(env: NodeJS.ProcessEnv = process.env): 
 
 /** 一次 adopt 的结论：给卡片的切片 + （成功时）真正要落盘的凭据。 */
 export interface QoderAdoptOutcome {
-  /** 卡片渲染用；不含任何凭据。 */
   readonly result: QoderAdoptResultDto
-  /** 成功时才有：带来源标记的凭据，交给号池或凭据存储落盘。 */
   readonly adopted?: QoderAdoptedCredential
-  /** 实际读到的文件（设置卡片要把它显示出来）。 */
   readonly sourcePath?: string
 }
 
 export interface QoderAdoptOptions {
   /** 环境变量读取处；缺省 process.env，且**调用时**读取。 */
   env?: NodeJS.ProcessEnv
-  /** 区域探测的请求缝（测试注入 mock fetch）。 */
   fetchFn?: typeof fetch
 }
 
 /**
  * 只读导入本机 qodercli 登录态。
  *
- * **只在用户显式 opt in 之后调用**（见模块头规则 2）。永不抛出、永不拒绝。
- *
- * 区域探测（规则 4）：拿解密后的 token 依次对 global、cn 的 userinfo 发只读 GET，
- * 第一个认账的区域获胜；两区都不认 → \`region-unresolved\`。探测只认「请求成功」，
- * 任何网络/鉴权失败都记为不认账——探测的目的是定位，不是诊断。
+ * **只在用户显式 opt in 之后调用**。永不抛出、永不拒绝。
  */
 export async function adoptQoderSignIn(
   options: QoderAdoptOptions = {},
@@ -243,7 +204,6 @@ export async function adoptQoderSignIn(
   }
   const material = result.material
 
-  // 区域探测：global → cn，第一个 userinfo 认账的获胜。
   let region: QoderRegion | null = null
   let probedName: string | null = null
   let probedEmail: string | null = null
@@ -258,7 +218,6 @@ export async function adoptQoderSignIn(
       probedEmail = info.email === '' ? null : info.email
       break
     } catch {
-      // 这区不认：试下一区。
     }
   }
   if (region === null) {

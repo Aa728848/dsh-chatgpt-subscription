@@ -1,17 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The Claude subscription card and its composer badge.
- *
- * Two behaviours here are the reason this file exists at all, and both are
- * structural rather than cosmetic:
- *
- * 1. NO CONTROL ON THE CARD IS HELD BACK. The sign-in, import, model and quota
- *    controls render ENABLED against a plain status with nothing acknowledged,
- *    and a click reaches the host route — asserted positively, because "not
- *    disabled" alone would also hold for a control wired to nothing;
- * 2. the badge reads `utilization` in the right DIRECTION — the wire reports
- *    PERCENT USED, so the tightest REMAINING window is the interesting one and a
- *    0%-used window is the normal empty state, not an error.
+ * The card's controls stay enabled and reach the host; the badge chooses the tightest remaining window from percent-used.
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -74,7 +63,6 @@ function status(overrides: Partial<ClaudeWebStatus> = {}): ClaudeWebStatus {
     ],
     contextWindowOverrides: {},
     defaultReasoningEffort: null,
-    // Nothing stored: the route falls back to the subscription's one-hour tier.
     cacheTtl: null,
     fastMode: false,
     cacheKeepalive: false,
@@ -95,15 +83,10 @@ function status(overrides: Partial<ClaudeWebStatus> = {}): ClaudeWebStatus {
 let root: Root | null = null
 let container: HTMLDivElement | null = null
 /**
- * The real fetch, put back after each test.
- *
- * The mock stays installed for the WHOLE test rather than only for the render:
- * the card resolves `fetch` at call time, so restoring it right after mounting
- * would send every click's request to the real one and record nothing.
+ * The mock stays installed for the whole test because the card resolves `fetch` at call time.
  */
 let realFetch: typeof fetch | undefined
 
-/** Mount the card over a fetch mock that records every request. */
 async function mountSection(
   payload: ClaudeWebStatus,
   respond?: (url: string, init?: RequestInit) => Response | undefined,
@@ -145,12 +128,10 @@ describe('claude card with nothing held back', () => {
   it('renders every section and leaves every control enabled', async () => {
     const { node } = await mountSection(status())
 
-    // The account pool is the first section: the notice block that used to sit
-    // above it is gone, and no element on the page carries its class prefix.
+    // The account pool is the first section; no consent notice precedes it, and no element carries its class prefix.
     const first = node.querySelector('.dsha-page')?.firstElementChild
     expect(first?.className).not.toContain('consent')
     expect(node.querySelector('[class*="consent"]')).toBeNull()
-    // The sections that must survive the removal are all still rendered.
     expect(node.querySelector('.dsh-mcl')).not.toBeNull()
     // Claude is a single-vendor catalog and still gets the split picker.
     expect(node.querySelector('.dsh-mcl-split')).not.toBeNull()
@@ -158,15 +139,13 @@ describe('claude card with nothing held back', () => {
     expect(node.querySelector('.dsh-mcl-search')).not.toBeNull()
     expect(node.querySelector('.dsha-quota-card')).not.toBeNull()
 
-    // The controls the gate used to disable are live, which is the property the
-    // removal is about.
+    // These controls are enabled and wired to the host route.
     const signIn = node.querySelector<HTMLButtonElement>(`button[aria-label="${zh.signIn}"]`)
     const importButton = node.querySelector<HTMLButtonElement>(`button[aria-label="${zh.importClaudeCode}"]`)
     expect(signIn).not.toBeNull()
     expect(importButton).not.toBeNull()
     expect(signIn?.disabled).toBe(false)
     expect(importButton?.disabled).toBe(false)
-    // No locked-reason tooltip is attached either: it went with the gate.
     expect(signIn?.getAttribute('title')).toBeNull()
     const modelInput = node.querySelector<HTMLButtonElement>('.dsh-mcl-option[role="checkbox"]')
     expect(modelInput?.disabled).toBe(false)
@@ -242,7 +221,6 @@ describe('claude model and context settings', () => {
   it('posts the enabled model ids the toggles produce', async () => {
     const { node, fetchMock } = await mountSection(status())
 
-    // Opus is checked, Haiku is not.
     const rows = [...node.querySelectorAll('.dsh-mcl-option')]
     expect(rows.map((row) => row.querySelector('.dsh-mcl-name')?.textContent)).toEqual(['Claude Opus 4.6', 'Claude Haiku 4.5'])
     expect(rows[0]!.getAttribute('aria-checked')).toBe('true')
@@ -325,7 +303,6 @@ describe('claude model and context settings', () => {
   })
 })
 
-/** Mount the composer badge over a directory store pinned to one provider. */
 async function mountBadge(
   provider: string,
   payload: ClaudeWebStatus,
@@ -355,7 +332,6 @@ async function mountBadge(
 describe('claude composer badge', () => {
   it('picks the TIGHTEST window, which is the weekly one here', () => {
     const facts = selectBadgeFacts(status())
-    // The 5-hour window has 80% left and the weekly one 29%; the weekly is tighter.
     expect(facts?.text).toBe('29%')
     expect(facts?.tooltip).toContain('Weekly (7 days)')
     expect(facts?.level).toBe('normal')
@@ -395,7 +371,6 @@ describe('claude composer badge', () => {
     const active = await mountBadge('claude-subscription', status())
     const span = active.node.querySelector('.dsha-composer-quota')
     expect(span).not.toBeNull()
-    // The weekly window (29% left) is tighter than the 5-hour one (80% left).
     expect(active.node.textContent).toContain('29%')
     expect(span?.getAttribute('aria-label')).toContain('Weekly (7 days)')
     await act(async () => span?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
@@ -403,7 +378,6 @@ describe('claude composer badge', () => {
     expect(refresh).toBeDefined()
     expect(refresh?.[1]?.method).toBe('POST')
 
-    // Another provider's model is selected, so this line contributes nothing.
     const other = await mountBadge('kimi-code', status())
     expect(other.node.querySelector('.dsha-composer-quota')).toBeNull()
     expect(other.fetchMock).not.toHaveBeenCalled()

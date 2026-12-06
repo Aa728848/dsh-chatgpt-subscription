@@ -1,6 +1,3 @@
-/**
- * Step Code（Step Plan 订阅）线路的 web 路由。
- */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -134,7 +131,6 @@ async function readRequestJson(request: IncomingMessage): Promise<Record<string,
   })
 }
 
-/** 一个请求寻址的子路径（剥掉契约前缀）。 */
 export function stepCodeSubPathOf(requestUrl: string): string {
   const pathname = new URL(requestUrl || '/', 'http://dsh.local').pathname
   if (pathname === STEP_CODE_ROUTE_PREFIX) return ''
@@ -157,7 +153,6 @@ function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
 export interface StepCodeSettingsSource {
   status(): StepCodeModelSettings | Promise<StepCodeModelSettings>
   update(patch: StepCodeSettingsPatch): Promise<StepCodeModelSettings>
-  /** 偏好存储完成首次读取后再启动自动调度。 */
   ready?(): Promise<void>
 }
 
@@ -182,12 +177,6 @@ export function stepCodeSettingsSource(
 }
 
 /**
- * 用平台默认浏览器打开一个 URL（尽力而为）。
- *
- * 与其余各线路同一份形状。启动失败是可恢复的：同一个 URL 始终在登录状态里，
- * 卡片也把它渲染成一个可点的链接，所以这里**永远不抛**。
- */
-/**
  * 用系统默认程序打开一个 URL。
  *
  * 它**不是**默认行为（见下面 `registerStepCodeRoutes` 里那句「缺省不开浏览器」）：
@@ -208,7 +197,6 @@ export function openPlatformBrowser(url: string): void {
       spawn('xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => undefined).unref()
     }
   } catch {
-    // 尽力而为：URL 同时在登录状态里，用户可以自己打开。
   }
 }
 
@@ -233,13 +221,9 @@ function clientVersion(): string | undefined {
 
 export interface StepCodeRouteOptions {
   fetchFn?: typeof fetch
-  /** 本插件是否正在服务这条 Provider 路由；每次状态都重新读。 */
   serving?: boolean | (() => boolean)
-  /** 路由被别的适配器占用时的诊断文案；每次状态都重新读。 */
   conflict?: string | null | (() => string | null)
-  /** 号池；本进程装了才有。 */
   accountPool?: StepCodeAccountPool
-  /** 额度凭据的存储；缺省按平台加密矩阵落在自己的文件上。 */
   quotaCredentialStore?: StepCodeQuotaCredentialStore
   /**
    * 打开授权页的方式；缺省用平台默认浏览器。
@@ -250,7 +234,6 @@ export interface StepCodeRouteOptions {
   openBrowser?: (url: string) => void
   /** 环境变量读取处；缺省 process.env，且**调用时**读取。 */
   env?: NodeJS.ProcessEnv
-  /** 与适配器共用同一份部署级缓存策略覆盖。 */
   promptCache?: PromptCacheOverride
   /** 活动调度测试缝；生产缺省启用 5 分钟自动检查。 */
   campaign?: {
@@ -298,7 +281,6 @@ function quotaCredentialStatusOf(
   }
 }
 
-/** 号池切片的收紧形状（本线路状态面实际持有的那一部分）。 */
 export interface StepCodePoolSlice {
   accounts: StepCodeAccountSummaryDto[]
   rotationStrategy: AccountRotationStrategy
@@ -312,21 +294,13 @@ export interface StepCodeStatusSources {
   profile: StepCodeProfile
   /** 号池切片：唯一装配它的地方是 account-pool 的 stepCodePoolStatusSlice（这里只收紧形状）。 */
   pool: StepCodePoolSlice
-  /** 本次读到的账号（卡片渲染用，不带任何凭据）。 */
   account: StepCodeAccountSummaryDto | null
-  /** 这个部署当前的模型目录（缓存读，轮询不联网）。 */
   catalog: readonly StepCodeModelEntry[]
-  /** 本进程为当前账号记住的额度快照。 */
   quota: StepCodeQuotaSnapshotDto | null
-  /** 额度凭据的状态切片。 */
   quotaCredential: StepCodeQuotaCredentialStatusDto
-  /** 本次应答背后是否正在刷新额度。 */
   quotaRefreshing: boolean
-  /** 上一次额度读失败的原因；没有快照可渲染时为 null。 */
   quotaError: string | null
-  /** 本进程累计的缓存用量；尚无样本时为 undefined（客户端据此渲染占位符）。 */
   cacheStats: StepCodeCacheStatsDto | undefined
-  /** 额度活动的公开状态。 */
   campaign: StepCodeCampaignStatusDto
 }
 
@@ -423,13 +397,6 @@ export function registerStepCodeRoutes(
   const accountPool = options.accountPool
   const quotaRefresh = new QuotaRefresh()
   const quotaStore = options.quotaCredentialStore ?? new StepCodeQuotaCredentialStore()
-  // 缺省**不开浏览器**：授权页由设置卡片自己 `window.open`（见
-  // client/step-code/useStepCodeSection.ts），host 再开一次就是同一张登录页出现两个页签。
-  // 这是本仓库已经修过三次的缺陷，`test/login-opens-browser-once.test.ts` 文件头逐字写着
-  // 「Claude、Command Code、GLM 的 host 都曾经在 /login 里把同一个 URL 再开一次，于是每次
-  // 登录都弹出两个一模一样的页面」。`/login/start` 仍然把 authorizeUrl 下发（/login/status
-  // 也读得到），所以在没有 window.open 的宿主里用户照样能点那个链接。
-  // 需要 host 代劳的部署可以显式注入 `openBrowser`。
   const open = options.openBrowser ?? (() => undefined)
 
   /** 上一次成功读到、属于当前账号的额度快照（纯内存）。 */
@@ -459,15 +426,11 @@ export function registerStepCodeRoutes(
    */
   const singleCredentialStore = new StepCodeCredentialStore()
 
-  /**
-   * 三种凭据来源各自落库：有池时进池，没有池时落到单凭据存储（无头 host 与测试的形态）。
-   *
-   * 两条路径的凭据形状不同（号池存 oauth 形状，单凭据存储存本线路自己的落盘形状），
-   * 所以各自用 `account-pool` / `token-store` 自己的装配函数，绝不互相代写。
-   * 三个入口刻意分开而不是收成一个带参数的函数：
-   * 「登录来的」「粘贴来的」「adopt 来的」在号池里落的是不同的入口（来源标记不同），
-   * 合成一个就会在某一次调用里用错名字。
-   */
+    /**
+     * 三种凭据来源各自落库：有池时进池，没有池时落到单凭据存储（无头 host 与测试的形态）。
+     * 两条路径的凭据形状不同（号池存 oauth 形状，单凭据存储存本线路自己的落盘形状），
+     * 所以各自用 `account-pool` / `token-store` 自己的装配函数，绝不互相代写。
+     */
   const saveLoginCredential = async (credentials: StepCodeStoredCredential): Promise<void> => {
     if (accountPool !== undefined) {
       await accountPool.addAccount(credentials)
@@ -506,9 +469,6 @@ export function registerStepCodeRoutes(
 
   /**
    * 一次额度读：账号来自号池（与一次模型请求同一个账号），开发者中心凭据来自它自己的存储。
-   *
-   * 失败**不抛**：额度是非公开接口，它的失败绝不能影响模型请求（计划 §5、§10 风险 1），
-   * 原因记进 `quotaError` 下发给卡片。
    */
   const refreshQuota = async (force: boolean): Promise<void> => {
     quotaError = null
@@ -578,7 +538,6 @@ export function registerStepCodeRoutes(
     }).catch(() => undefined)
   }
 
-  /** 号池里当前该展示的那一行（active → primary → 第一行）。 */
   const pickAccount = (pool: StepCodePoolSlice): StepCodeAccountSummaryDto | null => {
     const accounts = pool.accounts
     const id = pool.activeAccountId
@@ -587,14 +546,11 @@ export function registerStepCodeRoutes(
     return accounts.find((account) => account.id === id) ?? null
   }
 
-  /**
-   * 号池切片。
-   *
-   * 读的是 `stepCodePoolStatus`：它与 `stepCodePoolStatusSlice` 是同一次读
-   * （后者就是前者取三个键），但返回类型没有被冻结契约的 `Partial<AccountPoolStatusDto>`
-   * 放宽，于是这里拿到的仍然是**带 profile / region 的** `StepCodeAccountSummaryDto`，
-   * 而不是要再断言一次才能喂给 `StepCodeStatusDto.account` 的基类摘要。
-   */
+    /**
+     * 号池切片。
+     * 读的是 `stepCodePoolStatus`：它与 `stepCodePoolStatusSlice` 是同一次读
+     * （后者就是前者取三个键），但返回类型没有被冻结契约的 `Partial<AccountPoolStatusDto>`
+     */
   const poolSlice = async (): Promise<StepCodePoolSlice> => {
     const status = await stepCodePoolStatus(accountPool)
     return {
@@ -670,8 +626,7 @@ export function registerStepCodeRoutes(
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
         const patch = patchFromBody(await readRequestJson(request))
-        // **本线路设置的唯一写入点**。先落盘再发事件：适配器读的就是这份设置，
-        // 事件只负责让 DSH 重建模型选择器。
+        // **本线路设置的唯一写入点**。先落盘再发事件：适配器读的就是这份设置。
         await settings.update(patch)
         if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {
           ctx.emit?.('llm/adapters-updated')
@@ -709,12 +664,10 @@ export function registerStepCodeRoutes(
             break
           case 'delete':
             // 本插件只读 ~/.stepcode/auth.json，从不写它：删掉池里的一行只是删掉本插件
-            // 自己的加密记录，用户的 stepcode 会话不受影响。
             await accountPool.deleteAccount(accountId)
             break
           case 'relogin':
-            // 本线路没有刷新接口，所以「重新登录」在 host 这一侧只能撤掉鉴权失败标记与冷却，
-            // 让这一行重新参与轮转；真正的登录由卡片重新开一次流程。
+            // 本线路没有刷新接口，所以「重新登录」在 host 这一侧只能撤掉鉴权失败标记与冷却。
             await accountPool.clearAuthFailed(accountId)
             await accountPool.clearCooldown(accountId)
             break
@@ -735,9 +688,7 @@ export function registerStepCodeRoutes(
           onSave: onLoginComplete,
         })
         sendJson(response, 200, { ok: true, value: flow })
-        // **URL 先下发、再尝试打开浏览器**：authorizeUrl 始终在上面的应答里，
-        // 所以开不开得起来用户都还有同一个可点的链接；而反过来先开窗口再下发，
-        // 用户会在应答到达之前看到一个不知道该干什么的页面。
+        // URL 先下发、再尝试打开浏览器：打开失败时用户仍有可点的链接。
         if (flow.status === 'pending' && typeof flow.authorizeUrl === 'string' && flow.authorizeUrl !== '') {
           open(flow.authorizeUrl)
         }
@@ -762,7 +713,7 @@ export function registerStepCodeRoutes(
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
         const body = await readRequestJson(request)
-        // 请求体带凭据，刻意不在冻结契约里（见 contracts 的文件头），由 host 自行解析。
+        // 请求体带凭据，刻意不在冻结契约里（冻结契约不含凭据请求体），由 host 自行解析。
         const apiKey = typeof body.apiKey === 'string' ? body.apiKey : ''
         if (apiKey.trim() === '') {
           return sendJson(response, 400, { ok: false, error: t('sc.pastePlatformKey') })
@@ -858,7 +809,6 @@ export function registerStepCodeRoutes(
         } else if (mode === 'manual') {
           const token = typeof body.token === 'string' ? body.token : ''
           const account = typeof body.account === 'string' ? body.account.trim() : ''
-          // 同上：粘贴的 token 解析不出来时，那句话本身就是给用户的诊断。
           const pasted = await attempt(() => manualStepCodeQuotaCredential(token, account === '' ? {} : { account }))
           if (!pasted.ok) return sendJson(response, 400, { ok: false, error: pasted.error })
           const credential = pasted.value
@@ -911,8 +861,6 @@ export function registerStepCodeRoutes(
  * 探针是**验活**而不是发一次生成请求：对目录端点做一次带凭据的 GET 并计时，
  * 便宜且不花额度。它答「这把凭据还能不能读这个 profile 的目录」，
  * 答不了「这个模型能不能被调用」——后者要花一次真实生成，交给用户发第一条消息。
- *
- * 失败一律变成一个可读的 `error` 字段而不是抛出：这张卡要显示的就是这句话。
  */
 async function probeConnection(
   accountPool: StepCodeAccountPool | undefined,

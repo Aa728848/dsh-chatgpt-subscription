@@ -26,11 +26,9 @@ describe('Package Integrity & BOM Checks', () => {
     const pkgPath = path.join(ROOT_DIR, 'package.json')
     const rawBuffer = fs.readFileSync(pkgPath)
 
-    // Check BOM bytes (0xEF, 0xBB, 0xBF)
     const hasBom = rawBuffer.length >= 3 && rawBuffer[0] === 0xef && rawBuffer[1] === 0xbb && rawBuffer[2] === 0xbf
     expect(hasBom, 'package.json must not contain UTF-8 BOM').toBe(false)
 
-    // Check JSON.parse directly on raw string
     const rawText = rawBuffer.toString('utf8')
     expect(rawText.charCodeAt(0), 'package.json first char must not be 0xFEFF').not.toBe(0xfeff)
     expect(() => JSON.parse(rawText), 'package.json must parse successfully without BOM stripping').not.toThrow()
@@ -78,10 +76,8 @@ describe('Package Integrity & BOM Checks', () => {
     const dshPeerKeys = Object.keys(peerDeps).filter((k) => k.startsWith('@deepseek-ai/'))
     for (const key of dshPeerKeys) {
       if (!devDeps[key]) continue
-      // The peer range declares every harness generation this plugin supports;
-      // the dev range is the one it builds and tests against, so it must be a
-      // subset rather than an equal — claiming a generation without exercising
-      // it is what this checks against.
+      // The dev harness range must be a subset of the peer range, so every tested
+      // generation is also a supported one.
       const peerRanges = new Set(rangesOf(peerDeps[key]))
       for (const devRange of rangesOf(devDeps[key])) {
         expect(
@@ -98,19 +94,13 @@ describe('Package Integrity & BOM Checks', () => {
     const peerDeps = pkg.peerDependencies || {}
     const peerMeta = pkg.peerDependenciesMeta || {}
 
-    // Issue #104: shipping a kernel package as a real dependency made npm copy it
-    // into the profile, where the pinned copy shadowed the desktop kernel's own
-    // version and broke the `standard` preset on every drift. No @deepseek-ai
-    // package may appear in `dependencies` — the kernel supplies them all.
+    // Kernel packages must stay peers: a real dependency shadows the harness's own
+    // copy in a profile and breaks presets whenever versions drift.
     const kernelDeps = Object.keys(dependents).filter((key) => key.startsWith('@deepseek-ai/'))
     expect(kernelDeps, 'kernel packages must be peers, never dependencies').toEqual([])
 
-    // The other kernel peers carry the union of every supported generation, so
-    // npm resolves them to the copy the harness already installed. The executor
-    // was the exception that produced issue #104: a caret range in
-    // `dependencies` that npm installed as a second, version-pinned copy. It is
-    // an optional peer so npm never installs it, and Code Mode degrades to the
-    // PTC row when the running harness does not ship it.
+    // Optional native kernel packages stay peers so npm never installs a second
+    // copy; Code Mode falls back when the running harness lacks them.
     for (const nativePkg of [
       '@deepseek-ai/dsh-tool-executor-native',
       '@deepseek-ai/dsh-tool-registry-native',
@@ -127,18 +117,16 @@ describe('Package Integrity & BOM Checks', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
     const node = pkg.engines?.node
 
-    // Without an engines floor npm installs this plugin happily on an old LTS and
-    // the failure only surfaces at runtime, as a syntax/runtime error inside the
-    // bundled transport rather than as an install-time refusal.
+    // Without an engines floor the plugin installs on unsupported Node versions and
+    // fails later inside the bundled transport.
     expect(node, 'package.json must declare engines.node').toBeTruthy()
 
     const floor = String(node).match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/)
     expect(floor, `engines.node must be a plain ">=X.Y.Z" floor, got ${String(node)}`).toBeTruthy()
 
     const declared = [Number(floor![1]), Number(floor![2] ?? 0), Number(floor![3] ?? 0)]
-    // undici ^8 is bundled into lib/index.js and declares node >=22.19.0. A weaker
-    // floor would advertise support for a runtime the bundled transport cannot use,
-    // which is exactly what this guard exists to stop (>=18.0.0 was proposed once).
+    // The bundled undici transport requires Node >=22.19; a lower floor would
+    // advertise support the runtime cannot provide.
     const required = [22, 19, 0]
     const comparison = declared[0] - required[0] || declared[1] - required[1] || declared[2] - required[2]
     expect(
@@ -152,9 +140,8 @@ describe('Package Integrity & BOM Checks', () => {
     if (!fs.existsSync(bundlePath)) return
     const content = fs.readFileSync(bundlePath, 'utf8')
 
-    // One root/executor per scope: Code Mode hands every program sub-call to the
-    // kernel's own pipeline/executor rather than bundling a second copy, and it
-    // must NOT emit a top-level static import of removed 0.2.2 packages.
+    // Code Mode reuses the kernel's executor rather than bundling one, and must not
+    // import packages removed from 0.2.2.
     expect(content).not.toMatch(/from\s*["']@deepseek-ai\/dsh-tool-executor-native["']/)
     expect(content).toContain('@deepseek-ai/dsh-tools/pipeline')
     expect(content).toContain('@deepseek-ai/dsh-tool-executor-native')

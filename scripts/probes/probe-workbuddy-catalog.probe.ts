@@ -1,22 +1,8 @@
 /**
- * One-shot probe: diff the live WorkBuddy catalog (read from `\`/v3/config\``
- * with this machine's own stored credentials) against the shipped fallback
- * table, so the transcription can be refreshed from a real read rather than a
- * guess.
- *
- * It also answers the question the published list cannot: `/v3/config` is not
- * the set of models the gateway serves. Measured 2026-10-09, `gpt-6-sol`,
- * `gpt-6-luna` and `gemini-3.8-flash` answered a normal streaming completion
- * with 200 while being absent from it; the 2026-11-04 read publishes all three
- * (re-verified 2026-11-16), so UNPUBLISHED_MODELS is empty and nothing is merged
- * today. An id that answers
- * live while never appearing in this report is the shape the next unlisted row
- * arrives in.
- *
- * Read-only with respect to the repository and the credential files. Every
- * value printed is a model capability \u2014 never a token.
- *
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-catalog.probe.ts
+ * Diff the live WorkBuddy catalog (read with this machine's stored credentials) against the
+ * shipped fallback table, and report ids the gateway serves but `/v3/config` omits. Read-only;
+ * prints model ids and multipliers, never a credential. Run: npx vitest run --config
+ * vitest.probe.config.ts scripts/probes/probe-workbuddy-catalog.probe.ts
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'

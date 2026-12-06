@@ -1,17 +1,7 @@
 /**
- * Real Kimi cache-write smoke: what does the service actually state?
- *
- * The settings card reads the write side from two body fields (chat:
- * `prompt_tokens_details.cache_write_tokens`; Anthropic:
- * `cache_creation_input_tokens`) and from the tier response headers. This probe
- * asks the live service four times and prints the RAW usage object and the
- * cache-related response headers, so a card that shows 0 can be told apart from
- * a parser that drops a field the service does send.
- *
- * No credential or message body is printed.
- *
- * Run:
- *   npx vitest run --config vitest.probe.config.ts scripts/probe-kimi-cache-write.probe.ts
+ * Live Kimi cache-write probe: print the raw usage object and tier response headers so a zero
+ * display can be traced to the service or to a field the parser drops. No credential or body is
+ * printed. Run: npx vitest run --config vitest.probe.config.ts scripts/probes/probe-kimi-cache-write.probe.ts
  */
 import { test } from 'vitest'
 import { ensureAccessToken } from '../../src/host/providers/kimi-code/oauth.ts'
@@ -90,7 +80,6 @@ async function send(
       if (candidate !== undefined && candidate !== null) usage = candidate as Record<string, unknown>
       if (parsed.type === 'message_delta' && candidate !== undefined && candidate !== null) usage = candidate as Record<string, unknown>
     } catch {
-      // Keep-alive frame.
     }
   }
   return { status: response.status, usage, cacheHeaders: cacheHeadersOf(response), bodyHead: text.slice(0, 300) }

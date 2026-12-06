@@ -1,9 +1,7 @@
 /**
- * Delegated runs: the model they are told to use, and how many may run at once.
- *
- * Both used to be missing. The backend advertises `agentOptions` now, which is what
- * makes the host willing to pass a model selection at all, and every run spawns a
- * whole official agent, so a burst of delegation is bounded like the main turns.
+ * Delegated runs: the model they are told to use, and how many may run at once. The backend advertises
+ * `agentOptions` now, which is what makes the host willing to pass a model selection at all, and every
+ * run spawns a whole official agent, so a burst of delegation is bounded like the main turns.
  */
 import { describe, expect, it } from 'vitest'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The OpenDesign tab renders the shared account card and the things this line
- * owns: the paste-key form, the catalog sync button, and the plan/credit card
- * the billing summary feeds. No credential ever reaches the DOM.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

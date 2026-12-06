@@ -18,7 +18,7 @@ const USAGE_SCHEMA = zod.object({
   calls: zod.number().default(0),
 })
 const SESSION_SCHEMA = zod.object({
-  // Absent means "inherit the user-level default"; present (including false) is an explicit choice.
+  // Absent means inherit the user-level default; present (including false) is an explicit choice.
   enabled: zod.boolean().optional(),
   route: ROUTE_SCHEMA.optional(),
   usage: USAGE_SCHEMA.default({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }),
@@ -28,8 +28,7 @@ const DOCUMENT_SCHEMA = zod.object({
   defaults: zod.object({
     enabled: zod.boolean().optional(),
     route: ROUTE_SCHEMA.optional(),
-    // The model the user picked most recently, shared by every conversation
-    // that has not made a selection of its own.
+    // The most recently picked model, shared by conversations without their own selection.
     recentRoute: ROUTE_SCHEMA.optional(),
   }).default({}),
   sessions: zod.record(zod.string(), SESSION_SCHEMA).default({}),
@@ -54,18 +53,14 @@ export interface AdvisorDefaults extends AdvisorLimits {
 
 const ZERO_USAGE: AdvisorUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
 
-/** The one part of a Session header the lineage walk reads. */
 export interface AdvisorSessionHeader {
   readonly parentSession?: unknown
 }
 
-/**
- * Resolve one session's header by id. The host passes the Session registry;
- * without it (tests, a rosterless deployment) every session stands alone.
- */
+/** Resolve one session's header by id; without a registry every session stands alone. */
 export type AdvisorLineage = (sessionId: string) => AdvisorSessionHeader | undefined
 
-/** Bound on the ancestor walk: lineage is finite, this only stops a corrupt log. */
+/** Bound the ancestor walk; lineage is finite, this only stops a corrupt log. */
 const LINEAGE_DEPTH_LIMIT = 16
 
 function stringOf(value: unknown): string | undefined {
@@ -77,15 +72,11 @@ function spentTokens(usage: AdvisorUsage): number {
 }
 
 /**
- * Per-session Advisor choices plus the user-level default and the cumulative
- * advisor spend. A session with no choice of its own follows its nearest
- * ancestor, so enabling the advisor in a conversation also enables it for the
- * subagents that conversation delegates to. The JSON document contains routes,
- * booleans and token counts only: never credentials and never transcript content.
+ * Per-session Advisor choices plus the user-level default and cumulative spend. A
+ * session without its own choice follows its nearest ancestor, field by field.
  */
 export class AdvisorSelectionStore {
   private readonly store: FilePreferencesStore<AdvisorDocument>
-  /** Usage writes queue here: they share one conversation total. */
   private pendingUsage: Promise<unknown> = Promise.resolve()
   /** A catalog fallback is a seed, not a user choice: resolve it once per process. */
   private catalogRoute: AdvisorRoute | null | undefined
@@ -93,39 +84,34 @@ export class AdvisorSelectionStore {
     private readonly defaults: () => AdvisorDefaults,
     filePath?: string,
     private readonly lineage?: AdvisorLineage,
-    /** The first model the live LLM registry can serve, used only when no route was ever chosen. */
     private readonly firstRoute?: () => Promise<AdvisorRoute | null>,
   ) {
     this.store = new FilePreferencesStore(validateDocument, filePath ?? path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-advisor.json'))
   }
 
-  /** The user-level default: an explicit saved choice, else the configured seed. */
   private base(fallback: AdvisorDefaults): { enabled: boolean; route: AdvisorRoute | null; recentRoute: AdvisorRoute | null } {
     const saved = this.store.get().defaults
     return {
-      // The project-wide switch is authoritative for new conversations. A
-      // stale "off" saved by an older default must not outlive it.
+      // The project-wide switch is authoritative for new conversations; a stale saved
+      // "off" must not outlive it.
       enabled: fallback.enabled || (saved.enabled ?? false),
       route: saved.route ?? fallback.selection,
       recentRoute: saved.recentRoute ?? null,
     }
   }
 
-  /** Resolve the first routable model only when an enabled session has no selection. */
   private async firstAvailableRoute(): Promise<AdvisorRoute | null> {
     if (this.catalogRoute !== undefined) return this.catalogRoute
     const route = await this.firstRoute?.().catch(() => null) ?? null
-    // A successful answer is stable enough for this process. An empty catalog
-    // is not cached: providers may still be registering when the first read lands.
+    // A successful answer is stable for this process; an empty catalog is not cached,
+    // because providers may still be registering.
     if (route !== null) this.catalogRoute = route
     return route
   }
 
   /**
-   * The effective state for one session: its own choice first, then each
-   * ancestor's, field by field, and finally the user-level default.
-   * @param sessionId - the session whose seats are being read.
-   * @param header - that session's own header when the caller already holds it.
+   * Effective state for one session: its own choice, then each ancestor's, field by
+   * field, then the user-level default.
    */
   async state(sessionId: string, header?: AdvisorSessionHeader): Promise<AdvisorStateDto> {
     await this.store.hydrate()
@@ -133,8 +119,8 @@ export class AdvisorSelectionStore {
     const userDefault = this.base(fallback)
     const saved = this.store.get().sessions
     const chain = this.chain(sessionId, header)
-    // Nearest explicit choice wins, one field at a time: a session that turned
-    // only the switch on still takes its advisor model from its parent.
+    // Nearest explicit choice wins per field: a session that enabled only the switch
+    // still takes its advisor model from its parent.
     let enabled: boolean | undefined
     let route: AdvisorRoute | undefined
     for (const id of chain) {
@@ -145,9 +131,8 @@ export class AdvisorSelectionStore {
       if (enabled !== undefined && route !== undefined) break
     }
     const effectiveEnabled = enabled ?? userDefault.enabled
-    // An explicit session/ancestor route always wins. Only a session that has
-    // never selected a model follows the most recent user choice, then the
-    // configured default, and finally the first model the registry can serve.
+    // An explicit session or ancestor route wins. Only a session that never selected a
+    // model follows the latest user choice, then the configured default, then the registry.
     const userRoute = userDefault.recentRoute ?? userDefault.route
     const catalogRoute = effectiveEnabled && userRoute === null ? await this.firstAvailableRoute() : null
     const selection = route ?? (effectiveEnabled ? userRoute ?? catalogRoute : userDefault.route)
@@ -164,12 +149,11 @@ export class AdvisorSelectionStore {
         sessionTokenBudget: fallback.sessionTokenBudget,
       },
       // One budget per conversation: a delegated session reports the spend of the
-      // conversation it belongs to, so a fan-out cannot multiply the allowance.
+      // conversation it belongs to, so fan-out cannot multiply the allowance.
       usage: saved[chain[chain.length - 1]!]?.usage ?? { ...ZERO_USAGE },
     }
   }
 
-  /** Write one session's override. `null` reverts that field to the user-level default. */
   async update(sessionId: string, patch: { enabled?: boolean | null; selection?: AdvisorRoute | null }): Promise<AdvisorStateDto> {
     await this.store.hydrate()
     const sessions = { ...this.store.get().sessions }
@@ -190,8 +174,7 @@ export class AdvisorSelectionStore {
       else next.route = patch.selection
     }
     sessions[sessionId] = next
-    // Remember the most recent model choice at user level as well, so a new
-    // conversation starts on the model the user just used.
+    // Remember the latest user-level choice so a new conversation starts on that model.
     const recent = patch.selection === undefined || patch.selection === null
       ? undefined
       : { ...this.store.get().defaults, recentRoute: patch.selection }
@@ -199,7 +182,6 @@ export class AdvisorSelectionStore {
     return this.state(sessionId)
   }
 
-  /** Move the user-level default; a later session that never overrode it follows this. */
   async setDefault(route: AdvisorRoute | null, enabled?: boolean): Promise<void> {
     await this.store.hydrate()
     const defaults: AdvisorDocument['defaults'] = { ...this.store.get().defaults }
@@ -215,12 +197,12 @@ export class AdvisorSelectionStore {
   }
 
   /**
-   * Add one consultation's spend and return the conversation's new running total.
-   * The spend lands on the lineage root whichever member of the tree consulted.
+   * Add one consultation's spend and return the conversation's total. Spend lands on
+   * the lineage root whichever member consulted.
    */
   async addUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader): Promise<AdvisorUsage> {
-    // Siblings can consult at the same instant, and the total they share is a
-    // read-modify-write: queue it so one consultation cannot overwrite another.
+    // Siblings can consult concurrently and the shared total is a read-modify-write;
+    // queue it so one consultation cannot overwrite another.
     const operation = this.pendingUsage.then(() => this.recordUsage(sessionId, usage, header))
     this.pendingUsage = operation.then(() => undefined, () => undefined)
     return operation
@@ -231,8 +213,8 @@ export class AdvisorSelectionStore {
     const chain = this.chain(sessionId, header)
     const budgetSessionId = chain[chain.length - 1]!
     const sessions = { ...this.store.get().sessions }
-    // Spend saved on a delegated session before this lineage walk existed still
-    // belongs to the conversation: fold it in once and zero that record.
+    // Spend saved on a delegated session before the lineage walk still belongs to the
+    // conversation: fold it in once and zero that record.
     const own = budgetSessionId === sessionId ? undefined : sessions[sessionId]?.usage
     const folded = own !== undefined && spentTokens(own) > 0 ? own : undefined
     const merged: AdvisorUsage = {
@@ -252,9 +234,8 @@ export class AdvisorSelectionStore {
   }
 
   /**
-   * This session's id followed by each resolvable ancestor. The caller-supplied
-   * header seeds the walk, so a delegated session still reaches its parent when
-   * the registry no longer holds that session.
+   * This session's id followed by each resolvable ancestor. The caller's header seeds
+   * the walk, so a delegated session reaches its parent after the registry forgets it.
    */
   private chain(sessionId: string, header?: AdvisorSessionHeader): string[] {
     const chain = [sessionId]
@@ -279,7 +260,6 @@ export class AdvisorSelectionStore {
     }
   }
 
-  /** Bounded map: the 512 most recently touched sessions survive. */
   private async commit(sessions: Record<string, SessionDocument>, defaults?: AdvisorDocument['defaults']): Promise<void> {
     const retained = Object.entries(sessions).sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 512)
     await this.store.update(defaults === undefined

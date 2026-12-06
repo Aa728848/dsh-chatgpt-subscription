@@ -1,19 +1,6 @@
 /**
- * 开源模型运行时专项优化总成（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、
- * MiniMax M4/M3/M3.1/M2.7、Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、
- * LongCat 2.0 及 Ollama 本地推理模型）。
- *
- * 采用「共享物理架构积木 + 模型手术刀级专属补丁」两层设计：
- *
- * 1. **静态尾部纪律段**（`discipline.ts`）：按模型家族追加在系统提示词末尾，0% 破前缀缓存；
- * 2. **实验状态锚**（`state-anchor.ts`）：实现保留供显式实验，生产画像默认全部关闭，
- *    因此总成默认不安装状态锚监听器；
- * 3. **入库前观测头 + Kimi 只读空转提醒 + ESC ANSI 清洗 + 非受控失控提醒**（`observation-guard.ts`）；
- * 4. **按模型精准门控的无损双信号推理坍塌守卫**（复用 `reasoning-collapse-guard`）。
- *
- * 严格排除 DeepSeek V4.1 Flash（由专属模块负责）以及所有未登记或动态未知模型。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models
+ * 开源模型运行时优化总成：按精确家族画像挂载静态纪律、观测头、状态锚、推理守卫与
+ * 缓存保护。架构事实只决定画像，不直接推导任何行为策略。
  */
 import {
   installReasoningCollapseGuard,
@@ -108,12 +95,10 @@ export type {
   OpenModelStateAnchorOptions,
 }
 
-/** 插件配置中控制开源模型专项优化总成的 volatile 字段形状。 */
 export interface OpenModelsOptimizationConfigFields {
   readonly openModelsOptimization?: boolean | { get(): boolean | undefined } | undefined
 }
 
-/** 从插件配置（兼容 volatile 活引用与普通布尔值）读取开关；默认开启。 */
 export function resolveOpenModelsOptimizationEnabled(
   config?: OpenModelsOptimizationConfigFields,
 ): boolean {
@@ -128,25 +113,16 @@ export function resolveOpenModelsOptimizationEnabled(
   return field !== false
 }
 
-/** 开源模型运行时专项优化总成选项。 */
 export interface OpenModelsOptimizationOptions {
-  /** 总开关活引用；返回 false 时全部子能力立即旁路。默认 true。 */
   readonly enabled?: () => boolean
-  /** 工具失控与只读空转提醒开关（默认跟随主插件 `toolRunawayGuard`）。 */
   readonly runawayEnabled?: () => boolean
-  /** 若宿主已显式启用全局 `reasoningCollapseGuard`，置 true 避免双层叠加。 */
   readonly skipCollapseGuard?: boolean
-  /** 可选推理坍塌守卫微调项。 */
   readonly collapseGuardOptions?: Omit<GuardOptions, 'matchRequest'>
-  /** 可选状态锚实验配置；只有显式启用或画像启用时才安装监听器。 */
   readonly stateAnchorOptions?: Omit<OpenModelStateAnchorOptions, 'enabled'>
-  /** 可选观测头最小字符阈值（测试用）。 */
   readonly observationMinChars?: number
-  /** 可选上下文 token 估算函数（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
 }
 
-/** 已安装句柄。 */
 export interface OpenModelsOptimizationHandle {
   dispose(): void
 }
@@ -162,7 +138,7 @@ function readAgentProviderFromContext(ctx: unknown, sessionId: string | undefine
       if (provider !== undefined) return provider
     }
   } catch {
-    // 忽略。
+    // 忽略未注入或旧代宿主缺少的服务。
   }
   try {
     const agent = host.agents?.get?.(sessionId)
@@ -172,9 +148,7 @@ function readAgentProviderFromContext(ctx: unknown, sessionId: string | undefine
   }
 }
 
-/**
- * 安装面向全部主力开源模型的运行时专项优化总成。
- */
+/** 安装面向主力开源模型的运行时优化总成。 */
 export function installOpenModelsOptimizations(
   ctx: unknown,
   options: OpenModelsOptimizationOptions = {},
@@ -228,7 +202,6 @@ export function installOpenModelsOptimizations(
         try {
           dispose()
         } catch {
-          // 卸载期忽略单点失败。
         }
       }
     },

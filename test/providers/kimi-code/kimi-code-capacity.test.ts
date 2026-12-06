@@ -1,35 +1,9 @@
 /**
- * Two ceilings bound one Kimi Code request, and they answer to different owners:
- * the token window the model (or the user) declares, and the 2 MB body the
- * gateway in front of this route accepts.
- *
- * Two mechanisms are pinned here, and they are deliberately independent:
- *
- * 1. GUARANTEED. A request too large for the gateway is refused locally with
- *    CONTEXT_OVERFLOW_CODE, and the same code comes back when the gateway answers
- *    with its own byte sentence. DSH's overflow recovery compacts and retries the
- *    step on that code alone, so a long session recovers instead of dying. Always
- *    on: this is the safety net.
- * 2. OPT-IN. DSH_KIMI_CODE_BYTES_PER_TOKEN folds the PUBLISHED window against the
- *    byte ceiling, so the host's own compaction threshold lands before the wall
- *    instead of at it. Unset — the default — publishes the declared window
- *    untouched, because taking context away from a model, or from a window the
- *    user explicitly overrode, is a behaviour change rather than a fix.
- *
- * Why the knob exists at all: DSH prices text at a FIXED four characters per
- * token (`@deepseek-ai/dsh-token-meter`, CHARS_PER_TOKEN = 4) and never looks at
- * how many bytes those characters weigh, so one metered token covers about 4
- * bytes of ASCII, 8 of mixed prose-and-code and 12 of dense CJK. The host's
- * threshold is floor(min(0.8 x window, window - 65_536)) — compaction-basic's
- * resolveCompactSpec, with this route reserving no completion tokens — which on a
- * 1M window is 838_860 metered tokens: past the 2 MB wall of every density.
- * Turning folding on moves the threshold to the near side of the wall for the
- * densities the chosen setting covers.
- *
- * The official kimi-cli solves the same problem budget-first and always-on
- * (`src/kimi_cli/soul/compaction.py::should_auto_compact` compacts at 85% of the
- * window or with 50K tokens left, and never handles 2097152 itself); this route
- * guarantees the recovery instead, and makes the pre-emption a choice.
+ * Two independent ceilings: the declared token window and the gateway body byte limit. Oversize bodies
+ * are always refused with CONTEXT_OVERFLOW_CODE so DSH can compact and retry;
+ * DSH_KIMI_CODE_BYTES_PER_TOKEN optionally folds the published window against bytes-per-token before
+ * the wall. Folding is opt-in because DSH prices text at four characters per token, leaving a 1M
+ * window compaction threshold past the 2 MB wall for dense text.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
@@ -160,13 +134,11 @@ afterEach(() => {
 })
 
 /**
- * The host's pressure threshold for one published window.
- *
- * floor(min(ratio x window, window - reserved - headroom)), from
- * compaction-basic's resolveCompactSpec. reservedCompletionTokens is 0 here:
- * this adapter omits defaultMaxTokens on purpose (its completion budget is
- * computed per request), so the harness has nothing to reserve. Which term binds
- * depends on the window — the ratio below 327_680 tokens, the headroom above it.
+ * The host's pressure threshold for one published window. floor(min(ratio x window, window - reserved
+ * - headroom)), from compaction-basic's resolveCompactSpec. reservedCompletionTokens is 0 here: this
+ * adapter omits defaultMaxTokens on purpose (its completion budget is computed per request), so the
+ * harness has nothing to reserve. Which term binds depends on the window — the ratio below 327_680
+ * tokens, the headroom above it.
  */
 const THRESHOLD_RATIO = 0.8
 const HEADROOM_TOKENS = 65_536
@@ -252,13 +224,9 @@ describe('window folding is opt-in', () => {
 })
 
 /**
- * What each density setting actually protects, and where the 2 MB wall falls.
- *
- * DSH prices four characters per token whatever they weigh, so the wall sits at
- * ceil(2 MB / (4 x bytes-per-character)) metered tokens and the host's threshold
- * at floor(min(0.8 x window, window - 65_536)). A density 'is protected' when its
- * wall is reached no earlier than the threshold — the same statement as 'the
- * compiler compacts while compaction can still help'.
+ * What each density setting actually protects, and where the 2 MB wall falls. A density 'is protected'
+ * when its wall is reached no earlier than the threshold — the same statement as 'the compiler
+ * compacts while compaction can still help'.
  */
 describe('what each density setting protects, when folding is on', () => {
   /** Fixed text density the host prices with (dsh-token-meter estimate.ts). */
@@ -412,7 +380,7 @@ describe('the window the adapter publishes', () => {
     }))
     const { adapter } = await buildAdapter()
     const options = generateOptions('kimi-for-coding')
-    for await (const _chunk of adapter.stream(options)) { /* drain one turn */ }
+    for await (const _chunk of adapter.stream(options)) { }
 
     // The arithmetic the builder runs: the cap tracks the published window and
     // the prompt estimate is subtracted from it. Unfolded, that window is the
@@ -440,7 +408,7 @@ describe('the window the adapter publishes', () => {
     }))
     const { adapter } = await buildAdapter()
     const options = generateOptions('kimi-for-coding')
-    for await (const _chunk of adapter.stream(options)) { /* drain one turn */ }
+    for await (const _chunk of adapter.stream(options)) { }
 
     const window = effectiveContextWindow(1_048_576, fold('4'))
     expect(window).toBe(524_288)
@@ -568,14 +536,8 @@ describe('the local body guard refuses in the code the host acts on', () => {
   })
 
   it('refuses the 2.1 MB request before it is ever sent, with that code', async () => {
-    // The end-to-end shape of the reported failure: the adapter measures the
-    // body, refuses locally, and DSH sees a code it can compact for. Before the
-    // change this surfaced as PROVIDER_ERROR and ended the turn.
-    //
-    // Run on the 256K tier on purpose: 2.1 MB is over that tier's 2 MB ceiling,
-    // while the 1M tier raised its own ceiling to 12 MiB, where this body fits
-    // (see kimi-code-body-limit-per-model.test.ts). The behaviour under test —
-    // refuse locally, with the recovery code, before fetch — is unchanged.
+    // The adapter must refuse locally with a compactable code before fetch. The 256K tier makes
+    // 2.1 MB exceed its 2 MB ceiling; the 1M tier's 12 MiB ceiling would accept it.
     const fetchMock = vi.fn<typeof fetch>(async () => {
       throw new Error('the guard must refuse before any request is sent')
     })

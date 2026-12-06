@@ -12,19 +12,6 @@ import { OAuthService } from '../../../src/host/providers/codex-chatgpt/oauth-se
 import { MemoryTokenStore, parseStoredCredentials, type StoredOAuthCredentials } from '../../../src/host/infra/storage/token-store.ts'
 import { UsageService } from '../../../src/host/providers/codex-chatgpt/usage-service.ts'
 
-/*
- * Regression suite for issue #85.
- *
- * One ChatGPT WORKSPACE can have many members, and every member's token states
- * the same `chatgpt_account_id`. The pool used that id as its dedupe key, so
- * signing the second member in REPLACED the first: the card read "1 account
- * signed in", the earlier row was gone, and it could not be selected again. The
- * same key fed the refresh single-flight and the per-account caches, so two
- * members could share one refresh and one model listing.
- *
- * These tests are written the way the bug was reported: two members of ONE
- * workspace, each signed in separately, and they must stay two accounts.
- */
 
 const WORKSPACE = 'ws-shared-0001'
 
@@ -44,13 +31,6 @@ interface Member {
   attempt?: number
 }
 
-/**
- * A credential as the live service mints one.
- *
- * The claim shape is the real one: `chatgpt_account_id` and `chatgpt_user_id` sit
- * inside the `https://api.openai.com/auth` object, which is why the pool never
- * saw the workspace as anything other than the whole identity.
- */
 function credentialFor(
   member: Member,
   options: { workspace?: string; withUserId?: boolean; withSubject?: boolean } = {},
@@ -297,8 +277,6 @@ describe('the model catalog cache', () => {
 
 describe('the credential-derived quota key', () => {
   it('does not hand one member of a workspace the other member\'s reading', async () => {
-    // A composition without a pool: the reading is filed under the credential
-    // identity, which used to be the shared workspace id for both members of one.
     const mirror = new MemoryTokenStore()
     await mirror.save(credentialFor(alice))
     const oauth = new OAuthService(mirror)

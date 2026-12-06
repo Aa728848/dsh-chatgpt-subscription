@@ -1,47 +1,23 @@
 /**
- * A cached answer to "is the agent signed in?".
- *
- * The only truthful way to answer that question is to ask the agent - there is
- * no local state this plugin may read - and asking costs a whole process spawn
- * plus a session creation. The settings card polls, the hub overview polls, and
- * every one of those reads used to spawn its own process: three cards on one
- * screen meant three `agy` launches, and the slowest one decided when the page
- * rendered.
- *
- * So the answer is cached for a short window. The window is short because a user
- * who just signed in must not have to wait a minute to see it; it is non-zero
- * because a poll must not be a process launch. `login/start` and the explicit
- * refresh route invalidate it, which is exactly when the answer is known to have
- * changed.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/auth-cache
+ * Cached answer to "is the agent signed in?". Only the agent can answer, and each probe
+ * spawns a process and creates a session, so several polling surfaces share one short-lived
+ * result. Sign-in and explicit refresh invalidate it when the answer is known to change.
  */
 
 import type { AntigravityAcpAuthDto } from '../../../shared/antigravity-acp-contracts.ts'
 
 /**
- * How long one probe answers for.
- *
- * Ten minutes, not one. A probe is a whole `agy` process plus a `session/new`
- * against Google, and the card, the hub overview and the composer badge each poll
- * this route - at a one-minute window that was a process launch per minute for a
- * question whose answer changes only when the user signs in or out. Those two
- * events are exactly what invalidates the cache (`login/start`, `login/status`,
- * the refresh click), so the window does not delay a real state change.
+ * How long one probe answers for. A probe spawns `agy` and creates a session, while the
+ * answer changes only on sign-in or sign-out; explicit auth routes invalidate the cache.
  */
 export const AUTH_CACHE_TTL_MS = 10 * 60_000
 
-/** The cache itself. */
 export class AcpAuthCache {
   private value: AntigravityAcpAuthDto | undefined
   private fetchedAt = 0
   private inflight: Promise<AntigravityAcpAuthDto> | undefined
 
-  /**
-   * @param probe - Reads the real state; called at most once per window.
-   * @param now - Clock seam.
-   * @param ttlMs - How long one answer stays valid.
-   */
+
   constructor(
     private readonly probe: () => Promise<AntigravityAcpAuthDto>,
     private readonly now: () => number = Date.now,
@@ -56,9 +32,6 @@ export class AcpAuthCache {
 
   /**
    * Read the state, reusing a valid answer or one in-flight probe.
-   *
-   * @param options - `force` bypasses the window (after a sign-in, after a refresh click).
-   * @returns The auth state; a failed probe answers "not signed in" rather than throwing.
    */
   async read(options: { force?: boolean } = {}): Promise<AntigravityAcpAuthDto> {
     if (options.force !== true) {

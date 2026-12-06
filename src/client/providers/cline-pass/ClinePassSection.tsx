@@ -26,12 +26,9 @@ const API = new ClinePassApi()
 /** Plan-own ids read `cline-pass/<model>`: the vendor is the model after the prefix. */
 const CLINE_VENDOR_GROUPING = { ignorePrefixes: ['cline-pass'] } as const
 
-/**
- * How often an open card re-reads the quota.
- *
- * The same 60 s every other line's card and composer badge uses: a window that
- * moves on a multi-hour scale does not need a faster poll, and a slower one
- * would leave a card visibly stale after the user spends a request.
+/** How often an open card re-reads the quota. The same 60 s every other line's card and composer
+ * badge uses: a window that moves on a multi-hour scale does not need a faster poll, and a slower
+ * one would leave a card visibly stale after the user spends a request.
  */
 const QUOTA_POLL_MS = 60_000
 
@@ -69,14 +66,10 @@ function settingsFormOf(status: ClinePassWebStatus): SettingsForm {
   }
 }
 
-/**
- * The Cline Pass tab.
- *
- * The account card, its badges and the rotation picker are the shared
- * {@link AccountPoolSection}, so this line looks like every other provider tab
- * by construction. What is written here is only what is genuinely Cline Pass's:
- * pasting a key, ordinary model tests, the official quota windows and the
- * in-process request history.
+/** The Cline Pass tab. What is written here is only what is genuinely Cline Pass's: pasting a key,
+ * ordinary model tests, the official quota windows and the in-process request history. The
+ * account card, its badges and the rotation picker are the shared {@link AccountPoolSection}, so
+ * this line looks like every other provider tab by construction.
  */
 export function ClinePassSection(props: Props): React.ReactElement {
   const [status, setStatus] = useState<ClinePassWebStatus | null>(null)
@@ -101,21 +94,15 @@ export function ClinePassSection(props: Props): React.ReactElement {
   /** Follow-up poll owed while the host refreshes the quota behind an answer. */
   const quotaFollowUp = useRef<QuotaFollowUp | null>(null)
 
-  /**
-   * One status read; `quiet` is every read nobody pressed a button for.
-   *
-   * A quiet read is silent on purpose: it never paints an error and never clears
-   * one, so a poll that fails while a user reads the page, or types into a
-   * settings field, does not change what is on screen. The manual actions below
-   * still report their own failures loudly. The draft guards inside the two
-   * setters are what keep a background answer from overwriting typed text.
+  /** One status read; `quiet` is every read nobody pressed a button for. A quiet read is silent on
+   * purpose: it never paints an error and never clears one, so a poll that fails while a user reads
+   * the page, or types into a settings field, does not change what is on screen.
    */
   const loadStatus = useCallback(async (quiet = false) => {
     try {
       const next = await API.status()
       setStatus(next)
-      // A host from before this field existed must degrade to "settings not
-      // editable", not take the whole settings page down.
+      // A host that omits this field degrades to read-only settings instead of breaking the page.
       setSettingsForm((current) => current ?? (next.settings === undefined ? null : settingsFormOf(next)))
       if (!quiet) setError(null)
       // An answer that refreshed the quota behind itself is followed up shortly,

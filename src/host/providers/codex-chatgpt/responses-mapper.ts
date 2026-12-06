@@ -19,14 +19,10 @@ import {
   type CodexRemoteCompactionCheckpoint,
 } from './codex-remote-compaction.ts'
 
-/**
- * The Responses request body, in the field order the official client sends.
- *
- * The order is not cosmetic: the official client keeps the routing fields
- * first because a gateway may inspect the body incrementally before a
- * multi-megabyte `input` arrives, so `model` and `stream` have to be readable
- * without reading the whole document.
- */
+/** The Responses request body, in the field order the official client sends. The order is not
+ * cosmetic: the official client keeps the routing fields first because a gateway may inspect
+ * the body incrementally before a multi-megabyte `input` arrives, so `model` and `stream` have
+ * to be readable without reading the whole document. */
 export interface ResponsesPayload extends Record<string, unknown> {
   model: string
   stream: true
@@ -48,26 +44,16 @@ export interface ResponsesPayload extends Record<string, unknown> {
  * Wire options for one request.
  */
 export interface ResponsesWireOptions {
-  /**
-   * Whether the model speaks the Responses Lite protocol.
-   *
-   * Optional on purpose: without it the model's own catalog decides, and a
-   * model no catalog states a protocol for is not Lite - the Lite body is a
-   * different request, not a different spelling of this one. A caller that
-   * knows more than the shipped table (the live listing, say) states it here.
-   */
+  /** Whether the model speaks the Responses Lite protocol. Optional on purpose: without it the
+   * model's own catalog decides, and a model no catalog states a protocol for is not Lite - the
+   * Lite body is a different request, not a different spelling of this one. A caller that knows
+   * more than the shipped table (the live listing, say) states it here. */
   useResponsesLite?: boolean
-  /**
-   * Stable per-conversation identity the official client derives its item ids
-   * from.
-   *
-   * The official client namespaces its item ids by the conversation thread, so
-   * the same instructions carry the same id inside one conversation and a
-   * different one in another. Without a namespace the id is still stable, but
-   * it is stable across conversations too.
-   */
+  /** Stable per-conversation identity the official client derives its item ids from. The official
+   * client namespaces its item ids by the conversation thread, so the same instructions carry
+   * the same id inside one conversation and a different one in another. Without a namespace the
+   * id is still stable, but it is stable across conversations too. */
   idNamespace?: string
-  /** Current model-configuration hash used to validate persisted checkpoints. */
   compHash?: string
   /** A just-created checkpoint to put before the latest user turn. */
   freshCompaction?: CodexRemoteCompactionCheckpoint
@@ -87,36 +73,16 @@ interface LocalRawImageStats {
 }
 
 /**
- * Base64 image payload one Codex request may carry.
- *
- * THIS ROUTE HAD NO BOUND AT ALL, which is what made a long session fail
- * intermittently (issue #50). Every turn re-inlines every image still in
- * history, so the request body grew with the number of images ever read and
- * nothing ever trimmed it. Past roughly 4 MB the transport itself gives up: the
- * report's field logs show 18/18 successes in the 3–4 MB band and 3/10 in the
- * 4–5 MB band, and a synthetic probe against the subscription endpoint returned
- * `NGHTTP2_ENHANCE_YOUR_CALM` / `NGHTTP2_INTERNAL_ERROR` on every ≥4 MB body
- * while ≤3 MB always passed.
- *
- * The NUMBER is this route's own, derived from those measurements rather than
- * borrowed. Kimi's 1.5 MB figure is sized for Kimi's 2 MB request limit and
- * would silently drop images this endpoint accepts; MiniMax's 16 MB is sized
- * for a 64 MB body ceiling this route does not have. 2 MiB of image data keeps
- * the whole body inside the band that never failed, even after the
- * conversation text, tool schemas and system prompt are added. It is a
- * transport property of this deployment, not a documented API limit, so
- * `DSH_CODEX_MAX_IMAGE_BYTES` overrides it.
- *
- * It bounds the IMAGE contribution only. A request whose text alone exceeds the
- * transport is still refused by the transport, and no image budget can fix that.
+ * Base64 image budget for one Codex request. 2 MiB keeps the whole request inside the measured
+ * passing band. It is a transport limit, not an API limit, and `DSH_CODEX_MAX_IMAGE_BYTES`
+ * overrides it. Only the image contribution is bounded.
  */
 export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 2 * 1024 * 1024
 
 /**
- * Image budget this process enforces, honouring the deployment override.
- *
- * Parsed as bytes and ignored when it is not a positive finite number, so a
- * typo cannot silently disable the guard by producing `NaN`.
+ * Image budget this process enforces, honouring the deployment override. Parsed as bytes and
+ * ignored when it is not a positive finite number, so a typo cannot silently disable the guard
+ * by producing `NaN`.
  */
 export function maxRequestImageBytes(env: NodeJS.ProcessEnv = process.env): number {
   const raw = (env.DSH_CODEX_MAX_IMAGE_BYTES ?? '').trim()
@@ -135,26 +101,9 @@ const OMITTED_IMAGE_TEXT =
   + 'If this image is still needed, read its file again when a path is available; otherwise ask the user to attach it again.]'
 
 /**
- * Replace the oldest images with that placeholder once the built request would
- * carry more than `maxBytes` of base64 image data.
- *
- * WHY THIS RUNS ON THE BUILT INPUT rather than on `options.messages` like the
- * other routes. Two image forms reach this wire and only one of them is a
- * message block: a pasted attachment arrives as `{ type: 'image', attachment }`,
- * but the tool-read images in issue #50 arrive as local markdown links
- * (`![](/describe-image/raw/sha256:…)`) that `mapUserText` fetches and inlines
- * while building. A message-level pass cannot see the second form at all, and
- * the shared `offloadOldestRequestImages` additionally does not recurse into
- * `tool-result` content — so measuring here, after every form has become an
- * `input_image` item, is the one place that bounds what actually goes out.
- *
- * The oldest occurrences go first and durable history is untouched; only the
- * request about to be sent changes. A retry after a model fallback reuses the
- * bounded input instead of re-inflating it.
- *
- * @param input - the payload's `input` items, mutated in place.
- * @param maxBytes - base64 image budget for the whole request.
- * @returns how many images were replaced.
+ * Replace the oldest images with a placeholder once the built request exceeds
+ * `maxBytes`. Tool-read images become `input_image` items only during mapping,
+ * so only the outgoing request changes; durable history is untouched.
  */
 export function offloadOldestInputImages(
   input: Array<Record<string, unknown>>,
@@ -253,8 +202,8 @@ export async function buildResponsesPayload(
     // original transcript for display, editing and a later local fallback.
     if (nativeCompaction !== null && messageIndex < nativeCompaction.index && message.role !== 'developer') continue
     if (message.role === 'system') {
-      // Mid-conversation incremental system updates (DSH 0.2.3+ PR #6941) stay
-      // in-place as developer input items so the base_instructions prefix cache
+      // Mid-conversation incremental system updates stay in place as developer
+      // input items so the base_instructions prefix cache
       // stays intact and initial system rules are never discarded.
       const text = extractSystemText(message.content)
       if (text !== '') input.push({ role: 'developer', content: [{ type: 'input_text', text }] })
@@ -336,24 +285,14 @@ export async function buildResponsesPayload(
   ].filter((value): value is string => Boolean(value))
   const instructionText = instructions.join('\n\n')
 
-  // The two items the official client puts at the HEAD of `input`, in this
-  // order: the tool declarations (Lite only) and the base instructions.
-  //
-  // The instructions travel as a developer MESSAGE rather than in the top-level
-  // `instructions` field, because the official request no longer has that field:
-  // the base instructions are an ordinary input item, so the backend attributes
-  // them like any other part of the conversation.
+  // The two items the official client puts at the HEAD of `input`, in this order: the tool
+  // declarations (Lite only) and the base instructions.
   const prefix: Array<Record<string, unknown>> = []
   const allTools = options.tools ?? []
   // A deferred declaration is deliberately NOT in the standard head. It rides an
-  // `additional_tools` item at the position where the change happened, so the
-  // declaration set at the head stays byte-identical for the life of the
-  // conversation and the cached prefix survives. This is the shape
-  // `toolUpdate: 'in-history'` requires on this line: without it, every mid
-  // conversation addition would rewrite the head and miss the whole prefix.
-  //
-  // Lite keeps every declaration in its single head namespace: it states no
-  // top-level list at all, so the filter below has nothing to act on there.
+  // `additional_tools` item at the position where the change happened, so the declaration
+  // set at the head stays byte-identical for the life of the conversation and the cached
+  // prefix survives.
   const tools = allTools.filter((tool) => tool.deferLoading !== true)
   if (useResponsesLite && allTools.length > 0) {
     prefix.push(additionalToolsItem(allTools, wire.idNamespace))
@@ -367,45 +306,16 @@ export async function buildResponsesPayload(
 
   const toolDeclarations = tools.length > 0 ? tools.map(toolDeclaration) : undefined
   const reasoning = reasoningBlock(options, reasoningSummary, useResponsesLite)
-  // "Follow the provider" is the user's default, and the provider's own client
-  // sends the catalog's `default_verbosity` (low) on every request. Omitting the
-  // field is NOT the same thing: the server then applies its own implicit
-  // medium, so a user who never opened this setting was getting answers more
-  // verbose — and more expensive — than the official client does.
-  //
-  // The field is still omitted for a model whose support this table cannot
-  // establish, because the official catalog gates it per model and an
-  // unsupported verbosity is a request the model may reject.
+  // "Follow the provider" is the user's default, and the provider's own client sends the
+  // catalog's `default_verbosity` (low) on every request. Omitting the field is NOT the same
+  // thing: the server then applies its own implicit medium, so a user who never opened this
+  // setting was getting answers more verbose — and more expensive — than the official client
+  // does.
   const providerVerbosity = codexDefaultOutputVerbosity(options.model)
   const text = providerVerbosity !== undefined
     ? { verbosity: outputVerbosity ?? providerVerbosity }
     : undefined
-  // NO `max_output_tokens`, and that is deliberate.
-  //
-  // This is the Responses path, and the subscription backend rejects the field
-  // outright on some accounts and models: every turn fails with
-  // `400 {"detail":"Unsupported parameter: max_output_tokens"}` (issue #29,
-  // reported on gpt-6-sol and gpt-6.1-sol; the same account is fine once the
-  // field is gone). The official CLI never sends it either — the Rust
-  // `ResponsesApiRequest` struct in codex-rs has no such field — so the
-  // service applies its own default and the whole idea of pinning a ceiling
-  // from here is out of step with the wire contract.
-  //
-  // A caller's `maxTokens` is therefore not transmitted. The adapter still
-  // declares `defaultMaxTokens` in its model info, which DSH uses as a LOCAL
-  // reservation when it plans compaction — that number never reaches the wire.
-  // Truncation is still reported: the backend ends such a turn with
-  // `response.incomplete`, which `parseResponsesStream` maps to `max-tokens`
-  // when the provider names a budget reason (`max_output_tokens`,
-  // `max_messages`) or names none at all. A steered turn is an ordinary stop
-  // and a content filter is the provider's own refusal, so neither is a
-  // truncation.
-  //
-  // Do not reintroduce it, not even clamped to the model ceiling: that is
-  // exactly the request the accounts in #29 reject.
-  // The field order below is the official client's: routing fields first, then
-  // the input, then the tool declarations, then the reasoning block, then the
-  // store/include/cache keys and the text controls.
+  // Do not reintroduce it.
   const payload: ResponsesPayload = {
     model: options.model,
     stream: true,
@@ -428,14 +338,10 @@ export async function buildResponsesPayload(
 }
 
 
-/**
- * One tool declaration, in the shape the Responses API expects.
- *
- * `strict` is false because DSH's tool schemas are not strict-compatible: a
- * strict declaration demands that every property be required and that extra
- * properties be rejected, which these schemas are not written for. The official
- * client declares its own tools the same way.
- */
+/** One tool declaration, in the shape the Responses API expects. `strict` is false because
+ * DSH's tool schemas are not strict-compatible: a strict declaration demands that every
+ * property be required and that extra properties be rejected, which these schemas are not
+ * written for. The official client declares its own tools the same way. */
 function toolDeclaration(tool: NonNullable<GenerateOptions['tools']>[number]): Record<string, unknown> {
   return {
     type: 'function',
@@ -450,11 +356,9 @@ function toolDeclaration(tool: NonNullable<GenerateOptions['tools']>[number]): R
 }
 
 /**
- * The Lite tool declaration: every tool inside one `functions` namespace.
- *
- * Lite does not send loose function tools. It sends a namespace, and the model
- * calls into it, so the call keeps the plain tool name and carries the
- * namespace beside it.
+ * The Lite tool declaration: every tool inside one `functions` namespace. Lite does not send
+ * loose function tools. It sends a namespace, and the model calls into it, so the call keeps
+ * the plain tool name and carries the namespace beside it.
  */
 function liteToolsNamespace(tools: NonNullable<GenerateOptions['tools']>): Record<string, unknown> {
   return {
@@ -466,11 +370,9 @@ function liteToolsNamespace(tools: NonNullable<GenerateOptions['tools']>): Recor
 }
 
 /**
- * The `additional_tools` item a Lite request carries.
- *
- * It is an input item, not a top-level field, so the tool declarations travel
- * with the conversation instead of beside it. No tools means no item at all: an
- * empty declaration would announce a namespace with nothing in it.
+ * The `additional_tools` item a Lite request carries. It is an input item, not a top-level
+ * field, so the tool declarations travel with the conversation instead of beside it. No tools
+ * means no item at all: an empty declaration would announce a namespace with nothing in it.
  */
 function additionalToolsItem(
   tools: NonNullable<GenerateOptions['tools']>,
@@ -485,29 +387,11 @@ function additionalToolsItem(
   }
 }
 
-/**
- * The input items one mid-conversation tool change becomes.
- *
- * An addition travels as an `additional_tools` item at the point in the history
- * where it happened. The item carries the full definition, so the head never has
- * to grow it: everything before this position keeps its cached prefix and the
- * backend reads the new tool from here onward.
- *
- * A removal has no wire form of its own — there is no `tool_removal` item — so
- * the declaration stays exactly where it is and this note tells the model the
- * tool is gone. Dropping the declaration instead would shorten the head and
- * throw the prefix away, which is the cost `in-history` exists to avoid.
- *
- * Measured on the subscription backend by
- * `scripts/probe-codex-tool-updates.probe.ts`: the item is accepted, the model
- * calls a tool that only ever appeared in it, and a padded prefix stays cached
- * across the addition.
- *
- * @param message - the developer message carrying the change.
- * @param tools - the active declaration set the change resolves against.
- * @param idNamespace - the conversation identity, for stable item ids.
- * @returns the items to append at this position, in order.
- */
+/** The input items one mid-conversation tool change becomes. The item carries the full
+ * definition, so the head never has to grow it: everything before this position keeps its
+ * cached prefix and the backend reads the new tool from here onward. A removal has no wire
+ * form of its own — there is no `tool_removal` item — so the declaration stays exactly where
+ * it is and this note tells the model the tool is gone. */
 function toolChangeItems(
   message: { readonly content: readonly { readonly type?: string }[] },
   tools: GenerateOptions['tools'],
@@ -548,17 +432,10 @@ function toolChangeItems(
   return items
 }
 
-/**
- * The same request with every tool change taken back out.
- *
- * This is the shape a backend that refuses the update channel gets: the complete
- * current declaration list at the head, no change messages, no deferred markers.
- * It is exactly what the line sent before the capability existed, so the fallback
- * costs a cache miss and nothing else.
- *
- * @param options - the request that was refused.
- * @returns a request the line can always send.
- */
+/** The same request with every tool change taken back out. This is the shape a backend that
+ * refuses the update channel gets: the complete current declaration list at the head, no
+ * change messages, no deferred markers. It is exactly what the line sent before the capability
+ * existed, so the fallback costs a cache miss and nothing else. */
 export function withoutCodexToolChanges<T extends GenerateOptions>(options: T): T {
   const messages = options.messages.filter((message) => !(message.role === 'developer'
     && Array.isArray(message.content)
@@ -571,7 +448,6 @@ export function withoutCodexToolChanges<T extends GenerateOptions>(options: T): 
   }
 }
 
-/** How a withdrawn tool is stated to the model, imperatively. */
 function toolRemovalNotice(names: readonly string[]): string {
   const list = names.map((name) => `"${name}"`).join(', ')
   return names.length === 1
@@ -581,14 +457,10 @@ function toolRemovalNotice(names: readonly string[]): string {
 
 export const CODEX_BASE_INSTRUCTIONS_KIND = 'model.base_instructions'
 
-/**
- * The base instructions as a developer message.
- *
- * The official client marks the item with the `model.base_instructions` kind, so
- * the backend can tell the base instructions apart from any other developer
- * message in the conversation. Only Lite keeps the per-content attribution: the
- * standard shape has no room for it.
- */
+/** The base instructions as a developer message. The official client marks the item with the
+ * `model.base_instructions` kind, so the backend can tell the base instructions apart from any
+ * other developer message in the conversation. Only Lite keeps the per-content attribution:
+ * the standard shape has no room for it. */
 function developerMessageItem(
   text: string,
   idNamespace: string | undefined,
@@ -608,18 +480,10 @@ function developerMessageItem(
   }
 }
 
-/**
- * The reasoning block for one request.
- *
- * A Lite request asks for the WHOLE conversation as reasoning context, because
- * Lite replays the conversation itself rather than sending the reasoning of the
- * current turn only. The standard shape omits the field, which is how the
- * backend is told to use the current turn.
- *
- * No summary is ever sent unless the user chose one: the provider's own catalog
- * default is `none`, and asking for a summary the caller will discard spends
- * billed tokens on output the backend is told to throw away.
- */
+/** The reasoning block for one request. A Lite request asks for the WHOLE conversation as
+ * reasoning context, because Lite replays the conversation itself rather than sending the
+ * reasoning of the current turn only. The standard shape omits the field, which is how the
+ * backend is told to use the current turn. */
 function reasoningBlock(
   options: GenerateOptions,
   reasoningSummary: CodexReasoningSummary | null,
@@ -644,26 +508,16 @@ function reasoningBlock(
 const UUID_NAMESPACE_OID = Buffer.from('6ba7b8129dad11d180b400c04fd430c8', 'hex')
 
 /**
- * Namespace used when the caller named no conversation.
- *
- * The ids stay stable, but they are stable across conversations too - the price
- * of a request that arrived without a conversation identity.
+ * Namespace used when the caller named no conversation. The ids stay stable, but they are
+ * stable across conversations too - the price of a request that arrived without a conversation
+ * identity.
  */
 const DEFAULT_ID_NAMESPACE = 'dsh-chatgpt-subscription'
 
-/**
- * A stable item id, in the official client's `msg_`/`at_` shape.
- *
- * The official client namespaces the id by the conversation thread and then by
- * the item's own content, so the same instructions carry the same id in the
- * same conversation - which is what lets the backend recognise a retried
- * request - and a different one in another conversation.
- *
- * @param prefix - `msg` for a message item, `at` for the tool declarations.
- * @param idNamespace - the conversation identity, when the caller supplied one.
- * @param material - the item content the id is derived from.
- * @returns the item id.
- */
+/** A stable item id, in the official client's `msg_`/`at_` shape. The official client
+ * namespaces the id by the conversation thread and then by the item's own content, so the same
+ * instructions carry the same id in the same conversation - which is what lets the backend
+ * recognise a retried request - and a different one in another conversation. */
 function stableItemId(prefix: 'msg' | 'at', idNamespace: string | undefined, material: string): string {
   const namespace = uuidV5Bytes(UUID_NAMESPACE_OID, Buffer.from(idNamespace ?? DEFAULT_ID_NAMESPACE, 'utf8'))
   return `${prefix}_${formatUuid(uuidV5Bytes(namespace, Buffer.from(material, 'utf8')))}`
@@ -761,14 +615,10 @@ function isRunCodeParserError(output: string): boolean {
   return /(?:Legacy octal escape is not permitted in strict mode|Unexpected token|Invalid or unexpected token|Unterminated template|Expected ['"]?\}['"]?)/i.test(output)
 }
 
-/**
- * The initial system prompt folded into the leading `base_instructions` item.
- *
- * Only leading contiguous `system` messages belong here; any `system` message
- * appended mid-conversation (DSH 0.2.3+ incremental system updates) stays in
- * `input` at its original position so the base prompt is preserved and the
- * prompt cache prefix is not invalidated.
- */
+/** The initial system prompt folded into the leading `base_instructions` item. Only leading
+ * contiguous `system` messages belong here; any `system` message appended mid-conversation
+ * (DSH 0.2.3+ incremental system updates) stays in `input` at its original position so the
+ * base prompt is preserved and the prompt cache prefix is not invalidated. */
 function leadingSystemPrompt(messages: readonly Message[], leadingEnd: number): string | undefined {
   const parts: string[] = []
   for (let index = 0; index < leadingEnd; index += 1) {

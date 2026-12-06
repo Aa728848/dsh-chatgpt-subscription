@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
 /**
- * MiniMax 视频工具卡片（`tool.call.toolview` 的 `minimax_generate_video`）。
- *
- * 卡片本身只有一个会失败的地方：字节从**另一个运行时**（宿主的工作区远端）来，
- * 可能读不到、可能还没拿到、也可能根本没有 meta。所以这里逐个钉住四个结论：
- *
- * 1. meta 完整时视频台里是 `<video>`，`src` 是对象 URL，且**卸载后它被撤销**；
- * 2. meta 缺失时不崩，视频台退回占位块；
- * 3. 失败态保留占位块，只把文字换成 danger 色（数据仍在屏幕上）；
- * 4. 路径片点击时交出去的是**绝对路径**。
+ * MiniMax 视频工具卡片。字节来自宿主工作区远端，因此要钉住：meta 完整时渲染 `<video>` 且卸载后撤销对象 URL；
+ * meta 缺失或读取失败时保留占位块；路径片点击交出绝对路径。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
@@ -24,14 +17,14 @@ const CWD = 'C:/work/ws'
 const VIDEO = 'clips/out.mp4'
 
 /**
- * 远端失败的形状：`{ code, details }`。与宿主 `RemoteError` 一致（它就是个带
- * `code` / `details` 的 `Error`），但这里刻意**不** instanceof——判定方只看字段。
+ * 远端失败的形状：`{ code, details }`。与宿主 `RemoteError` 一致（它就是个带 `code` / `details` 的 `Error`），但这里刻意**不**
+ * instanceof——判定方只看字段。
  */
 function remoteFailure(code: string, details: Record<string, unknown> = {}): Error & { code: string, details: Record<string, unknown> } {
   return Object.assign(new Error(code), { code, details })
 }
 
-/** 一份完整的 meta：字段名与宿主 `MinimaxVideoPresentationMeta` 逐字一致。 */
+/** 一份完整的 meta：字段名必须与宿主 `MinimaxVideoPresentationMeta` 契约完全一致。 */
 const META: MinimaxVideoPresentationMeta = {
   videoPath: VIDEO,
   mediaType: 'video/mp4',
@@ -71,8 +64,8 @@ describe('video meta contract', () => {
     expect(absoluteVideoPath('C:/work/ws/', VIDEO)).toBe('C:/work/ws/clips/out.mp4')
     // An already-absolute path is not joined twice.
     expect(absoluteVideoPath(CWD, 'D:/other/out.mp4')).toBe('D:/other/out.mp4')
-    // Without a cwd the relative path is left as it is: it still addresses the
-    // file inside this session, only not absolutely.
+    // Without a cwd the relative path is left as it is: it still addresses the file inside this session, only not
+    // absolutely.
     expect(absoluteVideoPath(undefined, VIDEO)).toBe(VIDEO)
     expect(absoluteVideoPath('', VIDEO)).toBe(VIDEO)
   })
@@ -129,10 +122,8 @@ describe('remote byte result', () => {
   })
 
   it('throws the failure the Host declared, keeping its code and cap', () => {
-    // 远端调用**不抛异常**：它把结果装成 { ok, value } 或 { ok, error }。
-    // 字节在 value.data，直接读 (await call()).data 拿到的是 undefined——
-    // 卡片于是永远停在「正在读取视频」。失败那一支必须变成真正的异常，
-    // 卡片才能按 code 与 details.limit 区分「太大」和「读不到」。
+    // 远端调用**不抛异常**：它把结果装成 { ok, value } 或 { ok, error }。 字节在 value.data，直接读 (await call()).data 拿到的是 undefined——
+    // 卡片于是永远停在「正在读取视频」。失败那一支必须变成真正的异常， 卡片才能按 code 与 details.limit 区分「太大」和「读不到」。
     const failure = remoteFailure(WORKSPACE_FILE_TOO_LARGE, { path: VIDEO, limit: 32 * 1024 * 1024 })
     expect(() => unwrapVideoBytes({ ok: false, error: failure })).toThrow(failure)
     try {
@@ -149,8 +140,7 @@ describe('remote byte result', () => {
   })
 
   it('decodes the base64 payload the older harness generation sends', () => {
-    // ≤0.1.6 的宿主把字节编成 base64 字符串（宿主自己的预览也是用 atob 解的）。
-    // 不认这一支，旧世代拿到的就是一串 base64 而不是字节。
+    // ≤0.1.6 的宿主把字节编成 base64 字符串（宿主自己的预览也是用 atob 解的）。 不认这一支，旧世代拿到的就是一串 base64 而不是字节。
     const bytes = new Uint8Array([1, 2, 3, 250])
     const base64 = Buffer.from(bytes).toString('base64')
     expect(unwrapVideoBytes({ ok: true, value: { data: base64 } })).toEqual(bytes)
@@ -267,8 +257,7 @@ describe('MinimaxVideoToolView', () => {
   })
 
   it('never sits on the reading line once the channel has settled', async () => {
-    // 曾经正是这一支让卡片永远停在「正在读取视频」：远端把结果装成
-    // { ok, value }，读 .data 拿到的是 undefined，而状态却已经是「拿到了」。
+    // A settled channel with undefined bytes must leave the reading state and render the failure placeholder.
     await render(settled({ ...META }), { readVideo: async () => undefined as unknown as Uint8Array })
     expect(container.querySelector('video')).toBeNull()
     const placeholder = container.querySelector('.dshm-video-placeholder')
@@ -286,8 +275,7 @@ describe('MinimaxVideoToolView', () => {
 
 
   it('separates "too large" from "missing" when the read fails', async () => {
-    // The one thing this card used to get wrong: a 40 MB file the Host refuses to
-    // hand over is NOT a file that was moved or deleted.
+    // A 40 MB file the host refuses is not a file that moved or was deleted.
     await render(settled({ ...META }), {
       readVideo: async () => { throw remoteFailure(WORKSPACE_FILE_TOO_LARGE, { path: VIDEO, limit: 32 * 1024 * 1024 }) },
     })
@@ -303,8 +291,8 @@ describe('MinimaxVideoToolView', () => {
   })
 
   it('keeps the path chip clickable when the file is too large', async () => {
-    // The Host’s own recourse for too-large is 'open', not 'retry': reading it
-    // again is still too large, but a system player reads the file directly.
+    // The Host’s own recourse for too-large is 'open', not 'retry': reading it again is still too large, but a system
+    // player reads the file directly.
     const { openFile } = await render(settled({ ...META }), {
       readVideo: async () => { throw remoteFailure(WORKSPACE_FILE_TOO_LARGE, { path: VIDEO, limit: 32 * 1024 * 1024 }) },
     })
@@ -326,8 +314,8 @@ describe('MinimaxVideoToolView', () => {
   })
 
   it('falls back to the "moved or deleted" line when the throw carries no code', async () => {
-    // A channel that is not mounted rejects a plain Error; that is unreadable, not
-    // oversized, and an unrecognised shape must never be reclassified.
+    // A channel that is not mounted rejects a plain Error; that is unreadable, not oversized, and an unrecognised shape
+    // must never be reclassified.
     await render(settled({ ...META }), { readVideo: async () => { throw new TypeError('fetch failed') } })
     expect(container.querySelector('.dshm-video-placeholder')?.textContent).toBe(zh.videoUnreadable)
     expect(container.textContent).not.toContain('32 MB')

@@ -1,4 +1,3 @@
-/** Explicit route contracts plus deterministic value/UCB scoring. @module */
 import { cellId, shortHash } from './ids.ts'
 import { ReverseError, type ReverseNode, type ReverseRouteContract, type ReverseRouteStat, type ReverseState } from './types.ts'
 
@@ -27,7 +26,6 @@ function boundedInteger(value: unknown, key: string, minimum: number, maximum: n
   return value
 }
 
-/** Validate and canonicalize one explicit route contract. */
 export function normalizeRouteContract(value: unknown): ReverseRouteContract {
   if (!isRecord(value)) throw new ReverseError('INVALID_ROUTE', 'route must be an object')
   const surface = requiredText(value.surface, 'surface').toLowerCase()
@@ -49,7 +47,7 @@ export function normalizeRouteContract(value: unknown): ReverseRouteContract {
   }
 }
 
-/** Two contracts share an orthogonality tuple only when every enforced field also matches. */
+/** Two contracts share an orthogonality tuple only when every enforced field matches. */
 export function routeContractsEqual(left: ReverseRouteContract, right: ReverseRouteContract): boolean {
   return left.id === right.id
     && left.surface === right.surface
@@ -66,7 +64,6 @@ function readRouteContract(value: unknown): ReverseRouteContract | undefined {
   try { return normalizeRouteContract(value) } catch { return undefined }
 }
 
-/** The compatibility route used by v1 nodes that predate explicit contracts. */
 function legacyRoute(node: ReverseNode): ReverseRouteContract {
   const island = routeIsland(node)
   return {
@@ -81,7 +78,7 @@ function legacyRoute(node: ReverseNode): ReverseRouteContract {
   }
 }
 
-/** Resolve the route for one node: node contract, then owning Cell contract, then legacy island. */
+/** Resolve a node's contract, then its owning Cell's contract, then legacy routing. */
 export function routeForNode(node: ReverseNode, state?: ReverseState): ReverseRouteContract {
   const direct = readRouteContract(node.attrs.route)
   if (direct !== undefined) return direct
@@ -91,13 +88,11 @@ export function routeForNode(node: ReverseNode, state?: ReverseState): ReverseRo
       const inherited = readRouteContract(cell?.attrs.route)
       if (inherited !== undefined) return inherited
     } catch {
-      // A malformed legacy Cell id falls through to the compatibility route.
     }
   }
   return legacyRoute(node)
 }
 
-/** A fresh route statistic; every field is explicit so old graphs rebuild deterministically. */
 export function emptyRouteStat(): ReverseRouteStat {
   return { attempts: 0, successes: 0, evidence: 0, supported: 0, refuted: 0, inconclusive: 0, elapsedMs: 0 }
 }

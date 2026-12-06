@@ -1,9 +1,4 @@
-/**
- * Russian dictionary for the Step Code namespace.
- *
- * Key set and order mirror `step-code/locales.ts` `zh`; the meaning comes from
- * `en`, which is the source of truth. Placeholders are kept verbatim.
- */
+/** Russian dictionary for Step Code; placeholders stay verbatim. */
 import type { StepCodeLocaleKey } from '../providers/step-code/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 

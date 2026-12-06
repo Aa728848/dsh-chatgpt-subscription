@@ -1,8 +1,3 @@
-/**
- * The OpenDesign model resolution and selection rules: precedence across the
- * shipped table, the synced live catalog and the user's overrides, and the
- * cold-start guard that keeps the fallback table unfiltered.
- */
 import { describe, expect, it } from 'vitest'
 import { isModelServed, resolveModelInfo, resolveOutputBudget } from '../../../src/host/providers/opendesign/catalog.ts'
 import { openDesignKnownModelIds, openDesignVisibleModelIds } from '../../../src/host/providers/opendesign/line.ts'

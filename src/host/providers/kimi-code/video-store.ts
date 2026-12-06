@@ -1,14 +1,9 @@
 /**
- * Local store for videos this plugin attaches to a Kimi Code request.
- *
- * DSH stores a composer file verbatim but has no video block of its own; the
- * admission path reads those files directly. This store is for the other
- * ingress: a tool that ingests a local path or URL and needs its own durable
- * reference. It is deliberately narrow: a tool writes bytes, a reader hands
- * them back for one request.
- *
- * The identifier is the sha256 of the stored bytes, so re-ingesting the same
- * file is idempotent and a reference cannot silently point at different bytes.
+ * Local store for videos this plugin attaches to a Kimi Code request. DSH stores a composer file verbatim but has no video
+ * block of its own; the admission path reads those files directly. This store is for the other ingress: a tool that ingests
+ * a local path or URL and needs its own durable reference. It is deliberately narrow: a tool writes bytes, a reader hands
+ * them back for one request. The identifier is the sha256 of the stored bytes, so re-ingesting the same file is idempotent
+ * and a reference cannot silently point at different bytes.
  */
 
 import fs from 'node:fs/promises'
@@ -18,18 +13,9 @@ import { dshHomeDir } from '../../common/home.ts'
 import { VIDEO_MEDIA_TYPES as KIMI_VIDEO_MEDIA_TYPES, type VideoAttachmentRef } from './modalities.ts'
 
 /**
- * Largest single video this route will carry.
- *
- * Two independent published limits bound this, and the smaller wins:
- *
- * - the official Kimi video integration encodes a local file as
- *   `data:video/...;base64,...` and caps that payload at about 50 MB;
- * - the VS Code client caps a picked video file at 20 MB.
- *
- * The integration figure is the one that describes what the MODEL accepts
- * over this exact wire, so the cap is set just under it rather than at the
- * editor's more conservative picker limit. Note this is an encoded payload
- * limit: base64 grows bytes by 4/3, so the raw file must stay under 3/4 of it.
+ * Largest single video this route will carry. Two independent published limits bound this, and the
+ * smaller wins: the official Kimi video integration encodes a local file as
+ * `data:video/...;base64,...` and caps that payload at about 50 MB.
  */
 export const MAX_VIDEO_FILE_BYTES = 30 * 1024 * 1024
 
@@ -82,15 +68,11 @@ export function mediaTypeForPath(filePath: string): string | undefined {
 }
 
 /**
- * Whether this route will actually send this container.
- *
- * The ingress accepts exactly what the mapper can put on the wire, so a file
- * is either accepted and sent or refused with a reason. An earlier revision
- * also stored Matroska (.mkv), which some third-party integrations accept but
- * the vision guide does not list; that produced a video reported as "attached"
- * which the mapper then silently downgraded to a placeholder. Accepting only
- * {@link KIMI_VIDEO_MEDIA_TYPES} keeps the tool's promise and the wire's
- * behaviour the same thing.
+ * Whether this route will actually send this container. The ingress accepts exactly what the
+ * mapper can put on the wire, so a file is either accepted and sent or refused with a reason.
+ * Matroska is not accepted because the vision guide does not list it and the mapper would
+ * downgrade it to a placeholder. Accepting only {@link KIMI_VIDEO_MEDIA_TYPES} keeps the tool's
+ * promise and the wire's behaviour the same.
  */
 export function isStorableVideoType(mediaType: string): boolean {
   return KIMI_VIDEO_MEDIA_TYPES.includes(mediaType)
@@ -105,13 +87,8 @@ export class VideoIngestError extends Error {
 }
 
 /**
- * Commit one video's bytes and return the reference a request can cite.
- *
- * @param data - complete encoded file bytes.
- * @param declaredType - media type from the source (extension or Content-Type).
- * @param name - display name; never interpreted as a path.
- * @param declaredBytes - total the source advertised, when it did, so an
- *   oversized file is refused before its bytes are buffered.
+ * Commit one video's bytes and return the reference a request can cite. oversized file is refused
+ * before its bytes are buffered.
  */
 export async function saveVideo(input: {
   data: Uint8Array
@@ -223,11 +200,8 @@ export function storedPathFor(ref: VideoAttachmentRef): string | undefined {
 }
 
 /**
- * Read the bytes one reference points at.
- *
- * The reference is re-verified against the stored bytes: a file whose digest
- * no longer matches its name is refused rather than sent, so a tampered or
- * truncated object cannot reach the model as if it were the original.
+ * Read the bytes one reference points at. The reference is re-verified against the stored bytes: a
+ * file whose digest truncated object cannot reach the model as if it were the original.
  */
 export async function readVideoBytes(ref: VideoAttachmentRef): Promise<Uint8Array> {
   const stored = storedPathFor(ref)

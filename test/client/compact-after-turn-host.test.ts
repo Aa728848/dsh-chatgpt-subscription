@@ -259,8 +259,7 @@ describe('CompactAfterTurnController', () => {
     expect(controller.state('s1')).toMatchObject({ phase: 'off', last: { kind: 'compacted' } })
   })
 
-  // A refusal whose wording carries no busy code: the controller must classify
-  // it from what it observed, not from the text of the /compact diagnostic.
+  // The refusal carries no busy code, so the controller must classify it from observed state, not diagnostic text.
   const reworded = () => new Error('Compaction refused (reworded by a newer Host).')
 
   it.each([
@@ -307,7 +306,7 @@ describe('CompactAfterTurnController', () => {
     const compactNow = vi.fn<CompactNow>().mockRejectedValueOnce(reworded())
     const { controller, flush } = setup(compactNow)
     controller.setArmed('s1', true)
-    // A compaction that already finished does not hold the lock.
+    // An already-finished compaction does not hold the lock.
     controller.observe(SESSION, { type: 'compaction/start', data: {} })
     controller.observe(SESSION, { type: 'compaction/end', data: {} })
     controller.observe(SESSION, turnEnd('completed'))
@@ -331,7 +330,7 @@ describe('CompactAfterTurnController', () => {
     expect(controller.setArmed('s1', true).phase).toBe('armed')
 
     const none = setup(null)
-    // Before any agent of the session was seen there is no scope to ask.
+    // Before any agent was seen there is no scope to ask.
     expect(none.controller.state('s1').available).toBe(true)
     none.controller.onStatus(AGENT, 'running')
     expect(none.controller.state('s1').available).toBe(false)
@@ -393,7 +392,6 @@ describe('CompactAfterTurnController', () => {
   })
 })
 
-
 describe('CompactAfterTurnController automatic subagent policy', () => {
   function automatic(enabled: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>, compactNow: CompactNow = vi.fn(async () => ({ id: 'auto' }))) {
     const tasks: Array<() => void> = []
@@ -437,8 +435,7 @@ describe('CompactAfterTurnController automatic subagent policy', () => {
     expect(aborted.compactNow).not.toHaveBeenCalled()
   })
 
-
-  it('rechecks the switch after a busy automatic attempt instead of becoming a one-shot arm', async () => {
+it('rechecks the switch after a busy automatic attempt instead of becoming a one-shot arm', async () => {
     let enabled = true
     const compactNow = vi.fn<CompactNow>()
       .mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'busy' }))
@@ -464,7 +461,7 @@ describe('CompactAfterTurnController automatic subagent policy', () => {
     const failing = automatic(agent => agent.session?.id === 'child', vi.fn(async () => { throw new Error('summary failed') }))
     failing.controller.observe({ id: 'parent' }, turnEnd('completed'))
     failing.controller.onStatus({ session: { id: 'parent' } }, 'idle')
-    // Parent must never flash `compacting` or block manual arming before the policy runs.
+    // The parent must never flash `compacting` or block manual arming before policy runs.
     expect(failing.controller.state('parent').phase).toBe('off')
     expect(() => failing.controller.setArmed('parent', true)).not.toThrow()
     expect(failing.controller.setArmed('parent', false).phase).toBe('off')
@@ -506,7 +503,7 @@ describe('CompactAfterTurnController automatic subagent policy', () => {
     pending.controller.observe(SESSION, turnEnd('completed'))
     pending.controller.onStatus(AGENT, 'idle')
     const flushing = pending.flush()
-    // Child starts a new turn while policy check is still pending.
+    // A child starts a turn while the policy check is still pending.
     pending.controller.onStatus(AGENT, 'running')
     resolvePolicy(true)
     await flushing
@@ -709,8 +706,7 @@ describe('installCompactAfterTurn engine lookup', () => {
       get: (name: string) => name === 'commands' ? { find, execute } : undefined,
       webServer: { register: (entry) => { route = entry; return () => undefined } },
     })
-    // The real preset registry shares scoped command contributions with the
-    // agent, but its isolated Cordis service realm is NOT agent.ctx's realm.
+    // The preset registry shares scoped commands with the agent, but its isolated Cordis realm is not `agent.ctx`'s realm.
     const agent = { session: SESSION, status: 'idle', ctx: { get: () => undefined } }
     listeners.get('agent/status')!({ agent, status: 'running' })
     const read = response()

@@ -1,4 +1,3 @@
-/** Pure cache-expiry notice policy; no provider state or I/O. */
 export interface CacheHintInput {
   readonly now: number
   readonly lastActiveAt?: number
@@ -11,7 +10,7 @@ export type CacheHintDecision =
   | { readonly kind: 'skip' }
   | { readonly kind: 'hint'; readonly idleMs: number; readonly totalTokens: number }
 
-/** Missing data always skips; a provider must supply its own measured TTL. */
+/** Missing data skips; a provider must supply its own measured TTL. */
 export function evaluateCacheHint(input: CacheHintInput): CacheHintDecision {
   const { now, lastActiveAt, totalTokens } = input
   if (lastActiveAt === undefined || totalTokens === undefined) return { kind: 'skip' }

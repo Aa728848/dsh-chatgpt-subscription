@@ -142,7 +142,7 @@ describe('fetchAccountQuota identity', () => {
 
 describe('testConnection', () => {
   it('reports a connected account using the usage probe', async () => {
-    // It used to call a nonexistent profile endpoint and return nothing at all,
+
     // which is why the button appeared dead.
     const store = new FileCredentialStore(tmp('kc-conn'))
     vi.spyOn(store, 'read').mockResolvedValue(creds({ accessToken: jwt({ user_id: 'u_5' }), refreshToken: jwt({}) }))

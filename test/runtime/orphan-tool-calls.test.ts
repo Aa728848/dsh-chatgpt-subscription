@@ -1,38 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import { cleanOrphanedToolCalls } from '../../src/host/common/orphan-tool-calls.ts'
 
-/**
- * The shared guard every Anthropic Messages line now runs before sending.
- *
- * The wire validates the tool message sequence: every `tool_result` must follow the
- * assistant turn that issued the matching `tool_use`, and every `tool_use` must be
- * answered. One unpaired block is a `400 invalid params` (MiniMax error code 2013)
- * that is not retryable, so the session is poisoned from there on.
- */
 
 type Turn = { role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }
 
-/** A plain user turn. */
 function user(...content: Array<Record<string, unknown>>): Turn {
   return { role: 'user', content }
 }
 
-/** An assistant turn made of the given blocks. */
 function assistant(...content: Array<Record<string, unknown>>): Turn {
   return { role: 'assistant', content }
 }
 
-/** One `tool_use` block. */
 function call(id: string): Record<string, unknown> {
   return { type: 'tool_use', id, name: 'read', input: {} }
 }
 
-/** One `tool_result` block. */
 function result(id: string): Record<string, unknown> {
   return { type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'ok' }] }
 }
 
-/** The same fold every mapper passes in: neighbouring same-role turns, empty ones dropped. */
 function fold(entries: Turn[]): Turn[] {
   const merged: Turn[] = []
   for (const entry of entries) {
@@ -47,12 +34,10 @@ function fold(entries: Turn[]): Turn[] {
   return merged
 }
 
-/** Run the guard with the fold the lines use. */
 function clean(messages: Turn[]): Turn[] {
   return cleanOrphanedToolCalls(messages, fold)
 }
 
-/** Every `tool_use` id in one message list. */
 function callIds(messages: Turn[]): string[] {
   const ids: string[] = []
   for (const message of messages) {
@@ -61,7 +46,6 @@ function callIds(messages: Turn[]): string[] {
   return ids
 }
 
-/** Every `tool_result` id in one message list. */
 function resultIds(messages: Turn[]): string[] {
   const ids: string[] = []
   for (const message of messages) {
@@ -70,7 +54,6 @@ function resultIds(messages: Turn[]): string[] {
   return ids
 }
 
-/** The wire's invariant, checked the way the server checks it. */
 function violations(messages: Turn[]): string[] {
   const problems: string[] = []
   const open = new Set<string>()

@@ -12,11 +12,7 @@ import {
 } from '../../src/client/features/session-quota/adapters.ts'
 import { zh } from '../../src/client/features/session-quota/locales.ts'
 
-/**
- * These adapters exist so the session panel says something true about the eight lines added
- * alongside them. The two things worth pinning: a plan's windows are drawn from what the
- * control plane actually said, and a line with no quota interface never draws a 0% bar.
- */
+/** Adapters for the eight added lines: a plan's windows come from what the control plane said, and a line with no quota interface never draws 0%. */
 
 const cacheStats = { requests: 3, missedInputTokens: 250, cacheReadTokens: 750, cacheWriteTokens: 0, outputTokens: 10, reasoningTokens: 0 }
 

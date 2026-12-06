@@ -1,15 +1,8 @@
-/**
- * Quick UI markup that only the Quick app renders.
- *
- * Quick models ask the user through inline markup the Quick renderer turns into a
- * choice card: `<decision question="…" multi="true"><option description="…">label</option></decision>`,
- * optionally grouped in `<decisions>`, and cite memories in `<sources>`. DSH renders none of it,
- * so the stream is filtered here: decisions are lifted out as structured questions
- * (later projected onto DSH `ask_user_question`) and sources are dropped. Answers go back
- * the way Quick expects them: `<decision_response>question: label</decision_response>`.
- *
- * @module dsh-chatgpt-subscription/host/aws-quick/markup
- */
+/** Quick UI markup that only the Quick app renders. Quick models ask the user through inline markup the Quick renderer
+ * turns into a choice card: `<decision question="…" multi="true"><option description="…">label</option></decision>`,
+ * optionally grouped in `<decisions>`, and cite memories in `<sources>`. DSH renders none of it, so the stream is filtered
+ * here: decisions are lifted out as structured questions (later projected onto DSH `ask_user_question`) and sources are
+ * dropped. Answers go back the way Quick expects them: `<decision_response>question: label</decision_response>`. */
 
 export interface QuickDecisionOption{label:string;description?:string}
 export interface QuickDecision{question:string;header?:string;multi:boolean;options:QuickDecisionOption[]}

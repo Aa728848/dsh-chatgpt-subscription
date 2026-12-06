@@ -1,4 +1,3 @@
-/** Model-facing reverse_board tool, mounted only by the reverse preset. @module */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'

@@ -50,14 +50,10 @@ import {
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 
-/**
- * Retry policy for the `ollama` route.
- *
- * A 5xx from a shared inference service says nothing about this key, so it is
- * classified as `SERVER` and given the same bounded backoff the other lines use.
- * Deliberately outside the set: `INVALID_CREDENTIAL` (a rejected key fails
- * identically every time, and the pool rotates past it instead) and `ABORTED`.
- */
+/** Retry policy for the `ollama` route. A 5xx from a shared inference service says nothing
+ * about this key, so it is classified as `SERVER` and given the same bounded backoff the other
+ * lines use. Deliberately outside the set: `INVALID_CREDENTIAL` (a rejected key fails
+ * identically every time, and the pool rotates past it instead) and `ABORTED`. */
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
   maxRetries: 3,
@@ -69,37 +65,28 @@ export interface OllamaAdapterOptions {
   fetchFn?: typeof fetch
   /** Test seam; production reads `/api/tags` with the active account's key. */
   loadCatalog?: (fetchFn: typeof fetch, credentials: OllamaCredentials) => Promise<OllamaCatalogModel[]>
-  /**
-   * Attachment store used to read image bytes for the request.
-   *
-   * DSH delivers an image as a durable reference, not as bytes, so a route that
-   * declares image input has to resolve those references before building the
-   * body. Without it the image is dropped and the turn silently becomes
-   * text-only while the model picker still advertises image support.
-   */
+  /** DSH delivers an image as a durable reference, not as bytes, so a route that declares image
+   * input has to resolve those references before building the body. Without it the image is
+   * dropped and the turn silently becomes text-only while the model picker still advertises
+   * image support. */
   attachments?: Pick<AttachmentStore, 'readImage'>
 }
 
 export class OllamaAdapter extends LlmAdapter {
   /**
-   * Rotation pool, or null for the single stored key.
-   *
-   * Only the plugin entry installs it, because the entry owns the storage; an
-   * adapter built without one must keep reading the one credential file rather
-   * than minting pool state that would outlive the process.
+   * Rotation pool, or null for the single stored key. Only the plugin entry installs it, because
+   * the entry owns the storage; an adapter built without one must keep reading the one
+   * credential file rather than minting pool state that would outlive the process.
    */
   private readonly accountPool: OllamaAccountPool | null
 
   /**
-   * What `/api/show` has already said, per model id.
-   *
-   * Only a successful read is remembered. A failed one is a transient condition
-   * (no key, a 500, a proxy), and caching it would pin every model to the
-   * fallback ladder for the life of the process - so it is asked again next time.
+   * What `/api/show` has already said, per model id. Only a successful read is remembered. A
+   * failed one is a transient condition (no key, a 500, a proxy), and caching it would pin every
+   * model to the fallback ladder for the life of the process - so it is asked again next time.
    */
   private readonly thinkingCache = new Map<string, OllamaThinkingCapability>()
 
-  /** Probes currently in flight, so one model asked twice at once is read once. */
   private readonly thinkingProbes = new Map<string, Promise<OllamaThinkingCapability | undefined>>()
 
   /**
@@ -134,14 +121,10 @@ export class OllamaAdapter extends LlmAdapter {
     return this.modelSettings.read()
   }
 
-  /**
-   * Catalog for the picker: the live `/api/tags` listing when a key can reach it,
-   * the shipped fallback otherwise, narrowed by the user's enabled selection.
-   *
-   * Ollama's model set moves quickly, so a stale local table would be the wrong
-   * default; the fallback exists only so the line is usable before the first
-   * successful sync.
-   */
+  /** Catalog for the picker: the live `/api/tags` listing when a key can reach it, the shipped
+   * fallback otherwise, narrowed by the user's enabled selection. Ollama's model set moves
+   * quickly, so a stale local table would be the wrong default; the fallback exists only so the
+   * line is usable before the first successful sync. */
   private async catalog(): Promise<OllamaCatalogModel[]> {
     const load = this.options.loadCatalog ?? loadCatalog
     const fetchFn = this.options.fetchFn ?? fetch
@@ -170,11 +153,9 @@ export class OllamaAdapter extends LlmAdapter {
   }
 
   /**
-   * What this model says about its own thinking, read once and remembered.
-   *
-   * Never throws and never rejects: an adapter that cannot reach `/api/show`
-   * (no key stored yet, service down) is a line that still resolves models and
-   * still chats, one step behind on the ladder.
+   * What this model says about its own thinking, read once and remembered. Never throws and
+   * never rejects: an adapter that cannot reach `/api/show` (no key stored yet, service down) is
+   * a line that still resolves models and still chats, one step behind on the ladder.
    */
   private async thinkingCapability(modelId: string): Promise<OllamaThinkingCapability | undefined> {
     const cached = this.thinkingCache.get(modelId)
@@ -227,8 +208,6 @@ export class OllamaAdapter extends LlmAdapter {
     const settings = await this.settings()
     const catalog = await this.catalog()
     const entry = catalog.find((model) => model.id === modelId)
-    // Aborted while the catalog was loading: the abort above already threw for
-    // the caller, and a read the caller no longer wants must not be started.
     const declared = signal?.aborted ? undefined : await this.thinkingCapability(modelId)
     const efforts = reasoningEffortsForModel(modelId, declared)
     const defaultEffort = resolveOllamaDefaultEffort(modelId, declared, settings.defaultReasoningEffort)
@@ -309,21 +288,16 @@ export class OllamaAdapter extends LlmAdapter {
     let lastStatus: number | undefined
     let lastDetail = ''
     let accountId: string | undefined
-    /**
-     * Set the moment ANY chunk reaches the caller, and never cleared.
-     *
-     * Deliberately broader than "some text arrived": a block start or a tool
-     * call the caller has already seen is exactly as visible as the text, so the
-     * conservative reading is the one that cannot be wrong. It also survives the
-     * pool rotation below, because output an account produced before failing is
-     * still output.
-     */
+    /** Set the moment ANY chunk reaches the caller, and never cleared. Deliberately broader than
+     * "some text arrived": a block start or a tool call the caller has already seen is exactly as
+     * visible as the text, so the conservative reading is the one that cannot be wrong. It also
+     * survives the pool rotation below, because output an account produced before failing is still
+     * output. */
     let outputStarted = false
     /**
-     * The code a transient in-band failure becomes, or null for this attempt.
-     *
-     * Assigned per failure rather than accumulated, so a later attempt that
-     * failed for a reason of its own is never judged by an earlier one's wording.
+     * The code a transient in-band failure becomes, or null for this attempt. Assigned per failure
+     * rather than accumulated, so a later attempt that failed for a reason of its own is never
+     * judged by an earlier one's wording.
      */
     let lastInBandCode: InBandTransientCode | null = null
 
@@ -363,13 +337,10 @@ export class OllamaAdapter extends LlmAdapter {
         if (event.type === 'error') {
           lastStatus = openedStatus
           lastDetail = event.message
-          // A failure the service put INSIDE a successful response is the one
-          // case the status rule below reads as the caller's fault, because the
-          // response really was a 200. Its wording is re-read here, where the
-          // turn is still able to start over - and only here, because this is the
-          // only layer that knows whether anything has reached the caller. A
-          // non-2xx already carries a status and keeps the verdict that status
-          // gave it; the body it was sent with is not a second opinion about it.
+          // A failure the service put INSIDE a successful response is the one case the status rule
+          // below reads as the caller's fault, because the response really was a 200. Its wording is
+          // re-read here, where the turn is still able to start over - and only here, because this
+          // is the only layer that knows whether anything has reached the caller.
           const inBand = openedStatus !== undefined && openedStatus >= 200 && openedStatus < 300
           lastInBandCode = outputStarted || !inBand ? null : inBandTransientCode(event.message)
           failed = true
@@ -438,19 +409,9 @@ export class OllamaAdapter extends LlmAdapter {
         { status: 429 },
       )
     }
-    // A transient failure the service reported inside its own 200 would end the
-    // turn on the one try that matters, because the status rule reads a 200 as a
-    // caller's mistake - the same overload sent as a 529 is retried today, and the
-    // in-band copy of it is not. Only the code changes: the message stays this
-    // adapter's own and still names what Ollama said, and no `status` is attached,
-    // because the response really was a 200.
-    //
-    // The pool chain above is deliberately NOT consulted for it. That chain keys
-    // on 401, 403 and 429, all of them statements about an account; naming one of
-    // them from a message would put a key on cooldown for a condition nothing
-    // evidenced, and would rotate onto a second key that fails identically. The
-    // transient verdict is left to the harness retry policy instead, which replays
-    // the same request without inventing anything about this account.
+    // Only the code changes: the message stays this adapter's own and still names what Ollama
+    // said, and no `status` is attached, because the response really was a 200. The pool chain
+    // above is deliberately NOT consulted for it.
     throw new LlmError(
       `${PROVIDER_NAME} request failed${status === undefined ? '' : ` (${status})`}.${lastDetail}`,
       lastInBandCode ?? (status !== undefined && status >= 500 ? 'SERVER' : 'INVALID_REQUEST'),
@@ -462,32 +423,10 @@ export class OllamaAdapter extends LlmAdapter {
 /** The only two verdicts an in-band Ollama failure can be retyped as. */
 type InBandTransientCode = 'RATE_LIMIT' | 'SERVER'
 
-/**
- * The DSH code an in-band Ollama failure becomes, or null when the message names
- * nothing transient.
- *
- * Ollama reports a failure inside a 200 as `{"error": "<message>"}` - one string,
- * no type - so the shared helper's Anthropic table cannot apply and there is no
- * status to name either. The wording is the whole signal, which is the same
- * message heuristic the Codex line already reads on `response.failed` in
- * `responses-client.ts` (generalized for the Responses vocabulary by
- * `inBandResponsesCode` in `common/stream-error.ts`); it is kept local here
- * because these are Ollama's own phrasings, not a vocabulary lines share.
- *
- * Every phrase below names a condition Ollama reports that clears on its own: a
- * model still being pulled into memory, a runner that would not start, a server
- * with no slot for this request, an overloaded or throttled front door. That is
- * what makes a retry worth taking - the request did not change, so a later one
- * is genuinely a different bet.
- *
- * Deliberately narrow, because the cost of guessing is paid by the user in
- * backoff. A refusal the wording does not name is usually the service objecting
- * to the caller's message, and retrying repeats it verbatim: three identical
- * requests ending in the same verdict, with the real fault unreported. Falling
- * back to some invented status instead would be worse on both counts, filing an
- * unrecognized refusal as a retryable server error and inviting the pool chain
- * to cool an account down for something nothing observed.
- */
+/** DSH code for an in-band Ollama failure (`{"error": "<message>"}`), or null when the wording
+ * names nothing transient. The phrase list is local and narrow: only self-clearing conditions
+ * are retryable, because retrying a caller error repeats it and cooling an account would blame
+ * the wrong thing. */
 function inBandTransientCode(message: string): InBandTransientCode | null {
   const text = message.toLowerCase()
   if (IN_BAND_RATE_LIMIT.some((phrase) => text.includes(phrase))) return 'RATE_LIMIT'
@@ -495,13 +434,10 @@ function inBandTransientCode(message: string): InBandTransientCode | null {
   return null
 }
 
-/**
- * Throttling wording, read first because it is the narrower of the two verdicts.
- *
- * The same conditions this line already types RATE_LIMIT for when they arrive as
- * a 429; a gateway that reports one inside the stream is describing the same
- * state, and the harness backoff that 429 earns is what the turn should get.
- */
+/** Throttling wording, read first because it is the narrower of the two verdicts. The same
+ * conditions this line already types RATE_LIMIT for when they arrive as a 429; a gateway that
+ * reports one inside the stream is describing the same state, and the harness backoff that 429
+ * earns is what the turn should get. */
 const IN_BAND_RATE_LIMIT: readonly string[] = [
   'rate limit',
   'rate-limit',
@@ -510,14 +446,10 @@ const IN_BAND_RATE_LIMIT: readonly string[] = [
   'quota',
 ]
 
-/**
- * Server-side conditions, in no particular order.
- *
- * The model-loading and runner wording covers the two failures Ollama raises while
- * it is still getting ready to serve - the request was well formed and the
- * service was not ready for it - and the rest is what its front door says when it
- * is saturated.
- */
+/** Server-side conditions, in no particular order. The model-loading and runner wording covers
+ * the two failures Ollama raises while it is still getting ready to serve - the request was
+ * well formed and the service was not ready for it - and the rest is what its front door says
+ * when it is saturated. */
 const IN_BAND_SERVER: readonly string[] = [
   'overload',
   'server busy',
@@ -788,7 +720,6 @@ export async function toOllamaRequest(
   return request
 }
 
-/** Tool calls an assistant turn carries, read from its content blocks. */
 function assistantToolCalls(content: unknown): { id: string; name: string; arguments: string }[] {
   if (!Array.isArray(content)) return []
   const calls: { id: string; name: string; arguments: string }[] = []
@@ -817,11 +748,9 @@ function asMediaType(value: unknown): string {
 }
 
 /**
- * The base64 payload Ollama wants, with or without a data URL prefix.
- *
- * The native surface takes the bare payload; a `data:` URL is accepted by both
- * surfaces once, so one encoding serves either and avoids a route-specific
- * guess about what a given model accepts.
+ * The base64 payload Ollama wants, with or without a data URL prefix. The native surface takes
+ * the bare payload; a `data:` URL is accepted by both surfaces once, so one encoding serves
+ * either and avoids a route-specific guess about what a given model accepts.
  */
 function encodeImage(data: Uint8Array | string, mediaType: string): string {
   const base64 = typeof data === 'string' ? data : Buffer.from(data).toString('base64')

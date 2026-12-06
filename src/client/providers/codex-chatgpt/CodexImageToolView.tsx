@@ -10,11 +10,9 @@ type Props = PropsRuntime<'tool.call.toolview'> & PropsLocale<typeof NS> & {
   loadImage: ImageLoader
 }
 
-/**
- * Aspect ratios recognized when sizing an image tool's placeholder.
- *
- * The value only affects local presentation and is never sent upstream; an
- * unrecognized ratio falls back to the default square.
+/** Aspect ratios recognized when sizing an image tool's placeholder. The value only affects local
+ * presentation and is never sent upstream; an unrecognized ratio falls back to the default
+ * square.
  */
 const IMAGE_ASPECT_RATIOS: ReadonlySet<string> = new Set([
   '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9',
@@ -99,16 +97,10 @@ interface Tray {
   readonly size: { width: string } | { height: number }
 }
 
-/**
- * Size the tray from one short side and let the ratio derive the other.
- *
- * A portrait frame fixes its height, and its width then stays narrow on its own.
- * A landscape frame — and the 4:1 / 8:1 strips are exactly the case that forced
- * this — fixes its width instead: deriving an 8:1 width from a 112px height
- * would be 896px, which `max-width` would then clamp into a near-square box and
- * the strip would stop looking like a strip. `min(…, 100%)` hands a narrow
- * column back to the card and the height shrinks with it, so the shape survives
- * the clamp.
+/** Size the tray from one short side and let the ratio derive the other. A landscape frame — and
+ * the 4:1 / 8:1 strips are exactly the case that forced this — fixes its width instead: deriving
+ * an 8:1 width from a 112px height would be 896px, which `max-width` would then clamp into a
+ * near-square box and the strip would stop looking like a strip.
  */
 function placeholderTray(ratio: string): Tray {
   const [w, h] = ratio.split(':').map(Number)
@@ -126,12 +118,10 @@ function aspectRatioFromBlock(block: Props['block']): string {
   return ratio !== undefined && IMAGE_ASPECT_RATIOS.has(ratio) ? ratio : DEFAULT_IMAGE_ASPECT_RATIO
 }
 
-/**
- * One string argument, read from whichever shape the current stage carries.
- *
- * While the arguments are still streaming, the harness hands over a lazy view
- * instead of the JSON, so `args.text(key)` is tried first; once they are
- * complete the same argument comes back as `argsRaw`.
+/** One string argument, read from whichever shape the current stage carries. While the arguments
+ * are still streaming, the harness hands over a lazy view instead of the JSON, so
+ * `args.text(key)` is tried first; once they are complete the same argument comes back as
+ * `argsRaw`.
  */
 function argumentFromBlock(block: Props['block'], key: string): string | null {
   const partial = partialArgumentFromBlock(block, key)
@@ -160,12 +150,8 @@ function partialArgumentFromBlock(block: Props['block'], key: string): string | 
   }
 }
 
-/**
- * Arguments of a dispatched call that has no result yet.
- *
- * Harness 0.1.7-rc.1 dispatches a view as soon as its call starts *preparing*,
- * before the arguments exist, so the preparing shape carries no `argsRaw` at
- * all. Older generations only ever sent the dispatched shape.
+/** Harness 0.1.7-rc.1 dispatches a view while its call is still preparing, before the arguments exist.
+ * That shape carries no `argsRaw`; the preparing branch reads only the streamed arguments.
  */
 function dispatchedArgsRaw(block: Props['block']): string | undefined {
   return 'argsRaw' in block ? block.argsRaw : undefined

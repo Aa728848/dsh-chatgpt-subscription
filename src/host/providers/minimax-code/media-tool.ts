@@ -1,4 +1,3 @@
-/** MiniMax Code image and audio tools backed by the subscription Matrix gateway. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'

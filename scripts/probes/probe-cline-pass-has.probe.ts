@@ -1,7 +1,7 @@
 /**
- * Explicit live probe for Cline's automatic route. Reads the normal pooled
- * account; never prints or persists the credential or sends routing overrides.
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-cline-pass-has.probe.ts
+ * Live probe for Cline's pooled automatic route; sends no routing overrides and
+ * never prints or persists the credential.
+ * Run: npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-cline-pass-has.probe.ts
  */
 import { expect, test } from 'vitest'
 import { ClinePassAccountPool } from '../../src/host/providers/cline-pass/account-pool.ts'

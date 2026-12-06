@@ -1,11 +1,6 @@
 /**
- * Percentages on the quota cards.
- *
- * The cards mostly show a REMAINDER, and `100 - used` is where binary floating
- * point leaks: `100 - 8.04` is `91.96000000000001`. Interpolating the difference
- * therefore printed a long decimal for roughly a third of all two-decimal used
- * shares, which is why the bug read as "sometimes". These cases pin the rule:
- * round the result, at most two decimals, no trailing zeros.
+ * Quota cards mostly show remainders, and `100 - used` leaks binary floating-point
+ * noise; results are rounded to at most two decimals with no trailing zeros.
  */
 import { describe, expect, it } from 'vitest'
 import { formatPercent } from '../../src/client/common/format.ts'

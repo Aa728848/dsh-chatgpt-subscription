@@ -1,4 +1,4 @@
-/** Copy of the one-shot "compact after this turn" row in the composer's model menu. */
+/** Copy for the one-shot "compact after this turn" row. */
 export const NS_COMPACT_AFTER_TURN = 'dsh-compact-after-turn'
 
 export const zh = {

@@ -1,25 +1,3 @@
-/**
- * GLM（ZCode 账号）线路的 DSH 适配器。
- *
- * 它做的是这一轮里**唯一**一件两个交付模块都做不了的事：
- *
- * > 按 `GlmModelOption.wire` 把一次请求送到对应的协议面。
- *
- * 目录逐行声明协议（计划 D3），所以这里不猜：`wire` 为 `anthropic` 就走
- * `mapper-anthropic.ts` 的 Messages 线，`openai` 就走 `mapper-openai.ts` 的
- * Chat Completions 线，`null`（目录没有转录过的 id）**拒绝这个模型**——挑错的表现是
- * 1212 `WRONG_METHOD`，比直接拒绝更难排查。
- *
- * 另外两件事也刻意留在这里而不是散进两个 mapper：
- *
- * - **ladder 由本层传入**：`glmEffortForLadder` / `buildChatRequest` 只收敛，不查目录。
- *   梯子来自 `GlmModelOption.reasoningEfforts`，空数组 = 该模型完全不发思考控制
- *   （**有意语义**，不是 bug）。
- * - **冷却键看状态码 429 与正文里的重置时刻**，而不是只看 `code`。冻结的错误码表里
- *   七条 429 有五条是额度类（`USAGE_LIMIT` / `PLAN_LIMIT` / `NO_BALANCE` / `PLAN_EXPIRED` /
- *   `MODEL_NOT_IN_PLAN`），它们不可重试，而「`code === 'RATE_LIMIT'` 才冷却」会让
- *   **已用尽的窗口永远不被冷却**——号池会一遍又一遍把同一个已用尽账号派出去。
- */
 
 import {
   LlmAdapter,
@@ -100,12 +78,6 @@ import type { GlmRegion, GlmWire } from '../../../shared/glm-coding-plan-contrac
 
 /**
  * 这条路由的瞬时故障重试策略。
- *
- * 可重试的集合与兄弟线路逐字一致：RATE_LIMIT（真的背压）、SERVER（上游 5xx）、
- * TRANSPORT（没有应答的连接）、TIMEOUT（卡住的流，由空闲看门狗负责）。
- *
- * 刻意不在集合里：AUTH（被拒的 Key 每次都一样）、QUOTA（额度用尽，等窗口重置）、
- * PROVIDER_ERROR（400 或套餐拒绝）、ABORTED（调用方自己取消）。
  */
 export const GLM_CODING_PLAN_RETRY_POLICY_CONFIG: {
   mode: 'normal'
@@ -132,10 +104,6 @@ export const GLM_POOL_COOLDOWN_MS = 5 * 60 * 1000
  *
  * 它**不做分类**——分类是两个 mapper 各自唯一的一份，本文件只取一个时间：
  * 「这个账号要到什么时候才能再用」是号池需要的，而「这是不是限流」不是。
- *
- * **未验证**：字段名。上游的配额响应里出现过 `nextResetTime` 与 `resetTime`，
- * 429 正文用什么字段没有样本，所以这里只认这几个已知拼写，认不出就返回 undefined，
- * 由调用方回落到 `Retry-After` 或默认冷却时长。
  */
 export function readGlmResetAt(body: unknown): number | undefined {
   const pick = (value: unknown): number | undefined => {
@@ -167,9 +135,6 @@ export function readGlmResetAt(body: unknown): number | undefined {
  * 判据是**状态码 429**，而不是错误码：冻结的 `ERROR_CODE` 表里七条 429 中五条是额度类，
  * 它们分别映射到 `QUOTA` / `PROVIDER_ERROR`，只认 `code === 'RATE_LIMIT'` 会让
  * 「窗口已用尽」永远走不到冷却这一步——而那恰恰是最需要冷却的场景。
- *
- * 时长按可靠度依次取：正文里的重置时刻 → `Retry-After` → 默认 5 分钟。
- * 重置时刻是唯一能让「等窗口重开再试」变成事实的那个数。
  */
 export function glmCooldownDecision(input: {
   status: number
@@ -206,9 +171,6 @@ export interface GlmRequestPlan {
 
 /**
  * 目录里没有转录过的模型：拒绝，而不是替它挑一个面。
- *
- * 计划 D3 的原话是「未知模型不猜协议」。猜错的表现是上游 1212 `WRONG_METHOD`，
- * 而那一条正文说的是「该模型不提供这个调用方式」，会把排查引向协议而不是目录。
  */
 function requireWire(modelId: string, entry: GlmModelEntry): GlmWire {
   const wire: GlmCatalogWire = entry.wire
@@ -244,10 +206,8 @@ export function buildGlmRequestPlan(
       url: glmAnthropicUrl(request.region, request.env),
       headers: { accept: 'text/event-stream' },
       body: buildGlmAnthropicRequest(options, {
-        // 梯子由本层传入：mapper 只收敛，不查目录。空数组 = 该模型不发任何思考控制。
         ladder: request.entry.reasoningEfforts,
         // 「能不能关思考」也是逐模型事实：官方规则集里 GLM-5.2 / GLM-5-Turbo 的
-        // reasoningLevel.values 含 disabled，GLM-5.3 家族不含。
         thinkingDisableable: request.entry.thinkingDisableable,
         ...(request.images === undefined ? {} : { images: request.images }),
         defaultMaxTokens: request.entry.defaultMaxTokens,
@@ -264,7 +224,6 @@ export function buildGlmRequestPlan(
     url: chatCompletionsUrl(request.region, request.env),
     headers: { accept: 'text/event-stream' },
     body: buildChatRequest(options, request.images, {
-      // 同样由本层传入；`supportsImages` 决定请求里的图按「读不出来」明说还是内联。
       reasoningEfforts: request.entry.reasoningEfforts,
       supportsImages: request.entry.supportsImages,
       defaultMaxTokens: request.entry.defaultMaxTokens,
@@ -275,7 +234,6 @@ export function buildGlmRequestPlan(
 export interface GlmCodingPlanAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
-  /** 多账号号池；缺省走单凭据路径（无头 host 与测试）。 */
   accountPool?: GlmCodingPlanAccountPool
 }
 
@@ -343,14 +301,9 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
     return cached.length > 0 ? cached : modelsForRegion(region, GLM_MODEL_CATALOG)
   }
 
-  /**
-   * 模型目录只需要区域，不需要一把可发请求的凭据。
-   *
-   * 这里刻意不调用 credentialFor：那是真实请求的选号入口，会重复解密号池并回写
-   * lastUsedAt。目录构建会为每个模型并发调用 resolveModel，把它放在这里会让一次
-   * 选择器刷新放大成一串 DPAPI 读写。区域快照按号池 revision 与指定账号失效，
-   * 同一代的并发调用共享同一次只读；读不到或尚未登录时不缓存，登录后即可重试。
-   */
+    /**
+     * 模型目录只需要区域，不需要一把可发请求的凭据。
+     */
   private catalogRegion(settings: GlmCodingPlanModelSettings): Promise<GlmRegion | null> {
     const pool = this.accountPool
     if (pool === null) return this.readCatalogRegion(settings).catch(() => null)
@@ -383,7 +336,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
     const data = await this.accountPool.read()
     // 与 getCredentialAccount 一样，目录元数据不因请求冷却而消失；已经明确鉴权
     // 失败的账号则不用于决定区域。GLM 不主动刷新 Coding Plan Key，因此无需为了
-    // 读取这个非机密字段再走一次 freshAccount 的第二次号池加载。
     const usable = data.accounts.filter((account) => account.authStatus === undefined || account.authStatus === 'ok')
     const selected = usable.find((account) => account.id === settings.selectedAccountId)
       ?? usable.find((account) => account.id === data.activeAccountId)
@@ -430,7 +382,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
         provider: prov,
         id: model.id,
         name: model.name,
-        // 收不收图按目录逐行声明，不从模型名推断（计划 §1、§7）。
         inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
       }))
   }
@@ -446,7 +397,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
       ? override
       : entry.defaultContextWindow
     const efforts = entry.reasoningEfforts
-    // 用户配置的那一档优先；模型不认就交回上游自己的默认（发一个上游拒收的值更糟）。
     const configured = settings.defaultReasoningEffort
     const defaultEffortId = configured !== null && configured !== undefined && efforts.includes(configured)
       ? ReasoningEffortId(configured)
@@ -503,7 +453,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
     const settings = await this.settings()
-    // 超大图片先换成占位文本；共用共享的预算机制，与兄弟线路同一份。
     const requestOptions = offloadOldestRequestImages(normalizeGenerateOptions(options))
     const images = await resolveRequestImages(requestOptions, this.options.attachments, signal)
 
@@ -601,15 +550,12 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
-          // 传输层收到字节就是连接还活着的证据：心跳帧不产生任何可展示 chunk，
           // 计时判据因此下沉到传输层，而不是解析器是否产出。
           if (value !== undefined && value.byteLength > 0) activity?.pulse()
           buffer += decoder.decode(value, { stream: true })
           const lines = buffer.split('\n')
           buffer = lines.pop() ?? ''
           for (const line of lines) {
-            // 每个完整帧各上报一次；纯注释帧（": ping" / ": keep-alive"）正是
-            // 展示层计时会误判成静默的那种。
             activity?.pulse()
             for (const chunk of processGlmAnthropicStreamLine(line, state)) yield chunk
             if (state.finished) return
@@ -639,7 +585,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        // 与 Anthropic 面同一套判据，见上。
         if (value !== undefined && value.byteLength > 0) activity?.pulse()
         buffer += decoder.decode(value, { stream: true })
         const lines = buffer.split('\n')

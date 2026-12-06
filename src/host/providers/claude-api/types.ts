@@ -17,13 +17,9 @@ export const PROVIDER_ID = CLAUDE_API_PROVIDER_ID
 export const PROVIDER_NAME = CLAUDE_API_PROVIDER_NAME
 
 /**
- * Wire constants of the official Claude Code client as an API-key user sends them.
- *
- * SOURCE for every value in this file unless stated otherwise: a local capture of
- * @anthropic-ai/claude-code@2.1.330 pointed at a loopback port with an API key
- * (structural copy in test/fixtures/claude-api/request-2.1.330.json), cross-checked
- * against the 2026-03-31 source snapshot (services/api/client.ts, constants/system.ts,
- * utils/fingerprint.ts, services/api/claude.ts getAPIMetadata). See docs/claude-api-line-plan.md.
+ * Wire constants of @anthropic-ai/claude-code@2.1.330, captured against a loopback
+ * server with an API key and cross-checked with the source snapshot. See
+ * test/fixtures/claude-api/request-2.1.330.json and docs/claude-api-line-plan.md.
  */
 export const CLAUDE_API_MESSAGES_PATH = '/v1/messages?beta=true'
 export const CLAUDE_API_COUNT_TOKENS_PATH = '/v1/messages/count_tokens?beta=true'
@@ -39,7 +35,7 @@ export const CLAUDE_API_NPM_LATEST_URL = 'https://registry.npmjs.org/@anthropic-
 export const CLAUDE_API_CLIENT_VERSION_REFRESH_MS = 24 * 60 * 60_000
 export const CLAUDE_API_CLIENT_VERSION_TIMEOUT_MS = 10_000
 
-/** Interactive entrypoint. UNVERIFIED BY CAPTURE: the capture ran print mode (sdk-cli); cli comes from the source snapshot and was accepted live. */
+/** Interactive entrypoint; the capture used print mode, so `cli` comes from source and was accepted live. */
 export const CLAUDE_API_ENTRYPOINT = 'cli'
 /** Identity line of the interactive client (constants/system.ts DEFAULT_PREFIX). */
 export const CLAUDE_API_IDENTITY_TEXT = "You are Claude Code, Anthropic's official CLI for Claude."
@@ -86,9 +82,8 @@ export function claudeApiUserAgent(version: string): string {
 }
 
 /**
- * Three-hex attribution fingerprint: SHA256(salt + text[4] + text[7] + text[20] + version)[:3],
- * with '0' standing in for a missing character. The text is the user's OWN first prompt text,
- * not a reminder block placed in front of it (verified against the capture).
+ * SHA256(salt + text[4] + text[7] + text[20] + version)[:3], using '0' for a
+ * missing character. Text is the user's own first prompt, not a leading reminder.
  */
 export function claudeApiFingerprint(firstUserText: string, version: string): string {
   return claudeCodeFingerprint(firstUserText, version)

@@ -1,17 +1,7 @@
 /**
- * The Alibaba Token Plan's quota windows, read from Alibaba's console gateway.
- *
- * The plan's own inference key is refused by the console (BailianGateway.Login.NotLogined),
- * so a card can only be read with the **account's** AccessKey ID + Secret: a console token
- * is minted by an ACS3-HMAC-SHA256-signed call, and that token is then used against the
- * console gateway's usage API. Source for every constant here: magpie
- * internal/provider/alibaba_usage.go (its header cites Alibaba's own console client,
- * modelstudioai/cli, `bl usage token-plan`).
- *
- * Two deployments can be read this way (Bailian cn-beijing, Alibaba Cloud ap-southeast-1);
- * Qwen Cloud's plan has no console route in that source, so it reports that honestly
- * instead of inventing a number. A deployment without a stored AccessKey pair produces a
- * placeholder, never a zero.
+ * The plan key is refused there; read usage with the account AccessKey's ACS3-HMAC-SHA256
+ * console token (magpie `alibaba_usage.go`). Bailian and Alibaba Cloud have a route; Qwen
+ * Cloud does not. No AccessKey pair yields a placeholder, never a zero.
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import type { AtpDeploymentId, AtpQuotaDto, AtpQuotaWindowDto } from '../../../shared/alibaba-token-plan-contracts.ts'
@@ -40,11 +30,9 @@ export function atpQuotaReadable(deployment: AtpDeploymentId): boolean {
 }
 
 /**
- * The canonical request and Authorization header of an ACS3-HMAC-SHA256 call: the signed
- * headers are the ones Alibaba's own client signs, sorted, with the body's SHA-256 in both
- * the headers and the canonical request. Exported so the tests can pin its shape; there is
- * no published signature vector to compare against, so "matches the vendor exactly" is
- * explicitly unverified (see the plan doc).
+ * ACS3-HMAC-SHA256 canonical request/Authorization: the signed headers are Alibaba's own
+ * sorted set, with the body SHA-256 in both. Exported so tests pin its shape; no published
+ * signature vector exists, so "matches the vendor exactly" remains unverified.
  */
 export interface AcsSignedRequest {
   headers: Record<string, string>

@@ -1,20 +1,5 @@
-/**
- * GLM（ZCode 账号）设置卡片。
- *
- * 纯渲染：状态、副作用与请求都在 'useGlmCodingPlanSection.ts'，两者之间只通过
- * 一个具名结构交接（MinimaxCodeSection / StepCodeSection 同款分工）。
- *
- * 三条需求方的 UI 硬要求由现成共享组件承担，本文件没有新建任何 UI 组件：
- *
- *   1. 进入入口（hub 卡片：图标 + 名称 + 「N 个账号 / M/N 个模型可用」+ 开关 + chevron）
- *      —— hub/providers.tsx 的 descriptor + hub/HubOverview.tsx，点进来就是本卡片；
- *   2. 配额显示额度（标签 + 进度条 + 百分比 + 「N 天后重置」）
- *      —— AccountPoolSection 的 showQuota + common/account-quota.tsx，
- *      窗口名由共享组件按 windowDurationMins 本地化（5 小时 / 1 周 / 1 月），
- *      所以本页的配额区只画「没有账号卡进度条可画」的那些事实；
- *   3. 模型选择（品牌图标 + 模型名 + 一句话描述 + 行尾勾）
- *      —— common/ModelChecklist.tsx，hint 直接用契约里的 GlmModelOption.hint
- *      （host 由随包目录生成，客户端不从模型名推断任何能力）。
+/** Settings card for GLM (ZCode accounts); all state, effects and requests live in `useGlmCodingPlanSection.ts`.
+ * The card renders shared account-pool and model-checklist components; per-model capability text comes from host-provided `hint` fields.
  */
 import React from 'react'
 import type { GlmAccountSummaryDto, GlmModelOption, GlmRegion } from '../../../shared/glm-coding-plan-contracts.ts'
@@ -99,12 +84,8 @@ export function GlmCodingPlanSection({ onModelChange }: GlmCodingPlanSectionProp
         onRelogin={(accountId) => void accountAction('relogin', accountId)}
         onSetStrategy={(strategy) => void setStrategy(strategy)}
         renderLoginActions={() => (
-          // 标题行只放两个按钮，与 Claude 卡同款：.dsha-grouphead 是一行
-          // justify-content:space-between，第三个按钮会被 .dsha-account-add-actions 的
-          // flex-wrap 挤到下一行（需求方实测反馈）。为此区域**不再**各占一个按钮——
-          // 它只是上方那张卡里一个 select 上的偏好，一个主按钮按当前区域发起即可，
-          // 于是「浏览器登录」与「导入本机登录态」两条登录路径都留在标题行，
-          // 页面下面是账号列表，没有第二个「登录授权」区。
+          // The title row keeps two buttons because `.dsha-grouphead` is a single `space-between` row; a third would wrap.
+          // The account's region is a preference on the select above, so both sign-in paths use it and no second sign-in section is needed.
           <div className="dsha-account-add-actions">
             <button
               className="dsha-btn dsha-btn-primary"
@@ -234,17 +215,9 @@ export function GlmCodingPlanSection({ onModelChange }: GlmCodingPlanSectionProp
           </div>
         )}
 
-        {/* 兜底入口行：闲置时它只有**一行**（一句 idle 说明 + 手工粘贴开关），而不是一段
-            带「登录授权」小标题的登录区。手工粘贴兜底**不删**：浏览器回调被拦时它是唯一能
-            完成登录的地方，所以开关常驻、输入区默认收起（展开态由 useGlmCodingPlanSection
-            跟着 pending / error 自动打开），需要时随时点开。
-
-            idle 说明跟着这一行走，是因为 idle 说的是「**本进程**还没开过流」，不是「你没
-            登录」：host 的 flow 是进程内变量（oauth.ts 的 resetWebLogins），重启 host 后
-            回到 idle，而号池里的账号还在。所以两态必须分两句：池里已经有账号时说
-            「已有 N 个可用」，只有池子真的空着才说「尚未开始登录」。判据取 authenticated
-            （host 由 pool.accounts.length > 0 下发），不是登录流程的状态——后者在重启之后
-            已经不再描述任何登录事实。 */}
+        {/* 兜底入口行：闲置时它只有**一行**（一句 idle 说明 + 手工粘贴开关），而不是一段 带「登录授权」小标题的登录区。手工粘贴兜底**不删**：浏览器回调被拦时它是唯一能
+         * 完成登录的地方，所以开关常驻、输入区默认收起（展开态由 useGlmCodingPlanSection 跟着 pending / error 自动打开），需要时随时点开。
+         */}
         <div className="dshglm-paste">
           {login !== null && login.status === 'idle' && (
             <span className="dsha-muted dshglm-paste-note">

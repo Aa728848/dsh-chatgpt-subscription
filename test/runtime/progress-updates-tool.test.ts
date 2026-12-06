@@ -8,10 +8,8 @@ import {
 } from '../../src/host/runtime/progress-updates/tool.ts'
 import type { ProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
 
-/** 最小执行上下文：工具只读 agent，这里给一个空对象即可。 */
 const exec = {} as ToolRunContext
 
-/** 收集 push 进来的进展，模拟宿主侧接收端。 */
 function sink() {
   const updates: ProgressUpdate[] = []
   return {
@@ -20,7 +18,6 @@ function sink() {
   }
 }
 
-/** 参数 schema 里本用例要读的两处：字段表与必填表。 */
 interface ParameterShape {
   properties: Record<string, unknown>
   required?: string[]

@@ -1,30 +1,9 @@
 /**
- * Provider-wire mapping for the Kimi Code coding endpoints.
- *
- * Two surfaces serve the same models:
- *
- * - the OpenAI-compatible `/coding/v1/chat/completions`, which is what the
- *   official CLI configures for its managed provider and therefore the default
- *   here; and
- * - the Anthropic-compatible `/coding/v1/messages?beta=true`, which authenticates
- *   with `x-api-key` rather than a bearer token.
- *
- * Both are mapped here, and both streams are normalized into DSH's block/delta
- * vocabulary.
- *
- * Two Kimi-specific behaviours shape the request builders:
- *
- * 1. Thinking is selected with `reasoning_effort` and accepts only
- *    low/high/max; anything else the client sends is answered with HTTP 400, so
- *    a caller's broader effort vocabulary is narrowed here rather than passed
- *    through. Thinking off is expressed as `thinking: {type: "disabled"}`.
- * 2. When thinking is on, Kimi requires `reasoning_content` on an assistant
- *    message that also carries tool calls — the service answers 400
- *    "thinking is enabled but reasoning_content is missing" otherwise. Reasoning
- *    blocks are therefore replayed on the OpenAI wire, unlike the sibling routes
- *    which drop them.
- *
- * See https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
+ * Provider-wire mapping for the Kimi Code coding endpoints. Two surfaces serve the same models: - the OpenAI-compatible `/coding/v1/chat/completions`, which is what the official CLI configures for its managed provider and therefore the default here;
+ * and - the Anthropic-compatible `/coding/v1/messages?beta=true`, which authenticates with `x-api-key` rather than a bearer token. Both are mapped here, and both streams are normalized into DSH's block/delta vocabulary. Two Kimi-specific behaviours
+ * shape the request builders: 1. Thinking is selected with `reasoning_effort` and accepts only low/high/max; anything else the client sends is answered with HTTP 400, so a caller's broader effort vocabulary is narrowed here rather than passed
+ * through. Thinking off is expressed as `thinking: {type: "disabled"}`. 2. When thinking is on, Kimi requires `reasoning_content` on an assistant message that also carries tool calls — the service answers 400 "thinking is enabled but
+ * reasoning_content is missing" otherwise. Reasoning blocks are therefore replayed on the OpenAI wire, unlike the sibling routes which drop them. See https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
  */
 
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
@@ -159,13 +138,10 @@ function sanitizeText(text: string): string {
 }
 
 /**
- * Whether one failure is a cancellation rather than a real read failure.
- *
- * The name check is deliberately structural rather than `instanceof Error`:
- * DSH's own `LlmError` is not an Error subclass, so an `instanceof` test fails
- * on precisely the errors the harness itself throws when a caller cancels. A
- * misjudged abort would be converted into a model-visible placeholder, turning
- * a cancelled read into a wrong answer instead of a cancelled turn.
+ * Whether one failure is a cancellation rather than a real read failure. The name check is
+ * deliberately structural rather than `instanceof Error`: DSH's own `LlmError` is not an Error
+ * subclass, so an `instanceof` test fails on precisely the errors the harness itself throws when a
+ * caller cancels.
  */
 function isAbort(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted === true) return true
@@ -175,13 +151,11 @@ function isAbort(error: unknown, signal?: AbortSignal): boolean {
 }
 
 /**
- * Wire keys an OpenAI-compatible response can carry reasoning under.
- *
- * The Chat Completions ecosystem never standardized one. Kimi answers with
- * `reasoning_content`; newer vLLM builds renamed the field to `reasoning` and
- * accept only that name on the request side, and gateways in between use
- * `reasoning_details`. The first entry doubles as the default for a request
- * made before any response has been seen.
+ * Wire keys an OpenAI-compatible response can carry reasoning under. The Chat Completions ecosystem
+ * never standardized one. Kimi answers with `reasoning_content`; newer vLLM builds renamed the field
+ * to `reasoning` and accept only that name on the request side, and gateways in between use
+ * `reasoning_details`. The first entry doubles as the default for a request made before any response
+ * has been seen.
  */
 export const KNOWN_REASONING_KEYS = SHARED_REASONING_KEYS
 
@@ -189,33 +163,19 @@ export const KNOWN_REASONING_KEYS = SHARED_REASONING_KEYS
 export const DEFAULT_REASONING_KEY: string = KNOWN_REASONING_KEYS[0]
 
 /**
- * How one `reasoning_details` fragment arrived on the wire.
- *
- * - `string` — the older bare-string spelling of the whole field;
- * - `summary` — a visible summary element: official `type: 'summary'`, no
- *   `type` at all, or the `reasoning.summary` gateway spelling;
- * - `encrypted` — official opaque provider state, which carries no visible text;
- * - `text` — the `reasoning.text` compatibility spelling.
- *
- * The form is recorded because the same text has to be written back in the shape
- * it arrived in: a bare string must not become an array, and an official
- * encrypted element must stay one.
+ * How one `reasoning_details` fragment arrived on the wire. `string` — the older bare-string spelling
+ * of the whole field; `encrypted` — official opaque provider state, which carries no visible text;
+ * `text` — the `reasoning.text` compatibility spelling. The form is recorded because the same text has
+ * to be written back in the shape it arrived in: a bare string must not become an array, and an
+ * official encrypted element must stay one.
  */
 export type ReasoningForm = 'string' | 'text' | 'summary' | 'encrypted'
 
 /**
- * One reasoning fragment, together with how it arrived.
- *
- * The key is carried per fragment rather than per message because one delta can
- * legitimately carry several at once: Kimi answers under `reasoning_content`,
- * gateways add `reasoning_details`, and newer vLLM builds reply under
- * `reasoning`. Stopping at the first field loses text the service already
- * charged for, and flattening every field onto one outbound key is what makes a
- * replay read as a field the peer never sent.
- *
- * An encrypted fragment is the one shape with no visible text: its `text` is ''
- * and its payload stays in `encrypted`, which is opaque provider state and is
- * never decoded, rendered, or logged.
+ * One reasoning fragment, together with how it arrived. The key is carried per fragment rather than
+ * per message because one delta can legitimately carry several at once: Kimi answers under
+ * `reasoning_content`, gateways add `reasoning_details`, and newer vLLM builds reply under
+ * `reasoning`.
  */
 export interface ReasoningFragment {
   /** Wire field the fragment arrived under. */
@@ -233,27 +193,11 @@ export interface ReasoningFragment {
 }
 
 /**
- * One `reasoning_details` element, in an official or a compatibility shape.
- *
- * The official shapes are the ones agent-core-v2's
- * `bases/openai/reasoning-key.ts` reads: `type` is absent or `'summary'` for a
- * visible summary (payload in `summary`), or `'encrypted'` for opaque provider
- * state (payload in `encrypted`). Its `toReasoningDetailsElement` keeps
- * `record.index` when that is a number and otherwise the element's position, so
- * every element has an index; this function does the same, and replays it.
- *
- * Its `convertReasoningDetails` then walks each element twice, in this order:
- * a non-encrypted element with a `summary` produces visible thinking, and a
- * non-summary element with `encrypted` produces opaque thinking. A type-less
- * element carrying BOTH therefore yields two fragments — the visible summary
- * first, then the opaque state. An encrypted payload is never text: it is
- * provider state, and printing it would show a blob as if the model had thought
- * it.
- *
- * The `reasoning.text` / `reasoning.summary` gateway spellings this route
- * already accepted stay readable, and are replayed under the type they arrived
- * with. Anything else — an unknown `type`, a missing payload, a non-object — is
- * ignored rather than mistaken for body text.
+ * One `reasoning_details` element, in an official or a compatibility shape. Its
+ * `toReasoningDetailsElement` keeps `record.index` when that is a number and otherwise the element's
+ * position, so every element has an index; this function does the same, and replays it. An encrypted
+ * payload is never text: it is provider state, and printing it would show a blob as if the model had
+ * thought it.
  */
 function reasoningDetailElement(entry: Record<string, unknown>, position: number): ReasoningFragment[] {
   const type = asString(entry.type)
@@ -284,13 +228,10 @@ function reasoningDetailElement(entry: Record<string, unknown>, position: number
 }
 
 /**
- * Fragments carried by one `reasoning_details` value.
- *
- * A bare string — the older gateway spelling, and already a learned dialect here
- * — is one `string` fragment. An array keeps its arrival order, exactly as the
- * official `extractReasoningDetails` does: elements are pushed in the order they
- * appear and nothing is re-sorted. `index` is metadata (defaulted to the
- * position), never an ordering key here.
+ * Fragments carried by one `reasoning_details` value. A bare string — the older gateway spelling, and
+ * already a learned dialect here — is one `string` fragment. An array keeps its arrival order, exactly
+ * as the official `extractReasoningDetails` does: elements are pushed in the order they appear and
+ * nothing is re-sorted. `index` is metadata (defaulted to the position), never an ordering key here.
  */
 function reasoningDetailFragments(value: unknown): ReasoningFragment[] {
   if (typeof value === 'string') return value === '' ? [] : [{ key: 'reasoning_details', form: 'string', text: value }]
@@ -304,15 +245,11 @@ function reasoningDetailFragments(value: unknown): ReasoningFragment[] {
 }
 
 /**
- * Every reasoning fragment one inbound object (a stream delta or a message)
- * carries, in a fixed, documented order.
- *
- * `reasoning_content` comes first and `reasoning` last because that is the
- * order of {@link KNOWN_REASONING_KEYS}: the Kimi field is the one this route is
- * documented against and `reasoning` is the newer vLLM rename, so a delta
- * carrying both keeps its text in the order a single-key endpoint would have
- * produced it in. A `reasoning_details` array keeps its arrival order; `index` is
- * carried as metadata and never reorders it (see reasoningDetailFragments).
+ * Every reasoning fragment one inbound object (a stream delta or a message) carries, in a fixed, documented order.
+ * `reasoning_content` comes first and `reasoning` last because that is the order of {@link KNOWN_REASONING_KEYS}: the Kimi
+ * field is the one this route is documented against and `reasoning` is the newer vLLM rename, so a delta carrying both keeps
+ * its text in the order a single-key endpoint would have produced it in. A `reasoning_details` array keeps its arrival order;
+ * `index` is carried as metadata and never reorders it (see reasoningDetailFragments).
  */
 export function reasoningFragmentsOf(source: unknown): ReasoningFragment[] {
   if (typeof source !== 'object' || source === null) return []
@@ -331,30 +268,16 @@ export function reasoningFragmentsOf(source: unknown): ReasoningFragment[] {
 }
 
 /**
- * Per-endpoint reasoning-field dialect: observes what the endpoint actually
- * sends, and echoes thinking back under the same key.
- *
- * Sending `reasoning_content` to an endpoint that only reads `reasoning` is not
- * a cosmetic mismatch — preserved thinking then reports the thinking as
- * missing, so the model loses the reasoning chain of every prior assistant
- * turn. Detection never clears: a response with no reasoning keeps the last
- * known dialect, and an endpoint that switches is adapted on its next reply.
+ * Per-endpoint reasoning-field dialect: observes what the endpoint actually sends, and echoes thinking
+ * back under the same key. Sending `reasoning_content` to an endpoint that only reads `reasoning` is
+ * not a cosmetic mismatch — preserved thinking then reports the thinking as missing, so the model
+ * loses the reasoning chain of every prior assistant turn.
  */
 export class ReasoningKeyDialect extends SharedReasoningKeyDialect {
   /**
-   * Every reasoning fragment one inbound delta carries, remembering the dialect.
-   *
-   * The FIRST string-shaped fragment names the key this endpoint speaks, which is
-   * exactly the field the earlier single-match read picked: an endpoint answering
-   * under `reasoning_content` keeps that outbound key even when the same delta
-   * also carries a sibling field, so learning does not change just because a peer
-   * became chattier.
-   *
-   * An element of a `reasoning_details` ARRAY never teaches the dialect: the
-   * outbound key must be a field that takes a plain string, and array elements
-   * could only teach `reasoning_details`, which on that wire is an array. A bare
-   * string `reasoning_details` still teaches it, because that spelling really is
-   * a string.
+   * Every reasoning fragment one inbound delta carries, remembering the dialect. The first
+   * string-shaped fragment names the outbound key: an endpoint answering under
+   * `reasoning_content` keeps it even when the same delta carries a sibling field.
    */
   observeAll(source: unknown): ReasoningFragment[] {
     const fragments = reasoningFragmentsOf(source)
@@ -387,18 +310,9 @@ export class ReasoningKeyDialect extends SharedReasoningKeyDialect {
 }
 
 /**
- * Process-wide reasoning dialect for this route.
- *
- * The dialect is a property of the endpoint, not of one request: a request that
- * has to be answered by a peer which speaks `reasoning` must itself use that
+ * Process-wide reasoning dialect for this route. The dialect is a property of the endpoint, not of one
+ * request: a request that has to be answered by a peer which speaks `reasoning` must itself use that
  * key, and the only evidence available is what an earlier response carried.
- * One instance per process is therefore correct here, and it is what makes the
- * first turn of a session safe too — before any observation it answers the
- * Kimi-documented default.
- *
- * Note this is deliberately NOT scoped per session: a per-session instance
- * would send a newly observed key to a conversation that has never been told
- * that key, which is the same mismatch it exists to prevent.
  */
 const reasoningDialect = new ReasoningKeyDialect()
 
@@ -424,26 +338,19 @@ const MAX_TOOL_CALL_ID_LENGTH = 64
 const EMPTY_TOOL_CALL_ID = 'tool_call'
 
 /**
- * Characters the service accepts in a tool-call id.
- *
- * DSH ids are usually already clean, but a provider that prefixes them with a
- * session or turn marker can carry a separator (".", ":", "/"), and the
- * endpoint rejects an id outside this set. The same allowlist is what pi-ai
- * applies on its Anthropic route and what the official client applies, so a
- * value sanitized here stays acceptable to both.
+ * Characters the service accepts in a tool-call id. DSH ids are usually already clean, but a provider
+ * that prefixes them with a session or turn marker can carry a separator (".", ":", "/"), and the
+ * endpoint rejects an id outside this set. The same allowlist is what pi-ai applies on its Anthropic
+ * route and what the official client applies, so a value sanitized here stays acceptable to both.
  */
 const UNSAFE_TOOL_CALL_ID_CHARS = /[^a-zA-Z0-9_-]/g
 
 /**
- * Sanitize one id into the shape the service accepts, without dedup.
- *
- * Exported because the request builders and the stream readers must agree on
- * the result, and the guarantee callers actually rely on is that this is
- * idempotent: sanitizing an already-sanitized id returns it unchanged, so an id
- * that has been through here once stays stable across every later turn.
- *
- * Use {@link ToolCallIdNormalizer} instead wherever more than one id in the
- * same request must be kept distinct.
+ * Sanitize one id into the shape the service accepts, without dedup. Exported because the request
+ * builders and the stream readers must agree on the result, and the guarantee callers actually rely on
+ * is that this is idempotent: sanitizing an already-sanitized id returns it unchanged, so an id that
+ * has been through here once stays stable across every later turn. Use {@link ToolCallIdNormalizer}
+ * instead wherever more than one id in the same request must be kept distinct.
  */
 export function clampToolCallId(id: string): string {
   const sanitized = id.replace(UNSAFE_TOOL_CALL_ID_CHARS, '_')
@@ -453,18 +360,10 @@ export function clampToolCallId(id: string): string {
 }
 
 /**
- * Assigns collision-free tool-call ids across one request.
- *
- * Truncation alone is not injective: two ids sharing a 64-character prefix
- * clamp to the same value, and a later tool result then resolves against the
- * wrong call. This maps each raw id to a unique sanitized id, appending
- * `_2`, `_3`, … on collision, and returns the same answer for the same
- * input for the lifetime of the normalizer.
- *
- * One normalizer serves one request (or one stream), so the mapping is
- * request-scoped by construction: a conversation whose history is replayed
- * re-derives the same assignment from the same inputs, which is what keeps
- * a tool result answerable by the call it belongs to.
+ * Assigns collision-free tool-call ids across one request. Truncation alone is not injective: two ids
+ * sharing a 64-character prefix clamp to the same value, and a later tool result then resolves against
+ * the wrong call. This maps each raw id to a unique sanitized id, appending `_2`, `_3`, … on
+ * collision, and returns the same answer for the same input for the lifetime of the normalizer.
  */
 export class ToolCallIdNormalizer {
   private readonly assigned = new Map<string, string>()
@@ -490,9 +389,6 @@ export class ToolCallIdNormalizer {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Thinking effort
-// ---------------------------------------------------------------------------
 
 /**
  * Service limits on the request shape, from the official error reference.
@@ -505,13 +401,11 @@ export const MAX_STOP_SEQUENCES = 5
 export const MAX_STOP_SEQUENCE_BYTES = 32
 
 /**
- * Whether one request asks the service to keep reasoning across turns.
- *
- * Kimi's models reason by default and the official CLI ships Preserved Thinking
- * ON (`[thinking] keep = "all"`), which is what its own error reference assumes
- * when it demands `reasoning_content` on every assistant message. An
- * environment opt-out exists for a deployment that would rather not pay for the
- * replayed reasoning tokens.
+ * Whether one request asks the service to keep reasoning across turns. Kimi's models reason by default
+ * and the official CLI ships Preserved Thinking ON (`[thinking] keep = "all"`), which is what its own
+ * error reference assumes when it demands `reasoning_content` on every assistant message. An
+ * environment opt-out exists for a deployment that would rather not pay for the replayed reasoning
+ * tokens.
  */
 export function preserveThinkingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = (env.DSH_KIMI_CODE_PRESERVE_THINKING ?? '').trim().toLowerCase()
@@ -587,9 +481,6 @@ export function thinkingBudgetFor(effort: KimiCodeReasoningEffort | undefined, m
   return budget >= 1024 ? budget : undefined
 }
 
-// ---------------------------------------------------------------------------
-// Durable request images
-// ---------------------------------------------------------------------------
 
 
 /**
@@ -610,26 +501,17 @@ export interface RequestMediaOptions {
    */
   messageTools?: boolean
   /**
-   * Hosted references this request already uploaded, keyed by ATTACHMENT ID.
-   *
-   * The value is the `ms://<id>` reference the upload returned, and citing it
-   * instead of the bytes is the whole point: the service reads the stored file,
-   * so the body carries a ~20-byte URL where it used to carry a megabyte of
-   * base64. Only the OpenAI-compatible surface documents this; the Anthropic
-   * one keeps its inline block (see anthropicUserContent).
-   *
-   * A miss is not an error: an occurrence with no entry here is sent exactly as
-   * it always was (inline when readable, the unavailable placeholder when not),
-   * which is what makes a per-media upload failure degrade instead of fail.
+   * Hosted references this request already uploaded, keyed by ATTACHMENT ID. Only the OpenAI-compatible
+   * surface documents this; the Anthropic one keeps its inline block (see anthropicUserContent). A miss
+   * is not an error: an occurrence with no entry here is sent exactly as it always was (inline when
+   * readable, the unavailable placeholder when not), which is what makes a per-media upload failure
+   * degrade instead of fail.
    */
   imageReferences?: ReadonlyMap<string, string>
   /** Hosted video references, keyed by attachment id; see imageReferences. */
   videoReferences?: ReadonlyMap<string, string>
 }
 
-// ---------------------------------------------------------------------------
-// Message projection
-// ---------------------------------------------------------------------------
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -703,15 +585,11 @@ function toolResultBlocks(
 }
 
 /**
- * OpenAI `image_url` blocks for one tool result. A `role: "tool"` message can
- * only carry text, so these ride on a `user` message appended after the run of
- * tool messages rather than inside it.
- *
- * A hosted reference is honoured here too, because a `read_image` result or a
- * screenshot is exactly the kind of image that would otherwise inline a
- * megabyte into a request the conversation already made large. Sending base64
- * for an image this request uploaded would also contradict the reference it
- * cites elsewhere.
+ * OpenAI `image_url` blocks for one tool result. A `role: "tool"` message can only carry text, so
+ * these ride on a `user` message appended after the run of tool messages rather than inside it. A
+ * hosted reference is honoured here too, because a `read_image` result or a screenshot is exactly the
+ * kind of image that would otherwise inline a megabyte into a request the conversation already made
+ * large.
  */
 function toolResultImageBlocks(
   blocks: unknown,
@@ -797,22 +675,11 @@ function isToolResultMessage(message: Message): boolean {
 }
 
 /**
- * Concatenated system-prompt text.
- *
- * Every system message's text is folded into the single leading system message,
- * so a `system` message used as a tool-declaration carrier must stay
- * content-less: adding text to it would both move that text to the front of the
- * request and give the declaration a `content` field the service forbids.
- *
- * Cache-stability invariant: the system prompt is the head of the prefix the
- * service caches, so this function must be a pure, order-stable fold of its
- * inputs. `options.system` always leads and message text follows in history
- * order — never re-sorted, never re-dated, never decorated with per-turn
- * metadata. Any value that changes turn-over-turn belongs in a trailing user
- * message (where the harness's time/snapshot injectors already put it), not in
- * this head, because one changed byte here invalidates the whole cached prefix
- * and collapses the hit rate. `trackPrefixStability` fingerprints this exact
- * string so a drift is attributed rather than silent.
+ * Concatenated system-prompt text. Every system message's text is folded into the single leading
+ * system message, so a `system` message used as a tool-declaration carrier must stay content-less:
+ * adding text to it would both move that text to the front of the request and give the declaration a
+ * `content` field the service forbids. `trackPrefixStability` fingerprints this exact string so a
+ * drift is attributed rather than silent.
  */
 function leadingSystemText(options: GenerateOptions): string | undefined {
   const parts: string[] = []
@@ -850,35 +717,20 @@ function nonSystemMessages(options: GenerateOptions): Message[] {
 
 /**
  * Stability tier for an initial bootstrap reminder message (`1` = most static, `4` = session-scoped).
- *
  * The harness appends bootstrap reminders (`agent-instructions`, `runtime-context`,
- * `progress-updates-language`, `skill-catalog`) AFTER the first user prompt (or
- * after the retained tail following a compaction checkpoint). Because Kimi's
- * prefix cache matches strictly from byte 0, leaving the dynamic user prompt at
- * index 0 prevents subagents, forked sessions, and post-compaction turns from
- * sharing the ~8,300-token `AGENTS.md` + `skill-catalog` prefix.
- *
- * Mid-conversation delta reminders (`Updated instructions from:`, `Additional
- * instructions from:`, `Instructions removed:`, `The available skill catalog changed.`)
- * return `null` so they stay anchored at the exact history position where they
- * arrived (append-only in-history).
+ * `progress-updates-language`, `skill-catalog`) AFTER the first user prompt (or after the retained
+ * tail following a compaction checkpoint).
  */
 export function classifyBootstrapUserMessage(message: Message): 1 | 2 | 3 | 4 | null {
   return classifySharedBootstrapUserMessage(message)
 }
 
 /**
- * Deterministic entropy-sorted ordering for leading bootstrap reminders.
- *
- * 1. Within the leading pre-assistant `user` message run, orders the first
- *    occurrence of each bootstrap tier (`1: progress-updates-language` ->
- *    `2: agent-instructions` -> `3: skill-catalog` -> `4: runtime-context`)
- *    ahead of the dynamic `user` prompt (`5`).
- * 2. When the surface starts with a `compact-checkpoint` that shadowed the
- *    original bootstrap run and the harness re-injected Tier 1/2/3 reminders
- *    after the retained tail, hoists the first occurrence of Tier 1/2/3 ahead
- *    of `compact-checkpoint` so the ~21k static prefix stays intact across
- *    compaction boundaries and every step after compaction.
+ * Deterministic entropy-sorted ordering for leading bootstrap reminders. When the surface starts with
+ * a `compact-checkpoint` that shadowed the original bootstrap run and the harness re-injected Tier
+ * 1/2/3 reminders after the retained tail, hoists the first occurrence of Tier 1/2/3 ahead of
+ * `compact-checkpoint` so the ~21k static prefix stays intact across compaction boundaries and every
+ * step after compaction.
  */
 export function orderStaticPrefixMessages(messages: readonly Message[]): Message[] {
   return orderSharedStaticPrefixMessages(messages)
@@ -886,13 +738,10 @@ export function orderStaticPrefixMessages(messages: readonly Message[]): Message
 
 
 /**
- * One `reasoning_details` element, rebuilt from the provenance the stream
- * recorded.
- *
- * Each variant is written back in the shape it arrived in: `text` and `summary`
- * keep the wire `type` they were sent with (a summary may legitimately have
- * none), `encrypted` keeps the opaque payload verbatim, and no variant invents
- * an `index` the wire did not carry.
+ * One `reasoning_details` element, rebuilt from the provenance the stream recorded. Each variant is
+ * written back in the shape it arrived in: `text` and `summary` keep the wire `type` they were sent
+ * with (a summary may legitimately have none), `encrypted` keeps the opaque payload verbatim, and no
+ * variant invents an `index` the wire did not carry.
  */
 export type ReplayedReasoningDetail =
   | { readonly form: 'text'; readonly text: string; readonly index?: number }
@@ -964,17 +813,9 @@ function reasoningRunsAt(message: Message, blockIndex: number): ReasoningRun[] |
 }
 
 /**
- * Split one message's reasoning back onto the shapes it arrived in.
- *
- * The block text stays authoritative: the recorded runs only say where its
- * slices belong. Their total must equal the block's length exactly, and one
- * mismatch abandons the split for that block rather than writing a truncated
- * prefix under the wrong field. An encrypted run has length 0, so it changes
- * neither the total nor the offsets while still producing its element.
- *
- * `fallbackKey` is the learned dialect, used for reasoning with no surviving
- * provenance - every message written before this provenance existed, and any
- * message whose metadata was dropped in transit.
+ * Split one message's reasoning back onto the shapes it arrived in. Block text stays authoritative:
+ * recorded runs say where its slices belong. `fallbackKey` is the learned dialect for reasoning
+ * with no provenance, including older messages and any whose metadata was dropped in transit.
  */
 function replayedReasoning(message: Message, fallbackKey: string): ReplayedReasoning {
   if (!Array.isArray(message.content)) return NO_REASONING
@@ -1051,9 +892,6 @@ function replayedReasoning(message: Message, fallbackKey: string): ReplayedReaso
   }
 }
 
-// ---------------------------------------------------------------------------
-// Dynamically loaded tools
-// ---------------------------------------------------------------------------
 
 /**
  * One complete tool definition, in the shape the function-calling wire wants.
@@ -1069,41 +907,27 @@ export interface DynamicToolDeclaration {
 }
 
 /**
- * A tool declaration that belongs to a message rather than the request.
- *
- * DSH has no message-level tool field, so the producer sets this symbol on a
- * system-role {@link Message} to ask for one. A symbol is used rather than a
- * string key because every other reader of a message — the session log, the
- * transcript UI, another adapter — must not start seeing a field it cannot
- * honor; the property is invisible to them and only this mapper looks for it.
+ * A tool declaration that belongs to a message rather than the request. DSH has no message-level tool
+ * field, so the producer sets this symbol on a system-role {@link Message} to ask for one. A symbol is
+ * used rather than a string key because every other reader of a message — the session log, the
+ * transcript UI, another adapter — must not start seeing a field it cannot honor; the property is
+ * invisible to them and only this mapper looks for it.
  */
 export const MESSAGE_TOOLS = Symbol.for('dsh-chatgpt-subscription.kimi-code.messageTools')
 
 /**
- * Serializable key the declaration travels under.
- *
- * A symbol alone is not enough: the session log persists messages through
- * JSON, which drops symbol-keyed properties, so a restored session would lose
- * every declaration and the model would believe it had tools the request no
- * longer carries. The declaration is therefore stored under a plain string key
- * AND the symbol, so in-process readers keep the exempt-from-`Object.keys`
- * behaviour while a round trip through persistence still reconstructs it.
+ * Serializable key the declaration travels under. The declaration is therefore stored under a plain
+ * string key AND the symbol, so in-process readers keep the exempt-from-`Object.keys` behaviour while
+ * a round trip through persistence still reconstructs it.
  */
 export const MESSAGE_TOOLS_KEY = 'kimiCodeMessageTools'
 
 /**
- * Attach message-level tool declarations to one system message.
- *
- * Two copies are written deliberately, and they differ in visibility:
- *
- * - the SYMBOL copy is non-enumerable, so a reader that inspects a message the
- *   ordinary way (the transcript UI, a sibling adapter) sees nothing new and
- *   cannot mistake an unhandled field for something it must act on;
- * - the STRING-KEYED copy is enumerable, because JSON persistence only
- *   serializes enumerable string keys and a declaration that vanishes on
- *   session resume is worse than one that is visible. Readers that do walk the
- *   keys will see `kimiCodeMessageTools`; the convention is that only this
- *   route's mapper interprets it.
+ * Attach message-level tool declarations to one system message. Two copies are written deliberately,
+ * and they differ in visibility: the STRING-KEYED copy is enumerable, because JSON persistence only
+ * serializes enumerable string keys and a declaration that vanishes on session resume is worse than
+ * one that is visible. Readers that do walk the keys will see `kimiCodeMessageTools`; the convention
+ * is that only this route's mapper interprets it.
  */
 export function withMessageTools<T extends Message>(message: T, tools: readonly DynamicToolDeclaration[]): T {
   const copy = [...tools]
@@ -1198,11 +1022,11 @@ function removalNotice(names: readonly string[]): string {
 }
 
 /**
- * Resolve additions against the declaration list the harness sent.
- *
- * A deferred definition keeps `deferLoading` for the top-level filter and loses
- * it here: a message-level declaration has no such field, and passing it on
- * would be a property the service documented a stricter shape for.
+ * Project every message-level tool declaration at its own history position. Position is the entire point of this feature. Kimi's prompt cache is a prefix match, so a declaration is only cache-safe when it
+ * keeps the place it was first sent: appending leaves everything before it cached, whereas emitting the same declaration earlier — closer to the front — rewrites the prefix and invalidates the cached
+ * conversation. Hoisting every declaration to the top of the request would therefore defeat the one property the feature exists for, and would additionally re-declare tools the conversation had long moved
+ * past. A declaration on a system message that also carries text cannot be sent as one message: the service's dynamic-tool schema is `additionalProperties: false` with no `content` field. The text is
+ * preserved and the declaration is replaced by a notice, because losing the tools is recoverable while losing system text silently changes what the model was told.
  */
 function declarationsFor(
   names: readonly string[],
@@ -1249,9 +1073,6 @@ function openAIDynamicTool(tool: DynamicToolDeclaration): OpenAIMessage {
   }
 }
 
-// ---------------------------------------------------------------------------
-// OpenAI Chat Completions request
-// ---------------------------------------------------------------------------
 
 type OpenAIMessage = Record<string, unknown>
 
@@ -1287,15 +1108,8 @@ function openAIUserContent(
         }
       }
     } else if (block.type === 'video') {
-      // The OpenAI-compatible surface carries video as a sibling of image_url.
-      // A clip the selected model or protocol cannot take degrades to the
-      // ordinary text fallback, so the turn still runs and the model learns why
-      // the video is absent instead of answering about an empty message.
-      //
-      // A hosted reference short-circuits the inline resolution for the same
-      // reason as an image: a single clip inlined as base64 is what the body
-      // ceiling cannot survive, and this route uploaded it precisely to avoid
-      // that. A miss falls through to the unchanged path below.
+      // Video rides beside `image_url` on the OpenAI wire. Unsupported clips degrade to explanatory
+      // text; hosted references avoid base64 body growth, and a miss falls through to inline resolution.
       const reference = hostedReference(media.videoReferences, block)
       if (reference !== undefined) {
         hasRichPart = true
@@ -1366,10 +1180,11 @@ function declarationNotice(
 }
 
 /**
- * One declaration, anchored to the history position it was produced at.
- *
- * `beforeIndex` counts non-system messages, which is exactly the index space of
- * the filtered history the request is built from.
+ * Project every message-level tool declaration at its own history position. Position is the entire point of this feature. Kimi's prompt cache is a prefix match, so a declaration is only cache-safe when it
+ * keeps the place it was first sent: appending leaves everything before it cached, whereas emitting the same declaration earlier — closer to the front — rewrites the prefix and invalidates the cached
+ * conversation. Hoisting every declaration to the top of the request would therefore defeat the one property the feature exists for, and would additionally re-declare tools the conversation had long moved
+ * past. A declaration on a system message that also carries text cannot be sent as one message: the service's dynamic-tool schema is `additionalProperties: false` with no `content` field. The text is
+ * preserved and the declaration is replaced by a notice, because losing the tools is recoverable while losing system text silently changes what the model was told.
  */
 interface DeclarationSlot {
   beforeIndex: number
@@ -1377,21 +1192,11 @@ interface DeclarationSlot {
 }
 
 /**
- * Project every message-level tool declaration at its own history position.
- *
- * Position is the entire point of this feature. Kimi's prompt cache is a prefix
- * match, so a declaration is only cache-safe when it keeps the place it was
- * first sent: appending leaves everything before it cached, whereas emitting
- * the same declaration earlier — closer to the front — rewrites the prefix and
- * invalidates the cached conversation. Hoisting every declaration to the top of
- * the request would therefore defeat the one property the feature exists for,
- * and would additionally re-declare tools the conversation had long moved past.
- *
- * A declaration on a system message that also carries text cannot be sent as
- * one message: the service's dynamic-tool schema is `additionalProperties:
- * false` with no `content` field. The text is preserved and the declaration is
- * replaced by a notice, because losing the tools is recoverable while losing
- * system text silently changes what the model was told.
+ * Project every message-level tool declaration at its own history position. A declaration on a system
+ * message that also carries text cannot be sent as one message: the service's dynamic-tool schema is
+ * `additionalProperties: false` with no `content` field. The text is preserved and the declaration is
+ * replaced by a notice, because losing the tools is recoverable while losing system text silently
+ * changes what the model was told.
  */
 function declarationSlots(
   options: GenerateOptions,
@@ -1405,7 +1210,7 @@ function declarationSlots(
     const message = options.messages[index]!
     if (message.role === 'developer') {
       // The harness appends a tool change as a developer message at the point in
-      // history where it happened, which is exactly where it must be replayed:
+      // history where it happened, which is exactly where it must be replayed.
       // Kimi matches prefixes, so a change kept at its original position leaves
       // everything before it cached.
       const additions = withoutRequestLevelTools(
@@ -1468,19 +1273,11 @@ function declarationSlots(
 }
 
 /**
- * Write one assistant turn's reasoning under the field it arrived under.
- *
- * Two rules are in tension here and both matter:
- *
- * - Preserved Thinking requires a reasoning field on every assistant message, so
- *   the learned dialect key is ALWAYS written, with an empty string when the
- *   turn produced no reasoning. Omitting it is the documented cause of
- *   "thinking is enabled but reasoning_content is missing in assistant tool call
- *   message at index N".
- * - A replayed fragment must not be written under a key it did not come from, so
- *   each surviving field is written on its own and nothing is concatenated onto
- *   the dialect key. `reasoning_details` goes back in the shape it arrived in: a
- *   bare string stays a string, elements stay an array.
+ * Write one assistant turn's reasoning under the field it arrived under. Two rules are in tension here
+ * and both matter: A replayed fragment must not be written under a key it did not come from, so each
+ * surviving field is written on its own and nothing is concatenated onto the dialect key.
+ * `reasoning_details` goes back in the shape it arrived in: a bare string stays a string, elements
+ * stay an array.
  */
 function applyReplayedReasoning(
   entry: OpenAIMessage,
@@ -1546,18 +1343,10 @@ interface ToolResultBatchEntry {
 }
 
 /**
- * Put one run of tool results back in the order the assistant declared its
- * calls in.
- *
- * A parallel tool call answers several calls at once, and the service reads
- * the `tool` messages as the answers to the `tool_calls` that precede them:
- * a result that arrives in the wrong order is answered against the wrong call.
- * DSH history can hold the results out of order (a resumed session, a tool
- * that answered late), so the run is sorted back into the declared order.
- *
- * A result whose id belongs to no declared call has no position to sort into and is
- * dropped by the caller: the gateway answers such a request with a 400 rather than
- * ignoring the stray answer (see buildOpenAIRequest).
+ * Put one run of tool results back in the order the assistant declared its calls in. A parallel tool
+ * call answers several calls at once, and the service reads the `tool` messages as the answers to the
+ * `tool_calls` that precede them: a result that arrives in the wrong order is answered against the
+ * wrong call.
  */
 function pairToolExchanges(
   batch: readonly ToolResultBatchEntry[],
@@ -1603,19 +1392,9 @@ export function buildOpenAIRequest(
   const system = leadingSystemText(options)
   if (system !== undefined) messages.push({ role: 'system', content: system })
 
-  // Dynamically loaded tools: complete definitions carried by content-less
-  // system messages, emitted at the position they occupy in the history. A
-  // declaration is only cache-safe if it keeps that position, so they are
-  // interleaved with the conversation rather than gathered at the front.
-  // Every assistant message carrying `tool_calls` must be followed immediately
-  // by one `role: "tool"` message per `tool_call_id`: Kimi's OpenAI gateway
-  // rejects any non-tool message wedged inside a tool-call batch with HTTP 400
-  // ("an assistant message with 'tool_calls' must be followed by tool messages
-  // responding to each 'tool_call_id'"). Dynamic tool declarations, tool-result
-  // images, or user messages that land while calls are still awaiting answers
-  // are held back until the batch closes, and any call left unanswered by an
-  // interrupted turn is closed with a synthetic tool result before the held
-  // messages are flushed.
+  // Dynamically loaded tools: complete definitions carried by content-less system messages, emitted at
+  // the position they occupy in the history. A declaration is only cache-safe if it keeps that position,
+  // so they are interleaved with the conversation rather than gathered at the front.
   const NO_TOOL_RESULT_TEXT = '[no result: the tool call did not complete]'
   let awaitingToolCallIds: string[] = []
   let deferredNonToolMessages: OpenAIMessage[] = []
@@ -1669,16 +1448,8 @@ export function buildOpenAIRequest(
     flushSlots(nonSystemIndex)
     nonSystemIndex += 1
     if (isToolResultMessage(message)) {
-      // Parallel tool calls emit several consecutive `role: "tool"` messages, and
-      // a strict upstream rejects a `user` or `system` message wedged between them.
-      // So the whole run is scanned, every image in it is collected, and a single
-      // `user` message carrying them is emitted once the batch closes. Declaration
-      // slots are still advanced once per conversation message, and held in
-      // `deferredNonToolMessages` while any call in the batch is still unanswered.
-      //
-      // The run is collected before it is emitted, because the results of a
-      // parallel call can arrive in any order and the service reads them as
-      // the answers to the `tool_calls` that precede them.
+      // Buffer the whole tool-result run, then emit one image-carrying user message after it: strict
+      // upstreams reject user/system messages wedged between tool roles, and results may arrive out of call order.
       const batch: ToolResultBatchEntry[] = []
       while (index < conversation.length && isToolResultMessage(conversation[index]!)) {
         const current = conversation[index]!
@@ -1722,7 +1493,7 @@ export function buildOpenAIRequest(
       if (content === '' && toolCalls.length === 0 && reasoning.fields.length === 0 && reasoning.details.length === 0) continue
       settleOpenToolCalls()
       const entry: OpenAIMessage = { role: 'assistant' }
-      // Per Moonshot / Kimi Code official provider conventions (see kosong/kimi.ts & agent-core-v2 trait):
+      // Per Moonshot / Kimi Code official provider conventions (see kosong/kimi.ts & agent-core-v2 trait).
       // When an assistant message has tool_calls and no text content, the `content` field is omitted,
       // matching the model's wire output and preventing tokenizer/KV prefix misalignment.
       // On plain text turns (toolCalls.length === 0), content is always sent (even if empty string '').
@@ -1730,19 +1501,8 @@ export function buildOpenAIRequest(
         entry.content = content
       }
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
-      // Preserved Thinking (`thinking.keep = "all"`, the official default) requires
-      // the reasoning field on every assistant message that lacks it, including
-      // plain text turns — omitting it is the documented cause of
-      // "thinking is enabled but reasoning_content is missing in assistant tool
-      // call message at index N". An empty string is the value the service asks
-      // for when a turn genuinely produced no reasoning, so the field is always
-      // written rather than conditionally added.
-      //
-      // The field NAME is the one this endpoint was last observed to send under
-      // (see ReasoningKeyDialect). Echoing the key the peer used is what keeps
-      // the reasoning chain of prior turns readable to it; hard-coding
-      // `reasoning_content` silently breaks the chain against a newer vLLM,
-      // which accepts only `reasoning` on the request side.
+      // Preserved Thinking requires reasoning on every assistant turn. Echo the dialect key the endpoint
+      // last used; hard-coding `reasoning_content` breaks newer vLLM peers that accept only `reasoning`.
       if (thinkingOn) applyReplayedReasoning(entry, reasoning, reasoningKey)
       messages.push(entry)
       awaitingToolCallIds = toolCalls
@@ -1810,9 +1570,6 @@ export function buildOpenAIRequest(
   return body
 }
 
-// ---------------------------------------------------------------------------
-// Side-channel isolation
-// ---------------------------------------------------------------------------
 
 /**
  * Provenance kind the harness stamps on the side-channel title request.
@@ -1843,16 +1600,11 @@ const TITLE_REQUEST_PROMPT_PREFIX = 'Generate the session title from this JSON a
 const TITLE_REQUEST_SYSTEM_PREFIX = 'Create a concise title for an AI coding-assistant session'
 
 /**
- * The first non-empty text a message body contributes.
- *
- * The same ordering {@link textOf} folds a body in, but it stops at the first
- * contribution instead of joining all of them: a caller that only needs to know
- * where the text STARTS must not pay for the whole conversation. The join in
- * {@link textOf} puts the blocks in order and the empty ones contribute
- * nothing, so the first non-empty contribution is where the joined text begins.
- *
- * @param content - The body of one message.
- * @returns The first non-empty text it contributes, or undefined.
+ * The first non-empty text a message body contributes. The same ordering {@link textOf} folds a body
+ * in, but it stops at the first contribution instead of joining all of them: a caller that only needs
+ * to know where the text STARTS must not pay for the whole conversation. The join in {@link textOf}
+ * puts the blocks in order and the empty ones contribute nothing, so the first non-empty contribution
+ * is where the joined text begins.
  */
 function firstTextOf(content: unknown): string | undefined {
   if (typeof content === 'string') {
@@ -1876,14 +1628,9 @@ function firstTextOf(content: unknown): string | undefined {
 }
 
 /**
- * The text the folded system prompt starts with.
- *
- * Same ordering as {@link leadingSystemText}: `options.system` leads, and the
- * system-role messages follow in history order. Only the first contribution
- * matters here, so the scan stops at it.
- *
- * @param options - The request being inspected.
- * @returns The leading text of the system prompt, or undefined when there is none.
+ * The text the folded system prompt starts with. Same ordering as {@link leadingSystemText}:
+ * `options.system` leads, and the system-role messages follow in history order. Only the first
+ * contribution matters here, so the scan stops at it.
  */
 function leadingSystemTextStart(options: GenerateOptions): string | undefined {
   if (typeof options.system === 'string' && options.system.trim() !== '') return options.system
@@ -1898,25 +1645,10 @@ function leadingSystemTextStart(options: GenerateOptions): string | undefined {
 }
 
 /**
- * Whether this request is the side-channel one that titles a session.
- *
- * A title request is asked on the same adapter, under the same session id, and
- * with the same credential as the conversation it titles - but it shares
- * nothing else with it. Left alone it would:
- *
- * - send the session's prompt cache key, so the service would route the title
- *   prompt at the entry the conversation cached;
- * - overwrite the session's prefix snapshot, so the next real turn would be
- *   told its system prompt or its tool list changed; and
- * - file its usage under the session, so the session's cache ratio would
- *   describe a prompt the session never sent.
- *
- * The detection is deliberately structural rather than a flag on the options:
- * the caller is the harness, and the harness states a title request by its
- * CONTENT, not by anything this route could switch on.
- *
- * @param options - The request about to be mapped.
- * @returns Whether the request is the side-channel title request.
+ * Whether this request is the side-channel one that titles a session. A title request is asked on the
+ * same adapter, under the same session id, and with the same credential as the conversation it titles
+ * - but it shares nothing else with it. Left alone it would: send the session's prompt cache key, so
+ * the service would route the title prompt at the entry the conversation cached.
  */
 export function isSideChannelTitleRequest(options: GenerateOptions): boolean {
   if (options === undefined || options === null) return false
@@ -1942,16 +1674,10 @@ export function isSideChannelTitleRequest(options: GenerateOptions): boolean {
 }
 
 /**
- * Stable identifier for the conversation this request belongs to.
- *
- * The key is derived from the session identifier alone — never from message
- * content. The official agent keys its cache on the conversation (its
- * sessionId) so the key survives context compaction and multimodal churn
- * byte-for-byte. Deriving it from the first user message (as a fallback once
- * did) produces a key that CHANGES the moment compaction rewrites that first
- * message, silently re-routing the whole session to a cold cache entry and
- * collapsing the hit rate. A session that has no identity yet sends no key at
- * all rather than a key that will drift.
+ * Stable identifier for the conversation this request belongs to. The key is derived from the session
+ * identifier alone — never from message content. The official agent keys its cache on the conversation
+ * (its sessionId) so the key survives context compaction and multimodal churn byte-for-byte. A session
+ * that has no identity yet sends no key at all rather than a key that will drift.
  */
 export function promptCacheKey(options: GenerateOptions): string | undefined {
   // The side-channel title request borrows the session's identity but not its
@@ -1965,20 +1691,15 @@ export function promptCacheKey(options: GenerateOptions): string | undefined {
   return undefined
 }
 
-// ---------------------------------------------------------------------------
-// Anthropic Messages request
-// ---------------------------------------------------------------------------
 
 type AnthropicBlock = Record<string, unknown>
 
 /**
- * The Anthropic beta that carries the context-management edit.
- *
- * `clear_thinking_20251015` is honoured only on the beta Messages API, so the
- * beta has to travel WITH the request; the official Kimi Anthropic protocol
- * asks for it on every thinking request (see the upstream
- * `kimiAnthropicProtocol`, which returns `betaFeatures: [CONTEXT_MANAGEMENT_BETA]`
- * for both the enabled and the disabled encoding).
+ * The Anthropic beta that carries the context-management edit. `clear_thinking_20251015` is honoured
+ * only on the beta Messages API, so the beta has to travel WITH the request; the official Kimi
+ * Anthropic protocol asks for it on every thinking request (see the upstream `kimiAnthropicProtocol`,
+ * which returns `betaFeatures: [CONTEXT_MANAGEMENT_BETA]` for both the enabled and the disabled
+ * encoding).
  */
 export const CONTEXT_MANAGEMENT_BETA = 'context-management-2025-06-27'
 
@@ -1991,7 +1712,13 @@ export const CONTEXT_MANAGEMENT_BETA = 'context-management-2025-06-27'
  */
 export const CLEAR_THINKING_EDIT = 'clear_thinking_20251015'
 
-/** The cache breakpoint the Anthropic wire marks with. */
+/**
+ * Whether this request is the side-channel one that titles a session. A title request is asked on the same adapter, under the same session id, and with the same credential as the
+ * conversation it titles - but it shares nothing else with it. Left alone it would: - send the session's prompt cache key, so the service would route the title prompt at the entry
+ * the conversation cached; - overwrite the session's prefix snapshot, so the next real turn would be told its system prompt or its tool list changed; and - file its usage under
+ * the session, so the session's cache ratio would describe a prompt the session never sent. The detection is deliberately structural rather than a flag on the options: the caller
+ * is the harness, and the harness states a title request by its CONTENT, not by anything this route could switch on.
+ */
 const ANTHROPIC_CACHE_CONTROL = { type: 'ephemeral' } as const
 
 /**
@@ -2020,12 +1747,10 @@ function anthropicUserContent(
   const blocks: AnthropicBlock[] = []
   for (const block of message.content) {
     if (!isRecord(block)) continue
-    // A video part on this protocol is a first-class content block, exactly as
-    // on the OpenAI surface: the official Anthropic protocol lowers a video
-    // into `{ type: 'video', source: { type: 'base64' | 'url' } }`. A clip the
-    // selected model cannot take degrades to the ordinary text fallback, so
-    // the turn still runs and the model learns why the video is absent instead
-    // of answering about an empty message.
+    // A video part on this protocol is a first-class content block, exactly as on the OpenAI surface: the
+    // official Anthropic protocol lowers a video into `{ type: 'video', source: { type: 'base64' | 'url' }
+    // }`. A clip the selected model cannot take degrades to the ordinary text fallback, so the turn still
+    // runs and the model learns why the video is absent instead of answering about an empty message.
     if (block.type === 'video') {
       // A hosted reference short-circuits the inline resolution: the service
       // reads the stored file, so the body carries a short URL instead of the
@@ -2095,18 +1820,8 @@ function anthropicAssistantContent(message: Message, toolCallIds: ToolCallIdNorm
       const text = sanitizeText(block.text)
       if (text !== '') blocks.push({ type: 'text', text })
     } else if (block.type === 'reasoning') {
-      // A reasoning block is replayed as a `thinking` block, NOT dropped.
-      //
-      // Kimi's Anthropic endpoint streams thinking without a signature_delta,
-      // yet it rejects a tool-call turn whose thinking is gone ("thinking is
-      // enabled but reasoning_content is missing"). Dropping the block here is
-      // what broke multi-step tool use on this wire; the official provider
-      // keeps an unsigned thinking block for exactly this reason (it only
-      // discards one for Anthropic's own models, which reject unsigned
-      // thinking outright).
-      //
-      // A signature that DID arrive is carried through unchanged, because the
-      // signed block is the one Anthropic's own models require.
+      // Replay unsigned thinking on Kimi's Anthropic wire: dropping it makes tool-call turns fail. Preserve
+      // any signature unchanged for Anthropic models that require it.
       const thinkingText = typeof block.text === 'string' ? sanitizeText(block.text) : ''
       const sig = typeof block.signature === 'string' && block.signature.trim() !== '' ? block.signature : undefined
       if (thinkingText !== '' || sig !== undefined) {
@@ -2163,7 +1878,7 @@ export function buildAnthropicRequest(
   // Message-level tool declarations are an OpenAI-surface feature this protocol
   // does not document, so none is emitted. The count is still reported in the
   // system prompt: without that, a model switched onto this wire would try to
-  // call tools it can no longer see, and nothing in the request would say why.
+
   const carriers = options.messages.filter(
     (message) => message.role === 'system' && messageToolsOf(message) !== undefined,
   )
@@ -2286,7 +2001,7 @@ export function buildRequest(
   const cause = trackPrefixStability(options)
   // An image the budget gave back rewrites the retained prefix, so a miss that
   // would otherwise have been attributed to the service is the offload's doing.
-  // The prefix was otherwise stable, which is the only case this overrides:
+  // The prefix was otherwise stable, which is the only case this overrides.
   // a broken system prompt or a changed tool set is the better explanation.
   const drift: PrefixDriftCause = cause === 'stable'
     && (pendingImageOffloads.get(cacheScopeKey(options.sessionId)) ?? 0) > 0
@@ -2315,32 +2030,12 @@ export interface BodyFitContext {
 }
 
 /**
- * Reject a request the service would refuse for its size.
+ * Reject a request the service would refuse for size.
  *
- * This is the most frequently reported 400 on the coding endpoint, and it is
- * worth catching locally for two reasons: the message can name the actual
- * remedy (DSH's compaction), and a request that cannot succeed should not be
- * sent at all. The measured size is the real serialized body, so it accounts
- * for tool schemas and inlined images the caller cannot easily estimate.
- *
- * The ceiling is the caller's when it passes one, because the text/image tier is
- * graded by model and only the caller knows which model the turn is for; omitted,
- * the guard resolves the model-less default (or the video tier) itself.
- *
- * The error code is CONTEXT_OVERFLOW_CODE, not PROVIDER_ERROR, because naming the
- * remedy in prose is not the same as being able to act on it: DSH forces a
- * compaction and retries the same step only for that one code, and every other
- * 400-shaped failure ends the turn. A byte ceiling is answered by the same
- * compression a token ceiling is — the conversation shrinks either way — so the
- * body of the message stays as specific as it was while the code becomes one the
- * host can recover from.
- *
- * @param body the request body about to be serialized and sent.
- * @param carriesVideo whether the request attaches video, which has its own tier.
- * @param context what the body-fit loop already did, when it ran.
- * @param limit the ceiling already resolved for this request's model.
- * @returns the serialized body, so a caller that is about to send it does not
- * serialize a body of up to tens of megabytes a second time.
+ * The measured size is the real serialized body, so inlined images and tool
+ * schemas count. The ceiling is caller-supplied when known, else the model-less or
+ * video default. Returns the serialized body so the caller need not repeat it.
+ * CONTEXT_OVERFLOW_CODE lets DSH compact and retry, unlike PROVIDER_ERROR.
  */
 export function assertRequestBodyFits(
   body: Record<string, unknown>,
@@ -2350,35 +2045,20 @@ export function assertRequestBodyFits(
 ): string {
   const serialized = JSON.stringify(body)
   const bytes = Buffer.byteLength(serialized, 'utf8')
-  // Video raises the ceiling: the 2 MB figure is the documented text/image
-  // limit, and a clip the caller deliberately attached must not be measured
-  // against a guard sized for a conversation without one.
-  //
-  // Callers state this rather than the body being inspected for it: sniffing
-  // the serialized JSON for a "video_url" substring both paid for a second
-  // full serialization of a body that can reach tens of megabytes and let user
-  // text containing that literal widen the text/image guard.
-  //
-  // `limit` is the caller's own already-resolved ceiling, and it is preferred
-  // over re-deriving one here because the text/image tier is graded by model: a
-  // caller that asked maxRequestBodyBytesFor for THAT model must not have the
-  // answer replaced by the model-less fallback, and the refusal has to quote the
-  // number the request was really measured against. Omitted, the derivation
-  // below is exactly what this guard always did, so every existing caller keeps
-  // its behaviour byte for byte.
+  // Video uses its own ceiling; callers declare it instead of sniffing serialized JSON, which would
+  // double-serialize large bodies and let user text trigger the video limit. Prefer the caller's
+  // model-resolved limit so the refusal quotes the ceiling actually applied.
   const ceiling = limit ?? (carriesVideo ? MAX_VIDEO_MESSAGE_BODY_BYTES : maxMessageBodyBytes())
   if (bytes <= ceiling) return serialized
   throw new LlmError(oversizedBodyMessage(bytes, ceiling, body, context), CONTEXT_OVERFLOW_CODE)
 }
 
 /**
- * How a request body splits into the parts that share the ceiling.
- *
- * The body ceiling — 2 MB on the 256K tier, larger on the 1M tier — covers
- * images, conversation text, tool schemas and the system prompt together, but
- * only the first is compressible by dropping something. A
- * message that names which part dominates is the difference between a user who
- * compacts the conversation and a user who deletes images and fails again.
+ * How a request body splits into the parts that share the ceiling. The body ceiling — 2 MB on the 256K
+ * tier, larger on the 1M tier — covers images, conversation text, tool schemas and the system prompt
+ * together, but only the first is compressible by dropping something. A message that names which part
+ * dominates is the difference between a user who compacts the conversation and a user who deletes
+ * images and fails again.
  */
 export interface RequestBodyBreakdown {
   readonly totalBytes: number
@@ -2432,20 +2112,16 @@ export function requestBodyBreakdown(
 }
 
 /**
- * What the loop DID, which is not always what the byte composition SUGGESTS.
- *
- * A caller that ran the loop passes what it did, and the message then names the action
- * that actually happened. One that did not — every direct assertion of the guard —
- * gets the composition-based text below, unchanged.
- *
- * Three states rather than two: an image can still be attached while omitting every
- * remaining one still cannot close the gap. That case used to be described with the
- * same sentence as a request the loop had just fixed by dropping images.
+ * What the loop DID, which is not always what the byte composition SUGGESTS. A caller that ran the
+ * loop passes what it did, and the message then names the action that actually happened. One that did
+ * not — every direct assertion of the guard — gets the composition-based text below, unchanged. Three
+ * states rather than two: an image can still be attached while omitting every remaining one still
+ * cannot close the gap.
  */
 function bodyFitRemedy(parts: RequestBodyBreakdown, context: BodyFitContext | undefined): string {
   if (context === undefined) {
     // Two failures that look identical from outside need different remedies, and
-    // the old single message sent everyone to compaction even when their images
+
     // were the whole problem.
     return parts.imageBytes >= parts.otherBytes
       ? 'Older images are omitted first; drop or re-attach fewer images, or start a new session.'
@@ -2477,16 +2153,13 @@ function oversizedBodyMessage(
   const composition = `images ${parts.imageBytes} bytes, tool schemas ${parts.toolSchemaBytes} bytes, `
     + `conversation text and system prompt ${parts.otherBytes} bytes`
   // Two failures that look identical from outside need different remedies, and
-  // the old single message sent everyone to compaction even when their images
+
   // were the whole problem.
   const remedy = bodyFitRemedy(parts, context)
   return `Kimi Code rejected the request before sending: the serialized body is ${bytes} bytes, above the `
     + `${limit}-byte limit this route enforces. Composition: ${composition}. ${remedy}`
 }
 
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
 
 /** One tool call accumulating across `chat/completions` deltas. */
 interface PendingToolCall {
@@ -2499,16 +2172,19 @@ interface PendingToolCall {
 }
 
 /**
- * One failure the stream reported itself, as the wire stated it.
- *
- * The vocabulary travels with the object because the two wires do not spell a
- * transient failure the same way — an Anthropic frame is an `error` EVENT, an
- * OpenAI one an `error` field on an ordinary data frame — so the same verdict is
- * reached by two different rules, and the adapter cannot re-derive which one
- * applied from the wire it happened to send the request on.
+ * One failure the stream reported itself, as the wire stated it. The vocabulary travels with the object because the two
+ * wires do not spell a transient failure the same way — an Anthropic frame is an `error` EVENT, an OpenAI one an `error`
+ * field on an ordinary data frame — so the same verdict is reached by two different rules, and the adapter cannot
+ * re-derive which one applied from the wire it happened to send the request on.
  */
 export interface KimiCodeInBandStreamError {
-  /** Wire the event was read with; it selects the vocabulary it reclassifies by. */
+  /**
+   * Whether this request is the side-channel one that titles a session. A title request is asked on the same adapter, under the same session id, and with the same credential as the
+   * conversation it titles - but it shares nothing else with it. Left alone it would: - send the session's prompt cache key, so the service would route the title prompt at the entry
+   * the conversation cached; - overwrite the session's prefix snapshot, so the next real turn would be told its system prompt or its tool list changed; and - file its usage under
+   * the session, so the session's cache ratio would describe a prompt the session never sent. The detection is deliberately structural rather than a flag on the options: the caller
+   * is the harness, and the harness states a title request by its CONTENT, not by anything this route could switch on.
+   */
   vocabulary: KimiCodeWire
   /** The event's wire `error` object, as received. */
   error: Record<string, unknown>
@@ -2544,22 +2220,24 @@ export interface KimiCodeStreamState {
   blocks: OutboundContentBlock[]
   current: { index: number; type: 'text' | 'reasoning'; text: string } | null
   /**
-   * Which wire field the reasoning text of each block arrived under.
-   *
-   * One block can mix fields: a delta may carry `reasoning_content` and
-   * `reasoning` together, and consecutive deltas may alternate spellings without
-   * the block boundary moving. Each run records the key and the LENGTH of its
-   * slice rather than the slice itself, so the provenance never duplicates the
-   * thinking it describes and a replay can put every slice back under the field
-   * it came from. Keyed by block index and serialized by
-   * {@link reasoningReplayState}.
+   * Which wire field the reasoning text of each block arrived under. One block can mix fields: a delta may carry
+   * `reasoning_content` and `reasoning` together, and consecutive deltas may alternate spellings without the block
+   * boundary moving. Each run records the key and the LENGTH of its slice rather than the slice itself, so the
+   * provenance never duplicates the thinking it describes and a replay can put every slice back under the field it came
+   * from. Keyed by block index and serialized by {@link reasoningReplayState}.
    */
   reasoningRuns: Map<number, ReasoningRun[]>
   /** wire tool index -> accumulating call (OpenAI route). */
   toolCalls: Map<number, PendingToolCall>
   /** anthropic content-block index -> our block index. */
   contentIndexes: Map<number, number>
-  /** anthropic content index of the block currently open. */
+  /**
+   * Whether this request is the side-channel one that titles a session. A title request is asked on the same adapter, under the same session id, and with the same credential as the
+   * conversation it titles - but it shares nothing else with it. Left alone it would: - send the session's prompt cache key, so the service would route the title prompt at the entry
+   * the conversation cached; - overwrite the session's prefix snapshot, so the next real turn would be told its system prompt or its tool list changed; and - file its usage under
+   * the session, so the session's cache ratio would describe a prompt the session never sent. The detection is deliberately structural rather than a flag on the options: the caller
+   * is the harness, and the harness states a title request by its CONTENT, not by anything this route could switch on.
+   */
   openContentIndex: number | null
   hasContent: boolean
   hasToolCall: boolean
@@ -2580,14 +2258,11 @@ export interface KimiCodeStreamState {
   cacheReadTokens: number
   cacheWriteTokens: number
   /**
-   * How the cache write above splits across the two TTL tiers.
-   *
-   * Read from the RESPONSE HEADERS rather than from the body: the service states
-   * the totals in `usage`, and the per-tier split only in
-   * `Msh-Usage-Cache-Write-Tokens-5m` / `...-1h`. The adapter reads them off the
-   * `Response` it just received (the only place they exist) and writes them here,
-   * so the rolling totals below have both halves. Absent headers leave both at
-   * 0, which the contract defines as silence rather than as a claim.
+   * How the cache write above splits across the two TTL tiers. Read from the RESPONSE HEADERS rather
+   * than from the body: the service states the totals in `usage`, and the per-tier split only in
+   * `Msh-Usage-Cache-Write-Tokens-5m` / `...-1h`. The adapter reads them off the `Response` it just
+   * received (the only place they exist) and writes them here, so the rolling totals below have both
+   * halves.
    */
   cacheWrite5mTokens: number
   cacheWrite1hTokens: number
@@ -2771,12 +2446,11 @@ export function processOpenAIStreamLine(line: string, state: KimiCodeStreamState
     const prompt = numberOr(usage.prompt_tokens, 0)
     const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : undefined
     const cached = details ? numberOr(details.cached_tokens, 0) : 0
-    // `prompt_tokens` on this dialect is the TOTAL input: the hit and the write
-    // are both inside it, and the three parts are disjoint
-    // ("`cached_tokens`、`cache_write_tokens` 与未缓存部分互斥，三者之和等于
-    // `input_tokens`"). A fresh count that subtracts only the hit would report the written
-    // tokens a second time, so both are taken out — and `max(0, …)` guards a
-    // service whose parts do not add up rather than emitting a negative count.
+    // `prompt_tokens` on this dialect is the TOTAL input: the hit and the write are both inside it, and
+    // the three parts are disjoint ("`cached_tokens`、`cache_write_tokens` 与未缓存部分互斥，三者之和等于
+    // `input_tokens`"). A fresh count that subtracts only the hit would report the written tokens a second
+    // time, so both are taken out — and `max(0, …)` guards a service whose parts do not add up rather than
+    // emitting a negative count.
     const written = details ? numberOr(details.cache_write_tokens, 0) : 0
     state.inputTokens = Math.max(0, prompt - cached - written)
     state.cacheReadTokens = cached
@@ -2798,15 +2472,9 @@ export function processOpenAIStreamLine(line: string, state: KimiCodeStreamState
   const delta = isRecord(choice?.delta) ? (choice as Record<string, unknown>).delta as Record<string, unknown> : undefined
 
   if (delta) {
-    // Read EVERY reasoning field this delta carries, in a fixed order, instead
-    // of stopping at the first one. `reasoning_content` is Kimi's,
-    // `reasoning_details` is the gateway spelling (an array of text/summary/
-    // encrypted elements, or a bare string on older gateways), and `reasoning`
-    // is newer vLLM's; a peer that sends two of them is stating two pieces of
-    // thinking, so dropping the later one silently loses text the service
-    // already charged for. Reading them all also keeps the learned dialect
-    // pointing at the field the endpoint leads with, which is what the outbound
-    // key still echoes.
+    // Read EVERY reasoning field this delta carries, in a fixed order, instead of stopping at the first
+    // one. Reading them all also keeps the learned dialect pointing at the field the endpoint leads with,
+    // which is what the outbound key still echoes.
     for (const fragment of reasoningDialect.observeAll(delta)) {
       const text = sanitizeText(fragment.text)
       // An encrypted fragment has no text at all, but it still has to own a
@@ -2868,13 +2536,9 @@ function applyOpenAIToolDelta(entry: Record<string, unknown>, state: KimiCodeStr
 
   let call = state.toolCalls.get(wireIndex)
   const incomingId = asString(entry.id)
-  // A gateway that omits `index` (or repeats `0`) while streaming a second
-  // parallel call would otherwise fold two calls into one block: the later id
-  // and name would overwrite the earlier ones and both argument fragments would
-  // concatenate into `{...}{...}`, which is not JSON. A different non-empty id
-  // behind an already settled id IS a new call, so the superseded one is closed
-  // here — with the same id normalization closeToolCalls uses — and the new one
-  // opens its own block.
+  // A gateway that omits `index` (or repeats `0`) while streaming a second parallel call would otherwise
+  // fold two calls into one block: the later id and name would overwrite the earlier ones and both
+  // argument fragments would concatenate into `{...}{...}`, which is not JSON.
   if (call !== undefined && incomingId !== undefined && call.id !== `call_${wireIndex}` && incomingId !== call.id) {
     const closedBlock: OutboundContentBlock = {
       type: 'tool-call',
@@ -3184,13 +2848,10 @@ function rememberScoped<K, V>(store: Map<K, V>, key: K, value: V): void {
 }
 
 /**
- * Prefix snapshots per session.
- *
- * Scoped by session on purpose: DSH runs several sessions — and subagents —
- * concurrently, so one process-wide snapshot is overwritten by whichever request
- * landed last. The attribution it feeds would then name a cause belonging to a
- * different conversation, which is worse than no attribution at all because a
- * reader has no way to tell the two apart.
+ * Prefix snapshots per session. Scoped by session on purpose: DSH runs several sessions — and
+ * subagents — concurrently, so one process-wide snapshot is overwritten by whichever request landed
+ * last. The attribution it feeds would then name a cause belonging to a different conversation, which
+ * is worse than no attribution at all because a reader has no way to tell the two apart.
  */
 const prefixSnapshots = new Map<string, PrefixStabilitySnapshot>()
 
@@ -3250,9 +2911,6 @@ function leadingStaticBootstrapText(options: GenerateOptions): string {
 
 /**
  * Hash the prefix-breaking inputs of one request.
- *
- * @param options - The request about to be built.
- * @returns The hashes of its system prompt, tool list, and optional static bootstrap prefix.
  */
 export function prefixFingerprints(options: GenerateOptions): PrefixFingerprints {
   const systemText = leadingSystemText(options) ?? ''
@@ -3278,13 +2936,11 @@ export function trackPrefixStability(options: GenerateOptions): PrefixDriftCause
   // it must not become the snapshot the next real turn is diffed against: its
   // system prompt and its empty tool list would read as a broken prefix.
   if (isSideChannelTitleRequest(options)) return 'stable'
-  // A prefixed auxiliary request (Timeline interval report, compaction summary)
-  // does share the conversation's system prompt and history, but it is not a
-  // main turn: it carries no tool list. Fingerprinting it would (a) diff its
-  // null toolsHash against the main turn's and report a "tools" rebuild that
-  // never happened, and (b) overwrite the snapshot, so the NEXT main turn is
-  // blamed a second time. Auxiliary calls are not authoritative observers of
-  // the session's prefix; they neither read nor write the snapshot.
+  // A prefixed auxiliary request (Timeline interval report, compaction summary) does share the
+  // conversation's system prompt and history, but it is not a main turn: it carries no tool list.
+  // Fingerprinting it would (a) diff its null toolsHash against the main turn's and report a "tools"
+  // rebuild that never happened, and (b) overwrite the snapshot, so the NEXT main turn is blamed a
+  // second time.
   if (isAuxiliaryRequest(options)) return 'stable'
   const { systemPromptHash, toolsHash } = prefixFingerprints(options)
   const cacheKey = promptCacheKey(options) ?? null
@@ -3302,12 +2958,9 @@ export function trackPrefixStability(options: GenerateOptions): PrefixDriftCause
 const driftCauses = new Map<string, PrefixDriftCause>()
 
 /**
- * Record the cause computed for one in-flight request.
- *
- * The options are optional and only used to recognise a side-channel request:
- * a title request carries its own prefix, so attributing it to the session
- * would blame the session's next cache miss on the title request's system
- * prompt or on its (absent) tool list.
+ * Record the cause computed for one in-flight request. a title request carries its own prefix, so
+ * attributing it to the session would blame the session's next cache miss on the title request's
+ * system prompt or on its (absent) tool list.
  */
 export function recordDriftCause(cause: PrefixDriftCause, sessionId?: string, options?: GenerateOptions): void {
   if (options !== undefined && (isSideChannelTitleRequest(options) || isAuxiliaryRequest(options))) return
@@ -3340,13 +2993,10 @@ const sessionDroppedImageKeys = new Map<string, Set<string>>()
 const sessionImageBudgetStats = new Map<string, KimiCodeSessionImageBudgetStats>()
 
 /**
- * Images the request CURRENTLY BEING BUILT has already dropped.
- *
- * Separate from {@link sessionDroppedImageKeys} because the two answer
- * different questions: the set is what the session remembers, and this counter
- * is what the request in flight did. The counter is what lets the drift
- * attribution name the offload, whichever order the build and the recording
- * happen in.
+ * Images the request CURRENTLY BEING BUILT has already dropped. Separate from {@link sessionDroppedImageKeys} because the
+ * two answer different questions: the set is what the session remembers, and this counter is what the request in flight
+ * did. The counter is what lets the drift attribution name the offload, whichever order the build and the recording happen
+ * in.
  */
 const pendingImageOffloads = new Map<string, number>()
 
@@ -3408,11 +3058,11 @@ export function markPendingImageOffload(sessionId: string | undefined, newlyDrop
 }
 
 /**
- * Record what one request's image budget did.
- *
- * The dropped identities are kept for the whole session: the budget is sticky,
- * so an image given back stays given back, and the next turn has to know
- * which ones those are.
+ * Whether this request is the side-channel one that titles a session. A title request is asked on the same adapter, under the same session id, and with the same credential as the
+ * conversation it titles - but it shares nothing else with it. Left alone it would: - send the session's prompt cache key, so the service would route the title prompt at the entry
+ * the conversation cached; - overwrite the session's prefix snapshot, so the next real turn would be told its system prompt or its tool list changed; and - file its usage under
+ * the session, so the session's cache ratio would describe a prompt the session never sent. The detection is deliberately structural rather than a flag on the options: the caller
+ * is the harness, and the harness states a title request by its CONTENT, not by anything this route could switch on.
  */
 export function recordSessionImageBudget(
   sessionId: string | undefined,
@@ -3464,15 +3114,10 @@ export function getSessionImageBudgetStats(sessionId?: string): KimiCodeSessionI
 }
 
 /**
- * One request whose disabled-thinking level had to be raised.
- *
- * The service answers HTTP 400 for "thinking off" on a model that cannot stop
- * reasoning, and the user's real intent there is "spend less", not "fail the
- * turn" — so the latch lifts the level to the lowest valid non-`none` level
- * (see coerceThinkingEffort). Lifting it silently would spend more quota than was
- * asked for with nothing saying why, which is why the lift is both RECORDED here
- * (so a caller can read it back per session, the way the drift cause is read
- * back) and ANNOUNCED on the process warning channel.
+ * One request whose disabled-thinking level had to be raised. The service answers HTTP 400 for
+ * "thinking off" on a model that cannot stop reasoning, and the user's real intent there is "spend
+ * less", not "fail the turn" — so the latch lifts the level to the lowest valid non-`none` level (see
+ * coerceThinkingEffort).
  */
 export interface KimiCodeThinkingCoercion {
   /** Model whose declaration forbade the requested level. */
@@ -3489,14 +3134,11 @@ export interface KimiCodeThinkingCoercion {
 const thinkingCoercions = new Map<string, KimiCodeThinkingCoercion>()
 
 /**
- * Record one lift, and make it visible.
- *
- * `process.emitWarning` rather than a thrown error or a silently swallowed
- * value: the request must still go out (that is the whole point of the lift),
- * but a diagnostic that reaches stderr with a stable code is what keeps it from
- * being invisible. It is emitted once per turn, and only for a model that
- * actually declares thinking-only, so a deployment that never asks for 'none'
- * never sees one.
+ * Record one lift, and make it visible. `process.emitWarning` rather than a thrown error or a silently
+ * swallowed value: the request must still go out (that is the whole point of the lift), but a
+ * diagnostic that reaches stderr with a stable code is what keeps it from being invisible. It is
+ * emitted once per turn, and only for a model that actually declares thinking-only, so a deployment
+ * that never asks for 'none' never sees one.
  */
 export function recordThinkingCoercion(coercion: KimiCodeThinkingCoercion, sessionId?: string): void {
   rememberScoped(thinkingCoercions, cacheScopeKey(sessionId), coercion)
@@ -3520,14 +3162,9 @@ export function getLastThinkingCoercion(sessionId?: string): KimiCodeThinkingCoe
 }
 
 /**
- * Response headers that split a cache write across its two TTL tiers.
- *
- * The service states the write TOTAL in 'usage' and the per-tier split only in
- * these headers, so the split has to be read off the HTTP response — there is no
- * body field for it. Both are decimal integers; a missing or non-numeric value
- * means the header said nothing, which is recorded as 0 rather than guessed at
- * (see KimiCodeCacheStatsDto.cacheWrite5mTokens: an absent header is silence,
- * not a claim that nothing was written to that tier).
+ * Response headers that split a cache write across its two TTL tiers. The service states the write
+ * TOTAL in 'usage' and the per-tier split only in these headers, so the split has to be read off the
+ * HTTP response — there is no body field for it.
  */
 export const CACHE_WRITE_5M_HEADER = 'Msh-Usage-Cache-Write-Tokens-5m'
 export const CACHE_WRITE_1H_HEADER = 'Msh-Usage-Cache-Write-Tokens-1h'
@@ -3595,16 +3232,10 @@ export interface KimiCodeCacheStats {
   /** Share of the writes above the service attributed to the 1h tier (headers). */
   cacheWrite1hTokens: number
   /**
-   * Whether ANY request behind these totals stated a cache-write count.
-   *
-   * A live probe of both wires this line speaks found the write field absent
-   * rather than zero on chat-completions (`prompt_tokens_details` carries
-   * `cached_tokens` and nothing else), while the Anthropic surface states
-   * `cache_creation_input_tokens: 0` explicitly. So a zero total means one of
-   * two different things and only this flag tells them apart: "the service
-   * reported zero writes" versus "the service never answered". Rendering the
-   * second as 0 turns silence into a measurement — exactly what a cost card
-   * must not do.
+   * Whether ANY request behind these totals stated a cache-write count. So a zero total means one of two
+   * different things and only this flag tells them apart: "the service reported zero writes" versus "the
+   * service never answered". Rendering the second as 0 turns silence into a measurement — exactly what a
+   * cost card must not do.
    */
   cacheWriteReported: boolean
 }
@@ -3665,15 +3296,11 @@ function accumulate(totals: KimiCodeCacheStats, stats: KimiCodeCacheStats): void
 }
 
 /**
- * Totals for one account's share of a session, one whole session, or every
- * tracked session.
- *
- * The three cases are not a convenience: each answers a different question a
- * caller actually has. Naming an account answers "is this account's cache
- * warm", naming only a session answers "how is this conversation doing
- * overall", and naming neither answers "how is this install doing". Summing
- * the per-scope entries rather than keeping a second running total means the
- * aggregate can never drift out of step with the parts it summarises.
+ * Totals for one account's share of a session, one whole session, or every tracked session. Naming an
+ * account answers "is this account's cache warm", naming only a session answers "how is this
+ * conversation doing overall", and naming neither answers "how is this install doing". Summing the
+ * per-scope entries rather than keeping a second running total means the aggregate can never drift out
+ * of step with the parts it summarises.
  */
 export function getCacheStats(
   sessionId?: string,
@@ -3745,25 +3372,10 @@ function finishReasonFor(state: KimiCodeStreamState): FinishReason {
 }
 
 /**
- * Replay metadata: which wire field every reasoning slice arrived under.
- *
- * The envelope is the only channel this route has for provenance. The harness's
- * `ReasoningBlock` is `{type, text}`, and its assembler rebuilds a streamed
- * reasoning block from the accumulated deltas, so a field added to the block
- * would be dropped before the message is stored. A terminal `finish` chunk's
- * `replayState` is persisted verbatim onto the assembled message's model
- * source, which is where the request builder reads it back - the Claude route in
- * this package relies on the same seam.
- *
- * Shape: one entry per emitted block, because assembly discards an envelope
- * whose block list does not match the emitted block count. A text or tool-call
- * block is therefore an explicit `null` rather than a skipped slot, and a
- * reasoning block is `{ reasoning: [{key, form?, wireType?, index?, encrypted?,
- * length}] }`. Only lengths are stored, never the text, and an encrypted run
- * carries `length: 0` plus the opaque payload — the one thing that must be
- * handed back to the provider unchanged. Everything here is plain JSON (strings,
- * numbers, arrays, nulls), which is what the harness's lossless-JSON check
- * requires.
+ * Replay metadata: which wire field every reasoning slice arrived under. The envelope is the only
+ * channel this route has for provenance. The harness's `ReasoningBlock` is `{type, text}`, and its
+ * assembler rebuilds a streamed reasoning block from the accumulated deltas, so a field added to the
+ * block would be dropped before the message is stored.
  */
 function reasoningReplayState(
   state: KimiCodeStreamState,
@@ -3808,12 +3420,8 @@ export function closeStream(state: KimiCodeStreamState, accountId?: string): Str
 /** Model families whose stream never carried a terminal event. */
 export function assertStreamComplete(state: KimiCodeStreamState): void {
   if (!state.done && state.finishReason === null) {
-    // An answer that was cut off, not a request the provider refused: the
-    // connection ended cleanly inside the stream, which is the transport failing
-    // in the one shape that leaves no exception behind. TRANSPORT is what makes
-    // the harness ask for the same step again instead of ending the turn on half
-    // an answer — the sibling shape of undici's `TypeError: terminated`, raised at
-    // the mapper because only here is it visible that nothing terminal arrived.
+    // An answer that was cut off, not a request the provider refused: the connection ended cleanly inside
+    // the stream, which is the transport failing in the one shape that leaves no exception behind.
     throw new LlmError('Kimi Code stream ended before its terminal event', 'TRANSPORT')
   }
 }

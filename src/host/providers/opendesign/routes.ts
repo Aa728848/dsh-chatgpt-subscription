@@ -1,17 +1,3 @@
-/**
- * The OpenDesign settings API.
- *
- * The surface is the one every sibling line exposes — status, accounts, models —
- * plus the controls this line genuinely has: device-authorization sign-in, an
- * explicit catalog sync, and the plan/credit read an OAuth account's control
- * key can make (`/wallet/balance` and `/billing/summary`).
- *
- * Reads never trigger an upstream call; the catalog is synced by its own action
- * and behind a successful sign-in, and plan/credits are refreshed by the usage
- * action (the settings card fires it once when it opens).
- *
- * @module dsh-chatgpt-subscription/opendesign-routes
- */
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
@@ -51,14 +37,10 @@ import {
   type OpenDesignWebStatus,
 } from '../../../shared/opendesign-contracts.ts'
 
-/**
- * Accounts one catalog sync asks at most.
- *
- * Each account costs up to two upstream reads, so this is what stands between a
- * twenty-key pool and forty requests behind one button. It bounds the SCAN, not
- * the pool: an account beyond the cap contributes nothing to the union, because
- * the cap is a hard bound on the measurement rather than a rotating window.
- */
+/** Accounts one catalog sync asks at most. Each account costs up to two upstream reads, so this
+ * is what stands between a twenty-key pool and forty requests behind one button. It bounds the
+ * SCAN, not the pool: an account beyond the cap contributes nothing to the union, because the
+ * cap is a hard bound on the measurement rather than a rotating window. */
 const MAX_SYNC_ACCOUNTS = 8
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
@@ -91,7 +73,6 @@ function firstLine(value: unknown, max = 200): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
 }
 
-/** Whether one account can serve a request right now. */
 function isUsable(account: { cooldownUntil?: number; authStatus?: string }, now: number): boolean {
   if (account.authStatus !== undefined && account.authStatus !== 'ok') return false
   if (typeof account.cooldownUntil === 'number' && account.cooldownUntil > now) return false
@@ -99,11 +80,9 @@ function isUsable(account: { cooldownUntil?: number; authStatus?: string }, now:
 }
 
 /**
- * Capacity the way a model card reads it.
- *
- * Vendor windows are rarely round: 1,048,576 and 262,144 are binary multiples,
- * and printing them raw turns a hint line into a digit soup. One decimal is
- * enough to tell 1M from 1.05M without implying the figure is exact.
+ * Capacity the way a model card reads it. Vendor windows are rarely round: 1,048,576 and
+ * 262,144 are binary multiples, and printing them raw turns a hint line into a digit soup. One
+ * decimal is enough to tell 1M from 1.05M without implying the figure is exact.
  */
 function formatModelCapacity(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return '0'
@@ -121,16 +100,10 @@ function formatModelHint(contextWindow: number, input: readonly string[], reason
   return pricing === undefined ? base : `${base} · $${pricing.input}/$${pricing.output}`
 }
 
-/**
- * Every model the card should render, whether or not it is advertised.
- *
- * `enabled` is the state of the card's checklist row, and it is read from the ONE
- * visibility rule (`openDesignVisibleModelIds` in ./line.ts) — the very function
- * the adapter offers the picker with. A row that reads "checked" while no picker
- * offers it is the contradiction this projection must not be able to produce, so
- * the two are not two calculations: a model the plan withholds reads as unchecked
- * until the user forces it, because that is what the picker does with it.
- */
+/** Every model the card should render, whether or not it is advertised. `enabled` is the state
+ * of the card's checklist row, and it is read from the ONE visibility rule
+ * (`openDesignVisibleModelIds` in ./line.ts) — the very function the adapter offers the picker
+ * with. */
 function projectModels(settings: OpenDesignModelSettings): OpenDesignModelDto[] {
   const known = openDesignKnownModelIds(settings)
   const visible = new Set(openDesignVisibleModelIds(settings))
@@ -186,11 +159,9 @@ export interface OpenDesignRouteOptions {
 export const openOpenDesignBrowser = openPlatformBrowser
 
 /**
- * Latest wallet readings, in-process only.
- *
- * A reading is a snapshot, not a stream: a restart starts blank rather than
- * serving a stale figure as if fresh, and a failed refresh keeps the previous
- * one with its error attached (the card shows both).
+ * Latest wallet readings, in-process only. A reading is a snapshot, not a stream: a restart
+ * starts blank rather than serving a stale figure as if fresh, and a failed refresh keeps the
+ * previous one with its error attached (the card shows both).
  */
 interface UsageStore {
   readings: Map<string, OpenDesignUsageAccountDto>
@@ -280,11 +251,9 @@ const ROUTES = {
 export const OPENDESIGN_ROUTES = ROUTES
 
 /**
- * Register the OpenDesign settings API under `/opendesign/api`.
- *
- * Registered unconditionally: the card is how a user adds their first key, so
- * gating it on winning the route would leave a contested id with no way to
- * configure it at all.
+ * Register the OpenDesign settings API under `/opendesign/api`. Registered unconditionally:
+ * the card is how a user adds their first key, so gating it on winning the route would leave a
+ * contested id with no way to configure it at all.
  */
 export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteOptions): () => void {
   const { settings: settingsStore, accountPool, fetchFn } = options
@@ -299,21 +268,11 @@ export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteO
 
   const status = async (): Promise<OpenDesignWebStatus> => await getOpenDesignWebStatus(options, usageStore)
 
-  /**
-   * Sync the live catalog with every usable account's key.
-   *
-   * The gateway's listing is the authority on what a key's plan serves, and a plan
-   * belongs to an ACCOUNT rather than to the line: two pooled keys can serve two
-   * different model sets, so every account is asked and the union is what gets
-   * remembered. That union is persisted as `servedModelIds` — the fact the picker
-   * needs and the one this sync used to throw away — and it is written only when a
-   * scan really succeeded, so a network failure cannot switch the filter off.
-   *
-   * A failed or refused read changes nothing (the shipped table still stands in),
-   * and the sync's answer says which happened. Announces only a real change: the
-   * picker rebuilds on `llm/adapters-updated`, so a no-change sync must stay
-   * silent.
-   */
+  /** Sync the live catalog with every usable account's key. The gateway's listing is the
+   * authority on what a key's plan serves, and a plan belongs to an ACCOUNT rather than to the
+   * line: two pooled keys can serve two different model sets, so every account is asked and the
+   * union is what gets remembered. A failed or refused read changes nothing (the shipped table
+   * still stands in), and the sync's answer says which happened. */
   const syncCatalog = async (): Promise<{ added: string[]; synced: boolean; error: string }> => {
     const known = openDesignKnownModelIds(await settingsStore.read())
     const data = await accountPool.read().catch(() => null)
@@ -323,12 +282,10 @@ export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteO
       return { added: [], synced: false, error: 'no usable account: add an API key or sign in first' }
     }
 
-    // Two listings PER ACCOUNT, merged. The AMR control-plane catalog carries the
-    // metadata (contextWindowTokens and friends) but only answers a CONTROL key —
-    // i.e. an OAuth-signed-in account; the link gateway's own listing answers the
-    // runtime key and supplies the ids this key's plan really serves. Either may
-    // be refused for one account without touching another's answer: the union
-    // below is built from whatever actually answered.
+    // Two listings PER ACCOUNT, merged. The AMR control-plane catalog carries the metadata
+    // (contextWindowTokens and friends) but only answers a CONTROL key — i.e. an
+    // OAuth-signed-in account; the link gateway's own listing answers the runtime key and
+    // supplies the ids this key's plan really serves.
     const scans: Array<{ ids: string[]; catalog: Record<string, OpenDesignDiscoveredModel> }> = []
     let controlRefused = false
     const settings = await settingsStore.read()
@@ -349,10 +306,7 @@ export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteO
       })
       if (gateway !== null && gateway.ids.length > 0) scans.push(gateway)
     }
-    // Nothing answered — or every answer was an empty listing. Both are read as a
-    // FAILED read that keeps the previous measurement, never as "this plan serves
-    // zero models": collapsing the two would hide the entire picker behind one bad
-    // response, while keeping the old union merely leaves a stale one in place.
+    // Nothing answered — or every answer was an empty listing.
     if (scans.length === 0) {
       return {
         added: [],
@@ -390,12 +344,8 @@ export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteO
       const wasSynced = current.catalogModels.some((old) => old.id === entry.id)
       return !wasSynced || syncedIds.has(entry.id)
     })
-    // The union of what the accounts answered is the durable fact: an id in it is a
-    // model this subscription serves, an id outside it one it demonstrably does
-    // not. A scan that returned nothing contributes nothing, so one account serving
-    // no models never shrinks a union another account established — and a sync in
-    // which nothing at all answered returned above WITHOUT writing, leaving the
-    // previous measurement standing instead of clearing the filter.
+    // The union of what the accounts answered is the durable fact: an id in it is a model this
+    // subscription serves, an id outside it one it demonstrably does not.
     const served = [...new Set(scans.flatMap((scan) => scan.ids))]
     const fingerprintBefore = current.catalogModels.map((entry) => entry.id).join('\n')
     const fingerprintAfter = merged.map((entry) => entry.id).join('\n')
@@ -685,21 +635,11 @@ export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteO
           if (readable.length === 0) {
             return sendJson(response, 400, { ok: false, error: 'No OAuth-signed-in account can be read. Plan, credits and wallet balances come from the control key a browser sign-in issues; a pasted API key has none.' })
           }
-          /**
-           * The workspace id, resolved ONCE for this request and reused.
-           *
-           * Every account here asks the same control-plane question — "which
-           * workspace is this key signed into" — and the coding-plan read needs
-           * the answer only as an address. The first account to need it settles
-           * the lookup; the rest await that same promise, so a request with four
-           * readable accounts makes one `/workspaces/current` call rather than four.
-           *
-           * The settled answer is reused even when it FAILED: every account then
-           * carries the same `error` in its own `codingPlan`, which is what a
-           * user needs to see ("the workspace cannot be resolved") instead of
-           * four identical timeouts. A failure never reaches the reading itself —
-           * the wallet and billing halves are unaffected.
-           */
+          /** The workspace id, resolved ONCE for this request and reused. Every account here asks the
+           * same control-plane question — "which workspace is this key signed into" — and the
+           * coding-plan read needs the answer only as an address. The first account to need it settles
+           * the lookup; the rest await that same promise, so a request with four readable accounts makes
+           * one `/workspaces/current` call rather than four. */
           let workspaceLookup: Promise<OpenDesignWorkspaceIdRead> | null = null
           const readCodingPlan = async (controlKey: string, runtimeKey: string): Promise<OpenDesignCodingPlanDto> => {
             if (workspaceLookup === null) workspaceLookup = fetchWorkspaceId({ fetchFn, controlKey })
@@ -734,17 +674,10 @@ export function registerOpenDesignRoutes(ctx: Context, options: OpenDesignRouteO
                   codingPlan: { tier: null, windows: [], error: 'no control key on this account' },
                 }
               }
-              // Wallet, billing and the coding plan are three independent reads
-              // of different surfaces; one refusal must not hide the others. The
-              // summary is what names the plan and the credits, the wallet what
-              // states the spendable figure, and the coding plan what states the
-              // real 5-hour / 7-day windows. A failed wallet falls back to the
-              // summary's own total so the card still says what is left, and a
-              // failed coding plan stays a sentence on its own field.
-              // The chat bearer is the runtime key (`sk-amr-…`); it is the second
-              // credential shape the coding-plan read tries, because the console
-              // signs that endpoint with a browser session and a control key was
-              // refused live.
+              // Wallet, billing and the coding plan are three independent reads of different surfaces;
+              // one refusal must not hide the others. The summary is what names the plan and the
+              // credits, the wallet what states the spendable figure, and the coding plan what states
+              // the real 5-hour / 7-day windows.
               const [wallet, billing, codingPlan] = await Promise.all([
                 fetchWalletBalance({ fetchFn, controlKey }),
                 fetchBillingSummary({ fetchFn, controlKey }),

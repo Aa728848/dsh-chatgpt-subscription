@@ -1,14 +1,4 @@
 // @vitest-environment node
-/**
- * 说明段的「结果形状索引」：只从静态表来，不读活 catalog。
- *
- * 审计（`docs/codemode-code-run-error-audit.md`）里 11 条 `TypeError: X.map is not a function`
- * 全部是「把信封当裸值」。修法不是给信封挂假数组，而是让索引覆盖到实际会被误用的工具——
- * 同时**必须保持逐字节恒定**：按 catalog 生成会让挂一个 MCP 服务端就改写系统提示词首段，
- * 把一个部署的前缀缓存整段作废。
- *
- * @module test/codemode-section-shapes
- */
 
 import { describe, expect, it } from 'vitest'
 
@@ -17,7 +7,6 @@ import { buildCodemodeSectionText, createRules } from '../../src/host/runtime/co
 const rules = createRules({})
 const base = { runToolName: rules.options.runToolName, metaTools: rules.options.metaTools } as const
 
-/** 生成一段说明（默认函数体、TypeScript）。 */
 function section(language?: string): string {
   return buildCodemodeSectionText({ ...base, language, programFormat: 'function-body' })
 }
@@ -39,7 +28,6 @@ describe('结果形状索引', () => {
     expect(text).toContain('`write` → `{ path, operation, before, after }`')
     expect(text).toContain('`bash` / `pwsh` → foreground `{ kind, cwd, exitCode, stdout: { text, truncated }, stderr: { text, truncated } }`')
     expect(text).toContain('`subagent` → `{ kind, name }`')
-    // win_bash replaces pwsh on some Windows deployments and answers plain-string streams.
     expect(text).toContain('`win_bash` → `{ exitCode, stdout, stderr }` with plain-string streams')
     // 两个「顶层就是数组」的工具必须点名，否则模型会照旧 `list.map(...)`。
     expect(text).toContain('`job_list` and `list_agents` are the only bare arrays')
@@ -97,7 +85,6 @@ describe('程序文本陷阱（仅 TypeScript 形态）', () => {
     expect(py).not.toContain('r.lines.map')
     expect(py).not.toContain('String.raw')
     expect(py).not.toContain("import('./src/x.ts')")
-    // 形状表本身与语言无关，Python 也该看到。
     expect(py).toContain('`glob` → `{ root, paths }`')
   })
 })

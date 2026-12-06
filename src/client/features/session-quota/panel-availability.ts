@@ -1,8 +1,4 @@
-/**
- * Tracks whether the host's native `conversation.session.panel.section` slot is
- * mounted for this plugin. When active, the bottom `conversation.input.right`
- * composer capsules yield to the session panel card and skip their own polling.
- */
+/** Tracks whether the native session-panel slot is mounted; while active, composer capsules yield and skip their own polling. */
 import { useSyncExternalStore } from 'react'
 
 type Listener = () => void
@@ -31,7 +27,6 @@ export function subscribeSessionPanelQuota(listener: Listener): () => void {
   }
 }
 
-/** Mark one session-panel slot registration active; returns its release callback. */
 export function acquireSessionPanelQuota(): () => void {
   let released = false
   const wasActive = activeCount > 0
@@ -45,7 +40,6 @@ export function acquireSessionPanelQuota(): () => void {
   }
 }
 
-/** Test-only reset helper so a leaked registration cannot bleed across test files. */
 export function resetSessionPanelQuotaForTest(): void {
   if (activeCount === 0) return
   activeCount = 0

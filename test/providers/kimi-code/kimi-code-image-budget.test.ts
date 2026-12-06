@@ -1,12 +1,9 @@
 /**
- * Why the kimi-code route scales an oversized image instead of dropping it.
- *
- * `offloadOldestRequestImages` must drop an image once one request exceeds the
- * 1.5 MB base64 budget, and the number it drops grows with every later image.
- * Each change rewrites the retained prefix, so the prompt cache is invalidated
- * again on the next turn. A QA session that pastes ten 1440x1000 screenshots
- * measured four such invalidations. Scaling keeps the image COUNT stable, which
- * is the property the cache actually depends on.
+ * Why the kimi-code route scales an oversized image instead of dropping it. `offloadOldestRequestImages` must drop an
+ * image once one request exceeds the 1.5 MB base64 budget, and the number it drops grows with every later image. Each
+ * change rewrites the retained prefix, so the prompt cache is invalidated again on the next turn. A QA session that pastes
+ * ten 1440x1000 screenshots measured four such invalidations. Scaling keeps the image COUNT stable, which is the property
+ * the cache actually depends on.
  */
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
@@ -147,8 +144,8 @@ describe('resolveRequestImages scales rather than drops', () => {
     // drop is driven by stored size and not by a per-image ceiling.
     expect(dropped.length).toBeGreaterThan(0)
 
-    // What the fix changes: a session whose images are individually small
-    // enough to scale under budget never reaches the drop path at all.
+    // A session whose images are individually small enough to scale under budget never reaches
+    // the drop path at all.
     const small = Array.from({ length: 10 }, (_, index) => imageMessage({
       attachmentId: `s-${index}`, width: 1440, height: 1000, bytes: 90_000, mediaType: 'image/png',
     }))

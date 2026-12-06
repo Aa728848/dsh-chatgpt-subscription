@@ -1,7 +1,4 @@
-/**
- * 会话面板（dsh-client-ui-session-panel）里的「进展更新」分栏。
- * 蓝字标题常显可滚动，黑字正文点标题展开、点正文收起。
- */
+/** Progress Updates section in the session panel; the title stays visible and the body expands on click. */
 import { useSyncExternalStore, useState, type ReactNode } from 'react'
 import type { ProgressUpdate } from './contracts.ts'
 import type { CopySeat, ProgressSnapshotSource } from './updates-panel.tsx'

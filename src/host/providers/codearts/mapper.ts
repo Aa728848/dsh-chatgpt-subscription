@@ -1,4 +1,3 @@
-/** CodeArts Chat Completions wire mapping. No network I/O lives here. */
 import { createHash } from 'node:crypto'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {

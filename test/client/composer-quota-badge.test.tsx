@@ -87,7 +87,7 @@ describe('ComposerQuotaBadge', () => {
     }))
     const ring = container.querySelector('.dsha-composer-quota-ring')
     expect(ring).not.toBeNull()
-    // The number and the tooltip already say it, so the ring is decorative.
+    // The number and tooltip already say it, so the ring is decorative.
     expect(ring!.getAttribute('aria-hidden')).toBe('true')
     expect(container.querySelector('.dsha-composer-quota-ring-fill')!.getAttribute('stroke-dasharray')).toBe('37.5 100')
     expect(container.querySelector('.dsha-composer-quota-dot')).toBeNull()
@@ -114,7 +114,7 @@ describe('ComposerQuotaBadge', () => {
     await act(async () => badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     expect(readStatus).toHaveBeenLastCalledWith(true)
     expect(badge.getAttribute('data-loading')).toBe('true')
-    // No ellipsis swap: the capsule must not change width on every refresh.
+    // No ellipsis swap: the capsule must not change width on refresh.
     expect(badge.querySelector('.dsha-composer-quota-val')?.textContent).toBe('42%')
     await act(async () => resolve({ authenticated: true, left: 40 }))
     expect(badge.hasAttribute('data-loading')).toBe(false)
@@ -122,9 +122,7 @@ describe('ComposerQuotaBadge', () => {
   })
 
   it('does not restart its poll when the caller re-renders with fresh callbacks', async () => {
-    // The copies took these callbacks as effect dependencies, so a caller that
-    // wrote them inline refetched on every render — once a second, in a card
-    // that re-renders on model-directory churn.
+    // Inline callbacks must not be effect dependencies, or each render refetches for a card that also churns on model-directory updates.
     const { readStatus, render } = mount()
     await act(async () => render())
     expect(readStatus).toHaveBeenCalledTimes(1)
@@ -138,10 +136,7 @@ describe('OpenDesignComposerQuota facts', () => {
   const FETCHED_AT = Date.parse('2026-10-22T01:06:22.615Z')
   const READ_AT = zh.usageReadAt.replace('{time}', new Date(FETCHED_AT).toLocaleTimeString())
 
-  /**
-   * Only the three fields the picker reads are built, and the cast says so: a
-   * full status DTO would bury the two rules this describe pins.
-   */
+  /** Build only the three fields the picker reads; a full status DTO would bury the rules under test. */
   function statusWith(codingPlan: OpenDesignCodingPlanDto | undefined): OpenDesignWebStatus {
     return {
       authenticated: true,
@@ -166,7 +161,7 @@ describe('OpenDesignComposerQuota facts', () => {
     const facts = selectOpenDesignFacts(statusWith({
       tier: 'go',
       error: '',
-      // Deliberately widest first: the picker has to find the narrowest itself.
+      // Deliberately widest first: the picker must find the narrowest.
       windows: [
         { policyId: 'seven-day', durationSeconds: 604_800, limitCredits: '1000', remainingCredits: '810', resetsAt: null },
         { policyId: 'five-hour', durationSeconds: 18_000, limitCredits: '1000', remainingCredits: '900', resetsAt: null },
@@ -179,7 +174,7 @@ describe('OpenDesignComposerQuota facts', () => {
     const sevenDays = `${zh.usageWindowDays.replace('{count}', '7')} ${zh.usageWindowRemaining.replace('{remaining}', '81')}`
     expect(facts!.tooltip).toContain(fiveHours)
     expect(facts!.tooltip).toContain(sevenDays)
-    // Narrowest first, so the list reads in the order the badge prioritizes.
+    // Narrowest first, matching the badge's priority order.
     expect(facts!.tooltip.indexOf(fiveHours)).toBeLessThan(facts!.tooltip.indexOf(sevenDays))
     expect(facts!.tooltip).toContain(READ_AT)
   })
@@ -189,8 +184,7 @@ describe('OpenDesignComposerQuota facts', () => {
     expect(facts).not.toBeNull()
     expect(facts!.text).toBe('$1.5000')
     expect(facts!.tooltip).toBe(`Dev · ${READ_AT}`)
-    // Nothing to meter: the key is absent rather than zero, so this line renders
-    // the same markup as every other one.
+    // Nothing to meter: the key is absent rather than zero, so the markup matches every other line.
     expect('percent' in facts!).toBe(false)
   })
 

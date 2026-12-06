@@ -17,17 +17,9 @@ function control(result:unknown,action:string):void{if(typeof result==='object'&
 /** Inputs for {@link resolveQuickNode}; all optional so tests can drive it without touching process globals. */
 export interface QuickNodeResolveOptions{platform?:NodeJS.Platform;execPath?:string;resourcesPath?:string;isElectron?:boolean;exists?(candidate:string):boolean;pathEnv?:string}
 /**
- * The Node executable Quick should spawn for the stdio MCP entry.
- *
- * Quick launches the registered `command` directly and parses its stdout as
- * JSON-RPC. In the Desktop build `process.execPath` is the Electron app
- * (`DeepSeek Harness.exe`); launching it prints the desktop shell's own startup
- * output onto that pipe and the MCP handshake dies with `Invalid JSON: EOF while
- * parsing a value` (issue #126). Under a plain Node host `process.execPath` is
- * already node, so it is returned unchanged; under Electron the DSH-installed
- * `runtime/primary-runtime/dependencies/node` binary, then a PATH node, is
- * preferred. When none is found a clear error is raised rather than silently
- * resurrecting the broken Electron launcher.
+ * Quick launches `command` directly, so the Electron app would corrupt the MCP JSON-RPC
+ * pipe with its startup output. Prefer the DSH-installed runtime node, then
+ * PATH node; fail clearly instead of falling back to the Electron launcher.
  */
 export function resolveQuickNode(opts:QuickNodeResolveOptions={}):string{
  const platform=opts.platform??process.platform

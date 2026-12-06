@@ -1,10 +1,4 @@
-/**
- * Russian wording for the Ollama namespace.
- *
- * Key set and order follow the `zh` object key for key; the meaning is taken
- * from `en`. Shared account-pool labels come from `account-pool.ts`; only the
- * keys this line overrides are repeated here.
- */
+/** Russian dictionary for Ollama; only keys this line overrides are repeated. */
 import type { OllamaLocaleKey } from '../providers/ollama/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 

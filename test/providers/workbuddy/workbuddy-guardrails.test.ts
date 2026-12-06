@@ -75,7 +75,7 @@ describe('usage ledger', () => {
     await ledger.load()
     await ledger.record('a', 'glm-5.3', 400)
     expect(ledger.tokensToday('a')).toBe(400)
-    now += 2 * 3_600_000 // past local midnight
+    now += 2 * 3_600_000
     expect(ledger.tokensToday('a')).toBe(0)
     expect(ledger.modelTokensToday('a', 'glm-5.3')).toBe(0)
   })

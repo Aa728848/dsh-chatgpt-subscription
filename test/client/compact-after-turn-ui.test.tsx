@@ -35,7 +35,7 @@ describe('CompactAfterTurnToggle', () => {
     return container.querySelector<HTMLButtonElement>('button[role="switch"]')
   }
 
-  /** Focus the ⓘ button, read the bubble it raises, and take it down again. */
+  /** Focus the ⓘ button, read the raised bubble, then dismiss it. */
   async function explanation(): Promise<string> {
     const info = container.querySelector<HTMLButtonElement>('.dshcat-info')!
     await act(async () => info.focus())

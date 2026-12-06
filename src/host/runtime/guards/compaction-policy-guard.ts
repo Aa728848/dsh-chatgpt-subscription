@@ -1,8 +1,4 @@
-/**
- * 「压缩策略守卫」——把 `compaction-basic` 的预算换成 Kimi Code 的口径，
- * 并在摘要器接缝上原生替换压缩指令。
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/compaction-policy-guard
- */
+// 只改 compaction-basic 的预算口径与摘要指令；方法包装保留调用方 this，守卫失败不影响主流程。
 import { replaceCompactionInstruction, type PromptMessage } from '../../infra/hub/compaction-prompt.ts'
 import { codexRemoteCompactionEnabled } from '../../providers/codex-chatgpt/codex-remote-compaction.ts'
 import { kimiCodeModelDef } from '../../providers/kimi-code/model-catalog.ts'
@@ -10,37 +6,18 @@ import { MINIMAX_CODE_MODELS } from '../../providers/minimax-code/model-catalog.
 import { relayOneRemoteCompactionOwns } from '../../providers/relayone/remote-compaction.ts'
 import { sub2ApiRemoteCompactionOwns } from '../../providers/sub2api/remote-compaction.ts'
 
-/** 压缩服务的名字（`ctx.reflect.store` 与 `ctx.get` 都用它）。 */
 export const COMPACTION_SERVICE_NAME = 'compaction'
 
-/** 受策略保护的 provider。 */
 export const KIMI_COMPACTION_PROVIDER = 'kimi-code'
 export const MINIMAX_COMPACTION_PROVIDER = 'minimax-code'
 export const CODEX_COMPACTION_PROVIDER = 'codex-chatgpt'
 export const RELAYONE_COMPACTION_PROVIDER = 'relayone'
 export const SUB2API_COMPACTION_PROVIDER = 'sub2api'
 
-/** 判定为 1M 长上下文档位的生效窗口阈值（>= 512K）。 */
 export const KIMI_LONG_CONTEXT_WINDOW_THRESHOLD = 524_288
 
-/**
- * 1M 长上下文档位的逐字保留尾巴（16K，约占 1M 窗口的 1.5%）。
- *
- * 相比内置 `retainRatio: 0.16` 在 1M 上会产生的 ~168K 重建输入仍压缩了 90%+，
- * 同时避免 8K 尾巴装不下超长程任务最近 1–2 轮完整 diff / 测试报错现场而引发压缩后重新读盘。
- */
 export const KIMI_LONG_CONTEXT_RETAIN_TOKENS = 16384
 
-/**
- * Kimi Code 的压缩预算（256K 档位基线）。
- *
- * - `retainTokens: 8192`：256K 档位压缩后逐字保留的尾巴，替代默认的 16% 比例
- *   （一条 256k 会话上就是 ~41k → ~8k）；1M 长上下文档位（生效窗口 >= 512K）
- *   自动切到 {@link KIMI_LONG_CONTEXT_RETAIN_TOKENS}（16K）。
- * - `thresholdRatio: 0.85`：更早触发压缩，别等溢出。
- * - `headroomTokens: 32768`：留给「还来得及压缩」的余量减半。
- * - `maxTokens: 32768`：摘要调用自身的输出上限。
- */
 export const KIMI_COMPACTION_POLICY_DEFAULTS = Object.freeze({
   thresholdRatio: 0.85,
   headroomTokens: 32768,
@@ -50,13 +27,11 @@ export const KIMI_COMPACTION_POLICY_DEFAULTS = Object.freeze({
   maxOverflowRetries: 1,
 })
 
-/** MiniMax's official client compacts at 95% after reserving output. */
 export const MINIMAX_COMPACTION_POLICY_DEFAULTS = Object.freeze({
   thresholdRatio: 0.95,
   headroomTokens: 0,
 })
 
-/** 预置的 Kimi Code 模型 id。 */
 export const KIMI_CODE_MODELS: readonly string[] = Object.freeze([
   'kimi-for-coding',
   'kimi-for-coding-highspeed',
@@ -66,38 +41,21 @@ export const KIMI_CODE_MODELS: readonly string[] = Object.freeze([
   'k3.1-pro-highspeed',
 ])
 
-/** 守卫选项。 */
 export interface CompactionPolicyGuardOptions {
-  /** 受保护的 provider；省略时用 `kimi-code`。 */
   provider?: string
-  /** 触发压缩的水位比例。 */
   thresholdRatio?: number
-  /** 压力余量（token）。 */
   headroomTokens?: number
-  /** 256K 档位（以及未分档时）压缩后逐字保留的尾巴（token）。 */
   retainTokens?: number
-  /** 1M 长上下文档位（生效窗口 >= 512K）压缩后逐字保留的尾巴（token）。 */
   longContextRetainTokens?: number
-  /** 同步查询指定 Kimi 模型当前生效的上下文窗口（用于区分 256K 与 1M 档位）。 */
   contextWindowFor?: (model: string) => number | undefined
-  /** 摘要调用自身的输出上限（token）。 */
   maxTokens?: number
 }
 
-/** 守卫句柄。 */
 export interface CompactionPolicyGuard {
-  /** 还原所有被改写的引擎并移除事件监听；可重复调用。 */
   dispose(): void
-  /**
-   * 立刻尝试改写一个压缩引擎。
-   *
-   * @param engine - 候选引擎（结构探测，不看类身份）。
-   * @returns 本次是否真的改写了（已改过、不是压缩引擎都为 `false`）。
-   */
   patchEngine(engine: unknown): boolean
 }
 
-/** 一条策略的形状。 */
 interface PolicyLike {
   provider: string
   model: string
@@ -109,32 +67,18 @@ interface PolicyLike {
   maxOverflowRetries?: number
 }
 
-/** 事件监听器签名（瀑布事件要把 `next()` 的结果回传）。 */
 type Listener = (...args: unknown[]) => unknown
 
-/** `ctx.on` 的第三个参数形态（布尔是 `prepend` 的简写）。 */
 type ListenerOptions = boolean | { prepend?: boolean }
 
-/** reflect store 里的一条服务实现记录。 */
 interface ServiceImplLike {
-  /** 服务名。 */
   name?: unknown
-  /** 当前服务值。 */
   value?: unknown
-  /** 个别代把值放在 `impl` 上。 */
   impl?: unknown
 }
 
-/** 会先跑一遍扫描的宿主事件。 */
 const GUARDED_EVENTS: readonly string[] = ['agent/pre-step', 'agent/request', 'agent/request-error']
 
-/**
- * 装一台「压缩策略守卫」。
- *
- * @param ctx - 宿主上下文（结构探测；传入非对象时只返回一个空守卫）。
- * @param options - 守卫选项。
- * @returns 可销毁的句柄。
- */
 export function installCompactionPolicyGuard(
   ctx: unknown,
   options: CompactionPolicyGuardOptions = {},
@@ -173,24 +117,13 @@ export function installCompactionPolicyGuard(
     compactionRetries: KIMI_COMPACTION_POLICY_DEFAULTS.compactionRetries,
     maxOverflowRetries: KIMI_COMPACTION_POLICY_DEFAULTS.maxOverflowRetries,
   }
-  /** 动态观测到的 Kimi 模型（按 provider 分桶）。 */
   const observed = new Map<string, Set<string>>()
-  /** 已改写的引擎（幂等标记）与还原动作。 */
   const patched = new WeakMap<object, () => void>()
-  /** 已包装过的「方法宿主 + 方法名」：同一个原型不叠第二层包装。 */
   const patchedMethods = new WeakMap<object, Set<string>>()
   const restores: Array<() => void> = []
-  /** 事件监听的 disposer。 */
   const disposers: Array<() => void> = []
   let disposed = false
 
-  /**
-   * 合成一条 Kimi 策略。
-   *
-   * @param model - 模型 id。
-   * @param targetProvider - provider。
-   * @returns 冻结的策略。
-   */
   const policyFor = (model: string, targetProvider: string): PolicyLike => {
     if (targetProvider === MINIMAX_COMPACTION_PROVIDER && provider !== MINIMAX_COMPACTION_PROVIDER) {
       return Object.freeze({
@@ -207,12 +140,6 @@ export function installCompactionPolicyGuard(
     })
   }
 
-  /**
-   * 登记一个观测到的 provider/model。
-   *
-   * @param targetProvider - provider。
-   * @param model - 模型 id。
-   */
   const observe = (targetProvider: string, model: string): void => {
     if (targetProvider.length === 0 || model.length === 0) return
     let models = observed.get(targetProvider)
@@ -223,11 +150,6 @@ export function installCompactionPolicyGuard(
     models.add(model)
   }
 
-  /**
-   * 当前可用的候选策略：预置的 Kimi 模型 + 动态观测到的模型。
-   *
-   * @returns 候选策略列表。
-   */
   const candidates = (): PolicyLike[] => {
     const list: PolicyLike[] = []
     for (const targetProvider of [provider, MINIMAX_COMPACTION_PROVIDER]) {
@@ -253,11 +175,6 @@ export function installCompactionPolicyGuard(
     return list
   }
 
-  /**
-   * 从一个 agent（或一个 header）读出确切的 provider/model 并登记。
-   *
-   * @param source - agent、header 或配置对象。
-   */
   const observeFrom = (source: unknown): void => {
     if (!isRecord(source)) return
     const session = source['session']
@@ -327,22 +244,9 @@ export function installCompactionPolicyGuard(
     }
   }
 
-  /**
-   * 读一个字符串字段。
-   *
-   * @param value - 任意值。
-   * @returns 非空字符串；否则为空串。
-   */
   const readString = (value: unknown): string =>
     typeof value === 'string' ? value : ''
 
-  /**
-   * 造一个探针：predicate 读 `provider` / `model` 时都被记录下来。
-   *
-   * @param model - 探针提供的模型 id。
-   * @param targetProvider - 探针提供的 provider。
-   * @returns 代理对象。
-   */
   const probeFor = (model: string, targetProvider: string): PolicyLike => {
     const base = policyFor(model, targetProvider)
     return new Proxy(base, {
@@ -355,12 +259,6 @@ export function installCompactionPolicyGuard(
     })
   }
 
-  /**
-   * 改写一个压缩引擎。
-   *
-   * @param engine - 候选引擎。
-   * @returns 是否真的改写了。
-   */
   const patchEngine = (engine: unknown): boolean => {
     if (disposed || !isRecord(engine)) return false
     if (patched.has(engine)) return false
@@ -372,13 +270,6 @@ export function installCompactionPolicyGuard(
     const originalConfig = config
     const policies = [...originalPolicies] as PolicyLike[]
 
-    /**
-     * 自定义 `find`：显式策略优先，其次候选策略，最后探针。
-     *
-     * @param predicate - `resolveTargetPolicy` 传进来的匹配函数。
-     * @param thisArg - 调用方给的 this。
-     * @returns 命中的策略；没有时为 `undefined`。
-     */
     const find = function (this: unknown, predicate: unknown, thisArg: unknown): PolicyLike | undefined {
       const match = predicate as ((value: unknown, index: number, array: unknown[]) => unknown) | undefined
       if (typeof match !== 'function') {
@@ -441,7 +332,6 @@ export function installCompactionPolicyGuard(
       }
     })
 
-    // ── 方法包装：观测模型 + 原生替换压缩指令 ─────────────────────────────
     for (const name of ['compactIfNeeded', 'compactPressure', 'compact', 'summarize'] as const) {
       // 取原型上那份**未绑定**的实现：跟踪代理读出来的那份绑在读取它的那一层作用域上，
       // 再 original.apply(this, …) 会把调用方的作用域弄丢。
@@ -503,12 +393,6 @@ export function installCompactionPolicyGuard(
     return true
   }
 
-  /**
-   * 按 reflect store 里的一条记录找引擎。
-   *
-   * @param entry - store 里的一条记录。
-   * @returns 是否改写了新引擎。
-   */
   const patchStoreEntry = (entry: unknown): boolean => {
     if (!isRecord(entry)) return false
     const record = entry as ServiceImplLike
@@ -524,12 +408,6 @@ export function installCompactionPolicyGuard(
     return patchEngine(entry)
   }
 
-  /**
-   * 扫描一个上下文自己的 reflect store。
-   *
-   * @param target - 任意宿主上下文（宿主平面或某个 agent 的 realm）。
-   * @returns 本次新改写的引擎数。
-   */
   const scanStore = (target: unknown): number => {
     if (!isRecord(target)) return 0
     const reflect = target['reflect']
@@ -544,13 +422,6 @@ export function installCompactionPolicyGuard(
     return count
   }
 
-  /**
-   * 用 `ctx.get(name)` 取一个服务并尝试改写。
-   *
-   * @param target - 任意宿主上下文。
-   * @param name - 服务名。
-   * @returns 是否改写了新引擎。
-   */
   const patchServiceFrom = (target: unknown, name: string): boolean => {
     if (!isRecord(target)) return false
     const get = target['get']
@@ -567,11 +438,6 @@ export function installCompactionPolicyGuard(
     }
   }
 
-  /**
-   * 扫描宿主平面的所有已知位置。
-   *
-   * @returns 本次新改写的引擎数。
-   */
   const scanAndPatch = (): number => {
     if (disposed) return 0
     let count = scanStore(host)
@@ -579,25 +445,6 @@ export function installCompactionPolicyGuard(
     return count
   }
 
-  /**
-   * 事件回调：先观测模型，再扫宿主平面与 agent 自己的 realm。
-   *
-   * ## 瀑布必须转交
-   *
-   * `agent/pre-step` / `agent/request` / `agent/request-error` 在 DSH 里是
-   * Cordis **瀑布**事件（`ctx.waterfall`），最后一个参数就是 `next`。瀑布的返回值
-   * 是**最外层监听器的返回值**：不调用 `next()` 等于替整条链做了决定——后续监听器
-   * （连同内置的默认行为）一个都不会跑，瀑布的返回值也变成监听器自己的返回值
-   * （这里是 `undefined`）。`agent-loop` 随后读 `decision.kind` 与
-   * `proposedConfig.provider`，于是每一轮都炸成
-   * `TypeError: Cannot read properties of undefined (reading 'kind')`。
-   *
-   * 所以观测与扫描照旧做（失败也只吞掉扫描本身），但 `next()` **必须**在所有分支上
-   * 被调用，并把它的结果原样交回去。
-   *
-   * @param args - 事件参数（最后一个参数可能是 `next`）。
-   * @returns `next()` 的结果；没有 `next` 时为 `undefined`。
-   */
   const handleAgentEvent: Listener = (...args) => {
     // 瀑布的 `next` 永远是最后一个参数；`typeof fn === 'object'` 为假，所以
     // `observeFrom` / `findAgentContext` / `isRecord` 之类的结构探测本来就认不出
@@ -654,7 +501,6 @@ export function installCompactionPolicyGuard(
   }
 }
 
-/** Read the exact provider of the current compaction target. */
 function providerFrom(source: unknown): string | undefined {
   if (!isRecord(source)) return undefined
   const direct = isRecord(source['config']) ? source['config'] as Record<string, unknown> : undefined
@@ -685,7 +531,6 @@ function providerFrom(source: unknown): string | undefined {
   return undefined
 }
 
-/** Read the session/model pair needed to release a failed RelayOne native route back to DSH. */
 function relayOneTargetFrom(source: unknown): { sessionId: string | undefined; model: string } | undefined {
   if (!isRecord(source)) return undefined
   const session = isRecord(source['session']) ? source['session'] as Record<string, unknown> : undefined
@@ -717,7 +562,6 @@ function relayOneTargetFrom(source: unknown): { sessionId: string | undefined; m
   return undefined
 }
 
-/** Read a service name from one reflect-store record. */
 function readServiceName(record: ServiceImplLike): string | undefined {
   if (typeof record.name === 'string') return record.name
   const impl = record.impl
@@ -727,12 +571,6 @@ function readServiceName(record: ServiceImplLike): string | undefined {
   return undefined
 }
 
-/**
- * 从一次事件派发的参数里找出 agent 的上下文。
- *
- * @param args - 事件参数。
- * @returns agent 的上下文；认不出时为 `undefined`。
- */
 function findAgentContext(args: readonly unknown[]): Record<string, unknown> | undefined {
   for (const arg of args) {
     const direct = readContext(arg)
@@ -745,12 +583,6 @@ function findAgentContext(args: readonly unknown[]): Record<string, unknown> | u
   return undefined
 }
 
-/**
- * 读一个对象上的 `ctx`，并要求它看起来确实是个上下文。
- *
- * @param value - 候选 agent。
- * @returns 上下文；不像时返回 `undefined`。
- */
 function readContext(value: unknown): Record<string, unknown> | undefined {
   if (!isRecord(value)) return undefined
   const ctx = value['ctx']
@@ -759,14 +591,6 @@ function readContext(value: unknown): Record<string, unknown> | undefined {
   return undefined
 }
 
-/**
- * 订阅一个事件，优先用 `prepend: true`。
- *
- * @param host - 宿主上下文。
- * @param event - 事件名。
- * @param listener - 回调。
- * @returns 移除监听器的 disposer；宿主不支持事件时为 `undefined`。
- */
 function subscribe(
   host: Record<string, unknown> | undefined,
   event: string,
@@ -797,53 +621,19 @@ function subscribe(
   return undefined
 }
 
-/**
- * 判断一个值是否是普通对象。
- *
- * @param value - 任意值。
- * @returns 是非 null 的对象时为 `true`。
- */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-/**
- * 一个未绑定的方法（`this` 由调用点决定）。
- */
 type UnboundMethod = (this: unknown, ...args: unknown[]) => unknown
 
-/**
- * 一个待包装的方法：装它的位置、未绑定的原实现与原描述符。
- */
 interface MethodTarget {
-  /** 包装写在哪：原型（真实 Cordis `Service`）或实例（单测里的普通假对象）。 */
   holder: object
-  /** 方法名。 */
   name: string
-  /** 未绑定的原实现。 */
   original: UnboundMethod
-  /** 原实现的属性描述符（还原用）。 */
   descriptor: PropertyDescriptor | undefined
 }
 
-/**
- * 定位一个待包装的方法。
- *
- * Cordis 的 `Service` 代理在读属性时会把方法**绑定到读取它的那一层作用域**
- * （`Reflect.get(target, prop, receiver).bind(receiver)`）。于是
- * `const original = tools.register` 拿到的是一份**已经绑到根作用域**的函数；再
- * `original.call(tools, …)` 就把根作用域硬塞回每一个 preset 的注册里，全局层
- * 于是撞上 "already registered"。
- *
- * 真正要的是**原型上那份未绑定的方法**：包装器用 `original.call(this, …)` 把
- * 调用方自己的 receiver 传下去，服务里的 `this.ctx` 才留在调用方那一层作用域
- * （child ctx）里。方法挂在原型上时（真实 Cordis `Service`），包装也写在原型上；
- * 只有普通假对象（单测）才把方法作为自有属性挂在实例上。
- *
- * @param service - 服务实例（可以是 Cordis 的跟踪代理）。
- * @param name - 方法名。
- * @returns 目标；方法不存在时为 `undefined`。
- */
 function resolveMethodTarget(service: unknown, name: string): MethodTarget | undefined {
   if (typeof service !== 'object' || service === null) return undefined
   const own = service as Record<string, unknown>
@@ -871,13 +661,6 @@ function resolveMethodTarget(service: unknown, name: string): MethodTarget | und
   }
 }
 
-/**
- * 把一个包装写到方法所在的位置上。
- *
- * @param target - 目标。
- * @param replacement - 包装实现。
- * @returns 是否装上了。
- */
 function installMethod(target: MethodTarget, replacement: UnboundMethod): boolean {
   try {
     Object.defineProperty(target.holder, target.name, {
@@ -892,11 +675,6 @@ function installMethod(target: MethodTarget, replacement: UnboundMethod): boolea
   }
 }
 
-/**
- * 还原方法所在位置上原来的实现。
- *
- * @param target - 目标。
- */
 function restoreMethod(target: MethodTarget): void {
   try {
     if (target.descriptor === undefined) {
@@ -909,25 +687,10 @@ function restoreMethod(target: MethodTarget): void {
   }
 }
 
-/**
- * 判断某个「方法宿主 + 方法名」是不是已经被本守卫包过。
- *
- * @param patched - 已包装记录。
- * @param holder - 方法宿主。
- * @param name - 方法名。
- * @returns 是否已经包过。
- */
 function alreadyPatched(patched: WeakMap<object, Set<string>>, holder: object, name: string): boolean {
   return patched.get(holder)?.has(name) === true
 }
 
-/**
- * 记下某个「方法宿主 + 方法名」已经被本守卫包过。
- *
- * @param patched - 已包装记录。
- * @param holder - 方法宿主。
- * @param name - 方法名。
- */
 function markPatched(patched: WeakMap<object, Set<string>>, holder: object, name: string): void {
   const names = patched.get(holder)
   if (names === undefined) patched.set(holder, new Set([name]))

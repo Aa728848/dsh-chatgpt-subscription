@@ -1,17 +1,3 @@
-/**
- * The DSH adapter for the MiniMax Code subscription.
- *
- * It follows the shape every other line in this package uses — claim the provider
- * id, list the hardcoded directory, resolve one model, stream one request — with
- * two differences that belong to this line alone:
- *
- * 1. the credential is the desktop app's own \`auth.json\`, read and renewed through
- *    ./oauth.ts under the read-only-first discipline; and
- * 2. there is no account pool. Pooling exists to rotate several signed-in accounts
- *    against one subscription; here there is exactly one credential, shared with an
- *    application the user is also running, and inventing a second one would mean
- *    racing that application for a rotation neither of them needs.
- */
 
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
@@ -99,17 +85,7 @@ import { requestImageTargetOrOriginal } from '../../common/request-images.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 
 /**
- * Transient-failure retry policy for the minimax-code route.
- *
- * The subscription fronts the model providers, so a call can fail with a 502/503
- * while the subscription and the credential stay perfectly usable. The retryable
- * set is therefore SERVER (any 5xx), RATE_LIMIT (genuine back-pressure), TRANSPORT
- * (a connection that produced no response) and TIMEOUT (a stalled stream, handled
- * by the idle watchdog).
- *
- * Deliberately outside the set: INVALID_CREDENTIAL (a rejected token fails
- * identically every time), PROVIDER_ERROR (a 400 or a plan refusal), and ABORTED
- * (the caller already cancelled).
+ * Retry 5xx, rate limit, transport and timeout failures; never a refused credential, provider 4xx or an aborted call.
  */
 export const MINIMAX_CODE_RETRY_POLICY_CONFIG: {
   mode: 'normal'
@@ -137,35 +113,18 @@ export interface MinimaxFailureClassification extends ProviderFailureClassificat
   /** True only when the failure is worth retrying. */
   retryable: boolean
   /**
-   * Whether the verdict is about the ACCOUNT that made the request.
-   *
-   * False for every failure that belongs to the request or to the plan: ordinary
-   * back-pressure, an overload, a malformed body. True only for a Token Plan window
-   * this account has spent, which stays spent — so cooling it is what lets the NEXT
-   * request land on an account that can answer, and cooling a plan-scoped refusal
-   * would take a whole pool offline over one request. Same rule and same field name
-   * as the sibling lines' `accountScoped` (kimi-code/adapter.ts:246).
+   * Account-scoped only for a spent Token Plan window; back-pressure and request errors belong to the request.
    */
   accountScoped: boolean
 }
 
 /**
- * Cooldown one rate-limited account takes when the service states no delay.
- *
- * The length every sibling line defaults to (command-code:243, kimi-code:476,
- * ollama/types.ts:115, responses-client.ts:28), so a deployment reading these rows
- * across lines sees one number rather than four.
+ * Default cooldown for a rate-limited account, shared with the sibling lines.
  */
 const POOL_COOLDOWN_MS = 15 * 60_000
 
 /**
- * Fallback cooldown for an account whose Token Plan window is spent.
- *
- * The 15 minutes a plain 429 gets would put the account back into rotation several
- * times inside the very window that just refused it, which is the same reason
- * kimi-code gives for its own ACCOUNT_LIMIT_COOLDOWN_MS (kimi-code/adapter.ts:478-485).
- * The Token Plan reports a 5-hour interval window and a weekly one, so each length is
- * used for the window it actually describes.
+ * Spent-window fallback; 15 minutes would let the account re-enter inside the same five-hour window.
  */
 const QUOTA_WINDOW_COOLDOWN_MS = 5 * 60 * 60_000
 
@@ -179,42 +138,18 @@ const WEEKLY_WINDOW_COOLDOWN_MS = 7 * 24 * 60 * 60_000
 const WEEKLY_QUOTA_WINDOW_PATTERN = /weekly|周(?:额度|配额|重置|窗口)|每周/iu
 
 /**
- * The cooldown one exhausted account takes, read from the body that named the verdict.
- *
- * Deliberately never a Retry-After. That header is back-pressure arithmetic — come
- * back in N seconds — and a spent plan window does not become unspent by waiting N
- * seconds. kimi-code/adapter.ts:840-845 states the same reasoning for its own exhausted
- * balance, and two lines must not disagree about a rule this shared.
+ * Cooldown from the window named in the body, never Retry-After; a spent plan does not refill in N seconds.
  */
 function quotaCooldownMs(bodyText: string): number {
   return WEEKLY_QUOTA_WINDOW_PATTERN.test(bodyText) ? WEEKLY_WINDOW_COOLDOWN_MS : QUOTA_WINDOW_COOLDOWN_MS
 }
 
 /**
- * Body text the service uses for an account-level refusal that retrying cannot fix.
- *
- * The status alone cannot separate these from ordinary back-pressure, so the body
- * is read rather than trusted: a 429 whose text names a spent balance is a verdict,
- * and retrying it only delays the message the user needs to see.
- *
- * Matched against the RAW body, not the one field summarizeFailureBody unwraps.
- * That extractor picks a single key, and the two envelopes this line documents put
- * the verdict in different places — `errorReason` on one, `base_resp.status_msg` on
- * the other — so a body whose chosen field says "rate limit" while its sibling says
- * 额度不足 must still be read as the quota verdict it is. Same reasoning, same raw-text
- * match, as the sibling line's plan-scope test (kimi-code/adapter.ts:838).
- *
- * This table is the FALLBACK, not the only verdict: the service states the same
- * condition as a number too, and {@link namesSpentWindow} asks that first. The entries
- * stay because a Chinese sentence arrives with no code at all, and because a body that
- * is not JSON has nothing but its wording to read.
+ * Raw-body phrases for terminal account refusals, because envelopes put the verdict in different fields.
+ * This is the fallback when the body carries no numeric status code.
  */
 const QUOTA_EXHAUSTED_PATTERNS = [
-  // English, as this service and the gateways in front of it word it. Every entry
-  // is a PHRASE, never a bare noun: the previous table tested /quota/i, /balance/i
-  // and /exceeded/i on their own, which is how `errorReason: "rate_limit_exceeded"`
-  // — ordinary back-pressure, retryable, same on every account — was filed as a
-  // terminal quota verdict and handed to the user with no retry left to spend.
+  // English phrases; bare "quota" or "balance" would misclassify ordinary rate limits.
   /insufficient\s+(?:balance|quota|credit|funds)/i,
   /(?:balance|credit)\s+(?:is\s+)?(?:exhausted|depleted|insufficient|not\s+enough)/i,
   /quota\s+(?:is\s+)?(?:exhausted|depleted|used\s*up|run\s*out)/i,
@@ -223,10 +158,7 @@ const QUOTA_EXHAUSTED_PATTERNS = [
   /account\s+balance/i,
   /arrears/i,
   /recharge/i,
-  // Chinese. MiniMax is a domestic service and answers in its own language, so a
-  // pure-English table never fired on the very envelopes this line documents:
-  // `base_resp.status_msg` and `errorCode`/`errorReason` (client.ts:15, types.ts:22).
-  // 额度不足、余额不足、配额不足、额度已耗尽、余额已用尽、用户额度已用完
+  // Chinese wording, since MiniMax answers in its own language.
   /(?:余额|额度|配额)[^，。；;]{0,4}?(?:不足|不够|耗尽|用尽|用完|已用光)/u,
   // 请充值、需立即充值、充值后重试 — a call to action no rate limit ever issues.
   /(?:请|需|需要|立即|尽快)[^，。；;]{0,4}?(?:充值|续费|购买套餐|购买额度)/u,
@@ -242,26 +174,8 @@ function matchesAny(text: string, patterns: readonly RegExp[]): boolean {
 }
 
 /**
- * The upstream status codes that mean this account's usage window is spent.
- *
- * The official MiniMax Code client settles this verdict on a NUMBER and not on
- * wording — `LLM_USAGE_LIMIT_UPSTREAM_STATUS_CODES = [2056, 2067]` in
- * packages/shared/src/llm-error-classifier.ts — and until this table existed this
- * line had only the phrase regexes above. A phrase table is the brittle half of the
- * same rule: every phrasing the service invents needs a new entry, and every entry
- * added is another chance to file ordinary back-pressure as a terminal verdict (the
- * `/quota/i` → `rate_limit_exceeded` regression the table itself records). The code
- * is what the service already decided; reading it is reading the verdict rather
- * than guessing at it.
- *
- * Both codes are the same verdict as the wording path: the account's window is
- * gone until it resets, so the failure is terminal (no retry can refill a window)
- * and it belongs to ONE account (the pool cools it for the window the body names —
- * five hours or a week — and lets the next account answer).
- *
- * 2013 is deliberately absent. Upstream calls it a generic invalid-params code and
- * this repo already reads it that way on the reset-card and Files API paths, so a
- * 2013 must never become a quota verdict no matter which envelope carries it.
+ * Upstream codes 2056/2067 mean a spent usage window: terminal and account-scoped.
+ * 2013 is generic invalid-params and must never be treated as quota.
  */
 const USAGE_LIMIT_UPSTREAM_STATUS_CODES: ReadonlySet<number> = new Set([2056, 2067])
 
@@ -282,26 +196,8 @@ function integerOrUndefined(value: unknown): number | undefined {
 }
 
 /**
- * The numeric status code one envelope carries, read from the field that envelope
- * documents.
- *
- * The two envelopes this line already parses put the code in different places, and
- * both are read here for the same reason `QUOTA_EXHAUSTED_PATTERNS` matches the raw
- * body: a body that carries only `base_resp.status_code` carries no sentence at all,
- * so an extractor keyed on one field would judge an envelope it never saw.
- *
- *  · the platform envelope — `{"base_resp":{"status_code":…,"status_msg":…}}` — as
- *    every platform route in this line already reads it (client.ts:131,
- *    reset-card.ts:182-188, files-api.ts:373-375, checkin-gateway.ts:402-406);
- *  · the client envelope — `{"errorCode":…,"errorReason":…}` — as types.ts:22 and
- *    model-catalog.ts:6 document it;
- *  · the Messages envelope — `{"code":…,"message":…}` — which is the ONLY numeric
- *    field this route's own error bodies carry. Measured on 2026-10-20 (see
- *    docs/minimax-code-probe-capabilities.md): a 400 on /messages carries no
- *    base_resp and no errorCode at all, and its 2013 sits in the message TEXT
- *    alone; the 401 that shares that text says `{"code":401,"message":"auth
- *    failed"}`. Without this arm the numeric branch below could never fire on
- *    this route, which is what left every /messages refusal to the phrase table.
+ * Read the status code from all three envelopes (`base_resp`, `errorCode`, Messages `code`);
+ * any single field would miss real refusals.
  */
 function statusCodeIn(record: Record<string, unknown> | undefined): number | undefined {
   if (record === undefined) return undefined
@@ -311,17 +207,7 @@ function statusCodeIn(record: Record<string, unknown> | undefined): number | und
 }
 
 /**
- * Whether this body NAMES a spent usage window by its status code.
- *
- * Read from the raw body, in both envelopes, exactly as the phrase table is — with
- * one arm more: the in-band body this adapter itself builds (`{ error: <the stream's
- * own error object> }`, see the reclassification in `generate`) is one level down,
- * so the same two fields are read inside it as well. That is what lets an in-band
- * failure inherit this verdict instead of needing a second copy of the rule.
- *
- * A body that is not JSON answers false and falls through to the phrase table: a
- * truncated or plain-text body has no field to read, and the wording is the only
- * evidence it carries.
+ * Whether the body own code names a spent window, including the in-band `{ error }` wrapper.
  */
 function namesUsageLimitStatusCode(bodyText: string): boolean {
   const text = bodyText.trim()
@@ -339,46 +225,21 @@ function namesUsageLimitStatusCode(bodyText: string): boolean {
 }
 
 /**
- * Whether this body names a spent usage window at all — by number or by wording.
- *
- * The number is the service's own verdict and the wording is the fallback, which is
- * the order the two are asked in rather than two copies of the same question: a
- * Chinese sentence has no code, and a bare code has no sentence, so both arms exist
- * and both answer into the ONE verdict {@link quotaExhaustedFailure} builds.
+ * Spent window by code or wording; both feed one verdict.
  */
 function namesSpentWindow(bodyText: string): boolean {
   return namesUsageLimitStatusCode(bodyText) || matchesAny(bodyText, QUOTA_EXHAUSTED_PATTERNS)
 }
 
 /**
- * Whether this refusal is a spent window rather than a refused credential.
- *
- * The same raw-body test classifyMinimaxFailure performs, hoisted into its own name
- * because it now answers a second question too, and one the status alone cannot: is
- * renewing this credential worth attempting at all (see the recovery loop in this
- * adapter). A verdict the pool acts on and a verdict the user is shown have to be the
- * SAME verdict, so both read this one predicate — {@link namesSpentWindow}, which asks
- * the upstream usage-limit code first and the wording table second — rather than
- * keeping two copies of the condition that could drift apart.
- *
- * The status is inside on purpose. 403 is the only status a spent window arrives as,
- * and that outer test is what keeps a 401 the credential however its body happens to
- * read — on this route the service answers code 401 with the same sentence both
- * when no credential was sent and when one was refused, so reading quota wording
- * into it would send a working token off to be renewed.
+ * 403 with a spent-window body is quota, not a refused credential; a 401 always remains a credential failure.
  */
 function isSpentWindow403(status: number, bodyText: string): boolean {
   return status === 403 && namesSpentWindow(bodyText)
 }
 
 /**
- * The verdict a spent Token Plan window gets, whichever status carries it.
- *
- * One classification for both statuses on purpose. The condition is the same and so
- * is the remedy — this account's own window is gone until it resets — so a caller
- * that branched on the status would have to duplicate this sentence, and the two
- * copies would drift. Which status the service happened to use stays visible to the
- * user through the LlmError it is thrown with.
+ * One spent-window classification regardless of whether 403 or 429 carried it.
  */
 function quotaExhaustedFailure(detail: string): MinimaxFailureClassification {
   return {
@@ -392,13 +253,7 @@ function quotaExhaustedFailure(detail: string): MinimaxFailureClassification {
 }
 
 /**
- * Classify one non-2xx response for the retry policy.
- *
- * A 401 on this route is the one failure with an unambiguous remedy, and it is the
- * one the credentials rule exists for: the service answers
- * \`{"code":401,"message":"token is required"}\` both when no credential was sent
- * and when the one that was sent is no longer accepted, so the message names the
- * sign-in path instead of asking the user to guess.
+ * Classify a non-2xx response for retry; a 401 names the sign-in remedy.
  */
 export function classifyMinimaxFailure(status: number, bodyText: string): MinimaxFailureClassification {
   const detail = summarizeFailureBody(bodyText)
@@ -406,19 +261,7 @@ export function classifyMinimaxFailure(status: number, bodyText: string): Minima
     return { code: CONTEXT_OVERFLOW_CODE, retryable: false, accountScoped: false, message: `${PROVIDER_NAME} context window exceeded: ${detail}` }
   }
 
-  // A spent window this service reports as a 403 rather than a 429.
-  //
-  // Read BEFORE the credential branch below, and against the RAW body for the reason
-  // QUOTA_EXHAUSTED_PATTERNS documents: on this route the status alone cannot say
-  // which of the two a 403 is. A 403 whose text names a spent window is the same
-  // account-level quota verdict a 429 carries, and the pool reaction is the same too
-  // — cool this account until its window resets so the next account can answer
-  // (kimi-code/adapter.ts:853-862 reaches the same place from the other direction).
-  //
-  // It must come first for the opposite reason as well: every 403 the table does NOT
-  // match is a refused credential, and cooling or rotating on those would spend the
-  // pool's other accounts one by one presenting a token the service is refusing for
-  // a reason a different account cannot fix.
+  // Check 403 quota bodies before the credential branch, or a spent window is cooled as a bad token.
   if (isSpentWindow403(status, bodyText)) {
     return quotaExhaustedFailure(detail)
   }
@@ -489,21 +332,12 @@ export interface MinimaxCodeAdapterOptions {
   /** Attachment seam: verified bytes for one durable image. */
   attachments?: AttachmentImageReader
   /**
-   * Attachment seam: verified bytes for one durable video.
-   *
-   * Absent means every video resolves to `unavailable` and the model is told the
-   * clip is missing, which is the same honest degradation the image seam uses.
+   * Attachment seam: verified bytes for one durable video; absent degrades to the
+   * honest "unavailable" text, like the image seam.
    */
   videos?: AttachmentVideoReader
   /**
-   * The account pool, when this process installed one.
-   *
-   * With a pool the adapter rotates between accounts and lets a 429 cool one
-   * account down instead of taking the whole line offline; without one it keeps
-   * the single-credential behaviour it had before, reading and renewing the one
-   * stored credential. Both postures are supported because the pool is optional
-   * in a composition (a headless host, a test), and a missing pool must not make
-   * the route unusable.
+   * Optional account pool; without it the route keeps single-credential rotation and refresh.
    */
   accountPool?: MinimaxCodeAccountPool
   /** Optional deployment override for cache-prefix behaviour. */
@@ -524,47 +358,19 @@ function modalitiesForModel(modelId: string): Array<'text' | 'image' | 'video'> 
 }
 
 /**
- * The level to advertise as this route's default for one model.
- *
- * The order is what makes the setting mean something. The user's global choice
- * wins when the model lists it; when it does not (the global level is `max` and
- * the model only offers `default`), the model's own documented default is used
- * instead — advertising a level the model refuses would make DSH materialize a
- * request the service then rejects. A line-wide "off" is honoured only where the
- * model can actually be switched off: `always-on` models have no way to disable
- * thinking, so the picker must not offer a state the wire cannot express.
+ * Advertise a default effort the model supports; allow "off" only where thinking can be disabled.
  */
 function resolveDefaultEffort(
   model: { reasoningEfforts: readonly string[]; defaultReasoningEffort: MinimaxCodeReasoningEffort | null; thinking: string },
   globalEffort: MinimaxCodeReasoningEffort | null | undefined,
 ): string | undefined {
   const efforts = model.reasoningEfforts
-  // No global choice means the caller picked nothing, and DSH already has a
-  // first-class spelling for that: a model that advertises no `defaultEffort`.
-  // The catalog still decides what goes on the wire - `effortForModel` resolves
-  // the model's own default - so nothing is lost by not repeating it here.
   if (globalEffort === null || globalEffort === undefined) return undefined
   if (model.thinking !== 'always-on' && isThinkingDisabledEffort(globalEffort)) return 'none'
   return efforts.includes(globalEffort) ? globalEffort : undefined
 }
 
 
-/**
- * Upload the media this request cannot carry inline, and record the reference.
- *
- * Runs AFTER the offload passes, so anything already dropped for size is gone
- * and is not uploaded on the way out. What survives and still cannot be encoded
- * inline - a clip whose base64 would overrun the 64 MB body - is uploaded and
- * replaced by an `mm_file://` reference.
- *
- * A failed upload is NOT fatal: the media simply stays inline, and the request
- * proceeds. That is deliberate - an upload is an optimization that makes a
- * large request possible, and losing the optimization must not lose the turn.
- * The budget check that follows still refuses a body that genuinely cannot fit,
- * so the failure mode is a clear local error rather than a server 400.
- *
- * @returns the options to build from, with references recorded on the blocks.
-/** Whether one content block is a plain object this pass can annotate. */
 function isContentBlockRecord(block: unknown): block is Record<string, unknown> {
   return typeof block === 'object' && block !== null && !Array.isArray(block)
 }
@@ -605,18 +411,7 @@ function encodedForBlock(
 }
 
 /**
- * Upload the media this request cannot carry inline, and record the reference.
- *
- * Runs AFTER the offload passes, so anything already dropped for size is gone
- * and is not uploaded on the way out. What survives and still cannot be encoded
- * inline - a clip whose base64 would overrun the 64 MB body - is uploaded and
- * replaced by an `mm_file://` reference.
- *
- * A failed upload is NOT fatal: the media simply stays inline and the request
- * proceeds. An upload is what makes a large request possible, so losing it must
- * not lose the turn. The budget check that follows still refuses a body that
- * genuinely cannot fit, turning the failure into a clear local error rather than
- * a server 400.
+ * Upload media that cannot fit inline after offload; a failed upload leaves it inline and does not fail the turn.
  */
 async function uploadOversizedMedia(
   options: NormalizedGenerateOptions,
@@ -695,45 +490,19 @@ async function uploadOversizedMedia(
 }
 
 /**
- * The error code for "the model this request named is not the model that answered".
- *
- * Deliberately NOT in `MINIMAX_CODE_RETRY_POLICY_CONFIG.retryableCodes` (which is
- * RATE_LIMIT / SERVER / TIMEOUT / TRANSPORT), so the harness never retries it:
- * re-issuing the SAME body against the SAME substitution answers the SAME wrong
- * model, and each attempt is billed at the substituted model's price. The failure
- * is terminal until a human changes the model, which is exactly what the retry
- * policy is keyed on.
- *
- * Exported so a test (and any later caller) can name it instead of copying the
- * literal, the same way NO_ANSWER_PHRASE is.
+ * Terminal MODEL_SUBSTITUTED failure; not retryable because each retry bills the substituted model.
  */
 export const MODEL_SUBSTITUTED_CODE = 'MODEL_SUBSTITUTED'
 
 /**
- * Whether the id the service ANSWERED with is the id the request asked for.
- *
- * Case-insensitive equality is the whole rule: this line already accepts a case
- * variant of an id as the same model (the catalog and the stored settings compare
- * ids the same way), and nothing else is normalized. A REQUESTED id is whatever
- * the catalog spells; an ANSWERED id is whatever the service spells; the two
- * differing only in letter case is not a substitution, and refusing to answer over
- * one would fail a turn that is being served the model it asked for.
- *
- * Everything else is a mismatch: a different id, a retired spelling, an id the
- * service does not route at all. That is the substitution this check exists for.
+ * Model ids match case-insensitively; any other difference is a substitution.
  */
 function sameModelId(requested: string, answered: string): boolean {
   return requested.trim().toLowerCase() === answered.trim().toLowerCase()
 }
 
 /**
- * The failure a substituted model gets, worded so the reader can act on it.
- *
- * Both ids are named because both are the facts: the catalogue-facing id the user
- * selected, and the one the service actually ran. Neither is a secret — they are
- * model names — and nothing else from the request (token, account, body) goes in.
- * The remedy is spelled out because the check cannot pick one for the user: the
- * substitution means this id no longer routes, so the selection has to change.
+ * Name both requested and answered ids, with the model change the user must make.
  */
 function modelSubstitutedFailure(requested: string, answered: string): LlmError {
   return new LlmError(
@@ -756,19 +525,11 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   // TypeScript as-is.
   private readonly store: MinimaxCodeCredentialStore
   /**
-   * The JSON file fallback for the model selection.
-   *
-   * Every sibling line has one, and it is not dead weight even where a settings
-   * service exists: it is what a later run on a harness that dropped the register
-   * seam reads back.
+   * File fallback for model settings when no register seam exists.
    */
   private readonly modelSettings: MinimaxCodeModelSettingsStore
   /**
-   * Registered model settings, when the harness still offers the register seam.
-   *
-   * Optional because the adapter is also constructed by tooling and tests that
-   * have no settings service; {@link settings} then reads the file directly, so
-   * both shapes answer the same three questions.
+   * Registered model settings when the harness offers that seam.
    */
   private readonly preferences: MinimaxCodePreferenceStore | undefined
   private readonly options: MinimaxCodeAdapterOptions
@@ -789,39 +550,20 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The current model selection.
-   *
-   * Synchronous on the register seam (the scope reads from memory) and a single
-   * file read otherwise. The loop over models that consults it runs on every
-   * model-picker query, so this is deliberately not memoized: a cached snapshot
-   * would keep serving a model the user disabled in the card until the process
-   * restarted, which is the complaint this whole settings surface exists to fix.
+   * Read live settings; not memoized so a disabled model disappears without a restart.
    */
   private settings(): Promise<MinimaxCodeModelSettings> {
     return this.preferences ? Promise.resolve(this.preferences.status()) : this.modelSettings.read()
   }
 
   /**
-   * The credential one request should present, and the pool account behind it.
-   *
-   * With a pool, the pool picks the account (rotation, cooldown, stickiness) and
-   * owns the refresh, so this must not read the single-credential file: that file
-   * mirrors one pooled account, and presenting it would silently pin every request
-   * to whichever account was mirrored last.
-   *
-   * Without a pool the previous behaviour is kept exactly, including the
-   * read-only-first refresh policy.
+   * The pool selects the account and owns refresh; without a pool read and renew the single credential.
    */
   private async acquireCredential(
     fetchFn: typeof fetch,
     signal: AbortSignal | undefined,
     /**
-     * Accounts this same request has already been refused by.
-     *
-     * The rotation loop passes the set it has accumulated so the pool cannot hand
-     * back an account this turn already failed on. It is ignored without a pool,
-     * where there is nothing to rotate between: the one stored credential is read
-     * and prepared exactly as before.
+     * Accounts already refused during this request, excluded from rotation.
      */
     excludeAccountIds?: ReadonlySet<string>,
   ): Promise<{ credentials: MinimaxCodeCredentials; accountId: string | undefined }> {
@@ -834,11 +576,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * Renew the credential the service just refused.
-   *
-   * With a pool, the account that failed is the one renewed, so the rotation lands
-   * on that account's own record instead of the single-credential file; without a
-   * pool the store's own forced refresh is what ran before the pool existed.
+   * Renew the account that actually failed; otherwise refresh the single credential.
    */
   private async renewCredential(
     accountId: string | undefined,
@@ -873,15 +611,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The hardcoded directory, narrowed to what the user enabled it to serve.
-   *
-   * Nothing is fetched: the listing route is unavailable on this endpoint, so a
-   * "live catalog" would be a request that can only ever fail.
-   *
-   * The line-wide switch is honoured before the selection is even resolved, so
-   * turning the card's switch off exposes no model at all — including the ones
-   * the user left ticked, which is what "off" has to mean if it is to mean
-   * anything.
+   * Shipped catalog filtered by the line switch and per-model selection; nothing is fetched.
    */
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const prov = provider || PROVIDER_ID
@@ -899,25 +629,13 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * One model's resolved metadata, read through the current selection.
-   *
-   * The effective context window is the override when one is saved, and the
-   * wire output cap is sized against that same number in requestStream. It is
-   * deliberately not exposed as a fixed defaultMaxTokens reservation here.
+   * Resolve one model using the live selection and effective context window.
    */
   async resolveModel(provider: string, modelId: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     if (signal?.aborted === true) throw new LlmError('MiniMax Code model resolution aborted', 'ABORTED')
     const settings = await this.settings()
     const entry = minimaxCodeModelDef(modelId)
-    // `default` is not a strength level: it is the absence of one, and
-    // ranking it above `max` made DSH's picker present it as the strongest
-    // thinking level. A model that offers no `defaultEffort` already says
-    // "the caller picked nothing", which is the same thing.
-    //
-    // Since the re-baseline it is not a level at all: the vocabulary has no
-    // such member (the upstream models.dev snapshot names none, and neither
-    // does the harness's own ladder), so the strength table below is the whole
-    // list of levels this line can put on the wire.
+    // `default` is not a strength level; it means no level, so it cannot rank above `max`.
     const efforts = orderReasoningEfforts(effortsForModel(modelId), ['low', 'medium', 'high', 'xhigh', 'max'])
     const contextWindow = contextWindowForModel(modelId, settings.contextWindowOverrides)
     const defaultEffort = entry === undefined
@@ -930,12 +648,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       inputModalities: modalitiesForModel(modelId),
       toolUpdate: 'in-history',
       context: { contextWindow },
-      // Do not materialize the wire ceiling as a fixed DSH output reservation:
-      // on M2.7 it leaves too little budget for compaction. requestStream applies
-      // the dynamic cap instead, while preserving explicit caller maxTokens - the
-      // one exception being a model whose thinking cannot be turned off, where a
-      // cap below the forced-thinking floor returns an empty answer and
-      // floorForcedThinkingTokens raises it (see the mapper).
+      // Let requestStream compute the dynamic cap; only floor forced-thinking requests that need it.
       ...(efforts.length === 0
         ? {}
         : {
@@ -955,14 +668,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * One request, with the line's default reasoning effort materialized.
-   *
-   * A caller that states an effort is passed through untouched: DSH materializes
-   * {@link resolveModel}'s default into the options for a picker-driven turn, so
-   * a value arriving here is a deliberate choice and must not be replaced. Only
-   * an unstated one is filled in, and only when the user actually configured a
-   * global level — the shipped default is "say nothing", because the model has
-   * its own and restating it in every body is a chance to disagree with it.
+   * Materialize only an explicitly configured default effort; a caller-supplied effort passes through.
    */
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const settings = await this.settings()
@@ -992,32 +698,11 @@ export class MinimaxCodeAdapter extends LlmAdapter {
     const fetchFn = this.options.fetchFn ?? fetch
     const settings = await this.settings()
     const entry = minimaxCodeModelDef(options.model)
-    // The same reader the card and resolveModel use, so an overridden window is
-    // the one the request is actually sized against. Reading the catalog here
-    // would make the override a display-only setting: the user would see a larger
-    // window on the card while every request kept being clamped to the old one.
+    // Use the same context-window reader as the card and resolveModel, so overrides affect requests.
     const contextWindow = contextWindowForModel(options.model, settings.contextWindowOverrides)
 
-    // DSH delivers pasted images as durable references because this route declares
-    // image input; the bytes are resolved once here and reused for the one request
-    // below. The oldest images are dropped first when the request would exceed the
-    // route's own image budget.
-    //
-    // The budget is passed in rather than inherited. The mechanism is Kimi's
-    // (measure, drop oldest-first, leave durable history alone) and that is
-    // shared on purpose, but Kimi's 1.5 MB NUMBER is sized for Kimi's 2 MB
-    // request limit; over here it replaced a single ordinary 10 MB MiniMax image
-    // with a placeholder and said nothing. See maxRequestImageBytes in ./types.ts.
-    // The byte budget is the only attachment ceiling this route applies. The
-    // catalog also carries a per-model attachment count, but a live probe
-    // against the subscription endpoint served 48 inline images on M3 without
-    // complaint, so that number describes the FILES API (which this line does not
-    // implement) rather than the inline path. Enforcing it here would drop
-    // images the service accepts for free. See maxAttachments in ./model-catalog.
-    // Video has its own, much larger budget and its own offload pass, run
-    // before the image one: a single clip dwarfs the whole image allowance, and
-    // dropping clips and images in the same pass would make which one survived
-    // depend on the order of two unrelated ceilings.
+    // The image budget is MiniMax own, not Kimi 1.5 MB: that number would drop ordinary 10 MB images.
+    // The catalog attachment count describes the Files API, not inline images. Video has its own larger budget and offload pass; run it first.
     const normalized = withStaticPrefixOrdering('minimax-code', normalizeGenerateOptions(options), this.options.promptCache)
     const imageBudget = maxRequestImageBytes()
     const sticky = promptCachePolicyOf('minimax-code', this.options.promptCache).stickyImages
@@ -1041,66 +726,23 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       resolveRequestVideos(requestOptions, this.options.videos, signal),
     ])
 
-    // The cap tracks the window so a long reasoning turn is not cut off by a fixed
-    // ceiling, and is reduced when the caller's prompt is large enough that prompt
-    // plus output would not fit. Passing the estimate is what makes the clamp do
-    // anything at all: without it the call is a no-op that always returns the
-    // requested cap, and the service rejects the request instead of it being clamped
-    // here.
-    // A caller may ask for a cap smaller than this line's forced thinking needs -
-    // the session-title call asks for one short line - which returns an empty text
-    // block and a max-tokens finish. Raise that cap before clamping so the caller
-    // gets an answer; a caller stating a larger cap is passed through untouched.
-    //
-    // Computed once, above the rotation: it is a function of the model, the
-    // request and the window only, so no account can change the answer and
-    // recomputing it per round would buy nothing.
+    // Clamp the output cap to the request window, but floor forced-thinking calls so they do not return empty text.
+    // Computed once because it depends only on model, request and window.
     const flooredMax = floorForcedThinkingTokens(options.model, requestOptions.maxTokens)
     const requestedMax = flooredMax ?? maxOutputTokensFor(options.model, contextWindow)
     const effectiveMax = clampOutputToContext(requestedMax, contextWindow, estimatedInputTokens(requestOptions))
 
-    // Account rotation, the same shape every sibling line already has
-    // (command-code:421/426, kimi-code:767): one round per account that gets to
-    // try this request.
-    //
-    // `tried` is what makes the loop terminate. The pool must not hand back an
-    // account that has already been refused during THIS request, or a rate-limited
-    // account would simply be selected again and the loop would spin on a verdict
-    // it already has. It is also what `hasAnotherAvailableAccount` is asked
-    // against at the bottom: "is there an account left that this turn has not
-    // already burned", not "is the pool non-empty".
+    // One rotation round per account; `tried` prevents reselecting an account this turn already refused.
     const tried = new Set<string>()
-    //
-    // The pool account the answer came from, and the credential and auth owner
-    // that go with it. Hoisted ABOVE the loop because everything after the rotation
-    // has to name the account that produced the answer, not merely that some
-    // account did: `authOwner` is carried into the stream state, and the refusal
-    // below redacts that account's own token.
+    // Hoist the serving account and auth owner so later refusals and stream state name the right account.
     let credentials: MinimaxCodeCredentials
     let authOwner: string
-    // The pool account this request is being served by, when there is a pool. It
-    // is what makes the 401 recovery below renew the account that actually failed
-    // rather than whatever the single-credential file happens to hold. Absent means
-    // the single-credential line, which has no account to cool and must behave
-    // exactly as it did before any pool existed.
+    // The pool account serving this request, absent for the single-credential path.
     let accountId: string | undefined
     let response: Response
     /**
-     * The model id this request actually PUT ON THE WIRE — the comparison basis for
-     * the served-model check further down.
-     *
-     * Read back out of the serialized body rather than taken from `options.model`
-     * directly: `buildMinimaxRequest` writes `model: options.model` today, so the two
-     * agree, but the thing that must be compared is by definition what left the
-     * socket. The catalogue's renames (model-catalog.ts:269-282) never touch it —
-     * "The WIRE still carries whatever id the caller asked for ... Only the LOOKUP is
-     * renamed" — so a retired spelling is compared AS the retired spelling, which is
-     * exactly the id the service substitutes a different model for.
-     *
-     * Hoisted here because the body is built (and rebuilt, by the 401 recovery)
-     * inside the rotation loop while the stream is read after it. A body carrying no
-     * model string leaves it undefined and turns the check off for the round — the
-     * same "nothing to verify" outcome as a header with no model in it.
+     * The model id actually written to the wire, read back from the serialized body.
+     * It is the comparison basis for the served-model check and turns that check off when absent.
      */
     let wireModel: string | undefined
     //
@@ -1111,11 +753,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
 
     while (true) {
       try {
-        // Every round asks for a DIFFERENT account: the accounts this request has
-        // already tried are handed to the pool as the exclusion set, so the
-        // selection cannot return one this turn has already been refused by.
-        // Without a pool this is the one stored credential, read and renewed
-        // exactly as it always was.
+        // Ask for a different account each round by excluding the ones this request already tried.
         const selection = await this.acquireCredential(fetchFn, signal, pool === undefined ? undefined : tried)
         credentials = selection.credentials
         accountId = selection.accountId
@@ -1134,18 +772,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
 
       authOwner = computeMinimaxAuthOwner(credentials, accountId)
 
-      // Media that cannot be encoded inline is uploaded and referenced instead.
-      // Runs after the account is selected, because a file id minted by one pooled
-      // account is not assumed readable by another.
-      //
-      // Repeated per round for exactly that reason. uploadOversizedMedia hands
-      // THIS account's access token and account key to the Files API
-      // (see the upload call inside it), so a round replayed against a second
-      // account must re-derive the uploads with that second account's own
-      // credential: a body still pointing at the first account's file ids would
-      // ask the new account to read files it cannot see. It is a pure function of
-      // a requestOptions it does not mutate, so re-running it per round costs
-      // nothing beyond the transfer itself.
+      // Uploads are repeated per account because file ids are account-scoped.
       const withUploads = await uploadOversizedMedia(
         requestOptions,
         images,
@@ -1157,13 +784,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       )
 
       /**
-       * Build one body, and record the model id it carries as this round's
-       * comparison basis.
-       *
-       * The two are set together because they cannot disagree: `wireModel` is read
-       * back out of the body that is about to be sent, so the id the answered-model
-       * check compares against is by construction the id on the wire — not the
-       * catalogue name, not a renamed lookup.
+       * Build the body and record the model id it carries as this round comparison basis.
        */
       const buildBodyForOwner = (owner: string): string => {
         const built = buildMinimaxRequest(
@@ -1184,46 +805,8 @@ export class MinimaxCodeAdapter extends LlmAdapter {
 
       let body = buildBodyForOwner(authOwner)
 
-      // The 401 recovery. Deliberately its own loop, and deliberately NOT the
-      // rotation above — the two answer different questions and must never share a
-      // counter.
-      //
-      // This one asks "is the credential I just presented stale?", and the answer is
-      // fixed for THIS account: renewing it and replaying the same body is the
-      // whole remedy. Rotation asks "is there a different account left?", and the
-      // answer is about the pool. Sharing a counter would make a 401 that survives
-      // its own renewal silently turn into a new account on the next pass, so an
-      // account whose refresh is genuinely broken would walk the pool instead of
-      // reporting why it cannot sign in — and, worse, a rotation would consume the
-      // single retry budget a stale token is entitled to.
-      //
-      // At most one recovery attempt, per account. A 401 has two possible causes
-      // that the status alone cannot separate: the stored token is stale in a way the
-      // local clock did not see (a token revoked in the MiniMax Code app, a clock
-      // skew, a rotation the app performed), or the credential genuinely needs a new
-      // sign-in. So the first 401 forces exactly one refresh and retries the same
-      // body once — the `force` option exists for this and is otherwise never used
-      // on this line. If the retry is also rejected, the failure is final and
-      // reported to the user.
-      //
-      // `attempt` is scoped to this round, so a round that follows a rotation gets
-      // its own single recovery for the account it is now serving.
-      //
-      // The refused response's body, captured rather than discarded. Two places in
-      // this round need this exact text and a Response body is a one-shot stream:
-      // the gate below must know whether a 403 names a spent window (only the body
-      // says), and the non-ok branch below classifies the very same text into the
-      // verdict the user is shown. Read twice, the second read comes back EMPTY —
-      // and an empty body is not a shorter verdict, it is a DIFFERENT one, because
-      // the classifier then falls through to its empty-body defaults. So the text is
-      // taken once, kept here, and handed down.
-      // The session identity the managed agent expects on a request that
-      // belongs to a session.
-      //
-      // The harness does not spell these on the request options, so they are read
-      // off the options as untyped extras and taken only when they are real
-      // strings: a request with no session carries none of the three headers,
-      // rather than an empty session id the service would file under.
+      // 401 recovery is separate from account rotation: per account, at most one forced refresh and replay,
+      // never consuming a rotation attempt. The refused body is cached because a Response body can be read only once.
       const rawSessionId = (options as { sessionId?: unknown }).sessionId
       const rawAgentId = (options as { agentId?: unknown }).agentId
       const requestContext = {
@@ -1270,37 +853,11 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         if (response.ok) break
         if (attempt > 0 || (response.status !== 401 && response.status !== 403)) break
 
-        // Drain the refused response so the connection is reusable, then renew.
-        // The account is NOT changed here: renewCredential renews precisely the one
-        // that was refused, which is what keeps this a same-account recovery.
-        //
-        // The drained text is kept instead of thrown away: it is the same body the
-        // non-ok branch below has to classify, and a body that has already been read
-        // cannot be read again (see `refusedBody` above).
+        // Drain the refused response, then renew the same account; keep the body for classification.
         refusedBody = await response.text().catch(() => '')
 
-        // A 403 whose OWN body names a spent window is not a stale token, and the one
-        // remedy this loop has — renew and replay the same body — cannot touch a
-        // window that stays spent until it resets. Renewing it spent real things:
-        //
-        //  · a native account's renewal writes the new pair straight back into the
-        //    desktop app's own auth.json (account-pool.ts:456-468), so a quota verdict
-        //    was overwriting the user's own sign-in for nothing;
-        //  · every such 403 bought a full token round trip before the rotation below
-        //    could take over, once per account, on every turn that meets a window.
-        //
-        // So the verdict is read HERE, before the renewal it does not deserve, and the
-        // response falls through to the branch below — where the cooldown and the
-        // rotation already exist — rather than being reimplemented here.
-        //
-        // Gated on the pool deliberately. Without one there is no second account to
-        // reach, and the single-credential line keeps the posture it has always had:
-        // one forced renewal on ANY 401 or 403, one replay, one classified throw, and
-        // the stored credential left exactly where the line itself put it.
-        //
-        // The 403 lives inside isSpentWindow403 and that is the reason no 401 can be
-        // diverted here however its body reads — on this route a 401 IS the
-        // credential, full stop.
+        // A 403 whose body names a spent window must skip renewal and fall through to cooldown and rotation.
+        // Renewing would overwrite the desktop app auth.json for nothing and cannot refill the window.
         if (pool !== undefined && accountId !== undefined && isSpentWindow403(response.status, refusedBody)) break
 
         const refused = credentials.accessToken
@@ -1323,39 +880,16 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         }
       }
 
-      // The account served this turn. Everything from here on — the body this
-      // response carried, the auth owner in the stream state, the token named in
-      // the refusal below — belongs to it, so the rotation stops here rather than
-      // re-issuing the request against somebody else.
+      // This account served the turn; stop rotating so the response and refusal name the same account.
       if (response.ok) break
 
-      // `refusedBody` is this response's own body when the gate above read it to
-      // classify a 403, and undefined otherwise — in which case this is that body's
-      // first and only read. Either way the verdict below is read off the REAL body;
-      // it can never see an already-drained ''.
+      // Use the body already cached for classification, or read it for the first and only time.
       const detail = (refusedBody ?? await response.text().catch(() => '')).slice(0, 2_000)
       const failure = classifyMinimaxFailure(response.status, detail)
       const after = response.status === 429 ? retryAfterMs(response.headers) : undefined
-      // The pool reaction every sibling line already gives this response. Without
-      // it the line never cooled anything and never rotated, so once one account's
-      // Token Plan ran out EVERY later request kept being served by that same
-      // account — the pool existed, selected it each time, and had no way to learn
-      // it had been refused.
-      //
-      // A 429 always names an account here, and a 403 does whenever its body said
-      // the window is spent; a 400 or a 5xx is about the request (or about every
-      // account behind this plan at once), and cooling on those would empty the
-      // pool over one bad turn.
+      // Cool and rotate only account-scoped failures; a request error or 5xx must not empty the pool.
       if (pool !== undefined && accountId !== undefined) {
-        // Whether this verdict is a SPENT WINDOW, as against every other verdict
-        // that is also this account's own.
-        //
-        // accountScoped cannot answer that by itself: the 401/403 credential branch
-        // sets it too (see classifyMinimaxFailure), and cooling or rotating on THAT
-        // is how one unusable token walks the whole pool. What separates the two is
-        // the code the classifier chose - a spent window is PROVIDER_ERROR, a refused
-        // credential is INVALID_CREDENTIAL - the same distinction the sibling line
-        // draws from the same field (kimi-code/adapter.ts:848-862).
+        // A spent window is account-scoped PROVIDER_ERROR; a refused credential is INVALID_CREDENTIAL.
         const spentWindow = failure.accountScoped && failure.code !== 'INVALID_CREDENTIAL'
         // The status is the OUTER test, so no 401 can reach this branch however its
         // body reads: on this route a 401 means the credential, full stop.
@@ -1368,24 +902,11 @@ export class MinimaxCodeAdapter extends LlmAdapter {
             failure.accountScoped ? quotaCooldownMs(detail) : after ?? POOL_COOLDOWN_MS,
             PROVIDER_NAME + (response.status === 429 ? ' 429' : ' 403'),
           ).catch(() => undefined)
-          // The refusal ends THIS account's part of the turn, not the turn: another
-          // account can still serve the very same request, and the loop above rebuilds
-          // everything that is per-account (credential, uploads, body) for it. This
-          // is the step that makes a pooled line behave like its seven siblings —
-          // before it, a spent window ended the request outright and the user was
-          // shown the first account's refusal even though the pool had an account
-          // left that could answer. When no other account is available the verdict
-          // falls through unchanged, so the last refusal is still what the user is
-          // shown.
+          // Try the same request on another account; otherwise fall through with the last refusal.
           if (await pool.hasAnotherAvailableAccount(tried)) continue
         }
       }
-      // The rejected credential is named only in redacted form, and only when one
-      // was rejected: the refresh path has already been asked to renew it (see
-      // above), so this is the service's final verdict rather than a stale token
-      // being re-presented. Keyed off the classification rather than the status, so
-      // the 403 that names a spent window does not go on to blame the token it was
-      // just refused for.
+      // Name a rejected credential only in redacted form, and only for INVALID_CREDENTIAL.
       const hint = failure.code === 'INVALID_CREDENTIAL'
         ? ' (credential ' + redactToken(credentials.accessToken) + ')'
         : ''
@@ -1412,39 +933,16 @@ export class MinimaxCodeAdapter extends LlmAdapter {
     })
     let buffer = ''
     /**
-     * Set the moment ANY chunk reaches the caller, and never cleared.
-     *
-     * Deliberately broader than "a content delta or a tool block": a retry would
-     * duplicate a block-start the caller has already seen just as surely, so the
-     * conservative reading is the one that cannot be wrong. It is what keeps the
-     * in-band reclassification below pre-output only.
+     * Set once any chunk reaches the caller; a retry must not duplicate anything already emitted.
      */
     let outputStarted = false
     /**
-     * Whether the served-model check has already been decided for this stream.
-     *
-     * One decision per stream, made on the round `message_start` arrives: the field
-     * cannot change afterwards, and re-deciding on every later frame would re-run two
-     * string comparisons per SSE line for an answer that is already known.
+     * One served-model decision per stream, made when `message_start` carries the field.
      */
     let answeredVerified = false
     /**
-     * Compare the model the service ANSWERED with against the one this request put on
-     * the wire, and refuse the turn when they differ.
-     *
-     * Measured fact this exists for (docs/minimax-code-probe-capabilities.md): the
-     * /messages endpoint answers 200 with a normal stream for a model id it cannot
-     * route, substituting a default model — `modelless-probe-id-zzz` and the empty
-     * string both came back as MiniMax-M3, and an unlisted but real id came back as
-     * itself. There is no "unknown model" error payload to react to, so this header is
-     * the ONLY evidence that the id the user selected is not the id that ran, which on
-     * this line is a wallet problem (M3 at max effort costs about 3x the thinking and
-     * 4x the latency of the cheaper tiers).
-     *
-     * Two "no verdict" cases, both deliberate: a stream whose header carries no model
-     * (undefined) and a request whose body carried none (also undefined). Neither is
-     * evidence of substitution, and failing a turn over an unverifiable one would turn
-     * a protocol variation into an outage.
+     * The service silently substitutes a model for an unroutable id; the stream header is the only evidence.
+     * Refusing before output prevents billing the wrong model. Missing ids on either side mean no verdict.
      */
     const verifyAnsweredModel = (): void => {
       if (answeredVerified) return
@@ -1469,18 +967,11 @@ export class MinimaxCodeAdapter extends LlmAdapter {
           const lines = buffer.split('\n')
           buffer = lines.pop() ?? ''
           for (const line of lines) {
-            // One pulse per complete frame; `lines` holds only frames already closed
-            // by a newline, and a pure comment frame (": ping", ": keep-alive") is
-            // exactly the case the display-layer timer used to misread as silence.
+            // Each complete frame, including a comment-only keep-alive, is liveness
+            // evidence; parser output is not a reliable liveness signal.
             activity?.pulse()
             const chunks = processMinimaxStreamLine(line, state)
-            // Checked BEFORE any chunk is yielded, and that ordering is the whole
-            // guarantee: `message_start` is the first event of the stream, so on the
-            // round where it arrives this loop has produced no content chunk yet, and
-            // the throw below therefore lands before the first `block-start` — which
-            // in turn precedes every text, reasoning and tool-call delta. Nothing
-            // reaches the caller, so nothing has to be taken back and no retry can
-            // duplicate output.
+            // Run before yielding `message_start`, so refusal happens before any block reaches the caller.
             verifyAnsweredModel()
             for (const chunk of chunks) {
               outputStarted = true
@@ -1514,30 +1005,10 @@ export class MinimaxCodeAdapter extends LlmAdapter {
           yield chunk
         }
       } catch (error) {
-        // A verdict the mapper already typed (a truncated stream, an in-band error
-        // event) is passed through - except an in-band error event that arrived
-        // before anything reached the caller, which is classified through this
-        // line's OWN failure classifier so every rule the HTTP path owns still
-        // owns it. After the first chunk the mapper's verdict stands: a retry
-        // would repeat output the user has already seen.
-        // PROVIDER_ERROR alone is eligible: a CONTEXT OVERFLOW the mapper typed
-        // here is the harness's compaction signal, and rewriting it into a
-        // retryable SERVER would discard that recovery while the request keeps
-        // failing identically. The code the mapper chose decides this, not the
-        // type the wire happened to carry.
+        // Reclassify an in-band error only before output; after that the mapper verdict stands to avoid duplicate output.
         if (error instanceof LlmError && !outputStarted && error.code === 'PROVIDER_ERROR' && state.streamError !== undefined) {
           const reclassified = reclassifyInBandError(error, state.streamError, classifyMinimaxFailure)
-          // Reclassification and the pool reaction are separate because they answer
-          // different questions about the same classification: the code decides
-          // whether the harness retries, accountScoped decides whether a retry is
-          // worth taking anywhere else. The mapper can supply only the first, which
-          // is why the wire object is recorded there and read here.
-          //
-          // The body is the one a non-2xx response would have carried, so a limit
-          // cannot mean one thing as a status and another as an event. The request
-          // itself is NOT re-issued — its body is open and part-read — so cooling
-          // the account is the whole of what can be done here, and it is what makes
-          // the harness retry land on an account that can answer.
+          // Record the in-band error as account-scoped so cooling happens, without re-issuing the half-read request.
           if (pool !== undefined && accountId !== undefined) {
             const inBandBody = JSON.stringify({ error: state.streamError })
             const status = inBandAnthropicStatus(state.streamError)

@@ -20,7 +20,7 @@ function deferred() {
 }
 const end = new TextEncoder().encode('data: ' + JSON.stringify({ type: 'response.completed', response: {} }) + '\n\n')
 const options = { provider: 'codex-chatgpt', model: 'gpt-6-sol', sessionId: 'same-session', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] } as unknown as GenerateOptions
-async function drain(client: ResponsesClient, signal?: AbortSignal) { for await (const _ of client.stream({ ...options, signal })) { /* consume body */ } }
+async function drain(client: ResponsesClient, signal?: AbortSignal) { for await (const _ of client.stream({ ...options, signal })) {   } }
 
 async function setup(fetchFn: typeof fetch) {
   const pool = new CodexAccountPool({ store: new MemoryTokenStore(), backend: new MemoryBackend(parseCodexPoolData) as never })

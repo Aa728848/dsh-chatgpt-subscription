@@ -1,18 +1,7 @@
 /**
- * Static facts and catalog shaping for the Antigravity (ACP) line.
- *
- * Everything here answers one question: what may this line claim about a model
- * without guessing? ACP publishes model ids and thinking levels at *runtime*,
- * per session, from the account that is signed in. So the only durable facts in
- * this file are the provider identity, the level vocabulary, and the rules for
- * collapsing the server's tier-suffixed ids back into one selectable model.
- *
- * The previous Antigravity line hard-coded a model table because Cloud Code
- * Assist published none to a third-party client. ACP does publish one, and a
- * hard-coded table beside it would be a second source of truth for the same
- * upstream fact - exactly the failure mode this line exists to avoid.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/types
+ * Static identity and catalog-shaping rules for Antigravity (ACP). ACP publishes model ids,
+ * thinking levels, and capacities per signed-in account at runtime; this file never claims a
+ * model exists and only collapses tier-suffixed ids into selectable models.
  */
 
 import type { LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
@@ -34,13 +23,10 @@ export const BINARY_CACHE_DIR = 'antigravity-acp'
 export const BINARY_ENV_VAR = 'DSH_ANTIGRAVITY_ACP_BIN'
 
 /**
- * Thinking-level vocabulary, least to greatest.
- *
- * ACP does not name a level set in the protocol: the server publishes one in the
- * `thought_level` config option and encodes a model's own ladder in its
- * `availableModels` suffixes. This order only decides presentation order and
- * the "is this level string one we understand" test; it never invents a level a
- * model does not publish.
+ * Thinking-level vocabulary, least to greatest. ACP does not name a level set in the protocol: the
+ * server publishes one in the `thought_level` config option and encodes a model's own ladder in its
+ * `availableModels` suffixes. This order only decides presentation order and the "is this level string
+ * one we understand" test; it never invents a level a model does not publish.
  */
 export const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
@@ -53,18 +39,8 @@ export function isEffort(value: string): value is AntigravityAcpEffort {
 }
 
 /**
- * Which sign-in method to hand the agent when it asks for one.
- *
- * The server publishes whatever method list the installed CLI supports, and the
- * order below is the line's preference: the personal OAuth flow first, then the
- * terminal flow, then a business account, then the API-key forms. This lives
- * here - not beside one call site - because two call sites ask the same question:
- * a main-model session (`adapter.openSession`) and the catalogue read
- * (`catalog.readCatalogFrom`). They used to disagree, one of them hard-coding
- * `oauth-personal` and getting a method the server never offered.
- *
- * @param authMethods - The ids the server announced in `initialize`.
- * @returns The method id to request.
+ * Preferred sign-in method order. Model sessions and catalogue reads share it so both offer
+ * the server's methods in the same order; the server's first method remains the fallback.
  */
 export function preferAuthMethod(authMethods: readonly string[]): string {
   for (const candidate of ['oauth-personal', 'terminal-login', 'oauth-business', 'gemini-api-key', 'agent-platform']) {
@@ -88,30 +64,8 @@ export interface AcpModelOption {
 }
 
 /**
- * Collapse the server's tier-suffixed model ids into one selectable model each.
- *
- * The server publishes two different lists that describe the same catalog:
- *
- * - `configOptions[model].options` - the values `session/set_config_option`
- *   accepts. These are the base ids (`gemini-4-carbon`).
- * - `availableModels` - the tier ids the model picker itself shows
- *   (`gemini-4-carbon-low`).
- *
- * A model's own ladder is the set of tier suffixes published for it. A model
- * with no suffixes (its id already carries the tier, such as
- * `gpt-oss-120b-medium`) publishes no ladder, and this function says so with an
- * empty list rather than borrowing a global one: `reasoning` is then simply not
- * offered for it.
- *
- * The `thought_level` option is deliberately NOT consulted here. That option
- * describes the levels of whichever model the session currently has selected -
- * Argon publishes low/medium/high - so intersecting every model's ladder with
- * it silently dropped the fourth level a newer model publishes for itself
- * (`gemini-4-hydrogen-xhigh` never reached the picker).
- *
- * @param options - The `model` option values, in server order.
- * @param availableModels - The tier ids, in server order.
- * @returns One entry per selectable model, with its ladder least to greatest.
+ * Collapse tier-suffixed ids into one selectable model. Config options provide the base ids;
+ * available-model suffixes provide each base model's published thinking levels.
  */
 export function collapseModels(
   options: readonly AcpModelOption[],
@@ -150,17 +104,9 @@ export function collapseModels(
 }
 
 /**
- * Context window this line declares for a model id the catalogue did not price.
- *
- * The values are the upstream Antigravity catalogue's own numbers, transcribed
- * from the retired `antigravity` line's catalogue (the same upstream, one
- * transport earlier): the Gemini 4 family and the Gemini 3.x flash models take
- * 1,048,576, `gpt-oss-120b` takes 131,072, the Claude models take 250,000, and
- * the Gemini 3.1 flash image model takes 65,536.
- *
- * This is NOT a second model list: it never decides which models exist, only
- * how large a context the harness is told to expect. A window the server
- * publishes always wins (see {@link toResolvedModelInfo}).
+ * Fallback context windows for catalogue entries without a server-published capacity. These
+ * values describe expected capacity only; they never decide which models exist, and a live
+ * server value always wins.
  */
 const SHIPPED_CONTEXT_WINDOWS: ReadonlyArray<readonly [string, number]> = [
   ['gemini-3.1-flash-image', 65_536],
@@ -182,9 +128,6 @@ export const FALLBACK_CONTEXT_WINDOW = 131_072
 
 /**
  * Context window this line declares for one model id.
- *
- * @param modelId - Model id as the server published it.
- * @returns The shipped window for that family, else {@link FALLBACK_CONTEXT_WINDOW}.
  */
 export function defaultContextWindow(modelId: string): number {
   for (const [prefix, contextWindow] of SHIPPED_CONTEXT_WINDOWS) {
@@ -195,29 +138,17 @@ export function defaultContextWindow(modelId: string): number {
 
 /**
  * Project one collapsed model into harness model metadata.
- *
- * @param provider - Registered provider route.
- * @param model - One collapsed model.
- * @returns Harness-facing model info.
  */
 export function toModelInfo(provider: string, model: AntigravityAcpModelDto): LlmModelInfo {
   return { provider, id: model.id, name: model.name, inputModalities: ['text', 'image'] }
 }
 
 /**
- * Project one collapsed model into exact-route metadata, including its ladder.
- *
- * A window is ALWAYS declared, because DSH treats an absent one as a broken
- * route rather than as "unknown": `dsh-compaction-basic` throws
- * `TargetPressureConfigError` on every model switch into the line, which the
- * harness surfaces as `MODEL_SWITCH_COMPACTION_FAILED` before the first token.
- * The order is: the window a live `usage_update` reported for this model, then
- * one the catalogue row carries, then the shipped family table.
- *
- * @param provider - Registered provider route.
- * @param model - One collapsed model.
- * @param observedContextWindow - Window the server reported for this model in a live turn, when it did.
- * @returns Harness-facing resolved model info, with `reasoning` only when a ladder was published.
+ * Project one collapsed model into exact-route metadata, including its ladder. A window is ALWAYS declared, because
+ * DSH treats an absent one as a broken route rather than as "unknown": `dsh-compaction-basic` throws
+ * `TargetPressureConfigError` on every model switch into the line, which the harness surfaces as
+ * `MODEL_SWITCH_COMPACTION_FAILED` before the first token. The order is: the window a live `usage_update` reported
+ * for this model, then one the catalogue row carries, then the shipped family table.
  */
 export function toResolvedModelInfo(
   provider: string,
@@ -241,15 +172,9 @@ export function toResolvedModelInfo(
 }
 
 /**
- * Pick the model entry a caller's model id names.
- *
- * An id the catalog does not list is still resolvable - the harness accepts
- * unlisted ids on purpose - so this returns a minimal entry for it instead of
+ * Pick the model entry a caller's model id names. An id the catalog does not list is still resolvable
+ * - the harness accepts unlisted ids on purpose - so this returns a minimal entry for it instead of
  * failing the call. What it does NOT do is guess a ladder for that id.
- *
- * @param models - Collapsed catalog.
- * @param modelId - Id the caller asked for.
- * @returns The catalog entry, or a bare one for an unlisted id.
  */
 export function findModel(models: readonly AntigravityAcpModelDto[], modelId: string): AntigravityAcpModelDto {
   return models.find((model) => model.id === modelId) ?? { id: modelId, name: modelId, efforts: [] }

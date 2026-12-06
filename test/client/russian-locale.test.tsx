@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
-/**
- * The Russian language pack.
- *
- * Two things must hold for it to be safe to ship: every dictionary covers the
- * exact key set of its Chinese/English sibling (otherwise a Russian user meets
- * a raw key name or an untranslated sentence), and installing it registers the
- * language and one dictionary per namespace, in the order the locale service
- * expects (definition first, dictionaries second — though the runtime accepts
- * either order, the definition is what makes the language selectable).
- */
+/** Russian pack: every dictionary covers its sibling's exact key set, and installing it registers the language plus one dictionary per namespace. */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,7 +81,6 @@ import { dictionary as arkRu } from '../../src/client/locales-ru/volcengine-ark.
 import { dictionaries as codeartsDicts, NS_CODEARTS } from '../../src/client/providers/codearts/locales.ts'
 import { dictionary as codeartsRu } from '../../src/client/locales-ru/codearts.ts'
 
-/** Every namespace this pack covers, with all three dictionaries beside each other. */
 const NAMESPACES = [
   { ns: NS, zh: hubDicts.zh as Record<string, string>, en: hubDicts.en as Record<string, string>, ru: hubRu },
   { ns: NS_CLAUDE, zh: claudeDicts.zh as Record<string, string>, en: claudeDicts.en as Record<string, string>, ru: claudeRu },
@@ -104,11 +94,8 @@ const NAMESPACES = [
   { ns: NS_QODER, zh: qoderDicts.zh as Record<string, string>, en: qoderDicts.en as Record<string, string>, ru: qoderRu },
   { ns: NS_OPENDESIGN, zh: openDesignDicts.zh as Record<string, string>, en: openDesignDicts.en as Record<string, string>, ru: openDesignRu },
   { ns: NS_PROGRESS_UPDATES, zh: progressUpdatesDicts.zh as Record<string, string>, en: progressUpdatesDicts.en as Record<string, string>, ru: progressUpdatesRu },
-  // Appended to the end of the list, matching the registration order in
-  // 'locales-ru/index.ts': an insert would shift every line after it.
   { ns: NS_WORKBUDDY, zh: workbuddyDicts.zh as Record<string, string>, en: workbuddyDicts.en as Record<string, string>, ru: workbuddyRu },
   { ns: NS_DISPATCH_LEDGER, zh: dispatchLedgerDicts.zh as Record<string, string>, en: dispatchLedgerDicts.en as Record<string, string>, ru: dispatchLedgerRu },
-  // Antigravity（ACP）：同样追加在末尾，既有命名空间的顺序一律不动。
   { ns: NS_ANTIGRAVITY_ACP, zh: antigravityAcpDicts.zh as Record<string, string>, en: antigravityAcpDicts.en as Record<string, string>, ru: antigravityAcpRu },
   { ns: NS_QIANWEN, zh: qianwenDicts.zh as Record<string, string>, en: qianwenDicts.en as Record<string, string>, ru: qianwenRu },
   { ns: NS_RELAYONE, zh: relayOneDicts.zh as Record<string, string>, en: relayOneDicts.en as Record<string, string>, ru: relayOneRu },
@@ -133,7 +120,6 @@ const NAMESPACES = [
   { ns: NS_CODEARTS, zh: codeartsDicts.zh as Record<string, string>, en: codeartsDicts.en as Record<string, string>, ru: codeartsRu },
 ]
 
-/** `{name}` placeholders in a template, in the order they appear. */
 function placeholders(template: string): string[] {
   return [...template.matchAll(/\{[a-zA-Z0-9_]+\}/g)].map((match) => match[0]).sort()
 }
@@ -147,8 +133,7 @@ describe('Russian language pack', () => {
   })
 
   it.each(NAMESPACES)('$ns keeps every {placeholder} intact', ({ en, ru }) => {
-    // A dropped placeholder does not fail any type: the sentence renders with
-    // the raw "{count}" gone and reads as a bald claim.
+    // A dropped placeholder does not fail any type; the sentence renders with the placeholder gone.
     for (const [key, template] of Object.entries(ru)) {
       expect(placeholders(template), `${key}`).toEqual(placeholders(en[key] ?? ''))
     }
@@ -157,13 +142,11 @@ describe('Russian language pack', () => {
   it.each(NAMESPACES)('$ns is actually Russian, not a copy of the fallback', ({ zh, en, ru }) => {
     for (const [key, template] of Object.entries(ru)) {
       expect(CJK.test(template), `${key} still contains Chinese`).toBe(false)
-      // A few keys are deliberately empty in the shipped dictionaries (a unit
-      // suffix the template already carries); those may stay empty here too.
+      // Some shipped keys are deliberately empty (a unit suffix already in the template).
       if ((en[key] ?? '') === '') continue
       expect(template.trim(), `${key} is empty`).not.toBe('')
     }
-    // Brand-only keys legitimately equal their English value; a whole namespace
-    // copying English would mean nobody translated it.
+    // Brand-only keys may equal English; a whole namespace copying English means nobody translated it.
     const untouched = Object.entries(ru).filter(([key, template]) => template === en[key]).length
     expect(untouched).toBeLessThan(Object.keys(zh).length)
   })
@@ -194,7 +177,6 @@ describe('Russian language pack', () => {
     expect(languages).toEqual([{ id: RU_LOCALE, label: 'Русский', fallback: 'en' }])
     expect(dictionaries.map(([ns]) => ns).sort()).toEqual(NAMESPACES.map(({ ns }) => ns).sort())
     expect(dictionaries.every(([, locale]) => locale === RU_LOCALE)).toBe(true)
-    // One language registration + one per namespace, each owning its disposer.
     expect(disposers).toHaveLength(NAMESPACES.length + 1)
   })
 
@@ -219,7 +201,7 @@ describe('Russian language pack', () => {
     }
 
     expect(() => installRussianLocale(ctx as never)).not.toThrow()
-    // Even though NS threw, the remaining namespaces should still be registered
+    // Even if one namespace throws, the remaining namespaces must still register.
     expect(dictionaries).toHaveLength(NAMESPACES.length - 1)
     expect(dictionaries).not.toContain(NS)
   })
@@ -279,8 +261,7 @@ describe('a card rendered in Russian', () => {
       locales: [{ id: 'en', label: 'English' }, { id: RU_LOCALE, label: 'Русский', fallback: 'en' }],
       revision,
     }
-    // The runtime's own lookup walks ru → en; the stub does the same over the
-    // two dictionaries, which is the behaviour the card depends on.
+    // The runtime's lookup walks ru → en; the stub mirrors that, which is what the card depends on.
     installLineLocale({
       register: () => () => undefined,
       bind: (ns: string) => (key: string) => {

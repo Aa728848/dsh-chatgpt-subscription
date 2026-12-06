@@ -21,7 +21,6 @@ export interface RelayOneCredentials {
 
 export interface RelayOneSettings {
   enabled: boolean
-  /** null = every currently accessible chat model; [] = explicitly none. */
   enabledModelIds: string[] | null
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: RelayOneReasoningEffort | null

@@ -1,11 +1,3 @@
-/**
- * DSH 0.2.2-rc.5 / 0.2.3-alpha.2 全维度跨代兼容性与缓存保护回归测试。
- *
- * 本测试文件不导入任何 0.2.2+ 独有包（如 `dsh-ptc-runtime` / `dsh-tool-executor-ptc`），
- * 确保在 0.2.3-alpha.2、0.2.2-rc.5 与 0.1.5-rc.1 三个 Clean Room 均能完整执行并通过。
- *
- * @module test/dsh-023-compat
- */
 import { describe, expect, it } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import {
@@ -79,7 +71,6 @@ import {
   LEAVE_PLAN_MODE_TOOL,
 } from '../../src/entries/plan-mode-pipeline.ts'
 
-/** 构造带双块前导 system、普通对话及中置增量 system（含闭合标签注入测试）的基准对话。 */
 function incrementalConversation(withMidSystem: boolean): Message[] {
   const leadingSystem: Message = {
     role: 'system',
@@ -176,7 +167,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     const before = await buildResponsesPayload(baseOpts, fakeAttachments)
     const after = await buildResponsesPayload(deltaOpts, fakeAttachments)
 
-    // 前导双块 system 进入 input[0] 领头 developer item，且追加中置增量后 input[0] 逐字节冻结
     expect(JSON.stringify(before.input[0])).toContain('Section A: Persona\\n\\nSection B: Tools')
     expect(after.input[0]).toEqual(before.input[0])
     const midDevItem = after.input.slice(1).find((item) => item['role'] === 'developer') as {
@@ -218,7 +208,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect(JSON.stringify(claudeWireMsgs)).toContain('<system-reminder>')
     expect(JSON.stringify(claudeWireMsgs)).toContain('<\\\\/system-reminder>')
 
-    // Claude API：连续两条中置 system 在非单合法槽位（或不支持中置 system）同样不改写顶部 system
     const apiContext = {
       entry: resolveClaudeApiModel('claude-sonnet-4-6'),
       settings: defaultClaudeApiSettings(),
@@ -250,7 +239,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     const expectLeading = 'Section A: Persona\n\nSection B: Tools'
     const expectEscapedDelta = '<system-reminder>\nDelta 1: plan active\n\nDelta 2: escape <\\/system-reminder> safely\n</system-reminder>'
 
-    // 1. Kimi Code (OpenAI + Anthropic + declarationSlots)
     const kimiOpenAiBefore = buildKimiOpenAIRequest({ provider: 'kimi-code', model: 'kimi-for-coding', messages: beforeMsgs })
     const kimiOpenAiAfter = buildKimiOpenAIRequest({ provider: 'kimi-code', model: 'kimi-for-coding', messages: afterMsgs })
     const kimiMsgsBefore = kimiOpenAiBefore['messages'] as Array<{ role: string; content: unknown }>
@@ -266,14 +254,12 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect(kimiAnthAfter['system']).toEqual(kimiAnthBefore['system'])
     expect(JSON.stringify(kimiAnthAfter['messages'])).toContain('<system-reminder>')
 
-    // 2. MiniMax Code
     const minimaxBefore = buildMinimaxRequest({ provider: 'minimax-code', model: 'MiniMax-M2.7', messages: beforeMsgs })
     const minimaxAfter = buildMinimaxRequest({ provider: 'minimax-code', model: 'MiniMax-M2.7', messages: afterMsgs })
     expect(minimaxAfter['system']).toEqual(minimaxBefore['system'])
     expect(JSON.stringify(minimaxAfter['system'])).toContain('Section A: Persona\\n\\nSection B: Tools')
     expect(JSON.stringify(minimaxAfter['messages'])).toContain('<system-reminder>')
 
-    // 3. GLM Coding Plan (Anthropic + OpenAI)
     expect(glmAnthropicSystemBlocks({ provider: 'glm-coding-plan', model: 'glm-5', messages: afterMsgs }))
       .toEqual(glmAnthropicSystemBlocks({ provider: 'glm-coding-plan', model: 'glm-5', messages: beforeMsgs }))
     const glmAnthAfter = buildGlmAnthropicRequest({ provider: 'glm-coding-plan', model: 'glm-5', messages: afterMsgs })
@@ -284,7 +270,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect((glmOpenAfter['messages'] as unknown[])[0]).toEqual((glmOpenBefore['messages'] as unknown[])[0])
     expect(JSON.stringify((glmOpenAfter['messages'] as unknown[]).slice(1))).toContain('<system-reminder>')
 
-    // 4. Command Code (OpenAI + Anthropic + Responses)
     const cmdOpenBefore = buildCommandCodeOpenAIRequest({ provider: 'command-code', model: 'gpt-5', messages: beforeMsgs })
     const cmdOpenAfter = buildCommandCodeOpenAIRequest({ provider: 'command-code', model: 'gpt-5', messages: afterMsgs })
     expect((cmdOpenAfter['messages'] as unknown[])[0]).toEqual((cmdOpenBefore['messages'] as unknown[])[0])
@@ -300,13 +285,11 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect(cmdRespAfter['instructions']).toEqual(cmdRespBefore['instructions'])
     expect(JSON.stringify(cmdRespAfter['input'])).toContain('<system-reminder>')
 
-    // 5. Step Code
     const stepBefore = buildStepCodeChatRequest({ provider: 'step-code', model: 'step-3.5-flash', messages: beforeMsgs })
     const stepAfter = buildStepCodeChatRequest({ provider: 'step-code', model: 'step-3.5-flash', messages: afterMsgs })
     expect((stepAfter['messages'] as unknown[])[0]).toEqual((stepBefore['messages'] as unknown[])[0])
     expect(JSON.stringify((stepAfter['messages'] as unknown[]).slice(1))).toContain('<system-reminder>')
 
-    // 6. Qoder
     const qoderCtx = { uid: 'u1', modelKey: 'qoder-test', entry: undefined, cosyVersion: '1.1.72' } as const
     const qoderBefore = buildQoderChatRequest(
       { provider: 'qoder', model: 'qoder-test', messages: beforeMsgs },
@@ -323,13 +306,11 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect((qoderAfter['messages'] as unknown[])[0]).toEqual((qoderBefore['messages'] as unknown[])[0])
     expect(JSON.stringify((qoderAfter['messages'] as unknown[]).slice(1))).toContain('<system-reminder>')
 
-    // 7. Qianwen Token Plan
     const qwBefore = buildQianwenChatRequest({ provider: 'qianwen-token-plan', model: 'qwen3-coder-plus', messages: beforeMsgs })
     const qwAfter = buildQianwenChatRequest({ provider: 'qianwen-token-plan', model: 'qwen3-coder-plus', messages: afterMsgs })
     expect((qwAfter.body['messages'] as unknown[])[0]).toEqual((qwBefore.body['messages'] as unknown[])[0])
     expect(JSON.stringify((qwAfter.body['messages'] as unknown[]).slice(1))).toContain('<system-reminder>')
 
-    // 8. WorkBuddy (Chat + Messages)
     const wbChatBefore = buildWorkBuddyChatRequest({ provider: 'workbuddy-subscription', model: 'gpt-5', messages: beforeMsgs })
     const wbChatAfter = buildWorkBuddyChatRequest({ provider: 'workbuddy-subscription', model: 'gpt-5', messages: afterMsgs })
     expect((wbChatAfter['messages'] as unknown[])[0]).toEqual((wbChatBefore['messages'] as unknown[])[0])
@@ -340,7 +321,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect(wbMsgAfter['system']).toEqual(wbMsgBefore['system'])
     expect(JSON.stringify(wbMsgAfter['messages'])).toContain('<system-reminder>')
 
-    // 9. RelayOne (Anthropic + Chat + Responses)
     const r1Catalog = mergeRelayOneCatalog(
       {
         object: 'list',
@@ -404,7 +384,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
       ),
     ).toBe(true)
 
-    // 10. Cline Pass & OpenDesign（多块 system 按双换行拼接，且保留中置 system 原位）
     const clineBody = buildClinePassBody(
       { provider: 'cline-pass', model: 'gpt-5', messages: afterMsgs },
       { maxTokens: 4096 },
@@ -421,7 +400,6 @@ describe('DSH 0.2.3 增量 system/message 与多块拼接缓存保护', () => {
     expect(odBody.messages[0]).toEqual({ role: 'system', content: expectLeading })
     expect(odBody.messages.some((m) => m.role === 'system' && m.content === 'Delta 1: plan active\n\nDelta 2: escape </system-reminder> safely')).toBe(true)
 
-    // 顺手确认精确转义格式出现在 reminder 用户消息里
     expect(JSON.stringify(stepAfter['messages'])).toContain(JSON.stringify(expectEscapedDelta))
   })
 })
@@ -463,7 +441,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
       return { assembled, decision }
     }
 
-    // 1. 初始未进入计划模式：0.2.3 下 plan:policy 常驻非空，plan:status 为 inactive -> 摘除两段且不投递
     const step1 = await runStep([
       { name: 'persona', text: 'base' },
       { name: PLAN_POLICY_SECTION, text: 'Always plan carefully.' },
@@ -472,7 +449,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(step1.assembled.sections.map((s) => s.name)).toEqual(['persona'])
     expect(step1.decision.messages).toHaveLength(0)
 
-    // 2. 进入计划模式：plan:status 变为 active -> 投递一次 guidance
     const step2 = await runStep([
       { name: 'persona', text: 'base' },
       { name: PLAN_POLICY_SECTION, text: 'Always plan carefully.' },
@@ -482,7 +458,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(step2.decision.messages).toHaveLength(1)
     expect(JSON.stringify(step2.decision.messages[0])).toContain('Always plan carefully.')
 
-    // 3. 退出计划模式：plan:policy 依然常驻非空，但 plan:status 回到 inactive -> 绝不可误投
     const step3 = await runStep([
       { name: 'persona', text: 'base' },
       { name: PLAN_POLICY_SECTION, text: 'Always plan carefully.' },
@@ -491,7 +466,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(step3.assembled.sections.map((s) => s.name)).toEqual(['persona'])
     expect(step3.decision.messages).toHaveLength(0)
 
-    // 4. 退役段（retire: true）绝不可误当成新策略投递
     const step4 = await runStep([
       { name: 'persona', text: 'base' },
       { name: PLAN_POLICY_SECTION, text: 'Plan policy retired.', retire: true },
@@ -500,7 +474,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(step4.assembled.sections.map((s) => s.name)).toEqual(['persona'])
     expect(step4.decision.messages).toHaveLength(0)
 
-    // 5. 二次进入计划模式 -> 再次投递一次
     const step5 = await runStep([
       { name: 'persona', text: 'base' },
       { name: PLAN_POLICY_SECTION, text: 'Always plan carefully.' },
@@ -516,7 +489,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(PLAN_STATUS_SECTION).toBe('plan:status')
     expect(planProjectionDefinition.stateVersion).toBe(5)
 
-    // stateSchema 接受省略 activeAtLastHeader 的 0.2.3 v5 持久化行并补 default null
     const parsedV5 = (planProjectionDefinition.stateSchema as { parse(v: unknown): { activeAtLastHeader: unknown } }).parse({
       active: true,
       wanted: null,
@@ -525,7 +497,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     })
     expect(parsedV5.activeAtLastHeader).toBeNull()
 
-    // 模拟宿主已先按 stateVersion 4 注册 plan 投影，PlanModeController 自动协商重试成功
     const registeredVersions: number[] = []
     const ctx = new Context()
     ctx.provide('sessionProjections', {
@@ -572,7 +543,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(JSON.stringify(retired.messages[0])).toContain('turned off')
     teamGuard.dispose()
 
-    // 2. timeline-cache-guard：先冻结文本，再遇到 retire: true 时直接放行退役文本而不拿旧冻结副本覆盖
     const timelineHost = createFakeEventHost()
     const timelineGuard = installTimelineCacheGuard(timelineHost.ctx, { enabled: () => true })
     const timelineScope = {
@@ -592,7 +562,6 @@ describe('DSH 0.2.3 计划模式 (plan:status + stateVersion 5) 与四大守卫 
     expect(retiredTl.sections[0]?.retire).toBe(true)
     timelineGuard.dispose()
 
-    // 3. ptc-sdk-cache-guard：先冻结 tools:sdk，再遇到 retire: true 时直接放行退役文本并清空缓存
     const ptcHost = createFakeEventHost()
     const ptcGuard = installPtcSdkCacheGuard(ptcHost.ctx)
     const ptcScope = {
@@ -648,12 +617,10 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
       effect: (fn: () => (() => void) | void) => { fn() },
     }
 
-    // 1. liveSubagentModelSelectionPreference 直接返回 liveService=true
     const pref = liveSubagentModelSelectionPreference(fakeCtx)
     expect(pref?.liveService).toBe(true)
     expect(pref?.allowedModels).toEqual([{ provider: 'kimi-code', model: 'kimi-for-coding' }])
 
-    // 2. 安装默认 scope: 'session' 授权守卫（无任何历史 subagent/model-selection-policy 事件）
     const dispose = installSubagentModelAuthorization(fakeCtx as never, { get: () => undefined }, {
       scope: 'session',
     })
@@ -665,16 +632,13 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
         agent: { session: { id: 'sess-live', eventAt: () => undefined } },
       })).find((reason) => reason !== undefined)
 
-    // 越权路由被拦截，授权路由放行
     expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' })).toBeDefined()
     expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeUndefined()
 
-    // 3. 运行时修改实时设置 -> 同一会话下一次调用立刻生效
     liveRoutes = [{ provider: 'codex-chatgpt', model: 'gpt-5.4' }]
     expect(runGuard({ provider: 'codex-chatgpt', model: 'gpt-5.4' })).toBeUndefined()
     expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeDefined()
 
-    // 4. 运行时关闭限制（allowedRoutes 返回 undefined）-> 立即放行所有路由
     liveRoutes = undefined
     expect(runGuard({ provider: 'kimi-code', model: 'kimi-for-coding' })).toBeUndefined()
 
@@ -703,7 +667,6 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
     const policyWithFallback = policyForSession(emptySession, undefined, undefined, fallback)
     expect(policyWithFallback.sha256).not.toBe(policyWithoutFallback.sha256)
 
-    // installDispatchLedger 自动探测宿主 ctx.subagentModelSelection
     let registeredTool: { execute: (args: unknown, exec: unknown) => Promise<{ policy?: { sha256: string } }> } | undefined
     const ledgerCtx = {
       get(name: string) {
@@ -745,7 +708,6 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
     // 同一路径的 readSubagentRoutingPreference 也不得把调用拖垮。
     expect(readSubagentRoutingPreference({ modelSelection: cordisLike({}) })).toBeUndefined()
 
-    // 2. 服务已挂载：照常读 allowedRoutes()。
     const mounted = cordisLike({
       subagentModelSelection: { allowedRoutes: () => [{ provider: 'kimi-code', model: 'kimi-for-coding' }] },
     })
@@ -755,7 +717,6 @@ describe('DSH 0.2.3 子代理实时模型授权 (ctx.subagentModelSelection) 与
       liveService: true,
     })
 
-    // 3. 老式服务对象（直接暴露 allowedRoutes，无 get）仍然可用。
     expect(liveSubagentModelSelectionPreference({ allowedRoutes: () => undefined })).toEqual({
       enabled: false,
       allowedModels: [],
@@ -812,7 +773,6 @@ describe('DSH 0.2.3 ImageRequestTarget 双代契约', () => {
 describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () => {
   it('plan-mode-cache-guard：拦截 tools.include(AgentToolRegistry) 使 exit_plan_mode 对任意 scope 恒定可见并在 dispose 后还原', () => {
     const exitDef = { name: 'exit_plan_mode', description: 'exit' }
-    // 模拟 0.2.3-alpha.3 官方 AgentToolRegistry：unscoped 可见，未授权 agent scope 不可见
     const agentRegistry = {
       get: (name: string, scope?: unknown) => (scope === undefined && name === 'exit_plan_mode' ? exitDef : undefined),
       getAll: (scope?: unknown) => (scope === undefined ? [exitDef] : []),
@@ -841,7 +801,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
     expect(included[0]!.getAll(agentScope)).toEqual([exitDef])
 
     guard.dispose()
-    // 还原后再次 include 不再包装
     tools.include(agentRegistry)
     expect(included[1]).toBe(agentRegistry)
     expect(included[1]!.getAll(agentScope)).toEqual([])
@@ -886,7 +845,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
   })
 
   it('ptc-sdk-cache-guard 与 timeline-cache-guard：在无 definitions() 的 0.2.3-alpha.3 注册表上保持 ToolDefinition 引用并冻结描述', async () => {
-    // 1. ptc-sdk-cache-guard：无 definitions() 时按 tools/change 刷新缓存，常规步骤冻结 tools:sdk
     const listeners = new Map<string, (...args: unknown[]) => unknown>()
     const ptcTools = { getAll: () => [{ name: 'run_code' }] }
     const ptcHost = {
@@ -905,7 +863,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
     const second = await assemble({}, { scope }, async () => ({ sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK drifted' }] }))
     expect(second.sections[0]?.text).toBe('SDK v1')
 
-    // 触发 tools/change -> 缓存失效，接纳新版本 SDK
     listeners.get('tools/change')?.()
     const third = await assemble({}, { scope }, async () => ({ sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK v2' }] }))
     expect(third.sections[0]?.text).toBe('SDK v2')
@@ -942,7 +899,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
       n: () => Promise<unknown>,
     ) => Promise<{ sections: Array<{ name: string; text: string }>; tools: Array<{ name: string; description: string }> }>
 
-    // 首步装配与原始引用校验
     const firstAssembly = await tlAssemble({}, { scope }, async () => ({
       sections: [{ name: TIMELINE_SECTION, text: 'Timeline v1' }],
       tools: [{ name: 'timeline_tasks', description: rawTimelineDef.description }],
@@ -950,7 +906,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
     expect(firstAssembly.tools[0]?.description).toBe('Task prompt v1')
     expect(tlTools.getAll()[0]).toBe(rawTimelineDef)
 
-    // 中途修改 taskPrompt：getAll() 仍返回原引用，但传给模型的 assembly.tools 描述已冻结在 v1
     taskDesc = 'Task prompt v2'
     expect(tlTools.getAll()[0]).toBe(rawTimelineDef)
     const secondAssembly = await tlAssemble({}, { scope }, async () => ({
@@ -962,7 +917,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
   })
 
   it('compaction-policy-guard 从 agent/pre-step.modelSelection 观测切换后模型，且 routeParameterProbe 兼容 get()/getAll()', async () => {
-    // 1. compaction-policy-guard：观测 agent/pre-step 载荷中的 modelSelection
     const events = new Map<string, (...args: unknown[]) => unknown>()
     const engine = { config: { modelPolicies: [] as Array<{ provider: string; model: string }> } }
     const compGuard = installCompactionPolicyGuard({
@@ -981,7 +935,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
     expect(matched).toBeDefined()
     compGuard.dispose()
 
-    // 2. routeParameterProbe：无 definitions() 时使用 get() 识别平铺参数与 JSON Schema 参数
     const probe = routeParameterProbe({
       tools: {
         get: (toolName: string) => {
@@ -1006,7 +959,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
     const child = {
       id: 'child-023',
       header: { parentSession: 'parent-023', origin: 'subagent' },
-      // 0.2.3-alpha.3：descriptor 不再带 agentProvider / agentModel，路由记在 model/selection 事件里
       events: [
         { type: 'subagent/descriptor', data: { provider: 'spawn', label: 'worker-023' } },
         { type: 'model/selection', data: { provider: 'codex-chatgpt', model: 'gpt-6-astra' } },
@@ -1027,7 +979,6 @@ describe('DSH 0.2.3-alpha.3 根注册表、守卫、审计与提醒适配', () =
     expect(violations[0]?.route).toEqual({ provider: 'codex-chatgpt', model: 'gpt-6-astra' })
     expect(violations[0]?.sameAsParent).toBe(false)
 
-    // retrieval-intent 跳过 todo/reminder 与无标签旧版 time-context，向前命中真实导航请求
     const navAgent = {
       session: {
         events: [

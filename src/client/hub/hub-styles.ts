@@ -1,9 +1,4 @@
-/**
- * Styles for the Magpie-inspired subscription hub: rounded provider list cards,
- * collapsible turned-off section, inline add-provider sheet, status pills,
- * batch selection bar, and context menu. Uses DSH theme tokens so light, dark,
- * and custom theme palettes work without hardcoded branches.
- */
+/** Subscription hub styles: provider cards, turned-off group, add sheet, status pills, batch bar and context menu, using theme tokens. */
 import { installPluginStyle } from '../common/plugin-style.ts'
 
 const CSS = `

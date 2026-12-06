@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The MiniMax Code reset-card panel.
- *
- * The panel is the one place in this card where a wrong sentence costs the user
- * a card, so the outcome mapping is tested twice: once as a pure function over
- * all six outcomes, and once through the rendered card, where the two
- * uncertain outcomes must keep the spent row on screen (it is the row the user
- * is told to retry with).
+ * The reset-card panel. A wrong sentence can spend a card, so all six outcomes are tested as a
+ * pure predicate and again through the card; uncertain outcomes keep the retryable spent row.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
@@ -38,8 +33,8 @@ function statusPayload() {
     serving: true,
     conflict: null,
     ownedByPlugin: true,
-    // The card fills an absent usage read in by itself; carrying one here keeps
-    // that automatic call out of the call log these tests assert on.
+    // The card fills an absent usage read in by itself; carrying one here keeps that automatic call out of the call log
+    // these tests assert on.
     quota: { label: 'Token Plan', usedPercent: 10, fetchedAtMs: FETCHED_AT },
   }
 }
@@ -50,8 +45,8 @@ describe('reset-card outcome wording', () => {
   it('gives every outcome its own sentence', () => {
     const outcomes: MinimaxCodeResetOutcome[] = ['SUCCESS', 'REPLAYED', 'LOCK_BUSY', 'RETRYABLE_FAIL', 'EXPIRED', 'NOT_FOUND']
     const sentences = outcomes.map((outcome) => resetOutcomeNotice(outcome, t))
-    // Six outcomes, five sentences: the two "I did not find out" answers are the
-    // same sentence on purpose, because they ask for the same action.
+    // Six outcomes, five sentences: the two "I did not find out" answers are the same sentence on purpose, because they
+    // ask for the same action.
     expect(new Set(sentences).size).toBe(5)
     expect(sentences[0]).toBe(zh.resetOutcomeSuccess)
     expect(sentences[1]).toBe(zh.resetOutcomeReplayed)
@@ -104,8 +99,8 @@ describe('MiniMax Code reset-card panel', () => {
   function mockFetch(options: { cards?: unknown[]; flows?: unknown[]; outcome?: MinimaxCodeResetOutcome; afterCards?: unknown[] } = {}): Harness {
     const calls: Harness['calls'] = []
     const panels: number[] = []
-    // The list the host serves AFTER a spend: the re-read the card performs must
-    // answer with the spent card gone, or the assertion about it proves nothing.
+    // The list the host serves AFTER a spend: the re-read the card performs must answer with the spent card gone, or
+    // the assertion about it proves nothing.
     let served = options.cards ?? []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -252,8 +247,8 @@ describe('MiniMax Code reset-card panel', () => {
 
   for (const outcome of ['LOCK_BUSY', 'RETRYABLE_FAIL'] as MinimaxCodeResetOutcome[]) {
     it(`keeps the ${outcome} card on screen so the SAME card can be retried`, async () => {
-      // The card is still listed afterwards: the sentence tells the user to retry
-      // it, so re-reading the panel here would delete the row it points at.
+      // The card is still listed afterwards: the sentence tells the user to retry it, so re-reading the panel here would
+      // delete the row it points at.
       const harness = mockFetch({ cards: [CARD_A, CARD_B], afterCards: [CARD_A, CARD_B], outcome })
       await render()
       const pick = container.querySelector('.dshm-reset-pick') as HTMLButtonElement

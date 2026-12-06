@@ -101,14 +101,6 @@ const OPENAI_MODEL = 'deepseek/deepseek-v4.1-flash'
 const ANTHROPIC_MODEL = 'claude-sonnet-4-6'
 const RESPONSES_MODEL = 'gpt-6-astra'
 
-/**
- * One turn against a provider that answers 200 and then fails inside the
- * stream, returning the thrown error and the requests it actually issued.
- *
- * The request count is what tells classification from an internal retry: this
- * route never repeats a stream itself, the harness retry policy owns that, so
- * a transient in-band failure must still show exactly one request.
- */
 async function failureOf(
   model: string,
   frames: unknown[],

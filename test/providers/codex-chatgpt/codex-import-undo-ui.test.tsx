@@ -12,12 +12,6 @@ const ADOPT_DISABLE = "/api/dsh-chatgpt-subscription/adopt/disable"
 /** A managed account: this plugin signed it in, so the card may delete it. */
 const managed = (id: string) => ({ id, alias: 'me@example.com', isPrimary: true })
 
-/**
- * An imported account: a snapshot of a sign-in this plugin does not own.
- *
- * `removable: false` is the whole signal the shared summary DTO declares, and
- * it is what makes the shared card suppress Delete.
- */
 const imported = (id: string) => ({ ...managed(id), removable: false })
 
 const harness: { container?: HTMLElement; teardown?: () => Promise<void> } = {}
@@ -31,13 +25,6 @@ afterEach(async () => {
 
 interface Call { url: string; method: string; body?: unknown }
 
-/**
- * Mount the tab over a fake host, as test/fetch-provider-status-ui.test.tsx does,
- * so the control is checked in the pool it belongs to rather than in isolation.
- *
- * The pool is answered from `accounts` on every read, and the disable route
- * empties it, which is how the test can tell a reload from an optimistic guess.
- */
 async function mount(accounts: unknown[]): Promise<Call[]> {
   const calls: Call[] = []
   let pool = accounts
@@ -93,9 +80,7 @@ describe('stopping the local sign-in import', () => {
     await mount([managed('managed-1'), imported('adopted-1')])
     const cards = harness.container!.querySelectorAll('.dsha-account-card')
     expect(cards).toHaveLength(2)
-    // The borrowed credential is not deletable, so its card shows no Delete…
     expect(cards[1]!.textContent).not.toContain(zh.deleteAccount)
-    // …and the managed one still is.
     expect(cards[0]!.textContent).toContain(zh.deleteAccount)
 
     const stop = stopImportingButton()

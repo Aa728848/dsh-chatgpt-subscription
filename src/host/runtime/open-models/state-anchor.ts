@@ -1,21 +1,6 @@
 /**
- * 开源模型共享 Append-Only 零改前缀尾部状态锚（State Anchor）。
- *
- * 当前画像按以下架构事实分档；触发步数、门槛与水位仍是产品启发式，不是论文结论：
- * - **阵营 A（Kimi K3 KDA+Gated MLA、K3.1 KDA+Gated DSA、Qwen GDN+Gated/QSA、
- *   GLM-5.3-Flash KDA+DSA、Ling 7:1 KDA+Gated MLA）**：
- *   固定递推状态与全注意力/稀疏路径并存；显式路径与符号是否有益仍是产品假设；
- * - **阵营 B（GLM-5.2/5.3 IndexShare、MiniMax M3/M3.1 MSA、MiniMax M4 MSA2、
- *   DeepSeek V4 CSA+HCA、Hy4）**：
- *   MiniMax M3 每个 GQA 组选 2,048 tokens、4 组合计 8,192；M4 全部 query head 共享 2,048；
- * - **阵营 C（Step-3.5/3.7 SWA W=512、Step-5 局部 SWA + Sparse GQA、MiMo-V2.6 SWA W=128）**：
- *   局部层窗口很窄，但 full/global/sparse 路径仍可访问更远历史；不能把局部窗口写成全模型可见范围。
- *
- * 仅在步数周期或上下文水位首次跨越时，于 `agent/pre-step` 尾部追加一段紧凑的
- * 状态锚——0% 破坏前方前缀缓存，严格排除 DeepSeek V4.1 Flash 与全部闭源模型。
- * 工具失败本身已经提供反馈，不再额外注入状态锚。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/open-models/state-anchor
+ * 开源模型共享的 Append-Only 尾部状态锚。触发步数、门槛与水位是产品启发式，按家族
+ * 画像分档；追加发生在请求尾部，不改写既有前缀，因此缓存仍可命中。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import {
@@ -41,10 +26,8 @@ import {
 import type { GoalSummaryLookup } from '../goal-summary/index.ts'
 import { matchOpenModelScope, type OpenModelProfile } from './profiles.ts'
 
-/** 开源模型共享状态锚的消息来源 kind。 */
 export const OPEN_MODEL_ANCHOR_SOURCE_KIND = 'open-model-state-anchor'
 
-/** 锚点文本固定前缀（供检索意图分类器与自身幂等检查识别）。 */
 export const OPEN_MODEL_ANCHOR_PREFIX = '[Open-Model State Anchor'
 
 /** 兼容旧配置保留的阈值；状态锚不再因工具失败触发。 */
@@ -52,7 +35,6 @@ export const OPEN_MODEL_CONSECUTIVE_ERROR_THRESHOLD = 2
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** 本包面向开源长上下文/稀疏/线性/SWA 模型在尾部追加的零改前缀状态锚。 */
     'open-model-state-anchor': { kind: 'open-model-state-anchor' } & { form?: 'notice'; summary?: string }
   }
 }
@@ -70,7 +52,7 @@ function neutralRuleLine(ruleLine: string, doneWhen: readonly string[]): string 
   return `${base}; ${continuation}`
 }
 
-/** 短窗/SWA 阵营把契约与规则放在尾部；块稀疏、混合线性与稠密模型保持契约靠前。 */
+/** 短窗/SWA 家族把契约与规则放尾部；块稀疏、混合线性与稠密模型保持契约靠前。 */
 function tailPackAnchor(profile: Pick<OpenModelProfile, 'camp'>): boolean {
   return profile.camp === 'swa-short' || profile.camp === 'swa-deep'
 }
@@ -121,39 +103,26 @@ interface EventHostLike {
 }
 
 interface AnchorSessionState {
-  /** 最近几个回合的目标；GOAL 取最新回合，更早回合仅作参考。 */
   goals: GoalLedger
   stepsInTurn: number
   lastAnchoredStep: number
   crossedWatermarkIndex: number
   activeFiles: string[]
-  /** 最近一次 `todo_write` 或持久化 `todos` / `todoReminder` 投影归纳出的紧凑任务进度。 */
   taskLine: string
-  /** 未完成任务清单连续未变化的步数。 */
   taskLineAgeSteps: number
-  /** 宿主已注入换模型 notice，等待下一次状态锚完成一次待办交接。 */
   modelHandoffPending: boolean
-  /** 最近一次 notice 文本；同一 notice 重复注入时不重复交接。 */
   lastModelSwitchNotice: string | undefined
   observedChars: number
 }
 
 export interface OpenModelStateAnchorOptions {
-  /** 活引用读取器；返回 false 时彻底旁路。默认 true。 */
   readonly enabled?: () => boolean
-  /** 显式实验开关；省略时遵循画像，生产画像默认关闭。 */
   readonly stateAnchorEnabledOverride?: boolean
-  /** 可选自定义步数周期覆盖（测试用）。 */
   readonly stepIntervalOverride?: number
-  /** 可选自定义低上下文周期静默门槛覆盖（测试用；0 表示不静默）。 */
   readonly minPeriodicTokensOverride?: number
-  /** 可选自定义水位表覆盖（测试用）。 */
   readonly contextWatermarksOverride?: readonly number[]
-  /** 兼容旧配置保留；状态锚不再因工具失败触发。 */
   readonly consecutiveErrorThreshold?: number
-  /** 可选上下文 token 估算覆盖（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
-  /** 可选目标摘要服务；未就绪或校验失败时继续使用确定性 GOAL。 */
   readonly goalSummary?: GoalSummaryLookup
 }
 
@@ -216,7 +185,6 @@ function recordActiveFile(state: AnchorSessionState, file: string): void {
   }
 }
 
-/** 渲染紧凑尾部状态锚文本（保持简短以减少噪声与 token 开销）。 */
 export function renderOpenModelStateAnchorText(input: {
   readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine' | 'camp'>
   readonly step: number
@@ -283,7 +251,6 @@ function subscribe(
         try {
           host.off?.(event, listener)
         } catch {
-          // 忽略已移除监听。
         }
       }
     } catch {
@@ -293,9 +260,7 @@ function subscribe(
   return undefined
 }
 
-/**
- * 安装面向开源模型共享的尾部状态锚点。
- */
+/** 安装面向开源模型的尾部状态锚。 */
 export function installOpenModelStateAnchor(
   ctx: unknown,
   options: OpenModelStateAnchorOptions = {},
@@ -360,7 +325,7 @@ export function installOpenModelStateAnchor(
 
     const approxTokens = estimateTokens(payload?.agent, state.observedChars)
 
-    // 只有真人（或上级代理）消息能改写目标；“继续”这类短句保留原目标但开启新回合。
+    // 只有真人或上级代理消息能改写目标；“继续”这类短句保留原目标但开启新回合。
     const currentTurn = typeof payload?.turn === 'number' ? payload.turn : undefined
     if (absorbGoalMessages(state.goals, incoming, currentTurn)) {
       options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
@@ -471,7 +436,7 @@ export function installOpenModelStateAnchor(
     const state = stateFor(exec?.agent, matched.route.sessionId)
     if (state === undefined) return decision
 
-    // Code Mode 中 `todo_write` 以嵌套调用出现，任务进度同样需要实时采集。
+    // Code Mode 中 `todo_write` 以嵌套调用出现，任务进度同样需要采集。
     const isError = result?.isError === true || (isRecord(decision) && decision['kind'] === 'block')
     if (!isError && exec?.name === 'todo_write') {
       const tasks = summarizeTodos(exec.arguments)
@@ -505,7 +470,6 @@ export function installOpenModelStateAnchor(
       try {
         off?.()
       } catch {
-        // 忽略单点卸载异常。
       }
     }
     statesBySessionId.clear()

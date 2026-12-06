@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
 /**
  * Render tests for the `/video` parameter dialog.
- *
- * Two of the delivery requirements are only observable in a render, and neither is
- * provable from the pure form module:
- *
- * 1. the dialog is PORTALED to `document.body` — it must not be nested inside the
- *    composer's container, which has `overflow` and would clip it;
- * 2. it is keyboard usable — Escape closes it, every field is reachable by Tab, and
- *    the submit button is disabled until a prompt exists.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -60,8 +52,8 @@ function renderDialog(props: Partial<Parameters<typeof VideoFormDialog>[0]> = {}
 describe('VideoFormDialog', () => {
   it('portals to document.body instead of staying inside its container', () => {
     renderDialog()
-    // The whole point: an overlay rendered in place would be clipped by the
-    // composer's overflow. Nothing of the dialog may live under `container`.
+    // The whole point: an overlay rendered in place would be clipped by the composer's overflow. Nothing of the dialog
+    // may live under `container`.
     expect(container.querySelector('.dshm-video-modal')).toBeNull()
     const dialog = document.body.querySelector('.dshm-video-modal')
     expect(dialog).not.toBeNull()
@@ -70,8 +62,8 @@ describe('VideoFormDialog', () => {
 
   it('floats over the page instead of dimming it with a mask', () => {
     renderDialog()
-    // A backdrop would grey out the conversation the user is writing in; the
-    // panel is a floating layer, not a modal takeover.
+    // A backdrop would grey out the conversation the user is writing in; the panel is a floating layer, not a modal
+    // takeover.
     expect(document.body.querySelector('.dshm-video-modal-mask')).toBeNull()
     expect(document.body.querySelector('[aria-modal="true"]')).toBeNull()
   })
@@ -98,8 +90,7 @@ describe('VideoFormDialog', () => {
 
   it('keeps the ratio and media behind "more parameters" until asked', () => {
     renderDialog()
-    // The description and the tier chips are the first thing seen; media blocks
-    // are not in the initial layout at all.
+    // The description and the tier chips are the first thing seen; media blocks are not in the initial layout at all.
     expect(document.body.querySelector('#dshm-video-ref-images')).toBeNull()
     expect(document.body.querySelectorAll('.dshm-video-tier')).toHaveLength(3)
     act(() => { document.body.querySelector<HTMLButtonElement>('.dshm-video-advanced')!.click() })
@@ -231,8 +222,7 @@ describe('VideoFormDialog', () => {
     renderDialog()
     const chips = [...document.body.querySelectorAll('.dshm-video-tier')]
     expect(chips).toHaveLength(3)
-    // The shared "MiniMax-" prefix is dropped on the chip; the full parameter
-    // set stays reachable through the tooltip.
+    // The shared "MiniMax-" prefix is dropped on the chip; the full parameter set stays reachable through the tooltip.
     expect(chips[0].textContent).toBe('H3 · 4videoDurationUnit')
     expect(chips[0].getAttribute('title')).toContain('768P')
     expect(chips[0].getAttribute('title')).toContain('16:9')
@@ -244,8 +234,7 @@ describe('VideoFormDialog', () => {
     // Text-only: the host gives a selector over the concrete ratios.
     expect(ratioSelect?.tagName).toBe('SELECT')
 
-    // Media lives behind "more parameters"; open it, then paste a path into the
-    // first-frame well the way a user would.
+    // Media lives behind "more parameters"; open it, then paste a path into the first-frame well the way a user would.
     const advanced = document.body.querySelector<HTMLButtonElement>('.dshm-video-advanced')!
     act(() => { advanced.click() })
     const entry = document.body.querySelector('#dshm-video-input-image .dshm-media-entry-input')!
@@ -254,8 +243,7 @@ describe('VideoFormDialog', () => {
       event.clipboardData = { getData: () => '/ws/first.png' }
       entry.dispatchEvent(event)
     })
-    // With a first frame the host forces adaptive, so the picker is replaced by
-    // the value that will actually be sent.
+    // With a first frame the host forces adaptive, so the picker is replaced by the value that will actually be sent.
     expect(document.body.querySelector('#dshm-video-ratio')?.tagName).not.toBe('SELECT')
     expect(document.body.querySelector('#dshm-video-ratio code')?.textContent).toBe('adaptive')
     expect(document.body.textContent).toContain('videoRatioLockedKeyframes')
@@ -263,8 +251,8 @@ describe('VideoFormDialog', () => {
 
   it('opens on the ratio that will really be sent', () => {
     renderDialog()
-    // Text-only H3 resolves to 16:9; the select must SHOW that rather than the
-    // first option in the list, or the panel would be quoting a different request.
+    // Text-only H3 resolves to 16:9; the select must SHOW that rather than the first option in the list, or the panel
+    // would be quoting a different request.
     const select = document.body.querySelector<HTMLSelectElement>('#dshm-video-ratio')
     expect(select?.value).toBe('16:9')
   })
@@ -337,8 +325,8 @@ describe('videoPresets', () => {
   it('labels every row with a legal model, duration, resolution and ratio', () => {
     const rows = videoPresets(t as never)
     expect(rows).toHaveLength(3)
-    // The H3 family is text-only here, so it carries the 16:9 default; Hailuo is
-    // outside that linkage and carries no ratio at all.
+    // The H3 family is text-only here, so it carries the 16:9 default; Hailuo is outside that linkage and carries no
+    // ratio at all.
     expect(rows.map(row => row.preset.ratio)).toEqual(['16:9', '16:9', undefined])
   })
 })

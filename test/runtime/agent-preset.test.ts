@@ -33,29 +33,24 @@ import {
 } from '../../src/host/runtime/presets/preset-sync.ts'
 import { dshHomeDir } from '../../src/host/common/home.ts'
 
-/** Every row of the definition, a group's nested rows included, in mount order. */
 function allRows(rows: readonly PresetRow[] = DISPATCH_PRESET.plugins): PresetRow[] {
   return rows.flatMap(row => [row, ...(Array.isArray(row.config) ? allRows(row.config as PresetRow[]) : [])])
 }
 
-/** One row by id, or a failure naming the id. */
 function rowById(id: string): PresetRow {
   const found = allRows().find(row => row.id === id)
   if (found === undefined) throw new Error(`the definition has no row "${id}"`)
   return found
 }
 
-/** The nested row ids of one group row. */
 function nestedIds(id: string): string[] {
   const config = rowById(id).config
   if (!Array.isArray(config)) throw new Error(`row "${id}" is not a group`)
   return (config as PresetRow[]).map(row => row.id)
 }
 
-/** A host whose logger and effect seam the test reads back. */
 interface FakeHost {
   host: PresetHost
-  /** Effect bodies the plugin registered, in order. */
   effects: (() => Promise<() => Promise<void>>)[]
   warnings: string[]
   infos: string[]
@@ -84,7 +79,6 @@ function fakeHost(options: { agentPresets?: unknown; profileContext?: unknown; g
   return { host, effects, warnings, infos }
 }
 
-/** A registry that records the definition and reports its own unregisterer. */
 function fakeRegistry() {
   const unregister = vi.fn(async () => undefined)
   const register = vi.fn<(definition: PresetDefinition) => Promise<() => Promise<void>>>(async () => unregister)
@@ -92,14 +86,12 @@ function fakeRegistry() {
   return { registry, register, unregister }
 }
 
-/** The directory the legacy file copy writes the bundled preset into. */
 function copiedPresetDir(): string {
   return join(presetTargetRoot(dshHomeDir()), DISPATCH_PRESET_ID)
 }
 
 const tempDirs: string[] = []
 
-/** Remove one temporary tree file by file, refusing links instead of following them. */
 function removeTempTree(root: string): void {
   if (!existsSync(root)) return
   const stat = lstatSync(root)
@@ -212,7 +204,6 @@ describe('the dispatch definition', () => {
     const declared = rowById('plan-mode-pipeline')
     expect(declared.id).toBe('plan-mode-pipeline')
     expect(declared.name).toBe(specifier)
-    // No config block: the planModePipeline switch defaults to on.
     expect(declared.config).toBeUndefined()
     expect(nestedIds('planning')).toContain(declared.id)
 
@@ -240,8 +231,6 @@ describe('the dispatch definition', () => {
   })
 
   it('keeps every group row behind the isolate realms its rows need', () => {
-    // The registry refuses a preset whose rows publish a service into the root
-    // realm, so these realms are what makes the declaration mountable at all.
     expect(rowById('planning')).toMatchObject({ group: true, isolate: { planMode: true } })
     expect(rowById('compaction')).toMatchObject({ group: true })
     // `toolResultPruner` shares the realm because `compaction-basic` reads
@@ -298,8 +287,6 @@ describe('the dispatch definition', () => {
     expect('suffix' in (personaRow!.config as Record<string, unknown>)).toBe(false)
     expect(JSON.stringify(resolved021)).not.toContain('{{cwd}}')
 
-    // Verify against the real 0.2.1 SystemPrompt service where only `provider` and
-    // `model` variables are registered (no `cwd` variable).
     const SystemPromptModule = await import('@deepseek-ai/dsh-system-prompt')
     const SystemPrompt = SystemPromptModule.default ?? SystemPromptModule.SystemPrompt
     const { Context } = await import('@deepseek-ai/cordis')
@@ -350,8 +337,6 @@ describe('the dispatch definition', () => {
   })
 
   it('falls back from Code Mode to PTC on generations without the native executor', () => {
-    // No native executor: the deprecated presentation row is what every
-    // generation before Code Mode ran.
     const legacy = resolveDispatchPreset(() => false)
     expect(legacy.plugins.find(row => row.id === 'tool-presentation')).toMatchObject({
       name: '@deepseek-ai/dsh-agent-tool-presentation',
@@ -359,8 +344,6 @@ describe('the dispatch definition', () => {
     })
     expect(legacy.plugins.find(row => row.id === 'code-mode')).toBeUndefined()
 
-    // Native executor absent but PTC executor present: that executor replaces
-    // the deprecated row, exactly as before Code Mode existed.
     const ptc = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-executor-ptc')
     expect(ptc.plugins.find(row => row.id === 'tool-executor-ptc')).toEqual({
       id: 'tool-executor-ptc',
@@ -369,8 +352,6 @@ describe('the dispatch definition', () => {
     expect(ptc.plugins.find(row => row.id === 'tool-presentation')).toBeUndefined()
     expect(ptc.plugins.find(row => row.id === 'code-mode')).toBeUndefined()
 
-    // Native executor or 0.2.3-alpha.3 native registry present: the declaration is
-    // used as written, with no PTC row mounted beside the Code Mode row.
     for (const nativePkg of ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-tool-registry-native']) {
       const codemode = resolveDispatchPreset(specifier => specifier === nativePkg)
       expect(codemode.plugins.find(row => row.id === 'code-mode')).toEqual({
@@ -386,7 +367,6 @@ describe('the dispatch definition', () => {
       expect(codemode.plugins.find(row => row.id === 'tool-presentation')).toBeUndefined()
     }
 
-    // 0.2.3-alpha.3: native registry absent but PTC registry present -> falls back to tool-registry-ptc.
     const ptcRegistry = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-registry-ptc')
     expect(ptcRegistry.plugins.find(row => row.id === 'tool-registry-ptc')).toEqual({
       id: 'tool-registry-ptc',
@@ -534,7 +514,6 @@ describe('declaring the preset to the running harness', () => {
 })
 
 describe('the effect body both mechanisms are wired through', () => {
-  /** The call src/index.ts makes. */
   function wire(host: PresetHost, resolves: (specifier: string) => boolean): () => void {
     return installBundledPresets(host, installDispatchPreset(host, resolves))
   }
@@ -611,14 +590,6 @@ describe('the effect body both mechanisms are wired through', () => {
 })
 
 describe('the persona block the declaration transcribes', () => {
-  /**
-   * Dedent the YAML `prefix: |` block scalar of a preset row into the text the
-   * runtime mounts. Four of the six rows of `agent.cordis.yml` are not pinned by
-   * any assertion, so a rule edit that reaches only one of the two copies (the
-   * YAML the legacy sync deploys, the declaration 0.1.7 registers) ships a
-   * divergent preset with every test still green. This reads the shipped file
-   * instead of a hand-copied fixture, so it cannot drift from it.
-   */
   function personaBlockOf(yml: string): string {
     const lines = yml.split('\n')
     const start = lines.findIndex(line => line.trim() === 'prefix: |')
@@ -632,7 +603,6 @@ describe('the persona block the declaration transcribes', () => {
     return block.join('\n').replace(/\n+$/, '')
   }
 
-  /** The `persona` row's inline prefix from the runtime declaration. */
   function declaredPrefix(): string {
     const found = allRows().find(row => row.id === 'persona')
     const config = found?.config as { prefix?: unknown } | undefined
@@ -723,7 +693,6 @@ describe('the bundled files the declaration transcribes', () => {
 
 
 describe('the reverse definition', () => {
-  /** Dedent the YAML `prefix: |` block scalar into the text the runtime mounts. */
   function personaBlockOf(yml: string): string {
     const lines = yml.split('\n')
     const start = lines.findIndex(line => line.trim() === 'prefix: |')
@@ -828,7 +797,6 @@ describe('the reverse definition', () => {
 
 
 describe('the unified explore definition', () => {
-  /** The parsed rows of one bundled preset after stripping the harness-only tag. */
   function bundledRows(id: string): Array<{ id: string; config?: { prefix?: string } }> {
     const yml = readFileSync(join(bundledPresetsRoot(), id, 'agent.cordis.yml'), 'utf8')
     return parseYaml(yml.replace(/!!js\s+/g, '')) as Array<{ id: string; config?: { prefix?: string } }>

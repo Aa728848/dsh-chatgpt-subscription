@@ -18,35 +18,18 @@ const api = createLineApi(CLINE_PASS_ROUTE_PREFIX, 'Cline Pass')
 /** One gateway-catalog search hit, as the card renders it. */
 export type ClinePassCatalogSearchItem = ClinePassCatalogSearchItemDto
 
-/**
- * Whether the host is refreshing the quota behind this answer.
- *
- * The field is optional by contract, because a host built before it existed
- * answers without it. Every caller only ever compares it to `true`, so "absent"
- * and "false" read the same — nothing is in flight — and a stale host degrades to
- * plain polling instead of crashing. Kept as one reader so that convention lives
- * in a single place rather than being re-derived at each call site.
+/** Whether the host is refreshing the quota behind this answer. Every caller only ever compares it
+ * to `true`, so "absent" and "false" read the same — nothing is in flight — and a stale host
+ * degrades to plain polling instead of crashing.
  */
 export function quotaRefreshingOf(status: ClinePassWebStatus): boolean {
   return status.quotaRefreshing === true
 }
 
-/**
- * The Cline Pass settings API, as the card uses it.
- *
- * Deliberately the same envelope and the same fetch shape every other provider
- * section uses, so the shared account-pool card and this helper read alike.
- */
 export class ClinePassApi {
-  /**
-   * One status read.
-   *
-   * A plain call is the GET the first paint, the 60 s poll and the composer
-   * badge use: it is cheap and never fans out one upstream request per account.
-   * `refresh` is the forced path — the same POST /usage the card's own button
-   * drives — and the host answers it with `{ usage, status }`; only the status
-   * half is returned, because every caller renders a status card rather than the
-   * raw quota payload.
+  /** One status read. `refresh` is the forced path — the same POST /usage the card's own button
+   * drives — and the host answers it with `{ usage, status }`; only the status half is returned,
+   * because every caller renders a status card rather than the raw quota payload.
    */
   status(refresh = false): Promise<ClinePassWebStatus> {
     if (!refresh) return api.get<ClinePassWebStatus>('/status')
@@ -66,7 +49,6 @@ export class ClinePassApi {
     return api.post<ClinePassWebStatus>('/accounts', { action, ...body })
   }
 
-  /** Verify a key without storing it; the host answers the verdict directly. */
   testKey(body: { apiKey?: string; accountId?: string; baseURL?: string }): Promise<ClinePassAuthResult> {
     return api.post<ClinePassAuthResult>('/accounts', { action: 'test', ...body })
   }
@@ -76,7 +58,6 @@ export class ClinePassApi {
     return api.post<ClinePassLoginFlowDto>('/login/start', {})
   }
 
-  /** One poll of the pending sign-in; the host throttles it to WorkOS's interval. */
   loginStatus(id: string): Promise<ClinePassLoginFlowDto> {
     return api.get(`/login/status?id=${encodeURIComponent(id)}`)
   }
@@ -113,10 +94,7 @@ export class ClinePassApi {
     return api.get('/catalog/search?q=' + encodeURIComponent(query))
   }
 
-  /**
-   * Add one search hit.
-   *
-   * A marketplace id is billed against the Cline Credits balance, so the host
+  /** Add one search hit. A marketplace id is billed against the Cline Credits balance, so the host
    * refuses it until the caller acknowledges that (`acknowledgeBilling`).
    */
   addCatalogModel(model: string, acknowledgeBilling = false): Promise<ClinePassCatalogAddResultDto> {

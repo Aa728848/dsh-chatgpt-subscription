@@ -26,9 +26,7 @@ describe('quota UI', () => {
   })
 
   it('shows reset credit expiry and enables use only when a credit is available', () => {
-    // Mid-year, not a year boundary: the card renders the expiry in the local
-    // zone, so a January 1st instant reads as the previous year anywhere west
-    // of UTC and the assertion would fail for a reason the card is not about.
+    // Mid-year rather than a year boundary: a January 1 instant renders as the previous year west of UTC, failing for an unrelated reason.
     const expiresAt = Date.parse('2030-06-15T02:00:00Z') / 1000
     const available = renderToStaticMarkup(<ResetCreditsFact resetCredits={{ availableCount: 1, expiresAt }} busy={null} onUse={async () => undefined} t={t} />)
     expect(available).toContain('到期时间')
@@ -69,8 +67,8 @@ describe('quota UI', () => {
           id: 'codex',
           name: 'Codex',
           planType: 'plus',
-          primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null }, // 5h window
-          secondary: { usedPercent: 75, windowDurationMins: 10080, resetsAt: null }, // weekly window
+          primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null },
+          secondary: { usedPercent: 75, windowDurationMins: 10080, resetsAt: null },
           windows: [
             { usedPercent: 10, windowDurationMins: 300, resetsAt: null },
             { usedPercent: 75, windowDurationMins: 10080, resetsAt: null },

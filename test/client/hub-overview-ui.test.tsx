@@ -78,12 +78,12 @@ describe('brand marks', () => {
     expect(renderToStaticMarkup(<BrandTile id="claude" />)).toContain('fill="currentColor"')
     expect(renderToStaticMarkup(<BrandTile id="ollama" />)).toContain('<svg')
     expect(renderToStaticMarkup(<BrandTile id="ollama" />)).not.toContain('dsh-hub-brand-mono')
-    // Antigravity uses a fixed white background without dark-mode black override
+    // Antigravity uses a fixed white background without a dark-mode override.
     const agSrc = PROVIDER_BRANDS['antigravity-acp'].image!.src
     const agSvg = Buffer.from(agSrc.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8')
     expect(agSvg).toContain('fill="#FFFFFF"')
     expect(agSvg).not.toContain('prefers-color-scheme: dark')
-    // Every provider shares the unified white tile surface
+    // Every provider shares the unified white tile surface.
     for (const provider of HUB_PROVIDERS) {
       expect(PROVIDER_BRANDS[provider.id].tile).toBe('#FFFFFF')
     }
@@ -160,10 +160,9 @@ describe('HubOverview (Magpie-style)', () => {
     mockFetch(overviewDto(), { lineProxies: { 'codex-chatgpt': { mode: 'direct', customProxyUrl: null } } })
     await render()
 
-    // Enabled: chatgpt, kimi-code, minimax-code, ollama (4 rows in primary list)
     const enabledCards = cards('[data-group="enabled"] .dsh-hub-card')
     expect(enabledCards.map((c) => c.dataset.id)).toEqual(['chatgpt', 'kimi-code', 'minimax-code', 'ollama'])
-    // Status pill shows signed-in state without exposing account identifiers on the overview
+    // The status pill states signed-in state without exposing account identifiers.
     expect(enabledCards[0]!.textContent).toContain(zh.hubStatusSignedIn)
     expect(enabledCards[0]!.textContent).not.toContain('ChatGPT Plus')
     expect(enabledCards[0]!.textContent).toContain('2/11 个模型可用')
@@ -173,13 +172,11 @@ describe('HubOverview (Magpie-style)', () => {
     expect(container.querySelectorAll('.dsh-hub-proxy-select')).toHaveLength(4)
     expect(enabledCards[0]!.querySelector('.dsh-hub-badge.is-proxy')).toBeNull()
 
-    // Turned off section shows count 1 (command-code) and starts folded
     const foldBtn = container.querySelector<HTMLButtonElement>('.dsh-hub-fold')!
     expect(foldBtn.getAttribute('aria-expanded')).toBe('false')
     expect(foldBtn.textContent).toContain('1')
     expect(cards('[data-group="disabled"] .dsh-hub-card')).toHaveLength(0)
 
-    // Expanding reveals command-code with the Off badge
     await act(async () => foldBtn.click())
     const offCards = cards('[data-group="disabled"] .dsh-hub-card')
     expect(offCards.map((c) => c.dataset.id)).toEqual(['command-code'])
@@ -220,7 +217,6 @@ describe('HubOverview (Magpie-style)', () => {
     await render()
     const input = container.querySelector<HTMLInputElement>('.dsh-hub-toolbar .dsh-hub-search')!
 
-    // Searching a model name surfaces the provider + matched model hint
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       setter.call(input, 'kimi-k3')
@@ -229,7 +225,6 @@ describe('HubOverview (Magpie-style)', () => {
     expect(cards().map((c) => c.dataset.id)).toEqual(['kimi-code'])
     expect(cards()[0]!.querySelector('.dsh-hub-hits')?.textContent).toContain('kimi-k3')
 
-    // Searching a turned-off provider auto-expands the folded off section
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
       setter.call(input, 'command')
@@ -249,10 +244,8 @@ describe('HubOverview (Magpie-style)', () => {
     expect(sheet).not.toBeNull()
     expect(sheet.querySelectorAll('.dsh-hub-tile')).toHaveLength(HUB_PROVIDERS.length)
 
-    // GLM is switched off with no account, so it is not on the overview yet.
     expect(cards().map((c) => c.dataset.id)).not.toContain('glm-coding-plan')
 
-    // Filter inside add sheet and pick it
     const sheetSearch = sheet.querySelector<HTMLInputElement>('.dsh-hub-search')!
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -263,7 +256,7 @@ describe('HubOverview (Magpie-style)', () => {
     expect(tiles).toHaveLength(1)
     await act(async () => tiles[0]!.click())
 
-    // Picking adds the line to "Turned off" (unfolded to show it) instead of opening its page.
+    // Picking adds the line to "Turned off", unfolded to show it, instead of opening its page.
     expect(onOpen).not.toHaveBeenCalled()
     expect(container.querySelector('.dsh-hub-sheet')).toBeNull()
     expect(container.querySelector('.dsh-hub-fold')!.getAttribute('aria-expanded')).toBe('true')
@@ -299,7 +292,6 @@ describe('HubOverview (Magpie-style)', () => {
     await act(async () => toggle.click())
     expect(calls.find((call) => call.url.includes('/preferences/update'))?.body).toEqual({ enabled: false })
     expect(onOpen).not.toHaveBeenCalled()
-    // ChatGPT moved into the turned-off section (count grew from 1 to 2)
     expect(container.querySelector('.dsh-hub-fold-count')?.textContent).toBe('2')
   })
 
@@ -328,7 +320,6 @@ describe('HubOverview (Magpie-style)', () => {
     expect(onOpen).not.toHaveBeenCalled()
     expect(JSON.parse(localStorage.getItem(HUB_PROVIDER_ORDER_STORAGE_KEY)!)[0]).toBe('command-code')
 
-    // Right-click on the second enabled row opens sort menu and moves it to top
     const enabled = cards('[data-group="enabled"] .dsh-hub-card')
     await act(async () => {
       enabled[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 60 }))
@@ -345,7 +336,6 @@ describe('HubOverview (Magpie-style)', () => {
     expect(container.querySelector('.dsh-hub-masked')).toBeNull()
     expect([...container.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')].every((btn) => btn.getAttribute('aria-pressed') === null)).toBe(true)
 
-    // Enter select mode and pick rows
     const selectBtn = [...container.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')]
       .find((btn) => btn.textContent === zh.hubSelectMode)!
     await act(async () => selectBtn.click())
@@ -365,7 +355,6 @@ describe('HubOverview (Magpie-style)', () => {
     expect(header.querySelector('.dsh-hub-search')).not.toBeNull()
     expect([...header.querySelectorAll<HTMLButtonElement>('.dsh-hub-tool-btn')].some((b) => b.textContent === zh.hubSelectMode)).toBe(true)
     expect(header.lastElementChild?.className).toBe('dsh-hub-update')
-    // No duplicate toolbar row inside the overview body
     expect(container.querySelector('.dsh-hub-overview .dsh-hub-toolbar')).toBeNull()
   })
 

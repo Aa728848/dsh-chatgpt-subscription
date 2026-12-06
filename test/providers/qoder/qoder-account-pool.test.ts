@@ -1,9 +1,3 @@
-/**
- * Qoder 号池的测试：身份去重、活的刷新钩子、失败分类。
- *
- * 与 step-code 号池相反的部分正是本文件存在的理由：这条线路的凭据**会过期、
- * 可刷新**，所以 needsRefresh / refresh / refreshFailureStatus 三个钩子逐个钉住。
- */
 import { describe, expect, it } from 'vitest'
 import {
   QoderAccountPool,
@@ -18,7 +12,6 @@ import {
 } from '../../../src/host/providers/qoder/token-store.ts'
 import type { QoderQuotaSnapshotDto } from '../../../src/shared/qoder-contracts.ts'
 
-/** 一份内存后端（生产是 DPAPI / Keychain / Secret Service；测试只要形状）。 */
 class MemoryBackend<T> {
   private data: T | null = null
   async load(): Promise<T | null> { return this.data === null ? null : JSON.parse(JSON.stringify(this.data)) as T }
@@ -49,7 +42,6 @@ describe('号池身份与文档解析', () => {
   it('去重键是「区域 + uid」：同 uid 同区合并，跨区不合并', () => {
     expect(qoderPoolIdentity(credentials())).toBe('global:u-1')
     expect(qoderPoolIdentity(credentials({ region: 'cn' }))).toBe('cn:u-1')
-    // 没有 uid 时退回 token 指纹；两个都空才交给核心生成随机 id。
     const fingerprint = qoderPoolIdentity(credentials({ uid: null }))
     expect(fingerprint).toMatch(/^global:token:[0-9a-f]{16}$/)
     expect(qoderPoolIdentity(credentials({ uid: null, accessToken: '' }))).toBeUndefined()
@@ -75,7 +67,6 @@ describe('刷新钩子（这条线路的凭据会过期）', () => {
     const now = Date.now()
     expect(qoderCredentialsNeedRefresh(credentials({ expiresAt: now + 2 * 3_600_000 }), now)).toBe(false)
     expect(qoderCredentialsNeedRefresh(credentials({ expiresAt: now + 30 * 60_000 }), now)).toBe(true)
-    // expiresAt 缺 0 时按「接管时刻 + 24h」补兜底（token-store 的 qoderCredentialsExpireAt）。
     expect(qoderCredentialsNeedRefresh(credentials({ expiresAt: 0, authenticatedAt: now }), now)).toBe(false)
   })
 

@@ -64,19 +64,16 @@ describe('request-diagnostics', () => {
     expect(records).toHaveLength(1)
     const rec = records[0]
 
-    // Verify JSON serialization
     const jsonStr = JSON.stringify(rec)
     const parsed = JSON.parse(jsonStr)
     expect(parsed).toEqual(rec)
 
-    // Verify privacy: no raw secrets or prompts in JSON output
     expect(jsonStr).not.toContain('secret-token-12345')
     expect(jsonStr).not.toContain('Secret instructions')
     expect(jsonStr).not.toContain('test-session')
     expect(jsonStr).not.toContain('https://chatgpt.com')
     expect(jsonStr).not.toContain('gpt-4o')
 
-    // Safe schema checks
     expect(rec.provider).toBe('codex-chatgpt')
     expect(rec.endpoint).toBe('chat_completions')
     expect(rec.statusCode).toBe(200)
@@ -85,7 +82,7 @@ describe('request-diagnostics', () => {
     expect(rec.retries).toBe(2)
     expect(rec.requestBytes).toBeGreaterThan(0)
     expect(rec.firstByteMs).not.toBeNull()
-    expect(rec.ttftMs).toBeNull() // strictly null
+    expect(rec.ttftMs).toBeNull()
     expect(rec.fingerprints?.authFingerprint).toBeDefined()
     expect(rec.fingerprints?.modelFingerprint).toBeDefined()
     expect(rec.fingerprints?.toolFingerprint).toBeDefined()
@@ -93,7 +90,6 @@ describe('request-diagnostics', () => {
   })
 
   it('differentiates usage missing vs zero, rejects nonfinite/negative, and respects Anthropic messages endpoint', () => {
-    // 1. With explicit zero cached tokens
     const withZero = parseUsageObject({
       prompt_tokens: 100,
       completion_tokens: 50,
@@ -111,7 +107,6 @@ describe('request-diagnostics', () => {
       cacheWriteTokens: 0,
     })
 
-    // 2. With omitted/missing cache details
     const withoutCache = parseUsageObject({
       prompt_tokens: 100,
       completion_tokens: 50,
@@ -124,7 +119,7 @@ describe('request-diagnostics', () => {
     expect(withoutCache?.cacheWriteTokens).toBeUndefined()
     expect(withoutCache?.totalTokens).toBeUndefined()
 
-    // 3. Disjoint subtraction on default/responses endpoint: inputTokens = totalInput - cacheRead - cacheWrite
+    // Default/responses usage is disjoint: subtract cache reads and writes from total input.
     const disjoint = parseUsageObject(
       {
         prompt_tokens: 120,
@@ -139,12 +134,13 @@ describe('request-diagnostics', () => {
       },
       'responses',
     )
-    expect(disjoint?.inputTokens).toBe(40) // 120 - 50 - 30
+    expect(disjoint?.inputTokens).toBe(40)
     expect(disjoint?.cacheReadTokens).toBe(50)
     expect(disjoint?.cacheWriteTokens).toBe(30)
     expect(disjoint?.reasoningTokens).toBe(15)
 
-    // 4. Anthropic /v1/messages endpoint: input_tokens is ALREADY disjoint (no cache subtraction!)
+    // Anthropic `/v1/messages` reports `input_tokens` already disjoint; preserve cache
+    // reads directly without subtracting them again.
     const anthropicMessages = parseUsageObject(
       {
         input_tokens: 200,
@@ -154,11 +150,10 @@ describe('request-diagnostics', () => {
       },
       'messages',
     )
-    expect(anthropicMessages?.inputTokens).toBe(200) // Preserved directly!
+    expect(anthropicMessages?.inputTokens).toBe(200)
     expect(anthropicMessages?.cacheReadTokens).toBe(120)
     expect(anthropicMessages?.cacheWriteTokens).toBe(30)
 
-    // 5. Rejection of nonfinite or negative token numbers
     const invalidNumbers = parseUsageObject({
       prompt_tokens: -10,
       completion_tokens: Infinity,
@@ -175,7 +170,7 @@ describe('request-diagnostics', () => {
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        controller.enqueue(new Uint8Array(0)) // empty chunk, should not trigger firstByteMs
+        controller.enqueue(new Uint8Array(0))
         await new Promise((r) => setTimeout(r, 15))
         controller.enqueue(
           new TextEncoder().encode(
@@ -222,14 +217,11 @@ describe('request-diagnostics', () => {
 
     const rec = records[0]
     expect(rec.outcome).toBe('completed')
-    // firstByteMs measures elapsed wall time; no lower bound belongs here. The
-    // fixture's 15 ms tick can land at 9 ms on a loaded Linux runner, and the
-    // behaviour under test is that the timestamp is recorded at all, in [0,
-    // duration]. A floor of 10 made this test flake on CI only.
+    // firstByteMs is elapsed wall time, so only non-negative is required; a 15 ms
+    // fixture tick can land at 9 ms on a loaded runner.
     expect(rec.firstByteMs).toBeGreaterThanOrEqual(0)
     expect(rec.ttftMs).toBeNull()
     expect(rec.durationMs).toBeGreaterThanOrEqual(rec.firstByteMs!)
-    // Verified merged usage from message_start AND message_delta
     expect(rec.usage).toEqual({
       inputTokens: 75,
       outputTokens: 30,
@@ -285,7 +277,6 @@ describe('request-diagnostics', () => {
     const customReason = new Error('Aborted mid-flight')
 
     const mockFetch: FetchLike = vi.fn().mockImplementation(async () => {
-      // Signal aborts right before response returns
       abortController.abort(customReason)
       return new Response('stream-never-read', { status: 200 })
     })
@@ -321,14 +312,12 @@ describe('request-diagnostics', () => {
       },
     })
 
-    // 1. GET requests must NOT be processed
     const getRes = await diagFetch('https://chatgpt.com/backend-api/conversation', {
       method: 'GET',
     })
     await getRes.text()
     expect(records).toHaveLength(0)
 
-    // 2. Non-model paths must NOT be processed
     const modelsRes = await diagFetch('https://chatgpt.com/backend-api/models', {
       method: 'POST',
     })
@@ -361,7 +350,7 @@ describe('request-diagnostics', () => {
     await res.text()
 
     expect(records).toHaveLength(1)
-    expect(records[0].requestBytes).toBeNull() // unknown stream is null, not 0
+    expect(records[0].requestBytes).toBeNull()
   })
 
   it('fingerprints tool order schemas and explicit empty arrays', async () => {
@@ -376,7 +365,6 @@ describe('request-diagnostics', () => {
       },
     })
 
-    // Request with empty tools []
     await (
       await diagFetch('http://localhost:11434/api/chat', {
         method: 'POST',
@@ -385,7 +373,7 @@ describe('request-diagnostics', () => {
     ).text()
     expect(records[0].fingerprints?.toolFingerprint).toBeDefined()
 
-    // Tool order changes the wire prefix and must change its fingerprint
+    // Tool order changes the wire prefix, so it must change the fingerprint.
     await (
       await diagFetch('http://localhost:11434/api/chat', {
         method: 'POST',
@@ -426,7 +414,6 @@ describe('request-diagnostics', () => {
       },
     })
 
-    // Session 1 on the GLM Coding Plan chat face
     await (
       await diagFetch('https://api.z.ai/api/coding/paas/v4/chat/completions', {
         method: 'POST',
@@ -436,7 +423,6 @@ describe('request-diagnostics', () => {
     ).text()
     expect(records[0].fingerprints?.modelChanged).toBeUndefined()
 
-    // Same session on the same GLM chat face, model unchanged
     await (
       await diagFetch('https://api.z.ai/api/coding/paas/v4/chat/completions', {
         method: 'POST',

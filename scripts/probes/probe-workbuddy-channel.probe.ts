@@ -1,29 +1,9 @@
 /**
- * One-shot probe: what the live international gateway actually does with the
- * conversation header group, and what its `11128` means there.
- *
- * Why this probe reports instead of asserting a fix: issue #56 claims the
- * gateway refuses every chat request that omits the conversation headers
- * (`X-Conversation-ID` and friends) with `400 code 11128`, and that they are the
- * minimal sufficient set. Measured on the machine this was developed on, that
- * did NOT reproduce — the pre-fix header set was already accepted — so the
- * honest output is the differential itself, not a green tick that would read as
- * "the fix works" either way.
- *
- * It therefore prints, against the real `www.workbuddy.ai` endpoint:
- *   1. the request with the pre-fix header set (identity only),
- *   2. the same request with the conversation group added,
- *   3. a user-first history, which is the reading of `11128` that IS live here.
- *
- * If (1) and (2) both answer 200 the gate is not being applied to this account,
- * and the header group is an alignment with the official client rather than a
- * reproduced fix. If (1) answers 400 `conversation id missing` and (2) answers
- * 200, the report is confirmed on this account.
- *
- * Reads a live credential from the real auth directory and sends one-token
- * requests, so it never runs in the normal suite or in CI.
- *
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-channel.probe.ts
+ * Whether the international gateway requires the conversation header group, and what `11128`
+ * means on this account. Compares identity-only, conversation-header, and user-first-history
+ * requests, printing which path answers 400 `conversation id missing` or 200. Reads a live
+ * credential and sends one-token requests; never runs in CI. Run: npx vitest run --config
+ * vitest.probe.config.ts scripts/probes/probe-workbuddy-channel.probe.ts
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'
@@ -34,7 +14,7 @@ import { CHAT_PATH, isIntlDomain } from '../../src/host/providers/workbuddy/type
 const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null }) })
 const fetchFn = proxy.createFetch()
 
-/** The five headers issue #56 reports as the minimal sufficient set. */
+
 const CONVERSATION_HEADERS = [
   'x-conversation-id',
   'x-conversation-request-id',
@@ -72,7 +52,7 @@ test('report the live channel verdict for the conversation header group', async 
     return verdict
   }
 
-  // The pre-fix header set is reconstructed by deleting the group off the fixed
+  // The baseline header set is reconstructed by deleting the group off the current
   // builder, so the two differ in exactly the five headers under test.
   const withGroup = workBuddyHeaders(credentials, {}, { sessionId: 'probe-1', product: 'workbuddy', turnKey: 'turn-1' })
   const withoutGroup: Record<string, string> = { ...withGroup }
@@ -83,8 +63,7 @@ test('report the live channel verdict for the conversation header group', async 
   const fixed = await post('system-first, conversation group', SYSTEM_FIRST, withGroup)
   await post('user-first, pre-fix headers', USER_FIRST, withoutGroup)
 
-  // A second turn of the same session: the scoped ids must repeat, which is the
-  // part of the official client's behaviour the fix mirrors.
+  // A second turn of the same session: the scoped ids must repeat, matching the official client.
   const secondTurn = workBuddyHeaders(credentials, {}, { sessionId: 'probe-1', product: 'workbuddy', turnKey: 'turn-2' })
   await post('same session, second turn', SYSTEM_FIRST, secondTurn)
   console.log(`conversation id stable across turns: ${withGroup['x-conversation-id'] === secondTurn['x-conversation-id']}`)

@@ -204,13 +204,10 @@ export interface WorkBuddyLoginOptions {
 }
 
 /**
- * Settle the identity of a completed sign-in.
- *
- * Both sources are applied, in the order that keeps them from disagreeing: the
- * token's own claims first, because they are what the credential store keys on,
- * then the account record for anything the claims did not state. Reading the
- * account is best-effort — a deployment that will not answer the extra request
- * must still be able to complete a sign-in.
+ * Settle the identity of a completed sign-in. Both sources are applied, in the order that keeps them
+ * from disagreeing: the token's own claims first, because they are what the credential store keys on,
+ * then the account record for anything the claims did not state. Reading the account is best-effort —
+ * a deployment that will not answer the extra request must still be able to complete a sign-in.
  */
 async function resolveLoginIdentity(
   credentials: WorkBuddyCredentials,
@@ -256,7 +253,7 @@ export async function beginWebLogin(
           continue
         }
         // The identity is settled before anything is persisted, so the id the
-        // card pins and the id the credential store computes are the same one:
+        // card pins and the id the credential store computes are the same one.
         // saving first and correcting later is what left the same account
         // stored under both its name and its uid.
         const resolved = await resolveLoginIdentity(credentials, options.resolveIdentity, fetchFn, active.signal)

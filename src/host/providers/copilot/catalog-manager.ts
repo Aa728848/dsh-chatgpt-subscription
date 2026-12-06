@@ -26,16 +26,11 @@ export interface CopilotCatalogManagerOptions {
   now?: () => number
 }
 
-/**
- * The live `/models` catalog for the Copilot line.
- *
- * Three jobs the adapter cannot do on its own: hold the listing the picker reads,
- * persist it so a cold start answers without the network (the codec pair in
- * `model-catalog.ts` is what writes and reads that file), and announce a change so a
- * picker that already read the old listing rebuilds itself. The announcement is gated
- * on the id sequence, because a TTL refresh that returns the same models must not
- * rebuild anything.
- */
+/** The live `/models` catalog for the Copilot line. Three jobs the adapter cannot do on its own: hold
+ * the listing the picker reads, persist it so a cold start answers without the network (the codec pair
+ * in `model-catalog.ts` is what writes and reads that file), and announce a change so a picker that
+ * already read the old listing rebuilds itself. The announcement is gated on the id sequence, because
+ * a TTL refresh that returns the same models must not rebuild anything. */
 export class CopilotCatalogManager {
   private models: CopilotModelRecord[] = []
   private source: CopilotCatalogSource = 'fallback'
@@ -59,12 +54,9 @@ export class CopilotCatalogManager {
     return this.models.map(model => model.id).join('\u0000')
   }
 
-  /**
-   * Load the persisted listing once per scope, without touching the network.
-   *
-   * Returns the fingerprint *after* rehydration: a caller that computed its own
-   * baseline first would compare against an empty catalog and always see a change.
-   */
+  /** Load the persisted listing once per scope, without touching the network. Returns the fingerprint
+   * *after* rehydration: a caller that computed its own baseline first would compare against an empty
+   * catalog and always see a change. */
   async warm(scope: string): Promise<string> {
     if (this.scope !== scope) {
       this.scope = scope

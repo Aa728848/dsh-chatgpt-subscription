@@ -1,12 +1,3 @@
-/**
- * Quota follows the account, not the line.
- *
- * The pool's settings card renders each account its own reading, which needs
- * two things this file pins: the quota cache remembers one newest snapshot PER
- * ACCOUNT (bounded, oldest evicted) instead of one slot that only ever
- * described whichever key was read last, and the pool publishes that snapshot
- * on the account it belongs to — and on no other.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandCodeAccountQuota } from '../../../src/shared/command-code-contracts.ts'
 import {
@@ -132,8 +123,8 @@ describe('Command Code pool quota summary', () => {
     const pool = new CommandCodeAccountPool({
       store: new FileCredentialStore('cc-quota-accounts.json', {
         async load() { return null },
-        async save() { /* nothing to persist in a summary test */ },
-        async clear() { /* nothing to persist in a summary test */ },
+        async save() {},
+        async clear() {},
       }),
       backend: backend as never,
     })

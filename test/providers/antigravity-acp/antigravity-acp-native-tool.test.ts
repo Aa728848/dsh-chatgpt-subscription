@@ -1,24 +1,9 @@
 /**
- * The native-tool guard: the one place where ACP's own tools could bypass DSH.
- *
- * The live probe recorded during development is the reason this file exists: with
- * no bridge attached, the official agent called its own `write_file` and the file
- * really appeared on disk. Attaching a bridge does not remove those tools, and
- * ACP has no way to unload them - so the client can only decide what to do once
- * one is reported.
- *
- * Two behaviours are covered here, because both are shipped:
- *
- * - `nativeToolPolicy: 'allow'` (opt-in) writes one visible note into the
- *   answer and lets the turn continue. This is the fix for the failure that made
- *   a working multi-step task look like an empty round: the model reached for
- *   `run_command`, the client cancelled, and nothing was ever executed.
- * - `nativeToolPolicy: 'cancel'` (the default) rejects that call at the ACP
- *   permission boundary and keeps the turn alive.
- *
- * The permission request is the other half. A bridge call is a DSH tool call and
- * must reach the harness whatever `permissionPolicy` says; a built-in tool is
- * governed by that policy because nothing downstream of it is.
+ * The native-tool guard: the one place where ACP's own tools could bypass DSH. The live probe recorded
+ * during development is the reason this file exists: with no bridge attached, the official agent
+ * called its own `write_file` and the file really appeared on disk. Attaching a bridge does not remove
+ * those tools, and ACP has no way to unload them - so the client can only decide what to do once one
+ * is reported. Two behaviours are covered here, because both are shipped.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

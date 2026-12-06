@@ -93,13 +93,11 @@ import {
 } from './guardrails.ts'
 
 /**
- * Transient-failure retry policy for the `workbuddy` route.
- *
- * The subscription proxies to several upstream vendors, so a call can fail with
- * an upstream 5xx while the account stays perfectly usable. Those are
- * classified as `SERVER` and given bounded backoff. Deliberately outside the
- * set: `INVALID_CREDENTIAL` (a rejected token fails identically every attempt)
- * and `ABORTED` (the caller already cancelled).
+ * Transient-failure retry policy for the `workbuddy` route. The subscription proxies to several
+ * upstream vendors, so a call can fail with an upstream 5xx while the account stays perfectly usable.
+ * Those are classified as `SERVER` and given bounded backoff. Deliberately outside the set:
+ * `INVALID_CREDENTIAL` (a rejected token fails identically every attempt) and `ABORTED` (the caller
+ * already cancelled).
  */
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
@@ -109,14 +107,9 @@ const RETRY_POLICY = resolveRetryPolicy({
 }, 'dsh-chatgpt-subscription.workbuddy.retry')
 
 /**
- * Effort this route materializes when the caller names none.
- *
- * Preference order: the user's configured level when the model accepts it,
- * otherwise the level the gateway's own catalog declares for that model (the
- * same default the official CLI applies), otherwise nothing — which leaves the
- * provider's own default in charge. A configured level the model does not
- * accept is ignored rather than sent, since the endpoint rejects an unsupported
- * level with `code 11150`.
+ * Effort this route materializes when the caller names none. A configured level the model does not
+ * accept is ignored rather than sent, since the endpoint rejects an unsupported level with `code
+ * 11150`.
  */
 export function resolveDefaultReasoningEffort(
   efforts: readonly string[],
@@ -136,18 +129,9 @@ export function resolveDefaultReasoningEffort(
 export const POOL_COOLDOWN_MS = 5 * 60 * 1000
 
 /**
- * The account pool this adapter drives, declared STRUCTURALLY.
- *
- * The pool module (`account-pool.ts`) and the settings routes are outside this
- * file's boundary — Wave 3 owns them — so the adapter cannot import the class.
- * Declaring the shape it calls has one property that matters here: this file is
- * typechecked against the CONTRACT, so a method renamed on the pool side fails
- * the build instead of failing at run time in the middle of a rotation loop.
- *
- * `markAccountRestriction` is the one member the pool worker FROZE for Wave 2B:
- * code 11140 is an account verdict (who is asking), not a model verdict, and a
- * `cooldownUntil` on the account or on a model cannot express "this account is
- * barred from everything".
+ * The account pool this adapter drives, declared STRUCTURALLY. Declaring the shape it calls has one
+ * property that matters here: this file is typechecked against the CONTRACT, so a method renamed on
+ * the pool side fails the build instead of failing at run time in the middle of a rotation loop.
  */
 export interface WorkBuddyAccountPool {
   listAccounts(): Promise<readonly { id: string }[]>
@@ -170,7 +154,7 @@ export interface WorkBuddyAccountPool {
 }
 
 /**
- * The pool's own "everything is stopped" error.
+ * The pool's own "everything is paused" error.
  *
  * Read structurally (by `name`) rather than by `instanceof`: the class lives in
  * the pool module this file may not import, and a plugin build that loaded the
@@ -179,7 +163,7 @@ export interface WorkBuddyAccountPool {
  */
 export interface WorkBuddyPoolPausedErrorLike extends Error {
   name: 'WorkBuddyPoolPausedError'
-  /** Why the whole pool is stopped; composed by the host, never a token. */
+  /** Why the whole pool is paused; composed by the host, never a token. */
   pauseReason?: string
   /** Unix milliseconds the pause lifts on its own, when it does. */
   pausedUntil?: number
@@ -191,13 +175,11 @@ export function isPoolPausedError(error: unknown): error is WorkBuddyPoolPausedE
 }
 
 /**
- * Which of the account's models the picker may offer.
- *
- * The stored list is kept relative to what the ACCOUNT can serve, and the
- * shipped default is not a stored preference: a user who never visited the
- * picker has exactly the shipped defaults stored, and that state has to mean
- * "everything this account can serve" — otherwise a model the catalog gained
- * after the last visit would be hidden from someone who never hid it.
+ * Which of the account's models the picker may offer. The stored list is kept relative to what the
+ * ACCOUNT can serve, and the shipped default is not a stored preference: a user who never visited the
+ * picker has exactly the shipped defaults stored, and that state has to mean "everything this account
+ * can serve" — otherwise a model the catalog gained after the last visit would be hidden from someone
+ * who never hid it.
  */
 export function resolveEnabledModelIds(
   stored: readonly string[],
@@ -211,16 +193,11 @@ export function resolveEnabledModelIds(
 }
 
 /**
- * System prompts this process has already seen refused as an unapproved
- * channel, keyed by the system TEXT (`chatSystemKey`).
- *
- * One refusal per process is enough for every later conversation of the same
- * agent: the second conversation has a different message list but the same
- * opening, so it is relocated up front instead of paying the refusal again.
- *
- * Bounded at {@link REFUSED_SYSTEM_MEMORY_LIMIT} with FIFO eviction, because an
- * unbounded set on a long-lived host is a leak and the oldest entry is by
- * construction the one least likely to recur.
+ * System prompts this process has already seen refused as an unapproved channel, keyed by the system TEXT
+ * (`chatSystemKey`). One refusal per process is enough for every later conversation of the same agent: the second
+ * conversation has a different message list but the same opening, so it is relocated up front instead of paying the
+ * refusal again. Bounded at {@link REFUSED_SYSTEM_MEMORY_LIMIT} with FIFO eviction, because an unbounded set on a
+ * long-lived host is a leak and the oldest entry is by construction the one least likely to recur.
  */
 const refusedSystemKeys = new Set<string>()
 
@@ -305,15 +282,11 @@ export class WorkBuddyAdapter extends LlmAdapter {
   }
 
   /**
-   * Request version the harness should hand this route for one image.
-   *
-   * This is the other half of the request image budget and it has to come from
-   * the same place: the shared kernel decides the target (long edge 1024,
-   * 256 KiB per image) and the shared budget decides what still fits, so a
-   * mapper cannot ask for a target the harness does not produce, and cannot
-   * send an image the kernel already paid to downscale. Answering undefined
-   * here used to mean send-as-stored while the mapper applied its own private
-   * 12 MB ceiling, which is exactly the drift this pairing removes.
+   * Request version the harness should hand this route for one image. This is the other half of the
+   * request image budget and it has to come from the same place: the shared kernel decides the target
+   * (long edge 1024, 256 KiB per image) and the shared budget decides what still fits, so a mapper
+   * cannot ask for a target the harness does not produce, and cannot send an image the kernel already
+   * paid to downscale.
    */
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef) {
     return requestImageTargetOrOriginal(image)
@@ -445,21 +418,6 @@ export class WorkBuddyAdapter extends LlmAdapter {
   }
 
   /**
-   * Effort this request should carry, or `undefined` to send none.
-   *
-   * Order: the caller's explicit choice, then the user's configured level, then
-   * the level the gateway catalog declares for this model. The last step
-   * matters because the endpoint returns an **empty `reasoning_content`** when
-   * no `reasoning_effort` is present, even for a reasoning-only model: measured
-   * on `deepseek-v4.1-flash`, the same prompt yields 0 reasoning characters
-   * with no field and 130-215 with one. Omitting it therefore silently drops
-   * the model's thinking instead of letting the provider pick, so the catalog's
-   * own default (which is what the official CLI sends) is materialized here.
-   *
-   * A candidate the model does not accept is discarded rather than sent, since
-   * the endpoint rejects an unsupported level with `code 11150`.
-   */
-  /**
    * Accounts the LOCAL guardrails refuse for this model right now.
    *
    * Reads only numbers this plugin already owns — the billing snapshot's
@@ -489,6 +447,10 @@ export class WorkBuddyAdapter extends LlmAdapter {
     return blocked
   }
 
+  /**
+   * Resolve effort from the caller, user setting, then catalog default. Only a level the model
+   * publishes is returned; omitting the field can suppress `reasoning_content` entirely.
+   */
   private async effortFor(options: GenerateOptions): Promise<string | undefined> {
     const settings = await this.settings()
     const credentials = await this.credentials(settings)
@@ -510,13 +472,8 @@ export class WorkBuddyAdapter extends LlmAdapter {
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
-    // The images are resolved BEFORE the budget runs, and the SAME resolution is
-    // what the budget measures: a request is bounded by the bytes that go on
-    // the wire, not by the bytes that were stored. Measuring the stored size
-    // reported a 2 MB screenshot as 2.8 MB of base64 and dropped it, although
-    // the harness scales it to a few kilobytes that fit the budget easily --
-    // and an image that could not be read carries no bytes at all, so spending
-    // the budget on it only replaced one placeholder with another.
+    // Resolve images before budgeting, and measure that same resolution: the request is bounded
+    // by bytes on the wire, not by stored bytes.
     const normalizedOptions = normalizeGenerateOptions(options)
     const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal)
     // The budget is this route's own 1.5 MB, named rather than inherited.
@@ -726,13 +683,10 @@ export class WorkBuddyAdapter extends LlmAdapter {
           }
         }
 
-        // A 401 does NOT say the credential is dead. The same bearer is accepted
-        // by `/v3/config` and refused on this endpoint — measured on a real
-        // pool — so the refusal describes one PRESENTATION of the credential
-        // (an access token another holder rotated, a session the service ended
-        // early), not the end of the sign-in. The one question answerable from
-        // here is whether a token endpoint still honours the account, so a 401
-        // buys ONE renewal and ONE replay of the identical body.
+        // A 401 does NOT say the credential is dead. The same bearer is accepted by `/v3/config` and refused
+        // on this endpoint — measured on a real pool — so the refusal describes one PRESENTATION of the
+        // credential (an access token another holder rotated, a session the service ended early), not the end
+        // of the sign-in.
         if (!renewed && refusedStatus === 401) {
           renewed = true
           // First: adopt a token another process already wrote. The desktop app
@@ -812,13 +766,9 @@ export class WorkBuddyAdapter extends LlmAdapter {
             if (await pool.hasAnotherAvailableAccount(tried)) continue
           }
         } else if (failure.code === 'INVALID_CREDENTIAL') {
-          // Nothing is written to the pool from here. A request-time 401 is a
-          // statement about one presentation of a credential, and a pool has no
-          // way back from an expired marker: one lane-wide 401 wrote EVERY
-          // account dead inside a single request. The renewal above is what
-          // separates a stale token from a dead sign-in, and a refused renewal is
-          // what writes the marker. Rotating stays right — this account cannot
-          // serve THIS request — so the next account gets the same body.
+          // Nothing is written to the pool from here. The renewal above is what separates a stale token from a
+          // dead sign-in, and a refused renewal is what writes the marker. Rotating stays right — this account
+          // cannot serve THIS request — so the next account gets the same body.
           if (await pool.hasAnotherAvailableAccount(tried)) continue
         }
       }
@@ -981,7 +931,7 @@ const SIGNATURE_REFUSED_CODE = 11159
  *
  * Account-scoped, so it is classified apart from every model-scoped refusal: the
  * message says the ACCOUNT is barred (not that a model is unavailable, not that
- * a quota window is full), because the fix is a different account or a release
+ * a quota window is full), because the remedy is a different account or a release
  * from the service, and no retry can help.
  */
 export function accountRestrictedFailure(detail: string, status: number): LlmError {
@@ -1009,30 +959,11 @@ export function classifyFailure(
 ): LlmError {
   const code = readErrorCode(detail)
 
-  // A bare status is not a credential verdict on this route.
-  //
-  // Every 403 used to be filed as `INVALID_CREDENTIAL`, and the pool then wrote
-  // `authStatus = 'expired'` onto EVERY account in turn — because the refusal
-  // belongs to the lane, not to one account — after which no request could be
-  // sent at all and the user was told to wait out a cooldown that never started.
-  //
-  // 403 does not mean "your token is bad". It is also what an intermediary
-  // answers: a proxy, a lane policy, a WAF, another plugin in the same lane
-  // refusing the call. Those bodies carry an application-layer shape rather than
-  // an auth one, and telling them apart is exactly what the body is read for
-  // here — a refusal the provider itself words as an authentication failure
-  // still lands on `INVALID_CREDENTIAL` below.
+  // 401/403 are not credential verdicts here: intermediaries and lane policy can refuse a valid bearer.
+  // Classify from the body; only provider-worded authentication failures become `INVALID_CREDENTIAL`.
   if (status === 401) {
-    // A bare 401 is NOT a credential verdict on this route.
-    //
-    // The same bearer is accepted by `/v3/config` and refused on this endpoint —
-    // measured on a real pool — so a 401 describes one PRESENTATION of the
-    // credential, not the end of the sign-in: a token another holder rotated, a
-    // session the service ended early. Only the token endpoint's own word
-    // (`invalid_grant` / `invalid_token`) settles that question, and the adapter
-    // has already asked it once (one renewal, one replay) by the time this runs.
-    // Reading the status alone as a verdict is what wrote every account in a pool
-    // dead on one lane-wide refusal.
+    // The same bearer may pass `/v3/config` and fail this endpoint, so a bare 401 is one presentation,
+    // not proof the sign-in died. Do not invalidate the pool without token-endpoint confirmation.
     if (!namesRejectedCredential(detail)) {
       return new LlmError(
         `${PROVIDER_NAME} refused this request once (401), and neither the renewed credential nor the replay `
@@ -1090,11 +1021,10 @@ export function classifyFailure(
     )
   }
 
-  // `code 11102` covers two measured conditions that share one code: the model
-  // is not served in this account's region, or the account's plan is not
-  // entitled to it. Retrying cannot help either way, and the fix is the same —
-  // pick a different model — so both are reported together rather than guessed
-  // apart.
+  // `code 11102` covers two measured conditions that share one code: the model is not served in
+  // this account's region, or the account's plan is not entitled to it. Retrying cannot help
+  // either way, and the remedy is the same — pick a different model — so both are reported
+  // together rather than guessed apart.
   if (code === 11102) {
     return new LlmError(
       `${PROVIDER_NAME} does not serve this model for the signed-in account: it is either `
@@ -1122,7 +1052,7 @@ export function classifyFailure(
   // per-model cooldown can express it.
   if (code === ERROR_CODE.ACCOUNT_RESTRICTED) return accountRestrictedFailure(detail, status)
 
-  // 11159 is a REFUSED THINKING SIGNATURE, and it must never be read as 11128:
+  // 11159 is a REFUSED THINKING SIGNATURE, and it must never be read as 11128.
   // the repair is different (drop the block that cannot be verified, never move
   // the system prompt), and the chat endpoint's 11128 branch would send the next
   // request down a path that cannot help. The two codes are matched whole, so a
@@ -1172,28 +1102,11 @@ export function classifyFailure(
 }
 
 /**
- * Whether a 403 body carries POSITIVE evidence that the refusal was not a
- * credential verdict.
- *
- * The test is deliberately one-sided. A body this function cannot read — empty,
- * HTML from a gateway, malformed JSON, a JSON envelope with nothing decisive in
- * it — answers FALSE, which keeps the long-standing `INVALID_CREDENTIAL`
- * behaviour. Failing closed that way is right for a credential gate: unreadable
- * evidence must never be the reason a rejected token stays in rotation.
- *
- * What flips the verdict is the shape this route's own subscriptions do NOT
- * use. The service speaks NUMERIC codes (`readErrorCode`); an
- * application-layer refusal from a proxy or another plugin in the lane speaks a
- * STRING code, and says so in its own field names:
- *
- * - `{"error":{"code":"dsh_compaction_refused","type":"server_error","retryable":false}}`
- *   — measured in the field, from a middleware that owns compression on the lane.
- * - `retryable: false` is the strongest single signal available: no authentication
- *   failure bothers to state that retrying is pointless, because signing in again
- *   is exactly what would fix one.
- *
- * A numeric `code` anywhere, or no decisive field at all, keeps the credential
- * verdict.
+ * Whether a 403 body carries POSITIVE evidence that the refusal was not a credential verdict. The test is deliberately one-sided. A body this function cannot
+ * read — empty, HTML from a gateway, malformed JSON, a JSON envelope with nothing decisive in it — answers FALSE, which keeps the long-standing
+ * `INVALID_CREDENTIAL` behaviour. Failing closed that way is right for a credential gate: unreadable evidence must never be the reason a rejected token stays in
+ * rotation. What flips the verdict is the shape this route's own subscriptions do NOT use. The service speaks NUMERIC codes (`readErrorCode`); an
+ * application-layer refusal from a proxy or another plugin in the lane speaks a STRING code, and says so in its own field names.
  */
 function refusalIsNotCredential(detail: string): boolean {
   const text = detail.trim()
@@ -1236,19 +1149,11 @@ const RESET_STAMP_RE = /(?:resets?\s+at|reset\s+at|将在)\s*(\d{4}-\d{2}-\d{2})
 const RESET_TZ_RE = /UTC([+-])(\d{1,2})(?::?(\d{2}))?/
 
 /**
- * The reset instant a quota refusal names, as a delay from now.
- *
- * A 24h allowance that is exhausted answers 429 / `code 6004` with the wall
- * clock it lifts — but only in the MESSAGE, never in a header, and in two
- * realm-specific wordings (measured: intl "… resets at 2026-09-20 10:50:48
- * UTC+8", cn "… 将在 2026-10-09 14:44:59 UTC+8 重置"). Reading the status alone
- * therefore loses the only fact that says how long the account is out, and the
- * pool parks a 24-hour limit for five minutes before trying it again.
- *
- * Deliberately tolerant, in the same direction as their gateway: an unparseable
- * body yields `undefined` (callers keep their default cooldown) rather than an
- * error, because this runs on a failure path. An absent `UTC±h` marker means
- * UTC, which is how the sibling implementation reads it too.
+ * The reset instant a quota refusal names, as a delay from now. A 24h allowance that is exhausted
+ * answers 429 / `code 6004` with the wall clock it lifts — but only in the MESSAGE, never in a header,
+ * and in two realm-specific wordings (measured: intl "… resets at 2026-09-20 10:50:48 UTC+8", cn "… 将在
+ * 2026-10-09 14:44:59 UTC+8 重置"). An absent `UTC±h` marker means UTC, which is how the sibling
+ * implementation reads it too.
  */
 export function readRateLimitReset(detail: string, now = Date.now()): number | undefined {
   const stamp = RESET_STAMP_RE.exec(detail)

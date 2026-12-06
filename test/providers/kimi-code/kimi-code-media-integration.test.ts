@@ -18,19 +18,9 @@ import {
 import type { KimiCodeWire } from '../../../src/shared/kimi-code-contracts.ts'
 
 /**
- * END-TO-END MEDIA INTEGRATION for the Kimi Code route.
- *
- * These tests bind the adapter's hosted-file behaviour to the wire it actually
- * produces: which upload each request performs, which reference each chat body
- * cites, what a failed upload degrades to, and what the one 404 the service
- * answers for a dead reference costs. Every transport is a stub — nothing here
- * touches the network, and no test asserts anything about the real service.
+ * End-to-end hosted-media integration: upload/reference selection, failure fallback, and dead-reference retry.
+ * Every transport is stubbed; no test touches the network or asserts real service behaviour.
  */
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 /** Access token every test uploads and chats with. */
 const TOKEN = 'kimi-access-token-abcdef123456'
 
@@ -269,9 +259,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// ---------------------------------------------------------------------------
-// 1. Upload shape and the ms:// wire
-// ---------------------------------------------------------------------------
 
 describe('hosted media on the OpenAI-compatible wire', () => {
   it('uploads each readable image and clip under its same account and cites ms:// instead of base64', async () => {
@@ -331,9 +318,6 @@ describe('hosted media on the OpenAI-compatible wire', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 2. Cache reuse, scoped per account
-// ---------------------------------------------------------------------------
 
 describe('reference cache', () => {
   it('uploads an unchanged clip once and never reuses one account reference for another', async () => {
@@ -362,9 +346,6 @@ describe('reference cache', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 3. Per-media fallback, and cancellation
-// ---------------------------------------------------------------------------
 
 describe('upload failure', () => {
   it('falls back inline only for the media whose upload failed', async () => {
@@ -392,7 +373,7 @@ describe('upload failure', () => {
     expect(chats).toHaveLength(1)
     const body = JSON.parse(String(chats[0]!.init.body)) as Record<string, unknown>
     const parts = lastUserParts(body)
-    // The referenced image first, then the refused one still carrying its bytes:
+    // The referenced image first, then the refused one still carrying its bytes.
     // one failed upload must not cost the request its other media.
     expect(imageUrls(parts)).toEqual([
       'ms://img-a',
@@ -455,9 +436,6 @@ describe('upload failure', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 4. The missing-resource 404
-// ---------------------------------------------------------------------------
 
 describe('a reference the store no longer holds', () => {
   it('forgets the dead reference and resends the same account inline, exactly once', async () => {
@@ -558,9 +536,6 @@ describe('a reference the store no longer holds', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 5. The Anthropic surface is untouched
-// ---------------------------------------------------------------------------
 
 describe('the Anthropic Messages wire', () => {
   it('uploads nothing and keeps its inline image and text-degraded clip', async () => {
@@ -585,9 +560,6 @@ describe('the Anthropic Messages wire', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 6. The body ceiling still owns the request
-// ---------------------------------------------------------------------------
 
 describe('body fit with references', () => {
   it('refuses an oversized conversation before paying for any upload', async () => {
@@ -717,9 +689,6 @@ describe('body fit with references', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 7. The wire the mapper must keep for the reasoning dialect
-// ---------------------------------------------------------------------------
 
 describe('unrelated wire behaviour is preserved', () => {
   it('still sends the preserved-thinking fields alongside a reference', async () => {

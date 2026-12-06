@@ -87,7 +87,7 @@ describe('switching thinking off', () => {
 })
 
 describe('quota reset instant', () => {
-  const now = Date.UTC(2026, 8, 20, 0, 0, 0) // 2026-09-20T00:00:00Z
+  const now = Date.UTC(2026, 8, 20, 0, 0, 0)
 
   it('reads the international wording', () => {
     // 10:50:48 at UTC+8 is 02:50:48 UTC, which is 2h50m48s after `now`.

@@ -1,19 +1,4 @@
-/**
- * `code_run` 在对话流中的语法高亮工具行组件 —— 对齐宿主内置 PTC `run_code` 的呈现体验。
- *
- * ## 与宿主 `run_code` 一致的四点设计
- *
- * 1. **标题行**：代码图标 `</>` + 本地化标题「代码 / Code」+ `description` 摘要（不再出现
- *    `工具 · code_run · ...`），直接接入框架传入的 `useDisclosure` 控制展开/收起；
- * 2. **源码区**：提取 `args.code` 纯源码文本（剥离外层 JSON 参数包装），提供语言标识
- *    （`typescript` / `python`）、自动换行切换与一键复制源码按钮，并使用宿主 `--shiki-*`
- *    主题色进行语法高亮；
- * 3. **输出区**：已结算结果独立展示在下方 `输出` 卡片中（无结果文本时不画空卡片），子调用由外层
- *    `ToolCallTree` 通过 `tool/ptc-dispatch` 自动挂载在本行下方；
- * 4. **三阶段支持**：覆盖 `preparing`（流式生成参数）、`start`（执行中）与 `result`（成功/失败/停止）。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/codemode/CodeRunToolView
- */
+/** `code_run` 语法高亮工具行：对齐宿主 `run_code` 的标题、源码、输出与三阶段呈现。子调用由外层 `ToolCallTree` 挂载；源码与结果分别渲染，不画空卡片。 */
 
 import { Fragment, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import { zh, type LocaleKey } from '../../providers/codex-chatgpt/locales.ts'
@@ -61,9 +46,7 @@ export interface CodeRunToolViewProps {
   readonly phase?: 'preparing' | 'start' | 'result' | string
   readonly block: CodeRunBlock
   readonly useDisclosure?: (() => CodeRunDisclosure) | undefined
-  /** 可选：读取该 `code_run` 的直接子调用工具名列表（用于标题行活动概括与 `×N` 计数）。 */
   readonly useSubCalls?: ((callId: string | undefined) => readonly string[]) | undefined
-  /** 可选：宿主是否处于“完全展开”工作步骤模式（`ui-chat.transcriptView === 'verbose'`）。 */
   readonly useProgramCallsOpen?: (() => boolean) | undefined
   readonly inspect?: (() => void) | undefined
   readonly t?: ((key: LocaleKey) => string) | undefined
@@ -100,7 +83,6 @@ function parseArgsObject(raw: string | undefined): Record<string, unknown> | und
   }
 }
 
-/** 从流式参数视图或完整 JSON 中读取字段（与 `ProgressRow` / `MinimaxVideoToolView` 一致）。 */
 export function extractCodeRunArgs(block: CodeRunBlock): {
   code: string | null
   description: string
@@ -135,7 +117,6 @@ export function extractCodeRunArgs(block: CodeRunBlock): {
   return { code, description, rawFallback }
 }
 
-/** 展平已结算结果的内容块（对齐宿主 `resultText`）。 */
 export function flattenCodeRunOutput(block: CodeRunBlock): string | null {
   if (block.kind === undefined) return null
   const parts: string[] = []

@@ -1,20 +1,9 @@
-/**
- * 「子智能体」设置卡片的样式表。
- *
- * 1:1 对齐 DSH 官方 `ui-settings-subagent` 与 `ui-primitives` 的 CSS 规则与变量：
- * - `.dsh-subagent-section` / `.dsh-subagent-heading` 对应 `SubagentCard.module.css`
- * - `.dsh-subagent-limits-grid` / `.dsh-subagent-field` / `.dsh-subagent-input` 对应 `SubagentLimitsFields.module.css` + `fields.module.css`
- * - `.dsh-subagent-switch` 对应 `Switch.module.css`
- * - `.dsh-subagent-scope` / `.dsh-subagent-block`：按主代理配置的面板，冷启动列表与同源分叉同属当前目标
- * - `.dsh-subagent-footer` / `.dsh-subagent-save` 对应 `SettingsForm.module.css`
- */
+/** Subagent card styles, mirroring the host's `ui-settings-subagent` class names and variables. */
 
 import { installPluginStyle } from '../../common/plugin-style.ts'
 
-/** 这张表的 `data-plugin-css` 子名。 */
 export const STYLE_NAME = 'subagent'
 
-/** 卡片与表单的样式全文。 */
 export const SUBAGENT_CSS = `
 .dsh-subagent-form {
   display: flex;
@@ -688,10 +677,7 @@ export const SUBAGENT_CSS = `
 }
 `
 
-/**
- * 安装本卡片的样式表。
- * @returns 卸载函数（样式表由文档持有，这里不做删除）。
- */
+/** Idempotent style install; the document owns the tag. */
 export function installSubagentStyles(): () => void {
   return installPluginStyle(STYLE_NAME, SUBAGENT_CSS)
 }

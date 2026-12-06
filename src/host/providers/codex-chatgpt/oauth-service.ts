@@ -62,18 +62,10 @@ export class OAuthServiceError extends Error {
   }
 }
 
-/**
- * How the credential will be used, which decides who may serve it.
- *
- * `'request'` (default) is a metered model request: rotation, cooldowns and the
- * pool's cached-quota verdict all apply.
- *
- * `'tool'` is a ChatGPT call that is *not* metered against the Codex
- * rate-limit window — web search, web fetch, image generation. It reads the
- * account already serving the conversation and ignores cooldowns, because a
- * spent Codex window must not take those tools offline; they keep working with
- * the very same access token.
- */
+/** How the credential will be used, which decides who may serve it. `'request'` (default) is a
+ * metered model request: rotation, cooldowns and the pool's cached-quota verdict all apply.
+ * `'tool'` is a ChatGPT call that is *not* metered against the Codex rate-limit window — web
+ * search, web fetch, image generation. */
 export type CredentialPurpose = 'request' | 'tool'
 
 export interface CredentialAccess {
@@ -89,10 +81,8 @@ export interface OAuthServiceOptions {
   /** Test seam; production always uses the five-minute compatibility default. */
   loginTimeoutMs?: number
   /**
-   * Account pool this service drives.
-   *
-   * With a pool the service signs accounts in and refreshes them per account
-   * while the pool decides which one serves a request; without one it keeps
+   * Account pool this service drives. With a pool the service signs accounts in and refreshes
+   * them per account while the pool decides which one serves a request; without one it keeps
    * serving the single stored credential exactly as before.
    */
   pool?: CodexAccountPool
@@ -108,15 +98,9 @@ export class OAuthService {
   private readonly listeners = new Map<string, Set<LoginListener>>()
   private activeLogin: ActiveLogin | null = null
   /**
-   * True between taking the login slot and having something to put in
-   * {@link activeLogin}.
-   *
-   * Both starts have work to do before the login exists (a storage read, the
-   * device grant), and that work is awaited. A check made before the first
-   * `await` and an assignment made after it do not exclude each other: two
-   * overlapping calls both pass the check, the second overwrites the first, and
-   * the first flow's `AbortController` becomes unreachable — Cancel stops the
-   * wrong flow and the abandoned one keeps polling until its grant expires.
+   * True between taking the login slot and having something to put in {@link activeLogin}. Both
+   * starts have work to do before the login exists (a storage read, the device grant), and that
+   * work is awaited.
    */
   private startPending = false
   private refreshPromise: Promise<StoredOAuthCredentials> | null = null
@@ -124,15 +108,11 @@ export class OAuthService {
   private disposed = false
   private readonly pool: CodexAccountPool | null
   /**
-   * Bumped whenever this process writes credentials.
-   *
-   * Combined with the pool's own revision by {@link currentIdentityRevision} so
-   * a caller can tell whether the account behind the credentials may have moved
-   * without paying for a credential read to find out.
+   * Bumped whenever this process writes credentials. Combined with the pool's own revision by
+   * {@link currentIdentityRevision} so a caller can tell whether the account behind the
+   * credentials may have moved without paying for a credential read to find out.
    */
   private credentialRevision = 0
-  // Per-identity single flight: a rotating refresh token must never be redeemed
-  // twice concurrently, and two requests can hit the same account at once.
   private readonly refreshInFlight = new Map<string, Promise<StoredOAuthCredentials>>()
 
   constructor(private readonly store: TokenStore, options: OAuthServiceOptions = {}) {
@@ -161,10 +141,8 @@ export class OAuthService {
   }
 
   /**
-   * The pool slice of the status DTO.
-   *
-   * A pool that cannot be read is reported as empty rather than failing the
-   * whole status call: the card must still render the connection section.
+   * The pool slice of the status DTO. A pool that cannot be read is reported as empty rather
+   * than failing the whole status call: the card must still render the connection section.
    */
   private async readPoolStatus(): Promise<{
     accounts: PoolAccountSummaryDto[]
@@ -198,14 +176,10 @@ export class OAuthService {
     }
   }
 
-  /**
-   * Take the one login slot, or say that it is taken.
-   *
-   * Called synchronously, before the first `await` of the start it belongs to:
-   * nothing can suspend between the check and the flag, so two overlapping
-   * starts cannot both get through. The caller's `finally` releases the flag once
-   * the login itself is in {@link activeLogin} (or the start has failed).
-   */
+  /** Take the one login slot, or say that it is taken. Called synchronously, before the first
+   * `await` of the start it belongs to: nothing can suspend between the check and the flag, so
+   * two overlapping starts cannot both get through. The caller's `finally` releases the flag
+   * once the login itself is in {@link activeLogin} (or the start has failed). */
   private beginStart(): void {
     if (this.startPending || this.activeLogin !== null) {
       throw new OAuthServiceError('login-active', 'A ChatGPT sign-in is already in progress.')
@@ -273,14 +247,10 @@ export class OAuthService {
     this.cancelActive(new OAuthServiceError('login-cancelled', 'ChatGPT sign-in was cancelled.'), 'cancelled')
   }
 
-  /**
-   * Start a device-code sign-in, the path a headless host can finish.
-   *
-   * Answers as soon as the grant exists, with the code the user has to type and
-   * the page to type it on; the wait for confirmation runs in the background and
-   * reports through the same event stream the browser flow uses, so the card
-   * needs no second mechanism and cancellation is the same call.
-   */
+  /** Start a device-code sign-in, the path a headless host can finish. Answers as soon as the
+   * grant exists, with the code the user has to type and the page to type it on; the wait for
+   * confirmation runs in the background and reports through the same event stream the browser
+   * flow uses, so the card needs no second mechanism and cancellation is the same call. */
   async startDeviceLogin(): Promise<DeviceLoginStartDto> {
     this.assertAvailable()
     this.beginStart()
@@ -354,11 +324,8 @@ export class OAuthService {
   }
 
   /**
-   * Sign out.
-   *
-   * @param accountId - pooled account to remove; omit to remove the account
-   *   that would serve the next request (the pool promotes another one), which
-   *   is what a single "sign out" button means to a pool user.
+   * Sign out. that would serve the next request (the pool promotes another one), which is what a
+   * single "sign out" button means to a pool user.
    */
   async logout(accountId?: string): Promise<void> {
     if (this.activeLogin !== null) {
@@ -382,52 +349,27 @@ export class OAuthService {
     this.logger.info('[dsh-chatgpt-subscription] OAuth credentials cleared')
   }
 
-  /**
-   * A cheap, in-memory verdict on whether the serving account may have changed.
-   *
-   * Reading a credential is expensive — on Windows it is a DPAPI unprotect
-   * through a spawned `powershell.exe` (~200 ms) — so a per-account cache must
-   * not have to read one just to learn that it is still the same account.
-   * Comparing this value against a previously observed one costs nothing, and
-   * any path that can move which account serves a request bumps it: a pool
-   * write (sign-in, delete, pin, rotation) or a credential write in this
-   * process (sign-in, logout, token refresh).
-   *
-   * It is deliberately conservative: a spurious change costs one credential
-   * read, while a missed change would report one account's data under another
-   * account's name.
-   */
+  /** A cheap, in-memory verdict on whether the serving account may have changed. Reading a
+   * credential is expensive — on Windows it is a DPAPI unprotect through a spawned
+   * `powershell.exe` (~200 ms) — so a per-account cache must not have to read one just to learn
+   * that it is still the same account. */
   currentIdentityRevision(): number {
     return (this.pool?.currentIdentityRevision() ?? 0) + this.credentialRevision
   }
 
-  /**
-   * The credential to use next.
-   *
-   * @param forceRefresh - refresh even a token that is not close to expiry,
-   *   which is how a 401 discovered mid-request recovers.
-   * @param access - who is asking. A `'tool'` caller (web search, fetch, image
-   *   generation) bypasses the pool's rotation state: an account cooling down
-   *   after a Codex 429 still holds a working token for those endpoints, and
-   *   refusing it there turned "your Codex window is spent" into a bogus
-   *   "credentials are required" on every web search.
-   */
+  /** The credential to use next. which is how a 401 discovered mid-request recovers. generation)
+   * bypasses the pool's rotation state: an account cooling down after a Codex 429 still holds a
+   * working token for those endpoints, and refusing it there turned "your Codex window is spent"
+   * into a bogus "credentials are required" on every web search. */
   async credentials(forceRefresh = false, access: CredentialAccess = {}): Promise<StoredOAuthCredentials> {
     return (await this.credentialSelection(forceRefresh, access)).credentials
   }
 
-  /**
-   * The credential to use next, together with the pool row that owns it.
-   *
-   * The settings card keys each account's quota snapshot by the row the reading
-   * was made for, and the credential cannot do that job: a refresh rotates its
-   * tokens, and an account may state no id of its own. Callers that care about
-   * identity ask here; every other caller keeps using {@link credentials} and
-   * sees no difference.
-   *
-   * @param forceRefresh - refresh even a token that is not close to expiry.
-   * @param access - who is asking; see {@link credentials}.
-   */
+  /** The credential to use next, together with the pool row that owns it. The settings card keys
+   * each account's quota snapshot by the row the reading was made for, and the credential cannot
+   * do that job: a refresh rotates its tokens, and an account may state no id of its own.
+   * Callers that care about identity ask here; every other caller keeps using {@link
+   * credentials} and sees no difference. */
   async credentialSelection(
     forceRefresh = false,
     access: CredentialAccess = {},
@@ -489,14 +431,9 @@ export class OAuthService {
   }
 
   /**
-   * Write freshly redeemed credentials into the pool, unless the sign-in was
-   * cancelled while the token answer was on its way.
-   *
-   * The abort check used to live only in the poll loop, *after* the exchange, so
-   * a Cancel landing between the token `200` and the write left the host having
-   * answered `{cancelled:true}` and published `cancelled` while the pool quietly
-   * gained an account. The check belongs at the last moment before the write —
-   * the narrower the window, the fewer writes it misses.
+   * Write freshly redeemed credentials into the pool, unless the sign-in was cancelled while the
+   * token answer was on its way. The check belongs at the last moment before the write — the
+   * narrower the window, the fewer writes it misses.
    */
   private async persistCredentials(credentials: StoredOAuthCredentials, signal: AbortSignal): Promise<void> {
     if (signal.aborted) {
@@ -517,14 +454,10 @@ export class OAuthService {
     this.credentialRevision += 1
   }
 
-  /**
-   * Ask for a device code, and normalise what the grant says about itself.
-   *
-   * `interval` arrives as a *string* (`"5"`) on the live service and
-   * `expires_at` as an ISO timestamp, so both are parsed rather than trusted to
-   * be the type they should be. A grant that states neither still works: the
-   * defaults are the values the service actually uses.
-   */
+  /** Ask for a device code, and normalise what the grant says about itself. `interval` arrives as
+   * a *string* (`"5"`) on the live service and `expires_at` as an ISO timestamp, so both are
+   * parsed rather than trusted to be the type they should be. A grant that states neither still
+   * works: the defaults are the values the service actually uses. */
   private async requestDeviceGrant(signal: AbortSignal): Promise<DeviceGrant> {
     const response = await this.fetchFn(OAUTH_DEVICE_USERCODE_URL, {
       method: 'POST',
@@ -559,16 +492,11 @@ export class OAuthService {
     }
   }
 
-  /**
-   * Wait for the user to confirm the code, then redeem the grant.
-   *
-   * Three rules, and each one is a way this loop goes wrong if it is dropped:
-   * the wait between polls is the grant's own `interval` (clamped, see
-   * {@link pollDelayMs}); no single wait runs past the deadline; and nothing is
-   * accepted at or after the deadline, because a grant that expired upstream is
-   * not a sign-in — redeeming it would surface the server's error as if the
-   * user's code had failed.
-   */
+  /** Wait for the user to confirm the code, then redeem the grant. Three rules, and each one is a
+   * way this loop goes wrong if it is dropped: the wait between polls is the grant's own
+   * `interval` (clamped, see {@link pollDelayMs}); no single wait runs past the deadline; and
+   * nothing is accepted at or after the deadline, because a grant that expired upstream is not a
+   * sign-in — redeeming it would surface the server's error as if the user's code had failed. */
   private async pollDeviceGrant(
     loginId: string,
     device: DeviceLoginDto,
@@ -603,14 +531,10 @@ export class OAuthService {
     }
   }
 
-  /**
-   * One confirmation check.
-   *
-   * `403`/`404` (and any payload whose status says pending) mean "not yet" — the
-   * user has not typed the code or has not confirmed it. Everything else is
-   * terminal and carries the status with any error code the service named, so
-   * the card can say what happened instead of polling until the deadline.
-   */
+  /** One confirmation check. `403`/`404` (and any payload whose status says pending) mean "not
+   * yet" — the user has not typed the code or has not confirmed it. Everything else is terminal
+   * and carries the status with any error code the service named, so the card can say what
+   * happened instead of polling until the deadline. */
   private async pollDeviceToken(grant: DeviceGrant, signal: AbortSignal): Promise<DeviceTokenOutcome> {
     const response = await this.fetchFn(OAUTH_DEVICE_TOKEN_URL, {
       method: 'POST',
@@ -648,15 +572,11 @@ export class OAuthService {
     return this.refreshPromise
   }
 
-  /**
-   * Refresh one account's tokens on behalf of the pool.
-   *
-   * Deliberately different from the single-credential path: a rejected refresh
-   * token must NOT wipe the whole credential store (other pooled accounts are
-   * unaffected), and the write-back belongs to the pool, which owns the account
-   * record. Concurrent calls for one identity share a single redemption, since
-   * the refresh token rotates.
-   */
+  /** Refresh one account's tokens on behalf of the pool. Deliberately different from the
+   * single-credential path: a rejected refresh token must NOT wipe the whole credential store
+   * (other pooled accounts are unaffected), and the write-back belongs to the pool, which owns
+   * the account record. Concurrent calls for one identity share a single redemption, since the
+   * refresh token rotates. */
   async refreshAccount(
     credentials: StoredOAuthCredentials,
     fetchFn: FetchLike = this.fetchFn,
@@ -764,13 +684,10 @@ export class OAuthService {
     }
   }
 
-  /**
-   * The `login` slice of the status, shared by both branches above.
-   *
-   * A device flow also carries its code: the card is the only place the user can
-   * read it, and a settings page opened a second time (or reloaded) would
-   * otherwise show "waiting" with nothing to type anywhere on it.
-   */
+  /** The `login` slice of the status, shared by both branches above. A device flow also carries
+   * its code: the card is the only place the user can read it, and a settings page opened a
+   * second time (or reloaded) would otherwise show "waiting" with nothing to type anywhere on
+   * it. */
   private loginStatus(active: ActiveLogin | null): OAuthStatusDto['login'] {
     const device = active?.device
     return {
@@ -883,18 +800,10 @@ function credentialsFromTokenResponse(
   }
 }
 
-/**
- * Identity one refresh is keyed by, so a rotation is never redeemed twice.
- *
- * The SAME key the pool dedupes on, and deliberately so: it has to separate two
- * members of one workspace, because their grants are unrelated and sharing one
- * in-flight refresh between them would hand one account's rotated token to the
- * other. A workspace id alone cannot do that — it is what both members have in
- * common — so this is the composite local login identity, with the rotating
- * refresh token as the fallback for a credential that states nothing else. That
- * fallback is the conservative direction: a token that differs always gets its
- * own flight, and a flight nobody joined simply runs by itself.
- */
+/** Identity one refresh is keyed by, so a rotation is never redeemed twice. The SAME key the
+ * pool dedupes on, and deliberately so: it has to separate two members of one workspace,
+ * because their grants are unrelated and sharing one in-flight refresh between them would hand
+ * one account's rotated token to the other. */
 function refreshKey(credentials: StoredOAuthCredentials): string {
   return codexAccountIdentity(credentials) ?? credentials.refreshToken
 }
@@ -921,20 +830,13 @@ interface DeviceGrant {
   expiresAt: number
 }
 
-/** One confirmation check: still waiting, or the pair that redeems the grant. */
 type DeviceTokenOutcome = 'pending' | { authorizationCode: string; codeVerifier: string }
 
-/**
- * How long to wait before the next confirmation check.
- *
- * Two clamps, for two different bad values. A floor keeps a fractional interval
- * (a grant answering `"0.2"`) from turning the loop into a spin against the
- * service — `"0"`, a negative and anything unparseable never reach it, because
- * {@link parseGrantInterval} already turns those into the 5 s default. The
- * deadline keeps an absurd interval from sleeping past the point where the grant
- * dies, which would leave the card "waiting" for a code that can no longer be
- * redeemed. The normal value — `"5"` — passes through untouched.
- */
+/** How long to wait before the next confirmation check. Two clamps, for two different bad
+ * values. A floor keeps a fractional interval (a grant answering `"0.2"`) from turning the
+ * loop into a spin against the service — `"0"`, a negative and anything unparseable never
+ * reach it, because {@link parseGrantInterval} already turns those into the 5 s default. The
+ * normal value — `"5"` — passes through untouched. */
 function pollDelayMs(intervalSeconds: number, remainingMs: number): number {
   const requested = intervalSeconds * 1000
   const capped = Math.min(requested, Math.max(remainingMs, 0))
@@ -947,15 +849,10 @@ function parseGrantInterval(value: unknown): number {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : OAUTH_DEVICE_POLL_INTERVAL_SECONDS
 }
 
-/**
- * The grant's `expires_at`, which the live service sends as an ISO timestamp.
- *
- * A number is accepted too, and its magnitude decides the unit: a Unix timestamp
- * in seconds and one in milliseconds differ by three orders of magnitude, so
- * guessing is safe here in a way it is not for a field that could be either by a
- * factor of a thousand. Anything unparseable falls back to the grant lifetime
- * this client expects — the deadline still exists, it just is not the grant's.
- */
+/** The grant's `expires_at`, which the live service sends as an ISO timestamp. A number is
+ * accepted too, and its magnitude decides the unit: a Unix timestamp in seconds and one in
+ * milliseconds differ by three orders of magnitude, so guessing is safe here in a way it is
+ * not for a field that could be either by a factor of a thousand. */
 function parseGrantDeadline(value: unknown, now: number): number {
   if (typeof value === 'string' && value !== '') {
     const parsed = Date.parse(value)
@@ -968,11 +865,9 @@ function parseGrantDeadline(value: unknown, now: number): number {
 }
 
 /**
- * Wait `ms`, or less if the sign-in is cancelled first.
- *
- * Resolves rather than rejects on abort: the caller already knows it was
- * cancelled and checks the signal, so a rejected promise here would only add an
- * unhandled path that says the same thing a second time.
+ * Wait `ms`, or less if the sign-in is cancelled first. Resolves rather than rejects on abort:
+ * the caller already knows it was cancelled and checks the signal, so a rejected promise here
+ * would only add an unhandled path that says the same thing a second time.
  */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -995,15 +890,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 const DEVICE_PENDING_STATUSES = new Set(['pending', 'authorization_pending', 'deviceauth_pending', 'not_found'])
 
 /**
- * Whether one confirmation check was the grant saying "not yet".
- *
- * Two ways to say it, and the second is deliberately narrow. The live service
- * answers `403`/`404` while waiting, and those statuses mean "not yet" whatever
- * the body says. A body that merely *looks* pending counts only on a status that
- * could carry it — a `200`, or the `400` some builds answer — because honouring it
- * everywhere let a `401`/`429`/`500` that happened to mention `status: "pending"`
- * retry an invalid user code until the deadline, hiding a reason the user could
- * have been told at once. Every other status is a failure, read by its code.
+ * Whether one confirmation check was the grant saying "not yet". Two ways to say it, and the
+ * second is deliberately narrow. The live service answers `403`/`404` while waiting, and those
+ * statuses mean "not yet" whatever the body says.
  */
 function isPendingDeviceAnswer(response: Response, payload: unknown): boolean {
   if (response.status === 403 || response.status === 404) return true
@@ -1020,11 +909,9 @@ function isPendingDeviceAnswer(response: Response, payload: unknown): boolean {
 }
 
 /**
- * The error code a device endpoint named, if it named one.
- *
- * A named `error.code` is read before the top-level `status`, so a status word
- * (`pending`) cannot be quoted as the reason when the body also says what went
- * wrong.
+ * The error code a device endpoint named, if it named one. A named `error.code` is read before
+ * the top-level `status`, so a status word (`pending`) cannot be quoted as the reason when the
+ * body also says what went wrong.
  */
 function deviceErrorIdentifier(payload: unknown): string | undefined {
   if (!isRecord(payload)) return undefined

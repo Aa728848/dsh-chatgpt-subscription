@@ -1,6 +1,5 @@
-/** Side-effect-free contracts for the reverse graph. @module */
 
-/** Events written by the expanded protocol; v1 remains readable for existing runs. */
+/** Protocol events; v1 events remain readable for existing runs. */
 export const REVERSE_EVENT_VERSION = 2
 export const REVERSE_LEGACY_EVENT_VERSION = 1
 
@@ -45,12 +44,11 @@ export interface ReverseClaim {
   readonly createdAt: number
   readonly status: 'active' | 'released' | 'expired'
   readonly token: string
-  /** Route-level identity used for diversity, yield and timebox accounting. */
   readonly routeId?: string
-  /** Frontier action kind and target; verification writes require actionType=verify. */
+  /** Verification writes require `actionType=verify`. */
   readonly actionType?: string
   readonly targetId?: string
-  /** Hard upper bound for this attempt; renewals never extend past it. */
+  /** Hard upper bound for one attempt; renewals never extend past it. */
   readonly deadlineAt?: number
 }
 
@@ -104,10 +102,8 @@ export interface ReverseFinish {
   readonly settledSeq?: number
 }
 
-/** Why a run stopped without satisfying every required acceptance criterion. */
 export type ReverseStopReason = 'deadline' | 'budget' | 'watchdog' | 'operator'
 
-/** A terminal stop that preserves partial evidence without pretending the Goal was accepted. */
 export interface ReverseStop {
   readonly status: 'stopped'
   readonly reason: ReverseStopReason
@@ -117,7 +113,6 @@ export interface ReverseStop {
   readonly stoppedAt: string
 }
 
-/** One independently checkable part of the Goal acceptance contract. */
 export interface ReverseCriterion {
   readonly id: string
   readonly text: string
@@ -129,7 +124,7 @@ export interface ReverseGoal {
   readonly acceptance: string
   readonly engagement: 'reverse' | 'jeopardy'
   readonly flagFormat?: string
-  /** Structured acceptance; legacy goals derive one required criterion from `acceptance`. */
+  /** Structured acceptance; legacy Goals derive one required criterion from `acceptance`. */
   readonly criteria: readonly ReverseCriterion[]
   /** True only when criteria were projected from a pre-criteria v1 Goal event. */
   readonly legacy?: boolean
@@ -150,7 +145,6 @@ export interface ReverseBudget {
   readonly diversityReserve?: number
 }
 
-/** Explicit, orthogonal route contract carried by a non-root Cell or route node. */
 export interface ReverseRouteContract {
   readonly id: string
   readonly surface: string
@@ -167,7 +161,7 @@ export interface ReverseEvidence {
   readonly id: string
   readonly targetId: string
   readonly targetKind: ReverseNodeKind | 'Edge'
-  /** Legacy alias retained only when targetKind is Finding. */
+  /** Legacy alias retained only when `targetKind` is `Finding`. */
   readonly findingId?: string
   readonly routeId?: string
   readonly tool: string
@@ -205,7 +199,7 @@ export interface ReverseProgress {
   readonly lastAt: string
   readonly fingerprint: string
   readonly kind: ReverseProgressKind
-  /** Complete per-run fingerprint set so an evicted old increment cannot replay as progress. */
+  /** Complete per-run fingerprint set, so an evicted increment cannot replay as progress. */
   readonly seen: Readonly<Record<string, true>>
 }
 
@@ -289,7 +283,6 @@ export interface ReverseReport {
   readonly residualRisk: readonly string[]
 }
 
-/** Verified Finding coverage for one acceptance criterion. */
 export interface ReverseAcceptanceCoverage {
   readonly criterion: ReverseCriterion
   readonly verifiedFindingIds: readonly string[]
@@ -303,7 +296,6 @@ export interface ReverseRouteReport {
   readonly stat: ReverseRouteStat
 }
 
-/** Current budget consumption and hard-stop facts. */
 export interface ReverseBudgetUse {
   readonly actionsUsed: number
   readonly actionsRemaining?: number
@@ -313,7 +305,7 @@ export interface ReverseBudgetUse {
   readonly diversityReserve: number
 }
 
-/** Exploration-quality metrics; evidence-bearing refutations count as useful yield. */
+/** Evidence-bearing refutations count as useful yield. */
 export interface ReverseMetrics {
   readonly elapsedSeconds: number
   readonly independentHypothesesPerHour: number

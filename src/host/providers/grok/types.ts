@@ -1,4 +1,3 @@
-/** Host-only constants for the Grok line, sourced in docs/grok-line-plan.md. */
 import { GROK_PROVIDER_ID, GROK_PROVIDER_NAME } from '../../../shared/grok-contracts.ts'
 
 export const PROVIDER_ID = GROK_PROVIDER_ID

@@ -1,11 +1,6 @@
 /**
- * Merge semantics for the per-model context window overrides every provider
- * page stores.
- *
- * A patch value of `null` means "drop this override and fall back to the
- * catalog default", which is what the settings card's restore button sends.
- * Persisted settings stay `Record<string, number>`: the `null` never reaches a
- * store, it only travels over the wire.
+ * A null patch drops an override back to the catalog default. Persisted settings
+ * stay `Record<string, number>`; null only travels over the wire.
  */
 export type ContextWindowOverridePatch = Record<string, number | null>
 

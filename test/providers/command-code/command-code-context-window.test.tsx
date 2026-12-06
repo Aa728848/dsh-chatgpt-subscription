@@ -1,17 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The Command Code context-window section follows its four sibling tabs: it
- * lists only the models the user checked, every row can be restored to the
- * catalog default, and one section-level button restores every stored override.
- *
- * The card used to render a row for every catalog model, which made the section
- * a second, redundant picker, and there was no way back from a custom capacity
- * to the catalog length.
- *
- * The fake server below keeps the overrides the way the host does: `null`
- * deletes the key, and the status payload derives each model's effective
- * `contextWindow` the same way the store does.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -230,8 +217,6 @@ describe('Command Code context window section', () => {
     await mount({ enabledModelIds: ['alpha-large', 'beta-plain'], overrides: { 'alpha-large': 512_000 } })
 
     expect(rowLabels()).toEqual(['Alpha Large', 'Beta Plain'])
-    // The stored override is what the input shows; the unchecked model has no
-    // row at all, so the section is no longer a second model picker.
     expect(inputFor('Alpha Large').value).toBe('512K')
     expect(inputFor('Beta Plain').value).toBe('128K')
     expect(contextGroup().textContent).not.toContain('Gamma Hidden')

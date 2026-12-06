@@ -116,10 +116,8 @@ function makeAccount(id: string, region: 'cn' | 'global' = 'cn'): MinimaxCodeAcc
 }
 
 /**
- * One credential, complete enough that its pool identity is real.
- *
- * `checkinAccountIdentity` reads `region` plus either `recordKey` (the desktop
- * app's record slot) or `loginEpoch` (a plugin-owned sign-in), so a double that
+ * One credential, complete enough that its pool identity is real. `checkinAccountIdentity` reads `region` plus
+ * either `recordKey` (the desktop app's record slot) or `loginEpoch` (a plugin-owned sign-in), so a double that
  * only carried an access token would silently skip every assertion under test.
  */
 function makeCredential(
@@ -463,8 +461,8 @@ describe('MiniMax Code check-in account consistency', () => {
     expect(summary.doneToday).toBe(1)
     expect(summary.failedToday).toBe(0)
 
-    // The identity the entry is signed in under is pinned to the sign-in it was
-    // learned with, and that pin is persisted — the next boot compares against it.
+    // The identity the entry is signed in under is pinned to the sign-in it was learned with, and that pin is persisted
+    // — the next boot compares against it.
     const state = await readStateFile(dir)
     expect(state.identities['acc-1']).toEqual({ realUserID: 'ru-1', region: 'cn', accountIdentity: 'native:cn:rk-acc-1' })
     // Nothing secret is written into the state document.
@@ -477,13 +475,13 @@ describe('MiniMax Code check-in account consistency', () => {
     const poolLog = makePool([makeAccount('acc-1')])
     const first = makeService(dir, poolLog.pool, fetchLog)
 
-    // Day one: the identity ru-1 is learned for acc-1, today is not claimable yet.
+    // Day one: the identity ru-1 is learned for acc-1, and the current day is not claimable yet.
     await first.tick()
     expect(fetchLog.calls.identity).toBe(1)
     expect((await first.summary()).skippedToday).toBe(1)
 
-    // The row is re-pointed at a different sign-in: same pool row id, different
-    // account behind it. That is a state change, not a fault.
+    // The row is re-pointed at a different sign-in: same pool row id, different account behind it. That is a state
+    // change, not a fault.
     poolLog.setCredential('acc-1', makeCredential('token-other', { region: 'cn', recordKey: 'rk-someone-else' }))
 
     const log = makeLogger()
@@ -491,8 +489,8 @@ describe('MiniMax Code check-in account consistency', () => {
     const second = makeService(dir, poolLog.pool, claimable, { logger: log.logger })
     await second.tick(true)
 
-    // The identity is resolved afresh WITH the credential now held, and that is
-    // the account both calls are sent for — never A's realUserID with B's token.
+    // The identity is resolved afresh WITH the credential now held, and that is the account both calls are sent for —
+    // never A's realUserID with B's token.
     expect(claimable.calls.identity).toBe(1)
     expect(claimable.calls.status).toBe(1)
     expect(claimable.calls.claim).toBe(1)
@@ -529,14 +527,8 @@ describe('MiniMax Code check-in account consistency', () => {
     const dir = await makeDir()
     const fetchLog = makeFetch()
     const poolLog = makePool([makeAccount('acc-1')])
-    // A credential whose identity changes under the attempt. Nothing in the
-    // scheduler does this today — the credential is captured in a local and only
-    // the forced-renewal path swaps it, and that one is refused separately — so
-    // this getter is how the guard's contract is exercised at all.
-    // Reads 1 and 2 are `identityFor` resolving and `attemptOnce` capturing the
-    // pin; the panel's guard is read 3. If that ever stops being true this test
-    // fails loudly, which is the point: the guard is only worth keeping if it
-    // can still fire.
+    // A credential whose identity changes under the attempt. The scheduler captures it locally and only
+    // forced renewal swaps it, so this getter exercises the guard contract.
     let reads = 0
     const drifting = makeCredential('token-drift', { region: 'cn', recordKey: 'rk-acc-1' })
     Object.defineProperty(drifting, 'recordKey', {
@@ -547,8 +539,8 @@ describe('MiniMax Code check-in account consistency', () => {
     const service = makeService(dir, poolLog.pool, fetchLog)
 
     await service.tick()
-    // Refused before anything was sent: the panel never went out, so no claim
-    // could be posted for a different account than the one being signed in.
+    // Refused before anything was sent: the panel never went out, so no claim could be posted for a different account
+    // than the one being signed in.
     expect(fetchLog.calls.status).toBe(0)
     expect(fetchLog.calls.claim).toBe(0)
     expect((await service.summary()).doneToday).toBe(0)
@@ -590,15 +582,15 @@ describe('MiniMax Code check-in account consistency', () => {
     const dir = await makeDir()
     const fetchLog = makeFetch({ claimStatus: 401 })
     const poolLog = makePool([makeAccount('acc-1')])
-    // The renewal lands on another account's sign-in. This one is a mid-attempt
-    // swap, so it must NOT self-heal the way a re-pointed row does.
+    // The renewal lands on another account's sign-in. This one is a mid-attempt swap, so it must NOT self-heal the way
+    // a re-pointed row does.
     poolLog.setRenewal('acc-1', makeCredential('token-swapped', { region: 'cn', recordKey: 'rk-b' }))
     const log = makeLogger()
     const service = makeService(dir, poolLog.pool, fetchLog, { logger: log.logger })
 
     await service.tick()
-    // The panel was read once and rejected once; no second attempt ran under the
-    // foreign credential, and no identity was resolved for it either.
+    // The panel was read once and rejected once; no second attempt ran under the foreign credential, and no identity
+    // was resolved for it either.
     expect(fetchLog.calls.status).toBe(1)
     expect(fetchLog.calls.claim).toBe(1)
     expect(fetchLog.calls.identity).toBe(1)
@@ -611,9 +603,8 @@ describe('MiniMax Code check-in account consistency', () => {
     expect(lastError).toContain('native:cn:rk-acc-1')
     expect(lastError).toContain('native:cn:rk-b')
     expect(lastError).not.toContain('token-swapped')
-    // The foreign account is never pinned: the entry the 401 path drops stays
-    // dropped, instead of being rewritten to the swapped sign-in the way a
-    // re-pointed row is.
+    // The foreign account is never pinned: the entry the 401 path drops stays dropped, instead of being rewritten to
+    // the swapped sign-in the way a re-pointed row is.
     expect(state.identities['acc-1']).toBeUndefined()
   })
 
@@ -632,8 +623,8 @@ describe('MiniMax Code check-in account consistency', () => {
       throw new Error(`unexpected fetch: ${target}`)
     }) as unknown as typeof fetch
     const poolLog = makePool([makeAccount('acc-1')])
-    // Same native record slot, rotated tokens: still one account, so the retry
-    // is allowed to claim with the renewed credential.
+    // Same native record slot, rotated tokens: still one account, so the retry is allowed to claim with the renewed
+    // credential.
     poolLog.setRenewal('acc-1', makeCredential('token-rotated', { region: 'cn', recordKey: 'rk-acc-1' }))
     const service = makeService(dir, poolLog.pool, { urls: [], calls: { status: 0, claim: 0, identity: 0 }, fetchFn })
 
@@ -884,8 +875,7 @@ describe('MiniMax Code check-in routes', () => {
       }), off.response)
       expect(off.captured.status).toBe(200)
       expect(off.captured.body.value.checkin.enabled).toBe(false)
-      // The write survives a fresh read of the same store, so the next boot
-      // finds the toggle where the user left it.
+      // The write survives a fresh read of the same store, so the next boot finds the toggle where the user left it.
       expect((await settingsStore.read()).checkin?.enabled).toBe(false)
 
       const on = routeExchange()

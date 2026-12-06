@@ -43,8 +43,8 @@ beforeEach(() => {
 
 describe('the Files API surface, as measured', () => {
   it('hangs the upload path off the messages base', () => {
-    // Measured: /mavis/api/v1/files/upload and /v1/files/upload both 404;
-    // the path under the messages base is the one that answers.
+    // Measured: /mavis/api/v1/files/upload and /v1/files/upload both 404; the path under the messages base is the one
+    // that answers.
     expect(filesUploadUrl('https://agent.minimax.cn/mavis/api/v1/llm/v1'))
       .toBe('https://agent.minimax.cn/mavis/api/v1/llm/v1/files/upload')
     expect(filesUploadUrl('https://host/mavis/api/v1/llm/v1/'))
@@ -58,17 +58,16 @@ describe('the Files API surface, as measured', () => {
   })
 
   it('references a stored file with the mm_file scheme', () => {
-    // Measured: a bare id is rejected with "image url must be http(s):// or
-    // data:...;base64", so the scheme is load-bearing.
+    // Measured: a bare id is rejected with "image url must be http(s):// or data:...;base64", so the scheme is
+    // load-bearing.
     expect(fileRef('449052053180861')).toBe(FILE_REF_SCHEME + '449052053180861')
   })
 })
 
 describe('uploading one file', () => {
   it('sends the bearer token ALONE, because the identity headers are refused', async () => {
-    // Measured: with the X-Msh-* headers this line sends everywhere else, the
-    // service answers {"file":null,..."invalid params"} - byte-identical to a
-    // genuinely malformed body, which is what made this hard to find.
+    // Measured: with the X-Msh-* headers this line sends everywhere else, the service answers {"file":null,..."invalid
+    // params"} - byte-identical to a genuinely malformed body, which is what made this hard to find.
     let seen: Record<string, string> = {}
     const fetchFn = vi.fn(async (_url: unknown, init: RequestInit) => {
       seen = (init.headers ?? {}) as Record<string, string>
@@ -79,10 +78,9 @@ describe('uploading one file', () => {
   })
 
   it('appends purpose before the file part', async () => {
-    // Asserted against the real request rather than a hand-built FormData: the
-    // official client appends in this order and the server binds the part on it,
-    // so a local FormData would only prove that FormData preserves insertion
-    // order - which it does regardless of what the client does.
+    // Asserted against the real request rather than a hand-built FormData: the official client appends in this order
+    // and the server binds the part on it, so a local FormData would only prove that FormData preserves insertion order
+    // - which it does regardless of what the client does.
     let seen: FormData | undefined
     const fetchFn = vi.fn(async (_url: unknown, init: RequestInit) => {
       seen = init.body as FormData
@@ -116,8 +114,8 @@ describe('uploading one file', () => {
   })
 
   it('treats a non-zero status_code as a refusal, not an id', async () => {
-    // The service answers HTTP 200 with file:null, so reading the id without
-    // checking status_code would put the literal "null" on the wire.
+    // The service answers HTTP 200 with file:null, so reading the id without checking status_code would put the literal
+    // "null" on the wire.
     const fetchFn = vi.fn(async () => new Response(
       JSON.stringify({ file: { file_id: 'x' }, base_resp: { status_code: 2013 } }),
       { status: 200, headers: { 'content-type': 'application/json' } },
@@ -128,9 +126,8 @@ describe('uploading one file', () => {
   })
 
   it('names the route-gating answer rather than calling it a bad request', async () => {
-    // 503/50115 means the account has no Files API route at all. Calling that a
-    // rejected upload sends the reader looking at their request shape instead
-    // of at their plan.
+    // 503/50115 means the account has no Files API route at all. Calling that a rejected upload sends the reader
+    // looking at their request shape instead of at their plan.
     const fetchFn = vi.fn(async () => new Response('direct_route_not_configured', { status: 503 }))
     await expect(
       uploadMediaFile(request(), 'acct-1', { fetchFn: fetchFn as unknown as typeof fetch, storePath: MEMORY }),
@@ -138,8 +135,8 @@ describe('uploading one file', () => {
   })
 
   it('reports a non-JSON body instead of claiming a bare refusal', async () => {
-    // A wrong path answers an HTML page; "refused without naming a reason"
-    // would send the reader looking in the wrong place entirely.
+    // A wrong path answers an HTML page; "refused without naming a reason" would send the reader looking in the wrong
+    // place entirely.
     const fetchFn = vi.fn(async () => new Response('<!DOCTYPE html><html></html>', { status: 200 }))
     await expect(
       uploadMediaFile(request(), 'acct-1', { fetchFn: fetchFn as unknown as typeof fetch, storePath: MEMORY }),
@@ -157,8 +154,8 @@ describe('uploading one file', () => {
   })
 
   it('never shares a file id across accounts', async () => {
-    // The pool can serve one conversation from several accounts, so the cache
-    // key includes the account and a second account re-uploads.
+    // The pool can serve one conversation from several accounts, so the cache key includes the account and a second
+    // account re-uploads.
     const fetchFn = vi.fn(async () => okBody())
     const options = { fetchFn: fetchFn as unknown as typeof fetch, nowMs: () => 5_000, storePath: MEMORY }
     await uploadMediaFile(request(), 'acct-1', options)
@@ -203,8 +200,8 @@ describe('an uploaded reference on the wire', () => {
       uploadedRef: 'mm_file://449052053180861',
     }))
     const block = (body['messages'] as Array<{ content: unknown[] }>)[0]!.content[0] as Record<string, unknown>
-    // The block also carries the prompt-cache marker, which the builder adds to
-    // the last user block; only the reference itself is what is under test.
+    // The block also carries the prompt-cache marker, which the builder adds to the last user block; only the reference
+    // itself is what is under test.
     expect(block['type']).toBe('image')
     expect(block['source']).toEqual({ type: 'url', url: 'mm_file://449052053180861' })
   })

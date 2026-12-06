@@ -1,13 +1,3 @@
-/**
- * The Cline Pass line, assembled in one place.
- *
- * `src/index.ts` calls {@link createClinePassLine} beside the other lines and
- * appends the returned claim, route disposer, hub source and exports. Everything
- * this line owns — stores, pool, engine, adapter, routes, optional tools — is
- * constructed here, so the integration touches no sibling line's behaviour.
- *
- * @module dsh-chatgpt-subscription/cline-pass-line
- */
 import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { claimProviderRoute, type ProviderRouteClaim } from '../../common/provider-route.ts'
@@ -56,7 +46,6 @@ export function clinePassKnownModelIds(settings: ClinePassModelSettings, _catalo
   return [...ids]
 }
 
-/** Every id the line advertises right now. */
 export function clinePassVisibleModelIds(settings: ClinePassModelSettings, catalogIds: readonly string[]): string[] {
   const hidden = new Set(settings.hiddenModels)
   const enabled = settings.enabledModelIds === null ? null : new Set(settings.enabledModelIds)

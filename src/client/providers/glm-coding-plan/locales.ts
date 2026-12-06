@@ -1,12 +1,8 @@
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 import type { GlmAdoptResultDto, GlmAllowanceKind, GlmQuotaWindowKey } from '../../../shared/glm-coding-plan-contracts.ts'
 
-/**
- * GLM（ZCode 账号）线路的客户端命名空间。
- *
- * 与其余每条线路一个命名空间：卡片渲染自己的字典，不复用 hub 挂在
- * `settings.section` 上的那张座位（那张座绑定的是 ChatGPT 的键集，
- * 键名重合的会被渲染成 ChatGPT 的措辞，不重合的会把键名本身打印出来）。
+/** GLM（ZCode 账号）线路的客户端命名空间。 与其余每条线路一个命名空间：卡片渲染自己的字典，不复用 hub 挂在 `settings.section` 上的那张座位（那张座绑定的是
+ * ChatGPT 的键集， 键名重合的会被渲染成 ChatGPT 的措辞，不重合的会把键名本身打印出来）。
  */
 export const NS_GLM_CODING_PLAN = 'dsh-glm-coding-plan'
 
@@ -252,12 +248,8 @@ export const QUOTA_WINDOW_MINUTES: Record<GlmQuotaWindowKey, number> = {
   monthly: 43_200,
 }
 
-/**
- * adopt 的每种 reason 对应一句不同的说明。
- *
- * 契约把「没找到文件」「解不开密钥」「登录态过期」「没有套餐」分成四个 reason，
- * 就是为了让卡片能给出不同的下一步——把四种失败合成一句「导入失败」会把用户
- * 引到错误的操作上（计划 D6、R6：adopt 失败永不阻断，一律回落浏览器登录）。
+/** Each `adopt` reason gets its own next step; collapsing four distinct failures into “导入失败” would point users at the wrong action.
+ * Adopt failure never blocks the browser sign-in fallback.
  */
 export type AdoptReason = NonNullable<GlmAdoptResultDto['reason']>
 
@@ -285,11 +277,7 @@ const ALLOWANCE_KINDS: Record<GlmAllowanceKind, GlmCodingPlanLocaleKey> = {
   unknown: 'quotaAllowanceUnknown',
 }
 
-/**
- * 额度类型的本地化文案。
- *
- * `undefined`（旧 host 没下发这个字段）与 `'unknown'` 都渲染成「未判定」：
- * 读不到就等于不知道，而「不知道」不能被渲染成付费套餐。
+/** `undefined` (the host omitted the field) and `'unknown'` both render as “未判定”: an unread value must never be shown as a paid plan.
  */
 export function allowanceKindText(
   allowance: GlmAllowanceKind | undefined,

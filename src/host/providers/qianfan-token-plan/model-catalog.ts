@@ -1,13 +1,7 @@
 /**
- * The Qianfan Token Plan model table.
- *
- * Neither plan publishes a usable listing (magpie's `baidu-qianfan` preset sets
- * NoList), so the table below is the source of truth and it is never filtered
- * against a live listing.
- *
- * Model ids: transcribed from magpie internal/provider/presets.go, `baidu-qianfan`
- * (`Models:`). Context windows and output caps are NOT published by the plans; the
- * values are conservative local budgets, overridable per model in the settings card.
+ * Neither plan publishes a usable listing (magpie `baidu-qianfan` sets NoList), so this
+ * table is the source of truth and is never filtered. Ids are transcribed from magpie;
+ * windows and output caps are conservative local budgets, overridable per model.
  */
 import type { QianfanModelOption, QianfanReasoningEffort } from '../../../shared/qianfan-token-plan-contracts.ts'
 import { QIANFAN_REASONING_EFFORTS } from '../../../shared/qianfan-token-plan-contracts.ts'
@@ -85,9 +79,7 @@ export function catalogModelOptions(settings: { enabledModelIds?: readonly strin
   }))
 }
 
-/* ------------------------------------------------------------------ */
 /* Catalog snapshot: written and read by the pair below, never by hand. */
-/* ------------------------------------------------------------------ */
 
 export const QIANFAN_CATALOG_SNAPSHOT_VERSION = 1
 
@@ -118,7 +110,6 @@ export function snapshotFromCatalog(capturedAt: number): QianfanCatalogSnapshot 
   }
 }
 
-/** The writer half of the codec. */
 export function serializeQianfanCatalogSnapshot(snapshot: QianfanCatalogSnapshot): string {
   return JSON.stringify({
     version: QIANFAN_CATALOG_SNAPSHOT_VERSION,
@@ -157,7 +148,7 @@ export function parseQianfanCatalogSnapshot(text: unknown): QianfanCatalogSnapsh
   return { version: QIANFAN_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, models }
 }
 
-/** A snapshot may describe a model the bundled table has since dropped; it never adds one. */
+/** A snapshot may describe a model absent from the bundled table; it never adds one. */
 export function catalogFromSnapshot(snapshot: QianfanCatalogSnapshot | null): QianfanModelEntry[] | null {
   if (snapshot === null) return null
   const known = new Map(QIANFAN_MODEL_CATALOG.map(item => [item.id, item]))

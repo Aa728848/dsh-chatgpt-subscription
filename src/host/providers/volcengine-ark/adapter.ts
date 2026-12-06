@@ -59,13 +59,9 @@ const ASSUMED_CACHE_TTL_MS = 5 * 60_000
  */
 let cacheKeyRejected = false
 
-/**
- * `prompt_cache_key` for this request, or none.
- *
- * The value is the same unreadable prefix group key the coordinator already used: Ark
- * asks for an internal session id and forbids personal data, credentials or prompt text,
- * and reusing one derivation keeps the two mechanisms pinned to the same prefix.
- */
+/** `prompt_cache_key` for this request, or none. The value is the same unreadable prefix group key the
+ * coordinator already used: Ark asks for an internal session id and forbids personal data, credentials
+ * or prompt text, and reusing one derivation keeps the two mechanisms pinned to the same prefix. */
 function arkCacheParams(override: PromptCacheOverride | undefined, groupKey: string | undefined): Record<string, unknown> {
   const policy = promptCachePolicyOf(PROVIDER_ID, override)
   if (groupKey === undefined || policy.mode === 'none' || cacheKeyRejected) return {}

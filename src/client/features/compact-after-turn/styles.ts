@@ -2,16 +2,8 @@ import { installPluginStyle } from '../../common/plugin-style.ts'
 
 const STYLE_ID = 'dsh-compact-after-turn-style'
 
-/* One model-menu row: label, a quiet state hint, and a compact switch that owns
-   the whole row's pointer target (same geometry as the host's own menu rows).
-   The explanation bubble is transient and never takes the pointer, so it stands
-   over every floating card: a theme that redraws the menu as its own popover
-   (dsh-claude-style stacks those at 99999) must not cover it. */
-/* The switch is the same rounded capsule dsh-claude-style draws for its own
-   model-menu rows: corner-shape:round keeps the ends circular where the page
-   inherits superellipse corners from <html>, the off track reads the skin's
-   chip token when present and the host's selector token otherwise, the thumb
-   reads the overlay token, and the on colour reads the brand token. */
+/* One model-menu row; the switch owns the whole pointer target, and the explanation bubble stands over every floating card so a skin popover cannot cover it. */
+/* The same rounded capsule the skin draws for its own model-menu rows: circular corners, chip/selector tracks, overlay thumb and brand on-colour. */
 const CSS = `
 .dshcat-row{align-items:center;border-radius:var(--dsw-radius-md,6px);box-sizing:border-box;color:var(--dsw-alias-label-primary);display:flex;font-size:13px;gap:8px;line-height:20px;min-height:34px;padding:0 8px;position:relative;width:100%}
 .dshcat-label{align-items:center;display:inline-flex;flex:1;gap:4px;min-width:0}

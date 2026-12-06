@@ -1,60 +1,5 @@
 /**
  * Live probe: does get_upload_url -> PUT -> cdn_url -> videos_understand work?
- *
- * WHY THIS FILE EXISTS. scripts/probe-minimax-video-generation.probe.ts measured
- * every free shape on this media gateway except one, and the one it left out is
- * the only path a LOCAL LARGE FILE has:
- *
- *   - inline base64 is read (U3), but the service's own error caps it at 600 KiB
- *     and base64 grows the bytes by 4/3 on the way into the request body;
- *   - 'url' over a SIGNED OSS URL failed (U2, results[0].success=false);
- *   - the upload path cites a DIFFERENT address - cdn_url on cdn.hailuoai.com,
- *     with NO query string - and cites it under that same 'url' key.
- *
- * Two different hosts and two different URL shapes are two different claims, and
- * the second one had never been measured. docs/minimax-video-generation-probe.md
- * section 7 lists it as an open item, and src/host/minimax-code/video-tool.ts
- * labels the upload path UNVERIFIED end to end and keeps it opt-in
- * ('transport: "upload"') for exactly that reason. This probe buys the answer.
- *
- * THE THREE STEPS RUN EXACTLY ONCE APIECE. There is no retry anywhere in this
- * file, and that is the design rather than a shortcut:
- *
- *   1. POST /mavis/api/v1/mcp/get_upload_url  {filename, mime_type, size_bytes}
- *   2. PUT  put_url  with the bytes            - a REAL write into OSS
- *   3. POST /mavis/api/v1/mcp/videos_understand  {video_info:[{url:cdn_url,prompt}]}
- *
- * Step 3 may be BILLED, so a failure is recorded rather than re-asked: asking the
- * same body twice is not a better measurement, it is the same refusal at twice
- * the price. Step 2 is bounded the same way - an upload that failed is a fact
- * about the link, not a transient to be retried until it looks better.
- *
- * NO VIDEO IS GENERATED. Generating one is what the other probe spends credits
- * on, and it is not needed here: the question is whether bytes can travel the
- * link, not whether the clip is good. So the uploaded object is a 1586-byte
- * synthetic ISO BMFF file built once at 64x64/1 s/black, embedded below as a
- * constant. Its box layout is printed at run time (ftyp / moov / free / mdat) so
- * the file is proven to BE an MP4 rather than asserted to be one.
- *
- * NOTHING IDENTIFYING IS PRINTED. The access token, the address, the account id
- * and the realUserID never reach a log line. The account id is the interesting
- * one: cdn_url carries u<18 digits> inside its PATH, which is SHORTER than
- * scrub()'s 32-character catch-all, so scrub() carries an explicit rule for it
- * (copied verbatim from the sibling probe). URLs are reported by SHAPE only -
- * scheme, host, segment count, extension, query KEY NAMES - because a signed URL
- * carries its credential in the query string.
- *
- * WHAT EACH OUTCOME MEANS. results[0].success is the verdict; HTTP 200 and
- * base_resp.status_code 0 are NOT (the sibling probe measured three refusals
- * that answered exactly that). A false verdict is therefore recorded in full -
- * every field of results[0], verbatim - because the service's own sentence is the
- * finding, and one CONFIRMING CONTROL follows it: the same bytes sent inline as
- * base64. A control that succeeds proves the clip, the prompt and the caller were
- * all acceptable, which is what makes "the reference is what failed" a conclusion
- * instead of a guess. If the control also fails, the run says so and neither
- * path is blamed.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-video-upload
  */
 import { test } from 'vitest'
 import path from 'node:path'
@@ -78,13 +23,7 @@ const BETWEEN_CALLS_MS = 800
 const READBACK_TIMEOUT_MS = 30_000
 
 /**
- * A 1586-byte synthetic MP4: 64x64, 1 second, 10 fps, black, H.264 baseline.
- *
- * Embedded as a constant ON PURPOSE. Downloading or generating a clip would make
- * the probe depend on the network twice and, in the generation case, spend the
- * credits this probe exists to avoid. The bytes are the smallest thing that is
- * still a real ISO BMFF file - ftyp / moov / free / mdat - so the service is
- * asked a fair question instead of being handed an opaque blob.
+ * A 1586-byte synthetic MP4: 64x64, 1 second, 10 fps, black, H.264 baseline. Embedded as a constant ON PURPOSE.
  */
 const SYNTHETIC_CLIP_BASE64 =
   'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM2bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAmB0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHYbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAKABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABg21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAUNzdGJsAAAAo3N0c2QAAAAAAAAAAQAAAJNhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFmdCwAraEJsBEAAAAwAQAAADAUDxImoBAARozg/IAAAAEHBhc3AAAAABAAAAAQAAABhzdHRzAAAAAAAAAAEAAAAKAAAEAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAAKAAAAAQAAADxzdHN6AAAAAAAAAAAAAAAKAAACcgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAABRzdGNvAAAAAAAAAAEAAANmAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY1Ny44My4xMDAAAAAIZnJlZQAAAtRtZGF0AAACVAYF//9Q3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE1MiByMjg1MSBiYTI0ODk5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAxNyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTEgZGVibG9jaz0wOjA6MCBhbmFseXNlPTA6MCBtZT1kaWEgc3VibWU9MCBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0wIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MCA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0wIHRocmVhZHM9MiBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0yNTAga2V5aW50X21pbj0xMCBzY2VuZWN1dD0wIGludHJhX3JlZnJlc2g9MCByYz1jcmYgbWJ0cmVlPTAgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IGFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MACAAAAAFmWIhDomKAAJAsnJyddddddddddddeAAAAAGQZogEaCMAAAABkGaQBKgjAAAAAZBmmASoIwAAAAGQZqAEqCMAAAABkGaoBKgjAAAAAZBmsASoIwAAAAGQZrgEqCMAAAABkGbABKgjAAAAAZBmyASoIw='
@@ -95,51 +34,31 @@ const PROMPT = '描述这个视频'
 const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null }) })
 const fetchFn = proxy.createFetch()
 
-// ---------------------------------------------------------------------------
-// Redaction - copied verbatim from probe-minimax-video-generation.probe.ts (which
-// copied it from probe-minimax-matrix-gateway.probe.ts), so every probe in this
-// repo scrubs identically; two different scrubbers is two different disclosure
-// bugs.
-// ---------------------------------------------------------------------------
+// Keep scrubbers identical across probes; divergent redaction is a disclosure bug.
 
 /**
- * Text that is safe to put in a log line.
- *
- * A gateway body is written by a service that knows exactly who is calling and
- * may echo it back, so the scrubbing happens on the way OUT rather than being
- * assumed unnecessary. What is removed is only ever something that could name a
- * person or a session - an address, a UUID, a JWT, a long opaque run. Wording is
- * kept, because the wording is half the evidence.
+ * Text that is safe to put in a log line. A gateway body is written by a service that knows exactly who is
+ * calling and may echo it back, so the scrubbing happens on the way OUT rather than being assumed unnecessary.
  */
 function scrub(text: string): string {
   return text
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<address>')
     .replace(/eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,}){0,2}/g, '<token>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
-    // The account id this surface embeds in OSS object keys and CDN paths:
-    // 'u' followed by ~18 digits. It is SHORTER than the 32-character catch-all
-    // below, so without this rule it would sail through the scrubber looking like
-    // an ordinary opaque run. cdn_url is the field this probe exists to read, so
-    // this rule is load-bearing here rather than defensive.
+    // Account ids are 'u' plus ~18 digits, shorter than the 32-character catch-all below;
+    // without this rule the cdn_url id this probe reads would survive scrubbing.
     .replace(/\bu\d{12,}\b/g, '<user-id>')
     .replace(/[A-Za-z0-9_-]{32,}/g, (run) => '<redacted:' + run.length + '>')
 }
 
 /**
- * Replace every URL inside arbitrary text with its SHAPE.
- *
- * oneLine() is applied to raw response bodies and to error messages, and both can
- * carry a signed URL verbatim - a query string holding an access key id, an
- * expiry and a signature. scrubbed() alone does NOT remove one: it only eats
- * opaque runs, and a URL is a run of punctuation and segments, so the credential
- * would survive the scrubber looking perfectly ordinary. This runs FIRST for
- * exactly that reason.
+ * Replace every URL with its shape before scrubbing. A signed URL's query carries an access key,
+ * expiry and signature; scrubbed() only eats opaque runs, so the credential would otherwise survive.
  */
 function redactUrls(text: string): string {
-  // The character class deliberately ALLOWS a backslash: a body echoed through
-  // JSON.stringify escapes '&' as '\u0026', and stopping at the backslash would
-  // truncate the match right before the rest of the signed query - leaving the
-  // remainder (date, expiry, signature) printed verbatim.
+  // The character class deliberately ALLOWS a backslash: a body echoed through JSON.stringify escapes '&' as
+  // '\u0026', and stopping at the backslash would truncate the match right before the rest of the signed query -
+  // leaving the remainder (date, expiry, signature) printed verbatim.
   return text.replace(/https?:\/\/[^\s"'<>]+/g, (match) => describeUrl(match))
 }
 
@@ -149,19 +68,13 @@ function oneLine(text: string, limit = 400): string {
 }
 
 /**
- * A URL, reported by SHAPE and never by value.
- *
- * A signed media URL carries its credential in the query string, so printing one
- * would leak exactly what the header comment promises not to. Scheme, host,
- * segment count, extension, path length and query KEY NAMES are the whole of the
- * evidence the brief asks for anyway: whether the address carries a signature,
- * under which parameter, and whether it is the same shape U2 already failed on.
+ * A URL, reported by SHAPE and never by value. A signed media URL carries its credential in the query string,
+ * so printing one would leak exactly what the header comment promises not to.
  */
 function describeUrl(text: string): string {
   try {
-    // A JSON-escaped ampersand is the same separator once decoded; normalising it
-    // keeps the reported query-KEY list complete instead of collapsing the whole
-    // query into one key.
+    // A JSON-escaped ampersand is the same separator once decoded; normalising it keeps the reported query-KEY list
+    // complete instead of collapsing the whole query into one key.
     const url = new URL(text.replace(/\\u0026/g, '&'))
     const keys = [...url.searchParams.keys()]
     const segments = url.pathname.split('/').filter((part) => part !== '')
@@ -183,30 +96,22 @@ function isUrl(text: string): boolean {
 }
 
 /**
- * One request body, safe to print.
- *
- * The REQUEST body needs the same treatment as the response body and for the same
- * reason: the understanding call carries cdn_url and the broker answer carries
- * put_url, whose query string holds both the access key id and the signature.
- * Printing either verbatim - the obvious thing to do - puts a credential in the
- * log. So every string that looks like a URL is reshaped, and everything else is
- * scrubbed.
+ * One request body, safe to print. The REQUEST body needs the same treatment as the response body and for the
+ * same reason: the understanding call carries cdn_url and the broker answer carries put_url, whose query string
+ * holds both the access key id and the signature.
  */
 function echoBody(body: unknown): string {
   const walked = JSON.stringify(body, (_key, value: unknown) => {
     if (typeof value !== 'string') return value
-    // The base64 clip and the token-like values are opaque runs; a 300-character
-    // cut would print three quarters of the payload, which is noise rather than
-    // evidence. Report the size and move on.
+    // The base64 clip and the token-like values are opaque runs; a 300-character cut would print three quarters of the
+    // payload, which is noise rather than evidence. Report the size and move on.
     if (value.length > 300) return '<string:len=' + value.length + '>'
     return isUrl(value) ? describeUrl(value) : oneLine(value, 300)
   })
   return walked ?? '{}'
 }
 
-// ---------------------------------------------------------------------------
-// Structural dump of a response body
-// ---------------------------------------------------------------------------
+
 
 interface Field {
   path: string
@@ -215,10 +120,8 @@ interface Field {
 }
 
 /**
- * Walk a body and record every field with its path and type.
- *
- * The PATH is the point: the parent agent has to change code that reads these
- * documents, and 'there is a string somewhere' does not tell it which key to read.
+ * Walk a body and record every field with its path and type. The PATH is the point: the parent agent has to
+ * change code that reads these documents, and 'there is a string somewhere' does not tell it which key to read.
  */
 function fieldsOf(value: unknown, at = '', out: Field[] = [], depth = 0): Field[] {
   const here = at === '' ? '$' : at
@@ -242,8 +145,8 @@ function fieldsOf(value: unknown, at = '', out: Field[] = [], depth = 0): Field[
     return out
   }
   if (typeof value === 'string') {
-    // A URL is shaped, not quoted: see describeUrl. Everything else is scrubbed,
-    // and a long opaque run (a base64 payload) is reported by size only.
+    // A URL is shaped, not quoted: see describeUrl. Everything else is scrubbed, and a long opaque run (a base64
+    // payload) is reported by size only.
     const shown = value.length > 300 ? '<string:len=' + value.length + '>' : JSON.stringify(oneLine(value, 300))
     out.push({ path: here, type: 'string', value: isUrl(value) ? describeUrl(value) : shown })
     return out
@@ -288,19 +191,8 @@ function wait(ms: number): Promise<void> {
 }
 
 /**
- * Say what the inline control proved about the failed upload path.
- *
- * The control exists so that 'the link fails' cannot be the whole story when the
- * clip itself was the problem. Three outcomes, and they are not interchangeable:
- *
- * - control succeeded: the bytes, the prompt and the caller are all acceptable,
- *   so the ONLY remaining variable is the cdn_url reference. That is what turns
- *   the failure into a finding about the link rather than about the probe.
- * - control failed the same way: nothing about this run was acceptable, so the
- *   link is neither implicated nor exonerated. Said out loud rather than
- *   reported as a link verdict.
- * - no answer at all: the caller itself is unusable and every verdict above is
- *   vacuous.
+ * Say what the inline control proved about the failed upload path. The control exists so that 'the link fails'
+ * cannot be the whole story when the clip itself was the problem.
  */
 function explainControl(
   linked: { status: number; success?: unknown },
@@ -325,17 +217,11 @@ function explainControl(
     + 'cdn_url reference is the problem. Re-measuring needs material the endpoint is known to read.')
 }
 
-// ---------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------
+
 
 /**
- * Mirror every log line into a file as well as stdout.
- *
- * The evidence IS this transcript, and a console-only run loses it the moment the
- * terminal buffer scrolls. Writing it as it happens makes the doc reproducible
- * from a single artifact, and it is the same bytes either way - the redaction
- * happens in oneLine(), upstream of both sinks.
+ * Mirror every log line into a file as well as stdout. The evidence IS this transcript, and a console-only run
+ * loses it the moment the terminal buffer scrolls.
  */
 const transcriptPath = path.join(os.tmpdir(), 'minimax-video-upload-probe-transcript.log')
 const transcript: string[] = []
@@ -345,9 +231,8 @@ const emit = (line: string): void => {
 }
 
 test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand', async () => {
-  // Module-level guards, not reminders. A second PUT is a second write the brief
-  // forbids, and a second understanding call is a second possible charge; the
-  // only way to be sure neither happens is to make it impossible in code.
+  // Module-level guards, not reminders. A second PUT is a second write the brief forbids, and a second understanding
+  // call is a second possible charge; the only way to be sure neither happens is to make it impossible in code.
   let uploaded = false
   let understood = false
 
@@ -365,7 +250,7 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
   emit('[probe] region=' + region)
   emit('[probe] token=<present:len=' + accessToken.length + '> (never printed)')
 
-  // ---- the synthetic clip, proven to be an MP4 rather than asserted to be ---
+  // The synthetic clip is parsed into boxes, not assumed to be a valid MP4.
   const clip = Buffer.from(SYNTHETIC_CLIP_BASE64, 'base64')
   const boxes: string[] = []
   for (let offset = 0; offset + 8 <= clip.length;) {
@@ -383,9 +268,7 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
   emit('[probe] boxes: ' + boxes.join(' '))
   emit('[probe] this is a real ISO BMFF file, which is the only fairness claim this probe makes about the bytes')
 
-  // =========================================================================
-  // STEP 1 - ask the broker for a target
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== STEP 1: get_upload_url =====')
@@ -437,9 +320,7 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
   emit('[probe] content_type echoed by the broker: ' + JSON.stringify(echoContentType))
   emit('[probe] expires_in: ' + JSON.stringify(granted?.expires_in))
 
-  // =========================================================================
-  // STEP 2 - one real PUT of the bytes
-  // =========================================================================
+
 
   let readback: string = 'skipped (no cdn_url)'
   if (putUrl === undefined || cdnUrl === undefined) {
@@ -453,9 +334,8 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
     uploaded = true
     emit('')
     emit('[probe] ===== STEP 2: PUT (the one real write) =====')
-    // The broker echoes the content type it expects; the declared one is the
-    // fallback. The brief asks for the DECLARED type, which is what
-    // uploadLocalVideo() in video-tool.ts sends whenever the echo is absent.
+    // The broker echoes the content type it expects; the declared one is the fallback. The brief asks for the DECLARED
+    // type, which is what uploadLocalVideo() in video-tool.ts sends whenever the echo is absent.
     const putContentType = echoContentType ?? uploadBody.mime_type
     emit('[probe]   PUT ' + describeUrl(putUrl) + ' content-type=' + JSON.stringify(putContentType)
       + ' bytes=' + clip.length)
@@ -484,12 +364,8 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
       emit('[probe]   transport failure: ' + oneLine(error instanceof Error ? error.message : String(error), 240))
     }
 
-    // ---- 2b. read the object back over the cdn_url, unauthenticated --------
-    //
-    // Free, ~1.5 KB, and it separates two failures the understanding call alone
-    // cannot tell apart: 'the object is not there / not public' from 'the object
-    // is there and the service still will not read it'. A GET with no bearer is
-    // exactly what a CDN fetch is.
+    // 2b: an unauthenticated read-back separates a missing or private object from one the service
+    // still refuses to read.
     emit('')
     emit('[probe] ---- 2b. read-back over cdn_url (no auth) ----')
     try {
@@ -514,9 +390,7 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
     }
   }
 
-  // =========================================================================
-  // STEP 3 - one understanding call over the cdn_url
-  // =========================================================================
+
 
   interface UnderstandOutcome {
     status: number
@@ -528,13 +402,9 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
   const understandOutcomes: Array<{ id: string; outcome: UnderstandOutcome; note: string }> = []
 
   /**
-   * One videos_understand call, reported in full.
-   *
-   * The verdict is results[0].success and nothing else: the sibling probe
-   * measured three refusals that answered HTTP 200 with base_resp.status_code 0,
-   * so neither of those is read as success here. When the verdict is false, EVERY
-   * field of results[0] is printed - the service's own sentence is the finding,
-   * and summarising it would throw away the one thing this probe is buying.
+   * One videos_understand call, reported in full. The verdict is results[0].success and nothing else: the sibling
+   * probe measured three refusals that answered HTTP 200 with base_resp.status_code 0, so neither of those is
+   * read as success here.
    */
   async function understand(
     id: string,
@@ -587,8 +457,8 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
       emit('[probe]   results[0].source=' + JSON.stringify(oneLine(String(first?.source ?? ''), 120)))
       emit('[probe]   results[0].error=' + JSON.stringify(oneLine(String(first?.error ?? ''), 600)))
       if (first !== undefined) {
-        // Named one by one as well, so a field nobody predicted cannot hide in a
-        // dump that was cut for length. The JSON below is the whole entry.
+        // Named one by one as well, so a field nobody predicted cannot hide in a dump that was cut for length. The JSON
+        // below is the whole entry.
         emit('[probe]   results[0] COMPLETE, every key verbatim (scrubbed): '
           + echoBody(Object.fromEntries(Object.entries(first).map(([key, value]) => [
             key,
@@ -626,13 +496,8 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
         : 'LINK FAILS - the service answered, but not with a reading (see results[0] above)'
     emit('[probe] ' + linkVerdict)
 
-    // ---- the confirming control -------------------------------------------
-    //
-    // Only when the link failed, and only with the SAME bytes. If the clip, the
-    // prompt or the caller were the problem, this fails too - and then neither
-    // path is blamed, because both were refused for a reason that lives outside
-    // them. If it succeeds, the reading path is fine and the REFERENCE is what
-    // the service would not dereference, which is a conclusion instead of a guess.
+    // Confirming control: only after a failed link, and only with the same bytes. If it also fails,
+    // the cause is outside both paths rather than the clip, prompt or caller.
     if (outcome.success !== true) {
       await wait(BETWEEN_CALLS_MS)
       emit('')
@@ -645,13 +510,9 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
       understandOutcomes.push({ id: 'C1', outcome: control, note: 'inline control for the same bytes' })
       explainControl(outcome, control)
     } else {
-      // success:true ends the LINK question and opens a different one. The clip is
-      // a known quantity - 64x64, one second, pure black, verified by decoding a
-      // frame before it was embedded - so a description that names people, a
-      // stage or a performance did not come from these pixels. Reporting that
-      // separately matters: 'the reference was dereferenced' and 'the answer
-      // describes the video' are two claims, and only the first is what this
-      // probe set out to buy.
+      // success:true ends the LINK question and opens a different one. The clip is a known quantity - 64x64, one second,
+      // pure black, verified by decoding a frame before it was embedded - so a description that names people, a stage or
+      // a performance did not come from these pixels.
       emit('')
       emit('[probe] ---- fidelity, reported separately from the link ----')
       emit('[probe]   the clip is a known quantity: 64x64, 10 fps, 1 s, PURE BLACK '
@@ -666,9 +527,7 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
     }
   }
 
-  // =========================================================================
-  // Summary
-  // =========================================================================
+
 
   emit('')
   emit('[probe] ===== summary =====')
@@ -686,7 +545,7 @@ test('minimax upload link: get_upload_url -> PUT -> cdn_url -> videos_understand
     + ' (each at most once, nothing retried)')
   emit('[probe] transcript: ' + transcriptPath)
 
-  // Written LAST so a crash mid-run still leaves the lines that already happened;
-  // the doc is rebuilt from this file, never from a copy-paste of a terminal.
+  // Written LAST so a crash mid-run still leaves the lines that already happened; the doc is rebuilt from this file,
+  // never from a copy-paste of a terminal.
   await fs.writeFile(transcriptPath, transcript.join('\n') + '\n', 'utf8')
 }, 300_000)

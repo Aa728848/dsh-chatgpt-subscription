@@ -1,4 +1,3 @@
-/** Explore preset row: mount the general Supervisor tool and its session projection. */
 import type { Context } from '@deepseek-ai/cordis'
 import { installSupervisor } from '../host/runtime/supervisor/index.ts'
 

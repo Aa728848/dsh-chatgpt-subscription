@@ -1,13 +1,3 @@
-/**
- * Qoder 的推理回放门：记录来源、按来源回放、跳过并计数。
- *
- * 钉的三件事：
- *   1. 流结束写出的 replayState 与消息内容按索引对齐（推理块 {}、其余 null）；
- *   2. 只有同一 provider + 同一上行模型的思考才回放 —— 换模型后上一轮的思考不能当
- *      当前模型的思考回传（既是错误上下文，也白花 token）；
- *   3. 跳过的每一类都可观测（跨来源 / 标记缺位 / 空文本），否则「功能没被改没」与
- *      「判定过严」在表现上无法区分。
- */
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_QODER_WIRE_REQUEST_OPTIONS,

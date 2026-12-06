@@ -44,13 +44,9 @@ export function kimiCodePoolPath(): string {
 }
 
 /**
- * Aliases that name nobody: the placeholder this pool mints at sign-in.
- *
- * `defaultAlias` writes `账号 N` when the credential carried neither an address
- * nor a name (a phone-signed-in account carries neither), and the legacy
- * single-credential mirror wrote `主账号`. Both mean "no name learned yet", so
- * both may be upgraded once the profile reports one — while anything else is a
- * name someone chose or an address already on the card, and stays put.
+ * Aliases that name nobody: the placeholder this pool mints at sign-in. `defaultAlias` writes `账号 N`
+ * when the credential carried neither an address nor a name (a phone-signed-in account carries
+ * neither), and the legacy single-credential mirror wrote `主账号`.
  */
 const PLACEHOLDER_ALIAS = /^(?:账号|帐号|account)\s*\d*$|^主账号$|^primary$/i
 
@@ -66,14 +62,10 @@ export function isPlaceholderAlias(alias: string): boolean {
 }
 
 /**
- * Pool identity of a pasted API key.
- *
- * A key names no account by itself, and the identity `/me` may later report is
- * deliberately NOT used: an OAuth row and an API-key row of the same member are
- * two different credentials, and keying both on the user id would let pasting a
- * key silently overwrite the device-code sign-in (or the reverse). A digest of
- * the key keeps pasting the same key twice idempotent without storing the key a
- * second time in clear.
+ * Pool identity of a pasted API key. A key names no account by itself, and the identity `/me` may
+ * later report is deliberately NOT used: an OAuth row and an API-key row of the same member are two
+ * different credentials, and keying both on the user id would let pasting a key silently overwrite the
+ * device-code sign-in (or the reverse).
  */
 export function kimiCodeApiKeyIdentity(apiKey: string): string {
   return `api-key:${createHash('sha256').update(apiKey).digest('hex').slice(0, 24)}`
@@ -86,14 +78,10 @@ function learnedField(value: string | null | undefined): string | undefined {
 }
 
 /**
- * The alias one sign-in should leave the row with.
- *
- * A fresh sign-in computes one from the credential it just produced, and that is
- * the truth when it names something (an address, or a nickname in the token). It
- * names nothing for a phone account, though, while the row may already carry the
- * nickname a profile read learned or a title the user typed — dropping those
- * back to `账号 N` on a re-sign-in would undo both. So a minted placeholder only
- * beats another placeholder; anything that names somebody is kept.
+ * The alias one sign-in should leave the row with. A fresh sign-in computes one from the credential it
+ * just produced, and that is the truth when it names something (an address, or a nickname in the
+ * token). So a minted placeholder only beats another placeholder; anything that names somebody is
+ * kept.
  */
 function aliasForSignIn(minted: string, previous: string | undefined): string {
   if (!isPlaceholderAlias(minted)) return minted
@@ -161,25 +149,11 @@ export interface KimiCodeAccountPoolOptions {
 }
 
 /**
- * One account's own newest quota snapshot, in the shape the account card draws.
- *
- * The snapshot comes from 'client.ts''s per-account cache keyed by the pool
- * account id, and this is where this line's own numbers are translated into the
- * shared shape. Every judgement below trades a possibly-nice-looking bar for an
- * honest one:
- *
- * - a window whose consumed share nobody measured is DROPPED (`quotaWindow`
- *   returns null), because "0% used" and "not stated" are different claims. This
- *   parser only mints a window once it has a ratio, so a window that states none
- *   never reaches here at all — the drop is the second line of defence;
- * - `resetsAt` is already Unix MILLISECONDS on this line, so it is passed
- *   through and normalized rather than multiplied;
- * - the read time is the snapshot's own `fetchedAt`, which this line always
- *   sets. A snapshot with no read time is not a snapshot, and `poolQuota`
- *   reports that as undefined.
- *
- * A null snapshot means "this account was never read", which the card renders as
- * exactly that instead of drawing a zero.
+ * One account's own newest quota snapshot, in the shape the account card draws. The snapshot comes
+ * from 'client.ts''s per-account cache keyed by the pool account id, and this is where this line's own
+ * numbers are translated into the shared shape. Every judgement below trades a possibly-nice-looking
+ * bar for an honest one: `resetsAt` is already Unix MILLISECONDS on this line, so it is passed through
+ * and normalized rather than multiplied.
  */
 export function kimiCodePoolQuota(snapshot: KimiCodeAccountQuota | null): PoolAccountQuotaDto | undefined {
   if (snapshot === null) return undefined
@@ -243,12 +217,11 @@ export class KimiCodeAccountPool extends AccountPoolCore<
         && credentials.expiresAt - now <= refreshThresholdMs(credentials.expiresIn),
       refresh: async (credentials, fetchFn, options) => {
         if (isKimiCodeApiKey(credentials)) {
-          // Only a forced renewal reaches here (needsRefresh is false), and a key
-          // cannot be renewed. Deliberately a plain error rather than the typed
-          // unauthorized one: a refusal from an auxiliary endpoint (the usage
-          // reading) is not proof the key stopped working for chat, so the row
-          // must not be taken out of rotation on its account. A real 401 on a
-          // model request still marks it through the adapter.
+          // Only a forced renewal reaches here (needsRefresh is false), and a key cannot be renewed.
+          // Deliberately a plain error rather than the typed unauthorized one: a refusal from an auxiliary
+          // endpoint (the usage reading) is not proof the key is invalid for chat, so the row must not be
+          // taken out of rotation on its account. A real 401 on a model request still marks it through the
+          // adapter.
           throw new Error('A Kimi Code API key cannot be renewed. Paste a new key from Settings > Kimi Code if it was revoked.')
         }
         // The refresh targets this account's own OAuth host and region, and the
@@ -272,7 +245,7 @@ export class KimiCodeAccountPool extends AccountPoolCore<
           tokenType: token.tokenType,
         }
       },
-      // A refresh the service calls final takes that account out of rotation;
+      // A refresh the service calls final takes that account out of rotation.
       // a transient refresh failure leaves it in place.
       refreshFailureStatus: (error) => (error instanceof KimiCodeUnauthorizedError ? 'expired' : undefined),
       // Pure check: the rejection is recorded by the token layer, and the pool
@@ -310,7 +283,7 @@ export class KimiCodeAccountPool extends AccountPoolCore<
         const region = account.region ?? account.credentials.region
         const authKind = isKimiCodeApiKey(account.credentials) ? 'api-key' as const : 'oauth' as const
         // The account's own newest snapshot, taken from the identity THIS row
-        // carries. Quota follows the account, so the row draws its own reading;
+        // carries. Quota follows the account, so the row draws its own reading.
         // absent means that account was never read, which is not "nothing used".
         const quota = kimiCodePoolQuota(cachedQuotaFor(account.id))
         return {
@@ -335,14 +308,9 @@ export class KimiCodeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Pick the account for the next request.
-   *
-   * The returned credential carries its own region, OAuth host and base URL, so
-   * the caller must use those rather than the process-wide defaults.
-   *
-   * @param selection - this request's own preference, used by the cache-affinity
-   *   routing to put an account whose prefix cache is still warm first. Absent
-   *   means the rotation strategy decides alone.
+   * Pick the account for the next request. The returned credential carries its own region, OAuth host
+   * and base URL, so the caller must use those rather than the process-wide defaults. routing to put an
+   * account whose prefix cache is still warm first. Absent means the rotation strategy decides alone.
    */
   async getEffectiveCredential(
     excludeIds?: ReadonlySet<string>,
@@ -354,13 +322,9 @@ export class KimiCodeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Every pooled account's id with the region that decides its prefix group.
-   *
-   * The cache-affinity routing needs exactly two facts per account — which one
-   * it is, and which regional service answers it, because each region keeps its
-   * own prefix cache — and nothing else. Deliberately a narrow projection over
-   * the pool document rather than a credential read: tokens never leave the
-   * pool, and nothing here can be mistaken for a credential accessor.
+   * Every pooled account's id with the region that decides its prefix group. The cache-affinity routing
+   * needs exactly two facts per account — which one it is, and which regional service answers it,
+   * because each region keeps its own prefix cache — and nothing else.
    */
   async accountScopes(): Promise<Array<{ id: string; region: KimiCodeRegion | null }>> {
     const data = await this.read()
@@ -376,20 +340,10 @@ export class KimiCodeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Remember who the service says one pooled account is.
-   *
-   * Sign-in can only name an account through its token, which carries an id and
-   * — for an account with a mailbox — an address. That is why a phone-signed-in
-   * row is titled `账号 N` and never changes on its own: the nickname lives on
-   * `/me`, which only the quota read asks, and nothing used to carry the answer
-   * back to the row. Every reading now calls this with what the profile said, so
-   * the card can name its own account without a re-sign-in.
-   *
-   * Only the placeholder yields: a name someone chose stays, because silently
-   * renaming a row a user named is worse than leaving a default in place. The
-   * learned facts also go into the mirrored credential, so a later re-sign-in
-   * (which mints the alias from the credential) keeps the name, and so do the
-   * single-account fallbacks that read that copy.
+   * Remember who the service says one pooled account is. Sign-in can only name an account through its
+   * token, which carries an id and — for an account with a mailbox — an address. Only the placeholder
+   * yields: a name someone chose stays, because silently renaming a row a user named is worse than
+   * leaving a default in place.
    */
   async learnAccount(accountId: string, account: KimiCodeAccount): Promise<void> {
     const nickname = learnedField(account.nickname)

@@ -1,4 +1,3 @@
-/** Host-only constants for the Baidu Qianfan Token Plan line. */
 import {
   QIANFAN_TOKEN_PLAN_PROVIDER_ID,
   QIANFAN_TOKEN_PLAN_PROVIDER_NAME,
@@ -9,10 +8,8 @@ export const PROVIDER_ID = QIANFAN_TOKEN_PLAN_PROVIDER_ID
 export const PROVIDER_NAME = QIANFAN_TOKEN_PLAN_PROVIDER_NAME
 
 /**
- * Qianfan's Token Plan endpoints (yetone/magpie internal/provider/presets.go, the
- * `baidu-qianfan` preset, and Baidu's cloud doc Dmrabu8b6). The versioned path is
- * used as written: no /v1 is appended. Pay-as-you-go (/v2) is deliberately not a
- * line here.
+ * Paths are used as written: no `/v1` appended. Pay-as-you-go (`/v2`) is deliberately not
+ * a line here. Source: magpie `baidu-qianfan` preset and Baidu doc Dmrabu8b6.
  */
 export const QIANFAN_HOST = 'https://qianfan.baidubce.com'
 export const QIANFAN_PLAN_CHAT_BASE: Record<QianfanDeploymentId, string> = {

@@ -1,32 +1,13 @@
-/**
- * `subagent` / `subagent_fork` 在对话流里的**派发卡片**。
- *
- * ## 为什么要有这张卡
- *
- * DSH 的通用工具行把调用参数当纯文本铺开，而派发的参数是一段 `dsh-mandate-v2`
- * 围栏 + JSON 头 + 任务正文：几十行挤在窄栏里，brief / run / 路由 / 边界谁也扫不出来，
- * 而一旦被守卫拒，拒绝码又埋在那团文本里。这张卡把头部拆成结构，把结果与
- * `MANDATE_*` 拒绝码单独留在醒目位置。
- *
- * ## 一旦占用 key，整行就是我们渲染
- *
- * `tool.call.toolview` 是按工具名键控的槽，「占用即替换」。所以**结果文本必须自己画**
- * （被拒的调用只有那段错误是唯一有用信息），并且保留一个「原始参数」开关：
- * 出问题时能拿到完整证据，不因为换了呈现而丢信息。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/dispatch-ledger/MandateToolView
- */
+/** Dispatches (`subagent` / `subagent_fork`) rendered structurally: brief, run, route and boundary are separated from the prompt, and a `MANDATE_*` rejection stays visible. The slot replaces the whole row, so the result text and a raw-arguments toggle are drawn here to avoid losing evidence. */
 
 import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import { zh, type DispatchLedgerLocaleKey } from './locales.ts'
 
-/** 结果内容块（只用到文本）。 */
 export interface MandateContentBlock {
   readonly type?: string
   readonly text?: string
 }
 
-/** 槽传给视图的那份 phase 数据。 */
 export interface MandateBlock {
   readonly callId?: string
   readonly phase?: 'preparing' | 'start' | 'result' | string
@@ -41,13 +22,11 @@ export interface MandateBlock {
   }
 }
 
-/** 展开状态（复用宿主传下来的 `useDisclosure`）。 */
 export interface MandateDisclosure {
   readonly expanded: boolean
   readonly toggle: () => void
 }
 
-/** 卡片收到的 props（槽位环境另带若干字段）。 */
 export interface MandateToolViewProps {
   readonly callId?: string
   readonly toolName?: string
@@ -58,10 +37,8 @@ export interface MandateToolViewProps {
   readonly [key: string]: unknown
 }
 
-/** 头部围栏的开场标记。 */
 const MANDATE_FENCE = '```dsh-mandate-v2'
 
-/** 头部围栏的收尾标记。 */
 const FENCE_CLOSE = '```'
 
 function fallbackTranslate(key: DispatchLedgerLocaleKey): string {
@@ -83,7 +60,6 @@ function asLines(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === 'string' && entry !== '')
 }
 
-/** 从原始参数 JSON 或流式参数视图里读出参数对象。 */
 export function mandateArgsOf(block: MandateBlock): Record<string, unknown> {
   for (const raw of [block.argsRaw, block.call?.argsRaw]) {
     if (typeof raw !== 'string' || raw === '') continue
@@ -93,7 +69,6 @@ export function mandateArgsOf(block: MandateBlock): Record<string, unknown> {
         return parsed as Record<string, unknown>
       }
     } catch {
-      // 参数还在流式生成，退回逐字段读取。
     }
   }
   const out: Record<string, unknown> = {}
@@ -112,18 +87,12 @@ export function mandateArgsOf(block: MandateBlock): Record<string, unknown> {
   return out
 }
 
-/** 一份拆开的派发：头部（解析失败时为 null）、正文、以及原始提示词。 */
 export interface ParsedDispatch {
   readonly header: Record<string, unknown> | null
   readonly body: string
   readonly rawPrompt: string
 }
 
-/**
- * 拆开 `subagent.prompt`：围栏在最前面时解析头部，其后是任务正文。
- * @param prompt - 提示词原文。
- * @returns 头部、正文与原文。
- */
 export function parseDispatchPrompt(prompt: string): ParsedDispatch {
   const trimmed = prompt.trimStart()
   if (!trimmed.startsWith(MANDATE_FENCE) || !trimmed.slice(MANDATE_FENCE.length).startsWith('\n')) {
@@ -144,7 +113,6 @@ export function parseDispatchPrompt(prompt: string): ParsedDispatch {
   }
 }
 
-/** 结果区文本：成功是「started subagent …」，被拒是整段拒绝说明。 */
 export function mandateResultText(block: MandateBlock): string {
   return (block.content ?? []).map(entry => asText(entry.text)).join('\n').trim()
 }
@@ -171,7 +139,6 @@ function Chevron({ open }: { readonly open: boolean }): React.JSX.Element {
   )
 }
 
-/** 派发卡片。 */
 export function MandateToolView(props: MandateToolViewProps): React.JSX.Element {
   const block = props.block ?? {}
   const t = props.t ?? fallbackTranslate

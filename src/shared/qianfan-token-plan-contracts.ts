@@ -1,9 +1,6 @@
-/**
- * Public host/client contract for the Baidu Qianfan Token Plan line (千帆 Token Plan).
- *
- * Nothing secret crosses this boundary: the plan key stays host-side. Every upstream
- * constant used here is sourced in docs/qianfan-token-plan-line-plan.md.
- */
+/** Public host/client contract for the Baidu Qianfan Token Plan line (千帆 Token Plan). Nothing secret
+ * crosses this boundary: the plan key stays host-side. Every upstream constant used here is sourced in
+ * docs/qianfan-token-plan-line-plan.md. */
 
 export const QIANFAN_TOKEN_PLAN_PROVIDER_ID = 'qianfan-token-plan'
 export const QIANFAN_TOKEN_PLAN_PROVIDER_NAME = '千帆 Token Plan（百度）'
@@ -19,12 +16,10 @@ export function isQianfanDeploymentId(value: unknown): value is QianfanDeploymen
   return value === 'personal' || value === 'team'
 }
 
-/**
- * The plans answer an OpenAI-compatible `reasoning_effort`; the plans' own docs do
- * not enumerate the accepted values. Direct probes of the personal plan endpoint
- * accepted all five levels below and `max` produced deeper thinking than `high`.
- * Values outside this table still leave the field off entirely (upstream default).
- */
+/** The plans answer an OpenAI-compatible `reasoning_effort`; the plans' own docs do not enumerate the
+ * accepted values. Direct probes of the personal plan endpoint accepted all five levels below and
+ * `max` produced deeper thinking than `high`. Values outside this table still leave the field off
+ * entirely (upstream default). */
 export type QianfanReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'max'
 export const QIANFAN_REASONING_EFFORTS: readonly QianfanReasoningEffort[] = ['none', 'low', 'medium', 'high', 'max']
 export function isQianfanReasoningEffort(value: unknown): value is QianfanReasoningEffort {

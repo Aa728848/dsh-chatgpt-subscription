@@ -3,17 +3,8 @@ import { resolveCallbackPort } from '../../../src/host/providers/claude/oauth.ts
 import { CALLBACK_PORT_ATTEMPTS, DEFAULT_CALLBACK_PORT } from '../../../src/host/providers/claude/types.ts'
 
 /**
- * Widest run of consecutive unusable loopback ports measured on a Windows host.
- *
- * 277 is what one host handed out contiguously (51121-51397); it is not a width
- * Windows documents, and the runs move on every reboot. It is used here only as
- * a floor the window must clear.
- *
- * Every probe in this file is INJECTED, which is the whole point of it. These
- * cases therefore depend on this number and on CALLBACK_PORT_ATTEMPTS alone, and
- * never on what the host running the suite happens to be reserving at the
- * moment: a test that binds hundreds of real sockets to manufacture an excluded
- * run races the OS, which can release the run mid-test.
+ * Widest measured Windows unusable-port run (277), used as a floor for the probe window.
+ * Probes are injected so tests do not race the host's live port reservations.
  */
 const WIDEST_RUN_MEASURED = 277
 

@@ -13,12 +13,9 @@ import { FileModelSettingsStore, registerWorkBuddyPreferenceStore } from '../../
 import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
 
 /**
- * Regressions for the review findings on the daily check-in scheduler.
- *
- * Each case pins a behaviour that was wrong in the first revision and would
- * silently come back: the startup preference race, the day-long abandonment of
- * an account whose activity had not opened yet, the card counting a non-sign-in
- * as a sign-in, and a manual pass being absorbed by an in-flight automatic one.
+ * Tests for the daily check-in scheduler. Each case pins a current behaviour: the startup
+ * preference race, an account whose activity has not opened yet, the card not counting a
+ * non-sign-in as a sign-in, and a manual pass not being absorbed by an in-flight automatic one.
  */
 
 const temporaryDirs: string[] = []
@@ -95,8 +92,8 @@ function happyPath(url: string): Response {
 describe('check-in startup honours the stored preference', () => {
   it('does not sign in when the toggle was turned off in a previous session', async () => {
     const dir = await makeDir()
-    // A file-backed store with check-in disabled on disk: this is the harness
-    // without a register seam (0.1.7's SettingsForms), which is what ships.
+    // A file-backed store with check-in disabled on disk, like a harness without
+    // the register seam.
     const settingsPath = path.join(dir, 'models.json')
     await fs.writeFile(settingsPath, JSON.stringify({
       enabled: true,

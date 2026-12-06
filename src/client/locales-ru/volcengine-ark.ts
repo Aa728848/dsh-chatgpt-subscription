@@ -1,6 +1,6 @@
 import type { ArkLocaleKey } from '../providers/volcengine-ark/locales.ts'
 
-/** Russian dictionary for the Volcengine Ark card. */
+/** Russian dictionary for Volcengine Ark. */
 export const dictionary: Record<ArkLocaleKey, string> = {
   title: 'Volcengine Ark (тариф)',
   pageDesc: 'Ключ тарифа для моделей Ark; расход — через AccessKey.',

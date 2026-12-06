@@ -8,22 +8,18 @@ interface LoaderLike {
 }
 
 /**
- * Cordis fiber states, mirrored from its `FiberState` const enum.
- *
- * It is a const enum, so importing the values would inline them here anyway and
- * the numbers would be duplicated in the emitted JavaScript either way. Naming
- * them locally keeps this module free of a type-only import that a consumer's
- * build would still have to resolve, and the values are asserted against the
- * installed cordis in the test below.
+ * Cordis `FiberState` values mirrored locally: the const enum would inline them
+ * anyway, and this keeps the module free of a type-only import. A test asserts
+ * they match the installed cordis.
  */
 const FIBER_LOADING = 1
 const FIBER_ACTIVE = 2
 const FIBER_UNLOADING = 5
 
-/** How long to wait for a restarted entry to become active again. */
+/** Restart wait budget. */
 const RESTART_TIMEOUT_MS = 10_000
 
-/** Gap between restart-state samples. */
+/** Restart-state sampling gap. */
 const RESTART_POLL_MS = 10
 
 function delay(ms: number): Promise<void> {
@@ -34,11 +30,10 @@ function delay(ms: number): Promise<void> {
 
 export interface WebProviderSelectionOptions {
   readonly pluginFetch?: boolean
-  /** Explicit mode overrides both proxy detection and the search preference. */
   readonly fetchProvider?: 'auto' | 'plugin' | 'dsh'
 }
 
-/** Configuration diagnostics, not proof that an in-flight tool uses this service. */
+/** Configuration diagnostics, not proof that an in-flight tool uses the service. */
 export interface SearchProviderSwitcherStatus {
   readonly state: 'idle' | 'applying' | 'applied' | 'missing' | 'failed'
   readonly configuredSearchProvider: string | null
@@ -120,20 +115,10 @@ export class SearchProviderSwitcher {
       } else {
         await entry.update({ config: nextConfig })
       }
-      // Cordis restarts an entry behind its update waterfall, and neither
-      // `Fiber.update` (void since cordis 4.0.3) nor the loader's `Entry.update`
-      // resolves once the replacement service is live. Callers that read
-      // `ctx.web` right after a selection would otherwise race the restart, so
-      // the wait is what makes `applied` mean the new providers are mounted.
-      //
-      // The wait has to survive the restart, not merely sample the fiber once.
-      // `Fiber.await()` returns immediately when the fiber is not currently
-      // mid-restart (`inertia` unset), so a single call issued in the same tick
-      // as `update` can observe the pre-restart ACTIVE state and resolve. That
-      // left the entry UNLOADING when the caller read it next - fiber state 5 -
-      // which is what the desktop app reported as 3 web entries failing to
-      // activate. Polling until the state is stable makes `applied` mean the
-      // entry really is mounted again.
+      // Cordis restarts an entry behind its update waterfall without resolving when
+      // the replacement is live; reading `ctx.web` right after selection races it.
+      // `Fiber.await` alone can sample pre-restart ACTIVE, so poll until the state is
+      // stable, or `applied` can mean the entry is still UNLOADING.
       await this.awaitSettled(entry)
       this.state = 'applied'
     } catch (error) {
@@ -143,21 +128,14 @@ export class SearchProviderSwitcher {
   }
 
   /**
-   * Wait until the entry's fiber has finished restarting, not just until it
-   * happens not to be mid-restart when asked.
-   *
-   * `Fiber.await()` alone is a single sample: it returns at once when `inertia`
-   * is unset, which is exactly the state the fiber is in on the first tick after
-   * `update()` queues its restart. Sampling that reports success while the entry
-   * is still UNLOADING. This waits for a restart to actually be observed, then
-   * lets `Fiber.await()` drain whatever queue is left, so a slow or multi-pass
-   * restart cannot be reported as applied either.
+   * Wait until the restart has actually been observed, then drain with
+   * `Fiber.await`; a single sample reports success while the entry is still
+   * unloading. A multi-pass restart must not be reported as applied either.
    */
   private async awaitSettled(entry: Entry): Promise<void> {
     const fiber = entry.fiber
     if (fiber === undefined) return
-    // Bounded: a peer that never reaches a stable state must not hang a caller
-    // forever, so this gives up and lets the caller's own error handling speak.
+    // Bounded so a peer that never stabilizes cannot hang the caller.
     const deadline = Date.now() + RESTART_TIMEOUT_MS
     let sawRestart = false
     while (Date.now() < deadline) {
@@ -183,10 +161,7 @@ function currentConfig(entry: Entry): Record<string, unknown> {
   return typeof config === 'object' && config !== null && !Array.isArray(config) ? config as Record<string, unknown> : {}
 }
 
-/**
- * Unwrap a Cordis `Volatile<string | undefined>` config reference (`@deepseek-ai/dsh-web`
- * >=0.2.1-rc.2) or return a plain runtime config value (`<=0.2.1-rc.1`).
- */
+/** Unwrap a Cordis volatile config ref (>=0.2.1-rc.2) or a plain value (<=0.2.1-rc.1). */
 function runningProviderValue(value: unknown): unknown {
   if (typeof value === 'object' && value !== null && 'get' in value && typeof (value as { get?: unknown }).get === 'function') {
     return (value as { get(): unknown }).get()
@@ -194,7 +169,7 @@ function runningProviderValue(value: unknown): unknown {
   return value
 }
 
-/** Never include paths, credentials, or arbitrary configuration in public diagnostics. */
+/** Never expose paths, credentials, or arbitrary configuration in diagnostics. */
 function providerId(value: unknown): string | null {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value) ? value : null
 }

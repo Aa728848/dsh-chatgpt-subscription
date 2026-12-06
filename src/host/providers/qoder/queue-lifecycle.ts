@@ -1,18 +1,9 @@
-/**
- * Qoder 排队租约的生命周期。
- *
- * 上游在一段 SSE 排队期间持有 request_set_id（+ model）对应的 lease；官方客户端
- * 会轮询 /api/v2/service/ask/queue/status，并在请求真正结束/放弃时调用
- * /api/v2/service/ask/finish 释放它。只发聊天请求、不调用 finish 的第三方实现会让
- * lease 留到服务端 TTL，连续工具轮次里越积越多，首字延迟就会逐轮上涨。
- */
 import { buildQoderCosyHeaders, encodeQoderBody } from './cosy.ts'
 import type { QoderUpstreamCredential } from './client.ts'
 import { qoderCosyIdentityOf } from './client.ts'
 import type { QoderRegion } from '../../../shared/qoder-contracts.ts'
 import { inferenceBaseForRegion } from './types.ts'
 
-/** 一条 SSE 注释里能认出的排队事实。 */
 export interface QoderQueueComment {
   modelKey?: string
   queueType?: string
@@ -20,7 +11,6 @@ export interface QoderQueueComment {
   retryAfterSeconds?: number
 }
 
-/** queue/status 返回的结构化状态（缺的字段不编）。 */
 export interface QoderQueueStatus {
   isQueued: boolean
   modelKey?: string
@@ -82,7 +72,6 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
-/** 一个请求的排队租约；没有排队时 register 从未调用，finish 是空操作。 */
 export class QoderQueueLease {
   private active = false
   private enteredAt = 0
@@ -98,7 +87,6 @@ export class QoderQueueLease {
     return this.active
   }
 
-  /** 记录一次排队观察；重复调用不重置入场时间。 */
   register(queueType?: string): void {
     if (queueType !== undefined && queueType !== '') this.queueType = queueType
     if (this.active) return

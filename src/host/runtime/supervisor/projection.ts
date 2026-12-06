@@ -1,4 +1,3 @@
-/** Session projection for the general Supervisor. @module */
 import { z } from 'zod'
 import {
   commandOf,
@@ -71,7 +70,6 @@ export interface SupervisorProjectionDefinition {
   apply(state: SupervisorState, event: SupervisorProjectionEventLike): SupervisorState
 }
 
-/** Validate one command against the current state; undefined means accepted. */
 export function commandError(state: SupervisorState, command: SupervisorCommand): string | undefined {
   if (command.action === 'status') return undefined
   if (command.action === 'contract') {
@@ -149,7 +147,7 @@ export function commandError(state: SupervisorState, command: SupervisorCommand)
   return `unknown supervisor action: ${command.action}`
 }
 
-/** Apply a command's intent. Invalid commands are ignored during replay. */
+/** Apply a command's intent; invalid commands are ignored during replay. */
 export function applyCommand(state: SupervisorState, command: SupervisorCommand, seq: number): SupervisorState {
   if (commandError(state, command) !== undefined) return state
   switch (command.action) {
@@ -218,7 +216,6 @@ export function applyCommand(state: SupervisorState, command: SupervisorCommand,
   }
 }
 
-/** Apply the tool's JSON output (acceptance verdict). */
 export function applyResult(state: SupervisorState, value: unknown): SupervisorState {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return state
   const data = (value as { data?: unknown }).data
@@ -228,8 +225,8 @@ export function applyResult(state: SupervisorState, value: unknown): SupervisorS
     const item = acceptance as { kind?: unknown; status?: unknown; evidence?: unknown }
     if ((item.kind === 'command' || item.kind === 'artifact' || item.kind === 'manual')
       && (item.status === 'pending' || item.status === 'pass' || item.status === 'fail')) {
-      // A model tool result may record machine evidence, but a manual verdict is
-      // folded only from a real user message below.
+      // A model tool result may record machine evidence, but a manual verdict is folded
+      // only from a real user message below.
       if (item.kind === 'manual' && item.status !== 'pending') return state
       const code = stringOf((data as { manualConfirmationCode?: unknown }).manualConfirmationCode)
       return {
@@ -342,8 +339,8 @@ function mergeArtifacts(
       return
     }
     const current = artifacts[match] as SupervisorState['artifacts'][number]
-    // Adding a hash to an already reported path enriches evidence but does not
-    // prove that the Artifact changed. Only two different declared hashes do.
+    // Adding a hash to an already reported path enriches evidence but proves no change;
+    // only two different declared hashes do.
     if (current.hash !== undefined && item.hash !== undefined && current.hash !== item.hash) {
       artifacts.push({ ...item, seq: seq + index })
       added += 1

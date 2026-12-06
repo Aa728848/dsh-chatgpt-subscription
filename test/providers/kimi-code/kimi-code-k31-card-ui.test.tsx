@@ -1,20 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The K3.1 Pro card: what the settings page offers when a model always thinks,
- * and what it says about cache writes.
- *
- * Two claims are pinned here because each one is a place where the card could
- * look fine and still be wrong:
- *
- * - "thinking off" must not be offered for a model the service answers with
- *   HTTP 400, and the reason has to be on the card rather than left to the
- *   missing option;
- * - a cache-write count of zero must print as 0, because a blank cell would read
- *   as "nothing was measured";
- * - a NULL total must print 未报告 instead: on this line's chat wire the service
- *   never states a write field at all (a live probe returned only
- *   `prompt_tokens_details.cached_tokens`), so 0 there would be a reading the
- *   service never gave.
+ * The K3.1 Pro card: what the settings page offers when a model always thinks, and what it says about
+ * cache writes. Two claims are pinned here because each one is a place where the card could look fine
+ * and still be wrong: "thinking off" must not be offered for a model the service answers with HTTP
+ * 400, and the reason has to be on the card rather than left to the missing option.
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -247,7 +236,7 @@ describe('kimi-code K3.1 Pro card', () => {
     // A reported zero is a reading, so it prints as 0 — never as a blank cell
     // and never as the "暂无" used for a number this build cannot read.
     expect(writeRow!.querySelector('.dsha-value')?.textContent).toBe((1_200).toLocaleString())
-    // The hint paragraphs that used to sit under this row are gone with the tier
+
     // wording, so the cache card carries data rows only.
     expect(writeRow!.closest('.dsha-quota-card')?.querySelectorAll('p.dsha-muted').length).toBe(0)
   })

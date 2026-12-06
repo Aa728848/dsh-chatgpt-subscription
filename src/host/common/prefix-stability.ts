@@ -1,7 +1,6 @@
 /**
- * Stable bootstrap-prefix ordering for providers that reuse content prefixes.
- * Dynamic mid-conversation updates stay at their original history position;
- * only the initial harness bootstrap run is normalised ahead of the user task.
+ * Stable bootstrap-prefix ordering. Only the initial harness bootstrap moves
+ * ahead of the user task; dynamic updates keep their history position.
  */
 import {
   extractSystemText,
@@ -34,7 +33,6 @@ function isToolResultMessage(message: Message | undefined): boolean {
   return message?.source?.kind === 'tool'
 }
 
-/** Stability tier for an initial bootstrap reminder; null means dynamic/history-bound. */
 export function classifyBootstrapUserMessage(message: Message): 1 | 2 | 3 | 4 | null {
   if (message.role !== 'user' || isToolResultMessage(message)) return null
   const source = isRecord(message.source) ? message.source : undefined
@@ -90,7 +88,6 @@ function normalizeAgentInstructionsMessage(message: Message): Message {
   return { ...message, content: [{ ...first, text: rebuilt }] as unknown as Message['content'] }
 }
 
-/** Normalise the initial bootstrap run, including the post-compaction shape. */
 export function orderStaticPrefixMessages(messages: readonly Message[]): Message[] {
   try {
     if (messages.length <= 1) return [...messages]
@@ -150,7 +147,7 @@ export function orderStaticPrefixMessages(messages: readonly Message[]): Message
   }
 }
 
-/** Apply the policy at an adapter boundary; disabled providers keep object identity. */
+/** Disabled providers keep object identity. */
 export function withStaticPrefixOrdering<T extends GenerateOptions>(
   provider: string,
   options: T,
@@ -182,7 +179,6 @@ function prefixFingerprint(text: string): string {
   return (hash >>> 0).toString(16)
 }
 
-/** Provider-neutral identity for requests that may share one cold prefix. */
 export function sharedPrefixGroupKey(
   provider: string,
   options: GenerateOptions,
@@ -192,9 +188,8 @@ export function sharedPrefixGroupKey(
   if (isAuxiliaryRequest(options)) return undefined
   const systemParts: string[] = []
   if (typeof options.system === 'string' && options.system.trim() !== '') systemParts.push(options.system)
-  // Only leading contiguous system messages form the static cold prefix.
-  // Mid-conversation incremental system messages (DSH 0.2.3+ PR #6941) stay in-place
-  // and must not drift the shared prefix group key.
+  // Only leading contiguous system messages form the static cold prefix;
+  // mid-conversation system messages stay in place and must not drift the group key.
   const leadingEnd = leadingSystemEndIndex(options.messages)
   for (let index = 0; index < leadingEnd; index += 1) {
     const text = extractSystemText(options.messages[index]!.content)
@@ -224,7 +219,6 @@ export interface SharedPrefixSnapshot {
 
 export type SharedPrefixDriftCause = 'first-request' | 'stable' | 'system-prompt' | 'tools' | 'cache-key' | 'cold-key'
 
-/** Pure prefix-diff policy shared by provider-specific telemetry stores. */
 export function classifyPrefixDrift(
   previous: SharedPrefixSnapshot | undefined,
   current: SharedPrefixSnapshot,

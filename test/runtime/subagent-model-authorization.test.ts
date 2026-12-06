@@ -47,7 +47,6 @@ const PREFERENCE: SubagentModelSelectionPreference = { enabled: true, allowedMod
 const NO_SESSIONS: SessionsResolver = { get: () => undefined }
 const DEEPSEEK_OPTIONS = { provider: 'deepseek-official', model: 'deepseek-flash' }
 
-/** Minimal Session double over a dense event list. */
 function session(
   events: readonly unknown[],
   header: { origin?: unknown; parentSession?: unknown } = {},
@@ -60,7 +59,6 @@ function session(
   }
 }
 
-/** A session double whose request header names the route the next request uses. */
 function routedSession(
   routes: readonly AllowedModelRoute[],
   config: { provider?: string; model?: string; reasoningEffort?: string },
@@ -74,7 +72,6 @@ function routedSession(
   }
 }
 
-/** Session registry double backed by an id map. */
 function registry(entries: Record<string, PolicySession>): SessionsResolver {
   return { get: id => entries[id] }
 }
@@ -83,7 +80,6 @@ function policyEvent(routes: readonly AllowedModelRoute[]): unknown {
   return { type: 'subagent/model-selection-policy', data: { allowedModels: [...routes] } }
 }
 
-/** An agent whose Session recorded the allowlist the delegation tool snapshots. */
 function recordingAgent(
   routes: readonly AllowedModelRoute[],
   options: { provider?: string; model?: string } = DEEPSEEK_OPTIONS,
@@ -91,7 +87,6 @@ function recordingAgent(
   return { options, session: session([policyEvent(routes)]) }
 }
 
-/** Settings-provider double serving one resolved namespace value. */
 function settingsServing(value: unknown) {
   return {
     register(_namespace: unknown, schema: { (input: unknown): unknown }) {
@@ -292,7 +287,6 @@ describe('subagent model authorization', () => {
       options: { provider: 'claude', model: 'claude-sonnet-4-6' },
       session: routedSession([SONNET], { provider: 'kimi-code', model: 'k3' }),
     })).toMatchObject({ provider: 'kimi-code', model: 'k3' })
-    // A header naming no route leaves the declared options in charge.
     expect(inheritedRouteOf({
       options: { provider: 'claude', model: 'claude-sonnet-4-6' },
       session: routedSession([SONNET], {}),
@@ -300,7 +294,6 @@ describe('subagent model authorization', () => {
     expect(inheritedRouteOf({ options: DEEPSEEK_OPTIONS }))
       .toMatchObject({ provider: 'deepseek-official', model: 'deepseek-flash' })
     expect(inheritedRouteOf(undefined)).toEqual({ provider: undefined, model: undefined })
-    // An unavailable fold degrades to the declared options rather than throwing.
     expect(inheritedRouteOf({
       options: DEEPSEEK_OPTIONS,
       session: { header: {}, requestHeader() { throw new Error('fold unavailable') } },
@@ -329,8 +322,6 @@ describe('subagent model authorization', () => {
   })
 
   it('denies subagent_fork while the fork switch is off, even when the main model is on the list', () => {
-    // Regression: the main route being authorized for cold spawns used to let the
-    // fork through regardless of the switch.
     const agent = { session: routedSession([SONNET], SONNET) }
     const reason = delegationDenialReason(
       agent, 'subagent_fork', {}, PREFERENCE, NO_SESSIONS,
@@ -339,7 +330,6 @@ describe('subagent model authorization', () => {
     expect(reason).toContain('same-route forking is disabled')
     expect(reason).toContain('"subagent"')
     expect(reason).toContain('claude/claude-sonnet-4-6')
-    // The same Session still cold-spawns on that route.
     expect(delegationDenialReason(agent, 'subagent', SONNET, PREFERENCE, NO_SESSIONS)).toBeUndefined()
 
     const enabled = { ...PREFERENCE, defaultAllowParentFork: true }
@@ -370,7 +360,6 @@ describe('subagent model authorization', () => {
     )
     expect(nested).toContain('available only to the main agent')
     expect(nested).toContain('claude/claude-sonnet-4-6')
-    // The main agent of the same lineage still forks on its main route.
     const main = { session: routedSession([SONNET], KIMI) }
     expect(delegationDenialReason(
       main, 'subagent_fork', {}, enabled, NO_SESSIONS,
@@ -386,7 +375,6 @@ describe('subagent model authorization', () => {
     // Without a policy the posture is not stated: the tool follows its built-in behavior.
     expect(enrichListSubagentModelsOutput('', undefined, undefined, { tool: 'subagent_fork', available: false }))
       .not.toContain('Same-route fork')
-    // Enriching twice keeps one statement.
     expect(enrichListSubagentModelsOutput(on, [SONNET], undefined, { tool: 'subagent_fork', available: true })).toBe(on)
   })
 
@@ -408,7 +396,6 @@ describe('subagent model authorization', () => {
       { options: DEEPSEEK_OPTIONS }, 'subagent_fork', {}, PREFERENCE, NO_SESSIONS,
       ['subagent'], 'session', ['subagent_fork'],
     )).toBeUndefined()
-    // A disabled preference suspends it everywhere, exactly like explicit mode.
     expect(delegationDenialReason(
       agent, 'subagent_fork', {}, { enabled: false, allowedModels: [SONNET] }, NO_SESSIONS,
       ['subagent'], 'session', ['subagent_fork'],
@@ -450,22 +437,17 @@ describe('subagent model authorization', () => {
     expect(reason).toContain('claude/claude-sonnet-4-6')
     expect(reason).not.toContain('requires an explicit child model')
 
-    // An authorized Lead route lets the teammate through untouched.
     const authorized = { session: routedSession([SONNET], { provider: 'claude', model: 'claude-sonnet-4-6' }) }
     expect(delegationDenialReason(
       authorized, 'spawn_teammate', {}, PREFERENCE, NO_SESSIONS,
       ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
     )).toBeUndefined()
 
-    // A named route is meaningless on a tool with no route fields: denying it is
-    // the override branch, which is the only thing that can still deny a call
-    // whose inherited route is already authorized.
     expect(delegationDenialReason(
       authorized, 'spawn_teammate', { provider: 'claude', model: 'claude-opus-4-6' },
       PREFERENCE, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
     )).toContain('accepts no')
 
-    // Opting out of the default restores the untouched behavior.
     expect(delegationDenialReason(
       unauthorized, 'spawn_teammate', {}, PREFERENCE, NO_SESSIONS,
       ['subagent'], 'session', [],
@@ -487,7 +469,6 @@ describe('subagent model authorization', () => {
       toolNames: ['subagent', 'subagent_fork'],
       inheritToolNames: ['subagent_fork'],
     })).toThrow(/both an explicit and an inherit tool/)
-    // Emptiness is a legal opt-out here, unlike the explicit list.
     expect(validateInheritToolNames([])).toEqual([])
     expect(() => { validateInheritToolNames([' fork']) }).toThrow(/non-empty trimmed string/)
     expect(normalizeInheritToolNames(undefined)).toEqual([...DEFAULT_SUBAGENT_INHERIT_TOOLS])
@@ -543,20 +524,12 @@ describe('subagent model authorization', () => {
 
   it('names the split when a model repeats the provider prefix', () => {
     const agent = recordingAgent([MINIMAX])
-    // `list_subagent_models` prints every route as `provider/model`, and the
-    // `model` parameter is documented as the id for that provider — so a model
-    // that copies the printed line into `model` while naming `provider`
-    // separately sends a doubled id. That is the route the user authorized, not
-    // a different one, and it is refused with the exact split rather than an
-    // opaque "not on the allowlist": accepting the doubled id would only hand
-    // an unresolvable model to the adapter.
     const prefixed = delegationDenialReason(agent, 'subagent', {
       provider: 'minimax-code', model: 'minimax-code/MiniMax-M3.1-Flash',
     }, PREFERENCE, NO_SESSIONS)
     expect(prefixed).toContain('passed a whole route as `model`')
     expect(prefixed).toContain('provider "minimax-code", model "MiniMax-M3.1-Flash"')
     expect(prefixed).not.toContain('is not on the Session allowlist')
-    // The same authorized route passed as two fields is accepted unchanged.
     expect(delegationDenialReason(agent, 'subagent', {
       provider: 'minimax-code', model: 'MiniMax-M3.1-Flash',
     }, PREFERENCE, NO_SESSIONS)).toBeUndefined()
@@ -583,8 +556,6 @@ describe('subagent model authorization', () => {
     expect(explicitRoutePair('', 'MiniMax-M3.1-Flash')).toBeUndefined()
     expect(explicitRoutePair('p', 'p/')).toEqual({ provider: 'p', model: 'p/' })
 
-    // A doubled id that resolves to no authorized route is still reported as
-    // the unauthorized route it is, with the authorized list.
     const reason = delegationDenialReason(agent, 'subagent', {
       provider: 'minimax-code', model: 'minimax-code/MiniMax-M2',
     }, PREFERENCE, NO_SESSIONS)
@@ -603,7 +574,6 @@ describe('subagent model authorization', () => {
     expect(enriched).toContain('minimax-code — MiniMax Code')
     expect(enriched).toContain('already filtered by the Session allowlist')
     expect(enriched).toContain('- minimax-code/MiniMax-M3.1-Flash -> provider: "minimax-code", model: "MiniMax-M3.1-Flash"')
-    // Idempotent when called twice.
     expect(enrichListSubagentModelsOutput(enriched, [MINIMAX])).toBe(enriched)
     // With no allowlist the output states the opposite fact instead of staying
     // silent: the tool row is mounted statically, so a mounted tool must not be
@@ -615,7 +585,6 @@ describe('subagent model authorization', () => {
     expect(unlisted).toContain('limited to the parent route')
     expect(unlisted).not.toContain('routing is unrestricted')
     expect(unlisted).not.toContain('Authorized child routes for this Session')
-    // Idempotent there too, and a bare empty output becomes the notice alone.
     expect(enrichListSubagentModelsOutput(unlisted, undefined)).toBe(unlisted)
     expect(enrichListSubagentModelsOutput('', undefined)).toBe(NO_ALLOWLIST_ROUTING_NOTICE)
     expect(enrichListSubagentModelsOutput('', [MINIMAX])).not.toContain('No allowlist is in force')
@@ -687,7 +656,6 @@ describe('subagent model authorization', () => {
     const props = (rewritten.tools[1]!.parameters as { properties: Record<string, { description: string }> }).properties
     expect(props['provider']!.description).toContain('Required in this Session: pass an authorized provider id')
     expect(props['model']!.description).toContain('Required in this Session: pass the authorized model id (without the provider/ prefix)')
-    // 0.2.2-rc.2 wording (`Omit provider, model, and reasoning_effort...` and `; requires model`/`provider`).
     expect(rewriteAuthorizedToolDescriptions(
       'Omit `provider`, `model`, and `reasoning_effort` to use child defaults, falling back to compatible parent values.',
       [MINIMAX],
@@ -696,10 +664,8 @@ describe('subagent model authorization', () => {
       .toContain('Required in this Session: pass an authorized provider id')
     expect(rewriteAuthorizedToolDescriptions('Model id within that provider; requires `provider`.', [MINIMAX]))
       .toContain('Required in this Session: pass the authorized model id (without the provider/ prefix)')
-    // Unrestricted sessions keep the original assembly reference untouched.
     expect(rewriteAuthorizedPromptAssembly(assembly, undefined)).toBe(assembly)
 
-    // Verify the event hooks registered by installSubagentModelAuthorization.
     const listeners = new Map<string, (...args: unknown[]) => unknown>()
     let disposedEvents = 0
     const ctx = {
@@ -756,7 +722,6 @@ describe('per-main-model subagent routing', () => {
     },
   }
 
-  /** A root Session that recorded its policy and whose header names its main route. */
   function rootSession(
     routes: readonly AllowedModelRoute[],
     mainRoute: { provider?: string; model?: string },
@@ -840,16 +805,13 @@ describe('per-main-model subagent routing', () => {
   it('applies the entry for the root Session main model, then the fallback list, then the policy', () => {
     const codexRoot = rootSession([SONNET, OPUS, MINIMAX, CODEX], { provider: 'codex-chatgpt', model: 'gpt-6-astra' })
     expect(effectiveAllowedRoutes({ session: codexRoot }, BY_MAIN, NO_SESSIONS)).toEqual([CODEX])
-    // An unmatched main model falls back to the deployment's fallback list.
     const deepseekRoot = rootSession([SONNET, OPUS, MINIMAX, CODEX], DEEPSEEK)
     expect(effectiveAllowedRoutes({ session: deepseekRoot }, BY_MAIN, NO_SESSIONS)).toEqual([MINIMAX])
-    // A deployment with no override configured keeps the Session policy.
     const plain = rootSession([SONNET, OPUS], DEEPSEEK)
     expect(effectiveAllowedRoutes({ session: plain }, PREFERENCE, NO_SESSIONS)).toEqual([SONNET, OPUS])
     // An override can never invent an allowlist for a Session that governs none.
     expect(effectiveAllowedRoutes({ session: session([]) }, BY_MAIN, NO_SESSIONS)).toBeUndefined()
     expect(effectiveAllowedRoutes({ session: session([]) }, BY_MAIN, NO_SESSIONS, 'preference')).toEqual([MINIMAX])
-    // An explicit "off" still suspends enforcement everywhere.
     expect(effectiveAllowedRoutes({ session: codexRoot }, { ...BY_MAIN, enabled: false }, NO_SESSIONS)).toBeUndefined()
   })
 
@@ -857,7 +819,6 @@ describe('per-main-model subagent routing', () => {
     const root = rootSession([SONNET, OPUS, MINIMAX, CODEX], { provider: 'codex-chatgpt', model: 'gpt-6-astra' })
     const child = session([policyEvent([SONNET, OPUS, MINIMAX, CODEX])], { origin: 'subagent', parentSession: 'root' })
     const sessions = registry({ root })
-    // The child's own route is irrelevant: the main model belongs to the root.
     const childAgent = { session: child, options: DEEPSEEK }
     expect(resolveRootSessionAndMainRoute(childAgent, sessions).mainRoute).toEqual({
       provider: 'codex-chatgpt', model: 'gpt-6-astra',
@@ -871,8 +832,6 @@ describe('per-main-model subagent routing', () => {
       .toEqual(DEEPSEEK)
     const hinted = session([policyEvent([SONNET, OPUS])])
     expect(resolveRootSessionAndMainRoute({ session: hinted }, NO_SESSIONS, CODEX).mainRoute).toEqual(CODEX)
-    // A header that names the route outranks the creation options, which go stale
-    // after a mid-session switch.
     const switched = rootSession([SONNET, OPUS, MINIMAX, CODEX], { provider: 'codex-chatgpt', model: 'gpt-6-astra' })
     expect(resolveRootSessionAndMainRoute({ session: switched, options: DEEPSEEK }, NO_SESSIONS).mainRoute)
       .toEqual({ provider: 'codex-chatgpt', model: 'gpt-6-astra' })
@@ -891,11 +850,9 @@ describe('per-main-model subagent routing', () => {
     const agent = { session: lockable }
     expect(effectiveAllowedRoutes(agent, BY_MAIN, NO_SESSIONS, 'session', true)).toEqual([CODEX])
     config = DEEPSEEK
-    // Locked: the answer is still the entry for the model the Session started on.
     expect(effectiveAllowedRoutes(agent, BY_MAIN, NO_SESSIONS, 'session', true)).toEqual([CODEX])
     expect(resolveRootSessionAndMainRoute(agent, NO_SESSIONS).mainRoute)
       .toEqual({ provider: 'codex-chatgpt', model: 'gpt-6-astra' })
-    // A different Session object is a different lock.
     const other = rootSession([SONNET, OPUS, MINIMAX, CODEX], DEEPSEEK)
     expect(effectiveAllowedRoutes({ session: other }, BY_MAIN, NO_SESSIONS, 'session', true)).toEqual([MINIMAX])
   })
@@ -910,14 +867,11 @@ describe('per-main-model subagent routing', () => {
     const agent = { session: live }
     expect(effectiveAllowedRoutes(agent, BY_MAIN, NO_SESSIONS, 'session', true)).toEqual([CODEX])
 
-    // A later step sees an edited preference: the entry is replaced and the
-    // fallback list changes too.
     const edited: SubagentModelSelectionPreference = {
       ...BY_MAIN,
       defaultAllowedModels: [{ provider: 'claude', model: 'claude-sonnet-4-6' }],
       byMainModel: { 'codex-chatgpt/gpt-6-astra': [MINIMAX] },
     }
-    // The running session keeps the list it started with...
     expect(effectiveAllowedRoutes(agent, edited, NO_SESSIONS, 'session', true)).toEqual([CODEX])
     expect(effectiveAllowedRoutes(agent, edited, NO_SESSIONS, 'session', true)).not.toEqual([MINIMAX])
     // ...including through the prompt hook, which must not rewrite a locked
@@ -932,10 +886,8 @@ describe('per-main-model subagent routing', () => {
     expect(rewritten.sections[0]!.text).toContain('codex-chatgpt/gpt-6-astra')
     expect(rewritten.sections[0]!.text).not.toContain('minimax-code/MiniMax-M3.1-Flash')
 
-    // A session created AFTER the edit picks the new list up.
     const fresh = rootSession([SONNET, OPUS, MINIMAX], { provider: 'codex-chatgpt', model: 'gpt-6-astra' })
     expect(effectiveAllowedRoutes({ session: fresh }, edited, NO_SESSIONS, 'session', true)).toEqual([MINIMAX])
-    // The fallback list is locked the same way for a main model with no entry.
     const deepseekLive = rootSession([SONNET, OPUS, MINIMAX, CODEX], DEEPSEEK)
     expect(effectiveAllowedRoutes({ session: deepseekLive }, BY_MAIN, NO_SESSIONS, 'session', true)).toEqual([MINIMAX])
     const editedFallback: SubagentModelSelectionPreference = {
@@ -955,7 +907,6 @@ describe('per-main-model subagent routing', () => {
   it('denies a delegation outside the overridden list with that list in the reason', () => {
     const codexRoot = rootSession([SONNET, OPUS, MINIMAX, CODEX], { provider: 'codex-chatgpt', model: 'gpt-6-astra' })
     const agent = { session: codexRoot }
-    // SONNET is on the Session policy but not on this main model's entry.
     expect(delegationDenialReason(agent, 'subagent', { provider: SONNET.provider, model: SONNET.model }, BY_MAIN, NO_SESSIONS))
       .toContain('codex-chatgpt/gpt-6-astra')
     expect(delegationDenialReason(agent, 'subagent', { provider: CODEX.provider, model: CODEX.model }, BY_MAIN, NO_SESSIONS))
@@ -994,16 +945,13 @@ describe('per-main-model subagent routing', () => {
     expect(filteredModels).not.toContain('gpt-5.6-sol')
     expect(filteredModels).not.toContain('minimax-code/MiniMax-M3.1-Flash')
 
-    // Everything filtered out still says something true instead of nothing.
     expect(enrichListSubagentModelsOutput('minimax-code — MiniMax Code', [CODEX])).toContain('(no LLM providers)')
     expect(enrichListSubagentModelsOutput('minimax-code/MiniMax-M3.1-Flash — MiniMax', [CODEX]))
       .toContain('(no advertised models for minimax-code)')
     // A reasoning-efforts block is detail the call asked for, never filtered.
     const withEfforts = 'codex-chatgpt/gpt-6-astra — GPT-6 Astra\nReasoning efforts:\n- high\n- low'
     expect(filterListSubagentModelsOutput(withEfforts, [CODEX])).toBe(withEfforts)
-    // Text that matches neither rendering is passed through untouched.
     expect(filterListSubagentModelsOutput('Nothing here.', [CODEX])).toBe('Nothing here.')
-    // An unrestricted Session filters nothing at all.
     expect(filterListSubagentModelsOutput(providerList, [])).toBe(providerList)
   })
 })
@@ -1042,7 +990,6 @@ describe('route-parameter adaptivity', () => {
       agent, 'subagent', { provider: 'minimax-code', model: 'MiniMax-M3.1-Flash' },
       PREFERENCE, NO_SESSIONS, ['subagent'], 'session', [], undeclared,
     )).toContain('is not on the Session allowlist')
-    // A half-named route still gets the diagnostic that names the real problem.
     const partial = delegationDenialReason(
       agent, 'subagent', { provider: 'claude' }, PREFERENCE, NO_SESSIONS, ['subagent'], 'session', [], undeclared,
     )
@@ -1069,7 +1016,6 @@ describe('route-parameter adaptivity', () => {
     ] } } as never)
     expect(withRoutes?.({}, 'subagent')).toBe(true)
 
-    // A definition that flattens the names onto the parameter object is still read.
     const flattened = routeParameterProbe({ tools: { definitions: () => [
       { name: 'subagent', parameters: { provider: {}, model: {}, prompt: {} } },
     ] } } as never)
@@ -1103,7 +1049,6 @@ describe('route-parameter adaptivity', () => {
     )!
     const mainAgent = { session: routedSession([FAST_CHILD], K31_PRO) }
 
-    // 1. Cold-spawn allowlist and discovery still exclude k3.1-pro.
     expect(effectiveAllowedRoutes(mainAgent, merged, NO_SESSIONS)).toEqual([FAST_CHILD])
     expect(enrichListSubagentModelsOutput('kimi-code/k3.1-pro — K3.1 Pro\nkimi-code/k2.7-code-highspeed — K2.7 HS', [FAST_CHILD]))
       .not.toContain('k3.1-pro')
@@ -1112,14 +1057,12 @@ describe('route-parameter adaptivity', () => {
       merged, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
     )).toContain('is not on the Session allowlist')
 
-    // 2. Same-model subagent_fork is allowed when allowParentFork is true for k3.1-pro.
     expect(effectiveAllowParentFork(mainAgent, merged, NO_SESSIONS)).toBe(true)
     expect(delegationDenialReason(
       mainAgent, 'subagent_fork', {},
       merged, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
     )).toBeUndefined()
 
-    // 3. Explicit or partial route override on subagent_fork is still rejected.
     expect(delegationDenialReason(
       mainAgent, 'subagent_fork', { provider: 'kimi-code', model: 'k2.7-code-highspeed' },
       merged, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
@@ -1129,7 +1072,6 @@ describe('route-parameter adaptivity', () => {
       merged, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
     )).toContain('accepts no')
 
-    // 4. spawn_teammate remains governed by the standard inherit check.
     expect(delegationDenialReason(
       mainAgent, 'spawn_teammate', {},
       merged, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
@@ -1143,7 +1085,6 @@ describe('route-parameter adaptivity', () => {
       merged, NO_SESSIONS, ['subagent'], 'session', [...DEFAULT_SUBAGENT_INHERIT_TOOLS],
     )).toContain('subagent_fork')
 
-    // 6. Mid-session switch away from the locked main model does not carry k3.1-pro's fork right onto an unauthorized route.
     let liveRoute: AllowedModelRoute = K31_PRO
     const switchableSession: PolicySession = {
       eventAt: (seq: number) => (seq === 0 ? { type: 'subagent/model-selection-policy', data: { allowedModels: [FAST_CHILD] } } : undefined),
@@ -1192,12 +1133,9 @@ describe('路由约束写进工具描述', () => {
     expect(rewritten.tools[1]!.description).toContain('This tool takes no provider/model')
     expect(rewritten.tools[1]!.description).toContain('call "subagent" with provider and model')
     expect(rewritten.tools[2]!.description).toBe('Read a file.')
-    // PTC 模式下整段 SDK 正文就是工具面，所以那句也要落在正文末尾一次。
     expect(rewritten.sections[0]!.text).toContain('Never pass provider/model to "subagent_fork"')
-    // 同一份装配再走一次不会叠第二句。
     const twice = rewriteAuthorizedPromptAssembly(rewritten, [MINIMAX], ['subagent'], ['subagent_fork'])
     expect(twice.tools[0]!.description.split('Never pass provider/model').length - 1).toBe(1)
-    // 没有 allowlist 的会话，装配原样返回。
     expect(rewriteAuthorizedPromptAssembly(assembly, undefined, ['subagent'], ['subagent_fork'])).toBe(assembly)
   })
 
@@ -1220,7 +1158,6 @@ describe('路由约束写进工具描述', () => {
     const named = inheritOverrideReason('subagent_fork', 'opendesign', 'deepseek-v4.1-flash-eco', ['subagent'])
     expect(named).toContain('delegate through "subagent" with provider and model')
     expect(named).toContain('Remove those fields to keep the child on your own route')
-    // 未给显式工具名时退回旧说法，不产生半截句子。
     expect(inheritOverrideReason('subagent_fork', 'a', 'b'))
       .toContain('a tool that supports explicit child model selection')
   })
@@ -1228,12 +1165,10 @@ describe('路由约束写进工具描述', () => {
   it('0.2.3-alpha.3：defaultModel 落在当前会话白名单内时允许省略，并改写新版 provider 参数描述', () => {
     const CODEX: AllowedModelRoute = { provider: 'codex-chatgpt', model: 'gpt-6-astra' }
     const upstream023ProviderDesc = 'LLM provider id for the subagent. Set it with `model` only when the task requires a specific model. Use a provider id listed by `list_subagent_models`.'
-    // 1. 未配 defaultModel 时：新版 provider 描述被改写为显式必选
     const strict = rewriteAuthorizedToolDescriptions(upstream023ProviderDesc, [MINIMAX, CODEX])
     expect(strict).toContain('Required in this Session: pass an authorized provider id')
     expect(strict).not.toContain('only when the task requires a specific model')
 
-    // 2. 0.2.3-alpha.3 活服务配置了 defaultRoute() 且落在白名单内 -> 读取到 defaultModel
     const pref = liveSubagentModelSelectionPreference({
       allowedRoutes: () => [MINIMAX, CODEX],
       defaultRoute: () => MINIMAX,
@@ -1241,20 +1176,15 @@ describe('路由约束写进工具描述', () => {
     expect(pref?.defaultModel).toEqual(MINIMAX)
 
     const agent = { session: routedSession([MINIMAX, CODEX], OPUS) }
-    // 三者全省略 -> 放行走 defaultModel
     expect(delegationDenialReason(agent, 'subagent', { prompt: 'work' }, pref, NO_SESSIONS)).toBeUndefined()
-    // 仅传 reasoning_effort 省略 provider/model -> 仍拦截（上游不会走 defaultRoute）
     expect(delegationDenialReason(agent, 'subagent', { prompt: 'work', reasoning_effort: 'high' }, pref, NO_SESSIONS))
       .toContain('requires an explicit child model')
-    // 显式传白名单外模型 -> 仍拦截
     expect(delegationDenialReason(agent, 'subagent', { provider: 'claude', model: 'claude-opus-4-6' }, pref, NO_SESSIONS))
       .toContain('is not on the Session allowlist')
-    // inherit 工具不受 defaultModel 影响
     expect(delegationDenialReason(
       agent, 'subagent_fork', {}, pref, NO_SESSIONS, ['subagent'], 'session', ['subagent_fork'],
     )).toContain('subagent_fork')
 
-    // 3. defaultModel 在全局白名单但被按主模型路由覆盖排除 -> 拒绝省略（新会话以按主模型规则锁定）
     const narrowed = mergePreferenceOverrides(pref, {
       byMainModel: { 'claude/claude-opus-4-6': [CODEX] },
     })
@@ -1262,7 +1192,6 @@ describe('路由约束写进工具描述', () => {
     expect(delegationDenialReason(narrowedAgent, 'subagent', { prompt: 'work' }, narrowed, NO_SESSIONS))
       .toContain('requires an explicit child model')
 
-    // 4. defaultModel 不在白名单内 -> 拒绝省略
     const outsidePref = liveSubagentModelSelectionPreference({
       allowedRoutes: () => [CODEX],
       defaultRoute: () => MINIMAX,
@@ -1271,7 +1200,6 @@ describe('路由约束写进工具描述', () => {
       { session: routedSession([CODEX], OPUS) }, 'subagent', { prompt: 'work' }, outsidePref, NO_SESSIONS,
     )).toContain('requires an explicit child model')
 
-    // 5. 文案与 list_subagent_models 输出在有已授权 defaultModel 时明确告知可省略直走默认模型
     const defaultRewritten = rewriteAuthorizedToolDescriptions(upstream023ProviderDesc, [MINIMAX, CODEX], MINIMAX)
     expect(defaultRewritten).toContain('Omit provider, model, and reasoning_effort together')
     expect(defaultRewritten).toContain('minimax-code/MiniMax-M3.1-Flash')

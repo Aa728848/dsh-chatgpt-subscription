@@ -13,16 +13,6 @@ import { registerRoutes } from '../../../src/host/providers/codex-chatgpt/routes
 import { MemoryTokenStore } from '../../../src/host/infra/storage/token-store.ts'
 import { UsageService } from '../../../src/host/providers/codex-chatgpt/usage-service.ts'
 
-/**
- * The ChatGPT tab's context window setting driven end to end: the real route,
- * the real plugin-owned preference document, and the real adapter resolution
- * the harness reads.
- *
- * The route test next door stubs the preference store, and the client tests
- * mock the host, so this is the one place that proves a restored default really
- * leaves the document and that a model outside the default-visible six reaches
- * the model DSH resolves.
- */
 const home = mkdtempSync(path.join(os.tmpdir(), 'dsh-codex-context-'))
 
 afterAll(() => {

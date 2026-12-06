@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-/**
- * 派发卡片的验收：**头部被拆成结构、结果与拒绝码不被吞掉、原始参数仍拿得回来**。
- *
- * 这张卡占用了 `tool.call.toolview` 的 `subagent` / `subagent_fork` 两个 key，
- * 而「占用即替换整行」——所以本文件钉住的是：换掉通用行之后，信息一条都没少。
- *
- * 与仓库其余 UI 测试一致：createRoot + act 手搓，不引入 @testing-library。
- */
+/** The dispatch card replaces the generic tool row, so this file pins that the structured header, result, rejection code and raw arguments remain available. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, createElement, type FunctionComponent } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

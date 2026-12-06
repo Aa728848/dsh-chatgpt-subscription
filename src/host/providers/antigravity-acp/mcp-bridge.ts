@@ -1,28 +1,9 @@
 /**
- * The local MCP bridge: the one place where the ACP agent's tool calls become
- * this harness's tool calls.
- *
- * WHY A BRIDGE AT ALL
- *
- * ACP gives an agent its own tools. That is fine for an editor, and wrong for a
- * subscription line inside DSH: a `write_file` performed by the agent process
- * would bypass this harness's permission presets, its sandbox policy, its tool
- * wrappers and its durable tool-result records. So the session is created with a
- * loopback MCP server descriptor whose catalogue is *this request's* tool
- * schemas; the agent asks the bridge to call one, the bridge parks that request
- * and surfaces it to the adapter as an ordinary DSH tool call, and the harness
- * executes it. When the next generation arrives with the result, the parked MCP
- * request is answered with the real bytes (or `isError` for a denial).
- *
- * TRUST BOUNDARY
- *
- * The bridge is reachable by anything on this machine that learns its port and
- * token, so both are minted per session: a fresh 256-bit bearer token, bound to
- * 127.0.0.1 only, `Host` validated, browser `Origin` refused, `POST /mcp` only,
- * and a 1 MiB body cap. A caller that fails any of those is answered 403/413 and
- * never reaches a tool.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/mcp-bridge
+ * The local MCP bridge: the one place where the ACP agent's tool calls become this harness's tool calls. WHY A BRIDGE AT ALL ACP gives an agent its own tools. That is fine for an editor, and wrong for a subscription line inside DSH: a
+ * `write_file` performed by the agent process would bypass this harness's permission presets, its sandbox policy, its tool wrappers and its durable tool-result records. So the session is created with a loopback MCP server descriptor whose
+ * catalogue is *this request's* tool schemas; the agent asks the bridge to call one, the bridge parks that request and surfaces it to the adapter as an ordinary DSH tool call, and the harness executes it. When the next generation arrives with
+ * the result, the parked MCP request is answered with the real bytes (or `isError` for a denial). TRUST BOUNDARY The bridge is reachable by anything on this machine that learns its port and token, so both are minted per session: a fresh 256-bit
+ * bearer token, bound to 127.0.0.1 only, `Host` validated, browser `Origin` refused, `POST /mcp` only, and a 1 MiB body cap. A caller that fails any of those is answered 403/413 and never reaches a tool.
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -105,9 +86,7 @@ export class McpBridge {
   private readonly waiters = new Set<() => void>()
   private closed = false
 
-  /**
-   * @param tools - The exact tool schemas this DSH request carries.
-   */
+
   constructor(tools: readonly ToolSchema[]) {
     this.exposed = exposeTools(tools)
   }
@@ -145,13 +124,11 @@ export class McpBridge {
   }
 
   /**
-   * How many calls the harness has not picked up yet.
-   *
-   * Deliberately the *parked* set - calls the agent has made that the harness has
-   * not taken yet - and not the responses still held open. The cap exists to stop
-   * a runaway agent from piling up calls nobody has picked up; a call the harness
-   * already took is one it answers by the next generation, and counting those as
-   * well would fire the cap during a legitimate multi-step round.
+   * How many calls the harness has not picked up yet. Deliberately the *parked* set - calls the agent
+   * has made that the harness has not taken yet - and not the responses still held open. The cap exists
+   * to stop a runaway agent from piling up calls nobody has picked up; a call the harness already took
+   * is one it answers by the next generation, and counting those as well would fire the cap during a
+   * legitimate multi-step round.
    */
   get pendingCount(): number {
     return this.parked.size
@@ -159,10 +136,6 @@ export class McpBridge {
 
   /**
    * Resolve one parked call with what the harness produced.
-   *
-   * @param callId - The id {@link takeParked} handed out.
-   * @param outcome - Result text and whether it is an error.
-   * @returns whether a parked call answered this id.
    */
   settle(callId: string, outcome: ToolCallOutcome): boolean {
     const pending = this.pendingResponses.get(callId)
@@ -174,9 +147,6 @@ export class McpBridge {
 
   /**
    * Wait until at least one call is parked or the bridge closes.
-   *
-   * @param signal - Caller cancellation.
-   * @returns true when work is available, false when the wait ended without any.
    */
   waitForWork(signal?: AbortSignal): Promise<boolean> {
     if (this.parked.size > 0) return Promise.resolve(true)
@@ -380,13 +350,10 @@ interface ExposedTool {
 }
 
 /**
- * Map this request's tool schemas onto MCP-legal names.
- *
- * MCP tool names are restricted to a small character set and 64 bytes. A DSH tool
- * name that already fits keeps its own name - the harness's tool names are what a
- * user sees in a permission prompt, so renaming one that did not need it would
- * only make the record harder to read. One that does not fit is replaced by a
- * stable hash, and the mapping is retained so the reverse direction is exact.
+ * Map this request's tool schemas onto MCP-legal names. MCP tool names are restricted to a small
+ * character set and 64 bytes. A DSH tool name that already fits keeps its own name - the harness's
+ * tool names are what a user sees in a permission prompt, so renaming one that did not need it would
+ * only make the record harder to read.
  */
 function exposeTools(tools: readonly ToolSchema[]): ExposedTool[] {
   const seen = new Set<string>()

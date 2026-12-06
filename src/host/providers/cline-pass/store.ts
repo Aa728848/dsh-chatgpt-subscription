@@ -1,10 +1,3 @@
-/**
- * Runtime observation state: the last catalog scan, quota reading, response
- * routing facts and request history. Everything here is derived and in-memory.
- * Configuration lives in the settings file instead (see `token-store.ts`).
- *
- * @module dsh-chatgpt-subscription/cline-pass-store
- */
 import type { ClinePipeline } from './protocol.ts'
 import type {
   ClinePassHistoryRowDto,
@@ -24,7 +17,6 @@ export interface ClinePassModelObservation {
   lastError?: string
 }
 
-/** One recorded model call. */
 export interface ClinePassHistoryEntry extends Omit<ClinePassHistoryRowDto, 'usageReported' | 'usage'> {
   /** Null means the gateway sent no usage frame, which is not a zero-cost call. */
   usage?: {
@@ -48,9 +40,7 @@ export interface ClinePassCatalogState {
   fetchedAt: number
 }
 
-/** Create the observation store. */
 export function createClinePassStore({ historyLimit = DEFAULT_HISTORY_LIMIT }: { historyLimit?: number } = {}) {
-  /** Model id -> observed response metadata. */
   const models = new Map<string, ClinePassModelObservation>()
   /** Newest first. */
   const history: ClinePassHistoryEntry[] = []
@@ -64,11 +54,9 @@ export function createClinePassStore({ historyLimit = DEFAULT_HISTORY_LIMIT }: {
     metaOf(model: string): ClinePassModelObservation {
       return models.get(model) ?? {}
     },
-    /** Every model with observed metadata. */
     allMeta(): Array<ClinePassModelObservation & { id: string }> {
       return [...models.entries()].map(([id, meta]) => ({ id, ...meta }))
     },
-    /** Merge one response observation into a model's metadata. */
     learn(model: string, patch: Partial<ClinePassModelObservation>): ClinePassModelObservation {
       const next: ClinePassModelObservation = { ...(models.get(model) ?? {}), ...patch }
       models.set(model, next)
@@ -118,7 +106,6 @@ export function createClinePassStore({ historyLimit = DEFAULT_HISTORY_LIMIT }: {
     historySize(): number {
       return history.length
     },
-    /** Monotonic change counter, including replacements at the retention cap. */
     historyRevision(): number {
       return historyRevision
     },

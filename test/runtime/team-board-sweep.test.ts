@@ -13,7 +13,6 @@ function scratch(): string {
   return dir
 }
 
-/** One run directory under the plugin's namespace, optionally aged. */
 function runDir(base: string, name: string, ageMs: number, files: Record<string, string> = {}): string {
   const dir = join(teamBoardRoot(base), name)
   mkdirSync(dir, { recursive: true })
@@ -64,7 +63,6 @@ describe('the team board sweep', () => {
       linked = false
     }
     if (!linked) {
-      // A host that forbids junctions leaves nothing to assert here.
       expect(sweepTeamBoards({ root }).removedFiles).toBe(0)
       return
     }

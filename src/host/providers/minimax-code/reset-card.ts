@@ -1,6 +1,3 @@
-/**
- * The MiniMax Code reset-card ("额度重置卡") surfaces.
- */
 
 import type {
   MinimaxCodeResetCardDto,
@@ -41,12 +38,7 @@ export const RESET_CARD_UNAUTHORIZED = 1004
 export const RESET_CARD_INVALID_PARAMS = 2013
 
 /**
- * A reset-card call that failed.
- *
- * `statusCode` is the envelope's `base_resp.status_code` (the platform answers
- * HTTP 200 for a refusal), `httpStatus` the status line when the transport
- * itself refused. Both are kept so the route can answer 401 for an expired token
- * rather than the generic 502 it would otherwise send for an upstream refusal.
+ * Reset-card call failure carrying both envelope status and HTTP status, so an expired token can map to 401.
  */
 export class MinimaxCodeResetCardError extends Error {
   constructor(
@@ -60,11 +52,7 @@ export class MinimaxCodeResetCardError extends Error {
 }
 
 /**
- * Status line one failure should be reported to the browser with.
- *
- * The envelope codes are mapped rather than flattened, because "rate limited"
- * and "your sign-in expired" ask the user for opposite things: one is a
- * "try in a minute", the other is a refresh this line performs on its own.
+ * Map failures to a browser status: rate limit and expired sign-in need different user action.
  */
 export function resetCardHttpStatus(error: unknown): number {
   if (!(error instanceof MinimaxCodeResetCardError)) return 502
@@ -97,12 +85,7 @@ function withTimeout(signal: AbortSignal | undefined, ms_: number): AbortSignal 
 }
 
 /**
- * Headers for one reset-card call.
- *
- * The bearer is the only credential field: measured, the desktop client's
- * literal `token:` header is refused with 401 by these routes. Nothing derived
- * from the token is ever logged, so a failure sentence can name the surface
- * without naming the credential.
+ * Bearer headers for reset-card calls; the desktop client `token:` header is refused by these routes.
  */
 export function resetCardRequestHeaders(accessToken: string): Record<string, string> {
   return {
@@ -114,11 +97,7 @@ export function resetCardRequestHeaders(accessToken: string): Record<string, str
 }
 
 /**
- * The host that last answered a reset-card call.
- *
- * Mirrors the usage read's own habit: only a live call settles which candidate
- * serves this subscription, so the winner is tried first from then on and the
- * remaining uncertainty stays in one place.
+ * Remembered winning host for reset-card calls, tried first after a live answer.
  */
 let resetCardHostInForce: string | null = null
 
@@ -160,12 +139,7 @@ function statusMessage(payload: unknown, fallback: string): string {
 }
 
 /**
- * One JSON call, walking the host candidates.
- *
- * Every candidate is tried for a TRANSPORT or business failure alike: a 401 on
- * one host is a host that does not serve this route, not a verdict on the
- * credential — and the task this read serves (which card the user still holds)
- * is worth finding on the next candidate rather than failing over.
+ * Walk host candidates on transport or business failure; a 401 on one host is not a credential verdict.
  */
 async function resetCardCall(input: {
   url: string
@@ -249,22 +223,14 @@ export function parseResetCard(raw: unknown): MinimaxCodeResetCardDto | undefine
   const outBizNo = text(row.out_biz_no)
   const expiresAtMs = ms(row.expire_time)
   const createdAtMs = ms(row.create_time)
-  // Every field below is one the card is useless without: without the
-  // idempotency key it cannot be spent at all, without the source type it cannot
-  // be spent correctly, and without the two instants the panel would have to
-  // render a card with no expiry and no age. Skipping is the whole point of the
-  // tolerant parse — the rest of the panel is still true.
+  // Skip a card missing idempotency key, source type or expiry/age instants; the rest of the panel stays usable.
   if (cardId === undefined || sourceType === undefined || outBizNo === undefined) return undefined
   if (expiresAtMs === undefined || createdAtMs === undefined) return undefined
   return { cardId, sourceType, expiresAtMs, createdAtMs, outBizNo }
 }
 
 /**
- * One flow row.
- *
- * `event_type` is a closed vocabulary, and an unknown value is dropped rather
- * than passed through: the contract says GRANT | USE, and a card rendered with a
- * third value would be showing this plugin an assumption it cannot back.
+ * Parse one flow row; unknown event types are dropped rather than passed through.
  */
 export function parseResetCardFlow(raw: unknown): MinimaxCodeResetCardFlowDto | undefined {
   const row = asRecord(raw)
@@ -316,12 +282,7 @@ export function resetCardListQuery(page: number = 1, size: number = RESET_CARD_P
 }
 
 /**
- * The reset-card panel: the cards still held, plus the recent flow.
- *
- * Two requests, and the asymmetry between them is the point: the LIST is the
- * panel's substance, so a failure of it is reported; the FLOW is context, so its
- * failure degrades to an empty list and the cards still render. A user whose
- * flow read is refused loses a history row, not the button they came to press.
+ * Read cards and flow: card-list failure is reported, flow failure degrades to an empty history.
  */
 export async function fetchResetCards(
   credentials: MinimaxCodeCredentials,
@@ -345,17 +306,8 @@ export async function fetchResetCards(
 }
 
 /**
- * Spend one card.
- *
- * The body is exactly two fields, both copied off the card. There is deliberately
- * no request id here: de-duplication is the service's, keyed on `out_biz_no`,
- * and a self-minted id would make a second click spend a second card — the exact
- * harm this line's contract warns about.
- *
- * The returned outcome is passed through rather than collapsed into a boolean,
- * because three of the six values mean "possibly spent, confirm with THIS card"
- * (REPLAYED, LOCK_BUSY, RETRYABLE_FAIL) and the caller has to be able to tell the
- * user to retry the same card instead of another one.
+ * Spend exactly the card fields supplied, with no self-minted request id.
+ * Return the outcome so the caller can distinguish retry-with-same-card from success.
  */
 export async function useResetCard(
   credentials: MinimaxCodeCredentials,

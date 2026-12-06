@@ -133,8 +133,6 @@ export const en = {
   usageHint: 'Summed locally from the token counts Ollama returns on each response.',
 } as const
 
-// Same shape every other provider locale exports: the host selects the active
-// locale and the section reads the flat dictionary through it.
 export const dictionaries = {
   zh,
   'zh-CN': zh,

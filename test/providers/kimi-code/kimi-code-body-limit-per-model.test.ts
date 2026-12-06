@@ -1,23 +1,9 @@
 /**
- * Why the Kimi Code request-body ceiling is graded by model, and what each tier is.
- *
- * One 2,097,152-byte ceiling used to cover every model on this line. That figure
- * comes from the gateway's generic error example and was never measured against a
- * 1M window; the official kimi-cli ships no byte guard at all, so the ceiling is
- * this plugin's own safety net rather than something the endpoint requires. On the
- * 1M tier it was actively harmful: a 3-4 MB Chinese session was refused locally,
- * and the compaction meant to rescue it could not fit either.
- *
- * So the text/image tier is now graded: 1M models get 8 MiB, the 256K models keep
- * 2 MiB where the window and the ceiling line up. 8 MiB is sized so bytes never
- * become the binding limit for a 1M session — that window's body is roughly 4 MB
- * of English or 4.5 MB of dense Chinese — which leaves the model's own token
- * window as what actually stops a session (see
- * {@link LONG_CONTEXT_MESSAGE_BODY_BYTES}).
- *
- * DSH_KIMI_CODE_MAX_BODY_BYTES stays a GLOBAL override and outranks every tier, and
- * a value that is not a positive number falls through to the model's own default
- * instead of switching the guard off. The video tier (64 MiB) is untouched.
+ * Why the Kimi Code request-body ceiling is graded by model, and what each tier is. That figure comes from the gateway's generic error example and was never measured against a 1M window; the official kimi-cli ships no byte guard at all,
+ * so the ceiling is this plugin's own safety net rather than something the endpoint requires. On the 1M tier it was actively harmful: a 3-4 MB Chinese session was refused locally, and the compaction meant to rescue it could not fit
+ * either. So the text/image tier is now graded: 1M models get 8 MiB, the 256K models keep 2 MiB where the window and the ceiling line up. 8 MiB is sized so bytes never become the binding limit for a 1M session — that window's body is
+ * roughly 4 MB of English or 4.5 MB of dense Chinese — which leaves the model's own token window as what actually stops a session (see {@link LONG_CONTEXT_MESSAGE_BODY_BYTES}). DSH_KIMI_CODE_MAX_BODY_BYTES stays a GLOBAL override and
+ * outranks every tier, and a value that is not a positive number falls through to the model's own default instead of switching the guard off. The video tier (64 MiB) is untouched.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
@@ -55,7 +41,7 @@ const CATALOG: KimiCodeCatalogModel[] = [
   { id: 'k3-256k', name: 'K3 (256K)', contextWindow: 262_144 },
 ]
 
-/** 3.5 MB: over the old ceiling, well under the raised one, and what a 1M session costs. */
+
 const THREE_AND_A_HALF_MB = Math.ceil(3.5 * MIB)
 
 /** 4.5 MB: the dense-Chinese body a full 1M window produces. */
@@ -231,7 +217,7 @@ describe('each catalog row states its own request-body ceiling', () => {
 
   it('leaves headroom over both 1M body densities, so bytes are not the binding limit', () => {
     // A full 1M window is roughly 4 MB of English or 4.5 MB of dense Chinese. Both
-    // fit under 8 MiB with room to spare, which is the whole point of the number:
+    // fit under 8 MiB with room to spare, which is the whole point of the number.
     // what stops a 1M session is the model's token window (the service answers
     // "Your request exceeded model token limit", normalized to the same recovery
     // code), not this byte guard.
@@ -239,7 +225,7 @@ describe('each catalog row states its own request-body ceiling', () => {
     const denseChineseBytes = FOUR_AND_A_HALF_MB
     expect(englishBytes).toBeLessThan(LONG_CONTEXT_MESSAGE_BODY_BYTES)
     expect(denseChineseBytes).toBeLessThan(LONG_CONTEXT_MESSAGE_BODY_BYTES)
-    // ... and the old 2 MB ceiling was under BOTH, which is why a 1M session met it.
+
     expect(englishBytes).toBeGreaterThan(2 * MIB)
     expect(denseChineseBytes).toBeGreaterThan(2 * MIB)
   })
@@ -293,7 +279,7 @@ describe('a 3.5 MB session is sent on the 1M tier and refused on the 256K tier',
     const turn = await runTurn('k3.1-pro', { textBytes: THREE_AND_A_HALF_MB })
     expect(turn.failure).toBeUndefined()
     expect(turn.fetchMock).toHaveBeenCalledTimes(1)
-    // The body really is over the old ceiling: this is the raised tier at work,
+
     // not a request that would have fit anyway.
     expect(turn.sentBytes[0]).toBeGreaterThan(2_097_152)
   })
@@ -313,7 +299,7 @@ describe('the 8 MiB ceiling covers a full 1M body and refuses what is past it', 
     const turn = await runTurn('k3.1-pro', { textBytes: FOUR_AND_A_HALF_MB })
     expect(turn.failure).toBeUndefined()
     expect(turn.fetchMock).toHaveBeenCalledTimes(1)
-    // A full dense-Chinese 1M body goes out, well past the old 2 MB ceiling.
+
     expect(turn.sentBytes[0]).toBeGreaterThan(2 * MIB)
   })
 

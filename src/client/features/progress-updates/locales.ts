@@ -1,24 +1,9 @@
-/**
- * 「进展更新」在 locale 服务里的命名空间。
- *
- * 跟着本插件其余线路的命名习惯走（`dsh-kimi-code`、`dsh-step-code`、`dsh-ollama`
- * ……都是「dsh-<线路>」）：新线路并入本插件的字典体系，而不是另开一个与包名无关
- * 的命名空间。
- */
+/** Locale namespace for Progress Updates. */
 export const NS_PROGRESS_UPDATES = 'dsh-progress-updates' as const
 
-/**
- * 中文文案。
- *
- * 键名沿用本插件其余字典的扁平驼峰（`hubTitle`、`imageToolRunning` 那一套），
- * 不另起一套点号命名——同一份 index.tsx 里两种命名风格会让「这条键属于哪张表」
- * 变成要靠记忆的事。
- */
 export const zh = {
-  /** 设置页导航里的那一格，也是侧栏页签的标题。 */
   navTitle: '进展更新',
   progressTitle: '进展更新',
-  /** 右侧栏 guide 卡片标题下的一行说明。 */
   progressGuideNote: 'agent 汇报的每一步进展，都收在这里',
   markdownCopy: '复制',
   markdownCopied: '已复制',
@@ -49,7 +34,7 @@ export const zh = {
   copyUpdate: '复制这条进展',
   copied: '已复制',
   rowPending: '进展更新',
-  /** 顾问反馈在进展面板里的固定标题；正文语言由顾问输出语言档位决定。 */
+  /** Fixed title for advisor feedback; the body follows the advisor output-language setting. */
   advisorFeedback: '顾问反馈',
   rowRunning: '进行中',
   rowDone: '已汇报',
@@ -139,7 +124,6 @@ export const zh = {
   settingsSaveFailed: '保存失败，请稍后再试',
 } as const
 
-/** 英文对照，键集与 zh 完全一致。 */
 export const en: Record<ProgressUpdatesLocaleKey, string> = {
   navTitle: 'Progress updates',
   progressTitle: 'Progress updates',
@@ -262,7 +246,6 @@ export const en: Record<ProgressUpdatesLocaleKey, string> = {
   settingsSaveFailed: 'Could not save. Try again in a moment.',
 }
 
-/** 与其余线路同形的字典包（四个内置语言 id 都指向那两份）。 */
 export const dictionaries = {
   zh,
   'zh-CN': zh,
@@ -270,12 +253,10 @@ export const dictionaries = {
   'en-US': en,
 }
 
-/** 本命名空间的字典键联合，供类型化 `t` 座位使用。 */
 export type ProgressUpdatesLocaleKey = keyof typeof zh
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    /** 「进展更新」的界面文案。 */
     'dsh-progress-updates': ProgressUpdatesLocaleKey
   }
 }

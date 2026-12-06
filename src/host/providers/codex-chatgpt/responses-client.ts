@@ -48,7 +48,6 @@ const PRE_CONNECTION_RETRY_BASE_MS = 400
 const DEFAULT_POOL_COOLDOWN_MS = 15 * 60_000
 const REASONING_DELTA_FLUSH_CHARS = 768
 const REASONING_TRUNCATED_NOTICE = '\n\n[Reasoning summary truncated to keep the DSH web UI responsive.]'
-/** Cap on live turns whose routing state is remembered at once. */
 const MAX_TRACKED_TURN_STATES = 200
 
 /** Routing state for one turn, plus the auth owner allowed to replay it. */
@@ -72,24 +71,19 @@ export interface ResponsesClientOptions {
    * plugin config exposes it so a deployment can retune it without a rebuild.
    */
   codexStreamIdleTimeoutMs?: number
-  /**
-   * Resolves what a model speaks on the wire.
-   *
-   * The adapter binds this to the catalog its resolution used, so the request
-   * speaks the same protocol the model was resolved against. Without it the
-   * shipped table answers, which is the right floor for a model nothing else
-   * states a protocol for.
-   */
+  /** Resolves what a model speaks on the wire. The adapter binds this to the catalog its
+   * resolution used, so the request speaks the same protocol the model was resolved against.
+   * Without it the shipped table answers, which is the right floor for a model nothing else
+   * states a protocol for. */
   capabilities?: CodexWireCapabilityResolver
   /** Optional deployment override for cache-prefix behaviour. */
   promptCache?: PromptCacheOverride
 }
 
 /**
- * Resolves the wire capabilities of one model.
- *
- * A resolver rather than a fixed value, because a fallback moves the request
- * to a DIFFERENT model, and that model may speak a different protocol.
+ * Resolves the wire capabilities of one model. A resolver rather than a fixed value, because a
+ * fallback moves the request to a DIFFERENT model, and that model may speak a different
+ * protocol.
  */
 export type CodexWireCapabilityResolver = (model: string) => CodexWireCapabilities
 
@@ -123,22 +117,11 @@ export class ResponsesClient {
   private readonly accountPool: CodexAccountPool | null
   private readonly codexStreamIdleTimeoutMs: number
   private readonly capabilities: CodexWireCapabilityResolver | undefined
-  /**
-   * Opaque backend routing state, keyed by a unique model-request nonce.
-   * The host does not expose a reliable human-turn identity, so this is the
-   * conservative no-cross-request-reuse fallback, not full turn continuity.
-   *
-   * The Codex backend hands `x-codex-turn-state` back on each response and
-   * expects it on the next request of the SAME turn, which lets it resume the
-   * turn instead of re-ingesting the whole history.
-   *
-   * It is a client/server contract with a one-turn scope: the official client
-   * creates a fresh per-turn session and warns that replaying the token across
-   * turns breaks routing. The value is also account-scoped, so each entry
-   * records the auth owner that minted it and is discarded when the signer
-   * changes. It is only ever an optimization, so a miss costs a full resend and
-   * never correctness.
-   */
+  /** Opaque backend routing state, keyed by a unique model-request nonce. The host does not
+   * expose a reliable human-turn identity, so this is the conservative no-cross-request-reuse
+   * fallback, not full turn continuity. It is a client/server contract with a one-turn scope:
+   * the official client creates a fresh per-turn session and warns that replaying the token
+   * across turns breaks routing. */
   private readonly turnStates = new Map<string, TurnStateEntry>()
   constructor(
     private readonly oauth: OAuthService,
@@ -248,12 +231,11 @@ export class ResponsesClient {
           // Rebuild from the untouched DSH transcript after a definite refusal.
           continue
         }
-        // A backend may refuse the tool-update channel — the `additional_tools`
-        // item or a deferred declaration — with a 400 while the rest of the
-        // request is fine. Retry once in the shape this line sent before the
-        // capability existed, and latch the refusal so no later turn repeats the
-        // rejection. The cost of a stale latch is a lost cache optimisation; the
-        // cost of not latching is the same 400 on every turn.
+        // A backend may refuse the tool-update channel — the `additional_tools` item or a deferred
+        // declaration — with a 400 while the rest of the request is fine. Retry once in the shape
+        // this line sent before the capability existed, and latch the refusal so no later turn
+        // repeats the rejection. The cost of a stale latch is a lost cache optimisation; the cost
+        // of not latching is the same 400 on every turn.
         if (!strippedToolChanges
           && statesToolChange(attemptOptions)
           && (error as unknown as { status?: number }).status === 400) {
@@ -268,9 +250,6 @@ export class ResponsesClient {
 
     try {
       yield* wrapStreamWithWatchdog(
-        // The parser sees transport activity the watchdog cannot see on its own:
-        // status frames and truncated reasoning deltas keep the connection alive
-        // without producing a visible chunk, and used to look like a silent one.
         (watchdogSignal, activity) => parseResponsesStream(response!, watchdogSignal, undefined, activity, nativeCompaction),
         options.signal,
         this.codexStreamIdleTimeoutMs,
@@ -351,13 +330,10 @@ export class ResponsesClient {
     return { response }
   }
 
-  /**
-   * Record the routing state a response carried, for this turn's next request.
-   *
-   * A response that carries none clears any stored value: a backend that stops
-   * sending the header has stopped honouring it, and replaying a stale value
-   * would be guessing. An empty header is treated the same as absent.
-   */
+  /** Record the routing state a response carried, for this turn's next request. A response that
+   * carries none clears any stored value: a backend that stops sending the header has stopped
+   * honouring it, and replaying a stale value would be guessing. An empty header is treated the
+   * same as absent. */
   private rememberTurnState(
     response: Response,
     turnKey: string,
@@ -388,14 +364,10 @@ export class ResponsesClient {
     }
   }
 
-  /**
-   * Routing state this turn may replay, or undefined.
-   *
-   * A token minted by a different auth owner is dropped rather than sent: the
-   * value is account-scoped, and sending it to another account is at best a
-   * routing hint for the wrong machine and at worst a replay of state that
-   * account never issued. Dropping it only costs a full resend.
-   */
+  /** Routing state this turn may replay, or undefined. A token minted by a different auth owner
+   * is dropped rather than sent: the value is account-scoped, and sending it to another account
+   * is at best a routing hint for the wrong machine and at worst a replay of state that account
+   * never issued. Dropping it only costs a full resend. */
   private turnStateFor(
     turnKey: string,
     credentials: Awaited<ReturnType<OAuthService['credentials']>>,
@@ -409,17 +381,11 @@ export class ResponsesClient {
     return entry.value
   }
 
-  /**
-   * Send one payload with account rotation.
-   *
-   * The pool picks the account — skipping cooling, quota-exhausted and failed
-   * ones — and has already refreshed a token that was about to expire. A 429
-   * cools that account down and retries the identical payload on the next
-   * eligible account; a 401 forces exactly one refresh, and an account whose
-   * refresh is rejected leaves the rotation instead of invalidating the others.
-   * The payload is account-independent, so it is never rebuilt between attempts.
-   */
-  /** What one pool attempt produced, including the account that served it. */
+  /** Send one payload with account rotation. The pool picks the account — skipping cooling,
+   * quota-exhausted and failed ones — and has already refreshed a token that was about to
+   * expire. A 429 cools that account down and retries the identical payload on the next eligible
+   * account; a 401 forces exactly one refresh, and an account whose refresh is rejected leaves
+   * the rotation instead of invalidating the others. */
   private async sendWithPool(
     payload: Record<string, unknown>,
     sessionId: string,
@@ -541,14 +507,11 @@ export class ResponsesClient {
           }
           continue
         }
-        // The cause chain goes into the message, not just onto `.cause`. DSH
-        // persists only `{message, code}` for a failed attempt, so an
-        // `ERR_HTTP2_STREAM_ERROR: NGHTTP2_ENHANCE_YOUR_CALM`, an `ECONNRESET`
-        // and an `UND_ERR_SOCKET` were all reported to the user and to the log as
-        // one information-free sentence. That is issue #50's first finding: the
-        // request body had grown past what the transport accepts, and the report
-        // could not say so. Same treatment `streamFailure` already gives a
-        // mid-body death.
+        // The cause chain goes into the message, not just onto `.cause`. DSH persists only
+        // `{message, code}` for a failed attempt, so an `ERR_HTTP2_STREAM_ERROR:
+        // NGHTTP2_ENHANCE_YOUR_CALM`, an `ECONNRESET` and an `UND_ERR_SOCKET` were all reported to
+        // the user and to the log as one information-free sentence. Same treatment `streamFailure`
+        // already gives a mid-body death.
         const chain = errorChain(cause).trim()
         const detail = chain === '' ? 'the connection failed before any response arrived' : chain.slice(0, 500)
         const hint = isPreConnectionFailure(cause)
@@ -561,10 +524,9 @@ export class ResponsesClient {
 }
 
 /**
- * Capabilities for a model nothing else has resolved.
- *
- * The shipped table is the floor, and a model it has never heard of is not Lite:
- * the Lite body is a different request, not a different spelling of this one.
+ * Capabilities for a model nothing else has resolved. The shipped table is the floor, and a
+ * model it has never heard of is not Lite: the Lite body is a different request, not a
+ * different spelling of this one.
  */
 function defaultWireCapabilities(model: string): CodexWireCapabilities {
   return {
@@ -575,38 +537,19 @@ function defaultWireCapabilities(model: string): CodexWireCapabilities {
   }
 }
 /**
- * Whether the transport failed before the request could reach ChatGPT.
- *
- * Deliberately exclude `ECONNRESET` and generic socket deaths: either can happen
- * after the server accepted the body, where replaying a POST would be ambiguous.
+ * Whether the transport failed before the request could reach ChatGPT. Deliberately exclude
+ * `ECONNRESET` and generic socket deaths: either can happen after the server accepted the
+ * body, where replaying a POST would be ambiguous.
  */
 function isPreConnectionFailure(error: unknown): boolean {
   return /Client network socket disconnected before secure TLS connection|Connect Timeout Error|UND_ERR_CONNECT_TIMEOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(errorChain(error))
 }
 
-/**
- * The failure a stream that died mid-body is reported as.
- *
- * Everything above the response body is already typed — the request path raises
- * NETWORK, `responseError` raises a status verdict, and the parse raises a
- * protocol or provider one. The body itself was the one gap: a connection that
- * ends before the response does arrives as undici's `TypeError: terminated`,
- * which `wrapStreamWithWatchdog` rethrows untouched. That value carries no code
- * of its own, so the harness normalizes it to UNKNOWN, and UNKNOWN is not in this
- * route's `retryableCodes` — one severed connection ended the turn with no
- * second attempt at all. The real reason (ECONNRESET, a socket closed by the far
- * side, a body timeout) sat on `.cause`, which the harness drops before the
- * failure is persisted, so the report could not even say what had happened.
- *
- * So the transport is named here and its cause chain is kept in the message,
- * and only the failures something already typed are left alone: an `LlmError` is
- * this route's own verdict, and a caller abort is a cancellation, not a fault.
- *
- * The code is TRANSPORT even once chunks have been yielded. DSH settles a failed
- * attempt's partial output as a discarded `assistant/attempt` and starts a fresh
- * attempt on retry, and a tool call is only executed after its stream finishes,
- * so retrying can neither repeat committed output nor re-run a tool.
- */
+/** The failure a stream that died mid-body is reported as. Everything above the response body
+ * is already typed — the request path raises NETWORK, `responseError` raises a status verdict,
+ * and the parse raises a protocol or provider one. The body itself was the one gap: a
+ * connection that ends before the response does arrives as undici's `TypeError: terminated`,
+ * which `wrapStreamWithWatchdog` rethrows untouched. */
 function streamFailure(error: unknown, signal?: AbortSignal): LlmError {
   if (error instanceof LlmError) return error
   if (signal?.aborted) return new LlmError('Codex request aborted', 'ABORTED', { cause: error })
@@ -615,30 +558,21 @@ function streamFailure(error: unknown, signal?: AbortSignal): LlmError {
   return new LlmError(`Codex stream failed: ${detail}`, 'TRANSPORT', { cause: error })
 }
 
-/**
- * Prompt cache key for one conversation.
- *
- * The backend keys its prefix cache on this string, so it must be stable for a
- * conversation and distinct between conversations — otherwise one session would
- * be served another session's cached prefix. The session id is already a hashed
- * opaque string, so it is reused directly rather than hashed again.
- */
+/** Prompt cache key for one conversation. The backend keys its prefix cache on this string, so
+ * it must be stable for a conversation and distinct between conversations — otherwise one
+ * session would be served another session's cached prefix. The session id is already a hashed
+ * opaque string, so it is reused directly rather than hashed again. */
 function promptCacheKeyFor(sessionId: string): string {
   return sessionId
 }
 
 /** Request-local fallback; never infer a human turn identity from message history. */
 function turnKeyFor(sessionId: string): string {
-  // The harness passes no turn id, and no property of the request identifies a
-  // turn reliably: the same user text recurs across turns, a tool result also
-  // carries a user role, and the number of tool calls is 0 at the start of every
-  // turn. Guessing here is what puts a routing token from one turn into the next,
-  // which is the contract violation the header forbids.
-  //
-  // So the key is per request, not per turn. The cost is a full resend for the
-  // rare follow-up inside one turn; the benefit is that no request can ever carry
-  // another turn's state. Until the harness supplies a turn id this is the only
-  // identity that cannot be wrong.
+  // The harness passes no turn id, and no property of the request identifies a turn
+  // reliably: the same user text recurs across turns, a tool result also carries a user
+  // role, and the number of tool calls is 0 at the start of every turn. Guessing here is
+  // what puts a routing token from one turn into the next, which is the contract violation
+  // the header forbids. So the key is per request, not per turn.
   const digest = createHash('sha256')
     .update(sessionId)
     .update('\0')
@@ -716,12 +650,9 @@ export async function* parseResponsesStream(
   }
 
   /**
-   * Adopt the complete answer text when the backend carries it only in terminal
-   * events instead of `response.output_text.delta`. Deltas own the text when they
-   * arrive: this is a no-op once a text block started, so a normally streamed
-   * response never doubles its answer.
-   * @param full - the complete text the terminal event carries.
-   * @returns the chunks that make it a visible text block, or none.
+   * Adopt the complete answer text when the backend carries it only in terminal events instead
+   * of `response.output_text.delta`. Deltas own the text when they arrive: this is a no-op once
+   * a text block started, so a normally streamed response never doubles its answer.
    */
   const adoptText = (full: string): StreamChunk[] => {
     if (textIndex !== null || full === '') return []
@@ -974,22 +905,9 @@ export async function* parseResponsesStream(
 }
 
 /**
- * The finish reason an incomplete response maps to.
- *
- * The provider states why it stopped in `incomplete_details.reason`, and the
- * reasons are not interchangeable:
- *
- * - A budget exhaustion (`max_output_tokens`, `max_messages`) is the
- *   truncated answer, so it is a max-tokens finish. A response that names no
- *   reason at all is treated the same way: the turn was cut short by an
- *   output limit far more often than by anything else, and reporting it as a
- *   normal stop would silently claim the answer was complete.
- * - A `steered` turn is one the user interrupted. Nothing failed, so it
- *   finishes as an ordinary stop.
- * - A `content_filter` is the provider's own refusal and keeps its own code.
- * - Any other reason is an unknown provider condition. It is reported as an
- *   incomplete provider failure with the raw reason and message preserved, so
- *   the report says what actually happened instead of naming a guess.
+ * The finish reason an incomplete response maps to. The provider states why it stopped in
+ * `incomplete_details.reason`, and the reasons are not interchangeable: - A budget exhaustion
+ * (`max_output_tokens`, `max_messages`) is the truncated answer, so it is a max-tokens finish.
  */
 function incompleteFinishReason(response: Record<string, unknown> | null): FinishReason {
   const details = record(response?.incomplete_details)
@@ -1017,15 +935,11 @@ function visibleReasoningDelta(
   return { text: `${delta.slice(0, remaining)}${REASONING_TRUNCATED_NOTICE}`, truncated: true }
 }
 
-/**
- * Map one response's usage onto DSH's disjoint accounting.
- *
- * `input_tokens` is the whole input, so cached input has to be subtracted out of
- * it and reported on its own field. Cache WRITES are counted separately from
- * reads and billed separately: leaving a write inside `inputTokens` would make a
- * cold prefix look cheaper than it was and hide the cost of a write. A field the
- * service omits is unknown, not zero, so it is simply not reported.
- */
+/** Map one response's usage onto DSH's disjoint accounting. `input_tokens` is the whole input,
+ * so cached input has to be subtracted out of it and reported on its own field. Cache WRITES
+ * are counted separately from reads and billed separately: leaving a write inside
+ * `inputTokens` would make a cold prefix look cheaper than it was and hide the cost of a
+ * write. A field the service omits is unknown, not zero, so it is simply not reported. */
 function mapUsage(value: Record<string, unknown> | null): TokenUsage | null {
   if (value === null) return null
   const totalInput = number(value.input_tokens) ?? 0
@@ -1069,10 +983,8 @@ async function responseError(response: Response): Promise<LlmError> {
 }
 
 /**
- * Concatenated assistant text a non-delta `message` output item carries, which
- * the terminal events repeat. Empty for every other item type.
- * @param item - one \`output\` item from a Response.
- * @returns the item's output text, or an empty string.
+ * Concatenated assistant text a non-delta `message` output item carries, which the terminal
+ * events repeat. Empty for every other item type.
  */
 function messageItemText(item: Record<string, unknown> | null): string {
   if (item === null || string(item.type) !== 'message' || !Array.isArray(item.content)) return ''

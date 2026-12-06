@@ -15,9 +15,8 @@ export function defaultLinuxCredentialPath(): string {
 }
 
 /**
- * Linux credential storage protected by owner-only filesystem permissions.
- * The payload is not encrypted at rest, so callers must report that distinction
- * instead of presenting this store as equivalent to Windows DPAPI.
+ * Owner-only file permissions, not encryption at rest: callers must not present
+ * this store as equivalent to Windows DPAPI.
  */
 export class LinuxFileTokenStore implements TokenStore {
   readonly storage = { kind: 'linux-file', encrypted: false } as const
@@ -50,9 +49,8 @@ export class LinuxFileTokenStore implements TokenStore {
       const payload = await handle.readFile({ encoding: 'utf8' })
       return parseStoredCredentials(JSON.parse(payload) as unknown)
     } catch (error) {
-      // A document that does not parse (or a file whose ownership / mode is
-      // wrong) is corrupt data, not an unreachable store: the pool may repair it
-      // with a write, and must not treat the read as "no accounts".
+      // Unparseable data or wrong ownership/mode is corrupt data, not an unreachable
+      // store: the pool may repair it with a write and must not read it as "no accounts".
       throw new CorruptStoredDocumentError('Linux credential payload is invalid or insecure', { cause: error })
     } finally {
       await handle.close()

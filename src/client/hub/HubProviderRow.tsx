@@ -18,7 +18,7 @@ function categoryBadgeKey(category: HubProviderCategory): 'hubBadgeSubscription'
   return 'hubBadgeSubscription'
 }
 
-/** One-line annotation helper (kept exported for tests and accessibility labels). */
+/** One-line annotation helper, exported for tests and accessibility labels. */
 export function cardAnnotation(summary: HubProviderSummaryDto | undefined, _descriptor: HubProviderDescriptor, t: HubTranslate): string {
   if (summary === undefined) return '…'
   if (summary.error === true) return t('hubStatusFailed')

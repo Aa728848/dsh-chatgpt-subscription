@@ -89,7 +89,6 @@ function mainRequest(sessionId = 'session-1', route: { provider: string; model: 
 }
 
 async function consume(stream: AsyncIterable<Chunk>): Promise<void> {
-  // agent-loop 收到 finish 即可结束；摘要仍应在监听器 finally 中被调度。
   for await (const chunk of stream) if (chunk.type === 'finish') break
 }
 

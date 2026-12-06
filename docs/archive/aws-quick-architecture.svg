@@ -23,7 +23,6 @@
 <rect x="40" y="105" width="1420" height="38" rx="12" fill="#111d2b" stroke="#253449"/>
 <text x="60" y="130" class="small" fill="#a9c7d9">主方向：DSH → Quick　·　不是把 Quick ACP 当作 DSH 的上游模型代理</text>
 
-<!-- Primary request flow -->
 <rect class="box" x="40" y="175" width="300" height="126" rx="18" fill="url(#dsh)" stroke="#2b7080"/>
 <circle cx="66" cy="201" r="12" fill="#55d6e8"/><text class="num" x="66" y="206" text-anchor="middle">1</text>
 <text x="88" y="207" class="box-title">用户请求 / DSH 历史</text>
@@ -53,7 +52,6 @@
 <path class="result" d="M1150 318 H1100 V333 H730"/>
 <text x="876" y="326" class="small" fill="#77dfa6">流式 text / reasoning / finish</text>
 
-<!-- Tool execution -->
 <rect class="box" x="400" y="410" width="330" height="142" rx="18" fill="#102c26" stroke="#3b8b68"/>
 <circle cx="426" cy="438" r="12" fill="#77dfa6"/><text class="num" x="426" y="443" text-anchor="middle">5</text>
 <text x="448" y="444" class="box-title">DSH 权限与工具执行</text>
@@ -81,7 +79,6 @@
 <path class="result" d="M730 552 H770 V646 H1150 V301"/>
 <text x="970" y="638" class="small" fill="#77dfa6">同一真实结果回传 WSS / MCP</text>
 
-<!-- Bottom capability cards -->
 <rect class="box" x="40" y="720" width="430" height="212" rx="18" fill="#111d2b" stroke="#304259"/>
 <text x="64" y="756" class="box-title">首次使用</text>
 <text x="64" y="790" class="box-sub">① 官方下载 Quick Desktop</text>

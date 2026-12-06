@@ -1,7 +1,3 @@
-/**
- * The Cline Pass line mounts through its factory with no sibling involvement:
- * one adapter claim, one settings route prefix, one hub summary source.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { LlmAdapter } from '@deepseek-ai/dsh-llm'

@@ -1,10 +1,3 @@
-/**
- * Qoder adopt 的测试：只读导入本机 qodercli 登录态。
- *
- * 加密格式由 frozen fixture 驱动（credential.json：AES-128-CBC，key=IV=machine_id
- * 前 16 字符）；区域探测用 mock fetch（规则 4：区域不猜，是探出来的）。
- * 测试文件自己造一份加密的夹具目录，不碰任何真实 profile。
- */
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -18,7 +11,6 @@ import {
 } from '../../../src/host/providers/qoder/adopt.ts'
 import { decryptQoderAdoptPayload } from '../../../src/host/providers/qoder/cosy.ts'
 
-/** 造一份 qodercli 形态的夹具目录（.qoder/.auth/{machine_id,user}，user 按官方格式加密）。 */
 function makeCliFixtureFs(userInfo: Record<string, unknown> | string): { env: NodeJS.ProcessEnv } {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-cli-fixture-'))
   const authDir = path.join(dir, '.qoder', '.auth')
@@ -26,8 +18,6 @@ function makeCliFixtureFs(userInfo: Record<string, unknown> | string): { env: No
   const machineId = '00000000-1111-4222-8333-444444444444'
   writeFileSync(path.join(authDir, 'machine_id'), machineId + '\n', 'utf8')
   const plain = typeof userInfo === 'string' ? userInfo : JSON.stringify(userInfo)
-  // 与官方同一个格式（frozen fixture credential.json）：key=IV=machine_id 前 16 字符的
-  // raw UTF-8 字节，AES-128-CBC，PKCS#7，strict padded Base64 信封。
   const keyBytes = Buffer.from(machineId.slice(0, 16), 'utf8')
   const cipher = createCipheriv('aes-128-cbc', keyBytes, keyBytes)
   writeFileSync(path.join(authDir, 'user'), Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]).toString('base64'), 'utf8')

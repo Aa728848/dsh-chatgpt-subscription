@@ -14,18 +14,10 @@ export type { WorkBuddyOutboundProduct, WorkBuddyOutboundSetting }
 export const OUTBOUND_PRODUCTS: readonly WorkBuddyOutboundProduct[] = ['cli', 'workbuddy', 'vscode']
 
 /**
- * Shipped default: the desktop identity.
- *
- * It used to be `cli`, because that literal is what this line measured working
- * first. That is no longer true — upstream refuses any agent that is not a
- * `WorkBuddy/<version>` one with error 10085, and a bare `CLI/...` agent is
- * exactly such a request (see the version block below, which cites the source
- * of both facts). The desktop identity is the shipped one because it is the
- * identity that presents a `WorkBuddy/<version>` agent.
- *
- * A document written while `cli` was the default is moved across ONCE by
- * {@link migrateOutboundSettingDocument}; a choice made after that is never
- * revisited.
+ * Shipped default: the desktop identity. Upstream refuses any agent that is not a
+ * `WorkBuddy/<version>` one with error 10085, and a bare `CLI/...` agent is exactly such a
+ * request. The desktop identity presents a `WorkBuddy/<version>` agent. A stored `cli` choice is
+ * moved across once by {@link migrateOutboundSettingDocument}; a later choice is never revisited.
  */
 export const DEFAULT_OUTBOUND_SETTING: WorkBuddyOutboundProduct = 'workbuddy'
 
@@ -109,13 +101,10 @@ const SDK_ARCH: Readonly<Record<string, string>> = {
 const CLI_UA = 'CLI/2.63.2 CodeBuddy/2.63.2'
 
 /**
- * A stable pseudo-device id for one account.
- *
- * Same derivation as the measured clients (`derive_id`: md5 of `salt:uid`
- * reshaped into a UUID), so the value is a well-formed v4-shaped machine id
- * that never changes for an account and never collides between accounts. A
- * per-PROCESS id would be worse than none here: it would present every account
- * in the pool as the same machine.
+ * A stable pseudo-device id for one account. Same derivation as the measured clients (`derive_id`: md5
+ * of `salt:uid` reshaped into a UUID), so the value is a well-formed v4-shaped machine id that never
+ * changes for an account and never collides between accounts. A per-PROCESS id would be worse than
+ * none here: it would present every account in the pool as the same machine.
  */
 export function deriveMachineId(uid: string): string {
   const digest = createHash('md5').update(`machine:${uid.trim() === '' ? 'anonymous' : uid}`).digest('hex')
@@ -218,17 +207,10 @@ export function outboundIdentity(
 }
 
 /**
- * Version of the outbound-identity semantics one settings document carries.
- *
- * 1 (never written as a number) = the era whose shipped default was `cli`. That
- *   era wrote `cli` into a document as soon as it normalised an unset
- *   preference, so a stored `cli` from it cannot be told apart from "untouched".
- * 2 = the desktop default.
- *
- * A document with no marker is version 1 — that direction is load-bearing. A
- * register-backed scope whose schema defaulted the marker to the CURRENT version
- * would declare every stale document already migrated, which is the same
- * upgrade-breaks-everyone bug reached through the other storage path.
+ * Version of the outbound-identity semantics one settings document carries. 1 (never written as a
+ * number) = the era whose shipped default was `cli`. That era wrote `cli` into a document as soon as
+ * it normalised an unset preference, so a stored `cli` from it cannot be told apart from "untouched".
+ * 2 = the desktop default. A document with no marker is version 1 — that direction is load-bearing.
  */
 export const OUTBOUND_IDENTITY_VERSION = 2
 /** What an absent marker means. Deliberately not the current version. */
@@ -253,24 +235,11 @@ export interface MigratedOutboundSetting {
 }
 
 /**
- * Read one stored outbound preference, migrating the pre-marker default once.
- *
- * The rule, and the reason for each half:
- *
- * - `marker >= 2`: this document has been through the migration. Whatever it
- *   holds is a choice now — `cli` included, which a deployment may pin on
- *   purpose — so the value is returned untouched and nothing is written.
- * - no marker and a stored `cli`: the era's default, indistinguishable from a
- *   deliberate one, and a value upstream now refuses (10085). It becomes
- *   {@link DEFAULT_OUTBOUND_SETTING} and the marker is stamped. The stamp is
- *   what makes this idempotent AND what stops a genuine `cli` pinned AFTER the
- *   migration from being flipped on the next read.
- * - no marker and any other value (`auto`/`workbuddy`/`vscode`): a real user
- *   setting, kept as-is; only the marker is stamped, so a later upgrade never
- *   re-decides it.
- *
- * An unparseable stored value normalises to the shipped default, exactly as an
- * absent one does, and is stamped: garbage is not a preference.
+ * Read one stored outbound preference, migrating the pre-marker default once. The rule, and the reason
+ * for each half: no marker and any other value (`auto`/`workbuddy`/`vscode`): a real user setting,
+ * kept as-is; only the marker is stamped, so a later upgrade never re-decides it. An unparseable
+ * stored value normalises to the shipped default, exactly as an absent one does, and is stamped:
+ * garbage is not a preference.
  */
 export function migrateOutboundSettingDocument(
   document: OutboundSettingDocument,

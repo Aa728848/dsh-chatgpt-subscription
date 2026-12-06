@@ -71,12 +71,7 @@ export function assertGenerationMediaLimits(
 }
 
 /**
- * The task id of an attempt that has not produced one yet.
- *
- * A plain `undefined` would NOT work as the stored value: `Map.get` returns
- * `undefined` both for a missing key and for a key whose value IS undefined, so
- * an attempt remembered before the service answered would be indistinguishable
- * from one that was never made. The sentinel is what tells them apart.
+ * Task id sentinel for an attempt before the service returns one; empty distinguishes a pending key from a missing Map entry.
  */
 const PENDING_TASK_ID = ''
 
@@ -99,21 +94,8 @@ export function videoSubmissionKey(
 }
 
 /**
- * Whether a submission key is precise enough to REFUSE a repeat on.
- *
- * The key is only meaningful WITHIN one session and turn. When the runtime
- * exposes neither, the key degrades to the request body alone - and then two
- * genuinely different requests in the same process would carry the same key,
- * so the guard would refuse a generation the user actually asked for.
- *
- * A false refusal is worse than a missed duplicate: a missed duplicate costs
- * one extra generation, while a false refusal blocks the request outright. The
- * guard therefore stays INACTIVE without a session identity, and the caller's
- * own retry discipline carries that case.
- *
- * @param sessionId - the session the call belongs to, when known.
- * @param turn - the turn within it, when known.
- * @returns true when the key identifies one request in one session turn.
+ * A submission key is precise only within one session and turn; without both, stay inactive rather than
+ * risk refusing a genuinely distinct generation. A missed duplicate costs one generation; a false refusal blocks the request.
  */
 export function isPreciseSubmissionKey(
   sessionId: string | undefined,

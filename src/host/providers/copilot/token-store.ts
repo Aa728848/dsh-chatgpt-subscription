@@ -10,14 +10,10 @@ import {
 } from '../../../shared/copilot-contracts.ts'
 import type { CopilotCredentials } from './types.ts'
 
-/**
- * One line's settings document.
- *
- * `enabledModelIds` is deliberately tri-state: `null` = the user never chose,
- * `[]` = everything off, a list = exactly those ids. Normalizing an absent
- * array to `[]` here would make "unset" and "none" the same value and silently
- * disable every model on the second start (see the line plan, tri-state note).
- */
+/** One line's settings document. `enabledModelIds` is deliberately tri-state: `null` = the user never
+ * chose, `[]` = everything off, a list = exactly those ids. Normalizing an absent array to `[]` here
+ * would make "unset" and "none" the same value and silently disable every model on the second start
+ * (see the line plan, tri-state note). */
 export interface CopilotSettings {
   enabled: boolean
   enabledModelIds: string[] | null

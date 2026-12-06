@@ -1,12 +1,7 @@
-/**
- * Prefix-cache statistics for the Copilot line.
- *
- * Copilot's chat endpoint reports usage but publishes no cache-hit counter of
- * its own, so the only honest figure is the one derived from what it does
- * report (`prompt_tokens_details.cached_tokens` when present). When the
- * denominator is zero the rate is UNKNOWN, not 0%: a placeholder is rendered
- * instead of a fabricated number.
- */
+/** Prefix-cache statistics for the Copilot line. Copilot's chat endpoint reports usage but publishes no
+ * cache-hit counter of its own, so the only honest figure is the one derived from what it does report
+ * (`prompt_tokens_details.cached_tokens` when present). When the denominator is zero the rate is
+ * UNKNOWN, not 0%: a placeholder is rendered instead of a fabricated number. */
 export interface CopilotUsageReading {
   inputTokens: number
   outputTokens: number

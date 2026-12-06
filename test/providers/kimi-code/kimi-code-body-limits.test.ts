@@ -1,16 +1,9 @@
 /**
- * Why the Kimi Code byte ceilings have environment overrides, and what an invalid
- * value does.
- *
- * Both numbers are Kimi's own: 2,097,152 is the gateway figure its error
- * reference quotes, and 1,500,000 is sized to sit inside it. A deployment behind
- * a proxy with a measured, smaller limit can pin either one; a typo must not
- * silently disable the guard.
- *
- * The video tier deliberately has no override: one variable cannot express "relax
- * the text ceiling, leave the video one alone", and a value chosen for a 2 MB
- * conversation would collapse the 64 MB video tier with it. MiniMax's video
- * budget is likewise a bare constant.
+ * Why the Kimi Code byte ceilings have environment overrides, and what an invalid value does. Both numbers are Kimi's own: 2,097,152 is
+ * the gateway figure its error reference quotes, and 1,500,000 is sized to sit inside it. A deployment behind a proxy with a measured,
+ * smaller limit can pin either one; a typo must not silently disable the guard. The video tier deliberately has no override: one
+ * variable cannot express "relax the text ceiling, leave the video one alone", and a value chosen for a 2 MB conversation would collapse
+ * the 64 MB video tier with it. MiniMax's video budget is likewise a bare constant.
  */
 import { describe, expect, it } from 'vitest'
 import {

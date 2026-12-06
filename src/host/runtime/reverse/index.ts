@@ -1,11 +1,6 @@
 /**
- * Host installer for the reverse preset row.
- *
- * This module is imported only by src/entries/reverse-board.ts, which is mounted
- * only by presets/reverse. It is not imported by src/index.ts, so reverse_board
- * never appears in another preset's tool catalog.
- *
- * @module dsh-chatgpt-subscription/host/runtime/reverse/index
+ * Install the reverse preset row; imported only by the reverse-board entry, so its
+ * tool never appears in another preset's catalog.
  */
 
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
@@ -38,7 +33,6 @@ interface SessionsLike {
 }
 
 export interface StewardHeartbeatOptions {
-  /** Wake interval; defaults to the persona's 90-second watchdog cadence. */
   readonly intervalMs?: number
   readonly storeFor?: (runId: string) => Promise<ReverseStore>
   readonly runExists?: (runId: string) => Promise<boolean>
@@ -77,7 +71,7 @@ function heartbeatMessage(): unknown {
 
 /**
  * Wake only the root Steward. The timer never mutates the graph or reassigns work;
- * it queues one deduplicated follow-up so the model performs watchdog/rerouting.
+ * it queues one deduplicated follow-up so the model performs watchdog and routing.
  */
 export function installStewardHeartbeat(host: ReverseHost, options: StewardHeartbeatOptions = {}): StewardHeartbeat {
   const requestedInterval = options.intervalMs ?? HEARTBEAT_DEFAULT_MS

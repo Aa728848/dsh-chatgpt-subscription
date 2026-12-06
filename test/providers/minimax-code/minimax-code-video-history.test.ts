@@ -1,15 +1,7 @@
 // @vitest-environment node
 /**
- * Tests for the MiniMax Code video generation history (host side).
- *
- * WHY THIS FILE EXISTS SEPARATELY from `minimax-code-video-tool.test.ts`: the
- * ledger has its own contract (what is stored, how it is written, how a broken
- * file degrades, how a route serves it) and pinning it beside the tool's
- * transport assertions would bury it. The generation half below still drives the
- * REAL tool through a mock fetch, because the one thing a store-only test cannot
- * prove is that a successful generation actually lands a row.
- *
- * NO REQUEST LEAVES THIS PROCESS: every generation answer is planned up front.
+ * The host-side video generation history: what is stored, how it is written, how a broken
+ * file degrades and how the route serves it. Kept separate from the tool transport suite.
  */
 import fs from 'node:fs/promises'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -96,9 +88,8 @@ afterEach(async () => {
 
 /** A plaintext store at an explicit path, so no platform backend is composed. */
 function plaintextStore(file = path.join(historyDir, 'storages', 'minimax-code-video-history.json')) {
-  // The second argument is passed EXPLICITLY as undefined: "no backend, plaintext"
-  // is what this store is meant to be, and on Windows a defaulted constructor would
-  // compose the DPAPI backend instead.
+  // The second argument is passed EXPLICITLY as undefined: "no backend, plaintext" is what this store is meant to be,
+  // and on Windows a defaulted constructor would compose the DPAPI backend instead.
   return { store: new MinimaxVideoHistoryStore(file, undefined), file }
 }
 
@@ -194,8 +185,8 @@ describe('MinimaxVideoHistoryStore', () => {
     await store.record(record({ taskId: 'task-1' }), 1_700_000_000_000)
     await store.record(record({ taskId: 'task-2' }), 1_700_000_001_000)
     const names = await readdir(path.dirname(file))
-    // The atomic write goes through a sibling temp file and renames it into place;
-    // a leftover would mean the rename never happened.
+    // The atomic write goes through a sibling temp file and renames it into place; a leftover would mean the rename
+    // never happened.
     expect(names.filter((name) => name.includes('.dsh-tmp-'))).toEqual([])
     expect(names).toContain(path.basename(file))
   })
@@ -294,9 +285,9 @@ describe('GET /video-history', () => {
     const { response, captured } = fakeExchange()
     await register()(fakeRequest({ url: '/minimax-code/api/video-history' }), response)
     expect(captured.status).toBe(200)
-    // The line's envelope is `{ ok, value }` on every route; the history route keeps
-    // it rather than inventing a bare body, and adds the two facts the card renders
-    // beside the rows: where the ledger lives, and whether that file is encrypted.
+    // The line's envelope is `{ ok, value }` on every route; the history route keeps it rather than inventing a bare
+    // body, and adds the two facts the card renders beside the rows: where the ledger lives, and whether that file is
+    // encrypted.
     expect(captured.body.ok).toBe(true)
     expect(captured.body.value).toMatchObject({ encryptedAtRest: false, storagePath: file })
     expect(captured.body.value.entries).toHaveLength(1)
@@ -304,9 +295,9 @@ describe('GET /video-history', () => {
   })
 
   it('is mounted under the line prefix, so the URL a client calls is never bare', () => {
-    // The handler is registered once, on the prefix, and dispatches on the SUB-path.
-    // A client that called a bare '/video-history' would not reach this server at
-    // all, which is why the route is named 'video-history' here, not '/video-history'.
+    // The handler is registered once, on the prefix, and dispatches on the SUB-path. A client that called a bare
+    // '/video-history' would not reach this server at all, which is why the route is named 'video-history' here, not
+    // '/video-history'.
     const mounted: string[] = []
     const ctx = {
       webServer: {
@@ -394,8 +385,8 @@ describe('the generation tool writes the ledger', () => {
   })
 
   it('does not turn a history write failure into a generation failure', async () => {
-    // A path that cannot be a directory: mkdir fails, so the record throws, and the
-    // clip is on disk and paid for either way.
+    // A path that cannot be a directory: mkdir fails, so the record throws, and the clip is on disk and paid for either
+    // way.
     const blocked = path.join(historyDir, 'blocked')
     await writeFile(blocked, 'not a directory', 'utf8')
     setMinimaxVideoHistoryStore(new MinimaxVideoHistoryStore(path.join(blocked, 'history.json'), undefined))
@@ -408,11 +399,11 @@ describe('the generation tool writes the ledger', () => {
   it('recordMinimaxVideoGeneration never throws, even when the store does', async () => {
     const broken = { record: async () => { throw new Error('disk full') } } as unknown as MinimaxVideoHistoryPort
     setMinimaxVideoHistoryStore(broken)
-    // `false` rather than a throw: the caller cannot do anything about a failed
-    // record, and the generation it describes has already succeeded.
+    // `false` rather than a throw: the caller cannot do anything about a failed record, and the generation it describes
+    // has already succeeded.
     await expect(recordMinimaxVideoGeneration(record())).resolves.toBe(false)
-    // The reason is remembered rather than thrown, so the settings card can show it
-    // beside an empty ledger instead of the row simply going missing.
+    // The reason is remembered rather than thrown, so the settings card can show it beside an empty ledger instead of
+    // the row simply going missing.
     expect(lastMinimaxVideoHistoryFailure()).toBe('disk full')
   })
 

@@ -1,17 +1,8 @@
 import { CLAUDE_API_PROVIDER_NAME, CLAUDE_API_ROUTE_PREFIX } from '../../../shared/claude-api-contracts.ts'
 import { createLineApi } from '../../common/line-api.ts'
 
-/**
- * Client half of the line's route table. The host keeps the mirror; compare the two
- * whenever either side changes, because a mismatch only shows up as a 404 at runtime.
- *
- *   GET    /status            -> ClaudeApiStatusDto
- *   POST   /settings          ClaudeApiSettingsUpdateDto -> ClaudeApiStatusDto
- *   POST   /accounts          account CRUD and rotation strategy
- *   POST   /key               legacy primary-account key update
- *   DELETE /key               legacy primary-account delete
- *   POST   /test              -> ClaudeApiConnectionDto
- *   POST   /catalog/refresh
+/** Client half of the line's route table. The host keeps the mirror; compare the two whenever
+ * either side changes, because a mismatch only shows up as a 404 at runtime.
  */
 export const CLAUDE_API_CLIENT_ROUTES = {
   status: '/status',

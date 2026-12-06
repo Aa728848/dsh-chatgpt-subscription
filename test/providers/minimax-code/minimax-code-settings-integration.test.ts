@@ -62,8 +62,8 @@ beforeEach(async () => {
 afterEach(async () => {
   delete process.env.DSH_HOME
   delete process.env.MINIMAX_HOME
-  // Name the files, then rmdir deepest-first: a recursive delete follows a
-  // junction into its target, so it is never used here.
+  // Name the files, then rmdir deepest-first: a recursive delete follows a junction into its target, so it is never
+  // used here.
   const files = [
     path.join(dshHome, 'storages', 'minimax-code-credentials.json'),
     path.join(dshHome, 'storages', 'minimax-code-models.json'),
@@ -111,10 +111,8 @@ describe('MiniMax Code settings surface', () => {
   })
 
   it('reads a retired effort spelling as "no choice" instead of failing', async () => {
-    // The invented 'default' tier was a legal choice in an earlier build, so a
-    // stored settings document can still name it. It meant "no choice", which
-    // is what null means now - so the line keeps working instead of the
-    // document becoming unreadable.
+    // An older settings document may still name the retired 'default' tier; map it to null so the
+    // document stays readable instead of failing.
     await fs.mkdir(path.join(dshHome, 'storages'), { recursive: true })
     await fs.writeFile(
       path.join(dshHome, 'storages', 'minimax-code-models.json'),
@@ -144,8 +142,8 @@ describe('MiniMax Code settings surface', () => {
     const off = exchange()
     await handler(request({ url: '/minimax-code/api/settings', method: 'POST', body: { enabled: false } }), off.response)
     expect(off.captured.body.value.enabled).toBe(false)
-    // The card greys every row out while the line is off, matching the sibling
-    // lines: "off" has to mean no model is offered, including the ticked ones.
+    // The card greys every row out while the line is off, matching the sibling lines: "off" has to mean no model is
+    // offered, including the ticked ones.
     expect(off.captured.body.value.models.every((m: any) => m.enabled === false)).toBe(true)
     // The rows are still returned, or the card could not show what to re-enable.
     expect(off.captured.body.value.models.length).toBeGreaterThan(0)
@@ -168,8 +166,7 @@ describe('MiniMax Code settings surface', () => {
     expect(m3.contextWindow).toBe(1_000_000)
     expect(override.captured.body.value.contextWindowOverrides['MiniMax-M3']).toBe(1_000_000)
 
-    // null is the card's "restore the catalog default": it must delete the key,
-    // not persist a zero.
+    // null is the card's "restore the catalog default": it must delete the key, not persist a zero.
     const reset = exchange()
     await handler(request({
       url: '/minimax-code/api/settings',

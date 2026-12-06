@@ -1,10 +1,7 @@
-/**
- * A compaction summary follows the session's own effort on AWS Quick.
- *
- * The harness names no effort on a compaction request; this line carries the
- * effort as the fourth argument of `QuickConnection.sendUser`, so an unnamed
- * compaction must reuse the main turn's effort instead of the settings default.
- */
+/** A compaction summary follows the session's own effort on AWS Quick. The harness names no effort on a
+ * compaction request; this line carries the effort as the fourth argument of
+ * `QuickConnection.sendUser`, so an unnamed compaction must reuse the main turn's effort instead of
+ * the settings default. */
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'

@@ -3,7 +3,7 @@ import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.t
 export const NS_KIMI_CODE = 'dsh-kimi-code'
 
 export const zh = {
-  // The account-management card is shared with every other provider tab.
+
   ...accountPoolZh,
   title: 'Kimi Code',
   pageDesc: '登录 Kimi Code 订阅，管理模型、思考档位、上下文窗口与额度。',
@@ -413,11 +413,8 @@ export const dictionaries = {
 
 export type KimiCodeLocaleKey = keyof typeof zh
 
-/**
- * The dictionary shape a card renders from.
- *
- * Kept structural rather than `typeof zh` so a live locale view (whose values
- * are resolved per read) still satisfies it, and so a helper that only needs
- * one key cannot depend on the literal type of every other one.
+/** The dictionary shape a card renders from. Kept structural rather than `typeof zh` so a live
+ * locale view (whose values are resolved per read) still satisfies it, and so a helper that only
+ * needs one key cannot depend on the literal type of every other one.
  */
 export type KimiCodeDict = Record<KimiCodeLocaleKey, string>

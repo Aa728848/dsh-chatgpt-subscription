@@ -1,11 +1,6 @@
 /**
- * Regression tests for the client follow-up poll.
- *
- * The host answers a status card from the snapshot it already has and refreshes
- * the quota behind that answer, so the card renders immediately. The refreshed
- * numbers would otherwise only appear on the next 60 s poll, so an answer that
- * reports a refresh in flight schedules one short follow-up — bounded, so a
- * refresh that keeps failing cannot make the client poll forever.
+ * A snapshot answers immediately and refreshes behind it; one bounded follow-up
+ * poll picks up the refreshed numbers without polling forever on failures.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -47,8 +42,8 @@ describe('createQuotaFollowUp', () => {
   it('stops after a few consecutive follow-ups', () => {
     const reload = vi.fn()
     const followUp = createQuotaFollowUp({ delayMs: 1_000, maxAttempts: 3 })
-    // A refresh that keeps failing leaves every answer stale; the chain must end
-    // and leave the surface to its ordinary polling.
+    // A refresh that keeps failing leaves every answer stale; the chain must end and
+    // leave the surface to ordinary polling.
     for (let round = 0; round < 10; round += 1) {
       followUp.observe(true, reload)
       vi.advanceTimersByTime(1_000)
@@ -63,12 +58,10 @@ describe('createQuotaFollowUp', () => {
     vi.advanceTimersByTime(1_000)
     expect(reload).toHaveBeenCalledTimes(1)
 
-    // The cap is reached, so nothing more is scheduled...
     followUp.observe(true, reload)
     vi.advanceTimersByTime(1_000)
     expect(reload).toHaveBeenCalledTimes(1)
 
-    // ...until an answer settles, which resets the chain.
     followUp.observe(false, reload)
     followUp.observe(true, reload)
     vi.advanceTimersByTime(1_000)

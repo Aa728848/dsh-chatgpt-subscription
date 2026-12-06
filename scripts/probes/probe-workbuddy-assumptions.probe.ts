@@ -1,31 +1,8 @@
 /**
- * Verify two assumptions inherited from workbuddy2api-hub, live.
- *
- * Both are cheap: every request is a short chat call with a tiny output cap, so
- * the whole file costs a few thousand tokens rather than a long generation.
- *
- *   1. reasoning_content backfill. Their gateway asserts the upstream wants
- *      `reasoning_content` on every assistant history message once thinking is
- *      on, and backfills `""` when it is missing. This line SHIPS that backfill
- *      for `deepseek-*` models without ever having measured it. The probe sends
- *      the SAME history twice — with the field and without — and compares the
- *      verdict.
- *   2. message-body fingerprint scrubbing. Their gateway also rewrites client
- *      fingerprints out of message text. This line does not (it only strips
- *      NULs). The probe sends one prompt carrying client traces and one neutral
- *      prompt with the same meaning, and compares the verdict.
- *
- * Deliberately READ-ONLY and non-invasive: credentials are selected through the
- * real pool (the only component that writes a rotated refresh token back), no
- * token/uid/path is printed, and nothing is written anywhere.
- *
- * Safeguards, same shape this repository uses for every live probe:
- *   - dry run by default; `PROBE_ASSUMPTIONS=1` is required to send anything
- *   - one account, one region (intl), at most 4 requests
- *   - every request capped by PROBE_MAX_TOKENS (default 32)
- *
- * Run:
- *   PROBE_ASSUMPTIONS=1 npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-assumptions.probe.ts
+ * Verify live whether the gateway scrubs client fingerprints from message text and how it treats
+ * an empty `reasoning_content` backfill. Dry run unless `PROBE_ASSUMPTIONS=1`; one intl account,
+ * at most four requests capped by `PROBE_MAX_TOKENS` (default 32); prints no token, uid, or path.
+ * Run: PROBE_ASSUMPTIONS=1 npx vitest run --config vitest.probe.config.ts scripts/probes/probe-workbuddy-assumptions.probe.ts
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'vitest'

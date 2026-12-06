@@ -1,25 +1,6 @@
 /**
- * DeepSeek V4.1 Flash 专属 Append-Only 紧凑状态锚点与 Effort 缓存诊断。
- *
- * ## 设计依据（arXiv:2609.19969）
- *
- * 1. **长链路目标与任务状态重申**：长链路步数累积、上下文跨越 180K/350K/550K/750K
- *    水位线或上下文压缩完成时，在 `agent/pre-step` 尾部 Append-Only 追加一段
- *    紧凑状态锚（目标、任务进度、活动文件），不改写前方前缀缓存。工具失败本身
- *    已经提供反馈，不再额外注入状态锚。
- *    论文中的 `n_win = 128` 是每层 SWA 分支窗口与 Bounded Replay 的重放窗口，
- *    并非提示词长度上限；锚点保持紧凑是减少噪声与 token 开销的工程选择。
- * 2. **Section 5.1.4 `reasoning_effort` 前缀破缓存诊断**：
- *    `Reasoning Effort: {b}` 渲染在 `<|System|>` 最前端，会话中途已有较大上下文
- *    时切换档位会 100% 击穿整段前缀缓存。本模块在检测到长上下文会话中途改档时
- *    记录一条清晰的 `logger.warn`（绝不阻断用户显式操作）。
- *
- * ## 绝对隔离
- *
- * 仅当 `isDeepSeekV41FlashScope(payload.agent, payload.modelSelection)` 为真时激活；
- * 任何其它线路或其它模型直接原样返回 `next()` 结果，零触碰、零状态分配。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/state-anchor
+ * V4.1 Flash 专属 Append-Only 紧凑状态锚：在长步、高水位、压缩恢复等节点向请求尾部
+ * 追加目标、任务、活动文件与完成条件，并在模型切换时发出缓存失效诊断。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { isDeepSeekV41Flash, readScopeRoute } from './match.ts'
@@ -38,49 +19,35 @@ import type { GoalSummaryLookup } from '../goal-summary/index.ts'
 
 export { compactGoalSummary, completionConditions, isRealUserMessage, mergeGoalUpdate } from './goal-intake.ts'
 
-/** 尾部状态锚的消息来源 kind（本包自有，不冒充真实用户输入）。 */
 export const DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND = 'deepseek-v41-flash-anchor'
 
-/** 锚点文本固定开头（也用于检索意图分类器识别并跳过）。 */
 export const DEEPSEEK_V41_FLASH_ANCHOR_PREFIX = '[V4.1-Flash State Anchor'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** 本包仅对 DeepSeek V4.1 Flash 在长步/高水位/压缩/连败节点追加的紧凑状态锚。 */
     'deepseek-v41-flash-anchor': { kind: 'deepseek-v41-flash-anchor' } & { form?: 'notice'; summary?: string }
   }
 }
 
-/** 同一自主回合每隔多少步追加一次周期状态锚（匹配 CSA2 + FP4 890B/tok 压缩后的长链路节奏）。 */
 export const ANCHOR_STEP_INTERVAL = 14
 
-/** 周期状态锚的低上下文静默门槛（低于该值且无未完成待办时跳过周期锚，达到 2× 步数仍兜底）。 */
 export const ANCHOR_MIN_PERIODIC_TOKENS = 64_000
 
-/** 触发上下文水位锚定的估算 token 门槛（对应 CSA2 候选池竞争开始加剧的区间）。 */
 export const ANCHOR_CONTEXT_WATERMARKS: readonly number[] = Object.freeze([
   200_000,
   400_000,
   650_000,
 ])
 
-/** 兼容旧配置保留的阈值；状态锚不再因工具失败触发。 */
 export const ANCHOR_CONSECUTIVE_ERROR_THRESHOLD = 2
 
-/** 估算上下文达到该阈值后再中途切换 `reasoningEffort`，发出 50x 破缓存诊断告警。 */
 export const EFFORT_DRIFT_WARN_MIN_TOKENS = 32_000
 
-/** 可变状态部分最大字符数；超出时依次压缩 FILES、TASKS，ALERT 与 GOAL 始终保留。 */
 const MAX_ANCHOR_CHARS = 640
-/** DONE-WHEN 契约使用独立预算，不挤占可变状态；超限时明确标注还有多少条未展开。 */
 const MAX_DONE_WHEN_CHARS = 600
-/** 未完成任务清单连续多少步没有变化时，在 TASKS 行标注老化。 */
 export const ANCHOR_TASK_STALE_STEP_THRESHOLD = 8
-/** 任务状态中单项描述的最大字符数。 */
 const MAX_TASK_ITEM_CHARS = 48
-/** 活动文件列表最大条目数。 */
 const MAX_ACTIVE_FILES = 4
-/** 单个文件名片段最大字符数。 */
 const MAX_FILE_LABEL_CHARS = 36
 
 interface SessionEventLike {
@@ -131,42 +98,28 @@ interface EventHostLike {
 }
 
 interface AnchorSessionState {
-  /** 最近几个回合的目标；GOAL 取最新回合，更早回合仅作参考且有任务清单时不渲染。 */
   goals: GoalLedger
   stepsInTurn: number
   lastAnchoredStep: number
   crossedWatermarkIndex: number
   activeFiles: string[]
-  /** 最近一次 `todo_write` 归纳出的紧凑任务进度。 */
   taskLine: string
-  /** 当前未完成任务清单连续未变化的步数（用于提示老化待办）。 */
   taskLineAgeSteps: number
-  /** 宿主已注入换模型 notice，等待下一次状态锚完成一次待办交接。 */
   modelHandoffPending: boolean
-  /** 最近一次 notice 文本；请求头落盘前宿主会重复注入同一 notice，不能重复交接。 */
   lastModelSwitchNotice: string | undefined
-  /** 上下文压缩完成后，下一步立即重新锚定。 */
   compactionAnchorPending: boolean
   lastEffort: string | undefined
   lastEffortWarnedTransition: string | undefined
-  /** 仅当没有原生 token 数据时使用的保守累计字符估算。 */
   observedChars: number
 }
 
 export interface StateAnchorOptions {
-  /** 活引用读取器；返回 false 时彻底旁路。默认 true。 */
   readonly enabled?: () => boolean
-  /** 可选自定义步数周期（测试用，默认 14）。 */
   readonly stepInterval?: number
-  /** 可选自定义低上下文周期静默门槛（测试用，默认 64_000；0 表示不静默）。 */
   readonly minPeriodicTokens?: number
-  /** 可选自定义水位表（测试用）。 */
   readonly contextWatermarks?: readonly number[]
-  /** 兼容旧配置保留；状态锚不再因工具失败触发。 */
   readonly consecutiveErrorThreshold?: number
-  /** 可选上下文 token 估算覆盖（测试用）。 */
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
-  /** 可选目标摘要服务；未就绪或校验失败时继续使用确定性 GOAL。 */
   readonly goalSummary?: GoalSummaryLookup
 }
 
@@ -201,7 +154,7 @@ function createSessionState(): AnchorSessionState {
   }
 }
 
-/** 把原始 `TodoItem[]` 归纳成紧凑进度行：完成数/总数、进行中与下一项。 */
+/** 把 `TodoItem[]` 归纳成完成数、进行中与下一项的紧凑行。 */
 export function summarizeTodoItems(rawTodos: readonly unknown[]): string {
   const todos = rawTodos.filter(isRecord)
   if (todos.length === 0) return ''
@@ -218,25 +171,21 @@ export function summarizeTodoItems(rawTodos: readonly unknown[]): string {
   return parts.join(' | ')
 }
 
-/** 紧凑任务行里是否仍有未完成项。 */
 export function hasOpenTaskLine(taskLine: string): boolean {
   const match = /^(\d+)\/(\d+)\s+done/.exec(taskLine)
   if (match === null) return taskLine.length > 0
   return Number(match[1]) < Number(match[2])
 }
 
-/** 把 `todo_write` 参数归纳成紧凑进度行：完成数/总数、进行中与下一项。 */
+/** 把 `todo_write` 参数归纳成完成数、进行中与下一项的紧凑行。 */
 export function summarizeTodos(args: unknown): string | undefined {
   if (!isRecord(args) || !Array.isArray(args['todos'])) return undefined
   return summarizeTodoItems(args['todos'])
 }
 
 /**
- * 从持久化会话投影（优先 `todos`，次选 DSH 0.2.3-alpha.3+ `todoReminder.unfinishedTodos`）
- * 或历史 `todo/write` 事件读取当前紧凑任务进度。
- *
- * 解决会话冷恢复与跨回合未完成待办无法从进程内内存恢复的问题；无投影且无 `todo/write`
- * 事件时返回 `undefined`，让调用方保留内存态（向后兼容老代宿主与精简单测）。
+ * 从持久化 `todos` / `todoReminder` 投影或历史 `todo/write` 事件恢复任务进度；两者都
+ * 没有时返回 undefined，让调用方保留内存态并兼容旧代宿主。
  */
 export function readSessionTaskLine(ctx: unknown, agent: unknown): string | undefined {
   if (!isRecord(agent) || !isRecord(agent['session'])) return undefined
@@ -254,7 +203,6 @@ export function readSessionTaskLine(ctx: unknown, agent: unknown): string | unde
         const currentTodos = stateOf.call(projections, session, 'todos')
         if (Array.isArray(currentTodos)) return summarizeTodoItems(currentTodos)
       } catch {
-        // 未注册 `todos` 投影时静默回退。
       }
       try {
         const reminder = stateOf.call(projections, session, 'todoReminder')
@@ -262,7 +210,6 @@ export function readSessionTaskLine(ctx: unknown, agent: unknown): string | unde
           return summarizeTodoItems(reminder['unfinishedTodos'])
         }
       } catch {
-        // 老代宿主没有 `todoReminder` 投影时静默回退。
       }
     }
   }
@@ -330,7 +277,6 @@ export function modelSwitchNoticeText(message: unknown): string | undefined {
   return text.length > 0 ? text : undefined
 }
 
-/** 轻量估算会话当前上下文 token 数（零强依赖，跨代安全）。 */
 export function defaultEstimateContextTokens(agent: unknown, observedChars: number): number {
   let chars = observedChars
   if (isRecord(agent) && isRecord(agent['session'])) {
@@ -366,7 +312,7 @@ export function defaultEstimateContextTokens(agent: unknown, observedChars: numb
       if (eventChars > chars) chars = eventChars
     }
   }
-  // 混合代码/中英文保守按 3.5 字符 ≈ 1 token 估算。
+  // 混合代码与中英文按 3.5 字符约 1 token 保守估算。
   return Math.floor(chars / 3.5)
 }
 
@@ -375,10 +321,9 @@ function formatApproxTokens(tokens: number): string {
   return String(tokens)
 }
 
-/** 状态锚触发原因。 */
 export type StateAnchorTrigger = 'periodic' | 'watermark' | 'compaction' | 'consecutive-errors'
 
-/** 渲染不可变的任务完成条件；每条保持完整，超限只标记数量而不静默截断。 */
+/** 渲染不可变完成条件；每条保持完整，超限只标记数量而不静默截断。 */
 export function renderDoneWhenBlock(conditions: readonly string[]): string[] {
   if (conditions.length === 0) return []
   const header = 'DONE-WHEN (task-stated):'
@@ -399,11 +344,8 @@ export function renderDoneWhenBlock(conditions: readonly string[]): string[] {
 }
 
 /**
- * 渲染紧凑状态锚正文：可变状态部分不超过 {@link MAX_ANCHOR_CHARS}，DONE-WHEN 契约另有独立预算。
- *
- * 预算优先级：头部、ALERT、GOAL、RULE 始终保留；剩余空间依次给 TASKS、EARLIER，再按新到旧给 FILES。
- * DONE-WHEN 使用独立预算；`tailPack` 把它放到 RULE 前，使关键契约位于请求尾部。
- * GOAL 只含最新回合；更早回合标注为仅供参考，且有任务清单时由 TASKS 承接连续性而不再渲染。
+ * 渲染紧凑锚点：头部、ALERT、GOAL、RULE 始终保留；剩余空间依次给 TASKS、EARLIER，
+ * 再按新到旧给 FILES。DONE-WHEN 使用独立预算并放到 RULE 前，靠近请求尾部。
  */
 export function renderStateAnchorText(input: {
   readonly step: number
@@ -411,24 +353,20 @@ export function renderStateAnchorText(input: {
   readonly goal: string
   /** 任务明确写出的完成条件；独立于 GOAL 正文，不参与普通摘要预算。 */
   readonly doneWhen?: readonly string[] | undefined
-  /** DeepSeek V4.1 Flash：把 DONE-WHEN 与 RULE 放到锚点尾部。 */
+  /** V4.1 Flash：把 DONE-WHEN 与 RULE 放到锚点尾部。 */
   readonly tailPack?: boolean | undefined
   readonly earlierGoal?: string | undefined
   readonly tasks?: string | undefined
-  /** 当前未完成任务清单连续未变化的步数；达到阈值时前置 STALE 提示。 */
+  /** 未完成任务连续未变化的步数；达到阈值时前置 STALE 提示。 */
   readonly taskStaleSteps?: number | undefined
-  /** 换模型后的首个锚点：过期待办先由新模型核对并更新一次。 */
+  /** 换模型后的首个锚点：由新模型核对并更新一次过期待办。 */
   readonly taskHandoff?: boolean | undefined
   readonly activeFiles: readonly string[]
   readonly consecutiveErrors: number
   readonly lastErrorTool?: string | undefined
-  /** 共享渲染器时覆盖锚点头部前缀。 */
   readonly prefix?: string | undefined
-  /** 共享渲染器时显示模型标签。 */
   readonly modelLabel?: string | undefined
-  /** 同一回合内插话合并后的 GOAL 标注。 */
   readonly goalMerged?: boolean | undefined
-  /** 共享渲染器时覆盖默认规则行。 */
   readonly ruleLine?: string | undefined
 }): string {
   // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
@@ -467,7 +405,7 @@ export function renderStateAnchorText(input: {
     const full = `TASKS: ${details}`
     if (full.length + 1 <= remaining) tasksLine = full
     else if (handoff.length > 0 && `TASKS: ${handoff}`.length + 1 <= remaining) {
-      // 交接指令不可截断；空间不足时只压缩后续 STALE/进度详情。
+      // 交接指令不可截断；空间不足时只压缩后续 STALE 与进度详情。
       const required = `TASKS: ${handoff}`
       const detailBudget = remaining - 1 - required.length - 3 - 3
       tasksLine = detailBudget >= 8
@@ -539,7 +477,6 @@ function subscribe(
         try {
           host.off?.(event, listener)
         } catch {
-          // 忽略已移除监听。
         }
       }
     } catch {
@@ -549,9 +486,7 @@ function subscribe(
   return undefined
 }
 
-/**
- * 安装仅对 DeepSeek V4.1 Flash 生效的紧凑状态锚点与 Effort 缓存诊断器。
- */
+/** 安装仅对 V4.1 Flash 生效的状态锚与 Effort 缓存诊断器。 */
 export function installDeepSeekV41FlashStateAnchor(
   ctx: unknown,
   options: StateAnchorOptions = {},
@@ -618,7 +553,7 @@ export function installDeepSeekV41FlashStateAnchor(
 
     const approxTokens = estimateTokens(payload?.agent, state.observedChars)
 
-    // 1. 检测会话中途 reasoningEffort 变动引发的 50x 前缀缓存失效风险（仅告警，不拦截）。
+    // 检测会话中途 reasoningEffort 变动引发的 50x 前缀缓存失效风险（仅告警，不拦截）。
     if (route.reasoningEffort !== undefined) {
       if (
         state.lastEffort !== undefined
@@ -637,14 +572,13 @@ export function installDeepSeekV41FlashStateAnchor(
               + 'Keep reasoningEffort static within one long session and route lower/higher effort work to subagents.',
             )
           } catch {
-            // 日志失败不影响主流程。
           }
         }
       }
       state.lastEffort = route.reasoningEffort
     }
 
-    // 2. 只有真人（或上级代理）消息能改写目标；“继续”这类短句保留原目标但开启新回合。
+    // 只有真人或上级代理消息能改写目标；“继续”这类短句保留原目标但开启新回合。
     const currentTurn = typeof payload?.turn === 'number' ? payload.turn : undefined
     if (absorbGoalMessages(state.goals, incoming, currentTurn)) {
       options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
@@ -655,7 +589,7 @@ export function installDeepSeekV41FlashStateAnchor(
 
     state.stepsInTurn += 1
 
-    // 若之前尚未捕获目标（例如中途接管会话），从历史事件补抓最近一条可作目标的消息。
+    // 尚未捕获目标时（例如中途接管会话），从历史事件补抓最近一条可作目标的消息。
     if (currentGoal(state.goals).length === 0 && isRecord(payload?.agent) && isRecord(payload.agent.session)) {
       const session = payload.agent.session
       let events: readonly SessionEventLike[] | undefined
@@ -670,18 +604,17 @@ export function installDeepSeekV41FlashStateAnchor(
       }
     }
 
-    // 先同步持久化 todo 投影，供低上下文周期门控与锚点正文共用。
     const projectedTasks = readSessionTaskLine(host, payload?.agent)
     if (projectedTasks !== undefined && projectedTasks !== state.taskLine) {
       state.taskLine = projectedTasks
       state.taskLineAgeSteps = 0
     } else if (hasOpenTaskLine(state.taskLine)) {
-      // 任务行没有变化，才把这一步计入老化；任何实际更新都会清零。
+      // 任务行没有变化才计入老化；任何实际更新都会清零。
       state.taskLineAgeSteps += 1
     }
     const hasOpenTasks = hasOpenTaskLine(state.taskLine)
 
-    // 3. 检查克制触发条件（优先级：压缩恢复 > 水位首次跨越 > 步数周期）。
+    // 触发优先级：压缩恢复 > 水位首次跨越 > 步数周期。
     let trigger: StateAnchorTrigger | undefined
     let nextWatermarkIndex = state.crossedWatermarkIndex
     for (let i = state.crossedWatermarkIndex + 1; i < watermarks.length; i += 1) {
@@ -737,7 +670,7 @@ export function installDeepSeekV41FlashStateAnchor(
       activeFiles: state.activeFiles,
       consecutiveErrors: 0,
     })
-    // 交接提示只属于换模型后的首个锚点；后续重复 notice 不会再次触发。
+    // 交接提示只属于换模型后的首个锚点；重复 notice 不会再次触发。
     state.modelHandoffPending = false
     const existingMessages = Array.isArray(decision.messages) ? decision.messages : []
     return {
@@ -759,7 +692,7 @@ export function installDeepSeekV41FlashStateAnchor(
     const state = stateFor(exec?.agent, route.sessionId)
     if (state === undefined) return decision
 
-    // Code Mode 中 todo_write 以嵌套调用出现，任务进度同样需要采集。
+    // Code Mode 中 `todo_write` 以嵌套调用出现，任务进度同样需要采集。
     const failed = result?.isError === true || (isRecord(decision) && decision['kind'] === 'block')
     if (!failed && exec?.name === 'todo_write') {
       const tasks = summarizeTodos(exec.arguments)
@@ -780,7 +713,7 @@ export function installDeepSeekV41FlashStateAnchor(
     if (route.sessionId !== undefined) statesBySessionId.delete(route.sessionId)
   }
 
-  // 压缩完成后历史被摘要替换，下一步立即重申目标与任务状态。
+  // 压缩后历史被摘要替换，下一步立即重申目标与任务状态。
   const onSessionEvent = (session: { readonly id?: unknown } | undefined, event: { readonly type?: unknown } | undefined): void => {
     if (disposed || event?.type !== 'compaction/end') return
     const id = session?.id
@@ -801,7 +734,6 @@ export function installDeepSeekV41FlashStateAnchor(
       try {
         off?.()
       } catch {
-        // 忽略单点卸载异常。
       }
     }
     statesBySessionId.clear()

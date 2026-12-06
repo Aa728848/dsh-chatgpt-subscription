@@ -1,13 +1,6 @@
 /**
- * The GitHub Copilot settings API, under `/copilot/api`.
- *
- * Mounted unconditionally: the card is how a user signs in the first time, so
- * gating the registration on winning the route claim would leave a contested
- * provider id with no way to configure it at all.
- *
- * The host NEVER opens the verification page: the settings card does
- * `window.open` itself, and `openBrowser` defaults to a no-op — two entry
- * points would show two identical GitHub tabs for one sign-in.
+ * Registered unconditionally so a contested provider id can still be configured. The
+ * host never opens the verification page; the card does, avoiding duplicate sign-in tabs.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'

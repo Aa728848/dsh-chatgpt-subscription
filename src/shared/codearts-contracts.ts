@@ -1,10 +1,7 @@
-/**
- * Public host/client contract for the Huawei Cloud CodeArts line.
- *
- * Only non-secret account facts, login progress and model metadata cross this boundary.
- * The STS temporary AK/SK, security token, refresh token and DPoP private key stay host-side.
- * Protocol sources are recorded in docs/codearts-line-plan.md.
- */
+/** Public host/client contract for the Huawei Cloud CodeArts line. Only non-secret account facts, login
+ * progress and model metadata cross this boundary. The STS temporary AK/SK, security token, refresh
+ * token and DPoP private key stay host-side. Protocol sources are recorded in
+ * docs/codearts-line-plan.md. */
 
 import type {
   AccountPoolStatusDto,

@@ -23,7 +23,13 @@ function assistantMessage(blocks: any[], model = 'glm-5.3'): Message {
   } as unknown as Message
 }
 
-/** A tool result in the vocabulary the adapter normalizes to. */
+/**
+ * The exact text a call that never produced a result is answered with.
+ *
+ * Written out here rather than imported on purpose: the whole point of the
+ * placeholder is that the upstream sees this literal, so the test pins the
+ * bytes instead of trusting a constant to stay put.
+ */
 function toolResult(callId: string, text: string): Message {
   return {
     role: 'user',
@@ -250,13 +256,8 @@ describe('WorkBuddy reasoning_content backfill', () => {
   }
 
   it('never invents a reasoning_content, measured as not required on both deployments', () => {
-    // Provenance: scripts/probe-workbuddy-assumptions.probe.ts sent this exact
-    // history — an assistant turn carrying tool_calls and no reasoning text —
-    // with and without `reasoning_content: ""` against BOTH backends. All four
-    // answered 200, and the reply's reasoning length varied on both sides
-    // (0/31/0/34 with the field, 7/45/18/31 without), so the field is neither
-    // required nor an influence. What this line sends is what it was measured to
-    // accept: nothing extra.
+    // This exact history — an assistant turn carrying tool_calls and no reasoning text — was measured
+    // with and without `reasoning_content: ""` against both backends. The line sends nothing extra.
     const messages = wire({ ...deepseek, reasoningEffort: 'high' })
 
     expect(messages).toEqual([

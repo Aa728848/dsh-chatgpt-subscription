@@ -115,9 +115,8 @@ export class QianfanCredentialStore {
 
 export const QIANFAN_SELECTION_VERSION = 2
 /**
- * The selection the pre-release build shipped. A document still holding exactly it,
- * without the mqianfaner, was never edited: it migrates to null (all models), not to an
- * explicit all-off. The mqianfaner is what keeps a genuine all-off from being flipped back.
+ * Documents still holding the pre-release default (and no marker) were never edited:
+ * migrate them to null, not to explicit all-off. The marker protects a genuine all-off.
  */
 const PRE_RELEASE_DEFAULT_IDS = ['qianfan-code-latest', 'deepseek-v4.1-flash']
 const sameIds = (left: readonly string[] | null, right: readonly string[]): boolean =>
@@ -184,7 +183,7 @@ export class QianfanSettingsStore {
       const raw = JSON.parse(await fs.readFile(this.filePath, 'utf8')) as unknown
       const parsed = parseQianfanSettings(raw)
       if (isRecord(raw) && raw.selectionVersion !== QIANFAN_SELECTION_VERSION) {
-        // Persist the mqianfaner once; a migration write failure never discards the readable settings.
+        // Persist the marker once; a migration write failure never discards the readable settings.
         this.migration ??= this.write(parsed).catch(() => undefined)
         await this.migration
       }

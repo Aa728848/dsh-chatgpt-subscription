@@ -9,17 +9,12 @@ import {
 
 describe('progressSectionText', () => {
   it('takes no switch input, so the system prompt cannot change with the feature flag', () => {
-    // The switch used to be read here, which rewrote the prompt section — and
-    // with it the cached prefix — every time the user toggled the feature.
     const text = progressSectionText()
     expect(text()).toBe(text())
     expect(text().length).toBeGreaterThan(0)
   })
 
   it('is byte-identical whatever the language setting says', () => {
-    // The language used to be read here too: changing it rewrote the section,
-    // and the harness replaces the oldest system message in place when the
-    // rendered prompt changes — the whole content prefix dies with it.
     const text = progressSectionText()
     expect(text()).toBe(progressSectionText()())
     expect(text()).toContain(FIXED_LANGUAGE_DIRECTIVE)
@@ -80,11 +75,6 @@ describe('createLanguageNotice', () => {
   })
 
   it('is admitted by the real session boundary', () => {
-    // The factory-built message has to survive the harness's own admission
-    // check: the session validates the id, the role, the source and the
-    // content before it logs a user message, and a hand-written literal is
-    // refused exactly there. Exercise that boundary with the message the
-    // factory produced instead of asserting a hand-written shape.
     const message = createLanguageNotice('body', 'summary')
     expect(() => adoptSessionEvent({
       type: 'user/message', seq: 0 as never, time: 0, surfaceOp: 'append', data: message as never,

@@ -70,7 +70,6 @@ for (const record of MODEL_FACT_RECORDS) {
   FACT_INDEX.set(key, record)
 }
 
-/** Exact provider-scoped lookup; aliases and dynamic routes never fall through to another row. */
 export function resolveModelFacts(provider: unknown, wireId: unknown): ModelFactsRecord | undefined {
   if (typeof provider !== 'string' || typeof wireId !== 'string') return undefined
   return FACT_INDEX.get(`${provider.trim().toLowerCase()}\0${wireId}`)

@@ -1,7 +1,7 @@
 /**
- * Authorized live Qwen Token Plan smoke. At most ten small generation calls.
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-qianwen-token-plan.probe.ts
- * Never prints the API key, ciphertext, full prompts, or full response bodies.
+ * Authorized live Qwen Token Plan smoke: at most ten small generation calls.
+ * Never prints the API key, ciphertext, full prompts, or response bodies.
+ * Run: npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-qianwen-token-plan.probe.ts
  */
 import { test, expect } from 'vitest'
 import { deflateSync } from 'node:zlib'
@@ -37,7 +37,7 @@ async function post(label: string, body: Record<string, unknown>) {
   })
   const text = await response.text()
   let payload: any = undefined
-  try { payload = JSON.parse(text) } catch { /* handled below */ }
+  try { payload = JSON.parse(text) } catch { }
   if (!response.ok) throw new Error(label + ' HTTP ' + response.status + ' ' + redact(payload?.error?.message ?? text))
   if (payload === undefined) throw new Error(label + ' returned non-JSON: ' + redact(text))
   return { payload, latencyMs: Date.now() - started }

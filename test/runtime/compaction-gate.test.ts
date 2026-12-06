@@ -49,7 +49,6 @@ describe('taskCompleteSkipReason', () => {
     expect(taskCompleteSkipReason({ ...facts, writtenTtlMs: MINUTE * 5 })).toBe('other-tier')
     // A line without a keepalive tier (Kimi) has no tier gate at all.
     expect(taskCompleteSkipReason({ ...facts, keepaliveTtlMs: undefined })).toBeUndefined()
-    // An unrecorded tier is not evidence of a mismatch.
     expect(taskCompleteSkipReason({ ...facts, writtenTtlMs: undefined })).toBeUndefined()
   })
 

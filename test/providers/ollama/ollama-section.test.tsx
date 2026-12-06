@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The Ollama tab renders the shared account card, like its seven siblings.
- *
- * These assert the unified shape rather than Ollama's own wording, which the
- * locale test covers: what matters here is that the tab composes the same
- * components, so a future change to the shared card reaches this tab too.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -168,8 +161,6 @@ describe('OllamaSection', () => {
   })
 
   it('keeps every model unchecked after clear-all, instead of snapping back', async () => {
-    // Empty used to mean 'no filter': clear-all wrote [] and the card read it
-    // back as all-checked, so a long list could never be narrowed.
     const el = await render()
     let posted: unknown = null
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
@@ -265,18 +256,7 @@ describe('OllamaSection', () => {
     expect(el.textContent).toContain(zh.catalogNeverSynced)
   })
 
-  /**
-   * Issue #36, seen from where the user saw it.
-   *
-   * The web server answers a route handler that rejected with a bare 400 and NO
-   * body. The card used to hand that straight to response.json(), so the browser
-   * raised its own "Failed to execute 'json' on 'Response': Unexpected end of
-   * JSON input" and that sentence — naming neither the status nor the request —
-   * became the error the user was left with.
-   */
-  // -------------------------------------------------------------------------
   // The default thinking level
-  // -------------------------------------------------------------------------
 
   describe('the default thinking level', () => {
     /** The dropdown, found by the label the card gives it. */

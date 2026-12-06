@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Where the Kimi Code line draws quota progress.
- *
- * Quota follows the ACCOUNT, so the bars belong to the account rows and the
- * page-level block keeps only facts that have no per-account bar to live in —
- * here the plan name and the pay-as-you-go wallet. This file pins that split at
- * the DOM level, because it is exactly the change a later edit reverts by
- * accident: a bar drawn once at page level looks fine in a screenshot and is
- * wrong for every account but the active one.
+ * Where the Kimi Code line draws quota progress. Quota follows the ACCOUNT, so the bars belong to the
+ * account rows and the page-level block keeps only facts that have no per-account bar to live in —
+ * here the plan name and the pay-as-you-go wallet.
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -128,8 +123,8 @@ describe('kimi-code quota, drawn in the account rows', () => {
     const withQuota = cards.find((card) => card.querySelector('.dsha-account-title')?.textContent === 'user1@example.com')!
     const without = cards.find((card) => card.querySelector('.dsha-account-title')?.textContent === 'user2@example.com')!
 
-    // The Kimi card, not the shared one: the plan name is the wordmark, and the
-    // quota is ONE bar — the 5-hour and 7-day rows are gone.
+    // The Kimi card uses the plan name as its wordmark and renders one aggregate
+    // quota bar; individual window rows are not part of this card.
     const kq = withQuota.querySelector('.dsha-kq')!
     expect(kq).not.toBeNull()
     expect(kq.querySelector('.dsha-kq-tier')?.textContent).toBe('GOAT')
@@ -201,11 +196,9 @@ describe('kimi-code quota, drawn in the account rows', () => {
   })
 
   it('draws no page-level quota block: every fact lives in an account card', async () => {
-    // The block that used to sit at the bottom of the page repeated the plan,
-    // the windows and the reading time that the cards already carry — its prose
-    // ("these facts describe the current account") only existed to explain a
-    // split that is gone. What must survive is the manual re-read, because a
-    // failing quota read has no other way back.
+
+    // The footer does not repeat the plan, windows, or reading time the cards already carry;
+    // only the manual re-read remains, because a failing quota read has no other way back.
     const node = await mount(status())
 
     const headings = [...node.querySelectorAll('section.dsha-group h3')].map((heading) => heading.textContent)
@@ -239,11 +232,8 @@ describe('kimi-code quota, drawn in the account rows', () => {
 })
 
 /**
- * The hover tip belongs to the bar it describes.
- *
- * It used to be pinned to the bar's right edge with its arrow 34px in from that
- * edge, so on a 41%-used bar it hung over an empty stretch and pointed at 92%:
- * above the bar, but aligned with nothing. It now travels with the fill.
+ * The hover tip belongs to the bar it describes. edge, so on a 41%-used bar it hung over an empty
+ * stretch and pointed at 92%: above the bar, but aligned with nothing. It now travels with the fill.
  */
 describe('kimi-code quota tip placement', () => {
   it('anchors the tip to the used share instead of the bar edge', async () => {

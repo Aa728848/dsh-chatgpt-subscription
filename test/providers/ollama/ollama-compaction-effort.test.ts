@@ -1,11 +1,3 @@
-/**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request, and the settings default
- * (null here) may differ from the level the session runs at. The effort is part
- * of what the service caches against, so a mismatch sends the whole conversation
- * cold.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { OllamaAdapter } from '../../../src/host/providers/ollama/adapter.ts'
 import type { GenerateOptions as HarnessGenerateOptions } from '@deepseek-ai/dsh-llm'

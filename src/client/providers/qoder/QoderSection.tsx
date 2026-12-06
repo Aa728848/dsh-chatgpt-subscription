@@ -1,25 +1,6 @@
-/**
- * Qoder（订阅）设置卡片。
- *
- * 纯渲染：状态、副作用与请求都在 'useQoderSection.ts'，两者之间只通过一个具名结构
- * 交接（GLM / Step Code 同款分工）。
- *
- * 本文件没有新建任何 UI 组件：进入入口（hub 卡片）在 hub/providers.tsx，账号池与它的
- * 配额条在 AccountPoolSection，模型勾选在 ModelChecklist，上下文窗口在
- * ContextWindowEditor，输入框胶囊在 QoderComposerQuota.tsx。
- *
- * 两条它自己负责的渲染规则：
- *
- *   1. **能力只画契约里的字段**：图片输入、思考档位、上下文窗口、输出预算全部来自
- *      DTO 字段（`supportsImages` / `reasoningEfforts` / `contextWindow` /
- *      `defaultMaxTokens`），客户端不按模型名推断任何一项；同一事实只呈现一次；
- *   2. **额度画绝对量，缓存画 token 维度**：额度是三只桶的总量/已用/剩余（上游自述的
- *      单位），缺桶不画；缓存只有读入/写入/样本，没数据就是占位符；单价未公开，
- *      整页不出现任何金额。
- *
- * 版面纪律（全卡适用）：**每个分组标题下最多留一行说明**，其余原句收进 .dshq-details
- * 折叠区（moreNotes 辅助函数），阅读顺序因此固定为「标题 → 一句话 → 控件 → 折叠的补充
- * 说明」。
+/** Qoder（订阅）设置卡片。 **能力只画契约里的字段**：图片输入、思考档位、上下文窗口、输出预算全部来自 DTO 字段（`supportsImages` /
+ * `reasoningEfforts` / `contextWindow` / `defaultMaxTokens`），客户端不按模型名推断任何一项；同一事实只呈现一次； 2.
+ * 纯渲染：状态、副作用与请求都在 'useQoderSection.ts'，两者之间只通过一个具名结构 交接（GLM / Step Code 同款分工）。
  */
 import React from 'react'
 import {
@@ -80,12 +61,8 @@ const EFFORT_LABEL_KEYS: Record<QoderReasoningEffort, QoderLocaleKey> = {
   max: 'effortMax',
 }
 
-/**
- * 一组补充说明的折叠区。
- *
- * 版面纪律是「标题 → 一句话 → 控件 → 折叠的补充说明」，所以每组只把真正必要的那一句
- * 留在正文，其余**原句**收进这里。折叠不是删除：每一句仍然渲染进 DOM，仍然在
- * textContent 里，只是默认不占版面。空段落先滤掉，全空的组干脆不画这个折叠区。
+/** 一组补充说明的折叠区。 版面纪律是「标题 → 一句话 → 控件 → 折叠的补充说明」，所以每组只把真正必要的那一句 留在正文，其余**原句**收进这里。折叠不是删除：每一句仍然渲染进
+ * DOM，仍然在 textContent 里，只是默认不占版面。空段落先滤掉，全空的组干脆不画这个折叠区。
  */
 function moreNotes(summary: string, paragraphs: ReadonlyArray<string | null>): React.JSX.Element | null {
   const kept = paragraphs.filter((line): line is string => line !== null && line !== '')
@@ -98,12 +75,9 @@ function moreNotes(summary: string, paragraphs: ReadonlyArray<string | null>): R
   )
 }
 
-/**
- * 一行模型的能力摘要：`1M · text+image · 档位 low/high/max · 输出 131k`。
- *
- * 全部取自契约字段（窗口、`supportsImages`、`reasoningEfforts`、
- * `defaultMaxTokens`），客户端不按模型名推断任何一项。与 OpenDesign 卡同一写法：
- * 数据一行，散文进折叠区。
+/** 一行模型的能力摘要：`1M · text+image · 档位 low/high/max · 输出 131k`。
+ * 全部取自契约字段（窗口、`supportsImages`、`reasoningEfforts`、 `defaultMaxTokens`），客户端不按模型名推断任何一项。与
+ * OpenDesign 卡同一写法： 数据一行，散文进折叠区。
  */
 export function qoderModelRowHint(model: QoderModelOption, t: typeof zh = zh): string {
   const capacity = formatTokenCount(model.contextWindow)
@@ -527,10 +501,7 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
                 return {
                   id: model.id,
                   name: model.name,
-                  // 逐模型的一行能力：窗口 · 输入模态 · 档位 · 输出预算。曾经不画
-                  // （「模型行下面不需要介绍文字」指的是 host 那段散文式 hint），
-                  // 但一行数据与一段介绍不是同一件事——用户要在勾选时就知道这个
-                  // 模型能收多大的上下文、收不收图、有几档思考。
+                  // A compact capability line gives the context size, input modes, effort levels and output budget before the user selects a model.
                   hint: qoderModelRowHint(model, t),
                   ...(multiplier === undefined ? {} : { meta: multiplier }),
                   enabled: model.enabled,

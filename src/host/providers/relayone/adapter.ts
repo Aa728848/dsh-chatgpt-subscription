@@ -94,12 +94,10 @@ export interface RelayOneAdapterOptions {
   attachments?: AttachmentImageReader
   promptCache?: PromptCacheOverride
   /**
-   * The multi-key pool, when this line has one.
-   *
-   * Absent keeps the pre-pool behaviour exactly: one key from `store`, no
-   * rotation. Present makes every chat request resolve a key through the pool
-   * and rotate on a rejection or a 429.
-   */
+ * Multi-key pool. Without one, requests use the single stored key. With one,
+ * requests always use the user's selected key; a refusal marks it but never
+ * switches accounts silently.
+ */
   accountPool?: RelayOneAccountPool | null
 }
 
@@ -156,10 +154,8 @@ export class RelayOneAdapter extends LlmAdapter {
   }
 
   /**
-   * Whether the line has any key at all.
-   *
-   * Through the pool this asks the pool, so an install that migrated its single
-   * key into the pool is not reported as unconfigured by a `store` that the
+   * Whether the line has any key at all. Through the pool this asks the pool, so an install that
+   * migrated its single key into the pool is not reported as unconfigured by a `store` that the
    * mirror has not written yet.
    */
   private async hasCredential(): Promise<boolean> {
@@ -303,14 +299,10 @@ export class RelayOneAdapter extends LlmAdapter {
     return response
   }
 
-  /**
-   * Resolve the key that serves this request.
-   *
-   * The pool answers with the key the user selected — there is no rotation, so
-   * this is stable across requests until the selection changes. A refusal still
-   * marks the account, so the card can show which key is bad and offer the next
-   * one, but it never retries on a different key behind the user's back.
-   */
+  /** Resolve the key that serves this request. The pool answers with the key the user selected —
+   * there is no rotation, so this is stable across requests until the selection changes. A
+   * refusal still marks the account, so the card can show which key is bad and offer the next
+   * one, but it never retries on a different key behind the user's back. */
   private async resolveKey(): Promise<{ apiKey: string; accountId: string | null }> {
     if (this.pool === null) {
       const credentials = await this.store.read()
@@ -322,12 +314,9 @@ export class RelayOneAdapter extends LlmAdapter {
   }
 
   /**
-   * Record what an upstream refusal means for the key that got it.
-   *
-   * Only a status that names this key is a verdict about this key: 401 and 403
-   * mean it is refused, 429 means its allowance is spent for now. Every other
-   * status is about the request and would fail identically on any key, so it is
-   * left to the harness retry policy.
+   * Record what an upstream refusal means for the key that got it. Every other status is about
+   * the request and would fail identically on any key, so it is left to the harness retry
+   * policy.
    */
   private async noteAccountVerdict(accountId: string | null, error: ClassifiedError): Promise<void> {
     if (this.pool === null || accountId === null) return
@@ -342,7 +331,6 @@ export class RelayOneAdapter extends LlmAdapter {
     }
   }
 
-  /** Run the side request without emitting its chunks into the user-visible turn. */
   private async remoteCompact(
     body: Record<string, unknown>,
     model: string,

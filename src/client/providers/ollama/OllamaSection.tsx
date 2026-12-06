@@ -15,13 +15,10 @@ import { LineProxySection } from '../../common/LineProxySection.tsx'
 
 const API = new OllamaApi()
 
-/**
- * What each thinking level says in this card.
- *
- * 'none' is the only one that needs words, because it is not a weaker rung on
- * the same ladder: it means "send no thinking control", which for the boolean
- * families (deepseek-r1 and friends) is an explicit off, and for gpt-oss means
- * nothing at all. The other three are spelled the way the models spell them.
+/** What each thinking level says in this card. 'none' is the only one that needs words, because it
+ * is not a weaker rung on the same ladder: it means "send no thinking control", which for the
+ * boolean families (deepseek-r1 and friends) is an explicit off, and for gpt-oss means nothing at
+ * all.
  */
 const EFFORT_LABELS: Record<OllamaReasoningEffort, string> = {
   none: 'none（关闭思考）',
@@ -30,12 +27,9 @@ const EFFORT_LABELS: Record<OllamaReasoningEffort, string> = {
   high: 'high（高）',
 }
 
-/**
- * A token count short enough to sit in an account card.
- *
- * Exact below a thousand, then thousands, then millions. A six-figure number with
- * no grouping is unreadable at card width, and these are running totals that only
- * ever grow, so rounding is fine but commas are not optional.
+/** A token count short enough to sit in an account card. A six-figure number with no grouping is
+ * unreadable at card width, and these are running totals that only ever grow, so rounding is fine
+ * but commas are not optional.
  */
 export function formatTokens(value: number): string {
   if (!Number.isFinite(value) || value < 0) return '—'
@@ -49,14 +43,10 @@ interface Props {
   loadModelDirectory?: () => void
 }
 
-/**
- * The Ollama tab.
- *
- * Deliberately thin. The account card, its badges and the rotation picker are
- * the shared {@link AccountPoolSection}, so this line looks
- * like every other provider tab by construction rather than by imitation; only
- * what is genuinely Ollama's - pasting a key, syncing the catalog, and the
- * documented service limits - is written here.
+/** The Ollama tab. The account card, its badges and the rotation picker are the shared {@link
+ * AccountPoolSection}, so this line looks like every other provider tab by construction rather
+ * than by imitation; only what is genuinely Ollama's - pasting a key, syncing the catalog, and
+ * the documented service limits - is written here.
  */
 export function OllamaSection(props: Props): React.ReactElement {
   const [status, setStatus] = useState<OllamaWebStatus | null>(null)
@@ -313,11 +303,9 @@ export function OllamaSection(props: Props): React.ReactElement {
             <strong>{t.defaultReasoningEffort}</strong>
             <p className="dsha-muted">{t.defaultReasoningEffortHint}</p>
           </div>
-          {/* Read through the nullish coalesce on purpose. A host that
-              predates this field answers without it, and an undefined value on
-              a controlled select is one of the ways a settings page goes blank.
-              The empty option is exactly the state the field's null means, so
-              such a host degrades to "not specified" rather than to an error. */}
+          {/* Read through the nullish coalesce on purpose: a host that omits this field must not pass `undefined` to a controlled select, which blanks the settings page.
+           * The empty option already means “not specified”, so the host degrades to that state.
+           */}
           <select
             className="dsha-select"
             aria-label={t.defaultReasoningEffort}

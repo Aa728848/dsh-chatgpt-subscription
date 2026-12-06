@@ -1,13 +1,3 @@
-/**
- * W1：GLM（ZCode 账号）登录与兑换链。
- *
- * 全部 mock fetch，不联网、不要任何真实凭据：fixture 里的 token / secret 都是
- * 明显的占位串（at- / bt- / sk- 前缀），没有一个是真值。
- *
- * 断言重点是计划 §3.1 逐条写下的那套**错误语义**——4xx（除 408/429）与信封
- * code !== 0、未知 status 致命；5xx / 网络错误 / 畸形 200 按 pending 重试。
- * 这套语义是逆向实测量化出来的（证据等级 B），改它之前先读 oauth.ts 的头注释。
- */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -44,7 +34,6 @@ import {
   resetInFlightBizTokenFetches,
 } from '../../../src/host/providers/glm-coding-plan/biz-token-cache.ts'
 
-/** 所有 fetch 都用它构造，彻底断开网络。 */
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
     status,
@@ -61,7 +50,6 @@ function jsonResponse(body: unknown, status = 200): Response {
  */
 const INIT_EXPIRES_AT_SEC = Math.floor(Date.now() / 1000) + 600
 
-/** 一份合法的开流响应，字段名逐字照 CLI_INIT_RESPONSE_FIELDS。 */
 function initBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     [CLI_INIT_RESPONSE_FIELDS.flowId]: 'flow-1',
@@ -72,7 +60,6 @@ function initBody(overrides: Record<string, unknown> = {}): Record<string, unkno
   }
 }
 
-/** 一份合法的就绪响应（国际区：provider 键是 zai）。 */
 function readyBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     status: 'ready',
@@ -88,7 +75,6 @@ interface Routed {
   calls: Array<{ url: string; method: string; headers: Record<string, string>; body: unknown }>
 }
 
-/** 把一组 URL 路由包成 fetch mock，并记录每次调用的形状。 */
 function routedFetch(routes: Array<[RegExp, (init?: RequestInit) => Response]>): Routed {
   const calls: Routed['calls'] = []
   const fetchFn = vi.fn(async (url: string | URL, init?: RequestInit) => {
@@ -112,13 +98,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// ---------------------------------------------------------------------------
-// 开流
-// ---------------------------------------------------------------------------
-
 describe('开流请求形状（计划 §3.1）', () => {
   it('POST zcode.z.ai/api/v1/oauth/cli/init，头是 Bearer <32 字节 hex pollToken>', async () => {
-    // fixture 取一次并复用：期望值必须来自**同一个**响应体，不能再调一次 initBody()，
     // 否则比对的是两次调用、两个可能不同的秒值。
     const body = initBody()
     const { fetchFn, calls } = routedFetch([[/\/api\/v1\/oauth\/cli\/init$/, () => jsonResponse(body)]])
@@ -128,20 +109,14 @@ describe('开流请求形状（计划 §3.1）', () => {
     expect(calls[0]!.method).toBe('POST')
     expect(calls[0]!.headers['authorization']).toMatch(/^Bearer [0-9a-f]{64}$/)
     expect(calls[0]!.headers['content-type']).toBe('application/json')
-    // 逐字（cli-oauth.ts:98）：国际区 zai、国区 bigmodel，只有这一个词不同。
     expect(calls[0]!.body).toEqual({ provider: 'zai' })
     expect(init.flowId).toBe('flow-1')
     expect(init.pollIntervalSec).toBe(2)
-    // 实现是 expiresAtSec * 1000（oauth.ts:216），不取整、不留容差，两边本就该完全相等，
-    // 所以只能 toBe 逐字比。旧的 toBeCloseTo(x, -2) 容差只有 ±50ms，是拿「近似」去比一个
-    // 精确值——CI 上正是它把一次分毫不差的换算判成了失败（差 1000ms，来自 fixture 自身漂移）。
     expect(init.expiresAt).toBe((body[CLI_INIT_RESPONSE_FIELDS.expiresAt] as number) * 1000)
     expect(init.pollToken).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('expires_at 秒 -> 毫秒是精确换算，不是近似', async () => {
-    // 喂一个写死的秒值，把「fixture 恰好没漂移」这个变量彻底排除掉。
-    // 换算强度因此钉死：少了乘 1000、多了一次取整或四舍五入，下两行都会红。
     const expiresAtSec = 1_800_000_000
     const { fetchFn } = routedFetch([
       [/\/cli\/init$/, () => jsonResponse(initBody({ [CLI_INIT_RESPONSE_FIELDS.expiresAt]: expiresAtSec }))],
@@ -149,7 +124,6 @@ describe('开流请求形状（计划 §3.1）', () => {
     const init = await requestCliInit('intl', { fetchFn, env: {} })
 
     expect(init.expiresAt).toBe(expiresAtSec * 1000)
-    // 漏乘 1000（把秒当毫秒用）时这里会红。
     expect(init.expiresAt).not.toBe(expiresAtSec)
   })
 
@@ -170,10 +144,6 @@ describe('开流请求形状（计划 §3.1）', () => {
     await expect(requestCliInit('intl', { fetchFn, env: {} })).rejects.toBeInstanceOf(GlmLoginFatalError)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 开流响应校验
-// ---------------------------------------------------------------------------
 
 describe('开流响应校验（四个字段缺一不可）', () => {
   const cases: Array<[string, Record<string, unknown>]> = [
@@ -206,10 +176,6 @@ describe('开流响应校验（四个字段缺一不可）', () => {
     expect(init.flowId).toBe('flow-1')
   })
 })
-
-// ---------------------------------------------------------------------------
-// 轮询错误语义（计划 §3.1，证据等级 B：照抄，不得自行放宽或收紧）
-// ---------------------------------------------------------------------------
 
 describe('轮询错误语义', () => {
   const flow = { flowId: 'flow-1', pollToken: 'pt-1', region: 'intl' } as const
@@ -315,10 +281,6 @@ describe('轮询错误语义', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 截止时间算法
-// ---------------------------------------------------------------------------
-
 describe('截止时间与轮询间隔', () => {
   it('deadline = min(now + 5min, expires_at * 1000)', () => {
     const now = 1_000_000_000_000
@@ -339,10 +301,6 @@ describe('截止时间与轮询间隔', () => {
     expect(status.error).toContain('超时')
   })
 })
-
-// ---------------------------------------------------------------------------
-// 登录流程状态机
-// ---------------------------------------------------------------------------
 
 describe('登录流程状态机', () => {
   it('begin 下发 pending 状态与授权 URL，并且只打开一次浏览器', async () => {
@@ -423,10 +381,6 @@ describe('登录流程状态机', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 手工粘贴兜底
-// ---------------------------------------------------------------------------
-
 describe('手工粘贴兜底（防火墙 / 远程会话下浏览器回不来）', () => {
   it('裸 code 与整条回调 URL 都能解出 code', () => {
     expect(extractAuthorizationCode('abc123')).toBe('abc123')
@@ -453,7 +407,6 @@ describe('手工粘贴兜底（防火墙 / 远程会话下浏览器回不来）'
     const flow = await beginWebLogin({ fetchFn, env: {}, openBrowser: () => undefined })
     const submitted = submitLoginCode('zcode://oauth/callback?code=pasted&state=s1')
     expect(submitted.status).toBe('pending')
-    // 状态快照里不得出现凭据。
     expect(JSON.stringify(submitted)).not.toContain('pasted')
 
     const status = await pollWebLogin(flow.loginId, { fetchFn, env: {} })
@@ -487,11 +440,6 @@ describe('手工粘贴兜底（防火墙 / 远程会话下浏览器回不来）'
   })
 })
 
-// ---------------------------------------------------------------------------
-// 兑换链（计划 §3.2）
-// ---------------------------------------------------------------------------
-
-/** 业务面 fixture：一条完整的国际区兑换链。`reused` 决定列表里有没有同名 Key。 */
 function exchangeRoutes(overrides: {
   keys?: unknown[]
   quota?: () => Response
@@ -565,7 +513,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
 
     expect(calls[0]!.method).toBe('POST')
     expect(calls[0]!.body).toEqual({ token: 'at-placeholder' })
-    // 业务登录不带 Authorization：access_token 在体里。
     expect(calls[0]!.headers['authorization']).toBeUndefined()
     expect(calls[1]!.headers['authorization']).toBe('Bearer bt-placeholder')
   })
@@ -580,7 +527,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
     expect(probe.headers['authorization']).not.toMatch(/^Bearer /)
   })
 
-  // 三种情形各自的判定。依据全部来自官方文档与本仓库冻结的错误码表，没有实机样本。
   it('情形一：有付费套餐 → 登录成功，额度类型如实标为 plan', async () => {
     const { fetchFn } = routedFetch(exchangeRoutes({
       quota: () => jsonResponse({ code: 0, data: { level: 'pro' } }),
@@ -593,7 +539,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
   })
 
   it('情形二：无付费套餐但凭据有效 → 登录成功，额度类型标为 free-trial（不是拒在登录阶段）', async () => {
-    // 1220 = NO_PERMISSION「当前套餐不包含 Coding Plan API」：配额面已经认出了这把 Key，
     // 拒的是套餐维度。官方文档写明新用户有免费体验额度，所以必须放行。
     const { fetchFn } = routedFetch(exchangeRoutes({
       quota: () => jsonResponse({ code: 1220, msg: 'no permission' }, 403),
@@ -617,8 +562,7 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
   })
 
   it('情形三：凭据无效 → 仍然登录失败（这一条行为不变）', async () => {
-    // 1000 = AUTH_INVALID。凭据本身坏了必须失败：放行等于拿着一把废 Key 进对话，
-    // 用户只会在某次请求里以一个莫名其妙的 401 看到它。
+    // 1000 = AUTH_INVALID。凭据本身坏了必须失败：放行等于拿着一把废 Key 进对话。
     for (const code of [1000, 1001, 1003]) {
       const { fetchFn } = routedFetch(exchangeRoutes({
         quota: () => jsonResponse({ code, msg: 'unauthorized' }, 401),
@@ -646,7 +590,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
     }))
     const key = await exchangeForCodingPlanKey('at-placeholder', 'intl', { fetchFn, env: {} })
 
-    // planLevel 如实保留上游给的那个字符串（那是诊断事实），
     // 但额度类型不能因为「读到了东西」就报成付费套餐。
     expect(key.planLevel).toBe('some-new-tier')
     expect(key.allowance).toBe('unknown')
@@ -677,7 +620,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
     }))
     const key = await exchangeForCodingPlanKey('at-placeholder', 'cn', { fetchFn, env: {} })
 
-    // 逐字（resolver.ts 的 bigmodel 分支）：国区没有 z/login 这一步。
     expect(calls.some((call) => call.url.endsWith('/api/auth/z/login'))).toBe(false)
     expect(calls.map((call) => call.url.replace('https://bigmodel.cn', ''))).toEqual([
       '/api/biz/customer/getCustomerInfo',
@@ -685,7 +627,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
       '/api/biz/v1/organization/org-1/projects/p-1/api_keys/copy/dsh-existing',
       '/api/monitor/usage/quota/limit',
     ])
-    // /api/biz/* 用裸 access_token，不加 Bearer；国际区才是 Bearer <bizToken>。
     const bizCalls = calls.filter((call) => call.url.includes('/api/biz/'))
     expect(bizCalls.length).toBe(3)
     for (const call of bizCalls) {
@@ -694,7 +635,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
     // 验活那一次带的是 Coding Plan Key 本身（裸值，不是 access_token）。
     expect(calls[calls.length - 1]!.headers['authorization']).toBe('dsh-existing.sk-placeholder')
     expect(key.codingPlanKey).toBe('dsh-existing.sk-placeholder')
-    // 国区没有业务 JWT 可缓存。
     expect(key.bizToken).toBeNull()
     expect(key.bizTokenExpiresAt).toBeNull()
   })
@@ -737,10 +677,6 @@ describe('兑换链（计划 §3.2，证据等级 B）', () => {
     ).rejects.not.toThrow(CN_EXCHANGE_UNVERIFIED_NOTICE)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 业务 JWT 缓存（计划 §3.6）
-// ---------------------------------------------------------------------------
 
 describe('业务 JWT 缓存', () => {
   const freshFetch = () => routedFetch([

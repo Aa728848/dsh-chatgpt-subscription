@@ -57,13 +57,6 @@ function emptyLegacyStore(): RelayOneCredentialStore {
   } as unknown as RelayOneCredentialStore
 }
 
-/**
- * A complete Responses-protocol turn.
- *
- * The catalog puts gpt-6-astra on the Responses wire, so a double that answered
- * with Chat Completions frames would exercise the protocol fallback instead of
- * the key selection this file is about.
- */
 function chatResponse(text = 'ok'): Response {
   const NL = String.fromCharCode(10)
   const frames = [

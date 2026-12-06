@@ -1,12 +1,4 @@
-/**
- * The hub's provider registry: one descriptor per subscription line.
- *
- * This is the single place the overview learns what a line is called, what
- * its card looks like, how its enable switch talks to the host, and which
- * section the detail page mounts. Adding a line to the hub means adding one
- * entry here — the overview, the navigation and the card rendering all read
- * this table.
- */
+/** Provider registry: one descriptor per subscription line; the overview, navigation and card rendering all read this table. */
 import type { ReactElement } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ROUTE_PREFIX } from '../../compat.ts'
@@ -71,11 +63,9 @@ import { GROK_PROVIDER_NAME, GROK_ROUTE_PREFIX } from '../../shared/grok-contrac
 import { OPENCODE_ZEN_PROVIDER_NAME, OPENCODE_ZEN_ROUTE_PREFIX } from '../../shared/opencode-zen-contracts.ts'
 import type { HubProviderId } from './brand-icons.tsx'
 
-/** What the detail page hands to a mounted section. */
 export interface HubDetailRenderProps {
   t: (key: any) => string
   onModelChange?: () => void
-  /** The settings.section runtime props (close, etc.) the host slot passes in. */
   runtime: PropsRuntime<'settings.section'>
 }
 
@@ -83,29 +73,16 @@ export type HubProviderCategory = 'subscription' | 'api-key' | 'local'
 
 export interface HubProviderDescriptor {
   id: HubProviderId
-  /**
-   * Neutral literal name, used when the active language pack has no entry for
-   * this card. The rendering path asks the dictionary first (see
-   * {@link hubCardName}); this is the fallback, not the usual output.
-   */
+  /** Fallback literal name when the language pack has no entry; the dictionary is asked first. */
   name: string
-  /** Grouping & badge kind shown in the Magpie-style overview and add sheet. */
   category: HubProviderCategory
-  /**
-   * Commit an enable/disable to the line's own settings endpoint.
-   *
-   * The overview deliberately reuses each line's existing mutation route
-   * rather than adding a second mutator to the aggregated overview route —
-   * the aggregated route stays read-only, and every line keeps exactly one
-   * place that writes its `enabled` flag. Null when the line has no switch.
-   */
+  /** Each line keeps exactly one writer of its `enabled` flag; the aggregated overview route stays read-only. */
   setEnabled: ((enabled: boolean) => Promise<void>) | null
   /** Per-line proxy preference key; null when an external CLI owns networking. */
   proxyLine: LineProxyProviderId | null
   renderDetail(props: HubDetailRenderProps): ReactElement
 }
 
-/** One POST to a line's settings endpoint, answered with that line's refreshed status. */
 async function postLineSettings(prefix: string, body: Record<string, unknown>): Promise<void> {
   const response = await fetch(`${prefix}/settings`, {
     method: 'POST',
@@ -131,19 +108,7 @@ async function setChatGptEnabled(enabled: boolean): Promise<void> {
   if (!response.ok || !envelope.ok) throw new Error(envelope.error?.message ?? 'Request failed')
 }
 
-/** Card order on the overview; also the former tab order. */
-/**
- * Card name for one provider in the language in force.
- *
- * The dictionary owns the name so a language pack can translate it; the
- * descriptor's literal is what a build without that key renders, and comparing
- * the lookup against the key itself is how a miss is recognised (the locale
- * service answers with the key when nothing declares it).
- *
- * @param descriptor - Provider whose card is being rendered.
- * @param t - Bound translator of the hub's namespace.
- * @returns Localized card name.
- */
+/** Dictionary name first; the locale service answers with the key on a miss, which is how the fallback is detected. */
 export function hubCardName(descriptor: HubProviderDescriptor, t: (key: string) => string): string {
   const key = `cardName.${descriptor.id}`
   const text = t(key)

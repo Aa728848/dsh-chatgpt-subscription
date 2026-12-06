@@ -83,13 +83,11 @@ function asNumber(value: unknown): number | undefined {
 }
 
 /**
- * One UUID-shaped value deterministically derived from a seed.
- *
- * Session-scoped conversation headers must keep the same value for the whole
- * conversation while looking like the v4 UUIDs the official client sends, so
- * the seed is hashed and the version/variant nibbles are stamped in rather than
- * taken from the digest. Nothing here is a credential or a secret: it is a
- * locally derived identifier that happens to travel on the wire.
+ * One UUID-shaped value deterministically derived from a seed. Session-scoped conversation headers
+ * must keep the same value for the whole conversation while looking like the v4 UUIDs the official
+ * client sends, so the seed is hashed and the version/variant nibbles are stamped in rather than taken
+ * from the digest. Nothing here is a credential or a secret: it is a locally derived identifier that
+ * happens to travel on the wire.
  */
 function uuidFromSeed(seed: string): string {
   const hex = createHash('sha256').update(seed).digest('hex')
@@ -98,13 +96,10 @@ function uuidFromSeed(seed: string): string {
 }
 
 /**
- * Which chat surface a call is, for the headers only that surface needs.
- *
- * Passing this opts the request into the conversation header group. It is
- * deliberately a separate argument rather than a consequence of `sessionId`
- * being present: the group belongs to the chat endpoint's channel check, and
- * the config, billing, refresh and check-in surfaces keep the exact header set
- * they already worked with.
+ * Which chat surface a call is, for the headers only that surface needs. Passing this opts the request into the
+ * conversation header group. It is deliberately a separate argument rather than a consequence of `sessionId` being
+ * present: the group belongs to the chat endpoint's channel check, and the config, billing, refresh and check-in surfaces
+ * keep the exact header set they already worked with.
  */
 export interface WorkBuddyChannelOptions {
   /**
@@ -152,16 +147,10 @@ export interface WorkBuddyChannelOptions {
 }
 
 /**
- * Conversation header group the international gateway demands.
- *
- * The gateway answers 400 `code 11128` to a chat request that omits these,
- * whatever its message shape, so they stand between the route and a working
- * conversation. `X-Conversation-ID`, `X-Conversation-Request-ID` and
- * `acp-connection-id` are session-scoped — the official client reuses one value
- * across a conversation — while the message and request ids are fresh per
- * request. An absent session id degrades to a random value for the scoped
- * three: measured to pass the check, but it loses the conversation identity the
- * gateway may tighten around later.
+ * Conversation header group the international gateway demands. The gateway answers 400 `code 11128` to
+ * a chat request that omits these, whatever its message shape, so they stand between the route and a
+ * working conversation. An absent session id degrades to a random value for the scoped three: measured
+ * to pass the check, but it loses the conversation identity the gateway may tighten around later.
  */
 function conversationHeaders(channel: WorkBuddyChannelOptions): Record<string, string> {
   const sessionId = channel.sessionId === undefined || channel.sessionId === '' ? undefined : channel.sessionId
@@ -191,13 +180,11 @@ function conversationHeaders(channel: WorkBuddyChannelOptions): Record<string, s
 }
 
 /**
- * Protocol headers the Anthropic Messages surface requires.
- *
- * `anthropic-version` is mandatory — the surface answers 400 without it rather
- * than defaulting — and the version is the one the reference implementation
- * sends. No `x-api-key` here on purpose: this route authenticates with the
- * account's bearer token, and a static key would be a second, unmanaged
- * credential (see the "no static API key" rule this line is held to).
+ * Protocol headers the Anthropic Messages surface requires. `anthropic-version` is mandatory — the
+ * surface answers 400 without it rather than defaulting — and the version is the one the reference
+ * implementation sends. No `x-api-key` here on purpose: this route authenticates with the account's
+ * bearer token, and a static key would be a second, unmanaged credential (see the "no static API key"
+ * rule this line is held to).
  */
 function messagesHeaders(): Record<string, string> {
   // The version lives with the Messages mapper, which is the module that owns
@@ -206,15 +193,11 @@ function messagesHeaders(): Record<string, string> {
 }
 
 /**
- * Attribution and identity headers for one backend request.
- *
- * The gateway gates on this header set: the international deployment answers
- * 401 without the CLI user agent and matching `Origin`/`Referer`, and both
- * deployments read the account identity headers rather than deriving it from
- * the bearer token alone.
- *
- * `channel` marks a request to the chat endpoint, which is the only surface
- * whose channel check wants the {@link conversationHeaders} group.
+ * Attribution and identity headers for one backend request. The gateway gates on this header set: the
+ * international deployment answers 401 without the CLI user agent and matching `Origin`/`Referer`, and
+ * both deployments read the account identity headers rather than deriving it from the bearer token
+ * alone. `channel` marks a request to the chat endpoint, which is the only surface whose channel check
+ * wants the {@link conversationHeaders} group.
  */
 export function workBuddyHeaders(
   credentials: Pick<WorkBuddyCredentials, 'accessToken' | 'domain' | 'uid' | 'enterpriseId' | 'backend'>,
@@ -254,18 +237,11 @@ export function workBuddyHeaders(
 }
 
 /**
- * Content coding a chat request's body is sent with.
- *
- * Measured: the official CLI's `GzipRequestProcessor` compresses each POST's
- * body and sets `Content-Encoding: gzip`, and both builds turn that feature on.
- * The saving is not marginal — a long agent conversation re-sends its whole
- * history on every step, which plain-JSON uploads made bytes-on-the-wire the
- * dominant cost of using this route.
- *
- * Only a chat completion is compressed: the same fetch also serves surfaces
- * whose parser reads plain JSON (the images API answers 400 `code 11101`
- * "invalid character '\\x1f'" to a gzipped body), so the caller opts in by
- * calling this rather than every request getting it.
+ * Content coding a chat request's body is sent with. Measured: the official CLI's
+ * `GzipRequestProcessor` compresses each POST's body and sets `Content-Encoding: gzip`, and both
+ * builds turn that feature on. The saving is not marginal — a long agent conversation re-sends its
+ * whole history on every step, which plain-JSON uploads made bytes-on-the-wire the dominant cost of
+ * using this route.
  */
 export const GZIP_CONTENT_ENCODING = 'gzip'
 
@@ -365,24 +341,13 @@ export function accountFromCredentials(credentials: WorkBuddyCredentials): WorkB
   }
 }
 
-// ---------------------------------------------------------------------------
-// Account identity
-// ---------------------------------------------------------------------------
 
 /**
- * Read the signed-in account for a credential.
- *
- * The browser-authorization token response states the access token and the
- * refresh token but **not** which account they belong to, so a login that
- * relied on it alone could only key the account by the display name it also
- * did not have — which is where the duplicate row and the `账号 1` label came
- * from. The official client reads the account from this same endpoint right
- * after polling the token; measured live, it returns the uid, the nickname,
- * the UIN and the enterprise id for a valid bearer.
- *
- * A failure is not fatal to the sign-in: the token is usable, so the caller
- * keeps the credential it has and lets the token's own claims fill in what
- * they can.
+ * Read the signed-in account for a credential. The browser-authorization token response states the access token and the refresh token but **not** which
+ * account they belong to, so a login that relied on it alone could only key the account by the display name it also did not have — which is where the
+ * duplicate row and the `账号 1` label came from. The official client reads the account from this same endpoint right after polling the token; measured
+ * live, it returns the uid, the nickname, the UIN and the enterprise id for a valid bearer. A failure is not fatal to the sign-in: the token is usable,
+ * so the caller keeps the credential it has and lets the token's own claims fill in what they can.
  */
 export async function fetchAccountIdentity(
   credentials: WorkBuddyCredentials,
@@ -414,25 +379,13 @@ export async function fetchAccountIdentity(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Live model catalog
-// ---------------------------------------------------------------------------
 
 /**
- * Parse one `/v3/config` payload's model list.
- *
- * Each entry carries the facts this route needs directly, so nothing is
- * inferred from the model's name. Image-generation tools (`tags` naming
- * `text-to-image`/`image-to-image`) are skipped: they are not chat models and
- * carry no context window.
- *
- * `credits` is read here rather than left to the shipped table because a
- * reachable gateway **replaces** that table entirely: a multiplier transcribed
- * offline would be the only one a signed-in user ever saw, and it would stay
- * wrong the moment the subscription repriced a model. A string this route cannot
- * turn into a number (`''`, which `default-model` publishes, or a value a
- * future gateway invents) leaves the field off the entry altogether instead of
- * writing a plausible-looking `0` — see `parseWorkBuddyCreditMultiplier`.
+ * Parse one `/v3/config` payload's model list. Each entry carries the facts this route needs directly,
+ * so nothing is inferred from the model's name. `credits` is read here rather than left to the shipped
+ * table because a reachable gateway **replaces** that table entirely: a multiplier transcribed offline
+ * would be the only one a signed-in user ever saw, and it would stay wrong the moment the subscription
+ * repriced a model.
  */
 export function parseConfigModels(payload: unknown, region: WorkBuddyCredentials['region']): WorkBuddyModelEntry[] {
   const root = asRecord(payload) ?? {}
@@ -451,15 +404,9 @@ export function parseConfigModels(payload: unknown, region: WorkBuddyCredentials
     if (maxContextWindow === undefined) continue
 
     const reasoning = asRecord(record.reasoning) ?? {}
-    // The gateway publishes the reasoning ladder in two shapes:
-    //   { supportedEfforts: [...], defaultEffort: 'x' }  -> an explicit ladder
-    //   { effort: 'x' }                                  -> a DEFAULT only
-    // The second shape is neither a one-entry ladder nor a licence to offer
-    // every level this route can name. Measured against the live gateway on
-    // `deepseek-v4.1-flash`, which reports exactly `effort: 'high'`, such a
-    // model accepts `low`/`high`/`max` and routes anything else into the
-    // nearest of them; advertising the wider set put levels in DSH's picker
-    // that the model does not have.
+    // The gateway publishes the reasoning ladder in two shapes: { supportedEfforts: [...], defaultEffort.
+    // 'x' } -> an explicit ladder { effort: 'x' } -> a DEFAULT only The second shape is neither a
+    // one-entry ladder nor a licence to offer every level this route can name.
     const declared = Array.isArray(reasoning.supportedEfforts)
       ? reasoning.supportedEfforts.filter((effort): effort is string => typeof effort === 'string')
       : []
@@ -569,14 +516,10 @@ export async function fetchConfigCatalog(
   return withUnpublishedModels(parsed, credentials.region)
 }
 
-/** Cached catalog with a TTL; a failed refresh keeps the previous snapshot.
- *
- * On the first cache miss of a process the persisted snapshot is rehydrated
- * first, so a restart serves the previous listing without waiting on the
- * network. An expired snapshot still answers immediately (stale) while a
- * refresh runs in the background — the catalog is not fast-moving data, and
- * waiting on an unreachable gateway turned a restart into the full discovery
- * timeout on every model resolution.
+/**
+ * Cached catalog with a TTL; a failed refresh keeps the previous snapshot. On the first cache miss of
+ * a process the persisted snapshot is rehydrated first, so a restart serves the previous listing
+ * without waiting on the network.
  */
 export async function loadConfigCatalog(
   credentials: WorkBuddyCredentials,
@@ -621,9 +564,8 @@ export async function loadConfigCatalog(
         return models.length > 0 ? models : undefined
       },
       (fetchedAt, models) => {
-        // A snapshot written before these models were known carries none of
-        // them; merging on read closes that window instead of leaving the
-        // picker short until the background refresh lands.
+        // A legacy snapshot that lacks these models carries none of them; merging on read closes
+        // that window instead of leaving the picker short until the background refresh lands.
         cachedCatalog = {
           region: credentials.region,
           models: withUnpublishedModels(models, credentials.region),
@@ -674,9 +616,6 @@ function refreshConfigCatalog(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Billing / allowance
-// ---------------------------------------------------------------------------
 
 function formatAmount(value: number | undefined): string | null {
   if (value === undefined || !Number.isFinite(value)) return null
@@ -804,24 +743,23 @@ export function billingMeters(billing: ParsedBilling): WorkBuddyMeter[] {
 }
 
 /**
- * One newest snapshot PER ACCOUNT, keyed by the snapshot's own `account.id` —
- * the same public key the pool addresses an account with.
- *
- * Quota follows the account: rotation decides which account spends the next
- * request, so a single slot only ever described whichever account was read
- * last. The pool's card draws every account its own reading, so each account
- * keeps its own entry; past the cap the oldest read is evicted.
- *
- * This map is a memory read only. Nothing here fetches — the settings card
- * builds its account list from it, and that must never cost one upstream
- * request per pooled account.
+ * One newest snapshot PER ACCOUNT, keyed by the snapshot's own `account.id` — the same public key the
+ * pool addresses an account with. Quota follows the account: rotation decides which account spends the
+ * next request, so a single slot only ever described whichever account was read last. This map is a
+ * memory read only.
  */
 const cachedQuotaEntries = new Map<string, WorkBuddyAccountQuota>()
 
 /** How many accounts' snapshots are remembered; mirrors the Codex usage service. */
 const QUOTA_CACHE_LIMIT = 20
 
-/** The entry read most recently, whichever account it belongs to. */
+/**
+ * Read the signed-in account for a credential. The browser-authorization token response states the access token and the refresh token but **not** which
+ * account they belong to, so a login that relied on it alone could only key the account by the display name it also did not have — which is where the
+ * duplicate row and the `账号 1` label came from. The official client reads the account from this same endpoint right after polling the token; measured
+ * live, it returns the uid, the nickname, the UIN and the enterprise id for a valid bearer. A failure is not fatal to the sign-in: the token is usable,
+ * so the caller keeps the credential it has and lets the token's own claims fill in what they can.
+ */
 function newestCachedQuota(): WorkBuddyAccountQuota | undefined {
   let newest: WorkBuddyAccountQuota | undefined
   for (const snapshot of cachedQuotaEntries.values()) {

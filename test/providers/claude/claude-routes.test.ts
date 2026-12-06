@@ -1,37 +1,6 @@
 /**
- * Tests for the '/claude/api' settings surface.
- *
- * WHAT THIS FILE PROVES, and why each one is here rather than assumed:
- *
- * 1. NOTHING GATES THE ROUTES. Every mutating route works with no prior state at
- *    all — no acknowledgement, no stored preference, an untouched settings file
- *    — and the assertion is the POSITIVE one (a sign-in actually starts, the
- *    settings actually persist), because "no 403" alone would also be true of a
- *    route that was simply broken. See 'no route is gated' below.
- * 2. THE STATUS ROUTE SPENDS THE CREDENTIAL. It polls the account's usage with
- *    nothing acknowledged, which is the read a gate used to suppress.
- * 3. 'adopt' IS THE ONLY ROUTE THAT READS the local Claude Code credential file.
- *    A spy on 'node:fs/promises'.readFile matches on the path, and the fixture is
- *    a real file on disk, so the status route's stat-not-read property is
- *    observable rather than asserted in prose.
- * 4. A CROSS-ORIGIN POST IS REJECTED — on every mutating route, with the
- *    'Cross-origin request rejected.' body the sibling lines use.
- * 5. The envelope matches the sibling lines: '{ok,value}' / '{ok,error}', 405 for
- *    a wrong method, 404 for an unknown path, and a failure reported as
- *    'quotaError' rather than as a failed request.
- * 6. THE CARD NEVER SPENDS A DEAD TOKEN. Every card path (status, quota, the
- *    connection probe, the catalog refresh) renews through the pool's seam
- *    before it calls upstream, so a managed account idle for longer than one
- *    access-token lifetime is refreshed instead of being reported as a sign-in
- *    the user has to repeat. A borrowed Claude Code snapshot is still never
- *    refreshed, and two concurrent callers share one exchange.
- *
- * WHAT THIS FILE DOES NOT PROVE. Nothing here reaches Anthropic, Claude Code, or
- * a browser: the fetch seam is a double, the sign-in flow is started with
- * injected 'openBrowser' and no loopback probing, and the adopted credential is a
- * fixture this test wrote. A real sign-in is exercised by
- * 'test/claude-oauth.test.ts' against its own fixtures; this file is about the
- * HTTP surface.
+ * `/claude/api` is ungated and origin-checked; every card path renews a managed credential before calling upstream.
+ * Only adoption reads Claude Code's file, and a borrowed snapshot is never refreshed.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -65,20 +34,13 @@ const fsModule = await import('node:fs/promises')
 const readFileSpy = vi.mocked(fsModule.readFile)
 
 /**
- * Mirrors the platform backends: JSON in memory, parse hook on read.
- *
- * {@link snapshot} is exposed so a test can assert that stored bytes SURVIVED an
- * operation. Reading the file back is not available here — the real platform
- * backends are DPAPI/Keychain/Secret Service and this double replaces them — so
- * the honest equivalent is to read the ciphertext-side of the seam, which is
- * exactly what 'clear()' would have destroyed.
+ * In-memory backend exposing stored bytes so tests can prove an operation did not clear them.
  */
 class MemoryBackend {
   private data: unknown = null
   async load() { return this.data === null ? null : JSON.parse(JSON.stringify(this.data)) }
   async save(data: unknown) { this.data = JSON.parse(JSON.stringify(data)) }
   async clear() { this.data = null }
-  /** The stored document, serialized. Null when nothing is stored. */
   snapshot(): string | null { return this.data === null ? null : JSON.stringify(this.data) }
 }
 
@@ -88,7 +50,6 @@ function tmpFile(name: string): string {
   return path.join(os.tmpdir(), name + '-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.json')
 }
 
-/** A credential that would pass the store's strict subscription check. */
 function credential(overrides: Partial<ClaudeCredentials> = {}): ClaudeCredentials {
   return {
     accessToken: 'access-token-value',
@@ -101,18 +62,7 @@ function credential(overrides: Partial<ClaudeCredentials> = {}): ClaudeCredentia
   }
 }
 
-/**
- * The live listing.
- *
- * It names every id the tests assert on, because 'client.ts' deliberately
- * NARROWS the catalog to whatever the server lists — an id the account did not
- * report is not offered. A fixture that named only one model would make the
- * capability assertions below fail for a reason that has nothing to do with
- * capabilities.
- *
- * The windows here are deliberately different from the shipped table's, so the
- * "listing wins on the window and on nothing else" rule is observable.
- */
+/** Every id the tests assert on; client.ts narrows the catalog to the server's listing. */
 const CATALOG = {
   data: [
     { id: 'claude-opus-4-6', context_window: 1_000_000 },
@@ -138,18 +88,7 @@ function fakeExchange(): { response: ServerResponse; captured: Captured } {
 }
 
 /**
- * A request whose body is REPLAYED to whatever attaches a listener.
- *
- * The replay is not a convenience — a naive 'emit on the next microtask' harness
- * deadlocks against this route surface, and the reason is worth recording so it
- * is not "fixed" back: several handlers await the settings store or the account
- * pool BEFORE calling readRequestJson, so their body listeners are attached after
- * any microtask scheduled at request-construction time has already fired. The
- * emission would then reach nobody, 'end' would never fire, and readRequestJson's
- * promise would never settle — a hang, not a failure.
- *
- * Replaying from a buffer makes attachment order irrelevant: a listener that
- * arrives late still receives every chunk and the terminal 'end'.
+ * Replays the request body so late-attaching handlers still receive it; a microtask emit would hang `readRequestJson`.
  */
 function fakeRequest(input: {
   url: string
@@ -265,10 +204,6 @@ describe('Claude settings routes', () => {
     await fs.rm(configDir, { recursive: true, force: true }).catch(() => undefined)
   })
 
-  // -------------------------------------------------------------------------
-  // 1. Nothing is gated
-  // -------------------------------------------------------------------------
-
   describe('no route is gated', () => {
     /**
      * The settings document, as the store holds it on a machine where nobody has
@@ -318,10 +253,7 @@ describe('Claude settings routes', () => {
     })
 
     it('answers EVERY credential-spending route without an acknowledgement', async () => {
-      // Previously each of these returned 403 before doing any work. The
-      // assertion is that they now reach their handler and answer on their own
-      // merits — the route's own "not signed in" refusal, or a plain status
-      // refresh — and never the gate's 403.
+      // Every credential-spending route reaches its handler and answers on its own merits, never a gate's 403.
       await setup()
       const quota = await call('/quota', 'POST', {})
       expect(quota.status).toBe(400)
@@ -341,10 +273,8 @@ describe('Claude settings routes', () => {
     })
 
     it('un-gates a real settings POST end to end, with no acknowledgement on file', async () => {
-      // THE PIN. This route used to be behind the gate; the patch has to reach
-      // the store and be reported back, not merely avoid a 403. 'setup()' writes
-      // no settings of its own, so the document asserted below is written
-      // entirely by this request.
+      // The settings POST must persist and report the document, not merely avoid a 403; `setup()` writes nothing,
+      // so this request owns the document asserted below.
       await setup()
       const result = await call('/settings', 'POST', {
         enabledModelIds: ['claude-opus-4-6'],
@@ -366,7 +296,6 @@ describe('Claude settings routes', () => {
       expect(stored.maxTokensOverrides).toEqual({ 'claude-opus-4-6': 32_000 })
       expect((await call('/settings', 'POST', { maxTokensOverrides: { 'claude-opus-4-6': null } })).status).toBe(200)
       expect((await modelSettings.read()).maxTokensOverrides).toEqual({})
-      // And the settings document states no acceptance field of any kind.
       const raw = JSON.parse(await fs.readFile(modelSettings.path(), 'utf8')) as Record<string, unknown>
       expect(Object.keys(raw).sort()).toEqual([
         'autoCompactAfterTasks', 'autoCompactSubagents', 'cacheKeepalive', 'cacheTtl', 'contextWindowOverrides', 'defaultReasoningEffort', 'deviceId', 'enabled', 'enabledModelIds', 'fastMode', 'maxTokensOverrides', 'selectedAccountId', 'subagentCacheTtl',
@@ -384,10 +313,6 @@ describe('Claude settings routes', () => {
       }
     })
   })
-
-  // -------------------------------------------------------------------------
-  // 3. The envelope, the origin check, and the methods
-  // -------------------------------------------------------------------------
 
   describe('the envelope and the origin check', () => {
     it('rejects a cross-origin POST with the shared message and 403', async () => {
@@ -420,7 +345,6 @@ describe('Claude settings routes', () => {
       const post = await call('/settings', 'POST', { enabled: false }, 'http://evil.example')
       expect(post.status).toBe(403)
       expect(post.body.error).toBe('Cross-origin request rejected.')
-      // The refused patch was not applied.
       expect((await modelSettings.read()).enabled).toBe(true)
     })
 
@@ -470,18 +394,10 @@ describe('Claude settings routes', () => {
     })
   })
 
-  // -------------------------------------------------------------------------
-  // 4. Settings, models and adoption
-  // -------------------------------------------------------------------------
-
   describe('settings and models', () => {
     it('keeps the shared reasoning ladder identical to the catalog\'s, both directions', () => {
-      // The shared constant lives in a module the CLIENT project compiles and
-      // that module cannot read 'src/host/**', so the equivalence cannot be a
-      // type-level derivation. 'routes.ts' asserts it at import time against the
-      // real table and exposes the difference, which is what this checks — an
-      // asymmetric assertion would pass while the card silently omitted a level
-      // the wire accepts, or offered one it rejects.
+      // The client-compiled module cannot import `src/host/**`, so routes.ts asserts the shared ladder at import time;
+      // an asymmetric check could hide a missing or extra level.
       expect(claudeReasoningEffortDrift()).toEqual({ missing: [], extra: [] })
       expect([...CLAUDE_REASONING_EFFORTS]).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     })
@@ -546,11 +462,9 @@ describe('Claude settings routes', () => {
       expect(opus46!.thinkingMode).toBe('adaptive')
       expect(opus46!.supportsImage).toBe(true)
       expect(opus46!.reasoningEfforts).toEqual(['low', 'medium', 'high', 'max'])
-      // Opus 5 accepts disabled at high or below, independently of its full ladder.
       const opus5 = value.models.find((model) => model.id === 'claude-opus-5')
       expect(opus5!.reasoningEfforts.length).toBeGreaterThan(0)
       expect(opus5!.canDisableThinking).toBe(true)
-      // And the temperature capability, which three catalog rows deny.
       const opus47 = value.models.find((model) => model.id === 'claude-opus-4-7')
       expect(opus47!.supportsTemperature).toBe(false)
       expect(opus46!.supportsTemperature).toBe(true)
@@ -598,7 +512,6 @@ describe('Claude settings routes', () => {
       const result = await call('/adopt/disable', 'POST', {})
       expect(result.status).toBe(200)
       expect(await pool.listAccounts()).toEqual([])
-      // The snapshot is forgotten; the file it came from is not.
       expect(await fs.readFile(claudeCodeFile, 'utf8')).toBe(before)
       expect(await fs.readdir(configDir)).toEqual(['.credentials.json'])
     })
@@ -624,10 +537,6 @@ describe('Claude settings routes', () => {
       expect(await pool.listAccounts()).toEqual([])
     })
   })
-
-  // -------------------------------------------------------------------------
-  // 5. Per-account re-login
-  // -------------------------------------------------------------------------
 
   describe('per-account re-login', () => {
     it('repairs the POOL ROW routing serves, not only the credential document', async () => {
@@ -681,38 +590,20 @@ describe('Claude settings routes', () => {
     })
   })
 
-  // -------------------------------------------------------------------------
-  // 5b. A dead access token is renewed, not reported as "sign in again"
-  // -------------------------------------------------------------------------
-
-  /**
-   * The bug these tests pin: the card paths read the credential the POOL STORED
-   * and spent it unchanged. An access token lives for hours, not days, so a
-   * managed account left idle overnight presented a dead bearer to the usage
-   * endpoint and to the probe, was answered 401, and the card rendered that as a
-   * sign-in the user had to repeat — while the refresh token was still good and
-   * the model request path renewed by itself.
-   */
+  /** Card routes renew an expired managed credential before reading usage or probing. */
   describe('credential renewal on the card paths', () => {
     /** What the injected refresh seam hands back; greppable in the outbound log. */
     const RENEWED_ACCESS_TOKEN = 'renewed-access-token'
 
     interface RenewalHarness {
       pool: ClaudeAccountPool
-      /** The double standing in for the upstream token endpoint. */
       refresh: ReturnType<typeof vi.fn>
       /** Every outbound request the surface made, with the bearer it presented. */
       outbound: Array<{ url: string; authorization: string | null }>
       call: (endpoint: string, method?: string) => Promise<Captured>
     }
 
-    /**
-     * A registration whose pool has an INJECTED refresh seam.
-     *
-     * Nothing here can reach Anthropic: 'refresh' is a double, and the fetch
-     * double records the bearer it was handed, which is what makes "the renewed
-     * token was actually spent" observable rather than asserted in prose.
-     */
+    /** The injected refresh seam records its result, making the renewed token's use observable. */
     async function renewalHarness(options: {
       /** Held open by a test that wants to observe a refresh in flight. */
       gate?: Promise<void>
@@ -809,7 +700,6 @@ describe('Claude settings routes', () => {
       expect(value.accounts).toHaveLength(1)
       expect(value.accounts![0]!.expiresAt).toBe(rows[0]!.expiresAt)
       expect(value.accounts![0]!.authStatus).toBeUndefined()
-      // The meter read spent the RENEWED token, and it succeeded.
       expect(harness.outbound.some((request) => request.url.includes('/api/oauth/usage')
         && request.authorization === 'Bearer ' + RENEWED_ACCESS_TOKEN)).toBe(true)
       expect(value.quota).not.toBeNull()
@@ -863,7 +753,6 @@ describe('Claude settings routes', () => {
       expect(rows).toHaveLength(1)
       expect(rows[0]!.adopted).toBe(true)
       expect((await harness.pool.read()).accounts[0]!.credentials.accessToken).toBe('adopted-access-token')
-      // The card still renders, and the row still explains itself.
       const value = result.body.value as unknown as ClaudeWebStatus
       expect(value.accounts![0]!.authStatus).toBe('expired')
       expect(value.hasCredentials).toBe(true)
@@ -909,9 +798,5 @@ describe('Claude settings routes', () => {
       for (const result of results) expect(result.status).toBe(200)
     })
   })
-
-  // -------------------------------------------------------------------------
-  // 6. Pure helpers
-  // -------------------------------------------------------------------------
 
 })

@@ -9,13 +9,9 @@ import { clearCachedCatalog } from '../../src/host/providers/command-code/client
 import { PROVIDER_URL } from '../support/command-code-fixtures.ts'
 
 /**
- * End-to-end cover for the tool-result image path: the bytes that actually
- * leave the process are read back off the stubbed transport, so attachment
- * resolution, the mapper, and JSON serialization are all proven together
- * rather than one layer at a time.
- *
- * Before the fix this body carried only "[image: screenshot.png]": the
- * screenshot never left the machine.
+ * End-to-end cover for tool-result images: the body leaving the process is read
+ * back from a stub transport, proving resolution, mapping and serialization
+ * together.
  */
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -96,7 +92,7 @@ async function captureBody(
       model,
       maxTokens: 2048,
       messages: MESSAGES,
-    } as unknown as GenerateOptions)) { /* drain */ }
+    } as unknown as GenerateOptions)) {  }
   } finally {
     globalThis.fetch = originalFetch
   }
@@ -183,7 +179,7 @@ describe('Command Code tool-result image wire format', () => {
           source: { kind: 'tool', callId: 'call_1' },
           content: [{ type: 'tool-result', toolCallId: 'call_1', content: [{ type: 'text', text: 'exit code 0' }] }],
         }],
-      } as unknown as GenerateOptions)) { /* drain */ }
+      } as unknown as GenerateOptions)) {  }
     } finally {
       globalThis.fetch = originalFetch
     }
@@ -206,7 +202,7 @@ describe('Command Code tool-result image wire format', () => {
         provider: 'command-code',
         model: 'deepseek/deepseek-v4.1-flash',
         messages: MESSAGES,
-      } as unknown as GenerateOptions)) { /* drain */ }
+      } as unknown as GenerateOptions)) {  }
     } finally {
       globalThis.fetch = originalFetch
     }

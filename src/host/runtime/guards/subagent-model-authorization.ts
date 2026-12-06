@@ -1,242 +1,104 @@
-/**
- * Host-side authorization for the models a subagent may run.
- *
- * The `subagent-model-selection` preference is sampled into each Session as a
- * durable route allowlist, but the built-in delegation tool only rejects an
- * explicit route outside that list: a call that omits `provider` or `model`
- * silently falls back to the configured child defaults or to the parent's own
- * route, so a DeepSeek parent could spawn DeepSeek children even though the
- * allowlist authorizes only other models.
- *
- * This guard closes that gap from the plugin plane. Whenever the calling
- * Session (or the nearest ancestor that recorded one) carries an allowlist,
- * every delegation must name an authorized `provider` and `model`; a call that
- * names neither, names only half of the pair, or names a route outside the list
- * is denied before the child starts, with the authorized routes in the reason so
- * the model can call `list_subagent_models` and retry with one of them.
- * @module dsh-chatgpt-subscription/subagent-model-authorization
- */
+// Built-in delegation only rejects an explicit bad route; this guard also enforces omitted and half routes against the Session's durable allowlist, before the child starts.
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { hasRegister } from '../../common/settings-compat.ts'
 
-/** DSH settings namespace owned by the Subagent settings card. */
 export const SUBAGENT_MODEL_SELECTION_NAMESPACE = 'subagent-model-selection'
 
-/** Durable Session event carrying one Session's authorized child routes. */
 export const SUBAGENT_POLICY_EVENT = 'subagent/model-selection-policy'
 
 const NO_COMPATIBLE_ROUTES_REASON = 'subagent model selection: none of the configured child routes match this Session’s recorded policy. '
   + 'Save the desired models in Subagents settings and start a new Session to use them.'
 
-/** Delegation tools whose child routes this guard authorizes. */
 export const DEFAULT_DELEGATION_TOOLS: readonly string[] = ['subagent']
 
-/**
- * Delegation tools that start their child on the caller's own route by design.
- * `subagent_fork` is the shipped one: it omits `modelSelectionSettings`, so it
- * exposes no route parameters and seeds the child from the parent's own
- * conversation — a child on any other route would discard the inherited prefix
- * and its cache. Inherit mode is what keeps that design honest: the fork still
- * cannot choose, but an allowlist-carrying Session now refuses to let it run on
- * a route the user did not authorize.
- *
- * `spawn_teammate` is the second, for the same reason at one remove. The Agent
- * Teams runtime registers it in the calling agent's own scope, and it creates
- * every child through `ctx.subagents.startContinuable` with no `agentOptions`
- * at all: a teammate inherits the Lead's route and the tool exposes no route
- * parameters. Policing it as an explicit tool would deny every creation with a
- * reason the model cannot act on, so it sits here beside the fork.
- */
+// Inherit-mode tools cannot choose a route; they still face the allowlist because cannot choose is not authorized.
 export const DEFAULT_SUBAGENT_INHERIT_TOOLS: readonly string[] = ['subagent_fork', 'spawn_teammate']
 
-/**
- * Inherit-mode tools that fork the caller's own conversation context on the
- * caller's own route (as opposed to multi-agent team spawning such as
- * `spawn_teammate`). These are governed by the same-route fork switch alone:
- * disabled denies them outright, enabled lets them keep the main route.
- */
+// Parent-fork tools reuse the caller's conversation on the caller's route; the same-route switch alone governs them.
 export const DEFAULT_PARENT_FORK_TOOLS: readonly string[] = ['subagent_fork']
 
-/**
- * How one delegation tool resolves the child route this guard authorizes.
- *
- * `explicit` — the tool exposes `provider`/`model`, so the call must name the
- * pair and that pair must be on the allowlist.
- * `inherit` — the tool declares no route parameters and starts the child on the
- * caller's own route (the fork backend, whose whole value is reusing the
- * parent's conversation and its cache). The guard then forbids a route override
- * and checks the effective inherited route against the same allowlist, because
- * "the tool cannot choose" is not the same as "the choice is authorized".
- */
+// explicit: the call must name an allowed pair; inherit: no route parameters, but the effective inherited route still faces the allowlist.
 export type DelegationToolMode = 'explicit' | 'inherit'
 
-/** One delegation tool name paired with the mode the guard enforces on it. */
 export interface DelegationToolPolicy {
   readonly name: string
   readonly mode: DelegationToolMode
 }
 
-/** One exact provider/model route the user authorized for children. */
 export interface AllowedModelRoute {
   readonly provider: string
   readonly model: string
 }
 
-/**
- * Per-main-model routing overrides, as the Settings card stores them.
- *
- * The first configured list observed for a root Session is kept for that
- * Session. Its recorded allowlist stays the outer bound: a per-main-model
- * entry can only narrow the native policy.
- */
 export interface SubagentRoutingOverrides {
-  /** Routes used when the Session's main model matches no `byMainModel` entry. */
   readonly defaultAllowedModels?: readonly AllowedModelRoute[]
-  /** Authorized child routes per main agent model, keyed by `provider/model`. */
   readonly byMainModel?: Readonly<Record<string, readonly AllowedModelRoute[]>>
-  /** Whether `subagent_fork` may inherit the parent route when a main model has no dedicated fork override. */
   readonly defaultAllowParentFork?: boolean
-  /** Per-main-model `subagent_fork` self-inheritance policy, keyed by `provider/model`. */
   readonly allowParentForkByMainModel?: Readonly<Record<string, boolean>>
 }
 
-/** Resolved model-selection preference read from the Host settings document or live service. */
 export interface SubagentModelSelectionPreference {
   readonly enabled: boolean
   readonly allowedModels: readonly AllowedModelRoute[]
-  /**
-   * Optional default child route (DSH 0.2.3-alpha.3+ `subagentModelSelection.defaultRoute()`).
-   * When it falls within the Session's effective allowlist, an explicit delegation tool may omit
-   * `provider`, `model`, and `reasoning_effort` and fall through to this authorized default.
-   */
   readonly defaultModel?: AllowedModelRoute
-  /**
-   * True when this preference came from DSH 0.2.3+'s live `ctx.subagentModelSelection`
-   * service (PR #8604), which no longer writes per-Session `subagent/model-selection-policy`
-   * events and instead governs every Session directly.
-   */
   readonly liveService?: boolean
-  /**
-   * The fallback route list, when the deployment configured one. Absent means
-   * "no per-main-model routing", which leaves `allowedModels` in charge.
-   */
   readonly defaultAllowedModels?: readonly AllowedModelRoute[]
-  /**
-   * Authorized routes per main agent model. A Session whose main route matches
-   * a key here is governed by that entry instead of the fallback list.
-   */
   readonly byMainModel?: Readonly<Record<string, readonly AllowedModelRoute[]>>
-  /** Fallback `subagent_fork` self-inheritance policy when `allowParentForkByMainModel` carries no entry for the main model. */
   readonly defaultAllowParentFork?: boolean
-  /** Per-main-model `subagent_fork` self-inheritance policy, keyed by `provider/model`. */
   readonly allowParentForkByMainModel?: Readonly<Record<string, boolean>>
 }
 
-/** One durable Session record this module reads: its events and its lineage. */
 export interface PolicySession {
   eventAt?(seq: number): { type?: unknown; data?: unknown } | undefined
   readonly header?: {
     readonly origin?: unknown
     readonly parentSession?: unknown
   }
-  /**
-   * The request header in force after the log's last header snapshot — the
-   * route the NEXT request uses. Read only by `inherit` mode, and optional so
-   * a minimal durable record still satisfies this interface.
-   */
   requestHeader?(): { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined
 }
 
-/** Session lookup the guard walks from the calling agent to its ancestors. */
 export interface SessionsResolver {
   get(id: string): PolicySession | undefined
 }
 
-/** Calling agent fields the guard reads. */
 export interface AuthorizationAgent {
   readonly session?: PolicySession
   readonly options?: { readonly provider?: unknown; readonly model?: unknown }
-  /**
-   * Live model selection, when the agent exposes one. A root Session's main
-   * route is read from here before the first request has a header to record it.
-   */
   readonly model?: { current?(): { readonly provider?: unknown; readonly model?: unknown } | undefined }
 }
 
-/** What the delegation tool received from the model. */
 export interface DelegationArguments {
   readonly provider?: unknown
   readonly model?: unknown
 }
 
-/** The route an inherit-mode child would run on, as far as it can be resolved. */
 export interface InheritedRoute {
   readonly provider?: string
   readonly model?: string
   readonly reasoningEffort?: string
 }
 
-/**
- * Answer whether one delegation tool currently exposes `provider`/`model` to
- * the model.
- *
- * The mode a tool is policed in is configuration, but the tool's PARAMETERS are
- * a runtime fact: `@deepseek-ai/dsh-tool-subagent@0.2.1-rc.1` renamed
- * `modelSelectionSettings` to `modelSelection` and split discovery into
- * `modelDiscovery`, so a preset written for an older harness silently mounts
- * the tool with neither. Demanding an explicit pair from a tool that has no
- * such parameter is a denial no call can satisfy, which is why the guard asks
- * instead of assuming.
- *
- * Removing the pair from the enforce path must not remove enforcement: an
- * undeclared-route tool falls back to inherit mode, whose inherited route is
- * checked against the same allowlist.
- * @param agent - Calling agent, whose scope decides which registry view applies.
- * @param toolName - Tool being dispatched.
- * @returns whether the tool declares a route field; undefined when the registry
- *   cannot answer, which keeps the configured mode in charge.
- */
 export type RouteParameterProbe = (
   agent: AuthorizationAgent | undefined,
   toolName: string,
 ) => boolean | undefined
 
-/**
- * Read one deployment event field as a string.
- * @param value - Candidate field value from a durable event.
- * @returns the string value, or undefined for any other type.
- */
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
-/**
- * Read one deployment event field as a plain object.
- * @param value - Candidate field value from a durable event.
- * @returns the record value, or undefined for arrays, null, and primitives.
- */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
 }
 
-/**
- * Read one deployment event field as a boolean.
- * @param value - Candidate field value from a durable event.
- * @returns the boolean value, or undefined for any other type.
- */
 function asBoolean(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined
 }
 
-/**
- * Parse the allowlist out of a durable route-policy event.
- * @param data - `subagent/model-selection-policy` event payload.
- * @returns every well-formed route, or undefined when the payload carries none.
- */
 export function parseAllowedRoutes(data: unknown): AllowedModelRoute[] | undefined {
   const allowed = asRecord(data)?.['allowedModels']
   if (!Array.isArray(allowed)) return undefined
@@ -252,11 +114,6 @@ export function parseAllowedRoutes(data: unknown): AllowedModelRoute[] | undefin
   return routes.length === 0 ? undefined : routes
 }
 
-/**
- * Find one Session's recorded allowlist among its durable events.
- * @param session - Session whose log is scanned.
- * @returns the authorized routes, or undefined for a Session that recorded none.
- */
 export function policyRoutesOf(session: PolicySession | undefined): AllowedModelRoute[] | undefined {
   if (session === undefined || typeof session.eventAt !== 'function') return undefined
   // Policy events precede the first model request, so the scan stays short; the
@@ -276,14 +133,6 @@ export function policyRoutesOf(session: PolicySession | undefined): AllowedModel
   return undefined
 }
 
-/**
- * Resolve the allowlist a delegation from this agent must respect: the agent's
- * own recorded policy, else the nearest ancestor Session that recorded one
- * (the inheritance the delegation tool applies to child Sessions).
- * @param agent - Calling agent.
- * @param sessions - Session registry used for ancestor lookup.
- * @returns the authorized routes, or undefined when no Session recorded any.
- */
 export function authorizedRoutesFor(
   agent: AuthorizationAgent | undefined,
   sessions: SessionsResolver,
@@ -301,13 +150,6 @@ export function authorizedRoutesFor(
   return undefined
 }
 
-/**
- * Read the Host preference that owns the allowlist. Values in the stored
- * document are untrusted JSON, so every field is narrowed before use.
- * @param settings - Live settings service, when composed and when it still
- * exposes the register seam (harness 0.1.7 replaced it with forms).
- * @returns the resolved preference, or undefined without a settings service.
- */
 export function subagentModelSelectionPreference(
   settings: unknown,
 ): SubagentModelSelectionPreference | undefined {
@@ -336,16 +178,6 @@ export function subagentModelSelectionPreference(
   }
 }
 
-/**
- * Read the live allowlist exposed by DSH 0.2.3+'s `ctx.subagentModelSelection`
- * service (PR #8604), which replaced durable `subagent/model-selection-policy`
- * session events with live per-call reads.
- *
- * Accepts either a service object exposing `allowedRoutes()`, a lazy getter
- * returning that service, or a Cordis-like context exposing `get('subagentModelSelection')`.
- * @param source - Live service, lazy getter, or Host context.
- * @returns resolved live preference, or undefined when no 0.2.3+ service is mounted.
- */
 export function liveSubagentModelSelectionPreference(
   source: unknown,
 ): SubagentModelSelectionPreference | undefined {
@@ -357,12 +189,7 @@ export function liveSubagentModelSelectionPreference(
       return undefined
     }
   }
-  // Cordis exposes the host context as a Proxy whose `get` trap throws
-  // "cannot get property \"X\" without inject" for any service -- including this
-  // one -- that the plugin did not declare in `inject`. `?.` guards against
-  // null/undefined but not against a trap that throws, so every property probe
-  // here must be swallowed: a missing optional service means "no live
-  // preference", never a failed tool call. See issue #144 and the 0.5.11 precedent.
+  // Cordis throws when reading an undeclared injected service; every probe swallows it, because a missing optional service means no live preference, never a failed tool call.
   const safeProp = (value: unknown, key: string): unknown => {
     try {
       const record = asRecord(value)
@@ -421,41 +248,12 @@ export function liveSubagentModelSelectionPreference(
   }
 }
 
-/**
- * Main-model route per root Session, locked the first time it is observed.
- *
- * Without this, a mid-session model switch would silently re-point a Session's
- * child allowlist: the guard would start answering with a different main model's
- * routes, so the routes advertised in the prompt change, the prefix cache is
- * invalidated, and a model can be handed a list its own earlier turn contradicted.
- * Locking the FIRST resolved route keeps one Session's delegation policy stable
- * for its whole life, which is the same promise the durable policy event makes.
- *
- * Keyed weakly by the root Session object, so a closed Session's entry goes with
- * it. A Session object that is not an object (a minimal fixture) is simply not
- * locked.
- */
 const lockedRootMainRoutes = new WeakMap<object, AllowedModelRoute>()
 
-/**
- * Configured route filter per root Session. Null keeps the Session policy as-is.
- * Cache the filter independently of the caller's policy so the root and each
- * descendant still have to match their own recorded routes.
- */
 const lockedRootRouteFilters = new WeakMap<object, readonly AllowedModelRoute[] | null>()
 
-/**
- * Authorized `allowParentFork` posture per root Session, locked on first evaluation
- * alongside {@link lockedRootRouteFilters} so one Session is governed by one policy.
- */
 const lockedRootAllowParentFork = new WeakMap<object, boolean>()
 
-/**
- * Narrow one candidate route pair into an exact route.
- * @param provider - Candidate provider id.
- * @param model - Candidate model id.
- * @returns the route, or undefined unless both halves are non-empty strings.
- */
 function routeOf(provider: unknown, model: unknown): AllowedModelRoute | undefined {
   const providerId = asString(provider)
   const modelId = asString(model)
@@ -464,11 +262,6 @@ function routeOf(provider: unknown, model: unknown): AllowedModelRoute | undefin
   return { provider: providerId, model: modelId }
 }
 
-/**
- * Read the route a Session's next request uses, when its header names one.
- * @param session - Session whose request header is read.
- * @returns the exact route, or undefined when the header is absent or silent.
- */
 function headerRouteOf(session: PolicySession | undefined): AllowedModelRoute | undefined {
   let header: { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined
   try {
@@ -480,27 +273,6 @@ function headerRouteOf(session: PolicySession | undefined): AllowedModelRoute | 
   return routeOf(header?.config?.provider, header?.config?.model)
 }
 
-/**
- * Resolve the top-level Session of one agent's lineage, together with the route
- * its main model runs on.
- *
- * The main model is a property of the ROOT Session: a child subagent's own route
- * is the child's, and reading it would authorize children by what a child chose
- * rather than by what the user's main agent is. Walking up through
- * `header.parentSession` finds that root, and the root's route is read from its
- * own header (or, for an agent that IS the root, from the live model accessor and
- * then the delegation hint, which is what an unstarted Session has).
- *
- * Once resolved for a Session that has already sent a request, the route is
- * locked in {@link lockedRootMainRoutes}, so the answer never drifts mid-session.
- * @param agent - Calling agent.
- * @param sessions - Session registry used for ancestor lookup.
- * @param modelSelectionHint - Route fields the caller already resolved.
- * @param lockSnapshot - Lock even a route that has no request header yet; the
- *   prompt-assembly, post-execute and denial paths pass true, so a Session's
- *   first turn fixes its policy for the rest of its life.
- * @returns the root Session (when one exists) and the main route (when known).
- */
 export function resolveRootSessionAndMainRoute(
   agent: AuthorizationAgent | undefined,
   sessions: SessionsResolver,
@@ -558,18 +330,6 @@ export function resolveRootSessionAndMainRoute(
   return { rootSession, mainRoute }
 }
 
-/**
- * Read the route an inherit-mode child would run on: the calling agent's own
- * effective request route. This mirrors the delegation seam's
- * `parentAgentOptionsForDelegation`, where the latest request header owns
- * provider/model after request-time model selection and the creation options
- * remain the fallback before the first request. `AuthorizationAgent.options` is
- * deliberately NOT a fallback while a header exists — after a mid-session model
- * switch the creation options are stale, and trusting them would authorize the
- * route the session no longer uses.
- * @param agent - Calling agent.
- * @returns the inherited route fields, each absent when its source did not supply it.
- */
 export function inheritedRouteOf(agent: AuthorizationAgent | undefined): InheritedRoute {
   const session = agent?.session
   let header: { readonly config?: { readonly provider?: unknown; readonly model?: unknown; readonly reasoningEffort?: unknown } } | undefined
@@ -595,25 +355,6 @@ export function inheritedRouteOf(agent: AuthorizationAgent | undefined): Inherit
   }
 }
 
-/**
- * Resolve the provider/model pair a call actually names, tolerating a model
- * value that already carries its provider prefix.
- *
- * The discovery tool that hands a model to the model renders each route as
- * `provider/model` (`minimax-code/MiniMax-M3.1-Flash`), and the
- * `model` parameter is documented as "Model id interpreted by provider". A
- * model that copies that line into `model` while naming `provider` separately
- * therefore sends `provider` = `minimax-code` and `model` =
- * `minimax-code/MiniMax-M3.1-Flash`. That is the single most likely way
- * a correct-looking call is formed, and treating the doubled text as an opaque
- * model id both denies it and — had it been authorized — resolved a model the
- * provider does not have. The prefix is stripped only when the remainder is a
- * non-empty model id.
- *
- * @param provider - Provider the call named, when it named one.
- * @param model - Model the call named, when it named one.
- * @returns the exact pair, or undefined when the call named no complete pair.
- */
 export function explicitRoutePair(
   provider: unknown,
   model: unknown,
@@ -629,7 +370,6 @@ export function explicitRoutePair(
   return { provider: providerId, model: modelId }
 }
 
-/** Whether an exact route is authorized by a allowlist. */
 function routesInclude(
   allowed: readonly AllowedModelRoute[],
   provider: string,
@@ -638,7 +378,6 @@ function routesInclude(
   return allowed.some(route => route.provider === provider && route.model === model)
 }
 
-/** Return the configured default child route only when the Session allowlist authorizes it. */
 export function authorizedDefaultRoute(
   defaultModel: AllowedModelRoute | undefined,
   allowed: readonly AllowedModelRoute[] | undefined,
@@ -647,33 +386,16 @@ export function authorizedDefaultRoute(
   return routesInclude(allowed, defaultModel.provider, defaultModel.model) ? defaultModel : undefined
 }
 
-/** The authorized routes rendered for one denial reason. */
 function authorizedRoutesText(allowed: readonly AllowedModelRoute[]): string {
   return allowed.map(entry => `${entry.provider}/${entry.model}`).join(', ')
 }
 
-/**
- * Build the denial reason for a delegation that named no explicit route.
- * A policy-carrying Session requires the model to choose, so the reason names
- * every authorized route and the discovery tool that lists them.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the corrective reason handed back to the model.
- */
 export function missingRouteReason(allowed: readonly AllowedModelRoute[]): string {
   return 'subagent model selection: this Session requires an explicit child model — this call named neither '
     + `provider nor model, and an omitted pair never falls back to a default or to the parent's route. `
     + `Call list_subagent_models and pass ${authorizedRoutesText(allowed)} with an optional reasoning_effort.`
 }
 
-/**
- * Build the denial reason for a half-specified route. The built-in delegation
- * tool completes such a pair from its own configuration, so this reason names
- * the missing field as well as the authorized routes.
- * @param missing - The half of the pair the call omitted.
- * @param supplied - The half the call did provide.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the corrective reason handed back to the model.
- */
 export function partialRouteReason(
   missing: 'provider' | 'model',
   supplied: string,
@@ -684,15 +406,6 @@ export function partialRouteReason(
     + `Call list_subagent_models and pass ${authorizedRoutesText(allowed)} with an optional reasoning_effort.`
 }
 
-/**
- * Build the denial reason for a delegation that would run on an unauthorized
- * route. The reason names the authorized routes so the next call can select one.
- * @param provider - Effective child provider id, when one is known.
- * @param model - Effective child model id, when one is known.
- * @param allowed - Routes the calling Session authorizes.
- * @param explicit - Whether the model named the route in the tool arguments.
- * @returns the corrective reason handed back to the model.
- */
 export function unauthorizedRouteReason(
   provider: string | undefined,
   model: string | undefined,
@@ -710,29 +423,6 @@ export function unauthorizedRouteReason(
     + 'using list_subagent_models to inspect their reasoning efforts.'
 }
 
-/**
- * Build the denial reason for a call that spelled an authorized route the way
- * the discovery tool prints it.
- *
- * `list_subagent_models` renders every route as `provider/model`, and the
- * delegation tool documents `model` as "Model id interpreted by provider". A
- * model that copies the printed line into `model` while also naming `provider`
- * therefore sends a doubled id — the single most likely way a correct-looking
- * call is formed, and the reason a delegation is refused even though the route
- * the user picked is authorized.
- *
- * The id is deliberately NOT accepted here. The guard is the plugin plane, so
- * it cannot rewrite the arguments the delegation tool executes: that tool hands
- * `model` to the adapter verbatim, and the adapter matches it against its own
- * table, where `minimax-code/MiniMax-M3.1-Flash` is not a model. A
- * guard that accepted the doubled text would turn this clear refusal into a
- * downstream `NO_ADAPTER`/unknown-model failure. Naming the two fields
- * separately is what actually unblocks the call.
- *
- * @param pair - The authorized pair the call described as one string.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the corrective reason handed back to the model.
- */
 export function prefixedModelReason(
   pair: AllowedModelRoute,
   allowed: readonly AllowedModelRoute[],
@@ -743,18 +433,6 @@ export function prefixedModelReason(
     + `prints a route, not a model id. Authorized routes: ${authorizedRoutesText(allowed)}.`
 }
 
-/**
- * Build the denial reason for an inherit-mode delegation that named a route.
- * The fork backend accepts no route parameters, so a named pair is not a
- * partial override the backend would ignore — it is a request to change the
- * route, which is exactly what an inherit-mode tool exists to prevent.
- * @param toolName - the tool the model called.
- * @param provider - the provider the call named.
- * @param model - the model the call named.
- * @param explicitTools - Tools that DO expose a route pair; naming them gives the
- *   next call a concrete target instead of "some other tool".
- * @returns the corrective reason handed back to the model.
- */
 export function inheritOverrideReason(
   toolName: string,
   provider: string,
@@ -769,17 +447,6 @@ export function inheritOverrideReason(
     + `route, or delegate through ${instead} with provider and model.`
 }
 
-/**
- * Build the denial reason for an inherit-mode delegation whose inherited route
- * is outside the allowlist. Unlike the explicit case this is not something the
- * call can fix by naming a route, so the reason points at the tool that can.
- * @param toolName - the tool the model called.
- * @param provider - the parent route the child would inherit, when known.
- * @param model - the parent model the child would inherit, when known.
- * @param allowed - Routes the calling Session authorizes.
- * @param reasoningEffort - the inherited effort, when the header recorded one.
- * @returns the corrective reason handed back to the model.
- */
 export function inheritRouteDenialReason(
   toolName: string,
   provider: string | undefined,
@@ -796,13 +463,6 @@ export function inheritRouteDenialReason(
     + `continue on an authorized model for this session, after which ${toolName} works again.`
 }
 
-/**
- * Enforce the allowlist against the route an inherit-mode child would run on.
- * @param agent - Calling agent whose route the child inherits.
- * @param toolName - the tool the model called.
- * @param allowed - Routes the calling Session authorizes.
- * @returns a denial reason when the inherited route is unauthorized.
- */
 function inheritedRouteDenial(
   agent: AuthorizationAgent | undefined,
   toolName: string,
@@ -815,19 +475,6 @@ function inheritedRouteDenial(
     toolName, inherited.provider, inherited.model, allowed, inherited.reasoningEffort)
 }
 
-/**
- * Build the denial reason for a half-specified route aimed at a tool that
- * exposes no route field at all.
- *
- * This is the one denial whose cause is not the call: the delegation tool was
- * mounted without model selection, so no argument can name a child route. The
- * reason states the configuration defect and the route the child would inherit,
- * because "call list_subagent_models and pass a route" would be unactionable.
- * @param toolName - the tool the model called.
- * @param inherited - the route the child would inherit from the caller.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the corrective reason handed back to the model.
- */
 export function routeFieldsUnavailableReason(
   toolName: string,
   inherited: InheritedRoute,
@@ -841,29 +488,10 @@ export function routeFieldsUnavailableReason(
     + `The child would run on ${route}; authorized routes are ${authorizedRoutesText(allowed)}.`
 }
 
-/** Which Session's recorded allowlist a delegation must respect. */
 export type AuthorizationScope =
-  /**
-   * `session` (default): a Session that recorded an allowlist governs itself
-   * and its descendants, matching the delegation tool's durable snapshot; a
-   * Session that recorded none keeps the built-in behavior.
-   */
   | 'session'
-  /**
-   * `preference`: the current Host preference also governs Sessions that never
-   * recorded an allowlist, so the Settings card applies without restarting the
-   * Session. A Session that recorded its own routes still outranks it.
-   */
   | 'preference'
 
-/**
- * Resolve one tool's enforcement mode from the configured policies. An
- * unconfigured name is `undefined`: the guard does not police it, which is how
- * the plain-name configuration keeps its existing meaning.
- * @param policies - Configured tool policies in precedence order.
- * @param toolName - Tool being dispatched.
- * @returns the first matching mode, or undefined when the guard ignores the tool.
- */
 export function delegationModeOf(
   policies: readonly DelegationToolPolicy[],
   toolName: string,
@@ -874,17 +502,6 @@ export function delegationModeOf(
   return undefined
 }
 
-/**
- * Resolve the effective allowlist that governs delegations from this agent:
- * absent when the Host preference explicitly disables enforcement, otherwise
- * the Session's (or nearest subagent ancestor's) recorded policy, falling
- * back to the live preference only under `preference` scope.
- * @param agent - Calling agent.
- * @param preference - Current Host preference, when the settings service exists.
- * @param sessions - Session registry used for ancestor lookup.
- * @param scope - Whether an unrecorded Session falls back to the preference.
- * @returns undefined without a policy, or the effective list (possibly empty).
- */
 export function effectiveAllowedRoutes(
   agent: AuthorizationAgent | undefined,
   preference: SubagentModelSelectionPreference | undefined,
@@ -895,9 +512,8 @@ export function effectiveAllowedRoutes(
   // An explicit "off" suspends plugin enforcement.
   if (preference?.enabled === false) return undefined
   const recorded = authorizedRoutesFor(agent, sessions)
-  // DSH 0.2.3+ (PR #8604) no longer writes `subagent/model-selection-policy`
-  // events into new Sessions; the live `ctx.subagentModelSelection` service is
-  // authoritative for every Session without a legacy recorded policy.
+  // DSH 0.2.3+ no longer records `subagent/model-selection-policy` events in
+  // new Sessions; without a legacy policy, the live service is authoritative.
   const liveAuthoritative = preference?.liveService === true ? preference.allowedModels : undefined
   const baseRoutes = recorded ?? liveAuthoritative ?? (scope === 'preference' ? preference?.allowedModels : undefined)
   if (baseRoutes === undefined || baseRoutes.length === 0) return undefined
@@ -911,21 +527,6 @@ export function effectiveAllowedRoutes(
   )
 }
 
-/**
- * Apply the per-main-model override to a Session's authorized routes.
- *
- * Precedence is exact-match, then fallback, then the Session's own list: an
- * entry for the main model the Session actually runs is the most specific
- * statement available, the fallback list covers every other main model, and the
- * Session policy is what governs when the deployment configured neither.
- * @param agent - Calling agent.
- * @param sessions - Session registry used for ancestor lookup.
- * @param preference - Current Host preference, when the settings service exists.
- * @param baseRoutes - Non-empty recorded allowlist or legacy preference fallback.
- * @param lockSnapshot - Freeze the root's configured route filter now.
- * @param hasRecordedPolicy - Whether the base is also enforced by the host.
- * @returns the routes that actually govern this delegation.
- */
 function mainModelRoutesFor(
   agent: AuthorizationAgent | undefined,
   sessions: SessionsResolver,
@@ -951,19 +552,6 @@ function mainModelRoutesFor(
     : filter
 }
 
-/**
- * Resolve whether same-route forking is enabled for this Session's main model.
- *
- * This is the only switch for parent-fork tools: while a routing policy is in
- * force, a disabled posture denies every fork, whether or not the main model is
- * also on the cold-spawn list. The posture is locked per root Session together
- * with its route filter, so one Session is governed by one policy.
- * @param agent - Calling agent.
- * @param preference - Current Host preference, when composed.
- * @param sessions - Session registry used for ancestor lookup.
- * @param lockSnapshot - Freeze the resolved posture for this Session now.
- * @returns whether same-route forking is enabled for the Session's main model.
- */
 export function effectiveAllowParentFork(
   agent: AuthorizationAgent | undefined,
   preference: SubagentModelSelectionPreference | undefined,
@@ -990,30 +578,10 @@ export function effectiveAllowParentFork(
   return allowedForMain
 }
 
-/**
- * Whether the calling agent is a subagent rather than the Session's main agent.
- * @param agent - Calling agent.
- * @returns true when the caller's Session was started by a delegation.
- */
 function isSubagentCaller(agent: AuthorizationAgent | undefined): boolean {
   return agent?.session?.header?.origin === 'subagent'
 }
 
-/**
- * Judge one parent-fork call (`subagent_fork`) once a routing policy is in force.
- *
- * The fork switch decides first: disabled means the tool is unavailable for the
- * whole Session. Enabled, only the main agent may fork, and only on its main
- * route: a fork of a fork would stack one inherited context on another.
- * @param agent - Calling agent.
- * @param toolName - The fork tool the model called.
- * @param allowed - Routes the calling Session authorizes.
- * @param preference - Current Host preference.
- * @param sessions - Session registry used for ancestor lookup.
- * @param explicitTools - Delegation tools that expose provider and model.
- * @param lockSnapshot - Freeze the resolved posture for this Session now.
- * @returns a denial reason, or undefined when the fork may start.
- */
 function parentForkDenial(
   agent: AuthorizationAgent | undefined,
   toolName: string,
@@ -1036,13 +604,6 @@ function parentForkDenial(
   return allowed.length === 0 ? NO_COMPATIBLE_ROUTES_REASON : inheritedRouteDenial(agent, toolName, allowed)
 }
 
-/**
- * Build the denial reason for a parent-fork call made by a subagent.
- * @param toolName - The fork tool the model called.
- * @param explicitTools - Delegation tools that expose provider and model.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the corrective reason handed back to the model.
- */
 export function subagentForkReason(
   toolName: string,
   explicitTools: readonly string[],
@@ -1053,21 +614,12 @@ export function subagentForkReason(
   return `${head} Delegate through ${explicitToolsText(explicitTools)} instead, passing one of ${authorizedRoutesText(allowed)} as separate provider and model fields.`
 }
 
-/** The explicit delegation tools named in a corrective reason. */
 function explicitToolsText(explicitTools: readonly string[]): string {
   return explicitTools.length > 0
     ? explicitTools.map(name => '"' + name + '"').join(' or ')
     : 'a delegation tool that exposes provider and model'
 }
 
-/**
- * Whether one agent may call a parent-fork tool under the current policy.
- * @param agent - Calling agent.
- * @param preference - Current Host preference.
- * @param sessions - Session registry used for ancestor lookup.
- * @param lockSnapshot - Freeze the resolved posture for this Session now.
- * @returns whether the switch is on and the caller is the main agent.
- */
 export function parentForkAvailable(
   agent: AuthorizationAgent | undefined,
   preference: SubagentModelSelectionPreference | undefined,
@@ -1077,13 +629,6 @@ export function parentForkAvailable(
   return effectiveAllowParentFork(agent, preference, sessions, lockSnapshot) && !isSubagentCaller(agent)
 }
 
-/**
- * Build the denial reason for a parent-fork call while forking is disabled.
- * @param toolName - The fork tool the model called.
- * @param explicitTools - Delegation tools that expose provider and model.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the corrective reason handed back to the model.
- */
 export function parentForkDisabledReason(
   toolName: string,
   explicitTools: readonly string[],
@@ -1094,24 +639,6 @@ export function parentForkDisabledReason(
   return `${head} Delegate through ${explicitToolsText(explicitTools)} instead, passing one of ${authorizedRoutesText(allowed)} as separate provider and model fields.`
 }
 
-/**
- * State a Session's routing posture in the `list_subagent_models` result.
- *
- * Calling `list_subagent_models({})` upstream returns only provider names
- * (`minimax-code — MiniMax Code`), and calling it with `provider` prints
- * `<provider>/<model>` without stating that the output is already filtered to
- * the Session allowlist. Appending the exact split `{ provider, model }` pairs
- * here lets even a single `list_subagent_models({})` call hand the model every
- * authorized route in the form `subagent` expects, eliminating any reason to
- * search local config files or source code for the allowlist.
- *
- * The empty case distinguishes an absent Session allowlist from the host's own
- * delegation policy. On 0.2.2 the latter still limits explicit selection to the
- * parent route, so calling this posture "unrestricted" would be false.
- * @param output - Original text returned by `list_subagent_models`.
- * @param allowed - Routes the calling Session authorizes, or undefined without a policy.
- * @returns the output with the Session routing posture appended.
- */
 export function enrichListSubagentModelsOutput(
   output: string,
   allowed: readonly AllowedModelRoute[] | undefined,
@@ -1144,48 +671,21 @@ export function enrichListSubagentModelsOutput(
   return filtered.trim().length === 0 ? suffix : `${filtered}\n\n${suffix}`
 }
 
-/** Whether the calling agent may use the parent-fork tool, as stated in discovery. */
 export interface ParentForkPosture {
   readonly tool: string
   readonly available: boolean
 }
 
-/**
- * State the parent-fork posture next to the authorized routes, so the model can
- * choose between a cold spawn and a fork before it dispatches.
- * @param fork - The fork tool and whether the calling agent may use it.
- * @returns one line for the `list_subagent_models` suffix.
- */
 export function parentForkPostureLine(fork: ParentForkPosture): string {
   return fork.available
     ? `Same-route fork: "${fork.tool}" is available to the main agent. It keeps the main agent's model and inherits this conversation, takes no provider/model, and a subagent cannot fork again.`
     : `Same-route fork: "${fork.tool}" is unavailable to this agent; delegate with one of the routes above.`
 }
 
-/** One rendered `provider — Name` line of the upstream provider list. */
 const PROVIDER_LINE = /^([^/\s]+)\s+—\s+.+$/
 
-/** One rendered `provider/model — Name` line of the upstream model list. */
 const MODEL_LINE = /^([^/\s]+)\/([^\s]+)\s+—\s+.+$/
 
-/**
- * Drop the upstream lines that name a route this Session does not authorize.
- *
- * The upstream discovery tool reads the union policy recorded on the Session, so
- * its raw answer can list a provider or a `provider/model` line that belongs to
- * another main model's entry and NOT to the routes this main model is governed
- * by. Leaving those lines in place is worse than a cosmetic mismatch: the
- * documented way to read this output is to copy a line into `subagent`, so every
- * stale line is an invitation to a delegation the guard will refuse.
- *
- * Only the two known renderings are filtered, and only lines that MATCH one of
- * them are candidates: any other line (a heading, a hint, an empty answer) is
- * passed through untouched, so a generation that changes its wording degrades to
- * the old behavior rather than to an empty answer.
- * @param output - Original text returned by `list_subagent_models`.
- * @param allowed - Routes the calling Session authorizes; never empty here.
- * @returns the output with unauthorized lines removed.
- */
 export function filterListSubagentModelsOutput(
   output: string,
   allowed: readonly AllowedModelRoute[],
@@ -1231,20 +731,6 @@ export function filterListSubagentModelsOutput(
   return '(no LLM providers)'
 }
 
-/**
- * Merge live per-main-model overrides into a resolved preference.
- *
- * The overrides are a separate seam from the settings namespace because they
- * live in THIS plugin's own preference document, not in the upstream
- * `subagent-model-selection` namespace. They also have to work on a harness
- * where that namespace cannot be registered at all (0.1.7 dropped
- * `settings.register`): there, an override is the only per-main-model statement
- * available, so it stands up an enabled preference by itself rather than being
- * dropped for lack of a base to attach to.
- * @param base - Preference resolved from the settings namespace, when any.
- * @param overrides - Live overrides read from this plugin's preferences.
- * @returns the merged preference, or undefined when neither source says anything.
- */
 export function mergePreferenceOverrides(
   base: SubagentModelSelectionPreference | undefined,
   overrides: SubagentRoutingOverrides | undefined,
@@ -1274,32 +760,10 @@ export function mergePreferenceOverrides(
   }
 }
 
-/**
- * The statement appended to `list_subagent_models` when no allowlist governs the
- * calling Session.
- *
- * It distinguishes an absent Session allowlist from the host's own inheritance
- * or parent-route rules, and deliberately does not recommend a setting. This notice is
- * attached for every Session the plugin's authorization listener reaches—which
- * includes sessions with no interest in the dispatch preset—so a sentence telling
- * the reader to go enable model selection would be noise in most of them, and a
- * model that reads it as an instruction will repeat it in an unrelated summary.
- */
 export const NO_ALLOWLIST_ROUTING_NOTICE = 'No allowlist is in force for this Session. Omitting provider/model '
   + 'follows the delegation tool\'s normal inheritance/default behavior; explicit selection may still be limited '
   + 'to the parent route by the host.'
 
-/**
- * Rewrite the upstream `list_subagent_models` and `subagent` tool/parameter
- * descriptions when the calling Session enforces an allowlist.
- *
- * Upstream releases before 0.2.2 call selection optional and catalog membership
- * advisory; 0.2.2 instead says omitted values use child defaults. In an
- * allowlist-governed Session those statements would contradict execution.
- * @param text - Tool description, parameter description, or rendered `tools:sdk` section text.
- * @param allowed - Routes the calling Session authorizes.
- * @returns the text with the misleading upstream sentences replaced by the Session's exact policy.
- */
 export function rewriteAuthorizedToolDescriptions(
   text: string,
   allowed: readonly AllowedModelRoute[],
@@ -1359,7 +823,6 @@ export function rewriteAuthorizedToolDescriptions(
     )
 }
 
-/** Minimal shape of a prompt assembly passed through `system-prompt/assemble`. */
 interface MutablePromptAssembly {
   readonly sections?: readonly { readonly name?: unknown; readonly text?: unknown }[]
   readonly tools?: readonly {
@@ -1369,18 +832,6 @@ interface MutablePromptAssembly {
   }[]
 }
 
-/**
- * The sentence that keeps a route out of an inherit-mode delegation tool.
- *
- * The persona can say "pass provider and model" while the inherit tool has no such
- * field, and no upstream description says so: the inherited route is implied by the
- * tool itself. Stating it in the tool's own description is the only place the model
- * reads immediately before it decides how to spell the call.
- * @param explicitTools - Tools that expose a `provider`/`model` pair.
- * @param inheritTools - Tools whose child always runs on the caller's own route.
- * @param target - Which side of the pair is being described.
- * @returns one sentence, or '' when there is nothing to say.
- */
 export function inheritRouteNoticeSentence(
   explicitTools: readonly string[],
   inheritTools: readonly string[],
@@ -1396,12 +847,6 @@ export function inheritRouteNoticeSentence(
       + 'To choose a route, call ' + explicit + ' with provider and model.'
 }
 
-/**
- * The sentence that tells the model a parent-fork tool is unavailable to it.
- * @param forkTools - Parent-fork tools the calling agent cannot use.
- * @param explicitTools - Tools that expose a `provider`/`model` pair.
- * @returns one sentence, or '' when no fork tool is disabled.
- */
 export function parentForkDisabledNotice(
   forkTools: readonly string[],
   explicitTools: readonly string[],
@@ -1412,18 +857,6 @@ export function parentForkDisabledNotice(
     + explicitToolsText(explicitTools) + ' with an authorized provider and model.'
 }
 
-/**
- * Rewrite one assembled prompt's `tools:sdk` section and native tool schemas
- * when the target Agent's Session enforces a subagent model allowlist.
- * @param assembly - Assembled prompt from `system-prompt/assemble`.
- * @param allowed - Routes the calling Session authorizes.
- * @param toolNames - Explicit-route delegation tool names.
- * @param inheritToolNames - Tools whose child keeps the caller's route; their
- *   descriptions gain the matching route notice.
- * @param defaultModel - Host default child route, when configured.
- * @param disabledForkTools - Parent-fork tools this Session denies outright.
- * @returns the updated assembly, or the original object when nothing changed.
- */
 export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>(
   assembly: T,
   allowed: readonly AllowedModelRoute[] | undefined,
@@ -1520,18 +953,6 @@ export function rewriteAuthorizedPromptAssembly<T extends MutablePromptAssembly>
   }
 }
 
-/**
- * Decide whether one delegation call may start its child.
- * @param agent - Calling agent.
- * @param toolName - Tool being dispatched.
- * @param args - Parsed tool arguments.
- * @param preference - Current Host preference, when the settings service exists.
- * @param sessions - Session registry used for ancestor lookup.
- * @param toolNames - Delegation tool names this guard authorizes (explicit mode).
- * @param scope - Whether an unrecorded Session falls back to the preference.
- * @param inheritToolNames - Delegation tools that start a child on the caller's own route.
- * @returns a denial reason, or undefined to leave the call untouched.
- */
 export function delegationDenialReason(
   agent: AuthorizationAgent | undefined,
   toolName: string,
@@ -1577,19 +998,9 @@ export function delegationDenialReason(
     return allowed.length === 0 ? NO_COMPATIBLE_ROUTES_REASON : inheritedRouteDenial(agent, toolName, allowed)
   }
   if (allowed.length === 0) return NO_COMPATIBLE_ROUTES_REASON
-  // A tool mounted without model selection exposes no `provider`/`model` field,
-  // so "require an explicit pair" would be a denial the model cannot act on: the
-  // tool itself rejects any selection field ("child model selection is disabled
-  // for this tool instance"). Only the FACT of the tool's parameters may change
-  // the branch — never the absence of an argument — and an undeclared-route tool
-  // is still enforced, through the route its child would inherit.
+  // A tool without route parameters cannot satisfy a requirement for an explicit pair; only the tool's declared parameters may choose the branch, and it is still enforced through its inherited route.
   if (declaresRouteParameters?.(agent, toolName) === false) {
-    // A complete pair is never reclassified here. The probe resolves the registry
-    // view from the call, which can be a scope that does not carry the preset's
-    // delegation registration; answering "no route parameters" for a tool the
-    // model was shown WITH them denied every explicit dispatch with a reason no
-    // call could satisfy. The pair still faces the allowlist check below, so this
-    // branch can only soften an impossible denial — never an authorization.
+    // A complete pair is never reclassified here: a registry view may lack the preset's delegation registration, and answering no route parameters denied every real explicit dispatch. The pair still faces the allowlist below.
     if (requestedProvider === undefined && requestedModel === undefined) {
       return inheritedRouteDenial(agent, toolName, allowed)
     }
@@ -1616,12 +1027,7 @@ export function delegationDenialReason(
   // The route as sent is checked first and by itself: a model id may legally
   // contain a slash, and one that does is authorized exactly as written.
   if (routesInclude(allowed, requestedProvider, requestedModel)) return undefined
-  // Only then the provider-prefixed reading, which is how `list_subagent_models`
-  // prints a route. A `model` that repeats its provider is not a different
-  // route, so it is judged as the route it describes; when that route is
-  // authorized the id is still not usable as sent — the delegation tool hands
-  // `model` to the adapter verbatim, where the doubled text names no model — so
-  // the reason says which two values to pass instead.
+  // A model that repeats its provider is judged by the route it describes. If authorized, the id is still unusable as sent because the adapter receives it verbatim, so the reason names the two values to pass.
   const pair = explicitRoutePair(requestedProvider, requestedModel)
   if (pair !== undefined && pair.model !== requestedModel
     && routesInclude(allowed, pair.provider, pair.model)) {
@@ -1630,52 +1036,23 @@ export function delegationDenialReason(
   return unauthorizedRouteReason(requestedProvider, requestedModel, allowed, true)
 }
 
-/** Runtime inputs the guard closes over. */
 export interface SubagentAuthorizationOptions {
-  /** Live settings service, when composed; absent leaves recorded policies in charge. */
   readonly settings?: unknown
-  /**
-   * Live DSH 0.2.3+ `subagentModelSelection` service (or lazy getter returning it).
-   * Sampled on every call so edits take effect immediately across all Sessions.
-   */
   readonly modelSelection?: unknown
-  /** Session registry used for ancestor lookup. */
   readonly sessions: SessionsResolver
-  /** Exact delegation tool names this guard authorizes (explicit route selection). */
   readonly toolNames: readonly string[]
-  /** Delegation tools that run their child on the caller's own route. */
   readonly inheritToolNames?: readonly string[]
-  /** Whether an unrecorded Session falls back to the current preference. */
   readonly scope?: AuthorizationScope
-  /**
-   * Live answer to "does this tool expose `provider`/`model`?". Omitted keeps
-   * the configured mode authoritative, which is what an older Host without a
-   * definitions seam does.
-   */
   readonly declaresRouteParameters?: RouteParameterProbe
-  /**
-   * Live per-main-model overrides, read from this plugin's own preferences.
-   *
-   * The reader lets a new Session sample updated settings without reinstalling
-   * the guard.
-   */
   readonly routingOverrides?: () => SubagentRoutingOverrides | undefined
 }
 
-/** The exact guard signature the Host tool registry evaluates. */
 export type DelegationGuard = (
   agent: AuthorizationAgent | undefined,
   toolName: string,
   args: unknown,
 ) => string | undefined
 
-/**
- * Build the monotonic tool guard for one deployment. The Host preference is
- * sampled from the live settings document on every call, because a settings
- * edit must not rebuild the guard the way it cannot rebuild a Session.
- * @param options - settings, session registry, and delegation tool names.
- * @returns a guard that denies delegations outside the Session allowlist.
- */
 export function createSubagentAuthorization(
   options: SubagentAuthorizationOptions,
 ): DelegationGuard {
@@ -1692,16 +1069,6 @@ export function createSubagentAuthorization(
   )
 }
 
-/**
- * Resolve the preference one guard evaluation uses.
- *
- * The namespace preference and this plugin's per-main-model overrides are
- * separate seams — the override document outlives a harness that cannot register
- * the namespace at all — so they are merged here, once, rather than at each of
- * the four call sites that need the result.
- * @param options - Runtime inputs the guard closed over.
- * @returns the merged preference, or undefined when neither seam says anything.
- */
 export function readSubagentRoutingPreference(
   options: {
     readonly settings?: unknown
@@ -1713,8 +1080,7 @@ export function readSubagentRoutingPreference(
   try {
     overrides = options.routingOverrides?.()
   } catch {
-    // An overrides reader that throws leaves the namespace preference in charge,
-    // which is exactly the behavior this guard had before overrides existed.
+    // If the overrides reader throws, the namespace preference stays in charge and every read stays live.
     overrides = undefined
   }
   const base = subagentModelSelectionPreference(options.settings)
@@ -1722,7 +1088,6 @@ export function readSubagentRoutingPreference(
   return mergePreferenceOverrides(base, overrides)
 }
 
-/** Delegation names this guard recognizes when configuration omits them. */
 export function normalizeDelegationToolNames(value: unknown): string[] {
   const names = Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
@@ -1730,14 +1095,6 @@ export function normalizeDelegationToolNames(value: unknown): string[] {
   return [...new Set(names.length === 0 ? [...DEFAULT_DELEGATION_TOOLS] : names.map(name => name.trim()))]
 }
 
-/**
- * Normalize the configured inherit-mode names. Unlike
- * {@link normalizeDelegationToolNames}, an empty array is a deliberate opt-out
- * (`[]`) rather than a request for the default, and `undefined` selects the
- * shipped default.
- * @param value - Candidate configuration value.
- * @returns the exact inherit-mode names this guard enforces.
- */
 export function normalizeInheritToolNames(value: unknown): string[] {
   if (value === undefined) return [...DEFAULT_SUBAGENT_INHERIT_TOOLS]
   const names = Array.isArray(value)
@@ -1746,12 +1103,6 @@ export function normalizeInheritToolNames(value: unknown): string[] {
   return [...new Set(names.map(name => name.trim()))]
 }
 
-/**
- * Validate the configured inherit-mode names. Emptiness is legal here — it
- * disables inherit enforcement — but a malformed entry is not.
- * @param toolNames - Candidate inherit-mode delegation tool names.
- * @returns the exact names this guard enforces in inherit mode.
- */
 export function validateInheritToolNames(toolNames: readonly string[]): string[] {
   for (const name of toolNames) {
     if (name.length === 0 || name !== name.trim()) {
@@ -1761,11 +1112,6 @@ export function validateInheritToolNames(toolNames: readonly string[]): string[]
   return [...toolNames]
 }
 
-/**
- * Validate the plugin configuration that owns this guard.
- * @param toolNames - Candidate delegation tool names.
- * @returns the exact names this guard authorizes.
- */
 export function validateDelegationToolNames(toolNames: readonly string[]): string[] {
   if (toolNames.length === 0) {
     throw new Error('dsh-chatgpt-subscription: subagentModelAuthorization.toolNames must name at least one delegation tool')
@@ -1778,37 +1124,17 @@ export function validateDelegationToolNames(toolNames: readonly string[]): strin
   return [...toolNames]
 }
 
-/** Configuration accepted by {@link installSubagentModelAuthorization}. */
 export interface SubagentModelAuthorizationConfig {
-  /** Delegation tool names the guard authorizes (explicit route selection). */
   readonly toolNames?: readonly string[]
-  /** Delegation tools that run their child on the caller's own route. */
   readonly inheritToolNames?: readonly string[]
-  /** Whether an unrecorded Session falls back to the current preference. */
   readonly scope?: AuthorizationScope
-  /**
-   * Live per-main-model overrides read from this plugin's preferences.
-   *
-   * Read on demand so each new Session can sample the updated preferences.
-   */
   readonly routingOverrides?: () => SubagentRoutingOverrides | undefined
 }
 
-/** Event-registration surface used when the Host context is a full Cordis context. */
 interface EventHost {
   on?(event: string, listener: (...args: never[]) => unknown): () => void
 }
 
-/**
- * Build the live route-parameter probe from the Host tool registry.
- *
- * The registry is read per call rather than snapshotted: an HMR replacement or a
- * preset change can remount the delegation tool, and a stale answer would put
- * the guard back on the impossible branch.
- * @param ctx - Host context carrying the `tools` registry.
- * @returns a probe over the registry, or undefined when it exposes no readable
- *   definitions (older harness generations), which keeps the configured mode.
- */
 export function routeParameterProbe(ctx: Context): RouteParameterProbe | undefined {
   const registry = (ctx as unknown as {
     tools?: {
@@ -1840,29 +1166,13 @@ export function routeParameterProbe(ctx: Context): RouteParameterProbe | undefin
     if (definition === undefined) return undefined
     const parameters = asRecord(definition.parameters)
     if (parameters === undefined) return undefined
-    // The registry hands over the model-facing JSON Schema, whose argument names
-    // live under `properties`: `{ type: 'object', properties: { provider, model } }`.
-    // Reading only the flat form answered `false` for every real tool, which sent
-    // each explicit dispatch down the inherit branch and denied it with a reason
-    // the call could not satisfy. A hand-built definition (or 0.2.3-alpha.3+
-    // `tools.get()` raw ToolDefinition) may still flatten the names onto the
-    // parameter object, so both readings are honoured.
+    // The registry supplies model-facing JSON Schema with argument names under properties; hand-built or raw ToolDefinition forms may flatten them, so both readings are required.
     const properties = asRecord(parameters['properties'])
     if (properties !== undefined) return 'provider' in properties || 'model' in properties
     return 'provider' in parameters || 'model' in parameters
   }
 }
 
-/**
- * Register the monotonic guard on the Host tool registry, and — when the Host
- * context exposes Cordis events — enrich `list_subagent_models` output with the
- * Session's split `{ provider, model }` routes and rewrite the misleading
- * upstream optional/advisory wording in assembled prompts.
- * @param ctx - Host context carrying `tools` (and optionally `settings` / `on`).
- * @param sessions - Session registry used for ancestor lookup.
- * @param config - Enforcement toggle and delegation tool names.
- * @returns the exact disposer that unregisters the guard and listeners.
- */
 export function installSubagentModelAuthorization(
   ctx: Context,
   sessions: SessionsResolver,
@@ -2017,11 +1327,6 @@ export function installSubagentModelAuthorization(
   }
 }
 
-/**
- * Validate the configured authorization scope.
- * @param scope - Candidate scope from deployment configuration.
- * @returns the exact scope this guard enforces.
- */
 export function validateAuthorizationScope(scope: unknown): AuthorizationScope {
   if (scope === 'session' || scope === 'preference') return scope
   throw new Error(

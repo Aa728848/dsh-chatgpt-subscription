@@ -80,7 +80,13 @@ export interface WorkBuddyCredentials {
   uin?: string
   accountType?: string
   enterpriseId?: string
-  /** Absolute path of the `*.info` file this credential came from. */
+  /**
+   * Stable public key for selecting an account without exposing a token or tying the preference to a timestamped snapshot filename. The chain is uid → uin → nickname → domain, and the reason it is safe is
+   * **ordering**: {@link withResolvedIdentity} settles a credential's uid from its own token before any id is derived, so a real sign-in and the IDE's file for the same account both reach the uid branch and
+   * agree. The nickname rung is only reached by a token whose claims cannot be read at all, and keeping it there is what stops two such accounts in one region from collapsing onto the shared deployment key
+   * below it. A nickname must therefore never be the *first* rung: that is what split one account into two pool rows, because the browser-login response states the display name while the IDE's file states the
+   * uid. Likewise the uid must be settled *before* the id is minted, which is why the heal runs inside the credential parsers and the pool's own account creation.
+   */
   sourceFile: string
   /** File modification time when it was read, so a stale cache is detectable. */
   sourceMtimeMs: number
@@ -89,7 +95,7 @@ export interface WorkBuddyCredentials {
   /**
    * Sealed token material, when the file holds `$wbEncrypted` envelopes.
    *
-   * The desktop client stopped writing plaintext tokens on 2026-09-24, so a
+   * The desktop client writes `$wbEncrypted` envelopes, not plaintext tokens, so a
    * credential read from such a file has no usable `accessToken` until the
    * at-rest key opens these. They are kept verbatim here — never logged, never
    * sent anywhere — and resolved by {@link unsealCredentials}.
@@ -130,13 +136,11 @@ export interface WorkBuddyModelSettings {
 
 export interface WorkBuddyPreferenceStore {
   /**
-   * Resolve once the store has read whatever it was going to read.
-   *
-   * The file-backed store warms up asynchronously, so `status()` answers from
-   * shipped defaults until that read settles. A caller that acts on a
-   * preference at startup — the check-in scheduler signing in on boot — must
-   * await this first, or it acts on the default instead of the user's choice.
-   * A register-backed store reads synchronously and resolves immediately.
+   * Resolve once the store has read whatever it was going to read. The file-backed store warms up
+   * asynchronously, so `status()` answers from shipped defaults until that read settles. A caller that
+   * acts on a preference at startup — the check-in scheduler signing in on boot — must await this first,
+   * or it acts on the default instead of the user's choice. A register-backed store reads synchronously
+   * and resolves immediately.
    */
   ready(): Promise<void>
   status(): WorkBuddyModelSettings
@@ -172,8 +176,8 @@ export function normalizeCheckinSettings(value: unknown): WorkBuddyCheckinSettin
 
 /**
  * Bind the model selection to the DSH settings document when the harness still
- * offers one, and to the JSON file beside it otherwise: a harness without the
- * register seam (0.1.7, and a headless test) reads that file back on boot.
+ * offers one, and to the JSON file beside it otherwise; a harness without the
+ * register seam, or a headless test, reads that file back on boot.
  */
 export function registerWorkBuddyPreferenceStore(
   settings?: unknown,
@@ -226,7 +230,7 @@ export function registerWorkBuddyPreferenceStore(
     outboundIdentity: z
       .union([z.const('auto'), z.const('cli'), z.const('workbuddy'), z.const('vscode')])
       .default(DEFAULT_OUTBOUND_SETTING),
-    // The OLD version is this schema's default, on purpose: a document with no
+
     // marker must be read as pre-migration. Defaulting it to the current version
     // would declare every stale document already migrated.
     outboundIdentityVersion: z.number().default(LEGACY_OUTBOUND_IDENTITY_VERSION),
@@ -265,7 +269,7 @@ export function registerWorkBuddyPreferenceStore(
   }
 
   return {
-    // The register-backed scope reads synchronously, so nothing has to arrive;
+    // The register-backed scope reads synchronously, so nothing has to arrive.
     // this seam exists so callers need not know which store they hold, and it is
     // where the one-time document migration is flushed.
     ready: () => migrateStoredDocument().catch(() => undefined),
@@ -378,13 +382,10 @@ function createAtRestKeyBackend(filePath: string): CredentialStore<{ version: 1;
 }
 
 /**
- * Storage for the `$wbEncrypted` protector key.
- *
- * The key is the one secret that unlocks the desktop client's tokens, so it goes
- * through the same platform store the managed pool uses (DPAPI / Keychain /
- * Secret Service) and is installed into the process only after the client's own
- * keyblob accepts it. A pasted value that fails that check never displaces a
- * working key.
+ * Storage for the `$wbEncrypted` protector key. The key is the one secret that unlocks the desktop
+ * client's tokens, so it goes through the same platform store the managed pool uses (DPAPI / Keychain
+ * / Secret Service) and is installed into the process only after the client's own keyblob accepts it.
+ * A pasted value that fails that check never displaces a working key.
  */
 export class WorkBuddyAtRestKeyStore {
   private cached: Buffer | null = null
@@ -487,12 +488,9 @@ export function parseCredentialFile(value: unknown, sourceFile: string, sourceMt
   const expiresAtRaw = auth.expiresAt
   const expiresAt = typeof expiresAtRaw === 'number' && Number.isFinite(expiresAtRaw) ? expiresAtRaw : 0
 
-  // The file carries the identity the IDE recorded, but a file written before
-  // the plugin's own uid heal — or one whose `account` block the IDE left
-  // partly empty — would otherwise key the account by its display name. The
-  // token's own `sub` is authoritative, so it is applied here once, at the
-  // single choke point every read path (scan, desktop re-read, pool adoption)
-  // goes through.
+  // The file carries the identity the IDE recorded; a legacy file, or one whose `account` block is
+  // partly empty, may key the account by its display name. The token's own `sub` is authoritative,
+  // so it is applied once at the choke point every read path (scan, desktop re-read, adoption) uses.
   return withResolvedIdentity({
     accessToken,
     refreshToken: sealedRefresh === undefined ? (readString(auth, 'refreshToken') ?? '') : '',
@@ -526,22 +524,11 @@ export function isExpired(credentials: WorkBuddyCredentials, now = Date.now()): 
 }
 
 /**
- * Stable public key for selecting an account without exposing a token or tying
- * the preference to a timestamped snapshot filename.
- *
- * The chain is uid → uin → nickname → domain, and the reason it is safe is
- * **ordering**: {@link withResolvedIdentity} settles a credential's uid from
- * its own token before any id is derived, so a real sign-in and the IDE's file
- * for the same account both reach the uid branch and agree. The nickname rung
- * is only reached by a token whose claims cannot be read at all, and keeping it
- * there is what stops two such accounts in one region from collapsing onto the
- * shared deployment key below it.
- *
- * A nickname must therefore never be the *first* rung: that is what split one
- * account into two pool rows, because the browser-login response states the
- * display name while the IDE's file states the uid. Likewise the uid must be
- * settled *before* the id is minted, which is why the heal runs inside the
- * credential parsers and the pool's own account creation.
+ * Stable public key for selecting an account without exposing a token or tying the preference to a timestamped snapshot filename. The chain is uid → uin → nickname → domain, and the reason it is safe is
+ * **ordering**: {@link withResolvedIdentity} settles a credential's uid from its own token before any id is derived, so a real sign-in and the IDE's file for the same account both reach the uid branch and
+ * agree. The nickname rung is only reached by a token whose claims cannot be read at all, and keeping it there is what stops two such accounts in one region from collapsing onto the shared deployment key
+ * below it. A nickname must therefore never be the *first* rung: that is what split one account into two pool rows, because the browser-login response states the display name while the IDE's file states the
+ * uid. Likewise the uid must be settled *before* the id is minted, which is why the heal runs inside the credential parsers and the pool's own account creation.
  */
 export function workBuddyAccountId(
   credentials: Pick<WorkBuddyCredentials, 'region' | 'uid' | 'uin' | 'nickname' | 'domain'>,
@@ -551,22 +538,16 @@ export function workBuddyAccountId(
 }
 
 /**
- * Every key one credential may have been addressable under.
- *
- * A settings document written before the identity fix pinned and hid accounts
- * by the old chain (`uid → uin → nickname → domain`), so an account that only
- * had a nickname stored was addressed as `region:<nickname>`. The heal moves
- * that account to its uid, and without this alias the stored pointer would
- * silently stop matching — a pinned account would fall back to automatic
- * routing and a hidden one would reappear. Callers therefore accept either
- * spelling; only the current one is ever written.
+ * Every key one credential may have been addressable under. A legacy settings document may name a
+ * nickname-only account as `region:<nickname>`; callers accept either spelling, and only the
+ * current one is written.
  */
 export function workBuddyAccountIdAliases(
   credentials: Pick<WorkBuddyCredentials, 'region' | 'uid' | 'uin' | 'nickname' | 'domain'>,
 ): string[] {
   const current = workBuddyAccountId(credentials)
   // Every key the chain could mint for this credential, enumerated from the
-  // identity facts themselves rather than recomputed from one healed record:
+  // identity facts themselves rather than recomputed from one healed record.
   // healing a uid is exactly what changed which rung was used, so an account
   // addressed by its nickname before must still be found under that key.
   const candidates = [
@@ -591,9 +572,8 @@ export function parseManagedCredentials(value: unknown): WorkBuddyCredentials[] 
     if (accessToken === undefined) throw new Error('WorkBuddy managed account has no access token')
     const domain = readString(item, 'domain') ?? DEFAULT_DOMAIN
     const expiresAt = typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt) ? item.expiresAt : 0
-    // Same heal as the desktop path: a row written before the login response's
-    // identity was resolved holds a display name where the uid belongs, and its
-    // own token still states the real one.
+    // Same resolution as the desktop path: a legacy row may hold a display name where the uid
+    // belongs, and its own token states the real one.
     return withResolvedIdentity({
       accessToken,
       refreshToken: readString(item, 'refreshToken') ?? '',
@@ -614,14 +594,10 @@ export function parseManagedCredentials(value: unknown): WorkBuddyCredentials[] 
 }
 
 /**
- * Candidate ordering for the scanned credential files.
- *
- * A user's auth directory accumulates timestamped snapshots beside the live
- * file, and the live one is not always the newest. Preference order is: the
- * plain `workbuddy-desktop.info` / `codebuddy-desktop.info` files first, then
- * the newest `expiresAt` among the timestamped snapshots. Picking purely by
- * mtime selected a stale snapshot during development, so the token's own
- * expiry is what decides.
+ * Candidate ordering for the scanned credential files. A user's auth directory accumulates timestamped
+ * snapshots beside the live file, and the live one is not always the newest. Preference order is: the
+ * plain `workbuddy-desktop.info` / `codebuddy-desktop.info` files first, then the newest `expiresAt`
+ * among the timestamped snapshots.
  */
 /** What the last credential scan observed about sealed (`$wbEncrypted`) files. */
 export interface SealedCredentialDiagnostics {
@@ -786,9 +762,8 @@ export class ManagedCredentialStore {
       // the name-only key instead of replacing the one it has.
       const normalized: WorkBuddyCredentials = withResolvedIdentity({ ...credentials, source: 'managed', sourceFile: '', sourceMtimeMs: 0 })
       const id = workBuddyAccountId(normalized)
-      // The stored rows are healed before they are compared, not just the
-      // incoming one: a row the old code keyed by display name would otherwise
-      // not match the healed id and a second copy of one account would remain.
+      // The stored rows are healed before they are compared, not just the incoming one; an
+      // unhealed id would not match and a second copy of the account would remain.
       const accounts = [
         ...current.map((candidate) => withResolvedIdentity(candidate)).filter((candidate) => workBuddyAccountId(candidate) !== id),
         normalized,

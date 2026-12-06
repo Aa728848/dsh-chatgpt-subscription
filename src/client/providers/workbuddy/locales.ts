@@ -1,9 +1,6 @@
-/**
- * The WorkBuddy card's own words, in the two shipped languages.
- *
- * Flat string values only: 'common/line-locale.ts' builds its live view from the
- * key set of `zh`, so a nested table (the reasoning-level labels) lives with the
- * control that renders it instead.
+/** The WorkBuddy card's own words, in the two shipped languages. Flat string values only:
+ * 'common/line-locale.ts' builds its live view from the key set of `zh`, so a nested table (the
+ * reasoning-level labels) lives with the control that renders it instead.
  */
 export const NS_WORKBUDDY = 'dsh-workbuddy'
 

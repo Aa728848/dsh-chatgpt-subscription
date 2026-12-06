@@ -1,16 +1,9 @@
 /**
- * Host routes for the Antigravity (ACP) line: `/antigravity-acp/api/*`.
- *
- * The card needs exactly four things and no more: what executable is running,
- * whether the account is signed in, which models exist, and what the user chose.
- * Everything else - quota percentages, account lists, token expiry - is
- * deliberately absent, because the official ACP server publishes none of it and
- * a card that invents a number is worse than a card with one fewer row.
- *
- * Every state-changing path is a same-origin JSON POST. Reads are GET. No
- * response ever carries a credential: the plugin does not hold one to leak.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/routes
+ * Host routes for the Antigravity (ACP) line: `/antigravity-acp/api/*`. The card needs exactly four things and no more: what
+ * executable is running, whether the account is signed in, which models exist, and what the user chose. Everything else - quota
+ * percentages, account lists, token expiry - is deliberately absent, because the official ACP server publishes none of it and a card
+ * that invents a number is worse than a card with one fewer row. Every state-changing path is a same-origin JSON POST. Reads are
+ * GET. No response ever carries a credential: the plugin does not hold one to leak.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -84,10 +77,6 @@ export interface AntigravityAcpRouteOptions {
 
 /**
  * Build the status payload the card renders.
- *
- * @param options - The line's live state and actions.
- * @param read - `fresh` when this read is a user action rather than a poll.
- * @returns The status the card renders.
  */
 export async function readStatus(
   options: AntigravityAcpRouteOptions,
@@ -116,7 +105,7 @@ export async function readStatus(
     binary: resolved.binary === undefined
       ? {
           kind: 'missing',
-          // A passive read that stopped before installing is not a failed
+          // A passive read that ended before installing is not a failed
           // download: prefixing it with "could not be downloaded" would report an
           // attempt that never happened and contradict the rest of the sentence.
           ...(resolved.error === undefined
@@ -137,7 +126,7 @@ export async function readStatus(
     defaultReasoningEffort: settings.defaultReasoningEffort,
     permissionPolicy: settings.permissionPolicy,
     nativeToolPolicy: settings.nativeToolPolicy,
-    // A snapshot written moments ago is current data, not a stale placeholder:
+    // A snapshot written moments ago is current data, not a stale placeholder.
     // "synced" describes whether the numbers may be trusted, and a fresh file is
     // exactly as trustworthy as the live read that wrote it.
     catalogSynced: catalog !== undefined && (catalog.fromSnapshot === false || Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS),
@@ -148,17 +137,11 @@ export async function readStatus(
 }
 
 /**
- * The whole status payload for a line the user switched off.
- *
- * Deliberately answered without touching the agent: the executable is not
- * resolved, the sign-in is not probed and the catalogue snapshot is not read, so
- * a disabled line costs nothing but one file read. The model rows are kept as an
- * empty list rather than the cached catalogue on purpose - a card that still
- * lists models while the line is off reads as "available but hidden", which is
- * exactly the claim the switch is meant to make false.
- *
- * @param settings - The line's stored preferences.
- * @returns A status with nothing running and the switch reported as off.
+ * The whole status payload for a line the user switched off. Deliberately answered without touching
+ * the agent: the executable is not resolved, the sign-in is not probed and the catalogue snapshot is
+ * not read, so a disabled line costs nothing but one file read. The model rows are kept as an empty
+ * list rather than the cached catalogue on purpose - a card that still lists models while the line is
+ * off reads as "available but hidden", which is exactly the claim the switch is meant to make false.
  */
 function disabledStatus(settings: AntigravityAcpSettings): AntigravityAcpStatusDto {
   return {
@@ -176,10 +159,6 @@ function disabledStatus(settings: AntigravityAcpSettings): AntigravityAcpStatusD
 
 /**
  * Mount every route of this line.
- *
- * @param ctx - Plugin context owning the web server.
- * @param options - The line's live state and actions.
- * @returns Disposer for the routes.
  */
 export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityAcpRouteOptions): () => void {
   return ctx.webServer.register({
@@ -215,7 +194,7 @@ export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityA
           if (!sameSettings(before, wrote)) ctx.emit?.('llm/adapters-updated')
           if (update.binaryPath !== undefined) {
             // A different executable means a different account and a different
-            // catalogue; the cached ones belong to the old binary.
+
             options.catalog.invalidate()
             options.invalidateBinary?.()
             await options.catalog.read({ force: true }).catch(() => undefined)
@@ -371,7 +350,7 @@ export function registerAntigravityAcpRoutes(ctx: Context, options: AntigravityA
         return sendJson(response, 404, { ok: false, error: 'Not found.' })
       } catch (error) {
         // A rejected handler would otherwise answer an empty body, which the card
-        // can only report as a JSON parse error (the Ollama line's issue #36).
+
         return sendJson(response, 500, {
           ok: false,
           error: error instanceof Error ? error.message : String(error),
@@ -390,13 +369,8 @@ export function visibleModels(models: readonly AntigravityAcpModelDto[], setting
 }
 
 /**
- * Read one settings body.
- *
- * A field of the wrong type refuses the whole body: half-applying a patch is how
- * a card ends up showing a state the user never chose.
- *
- * @param body - Parsed JSON object.
- * @returns The patch, or undefined when any field is unacceptable.
+ * Read one settings body. A field of the wrong type refuses the whole body: half-applying a patch is
+ * how a card ends up showing a state the user never chose.
  */
 export function readSettingsUpdate(body: Record<string, unknown>): AntigravityAcpSettingsUpdateDto | undefined {
   const update: AntigravityAcpSettingsUpdateDto = {}

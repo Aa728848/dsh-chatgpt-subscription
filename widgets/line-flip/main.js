@@ -1,22 +1,7 @@
 /*
- * 线路额度卡的脚本。
- *
- * 数据来自宿主上的 `dsh-chatgpt-subscription:line-card` 数据源（按 60 秒轮询）。一条线路的全部事实
- * ——额度、账号池、当前账号、轮换策略——都在同一个形状里，正反两面读的是同一份 `widget.data`：
- * 翻面不重读数据，它只是把已经拿到的东西换一面摆出来。
- *
- * 三个能力都按线路调用（参数里带 `line`）：刷新额度、切换账号、改轮换策略。成功返回同一份形状时用
- * 它重画，失败只在对应的那一面加一行内联原因——不吞掉，也不把整张卡变成错误页。
- *
- * 翻面用套件的 `t-flip-card`：`[data-t-flip]` 加内层 rotateY，背面 `backface-visibility` 由套件给。
- * 触屏轻点与键盘由运行时切换 `.is-flipped`，桌面靠 `:hover`；两条路径最后都读同一个类名，再写进
- * `widget.setState({ face })`，重载后回到那一面。鼠标点击也切换一次「记住的那一面」——桌面没有悬停
- * 之外的翻面动作，少了这一下，被记住的背面在纯鼠标下就回不到正面。
- *
- * 时间戳一律按毫秒处理，直接交给 `new Date(ms)`。窗口标签优先用数据里的 label，空的时候按
- * 「天 → 小时 → 分钟」逐级推：43200 分钟先命中 30 天，不会落到 720 小时。
- *
- * 组件库缩略画面（placement 为 preview）与没有宿主的场景不调能力，画一份静态样例。
+ * Quota card for one line. Data comes from the host line-card source and both
+ * faces read the same widget.data. Capability failures stay inline on the face
+ * that triggered them. Flip state is stored so a reload returns to the same face.
  */
 ;(function () {
   var card = document.querySelector('.line-flip')
@@ -52,7 +37,6 @@
     return value === key ? fallback : value
   }
 
-  /** 文案模板里的占位符：{n}、{time}、{date}、{a}、{b} 各换一次（全局）。 */
   function fill(template, values) {
     var text = String(template)
     for (var key in values) {
@@ -71,7 +55,6 @@
     if (node !== null && node !== undefined) node.hidden = !visible
   }
 
-  /** 数字字段可能是数字也可能是数字字符串；其余一律当作没有。 */
   function numberOrNull(value) {
     if (typeof value === 'number' && isFinite(value)) return value
     if (typeof value === 'string' && value.trim() !== '' && isFinite(Number(value))) return Number(value)
@@ -94,7 +77,6 @@
     return date.getMonth() + 1 + '/' + date.getDate()
   }
 
-  /** 一位小数、去掉没意义的 .0：30 天、1.5 小时。 */
   function trimDecimal(value) {
     return String(Math.round(value * 10) / 10)
   }
@@ -105,7 +87,6 @@
     return trimDecimal(used) + '%'
   }
 
-  /** 这张卡显示哪条线路：props 是第一来源，数据里的 line 兜底。 */
   function lineId() {
     var props = widget !== undefined && widget !== null ? widget.props : null
     var fromProps = props !== null && props !== undefined ? textOrNull(props.line) : null
@@ -114,7 +95,6 @@
     return fromData !== null ? fromData : ''
   }
 
-  /** 标题永远是线路的显示名：先按 props.line 取文案，缺了再退回数据里的 label。 */
   function lineName() {
     var id = lineId()
     if (id !== '') {
@@ -142,17 +122,14 @@
   }
 
   /**
-   * 一个账号自己那份完整窗口列表。
-   *
-   * 形状 C 里这是可选字段：没有这个键（这条线路不做按账号读取）与 `[]`（读了，什么都没量到）都不
-   * 画窗口行——两种都不补 0% 占位，占位会被读成「用完了」。
+   * Missing per-account windows and [] both render no rows: a 0% placeholder
+   * would read as used up.
    */
   function accountWindowsOf(account) {
     if (account === null || account === undefined || typeof account !== 'object') return []
     return Array.isArray(account.windows) ? account.windows : []
   }
 
-  /** 任何一个账号带着非空窗口：正面就有额度可画，哪怕线路级的 `quota.windows` 是空的。 */
   function hasAccountWindows(data) {
     var accounts = accountsOf(data)
     for (var i = 0; i < accounts.length; i += 1) {
@@ -162,10 +139,8 @@
   }
 
   /**
-   * 正面的分组方案：**≥2 个账号各自带着非空窗口**时才分组，否则返回 null（保持扁平）。
-   *
-   * 只有一个账号有窗口时分组只会多出一层没有信息量的标题——那一层由规则二挡掉：退回线路级的
-   * `quota.windows`。分组时正面只画各账号自己的窗口，线路级那份不再重复一遍。
+   * Group only when at least two accounts have windows; otherwise the line-level
+   * windows stay flat and are not repeated per account.
    */
   function windowGroupsOf(data) {
     var accounts = accountsOf(data)
@@ -177,11 +152,7 @@
     return groups.length >= 2 ? groups : null
   }
 
-  /**
-   * 窗口标签：优先用数据给的 label；空的时候不足一小时按分钟，整天按天，整点按小时，其余一位小数。
-   *
-   * 43200 分钟（30 天）先命中天，不会落到「720 小时」。
-   */
+  /** Window label: 43200 minutes becomes 30 days before it can become 720 hours. */
   function windowText(entry) {
     var item = entry !== null && entry !== undefined && typeof entry === 'object' ? entry : {}
     var stated = textOrNull(item.label)
@@ -195,7 +166,6 @@
     return fill(t('hours', '{n} 小时'), { n: trimDecimal(minutes / 60) })
   }
 
-  /** 重置倒计时：到点写「即将重置」，否则按天、小时、分钟给一句人话。 */
   function resetText(stamp, now) {
     var at = numberOrNull(stamp)
     if (at === null) return ''
@@ -229,11 +199,7 @@
     return stated !== null ? label + ' ' + stated : ''
   }
 
-  /**
-   * 「只有绝对额度、没有百分比窗口」的线路的主事实：原样用数据里的余额串，不自己补币种。
-   *
-   * 返回空串表示这条线路没有可显示的额度——那时窗口区让位给空态文案。
-   */
+  /** Credits-only lines use the balance string as-is; no invented currency. */
   function creditFactText(data) {
     var quota = quotaOf(data)
     var credits = quota !== null ? quota.credits : null
@@ -255,21 +221,12 @@
       ? t('resetsOne', '1 次可用重置')
       : fill(t('resetsAvailable', '{n} 次可用重置'), { n: Math.round(available) })
     var expiresAt = numberOrNull(reset.expiresAt)
-    // 0 是「没有过期时间」的占位值，不画日期。
     if (expiresAt !== null && expiresAt > 0) {
       text += ' · ' + fill(t('resetsExpires', '{date} 到期'), { date: dayStamp(expiresAt) })
     }
     return text
   }
 
-  /**
-   * 正面的右上角事实：套餐名 + 这条线路自己的读取时间。
-   *
-   * 拆成两段返回：窄盒子里「更新于」由 `.w-hide-narrow` 收掉，只留套餐名，不靠省略号硬撑。
-   *
-   * 分隔点只在两段都在时才出现，并且跟着第二段一起走：Qoder、Command Code 这些线路没有套餐名，
-   * 只剩「更新于」时不会多出一个孤零零的前导点；窄盒子里第二段被收掉，也不会留下尾部的点。
-   */
   function frontMeta(data) {
     if (data === null || data === undefined || typeof data !== 'object') return { plan: '', rest: '' }
     var plan = textOrNull(data.planLabel)
@@ -290,7 +247,6 @@
     return ''
   }
 
-  /** 背面的右上角事实：账号数 + 当前策略；策略在窄盒子里收掉——下面那排 chip 已经说明了它。 */
   function backMeta(data) {
     var count = accountsOf(data).length
     if (count === 0) return { count: '', rest: '' }
@@ -309,7 +265,6 @@
     return typeof account.id === 'string' ? account.id : ''
   }
 
-  /** 当前账号：先按 activeAccountId 在号池里找，找不到再退回数据里的账号摘要。 */
   function currentAccountOf(data) {
     if (data === null || data === undefined || typeof data !== 'object') return ''
     var activeId = typeof data.activeAccountId === 'string' ? data.activeAccountId : ''
@@ -322,7 +277,7 @@
     return label !== null ? label : ''
   }
 
-  /** 状态点：登录失效优先于冷却与主账号，颜色只在点上看，读屏文字另给一句。 */
+  /** Login failure outranks cooldown and primary status. */
   function toneOf(account, activeId, now) {
     var auth = typeof account.authStatus === 'string' ? account.authStatus : ''
     if (auth === 'expired') return { tone: 'danger', sr: 'srExpired', label: '登录已失效' }
@@ -335,10 +290,8 @@
   }
 
   /**
-   * 正面的状态：整卡级别的错误优先，其次是没有登录、没有安装，再往后才是额度本身的事实。
-   *
-   * 没有百分比窗口不等于没有额度：只有绝对额度的线路（command-code、qoder）走 'credits'，
-   * 让余额成为正文里那条主事实；'refreshing' 与 'empty' 才交给空态文案。
+   * Credits-only lines render credits as the main fact; refreshing and empty
+   * use the empty-state copy.
    */
   function kindOf(data) {
     if (data === null || data === undefined || typeof data !== 'object') return 'loading'
@@ -348,7 +301,6 @@
     var quota = quotaOf(data)
     if (quota === null) return 'no-quota'
     if (textOrNull(quota.error) !== null) return 'error'
-    // 线路级窗口与「各账号自己的窗口」任一个给了事实，正面就有东西画。
     if (windowsOf(data).length > 0 || hasAccountWindows(data)) return 'ready'
     if (creditFactText(data) !== '') return 'credits'
     if (quota.refreshing === true) return 'refreshing'
@@ -371,7 +323,6 @@
     return ''
   }
 
-  /** 背面的空态：没有账号时说得具体一点，别只留一片空白。 */
   function backBlankOf(data) {
     if (data === null || data === undefined || typeof data !== 'object') {
       return { text: t('loading', '正在读取额度…'), hint: '' }
@@ -421,7 +372,6 @@
     var usedValue = numberOrNull(item.usedPercent)
     if (usedValue !== null) {
       meter.style.setProperty('--line-used', Math.max(0, Math.min(100, usedValue)) + '%')
-      // 接近满额换成警告色；颜色之外还有百分比数字，不靠颜色单独表达状态。
       if (usedValue >= 90) row.setAttribute('data-high', 'true')
     }
 
@@ -430,11 +380,6 @@
     return row
   }
 
-  /**
-   * 分组小标题右侧那句弱化的事实：当前/主账号 + 计划名，有什么写什么，挤不下时由 CSS 在窄盒子里收掉。
-   *
-   * 它不是标题的一部分：标题是「这是谁的额度」，这一句是「这个号现在什么状况」。
-   */
   function groupNoteOf(account, data) {
     var activeId = data !== null && data !== undefined && typeof data.activeAccountId === 'string' ? data.activeAccountId : ''
     var parts = []
@@ -445,12 +390,6 @@
     return parts.join(' · ')
   }
 
-  /**
-   * 一个账号一组：caption 级的小标题 + 它自己的窗口行（沿用窗口行本身，标签/已用%/倒计时/进度条）。
-   *
-   * 标题只写一个身份（email，没有就 label），撞名的处理与背面同一套，区分符跟在标题右边；标题行不
-   * 参与「行高预算」——它比一行窗口还矮，仍由窗口区自己滚动。
-   */
   function windowGroupNode(group, data, plan, now) {
     var account = group.account
     var node = document.createElement('div')
@@ -491,11 +430,6 @@
     return node
   }
 
-  /**
-   * 「只有绝对额度、没有百分比窗口」的主事实行：主句用窗口标题那一档字号与前景色，说明跟在下面一行小字。
-   *
-   * 复用窗口行的类名：主句按省略号收在盒子宽度里，说明按 288px 的宽度折行，两者都不会横向溢出。
-   */
   function creditFactRow(data) {
     var row = document.createElement('div')
     row.className = 'line-flip__win'
@@ -510,7 +444,6 @@
     return row
   }
 
-  /** 该账号自己最近一次快照的主窗口：迷你进度条加百分比，没有快照时不画。 */
   function gaugeOf(account) {
     var used = numberOrNull(account.usedPercent)
     if (used === null) return null
@@ -538,11 +471,7 @@
     return wrap
   }
 
-  /**
-   * 整行是一个按钮，所以读屏拿到的名字由这里给：动作、别名、邮箱与状态都在一句话里。
-   *
-   * 只写「切换到 X」会丢掉邮箱与状态，而这两个字段恰恰是同一线路里换号时唯一能区分账号的东西。
-   */
+  /** The row is the button, so its accessible name must include alias, email and status. */
   function rowLabel(name, email, statusText) {
     var label = fill(t('switchTo', '切换到 {name}'), { name: name })
     if (email !== null && email !== name) label += ' · ' + email
@@ -550,7 +479,7 @@
     return label
   }
 
-  /** id 的后 4 位：重名又没邮箱时，这是唯一还能把两行分开的东西。 */
+  /** Last four id characters distinguish same-named accounts without email. */
   function tailOf(id) {
     var text = typeof id === 'string' ? id : ''
     if (text === '') return ''
@@ -558,16 +487,8 @@
   }
 
   /**
-   * 整卡的「标题方案」：一行一个账号，给出标题、可选的短区分符与副标题。
-   *
-   * 真实数据里同一个线路的账号常常同名（Qoder 的「For SK · 账号 1」、MiniMax 连着两个「MiniMax Code · cn ·
-   * 账号 2」），两行写一样就分不出谁是谁。规则只有一句：**标题撞了才加区分符**，优先用这个账号的邮箱，
-   * 邮箱也没有（或者它已经当标题了）就用 id 的后 4 位。用邮箱当区分符时副标题不再重复同一个地址。
-   *
-   * 区分符之间再撞一次（两个号连邮箱都一样）等于没分，这时退回 id 尾号。
-   *
-   * 窄盒子放不下「名字 + 区分符」：两半都只会剩几个字，读完谁也不是谁。那里由 CSS 把这一行的标题换成
-   * 区分符本身（下面 .line-flip__row[data-tagged] 的规则），名字留在 title 与 aria-label 里备查。
+   * Titles collide often. Add a discriminator only on collision, preferring email,
+   * then the id suffix; if discriminators collide too, fall back to the id suffix.
    */
   function collide(plans) {
     var counts = {}
@@ -614,11 +535,8 @@
   }
 
   /**
-   * 正面分组小标题的方案：标题优先用账号的 email，没有 email 才用 label，再没有用 id。
-   *
-   * 撞名沿用背面那一套（{@link collide}）：先拿邮箱当区分符，邮箱没有或已经当了标题就用 id 后 4
-   * 位。不同的只是**比较的范围**——背面比的是整个号池，正面比的是「这一屏真的画了标题的那几组」，
-   * 否则一个没被分组显示的账号也会在别人标题后面挂一个区分符。
+   * Front groups compare only titles actually rendered, so an ungrouped account
+   * cannot add a discriminator to someone else's title.
    */
   function captionPlanOf(groups) {
     var plans = []
@@ -660,7 +578,6 @@
       row.setAttribute('aria-current', 'true')
       row.disabled = true
     } else {
-      // 读屏的名字跟着视觉走：区分符也算进名字里，否则读屏同样分不出同名的两个号。
       row.setAttribute('aria-label', rowLabel(tag !== '' ? name + ' · ' + tag : name, subtitle !== '' ? subtitle : null, t(status.sr, status.label)))
     }
     if (busy) row.setAttribute('data-busy', 'true')
@@ -676,7 +593,6 @@
     var id = document.createElement('span')
     id.className = 'line-flip__id'
 
-    // 标题与短区分符同一行：区分符不参与省略，名字先让。
     var titleNode = document.createElement('span')
     titleNode.className = 'line-flip__name'
     var labelNode = document.createElement('span')
@@ -691,7 +607,6 @@
     }
     id.appendChild(titleNode)
 
-    // 撞名的行在窄盒子里只剩区分符当标题：两个半截的名字摆一起，谁也不认得谁。
     if (tagged) {
       row.setAttribute('data-tagged', 'true')
       var aliasNode = document.createElement('span')
@@ -701,7 +616,6 @@
       id.appendChild(aliasNode)
     }
 
-    // 副标题是邮箱；alias 常常就是邮箱，两行写同一个地址没有意义，而且这一行已经用邮箱当区分符时也不再重复。
     if (subtitle !== '') {
       var emailNode = document.createElement('span')
       emailNode.className = 'line-flip__email w-hide-narrow'
@@ -716,7 +630,7 @@
     if (gauge !== null) {
       row.appendChild(gauge)
     } else {
-      // 这一个号还没有额度快照：不画 0% 的空条（空条会被读成「用完了」），只留一句弱化的小字。
+      // No snapshot: render explanatory text, not a 0% bar.
       var unread = document.createElement('span')
       unread.className = 'line-flip__gauge-missing'
       unread.textContent = t('quotaUnread', '额度未读')
@@ -739,7 +653,7 @@
         stop(event)
         switchTo(account.id)
       })
-      // Enter 与空格交给浏览器按按钮的默认动作走；别冒泡到翻转容器的键盘处理上去换面。
+      // Let Enter/Space perform the native button action; do not bubble into the flip handler.
       row.addEventListener('keydown', stopKey)
     }
 
@@ -780,7 +694,6 @@
     show(fields.frontMeta, frontMetaParts.plan !== '' || frontMetaParts.rest !== '')
 
     var windows = kind === 'ready' ? windowsOf(data) : []
-    // 分组要 ≥2 个账号各自带着窗口；不够时 groups 是 null，正面就还是原来那一层扁平的线路窗口。
     var groups = kind === 'ready' ? windowGroupsOf(data) : null
     var now = Date.now()
     var factOnly = kind === 'credits'
@@ -792,7 +705,6 @@
       } else {
         for (var i = 0; i < windows.length; i += 1) fields.windows.appendChild(windowRow(windows[i], now))
       }
-      // 没有百分比窗口但有绝对额度的线路：窗口区的那一格留给「可用余额 …」，正文不再是空白。
       if (factOnly) fields.windows.appendChild(creditFactRow(data))
       show(fields.windows, groups !== null || windows.length > 0 || factOnly)
     }
@@ -801,7 +713,6 @@
     put(fields.frontBlank, blank)
     show(fields.frontBlank, blank !== '')
 
-    // 页脚的赠额对「只有余额」的线路是同一句话的复读：主事实已经写在正文里，页脚只留可用重置。
     var credits = kind === 'ready' ? creditText(data) : ''
     var resets = kind === 'ready' || factOnly ? resetsText(data) : ''
     put(fields.credits, credits)
@@ -825,7 +736,6 @@
     var accounts = accountsOf(data)
     if (fields.list !== null && fields.list !== undefined) {
       fields.list.textContent = ''
-      // 区分符是整卡的事（要跟别的行比），所以先算一遍标题方案，再逐行画。
       var plans = titlePlanOf(data)
       for (var j = 0; j < accounts.length; j += 1) fields.list.appendChild(accountRow(accounts[j], data, now, plans[j]))
       show(fields.list, accounts.length > 0)
@@ -836,7 +746,6 @@
     show(fields.backBlankHint, back.hint !== '')
     show(fields.backBlank, back.text !== '')
 
-    // 刷新按钮在两面上都点得到，所以它的失败也在两面上都写得出来，不会因为在背面就看不见。
     var backError = accountError !== '' ? accountError : refreshError
     put(fields.backError, backError)
     show(fields.backError, backError !== '')
@@ -845,7 +754,7 @@
     applyFace()
   }
 
-  /** 翻面状态：类名是唯一的事实来源，`face` 是它在上一次同步时的影子。 */
+  /** The class name owns flip state; face mirrors the last synchronized class. */
   function applyFace() {
     var back = face === 'back'
     card.classList.toggle('is-flipped', back)
@@ -858,7 +767,7 @@
     widget.setState({ face: face })
   }
 
-  /** 运行时的翻面动作先跑完，再读类名记下来；0 毫秒的等待就是「这一轮事件之后」。 */
+  /** Read the class after the runtime's flip action; 0 ms means after this event turn. */
   function syncFace() {
     var next = card.classList.contains('is-flipped') ? 'back' : 'front'
     if (next === face) return
@@ -881,10 +790,8 @@
   }
 
   /**
-   * 轻点翻面交给运行时；鼠标点一下切换「记住的那一面」。
-   *
-   * 桌面没有悬停之外的翻面动作（运行时对鼠标直接返回），少了这一下，被记住的背面在纯鼠标下就回不到
-   * 正面。两种路径最后都在同一个 0 毫秒之后读类名，所以不会与运行时的切换互相抵消。
+   * Touch flips via the runtime; a mouse click toggles the remembered face because
+   * desktop has no hover flip. Both paths read the class after the same 0 ms.
    */
   function toggleFace(event) {
     if (event.pointerType === 'mouse') card.classList.toggle('is-flipped')
@@ -905,7 +812,6 @@
     return widget !== undefined && widget !== null && typeof widget.call === 'function'
   }
 
-  /** 三个能力都按线路调用：线路 id 一直在参数里，切换与策略再多带一个字段。 */
   function callLine(capability, extra) {
     var args = { line: lineId() }
     if (extra !== null && extra !== undefined) {
@@ -916,13 +822,12 @@
     return widget.call(capability, args)
   }
 
-  /** 能力返回同一份形状时用它重画；返回别的东西时留着现有数据，等下一轮数据源刷新。 */
+  /** Redraw only when a capability returns the same shape; otherwise wait for the next poll. */
   function looksLikeData(value) {
     if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return false
     return 'quota' in value || 'accounts' in value || 'signedIn' in value || 'strategy' in value
   }
 
-  /** 一次刷新在途时不发第二次；成功与失败都先放开按钮，再画结果。 */
   function refresh() {
     if (pendingRefresh !== null) return
     if (!canCall()) return
@@ -1050,7 +955,6 @@
     applyFace()
   }
 
-  // 静态文案（策略副标题）从 manifest 的 text 里取；没有宿主时留着标记里写的那份。
   var labels = card.querySelectorAll('[data-label]')
   for (var l = 0; l < labels.length; l += 1) {
     var key = labels[l].getAttribute('data-label')
@@ -1064,7 +968,7 @@
       stop(event)
       refresh()
     })
-    // 空格落在按钮上时浏览器自己会按一次，别让它顺带冒泡成翻面。
+    // Space on a button already activates it; do not also flip the card.
     fields.refresh.addEventListener('keydown', stopKey)
   }
 

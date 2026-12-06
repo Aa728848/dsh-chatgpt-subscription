@@ -177,10 +177,8 @@ describe('KimiCodeAdapter retry policy', () => {
   })
 
   it('files an overloaded 429 as a retryable server error and never as this account fault', () => {
-    // The exact body a real turn failed on: status 429, but the sentence names
-    // the engine rather than the account. Read as back-pressure it became a
-    // 15-minute cooldown on the only account in the pool, after which every
-    // harness retry was refused by isEligible before a request was ever sent.
+    // The exact 429 body: the sentence names the engine, not the account. It is retryable
+    // back-pressure, not an account fault, so the account stays in rotation.
     for (const message of [
       'The engine is currently overloaded, please try again later.',
       'the engine is overloaded',
@@ -285,7 +283,7 @@ describe('KimiCodeAdapter retry policy', () => {
   })
 
   it('files the gateway 2 MB refusal as a context overflow rather than a dead end', () => {
-    // The body a long session actually gets back. It used to be classified as a
+    // The body a long session actually gets back.
     // plain 400, which DSH does not recover from: the turn ended and the
     // conversation that caused it was never compacted. CONTEXT_WINDOW_EXCEEDED
     // is the only code the host runs its forced compaction on, and compaction is
@@ -496,19 +494,12 @@ describe('KimiCodeAdapter catalog and models', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// In-band stream errors
-// ---------------------------------------------------------------------------
 
 /**
- * The Anthropic wire, which reports a failure as an `error` EVENT.
- *
- * Selected exactly the way the service selects it: a live catalog entry that
- * declares the protocol. The OpenAI wire is this route's DEFAULT, so the plain
- * catalog the rest of this file uses already selects it, with no ceremony.
+ * Anthropic-wire catalog stub. The route selects this protocol from a live catalog entry, while
+ * the rest of the file's OpenAI catalog exercises the default. `protocol` stays a literal union,
+ * so the stub uses `as const` instead of widening it to string.
  */
-// `protocol` is typed as a literal union, so the stub says `as const` rather
-// than widening itself to string and failing the assignment.
 const ANTHROPIC_CATALOG: KimiCodeCatalogModel[] = [
   { id: 'k3', name: 'K3', contextWindow: 262_144, protocol: 'anthropic' },
 ]
@@ -597,14 +588,10 @@ const retryableCodes = (): readonly string[] => {
 }
 
 /**
- * The exact shape undici throws when a connection dies mid-body: a bare
- * `TypeError: terminated` that names no code, with the real reason — the reset,
- * the far-side close, the body timeout — only on `cause`. DSH persists only
- * `{message, code}`, so an untyped value used to reach the user as the bare word
- * `terminated` filed under UNKNOWN, which this route never retries.
- *
- * `onSevered` runs at the moment the body dies, so a caller abort can be timed
- * to the read that fails.
+ * The exact shape undici throws when a connection dies mid-body: a bare `TypeError: terminated` that
+ * names no code, with the real reason — the reset, the far-side close, the body timeout — only on
+ * `cause`. `onSevered` runs at the moment the body dies, so a caller abort can be timed to the read
+ * that fails.
  */
 function severedResponse(frames: unknown[], cause: unknown, onSevered?: () => void): Response {
   const encoder = new TextEncoder()
@@ -888,14 +875,9 @@ describe('kimi-code in-band stream errors on the OpenAI wire', () => {
   })
 
   it('keeps the mapper verdict for an in-band limit that names a spent balance', async () => {
-    // A balance that is spent is not a rate limit: retrying it verbatim repeats a
-    // refusal the user can only clear by topping up, and this line's HTTP path
-    // already says so - a 429 whose body names an exhausted plan is
-    // PROVIDER_ERROR, cools nothing, and is not retried. The in-band delivery
-    // must reach that same verdict, which is why the shared helper asks the
-    // line's own classifier instead of trusting the vocabulary heuristic: the
-    // heuristic only says "worth retrying", and only the classifier knows this
-    // one is not.
+    // A balance that is spent is not a rate limit: retrying it verbatim repeats a refusal the user can
+    // only clear by topping up, and this line's HTTP path already says so - a 429 whose body names an
+    // exhausted plan is PROVIDER_ERROR, cools nothing, and is not retried.
     const pool = new FakePool()
     const { adapter, calls } = await adapterFor([
       { error: { code: 'rate_limit_exceeded', message: 'insufficient balance, please recharge your account' } },
@@ -976,13 +958,8 @@ describe('Kimi tool-argument runaway recovery', () => {
 
 describe('the body-fit loop gives up on the first turn it cannot improve', () => {
   it('does not report an omission it never performed', async () => {
-    // One small image plus enough text to clear the 2 MB ceiling. The overflow is
-    // wider than the image, so dropping it could never fit the request — the loop
-    // has nothing to gain from a second turn.
-    //
-    // The 256K tier is named deliberately: 2.4 MB clears its 2 MB ceiling, while
-    // the 1M tier raised its own to 12 MiB and would accept this body. The loop
-    // behaviour under test does not depend on which tier supplied the ceiling.
+    // A small image plus text exceeds 2 MB by more than the image size, so dropping it cannot fit.
+    // Use the 256K tier: the 1M tier's 12 MiB ceiling would accept this body.
     const image = new Uint8Array(64 * 1024)
     const fetchCalls: number[] = []
     const { adapter } = await buildAdapter({
@@ -1192,9 +1169,6 @@ describe('the Kimi Code cold-start singleflight', () => {
 
   /**
    * Wait until the predicate holds.
-   *
-   * @param predicate - The condition to wait for.
-   * @param timeoutMs - How long to wait before giving up.
    */
   async function waitUntil(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
     const deadline = Date.now() + timeoutMs
@@ -1310,7 +1284,7 @@ describe('the Kimi Code cold-start singleflight', () => {
     await waitUntil(() => calls === 2, COLD_START_WARMUP_WAIT_MS + 3_000)
     await follower
 
-    // Once the old leader is beyond the same budget, the next request must be
+
     // allowed to lead immediately instead of paying another follower wait.
     let releaseNewLeader: (() => void) | undefined
     gates[2] = new Promise<void>((resolve) => { releaseNewLeader = resolve })
@@ -1502,7 +1476,7 @@ describe('KimiCodeAdapter cache affinity', () => {
     const leader = drain(adapter.stream(generateOptions('k3', { sessionId: 'kc-acc-a' as never, system })))
     await waitUntil(() => calls === 1)
 
-    // The same prefix, but this request will be answered by another account:
+    // The same prefix, but this request will be answered by another account.
     // that account's cache is not warm, so it must not wait behind the leader.
     setDefault('acc-2')
     const other = drain(adapter.stream(generateOptions('k3', { sessionId: 'kc-acc-b' as never, system })))
@@ -1692,4 +1666,3 @@ describe('KimiCodeAdapter cache affinity', () => {
     expect(tokens[1]).toContain('at-acc-2')
   })
 })
-

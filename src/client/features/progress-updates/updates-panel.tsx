@@ -1,4 +1,3 @@
-/** 进展面板的数据源适配；视觉实现见 dashboard.tsx。 */
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { ProgressDashboard } from './dashboard.tsx'
 import type { ProgressTask, ProgressUpdate } from './contracts.ts'
@@ -21,7 +20,7 @@ export function interpolate(template: string, params?: Record<string, unknown>):
 
 export interface ProgressSnapshotSource {
   getSnapshot(): readonly ProgressUpdate[]
-  /** 可选只读任务快照；旧数据源省略时按空列表。 */
+  /** Optional task snapshot; absence means empty. */
   getTasksSnapshot?(): readonly ProgressTask[]
   subscribe(listener: () => void): () => void
 }

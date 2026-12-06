@@ -53,7 +53,6 @@ const agentMessage = (body: string) => ({
   source: { kind: 'agent-message', form: 'relay', senderSessionId: 'parent' },
 })
 
-/** 驱动一个回合：先投递消息，再空跑若干步，返回最后一次锚点里的 GOAL/EARLIER 行。 */
 async function anchorLines(host: ReturnType<typeof createHost>, agent: unknown, turn: number, messages: unknown[], steps = 1) {
   await host.run('agent/pre-step', [{ agent, turn, messages }], () => ({ kind: 'enter', messages }))
   let anchor = ''
@@ -74,7 +73,6 @@ async function anchorLines(host: ReturnType<typeof createHost>, agent: unknown, 
 describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
   it('按消息来源分类，未知来源一律忽略', () => {
     expect(classifyGoalIntake(user('修复 auth.ts 的解析器'))).toEqual({ kind: 'instruction', text: '修复 auth.ts 的解析器' })
-    // 旧代宿主不写 source：按真人输入处理。
     expect(classifyGoalIntake({ role: 'user', content: 'Fix parser' }).kind).toBe('instruction')
     expect(classifyGoalIntake({ role: 'user', content: text('ship it'), source: { kind: 'webhook' } }).kind).toBe('instruction')
     expect(classifyGoalIntake(goalRound('把 auth.ts 修好', 2))).toEqual({ kind: 'objective', text: '把 auth.ts 修好' })

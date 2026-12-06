@@ -1,17 +1,7 @@
 /**
- * Wire contracts for the Antigravity (ACP) line.
- *
- * This line speaks Google's **official** Agent Client Protocol server (`agy acp`)
- * over stdio JSON-RPC. It is deliberately not built on Cloud Code Assist's
- * `streamGenerateContent` endpoint: that protocol is undocumented, the previous
- * provider line implementing it was removed in v0.70.0, and ACP makes the official
- * `agy` process own model networking, OAuth, thinking signatures and prompt cache.
- *
- * Everything here is a display/DTO shape. No credential, token, raw protocol frame
- * or upstream identifier ever crosses this boundary: the official process holds
- * its own sign-in state and the plugin never reads or copies it.
- *
- * @module dsh-chatgpt-subscription/shared/antigravity-acp-contracts
+ * Wire contracts for Antigravity (ACP) over the official `agy acp` stdio JSON-RPC server.
+ * These are display/DTO shapes only: the official process owns networking, OAuth, signatures,
+ * prompt cache, and credentials; none of those cross this boundary.
  */
 
 /** Route prefix every host route of this line is mounted under. */
@@ -127,11 +117,9 @@ export interface AntigravityAcpStatusDto {
   auth: AntigravityAcpAuthDto
   models: AntigravityAcpModelDto[]
   /**
-   * Which models the user switched on; `null` is "no filter" — every model the
-   * live catalog currently lists. An explicit array is a selection and an empty
-   * array switches every model off. The three states are distinct on purpose:
-   * a model the upstream adds later must not be silently hidden by a selection
-   * made before it existed.
+   * `null` follows every model in the current catalog; an array is an explicit whitelist,
+   * and `[]` disables every model. These states stay distinct so an unfiltered card
+   * exposes newly served models without changing stored settings.
    */
   enabledModelIds: string[] | null
   /** Which effort new turns use when the caller states none; `null` keeps the server's own default. */

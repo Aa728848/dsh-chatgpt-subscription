@@ -565,11 +565,7 @@ export function workBuddyToSnapshot(
   }
 }
 
-/**
- * Antigravity (ACP): displays only plan tier and last-turn token usage.
- * Official ACP does not report remaining quota percentages yet, so `bars` stays
- * empty until upstream adds a quota query.
- */
+/** Antigravity reports only plan tier and token usage; no remaining quota, so no bars. */
 export function antigravityToSnapshot(
   status: AntigravityAcpStatusDto,
   _modelId: string | undefined,
@@ -734,19 +730,13 @@ interface CacheCounters {
   cacheWriteTokens: number
 }
 
-/** One plan window as each control-plane-backed line reports it (Ark, TokenHub, Bailian). */
 interface PlanWindow {
   label: string
   usedPercent: number
   resetsAt: number | null
 }
 
-/**
- * A plan's windows as bars.
- *
- * Every upstream here reports what is SPENT while the bar draws what is LEFT, so the
- * conversion happens once, here, instead of in each converter.
- */
+/** Upstreams report what is spent while bars draw what is left; convert once here. */
 function planWindowBars(windows: readonly PlanWindow[], dict: SessionQuotaDict, nowMs?: number): QuotaBarItem[] {
   const bars: QuotaBarItem[] = []
   for (const window of windows) {
@@ -763,13 +753,7 @@ function planWindowBars(windows: readonly PlanWindow[], dict: SessionQuotaDict, 
   return bars
 }
 
-/**
- * Cache hit rate as a single bar, for the lines whose upstream publishes no quota at all.
- *
- * A zero denominator means "nothing measured yet" and renders as a placeholder, never 0%.
- * The level is always `normal`: a high hit rate is good news, and the quota colour scale
- * darkens as the number falls, which would paint the best case as the worst.
- */
+/** A zero denominator means nothing measured yet and renders as a placeholder, never 0%. Normal level keeps a high hit rate from reading as critical. */
 function cacheOnlySnapshot(
   providerId: string,
   providerName: string,
@@ -791,10 +775,7 @@ function cacheFacts(stats: CacheCounters | null | undefined, dict: SessionQuotaD
     : []
 }
 
-/**
- * A plan snapshot: the plan's windows when the control plane answered, the cache bar when it
- * had no windows to give (no account credential, or a deployment that publishes none).
- */
+/** The plan's windows when the control plane answered, else the cache bar when it had no windows. */
 function planSnapshot(o: {
   providerId: string
   providerName: string
@@ -867,10 +848,7 @@ export function alibabaTokenPlanToSnapshot(
   })
 }
 
-/**
- * Copilot's quota follows the account, so the snapshot describes the account that would serve
- * the next request. No account has a measured window yet, so there is nothing honest to draw.
- */
+/** Copilot quota follows the account; no account has a measured window yet, so there is nothing honest to draw. */
 export function copilotToSnapshot(
   status: CopilotWebStatus,
   _modelId: string | undefined,
@@ -1077,7 +1055,6 @@ export const SESSION_QUOTA_ADAPTERS: ReadonlyMap<string, SessionQuotaAdapter<any
   }],
 ])
 
-/** CodeArts reports package credits as one or more already-normalized windows. */
 function codeartsToSnapshot(status: CodeartsStatusDto, _modelId: string | undefined, dict: SessionQuotaDict): SessionQuotaSnapshot | null {
   const accounts = status.accounts ?? []
   const active = accounts.find(account => account.id === status.activeAccountId)

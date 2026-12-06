@@ -1,11 +1,7 @@
 /**
- * Provider-owned prompt-cache semantics, separated from reusable mechanisms.
- *
- * A cache read counter is not proof that a deployment supports cache keys,
- * account affinity, or keepalive traffic. This registry is therefore the single
- * place where those assumptions become explicit. Missing evidence disables the
- * corresponding behaviour; a deployment override may enable it only when its
- * required facts are present too.
+ * Explicit prompt-cache facts per provider. A cache-read counter does not prove
+ * cache keys, affinity or keepalive support; missing evidence disables that
+ * behaviour, and an override must supply its required facts too.
  */
 
 export type PromptCacheMode = 'automatic' | 'explicit' | 'none'
@@ -22,7 +18,7 @@ export interface PromptCachePolicy {
   readonly affinity: boolean
   readonly waitWarmup: boolean
   readonly hint: boolean
-  /** Keep the cache warm while background jobs run too; only meaningful with waitWarmup. */
+  /** Keepalive during background jobs too; meaningful only with waitWarmup. */
   readonly waitJobs?: boolean
 }
 
@@ -49,15 +45,13 @@ function policy(input: PromptCachePolicy): PromptCachePolicy {
 }
 
 /**
- * Route ids whose facts live under another line's entry. The Claude subscription
- * line reads its own policy as 'claude' while the harness routes 'claude-subscription';
- * the wait controller resolves the ROUTE id, so both must reach the same facts.
+ * Route ids whose facts live under another entry: the harness routes
+ * `claude-subscription` while its policy is keyed `claude`.
  */
 const POLICY_ID_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   'claude-subscription': 'claude',
 })
 
-/** Built-in facts already represented by a line's mapper, adapter, or official client. */
 export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> = Object.freeze({
   'kimi-code': policy({
     mode: 'automatic', scope: 'account', ttlMs: 25 * MINUTE_MS,
@@ -74,15 +68,14 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
     staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
     affinity: false, waitWarmup: false, hint: true,
   }),
-  // Wait-time keepalive on the 1h tier only, gated by the lifetime each request
-  // actually wrote (the adapter's activity record). coldStart stays in-flight and
-  // hint/affinity stay false: naming a ttl here enables nothing but the keepalive.
+  // Keepalive only on the 1h tier, gated by the lifetime the request actually
+  // wrote. coldStart stays in-flight; hint/affinity stay false.
   claude: policy({
     mode: 'explicit', scope: 'unknown', staticPrefix: true, coldStart: 'in-flight',
     stickyImages: true, affinity: false, waitWarmup: true, hint: false,
     ttlMs: 60 * MINUTE_MS, waitJobs: true,
   }),
-  // MiniMax applies prefix caching server-side; M3/M3.1/M4 reject explicit cache_control.
+  // MiniMax caches prefixes server-side; M3/M3.1/M4 reject explicit `cache_control`.
   'minimax-code': policy({
     mode: 'automatic', scope: 'unknown', staticPrefix: true, coldStart: 'in-flight',
     stickyImages: true, affinity: false, waitWarmup: false, hint: false,
@@ -99,72 +92,64 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
     staticPrefix: true, coldStart: 'warm', stickyImages: true,
     affinity: false, waitWarmup: false, hint: true,
   }),
-  // Gateway routing hints are not a local account pool, a measured TTL, or a reason to prewarm.
+  // Gateway routing hints are not a local pool, measured TTL or prewarm reason.
   relayone: policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
-  // Claude API: mapper-placed explicit cache breakpoints; no pool affinity, prewarm or hints.
-  // No static-prefix reordering: history is append-only, the billing block already differs
-  // per conversation, and hoisting reminders past a checkpoint defeats the block replay.
-  // Wait-time keepalive is opt-in for the 1h tier only: the adapter records the lifetime
-  // each request actually wrote, and a 5m session is gated out by that record. The idle
-  // clock starts at request issuance, so a long stream cannot delay the decision point.
+  // Explicit mapper breakpoints; no pool affinity, prewarm or hints. History is
+  // append-only: reordering defeats block replay. Keepalive only on the 1h tier,
+  // gated by the written lifetime; the idle clock starts at issuance.
   'claude-api': policy({
     mode: 'explicit', scope: 'unknown', staticPrefix: false, coldStart: 'in-flight',
     stickyImages: false, affinity: false, waitWarmup: true, hint: false,
     ttlMs: 60 * MINUTE_MS, waitJobs: true,
   }),
-  // OpenCode documents session-based prompt-cache routing, but no local TTL or prewarm contract.
+  // Session-based cache routing documented, but no local TTL or prewarm contract.
   'opencode-go': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
-  // Copilot caches prompts server-side; it publishes no local TTL, prewarm or hint contract.
+  // Server-side prompt caching; no local TTL, prewarm or hint contract.
   copilot: policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
-  // Ark plans cache automatically and publish no TTL; 5m only drives the local warmup
-  // heuristic and the composer hint, matching the adapter's ASSUMED_CACHE_TTL_MS.
+  // Ark caches automatically with no published TTL; 5m only drives the warmup
+  // heuristic and composer hint, matching the adapter's assumed TTL.
   'volcengine-ark': policy({
     mode: 'automatic', scope: 'unknown', ttlMs: 5 * MINUTE_MS,
     staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
     affinity: false, waitWarmup: false, hint: true,
   }),
-  // Qianfan Token Plan publishes no cache TTL; 5m drives the local warmup heuristic and the
-  // composer hint only, matching the adapter's ASSUMED_CACHE_TTL_MS.
+  // No published TTL; 5m only drives the warmup heuristic and composer hint.
   'qianfan-token-plan': policy({
     mode: 'automatic', scope: 'unknown', ttlMs: 5 * MINUTE_MS,
     staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
     affinity: false, waitWarmup: false, hint: true,
   }),
-  // LongCat: same shape as Qianfan, for the same reason.
+  // Same shape as Qianfan.
   longcat: policy({
     mode: 'automatic', scope: 'unknown', ttlMs: 5 * MINUTE_MS,
     staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
     affinity: false, waitWarmup: false, hint: true,
   }),
-  // Xiaomi MiMo, Tencent TokenHub, Alibaba Token Plan and OpenCode Zen publish no local
-  // cache TTL, prewarm or hint contract, so only the automatic mode and a static prefix are
-  // claimed here.
+  // No local TTL, prewarm or hint contract: only automatic mode and a static
+  // prefix are claimed.
   'xiaomi-mimo': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
   'tencent-tokenhub': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
   'alibaba-token-plan': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
   'opencode-zen': policy({ ...DISABLED, mode: 'automatic', staticPrefix: true }),
-  // Grok: xAI caches identical prefixes automatically and recommends a stable conversation id
-  // (`x-grok-conv-id`) for server affinity. No TTL or write API is documented.
+  // xAI caches identical prefixes automatically and recommends a stable
+  // conversation id for affinity; no TTL or write API is documented.
   grok: policy({
     mode: 'automatic', scope: 'account', ttlMs: 5 * MINUTE_MS,
     staticPrefix: true, coldStart: 'in-flight', stickyImages: false,
     affinity: true, waitWarmup: false, hint: true,
   }),
-  // Sub2API documents a stable prompt_cache_key and X-Session-Affinity header, but
-  // no client-side TTL or warmup contract. Keep the account-scoped prefix and
-  // affinity; leave TTL/warmup/hint off rather than inventing them.
+  // Stable prompt_cache_key and session-affinity header, but no client TTL or
+  // warmup contract; keep affinity and leave TTL/warmup/hint off.
   sub2api: policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
-  // OpenAI API caches prefixes automatically. GPT-5.6+ exposes prompt_cache_options.ttl;
-  // older models can use prompt_cache_retention. The adapter pins a session to its last
-  // account so a failover does not silently discard that account's cache.
+  // OpenAI caches prefixes automatically; newer models expose TTL options, and the
+  // adapter pins a session to its last account so failover keeps that cache.
   'chatgpt-api': policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
-  // CodeArts takes a stable `prompt_cache_key` and Chat-Id/Session-Id affinity headers.
-  // No client-side TTL, warmup or hit-rate contract is documented, so claim only the facts
-  // the upstream protocol actually states.
+  // Stable prompt_cache_key plus Chat-Id/Session-Id affinity; no documented
+  // client-side TTL, warmup or hit-rate contract.
   codearts: policy({
     ...DISABLED, mode: 'automatic', scope: 'account', staticPrefix: true, affinity: true,
   }),
@@ -181,7 +166,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Validate one provider override without silently dropping unknown keys. */
+/** Reject unknown keys instead of silently dropping an override. */
 export function parsePromptCacheOverride(provider: string, value: unknown): PromptCacheOverride {
   if (!isRecord(value)) throw new Error(`prompt cache policy for "${provider}" must be an object`)
   const out: Record<string, unknown> = {}
@@ -206,7 +191,7 @@ export function parsePromptCacheOverride(provider: string, value: unknown): Prom
   return out as PromptCacheOverride
 }
 
-/** Validate a whole config-owned map. Undefined means no overrides. */
+/** Undefined means no overrides. */
 export function parsePromptCacheOverrides(value: unknown): PromptCacheOverrides {
   if (value === undefined) return {}
   if (!isRecord(value)) throw new Error('promptCacheOverrides must be an object keyed by provider id')
@@ -230,19 +215,16 @@ function validateResolved(provider: string, value: PromptCachePolicy): PromptCac
   return policy(value)
 }
 
-/** The table key a provider id resolves to: itself, or the line id a route id is an alias of. */
 export function promptCachePolicyKey(provider: string): string {
   return PROMPT_CACHE_POLICIES[provider] === undefined ? POLICY_ID_ALIASES[provider] ?? provider : provider
 }
 
-/** Resolve one line, applying an already-validated or config-shaped override. */
 export function promptCachePolicyOf(provider: string, override?: PromptCacheOverride): PromptCachePolicy {
   const base = PROMPT_CACHE_POLICIES[provider] ?? PROMPT_CACHE_POLICIES[POLICY_ID_ALIASES[provider] ?? ''] ?? DISABLED
   const parsed = override === undefined ? undefined : parsePromptCacheOverride(provider, override)
   return validateResolved(provider, { ...base, ...parsed })
 }
 
-/** Resolve the built-in matrix plus optional deployment overrides. */
 export function resolvePromptCachePolicies(overrides?: unknown): Readonly<Record<string, PromptCachePolicy>> {
   const parsed = parsePromptCacheOverrides(overrides)
   const providers = new Set([...Object.keys(PROMPT_CACHE_POLICIES), ...Object.keys(parsed)])
@@ -251,7 +233,6 @@ export function resolvePromptCachePolicies(overrides?: unknown): Readonly<Record
   return Object.freeze(out)
 }
 
-/** A volatile config field or an ordinary value, matching the host's loader seam. */
 export type PromptCacheConfigField<T> = T | { get(): T | undefined } | undefined
 
 export function readPromptCacheConfigField<T>(field: PromptCacheConfigField<T>): T | undefined {

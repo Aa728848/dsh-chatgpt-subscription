@@ -3,9 +3,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 /**
- * Minimal live OpenCode Go validation. This is deliberately not a Provider:
- * streaming, tools, a continued session and quota are checked with three
- * low-output requests. Run explicitly with OPENCODE_API_KEY; never log the key.
+ * Minimal live OpenCode Go validation: streaming, tools, a continued session and
+ * quota via three low-output requests. Requires OPENCODE_API_KEY; never log it.
  */
 const BASE = 'https://opencode.ai/inference/go'
 const CHAT_URL = BASE + '/openai/v1/chat/completions'

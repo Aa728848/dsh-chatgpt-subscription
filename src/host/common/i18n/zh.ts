@@ -1,15 +1,9 @@
 /**
- * Chinese copy for everything the Host says on its own.
- *
- * The key set here is the source of truth: `en` and `ru` are typed against
- * `keyof typeof zh`, so a key added here fails to compile until both other
- * languages carry it too. Values keep the exact wording the plugin shipped
- * before it spoke three languages — `zh` is the default locale, and a
- * regression in Chinese is a regression for every existing install.
+ * Chinese copy is the key-set source of truth: `en` and `ru` are typed against
+ * it, so a new key fails to compile until both carry it. Values keep the shipped
+ * wording; Chinese regressions affect every existing install.
  */
 export const zh = {
-  // Provider names as the model picker and the hub show them. These are the
-  // values the plugin always registered; see '../i18n/provider-name.ts'.
   'provider.codex-chatgpt': 'Codex（ChatGPT 订阅）',
   'provider.claude': 'Claude（订阅）',
   'provider.workbuddy': 'WorkBuddy（CodeBuddy 订阅）',
@@ -18,20 +12,16 @@ export const zh = {
   'provider.qoder': 'Qoder（订阅）',
   'provider.step-code': 'Step Code（Step Plan 订阅）',
 
-  // Account-pool messages. Each is an error the user sees in the conversation, so
-  // the provider name travels as a parameter rather than being baked into the
-  // sentence: the same pool serves every line.
+  // Provider names travel as parameters because one pool serves every line.
   'pool.maxAccounts': '{provider} 号池最多支持 {max} 个账号，请先删除不再使用的账号。',
   'pool.notSignedIn': '未登录 {provider} 账号，请先在设置页添加账号。',
   'pool.allNeedSignIn': '全部 {count} 个 {provider} 账号均需要重新登录。',
   'pool.credentialRejected': '{provider} 账号的凭据已被拒绝，需要重新登录。',
   'pool.allUnavailable': '全部 {count} 个 {provider} 账号当前都不可用，且没有处于冷却中的账号。',
   'pool.allCoolingDown': '全部 {count} 个 {provider} 账号均处于配额限制或冷却中 (429)。最短预计在 {minutes} 分钟后解除冷却。',
-  // Codex-line failures the user reads in the conversation.
   'codex.refresherNotReady': 'ChatGPT 凭据刷新服务尚未就绪',
   'codex.notSignedIn': '未登录 ChatGPT 账号，请在「设置 → 订阅服务 → ChatGPT」中添加并登录账号。',
   'codex.accountGone': 'ChatGPT 账号已不在号池中',
-  // WorkBuddy line: login flow, account pool refusals and the desktop-account rule.
   'wb.oauth.loginInitFailed': '{provider} 登录初始化失败（HTTP {status}）：{detail}',
   'wb.oauth.loginMissingState': '{provider} 登录响应缺少 state 或 authUrl',
   'wb.oauth.loginPollInvalid': '{provider} 登录轮询响应无效',
@@ -49,7 +39,6 @@ export const zh = {
   'wb.pool.notAccountScoped': '{provider} 收到非账号级错误码 {code}（预期为账号级限制 {expected}）。',
   'wb.pool.upstreamRefused': '上游以 {code} 在 {minutes} 分钟内拒绝了 {count} 个不同账号',
   'wb.pool.desktopAccountUndeletable': '桌面账号由 CodeBuddy 客户端所有，只能隐藏，不能删除。',
-  // Qoder line: cancellation, upstream refusals and the quota route's answers.
   'qo.modelResolveAborted': '{provider} 模型解析已取消',
   'qo.requestAborted': '{provider} 请求已取消',
   'qo.requestFailed': '{provider} 请求失败：{detail}',
@@ -89,7 +78,6 @@ export const zh = {
   'qo.storeUnsupportedPlatform': '{label} 凭据存储只支持 Windows、macOS 或 Linux。',
   'qo.encryptedWriteVerifyFailed': '{provider} 加密凭据写入校验失败',
   'qo.modelSettingsWriteFailed': '{provider} 模型设置写入失败：落盘的选择与刚写入的不一致',
-  // Step Code line: sign-in phases, pool validation, the quota and catalog routes.
   'sc.poolAccountFieldInvalid': '{provider} 号池账号字段无效：{key}',
   'sc.poolCredentialInvalid': '{provider} 号池凭据无效',
   'sc.poolCredentialNoAccess': '{provider} 号池凭据缺少 access',
@@ -135,7 +123,6 @@ export const zh = {
   'sc.quotaCredentialNoDeviceId': '{provider} 额度凭据缺少 Oasis-Webid',
   'sc.quotaCredentialWriteVerifyFailed': '{provider} 额度凭据写入校验失败',
   'sc.modelSettingsWriteFailed': '{provider} 模型设置写入失败：落盘的选择与刚写入的不一致',
-  // GLM line: quota failures, 429 cooldowns, the sign-in flow and route answers.
   'glm.quotaNeedsKey': '查询 {provider} 额度需要有效的 Coding Plan Key。',
   'glm.catalogNotJson': '{provider} 返回的模型目录不是可读的 JSON：{url}',
   'glm.quotaNeedsKeyShort': '查询 {provider} 额度需要 Coding Plan Key。',
@@ -173,7 +160,6 @@ export const zh = {
   'glm.noLoginInProgress': '当前没有进行中的登录流程，请先点击登录。',
   'glm.notSignedIn': '还没有登录 {provider} 账号。',
 
-  // Antigravity（ACP）线路：显示名与它自己会说给用户的两句话。
   'provider.antigravity-acp': 'Antigravity（ACP）',
   'antigravityAcp.notSignedIn': '还没有登录 Antigravity：请在设置页发起登录，或在终端执行 agy acp --login。',
   'antigravityAcp.noBinary': '未找到可用的 Antigravity CLI（agy），且官方 ACP 服务端尚未下载。',
@@ -203,5 +189,4 @@ export const zh = {
   'copilot.nothingToSend': '没有可发送给 {provider} 的内容。',
 } as const
 
-/** Every Host copy key this plugin has. */
 export type HostLocaleKey = keyof typeof zh

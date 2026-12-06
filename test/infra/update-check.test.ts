@@ -12,10 +12,8 @@ import { UPDATE_APPLY_PATH, UPDATE_CHECK_PATH, UPDATE_PACKAGE_NAME } from '../..
 import type { UpdateApplyDto, UpdateCheckDto, UpdateFailureDto } from '../../src/shared/update-contracts.ts'
 
 /**
- * The update routes against a real HTTP server, with the registry and the plugin
- * manager both stubbed. Nothing here reaches the network: the fetch is injected
- * exactly the way `src/index.ts` injects the proxy-aware one, so the tests pin
- * the route's own behavior rather than the machine's connectivity.
+ * The update routes run against a real HTTP server with registry and plugin
+ * manager stubbed; fetch is injected so no test reaches the network.
  */
 const servers: http.Server[] = []
 
@@ -51,11 +49,8 @@ function managerOf(source: string | undefined, installed: string | null): Update
 type Answer = UpdateChangeResult | Error
 
 /**
- * A plugin manager that answers from a script and records the calls in order.
- *
- * The scripts are the whole point: the update has four distinct endings that
- * differ only in what each call answers, and only the call order can prove that
- * a Host which accepts the direct install never loses its working copy.
+ * A scripted plugin manager records calls in order; its answers distinguish the
+ * update's outcomes and prove whether the working copy is preserved.
  */
 function scriptedManager(options: { install: Answer[]; remove?: Answer; source?: string }) {
   const installs: string[] = []
@@ -129,10 +124,9 @@ async function mount(options: UpdateRouteOptions & { routes: Route[]; withProvid
       ...(options.manager === undefined ? {} : { manager: options.manager }),
     },
   )
-  // The harness's documented order, and the one the two new exact routes depend
-  // on: the exact table first, then the longest prefix. `withProviderRoutes`
-  // registers the real provider prefix handler beside them, so the case where
-  // that handler would otherwise swallow these paths is exercised for real.
+  // Exact routes are registered before the provider prefix handler, matching the
+  // host's resolution order.
+
   const dispatch = (request: http.IncomingMessage, response: http.ServerResponse): void => {
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
     const exact = options.routes.find((entry) => entry.kind === 'exact' && entry.path === pathname)
@@ -176,7 +170,6 @@ describe('update check without a plugin manager', () => {
     const routes: Route[] = []
     const origin = await mount({ routes, manager: () => null })
     const value = await check(origin)
-    // The version check never needed the manager, so it keeps working.
     expect(value.current).toBe('0.34.0')
     expect(value.latest).toBe('0.99.0')
     expect(value.updateAvailable).toBe(true)
@@ -189,7 +182,6 @@ describe('update check without a plugin manager', () => {
     const body = await applied.json() as { ok: false; error: { code: string; message: string } }
     expect(body.ok).toBe(false)
     expect(body.error.code).toBe('plugin-manager-missing')
-    // The refusal names the way out rather than only the refusal.
     expect(body.error.message).toContain(`dsh plugin add ${UPDATE_PACKAGE_NAME}@latest`)
   })
 })
@@ -197,8 +189,8 @@ describe('update check without a plugin manager', () => {
 describe('update check on a local development link', () => {
   it('reports the newer version, never offers the install, and answers the apply with development-install', async () => {
     const routes: Route[] = []
-    // The manager is present and its bundle row names a `link:` dependency, so the
-    // refusal comes from the authoritative fact rather than from the path guess.
+    // The manager's bundle row names a `link:` dependency, so the refusal follows the
+    // authoritative fact rather than a path guess.
     const manager = managerOf('link:/home/u/src/dsh-chatgpt-subscription', null)
     const origin = await mount({
       routes,
@@ -210,14 +202,11 @@ describe('update check on a local development link', () => {
     expect(value.updateAvailable).toBe(true)
     expect(value.canApply).toBe(false)
     expect(value.reason).toBe('development-install')
-    // Detection still happened: the newer version is reported even though it
-    // cannot be installed here.
     expect(value.latest).toBe('0.99.0')
 
     const applied = await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })
     expect(applied.status).toBe(409)
     expect((await applied.json() as { error: { code: string } }).error.code).toBe('development-install')
-    // Nothing was installed over the developer's checkout.
     expect(manager.installs).toEqual([])
   })
 
@@ -239,7 +228,6 @@ describe('update check against an unreachable registry', () => {
     expect(value.updateAvailable).toBe(false)
     expect(value.canApply).toBe(false)
     expect(value.reason).toBe('registry-unreachable')
-    // The running version is still known: only the upstream question failed.
     expect(value.current).toBe('0.34.0')
   })
 })
@@ -303,8 +291,7 @@ describe('the one-tap update on a Host that refuses to install over an installed
     const answered = await postApply(origin)
     expect(answered.status).toBe(200)
     expect(answered.value).toEqual({ installed: '0.35.0', restartRequired: true, removedFirst: false })
-    // A Host that accepts the install never loses its working copy, not even
-    // for the moment a remove would take.
+    // A Host that accepts the install never loses its working copy, not even briefly.
     expect(manager.removes).toEqual([])
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`])
   })
@@ -318,8 +305,8 @@ describe('the one-tap update on a Host that refuses to install over an installed
     const origin = await mount({ routes, manager: () => manager })
     const answered = await postApply(origin)
     expect(answered.status).toBe(200)
-    // `restartRequired` follows the install's own `application`: this Host reloaded
-    // the replaced bundle live, so nothing is left to restart.
+    // `restartRequired` follows the install's own `application`; a live reload leaves
+    // nothing to restart.
     expect(answered.value).toEqual({ installed: '0.35.0', restartRequired: false, removedFirst: true })
     expect(manager.removes).toEqual([UPDATE_PACKAGE_NAME])
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`, `${UPDATE_PACKAGE_NAME}@latest`])
@@ -355,7 +342,6 @@ describe('the one-tap update on a Host that refuses to install over an installed
     expect(answered.status).toBe(502)
     expect(answered.error?.code).toBe('install-failed')
     expect(answered.error?.message).toContain(`dsh plugin add ${UPDATE_PACKAGE_NAME}@latest`)
-    // No removal happened, so there is no rollback state to report.
     expect(answered.error?.rollback).toBeUndefined()
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`])
   })
@@ -372,11 +358,10 @@ describe('the one-tap update on a Host that refuses to install over an installed
     expect(answered.error?.code).toBe('install-failed')
     expect(answered.error?.rollback).toBe('restored')
     expect(answered.error?.restoredVersion).toBe('0.34.0')
-    // The failure reason survives beside the rollback: pnpm's output is the only
-    // thing that says what went wrong.
+    // The failure reason survives beside the rollback; pnpm's output is the only
+    // explanation of what went wrong.
     expect(answered.error?.message).toContain('pnpm: ENOSPC')
     expect(answered.error?.message).toContain('0.34.0')
-    // The rollback installs the version this process read from its own manifest.
     expect(manager.installs).toEqual([
       `${UPDATE_PACKAGE_NAME}@latest`,
       `${UPDATE_PACKAGE_NAME}@latest`,
@@ -395,12 +380,10 @@ describe('the one-tap update on a Host that refuses to install over an installed
     expect(answered.status).toBe(502)
     expect(answered.error?.rollback).toBe('failed')
     expect(answered.error?.restoredVersion).toBeUndefined()
-    // Both reasons are kept: the update's own, and the rollback's.
     expect(answered.error?.message).toContain('pnpm: ENOSPC')
     expect(answered.error?.message).toContain('pnpm: E404')
     expect(answered.error?.message).toContain('no longer installed')
-    // …and the command a user needs to repair it by hand, pinned to the version
-    // that was running rather than to `latest`.
+    // The repair command is pinned to the running version, not `latest`.
     expect(answered.error?.message).toContain(`dsh plugin add ${UPDATE_PACKAGE_NAME}@0.34.0`)
   })
 
@@ -415,7 +398,6 @@ describe('the one-tap update on a Host that refuses to install over an installed
     const answered = await postApply(origin)
     expect(answered.error?.rollback).toBe('skipped')
     expect(answered.error?.message).toContain(`dsh plugin add ${UPDATE_PACKAGE_NAME}@latest`)
-    // Nothing was attempted with a guessed version.
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`, `${UPDATE_PACKAGE_NAME}@latest`])
   })
 
@@ -431,7 +413,6 @@ describe('the one-tap update on a Host that refuses to install over an installed
     expect(answered.error?.code).toBe('stop-profile')
     expect(answered.error?.message).toContain('stop the Host')
     expect(answered.error?.message).toContain(`dsh plugin add ${UPDATE_PACKAGE_NAME}@latest`)
-    // Installing over a copy that is still there would only be refused again.
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`])
   })
 
@@ -454,8 +435,8 @@ describe('the one-tap update on a Host that refuses to install over an installed
     expect(answered.status).toBe(502)
     expect(answered.error?.code).toBe('install-failed')
     expect(answered.error?.message).toBe('pnpm: ENOSPC')
-    // Removing the working copy over an unrelated failure would turn a failed
-    // update into an uninstalled plugin.
+    // Removing the working copy over an unrelated failure would turn a failed update
+    // into an uninstalled plugin.
     expect(manager.removes).toEqual([])
     expect(manager.installs).toEqual([`${UPDATE_PACKAGE_NAME}@latest`])
   })
@@ -497,9 +478,8 @@ describe('update routes and same-origin mutations', () => {
 describe('the update routes beside the provider prefix route', () => {
   it('answers from their own exact handlers even though the shared prefix handler owns the rest', async () => {
     const routes: Route[] = []
-    // The real registrations, in the order src/index.ts applies them: the
-    // provider prefix table first (it answers 405 to every non-POST request under
-    // its path), then the update routes.
+    // Register the real routes in `src/index.ts` order: provider prefix handler first,
+    // then the update routes.
     const store = new MemoryTokenStore()
     await store.save({
       accessToken: 'access-secret',
@@ -533,7 +513,6 @@ describe('the update routes beside the provider prefix route', () => {
     expect((await check(origin)).latest).toBe('0.99.0')
     const applied = await fetch(`${origin}${UPDATE_APPLY_PATH}`, { method: 'POST' })
     expect(applied.status).toBe(200)
-    // …and the prefix handler still owns everything it owned before.
     expect((await fetch(`${origin}/api/dsh-chatgpt-subscription/preferences/update`)).status).toBe(405)
   })
 })
@@ -543,7 +522,6 @@ describe('install kind from the installed path', () => {
     expect(installKindFromPath('/home/u/.dsh/profiles/web/node_modules/@scope/pkg')).toBe('registry')
     expect(installKindFromPath('C:\\Users\\u\\.dsh\\profiles\\web\\node_modules\\@scope\\pkg')).toBe('registry')
     expect(installKindFromPath('/home/u/src/pkg')).toBe('link')
-    // A directory that merely starts with the word is not the real segment.
     expect(installKindFromPath('/home/u/node_modules-backup/pkg')).toBe('link')
   })
 })
@@ -560,7 +538,6 @@ describe('readOwnManifest', () => {
   })
 
   it('answers null when no ancestor directory holds this package', async () => {
-    // A path near a filesystem root climbs out without ever matching this name.
     expect(await readOwnManifest('/definitely/not/this/package/index.js')).toBeNull()
   })
 })
@@ -580,7 +557,6 @@ describe('semver comparison', () => {
     expect(cmp('0.34.0-alpha.0', '0.34.0')).toBeLessThan(0)
     expect(cmp('0.34.0', '0.34.0-rc.1')).toBeGreaterThan(0)
     expect(cmp('0.34.0-alpha.0', '0.34.0-alpha.1')).toBeLessThan(0)
-    // A numeric identifier ranks below an alphanumeric one.
     expect(cmp('1.0.0-1', '1.0.0-alpha')).toBeLessThan(0)
   })
 

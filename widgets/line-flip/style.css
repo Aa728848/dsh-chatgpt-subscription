@@ -1,18 +1,6 @@
 /*
- * 线路额度卡的样式。
- *
- * 翻转的几何与时长来自套件的 `.t-flip-card`（透视、内层 rotateY、两面 backface-visibility），底色与
- * 标题区来自 `.t-data`：这里只排两张脸的内容，并给它们同一套间距、字号与按钮语言——与 Codex 额度卡、
- * 账号轮换卡是同一句话。颜色、间距、字号与动效全部从套件令牌读，不写颜色字面值。
- *
- * 两张脸都是 `.t-data`，各自带自己的底色与描边，所以转到哪一面，看到的就是那一面的完整卡片；
- * `.t-data` 的 `height: 100vh` 在这里被改回 100%——脸是绝对定位的，高度要跟盒子，不是跟视口。
- *
- * 刷新按钮在翻转容器里、但不在旋转的内层：悬停翻面时它不跟着转，两块脸也都压不到它。正面的按钮
- * 因此永远点得到，不会因为鼠标悬停把卡片翻到背面而失效。
- *
- * 进度条与 chip 是本卡自己写的：套件的原语里只有 `.w-frame`、`.w-actions`、`.w-scroll`、`.w-sr`，
- * `.w-meter` 与 `.w-chip` 并不存在，写下来也只是一条不生效的类名。
+ * Styling for the line quota card. Layout primitives and tokens come from the
+ * suite; refresh sits outside the rotating layer so both faces keep it usable.
  */
 .line-flip {
   box-sizing: border-box;
@@ -34,7 +22,6 @@
   gap: var(--w-space-sm);
 }
 
-/* 标题区右上角给刷新按钮让位：按钮 24px 宽，再加一点呼吸。 */
 .line-flip__head {
   padding-right: var(--w-space-2xl);
 }
@@ -50,10 +37,7 @@
   white-space: nowrap;
 }
 
-/*
- * 右侧事实（套餐名、账号数）先保完整，让标题先省略：两个都可伸缩时，窄盒子里会两边各截一半，
- * 变成「7 个…」这种读不出意思的东西。
- */
+/* Keep the right-side facts intact and ellipsize the title first. */
 .line-flip__meta {
   min-width: 0;
   flex: 0 0 auto;
@@ -67,7 +51,6 @@
   white-space: nowrap;
 }
 
-/* 刷新按钮：与额度卡的刷新、账号卡的切换同一种描边圆钮。 */
 .line-flip__refresh {
   position: absolute;
   z-index: 2;
@@ -107,7 +90,6 @@
   opacity: 0.45;
 }
 
-/* 在途：图标转一圈；按钮停用由脚本控制在「这一次调用」上，别人家的读取只让它转、不禁用。 */
 .line-flip[data-busy="true"] .line-flip__refresh svg {
   animation: line-flip-spin calc(var(--w-motion-base) * 4) linear infinite;
 }
@@ -121,12 +103,8 @@
 }
 
 /*
- * 窗口区就是那块可滚动的纵向区域：.w-scroll 给 overflow，这里补上 flex 布局里的 min-height: 0——
- * 少了它，行数一多整块会把正文撑出去，滚不动也压住页脚。行再多也只在这块里滚，卡片高度仍由
- * 用户给的盒子决定；页脚是 flex: none 的兄弟，永远贴底、不参与滚动。
- *
- * 居中只对「行少到装得下」的盒子生效：safe center 在内容溢出时退回起点对齐。只用 center 的话，
- * 溢出到盒子上方的那几行既滚不到、也不计入 scrollHeight——窗口会凭空消失，正是这次要修掉的毛病。
+ * The window area scrolls; min-height: 0 keeps it from pushing the footer out.
+ * safe center still lets the first and last rows scroll when content overflows.
  */
 .line-flip__windows {
   display: flex;
@@ -134,7 +112,6 @@
   flex-direction: column;
   gap: var(--w-space-sm);
   min-height: 0;
-  /* 行少时在正文里居中；行多时 safe 会退回起点对齐，保证第一行与最后一行都滚得到。 */
   justify-content: center;
   justify-content: safe center;
 }
@@ -154,7 +131,6 @@
 }
 
 .line-flip__win-label {
-  /* 标签是这个窗口的第一身份：可以省略，但不许把整行顶出盒子。 */
   min-width: 0;
   flex: 0 1 auto;
   overflow: hidden;
@@ -188,7 +164,6 @@
   white-space: nowrap;
 }
 
-/* 进度条：底是前景色的一层薄纱，填充读行上的百分比（`--line-used`），接近满额换成警告色。 */
 .line-flip__meter {
   position: relative;
   height: 4px;
@@ -211,13 +186,6 @@
   background: var(--w-tone-warn);
 }
 
-/*
- * 正面按账号分组（≥2 个账号各自带着非空窗口时才出现）：一个账号一块，块头是一行 caption 级的弱化标题，
- * 下面再是这个账号自己的窗口行。
- *
- * 标题行按 16px 的行高排，比一行窗口（20px 标签 + 4px 条）还矮——它只负责说清「这一块是谁」，
- * 不该跟窗口抢注意力；块与块之间的距离由窗口区自己的 gap 给，块内窗口之间用更小的一档。
- */
 .line-flip__group {
   display: flex;
   flex: none;
@@ -233,7 +201,6 @@
   margin: 0;
 }
 
-/* 小标题本身弱化一档：它是分组的路标，不是内容。 */
 .line-flip__group-title {
   min-width: 0;
   flex: 0 1 auto;
@@ -246,7 +213,6 @@
   white-space: nowrap;
 }
 
-/* 撞名的区分符：与背面那一行同一套规则，不参与收缩，先让标题省。 */
 .line-flip__group-tag {
   min-width: 0;
   max-width: 50%;
@@ -260,7 +226,6 @@
   white-space: nowrap;
 }
 
-/* 计划名与「当前」标记贴在标题行最右；挤不下时先省它，标题的完整不交给它决定。 */
 .line-flip__group-note {
   min-width: 0;
   flex: 0 1 auto;
@@ -322,12 +287,10 @@
   overflow-wrap: anywhere;
 }
 
-/* 整张卡级别的失败（线路接口不可达）：描边走一层危险色，原因写在正面正文里。 */
 .line-flip[data-state="error"] .line-flip__face {
   border-color: color-mix(in srgb, var(--w-tone-danger) 40%, transparent);
 }
 
-/* 三档轮换策略：每档就一句看得懂的中文，策略 id 放在按钮的 title 里备查；三档等宽，一行放得下。 */
 .line-flip__strategy {
   display: flex;
   flex: none;
@@ -361,7 +324,6 @@
     transform var(--w-motion-press) var(--w-motion-ease-smooth);
 }
 
-/* 一行文案：未选中时是弱化的说明色，选中时由下面那条提到前景色。 */
 .line-flip__chip-label {
   min-width: 0;
   max-width: 100%;
@@ -403,7 +365,6 @@
   }
 }
 
-/* 账号列表：一行一个账号，整行就是切换按钮——状态点、名字与邮箱、该账号自己的迷你额度条。 */
 .line-flip__list {
   display: flex;
   flex: 1 1 auto;
@@ -463,7 +424,6 @@
   }
 }
 
-/* 状态点：颜色只是辅助，读屏文字在同一个行里（.w-sr）。 */
 .line-flip__dot {
   width: 8px;
   height: 8px;
@@ -491,10 +451,7 @@
   flex-direction: column;
 }
 
-/*
- * 标题这一行放「名字 + 可选的短区分符」。同一张卡里两个账号标签一样时，区分符就是这两行唯一分开的地方，
- * 所以它不参与省略、名字先让；窄盒子里邮箱副标题被 .w-hide-narrow 收掉之后，这一行仍然分得清。
- */
+/* Colliding account titles keep the discriminator unshrunk; the name yields first. */
 .line-flip__name {
   display: flex;
   min-width: 0;
@@ -517,7 +474,6 @@
 .line-flip__tag {
   min-width: 0;
   max-width: 60%;
-  /* 区分符不参与收缩：撞名的那两行全靠它分开，宁可让名字先省略到只剩几个字。 */
   flex: 0 0 auto;
   overflow: hidden;
   color: var(--w-color-muted);
@@ -538,7 +494,6 @@
   white-space: nowrap;
 }
 
-/* 该账号自己最近一次快照的主窗口：迷你进度条加百分比，没有快照时不画。 */
 .line-flip__gauge {
   display: flex;
   flex: none;
@@ -550,10 +505,7 @@
   width: 40px;
 }
 
-/*
- * 这一个账号还没有额度快照：不画 0% 的空条（空条会被读成「用完了」），只留一句弱化的小字。
- * 卡片里没有 host 的额度数据时，这句话比一条零进度条诚实。
- */
+/* No snapshot: show explanatory text instead of a 0% bar that reads as exhausted. */
 .line-flip__gauge-missing {
   flex: none;
   color: var(--w-color-muted);
@@ -572,9 +524,8 @@
 }
 
 /*
- * 撞名的行在窄盒子里只剩区分符当标题（脚本给这一行 data-tagged，并在这里放一份 .line-flip__alias）。
- * 「名字 + 区分符」在 288px 里两半都只能剩几个字，读完谁也不是谁；换成只写区分符，标题就只有它一个，
- * 读得完整。名字没有丢：它在行的 aria-label 里，也在这一格的 title 上，悬停还能看到。
+ * In narrow boxes a colliding row shows only the discriminator as its title;
+ * the full name remains in the title attribute and aria-label.
  */
 .line-flip__alias {
   display: none;
@@ -596,7 +547,6 @@
   display: block;
 }
 
-/* 百分比默认一位小数；窄盒子里行内宽度紧张，收成整数，不去挤标题。 */
 .line-flip__pct-int {
   display: none;
 }
@@ -609,7 +559,6 @@
   display: inline;
 }
 
-/* 当前账号与切换中的标记：位置固定在行尾，文字比名字弱一档。 */
 .line-flip__marker {
   flex: none;
   color: var(--w-color-muted);
@@ -623,12 +572,10 @@
   font-weight: 500;
 }
 
-/* 组件库的缩略画面不放按钮。 */
 :root[data-placement="preview"] .line-flip__refresh {
   display: none;
 }
 
-/* 窄盒子：窗口与账号的标注降到说明字号，邮箱与倒计时由 .w-hide-narrow 收掉。 */
 :root[data-box-width="narrow"] .line-flip__win-label,
 :root[data-box-width="narrow"] .line-flip__win-used {
   font-size: var(--w-type-caption);
@@ -639,7 +586,6 @@
 }
 
 :root[data-box-width="narrow"] .line-flip__head {
-  /* 窄盒子里按钮缩到 22px、离边 12px，标题区仍要让出整数宽度，meta 才不会被压在按钮底下。 */
   padding-right: var(--w-space-2xl);
 }
 
@@ -650,10 +596,7 @@
   height: 22px;
 }
 
-/*
- * 矮盒子：窗口与页脚一条都不收——正文本来就是可滚动的（.line-flip__windows 上带着 .w-scroll），
- * 高度由用户给的盒子决定，多出来的窗口在窗口区里滚，页脚照旧贴底不跟着滚。这里只把间距收紧。
- */
+/* Short boxes still scroll their windows; only spacing tightens. */
 :root[data-box-height="short"] .line-flip__body {
   gap: var(--w-space-xs);
 }
@@ -671,7 +614,6 @@
   right: var(--w-space-md);
 }
 
-/* 高盒子：窗口长到标题字号，进度条加厚，窗口之间松一点。 */
 :root[data-box-height="tall"] .line-flip__windows {
   gap: var(--w-space-md);
 }
@@ -706,7 +648,6 @@
   line-height: 24px;
 }
 
-/* 减弱动效：翻面由套件直接换面、不做过渡；这里的进度条、按钮与忙碌圆点同样停下。 */
 :root[data-motion="reduced"] .line-flip__fill {
   transition: none;
 }

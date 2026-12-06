@@ -1,17 +1,3 @@
-/**
- * 预热预算与用量登记表。
- *
- * 两条硬性要求在这里被钉住：
- *
- * 1. 预热期保守（约 512-1024 token 的字符预算），连续两次命中率 ≥ 0.97 且无 drift
- *    才放大到稳态；任何 drift 立刻把连续计数清零。
- * 2. `recordCacheWarmupUsage` / `cacheWarmupBudget` / `cacheWarmupSnapshot` 都是
- *    **不抛出的 total function** —— Kimi adapter 在 finally 路径里调用它们，
- *    任何异常都不能顶掉原始异常。这里用异常注入（把 Map 的方法打成抛出）证明这点。
- *
- * 夹具的 token 语义与上游一致：`inputTokens` 是**未命中**部分，
- * `cacheReadTokens` 是命中部分，两者互斥且共同构成总量。
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CACHE_WARMUP_DEFAULTS, type CacheWarmupUsage } from '../../src/host/runtime/cache-warmup/contracts.ts'
 import { cacheWarmupBudget, cacheWarmupSnapshot } from '../../src/host/runtime/cache-warmup/budget.ts'
@@ -28,7 +14,6 @@ beforeEach(() => {
   resetCacheWarmupForTests()
 })
 
-/** 造一条用量报告：`inputTokens` 是未命中部分，默认 2。 */
 function usage(input: {
   sessionId: string
   cached: number
@@ -53,7 +38,6 @@ function usage(input: {
 
 describe('cacheWarmupHitRatio 定义', () => {
   it('命中率 = cached / (input + cached)，两字段是互斥的两半', () => {
-    // 旧公式 cached / input 在这四条上会得到 1 / 32.33 / ∞ / 0，全部是错的。
     expect(cacheWarmupHitRatio({ inputTokens: 50, cacheReadTokens: 50 })).toBeCloseTo(0.5, 10)
     expect(cacheWarmupHitRatio({ inputTokens: 3, cacheReadTokens: 97 })).toBeCloseTo(0.97, 10)
     expect(cacheWarmupHitRatio({ inputTokens: 0, cacheReadTokens: 97 })).toBe(1)
@@ -108,7 +92,6 @@ describe('共享导出', () => {
 
 describe('CACHE_WARMUP_DEFAULTS', () => {
   it('预热期是 512-1024 token 量级的保守字符预算，稳态 8000', () => {
-    // 1200 字符在中文/代码混排下约 600-750 token，落在约束要求的区间内。
     expect(CACHE_WARMUP_DEFAULTS.warmupMaxChars).toBeGreaterThanOrEqual(512)
     expect(CACHE_WARMUP_DEFAULTS.warmupMaxChars).toBeLessThanOrEqual(2048)
     expect(CACHE_WARMUP_DEFAULTS.steadyStateMaxChars).toBe(8000)
@@ -175,7 +158,6 @@ describe('cacheWarmupBudget 预热期判定', () => {
   })
 
   it('旧公式会误判的真实形状（未命中多于命中）必须留在预热期', () => {
-    // 旧公式 cached / input 会得到 1 与 0.5；正确公式是 0.5 与 1/3。
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 50, inputTokens: 50 }))
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 100, inputTokens: 200 }))
     const budget = cacheWarmupBudget('s')
@@ -231,12 +213,10 @@ describe('cacheWarmupBudget 预热期判定', () => {
 
   it('第二轨边界：若缓存前缀比上一轮缩水或单轮新增超过 256 tokens，则不触发第二轨兜底', () => {
     const t0 = 1_000_000
-    // 前缀从 1792 缩水到 1536：说明部分前缀失效，不算命中
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 1792, inputTokens: 43, at: t0 }))
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 1536, inputTokens: 84, at: t0 + 5_000 }))
     expect(cacheWarmupBudget('s', t0 + 10_000).warmup).toBe(true)
 
-    // 新增 inputTokens = 300 > 256 且比例 < 0.97：不算命中
     resetCacheWarmupForTests()
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 1792, inputTokens: 43, at: t0 }))
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 1792, inputTokens: 300, at: t0 + 5_000 }))
@@ -247,7 +227,6 @@ describe('cacheWarmupBudget 预热期判定', () => {
     const t0 = 1_000_000
     recordCacheWarmupUsage(usage({ sessionId: 's-long', cached: 686_592, inputTokens: 461, at: t0 }))
     recordCacheWarmupUsage(usage({ sessionId: 's-long', cached: 686_848, inputTokens: 385, at: t0 + 5_000 }))
-    // 本轮携带 22,991 tokens 工具输出，导致比值 687104 / 710095 = 96.76% < 97%，但前缀从 686848 增长到 687104（完全覆盖 floor(687233/256)*256）
     recordCacheWarmupUsage(usage({ sessionId: 's-long', cached: 687_104, inputTokens: 22_991, at: t0 + 10_000 }))
     const budget = cacheWarmupBudget('s-long', t0 + 15_000)
     expect(budget.warmup).toBe(false)
@@ -259,7 +238,6 @@ describe('cacheWarmupBudget 预热期判定', () => {
     const t0 = 1_000_000
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 2000, inputTokens: 10, at: t0 }))
     recordCacheWarmupUsage(usage({ sessionId: 's', cached: 2010, inputTokens: 10, at: t0 + 10_000 }))
-    // 25 分钟整仍在有效期内：稳态 8000
     const warm = cacheWarmupBudget('s', t0 + 10_000 + CACHE_WARMUP_DEFAULTS.cacheTtlMs)
     expect(warm.warmup).toBe(false)
     expect(warm.maxChars).toBe(8000)
@@ -303,7 +281,6 @@ describe('recordCacheWarmupUsage 有界与健壮', () => {
     // 最早的那个会话已经被淘汰，读回是空的，预算回到预热期。
     expect(cacheWarmupUsageReports('session-0')).toEqual([])
     expect(cacheWarmupBudget('session-0').warmup).toBe(true)
-    // 最新的仍在。
     expect(cacheWarmupUsageReports('session-299')).toHaveLength(1)
   })
 
@@ -313,7 +290,6 @@ describe('recordCacheWarmupUsage 有界与健壮', () => {
     }
     expect(cacheWarmupUsageReports('s')).toHaveLength(CACHE_WARMUP_DEFAULTS.maxUsageReportsPerSession)
     expect(cacheWarmupSnapshot('s').usage.reports).toBe(32)
-    // 保留的是最新的：最后一条 at = 2039。
     expect(cacheWarmupUsageReports('s').at(-1)?.at).toBe(2_039)
   })
 
@@ -337,7 +313,6 @@ describe('recordCacheWarmupUsage 有界与健壮', () => {
     }
     expect(state).toEqual({ sessionId: 'session-boom', reports: 0, consecutiveHits: 0, hitRatio: 0 })
 
-    // 恢复之后登记表仍然可用。
     expect(recordCacheWarmupUsage(usage({ sessionId: 'session-boom', cached: 98, inputTokens: 2 })).reports).toBe(1)
   })
 

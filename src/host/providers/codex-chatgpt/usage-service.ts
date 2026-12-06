@@ -21,14 +21,10 @@ import type { StoredOAuthCredentials } from '../../infra/storage/token-store.ts'
 
 type FetchLike = typeof fetch
 
-/**
- * The quota card reads the same account the conversation uses, but it must keep
- * reading it while that account is cooling down — otherwise the card that exists
- * to explain a spent window is the first thing the spent window breaks.
- *
- * Every credential this service asks for is therefore a `'tool'` read: not a
- * metered model request, so rotation cooldowns do not apply.
- */
+/** The quota card reads the same account the conversation uses, but it must keep reading it
+ * while that account is cooling down — otherwise the card that exists to explain a spent
+ * window is the first thing the spent window breaks. Every credential this service asks for is
+ * therefore a `'tool'` read: not a metered model request, so rotation cooldowns do not apply. */
 const USAGE_CREDENTIAL_ACCESS = { purpose: 'tool' } as const
 
 interface CacheEntry {
@@ -71,11 +67,9 @@ export class UsageService {
   private blockedUntil = 0
   private invalidated = false
   /**
-   * Serving identity observed when {@link cache} was written.
-   *
-   * A warm snapshot may only be served while this still matches, which is what
-   * keeps the cheap early return below from reporting one account's quota under
-   * another account's name.
+   * Serving identity observed when {@link cache} was written. A warm snapshot may only be served
+   * while this still matches, which is what keeps the cheap early return below from reporting
+   * one account's quota under another account's name.
    */
   private cacheIdentityRevision: number | null = null
   private inFlight: Promise<QuotaStatusDto> | null = null
@@ -90,20 +84,10 @@ export class UsageService {
     if (!authenticated) return { state: 'signed-out', ...EMPTY_USAGE, fetchedAt: null, stale: false }
     const now = this.now()
 
-    // A warm, un-invalidated snapshot is answerable without reading the
-    // credential store. Reading it costs a DPAPI unprotect through a spawned
-    // `powershell.exe` on Windows (~200 ms), and the settings card polls this
-    // route on a 60 s timer, so acquiring credentials first made every poll pay
-    // that launch even when nothing had changed.
-    //
-    // The guard that makes this safe is the identity revision: it is compared
-    // against the revision observed when the snapshot was written, so any write
-    // that can move which account serves a request (a sign-in, a delete, a pin,
-    // a rotation, a refresh) falls through to the credential read below. That
-    // check has to happen BEFORE the early return, because the account key that
-    // used to guard this cache is only known from the credential we are trying
-    // to avoid reading — without it, switching accounts inside the 60 s window
-    // served the previous account's quota.
+    // A warm, un-invalidated snapshot is answerable without reading the credential store.
+    // Reading it costs a DPAPI unprotect through a spawned `powershell.exe` on Windows (~200
+    // ms), and the settings card polls this route on a 60 s timer, so acquiring credentials
+    // first made every poll pay that launch even when nothing had changed.
     if (!force && !this.invalidated && this.cache !== null
       && now - this.cache.fetchedAt < QUOTA_CACHE_MS
       && this.cacheIdentityRevision === this.oauth.currentIdentityRevision()) {
@@ -161,10 +145,9 @@ export class UsageService {
   }
 
   /**
-   * Refresh behind an answer that has already been given.
-   *
-   * The rejection is absorbed here: this refresh has no caller to receive it,
-   * and {@link fromCache} keeps serving the snapshot it failed to replace.
+   * Refresh behind an answer that has already been given. The rejection is absorbed here: this
+   * refresh has no caller to receive it, and {@link fromCache} keeps serving the snapshot it
+   * failed to replace.
    */
   private startBackgroundRefresh(credentials: StoredOAuthCredentials, snapshotKey: string): void {
     if (this.inFlight !== null) return
@@ -179,14 +162,10 @@ export class UsageService {
     this.invalidated = true
   }
 
-  /**
-   * When one credential's Codex window reopens, from the last snapshot.
-   *
-   * Undefined means nothing is known or nothing is spent (the account stays
-   * routable). A spent window with no stated reset blocks for the default
-   * cooldown rather than forever, so a missing upstream field cannot strand an
-   * account permanently.
-   */
+  /** When one credential's Codex window reopens, from the last snapshot. Undefined means nothing
+   * is known or nothing is spent (the account stays routable). A spent window with no stated
+   * reset blocks for the default cooldown rather than forever, so a missing upstream field
+   * cannot strand an account permanently. */
   blockedUntilFor(
     accountId: string | undefined,
     credentials: StoredOAuthCredentials,
@@ -206,16 +185,10 @@ export class UsageService {
     return reopen !== undefined && reopen > now ? reopen : undefined
   }
 
-  /**
-   * The newest quota snapshot held for one account, if any.
-   *
-   * Quota follows the account, so the settings card shows each account its own
-   * progress. The pool asks here with the row id it addresses the account by —
-   * the identity that survives a token refresh — while its credentials answer
-   * for a composition without a pool. This reads the remembered map only, never
-   * the network, because opening the settings page must not cost one upstream
-   * request per pooled account.
-   */
+  /** The newest quota snapshot held for one account, if any. Quota follows the account, so the
+   * settings card shows each account its own progress. The pool asks here with the row id it
+   * addresses the account by — the identity that survives a token refresh — while its
+   * credentials answer for a composition without a pool. */
   snapshotFor(
     accountId: string | undefined,
     credentials: StoredOAuthCredentials,
@@ -223,16 +196,11 @@ export class UsageService {
     return this.snapshots.get(this.snapshotKeyFor(accountId, credentials))
   }
 
-  /**
-   * Key one account's remembered snapshot is filed under.
-   *
-   * A pool row id when the caller names one, prefixed so it can never be
-   * confused with the credential-derived key, and otherwise the credential
-   * identity — which is all a composition without a pool has. Two pooled accounts
-   * that state neither an account id nor an email would otherwise collapse onto
-   * one key and show each other's numbers, so the row id is the answer wherever
-   * a pool is in charge.
-   */
+  /** Key one account's remembered snapshot is filed under. A pool row id when the caller names
+   * one, prefixed so it can never be confused with the credential-derived key, and otherwise the
+   * credential identity — which is all a composition without a pool has. Two pooled accounts
+   * that state neither an account id nor an email would otherwise collapse onto one key and show
+   * each other's numbers, so the row id is the answer wherever a pool is in charge. */
   private snapshotKeyFor(accountId: string | undefined, credentials: StoredOAuthCredentials): string {
     return accountId === undefined || accountId === '' ? identityKey(credentials) : `row:${accountId}`
   }
@@ -623,15 +591,11 @@ function isWindow(value: QuotaWindowDto | null): value is QuotaWindowDto {
   return value !== null
 }
 
-/**
- * The identity a reading is filed under when no pool row names one.
- *
- * The composite local login identity, for the same reason the pool dedupes on it:
- * with several accounts in one composition, a workspace id alone would make two
- * members of that workspace share a slot — each showing the other's numbers. The
- * trailing fallbacks are for a credential that states nothing about itself, which
- * is the single-account case, where there is nobody to mix up.
- */
+/** The identity a reading is filed under when no pool row names one. The composite local login
+ * identity, for the same reason the pool dedupes on it: with several accounts in one
+ * composition, a workspace id alone would make two members of that workspace share a slot —
+ * each showing the other's numbers. The trailing fallbacks are for a credential that states
+ * nothing about itself, which is the single-account case, where there is nobody to mix up. */
 function identityKey(credentials: StoredOAuthCredentials): string {
   return codexAccountIdentity(credentials) ?? credentials.planType ?? 'signed-in'
 }

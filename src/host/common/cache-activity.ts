@@ -1,4 +1,3 @@
-/** Last request activity used by cache-expiry hints and wait-time keepalive. */
 import path from 'node:path'
 import { dshHomeDir } from './home.ts'
 import { CommonSessionCacheStateStore } from './session-cache-state.ts'
@@ -6,7 +5,7 @@ import { CommonSessionCacheStateStore } from './session-cache-state.ts'
 export interface PromptCacheActivity {
   readonly lastActiveAt: number
   readonly totalTokens: number
-  /** The cache lifetime this session's most recent request wrote with; absent = unknown. */
+  /** Cache lifetime written by the latest request; absent means unknown. */
   readonly ttlMs?: number
 }
 
@@ -68,7 +67,6 @@ export class PromptCacheActivityStore {
 
 const SHARED_ACTIVITY_STORES = new Map<string, PromptCacheActivityStore>()
 
-/** One live store per provider; tests can still construct isolated instances by path. */
 export function promptCacheActivityStore(provider: string): PromptCacheActivityStore {
   let store = SHARED_ACTIVITY_STORES.get(provider)
   if (store === undefined) {

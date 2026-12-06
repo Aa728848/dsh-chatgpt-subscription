@@ -3,10 +3,8 @@ import { Config } from '../../src/index.ts'
 import { installReasoningCollapseGuard } from '../../src/host/runtime/reasoning-collapse-guard/index.ts'
 
 /**
- * The reasoning-collapse guard (the line's circuit breaker) is switched off by
- * default. These cases pin the two halves of that decision so neither can drift
- * silently: the wiring must not install it on its own, and the implementation
- * must stay importable and intact for a deployment that opts back in.
+ * The reasoning-collapse guard is off by default but must stay installable:
+ * wiring must not install it, and opting in must still work.
  */
 describe('reasoning-collapse guard: switched off by default, kept functional', () => {
   it('resolves the config to an explicit off switch when the plugin passes none', () => {
@@ -22,9 +20,7 @@ describe('reasoning-collapse guard: switched off by default, kept functional', (
 
   it('keeps the implementation installable, so the switch is the only thing that changed', () => {
     expect(typeof installReasoningCollapseGuard).toBe('function')
-    // No event bus on this fake Context: the guard reports "not installed"
-    // rather than throwing, which is the same degradation a host without
-    // `ctx.on` gets.
+    // A fake Context without an event bus reports "not installed" rather than throwing.
     expect(installReasoningCollapseGuard({} as never, {})).toBeUndefined()
   })
 })

@@ -1,26 +1,15 @@
 // @vitest-environment node
-/**
- * Code Mode 入口的会话授权契约（回归：DSH 0.2.2 的 `run requires a resolved sandbox policy`）。
- *
- * 内核从 0.2.2 起把「解析」与「执行」拆开，`run()` 只接受 `resolve()` 的产物。传输层若直接
- * 把原始请求喂给 `run()`，dispatch 预设里每次 `code_run` 都会失败。这里用一条按同样契约校验
- * 的假运行时把这条边界钉住，并检查策略确实来自**会话**而不是部署默认值。
- *
- * @module test/codemode-entry
- */
 
 import { describe, expect, it } from 'vitest'
 
 import { apply, resolveHostPtcRuntimeClasses } from '../../src/entries/codemode.ts'
 import { PTC_IMAGE_TAG, PtcImageLike, SandboxEscalationError } from '../../src/host/runtime/codemode/transport.ts'
 
-/** 一个按内核契约校验「必须先 resolve」的假运行时。 */
 function kernelRuntime(seen: { spec?: Record<string, unknown>; policyRequest?: Record<string, unknown> }[], deployment = 'read-only') {
   return {
     language: 'typescript',
     programFormat: 'function-body',
     resolve(request: Record<string, unknown>) {
-      // 内核兜底：请求里没带策略时用部署默认值（这正是会话策略被悄悄换掉的路径）。
       return {
         ...request,
         sandboxPolicy: request['sandboxPolicy'] ?? { mode: deployment, workspaceRoot: 'C:/deployment' },
@@ -29,7 +18,6 @@ function kernelRuntime(seen: { spec?: Record<string, unknown>; policyRequest?: R
       }
     },
     async run(spec: Record<string, unknown>) {
-      // 内核 0.2.2 的原始拒绝：策略没解析就不许跑。
       if (spec['sandboxPolicy'] === undefined) throw new Error('ptc-runtime-node: run requires a resolved sandbox policy')
       seen.push({ spec })
       return { value: 'ok', logs: [] }
@@ -37,7 +25,6 @@ function kernelRuntime(seen: { spec?: Record<string, unknown>; policyRequest?: R
   }
 }
 
-/** 装一个只够跑通 `code_run` 的 host 上下文（暴露给需要观察订阅的用例）。 */
 function createContext(options: {
   runtime: unknown
   sandboxPolicy?: unknown
@@ -102,7 +89,6 @@ function createContext(options: {
   return { ctx, registered, listeners, disposers, executor: executorRef.value }
 }
 
-/** 轮询等待某个条件成立（避免用固定时长的 sleep 猜时序）。 */
 async function waitFor(predicate: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt += 1) {
     if (predicate()) return
@@ -111,7 +97,6 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   throw new Error('timed out waiting for the expected state')
 }
 
-/** 装一个只够跑通 `code_run` 的 host 上下文。 */
 function mount(options: {
   runtime: unknown
   sandboxPolicy?: unknown
@@ -126,7 +111,6 @@ function mount(options: {
   return definition
 }
 
-/** 一次调用要用的执行上下文（会话 + 信号）。 */
 const session = { id: 'session-1', header: { cwd: 'C:/work' } }
 function exec() {
   return { callId: 'call-1', signal: new AbortController().signal, agent: { session } }
@@ -159,7 +143,6 @@ describe('Code Mode 入口的会话授权', () => {
     const definition = mount({ runtime: kernelRuntime(seen) })
     const output = await definition.execute({ code: 'return 1', description: 'fallback' }, exec())
     expect(output).toMatchObject({ result: 'ok' })
-    // 旧部署的兜底仍是部署默认值，但程序跑得起来。
     expect(seen[0]!.spec!['sandboxPolicy']).toMatchObject({ mode: 'read-only' })
   })
 
@@ -288,7 +271,6 @@ describe('Code Mode 入口的会话授权', () => {
     expect(calls[0]!.dispatch).toMatchObject({ name: 'read', isError: false, arguments: { file_path: 'a.ts' } })
     const settle = events.filter((event) => event.type === 'tool/ptc-dispatch')
     expect(settle).toHaveLength(1)
-    // 日志副本被换成了监听器给的内容；程序拿到的值不受影响。
     expect(settle[0]!.data['content']).toEqual([{ type: 'text', text: 'preview: a.ts' }])
 
     events.length = 0
@@ -345,7 +327,6 @@ describe('Code Mode 入口的会话授权', () => {
       execute: async () => ({
         results: [{
           callId: 'sub-1',
-          // cua 返回没有 path 字段，也没有 file_path 入参
           result: { isError: false, value: { ok: true }, content: [{ type: 'image', attachment: imgRef }] },
         }],
       }),
@@ -373,7 +354,6 @@ describe('Code Mode 入口的会话授权', () => {
     expect(imageHandle.path).toBe('/sandbox/attachments/cua_shot_1.png')
     expect(imageHandle.attachment.width).toBe(1280)
     expect(imageHandle.attachment.height).toBe(720)
-    // 已被 inspect 显式输出的图片不再通过 deferContext 重复注入
     expect(deferred).toEqual([])
 
     inspectOutput = false
@@ -381,7 +361,6 @@ describe('Code Mode 入口的会话授权', () => {
       { code: 'await tools.cua({ action: "screenshot" })', description: 'cua forgot inspect' },
       { callId: 'c-cua-2', signal: new AbortController().signal, agent: { session }, deferContext: (msg: unknown) => deferred.push(msg) },
     )
-    // 程序拿到了一等公民 PtcImageLike 但漏了 inspect，兜底通过 deferContext 补发给下一轮
     expect(deferred).toHaveLength(1)
   })
 
@@ -396,7 +375,6 @@ describe('Code Mode 入口的会话授权', () => {
       async run() { return { output: [] } },
     })
 
-    // 1. 缺 approval 服务 -> SANDBOX_ESCALATION_UNAVAILABLE
     const noApproval = mount({
       runtime: makeRuntime(),
       sandboxPolicy: { resolve: () => standing },
@@ -411,7 +389,6 @@ describe('Code Mode 入口的会话授权', () => {
       code: 'SANDBOX_ESCALATION_UNAVAILABLE',
     })
 
-    // 2. 非严格加宽 -> SANDBOX_ESCALATION_INVALID_ARGUMENT
     const withApproval = mount({
       runtime: makeRuntime(),
       sandboxPolicy: { resolve: () => standing },
@@ -424,7 +401,6 @@ describe('Code Mode 入口的会话授权', () => {
       justification: 'need write',
     }, { callId: 'call-same', signal: new AbortController().signal, agent: { session } })).resolves.toMatchObject({ logs: [] })
 
-    // read-only 下允许提权，workspace-write 下传未知目标由 validateEscalationArgs 拒绝
     await expect(withApproval.execute({
       code: '1',
       description: 'bad mode',
@@ -433,7 +409,6 @@ describe('Code Mode 入口的会话授权', () => {
     }, exec())).rejects.toSatisfy((err: unknown) =>
       err instanceof SandboxEscalationError && err.code === 'SANDBOX_ESCALATION_INVALID_ARGUMENT')
 
-    // 3. rejected / cancelled / unavailable -> 各自精确错误码
     decision = 'rejected'
     await expect(withApproval.execute({
       code: '1',
@@ -550,12 +525,10 @@ describe('Code Mode 入口的会话授权', () => {
       expect(galleryItem).toBeInstanceOf(PtcImageLike)
     }
     expect((galleryItem as { path: string }).path).toBe('/sandbox/attachments/nested_shot.png')
-    // 嵌套图片未被 inspect，自动通过 deferContext 兜底补发
     expect(deferred).toHaveLength(1)
   })
 
   it('0.2.3 回归：异源 PtcRuntime 副本绝不注入插件自有 PtcInspectableValue/PtcImage（杜绝 binding resolution must be lossless JSON）', async () => {
-    // 模拟真实宿主从独立目录加载了另一份 PtcRuntime（如 Junction 链接插件时插件与宿主各有副本）
     class PtcRuntime {}
     class ForeignNodePtcRuntime extends PtcRuntime {
       readonly language = 'typescript'
@@ -565,7 +538,6 @@ describe('Code Mode 入口的会话授权', () => {
         return { ...request, sandboxPolicy: request['sandboxPolicy'] ?? { mode: 'read-only' } }
       }
       async run(spec: { bindings: readonly { functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
-        // 严格模拟 ptc-runtime-node/src/bindings.ts 的 lossless JSON 校验：拒绝所有非 plain object 类实例
         const assertLossless = (val: unknown): void => {
           if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
             const proto = Object.getPrototypeOf(val)
@@ -623,10 +595,8 @@ describe('Code Mode 入口的会话授权', () => {
       { callId: 'c-foreign', signal: new AbortController().signal, agent: { session }, deferContext: (m: unknown) => deferred.push(m) },
     ) as { logs: string[] }
     expect(out.logs).toEqual(['{"exitCode":0,"stdout":"ok"}'])
-    // 异源运行时下图片未转成异源 PtcImageLike，而是通过 deferContext 零丢图兜底
     expect(deferred).toHaveLength(1)
 
-    // 3. 当 runtime 确实继承自宿主同源 PtcRuntime（且经 Cordis 代理包装）时，通过 instanceof 铁闸返回同源类
     const ptcMod = await import('@deepseek-ai/dsh-ptc-runtime').catch(() => undefined) as {
       PtcRuntime?: new (...args: unknown[]) => object
       PtcImage?: unknown
@@ -661,7 +631,6 @@ describe('Code Mode 入口的会话授权', () => {
         const SessionProjections = projections.default ?? projections.SessionProjections ?? projections
         if (SessionProjections) await (ctx.plugin as (plugin: unknown) => unknown)(SessionProjections)
       } catch {
-        // 旧代 harness 无独立 session-projection 包。
       }
       await ctx.plugin(SystemPrompt)
       await ctx.plugin(ToolRuntime)
@@ -713,7 +682,6 @@ describe('Code Mode 入口的会话授权', () => {
       }
       ctx.provide('ptcRuntime' as never, fakeRuntime as never)
 
-      // 挂一条宿主策略与一条单调守卫，确认程序内子调用完整经过 ToolExecutionPipeline
       ctx.on('tools/pre-execute' as never, (async (exec: { name: string }, next: () => Promise<unknown>) => {
         preExecuteSeen.push(exec.name)
         return next()
@@ -724,7 +692,6 @@ describe('Code Mode 入口的会话授权', () => {
       apply(ctx, { nativeToolsOnly: true, nativeTools: ['progress_update'] })
 
       const fakeAgent = { id: 'agent-1', ctx, session: { id: 'sess-1', append: () => undefined } }
-      // 1. 仅原生白名单与 code_run 暴露在模型工具表，read 与发现工具被遮蔽（且绝不抛 ToolCompositionError）
       const visibleNames = toolsService.getAll!(fakeAgent).map((d) => d.name)
       expect(visibleNames).toContain('code_run')
       expect(visibleNames).toContain('progress_update')
@@ -737,12 +704,10 @@ describe('Code Mode 入口的会话授权', () => {
       }
       const step = pipelineMod.ToolStep.capture(toolsService, fakeAgent)
 
-      // 2. 系统提示词在声明了 code_run 的 toolStep 下输出 tools:sdk 段
       const assembled = await ctx.systemPrompt.assemble({ scope: fakeAgent as never, toolStep: step as never } as never)
       const sdk = assembled.sections.find((s) => s.name === 'tools:sdk')
       expect(sdk?.text).toContain('code_run')
 
-      // 3. 模型直呼被遮蔽工具 read：内核在 pre-execute 之前直接以 UNKNOWN_TOOL 拒绝
       const directDenied = await toolsService.execute({
         calls: [{ type: 'tool-call', id: 'c-direct', name: 'read', arguments: JSON.stringify({ path: 'ok.ts' }) }],
         signal: new AbortController().signal,

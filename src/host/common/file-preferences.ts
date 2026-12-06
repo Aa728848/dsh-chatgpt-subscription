@@ -1,13 +1,6 @@
 /**
- * Plugin-owned JSON storage for the preferences the settings document cannot hold.
- *
- * Harness 0.1.7 removed the register-based settings API, so the in-memory
- * fallback this plugin used without a settings service would forget every
- * selection at exit. The replacement keeps the same synchronous `get()`/`update()`/
- * `watch()` contract the settings scope offers, hydrates once from a JSON file
- * under the harness home, and writes atomically so a crash cannot leave a
- * half-written document behind.
- * @module dsh-chatgpt-subscription/file-preferences
+ * JSON storage for preferences the settings document cannot hold. Keeps the synchronous
+ * get/update/watch contract, hydrates once from the harness home, and writes atomically.
  */
 
 import fs from 'node:fs/promises'
@@ -17,15 +10,12 @@ import type z from '@deepseek-ai/schemastery'
 import { dshHomeDir } from './home.ts'
 import type { SettingsScope, SettingsWatch } from './settings-compat.ts'
 
-/** Where the plugin keeps the preferences that have no settings namespace to live in. */
 export function preferencesPath(): string {
   return path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-preferences.json')
 }
 
-/** Distinguishes concurrent temporary files written by one process. */
 let writeSequence = 0
 
-/** One JSON document, validated and shaped by a schemastery schema. */
 export class FilePreferencesStore<T extends object> implements SettingsScope<T> {
   private value: T
   private loaded: Promise<void> | undefined
@@ -33,11 +23,8 @@ export class FilePreferencesStore<T extends object> implements SettingsScope<T> 
   private readonly listeners = new Set<SettingsWatch<T>>()
 
   /**
-   * @param schema - Schema the document is validated and defaulted with.
-   * @param filePath - Document location; defaults to {@link preferencesPath}.
-   * @param legacy - One-shot source seeded into an absent or default-only
-   * document, so preferences a generation kept in the harness's own settings
-   * document are not lost when that document stops being written.
+   * `legacy` seeds an absent/default-only document from the harness settings document,
+   * so values survive that document becoming unwritable.
    */
   constructor(
     private readonly schema: z<T>,
@@ -47,20 +34,18 @@ export class FilePreferencesStore<T extends object> implements SettingsScope<T> 
     this.value = this.normalize({})
   }
 
-  /** Current snapshot; the shipped defaults until {@link hydrate} lands. */
   get(): T {
     return this.value
   }
 
-  /** Load and validate the file once; a missing or corrupt document keeps the defaults. */
   hydrate(): Promise<void> {
     this.loaded ??= this.read()
     return this.loaded
   }
 
   async update(patch: Partial<T>): Promise<T> {
-    // A patch that arrives before the file is read must land on top of it, not
-    // be overwritten by the hydration that is still in flight.
+    // A patch arriving before hydration must land on top of the file, not be
+    // overwritten by the read still in flight.
     await this.hydrate()
     const operation = this.writing.then(async () => {
       const prev = this.value
@@ -81,15 +66,14 @@ export class FilePreferencesStore<T extends object> implements SettingsScope<T> 
     }
   }
 
-  /** Validate one candidate document, throwing the schema's error when it is invalid. */
   private normalize(input: object): T {
     return this.schema(input as never) as T
   }
 
   private async read(): Promise<void> {
     const stored = await this.readDocument()
-    // A default-only document proves nothing: it may predate the import below,
-    // and skipping the import there would lose the legacy values for good.
+    // A default-only document may predate the import, so it does not prove the
+    // legacy values are absent.
     if (stored !== undefined && !isDeepStrictEqual(stored, this.normalize({}))) {
       this.adopt(stored)
       return
@@ -104,12 +88,10 @@ export class FilePreferencesStore<T extends object> implements SettingsScope<T> 
     }
     if (isDeepStrictEqual(value, this.normalize({}))) return
     this.adopt(value)
-    // Persist the import: the legacy document may then be removed without the
-    // preferences going with it, and the next start reads the file instead.
+    // Persist the import so the legacy document can be removed without losing it.
     await this.write(value).catch(() => undefined)
   }
 
-  /** The validated document, or `undefined` when the file is absent or rejected. */
   private async readDocument(): Promise<T | undefined> {
     let parsed: unknown
     try {
@@ -120,12 +102,11 @@ export class FilePreferencesStore<T extends object> implements SettingsScope<T> 
     try {
       return this.normalize(parsed as object)
     } catch {
-      // A document the schema rejects is discarded rather than half-trusted.
+      // Schema-invalid documents are discarded, never half-trusted.
       return undefined
     }
   }
 
-  /** Publish one document, telling listeners only when it differs from the snapshot. */
   private adopt(value: T): void {
     if (isDeepStrictEqual(value, this.value)) return
     const prev = this.value
@@ -142,11 +123,11 @@ export class FilePreferencesStore<T extends object> implements SettingsScope<T> 
     writeSequence += 1
     const tmp = `${this.filePath}.tmp.${process.pid}.${writeSequence}`
     try {
-      // Owner-only on POSIX: a custom proxy URL can carry its own credentials.
+      // Owner-only on POSIX: a proxy URL can carry credentials.
       await fs.writeFile(tmp, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: 0o600 })
       await fs.rename(tmp, this.filePath)
     } finally {
-      // The rename consumed the temporary; a failed one must not leave it behind.
+      // The rename consumes the temporary; a failed rename must not leave it behind.
       await fs.unlink(tmp).catch(() => undefined)
     }
   }

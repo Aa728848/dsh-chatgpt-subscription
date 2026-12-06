@@ -8,11 +8,8 @@ import type {
 
 const API = '/antigravity-acp/api'
 
-/**
- * The Antigravity (ACP) settings API, as the card uses it.
- *
- * Same envelope and fetch shape as every other provider section, so the shared
- * components read alike.
+/** The Antigravity (ACP) settings API, as the card uses it. Same envelope and fetch shape as every
+ * other provider section, so the shared components read alike.
  */
 export class AntigravityAcpApi {
   status(): Promise<AntigravityAcpStatusDto> {
@@ -34,11 +31,8 @@ export class AntigravityAcpApi {
     return post(`${API}/doctor`, {})
   }
 
-  /**
-   * Start the official sign-in.
-   *
-   * Returns any official `https://` authorization URL emitted by `agy` and
-   * whether the CLI is waiting for a pasted authorization code on stdin.
+  /** Start the official sign-in. Returns any official `https://` authorization URL emitted by `agy`
+   * and whether the CLI is waiting for a pasted authorization code on stdin.
    */
   startLogin(options: AntigravityAcpLoginStartRequestDto = {}): Promise<AntigravityAcpLoginStartDto> {
     return post<AntigravityAcpLoginStartDto>(`${API}/login/start`, options)
@@ -80,11 +74,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return envelope.value as T
 }
 
-/**
- * Read the {ok,value,error} envelope, or say why there was not one.
- *
- * Reading the text first turns an empty or non-JSON answer into a sentence that
- * names the status instead of the browser's own JSON parse error.
+/** Read the {ok,value,error} envelope, or say why there was not one. Reading the text first turns
+ * an empty or non-JSON answer into a sentence that names the status instead of the browser's own
+ * JSON parse error.
  */
 async function readEnvelope<T>(response: Response): Promise<{ ok: boolean; value?: T; error?: string }> {
   let text: string

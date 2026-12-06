@@ -35,14 +35,10 @@ function vendorOf(id: string): string | null {
   return null
 }
 
-/**
- * Whether a model id may take a `reasoning_effort`.
- *
- * The live listing states it per model (`capabilities.supports.reasoning_effort`
- * or a `reasoning` family); when it says nothing, only the id families known to
- * accept it are allowed, because sending the field to a model that rejects it
- * turns every request into a 400.
- */
+/** Whether a model id may take a `reasoning_effort`. The live listing states it per model
+ * (`capabilities.supports.reasoning_effort` or a `reasoning` family); when it says nothing, only the
+ * id families known to accept it are allowed, because sending the field to a model that rejects it
+ * turns every request into a 400. */
 function effortsOf(id: string, declared: unknown): readonly CopilotReasoningEffort[] {
   if (declared === true) return ALL_EFFORTS
   if (declared === false) return []
@@ -50,14 +46,10 @@ function effortsOf(id: string, declared: unknown): readonly CopilotReasoningEffo
   return []
 }
 
-/**
- * Read the live `/models` listing.
- *
- * Tolerates the shapes the endpoint has served: an array, `{ data: [...] }`,
- * or `{ models: [...] }`, with capabilities either nested under
- * `capabilities` (VS Code's `CAPI` shape) or flat. Every field is optional;
- * an absent one falls back to a conservative constant rather than a guess.
- */
+/** Read the live `/models` listing. Tolerates the shapes the endpoint has served: an array, `{ data:
+ * [...] }`, or `{ models: [...] }`, with capabilities either nested under `capabilities` (VS Code's
+ * `CAPI` shape) or flat. Every field is optional; an absent one falls back to a conservative constant
+ * rather than a guess. */
 export function parseCopilotModelsListing(value: unknown): CopilotModelRecord[] {
   const entries: unknown[] = Array.isArray(value)
     ? value
@@ -93,13 +85,10 @@ export function parseCopilotModelsListing(value: unknown): CopilotModelRecord[] 
   return records
 }
 
-/**
- * The record written to the on-disk catalog snapshot.
- *
- * The pair with {@link parsePersistedCopilotModelEntries} IS the format: they are
- * written together, parsed together, and tested against each other with this
- * very serializer (a hand-built fixture proves nothing about the writer).
- */
+/** The record written to the on-disk catalog snapshot. The pair with {@link
+ * parsePersistedCopilotModelEntries} IS the format: they are written together, parsed together, and
+ * tested against each other with this very serializer (a hand-built fixture proves nothing about the
+ * writer). */
 export interface PersistedCopilotModelRecord {
   id: string
   name: string
@@ -126,13 +115,9 @@ export function persistedCopilotModelRecord(record: CopilotModelRecord, savedAt:
   }
 }
 
-/**
- * Read the snapshot back.
- *
- * A row whose id or window is unusable is dropped rather than defaulted: a
- * snapshot exists to remember what was MEASURED, so a half-written row is
- * worth less than the live listing that will replace it.
- */
+/** Read the snapshot back. A row whose id or window is unusable is dropped rather than defaulted: a
+ * snapshot exists to remember what was MEASURED, so a half-written row is worth less than the live
+ * listing that will replace it. */
 export function parsePersistedCopilotModelEntries(value: unknown): CopilotModelRecord[] {
   const rows: unknown[] = Array.isArray(value)
     ? value
@@ -163,15 +148,11 @@ export function parsePersistedCopilotModelEntries(value: unknown): CopilotModelR
   return records
 }
 
-/**
- * Which rows a user's checked list leaves enabled.
- *
- * The checked list is expressed in the LIVE catalog's vocabulary, so it is
- * applied only to a live listing. A snapshot or the bundled fallback is shown
- * unfiltered: intersecting a stale vocabulary with a fresh one is what makes a
- * line disappear from the model picker on a cold start. An explicit empty list
- * still wins everywhere, because "everything off" does not depend on ids.
- */
+/** Which rows a user's checked list leaves enabled. The checked list is expressed in the LIVE catalog's
+ * vocabulary, so it is applied only to a live listing. A snapshot or the bundled fallback is shown
+ * unfiltered: intersecting a stale vocabulary with a fresh one is what makes a line disappear from the
+ * model picker on a cold start. An explicit empty list still wins everywhere, because "everything off"
+ * does not depend on ids. */
 export function convergeCopilotSelection(
   models: readonly CopilotModelRecord[],
   enabledModelIds: readonly string[] | null,

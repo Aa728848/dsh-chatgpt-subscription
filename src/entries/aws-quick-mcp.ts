@@ -14,7 +14,7 @@ server.setRequestHandler(ListToolsRequestSchema,async()=>{
 let forwarding:Promise<void>=Promise.resolve()
 server.setRequestHandler(CallToolRequestSchema,async(request)=>{
  try{
-  // The broker flushes headers once it has queued this call. The body can finish independently.
+  // The broker flushes headers once the call is queued; the body may finish independently.
   const accepted=forwarding.then(async()=>{
    const state=JSON.parse(await fs.readFile(statePath,'utf8')) as {execution?:{url?:string;token?:string}}
    const execution=state.execution

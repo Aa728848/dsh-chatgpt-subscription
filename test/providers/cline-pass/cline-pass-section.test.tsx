@@ -1,8 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The Cline Pass tab renders the shared account card and the one thing this
- * line owns: ordinary model tests and observed response routing.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'

@@ -17,19 +17,15 @@ import { codexHeaders } from '../../infra/network/wire-auth.ts'
 
 type FetchLike = typeof fetch
 
-/**
- * Output canvases the Codex image endpoint accepts in `size`.
- *
- * These are the official client's own three canvases plus the default `auto`,
- * which lets the service pick. A size outside this set is not negotiated: the
- * backend answers it with a 400, so the tool refuses it before the request.
- */
+/** Output canvases the Codex image endpoint accepts in `size`. These are the official client's
+ * own three canvases plus the default `auto`, which lets the service pick. A size outside this
+ * set is not negotiated: the backend answers it with a 400, so the tool refuses it before the
+ * request. */
 export const CODEX_IMAGE_SIZES = ['auto', '1024x1024', '1536x1024', '1024x1536'] as const
 
 /** Render effort the endpoint accepts in `quality`; `auto` is the service's own default. */
 export const CODEX_IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'] as const
 
-/** Reference images one edit request may carry. */
 export const MAX_CODEX_REFERENCE_IMAGES = 5
 
 /** Frame budget of an animated GIF the endpoint accepts. */
@@ -41,7 +37,6 @@ const GIF_MAX_FRAME_MS = 2_000
 /** How much of an upstream error body is quoted back to the caller. */
 const MAX_UPSTREAM_EXCERPT_CHARS = 300
 
-/** What a request produced, which fixes the attachment type and file extension. */
 type OutputMediaType = 'image/png' | 'image/gif'
 
 export interface CodexImageToolOptions {
@@ -73,7 +68,6 @@ interface GifOptions {
   frameDurationMs?: number
 }
 
-/** Everything one request body is built from. */
 interface ImageRequestBody {
   prompt: string
   size: string
@@ -86,11 +80,9 @@ interface ImageRequestBody {
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
 
 /**
- * Magic-byte checks per media type.
- *
- * An extension is a claim about a file's name; the bytes are the claim the file
- * itself makes. Both are checked, because sending a file whose declared type the
- * service cannot decode returns a plain upstream error rather than an image.
+ * Magic-byte checks per media type. An extension is a claim about a file's name; the bytes are
+ * the claim the file itself makes. Both are checked, because sending a file whose declared
+ * type the service cannot decode returns a plain upstream error rather than an image.
  */
 const SIGNATURES: Record<ImageMediaType, (bytes: Uint8Array) => boolean> = {
   'image/png': bytes => bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47,
@@ -101,11 +93,9 @@ const SIGNATURES: Record<ImageMediaType, (bytes: Uint8Array) => boolean> = {
 }
 
 /**
- * Extensions a reference image may carry.
- *
- * Deliberately narrower than {@link SIGNATURES}: an edit accepts stills only.
- * Animated GIF input is not part of the edit wire contract, so it is refused
- * here instead of being sent to an endpoint that does not take it.
+ * Extensions a reference image may carry. Deliberately narrower than {@link SIGNATURES}: an
+ * edit accepts stills only. Animated GIF input is not part of the edit wire contract, so it is
+ * refused here instead of being sent to an endpoint that does not take it.
  */
 const REFERENCE_EXTENSIONS: Record<string, ImageMediaType> = {
   '.png': 'image/png',
@@ -326,14 +316,10 @@ export function createCodexImageTool(
   })
 }
 
-/**
- * Validate the frame options of a GIF request.
- *
- * An empty object is legal: it asks for an animation and leaves both numbers to
- * the service. A stated number is checked here rather than by the parameter
- * schema because the schema DSL carries no numeric bounds, and because
- * `execute` is reachable directly.
- */
+/** Validate the frame options of a GIF request. An empty object is legal: it asks for an
+ * animation and leaves both numbers to the service. A stated number is checked here rather
+ * than by the parameter schema because the schema DSL carries no numeric bounds, and because
+ * `execute` is reachable directly. */
 function readGifOptions(gif: GifOptions | undefined): GifOptions | undefined {
   if (gif === undefined) return undefined
   const result: GifOptions = {}
@@ -372,14 +358,10 @@ function assertOutputTypeSupported(attachments: AttachmentStore, outputType: Out
   )
 }
 
-/**
- * Build the wire body of one request.
- *
- * Field order and the defaults are deliberate: a call with no new options
- * produces exactly `prompt/background auto/model/quality auto/size auto`, which
- * is the body this tool has always sent. Every new field appears only when the
- * caller stated it, so an old call site keeps its old bytes on the wire.
- */
+/** Build the wire body of one request. Field order and the defaults are deliberate: a call with
+ * no new options produces exactly `prompt/background auto/model/quality auto/size auto`, which
+ * is the body this tool has always sent. Every new field appears only when the caller stated
+ * it, so an old call site keeps its old bytes on the wire. */
 function buildImageBody(request: ImageRequestBody): Record<string, unknown> {
   const body: Record<string, unknown> = {
     prompt: request.prompt,
@@ -415,15 +397,11 @@ interface StatedParameters {
   transparentBackground?: boolean
 }
 
-/**
- * The optional parameters one request actually stated, in words.
- *
- * A 400 says only that the request was invalid, which is useless on a tool with
- * seven parameters: the caller has to be told WHICH ones it sent, or it has no
- * way to know what to change. Only stated options are named - a default that the
- * tool has always sent cannot be the field to fix - and each GIF sub-field is
- * named separately, because `gif: {}` is a legal call that stated neither number.
- */
+/** The optional parameters one request actually stated, in words. A 400 says only that the
+ * request was invalid, which is useless on a tool with seven parameters: the caller has to be
+ * told WHICH ones it sent, or it has no way to know what to change. Only stated options are
+ * named - a default that the tool has always sent cannot be the field to fix - and each GIF
+ * sub-field is named separately, because `gif: {}` is a legal call that stated neither number. */
 function statedParameterSummary(
   args: StatedParameters,
   gif: GifOptions | undefined,
@@ -447,15 +425,11 @@ function statedParameterSummary(
   return stated.length === 0 ? 'no optional parameter was stated' : stated.join(', ')
 }
 
-/**
- * Read and validate the reference images one edit request names.
- *
- * Every named file is checked as a local still image: the path must not be a
- * URL, the extension must be PNG/JPEG/WebP, the file must be a regular non-empty
- * file inside the attachment byte limits, and its leading bytes must match the
- * declared type. Nothing else on disk is read, and the returned bytes are the
- * ONLY image data that reaches the request.
- */
+/** Read and validate the reference images one edit request names. Every named file is checked
+ * as a local still image: the path must not be a URL, the extension must be PNG/JPEG/WebP, the
+ * file must be a regular non-empty file inside the attachment byte limits, and its leading
+ * bytes must match the declared type. Nothing else on disk is read, and the returned bytes are
+ * the ONLY image data that reaches the request. */
 async function readReferenceImages(
   files: readonly string[],
   attachments: AttachmentStore,
@@ -607,14 +581,11 @@ function readBase64Image(value: unknown): string {
   return image
 }
 
-/**
- * Decode one returned image and identify it by its own magic bytes.
- *
- * The endpoint answers a requested GIF with GIF bytes in the same `b64_json`
- * field it uses for PNG, and states nothing about which one it produced, so the
- * bytes are the only reliable source for the media type – and storing a GIF
- * under `image/png` would fail at save time or, worse, mislabel the file.
- */
+/** Decode one returned image and identify it by its own magic bytes. The endpoint answers a
+ * requested GIF with GIF bytes in the same `b64_json` field it uses for PNG, and states
+ * nothing about which one it produced, so the bytes are the only reliable source for the media
+ * type – and storing a GIF under `image/png` would fail at save time or, worse, mislabel the
+ * file. */
 function decodeImageBytes(base64: string, maxBytes: number): { mediaType: OutputMediaType; data: Uint8Array } {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length % 4 !== 0) {
     throw new HarnessError('Codex image response was not valid base64.', 'CODEX_IMAGE_RESPONSE_INVALID')

@@ -1,13 +1,3 @@
-/**
- * The OpenDesign line, assembled in one place.
- *
- * `src/index.ts` calls {@link createOpenDesignLine} beside the other lines and
- * appends the returned claim, route disposer, hub source and exports. Everything
- * this line owns — stores, pool, adapter, routes — is constructed here, so the
- * integration touches no sibling line's behaviour.
- *
- * @module dsh-chatgpt-subscription/opendesign-line
- */
 import os from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
@@ -52,26 +42,10 @@ export function openDesignKnownModelIds(settings: OpenDesignModelSettings): stri
   return [...ids]
 }
 
-/**
- * Every id the line advertises right now — THE one visibility rule.
- *
- * The adapter (what the picker is offered), the status route (what each checklist
- * row reports as checked) and the hub card (how many models the line advertises)
- * all read this function and nothing else. Three private copies is how the hub
- * card ended up counting models the picker refused to show, which is exactly the
- * contradiction this rule exists to make impossible.
- *
- * Three layers, applied in this order:
- *
- * 1. the user's hidden list;
- * 2. the user's tick list — unset means every known model, an explicit `[]` means
- *    everything off (the tick list and the shipped table speak the same wire ids,
- *    so a cold-start intersection cannot empty the picker);
- * 3. the PLAN, once somebody measured it: an id the last successful scan did not
- *    list is not served, and only a forced reveal (`forceVisibleModels`) keeps it.
- *    Before that first scan `servedModelIds` is `null` and this layer hides
- *    nothing — an unmeasured plan is not a denial.
- */
+/** The one visibility rule, read by the adapter, status route and hub card. Apply the hidden
+ * list, then the tick list (`null` means all, `[]` means none), then the measured plan: ids
+ * absent from the last successful scan are hidden unless force-shown. `servedModelIds ===
+ * null` means unmeasured, not denied. */
 export function openDesignVisibleModelIds(settings: OpenDesignModelSettings): string[] {
   const hidden = new Set(settings.hiddenModels)
   const enabled = settings.enabledModelIds === null ? null : new Set(settings.enabledModelIds)

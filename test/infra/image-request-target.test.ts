@@ -12,11 +12,8 @@ const small = {
 } as ImageAttachmentRef
 
 /**
- * The shared 1024 px long edge every route but kimi-code asks for.
- *
- * kimi-code mirrors its own CLI's 2000 px default, so it is the one row whose
- * dimensions differ; the 256 KiB encoded-byte target stays shared, which is why
- * the per-image budget and the body-fit guard are unaffected.
+ * Every route but kimi-code requests a 1024 px long edge; kimi-code mirrors its
+ * CLI's 2000 px default while sharing the 256 KiB encoded-byte target.
  */
 const SHARED_LARGE_TARGET = {
   width: 1024,

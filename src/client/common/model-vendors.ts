@@ -1,11 +1,4 @@
-/**
- * Resolves which vendor made a model, from its id alone, so any provider's
- * model checklist can group a mixed catalog into the split vendor view.
- *
- * Order of evidence: a known `vendor/` prefix, then the model family of the
- * last path segment (`qwen3.8-max`, `hy4`, `llama3.1:8b`), then an unknown
- * prefix title-cased as its own vendor, and finally the caller's "other" bucket.
- */
+/** Resolves a model's vendor from its id alone: known prefix, then model family, then title-cased prefix, then "other". */
 import type { ModelChecklistGroup } from './ModelChecklist.tsx'
 import type { ProviderMarkKey } from '../hub/brand-icons.tsx'
 
@@ -84,11 +77,7 @@ const PREFIX_VENDORS: Readonly<Record<string, VendorSpec>> = {
   poolside: vendor('poolside', 'Poolside'),
 }
 
-/**
- * Model families recognised from a bare model name (lower-cased, prefix-free).
- * First match wins; anchored at the start so a family name inside another
- * vendor's id (a fine-tune called `foo-llama`) does not steal it.
- */
+/** Families are matched at the start, so a fine-tune named `foo-llama` does not steal the vendor. */
 const FAMILY_RULES: ReadonlyArray<{ re: RegExp; vendor: VendorSpec }> = [
   { re: /^claude/, vendor: ANTHROPIC },
   { re: /^(gpt|chatgpt|codex|o[1-9](?![0-9])|davinci|text-embedding)/, vendor: OPENAI },
@@ -120,20 +109,10 @@ function titleCasePrefix(raw: string): string {
 }
 
 export interface ModelVendorOptions {
-  /**
-   * Leading path segments that name the line itself rather than a vendor
-   * (`cline-pass/qwen3.8-max`); they are skipped before the vendor is read.
-   */
+  /** Segments naming the line itself (`cline-pass/...`) are skipped before the vendor is read. */
   ignorePrefixes?: readonly string[]
 }
 
-/**
- * The display vendor of one model id.
- *
- * @param modelId - the model id as the line's catalog lists it.
- * @param otherLabel - label of the bucket for ids no rule claims.
- * @param options - line-specific prefixes to skip.
- */
 export function modelVendorGroup(modelId: string, otherLabel: string, options: ModelVendorOptions = {}): ModelChecklistGroup {
   let segments = modelId.trim().split('/').filter(Boolean)
   const ignored = options.ignorePrefixes ?? []
@@ -154,10 +133,7 @@ export function modelVendorGroup(modelId: string, otherLabel: string, options: M
   return { key: 'other', label: otherLabel, mark: null }
 }
 
-/**
- * The enabled-id list after a whole vendor group is switched on or off,
- * keeping the caller's existing order and every id outside the group.
- */
+/** Switches a whole vendor group on or off, preserving the caller's order and ids outside the group. */
 export function nextGroupSelection(currentEnabled: readonly string[], groupIds: readonly string[], enabled: boolean): string[] {
   if (enabled) return [...new Set([...currentEnabled, ...groupIds])]
   const drop = new Set(groupIds)

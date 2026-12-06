@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-/**
- * GLM（ZCode 账号）设置卡片与输入框胶囊。
- *
- * 三条需求方的 UI 硬要求在这里各自可验证：
- *   1. 配额显示额度 —— 账号卡里的进度条（标签 + role=progressbar + 百分比 + 重置倒计时）；
- *   2. 模型选择「图标 + 描述」—— 每行一个品牌标记加一句 host 生成的能力描述；
- *   3. 登录状态机的四种 status 各自渲染出不同的话，而不是同一个空盒子。
- *
- * 全程 mock fetch：卡片只在自己的路由前缀下说话，测试一个网络包都不发。
- */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,7 +24,6 @@ const PREFIX = GLM_CODING_PLAN_ROUTE_PREFIX
 
 const DAY = 24 * 3_600_000
 
-/** 一个已登录的账号行，带一条 5 小时窗口的配额快照。 */
 function account(overrides: Record<string, unknown> = {}): GlmAccountSummaryDto {
   return {
     id: 'cn:primary',
@@ -44,15 +33,12 @@ function account(overrides: Record<string, unknown> = {}): GlmAccountSummaryDto 
     organizationId: 'org-1',
     quota: {
       fetchedAt: Date.now(),
-      // label 传空串：窗口名由共享配额条按 windowDurationMins 本地化，
-      // 客户端不硬编码「5 小时」。
       windows: [{ label: '', usedPercent: 42, windowDurationMins: 300, resetsAt: Date.now() + 2 * DAY }],
     },
     ...overrides,
   }
 }
 
-/** host 由随包目录给出的模型行；hint 由 host 生成，客户端一个字都不改写。 */
 function model(id: string, overrides: Partial<GlmModelOption> = {}): GlmModelOption {
   return {
     id,
@@ -112,7 +98,6 @@ let root: Root | null = null
 let container: HTMLDivElement | null = null
 let realFetch: typeof fetch | undefined
 
-/** 挂载卡片；`respond` 先行拦截某条路由，用来回答 POST 才有区别的那些。 */
 async function mountSection(
   payload: GlmStatusDto,
   respond?: (url: string, init?: RequestInit) => Response | undefined,
@@ -139,7 +124,6 @@ async function mountSection(
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
-  // jsdom 没有 window.open；卡片在开流成功后用它打开授权页。
   vi.stubGlobal('open', vi.fn())
 })
 
@@ -148,7 +132,6 @@ afterEach(async () => {
     try {
       root?.unmount()
     } catch {
-      // 已经卸载过。
     }
   })
   root = null
@@ -161,20 +144,16 @@ afterEach(async () => {
 describe('GLM 设置卡片', () => {
   it('一个 status 读口渲染出账号区、模型区与配额区', async () => {
     const { node } = await mountSection(status())
-    // 账号区（共享账号池卡片）+ 每个账号自己的配额进度条。
     expect(node.querySelector('.dsha-account-card')).not.toBeNull()
     expect(node.querySelectorAll('.dsha-account-card')).toHaveLength(1)
-    // 配额区：套餐名与档位在页面上，各窗口的进度在账号卡里。
     const groups = [...node.querySelectorAll('.dsha-group')]
     const quotaGroup = groups.find((group) => group.textContent?.includes(zh.quotaSection))!
     expect(quotaGroup.textContent).toContain('GLM Coding Plan Pro')
     expect(quotaGroup.textContent).toContain('pro')
-    // 模型区：目录里的每一行都在。
     expect(node.querySelectorAll('.dsh-mcl-option')).toHaveLength(3)
   })
 
   it('额度类型如实显示：付费套餐 / 免费体验额度 / 未判定三句话，且免费额度不被渲染成套餐', async () => {
-    // 有付费套餐：说「付费套餐」。
     const paid = await mountSection(status({ allowance: 'plan' }))
     expect(paid.node.textContent).toContain(zh.quotaAllowancePlan)
 
@@ -187,7 +166,6 @@ describe('GLM 设置卡片', () => {
     expect(trial.node.textContent).toContain(zh.quotaAllowanceFreeTrial)
     expect(trial.node.textContent).not.toContain('GLM Coding Plan Pro')
 
-    // 读不出来就说读不出来，不默认成付费套餐。
     const unknown = await mountSection(status({ allowance: 'unknown', quota: null }))
     expect(unknown.node.textContent).toContain(zh.quotaAllowanceUnknown)
     expect(unknown.node.textContent).not.toContain(zh.quotaAllowancePlan)
@@ -195,7 +173,6 @@ describe('GLM 设置卡片', () => {
 
   it('详情页不画线路总开关（它只在 hub 卡片上），但区域选择必须留着', async () => {
     const { node } = await mountSection(status())
-    // 线路开关唯一的座位是 hub 卡片：详情页再画一个只会与那里的状态不同步。
     // 模型勾选用的是 role=checkbox 的行，不是 input[type=checkbox]，所以这里能这么断言。
     expect(node.querySelector('input[type="checkbox"]')).toBeNull()
     expect(node.textContent).not.toContain('启用此线路')
@@ -207,11 +184,9 @@ describe('GLM 设置卡片', () => {
     const { node } = await mountSection(status())
     const row = node.querySelector('.dsha-account-quota-row')!
     expect(row).not.toBeNull()
-    // 标签：共享组件按 windowDurationMins 本地化，这里用同一套 Intl 复算一次。
     const name = row.querySelector('.dsha-account-quota-name')?.textContent ?? ''
     expect(name).toBe(new Intl.NumberFormat(undefined, { style: 'unit', unit: 'hour', unitDisplay: 'long' }).format(5))
     expect(name).not.toBe('5 小时')
-    // 进度条 + 百分比。
     const bar = row.querySelector('[role="progressbar"]')!
     expect(bar.getAttribute('aria-valuenow')).toBe('42')
     expect(bar.getAttribute('aria-valuemax')).toBe('100')
@@ -220,7 +195,6 @@ describe('GLM 设置卡片', () => {
     const reset = row.querySelector('.dsha-account-quota-meta')?.textContent ?? ''
     expect(reset).not.toBe('—')
     expect(reset.length).toBeGreaterThan(0)
-    // 「已用尽」是共享组件在 >=100% 时替掉百分比的那句话。
     const exhausted = await mountSection(status({
       accounts: [account({ quota: { fetchedAt: Date.now(), windows: [{ label: '', usedPercent: 100, windowDurationMins: 43_200, resetsAt: null }] } })],
     }))
@@ -235,20 +209,14 @@ describe('GLM 设置卡片', () => {
     // 图标：modelBrandMark('GLM-5.3') 命中本线路的品牌标记（不是别人的）。
     const mark = row.querySelector('svg')
     expect(mark).not.toBeNull()
-    // 标记是智谱官方 logo.svg 里那个方形标记：三条 currentColor path，第一条的起点
     // M16.5376 认出是本线路而不是别人的。它曾是一块 <text>GLM</text> 字标——那是本地
-    // 自选的占位图形；换成官方标记后 svg 的 textContent 恒为空，所以改为按图形本身
-    // 断言，判别力比原来查字符串更强（别人的标记不会恰好是这三条 path）。
     expect(mark?.querySelectorAll('path')).toHaveLength(3)
     expect(mark?.querySelector('path')?.getAttribute('d')).toMatch(/^M16\.5376 /)
-    // 名称与描述：描述逐字取契约里的 hint，客户端不改写。
     expect(row.querySelector('.dsh-mcl-name')?.textContent).toBe(payload.models[0]!.name)
     expect(row.querySelector('.dsh-mcl-hint')?.textContent).toBe(payload.models[0]!.hint)
-    // 行尾勾是 aria-checkbox 的一部分。
     expect(row.getAttribute('role')).toBe('checkbox')
     expect(row.getAttribute('aria-checked')).toBe('true')
     expect(row.querySelector('.dsh-mcl-check')?.innerHTML).not.toBe('')
-    // 表头的 {count}/{total}。
     expect(node.querySelector('.dsh-mcl-count')?.textContent).toBe('2/3')
   })
 
@@ -274,23 +242,21 @@ describe('GLM 设置卡片', () => {
 
   it('账号管理标题行就是全部登录入口：一个「添加账号」+「导入本机登录态」，下面直接是账号列表', async () => {
     const { node } = await mountSection(status())
-    // 标题行 = 带着 .dsha-account-add-actions 的那个 .dsha-grouphead（页面上还有别的 grouphead）。
+
     const head = [...node.querySelectorAll('.dsha-grouphead')]
       .find((entry) => entry.querySelector('.dsha-account-add-actions'))
     expect(head).toBeDefined()
     const actions = [...head!.querySelectorAll<HTMLButtonElement>('button.dsha-btn')]
-    // 两条登录路径都在标题行里，与 Claude 卡同款：浏览器授权的主按钮，加上免去一次登录的
-    // 「导入本机登录态」。区域不再是两个按钮——它由上面那张卡的 select 决定，主按钮按当前区域发起。
+
     expect(actions.map((button) => button.textContent)).toEqual([zh.addAccount, zh.adopt])
     // 护栏：仍然只允许两个。第三个数一多，.dsha-account-add-actions 的 flex-wrap 就把它挤到下一行
     // （需求方的实测反馈），而手工粘贴兜底因此留在下面的兜底入口行，不进标题行。
     expect(actions).toHaveLength(2)
 
-    // 独立的「登录授权」区整块没有了：idle 时页面上只剩标题行、账号列表与一行兜底入口。
-    // 这条 status 的 login 是 null：入口不依赖某一次流程状态，所以两条路径都点得到。
+
     expect(node.textContent).not.toContain('登录授权')
     expect(actions.map((button) => button.disabled)).toEqual([false, false])
-    // 兜底入口行在、且不在标题行里。
+
     const paste = node.querySelector<HTMLButtonElement>('.dshglm-paste button[aria-expanded]')
     expect(paste).not.toBeNull()
     expect(paste!.closest('.dsha-grouphead')).toBeNull()
@@ -319,13 +285,13 @@ describe('登录状态机', () => {
       name: 'idle（号池已有账号）',
       login: { status: 'idle', region: 'cn' },
       expect: (node) => {
-        // 「登录授权」那个小标题随独立登录区一起去掉了；idle 那一行现在住在兜底入口行里。
+
         expect(node.textContent).not.toContain('登录授权')
         expect(node.querySelector('.dshglm-paste-note')?.textContent)
           .toContain(zh.loginHaveAccounts.replace('{count}', '1'))
         expect(node.textContent).toContain(zh.loginHaveAccounts.replace('{count}', '1'))
         expect(node.textContent).not.toContain(zh.loginIdle)
-        // idle 不该凭空给出一个授权链接。
+
         expect(node.querySelector('a[href]')).toBeNull()
       },
     },
@@ -342,12 +308,12 @@ describe('登录状态机', () => {
       },
       expect: (node) => {
         expect(node.textContent).toContain(zh.loginPending)
-        // 授权页可点，且地址就是 host 下发的那个。
+
         const link = node.querySelector<HTMLAnchorElement>('.dshglm-flow a.dsha-btn')!
         expect(link.getAttribute('href')).toBe('https://chat.z.ai/api/oauth/authorize?client_id=x')
         expect(node.querySelector('.dshglm-flow-url')?.textContent)
           .toBe('https://chat.z.ai/api/oauth/authorize?client_id=x')
-        // 进度与轮询间隔都在页面上。
+
         expect(node.textContent).toContain('等待浏览器授权')
         expect(node.textContent).toContain(zh.pollEvery.replace('{seconds}', '3'))
         expect(node.textContent).toContain(zh.progress)
@@ -359,7 +325,7 @@ describe('登录状态机', () => {
       expect: (node) => {
         expect(node.textContent).toContain(zh.loginComplete)
         expect(node.textContent).toContain('user@bigmodel.cn')
-        // 完成之后不再催一个授权链接。
+
         expect(node.querySelector('.dshglm-flow-url')).toBeNull()
       },
     },
@@ -389,7 +355,7 @@ describe('登录状态机', () => {
   })
 
   it('idle 且号池真的空着时，才说「尚未开始登录」', async () => {
-    // 三态的另一半：号池里一个账号都没有，idle 才真的是「尚未开始登录」。
+
     const { node } = await mountSection(status({
       login: { status: 'idle', region: 'cn' },
       accounts: [],
@@ -397,7 +363,7 @@ describe('登录状态机', () => {
       hasCredentials: false,
     }))
     expect(node.textContent).toContain(zh.loginIdle)
-    // 另一条路会渲染成「号池里已有 0 个账号可用」——那是在谎报。
+
     expect(node.textContent).not.toContain(zh.loginHaveAccounts.replace('{count}', '0'))
   })
 
@@ -409,12 +375,12 @@ describe('登录状态机', () => {
     expect(node.textContent).toContain(zh.loginComplete)
     // 成功这件事必须占住版面：host 保留这条终态直到下一次开流，用户随时能回来看它。
     expect(node.textContent).not.toContain(zh.loginIdle)
-    // 完成时刻是「成功」唯一的时间证据（账号池那几行会被下一次登录刷新）。
+
     expect(node.textContent).toContain(zh.loginCompletedAt.replace('{time}', formatDate(completedAt)))
   })
 
   it('账号之后被删掉时不谎报「已加入号池」', async () => {
-    // host 把 complete 保留到下一次开流，所以这条横幅会在账号被删之后仍然显示。
+
     const { node } = await mountSection(status({
       login: { status: 'complete', region: 'intl', email: 'a@example.com', completedAt: Date.now() },
       accounts: [],
@@ -429,7 +395,7 @@ describe('登录状态机', () => {
       [...root.querySelectorAll<HTMLButtonElement>('.dsha-btn')]
         .find((button) => button.textContent === zh.cancelLogin)
 
-    // 没有进行中的流程时就没有可取消的东西：idle / complete / error 都不该给这个按钮。
+
     for (const login of [
       { status: 'idle', region: 'cn' },
       { status: 'complete', region: 'cn', email: 'a@example.com', completedAt: Date.now() },
@@ -445,8 +411,7 @@ describe('登录状态机', () => {
     }))
     const cancel = cancelOf(node)!
     expect(cancel).toBeDefined()
-    // 位置：与流程状态同级（流程块内），**不在**手工粘贴那一行里——
-    // 放在粘贴行里会让人以为它只影响粘贴。
+
     expect(cancel.closest('.dshglm-flow')).not.toBeNull()
     expect(cancel.closest('.dshglm-paste')).toBeNull()
     expect(cancel.closest('.dshglm-paste-row')).toBeNull()
@@ -459,14 +424,14 @@ describe('登录状态机', () => {
     const toggle = node.querySelector<HTMLButtonElement>('.dshglm-paste button[aria-expanded]')!
     expect(toggle).not.toBeNull()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    // 收起时它不占版面：整个输入区都不在 DOM 里。
+
     expect(node.querySelector('.dshglm-paste input')).toBeNull()
 
-    // 收起的唯一代价是一次点击：回调被拦时用户仍然拿得到那个唯一的出路。
+
     await act(async () => toggle.click())
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(node.querySelector('.dshglm-paste input')).not.toBeNull()
-    // 展开一次之后可以再收起。
+
     await act(async () => toggle.click())
     expect(node.querySelector('.dshglm-paste input')).toBeNull()
   })
@@ -483,7 +448,7 @@ describe('登录状态机', () => {
     const { node, calls } = await mountSection(status({
       login: { status: 'pending', region: 'intl', authorizeUrl: 'https://chat.z.ai/api/oauth/authorize' },
     }))
-    // 区域选择器决定粘贴码落在哪一区（两个登录按钮各自固定区域，不用它）。
+
     const region = node.querySelector<HTMLSelectElement>('select[aria-label="' + zh.region + '"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(region, 'intl')
@@ -512,13 +477,13 @@ describe('adopt 入口', () => {
     'not-a-zcode-login',
   ] as const
 
-  /** 点 adopt 按钮，并让 host 回指定的 adopt 结果。 */
+
   async function runAdopt(result: GlmAdoptResultDto) {
     const harness = await mountSection(status({ accounts: [], authenticated: false, hasCredentials: false }), (url, init) =>
       url === `${PREFIX}/adopt` && init?.method === 'POST'
         ? Response.json({ ok: true, value: result })
         : undefined)
-    // 导入入口在账号管理的标题行里（与「添加账号」并排），因此按那一条取按钮。
+
     const head = [...harness.node.querySelectorAll('.dsha-grouphead')]
       .find((entry) => entry.querySelector('.dsha-account-add-actions'))!
     const button = [...head.querySelectorAll<HTMLButtonElement>('button.dsha-btn')]
@@ -550,7 +515,7 @@ describe('adopt 入口', () => {
     expect(row!.closest('.dsha-group')).not.toBeNull()
     expect(row!.closest('.dsha-grouphead')).toBeNull()
 
-    // 「知道了」当场清掉它，不留在版面上。
+
     const dismiss = [...row!.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === zh.dismiss)!
     expect(dismiss).toBeDefined()
@@ -565,7 +530,7 @@ describe('adopt 入口', () => {
 })
 
 describe('hub 卡片（进入入口）', () => {
-  /** 一条只含 GLM 的 overview 应答：hub 只画注册表里有 id 的卡片。 */
+
   function mountCard() {
     const calls: Array<{ url: string; body: unknown }> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -602,16 +567,16 @@ describe('hub 卡片（进入入口）', () => {
     const card = [...container!.querySelectorAll<HTMLElement>('.dsh-hub-card')]
       .find((entry) => entry.querySelector('.dsh-hub-card-name')?.textContent === GLM_CODING_PLAN_PROVIDER_NAME)!
     expect(card).not.toBeNull()
-    // 图标：本线路的品牌标记——同样按图形断言（理由见上面模型行那条）。
+
     const tile = card.querySelector('.dsh-hub-brand-tile svg')
     expect(tile?.querySelectorAll('path')).toHaveLength(3)
     expect(tile?.querySelector('path')?.getAttribute('d')).toMatch(/^M16\.5376 /)
-    // 名称取契约里的显示名。
+
     expect(card.querySelector('.dsh-hub-card-name')?.textContent).toBe(GLM_CODING_PLAN_PROVIDER_NAME)
-    // 「2 个账号 · 3/4 个模型可用」由 hub 的聚合 overview 给出，卡片不自己数。
+
     expect(card.querySelector('.dsh-hub-card-note')?.textContent)
       .toBe(`${hubZh.hubAccountCount.replace('{count}', '2')} · ${hubZh.hubModelsEnabledOfTotal.replace('{count}', '3').replace('{total}', '4')}`)
-    // 开关 + chevron。
+
     expect(card.querySelector('[role="switch"]')).not.toBeNull()
     expect(card.querySelector('.dsh-hub-chevron')).not.toBeNull()
   })

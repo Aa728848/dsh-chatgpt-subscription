@@ -5,13 +5,6 @@ import type { PoolData } from '../../../src/host/common/account-pool.ts'
 import type { RelayOnePoolAccount } from '../../../src/host/providers/relayone/account-pool.ts'
 import type { RelayOneCredentials } from '../../../src/host/providers/relayone/token-store.ts'
 
-/**
- * In-memory stand-in for the platform credential backend.
- *
- * The real one is DPAPI on Windows, the Keychain on macOS and the Secret Service
- * on Linux; all three are unavailable in CI, and none of them is what these
- * tests are about.
- */
 function memoryBackend(): CredentialStore<PoolData<RelayOnePoolAccount>> {
   let stored: PoolData<RelayOnePoolAccount> | null = null
   return {

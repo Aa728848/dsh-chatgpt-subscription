@@ -6,11 +6,10 @@ const unusedAttachments = () => ({
   readImage: async () => { throw new Error('unused') },
 })
 
-// The Responses request body IS the contract with the subscription backend, and
-// that backend rejects unknown parameters instead of ignoring them. This pins the
-// whole request against the class of bug that has now happened twice: a field
-// added for a reason that expired is not a no-op, it is a 400 on every turn.
-// First /alpha/search (issue #28), then the chat path (issue #29).
+// The Responses request body IS the contract with the subscription backend, and that
+// backend rejects unknown parameters instead of ignoring them. This pins the whole request
+// against the class of bug that has now happened twice: a field added for a reason that
+// expired is not a no-op, it is a 400 on every turn.
 describe('codex responses request body', () => {
   const build = (overrides: Partial<GenerateOptions>) => buildResponsesPayload(
     { provider: 'codex-chatgpt', model: 'gpt-6-sol', messages: [], ...overrides } as unknown as GenerateOptions,
@@ -18,11 +17,8 @@ describe('codex responses request body', () => {
   )
 
   it('never sends max_output_tokens, even when the caller asks for one', async () => {
-    // Regression, named directly so the failure says what broke: the backend
-    // answers 400 Unsupported parameter: max_output_tokens on the accounts in
-    // #29 (gpt-6-sol / gpt-6.1-sol), and the official CLI's ResponsesApiRequest
-    // struct has no such field at all. Removing the field restored the
-    // conversation on the affected account with nothing else changed.
+    // The backend rejects `max_output_tokens` with 400, and the official request
+    // shape has no such field, so the payload omits it for every caller.
     const withoutRequest = await build({})
     const withRequest = await build({ maxTokens: 4096 })
 

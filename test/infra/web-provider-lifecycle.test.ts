@@ -24,9 +24,8 @@ afterEach(() => {
 })
 
 interface MountOptions {
-  // A profile writes plain values: the volatile fields only become live
-  // references after the loader parses them, so the input shape is the type a
-  // test-supplied config has.
+  // A profile writes plain values; volatile fields become live references only after
+  // the loader parses them.
   readonly config?: plugin.ConfigInput
   readonly responseBody?: string
   readonly searchProvider: 'dsh' | 'codex'
@@ -45,13 +44,8 @@ interface MemoryScope {
 type MemorySchema = (value: unknown) => Record<string, unknown>
 
 /**
- * The settings service of the generation this plugin still supports: registering
- * a namespace hands back a scope it reads and watches.
- *
- * Harness 0.1.7 replaced that seam with `SettingsForms`, so the service no longer
- * exists to borrow: a plain double keeps these tests about the web provider
- * lifecycle. Its namespaced `update` is the old service's own method, which is
- * how the cases below drive one preference change.
+ * The older register-based settings service hands back a scope with its own
+ * `update`. A plain double keeps these cases about web provider lifecycle.
  */
 function memorySettings(initial: Record<string, unknown>) {
   const scopes = new Map<unknown, MemoryScope>()
@@ -164,21 +158,18 @@ async function mountProfileComposition(searchProvider: 'dsh' | 'codex') {
 }
 
 describe('web provider lifecycle', () => {
-  // Issue #18: composing the profile started the provider selection, whose `web`
-  // restart unloads `web` and every entry that injects it. The host audits the
-  // composition as soon as it settles, read `web` and its consumers at
-  // `fiber state 5` (UNLOADING), and reported "3 entries did not activate".
+  // The host audits composition when it settles; a `web` restart must not be caught
+  // mid-unload, or its consumers appear failed.
   it('leaves the composition settled before the first provider selection starts', async () => {
     vi.stubEnv('HTTPS_PROXY', 'http://127.0.0.1:9')
     const select = vi.spyOn(SearchProviderSwitcher.prototype, 'select')
     const ctx = await mountProfileComposition('codex')
     try {
-      // `loader.await()` is the composition's settle point and the host reads the
-      // tree synchronously straight after it, so nothing may be in flight here.
+      // `loader.await()` is the composition's settle point and the host reads the tree
+      // synchronously after it, so nothing may be in flight.
       await ctx.loader.await()
       expect(select).not.toHaveBeenCalled()
 
-      // The selection still lands, and still reconciles the running provider.
       await vi.waitFor(() => expect(select).toHaveBeenCalled())
       await vi.waitFor(() => expect(ctx.loader.resolve('web').options.config).toMatchObject({
         fetchProvider: CODEX_FETCH_PROVIDER_ID,
@@ -271,8 +262,8 @@ describe('web provider lifecycle', () => {
   })
 
   it('serves the fetch tool from this plugin while a proxy is configured', async () => {
-    // A machine with a proxy is exactly the machine whose fake-ip DNS the built-in provider
-    // refuses, so the plugin provider takes the tool even with DSH search selected.
+    // The built-in provider refuses fake-ip DNS on proxied machines, so the plugin
+    // provider keeps the tool even with DSH search selected.
     vi.stubEnv('HTTPS_PROXY', 'http://127.0.0.1:9')
     const { ctx, webConfig, info } = await mountPlugin({ searchProvider: 'dsh', proxyMode: 'auto' })
     try {
@@ -284,7 +275,6 @@ describe('web provider lifecycle', () => {
       await vi.waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringContaining('active proxy detected')))
       expect(info.mock.calls.flat().join(' ')).not.toContain('127.0.0.1:9')
 
-      // Direct mode takes the proxy away, and the built-in provider gets the tool back.
       await ctx.settings.update(namespace, { proxyMode: 'direct' })
       await vi.waitFor(() => expect(webConfig()).toMatchObject({ fetchProvider: 'http' }))
 

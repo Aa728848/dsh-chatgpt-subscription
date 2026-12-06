@@ -1,4 +1,3 @@
-/** Second authorized live batch: remaining personal models, 1h cache and real adapter replay. */
 import { test, expect } from 'vitest'
 import { QianwenCredentialStore, QianwenSettingsStore } from '../../src/host/providers/qianwen-token-plan/token-store.ts'
 import { QIANWEN_CHAT_COMPLETIONS_URL, QIANWEN_MODELS_URL, PROVIDER_ID, qianwenHeaders } from '../../src/host/providers/qianwen-token-plan/types.ts'

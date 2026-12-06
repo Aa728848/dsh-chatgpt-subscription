@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { listReasoningSeedRoutes, type ReasoningSeedCatalogReader } from '../../src/host/runtime/deepseek-v41-flash/routes.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  cacheReasoningSeedCatalog,
+  listReasoningSeedRoutes,
+  makeReasoningSeedRoutesRoute,
+  type ReasoningSeedCatalogReader,
+} from '../../src/host/runtime/deepseek-v41-flash/routes.ts'
 
 function reader(
   models: Record<string, readonly { id: string; name?: string }[]>,
@@ -85,5 +90,210 @@ describe('reasoning seed route catalog', () => {
     const allowed = await listReasoningSeedRoutes(catalog, { allowProvider: () => true })
     expect(allowed.routes.some((route) => route.provider === 'command-code')).toBe(true)
     expect(allowed.failures).toEqual(['relayone'])
+    expect(allowed.pending).toEqual([])
+  })
+
+  it('bounds a slow catalog and reports it as pending without blocking fast providers', async () => {
+    const never = new Promise<never>(() => undefined)
+    const catalog: ReasoningSeedCatalogReader = {
+      listProviders: () => [{ id: 'qoder', name: 'Qoder' }, { id: 'relayone', name: 'RelayOne' }],
+      listModels: async (provider) => provider === 'qoder' ? [{ id: 'MiniMax-M4' }] : never,
+    }
+    const result = await listReasoningSeedRoutes(catalog, { timeoutMs: 5 })
+    expect(result.routes.map((route) => route.model)).toEqual(['MiniMax-M4'])
+    expect(result.failures).toEqual([])
+    expect(result.pending).toEqual(['relayone'])
+
+    const response = { writeHead: vi.fn(), end: vi.fn() }
+    await makeReasoningSeedRoutesRoute(catalog, { timeoutMs: 5 }).handler({} as never, response as never)
+    expect(response.writeHead).toHaveBeenCalledWith(200, expect.objectContaining({ 'cache-control': 'no-store' }))
+    expect(JSON.parse(String(response.end.mock.calls[0]?.[0]))).toMatchObject({
+      ok: true,
+      routes: [{ provider: 'qoder', model: 'MiniMax-M4' }],
+      failures: [],
+      pending: ['relayone'],
+    })
+  })
+
+  it('deduplicates catalog reads and prevents invalidated work from backfilling', async () => {
+    type Models = readonly { id: string; name?: string }[]
+    let releaseOld!: (models: Models) => void
+    const old = new Promise<Models>((resolve) => { releaseOld = resolve })
+    let calls = 0
+    const catalog: ReasoningSeedCatalogReader = {
+      listProviders: () => [{ id: 'qoder' }],
+      listModels: async () => {
+        calls += 1
+        return calls === 1 ? old : [{ id: 'new' }]
+      },
+    }
+    const cache = cacheReasoningSeedCatalog(catalog, { ttlMs: 60_000 })
+    const first = cache.reader.listModels('qoder')
+    const duplicate = cache.reader.listModels('qoder')
+    await Promise.resolve()
+    expect(calls).toBe(1)
+
+    cache.invalidate()
+    const refreshed = cache.reader.listModels('qoder')
+    await Promise.resolve()
+    expect(calls).toBe(2)
+    releaseOld([{ id: 'old' }])
+    await expect(first).resolves.toEqual([{ id: 'old' }])
+    await expect(duplicate).resolves.toEqual([{ id: 'old' }])
+    await expect(refreshed).resolves.toEqual([{ id: 'new' }])
+    await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'new' }])
+    expect(calls).toBe(2)
+  })
+
+  it('refreshes a cached catalog after its ttl', async () => {
+    vi.useFakeTimers()
+    try {
+      const listModels = vi.fn(async () => [{ id: 'MiniMax-M4' }])
+      const cache = cacheReasoningSeedCatalog({
+        listProviders: () => [{ id: 'qoder' }],
+        listModels,
+      }, { ttlMs: 1_000 })
+      await cache.reader.listModels('qoder')
+      await cache.reader.listModels('qoder')
+      expect(listModels).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_001)
+      await cache.reader.listModels('qoder')
+      expect(listModels).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a stale in-flight read and ignores the abandoned result', async () => {
+    vi.useFakeTimers()
+    try {
+      type Models = readonly { id: string; name?: string }[]
+      let releaseOld!: (models: Models) => void
+      const old = new Promise<Models>((resolve) => { releaseOld = resolve })
+      let calls = 0
+      const cache = cacheReasoningSeedCatalog({
+        listProviders: () => [{ id: 'qoder' }],
+        listModels: async () => {
+          calls += 1
+          return calls === 1 ? old : [{ id: 'new' }]
+        },
+      }, { ttlMs: 60_000, inFlightTtlMs: 1_000 })
+      const first = cache.reader.listModels('qoder')
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(1_001)
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'new' }])
+      releaseOld([{ id: 'old' }])
+      await expect(first).resolves.toEqual([{ id: 'old' }])
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'new' }])
+      expect(calls).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('serves an expired snapshot while refreshing it in the background', async () => {
+    vi.useFakeTimers()
+    try {
+      type Models = readonly { id: string; name?: string }[]
+      let releaseRefresh!: (models: Models) => void
+      const refresh = new Promise<Models>((resolve) => { releaseRefresh = resolve })
+      let calls = 0
+      const cache = cacheReasoningSeedCatalog({
+        listProviders: () => [{ id: 'qoder', name: 'Qoder' }],
+        listModels: async () => {
+          calls += 1
+          return calls === 1 ? [{ id: 'old' }] : refresh
+        },
+      }, { ttlMs: 1_000, inFlightTtlMs: 1_000 })
+      await cache.reader.listModels('qoder')
+      await vi.advanceTimersByTimeAsync(1_001)
+
+      const stale = await listReasoningSeedRoutes(cache.reader, { timeoutMs: 5 })
+      expect(stale.routes.map((route) => route.model)).toEqual(['old'])
+      expect(stale.pending).toEqual(['qoder'])
+      releaseRefresh([{ id: 'new' }])
+      await refresh
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const refreshed = await listReasoningSeedRoutes(cache.reader, { timeoutMs: 5 })
+      expect(refreshed.routes.map((route) => route.model)).toEqual(['new'])
+      expect(refreshed.pending).toEqual([])
+      expect(calls).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('caps retries while every catalog read remains hung', async () => {
+    vi.useFakeTimers()
+    try {
+      type Models = readonly { id: string; name?: string }[]
+      let releaseFirst!: (models: Models) => void
+      let releaseSecond!: (models: Models) => void
+      const firstRead = new Promise<Models>((resolve) => { releaseFirst = resolve })
+      const secondRead = new Promise<Models>((resolve) => { releaseSecond = resolve })
+      let calls = 0
+      const cache = cacheReasoningSeedCatalog({
+        listProviders: () => [{ id: 'qoder' }],
+        listModels: async () => {
+          calls += 1
+          return calls === 1 ? firstRead : secondRead
+        },
+      }, { ttlMs: 60_000, inFlightTtlMs: 1_000 })
+      const first = cache.reader.listModels('qoder')
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(1_001)
+      const second = cache.reader.listModels('qoder')
+      await Promise.resolve()
+      expect(calls).toBe(2)
+      await vi.advanceTimersByTimeAsync(1_001)
+      expect(cache.reader.listModels('qoder')).toBe(second)
+      await Promise.resolve()
+      expect(calls).toBe(2)
+      expect(cache.reader.pending?.('qoder')).toBe(true)
+
+      releaseSecond([{ id: 'new' }])
+      await expect(second).resolves.toEqual([{ id: 'new' }])
+      releaseFirst([{ id: 'old' }])
+      await expect(first).resolves.toEqual([{ id: 'old' }])
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'new' }])
+      expect(calls).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('backs off a failed background refresh instead of restarting on every poll', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const cache = cacheReasoningSeedCatalog({
+        listProviders: () => [{ id: 'qoder' }],
+        listModels: async () => {
+          calls += 1
+          if (calls === 1) return [{ id: 'old' }]
+          if (calls === 2) throw new Error('catalog unavailable')
+          return [{ id: 'new' }]
+        },
+      }, { ttlMs: 1_000, inFlightTtlMs: 1_000 })
+      await cache.reader.listModels('qoder')
+      await vi.advanceTimersByTimeAsync(1_001)
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'old' }])
+      await vi.runAllTimersAsync()
+      expect(calls).toBe(2)
+      expect(cache.reader.pending?.('qoder')).toBe(false)
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'old' }])
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'old' }])
+      expect(calls).toBe(2)
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'old' }])
+      await vi.runAllTimersAsync()
+      await expect(cache.reader.listModels('qoder')).resolves.toEqual([{ id: 'new' }])
+      expect(calls).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -1,19 +1,5 @@
 // @vitest-environment jsdom
-/**
- * 「子智能体」设置卡的验收：**注册在哪、渲染成什么、保存写了什么**。
- *
- * 三组断言钉住三条用户可见的链路：
- *
- * A. 注册 —— 进 plugins.item、id 是 subagent、order 10、priority -10（遮蔽宿主同名卡）；
- *    configForms 缺席时整段是空操作，不抛错。
- * B. 渲染 —— summary 是一句简介；page 渲染限制区 + 模型选择区 + 保存栏；
- *    全局默认与按主代理模型的专属列表都能编辑，快捷切换标签与「恢复跟随全局默认」
- *    都真的改了草稿。
- * C. 保存 —— 一次点击同时写偏好文档（默认列表 + 主代理补丁）与宿主
- *    subagent-model-selection-settings（enabled + 并集）。
- *
- * 与仓库其余 UI 测试一致：createRoot + act 手搓，不引入 @testing-library。
- */
+/** Subagent card: registration in `plugins.item` at priority -10, summary/page rendering and the writes one save performs. Without configForms the whole registration is a no-op. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -46,7 +32,6 @@ const ROUTES: SubagentModelRoute[] = [
   { provider: 'kimi-code', model: 'kimi-for-coding' },
 ]
 
-/** 一份可控的设置表单替身（鸭子类型：getSnapshot / subscribe / mutate）。 */
 function makeForm<T>(initial: T, options: { writable?: boolean } = {}) {
   let value = initial
   let revision = 1
@@ -111,7 +96,6 @@ describe('subagent settings card', () => {
     container.remove()
   })
 
-  /** 建一个控制器 + 渲染卡片，返回可观测的写入记录。 */
   async function renderCard(options: {
     enabled?: boolean
     allowed?: SubagentModelRoute[]
@@ -162,23 +146,18 @@ describe('subagent settings card', () => {
     expect(container.querySelector('[data-dsh-part="subagent-enabled-switch"]')?.getAttribute('aria-checked')).toBe('true')
     const select = container.querySelector('[data-dsh-part="subagent-main-model"]') as HTMLSelectElement
     expect(select.getAttribute('aria-label')).toBe(zh.subagentMainModelLabel)
-    // 全局默认选项 + 两个提供方分组里的三个模型。
     expect(select.options).toHaveLength(4)
     expect(select.options[0]!.value).toBe(GLOBAL_TARGET)
     expect(select.options[1]!.value).toBe('codex-chatgpt/gpt-5.6-sol')
-    // 模型清单按提供方分组渲染。
     expect(container.querySelectorAll('[data-dsh-part="subagent-model"]')).toHaveLength(3)
-    // 保存按钮在未改动时是禁用的。
     expect((container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).disabled).toBe(true)
     controller.dispose()
   })
 
   it('creates a per-main-model override seeded from the global default on first toggle', async () => {
     const { controller, face, savePreferences } = await renderCard()
-    // 切到某个主代理模型（它还没有专属列表）。
     await act(async () => { face.setActiveTarget('codex-chatgpt/gpt-5.6-sol') })
     expect(container.textContent).toContain(zh.subagentTargetFollowGlobalStatus)
-    // 勾掉一个模型：专属列表应当从全局默认起步，只少了被点掉的那一个。
     const rows = [...container.querySelectorAll<HTMLLabelElement>('[data-dsh-part="subagent-model"]')]
     await act(async () => { rows[1]!.querySelector('input')!.click() })
 
@@ -208,13 +187,12 @@ describe('subagent settings card', () => {
     const patch = savePreferences.mock.calls[0]?.[0] as unknown as {
       subagentModelsByMainModel: Record<string, SubagentModelRoute[] | null>
     }
-    // 删掉的键以 null 送出，宿主据此把它从文档里移除。
+    // A removed key is sent as `null`, so the host deletes it from the document.
     expect(patch.subagentModelsByMainModel['codex-chatgpt/gpt-5.6-sol']).toBeNull()
     controller.dispose()
   })
 
   it('writes the union of every list to the host allowlist on save', async () => {
-    // 宿主那边授权清单是空的，而本插件已经存了两级列表：保存必须把并集补回去。
     const { controller, face, models, savePreferences } = await renderCard({
       allowed: [],
       defaults: [{ provider: 'codex-chatgpt', model: 'gpt-5.6-sol' }],
@@ -225,7 +203,7 @@ describe('subagent settings card', () => {
     expect(savePreferences).toHaveBeenCalledTimes(1)
     const write = models.writes[0]
     expect(write).toBeDefined()
-    // 宿主授权清单必须是两份列表的并集，否则专属列表里的模型在真正派活时会被拒。
+    // The host allowlist must be the union of both lists, or a model in a per-primary list is rejected at dispatch.
     const allowed = write!.ops.find(op => op.path[0] === 'allowedModels')!.value as SubagentModelRoute[]
     expect(allowed.map(routeKey).sort()).toEqual([
       'codex-chatgpt/gpt-5.6-mini',
@@ -243,7 +221,7 @@ describe('subagent settings card', () => {
       defaults: [first],
       overrides: { 'codex-chatgpt/gpt-5.6-sol': [child] },
     })
-    // The plugin write landed, but the native form still has the previous list.
+    // The plugin write landed but the native form still holds the previous list.
     expect(face.store.getSnapshot().dirty).toBe(true)
     await act(async () => face.save())
     expect(models.getSnapshot().value?.allowedModels).toEqual([first, child])
@@ -260,7 +238,7 @@ describe('subagent settings card', () => {
 
   it('seeds the global default from the host allowlist when preferences are empty', async () => {
     const { controller, face } = await renderCard({ defaults: [] })
-    // 偏好文档里没有默认列表：宿主 allowedModels 就是初始默认。
+    // No global list in preferences: the host's allowedModels is the seed.
     const checked = [...container.querySelectorAll<HTMLInputElement>('[data-dsh-part="subagent-model"] input')]
     expect(checked.filter(input => input.checked)).toHaveLength(3)
     expect(container.textContent).toContain(zh.subagentChipGlobal.replace('{count}', '3'))
@@ -389,7 +367,6 @@ describe('subagent settings card', () => {
     const forkSwitch = () => container.querySelector('[data-dsh-part="subagent-fork-switch"]') as HTMLButtonElement
     expect(forkSwitch().getAttribute('aria-checked')).toBe('false')
 
-    // Switch to a main model and override ONLY its same-model fork policy (keeping global subagent list).
     await act(async () => { face.setActiveTarget('kimi-code/kimi-for-coding') })
     expect(forkSwitch().getAttribute('aria-checked')).toBe('false')
     await act(async () => { forkSwitch().click() })
@@ -398,7 +375,6 @@ describe('subagent settings card', () => {
     expect(container.querySelector('[data-dsh-part="subagent-fork-reset"]')).not.toBeNull()
     expect(container.querySelector('[data-dsh-part="subagent-reset-to-global"]')).not.toBeNull()
 
-    // Save and verify the fork override is persisted without forcing a model-list override.
     await act(async () => { (container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).click() })
     const saved = savePreferences.mock.calls[0]?.[0] as unknown as {
       subagentDefaultAllowParentFork: boolean
@@ -409,7 +385,6 @@ describe('subagent settings card', () => {
     expect(saved.subagentAllowParentForkByMainModel).toEqual({ 'kimi-code/kimi-for-coding': true })
     expect(saved.subagentModelsByMainModel).toEqual({})
 
-    // Resetting the fork override sends null to clear the key on next save.
     await act(async () => { (container.querySelector('[data-dsh-part="subagent-fork-reset"]') as HTMLButtonElement).click() })
     expect(forkSwitch().getAttribute('aria-checked')).toBe('false')
     expect(container.textContent).toContain(zh.subagentTargetFollowGlobalStatus)
@@ -428,7 +403,6 @@ describe('subagent settings card', () => {
     expect(defaultSelect().value).toBe('')
     expect(defaultSelect().options[0]!.textContent).toBe(zh.subagentDefaultModelInherit)
 
-    // 选择默认子智能体模型 -> 即使开关关着也能合法保存，并且只发出 defaultModel set 操作
     await act(async () => { face.selectDefaultModel('kimi-code/kimi-for-coding') })
     expect(defaultSelect().value).toBe('kimi-code/kimi-for-coding')
     expect((container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).disabled).toBe(false)
@@ -440,7 +414,6 @@ describe('subagent settings card', () => {
       value: { provider: 'kimi-code', model: 'kimi-for-coding' },
     })
 
-    // 切回「与父 Agent 相同」-> 发送 unset defaultModel
     await act(async () => { face.selectDefaultModel(undefined) })
     await act(async () => { (container.querySelector('[data-dsh-part="subagent-save"]') as HTMLButtonElement).click() })
     expect(models.writes).toHaveLength(2)
@@ -454,7 +427,7 @@ describe('subagent settings card', () => {
       overrides: { 'kimi-code/kimi-for-coding': [ROUTES[2]!] },
     })
     const chips = () => [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="subagent-chips"] button')]
-    // 全局默认 + 已单独配置的主代理，各带「N 个模型 · 分叉状态」。
+    // Global default plus configured primary models, each with its model count and fork state.
     expect(chips().map(chip => chip.textContent)).toEqual([
       zh.subagentChipGlobal + zh.subagentChipModels.replace('{count}', '2') + ' · ' + zh.subagentChipForkOff,
       'Kimi For Coding' + zh.subagentChipModels.replace('{count}', '1') + ' · ' + zh.subagentChipForkOff,
@@ -462,11 +435,11 @@ describe('subagent settings card', () => {
     expect(container.querySelector('[data-dsh-part="subagent-selected-count"]')?.textContent)
       .toBe(zh.subagentSelectedCount.replace('{count}', '2'))
 
-    // 正在编辑但仍跟随全局的主代理也出现在标签里。
+    // A primary model still following global also appears in the tabs while edited.
     await act(async () => { face.setActiveTarget('codex-chatgpt/gpt-5.6-mini') })
     expect(chips()).toHaveLength(3)
 
-    // 默认模型只在全局列表里：Kimi 的专属列表不含它，界面要点名提醒，对应行带「默认」标记。
+    // A default model present only in the global list is flagged on the per-model row.
     expect(container.querySelector('[data-dsh-part="subagent-default-uncovered"]')).toBeNull()
     await act(async () => { face.selectDefaultModel('codex-chatgpt/gpt-5.6-sol') })
     expect(face.store.getSnapshot().defaultModelUncovered).toEqual(['kimi-code/kimi-for-coding'])

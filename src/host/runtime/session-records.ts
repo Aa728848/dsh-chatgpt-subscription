@@ -26,10 +26,8 @@ function tryRequireSessionModule(req: NodeRequire, specifier: string): SessionMo
 }
 
 /**
- * 跨代且同源地解析 `appendPluginRecord`：
- * - DSH >= 0.2.3-alpha.4 迁入 `@deepseek-ai/dsh-session-store`，内部依赖 `Session` 私有方法 `#appendRecord`，
- *   必须优先匹配 `session instanceof mod.Session` 的宿主同源副本；
- * - DSH <= 0.2.3-alpha.3 仍在 `@deepseek-ai/dsh-session`。
+ * 跨代且同源地解析 `appendPluginRecord`：新版在 session-store 内依赖 `Session` 私有方法，
+ * 必须优先取宿主同源副本；旧版仍在 session-data。两边都失败时返回 undefined。
  */
 function resolveAppendPluginRecord(session: object): AppendPluginRecordFn | undefined {
   const proto: unknown = Object.getPrototypeOf(session)
@@ -44,13 +42,11 @@ function resolveAppendPluginRecord(session: object): AppendPluginRecordFn | unde
     try {
       requires.push(createRequire(join(rootDir, 'package.json')))
     } catch {
-      // 忽略无法构造 require 的候选目录。
     }
   }
   try {
     requires.push(createRequire(import.meta.url))
   } catch {
-    // ignore
   }
 
   let fallback: AppendPluginRecordFn | undefined
@@ -83,7 +79,6 @@ export function appendSessionRecord(session: unknown, type: SessionRecordType, d
   }
 }
 
-/** 与 `@deepseek-ai/dsh-session-data` `SessionStateDefinition` 结构兼容的跨代定义。 */
 export interface SessionStateDefinitionCompat<K extends string, S> {
   readonly key: K
   readonly init: (header: unknown, inheritedEventCount: number) => S
@@ -123,9 +118,8 @@ function fallbackEventsOf(session: SessionFoldSourceLike): readonly unknown[] {
 }
 
 /**
- * 跨代增量折叠会话状态：
- * - DSH >= 0.2.3-alpha.4 委托给 `session.readonlyView().evaluateState(definition)`（或直接的 `evaluateState`）；
- * - 旧代 Session 与测试桩按 `(session, definition)` 缓存增量折叠进度，避免重复扫描全量事件。
+ * 跨代增量折叠会话状态：新版委托给 `evaluateState`；旧代按会话缓存折叠进度，避免每次
+ * 重扫全量事件。
  */
 export function evaluateSessionState<K extends string, S>(
   session: unknown,

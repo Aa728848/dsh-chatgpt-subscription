@@ -1,11 +1,8 @@
 /**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request, and this line's catalog
- * default may differ from the level the session runs at. The effort is part of
- * what the upstream caches against, so a mismatch sends the whole conversation
- * cold. This proves the request body carries the main turn's level, not the
- * catalog default.
+ * A compaction summary follows the session's own effort. The harness names no effort on a compaction
+ * request, and this line's catalog default may differ from the level the session runs at. The effort
+ * is part of what the upstream caches against, so a mismatch sends the whole conversation cold. This
+ * proves the request body carries the main turn's level, not the catalog default.
  */
 import { gunzipSync } from 'node:zlib'
 import fs from 'node:fs/promises'
@@ -77,7 +74,7 @@ async function send(adapter: WorkBuddyAdapter, overrides: Record<string, unknown
     messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }],
     ...overrides,
   } as unknown as GenerateOptions
-  for await (const _chunk of adapter.stream(options)) { /* drain */ }
+  for await (const _chunk of adapter.stream(options)) { }
 }
 
 afterEach(async () => {

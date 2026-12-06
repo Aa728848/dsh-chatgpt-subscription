@@ -1,12 +1,3 @@
-/**
- * T1 契约测试：Step Code（Step Plan 订阅）线路的**模型目录**（URL 归一化 / 目录解析 /
- * 能力回落 / 未声明行 / 目录装配）。
- *
- * 全部离线：只喂本地构造的上游载荷，**不发任何网络请求**，也不需要任何凭据。
- * 凭据一次都没出现——目录面与凭据面正交，这是本线路的边界要求。
- *
- * 每条 `it` 的标题就是被断言的那条事实本身，脱离本文件也能读懂「上游要求的是什么」。
- */
 
 import { describe, expect, it } from 'vitest'
 import {
@@ -32,19 +23,11 @@ import {
   undeclaredStepCodeModelEntry,
 } from '../../../src/host/providers/step-code/model-catalog.ts'
 
-/** 国区 Step Plan 的模型面 base（profile 表里逐字的那一条）。 */
 const CN_BASE = 'https://api.stepfun.com/step_plan'
-/** 国际区 Step Plan 的模型面 base。 */
 const INTL_BASE = 'https://api.stepfun.ai/step_plan'
-
-// ---------------------------------------------------------------------------
-// URL 归一化
-// ---------------------------------------------------------------------------
 
 describe('模型面 URL 归一化', () => {
   it('三种写法加一种残留重复后缀，全部收敛到同一个路由前缀', () => {
-    // 官方 Step 接受带版本的操作 URL、/messages 操作、以及 /v1 父路径三种写法；
-    // 某个中间版本产出的文件里还可能已经有 /v1/v1/messages。
     expect(normalizeStepCodeApiBaseUrl(CN_BASE)).toBe(CN_BASE)
     expect(normalizeStepCodeApiBaseUrl(CN_BASE + '/v1')).toBe(CN_BASE)
     expect(normalizeStepCodeApiBaseUrl(CN_BASE + '/v1/messages')).toBe(CN_BASE)
@@ -75,10 +58,6 @@ describe('模型面 URL 归一化', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 派生 URL
-// ---------------------------------------------------------------------------
-
 describe('派生 URL', () => {
   it('chat completions 是 {归一化 base}/v1/chat/completions（四条 profile 共这一个方言）', () => {
     expect(stepCodeChatCompletionsUrl(CN_BASE)).toBe(
@@ -97,14 +76,11 @@ describe('派生 URL', () => {
   it('逐模型详情在域名根的 /v1，不是 {base}/v1 —— 带子路径的那个变体会 404', () => {
     expect(stepCodeModelsDetailBaseUrl(CN_BASE)).toBe('https://api.stepfun.com/v1')
     expect(stepCodeModelsDetailBaseUrl(INTL_BASE)).toBe('https://api.stepfun.ai/v1')
-    // 反直觉之处必须钉死：它与列表的 base 不是同一个。
     expect(stepCodeModelsDetailBaseUrl(CN_BASE)).not.toBe(stepCodeModelsUrl(CN_BASE).replace('/models', ''))
     expect(stepCodeModelsDetailBaseUrl(CN_BASE)).not.toContain('/step_plan')
   })
 
   it('传入环境变量里那种未归一化的原始写法也拼得对', () => {
-    // 归一化器只承诺剥掉官方那三种尾部段（/v1/messages、/messages、/v1），
-    // 所以这里只喂这三种，不拿一个它没承诺的形状去要求它。
     expect(stepCodeChatCompletionsUrl(CN_BASE + '/v1')).toBe(
       'https://api.stepfun.com/step_plan/v1/chat/completions',
     )
@@ -119,10 +95,6 @@ describe('派生 URL', () => {
     )
   })
 })
-
-// ---------------------------------------------------------------------------
-// 目录解析
-// ---------------------------------------------------------------------------
 
 describe('上游目录解析', () => {
   it('吃 { data: [...] }（OpenAI 形状）与裸数组两种形状', () => {
@@ -154,8 +126,6 @@ describe('上游目录解析', () => {
   })
 
   it('整张表都没有 model_type 时不过滤（未公开扩展字段，向后兼容）', () => {
-    // 逐条判据会把一个「少报 model_type 的部署」砍成半个目录，
-    // 而目录空掉表现为用户看不到任何模型 —— 所以判据是整张表。
     const entries = parseStepCodeModelListing({
       data: [{ id: 'm-a' }, { id: 'm-tts', name: '语音合成' }, { id: 'm-b' }],
     })
@@ -169,10 +139,6 @@ describe('上游目录解析', () => {
     expect(parseStepCodeModelListing('nope')).toEqual([])
   })
 })
-
-// ---------------------------------------------------------------------------
-// 能力回落
-// ---------------------------------------------------------------------------
 
 describe('能力回落：端点说了算，缺了就走兜底', () => {
   it('max_input_tokens 缺失时上下文窗口是 DEFAULT_CONTEXT_WINDOW = 256000', () => {
@@ -190,8 +156,6 @@ describe('能力回落：端点说了算，缺了就走兜底', () => {
   })
 
   it('★ 真实输出上限与上下文窗口是**两个数**：端点没报上限就没有 cap，不拿窗口顶替', () => {
-    // 窗口是「能读多少」，不是「能写多少」。端点不报输出上限时（常态），
-    // 目录里就**没有** cap，于是 wire 上也不发 max_tokens ——
     // 拿窗口去限上游，是用一个自己编的数去拒绝上游模型的真实上限。
     const [withoutCap] = parseStepCodeModelListing({ data: [{ id: 'm-1', max_input_tokens: 128000 }] })
     expect(withoutCap?.maxOutputTokens).toBeUndefined()
@@ -202,7 +166,6 @@ describe('能力回落：端点说了算，缺了就走兜底', () => {
       data: [{ id: 'm-1', max_input_tokens: 128000, max_output_tokens: 32768 }],
     })
     expect(withCap?.maxOutputTokens).toBe(32768)
-    // 声明了上限也不改窗口：两个字段各说各的。
     expect(withCap?.defaultContextWindow).toBe(128000)
   })
 
@@ -316,10 +279,6 @@ describe('Step 5 官方事实层', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 未声明模型行
-// ---------------------------------------------------------------------------
-
 describe('未声明模型行', () => {
   it('查不到时返回一行未声明条目，而不是 undefined：调用方只需处理一种东西', () => {
     const entry = resolveStepCodeModel('不存在的模型')
@@ -333,7 +292,6 @@ describe('未声明模型行', () => {
     expect(entry.reasoningEfforts).toEqual([])
     expect(entry.supportsImages).toBe(false)
     expect(entry.defaultContextWindow).toBe(DEFAULT_CONTEXT_WINDOW)
-    // 目录没声明「恒定开启」，那就永远不发关闭值。
     expect(entry.thinkingDisableable).toBe(true)
   })
 
@@ -357,10 +315,6 @@ describe('未声明模型行', () => {
     expect([...entry.reasoningEfforts]).toEqual(['low'])
   })
 })
-
-// ---------------------------------------------------------------------------
-// 目录 + 用户设置 → 设置面下发
-// ---------------------------------------------------------------------------
 
 describe('目录装配成设置面模型行', () => {
   const CATALOG: StepCodeModelEntry[] = parseStepCodeModelListing({
@@ -390,7 +344,6 @@ describe('目录装配成设置面模型行', () => {
     const rows = catalogModelOptions(CATALOG, { contextWindowOverrides: { 'm-a': 64000 } })
     const a = rows.find((option) => option.id === 'm-a')
     expect(a?.contextWindow).toBe(64000)
-    // 目录声明值仍保留在 defaultContextWindow 上，覆盖不等于改声明。
     expect(a?.defaultContextWindow).toBe(DEFAULT_CONTEXT_WINDOW)
     expect(a?.maxInputTokens).toBe(DEFAULT_CONTEXT_WINDOW)
     const b = rows.find((option) => option.id === 'm-b')
@@ -406,10 +359,6 @@ describe('目录装配成设置面模型行', () => {
     expect(undeclaredStepCodeModelEntry('m-x').hint.startsWith('未声明模型')).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 随包目录与计数
-// ---------------------------------------------------------------------------
 
 describe('随包目录与计数', () => {
   it('随包目录刻意为空：官方 STEP_MODELS 就是空的，目录完全靠运行时发现', () => {

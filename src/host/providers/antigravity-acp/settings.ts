@@ -1,20 +1,7 @@
 /**
- * This line's own preferences: one small JSON document, written atomically.
- *
- * The document is deliberately the only state this line owns. Sign-in lives in
- * the official `agy` process, the model catalogue is the server's, and the
- * conversation is the harness's - so what is left is exactly what a user chose:
- * which models to show, which thinking level new turns start at, how permission
- * requests are answered, and where the executable came from.
- *
- * `enabledModelIds` is tri-state and the file carries a version marker for the
- * same reason the Ollama line does: `null` (no filter) and `[]` (every model
- * off) mean opposite things, and a schema default that folded one into the other
- * would silently switch a line off. A file without the marker predates this line
- * and cannot exist; the marker is here so the next change is a migration rather
- * than a reinterpretation.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/settings
+ * This line's atomically written preferences. Sign-in, catalogue, and conversation state
+ * belong to the official process, server, and harness respectively; this file stores only
+ * user choices, with a version marker that distinguishes schema changes.
  */
 
 import fs from 'node:fs/promises'
@@ -60,13 +47,6 @@ export function antigravityAcpSettingsPath(): string {
 /** The defaults a fresh install starts from. */
 export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
   return {
-    // ON by default, like every other line: the card is how a user reaches this
-    // feature at all, and a line that ships dark is a line most people never find.
-    //
-    // The terms boundary is disclosed where the decision is made instead of being
-    // enforced as a gate: the card and providers doc state that the updated terms
-    // permit an unmodified harness through supported interfaces, while modified
-    // binaries, OAuth proxying, account rotation and abuse remain outside it.
     enabled: true,
     enabledModelIds: null,
     defaultReasoningEffort: null,
@@ -85,16 +65,10 @@ export function defaultAntigravityAcpSettings(): AntigravityAcpSettings {
 }
 
 /**
- * Parse one stored document.
- *
- * A field that is present but of the wrong type is treated as absent rather than
- * as its zero value: a corrupt `enabledModelIds` must not become "every model
- * off", and a corrupt policy field falls back to that policy's own default
- * instead of to whichever value a `=== 'x' ? … : …` happens to have in the
- * negative branch.
- *
- * @param value - Parsed JSON.
- * @returns The settings the document describes, with defaults for anything unreadable.
+ * Parse one stored document. A field that is present but of the wrong type is treated as absent rather
+ * than as its zero value: a corrupt `enabledModelIds` must not become "every model off", and a corrupt
+ * policy field falls back to that policy's own default instead of to whichever value a `=== 'x' ? … :
+ * …` happens to have in the negative branch.
  */
 export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSettings {
   const defaults = defaultAntigravityAcpSettings()

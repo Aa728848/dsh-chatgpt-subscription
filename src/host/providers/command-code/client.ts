@@ -44,11 +44,9 @@ export interface CommandCodeRequestOptions {
 }
 
 /**
- * Attribution headers for every Command Code request.
- *
- * The alpha routes are the ones the official CLI calls, so the plugin
- * identifies with the same vocabulary; the provider API only needs the bearer
- * token plus a JSON content type.
+ * Attribution headers for every Command Code request. The alpha routes are the ones the
+ * official CLI calls, so the plugin identifies with the same vocabulary; the provider API only
+ * needs the bearer token plus a JSON content type.
  */
 export function commandCodeHeaders(
   apiKey: string,
@@ -163,7 +161,6 @@ function deepRecord(value: unknown, keys: readonly string[], depth = 0): Record<
   return undefined
 }
 
-/** Every object reachable from `value` that mentions any of `keys`. */
 function collectRecords(value: unknown, keys: readonly string[], depth = 0, out: Record<string, unknown>[] = []): Record<string, unknown>[] {
   if (depth > 6) return out
   if (Array.isArray(value)) {
@@ -214,13 +211,10 @@ export function parseWhoami(payload: unknown, fallback: Partial<CommandCodeAccou
 
 const LIMIT_KEYS = ['limit', 'quota', 'allowance', 'cap', 'total', 'credits', 'balance', 'remaining', 'used', 'usedPercent', 'used_percent', 'usagePercent'] as const
 
-/**
- * Display name and nominal length for one window key in `credits.windowLimits`.
- *
- * The service keys its windows by name (`fiveHour`, `weekly`) with no display
- * string, so without this table every meter is labelled `meter-1`/`meter-2` —
- * exactly what the official CLI avoids by hard-coding the same two labels.
- */
+/** Display name and nominal length for one window key in `credits.windowLimits`. The service
+ * keys its windows by name (`fiveHour`, `weekly`) with no display string, so without this
+ * table every meter is labelled `meter-1`/`meter-2` — exactly what the official CLI avoids by
+ * hard-coding the same two labels. */
 interface WindowDescriptor {
   label: string
   windowDurationMins: number
@@ -234,11 +228,9 @@ const WINDOW_DESCRIPTORS: Record<string, WindowDescriptor> = {
 }
 
 /**
- * Meter key order for `windowLimits`, shortest window first.
- *
- * The composer badge picks the shortest window, and the settings card lists
- * them in this order, so a payload that happens to serialize `weekly` before
- * `fiveHour` still renders the 5-hour allowance first.
+ * Meter key order for `windowLimits`, shortest window first. The composer badge picks the
+ * shortest window, and the settings card lists them in this order, so a payload that happens
+ * to serialize `weekly` before `fiveHour` still renders the 5-hour allowance first.
  */
 const WINDOW_ORDER = ['fiveHour', 'daily', 'weekly', 'monthly'] as const
 
@@ -248,14 +240,10 @@ function humanizeWindowKey(key: string): string {
   return spaced === '' ? key : spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-/**
- * Read the credit-window block the service actually sends.
- *
- * `/alpha/billing/credits` answers with named windows under `windowLimits`:
- * `{ fiveHour: { used, cap, exceeded, resetAt }, weekly: { … } }`. The generic
- * sweep below cannot label those entries — their key is the only name they have
- * — so they are read here first, by name.
- */
+/** Read the credit-window block the service actually sends. `/alpha/billing/credits` answers
+ * with named windows under `windowLimits`: `{ fiveHour: { used, cap, exceeded, resetAt },
+ * weekly: { … } }`. The generic sweep below cannot label those entries — their key is the only
+ * name they have — so they are read here first, by name. */
 function parseWindowLimits(payload: unknown, consumed: unknown[] = []): CommandCodeMeter[] {
   const root = asRecord(payload) ?? {}
   const rootData = asRecord(root.data) ?? root
@@ -296,14 +284,10 @@ function parseWindowLimits(payload: unknown, consumed: unknown[] = []): CommandC
   return meters
 }
 
-/**
- * Read the credit balance block (`credits.monthlyCredits` and friends).
- *
- * These are dollar amounts, not a bounded percentage: the plan's own allowance
- * (see `plans.ts`) is the only sensible denominator, and the caller adds that
- * context. Reporting them as a limit is deliberate — the card has no other
- * source for a remaining balance.
- */
+/** Read the credit balance block (`credits.monthlyCredits` and friends). These are dollar
+ * amounts, not a bounded percentage: the plan's own allowance (see `plans.ts`) is the only
+ * sensible denominator, and the caller adds that context. Reporting them as a limit is
+ * deliberate — the card has no other source for a remaining balance. */
 function parseCreditBalances(payload: unknown, consumed: unknown[] = []): CommandCodeMeter[] {
   const root = asRecord(payload) ?? {}
   const rootData = asRecord(root.data) ?? root
@@ -346,13 +330,10 @@ export function parsePlanId(payloads: readonly unknown[]): string | null {
   return null
 }
 
-/**
- * Subscription status such as `active`, `trialing`, or `past_due`.
- *
- * The CLI treats exactly `active`, `trialing`, and `past_due` as entitled, so
- * the status is surfaced rather than swallowed: a card that showed an expired
- * subscription's remaining credits as usable would be worse than showing none.
- */
+/** Subscription status such as `active`, `trialing`, or `past_due`. The CLI treats exactly
+ * `active`, `trialing`, and `past_due` as entitled, so the status is surfaced rather than
+ * swallowed: a card that showed an expired subscription's remaining credits as usable would be
+ * worse than showing none. */
 export function parseSubscriptionStatus(payload: unknown): string | null {
   const root = asRecord(payload) ?? {}
   const data = asRecord(root.data) ?? root
@@ -367,11 +348,9 @@ export function parseSubscriptionPeriodEnd(payload: unknown): number | null {
 }
 
 /**
- * Turn one billing/usage payload into meters.
- *
- * The named blocks the service actually sends are read first, so windows carry
- * their real labels; the generic sweep afterwards still catches any bounded
- * allowance a future payload introduces, rather than reporting nothing.
+ * Turn one billing/usage payload into meters. The named blocks the service actually sends are
+ * read first, so windows carry their real labels; the generic sweep afterwards still catches
+ * any bounded allowance a future payload introduces, rather than reporting nothing.
  */
 export function parseMeters(payload: unknown): CommandCodeMeter[] {
   const consumed: unknown[] = []
@@ -381,11 +360,9 @@ export function parseMeters(payload: unknown): CommandCodeMeter[] {
 }
 
 /**
- * Generic bounded-allowance sweep.
- *
- * Maps whatever limit/balance/percentage objects a payload contains instead of
- * binding to one exact schema, and yields nothing for an unrecognized payload
- * rather than a fabricated 0%.
+ * Generic bounded-allowance sweep. Maps whatever limit/balance/percentage objects a payload
+ * contains instead of binding to one exact schema, and yields nothing for an unrecognized
+ * payload rather than a fabricated 0%.
  */
 function sweepMeters(
   payload: unknown,
@@ -503,7 +480,6 @@ export function parseTimestamp(value: unknown): number | null {
   return null
 }
 
-/** Map `/alpha/usage/summary` onto the windowed allowance DTO. */
 export function parseUsageWindows(payload: unknown): CommandCodeUsageWindow[] {
   const records = collectRecords(payload, ['usedPercent', 'used_percent', 'usagePercent', 'window', 'windowDurationMins', 'remaining'])
   const windows: CommandCodeUsageWindow[] = []
@@ -528,15 +504,9 @@ export function parseUsageWindows(payload: unknown): CommandCodeUsageWindow[] {
 }
 
 /**
- * Total remaining credits.
- *
- * `/alpha/billing/credits` reports three separate pools rather than one total
- * (`credits.monthlyCredits`, `purchasedCredits`, `freeCredits`), and a plain
- * `credits` lookup only finds the containing object — which is why this used to
- * answer null and the card showed a blank balance. The pools are summed exactly
- * as the CLI sums them; a payload that reports a flat balance still works.
+ * Exported for quota regression tests. The pools are summed as the CLI sums them, and a
+ * payload that reports a flat balance still works.
  */
-/** Exported for the quota regression tests; not part of the route surface. */
 export function extractCreditsBalanceForTest(payload: unknown): string | null {
   return extractCreditsBalance(payload)
 }
@@ -573,14 +543,10 @@ let catalogIsRehydrated = false
 /** Bumped by every cache clear so a fetch already in flight cannot publish. */
 let catalogCacheEpoch = 0
 let catalogInFlight: Promise<CommandCodeCatalogModel[]> | null = null
-/**
- * Snapshot scopes already consulted in this process.
- *
- * One entry per API environment rather than a single flag: the persisted file is
- * scoped to the environment it was fetched for (see `catalogSnapshotName`), so
- * each environment consults its own file once, and a scope with no snapshot is
- * not re-read on every cache miss.
- */
+/** Snapshot scopes already consulted in this process. One entry per API environment rather than
+ * a single flag: the persisted file is scoped to the environment it was fetched for (see
+ * `catalogSnapshotName`), so each environment consults its own file once, and a scope with no
+ * snapshot is not re-read on every cache miss. */
 const catalogSnapshotScopesLoaded = new Set<CommandCodeApiEnv>()
 
 /** Parse the public `/provider/v1/models` payload. */
@@ -626,14 +592,10 @@ export async function fetchProviderModels(
   return parseProviderModels(await response.json())
 }
 
-/** Cached catalog with a TTL; a failed refresh keeps the previous snapshot.
- *
- * On the first cache miss of a process the persisted snapshot is rehydrated
- * first, so a restart serves the previous listing without waiting on the
- * network. An expired snapshot still answers immediately (stale) while a
- * refresh runs in the background — the catalog is not fast-moving data, and
- * waiting on an unreachable endpoint turned a restart into the full discovery
- * timeout on every model resolution.
+/**
+ * Cached catalog with a TTL; a failed refresh keeps the previous snapshot. On the first cache
+ * miss of a process the persisted snapshot is rehydrated first, so a restart serves the
+ * previous listing without waiting on the network.
  */
 export async function loadProviderModels(
   options: CommandCodeRequestOptions & { force?: boolean } = {},
@@ -767,11 +729,9 @@ export function whoami(apiKey: string, options: CommandCodeRequestOptions = {}):
 }
 
 /**
- * Verify one API key and read the account facts behind it.
- *
- * This is the single validation point used by manual key entry, by the browser
- * callback, and by the connection test, so a key that cannot answer `whoami`
- * is never stored.
+ * Verify one API key and read the account facts behind it. This is the single validation point
+ * used by manual key entry, by the browser callback, and by the connection test, so a key that
+ * cannot answer `whoami` is never stored.
  */
 export async function verifyApiKey(
   apiKey: string,
@@ -788,31 +748,21 @@ interface QuotaCacheEntry {
   fetchedAt: number
 }
 
-/**
- * One newest snapshot PER ACCOUNT.
- *
- * Quota follows the account: rotation decides which key spends the next
- * request, so a single slot only ever described whichever key was read last.
- * The pool's card draws every account its own reading, so each account keeps
- * its own entry; past the cap the oldest read is evicted.
- *
- * This map is a memory read only. Nothing here fetches — the settings card
- * builds its account list from it, and that must never cost one upstream
- * request per pooled key.
- */
+/** One newest snapshot PER ACCOUNT. Quota follows the account: rotation decides which key
+ * spends the next request, so a single slot only ever described whichever key was read last.
+ * The pool's card draws every account its own reading, so each account keeps its own entry;
+ * past the cap the oldest read is evicted. This map is a memory read only. */
 const cachedQuotaEntries = new Map<string, QuotaCacheEntry>()
 
 /** How many accounts' snapshots are remembered; mirrors the Codex usage service. */
 const QUOTA_CACHE_LIMIT = 20
 
-/** Key of a snapshot whose caller named no account. */
 const UNNAMED_ACCOUNT_KEY = ''
 
 function quotaCacheKey(accountId: string | null | undefined): string {
   return accountId ?? UNNAMED_ACCOUNT_KEY
 }
 
-/** The entry read most recently, whichever account it belongs to. */
 function newestQuotaEntry(): QuotaCacheEntry | undefined {
   let newest: QuotaCacheEntry | undefined
   for (const entry of cachedQuotaEntries.values()) {
@@ -844,11 +794,9 @@ export function getCachedQuota(): CommandCodeAccountQuota | undefined {
 }
 
 /**
- * The cached snapshot only when it belongs to this account.
- *
- * Passing no account keeps the pre-pool behavior of returning whatever was
- * fetched last. This is the lookup the account pool calls while it builds its
- * summaries: a pure memory read, never a fetch.
+ * The cached snapshot only when it belongs to this account. Passing no account keeps the
+ * pre-pool behavior of returning whatever was fetched last. This is the lookup the account
+ * pool calls while it builds its summaries: a pure memory read, never a fetch.
  */
 export function getCachedQuotaFor(accountId?: string | null): CommandCodeAccountQuota | undefined {
   if (accountId === undefined || accountId === null) return newestQuotaEntry()?.quota
@@ -869,10 +817,9 @@ export interface FetchAccountQuotaOptions {
 }
 
 /**
- * Read credits, subscriptions, and usage, tolerating a service that answers
- * only some of the three. Every failure is captured as a missing source rather
- * than failing the whole snapshot, because a working credit balance is still
- * worth showing when the usage route is down.
+ * Read credits, subscriptions, and usage, tolerating a service that answers only some of the
+ * three. Every failure is captured as a missing source rather than failing the whole snapshot,
+ * because a working credit balance is still worth showing when the usage route is down.
  */
 export async function fetchAccountQuota(
   store: Pick<FileCredentialStore, 'read'> = new FileCredentialStore(),

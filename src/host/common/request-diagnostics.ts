@@ -1,17 +1,6 @@
 /**
- * Reusable request diagnostics wrapper for model provider calls.
- *
- * Implements W5 usage, latency, and transport diagnostics:
- * - First-byte chunk latency (firstByteMs) and total duration
- * - Request payload bytes (null when unknown stream, not 0)
- * - Safe runtime-validated enum-only endpoint and provider classification
- * - Ephemeral keyed-HMAC fingerprints scoped per provider+endpoint
- * - Disjoint token usage mapping with missing vs zero differentiation and endpoint-awareness
- * - Complete SSE line and NDJSON streaming parser merging start/delta usage
- * - Stream proxy with backpressure preservation (highWaterMark: 0) and early cancel/abort
- * - Isolated failure boundary (diagnostics sink failures never break generation)
- *
- * @module dsh-chatgpt-subscription/request-diagnostics
+ * Request diagnostics: first-byte latency, payload size, endpoint/provider
+ * class, HMAC fingerprints and token usage. Sink failures never break generation.
  */
 
 import { createHmac, randomBytes } from 'node:crypto'
@@ -25,34 +14,20 @@ export const DIAGNOSTIC_PROVIDERS = [
   'ollama',
   'claude',
   'codex',
-  // 第九条线路：与 CONTROLLED_PROVIDERS 一样，「诊断里认识这条线路」是一条注册点。
   'glm-coding-plan',
-  // 第十条线路：Step Code（Step Plan 订阅）。同样是注册点——不写在这里，
-  // 本线路就静默失去 [provider-diagnostics] 日志与它的指纹/用量诊断。
   'step-code',
-  // 第十一条：Cline Pass（API Key 订阅）。
   'cline-pass',
-  // 第十二条：Qoder（订阅）。同样是注册点——不写在这里，
-  // 本线路就静默失去 [provider-diagnostics] 日志与它的指纹/用量诊断。
   'qoder',
-  // 第十三条：OpenDesign（订阅，API Key）。同上——注册点，追加在末尾。
   'opendesign',
-  // WorkBuddy：与 PROVIDER_ID / CONTROLLED_PROVIDERS 使用同一个路由 id。
   'workbuddy-subscription',
-  // Antigravity（ACP）：同样是注册点——不写在这里，本线路就静默失去
-  // [provider-diagnostics] 日志。
   'antigravity-acp',
   'qianwen-token-plan',
   'relayone',
-  // Claude API (API key): same registration point, appended at the end.
   'claude-api',
   'aws-quick',
-  // OpenCode Go: same registration point, appended at the end.
   'opencode-go',
-  // GitHub Copilot and Volcengine Ark: same registration point, appended at the end.
   'copilot',
   'volcengine-ark',
-  // The plan and relay lines: same registration point, appended at the end.
   'qianfan-token-plan',
   'longcat',
   'xiaomi-mimo',
@@ -73,8 +48,7 @@ export const KNOWN_WIRE_ENDPOINTS = [
   'chat_completions',
   'generate_content',
   'stream_generate_content',
-  // ACP over stdio: no HTTP endpoint, so the wire name says what it is rather
-  // than pretending to be one of the HTTP shapes above.
+  // ACP over stdio has no HTTP endpoint; the wire name says so instead of faking one.
   'acp',
   'ollama_chat',
   'ollama_generate',
@@ -118,7 +92,7 @@ export interface RequestDiagnosticRecord {
   endpoint: KnownWireEndpoint
   requestBytes: number | null
   firstByteMs: number | null
-  ttftMs: null // Plain byte chunking cannot prove token semantics; strictly null
+  ttftMs: null // Byte chunking cannot prove token semantics, so unknown stays null, never zero.
   durationMs: number
   statusCode: number | null
   statusClass: HttpStatusClass
@@ -146,7 +120,7 @@ export type FetchLike = typeof fetch
 export type FetchInput = Parameters<FetchLike>[0]
 export type FetchInit = Parameters<FetchLike>[1]
 
-// Ephemeral per-process key for HMAC fingerprints (never stored, uncorrelatable across runs)
+// Ephemeral per-process HMAC key: never stored, uncorrelatable across runs.
 const EPHEMERAL_HMAC_KEY = randomBytes(32)
 
 export function computeHmacPrefix(data: string): string {
@@ -602,9 +576,6 @@ class StreamingUsageParser {
   }
 }
 
-/**
- * Creates a diagnostic wrapper around fetch for model requests.
- */
 export function createDiagnosticFetch(
   baseFetch: FetchLike,
   options?: DiagnosticFetchOptions,

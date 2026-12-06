@@ -1,4 +1,3 @@
-/** Side-effect-free contracts for the AWS Quick line. */
 export const AWS_QUICK_PROVIDER_ID = 'aws-quick'
 export const AWS_QUICK_ROUTE_PREFIX = '/aws-quick/api'
 export const AWS_QUICK_MODES = ['fast', 'balanced', 'smart'] as const

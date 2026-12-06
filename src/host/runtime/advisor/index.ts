@@ -20,7 +20,6 @@ import { advisorSourceSystem, projectAdvisorTranscript } from './transcript.ts'
 import { requestAdvisor, type AdvisorLlm } from './request.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 
-/** Human-facing one-liner for one result, shared by the tool renderer and the log. */
 function describeResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\nAdvisor: ${result.advisor.provider}/${result.advisor.model}`
   if (result.status === 'disabled' || result.status === 'unconfigured' || result.status === 'unavailable'
@@ -30,8 +29,8 @@ function describeResult(result: AdvisorResult): string {
   const usage = result.usage === undefined
     ? ''
     : `\nUsage: ${result.usage.inputTokens ?? 0} input, ${result.usage.outputTokens ?? 0} output tokens.`
-  // A declined or truncated consultation spent tokens too: showing them is the only way to
-  // see that the output limit, and not the model's judgment, ended the answer.
+  // A declined or truncated consultation still spent tokens; show them so an output
+  // limit, not the model's judgment, is visible.
   if (result.status === 'declined') return `Advisor declined to advise on this request.${result.detail === undefined ? '' : `\n${result.detail}`}${route}${usage}`
   const silent = result.advice.trim() === ''
   const truncated = result.status === 'truncated' && !silent ? '\n[Advisor output was truncated at its token limit.]' : ''
@@ -56,13 +55,11 @@ interface AdvisorAgent {
   }
 }
 
-/** The assembly fields that can identify the session receiving one tool list. */
 interface AdvisorAssemblyContext {
   scope?: unknown
   session?: unknown
 }
 
-/** One session identity plus the header needed for its delegation lineage. */
 function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessionHeader } {
   if (typeof input !== 'object' || input === null) return { id: '' }
   const record = input as Record<string, unknown>
@@ -75,9 +72,8 @@ function advisorIdentityOf(input: unknown): { id: string; header?: AdvisorSessio
 }
 
 /**
- * Cache the effective switch per session for synchronous catalog lookups.
- * Assembly refreshes it before a model step; the state route refreshes it as
- * soon as the user changes the switch.
+ * Cache the effective switch per session for synchronous catalog lookups; assembly
+ * refreshes it before a model step and the state route refreshes it on change.
  */
 export function createAdvisorVisibility(store: AdvisorSelectionStore) {
   const enabled = new Map<string, boolean>()
@@ -103,7 +99,6 @@ export function createAdvisorVisibility(store: AdvisorSelectionStore) {
   }
 }
 
-/** Context assumed for an advisor model whose real window could not be resolved. */
 const UNKNOWN_CONTEXT_WINDOW = 32_000
 
 export interface AdvisorHostConfig {
@@ -119,17 +114,13 @@ export interface AdvisorHostConfig {
   progressUpdatesLanguage?: unknown
 }
 
-/** The one method of the Host Session registry this module reads. */
 interface AdvisorSessionRegistry {
   get?(id: string): { readonly header?: AdvisorSessionHeader } | undefined
 }
 
 /**
- * The Session registry answers one hop of the delegation lineage. A registry
- * that is absent or refuses the id is a missing ancestor, never a failed consult.
- * @param ctx - host context the Advisor was installed on.
- * @param sessionId - session whose parent link is wanted.
- * @returns that session's header, when the registry knows it.
+ * Resolve one hop of delegation lineage. An absent registry or an id it refuses is
+ * a missing ancestor, never a failed consult.
  */
 function sessionHeaderOf(ctx: Context, sessionId: string): AdvisorSessionHeader | undefined {
   try {
@@ -154,7 +145,6 @@ function routeOf(config: AdvisorHostConfig): AdvisorRoute | null {
   return { provider, model, ...(reasoningEffort === '' || reasoningEffort === 'auto' ? {} : { reasoningEffort }) }
 }
 
-/** 顾问回复跟随进展更新的语言档位；配置写错时按 auto 处理。 */
 function progressLanguageOf(config: AdvisorHostConfig): ProgressUpdateLanguage {
   const language = value(config.progressUpdatesLanguage, 'auto')
   return typeof language === 'string' && (PROGRESS_UPDATE_LANGUAGES as readonly string[]).includes(language)
@@ -162,7 +152,6 @@ function progressLanguageOf(config: AdvisorHostConfig): ProgressUpdateLanguage {
     : 'auto'
 }
 
-/** Which model the conversation itself runs on, used only for the weaker-advisor warning. */
 function mainRouteOf(agent: AdvisorAgent | undefined): AdvisorRoute | null {
   const config = agent?.session?.requestHeader?.()?.config
   const provider = typeof config?.provider === 'string' ? config.provider : ''
@@ -198,27 +187,21 @@ export class AdvisorService {
       }
     }
     const info = await this.llm.resolveModelInfo?.(state.selection.provider, state.selection.model, signal).catch(() => undefined)
-    // The provider reports its own output cap, and that is the only ceiling a model whose
-    // reasoning shares max_tokens can be trusted with: a configured answer budget smaller than
-    // the room its thinking needs buys a silent empty answer (the claude-api case: 4096 token
-    // ceiling, all of it spent reasoning). The projection below still reserves only the answer
-    // budget, so a wide ceiling never squeezes the transcript out of the window.
+    // The provider reports its own output ceiling, the only trustworthy cap when
+    // reasoning shares max_tokens: an answer budget smaller than thinking needs buys a
+    // silent empty answer. The projection still reserves only the answer budget.
     const answerBudget = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
     const maxTokens = info?.maxTokens ?? state.limits.maxTokens
-    // An unknown window is treated as the smaller one: a request sized for the configured
-    // budget reaches an advisor model whose real window is narrower than that, and the
-    // consultation is lost to an upstream context error before it says anything.
+    // An unknown window is treated as the smaller one: an oversized request is lost to
+    // an upstream context error before the consultation can say anything.
     const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
     const messages = agent.session.deriveMessages()
     const sourceSystem = advisorSourceSystem(messages)
     const language = this.languageOf()
     const directive = advisorLanguageDirective(language)
     const focus = `Review focus: ${args.focus ?? 'other'}\nQuestion: ${args.question}`
-    // Reserve the evidence before the transcript takes its share of the window.
-    // The envelope and a minimal transcript keep a large issue from crowding out
-    // every prior step, while the cap still prevents a huge argument from
-    // consuming the whole context. `answerBudget` is the same output reserve used
-    // by the projection; the provider's wider ceiling is not an allocation.
+    // Reserve the evidence before the transcript takes its share; the cap prevents a
+    // huge argument from consuming the window without crowding out prior steps.
     const fixedSystemTokens = estimateAdvisorTokens(
       [ADVISOR_SYSTEM_PROMPT, directive, focus, ADVISOR_EVIDENCE_PREAMBLE, '<<<ADVISOR_EVIDENCE', 'ADVISOR_EVIDENCE>>>'].join('\n'),
     ) + 512
@@ -238,7 +221,7 @@ export class AdvisorService {
       maxTokens, timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
       sessionId: sessionId as GenerateOptions['sessionId'], signal, language,
     })
-    // Only an answered consultation spends budget; a failed or cancelled attempt is free.
+    // Only an answered consultation spends budget; failed or cancelled attempts are free.
     if (result.status === 'ok' || result.status === 'truncated' || result.status === 'declined') {
       const usage = await this.selections.addUsage(sessionId, {
         inputTokens: result.usage?.inputTokens ?? 0,
@@ -287,10 +270,8 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
   const disposeAssembly = ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const assembled = await next()
     if (await visibility.observe(context)) return assembled
-    // Some assemblies legitimately carry no tool list (compaction, titles, and
-    // child turns that never consult an advisor). Stripping from an absent list
-    // used to throw and fail the whole turn, and it only ran while the advisor
-    // was OFF, because the visibility branch above returns early when it is on.
+    // Some assemblies carry no tool list (compaction, titles, child turns that never
+    // consult). Stripping an absent list must stay a no-op, not fail the turn.
     const tools = (assembled as unknown as { readonly tools?: readonly { readonly name: string }[] }).tools
     if (!Array.isArray(tools)) return assembled
     return { ...assembled, tools: tools.filter((entry) => entry.name !== CONSULT_ADVISOR_TOOL_NAME) }
@@ -338,8 +319,8 @@ export function createAdvisorStateHandler(
         if (body.enabled === null) patch.enabled = null
         else if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
         if (selection !== undefined) patch.selection = selection
-        // The same endpoint also moves the user-level default, so the composer pane
-        // can offer "use for new conversations" without a second route.
+        // The same endpoint moves the user-level default, so the composer can offer "use
+        // for new conversations" without a second route.
         if (body.default === true) {
           const state = await store.update(body.sessionId, patch)
           await store.setDefault(state.selection, state.enabled)

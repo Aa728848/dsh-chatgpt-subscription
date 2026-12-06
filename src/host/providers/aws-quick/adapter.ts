@@ -53,26 +53,9 @@ export interface QuickRequestParts{text:string;systemContext:string;policy:strin
 /** The message that will actually be sent, after any budget trimming. */
 export interface QuickRequestPlan{text:string;customPrompt:string|undefined;truncated:boolean}
 /**
- * Fit one outgoing Quick message inside Quick's per-message size limit.
- *
- * Quick refuses a chat message above 64 KB with a deterministic, non-retryable
- * error. A DSH preset can put a very large block in its system prompt (the
- * `Writing code for run_code` section alone measured ~74 KB in issue #126), and
- * the adapter used to paste that whole block into `custom_prompt`, so a one-line
- * user message was rejected before it ever left the plugin. This budgets the
- * message by its UTF-8 byte length and degrades in a fixed priority order:
- *
- * 1. Keep the latest user input and the tool/client policy (the approval rules)
- *    intact whenever they fit on their own; only the transcript tail is trimmed
- *    if the conversation itself is too large.
- * 2. Trim the system context (where a big preset prompt lives) to the remaining
- *    room, ending it with a truncation marker.
- * 3. If even the essentials cannot fit, throw a non-retryable {@link LlmError}
- *    telling the user to switch preset or shorten the input, instead of sending
- *    a request Quick will reject.
- *
- * @param parts - Latest user text, the system/developer context, and the fixed policy.
- * @param cap - Byte budget; defaults to Quick's limit minus the envelope reserve.
+ * Fit one Quick message inside its 64 KB limit. Keep the latest user input and policy
+ * intact, trim system context then the transcript tail, and if essentials still do not
+ * fit, throw a non-retryable error instead of sending a request Quick will reject.
  */
 export function budgetQuickRequest(parts:QuickRequestParts,cap:number=QUICK_MAX_REQUEST_BYTES-QUICK_REQUEST_RESERVE_BYTES):QuickRequestPlan{
  const custom=(systemContext:string):string|undefined=>[systemContext,parts.policy].filter(Boolean).join('\n\n')||undefined
@@ -144,10 +127,9 @@ export class AwsQuickAdapter extends LlmAdapter{
     const connection=await open({outpost:this.options.outpost,threadId,outpostId:catalog?.outpostId,preApprovedTools:tools.map((tool)=>'dsh_quick__'+tool.name),signal,activity})
     connection.setApprovalResolver?.(this.approvalResolver(catalog))
     turn={connection,catalog,pending:new Map(),state:{threadId,covered:0,fingerprint:'',model:modelState.id,...(effort?{effort}:{}),...(catalog?{toolFingerprint:catalog.fingerprint}:{})}}
-    // Budget the whole message against Quick's per-message size limit before
-    // sending: a large preset system prompt pasted into `custom_prompt` used to
-    // push a short user message over 64 KB and Quick rejected it outright (issue
-    // #126). The latest input and the tool/client policy are kept ahead of the
+    // Budget the message against Quick's 64 KB limit before sending: a large preset
+    // system prompt would otherwise push a short user message over the limit and be
+    // rejected. Keep the latest input and tool/client policy ahead of the
     // trimmable system context.
     const policy=[QUICK_DSH_CLIENT_POLICY,tools.length>0?QUICK_DSH_TOOL_POLICY:''].filter(Boolean).join('\n\n')
     const plan=budgetQuickRequest({text,systemContext:systemContext(options.messages),policy})

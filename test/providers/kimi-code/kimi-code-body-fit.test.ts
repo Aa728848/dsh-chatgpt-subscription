@@ -1,22 +1,9 @@
 /**
- * Why the kimi-code route measures the bytes it SENDS and recovers by dropping
- * only as many images as fit.
- *
- * Three defects share one root cause — the request body was judged before anyone
- * knew what it would weigh:
- *
- * 1. The budget measured `attachment.bytes`, the STORED image, while
- *    `resolveRequestImages` scales anything over 1024px on the long edge down to
- *    a ~256 KiB request version first. A 5 MB screenshot was therefore counted as
- *    ~6.7 MB of base64, judged 5 MB over budget, and dropped — even though the
- *    version about to go on the wire was 350 KiB and four of them fit. Kimi's own
- *    client compresses before delivery "to avoid the supplier erroring on an
- *    oversized image"; measuring after that transform is the same rule.
- * 2. Images inside tool results were never counted at all, though
- *    `toolResultBlocks` sends them. A session built on `read_image` understated
- *    its own image payload by whatever the tool results carried.
- * 3. The body guard only refused. One more dropped image would have fit, so a
- *    request the upstream would have accepted died in the client.
+ * Why the kimi-code route measures the bytes it SENDS and recovers by dropping only as many images as
+ * fit. Three defects share one root cause — the request body was judged before anyone knew what it
+ * would weigh: Images inside tool results were never counted at all, though `toolResultBlocks` sends
+ * them. A session built on `read_image` understated its own image payload by whatever the tool results
+ * carried.
  */
 import { describe, expect, it } from 'vitest'
 import type { ContentBlock, GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
@@ -207,10 +194,9 @@ describe('composing an oversized-body diagnostic', () => {
   })
 
   it('raises the code the host recovers from, not a plain provider error', () => {
-    // Naming the remedy in prose is only half the fix. DSH forces a compaction
-    // and retries the same step for CONTEXT_WINDOW_EXCEEDED alone, so a guard
-    // that threw PROVIDER_ERROR told the user to compact and then ended the turn
-    // with the conversation still intact.
+    // Naming the remedy in prose is not enough. DSH forces a compaction and retries the same
+    // step for CONTEXT_WINDOW_EXCEEDED alone, so a guard that threw PROVIDER_ERROR told the user
+    // to compact and then ended the turn with the conversation intact.
     const code = (body: Record<string, unknown>): string | undefined => {
       try {
         assertRequestBodyFits(body)
@@ -233,17 +219,9 @@ describe('composing an oversized-body diagnostic', () => {
 })
 
 /**
- * #51: the guard and the counter must be the same question.
- *
- * collectRequestImagePayloads recursed into a tool-result and
- * requestHasSendableImage did not, so for a session whose images all arrive
- * through tool results — what read_image and every screenshot tool produce —
- * the counter saw the images while the guard answered "nothing left to give
- * back". The body-fit loop short-circuited on that answer and threw with every
- * image still attached, while telling the user older images had been omitted.
- *
- * The nesting itself is pinned elsewhere: normalizeMessages is what puts a
- * tool message's images inside tool-result.content (test/llm-compat.test.ts).
+ * The sendable-image guard and payload counter must traverse tool results identically. A session
+ * whose images arrive through `read_image` or screenshot tools is sendable exactly while the
+ * counter still sees those images.
  */
 describe('the sendable-image guard agrees with the image counter', () => {
   /** 1,044,470 bytes of PNG: about 1,392,628 base64 characters on the wire. */
@@ -277,12 +255,12 @@ describe('the sendable-image guard agrees with the image counter', () => {
   }
 
   it('sees a tool-result image while the counter can still see it', () => {
-    // The state #51 got wrong: the image has not been dropped yet.
+    // The image has not been dropped yet, so both helpers must still see it.
     const opts = options({ messages: [toolResultImageMessage(SHOT)] })
     const images = inline(SHOT.attachmentId)
 
     expect(requestImagePayloadLengths(opts, images)).toHaveLength(1)
-    // THE INVARIANT — before the fix the right side was false with a length of 1.
+    // The invariant: the two helpers agree, and a request with one sendable image is sendable.
     expect(requestHasSendableImage(opts, images)).toBe(requestImagePayloadLengths(opts, images).length > 0)
     expect(requestHasSendableImage(opts, images)).toBe(true)
   })
@@ -313,7 +291,7 @@ describe('the sendable-image guard agrees with the image counter', () => {
   })
 
   it('still sees a top-level image', () => {
-    // Guards the fix against being pushed the other way.
+    // Guards the guard against being pushed the other way.
     const opts = options({ messages: [imageMessage(SHOT)] })
     const images = inline(SHOT.attachmentId)
 

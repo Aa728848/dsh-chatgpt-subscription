@@ -5,11 +5,8 @@ export type QuotaLevel = 'normal' | 'warning' | 'danger'
 export interface QuotaBarItem {
   key: string
   label: string
-  /** Remaining share in [0, 100]. */
   remainingPercent: number
-  /** Human-readable reset countdown or clock text, when known. */
   resetText?: string
-  /** Optional secondary detail (e.g. absolute remaining credits). */
   detailText?: string
   level: QuotaLevel
 }
@@ -25,7 +22,6 @@ export interface SessionQuotaSnapshot {
   providerId: string
   providerName: string
   planBadge?: string
-  /** Compact summary shown when the session panel section is folded. */
   summaryText: string
   summaryLevel: QuotaLevel
   summaryPercent?: number | null
@@ -41,10 +37,6 @@ export function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value))
 }
 
-/**
- * Format a future reset timestamp (Unix ms, Unix seconds, or ISO string) as a
- * compact countdown matching the session panel's narrow column.
- */
 export function formatResetCountdown(
   resetAt: number | string | null | undefined,
   dict: SessionQuotaDict,
@@ -84,7 +76,6 @@ export function formatResetCountdown(
     .replace('{hours}', String(hours))
 }
 
-/** Localize a window length in minutes to a concise limit label. */
 export function formatWindowDurationLabel(
   minutes: number | null | undefined,
   fallback: string,

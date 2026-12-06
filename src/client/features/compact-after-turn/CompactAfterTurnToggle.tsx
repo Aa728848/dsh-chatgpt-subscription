@@ -1,12 +1,4 @@
-/**
- * The "compact after this turn" row of the composer's model menu.
- *
- * The switch is a one-shot owned by the Host (see
- * `src/host/compact-after-turn/`): turning it on arms the session, the Host
- * compacts once when the turn ends and then turns it off by itself. The row only
- * mirrors that state — it polls while the menu is open, because the switch flips
- * back without the user touching it — and is locked while the compaction runs.
- */
+/** Composer model-menu row for the Host-owned one-shot: it polls while open because the Host turns the switch off itself at turn end. The row only mirrors that state and is locked while compaction runs. */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -23,7 +15,6 @@ type Translate = (key: CompactAfterTurnLocaleKey, params?: Record<string, string
 
 export interface CompactAfterTurnToggleProps {
   sessionId: string
-  /** The menu refuses changes (for example while a model selection saves). */
   locked: boolean
   reportFailure: (message: string) => void
   t: Translate
@@ -81,8 +72,7 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
       const next = await apiRef.current.read(sessionId, request.signal)
       if (!request.signal.aborted) setState(next)
     } catch {
-      // A Host without the route (or a transient failure) leaves the row hidden
-      // or at its last known state; the next poll tries again.
+      // A Host without the route, or a transient failure, leaves the row hidden or at its last state for the next poll.
     } finally {
       if (activeRead.current === request) activeRead.current = null
     }
@@ -158,15 +148,9 @@ export function CompactAfterTurnToggle({ sessionId, locked, reportFailure, t, ap
   </div>
 }
 
-/** Hover delay of the explanation bubble, the one the host's menu rows use. */
 export const INFO_TIP_DELAY_MS = 300
 
-/**
- * The ⓘ button beside the row's name and its explanation bubble, drawn the way
- * the host's Tooltip draws one above an anchor: hover (after a short delay) or
- * keyboard focus shows it, leaving or blurring hides it. The bubble goes under
- * document.body so the menu card's clipping cannot cut it off.
- */
+/** The ⓘ explanation bubble follows the host Tooltip: hover delay or keyboard focus, positioned under document.body so menu clipping cannot cut it. */
 function InfoTip({ label, text }: { label: string; text: string }): React.JSX.Element {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
   const timer = useRef<number | undefined>(undefined)

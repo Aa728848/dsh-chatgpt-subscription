@@ -249,13 +249,12 @@ describe('WorkBuddy pool adoption and identity', () => {
   })
 
   it('still honors a pin and a hide stored under the pre-fix name-derived key', async () => {
-    // An account that only had a nickname was addressable as region:<name>
-    // before the fix. Settings written then still name it that way, and the
-    // heal must not turn a pinned or hidden account back into an automatic one.
+    // A nickname-only account was addressable as region:<name>; stored settings still name that
+    // key, and the heal must not turn a pinned or hidden account back into an automatic one.
     const uuid = 'd5721ab0-4d3a-42b4-ade1-f80f7381e2ca'
     const token = jwtToken({ sub: uuid, nickname: '快跑' })
-    // The file states only the display name; the uid is in the token. That is
-    // exactly the account the old code addressed as `cn:快跑`.
+    // The file states only the display name; the uid is in the token, which is what lets the heal
+    // re-key the account without a new sign-in.
     const dir = await makeAuthDir({
       'workbuddy-desktop.info': {
         account: { nickname: '快跑' },
@@ -264,12 +263,12 @@ describe('WorkBuddy pool adoption and identity', () => {
     })
     const store = createWorkBuddyStore(dir)
 
-    // Hidden: the old key must still take it out of rotation.
+
     const hidden = makePool(store, { selection: () => ({ selectedAccountId: null, hiddenAccountIds: ['cn:快跑'] }) })
     await hidden.pool.syncDesktopAccounts()
     await expect(hidden.pool.getEffectiveAccount()).rejects.toThrow(LlmError)
 
-    // Pinned: the old key must still select it ahead of the strategy. The other
+    // The other
     // account is added first so it is the primary one — ignoring the legacy pin
     // would therefore route there, making the assertion discriminating.
     const pinned = makePool(store, { selection: () => ({ selectedAccountId: 'cn:快跑', hiddenAccountIds: [] }) })
@@ -774,7 +773,7 @@ describe('WorkBuddy pool document compatibility', () => {
   it('loads a document written before the pool-wide state existed', async () => {
     const dir = await makeAuthDir({})
     const store = createWorkBuddyStore(dir)
-    // The exact shape the previous version persisted under DPAPI / Keychain:
+    // The exact shape the previous version persisted under DPAPI / Keychain.
     // no `pool` key at all.
     const legacy = {
       version: 1,
@@ -905,7 +904,7 @@ describe('WorkBuddy adapter over an account pool', () => {
       sent.push(String(init.headers.authorization))
       return sent.length === 1 ? new Response('unauthorized', { status: 401 }) : new Response(SSE_BODY, { status: 200 })
     }) as unknown as typeof fetch
-    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { /* drain */ }
+    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
     expect(sent).toEqual(['Bearer at-1', 'Bearer at-2'])
     const accounts = await pool.listAccounts()
     expect(accounts.find((entry) => entry.id === 'cn:u1')?.authStatus).toBe('expired')
@@ -931,7 +930,7 @@ describe('WorkBuddy adapter over an account pool', () => {
     }) as unknown as typeof fetch
     let failure: unknown
     try {
-      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { /* drain */ }
+      for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
     } catch (error) { failure = error }
     expect(chatCalls).toBe(2)
     expect(failure).toMatchObject({ code: 'PROVIDER_ERROR' })
@@ -949,7 +948,7 @@ describe('WorkBuddy adapter over an account pool', () => {
       }
       return new Response(SSE_BODY, { status: 200 })
     }) as unknown as typeof fetch
-    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { /* drain */ }
+    for await (const _chunk of makeAdapter(store, fetchFn, pool).stream(options())) { }
     const onDisk = JSON.parse(await fs.readFile(path.join(dir, 'workbuddy-desktop.info'), 'utf8'))
     expect(onDisk.auth.accessToken).toBe('rotated-at')
     expect(onDisk.auth.refreshToken).toBe('rotated-rt')

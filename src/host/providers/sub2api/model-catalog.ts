@@ -35,12 +35,9 @@ function imageFlag(raw: Record<string, unknown>): boolean {
   return inputs.some(item => typeof item === 'string' && (item === 'image' || item.startsWith('image/')))
 }
 
-/**
- * Parse every listing shape Sub2API deployments use for `/v1/models`:
- * OpenAI (`data[].id`), Anthropic (`data[].id` + `display_name`) and Gemini
- * (`models[].name = "models/..."`). Capabilities are read only when the gateway
- * actually sends them; nothing is guessed from a model name.
- */
+/** Parse every listing shape Sub2API deployments use for `/v1/models`: OpenAI (`data[].id`), Anthropic
+ * (`data[].id` + `display_name`) and Gemini (`models[].name = "models/..."`). Capabilities are read
+ * only when the gateway actually sends them; nothing is guessed from a model name. */
 export function parseSub2ApiModelListing(payload: unknown): Sub2ApiModelEntry[] {
   if (!isRecord(payload)) return []
   const rawEntries = Array.isArray(payload.data) ? payload.data

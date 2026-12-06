@@ -280,14 +280,6 @@ describe('Ollama catalog', () => {
   })
 })
 
-/**
- * The four ways a sync can come back with nothing.
- *
- * Issue #36 was reported as one undifferentiated failure, and the reason a user
- * could not act on it is that these were not told apart: a wrong key, an
- * upstream refusal, a network that never connected and a proxy that answered
- * with an HTML page all produced the same empty list and the same sentence.
- */
 describe('Ollama catalog failures', () => {
   it('names a refused key as an auth failure, with its status', async () => {
     for (const status of [401, 403]) {
@@ -302,8 +294,7 @@ describe('Ollama catalog failures', () => {
   })
 
   it('reports a request that never reached the service as unreachable', async () => {
-    // DNS, TLS, a refused proxy connection, or the catalog timeout itself. These
-    // reject rather than answer, and used to escape the route as a throw.
+    // DNS, TLS, a refused proxy connection, or the catalog timeout itself.
     const fetchFn = vi.fn(async () => {
       throw new TypeError('fetch failed')
     }) as unknown as typeof fetch
@@ -311,8 +302,8 @@ describe('Ollama catalog failures', () => {
   })
 
   it('reports a 200 that is not a /api/tags document as malformed, not as empty', async () => {
-    // The shape a captive portal or a rewriting proxy produces. Reading it with
-    // response.json() is what threw 'Unexpected end of JSON input' in #36.
+    // A captive portal or rewriting proxy can return HTML with 200; parsing it as JSON
+    // must be reported as malformed rather than as an empty catalogue.
     const html = vi.fn(async () => new Response('<html>Sign in</html>', {
       status: 200,
       headers: { 'content-type': 'text/html' },

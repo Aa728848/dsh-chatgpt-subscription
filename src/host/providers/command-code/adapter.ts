@@ -63,19 +63,10 @@ import { wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-w
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import { requireCapability } from '../../common/capabilities.ts'
 
-/**
- * Transient-failure retry policy for the `command-code` route.
- *
- * Command Code fronts several upstream model providers, so a call can fail with
- * an upstream 502/503/504 (typically `{"error":{"type":"server_error"}}`)
- * while the account and the API key stay perfectly usable. Those failures are
- * classified as `SERVER` and given bounded exponential backoff, mirroring the
- * `codex-chatgpt` route; without an explicit policy the DSH normal defaults
- * would apply anyway, and stating it here pins their exact values so the route
- * never retries less than the rest of the plugin. Codes deliberately outside
- * the set: `INVALID_CREDENTIAL` (a rejected key fails identically on every
- * attempt) and `ABORTED` (the caller already cancelled).
- */
+/** Transient-failure retry policy for the `command-code` route. Command Code fronts several
+ * upstream model providers, so a call can fail with an upstream 502/503/504 (typically
+ * `{"error":{"type":"server_error"}}`) while the account and the API key stay perfectly
+ * usable. */
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
   maxRetries: 3,
@@ -104,10 +95,9 @@ export interface CommandCodeAdapterOptions {
 }
 
 /**
- * Resolves whether Zero Data Retention (ZDR) routing is active for Command Code.
- * An explicit boolean on adapter options wins; then a set DSH_COMMAND_CODE_ZDR,
- * then a set CMD_ZDR (`1` = on, anything else = off); otherwise the settings-card
- * switch, which is on by default.
+ * Resolves whether Zero Data Retention (ZDR) routing is active for Command Code. An explicit
+ * boolean on adapter options wins; then a set DSH_COMMAND_CODE_ZDR, then a set CMD_ZDR (`1` =
+ * on, anything else = off); otherwise the settings-card switch, which is on by default.
  */
 export function resolveZeroDataRetention(optionsZdr?: boolean, settingZdr?: boolean): boolean {
   if (optionsZdr !== undefined) return optionsZdr
@@ -122,10 +112,9 @@ export function isZeroDataRetentionLocked(optionsZdr?: boolean): boolean {
 }
 
 /**
- * Classifies model-specific access or plan entitlement denials.
- * These are failures of permissions/entitlement for this model/account,
- * not invalid API credentials, so the account must not be marked invalid
- * and whole-account rotation must not occur.
+ * Classifies model-specific access or plan entitlement denials. These are failures of
+ * permissions/entitlement for this model/account, not invalid API credentials, so the account
+ * must not be marked invalid and whole-account rotation must not occur.
  */
 export function isCommandCodeModelAccessDenied(status: number, detail: string): boolean {
   if (status === 403 || status === 404 || status === 400) {
@@ -205,19 +194,6 @@ export interface CommandCodeFailureClassification {
 
 /**
  * The verdict one failed response becomes on this route.
- *
- * An in-band `error` event is a status the provider chose not to send as a
- * status, so the chain that answers a non-2xx body has to answer it too rather
- * than a second, looser one: every rule this route already owns - a model the
- * plan does not include, a rejected key, a spent quota - keeps owning the
- * answer, and the codes below are the ONLY place the HTTP path reads them from.
- *
- * `retryable` is membership of this route's own policy rather than a second
- * judgement, because a code is worth repeating exactly when RETRY_POLICY repeats
- * it; a verdict the policy would not act on must not be filed as transient.
- *
- * @param status - the response status, or the status an in-band type stands for.
- * @param detail - the response body, or the serialized in-band error envelope.
  */
 export function classifyCommandCodeFailure(
   status: number,
@@ -250,17 +226,12 @@ export function classifyCommandCodeFailure(
 const POOL_COOLDOWN_MS = 15 * 60_000
 
 export class CommandCodeAdapter extends LlmAdapter {
-  /**
-   * Rotation pool, or null for the single stored key.
-   *
-   * The pool is only ever installed by the plugin entry, which owns its storage.
-   * An adapter built without one must keep reading the one credential file and
-   * must not create pool state on its own: that state outlives the process and
-   * would leak cooldowns between unrelated runs.
-   */
+  /** Rotation pool, or null for the single stored key. The pool is only ever installed by the
+   * plugin entry, which owns its storage. An adapter built without one must keep reading the one
+   * credential file and must not create pool state on its own: that state outlives the process
+   * and would leak cooldowns between unrelated runs. */
   private readonly accountPool: CommandCodeAccountPool | null
 
-  /** Follows the session's main-turn effort onto auxiliary (compaction/timeline/review) requests. */
   private readonly effortMemory = new SessionEffortMemory()
 
   constructor(
@@ -614,15 +585,11 @@ export class CommandCodeAdapter extends LlmAdapter {
     const decoder = new TextDecoder()
     const state = createStreamState(wire)
     let buffer = ''
-    /**
-     * Set the moment ANY chunk reaches the caller, and never cleared.
-     *
-     * Deliberately broader than `a text delta or a tool call`: a retry would repeat
-     * a block-start the caller has already seen just as surely, and could re-issue
-     * a tool call the agent has already run, so the conservative reading is the
-     * one that cannot be wrong. It is what keeps the in-band reclassification
-     * below pre-output only, and before that point a fresh request is still free.
-     */
+    /** Set the moment ANY chunk reaches the caller, and never cleared. Deliberately broader than `a
+     * text delta or a tool call`: a retry would repeat a block-start the caller has already seen
+     * just as surely, and could re-issue a tool call the agent has already run, so the
+     * conservative reading is the one that cannot be wrong. It is what keeps the in-band
+     * reclassification below pre-output only, and before that point a fresh request is still free. */
     let outputStarted = false
 
     try {
@@ -667,12 +634,11 @@ export class CommandCodeAdapter extends LlmAdapter {
           yield chunk
         }
       } catch (error) {
-        // A verdict the mapper already typed (a truncated stream, an in-band error
-        // event) is passed through - except an in-band error event that arrived
-        // before anything reached the caller, which is classified through this
-        // line's OWN failure classifier so every rule the HTTP path owns still owns
-        // it. After the first chunk the mapper's verdict stands: a retry would
-        // repeat output the user has already seen.
+        // A verdict the mapper already typed (a truncated stream, an in-band error event) is
+        // passed through - except an in-band error event that arrived before anything reached the
+        // caller, which is classified through this line's OWN failure classifier so every rule the
+        // HTTP path owns still owns it. After the first chunk the mapper's verdict stands: a retry
+        // would repeat output the user has already seen.
         const inBand = state.streamError
         // `error.code === PROVIDER_ERROR` is part of the condition and not an extra:
         // it says the mapper had nothing MORE SPECIFIC to say. A context overflow is
@@ -684,13 +650,10 @@ export class CommandCodeAdapter extends LlmAdapter {
           && inBand !== undefined
           && error.code === 'PROVIDER_ERROR') {
           const reclassified = reclassifyInBandStreamError(error, inBand)
-          // The account that served this stream is the one whose window a rate
-          // limit spent, and the harness is about to repeat this request, so that
-          // account leaves rotation by the same call and with the same fallback its
-          // own 429 above uses: repeating against it would fail identically. The
-          // rotation itself cannot happen here because the body is already open,
-          // and an overload leaves the pool untouched because the HTTP path
-          // owns no rule that spreads one across it.
+          // The account that served this stream is the one whose window a rate limit spent, and the
+          // harness is about to repeat this request, so that account leaves rotation by the same
+          // call and with the same fallback its own 429 above uses: repeating against it would fail
+          // identically.
           if (reclassified.code === 'RATE_LIMIT' && pool !== null && accountId !== undefined) {
             const after = retryAfterMs(response.headers)
             await pool.markCooldown(
@@ -709,12 +672,10 @@ export class CommandCodeAdapter extends LlmAdapter {
   }
 }
 
-/**
- * A body severed mid-stream arrives as undici's bare `TypeError: terminated`,
- * which the harness otherwise normalizes to non-retryable UNKNOWN. Preserve
- * existing LlmError verdicts and caller cancellation; classify every other
- * body-read failure as TRANSPORT and retain its cause chain in the message.
- */
+/** A body severed mid-stream arrives as undici's bare `TypeError: terminated`, which the
+ * harness otherwise normalizes to non-retryable UNKNOWN. Preserve existing LlmError verdicts
+ * and caller cancellation; classify every other body-read failure as TRANSPORT and retain its
+ * cause chain in the message. */
 function streamFailure(error: unknown, signal: AbortSignal): LlmError {
   if (error instanceof LlmError) return error
   if (signal.aborted) return new LlmError('Command Code stream aborted', 'ABORTED', { cause: error })
@@ -723,22 +684,11 @@ function streamFailure(error: unknown, signal: AbortSignal): LlmError {
   return new LlmError(`Command Code stream failed: ${detail}`, 'TRANSPORT', { cause: error })
 }
 
-/**
- * The error one recorded in-band failure becomes, or the mapper's own verdict.
- *
- * Two rules, because this line speaks three in-band vocabularies and they do
- * not carry the same evidence. The messages wire names a transient failure with
- * a `type` that STANDS FOR A STATUS - an `overloaded_error` is the 529 it would
- * have sent - so its envelope is answered by the status table. The
- * chat-completions and Responses wires have no such type: their evidence is a
- * `code`, a `type` in the looser `server_error` sense, or plain prose, and the
- * status-reading helper is what turns that into the question this line's own
- * classifier answers.
- *
- * The switch is exhaustive on purpose. A fourth vocabulary must be a compile
- * error here rather than a silent fall into the rule above, which is the one
- * shape of this bug that cannot be caught by a test.
- */
+/** The error one recorded in-band failure becomes, or the mapper's own verdict. Two rules,
+ * because this line speaks three in-band vocabularies and they do not carry the same evidence.
+ * The messages wire names a transient failure with a `type` that STANDS FOR A STATUS - an
+ * `overloaded_error` is the 529 it would have sent - so its envelope is answered by the status
+ * table. */
 function reclassifyInBandStreamError(thrown: LlmError, inBand: InBandStreamError): LlmError {
   switch (inBand.vocabulary) {
     case 'anthropic':
@@ -753,7 +703,6 @@ function reclassifyInBandStreamError(thrown: LlmError, inBand: InBandStreamError
       )
   }
 }
-/** Path suffix the chosen route answers on. */
 function endpointPathFor(wire: CommandCodeWire): string {
   if (wire === 'anthropic') return '/messages'
   if (wire === 'responses') return '/responses'

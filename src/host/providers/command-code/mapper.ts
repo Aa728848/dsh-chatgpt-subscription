@@ -1,13 +1,3 @@
-/**
- * Provider-wire mapping for the two Command Code provider endpoints.
- *
- * The API serves Anthropic-format models on `/messages` and everything else on
- * `/chat/completions`; it validates the split and rejects a model sent to the
- * wrong endpoint. Both wires are mapped here so one adapter can serve the whole
- * catalog, and both streams are normalized into DSH's block/delta vocabulary.
- *
- * https://commandcode.ai/blog/command-code-provider-api
- */
 
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -54,9 +44,7 @@ function isAbort(error: unknown, signal?: AbortSignal): boolean {
   return signal?.aborted === true || (error instanceof Error && error.name === 'AbortError')
 }
 
-// ---------------------------------------------------------------------------
 // Durable request images
-// ---------------------------------------------------------------------------
 
 /** Attachment seam this route needs: verified bytes for one durable image. */
 export type AttachmentImageReader = Pick<AttachmentStore, 'readImage'>
@@ -71,15 +59,10 @@ export type ResolvedRequestImages = ReadonlyMap<string, ResolvedRequestImage>
 
 const NO_RESOLVED_IMAGES: ResolvedRequestImages = new Map()
 
-/**
- * Base64 image payload one request may carry.
- *
- * Both Command Code endpoints are proxies: the body is forwarded to whichever
- * upstream serves the model, so the bound has to hold for the strictest of
- * them. 12 MB matches what this plugin already allows its Gemini route and
- * keeps the conversation text, tool schemas, and system prompt inside the same
- * body.
- */
+/** Base64 image payload one request may carry. Both Command Code endpoints are proxies: the
+ * body is forwarded to whichever upstream serves the model, so the bound has to hold for the
+ * strictest of them. 12 MB matches what this plugin already allows its Gemini route and keeps
+ * the conversation text, tool schemas, and system prompt inside the same body. */
 export const MAX_REQUEST_IMAGE_BYTES = 12 * 1024 * 1024
 
 const OMITTED_IMAGE_TEXT =
@@ -300,12 +283,10 @@ function toolResultText(blocks: unknown): string {
     .join('')
 }
 
-/**
- * Anthropic `tool_result` content for one tool result, or `undefined` when the
- * result carries no image. Returning `undefined` is what keeps a plain tool
- * result a byte-identical string on the wire: the image-less path never changes
- * shape, so only results that actually hold pixels take the block-array form.
- */
+/** Anthropic `tool_result` content for one tool result, or `undefined` when the result carries
+ * no image. Returning `undefined` is what keeps a plain tool result a byte-identical string on
+ * the wire: the image-less path never changes shape, so only results that actually hold pixels
+ * take the block-array form. */
 function toolResultBlocks(
   blocks: unknown,
   images: ResolvedRequestImages,
@@ -482,26 +463,17 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
   return { content: textParts.join(''), toolCalls }
 }
 
-/**
- * The output cap one request carries, or undefined when it carries none.
- *
- * Three cases, and they are three different things:
- *
- * - the caller named a cap: it is sent as it was given, because the caller
- *   asked for exactly that;
- * - the official registry declares one: it is sent as the registry states it,
- *   because the registry is the authority on what the model accepts;
- * - the registry declares none: NOTHING is sent. A registry that declares no cap
- *   says the provider decides the cap, and a number invented here would either
- *   truncate the answer or be refused by the provider outright.
- */
+/** The output cap one request carries, or undefined when it carries none. Three cases, and they
+ * are three different things: - the caller named a cap: it is sent as it was given, because
+ * the caller asked for exactly that; - the official registry declares one: it is sent as the
+ * registry states it, because the registry is the authority on what the model accepts; - the
+ * registry declares none: NOTHING is sent. */
 function requestMaxTokens(options: GenerateOptions): number | undefined {
   const explicit = options.maxTokens
   if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) return explicit
   return declaredMaxOutputTokens(options.model)
 }
 
-/** Build one `/chat/completions` body. */
 export function buildOpenAIRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
@@ -638,14 +610,10 @@ function anthropicAssistantContent(message: Message): AnthropicBlock[] {
   return blocks
 }
 
-/**
- * Merge neighbouring same-role turns.
- *
- * DSH history can hold two user messages in a row (an injected context notice
- * followed by the real turn) and a tool result is itself a user-role message;
- * the Messages wire wants one user turn, so consecutive turns of one role are
- * folded together in order.
- */
+/** Merge neighbouring same-role turns. DSH history can hold two user messages in a row (an
+ * injected context notice followed by the real turn) and a tool result is itself a user-role
+ * message; the Messages wire wants one user turn, so consecutive turns of one role are folded
+ * together in order. */
 function mergeAnthropicMessages(entries: Array<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }>): Array<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }> {
   const merged: Array<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }> = []
   for (const entry of entries) {
@@ -661,40 +629,21 @@ function mergeAnthropicMessages(entries: Array<{ role: 'user' | 'assistant'; con
 }
 
 /**
- * Smallest thinking budget the Anthropic wire accepts.
- *
- * Anthropic refuses a budget below 1024 tokens, so a cap that leaves no room
- * for that one simply omits thinking. This is the wire's own minimum.
+ * Smallest thinking budget the Anthropic wire accepts. Anthropic refuses a budget below 1024
+ * tokens, so a cap that leaves no room for that one simply omits thinking. This is the wire's
+ * own minimum.
  */
 export const MIN_THINKING_BUDGET_TOKENS = 1_024
 
-/**
- * Visible answer the thinking budget has to leave under the cap.
- *
- * A budget that eats the whole cap leaves the model no room to answer, so the
- * budget never reaches the last {@link MIN_ANSWER_TOKENS} of it. The room is
- * what keeps a small cap from turning the answer into a single token.
- */
+/** Visible answer the thinking budget has to leave under the cap. A budget that eats the whole
+ * cap leaves the model no room to answer, so the budget never reaches the last {@link
+ * MIN_ANSWER_TOKENS} of it. The room is what keeps a small cap from turning the answer into a
+ * single token. */
 export const MIN_ANSWER_TOKENS = 1_024
 
 /**
- * Reasoning budget a thinking-enabled request may spend, given its output cap.
- *
- * The budget is the one the effort level asks for, trimmed to fit under the
- * cap. Two floors decide the rest:
- *
- * - it must leave {@link MIN_ANSWER_TOKENS} under the cap for the visible
- *   answer, so a budget never eats the whole output and the answer is not
- *   squeezed down to a token;
- * - it must be at least {@link MIN_THINKING_BUDGET_TOKENS}, because the wire
- *   refuses a budget below its own minimum.
- *
- * A cap that cannot satisfy both gets NO thinking at all: a budget that leaves
- * the answer no room is worse than no thinking.
- *
- * A request with no cap has nothing to fit a budget into, so it gets no
- * thinking either: there is no number to compare the level against, and a
- * budget invented from nothing is the same guess this rule exists to remove.
+ * Reasoning budget a thinking-enabled request may spend, given its output cap. The budget is
+ * the one the effort level asks for, trimmed to fit under the cap.
  */
 export function thinkingBudgetFor(effort: string | undefined, maxTokens: number | undefined): number | undefined {
   if (effort === undefined || effort === '') return undefined
@@ -705,32 +654,21 @@ export function thinkingBudgetFor(effort: string | undefined, maxTokens: number 
   return budget >= MIN_THINKING_BUDGET_TOKENS ? budget : undefined
 }
 
-/**
- * Output cap the Anthropic wire sends when nothing else applies.
- *
- * The Anthropic Messages format requires `max_tokens`, so the wire cannot
- * leave the field out the way the OpenAI-compatible wire does; the official
- * CLI's own answer for a request without a declared cap is 64000, and that is
- * the number used here.
- */
+/** Output cap the Anthropic wire sends when nothing else applies. The Anthropic Messages format
+ * requires `max_tokens`, so the wire cannot leave the field out the way the OpenAI-compatible
+ * wire does; the official CLI's own answer for a request without a declared cap is 64000, and
+ * that is the number used here. */
 export const ANTHROPIC_DEFAULT_MAX_TOKENS = 64_000
 
-/**
- * The system prompt as the Anthropic wire wants it.
- *
- * The official CLI sends its system prompt as an ARRAY of text blocks and marks
- * the cacheable one with `cache_control: { type: 'ephemeral' }` (its
- * `toWireSystem`). That marker is what puts the prompt into Anthropic's prompt
- * cache, so the next turn reads the cached prefix instead of paying for the
- * whole system prompt again. A plain string cannot carry the marker, so a
- * string system prompt is cached never - and this route's system prompt is the
- * largest fixed part of every request.
- */
+/** The system prompt as the Anthropic wire wants it. The official CLI sends its system prompt
+ * as an ARRAY of text blocks and marks the cacheable one with `cache_control: { type:
+ * 'ephemeral' }` (its `toWireSystem`). That marker is what puts the prompt into Anthropic's
+ * prompt cache, so the next turn reads the cached prefix instead of paying for the whole
+ * system prompt again. */
 function anthropicSystemBlocks(system: string): AnthropicBlock[] {
   return [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]
 }
 
-/** Build one `/messages` body. */
 export function buildAnthropicRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
@@ -750,11 +688,10 @@ export function buildAnthropicRequest(
   }
 
   const system = leadingSystemText(options)
-  // The Anthropic Messages format REQUIRES `max_tokens`, so this wire always
-  // carries one. The value is the caller's own cap, else the officially
-  // declared cap, else the number the official CLI itself sends for a model that
-  // declares none (`max_tokens: n.maxOutputTokens ?? 64000` in
-  // command-code@1.88.2). Every Claude model declares none, so that last value
+  // The Anthropic Messages format REQUIRES `max_tokens`, so this wire always carries one.
+  // The value is the caller's own cap, else the officially declared cap, else the number the
+  // official CLI itself sends for a model that declares none (`max_tokens: n.maxOutputTokens
+  // ?? 64000` in command-code@1.88.2). Every Claude model declares none, so that last value
   // is what those models are called with.
   const maxTokens = requestMaxTokens(options) ?? ANTHROPIC_DEFAULT_MAX_TOKENS
   // A disabled-thinking level arrives as `none`/`off` and must not become a
@@ -799,15 +736,10 @@ export function buildRequest(
 // OpenAI Responses request
 // ---------------------------------------------------------------------------
 
-/**
- * Build one `/responses` body.
- *
- * The Responses API takes a flat `input` list instead of `messages`, and its
- * reasoning and tool calls are item types rather than message fields. This is a
- * separate builder rather than a reshaping of the Chat Completions one: the two
- * APIs differ in more than field names, and a translated body is a request the
- * route rejects.
- */
+/** Build one `/responses` body. The Responses API takes a flat `input` list instead of
+ * `messages`, and its reasoning and tool calls are item types rather than message fields. This
+ * is a separate builder rather than a reshaping of the Chat Completions one: the two APIs
+ * differ in more than field names, and a translated body is a request the route rejects. */
 function responsesUserContent(
   message: Message,
   images: ResolvedRequestImages,
@@ -933,7 +865,6 @@ export function buildResponsesRequest(
 // Streaming
 // ---------------------------------------------------------------------------
 
-/** One tool call accumulating across `chat/completions` deltas. */
 interface PendingToolCall {
   blockIndex: number
   id: string
@@ -942,34 +873,21 @@ interface PendingToolCall {
   started: boolean
 }
 
-/**
- * One failure a Command Code stream reported INSIDE a 200 response.
- *
- * ALL THREE of this line's wires can answer 200 and then report the failure in
- * the stream, in the envelope a non-2xx body would have carried, and they speak
- * three different vocabularies. The messages wire sends `{ type: `error`, error:
- * { type, message } }`, where `type` stands for a STATUS. The Responses wire sends
- * `response.failed` or `error` whose error may be an object, a nested
- * `response.error`, or a bare string. The chat-completions wire puts the error
- * straight on the chunk - `{"error":{"message","type"}}`, the body this route's own
- * upstream reports, which names `type` where the others would name a code.
- */
+/** One failure a Command Code stream reported INSIDE a 200 response. ALL THREE of this line's
+ * wires can answer 200 and then report the failure in the stream, in the envelope a non-2xx
+ * body would have carried, and they speak three different vocabularies. The messages wire
+ * sends `{ type: `error`, error: { type, message } }`, where `type` stands for a STATUS. */
 export interface InBandStreamError {
-  /**
-   * Which wire named it, and so which rule reads it.
-   *
-   * Recorded rather than inferred from the request that produced it: only the
-   * branch that threw knows, and the rules genuinely differ - a `type` that stands
-   * for a status on the messages wire, a code or plain prose that stands for one
-   * on the other two. The values are the wire values themselves, so an adapter
-   * reading them cannot mistake one vocabulary for another.
-   */
+  /** Which wire named it, and so which rule reads it. Recorded rather than inferred from the
+   * request that produced it: only the branch that threw knows, and the rules genuinely differ -
+   * a `type` that stands for a status on the messages wire, a code or plain prose that stands
+   * for one on the other two. The values are the wire values themselves, so an adapter reading
+   * them cannot mistake one vocabulary for another. */
   vocabulary: 'openai' | 'anthropic' | 'responses'
   /**
-   * The event's wire `error` object, or null when the event carried only text.
-   *
-   * A Responses `error` event may be a bare string, and then nothing structured
-   * is left to read: the message below is the whole signal.
+   * The event's wire `error` object, or null when the event carried only text. A Responses
+   * `error` event may be a bare string, and then nothing structured is left to read: the message
+   * below is the whole signal.
    */
   error: Record<string, unknown> | null
   /** The provider's own diagnostic, as this mapper folded it into its message. */
@@ -982,23 +900,16 @@ export interface CommandCodeStreamState {
   current: { index: number; type: 'text' | 'reasoning'; text: string } | null
   /** wire tool index -> accumulating call (OpenAI route). */
   toolCalls: Map<number, PendingToolCall>
-  /** anthropic content-block index -> our block index. */
   contentIndexes: Map<number, number>
-  /** anthropic content index of the block currently open. */
   openContentIndex: number | null
   hasContent: boolean
   hasToolCall: boolean
   finishReason: string | null
-  /**
-   * The in-band failure this wire reported inside a 200 response, recorded just
-   * before the mapper throws on it. Undefined until such an event arrives, and
-   * never set by any other failure.
-   *
-   * The mapper cannot know whether anything has reached the caller, so the code
-   * it throws is the general one; the adapter can, and reclassifies a transient
-   * one from this while nothing has. It is left in place afterwards so a reader
-   * of the state can still see what the stream ended on.
-   */
+  /** The in-band failure this wire reported inside a 200 response, recorded just before the
+   * mapper throws on it. Undefined until such an event arrives, and never set by any other
+   * failure. The mapper cannot know whether anything has reached the caller, so the code it
+   * throws is the general one; the adapter can, and reclassifies a transient one from this while
+   * nothing has. */
   streamError?: InBandStreamError
   done: boolean
   finished: boolean
@@ -1155,12 +1066,11 @@ function applyOpenAIToolDelta(entry: Record<string, unknown>, state: CommandCode
 
   let call = state.toolCalls.get(wireIndex)
   const incomingId = asString(entry.id)
-  // A gateway that omits `index` (or repeats `0`) while streaming a second
-  // parallel call would otherwise fold two calls into one block: the later id
-  // and name would overwrite the earlier ones and both argument fragments would
-  // concatenate into `{...}{...}`, which is not JSON. A different non-empty id
-  // behind an already settled id IS a new call, so the superseded one is closed
-  // here and the new one opens its own block.
+  // A gateway that omits `index` (or repeats `0`) while streaming a second parallel call
+  // would otherwise fold two calls into one block: the later id and name would overwrite the
+  // earlier ones and both argument fragments would concatenate into `{...}{...}`, which is
+  // not JSON. A different non-empty id behind an already settled id IS a new call, so the
+  // superseded one is closed here and the new one opens its own block.
   if (call !== undefined && incomingId !== undefined && call.id !== `call_${wireIndex}` && incomingId !== call.id) {
     const closedBlock: OutboundContentBlock = {
       type: 'tool-call',
@@ -1406,15 +1316,11 @@ function finishReasonFor(state: CommandCodeStreamState): FinishReason {
   return { kind: 'stop' }
 }
 
-/**
- * Fold one SSE line from `/responses`.
- *
- * The Responses stream is event-typed rather than delta-shaped: text arrives as
- * `response.output_text.delta`, tool calls as `function_call_arguments.delta`
- * keyed by an item id, and the turn ends on `response.completed` or
- * `response.failed`. Those are read as written; there is no Chat Completions
- * shape to reinterpret.
- */
+/** Fold one SSE line from `/responses`. The Responses stream is event-typed rather than
+ * delta-shaped: text arrives as `response.output_text.delta`, tool calls as
+ * `function_call_arguments.delta` keyed by an item id, and the turn ends on
+ * `response.completed` or `response.failed`. Those are read as written; there is no Chat
+ * Completions shape to reinterpret. */
 export function processResponsesStreamLine(line: string, state: CommandCodeStreamState): StreamChunk[] {
   const trimmed = line.trim()
   if (trimmed === '' || !trimmed.startsWith('data:')) return []
@@ -1510,12 +1416,11 @@ export function processResponsesStreamLine(line: string, state: CommandCodeStrea
       || (isRecord(parsed.response) && typeof parsed.response.error === 'string'
           ? parsed.response.error
           : (typeof parsed.error === 'string' ? parsed.error : ''))
-    // Recorded for the adapter for the same reason as the messages wire above,
-    // and the text is recorded beside it because this vocabulary can leave the
-    // text as the only evidence: `error` may arrive as a bare string, and then
-    // there is no `error.code` to read and `overloaded` in the message is all
-    // there is. A context overflow keeps its own code either way - it is a
-    // request problem, and no retry fixes it.
+    // Recorded for the adapter for the same reason as the messages wire above, and the text is
+    // recorded beside it because this vocabulary can leave the text as the only evidence:
+    // `error` may arrive as a bare string, and then there is no `error.code` to read and
+    // `overloaded` in the message is all there is. A context overflow keeps its own code
+    // either way - it is a request problem, and no retry fixes it.
     state.streamError = { vocabulary: 'responses', error: errorObj, message: detail }
     throw new LlmError(
       detail === '' ? 'Command Code responses stream failed' : `Command Code responses stream failed: ${detail}`,
@@ -1562,7 +1467,6 @@ function startResponsesToolCall(
   return out
 }
 
-/** Item id -> call, held beside the stream state that produced it. */
 const responsesItemIndex = new WeakMap<CommandCodeStreamState, Map<string, PendingToolCall>>()
 
 
@@ -1576,11 +1480,9 @@ function responsesItemIndexOf(state: CommandCodeStreamState): Map<string, Pendin
 }
 
 /**
- * The call a function-arguments event refers to.
- *
- * The event carries `item_id` while the recorded call carries `call_id`, so
- * matching on the call id alone silently dropped every argument delta. The
- * call-id fallback stays for a provider that only sends one of the two.
+ * The call a function-arguments event refers to. The event carries `item_id` while the
+ * recorded call carries `call_id`, so matching on the call id alone silently dropped every
+ * argument delta. The call-id fallback stays for a provider that only sends one of the two.
  */
 function responsesToolCall(state: CommandCodeStreamState, key: unknown): PendingToolCall | undefined {
   if (typeof key !== 'string' || key === '') return undefined
@@ -1611,7 +1513,6 @@ function numberOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
 }
 
-/** Flush every open block, then emit usage and the terminal finish. */
 export function closeStream(state: CommandCodeStreamState): StreamChunk[] {
   if (state.finished) return []
   state.finished = true

@@ -1,17 +1,7 @@
 /**
- * The Alibaba Token Plan model table.
- *
- * The plans publish no usable listing: /compatible-mode/v1 answers the plan's own
- * inference surface, which needs the plan key to even list, and the console lists the
- * plan's models by product page rather than by API. So the table below is the source of
- * truth and it is never filtered against a live listing.
- *
- * Ids: magpie internal/provider/presets.go, `alibabaPlanModels` (shared by the Bailian,
- * Alibaba Cloud and Qwen Cloud plans; its comment cites Alibaba's Token Plan overview
- * pages). Context windows and output caps are NOT published by the plan: the values below
- * are conservative local budgets and every one of them is overridable per model in the
- * settings card. Image input is only claimed for the Qwen families whose own model pages
- * list vision; everything else stays text-only until a plan document says otherwise.
+ * The plans publish no usable listing: this table is the source of truth, never filtered
+ * by a live listing. Ids follow magpie `presets.go`; windows, output caps and image
+ * support are conservative local budgets, overridable per model and documented per page.
  */
 import type { AtpModelOption, AtpReasoningEffort } from '../../../shared/alibaba-token-plan-contracts.ts'
 import { ATP_REASONING_EFFORTS } from '../../../shared/alibaba-token-plan-contracts.ts'
@@ -93,9 +83,7 @@ export function catalogModelOptions(settings: { enabledModelIds?: readonly strin
   }))
 }
 
-/* ------------------------------------------------------------------ */
 /* Catalog snapshot: written and read by the pair below, never by hand. */
-/* ------------------------------------------------------------------ */
 
 export const ATP_CATALOG_SNAPSHOT_VERSION = 1
 
@@ -129,7 +117,6 @@ export function snapshotFromCatalog(capturedAt: number, acknowledgedIds: readonl
   }
 }
 
-/** The writer half of the codec. */
 export function serializeAtpCatalogSnapshot(snapshot: AtpCatalogSnapshot): string {
   return JSON.stringify({
     version: ATP_CATALOG_SNAPSHOT_VERSION,
@@ -171,7 +158,7 @@ export function parseAtpCatalogSnapshot(text: unknown): AtpCatalogSnapshot | nul
   return { version: ATP_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, acknowledgedIds, models }
 }
 
-/** A snapshot may describe a model the bundled table has since dropped; it never adds one. */
+/** A snapshot may describe a model absent from the bundled table; it never adds one. */
 export function catalogFromSnapshot(snapshot: AtpCatalogSnapshot | null): AtpModelEntry[] | null {
   if (snapshot === null) return null
   const known = new Map(ATP_MODEL_CATALOG.map(item => [item.id, item]))

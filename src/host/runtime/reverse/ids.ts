@@ -1,4 +1,3 @@
-/** Deterministic graph identifiers. @module */
 import { createHash } from 'node:crypto'
 import { ReverseError } from './types.ts'
 

@@ -1,40 +1,6 @@
 /**
- * Tests for the Claude subscription adapter.
- *
- * Each test is named after the property it protects rather than the function it
- * calls. The properties below are the ones a plausible implementation gets wrong
- * in a way no type checker can see:
- *
- *   1. NO ROTATION AFTER OUTPUT. A retried request would repeat text the user has
- *      already read and re-issue a tool call that may already have run, so the
- *      refusal has to be observable as "exactly one request was issued".
- *   2. ONLY AN ACCOUNT-SCOPED LIMIT ROTATES. A global limit is shared by every
- *      account behind the same gateway; rotating against it burns the pool.
- *   3. THE EFFORT LADDER PASSES THROUGH UNCONVERGED. 'xhigh' is a real rung on
- *      this route, and a convergence table would silently collapse it.
- *   4. ONE TOOL-NAME TABLE FOR BOTH DIRECTIONS. The body renames a tool to its
- *      canonical wire spelling and the response side maps it back; two
- *      independently built tables would dispatch a call to the wrong tool.
- *   5. A CLIENT-VERSION REJECTION IS NOT A CREDENTIAL FAILURE. It must not sign
- *      the user out.
- *   6. A VERSION BELOW A MODEL'S FLOOR IS REFUSED LOCALLY, BEFORE THE REQUEST.
- *      Upstream answers it with an opaque 400 about a version that is our own
- *      claim echoed back, which reads like a credential problem; the catalog
- *      records the floor, so the same verdict is produced here, naming the model,
- *      both versions and the remedy, with no request spent.
- *   7. THE POSTED BODY ASKS FOR PROMPT CACHING. The server caches a prefix only
- *      where the request carries a cache_control breakpoint, so a request sent
- *      without one bills every turn as fresh input; this is the call site that
- *      used to send none, and the test reads the REAL posted bytes so the
- *      builder's own default cannot stand in for the adapter's intent.
- *   8. AN IN-BAND OVERLOAD BEFORE OUTPUT IS RETRYABLE. A 200 whose stream reports
- *      `overloaded_error` is the same transient failure as a 529, and while
- *      nothing has reached the caller it must carry a code the retry policy
- *      repeats; after output it stays PROVIDER_ERROR, as rule 1 requires.
- *
- * Everything runs against an injected fetch and an in-memory encrypted
- * credential backend. No test here touches the network or a platform credential
- * store.
+ * Adapter invariants: no rotation after output, only account-scoped limits rotate, and tool names share one table both ways.
+ * Version floors are refused locally; prompt caching is posted by default; in-band overloads stay retryable before output.
  */
 
 import { createHash } from 'node:crypto'
@@ -79,10 +45,6 @@ import { promptCachePolicyOf } from '../../../src/host/common/prompt-cache-polic
 import { ClaudeCapabilityMemory } from '../../../src/host/providers/_claude-shared/claude-capability-memory.ts'
 import { claudeCodeCchToken } from '../../../src/host/providers/_claude-shared/claude-code-cch.ts'
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 const temporaryDirs: string[] = []
 
 afterEach(async () => {
@@ -126,7 +88,6 @@ interface Mounted {
   settings: FileModelSettingsStore
 }
 
-/** A credential store holding one account, and a settings file beside it. */
 async function mount(overrides: Partial<ClaudeCredentials> = {}): Promise<Mounted> {
   const dir = await scratchDir()
   const store = new FileCredentialStore(
@@ -163,7 +124,6 @@ function recordingFetch(respond: (call: FetchCall, index: number) => Response | 
   return { fn: fn as unknown as typeof fetch, calls, mock: fn }
 }
 
-/** One SSE body from a list of event payloads. */
 function sse(frames: unknown[]): string {
   return frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join('')
 }
@@ -171,7 +131,6 @@ function sse(frames: unknown[]): string {
 const MESSAGE_START = { type: 'message_start', message: { id: 'msg_1', usage: { input_tokens: 7 } } }
 const MESSAGE_STOP = { type: 'message_stop' }
 
-/** A complete, well-formed text answer. */
 function answerResponse(text = 'hi', headers: Record<string, string> = {}): Response {
   return new Response(sse([
     MESSAGE_START,
@@ -206,7 +165,6 @@ async function drain(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]>
   return chunks
 }
 
-/** Collect the error one stream throws, or fail the test if it completes. */
 async function failureOf(stream: AsyncIterable<StreamChunk>): Promise<unknown> {
   try {
     await drain(stream)
@@ -275,10 +233,6 @@ class FakePool implements ClaudeAccountPoolLike {
 /** The unified rate-limit headers that make a 429 account-scoped. */
 const ACCOUNT_SCOPED_429 = { 'anthropic-ratelimit-unified-5h-utilization': '1' }
 
-// ---------------------------------------------------------------------------
-// Route metadata
-// ---------------------------------------------------------------------------
-
 describe('claude adapter route metadata', () => {
   it('describes the route and pins the shared bounded retry policy', async () => {
     const { store, settings } = await mount()
@@ -301,10 +255,6 @@ describe('claude adapter route metadata', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Catalog and model resolution
-// ---------------------------------------------------------------------------
-
 describe('claude adapter catalog', () => {
   it('lists nothing while the route is disabled', async () => {
     const { store, settings } = await mount()
@@ -325,7 +275,6 @@ describe('claude adapter catalog', () => {
     expect(models.length).toBeGreaterThan(DEFAULT_VISIBLE_MODEL_IDS.length)
     const haiku = models.find((model) => model.id === 'claude-haiku-4-5')!
     expect(haiku.inputModalities).toEqual(['text', 'image'])
-    // No description: a second line here would show for this route alone.
     expect('description' in haiku).toBe(false)
   })
 
@@ -365,11 +314,8 @@ describe('claude adapter model resolution', () => {
   })
 
   it('gives an UNKNOWN id the current-model shape: the full ladder, images and a 1M window', async () => {
-    // THE OLD BEHAVIOUR WAS A CLAIM-NOTHING STUB: no reasoning block, text
-    // only, and a 200K window. Every one of those is a claim about a model
-    // nobody described, and every one of them makes the request WORSE — a
-    // picture the model could read becomes a placeholder, and the
-    // conversation is compacted five times earlier than it has to be.
+    // Unknown ids use the current-model shape; a claim-nothing stub would degrade images, thinking, and context
+    // without evidence.
     const { store, settings } = await mount()
     const adapter = makeAdapter(store, settings, vi.fn() as unknown as typeof fetch)
     const unknown = await adapter.resolveModel(PROVIDER_ID, 'claude-unreleased-9')
@@ -399,10 +345,6 @@ describe('claude adapter model resolution', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The request path
-// ---------------------------------------------------------------------------
-
 describe('claude adapter request path', () => {
   it('posts the Messages body with subscription headers and streams the answer', async () => {
     const { store, settings } = await mount()
@@ -430,12 +372,7 @@ describe('claude adapter request path', () => {
   })
 
   it('posts prompt-cache breakpoints on a DEFAULT request, without any caller opting in', async () => {
-    // THE REGRESSION THE USER REPORTED. Anthropic caches a prefix only where the
-    // request carries an explicit cache_control breakpoint, and this call site
-    // used to send none: the server then had nothing to cache against, every turn
-    // was billed as fresh input, and cache_read_input_tokens never appeared. The
-    // breakpoints are asserted on the REAL posted bytes, not on the builder, so a
-    // future edit that drops the option here cannot pass.
+    // Posted requests must carry cache_control; asserted on the real bytes so a future edit cannot drop the option.
     const { store, settings } = await mount()
     const { fn, calls } = recordingFetch(() => answerResponse())
     const adapter = makeAdapter(store, settings, fn)
@@ -509,10 +446,8 @@ describe('claude adapter request path', () => {
       tools: [{ name: 'read', description: 'read a file', parameters: { type: 'object', properties: {} } }],
     } as Partial<GenerateOptions>)))
 
-    // Request side: the caller's lowercase name went out canonically.
     const tools = calls[0]!.body.tools as Array<{ name: string }>
     expect(tools[0]!.name).toBe('Read')
-    // Response side: the model's canonical spelling came back as the caller's.
     const call = chunks.find((chunk) => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
     expect(call).toMatchObject({ block: { name: 'read' } })
   })
@@ -528,10 +463,6 @@ describe('claude adapter request path', () => {
     expect(calls).toHaveLength(0)
   })
 })
-
-// ---------------------------------------------------------------------------
-// Failure classification and codes
-// ---------------------------------------------------------------------------
 
 describe('claude adapter failure codes', () => {
   it('maps each classified condition onto its DSH code', () => {
@@ -595,19 +526,16 @@ describe('claude adapter failure codes', () => {
       expect(error.message).toMatch(/sign(-| )?in is still valid|stored sign-in is still valid/)
       expect(error.message).toContain('not a credential problem')
 
-      // A model this table records no floor for is untouched by the check.
       const fine = recordingFetch(() => answerResponse('ok'))
       await drain(makeAdapter(store, settings, fine.fn).stream(options('claude-opus-5')))
       expect(fine.calls).toHaveLength(1)
 
-      // And raising the version clears the same model on the same adapter.
       setClaudeCliVersion('2.1.283')
       const raised = recordingFetch(() => answerResponse('ok'))
       await drain(makeAdapter(store, settings, raised.fn).stream(options('claude-opus-5-5')))
       expect(raised.calls).toHaveLength(1)
       expect(raised.calls[0]!.headers['user-agent']).toBe('claude-cli/2.1.283 (external, cli)')
     } finally {
-      // No test may inherit a lowered version.
       setClaudeCliVersion(null)
     }
     expect(claudeCliVersion()).toBe(CLAUDE_CLI_VERSION)
@@ -750,10 +678,6 @@ describe('Claude sticky image budget (#116)', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Rotation — the two limits
-// ---------------------------------------------------------------------------
-
 describe('claude adapter rotation', () => {
   async function pooledAdapter(pool: FakePool, respond: (call: FetchCall, index: number) => Response) {
     const dir = await scratchDir()
@@ -867,7 +791,6 @@ describe('claude adapter rotation', () => {
       ACCOUNT_SCOPED_429,
     ))
     expect(await failureOf(adapter.stream(options()))).toMatchObject({ code: 'RATE_LIMIT' })
-    // Bounded: the pool reports more accounts, the loop still stops.
     expect(calls).toHaveLength(3)
   })
 
@@ -917,10 +840,6 @@ describe('claude adapter rotation', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// NO ROTATION AFTER OUTPUT — the hard requirement
-// ---------------------------------------------------------------------------
-
 describe('claude adapter never rotates after output has started', () => {
   it('emits a delta, then fails the connection mid-stream, and issues NO second request', async () => {
     const pool = new FakePool([
@@ -935,13 +854,8 @@ describe('claude adapter never rotates after output has started', () => {
     let requestCount = 0
     const fetchFn = vi.fn(async () => {
       requestCount += 1
-      // A stream that delivers one delta and then severs: the failure arrives
-      // AFTER the caller has already seen content.
-      // The error must arrive on a LATER read than the delta: erroring the
-      // controller in the same tick as the enqueue discards the queued chunk
-      // (the stream is settled before anything is pulled), which would make this
-      // test pass for the wrong reason — no output, therefore trivially no
-      // rotation-after-output.
+      // The error must arrive on a later read than the delta, otherwise the queued chunk is discarded
+      // and the test would prove no rotation only because no output was seen.
       let delivered = false
       return new Response(new ReadableStream<Uint8Array>({
         pull(controller) {
@@ -967,7 +881,6 @@ describe('claude adapter never rotates after output has started', () => {
       failure = error
     }
 
-    // The delta reached the caller...
     expect(seen.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text)).toEqual(['partial answer'])
     // ...and the adapter did not rotate to another account inside this stream.
     // The harness still receives TRANSPORT so its bounded retry policy can act.
@@ -1003,10 +916,6 @@ describe('claude adapter never rotates after output has started', () => {
     expect(chunks.some((chunk) => chunk.type === 'text-delta')).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// In-band stream errors
-// ---------------------------------------------------------------------------
 
 describe('claude adapter in-band stream errors', () => {
   /** A 200 whose stream reports the failure itself, after the given frames. */
@@ -1127,10 +1036,6 @@ describe('claude adapter in-band stream errors', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Abort and truncation
-// ---------------------------------------------------------------------------
-
 describe('claude adapter abort and truncation', () => {
   it('reports a caller cancellation as ABORTED rather than as a provider error', async () => {
     const { store, settings } = await mount()
@@ -1157,18 +1062,10 @@ describe('claude adapter abort and truncation', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Request images
-// ---------------------------------------------------------------------------
-
 describe('claude adapter request images', () => {
   it('RESOLVES the images BEFORE the offload, and budgets the payload that is really sent', async () => {
-    // THE ORDER IS THE FIX. The offload pass used to run first and measure an
-    // ESTIMATE of each image's size — its stored raw bytes — while the
-    // request actually carried the SCALED-DOWN request version, which is far
-    // smaller. An estimate that is too large drops images the request would
-    // have carried comfortably, and the images it dropped were the ones that
-    // had been scaled to fit.
+    // Resolve images before the offload budget: the stored-byte estimate is larger than the scaled payload,
+    // so measuring the estimate dropped images the request could carry.
     const { store, settings } = await mount()
     const { fn, calls } = recordingFetch(() => answerResponse())
 
@@ -1198,7 +1095,6 @@ describe('claude adapter request images', () => {
     // the payload that is really sent, and the scaled version is what goes.
     expect(serialized).not.toContain('[image omitted')
     expect(serialized).toContain('image/webp')
-    // The scaled request version is what was read.
     expect(reads).toContain('request:fat')
   })
 })
@@ -1373,7 +1269,6 @@ describe('Claude first-party protocol corrections', () => {
     await drain(adapter.stream(options('claude-fable-5-1', { reasoningEffort: 'high' as never })))
     await drain(adapter.stream(options('claude-sonnet-4-6', { reasoningEffort: 'high' as never })))
     expect(calls.map(call => call.body.max_tokens)).toEqual([32_000, 8_000, 128_000, 128_000])
-    // A budget-thinking model keeps its budget inside the saved ceiling.
     expect((calls[1]!.body.thinking as { budget_tokens: number }).budget_tokens).toBeLessThan(8_000)
   })
 
@@ -1422,7 +1317,6 @@ describe('Claude first-party protocol corrections', () => {
     const file = path.join(dir, 'capability.json')
     const refusal = () => errorResponse(400, { error: { message: 'Unexpected value(s) thinking-token-count-2026-05-13 for the anthropic-beta header' } })
     const first = recordingFetch(() => refusal())
-    // Replace the first refusal with a complete stream on the second request.
     first.mock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const index = first.calls.length
       const headers = new Headers((init?.headers ?? {}) as HeadersInit)

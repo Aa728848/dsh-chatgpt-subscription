@@ -17,26 +17,19 @@ import type { CredentialStore } from '../../../src/host/infra/storage/token-stor
 
 /**
  * 本文件不许真的弹出系统浏览器。
- *
  * /login/start 会走 beginWebLogin，而 oauth.ts 的默认 openBrowser 是 spawn
  * 'cmd /c start'（Windows）——一旦路由装配漏了注入，跑一次测试就会在跑测试的
- * 人的机器上真的打开一个窗口。这条 mock 把浏览器启动**记下来但不执行**：
- * 于是「漏注入」变成一条红断言，而不是一次外部副作用。
- * 非浏览器命令（DPAPI 的 powershell 等）照常走真实现，本文件用内存后端，不受影响。
  */
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
   // 调用方按 spawn(...).on('error', ...).unref() 用它，所以桩件必须能链上这两个方法。
   const inert = { on: () => inert, unref: () => inert }
-  // 名单只能写死在这里：vi.mock 的工厂会被提升到所有 import 之前求值，
-  // 引用外面那个 const 会撞上 TDZ。
   const spawn = vi.fn((command: string, ...rest: unknown[]) => (['cmd', 'open', 'xdg-open'].includes(command)
     ? inert
     : (actual.spawn as (...args: unknown[]) => unknown)(command, ...rest)))
   return { ...actual, spawn }
 })
 
-/** 各平台「打开浏览器」用的可执行文件名；与 oauth.ts 里那三行一一对应。 */
 const BROWSER_COMMANDS = ['cmd', 'open', 'xdg-open']
 
 const childProcess = await import('node:child_process')
@@ -52,12 +45,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-/**
- * 整条兑换链 + 配额 + OAuth 控制面的假上游。
- *
- * 覆盖四段兑换（z/login → getCustomerInfo → api_keys → copy）+ 配额 + 订阅 + 模型清单，
- * 于是「登录一次真的能把账号落进号池」这件事在离网环境下可测。
- */
 function upstreamFetch(overrides: {
   initReady?: () => boolean
   /**
@@ -132,7 +119,6 @@ function upstreamFetch(overrides: {
       if (typeof failing === 'function' ? failing() : failing === true) {
         return jsonResponse({ success: false, code: 500 }, 500)
       }
-      // 回归点：配额接口用裸 Key，不加 Bearer（计划 §8.2）。
       const headers = new Headers(init?.headers)
       if ((headers.get('authorization') ?? '').startsWith('Bearer ')) {
         return jsonResponse({ success: false, code: 401 }, 401)
@@ -185,7 +171,6 @@ function fakeRequest(input: {
   return request
 }
 
-/** 内存设置存储，替掉明文文件与 register scope 两端。 */
 function memorySettings(initial: GlmCodingPlanModelSettings = {
   enabled: true,
   enabledModelIds: ['GLM-5.3', 'GLM-5.2'],
@@ -238,15 +223,12 @@ function harness(fetchFn: typeof fetch, opener: { openBrowser?: (url: string) =>
     store: new GlmCodingPlanCredentialStore('unused.json', memoryPoolBackend()),
     backend: memoryPoolBackend(),
   })
-  // 放进一个对象而不是闭包变量：赋值发生在 webServer.register 的回调里，
-  // 局部变量会被 TS 收窄成「永远是 null」。
+  // 放进一个对象而不是闭包变量：赋值发生在 webServer.register 的回调里。
   const registered: { handler?: (request: IncomingMessage, response: ServerResponse) => Promise<void> } = {}
   let disposeCount = 0
   const ctx = {
     emit: () => undefined,
     webServer: {
-      // 签名照实现与全仓约定：单参数对象 { kind, path, handler }
-      // （src/host/glm-coding-plan/routes.ts 与 minimax-code / hub-overview 一致）。
       register(route: { kind?: string; path?: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> }) {
         registeredPath = route.path ?? ''
         registered.handler = route.handler
@@ -263,9 +245,7 @@ function harness(fetchFn: typeof fetch, opener: { openBrowser?: (url: string) =>
       accountPool: pool,
       serving: () => true,
       conflict: () => null,
-      // /login/start 的浏览器副作用只发生在 routes.ts 那一行 beginWebLogin 上，
-      // 所以注入点放在**装配**而不是每个用例：一次注入盖住本文件全部用例，
-      // 将来新写的用例不必再知道「这条路由会开浏览器」这件实现细节。
+      // 所以注入点放在**装配**而不是每个用例：一次注入盖住本文件全部用例。
       ...(opener.omit ? {} : { openBrowser: opener.openBrowser ?? (() => undefined) }),
     },
   )
@@ -345,7 +325,6 @@ describe('GLM 路由：/status 是页面的唯一读口', () => {
     expect(status.serving).toBe(true)
     expect(status.conflict).toBeNull()
     expect(status.login).toEqual({ status: 'idle' })
-    // 随包目录逐行下发，每行都带自己的 hint 与 wire（能力不从模型名推断）。
     expect(status.models.length).toBeGreaterThan(0)
     expect(status.models.every((model) => model.wire === 'anthropic')).toBe(true)
     expect(status.models.map((model) => model.id)).toContain('GLM-5.3')
@@ -388,7 +367,6 @@ describe('GLM 路由：登录全流程（开流 → 轮询 → 兑换 → 进号
   })
 
   it('/login/status 推进状态机并把账号落进号池', async () => {
-    // 上游第一次轮询还没就绪，之后就绪（逐字证据：oauth.ts 会按 poll_interval_sec 节流，
     // 所以第二次轮询必须等过一个间隔，而不是立刻连打）。
     let polls = 0
     const api = harness(upstreamFetch({ initReady: () => ++polls > 1 }))
@@ -431,9 +409,7 @@ describe('GLM 路由：登录全流程（开流 → 轮询 → 兑换 → 进号
     const done = (valueOf(await api.call({ url: '/glm-coding-plan/api/login/status' })) as unknown as GlmLoginFlowStatus)
     expect(done.status).toBe('complete')
 
-    // 回归点：这条终态必须**留住**。oauth.ts 在流程结束时已经把会话删了，
-    // 路由层再把 latestLogin 清掉的话，下一拍读到的就是 idle——
-    // 卡片于是刚显示账号进池，紧接着改口「尚未开始登录」。
+    // 回归点：这条终态必须**留住**。oauth.ts 在流程结束时已经把会话删了。
     for (let read = 0; read < 3; read += 1) {
       const again = (valueOf(await api.call({ url: '/glm-coding-plan/api/login/status' })) as unknown as GlmLoginFlowStatus)
       expect(again.status).toBe('complete')
@@ -459,7 +435,6 @@ describe('GLM 路由：登录全流程（开流 → 轮询 → 兑换 → 进号
       method: 'POST',
       body: { region: 'intl', code: 'cb' },
     })) as unknown as GlmStatusDto
-    // 这条路由回的是**整份 status**（文件头的路由表与客户端都这么读）。
     expect(pasted.models.length).toBeGreaterThan(0)
     expect(pasted.login?.status).toBe('complete')
 
@@ -509,7 +484,6 @@ describe('GLM 路由：登录全流程（开流 → 轮询 → 兑换 → 进号
       body: { region: 'intl', code: 'zcode://oauth/callback?code=abc' },
     })
     expect(pasted.status).toBe(200)
-    // 上游已就绪，所以这一次粘贴直接完成了整条链。
     expect(await api.pool.listAccounts()).toHaveLength(1)
     api.dispose()
   })
@@ -523,7 +497,6 @@ describe('GLM 路由：设置与账号', () => {
     clearCachedCatalog()
   })
 
-  /** 走完一次浏览器登录，让池里有一行可操作的账号。 */
   async function signedIn() {
     const api = harness(upstreamFetch())
     await api.call({ url: '/glm-coding-plan/api/login/start', method: 'POST', body: { region: 'intl' } })
@@ -547,7 +520,6 @@ describe('GLM 路由：设置与账号', () => {
     const status = valueOf(captured) as unknown as GlmStatusDto
     expect(status.enabled).toBe(false)
     expect(api.settings.value().enabledModelIds).toEqual(['GLM-5.2'])
-    // null 是「恢复目录默认」，活过归一化删掉恰好那一个键。
     expect(api.settings.value().contextWindowOverrides).toEqual({ 'GLM-5.2': 262144 })
     expect(api.settings.value().defaultReasoningEffort).toBe('high')
     expect(status.models.find((model) => model.id === 'GLM-5.3')?.enabled).toBe(false)
@@ -575,7 +547,6 @@ describe('GLM 路由：设置与账号', () => {
     await api.call({ url: '/glm-coding-plan/api/accounts', method: 'POST', body: { action: 'clear-cooldown', accountId } })
     let rows = await api.pool.listAccounts()
     expect(rows[0]?.cooldownUntil).toBeUndefined()
-    // relogin 撤销鉴权失败标记：本线路没有 refresh 接口，重登由卡片重新开流程。
     await api.call({ url: '/glm-coding-plan/api/accounts', method: 'POST', body: { action: 'relogin', accountId } })
     rows = await api.pool.listAccounts()
     expect(rows[0]?.authStatus).toBeUndefined()
@@ -629,8 +600,7 @@ describe('GLM 路由：配额 / 目录 / adopt / 连接测试', () => {
   }
 
   it('登录成功后自动拉的那次配额读会落在同一份应答里', async () => {
-    // 回归点：/status 在没有快照时会 await 一次配额读（routes.ts 的 status 分支），
-    // 而卡片在读到 complete 之后立刻读 /status——所以这条链本身就是「自动拉一次」。
+    // 回归点：/status 在没有快照时会 await 一次配额读（routes.ts 的 status 分支）。
     const api = harness(upstreamFetch())
     await api.call({ url: '/glm-coding-plan/api/login/start', method: 'POST', body: { region: 'intl' } })
     await api.call({ url: '/glm-coding-plan/api/login/manual', method: 'POST', body: { region: 'intl', code: 'cb' } })
@@ -679,7 +649,6 @@ describe('GLM 路由：配额 / 目录 / adopt / 连接测试', () => {
     expect(status.quota?.windows[0]?.usedPercent).toBe(25)
     const row = status.accounts?.[0]
     expect(row?.quota?.windows[0]?.windowDurationMins).toBe(300)
-    // 窗口名由客户端按长度本地化，host 一律传空串。
     expect(row?.quota?.windows[0]?.label).toBe('')
     api.dispose()
   })
@@ -762,16 +731,11 @@ describe('GLM 路由：/login/start 不许弹出系统浏览器', () => {
     // 功能断言照旧：这条护栏管的是副作用，不是把功能一起断言没了。
     expect(captured.status).toBe(200)
     expect((valueOf(captured) as unknown as GlmLoginFlowStatus).authorizeUrl).toContain('chat.z.ai')
-    // 回归点：oauth.ts:492 取的是「注入的开浏览器 ?? 平台默认那份」，默认那份会
-    // spawn('cmd', ['/c', 'start', ...])。装配漏注入时这里立刻红。
     expect(spawnSpy.mock.calls.map(([command]) => command)).toEqual([])
     api.dispose()
   })
 
   it('生产接线（src/index.ts 一栏都不传）整条 /login/start 也是一个进程都不 spawn', async () => {
-    // 这一档才是今天线上跑的那一档：卡片自己 window.open 授权页，host 恒定给出
-    // 一个空 opener。曾经这里是「装配不注入 → oauth.ts 的平台默认 → 真弹窗」，
-    // 于是每次登录都弹出两个一模一样的页面。卡片是唯一开浏览器的地方。
     const api = harness(upstreamFetch(), { omit: true })
     const captured = await api.call({
       url: '/glm-coding-plan/api/login/start',
@@ -786,7 +750,6 @@ describe('GLM 路由：/login/start 不许弹出系统浏览器', () => {
 
   it('显式注入的 opener 会被真的用上，否则这一栏只是个摆设', async () => {
     // 缺省恒定是空函数，但显式传入时必须用传入的那一份——否则将来没人能在这里
-    // 换掉「谁来开浏览器」，而这条缝隙存在的理由就是给测试留这一个口。
     const opened: string[] = []
     const api = harness(upstreamFetch(), { openBrowser: (url) => { opened.push(url) } })
     const captured = await api.call({
@@ -803,14 +766,9 @@ describe('GLM 路由：/login/start 不许弹出系统浏览器', () => {
   })
 
   it('正向对照：护栏看得见一次真实的浏览器启动，否则上一条只是空断言', () => {
-    // 直接调生产那份 openBrowser；本文件的 mock 只记不执行，所以这里不会真的开窗口。
     openRealBrowser('https://chat.z.ai/api/oauth/authorize?client_id=x')
     expect(spawnSpy).toHaveBeenCalledTimes(1)
     expect(BROWSER_COMMANDS).toContain(String(spawnSpy.mock.calls[0]![0]))
   })
 })
-
-
-
-
 

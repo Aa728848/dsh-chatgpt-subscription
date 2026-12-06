@@ -1,10 +1,4 @@
-/**
- * Russian copy for everything the Host says on its own.
- *
- * Terminology follows the client language pack in
- * 'src/client/locales-ru/': "подписка" for a subscription line and the
- * product's own name left untranslated.
- */
+/** Russian terminology follows `src/client/locales-ru/`; product names stay untranslated. */
 import type { HostLocaleKey } from './zh.ts'
 
 export const ru: Record<HostLocaleKey, string> = {

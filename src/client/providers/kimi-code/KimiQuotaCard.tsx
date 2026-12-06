@@ -1,15 +1,6 @@
-/**
- * Kimi Code 账号卡片里的额度区。
- *
- * 这张卡与其余线路的账号卡是同一张壳（别名、徽标、操作按钮都在 `AccountPoolSection` 里），
- * 换掉的只是额度那一块：档位名用 Georgia 字标，右侧压一条五线谱，音符按档位换成对应的插图。
- *
- * 只有一条进度条，按 Kimi 自己的额度结构折算：7 天额度是 5 个 5 小时额度，月额度是 25 个，
- * 所以「近 5 小时用掉多少」折进大窗口之后是 `5小时% ÷ 5`（月额度则 ÷ 25）。条子上蓝色那一截
- * 就是这段最近的消耗，深色那一截是除此之外的已用，底槽是剩下的。
- *
- * 大窗口的取法：有月额度就用月额度，否则用 7 天；只有 5 小时一条线的账号就直接以它为准。
- * 接口给的是「已用比例」，各窗口各自算各自的，不能相加。
+/** Kimi Code 账号卡片里的额度区。 这张卡与其余线路的账号卡是同一张壳（别名、徽标、操作按钮都在 `AccountPoolSection` 里）， 换掉的只是额度那一块：档位名用
+ * Georgia 字标，右侧压一条五线谱，音符按档位换成对应的插图。 只有一条进度条，按 Kimi 自己的额度结构折算：7 天额度是 5 个 5 小时额度，月额度是 25 个， 所以「近 5
+ * 小时用掉多少」折进大窗口之后是 `5小时% ÷ 5`（月额度则 ÷ 25）。条子上蓝色那一截 就是这段最近的消耗，深色那一截是除此之外的已用，底槽是剩下的。
  */
 import React, { useEffect, useRef, useState } from 'react'
 import type { PoolAccountQuotaDto, PoolAccountQuotaWindowDto } from '../../../shared/account-pool-contracts.ts'
@@ -176,11 +167,9 @@ export function KimiQuotaCard(props: KimiQuotaCardProps): React.ReactElement {
     return () => window.clearInterval(timer)
   }, [shortReset])
 
-  // 提示条挂在这条进度条上，而不是挂在卡片边上：它说的是这条条子的数字，
-  // 所以压在「已用」那一段的末端——原先固定右对齐，箭头落在 41% 满的条子的
-  // 92% 处，指向哪里都不对。靠近两端时半截气泡会跑出卡片，于是按气泡宽度
-  // 往回收；箭头不跟着回，它单独挪到「已用段末端」在气泡里的位置，所以哪怕
-  // 气泡被推回来，指的还是那个数字所在的地方。
+  // 提示条挂在这条进度条上，而不是卡片边缘：它说的是这条条子的数字。
+  // 提示条末端对准「已用」段的末端，靠近卡片两端时按气泡宽度收回，
+  // 箭头再单独挪到「已用段末端」在气泡里的位置，气泡被推回后仍指向那个数字。
   const tipPercent = Math.max(0, Math.min(100, totalPercent))
   const barRef = useRef<HTMLDivElement | null>(null)
   const tipRef = useRef<HTMLSpanElement | null>(null)

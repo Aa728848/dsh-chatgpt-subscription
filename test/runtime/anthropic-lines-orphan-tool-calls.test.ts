@@ -9,22 +9,15 @@ import { buildMessagesRequest as buildWorkbuddyRequest } from '../../src/host/pr
 import { buildMinimaxRequest } from '../../src/host/providers/minimax-code/mapper.ts'
 
 /**
- * Every line that speaks Anthropic Messages repairs the tool pairing before sending.
- *
- * The guard itself is unit-tested beside its module (`orphan-tool-calls.test.ts`);
- * what these tests lock out is a line that BUILDS the body some other way and
- * never calls it. That is the failure mode a refactor produces: the function
- * still exists and its tests still pass, while one line quietly stopped using it.
+ * Each Anthropic Messages line repairs tool pairing before sending; a line
+ * that builds the body another way never calls the guard and must fail here.
  */
-
 type Wire = { role: string; content: Array<Record<string, unknown>> }
 
-/** A plain user turn. */
 function user(text: string): Message {
   return { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } as unknown as Message
 }
 
-/** An assistant turn that asked for one tool. */
 function assistantCall(id: string): Message {
   return {
     role: 'assistant',
@@ -35,7 +28,6 @@ function assistantCall(id: string): Message {
   } as unknown as Message
 }
 
-/** The result of one tool call. */
 function toolResult(id: string): Message {
   return {
     role: 'tool',
@@ -44,7 +36,6 @@ function toolResult(id: string): Message {
   } as unknown as Message
 }
 
-/** One line's request builder, and the model id its builder expects. */
 interface LineUnderTest {
   name: string
   model: string
@@ -87,12 +78,10 @@ const LINES: LineUnderTest[] = [
   },
 ]
 
-/** The messages array one built body carries. */
 function wire(body: Record<string, unknown>): Wire[] {
   return (body.messages ?? []) as Wire[]
 }
 
-/** Every `tool_use` id in one built body. */
 function callIds(messages: Wire[]): string[] {
   const ids: string[] = []
   for (const message of messages) {
@@ -101,7 +90,6 @@ function callIds(messages: Wire[]): string[] {
   return ids
 }
 
-/** The wire's own pairing invariant. */
 function violations(messages: Wire[]): string[] {
   const problems: string[] = []
   const open = new Set<string>()

@@ -16,15 +16,15 @@ async function cleanup(base: string): Promise<void> {
     const path = join(base, entry.name)
     if (!entry.isDirectory()) { await unlink(path); continue }
     for (const dir of ['cells', 'evidence', 'briefs']) {
-      try { for (const file of await readdir(join(path, dir))) await unlink(join(path, dir, file)) } catch { /* absent */ }
-      try { await rmdir(join(path, dir)) } catch { /* absent */ }
+      try { for (const file of await readdir(join(path, dir))) await unlink(join(path, dir, file)) } catch {  }
+      try { await rmdir(join(path, dir)) } catch {  }
     }
     for (const file of ['graph.jsonl', 'claims.jsonl', 'leases.jsonl', 'audit.jsonl', 'run.lock']) {
-      try { await unlink(join(path, file)) } catch { /* absent */ }
+      try { await unlink(join(path, file)) } catch {  }
     }
-    try { await rmdir(path) } catch { /* retain unexpected content */ }
+    try { await rmdir(path) } catch {  }
   }
-  try { await rmdir(base) } catch { /* retain unexpected content */ }
+  try { await rmdir(base) } catch {  }
 }
 
 const javaRoute = {

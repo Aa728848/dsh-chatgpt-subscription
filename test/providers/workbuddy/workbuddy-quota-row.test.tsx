@@ -1,16 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The WorkBuddy tab draws quota inside each account row.
- *
- * Quota follows the account: rotation decides which account spends the next
- * request, so the page-level block may no longer draw a per-meter progress bar
- * — it could only ever describe whichever account was active when the snapshot
- * was read. The bars moved into the account card; the page-level block keeps
- * the facts that have no per-account bar to live in.
- *
- * The row is drawn by this card through `renderQuota` rather than by the shared
- * AccountQuota directly, because this line adds a per-model park beside the
- * bars. The markup it renders for the quota itself is the shared one, and these
+ * The WorkBuddy tab draws quota inside each account row. The row is drawn by this card through
+ * `renderQuota` rather than by the shared AccountQuota directly, because this line adds a per-model
+ * park beside the bars. The markup it renders for the quota itself is the shared one, and these
  * assertions are what keeps that true.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -148,11 +140,8 @@ describe('WorkBuddy quota rendering', () => {
   })
 
   it('re-reads the status every 60 seconds while the tab is visible', async () => {
-    // The card refreshed only when the tab became visible again, so it sat on
-    // the account list it read when the tab was opened: a cooldown that had
-    // since lifted, or a model park that had since appeared, stayed on screen
-    // until the page was reloaded by hand. Every sibling tab polls on this
-    // rhythm already.
+    // The card polls every 60 seconds while visible, so a cooldown or model park does not
+    // linger until a manual reload.
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     await render()
     const before = vi.mocked(globalThis.fetch).mock.calls.length

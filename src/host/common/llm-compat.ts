@@ -1,19 +1,7 @@
 /**
- * Version bridge for the harness conversation model.
- *
- * Harness 0.1.7 flattened tool results: `tool-result` stopped being a content
- * block inside a user-role message and became a first-class `role: 'tool'`
- * message carrying `toolCallId`/`isError` directly, while
- * `GenerateOptions.messages` widened from `Message[]` to `RequestMessage[]` and
- * `MessageSourceMap` lost its catch-all `plugin` kind.
- *
- * Every mapper in this package reads the pre-0.1.7 vocabulary, so the request
- * path normalizes once at the adapter boundary ({@link normalizeGenerateOptions})
- * and the mappers keep one vocabulary on every supported harness generation.
- * The types below are that vocabulary: real harness block types for everything
- * the two generations share, plus this package's own `tool-result` block.
- *
- * @module dsh-chatgpt-subscription/llm-compat
+ * Version bridge for the harness conversation model: 0.1.7 flattened tool
+ * results into `role:'tool'` messages. Normalize once at the adapter boundary so
+ * every mapper keeps the pre-0.1.7 vocabulary on every supported generation.
  */
 
 import {
@@ -40,25 +28,20 @@ export interface LlmErrorConstructorCompat {
 export type LlmError = HarnessLlmError
 
 /**
- * `@deepseek-ai/dsh-llm@0.2.2-rc.3` 将 `new LlmError(msg, code, options)` 的第 2 参数收窄为
- * `BuiltinLlmFailureCode`，但运行时构造函数与 `LlmFailure.code` 仍接受任意非空字符串，
- * 且插件各线路长期使用 `PROVIDER_ERROR` / `UPSTREAM` 等自定义码。这里保持同一运行时引用，
- * 仅在编译期将 `code` 放宽为 `string` 以同时兼容全世代 harness。
+ * 0.2.2-rc.3 把 `LlmError` 的 code 收窄为内置枚举，但运行时与插件线路仍用自定义码。
+ * 保留同一运行时引用，仅在编译期放宽为 `string`，兼容全世代。
  */
 export const LlmError: LlmErrorConstructorCompat =
   HarnessLlmError as unknown as LlmErrorConstructorCompat
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** Content this package injects into a request no user turn produced. */
     'dsh-chatgpt-subscription': { kind: 'dsh-chatgpt-subscription' } & ContextFormed
   }
 }
 
-/** This package's kind in the harness message-source map. */
 export const PLUGIN_MESSAGE_SOURCE_KIND = 'dsh-chatgpt-subscription' as const
 
-/** The result of a tool invocation as every harness generation before 0.1.7 carried it. */
 export interface ToolResultBlock {
   type: 'tool-result'
   toolCallId: string
@@ -77,12 +60,8 @@ export interface ToolRemovalBlock {
 }
 
 /**
- * Every content block the mappers read.
- *
- * Harness blocks the two generations share stay harness-typed — 0.1.7 dropped
- * the harness's own `tool-result` arm, and `Exclude` removes it where an older
- * harness still declares one — and {@link ToolResultBlock} supplies the single
- * spelling the mappers pattern-match on.
+ * Shared harness blocks stay harness-typed; `ToolResultBlock` supplies the one
+ * spelling the mappers match on.
  */
 export type ContentBlock = Exclude<HarnessContentBlock, { type: 'tool-result' }>
   | ToolResultBlock
@@ -90,15 +69,11 @@ export type ContentBlock = Exclude<HarnessContentBlock, { type: 'tool-result' }>
   | ToolRemovalBlock
 
 /**
- * Blocks this package hands back to the harness.
- *
- * Emission sites build text, reasoning, tool-call, and image blocks only; the
- * harness has no `tool-result` block to accept one, so outbound values are the
- * shared harness blocks without it.
+ * Outbound values are shared harness blocks without `tool-result`: the harness
+ * has no such block to accept.
  */
 export type OutboundContentBlock = Exclude<ContentBlock, ToolResultBlock | ToolAdditionBlock | ToolRemovalBlock>
 
-/** Producer-declared provenance, read for `kind` and the model replay envelope. */
 export interface MessageSource {
   readonly kind: string
   readonly callId?: unknown
@@ -109,7 +84,6 @@ export interface MessageSource {
   readonly sections?: readonly unknown[]
 }
 
-/** One conversation message in the vocabulary the mappers read. */
 export interface Message {
   readonly id?: unknown
   readonly role: 'system' | 'developer' | 'user' | 'assistant'
@@ -119,12 +93,10 @@ export interface Message {
 
 type HarnessToolHistory = HarnessGenerateOptions extends { toolHistory?: infer History } ? History : unknown
 
-/** Request options carrying the normalized conversation. */
 export type GenerateOptions = Omit<HarnessGenerateOptions, 'messages' | 'tools' | 'purpose'> & {
   messages: Message[]
   tools?: Array<HarnessToolSchema & { deferLoading?: true }>
   toolHistory?: HarnessToolHistory
-  /** Forward auxiliary-request metadata without requiring each producer's declaration at this boundary. */
   purpose?: string
 }
 
@@ -132,18 +104,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Read a message body's blocks, keeping every entry that carries a block tag. */
 function readBlocks(raw: unknown): ContentBlock[] {
   if (!Array.isArray(raw)) return []
   return raw.filter((block): block is ContentBlock => isRecord(block) && typeof block.type === 'string')
 }
 
 /**
- * The first value that is a non-empty string.
- *
- * Used for fields the two generations spell in different places: a value that
- * is present but empty must not shadow a real one further down the chain, which
- * is what `??` alone does.
+ * Used where generations spell fields differently: a present but empty value must
+ * not shadow a real one further down the chain.
  */
 function firstNonEmptyString(...values: unknown[]): string {
   for (const value of values) {
@@ -153,12 +121,8 @@ function firstNonEmptyString(...values: unknown[]): string {
 }
 
 /**
- * The result block a `role: 'tool'` message already carries inside its body.
- *
- * Some harness generations deliver the call id inside the result block rather
- * than on the message, and one shape carries both: `role: 'tool'` with a
- * `tool-result` block holding the id. Reading only the message-level fields
- * leaves {@link toolCallIdOf} nothing to find.
+ * Some generations put the call id inside the result block or in both places;
+ * reading only message-level fields leaves `toolCallIdOf` nothing to find.
  */
 function embeddedToolResult(content: readonly ContentBlock[]): ToolResultBlock | undefined {
   if (content.length !== 1) return undefined
@@ -167,28 +131,17 @@ function embeddedToolResult(content: readonly ContentBlock[]): ToolResultBlock |
 }
 
 /**
- * The call id one `role: 'tool'` message associates with its `tool-call`.
- *
- * The id is the only thing tying a result to the call it answers: a mapper that
- * sends it empty makes every result an orphan and tells the repair pass that no
- * call was answered, which some gateways reject outright (WorkBuddy answers
- * `11148`, "tool calls and tool results do not match"). It therefore has to be
- * read from every place the harness generations put it — the message, the
- * message's source, and the result block inside the body — and an empty string
- * must not shadow a later, real one.
+ * The call id ties a result to its call; an empty one makes every result an
+ * orphan (WorkBuddy rejects with `11148`). Read message, source and result block,
+ * and never let an empty string shadow a later real id.
  */
 function toolCallIdOf(raw: Record<string, unknown>, source: Record<string, unknown> | undefined, embedded: ToolResultBlock | undefined): string {
   return firstNonEmptyString(raw.toolCallId, raw.callId, source?.callId, embedded?.toolCallId)
 }
 
 /**
- * Extract system-message text blocks joined by blank lines, matching DSH 0.2.3+
- * `extractTextContent(content, { separator: '\n\n', trim: true })` (PR #6941).
- *
- * Since DSH 0.2.3-alpha.1 a single `system/message` can hold one `TextBlock`
- * per prompt section with no trailing newline. Joining blocks with `''` glues
- * sections together; joining trimmed non-empty blocks with `'\n\n'` preserves
- * section boundaries for every provider line.
+ * Join trimmed non-empty system text blocks with blank lines, matching DSH
+ * 0.2.3+; joining with `''` would glue prompt sections together.
  */
 export function extractSystemText(
   content: unknown,
@@ -207,11 +160,9 @@ export function extractSystemText(
 }
 
 /**
- * End index (exclusive) of the leading contiguous `role: 'system'` prefix.
- *
  * Only messages before this index belong to the initial top-level system prompt;
- * any `role: 'system'` message at or after this index is a mid-conversation
- * incremental update that must stay in-position to preserve prompt prefix caches.
+ * later system messages are mid-conversation updates that must stay in place for
+ * prefix caching.
  */
 export function leadingSystemEndIndex(
   messages: readonly Message[],
@@ -227,20 +178,15 @@ export function leadingSystemEndIndex(
   return end
 }
 
-/**
- * Wrap a mid-conversation `role: 'system'` update as a `<system-reminder>` tag,
- * matching DSH's own pi-ai fallback (`packages/llm/llm-pi-ai/src/context.ts`).
- */
+/** Wrap as `<system-reminder>`, matching DSH's pi-ai fallback. */
 export function formatMidConversationSystemReminder(text: string): string {
   const escaped = text.replaceAll('</system-reminder>', '<\\/system-reminder>')
   return `<system-reminder>\n${escaped}\n</system-reminder>`
 }
 
 /**
- * Format `tool-addition` and `tool-removal` blocks from a mid-conversation
- * `developer` message into concise, imperative model-facing text so routes that
- * declare `toolUpdate: 'in-history'` keep top-level tool declarations and prefix
- * caches intact without relying on vendor-specific wire extensions.
+ * Render tool add/remove updates as imperative text so `toolUpdate: 'in-history'`
+ * routes keep top-level tool declarations and prefix caches intact.
  */
 export function formatToolUpdateNotice(content: readonly ContentBlock[] | undefined): string {
   if (!Array.isArray(content) || content.length === 0) return ''
@@ -268,11 +214,7 @@ export function formatToolUpdateNotice(content: readonly ContentBlock[] | undefi
   return lines.join('\n')
 }
 
-/**
- * Convert a mid-conversation `role: 'system'` message into an in-place `user`
- * `<system-reminder>` message, preserving any non-text blocks (e.g. images) if present.
- * Returns `undefined` when the message carries neither non-empty text nor non-text blocks.
- */
+/** Preserve non-text blocks such as images; undefined when there is nothing to send. */
 export function midConversationSystemToUserMessage(
   message: Message,
   sanitize?: (text: string) => string,
@@ -290,10 +232,8 @@ export function midConversationSystemToUserMessage(
 }
 
 /**
- * Convert a mid-conversation `system` or `developer` message (including
- * `tool-addition` / `tool-removal` updates) into an in-place `user`
- * `<system-reminder>` message so gateways without mid-conversation system/developer
- * roles preserve prefix caches without dropping tool availability changes.
+ * Gateways without mid-conversation system/developer roles must still receive
+ * updates in place, or prefix caches and tool availability changes are lost.
  */
 export function midConversationUpdateToUserMessage(
   message: Message,
@@ -314,17 +254,8 @@ export function midConversationUpdateToUserMessage(
 }
 
 /**
- * Normalize one harness message list into {@link Message}.
- *
- * A 0.1.7 `role: 'tool'` message is re-wrapped as the user-role message holding
- * one {@link ToolResultBlock} that the mappers expect, keeping the tool
- * provenance (`kind: 'tool'`) they use to tell a real tool result from a user
- * turn. A message that already carries that block keeps its own body instead of
- * nesting a second `tool-result` around it. A 0.2.3+ multi-block text-only
- * `role: 'system'` message is pre-joined with `'\n\n'` so downstream consumers
- * never glue sections together. Everything else keeps its own shape.
- * @param messages - Messages straight off the request options, in either generation's shape.
- * @returns The same conversation in the pre-0.1.7 vocabulary.
+ * Re-wrap role:'tool' as a user message with one ToolResultBlock, preserving
+ * kind:'tool'. A multi-block system message is pre-joined; other shapes stay.
  */
 export function normalizeMessages(messages: readonly unknown[] | undefined): Message[] {
   const normalized: Message[] = []
@@ -364,11 +295,7 @@ export function normalizeMessages(messages: readonly unknown[] | undefined): Mes
   return normalized
 }
 
-/**
- * Normalize request options for the mappers.
- * @param options - Request options the harness handed the adapter.
- * @returns The same options with {@link Message} history.
- */
+/** Return the same options with normalized `Message` history. */
 export function normalizeGenerateOptions(options: HarnessGenerateOptions): GenerateOptions {
   return { ...options, messages: normalizeMessages(options.messages) }
 }

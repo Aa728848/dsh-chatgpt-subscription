@@ -11,7 +11,7 @@ import type { CopilotLoginFlowDto } from '../../../shared/copilot-contracts.ts'
 
 /**
  * How many consecutive transport misses the token poll tolerates before the
- * flow fails (magpie `copilot_signin.go:29`, `copilotPollMisses = 5`).
+ * flow fails (magpie `copilot_signin.go`, `copilotPollMisses = 5`).
  */
 export const COPILOT_MAX_POLL_MISSES = 5
 
@@ -59,12 +59,9 @@ function errorText(status: number, body: unknown): string {
   return 'GitHub answered HTTP ' + status
 }
 
-/**
- * Ask GitHub for a device code.
- *
- * `scope=read:user` is what magpie requests (copilot_signin.go:81); the
- * entitlement read needs nothing more.
- */
+/** Ask GitHub for a device code. `scope=read:user` is what magpie requests (copilot_signin.go); the
+
+ * entitlement read needs nothing more. */
 export async function startCopilotDeviceAuthorization(
   fetchFn: typeof fetch = fetch,
   now: number = Date.now(),
@@ -105,13 +102,9 @@ export type CopilotPollOutcome =
   | { kind: 'failed'; error: string }
   | { kind: 'miss'; error: string }
 
-/**
- * Poll GitHub once for the device token and classify the answer.
- *
- * Kept as a pure step so the state machine (not a timer) owns the decisions:
- * `authorization_pending` is not an error, `slow_down` is an instruction, and a
- * transport failure is a miss that only a run of five turns into a failure.
- */
+/** Poll GitHub once for the device token and classify the answer. Kept as a pure step so the state
+ * machine (not a timer) owns the decisions: `authorization_pending` is not an error, `slow_down` is an
+ * instruction, and a transport failure is a miss that only a run of five turns into a failure. */
 export async function pollCopilotDeviceToken(
   authorization: CopilotDeviceAuthorization,
   fetchFn: typeof fetch = fetch,
@@ -157,14 +150,10 @@ export interface CopilotLoginManagerOptions {
   onComplete?: (login: string, facts: CopilotAccountFacts) => Promise<void> | void
 }
 
-/**
- * The device-flow sign-in, as a state machine the routes and the tests drive.
- *
- * `start()` asks for a code; `step()` performs exactly one poll and advances the
- * state; `run()` is `start()` + a `step`/`sleep` loop for production use.
- * Keeping the loop out of `step` is what makes "pending → complete" and
- * "five misses → error" testable without a timer.
- */
+/** The device-flow sign-in, as a state machine the routes and the tests drive. `start()` asks for a
+ * code; `step()` performs exactly one poll and advances the state; `run()` is `start()` + a
+ * `step`/`sleep` loop for production use. Keeping the loop out of `step` is what makes "pending →
+ * complete" and "five misses → error" testable without a timer. */
 export class CopilotLoginManager {
   private readonly fetchFn: typeof fetch
   private readonly now: () => number
@@ -252,12 +241,9 @@ export class CopilotLoginManager {
     return await this.finish(outcome.token)
   }
 
-  /**
-   * Ask whose account the token is and what plan it carries.
-   *
-   * Bounded by {@link COPILOT_FINISH_TIMEOUT_MS} because a proxy can hold
-   * api.github.com open forever (magpie copilot_signin.go:101).
-   */
+  /** Ask whose account the token is and what plan it carries. Bounded by {@link
+   * COPILOT_FINISH_TIMEOUT_MS} because a proxy can hold api.github.com open forever (magpie
+   * copilot_signin.go). */
   private async finish(token: string): Promise<CopilotLoginFlowDto> {
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort() }, COPILOT_FINISH_TIMEOUT_MS)

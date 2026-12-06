@@ -1,26 +1,3 @@
-/**
- * OAuth for the MiniMax Code subscription.
- *
- * The flow is RFC 8628 device authorization with PKCE(S256) against a public
- * client (`mcode-public`, no secret) — the shape the desktop app uses, and the
- * only one that fits a plugin with no browser callback to receive.
- *
- * Measured facts that shape this file (brief section 2.5):
- *
- * - device authorization: POST `account.minimax.cn/oauth2/device/code`
- * - token (device grant AND refresh): POST `account.minimax.cn/oauth2/token`
- * - revocation: POST `account.minimax.cn/oauth2/revoke`
- * - every call is `application/x-www-form-urlencoded` with `Accept: application/json`
- * - the device grant carries `code_challenge`/`code_challenge_method=S256` and the
- *   poll carries the matching `code_verifier`
- * - the refresh carries `grant_type=refresh_token`, `refresh_token`, `client_id`,
- *   `scope` and `audience`
- *
- * The refresh policy is the one the brief fixes at section 2.6: read the stored
- * credential first and use it while it is valid, refresh only when it is not (or
- * when the service has just rejected it), write the rotation back atomically, and
- * never let a failed refresh damage the file MiniMax Code itself depends on.
- */
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { URLSearchParams } from 'node:url'
@@ -100,11 +77,7 @@ function asString(value: unknown): string | undefined {
 }
 
 /**
- * Read the error code/description one OAuth failure body carries.
- *
- * The endpoints answer in the RFC 6749 shape (`error` + `error_description`) and
- * the desktop app's own core also accepts a nested `{error:{code,message}}`, so
- * both are unwrapped before the caller decides what the failure means.
+ * Unwrap both OAuth error shapes: RFC 6749 `error`/`error_description` and the desktop app nested `error`.
  */
 function oauthErrorFields(payload: unknown): { code: string; description: string } {
   const root = asRecord(payload) ?? {}
@@ -121,9 +94,6 @@ function oauthErrorFields(payload: unknown): { code: string; description: string
   }
 }
 
-// ---------------------------------------------------------------------------
-// PKCE
-// ---------------------------------------------------------------------------
 
 /** Bytes of entropy behind one PKCE verifier. 32 bytes is well above the RFC 7636 minimum. */
 const PKCE_VERIFIER_BYTES = 32
@@ -133,11 +103,7 @@ function base64Url(buffer: Buffer): string {
 }
 
 /**
- * One PKCE pair (RFC 7636).
- *
- * The verifier is a fresh random string per authorization; the challenge is its
- * SHA-256 digest, both base64url encoded with no padding, which is what S256
- * means on the wire.
+ * One PKCE S256 pair: a random verifier and its unpadded base64url SHA-256 challenge.
  */
 export function createPkcePair(): { verifier: string; challenge: string } {
   const verifier = base64Url(randomBytes(PKCE_VERIFIER_BYTES))
@@ -145,9 +111,6 @@ export function createPkcePair(): { verifier: string; challenge: string } {
   return { verifier, challenge }
 }
 
-// ---------------------------------------------------------------------------
-// Device authorization
-// ---------------------------------------------------------------------------
 
 /** Parsed device authorization response. */
 export interface DeviceAuthorization {
@@ -164,10 +127,7 @@ export interface DeviceAuthorization {
 }
 
 /**
- * Start a device authorization (RFC 8628 section 3.1).
- *
- * A public client sends its `client_id`, the scope and audience it wants, and the
- * PKCE challenge — no secret, which is the whole point of the device profile.
+ * Start a device authorization; a public client sends its id, scope, audience and PKCE challenge.
  */
 export async function requestDeviceAuthorization(options: {
   fetchFn?: typeof fetch
@@ -220,9 +180,6 @@ export async function requestDeviceAuthorization(options: {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Token endpoint
-// ---------------------------------------------------------------------------
 
 /** One token response, in the shape the store persists. */
 export interface MinimaxToken {
@@ -237,12 +194,7 @@ export interface MinimaxToken {
 function parseTokenResponse(record: Record<string, unknown>): MinimaxToken {
   const accessToken = asString(record.access_token)
   if (accessToken === undefined) throw new Error('MiniMax Code token response is missing its access token')
-  // An omitted refresh token is NOT a failed rotation. RFC 6749 makes it optional
-  // on every grant: a service may keep the same refresh token and only issue a new
-  // access token, and a service may also omit the field entirely. Throwing here
-  // turned a successful refresh into "sign in again" — one of the ways this line
-  // signed the user out at the top of the hour. The caller substitutes the token it
-  // presented, which is the only value that can still be correct.
+  // An omitted refresh token means the service kept the old one; do not fail a successful refresh.
   const refreshToken = asString(record.refresh_token) ?? ''
   const expiresIn = Number(record.expires_in)
   if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
@@ -265,12 +217,7 @@ export type DevicePollOutcome =
   | { kind: 'expired' }
 
 /**
- * Poll the token endpoint once for one device code (RFC 8628 section 3.4).
- *
- * A 5xx is a transport-class failure rather than a verdict on the device code, so
- * it is raised for the caller's retry loop instead of being read as "still
- * pending" — treating it as pending would spin against a broken endpoint until the
- * device code expired.
+ * Poll one device code once. A 5xx is retryable transport failure, not "still pending".
  */
 export async function pollDeviceToken(
   authorization: Pick<DeviceAuthorization, 'deviceCode' | 'codeVerifier' | 'region'>,
@@ -327,12 +274,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Refresh an access token, with a bounded retry.
- *
- * Only a transient status or a transport failure is retried. A 400/401/403, or an
- * `invalid_grant` body, is a verdict that the refresh token is dead and stops
- * immediately: retrying it can never succeed, and every attempt is a request the
- * subscription pays for.
+ * Refresh with bounded retries for transient status or transport failures; a 400/401/403 or invalid_grant is final.
  */
 export async function refreshAccessToken(
   refreshToken: string,
@@ -389,10 +331,7 @@ export async function refreshAccessToken(
 }
 
 /**
- * Revoke one token at the service.
- *
- * Best effort by design: a revocation that cannot reach the service must not stop
- * a local sign-out, because the credential is already gone from this machine.
+ * Revoke a token, best effort: failure must not block a local sign-out.
  */
 export async function revokeToken(
   token: string,
@@ -416,17 +355,9 @@ export async function revokeToken(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Login sessions
-// ---------------------------------------------------------------------------
 
 /**
- * One in-flight device-authorization session.
- *
- * The card drives the flow with an explicit poll (the route contract has
- * `/login/poll`), so the session is state the host holds between two requests
- * rather than a background loop: a host that looped on its own would keep polling
- * after the user closed the settings panel.
+ * One card-driven login session held between poll requests; no background polling after the panel closes.
  */
 interface LoginSession {
   loginId: string
@@ -513,17 +444,9 @@ export function accountFromCredentials(
 
 // Export list continues in the token-lifecycle section below.
 export { accountHost }
-// ---------------------------------------------------------------------------
-// Token lifecycle
-// ---------------------------------------------------------------------------
 
 /**
- * Process-wide tombstone for refresh tokens the service has already rejected.
- *
- * The credential is a process-wide resource shared with MiniMax Code, so every
- * component that refreshes it must see the same "recently rejected" verdict.
- * Without this, one caller's rejection would be rediscovered by the next one and
- * the account would be hammered with requests that can never succeed.
+ * Process-wide tombstones for rejected refresh tokens, so every component shares one verdict.
  */
 const rejectedRefreshTokens = new Map<string, number>()
 
@@ -551,12 +474,7 @@ export function resetRefreshRejections(): void {
 }
 
 /**
- * One in-flight refresh per credential, so concurrent callers share a rotation.
- *
- * Keyed on the credential the rotation started from. The module-wide promise this
- * replaced was shared by EVERY caller, which cannot be right for a pool: a second
- * account would have been handed the first account's freshly rotated token, and
- * the desktop app's own file would have been written with a stranger's session.
+ * One in-flight refresh per credential, so a second account can never receive the first account token.
  */
 const inFlightRefreshes = new Map<string, { token: string; promise: Promise<MinimaxCodeCredentials> }>()
 
@@ -570,13 +488,7 @@ function refreshFlightKey(credentials: MinimaxCodeCredentials): string {
 }
 
 /**
- * The in-flight rotation this call may join.
- *
- * ONLY one that started from the very token this caller holds. A rotation of a
- * LATER credential of the same session is not a substitute — its result belongs to
- * the caller that started it, and adopting it here would hand back a credential
- * this caller never asked for. That case is handled by re-reading the store, which
- * is where the newer credential already is.
+ * Join only a rotation that started from this exact token; a newer credential is read back from the store instead.
  */
 function joinInFlightRefresh(credentials: MinimaxCodeCredentials): Promise<MinimaxCodeCredentials> | null {
   const active = inFlightRefreshes.get(refreshFlightKey(credentials))
@@ -602,32 +514,8 @@ function signInAgainMessage(reason: string): string {
 }
 
 /**
- * Return a usable access token, refreshing and writing back only when needed.
- *
- * This is the whole of the contention discipline in one function:
- *
- * 1. read the stored credential and use it as-is while it is comfortably valid —
- *    the common case, and the one that never touches the file or the network;
- * 2. renew EARLY (PRE_EXPIRY_REFRESH_MS before expiry) rather than at the boundary
- *    the service refuses at, or when `force` reports a 401 the service has already
- *    issued;
- * 3. share one rotation between concurrent callers of the SAME credential, and go
- *    through the store's rotation registry so a rotation the desktop app is doing
- *    to the same file is waited for rather than raced;
- * 4. write the result back through the store's atomic replacement, and remember a
- *    rejection only when the credential on disk is still the rejected one.
- *
- * Step 4 is the one the every-hour sign-out hung on. `invalid_grant` used to be
- * recorded unconditionally, but that verdict has two possible meanings and only
- * one of them is "this sign-in is dead":
- *
- * - the token really is revoked (`invalid_grant` / `invalid_client`), which is a
- *   sign-in problem;
- * - another holder of the very same session rotated first, so the token this call
- *   presented was already spent. The service cannot tell the two apart, and the
- *   plugin must not either — so it looks at the file. A credential newer than the
- *   one it presented means somebody else rotated successfully, and that credential
- *   is adopted instead of being buried under a tombstone.
+ * Return a usable access token: reuse a comfortably valid credential, renew before expiry or on force,
+ * share one rotation per credential, write back atomically, and only tombstone a rejection that storage confirms.
  */
 export async function ensureAccessToken(
   store: MinimaxCodeCredentialStore,
@@ -640,10 +528,7 @@ export async function ensureAccessToken(
     )
   }
 
-  // "Comfortably valid" is the STORE's question (credentialIsFresh); this one is
-  // "should this plugin rotate on its own schedule", which is what the pre-expiry
-  // margin answers. Answering it with the freshness rule is precisely how the line
-  // ended up rotating only inside the last minute of an hour.
+  // Freshness asks whether the token works now; this margin decides whether to rotate early.
   if (options.force !== true && !credentialNeedsRefresh(credentials)) return credentials
 
   // A stored credential the service has not actually been asked about yet is not
@@ -704,12 +589,7 @@ export async function ensureAccessToken(
 }
 
 /**
- * Poll one live sign-in once and, on success, persist what it produced.
- *
- * The persisted credential is plugin-owned: a device-code sign-in started here
- * has no record in the desktop app's `auth.json` (its record key embeds a hash
- * this plugin cannot reproduce), so writing a fabricated entry there would leave
- * the app with an entry it never reads.
+ * Poll one live sign-in and persist the result as plugin-owned; a fabricated native record would never be read.
  */
 export async function pollWebLogin(
   store: MinimaxCodeCredentialStore,
@@ -718,18 +598,7 @@ export async function pollWebLogin(
     fetchFn?: typeof fetch
     signal?: AbortSignal
     /**
-     * Called with the credential a completed sign-in produced, after it has been
-     * persisted.
-     *
-     * The single-credential store cannot express a second account, so without this
-     * a sign-in started from the card would never join the pool: the pool would
-     * keep serving its existing accounts, and the user's new sign-in would exist
-     * only as the mirror file. The pool installs this hook and adds the credential
-     * as its own account.
-     *
-     * A failure here must not fail the sign-in: the credential is already durable,
-     * and the pool is a routing convenience on top of it. The caller receives the
-     * authenticated verdict either way.
+     * Hook adding a completed sign-in to the pool. A failure here must not fail the already-persisted sign-in.
      */
     onSave?: (credentials: MinimaxCodeCredentials) => Promise<void>
   } = {},

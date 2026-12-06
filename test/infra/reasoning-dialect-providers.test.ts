@@ -62,8 +62,8 @@ describe('provider reasoning replay', () => {
       body: JSON.stringify({ choices: [{ delta: { reasoning: 'learn' } }] }),
       statusCode: 'OK',
     }), state)
-    // 回放现在有来源门（见 docs/qoder-line-plan.md「推理回放」）：没有来源标记的
-    // 历史消息一律不回放。这条用例考的是「学到的 key 名」，所以给它补一份同源的标记。
+    // Replay requires a source marker; this case adds one because it tests the
+    // learned key names.
     const history = reasoningHistory('qoder')
     history.messages[0] = {
       ...history.messages[0],

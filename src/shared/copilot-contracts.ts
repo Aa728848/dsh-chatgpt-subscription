@@ -1,11 +1,8 @@
 import type { AccountRotationStrategy, PoolAccountQuotaDto, PoolAccountSummaryDto } from './account-pool-contracts.ts'
 
-/**
- * Public settings contracts for the GitHub Copilot subscription line.
- *
- * No secret ever crosses this module: the GitHub token and the Copilot session
- * token stay host-only (see `host/providers/copilot/token-store.ts`).
- */
+/** Public settings contracts for the GitHub Copilot subscription line. No secret ever crosses this
+ * module: the GitHub token and the Copilot session token stay host-only (see
+ * `host/providers/copilot/token-store.ts`). */
 export const COPILOT_PROVIDER_ID = 'copilot'
 export const COPILOT_PROVIDER_NAME = 'GitHub Copilot（订阅）'
 export const COPILOT_ROUTE_PREFIX = '/copilot/api'
@@ -42,13 +39,9 @@ export interface CopilotAccountSummaryDto extends PoolAccountSummaryDto {
   copilotPlan?: string
 }
 
-/**
- * One login flow as the card renders it.
- *
- * The three resting states are all real: `idle` with a populated pool means a
- * previous host process signed in (a flow is process-local), `idle` with an
- * empty pool means nobody ever signed in, and only `complete` is a live win.
- */
+/** One login flow as the card renders it. The three resting states are all real: `idle` with a
+ * populated pool means a previous host process signed in (a flow is process-local), `idle` with an
+ * empty pool means nobody ever signed in, and only `complete` is a live win. */
 export interface CopilotLoginFlowDto {
   status: 'idle' | 'pending' | 'complete' | 'error'
   userCode: string | null
@@ -83,13 +76,9 @@ export interface CopilotWebStatus {
   quotaError: string | null
 }
 
-/**
- * Settings patch.
- *
- * `enabledModelIds` is tri-state on purpose: `null` means "the user never
- * chose", `[]` means "everything off", and a list means exactly that list.
- * A schema default of `[]` would erase the first state (see the line plan).
- */
+/** Settings patch. `enabledModelIds` is tri-state on purpose: `null` means "the user never chose", `[]`
+ * means "everything off", and a list means exactly that list. A schema default of `[]` would erase the
+ * first state (see the line plan). */
 export interface CopilotSettingsUpdateDto {
   enabled?: boolean
   enabledModelIds?: string[] | null

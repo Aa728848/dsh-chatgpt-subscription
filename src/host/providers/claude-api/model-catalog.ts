@@ -2,20 +2,9 @@ import type { ClaudeApiModelDto, ClaudeApiReasoningEffort } from '../../../share
 import type { ClaudeApiSettings } from './token-store.ts'
 
 /**
- * Per-model capability table of the Claude API line.
- *
- * SOURCES. Support lists are the featureMetadata.supportedModels blocks of the official
- * pages fetched 2026-11-21 under https://platform.claude.com/docs/en/ :
- *   build-with-claude/mid-conversation-system-messages   -> midConversationSystem
- *   build-with-claude/preserved-thinking/prefix-checks    -> preservedThinking
- *   build-with-claude/compaction-on-demand                -> serverCompaction
- *   build-with-claude/fast-mode                           -> fastMode ('beta' = needs the fast-mode header)
- *   build-with-claude/context-editing                     -> contextEditing
- * Window, output cap, thinking form, effort ladder and temperature come from the in-repo
- * transcription src/host/claude/model-catalog.ts (read as a reference, not imported), and
- * three of them were re-checked live: claude-haiku-5-5 rejects budget thinking and a
- * non-default temperature, and 128000 is the output cap of claude-haiku-5-5 and claude-opus-5-5.
- * UNVERIFIED: the Mythos rows mirror their Fable siblings because the docs list them together.
+ * Per-model capabilities. Feature support comes from the official pages below (fetched
+ * 2026-11-21); window/output/thinking/temperature come from the in-repo Claude table,
+ * partly re-checked live. Mythos rows mirror their Fable siblings.
  */
 export type ClaudeApiThinkingMode = 'adaptive' | 'budget' | 'none'
 export type ClaudeApiFastMode = 'ga' | 'beta' | null
@@ -86,10 +75,9 @@ export const CLAUDE_API_MODELS: readonly ClaudeApiModelEntry[] = Object.freeze([
   row('claude-haiku-4-5-20251001', 'Claude Haiku 4.5', LEGACY_ROW),
 ])
 
-/** Template for an id the table has never heard of. */
+/** Template for an unknown id. */
 function templateFor(id: string, name: string): ClaudeApiModelEntry {
-  // A newer Claude id inherits the current generation: every current model is adaptive and
-  // supports the request-shape features, and block_binding in drop mode is the safe side.
+  /** A newer Claude id inherits the current generation; unknown gateway ids get the plainest request. */
   if (id.toLowerCase().startsWith('claude-')) return { ...CURRENT, id, name, known: false }
   // Anything else a custom gateway lists gets the plainest Messages request this line can build.
   return {
@@ -99,7 +87,7 @@ function templateFor(id: string, name: string): ClaudeApiModelEntry {
   }
 }
 
-/** `[1m]` 是同一模型的 1M 上下文别名；能力必须继承基名行，不能套 CURRENT 模板。 */
+/** `[1m]` is the 1M-context alias of the same model and inherits its base row. */
 function longContextBaseId(id: string): string | undefined {
   return id.endsWith('[1m]') ? id.slice(0, -'[1m]'.length) : undefined
 }
@@ -139,9 +127,8 @@ function entryFor(id: string, displayName: string | undefined): ClaudeApiModelEn
 }
 
 /**
- * Parse the live GET /v1/models envelope ({ data: [{ id, display_name }] }).
- * Capabilities always come from this module, never from the listing: a gateway may
- * synthesize the listing (observed: display_name equal to the id and no capability fields).
+ * Parse `{ data: [{ id, display_name }] }`. Capabilities always come from this
+ * module: a gateway may synthesize ids without capability fields.
  */
 export function parseClaudeApiModelListing(payload: unknown): ClaudeApiModelEntry[] {
   const data = isRecord(payload) && Array.isArray(payload.data) ? payload.data : []
@@ -183,11 +170,9 @@ export function parsePersistedClaudeApiModelEntries(value: unknown): ClaudeApiMo
 }
 
 /**
- * The ids a request may use: THE one selection rule for listModels, the settings card and the hub count.
- *
- * null means every listed model. An explicit [] means none, in both phases. An explicit list is
- * applied only to a LIVE catalog: the shipped fallback table and a user's list are different id
- * vocabularies, so filtering the fallback through the list could hide the whole line on a cold start.
+ * The ids a request may use: the one rule for listModels, the settings card and the
+ * hub. `null` means every listed model; an explicit `[]` means none. Filtering is
+ * applied only to a LIVE catalog, because the fallback table uses different ids.
  */
 export function convergeClaudeApiSelection(entries: readonly ClaudeApiModelEntry[], settings: Pick<ClaudeApiSettings, 'enabledModelIds'>, live: boolean): Set<string> {
   const selected = settings.enabledModelIds

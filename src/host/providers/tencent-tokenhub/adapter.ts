@@ -58,13 +58,10 @@ const ASSUMED_CACHE_TTL_MS = 5 * 60_000
  */
 let cacheParamsRejected = false
 
-/**
- * `prompt_cache_options` for this request, or none.
- *
- * TTL is fixed at the documented default: the line exposes no TTL setting, and a value
- * that only restates the default is still worth sending explicitly — it is what the
- * documented switch looks like, and the refusal path handles an endpoint that disagrees.
- */
+/** `prompt_cache_options` for this request, or none. TTL is fixed at the documented default: the line
+ * exposes no TTL setting, and a value that only restates the default is still worth sending explicitly
+ * — it is what the documented switch looks like, and the refusal path handles an endpoint that
+ * disagrees. */
 function tokenhubCacheParams(override: PromptCacheOverride | undefined): Record<string, unknown> {
   const policy = promptCachePolicyOf(PROVIDER_ID, override)
   return policy.mode === 'none' || cacheParamsRejected ? {} : { prompt_cache_options: { mode: 'implicit', ttl: '5m' } }

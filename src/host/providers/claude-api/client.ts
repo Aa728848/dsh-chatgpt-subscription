@@ -14,11 +14,8 @@ import {
 } from './types.ts'
 
 /**
- * Host I/O of the Claude API line: the official Claude Code header set, the
- * paginated model listing and the explicit connectivity check.
- *
- * Every wire constant is imported from ./types.ts (capture-backed); this module
- * only assembles requests and parses answers. See docs/claude-api-line-plan.md.
+ * Host I/O for the API line: official header assembly, paginated model listing
+ * and an explicit connectivity check. Wire constants live in ./types.ts.
  */
 
 export interface ClaudeApiHeadersInput {
@@ -27,11 +24,7 @@ export interface ClaudeApiHeadersInput {
   sessionUuid: string
   betas: readonly string[]
   firstParty?: ClaudeCodeFirstPartyContext
-  /**
-   * Accepted so a caller can state its intent, but it does NOT change the header
-   * set: the captured client sends accept: application/json on stream:true
-   * requests too (both requests of test/fixtures/claude-api/request-2.1.330.json).
-   */
+  /** Accepted for caller intent; the captured client keeps JSON accept even when streaming. */
   stream?: boolean
 }
 
@@ -68,10 +61,8 @@ function nonEmpty(value: unknown): string | null {
 }
 
 /**
- * The three body shapes of the plan's "error body" section: the official
- * {type,error:{message,type,details:{error_code}},request_id}, the gateway's
- * {error:{message,type},type} and the bare {code,message}. The public message
- * always carries the HTTP status and is redacted before it can reach a DTO.
+ * Parse the official, gateway and bare `{ code, message }` error shapes. The
+ * public message carries the HTTP status and is redacted before reaching a DTO.
  */
 export function parseClaudeApiError(status: number, text: string, apiKey?: string): ClaudeApiErrorDetail {
   let payload: unknown
@@ -101,9 +92,8 @@ const PAGE_LIMIT = 1000
 const MAX_PAGES = 10
 
 /**
- * GET <baseUrl>/v1/models?limit=1000, following has_more/last_id with after_id.
- * The page cap bounds a gateway that always answers has_more:true; ids are
- * de-duplicated across pages because a cursor may repeat the boundary row.
+ * Follow has_more/last_id up to a page cap that bounds gateways claiming more
+ * forever. Ids are de-duplicated because a cursor may repeat the boundary row.
  */
 export async function listClaudeApiModels(input: ClaudeApiListingInput): Promise<ClaudeApiModelEntry[]> {
   const headers = buildClaudeApiHeaders({

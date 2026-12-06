@@ -1,16 +1,9 @@
-/**
- * Russian dictionary for the Qoder (subscription) tab.
- *
- * Mirrors `qoder/locales.ts` key for key, wording taken from `en`. The three
- * one-line model-row labels lead, then the shared account-pool card, and the two
- * labels the Qoder card rewrites (the composer badge and the window fallback) are
- * overridden at the tail, exactly where the source rewrites them.
- */
+/** Russian dictionary for the Qoder subscription tab. */
 import type { QoderLocaleKey } from '../providers/qoder/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<QoderLocaleKey, string> = {
-  // One-line capability per model row (data, not prose — same habit as OpenDesign).
+  // One capability line per model row (data, not prose).
   modelRowEfforts: 'уровни {list}',
   modelRowNoEfforts: 'без уровней',
   modelRowOutput: 'вывод {cap}',

@@ -152,16 +152,10 @@ export async function kimiCodeHeaders(
 }
 
 /**
- * Headers for one model call.
- *
- * The managed service attributes usage to the installation, so the same
- * \`X-Msh-*\` device identity the account endpoints require is sent here too.
- * The product token stays this plugin's own: the service documents third-party
- * clients against this endpoint, and claiming to be the official CLI is both
- * dishonest and, per its own terms, grounds for suspending the subscription.
- * The cost of that honesty is that a non-whitelisted user agent can be routed to
- * a deprioritized pool, which answers with a transient 429 — the retry policy in
- * the adapter is what absorbs it.
+ * Headers for one model call. The managed service attributes usage to the installation, so the same
+ * \`X-Msh-*\` device identity the account endpoints require is sent here too. The cost of that honesty
+ * is that a non-whitelisted user agent can be routed to a deprioritized pool, which answers with a
+ * transient 429 — the retry policy in the adapter is what absorbs it.
  */
 export async function modelRequestHeaders(accessToken: string, wire: KimiCodeWire): Promise<Record<string, string>> {
   const auth: Record<string, string> = wire === 'anthropic'
@@ -181,9 +175,6 @@ export function requestUrl(wire: KimiCodeWire, region: KimiCodeRegion): string {
     : openAIUrl('/chat/completions', region)
 }
 
-// ---------------------------------------------------------------------------
-// Model catalog
-// ---------------------------------------------------------------------------
 
 interface CatalogCache {
   fetchedAt: number
@@ -200,13 +191,11 @@ interface CatalogCache {
 
 let catalogCache: CatalogCache | null = null
 /**
- * Bumped by every cache clear so a fetch already in flight cannot publish.
- *
- * A stale-while-revalidate refresh answers its caller from cache and keeps
- * fetching. Clearing the cache — a sign-out, a forced refresh, a test starting
- * over — must therefore also silence that refresh: without this it landed
- * afterwards and republished both the in-memory cache and the persisted
- * snapshot it was written to invalidate.
+ * Bumped by every cache clear so a fetch already in flight cannot publish. A stale-while-revalidate
+ * refresh answers its caller from cache and keeps fetching. Clearing the cache — a sign-out, a forced
+ * refresh, a test starting over — must therefore also silence that refresh: without this it landed
+ * afterwards and republished both the in-memory cache and the persisted snapshot it was written to
+ * invalidate.
  */
 let catalogCacheEpoch = 0
 /**
@@ -224,7 +213,7 @@ export function clearCachedCatalog(): void {
   catalogCache = null
   catalogSnapshotScopesLoaded.clear()
   // The remembered credential belongs to the listing being dropped: a forced
-  // refresh or a test must not answer from a token the cache no longer holds.
+
   catalogActiveRegions.clear()
 }
 
@@ -233,13 +222,11 @@ export function getCachedCatalog(): KimiCodeCatalogModel[] {
 }
 
 /**
- * Synchronously resolve the effective context window currently honoured for one
- * Kimi Code model id.
- *
- * Mirrors `KimiCodeAdapter.contextWindowFor` precedence: explicit user override
- * first, then the cached live `/v1/models` entry, then the shipped static table,
- * all folded through {@link effectiveContextWindow}. Returns `undefined` for an
- * unknown model id that has neither an override nor a catalog entry.
+ * Synchronously resolve the effective context window currently honoured for one Kimi Code model id.
+ * Mirrors `KimiCodeAdapter.contextWindowFor` precedence: explicit user override first, then the cached
+ * live `/v1/models` entry, then the shipped static table, all folded through {@link
+ * effectiveContextWindow}. Returns `undefined` for an unknown model id that has neither an override
+ * nor a catalog entry.
  */
 export function resolvedKimiContextWindow(
   modelId: string,
@@ -262,25 +249,14 @@ export function resolvedKimiContextWindow(
  * change a request or the picker are read; an entry with no positive context
  * length is dropped rather than shown as a zero-capacity model.
  */
-/** Lifecycle markers the service sets on a model it no longer offers. */
+
 const RETIRED_MODEL_STATUSES = new Set(['deprecated', 'alpha', 'retired'])
 
 /**
- * Read the three-state thinking declaration.
- *
- * Kept separate from the effort list because it can contradict it: a model may
- * ship `valid_efforts` that still contain `none` while the declaration says it
- * can only reason. When both are present the declaration wins, because it is
- * the field the service introduced to replace the older boolean.
- *
- * Two dialects state it. The unified schema nests it under `reasoning`:
- * `{ "type": "only" | "both" | "none" }`; the older listing states it flat as
- * `supports_thinking_type`. The unified object is read first, because it is
- * the newer field and the one that also carries the effort ladder; the flat
- * field remains the fallback for a server that still speaks the old shape.
- *
- * The unified schema spells the non-thinking state `none`; the internal
- * three-state keeps the legacy `no`.
+ * Read the three-state thinking declaration. Kept separate from the effort list because it can
+ * contradict it: a model may ship `valid_efforts` that still contain `none` while the declaration says
+ * it can only reason. Two dialects state it. The unified schema nests it under `reasoning`: `{ "type":
+ * "only" | "both" | "none" }`; the older listing states it flat as `supports_thinking_type`.
  */
 function parseThinkingType(record: Record<string, unknown>): KimiCodeThinkingType | undefined {
   const reasoning = asRecord(record.reasoning)
@@ -294,23 +270,10 @@ function parseThinkingType(record: Record<string, unknown>): KimiCodeThinkingTyp
 }
 
 /**
- * Read one model entry from the live listing.
- *
- * The service has published two shapes of the same listing and this parser
- * reads both:
- *
- * - the unified schema, which nests the window under `limit.context`, the
- *   input cap under `limit.input`, the thinking declaration and the effort
- *   ladder under `reasoning`, the accepted media under `modalities.input`
- *   and the message-level tool flag under `tools.dynamic_load`;
- * - the older flat schema, which states the same facts as
- *   `context_length`, `max_input_tokens`, `supports_thinking_type`,
- *   `think_efforts`, `supports_image_in` / `supports_video_in` and
- *   `supports_dynamic_tools`.
- *
- * A field the unified schema carries wins over its flat counterpart, because
- * that is the shape the service is moving towards; a field only the flat shape
- * carries is still read, so an older server keeps working.
+ * Read one model entry from the live listing. The service has published two shapes of the same listing
+ * and this parser reads both: the unified schema, which nests the window under `limit.context`, the
+ * input cap under `limit.input`, the thinking declaration and the effort ladder under `reasoning`, the
+ * accepted media under `modalities.input` and the message-level tool flag under `tools.dynamic_load`.
  */
 function parseCatalogModel(value: unknown): KimiCodeCatalogModel | undefined {
   const record = asRecord(value)
@@ -413,20 +376,9 @@ function parseCatalogModel(value: unknown): KimiCodeCatalogModel | undefined {
 }
 
 /**
- * Fetch the models the signed-in subscription can use.
- *
- * The live listing is authoritative — it is what tells the plugin which models
- * the account's tier actually unlocks — so it is cached for half an hour and
- * re-read on demand from the settings card.
- *
- * The cache is consulted BEFORE a token is acquired whenever the caller does not
- * already hold one. That order is load-bearing: acquiring a token reads the
- * credential store, and on Windows that is a DPAPI unprotect through a spawned
- * `powershell.exe` (~200 ms). The harness resolves every model of every
- * provider when it builds the picker's catalog, and each resolution calls in
- * here, so acquiring first turned one catalog into one process launch per
- * model. A caller that passes `accessToken` still keys the cache on the token,
- * because a different account can see a different listing.
+ * Fetch the models the signed-in subscription can use. The cache is consulted BEFORE a token is
+ * acquired whenever the caller does not already hold one. A caller that passes `accessToken` still
+ * keys the cache on the token, because a different account can see a different listing.
  */
 export function loadProviderModels(options: {
   fetchFn?: typeof fetch
@@ -436,13 +388,11 @@ export function loadProviderModels(options: {
   signal?: AbortSignal
   force?: boolean
   /**
-   * Read the active credential from the account pool.
-   *
-   * Every refresh rotates the refresh token and invalidates the previous one.
-   * The single-credential file is a *copy* of the pool's primary account, so
-   * refreshing that copy spends the token the pool will present on the next
-   * model request — the account then reads as rejected until a new sign-in.
-   * Supplying this keeps the loader on the one credential authority.
+   * Read the active credential from the account pool. Every refresh rotates the refresh token and
+   * invalidates the previous one. The single-credential file is a *copy* of the pool's primary account,
+   * so refreshing that copy spends the token the pool will present on the next model request — the
+   * account then reads as rejected until a new sign-in. Supplying this keeps the loader on the one
+   * credential authority.
    */
   credentialProvider?: (region: KimiCodeRegion) => Promise<string | undefined>
 } = {}): Promise<KimiCodeCatalogModel[]> {
@@ -486,12 +436,10 @@ async function cachedOrRevalidate(options: {
   }
   if (!catalogSnapshotScopesLoaded.has(region)) {
     catalogSnapshotScopesLoaded.add(region)
-    // The snapshot is scoped to the region it was fetched for, and the cache
-    // entry it produces is keyed on this caller's own region rather than on a
-    // token that was never read. Reading the shared file here is what put one
-    // region's models and context windows behind another region's credential:
-    // a mainland-cn listing answered a global caller because the snapshot was
-    // written and read under one name.
+    // The snapshot is scoped to the region it was fetched for, and the cache entry it produces is keyed on
+    // this caller's own region rather than on a token that was never read. Reading the shared file here is
+    // what put one region's models and context windows behind another region's credential: a mainland-cn
+    // listing answered a global caller because the snapshot was written and read under one name.
     const rehydratedAt = await rehydrateCatalogCache(
       catalogSnapshotName('kimi-code', region),
       parsePersistedCatalogModels,
@@ -508,12 +456,11 @@ async function cachedOrRevalidate(options: {
 
   if (accessToken === undefined) {
     if (options.store === undefined) return []
-    // A token already held for this region — the pool's active account, read by
-    // the caller — is preferred over decrypting the single-credential mirror.
-    // Every refresh rotates the refresh token and invalidates the old one, so
-    // the mirror must not be refreshed on its own while a pool serves the line:
-    // it holds a copy of the same token, and rotating that copy would kill the
-    // one the pool will present on the next model request.
+    // A token already held for this region — the pool's active account, read by the caller — is preferred
+    // over decrypting the single-credential mirror. Every refresh rotates the refresh token and
+
+    // line: it holds a copy of the same token, and rotating that copy would kill the one the pool will
+    // present on the next model request.
     accessToken = catalogAccessToken(region)
     // A pool credential beats the mirror: the mirror is a copy of one pool
     // account, and refreshing it would invalidate the token the pool is about
@@ -617,13 +564,8 @@ function cacheKeyOf(region: KimiCodeRegion, accessToken: string): string {
 }
 
 /**
- * Region whose active account is already carried by the catalog cache.
- *
- * The settings card reads the card and the catalog with the pool's active
- * credential but calls the loader without one, so without this the loader would
- * fall back to the single-credential mirror — a second copy of the same
- * rotating refresh token. Refreshing that copy invalidates the token the pool
- * will present on the next model request, and the account then reads as
+ * Region whose active account is already carried by the catalog cache. Refreshing that copy
+ * invalidates the token the pool will present on the next model request, and the account then reads as
  * rejected until a new sign-in.
  */
 const catalogActiveRegions = new Map<KimiCodeRegion, string>()
@@ -641,7 +583,13 @@ function catalogAccessToken(region: KimiCodeRegion): string | undefined {
   return catalogActiveRegions.get(region)
 }
 
-/** Test seam: forget which credential the cached listings were fetched with. */
+/**
+ * Read the three-state thinking declaration. Kept separate from the effort list because it can contradict it: a model may ship `valid_efforts` that still contain `none` while
+ * the declaration says it can only reason. When both are present the declaration wins, because it is the field the service introduced to replace the older boolean. Two dialects
+ * state it. The unified schema nests it under `reasoning`: `{ "type": "only" | "both" | "none" }`; the older listing states it flat as `supports_thinking_type`. The unified
+ * object is read first, because it is the newer field and the one that also carries the effort ladder; the flat field remains the fallback for a server that still speaks the
+ * old shape. The unified schema spells the non-thinking state `none`; the internal three-state keeps the legacy `no`.
+ */
 export function clearCatalogCredentials(): void {
   catalogActiveRegions.clear()
 }
@@ -672,13 +620,11 @@ export function wireForCatalogEntry(modelId: string, catalog: readonly KimiCodeC
 }
 
 /**
- * Thinking levels for one model, from the catalog when it declares them.
- *
- * `supports_thinking_type` is applied last because it is the field that can
- * invalidate the effort list itself. A model that declares `only` reasons at
- * every level, so offering `none` asks for a turn the service will reject; a
- * model that declares `no` does not reason at all, so exposing its levels would
- * advertise behaviour it does not have.
+ * Thinking levels for one model, from the catalog when it declares them. `supports_thinking_type` is
+ * applied last because it is the field that can invalidate the effort list itself. A model that
+ * declares `only` reasons at every level, so offering `none` asks for a turn the service will reject;
+ * a model that declares `no` does not reason at all, so exposing its levels would advertise behaviour
+ * it does not have.
  */
 export function reasoningEffortsForEntry(modelId: string, catalog: readonly KimiCodeCatalogModel[]): string[] {
   const entry = catalog.find((model) => model.id === modelId)
@@ -699,12 +645,8 @@ export function reasoningEffortsForEntry(modelId: string, catalog: readonly Kimi
 }
 
 /**
- * Default thinking level for one model, when the server states one.
- *
- * A declared default that the resolved effort list no longer contains is
- * dropped rather than carried through: with `only` in force the list can lose
- * `none`, and a default naming a level the model can no longer be asked for
- * would fail on the first turn that relied on it.
+ * Default thinking level for one model, when the server states one. dropped rather than carried
+ * through: with `only` in force the list can lose would fail on the first turn that relied on it.
  */
 export function defaultReasoningEffortForEntry(
   modelId: string,
@@ -717,13 +659,10 @@ export function defaultReasoningEffortForEntry(
 }
 
 /**
- * Whether one model accepts tool declarations at all.
- *
- * Distinct from {@link dynamicToolsForEntry}, which asks the narrower question
- * of message-level declarations: a model can take tools at the top level and
- * not accept them per message, and collapsing the two would disable tools on a
- * model that still works. Precedence is the live listing, including an
- * explicit false, then the shipped registry.
+ * Whether one model accepts tool declarations at all. Distinct from {@link dynamicToolsForEntry},
+ * which asks the narrower question of message-level declarations: a model can take tools at the top
+ * level and not accept them per message, and collapsing the two would disable tools on a model that
+ * still works. Precedence is the live listing, including an explicit false, then the shipped registry.
  */
 export function toolUseForEntry(modelId: string, catalog: readonly KimiCodeCatalogModel[]): boolean {
   const entry = catalog.find((model) => model.id === modelId)
@@ -746,15 +685,10 @@ export function maxInputTokensForEntry(
 }
 
 /**
- * Whether one model accepts message-level tool declarations.
- *
- * THE single resolution point for `dynamically_loaded_tools`: the settings card
- * and the request builder must never disagree, because the failure mode is a UI
- * that promises a capability the sent request silently drops. Precedence is the
- * live listing (including an explicit false), then the shipped registry.
- *
- * @param modelId - exact model id.
- * @param catalog - live catalog, possibly empty when offline.
+ * Whether one model accepts message-level tool declarations. THE single resolution point for
+ * `dynamically_loaded_tools`: the settings card and the request builder must never disagree, because
+ * the failure mode is a UI that promises a capability the sent request silently drops. Precedence is
+ * the live listing (including an explicit false), then the shipped registry.
  */
 export function dynamicToolsForEntry(
   modelId: string,
@@ -826,9 +760,6 @@ export function buildModelOptions(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Quota
-// ---------------------------------------------------------------------------
 
 /**
  * How many accounts' snapshots are remembered.
@@ -843,16 +774,11 @@ const QUOTA_ACCOUNT_LIMIT = 20
 const UNNAMED_ACCOUNT_KEY = ''
 
 /**
- * One newest snapshot PER ACCOUNT, keyed by the account id the caller stated.
- *
- * Quota follows the account: rotation decides which account spends the next
- * request, so a single slot could only ever describe whichever account was read
- * last. The pool's card draws every account its own reading, so each account
- * keeps its own entry; past the cap the oldest read is evicted.
- *
- * This map is a memory read only. Nothing here fetches — the settings card
- * builds its account list from it, and that must never cost one upstream
- * request per pooled account.
+ * One newest snapshot PER ACCOUNT, keyed by the account id the caller stated. Quota follows the
+ * account: rotation decides which account spends the next request, so a single slot could only ever
+ * describe whichever account was read last. This map is a memory read only. Nothing here fetches — the
+ * settings card builds its account list from it, and that must never cost one upstream request per
+ * pooled account.
  */
 const quotaCache = new Map<string, KimiCodeAccountQuota>()
 
@@ -869,7 +795,13 @@ function quotaCacheKeyFor(accountId?: string | null): string {
   return accountId ?? UNNAMED_ACCOUNT_KEY
 }
 
-/** The entry read most recently, whichever account it belongs to. */
+/**
+ * Read the three-state thinking declaration. Kept separate from the effort list because it can contradict it: a model may ship `valid_efforts` that still contain `none` while
+ * the declaration says it can only reason. When both are present the declaration wins, because it is the field the service introduced to replace the older boolean. Two dialects
+ * state it. The unified schema nests it under `reasoning`: `{ "type": "only" | "both" | "none" }`; the older listing states it flat as `supports_thinking_type`. The unified
+ * object is read first, because it is the newer field and the one that also carries the effort ladder; the flat field remains the fallback for a server that still speaks the
+ * old shape. The unified schema spells the non-thinking state `none`; the internal three-state keeps the legacy `no`.
+ */
 function newestQuotaEntry(): KimiCodeAccountQuota | undefined {
   return quotaCache.get(quotaLastKey)
 }
@@ -990,13 +922,10 @@ function usageWindow(
 }
 
 /**
- * Read the windowed quota block.
- *
- * The service's own shape nests one entry per window under `usages`; a
- * community-documented alternative reports a top-level `usage` plus a
- * `limits[]` array. Both are read so a service-side change of shape does not
- * silently blank the card, and an unrecognized payload yields no windows rather
- * than a fabricated 0%.
+ * Read the windowed quota block. The service's own shape nests one entry per window under `usages`; a
+ * community-documented alternative reports a top-level `usage` plus a `limits[]` array. Both are read
+ * so a service-side change of shape does not silently blank the card, and an unrecognized payload
+ * yields no windows rather than a fabricated 0%.
  */
 export function parseUsageWindows(payload: unknown): KimiCodeUsageWindow[] {
   const root = asRecord(payload) ?? {}
@@ -1047,7 +976,7 @@ export function parseUsageWindows(payload: unknown): KimiCodeUsageWindow[] {
 }
 
 /**
- * Convert the fixed-point money field the service uses into cents.
+ * Convert the 1e-6-cent money field the service uses into cents.
  *
  * Amounts arrive as 1e-6 cents; a positive amount that would round to zero is
  * reported as one cent, because "you have something left" is closer to the
@@ -1064,8 +993,8 @@ export function fixedPointToCents(value: unknown): number | null {
 /**
  * Read a money object's `priceInCents` field.
  *
- * Unlike the wallet balance — which is fixed-point 1e-6 cents — this field is
- * already a plain cent amount, so applying the fixed-point divisor here would
+ * Unlike the wallet balance — which is 1e-6 cents — this field is
+ * already a plain cent amount, so applying the 1e-6 divisor here would
  * under-report a charge limit by six orders of magnitude.
  */
 function moneyCents(value: unknown): number | null {
@@ -1110,11 +1039,9 @@ export function parseExtraUsage(payload: unknown): KimiCodeExtraUsage | null {
 }
 
 /**
- * Display name for each machine membership level the service reports.
- *
- * `/usages` used to carry `user_level_name` directly and stopped doing so, so
- * the code is now often the only tier signal available; without this table the
- * card would show a raw enum. Names are the ones Kimi's own pricing page uses.
+ * Display name for each machine membership level the service reports. the code is now often the only
+ * tier signal available; without this table the card would show a raw enum. Names are the ones Kimi's
+ * own pricing page uses.
  */
 const MEMBERSHIP_LEVEL_NAMES: Record<string, string> = {
   LEVEL_FREE: 'Adagio',
@@ -1183,13 +1110,11 @@ const PROFILE_NAME_KEYS = [
 ] as const
 
 /**
- * Every record a profile payload may keep the identity in, outermost first.
- *
- * The endpoint has answered flat (`{ nickname, email, ... }`) and nested
- * (`{ data: { userInfo: { ... } } }`) on different gateway versions, and a
- * nested envelope may hold credentials-adjacent siblings at the top level too,
- * so the search never commits to one shape: each container is tried in turn and
- * the first one that names a field wins.
+ * Every record a profile payload may keep the identity in, outermost first. The endpoint has answered
+ * flat (`{ nickname, email, ... }`) and nested (`{ data: { userInfo: { ... } } }`) on different
+ * gateway versions, and a nested envelope may hold credentials-adjacent siblings at the top level too,
+ * so the search never commits to one shape: each container is tried in turn and the first one that
+ * names a field wins.
  */
 function profileRecords(payload: unknown): Array<Record<string, unknown>> {
   const root = asRecord(payload)
@@ -1233,17 +1158,10 @@ export function parseUserInfo(payload: unknown, fallback: Partial<KimiCodeAccoun
 }
 
 /**
- * Fold the facts a `/me` read established into a credential.
- *
- * Sign-in only names the account through its token, which carries an id and —
- * for an account with a mailbox — an address. The nickname lives on `/me` and
- * nowhere else, so the caller reads it once and stores it here; without this,
- * a phone-signed-in account could never be called anything but `账号 N`.
- *
- * Only fields the profile actually names are written: a gateway that drops the
- * nickname must not blank one learned earlier, and the token pair is copied
- * through untouched. Returns the same object when nothing new was learned, so a
- * caller can tell "nothing to store" from "store this".
+ * Fold the facts a `/me` read established into a credential. Sign-in only names the account through
+ * its token, which carries an id and — for an account with a mailbox — an address. The nickname lives
+ * on `/me` and nowhere else, so the caller reads it once and stores it here; without this, a
+ * phone-signed-in account could never be called anything but `账号 N`.
  */
 export function credentialsWithProfile(
   credentials: KimiCodeCredentials,
@@ -1295,24 +1213,15 @@ export interface QuotaFetchOptions {
    */
   accountId?: string
   /**
-   * Refresh this credential and hand back the replacement, or undefined when
-   * the caller has no way to renew it.
-   *
-   * A usage call that answers 401 is the only signal that an access token
-   * stopped being accepted; rotation bookkeeping cannot see it, because the
-   * token still looks unexpired locally. The caller that owns the credential —
-   * the pool — supplies the write-back here, so the one retry happens where the
-   * rotated refresh token can actually be persisted.
+   * Refresh this credential and hand back the replacement, or undefined when the caller has no way to
+   * renew it. A usage call that answers 401 is the only signal that an access token is rejected;
+   * rotation bookkeeping cannot see it, because the token still looks unexpired locally.
    */
   renewFn?: (credentials: KimiCodeCredentials) => Promise<KimiCodeCredentials | undefined>
   /**
-   * Called with the account this reading describes, once it has been assembled.
-   *
-   * A pool owns the account rows, so it is the pool that persists what `/me`
-   * taught: the nickname, the address, the tier — and, for a row still titled
-   * with the placeholder minted at sign-in, the name the card should carry.
-   * This runs on the pooled path too, where the credential write-back below is
-   * deliberately skipped because the pool, not this function, owns that file.
+   * Called with the account this reading describes, once it has been assembled. This runs on the pooled
+   * path too, where the credential write-back below is deliberately skipped because the pool, not this
+   * function, owns that file.
    */
   onAccount?: (account: KimiCodeAccount, credentials: KimiCodeCredentials) => void | Promise<void>
 }
@@ -1368,7 +1277,7 @@ export async function fetchAccountQuota(
   }
 
   if (response.status === 401) {
-    // A rejected credential must be distinguishable from a transient outage:
+    // A rejected credential must be distinguishable from a transient outage.
     // callers surface the first and retry the second, so it carries the same
     // typed error the token layer uses.
     throw new KimiCodeUnauthorizedError(credentials.authKind === 'api-key'
@@ -1384,8 +1293,9 @@ export async function fetchAccountQuota(
 
   const payload: unknown = await response.json().catch(() => undefined)
 
-  // `/usages` no longer names the plan, so `/me` supplies it; both are folded
-  // in and whatever is learned is written back for the status fallback to read.
+
+  // `/usages` does not name the plan, so `/me` supplies it; both are folded in and whatever is
+  // learned is written back for the status fallback to read.
   const profile = await fetchProfile(store, {
     fetchFn,
     signal: options.signal,
@@ -1426,13 +1336,11 @@ export async function fetchAccountQuota(
 }
 
 /**
- * Renew an access token once after the usage endpoint refused it.
- *
- * A pool supplies {@link QuotaFetchOptions.renewFn}, because only the pool can
- * persist the rotated refresh token. Without one the single-credential store
- * renews itself — but only when it still holds the very token that was refused:
- * a store already carrying a different pair was rotated by someone else, and
- * refreshing it again would spend a token the upstream has not rejected.
+ * Renew an access token once after the usage endpoint refused it. A pool supplies {@link
+ * QuotaFetchOptions.renewFn}, because only the pool can persist the rotated refresh token. Without one
+ * the single-credential store renews itself — but only when it still holds the very token that was
+ * refused: a store already carrying a different pair was rotated by someone else, and refreshing it
+ * again would spend a token the upstream has not rejected.
  */
 async function forceRenew(
   store: FileCredentialStore,
@@ -1503,13 +1411,9 @@ export function accountFromCredentials(
 }
 
 /**
- * Read the plan profile from `/me`.
- *
- * The endpoint exists and is the only remaining source of the plan's display
- * name: `/usages` used to carry `user_level_name` and stopped. It is called
- * with the OAuth access token only (never a pasted plan key) and is treated as
- * enrichment — a failure returns null so the card still renders the identity it
- * already has from the token.
+ * Read the plan profile from `/me`. The endpoint exists and is the only remaining source of the plan's
+ * It is called with the OAuth access token only (never a pasted plan key) and is treated as enrichment
+ * — a failure returns null so the card still renders the identity it already has from the token.
  */
 export async function fetchProfile(
   store: FileCredentialStore,

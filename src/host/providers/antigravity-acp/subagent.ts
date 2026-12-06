@@ -1,27 +1,9 @@
 /**
- * The Antigravity (ACP) subagent backend.
- *
- * A subagent here is a *whole agent*, not a model call: it gets the ACP server's
- * own tools, its own session and its own working directory. That is the honest
- * shape of the protocol - ACP has no tool-less or raw-model mode - and it is why
- * this backend advertises no start-time capabilities it cannot honour.
- *
- * The asymmetry against the main-model line is deliberate and documented in
- * the ACP adapter contract: as a subagent there is no DSH agent loop
- * in the child to execute a bridge's tool calls, so the child runs the official
- * agent's tools. As a main model the same agent's tool calls are routed back to
- * DSH through the MCP bridge, where the harness's permissions apply.
- *
- * ## Why the seam below is declared locally
- *
- * This package supports harness generations from 0.1.2-alpha.5 onward, and the
- * `@deepseek-ai/dsh-subagent` package does not exist on all of them. Importing
- * it - even as a type - would make the bundle unresolvable on those generations,
- * and adding it to `peerDependencies` would make `npm install` fail there. The
- * four method shapes this backend implements are therefore declared here and
- * probed at runtime, the same way the settings and credential seams are.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/subagent
+ * Antigravity (ACP) subagent backend. A subagent is a whole agent, not a model call: it gets the ACP server's tools,
+ * session, and working directory, so it advertises only capabilities it can honour. As a subagent there is no DSH
+ * agent loop in the child to execute bridge calls, so the official agent's tools run there; the main-model line
+ * routes those calls through the MCP bridge instead. The subagent seam is declared locally because
+ * `@deepseek-ai/dsh-subagent` does not exist on every supported harness generation.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -39,14 +21,9 @@ export const SUBAGENT_PROVIDER_NAME = 'antigravity-acp'
 export const SUBAGENT_PROMPT_TIMEOUT_MS = 30 * 60_000
 
 /**
- * How many delegated runs may be in flight at once.
- *
- * The same number the main-model half allows (`DEFAULT_MAX_ACTIVE_TURNS` in
- * `adapter.ts`), applied to this backend's own runs. Delegation used to be
- * unbounded: every run spawns a whole official agent (244 MB in the reference
- * report), and nothing stopped a burst of subagents from doing it all at once
- * while the line's own switch was still on. Kept as a separate budget rather than
- * shared with the main-model turns so a burst of delegation cannot lock the user
+ * How many delegated runs may be in flight at once. The same number the main-model half allows
+ * (`DEFAULT_MAX_ACTIVE_TURNS` in `adapter.ts`), applied to this backend's own runs. Kept as a separate
+ * budget rather than shared with the main-model turns so a burst of delegation cannot lock the user
  * out of their own conversation.
  */
 export const DEFAULT_MAX_ACTIVE_RUNS = 4
@@ -109,13 +86,11 @@ export interface AntigravitySubagentProvider {
 
 /** What the backend needs from the line. */
 export interface AntigravityAcpSubagentOptions {
-  /** Resolve the executable. */
   resolveLaunch(): Promise<AcpLaunch>
   /** This line's preferences (permission policy and default effort). */
   settings: AntigravityAcpSettingsStore
   /** Delegated runs allowed in flight at once. */
   maxActiveRuns?: number
-  /** Test seam. */
   spawnClient?(launch: AcpLaunch, cwd: string, handlers: AcpClientHandlers): AcpClient
 }
 
@@ -127,15 +102,9 @@ interface RunningSubagent {
 }
 
 /**
- * Register the backend when the host offers a `subagents` service.
- *
- * A host without that service is not a failure: this line's main-model half works
- * on every supported generation, and the subagent half simply does not exist
- * there. The disposer is returned so plugin unload removes the backend.
- *
- * @param ctx - Plugin context.
- * @param options - The line's executable resolver and preferences.
- * @returns Disposer, or undefined when this host has no subagent service.
+ * Register the backend when the host offers a `subagents` service. A host without that service is not
+ * a failure: this line's main-model half works on every supported generation, and the subagent half
+ * simply does not exist there. The disposer is returned so plugin unload removes the backend.
  */
 export function registerAntigravityAcpSubagent(
   ctx: Context,
@@ -157,11 +126,7 @@ export function registerAntigravityAcpSubagent(
 }
 
 /**
- * Build the provider described above.
- *
- * @param options - The line's executable resolver and preferences.
- * @returns A provider with no start-time capabilities: it accepts a task and a
- * working directory, and that is all.
+ * Build the provider described above. working directory, and that is all.
  */
 export function createProvider(options: AntigravityAcpSubagentOptions): AntigravitySubagentProvider {
   // One budget per registered provider: every run is a whole agent process, and a
@@ -173,7 +138,7 @@ export function createProvider(options: AntigravityAcpSubagentOptions): Antigrav
     // `agentOptions` is advertised because the model and the thinking level *are*
     // expressible (one `session/set_config_option` each). The host refuses to let a
     // caller select a model or a preset on a backend that does not claim it, which
-    // is why delegation used to run on whatever model the agent defaulted to.
+
     capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: false },
     inheritsParentContext: false,
     async start(request): Promise<AntigravitySubagentRun> {

@@ -39,14 +39,11 @@ function model(input: Input): XiaomiMimoModelEntry {
   }
 }
 
-/**
- * Source: models.dev's provider entries `xiaomi-token-plan-cn`, `-sgp` and
- * `-ams` (read 2026-11-29), which list the same two models for every region.
- * Both declare a 1,048,576-token window, a 131,072-token output ceiling,
- * reasoning and image input. No published effort ladder exists for them, so
- * none is declared here: an empty list means "do not send an effort field"
- * rather than "guess at one".
- */
+/** Source: models.dev's provider entries `xiaomi-token-plan-cn`, `-sgp` and `-ams` (read 2026-11-29),
+ * which list the same two models for every region. Both declare a 1,048,576-token window, a
+ * 131,072-token output ceiling, reasoning and image input. No published effort ladder exists for them,
+ * so none is declared here: an empty list means "do not send an effort field" rather than "guess at
+ * one". */
 const MIMO_V26 = {
   defaultContextWindow: 1_048_576,
   defaultMaxTokens: 131_072,

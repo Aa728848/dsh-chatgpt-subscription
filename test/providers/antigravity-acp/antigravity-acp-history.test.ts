@@ -1,11 +1,8 @@
 /**
- * History projection and the prefix fingerprint that decides whether an ACP
- * session may be reused.
- *
- * The fingerprint is the load-bearing part: a false positive means the agent's
- * transcript and the harness's history disagree, which is a conversation the
- * user cannot audit. So every test that expects "continue" is paired with the
- * nearest thing that must force a cold replay.
+ * History projection and the prefix fingerprint that decides whether an ACP session may be reused. The
+ * fingerprint is the load-bearing part: a false positive means the agent's transcript and the
+ * harness's history disagree, which is a conversation the user cannot audit. So every test that
+ * expects "continue" is paired with the nearest thing that must force a cold replay.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -126,7 +123,12 @@ describe('replay framing', () => {
     return prompt.blocks.flatMap((entry) => (entry.type === 'text' && entry.text !== undefined ? [entry.text] : []))
   }
 
-  /** A history large enough that its tool traffic dwarfs the request it ends with. */
+  /**
+   * History projection and the prefix fingerprint that decides whether an ACP session may be reused. The fingerprint is the
+   * load-bearing part: a false positive means the agent's transcript and the harness's history disagree, which is a
+   * conversation the user cannot audit. So every test that expects "continue" is paired with the nearest thing that must
+   * force a cold replay.
+   */
   function bulkyHistory(): Message[] {
     const messages: Message[] = [SYSTEM('replay instructions')]
     for (let turn = 0; turn < 4; turn += 1) {

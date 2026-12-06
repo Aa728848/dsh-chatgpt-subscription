@@ -100,12 +100,6 @@ async function mount(options: {
   return calls
 }
 
-/**
- * The pool card's login row — the container the shared AccountPoolSection renders
- * INSTEAD of its own default button, and where the Claude section puts its import
- * button too. Asserting on this container is asserting the layout, not a
- * position that happens to look right today.
- */
 function loginRow(): HTMLElement {
   const row = harness.container!.querySelector<HTMLElement>('.dsha-account-add-actions')
   expect(row).not.toBeNull()

@@ -27,7 +27,6 @@ import {
   sha256Hex,
 } from '../../src/host/runtime/dispatch-ledger/policy.ts'
 
-/** 一份合法的派发头字段。 */
 function dispatchFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -46,7 +45,6 @@ function dispatchFields(overrides: Record<string, unknown> = {}): Record<string,
   }
 }
 
-/** 一份合法的报告头字段。 */
 function reportFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -62,7 +60,6 @@ function reportFields(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-/** 一份合法的续派头字段。 */
 function steerFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -78,7 +75,6 @@ function steerFields(overrides: Record<string, unknown> = {}): Record<string, un
   }
 }
 
-/** 把字段包成一段带头部的文本。 */
 function withHeader(fields: Record<string, unknown>, body = 'do the work'): string {
   return MANDATE_FENCE_OPEN + '\n' + JSON.stringify(fields) + '\n' + MANDATE_FENCE_CLOSE + '\n' + body
 }
@@ -154,13 +150,9 @@ describe('mandate v2 头部文法', () => {
   })
 
   it('null 与字段缺失同义', () => {
-    // schema 把 parent_mandate / grant 声明成 nullable，模型也习惯把用不到的
-    // 字段写成 null：把 null 当成"携带了这个字段"，等于拒绝一个语义上完全
-    // 正确、只是写法啰嗦的头部。
     expect(parseMandateHeader(withHeader(dispatchFields({ grant: null }))).state).toBe('ok')
     expect(parseMandateHeader(withHeader(reportFields({ parent_mandate: null, grant: null }))).state).toBe('ok')
     expect(parseMandateHeader(withHeader(steerFields({ grant: null }))).state).toBe('ok')
-    // 真的带了值仍然被拒
     const withParent = reportFields({ parent_mandate: { brief_id: 'b-7f', run_id: 'r-1', idem: 'i-1' } })
     expect(parseMandateHeader(withHeader(withParent)).state).toBe('invalid')
   })
@@ -237,9 +229,8 @@ describe('协议正文', () => {
   })
 
   it('每一段样板头部都能被真解析器判 ok', () => {
-    // 正文里的围栏是模型会**照抄**的样板：样板一旦不合文法，模型抄一次被拒
-    // 一次，而它没有别的依据可循。v2 首版就踩过这个坑——样板带着 `grant:null`，
-    // 被自己的 kind 校验判成"抄错角色"。
+    // Models copy the fenced examples verbatim. Every example must therefore parse as a
+    // valid header; otherwise one malformed block causes repeated protocol rejection.
     const blocks = [...DISPATCH_MANDATE_PROTOCOL.matchAll(/```dsh-mandate-v2\n([\s\S]*?)\n```/g)]
     expect(blocks.length, '协议里一段样板都没有').toBeGreaterThan(0)
     // 样板也是给人看的：键各占一行，而不是压成一行塞进窄栏。

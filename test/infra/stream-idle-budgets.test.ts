@@ -15,26 +15,15 @@ import { DEFAULT_STREAM_IDLE_TIMEOUT_MS as CLINE_PASS } from '../../src/host/pro
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS as OPENDESIGN } from '../../src/host/providers/opendesign/types.ts'
 
 /**
- * The transport's own deadline for a silent HTTP/2 stream.
- *
- * undici answers a stalled stream at exactly 300 s. Every route used to carry
- * that same 300 s as its application-level idle budget, so both timers expired
- * together and — because the transport's rejection landed first — the route's
- * own TIMEOUT verdict never decided anything: a dead stream cost the full five
- * minutes of silence before DSH could retry, reported as a severed connection.
- *
- * These cases exist so that tie cannot come back: the budget has to sit
- * STRICTLY inside the transport deadline, and every route has to keep using the
- * one number that does.
+ * The application idle budget must sit strictly inside the transport's 300 s
+ * deadline, or a stalled stream ends as a severed connection instead of a
+ * retryable timeout.
  */
 const TRANSPORT_STREAM_TIMEOUT_MS = 300_000
 
 /**
- * The routes whose silence budget is the shared one.
- *
- * `qoder` and `step-code` import `STREAM_IDLE_TIMEOUT_MS` straight from
- * `host/common/idle-watchdog.ts`, so they cannot disagree with it and have no
- * value of their own to assert here.
+ * Routes whose silence budget is the shared one; qoder and step-code import it
+ * directly and have no local value to assert.
  */
 const SHARED_BUDGET_LINES: ReadonlyArray<readonly [string, number]> = [
   ['claude', CLAUDE],
@@ -53,8 +42,8 @@ describe('every route fails a silent stream before the transport does', () => {
   })
 
   it('leaves enough room for the slowest first byte measured on a real session', () => {
-    // 65 s from a step starting to its first chunk (a 210k-token prompt); the
-    // header pulse gives the streaming phase its own window on top of that.
+    // A 210k-token prompt was measured at 65 s to first chunk; the header pulse adds
+    // a separate streaming window.
     expect(DEFAULT_STREAM_IDLE_TIMEOUT_MS).toBeGreaterThanOrEqual(90_000)
   })
 
@@ -70,10 +59,8 @@ describe('every route fails a silent stream before the transport does', () => {
   })
 
   it('keeps ollama longer than the shared budget, on purpose', () => {
-    // Local inference is compute-bound: prompt evaluation on a large context can
-    // produce no bytes for minutes while the machine works. This line is the one
-    // documented exception, so it must stay above the shared value rather than
-    // silently following it.
+    // Local inference is compute-bound and may emit nothing for minutes, so Ollama
+    // keeps the documented larger budget.
     expect(OLLAMA).toBeGreaterThan(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
   })
 })

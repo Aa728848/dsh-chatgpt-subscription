@@ -1,11 +1,7 @@
 /**
- * A short, durable cooldown after an upstream account/rate refusal.
- *
- * The point is not to retry sooner or smarter; it is to stop a user (or an
- * automated client) from putting the same account in front of the same wall
- * repeatedly. The marker is local, opaque, and contains no credentials.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/cooldown
+ * A short, durable cooldown after an upstream account/rate refusal. The point is not to retry sooner
+ * or smarter; it is to stop a user (or an automated client) from putting the same account in front of
+ * the same wall repeatedly. The marker is local, opaque, and contains no credentials.
  */
 
 import fs from 'node:fs/promises'

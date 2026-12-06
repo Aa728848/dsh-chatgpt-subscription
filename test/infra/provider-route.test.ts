@@ -101,7 +101,6 @@ describe('claimProviderRoute', () => {
     expect(claim.conflict()).toBeNull()
     expect(harness.info).toHaveBeenCalledWith('[dsh-chatgpt-subscription] Line route "line" is now served by this plugin')
 
-    // A second report is a no-op: the registration is held.
     harness.emit()
     expect(harness.info).toHaveBeenCalledTimes(1)
     expect(harness.registered).toEqual(['line'])
@@ -117,7 +116,6 @@ describe('claimProviderRoute', () => {
     expect(harness.listenerCount()).toBe(0)
     expect(harness.released).toEqual(['line'])
     expect(claim.serving()).toBe(false)
-    // Disposing twice stays harmless, exactly as the per-line cleanup did.
     expect(() => claim.dispose()).not.toThrow()
   })
 

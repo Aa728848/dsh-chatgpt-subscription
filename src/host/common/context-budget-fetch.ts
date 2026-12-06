@@ -1,7 +1,6 @@
 /**
  * Recover a rejected input+output budget without dropping model-visible history.
  * Only explicit wire output controls and provider-confirmed counts qualify.
- * HTTP success/SSE, auth, quota, and byte-limit failures retain their old paths.
  */
 export function fetchWithContextBudgetRecovery(fetchFn: typeof fetch): typeof fetch {
   return async (input, init) => {
@@ -22,8 +21,8 @@ export function fetchWithContextBudgetRecovery(fetchFn: typeof fetch): typeof fe
     const detail = await boundedDiagnostic(response)
     const reduced = reducedOutputBudget(detail, requested)
     if (reduced === undefined) return response
-    // Explicit Anthropic thinking budgets must remain strictly below max_tokens.
-    // Do not invent a new thinking mode or modify the user's reasoning preference.
+    // Anthropic thinking budgets must stay strictly below max_tokens; do not invent
+    // a new thinking mode or change the user's reasoning preference.
     const thinking = body.thinking
     if (typeof thinking === 'object' && thinking !== null) {
       const budget = (thinking as Record<string, unknown>).budget_tokens
@@ -35,7 +34,7 @@ export function fetchWithContextBudgetRecovery(fetchFn: typeof fetch): typeof fe
   }
 }
 
-/** Read a bounded clone so a non-recoverable refusal remains readable by its owner. */
+/** Read a bounded clone so the owner can still read a non-recoverable refusal. */
 async function boundedDiagnostic(response: Response): Promise<string> {
   const reader = response.clone().body?.getReader()
   if (reader === undefined) return ''
@@ -61,7 +60,7 @@ function diagnosticMessage(value: unknown, depth = 0): string | undefined {
   return diagnosticMessage(fields.error, depth + 1) ?? diagnosticMessage(fields.message, depth + 1)
 }
 
-/** Never infer capacity from a model name or from an echoed request. */
+/** Never infer capacity from a model name or an echoed request. */
 function reducedOutputBudget(detail: string, requested: number): number | undefined {
   let message: string | undefined
   try { message = diagnosticMessage(JSON.parse(detail)) } catch { message = detail }

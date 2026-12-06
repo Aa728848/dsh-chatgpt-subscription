@@ -25,18 +25,7 @@ import {
 } from '../../../src/host/providers/minimax-code/oauth.ts'
 
 /**
- * The one-hour sign-out, as a test.
- *
- * The access token this line holds lives ONE HOUR. Before this suite existed the
- * plugin only rotated inside the last sixty seconds of that hour, and two callers
- * reaching that boundary together would each spend the same single-use refresh
- * token: the loser was told \`invalid_grant\`, the plugin recorded a perfectly
- * healthy sign-in as dead, and the card asked the user to sign in again — once an
- * hour, forever.
- *
- * Every case below is one link in that chain, and the fixtures are built so that
- * WALL-CLOCK ORDER DOES NOT MATTER: a rotation that has happened is expressed by
- * the credential on disk, not by who happened to run first.
+ * The one-hour sign-out, as a test. The access token this line holds lives ONE HOUR.
  */
 
 let dshHome = ''
@@ -60,8 +49,8 @@ afterEach(async () => {
   delete process.env.DSH_HOME
   delete process.env.MINIMAX_HOME
   vi.restoreAllMocks()
-  // Named files, then the directories deepest-first. A recursive delete walks
-  // through a junction and destroys its target, so it is not used here.
+  // Named files, then the directories deepest-first. A recursive delete walks through a junction and destroys its
+  // target, so it is not used here.
   await fs.rm(pluginCredentialPath(), { force: true }).catch(() => undefined)
   for (const directory of [path.join(dshHome, 'storages'), dshHome, minimaxHome]) {
     await fs.rmdir(directory).catch(() => undefined)
@@ -131,10 +120,8 @@ class PoolBackend {
 describe('the pre-expiry renewal that removes the hourly sign-out', () => {
   it('renews five minutes before expiry instead of only at the boundary', async () => {
     const store = new MinimaxCodeCredentialStore()
-    // Three minutes left: still valid by every OLD rule — the freshness test only
-    // asks "more than sixty seconds" — and exactly what the pre-expiry window is
-    // for. Before this fix the token would have been presented as-is until it was
-    // refused, which is the boundary two callers could both reach at once.
+    // Three minutes left is fresh (>60 s) but inside the pre-expiry window, so it must renew; otherwise
+    // two callers can reach the expiry boundary at once.
     const halfway = credential({ expiresAtMs: Date.now() + 3 * 60_000 })
     expect(credentialIsFresh(halfway)).toBe(true)
     expect(credentialNeedsRefresh(halfway)).toBe(true)
@@ -143,8 +130,7 @@ describe('the pre-expiry renewal that removes the hourly sign-out', () => {
     const { fetchFn, spent } = tokenEndpoint(() => tokenResponse('at-2', 'rt-2'))
     const next = await ensureAccessToken(store, { fetchFn })
 
-    // The rotation happened BEFORE the service could refuse the token, which is
-    // what keeps a burst of tool calls off the one boundary that used to trap it.
+    // Rotate before the service can refuse, keeping a burst of tool calls off one stale token.
     expect(spent).toEqual(['rt-1'])
     expect(next.accessToken).toBe('at-2')
     expect(next.refreshToken).toBe('rt-2')
@@ -167,8 +153,8 @@ describe('the pre-expiry renewal that removes the hourly sign-out', () => {
     const { fetchFn } = tokenEndpoint(() => tokenResponse('at-2', undefined))
 
     const next = await ensureAccessToken(store, { fetchFn })
-    // RFC 6749 makes the field optional. Reading a successful rotation as a failure
-    // because of its absence was one more way to sign the user out at the hour.
+    // RFC 6749 makes the field optional. Reading a successful rotation as a failure because of its absence was one more
+    // way to sign the user out at the hour.
     expect(next.refreshToken).toBe('rt-1')
     expect(next.accessToken).toBe('at-2')
   })
@@ -217,10 +203,9 @@ describe('one rotating refresh token is never spent twice', () => {
   it('adopts the rotation instead of recording a false rejection', async () => {
     const store = new MinimaxCodeCredentialStore()
     await store.write(credential({ refreshToken: 'rt-spent', expiresAtMs: Date.now() + 1_000 }))
-    // The race, in the only order that matters: this call presents the token, and
-    // WHILE it is in flight the other holder rotates it and lands the result. The
-    // service cannot tell that apart from a dead sign-in, so it answers exactly as
-    // it would for one.
+    // The race, in the only order that matters: this call presents the token, and WHILE it is in flight the other
+    // holder rotates it and lands the result. The service cannot tell that apart from a dead sign-in, so it answers
+    // exactly as it would for one.
     const spent: string[] = []
     const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       spent.push(new URLSearchParams(String(init?.body ?? '')).get('refresh_token') ?? '')
@@ -233,12 +218,12 @@ describe('one rotating refresh token is never spent twice', () => {
     }) as unknown as typeof fetch
 
     const next = await ensureAccessToken(store, { fetchFn, force: true })
-    // This call did spend the token it held — it could not know — but the answer it
-    // gives back is the winner's credential, not a sign-in prompt.
+    // This call did spend the token it held — it could not know — but the answer it gives back is the winner's
+    // credential, not a sign-in prompt.
     expect(spent).toEqual(['rt-spent'])
     expect(next.refreshToken).toBe('rt-winner')
-    // THE bug: this used to be true, and it is what put "sign in again" on a
-    // healthy card for the rest of the cooldown window.
+    // A spent refresh token must not mark the credential rejected: that puts "sign in again" on a
+    // healthy card for the rest of the cooldown.
     expect(isRefreshTokenRejected('rt-spent')).toBe(false)
   })
 
@@ -248,8 +233,7 @@ describe('one rotating refresh token is never spent twice', () => {
     const { fetchFn } = tokenEndpoint(() => Response.json({ error: 'invalid_grant' }, { status: 400 }))
 
     await expect(ensureAccessToken(store, { fetchFn, force: true })).rejects.toBeInstanceOf(MinimaxCodeUnauthorizedError)
-    // No other holder rotated: this sign-in really is gone, and saying so once is
-    // the whole point of the tombstone.
+    // No other holder rotated: this sign-in really is gone, and saying so once is the whole point of the tombstone.
     expect(isRefreshTokenRejected('rt-dead')).toBe(true)
     const wrapper = new MinimaxCodeCredentialStore()
     await wrapper.read()
@@ -291,8 +275,8 @@ describe('the account row heals itself after a rotation race', () => {
     const healed = await pool.listAccounts()
     expect(healed[0]?.authStatus).toBeUndefined()
     expect(healed[0]?.authFailedReason).toBeUndefined()
-    // The row adopted the credential that is actually in force, so the next request
-    // presents a live token rather than the spent one.
+    // The row adopted the credential that is actually in force, so the next request presents a live token rather than
+    // the spent one.
     const effective = await pool.getEffectiveCredential()
     expect(effective.credentials.refreshToken).toBe('rt-winner')
   })
@@ -321,8 +305,7 @@ describe('the account row heals itself after a rotation race', () => {
       expiresAtMs: Date.now() + 3_600_000,
     }))
 
-    // Adopting it would present one account's session as another's, so the marker
-    // stays even though the file is newer.
+    // Adopting it would present one account's session as another's, so the marker stays even though the file is newer.
     expect((await pool.listAccounts())[0]?.authStatus).toBe('expired')
   })
 
@@ -333,8 +316,8 @@ describe('the account row heals itself after a rotation race', () => {
     await pool.markAuthFailed(account.id, 'rejected', 'expired')
     await store.write(credential({ refreshToken: 'rt-winner', generation: 2, expiresAtMs: Date.now() + 3_600_000 }))
 
-    // getEffectiveAccount is the request path: it must not answer "all accounts
-    // need a new sign-in" for a session that is demonstrably alive on disk.
+    // getEffectiveAccount is the request path: it must not answer "all accounts need a new sign-in" for a session that
+    // is demonstrably alive on disk.
     const effective = await pool.getEffectiveCredential()
     expect(effective.credentials.refreshToken).toBe('rt-winner')
   })

@@ -114,13 +114,13 @@ function normalizeNextAction(value: string | undefined): string | undefined {
   return next === undefined || next.length === 0 ? undefined : next.slice(0, 500)
 }
 
-/** 当前契约的业务验收状态；没有显式条件时不代表“已验证”，而是不适用。 */
+/** 当前契约的业务验收状态；没有显式条件时是“不适用”，不是“已验证”。 */
 export function businessAcceptanceStatus(items: readonly Pick<AcceptanceConditionObservation, 'status'>[]): BusinessAcceptanceStatus {
   if (items.length === 0) return 'not-applicable'
   return items.every(item => item.status === 'verified') ? 'verified' : 'unverified'
 }
 
-/** 读取受信证据记录；普通工具结果和助手完成声明不会自动满足任何条件。 */
+/** 读取受信证据；普通工具结果和助手完成声明不会自动满足任何条件。 */
 export function observeAcceptanceConditions(ledger: GoalLedger, events: readonly EventLike[]): AcceptanceConditionObservation[] {
   const entries = currentDoneWhenEntries(ledger)
   const latest = new Map<string, AcceptanceEvidenceRecordData>()
@@ -155,8 +155,8 @@ export function observeAcceptanceConditions(ledger: GoalLedger, events: readonly
 }
 
 /**
- * 受信验证器写入条件与工具结果的显式绑定。调用方负责语义核对；这里校验身份、时序和工具成功状态。
- * 此接口刻意不暴露为模型工具，避免把模型自报或一次无关成功调用提升为业务验收。
+ * 受信验证器写入条件与工具结果的显式绑定。这里只校验身份、时序和工具成功状态，
+ * 语义核对由调用方负责；接口刻意不暴露为模型工具，避免自报成功被当成验收。
  */
 export function appendAcceptanceEvidence(session: unknown, ledger: GoalLedger, input: AcceptanceEvidenceInput): boolean {
   if (!isRecord(session) || !Number.isInteger(input.turn)) return false

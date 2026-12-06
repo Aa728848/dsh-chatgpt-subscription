@@ -1,9 +1,3 @@
-/**
- * 结果引用存储的核心不变量。
- *
- * 这一组用例只碰自己的临时目录（每个 `it` 一个 `mkdtemp`），不读 `DSH_HOME`，
- * 也不依赖任何全局状态。清理逐个条目进行：不递归删除目录树。
- */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -13,20 +7,14 @@ import { CacheWarmupStoreError, type PreviewBudget } from '../../src/host/runtim
 import { projectToolResult } from '../../src/host/runtime/cache-warmup/projection.ts'
 import { FileResultReferenceStore, formatResultRefId } from '../../src/host/runtime/cache-warmup/store.ts'
 
-/** 本次测试创建的临时目录。 */
 const roots: string[] = []
 
-/** 建一个独立临时目录。 */
 async function makeRoot(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-cache-warmup-store-'))
   roots.push(root)
   return root
 }
 
-/**
- * 逐条目清理临时目录：只删自己枚举到的具体文件与空目录。
- * 刻意不用 `fs.rm(recursive)` —— 递归删除会顺着链接把目标删掉。
- */
 async function removeEntries(directory: string): Promise<void> {
   let entries
   try {
@@ -54,7 +42,6 @@ afterEach(async () => {
   }
 })
 
-/** 取一次存储调用的错误，而不是让断言只看 "rejects"。 */
 async function storeError(promise: Promise<unknown>): Promise<CacheWarmupStoreError> {
   try {
     await promise
@@ -64,7 +51,6 @@ async function storeError(promise: Promise<unknown>): Promise<CacheWarmupStoreEr
   throw new Error('expected the store call to reject')
 }
 
-/** 一份大请求的 shell 失败日志，用来触发投影。 */
 function shellFailureLog(): string {
   const lines = ['$ npm run build']
   for (let index = 0; index < 60; index += 1) lines.push(`[build] compiled module ${index}`)
@@ -75,7 +61,6 @@ function shellFailureLog(): string {
   return lines.join('\n')
 }
 
-/** 只够装下预览头的预算：让投影必然发生，同时又不至于超预算。 */
 const PREVIEW_BUDGET: PreviewBudget = { maxChars: 700, warmup: true, consecutiveHits: 0, hitRatio: 0 }
 
 describe('FileResultReferenceStore 内容寻址与幂等', () => {
@@ -163,7 +148,6 @@ describe('FileResultReferenceStore 上限与淘汰', () => {
     for (const reference of [second, third, fourth]) {
       expect((await store.page({ sessionId: 'session-a', refId: reference.refId })).complete).toBe(true)
     }
-    // 淘汰只删文件，会话目录本身还在。
     const remaining = await fs.readdir(path.join(store.rootDir(), 'session-a'))
     expect(remaining).toHaveLength(3)
   })
@@ -224,7 +208,6 @@ describe('FileResultReferenceStore 归属与生命周期', () => {
     expect((await storeError(store.page({ sessionId: 'session-a', refId: projected.refId! }))).code).toBe(
       'RESULT_EXPIRED',
     )
-    // 存储过期不回头改历史：preview 与 refId 都是常量。
     expect(JSON.stringify(projected)).toBe(frozen)
     expect(projected.preview).toContain(projected.refId!)
   })
@@ -249,7 +232,6 @@ describe('FileResultReferenceStore 字节安全分页', () => {
         maxBytes: 9,
       })
       expect(page.mode).toBe('text')
-      // fatal 解码器会在半个字符上抛错，这比 "猜有没有替换字符" 更硬。
       expect(decoder.decode(Buffer.from(page.content, 'utf8'))).toBe(page.content)
       expect(page.content).not.toContain('\uFFFD')
       assembled += page.content
@@ -280,7 +262,6 @@ describe('FileResultReferenceStore 字节安全分页', () => {
     expect(
       (await storeError(store.page({ sessionId: 'session-a', refId: reference.refId, offset: totalBytes + 1 }))).code,
     ).toBe('OFFSET_OUT_OF_RANGE')
-    // 正好等于总字节数：空页且 complete。
     const end = await store.page({ sessionId: 'session-a', refId: reference.refId, offset: totalBytes })
     expect(end.content).toBe('')
     expect(end.complete).toBe(true)
@@ -313,7 +294,6 @@ describe('FileResultReferenceStore 字节安全分页', () => {
 
   it('单行 minified JSON（仅含转义 \\n，无真实换行）：按逻辑转义换行受 limit 行数约束，且拼合后与原文逐字相等', async () => {
     const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
-    // 构造含字面量 \\n（双反斜杠+n，不应断行）与真转义 \n（单反斜杠+n，应断行）的单行 JSON
     const lines = Array.from({ length: 10 }, (_, idx) => `line-${idx} literal-escaped-\\\\n-stay`)
     const minifiedJson = JSON.stringify({ exitCode: 1, stdout: lines.join('\n') })
     expect(minifiedJson.includes('\n')).toBe(false)
@@ -462,7 +442,6 @@ describe('FileResultReferenceStore 文本字面量 query 定位', () => {
 })
 
 describe('FileResultReferenceStore 结构化分页', () => {
-  /** 五行 JSON Lines，三行 level=error。 */
   const rows = [
     { id: 1, level: 'error', message: 'boom one' },
     { id: 2, level: 'warn', message: 'careful' },

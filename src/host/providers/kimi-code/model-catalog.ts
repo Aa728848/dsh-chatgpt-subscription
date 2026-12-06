@@ -11,25 +11,10 @@ import type { KimiCodeReasoningEffort, KimiCodeThinkingType } from '../../../sha
 import { MAX_MESSAGE_BODY_BYTES } from '../../common/request-images.ts'
 
 /**
- * Request-body ceiling the 1M-context tier defaults to.
- *
- * The 2 MB figure this line used to apply to every model comes from the gateway's
- * generic error example and was never measured against a 1M window, while a real
- * 1M session (3-4 MB of Chinese prose) hits it long before the window is full.
- * The official kimi-cli ships no byte guard at all, so the ceiling is this
- * plugin's own safety net rather than a client requirement.
- *
- * 8 MiB is sized so bytes never become the binding limit for a 1M session: that
- * window's body is roughly 4 MB of English or 4.5 MB of dense Chinese, so 8 MiB
- * leaves nearly double the headroom. What binds first is the model's own token
- * window — the service answers "Your request exceeded model token limit", which
- * common/context-overflow.ts already normalizes to CONTEXT_WINDOW_EXCEEDED, so
- * compaction and retry behave exactly as they did before.
- *
- * The number is still an UPPER BOUND pending measurement, not a documented
- * gateway limit: a deployment that has measured its own gateway pins the real
- * figure with DSH_KIMI_CODE_MAX_BODY_BYTES. The 256K tier keeps 2 MB, where the
- * old ceiling and the window line up.
+ * Request-body ceiling the 1M-context tier defaults to. The official kimi-cli ships no byte guard at
+ * all, so the ceiling is this plugin's own safety net rather than a client requirement. 8 MiB is sized
+ * so bytes never become the binding limit for a 1M session: that window's body is roughly 4 MB of
+ * English or 4.5 MB of dense Chinese, so 8 MiB leaves nearly double the headroom.
  */
 export const LONG_CONTEXT_MESSAGE_BODY_BYTES = 24 * 1024 * 1024
 
@@ -42,13 +27,11 @@ export interface KimiCodeCatalogModel {
   /** Marketing version the id maps to, e.g. K3. */
   version: string
   /**
-   * Context window used unless the user overrides it.
-   *
-   * For `k3` this is deliberately the Moderato-tier 256K bound rather than the
-   * 1M the model can reach: the server rejects a request that exceeds the
-   * signed-in plan's entitlement with a 401, so a session that silently grew
-   * past 256K on a Moderato account would fail hard instead of compacting.
-   * Allegretto-and-above users raise it with the context-window override.
+   * Context window used unless the user overrides it. For `k3` this is deliberately the Moderato-tier
+   * 256K bound rather than the 1M the model can reach: the server rejects a request that exceeds the
+   * signed-in plan's entitlement with a 401, so a session that silently grew past 256K on a Moderato
+   * account would fail hard instead of compacting. Allegretto-and-above users raise it with the
+   * context-window override.
    */
   contextWindow: number
   /** Context the highest tier unlocks, when it is larger than {@link contextWindow}. */
@@ -56,13 +39,11 @@ export interface KimiCodeCatalogModel {
   /** Floor for the dynamic wire budget, NOT a ceiling or DSH defaultMaxTokens. */
   maxTokens: number
   /**
-   * Local default for the gateway request-body ceiling, graded by context tier.
-   *
-   * This is the per-model default {@link maxRequestBodyBytesFor} returns when no
-   * environment override is set. It is NOT a documented gateway limit: the 1M
-   * tier's 8 MiB is a still-unmeasured upper bound (see
-   * {@link LONG_CONTEXT_MESSAGE_BODY_BYTES}), and the 256K tier keeps the 2 MiB
-   * figure this line applied to every model before the split.
+   * Local default for the gateway request-body ceiling, graded by context tier. This is the per-model
+   * default {@link maxRequestBodyBytesFor} returns when no environment override is set. It is NOT a
+   * documented gateway limit: the 1M tier's 8 MiB is a still-unmeasured upper bound (see {@link
+   * LONG_CONTEXT_MESSAGE_BODY_BYTES}), and the 256K tier keeps the 2 MiB figure this line applied to
+   * every model before the split.
    */
   maxRequestBodyBytes: number
   /** Input the model accepts; DSH only maps the text and image entries. */
@@ -87,17 +68,10 @@ export interface KimiCodeCatalogModel {
   /** One-line description from the official table. */
   description: string
   /**
-   * Whether the model accepts message-level tool declarations.
-   *
-   * Taken from the capability list the official client ships in its own managed
-   * model table, which is more specific than the wire documentation (that names
-   * K3 alone, because it describes the K3 request schema):
-   *
-   * - k3, k3-256k, kimi-for-coding -> declared;
-   * - kimi-for-coding-highspeed   -> NOT declared.
-   *
-   * The live `/v1/models` listing remains authoritative when it speaks: its own
-   * `supports_dynamic_tools` overrides this flag, including to turn it off.
+   * Whether the model accepts message-level tool declarations. Taken from the capability list the
+   * official client ships in its own managed model table, which is more specific than the wire
+   * documentation (that names K3 alone, because it describes the K3 request schema): k3, k3-256k,
+   * kimi-for-coding -> declared.
    */
   supportsDynamicTools: boolean
   /**
@@ -116,9 +90,8 @@ export interface KimiCodeCatalogModel {
 /**
  * The ids the subscription serves today.
  *
- * `kimi-for-coding` is the alias that never changes: Moonshot upgrades the model
- * behind it in place (K2.7 Code became K2.8 Preview without a config change), so
- * this entry is the durable default a user can leave selected.
+ * `kimi-for-coding` is the stable alias: Moonshot upgrades the model behind it in place, so the
+ * alias keeps the same request id and remains a durable default.
  */
 export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
   {
@@ -147,7 +120,7 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     contextWindow: 262_144,
     maxContextWindow: null,
     maxTokens: 32_768,
-    // 256K tier: no 1M session can fill here, so the old 2 MB ceiling stays.
+
     maxRequestBodyBytes: MAX_MESSAGE_BODY_BYTES,
     inputModalities: ['text', 'image'],
     reasoningEfforts: ['low', 'high', 'max'],
@@ -208,12 +181,10 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     id: 'k3.1-pro',
     name: 'K3.1 Pro',
     version: 'K3.1 Pro',
-    // Same shape as k3 and for the same reason: the published default is the
-    // Plus/Moderato 256K bound, and a Moderato session that silently grew to 1M
-    // would be refused instead of compacting. That refusal is an account-limit
-    // 403 carrying "Your current plan supports only k3.1-pro up to 256K context"
+    // Same shape as k3 and for the same reason: the published default is the Plus/Moderato 256K bound, and
+    // a Moderato session that silently grew to 1M would be refused instead of compacting. That refusal is
+    // an account-limit 403 carrying "Your current plan supports only k3.1-pro up to 256K context"
     // (error-reference.html), which is a plan bound rather than a bad request.
-    // Pro/Allegretto and above raise it with the context-window override.
     contextWindow: 262_144,
     maxContextWindow: 1_048_576,
     maxTokens: 32_768,
@@ -222,7 +193,7 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     maxRequestBodyBytes: LONG_CONTEXT_MESSAGE_BODY_BYTES,
     inputModalities: ['text', 'image', 'video'],
     reasoningEfforts: ['low', 'high', 'max'],
-    // The official Kimi Code docs state thinking defaults to high for K3.1 Pro;
+    // The official Kimi Code docs state thinking defaults to high for K3.1 Pro.
     // a live `/v1/models` declaration still wins when present.
     defaultReasoningEffort: 'high',
     // "K3.1 Pro does not support disabled thinking mode" (HTTP 400, see
@@ -233,7 +204,7 @@ export const KIMI_CODE_MODELS: readonly KimiCodeCatalogModel[] = [
     contextPlan: 'Allegretto',
     description: 'The K3.1 Pro flagship: 2.8T parameters, a 256K context window on Plus/Moderato and 1M on Pro/Allegretto and above. Thinking runs at low/high/max, defaults to high, and cannot be disabled.',
     supportsDynamicTools: true,
-    // The official pages state no figure for this id. Recorded as 2 by decision:
+    // The official pages state no figure for this id. Recorded as 2 by decision.
     // the regular version is treated as consuming what K3 consumes, which the
     // models page states as "k3 (1M) 消耗约为 k3-256k 两倍". A third-party
     // measurement puts K3.1 Pro about 1.5-1.8x above K3, so this is a ruling

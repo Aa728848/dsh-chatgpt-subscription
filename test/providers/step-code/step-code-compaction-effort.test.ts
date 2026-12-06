@@ -1,10 +1,3 @@
-/**
- * A compaction summary follows the session's own reasoning effort.
- *
- * The harness names no effort on a compaction request; without inheriting the
- * session's level the line sends no effort at all, a body the upstream cached
- * prefix no longer matches.
- */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import os from 'node:os'

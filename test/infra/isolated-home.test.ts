@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 /**
- * The canary for test isolation.
- *
- * Every storage path in this plugin falls back to `$DSH_HOME`, so a test file
- * that loses the isolated home writes the developer's real credentials. This
- * file asserts the setup is still in force; if a fixture ever clears the
- * variable for good, this fails instead of the real profile being overwritten.
+ * Every storage path falls back to `$DSH_HOME`; losing the isolated home would
+ * write the developer's real profile, so this canary must stay green.
  */
 describe('test isolation', () => {
   it('runs every test file against a private DSH_HOME', () => {

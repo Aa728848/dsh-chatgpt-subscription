@@ -40,7 +40,6 @@ function sameRelayOneCompactionMetadata(left: Record<string, unknown>, right: Re
   return JSON.stringify(leftItem) === JSON.stringify(rightItem)
 }
 
-/** Whether ordinary pressure compaction should be left to the RelayOne native path. */
 export function relayOneRemoteCompactionOwns(
   sessionId: string | undefined,
   model: string,
@@ -130,7 +129,6 @@ export function relayOneCompactionReplayMetadata(checkpoint: RelayOneRemoteCompa
   return { model: checkpoint.model, scope: checkpoint.scope, item: structuredClone(checkpoint.item) }
 }
 
-/** Preserve the key scope that the Codex parser's own metadata does not know about. */
 export function withRelayOneCompactionMetadata(
   chunk: StreamChunk,
   checkpoint: RelayOneRemoteCompactionCheckpoint,

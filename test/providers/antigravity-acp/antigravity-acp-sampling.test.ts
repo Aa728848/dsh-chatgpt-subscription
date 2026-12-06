@@ -1,13 +1,8 @@
 /**
- * Sampling controls: what is refused, and what is only dropped.
- *
- * ACP's `session/prompt` carries content only. A control that changes *what the
- * model produces* - `temperature`, `stop` - is refused rather than dropped,
- * because the caller would otherwise get an answer to a different question.
- *
- * `maxTokens` is not in that group. It bounds an answer the caller still reads in
- * full, and the harness's own auxiliary calls always send one: session titles ask
- * for a small cap and compaction asks for a headroom cap. Refusing it made every
+ * Sampling controls: what is refused, and what is only dropped. ACP's `session/prompt` carries content only. A control that changes
+ * *what the model produces* - `temperature`, `stop` - is refused rather than dropped, because the caller would otherwise get an answer
+ * to a different question. `maxTokens` is not in that group. It bounds an answer the caller still reads in full, and the harness's own
+ * auxiliary calls always send one: session titles ask for a small cap and compaction asks for a headroom cap. Refusing it made every
  * session title on this line fail, so the cap is dropped and the turn runs.
  */
 import { describe, expect, it } from 'vitest'
@@ -57,7 +52,7 @@ function harness(): { adapter: AntigravityAcpAdapter; dispose(): void } {
 }
 
 async function drain(stream: AsyncIterable<unknown>): Promise<void> {
-  for await (const _chunk of stream) { /* consume */ }
+  for await (const _chunk of stream) { }
 }
 
 describe('sampling controls are refused', () => {

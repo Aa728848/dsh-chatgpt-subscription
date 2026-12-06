@@ -283,8 +283,9 @@ describe('outbound identity migration', () => {
   })
 
   it('never flips a cli pinned after the migration', () => {
-    // The marker is what distinguishes "the old default" from "a choice made
-    // since". Without this, every read would migrate a deliberate pin again.
+
+    // A pinned choice carries the current version, so a later read does not migrate a deliberate
+    // pin again.
     const pinned = migrateOutboundSettingDocument({
       outboundIdentity: 'cli',
       outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,

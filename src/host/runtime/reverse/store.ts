@@ -1,4 +1,3 @@
-/** Append-only reverse graph, claims, evidence and recovery protocols. @module */
 import { access, appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -176,7 +175,6 @@ async function acquireRunLock(root: string): Promise<void> {
   await writeFile(path, body, { encoding: 'utf8', flag: 'wx' })
 }
 
-/** Fold one event into state; this pure function is the rebuild contract. */
 export function foldReverseEvent(state: ReverseState, event: ReverseEvent): ReverseState {
   const progress = advanceProgress(state, event)
   let next: ReverseState = { ...state, seq: event.seq, lastHash: event.hash }
@@ -193,8 +191,8 @@ export function foldReverseEvent(state: ReverseState, event: ReverseEvent): Reve
   else if (event.kind === 'node' && isRecord(payload.node) && typeof payload.node.id === 'string') {
     let node = payload.node as unknown as ReverseNode
     // v1 Findings predate structured criteria. A legacy Goal derives exactly one
-    // required criterion, so projection tags those Findings without rewriting
-    // the signed event that created them.
+    // required criterion, so projection tags those Findings without rewriting the
+    // signed event that created them.
     const legacyCriteria = next.goal?.criteria ?? []
     if (node.kind === 'Finding' && !Array.isArray(node.attrs.criteriaIds) && legacyCriteria.length === 1) {
       node = { ...node, attrs: { ...node.attrs, criteriaIds: [legacyCriteria[0]!.id] } }
@@ -554,8 +552,8 @@ export class ReverseStore {
       }
       const fencing = (existing?.fencing ?? 0) + 1
       const routeDeadline = now + action.route.timeboxSeconds * 1000
-      // The run deadline stops new claims and renewals, but an already-running
-      // attempt may still persist its result until its own route timebox/TTL.
+      // The run deadline stops new claims and renewals; an already-running attempt may
+      // still persist its result until its own route timebox or TTL.
       const deadlineAt = routeDeadline
       const claim: ReverseClaim = {
         actionId: targetId!, actor, cell, fencing, expiresAt: Math.min(now + this.ttl(ttlSeconds), deadlineAt), createdAt: now,
@@ -865,8 +863,8 @@ export class ReverseStore {
       }
       const targetKind = node?.kind ?? 'Edge'
       const producer = node?.kind === 'Finding' ? String(node.attrs.producedBy ?? '') : ''
-      // Attribute evidence to the target's route, not the claim that happened to
-      // carry it; a root planning claim may legitimately create several routes.
+      // Attribute evidence to the target's route, not the claim that carried it: one
+      // root planning claim may legitimately create several routes.
       const routeId = node === undefined ? claim.routeId : routeForNode(node, this.stateValue).id
       const item: ReverseEvidence = {
         id, targetId: input.targetId, targetKind, ...(targetKind === 'Finding' ? { findingId: input.targetId } : {}),
@@ -1116,7 +1114,6 @@ export class ReverseStore {
     await this.append('denied', { action, code, message }, actor, this.cellFor(actor))
   }
 
-  /** Route elapsed time and switches from the event log, including expired claims. */
   private routeAccounting(now: number): { elapsed: Map<string, number>, switches: number } {
     const elapsed = new Map<string, number>()
     const current = new Map<string, ReverseClaim>()
@@ -1279,7 +1276,6 @@ export function openReverseStore(runId: string, baseDir?: string): Promise<Rever
 
 export function clearReverseStoreRegistry(): void { registry.clear() }
 
-/** Whether a persisted run exists, without creating directories or taking its lock. */
 export async function reverseRunExists(runId: string, baseDir?: string): Promise<boolean> {
   try {
     await access(join(baseDir ?? join(dshHome(), 'reverse'), safeSegment(runId), 'graph.jsonl'))

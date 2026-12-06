@@ -180,7 +180,6 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
       ],
     }
 
-    // 1. 官方 deepseek-flash 命中，始终追加到系统提示词最末尾（在 tools:sdk 之后）且 interpolate: false
     const flashAgent = makeAgent('deepseek-official', 'deepseek-flash')
     const out1 = await emitWaterfall('system-prompt/assemble', [base, { scope: flashAgent }], () => base)
     const out2 = await emitWaterfall('system-prompt/assemble', [base, { scope: flashAgent }], () => base)
@@ -197,13 +196,11 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
       interpolate: false,
     })
     expect(Number.isFinite((out1.sections[3] as { order?: unknown })?.order)).toBe(true)
-    // 前缀稳定性：连续装配结果逐字节一致
     expect(out2.sections[3]?.text).toBe(out1.sections[3]?.text)
     // 包含面向人类的输出可读性指导，且示范清爽排版（不使用密集加粗列表腔，避免模型格式镜像）
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).toContain('### Readable final responses')
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).toContain('without reducing internal reasoning depth')
     expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).not.toMatch(/^- \*\*[^*]+\*\*:/m)
-    // 否定结论、破坏性改动影响面与事后提醒三类核对纪律都在执行段内
     const execution = DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT.split('### Readable final responses')[0]!
     expect(execution).toMatch(/absent, unused, unaffected/)
     expect(execution).toMatch(/find what depends on the target/)
@@ -217,12 +214,10 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
     expect(execution).toContain('green tests alone are not completion')
     expect(execution).not.toContain('deliver once acceptance criteria are verified')
 
-    // Qoder 把同一 V4.1-1017 显示为 DeepSeek-Flash：应命中同一纪律段。
     const qoderAgent = makeAgent('qoder', 'DeepSeek-Flash')
     const qoderOut = await emitWaterfall('system-prompt/assemble', [base, { scope: qoderAgent }], () => base)
     expect(qoderOut.sections.at(-1)?.name).toBe(DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION)
 
-    // 2. 同线路非 V4.1 Flash 模型（deepseek-v4-pro）与其他线路模型：零改动，原引用返回
     for (const other of [
       makeAgent('deepseek-official', 'deepseek-v4-pro'),
       makeAgent('opendesign', 'gpt-6.1-sol'),
@@ -233,7 +228,6 @@ describe('DeepSeek V4.1 Flash discipline section', () => {
       expect(untouched).toBe(base)
     }
 
-    // 3. 热关闭后立即旁路
     enabled = false
     const disabledOut = await emitWaterfall('system-prompt/assemble', [base, { scope: flashAgent }], () => base)
     expect(disabledOut).toBe(base)
@@ -256,7 +250,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     const flashAgent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-flash', 'high')
     const baseUserMsg = { role: 'user', content: [{ type: 'text', text: 'Fix the race condition in stream parser without breaking old harnesses.' }] }
 
-    // Turn start: captures immutable goal, does not append anchor
     const d0 = await emitWaterfall(
       'agent/pre-step',
       [{ agent: flashAgent, messages: [baseUserMsg] }],
@@ -264,7 +257,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     )
     expect(d0.messages).toHaveLength(1)
 
-    // Record an active file via root tool execution
     await emitWaterfall(
       'tools/post-execute',
       [
@@ -274,13 +266,11 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
       () => ({ kind: 'accept' }),
     )
 
-    // Steps 1 & 2: no anchor yet
     const d1 = await emitWaterfall('agent/pre-step', [{ agent: flashAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
     const d2 = await emitWaterfall('agent/pre-step', [{ agent: flashAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
     expect(d1.messages).toHaveLength(0)
     expect(d2.messages).toHaveLength(0)
 
-    // Step 3: periodic anchor fires
     const d3 = await emitWaterfall('agent/pre-step', [{ agent: flashAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
     expect(d3.messages).toHaveLength(1)
     const anchor3 = d3.messages[0] as { content: Array<{ text: string }>; source: { kind: string; form: string } }
@@ -293,7 +283,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     // Must stay compact so it sits cleanly inside SWA n_win = 128 tokens
     expect(anchor3.content[0]!.text.length).toBeLessThan(480)
 
-    // Context crosses 180k watermark -> watermark anchor fires immediately
     mockTokens = 210_000
     const d4 = await emitWaterfall('agent/pre-step', [{ agent: flashAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
     expect(d4.messages).toHaveLength(1)
@@ -318,7 +307,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     await emitWaterfall('agent/pre-step', [{ agent: switchedAgent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
     expect(warnings.some(w => w.includes('reasoningEffort changed (high->low)'))).toBe(true)
 
-    // Non-V4.1 Flash models: zero anchors, zero effort warnings
     const warnCountBefore = warnings.length
     const otherAgent = makeAgent('deepseek-official', 'deepseek-v4-pro', 'sess-pro', 'high')
     await emitWaterfall('agent/pre-step', [{ agent: otherAgent, messages: [baseUserMsg] }], () => ({ kind: 'enter', messages: [baseUserMsg] }))
@@ -524,7 +512,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
 
     // 请求头落盘前宿主会重复注入同一 notice；它不能再次要求交接。
     expect(anchorText(await step([notice('kimi-code/k3.1-pro')]))).not.toContain('HANDOFF')
-    // 新的切换 notice 才重新开启一次交接。
     expect(anchorText(await step([notice('qoder/Qwen4-Max')]))).toContain('HANDOFF: verify/update TASKS once')
 
     await emitWaterfall(
@@ -560,7 +547,6 @@ describe('DeepSeek V4.1 Flash Append-Only SWA-128 state anchor & effort drift gu
     expect(text).toContain('RULE:')
     expect(text).toContain('continue from TASKS/NOW')
     expect(text).not.toMatch(/deliver|finish/i)
-    // 空间不足时优先保留最新的文件。
     if (text.includes('FILES:')) expect(text).toContain('src/d/')
   })
 
@@ -722,7 +708,6 @@ describe('DeepSeek V4.1 Flash pre-write observation tagger & official runaway re
     const proOut = await emitWaterfall<PostToolDecision>('tools/post-execute', [proExec, result], () => proDecision)
     expect(proOut).toBe(proDecision)
 
-    // Official V4.1 Flash repeated identical tool calls trigger gentle runaway reminder; third-party lines do not double-remind
     let reminded = false
     for (let i = 0; i < 4; i++) {
       const r = await emitWaterfall<PostToolDecision>(
@@ -773,11 +758,9 @@ describe('DeepSeek V4.1 Flash pre-write observation tagger & official runaway re
       () => ({ kind: 'accept' }),
     )
 
-    // 先累计 2 次相同工具调用
     await callOnce(1)
     await callOnce(2)
 
-    // 注入 DSH 0.2.3-alpha.3 todo-reminder（form: 'snapshot'）与 runtime-context：不应重置计数器
     const snapshotMsgs = [
       {
         role: 'user',
@@ -792,7 +775,6 @@ describe('DeepSeek V4.1 Flash pre-write observation tagger & official runaway re
     ]
     await emitWaterfall('agent/pre-step', [{ agent: officialFlash, messages: snapshotMsgs }], () => ({ kind: 'enter', messages: snapshotMsgs }))
 
-    // 再连续调用 2 次仍触发失控提醒（证明没有被 snapshot 重置）
     let reminded = false
     for (let i = 3; i <= 5; i++) {
       const r = await callOnce(i)
@@ -831,7 +813,6 @@ describe('DeepSeek V4.1 Flash scoped reasoning-collapse guard', () => {
     const degenerateSentence = 'Wait let me double check the exact same step again right now. '
     const chunks = Array.from({ length: 60 }, () => ({ type: 'reasoning-delta', text: degenerateSentence }))
 
-    // V4.1 Flash (even when request.provider is omitted on older harnesses, resolved from agent registry)
     const flashReceived: unknown[] = []
     for await (const chunk of emitStream({ model: 'deepseek-flash', sessionId: 'sess-collapse-flash', signal: new AbortController().signal }, chunks)) {
       flashReceived.push(chunk)
@@ -839,7 +820,6 @@ describe('DeepSeek V4.1 Flash scoped reasoning-collapse guard', () => {
     expect(flashReceived.length).toBeLessThan(chunks.length)
     expect(cancelled).toEqual(['flash'])
 
-    // Non-V4.1 Flash (deepseek-v4-pro) receives every chunk untouched
     const proReceived: unknown[] = []
     for await (const chunk of emitStream({ provider: 'deepseek-official', model: 'deepseek-v4-pro', sessionId: 'sess-collapse-pro', signal: new AbortController().signal }, chunks)) {
       proReceived.push(chunk)
@@ -858,17 +838,13 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     })
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(mkSession('opendesign', 'deepseek-v4.1-flash-1017'))).toBe(true)
-    // 单独考察 V4.1 Flash 门控（关闭 open-models 门控）时，兄弟模型 deepseek-v4-pro 不被 V4.1 Flash 误匹配
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-v4-pro'), undefined, true, false)).toBe(false)
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-chat'))).toBe(false)
     expect(shouldSkipPruningForSession(mkSession('opendesign', 'gpt-6.1-sol'))).toBe(false)
-    // qoder 是 provider 级前缀缓存跳过（1.1.0 起），与 V4.1 Flash 门控无关。
     expect(shouldSkipPruningForSession(mkSession('qoder', 'DeepSeek-Flash'))).toBe(true)
 
-    // Explicit empty skip list still forces pruning everywhere
     expect(shouldSkipPruningForSession(mkSession('opendesign', 'deepseek-v4.1-flash'), new Set())).toBe(false)
 
-    // Host guard honors live skipDeepSeekV41Flash switch
     let enabled = true
     const prunerCalls: unknown[] = []
     const fakePruner = {
@@ -881,7 +857,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     expect(guard.wrapPruner(fakePruner)).toBe(true)
     expect(fakePruner.pruneSession(mkSession('opendesign', 'deepseek-v4.1-flash'))).toEqual({ pruned: [], charsRemoved: 0 })
     expect(prunerCalls).toHaveLength(0)
-    // Sibling model on opendesign is NOT skipped
     expect(fakePruner.pruneSession(mkSession('opendesign', 'gpt-6.1-sol'))).toEqual({ pruned: [{ originalSeq: 1 }], charsRemoved: 100 })
     expect(prunerCalls).toHaveLength(1)
     enabled = false
@@ -897,7 +872,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     const flashAgent = makeAgent('opendesign', 'deepseek-v4.1-flash')
     const gptAgent = makeAgent('opendesign', 'gpt-6.1-sol')
 
-    // PTC tools:sdk frozen for V4.1 Flash, dynamic for GPT on same provider
     const sdkV1 = { sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK_V1' }] }
     const sdkV2 = { sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK_V2' }] }
     await emitWaterfall('system-prompt/assemble', [sdkV1, { scope: flashAgent }], () => sdkV1)
@@ -908,7 +882,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     const gptSdkSecond = await emitWaterfall('system-prompt/assemble', [sdkV2, { scope: gptAgent }], () => sdkV2)
     expect(gptSdkSecond.sections[0]?.text).toBe('SDK_V2')
 
-    // Timeline section frozen for V4.1 Flash, dynamic for GPT on same provider
     const tl1 = { sections: [{ name: TIMELINE_SECTION, text: 'TL_ZH' }] }
     const tl2 = { sections: [{ name: TIMELINE_SECTION, text: 'TL_EN' }] }
     await emitWaterfall('system-prompt/assemble', [tl1, { scope: flashAgent }], () => tl1)
@@ -1006,7 +979,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
       estimateContextTokens: () => 0,
     })
     const agent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-todo-proj', 'high')
-    // 冷恢复场景：没有经历过 todo_write 内存事件，第 1 步目标 + 2 步后触发周期锚
     const goal = { role: 'user', content: [{ type: 'text', text: 'Ship release safely' }] }
     await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
     await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
@@ -1016,7 +988,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     expect(anchored.messages).toHaveLength(1)
     expect(anchored.messages[0]!.content[0]!.text).toContain('TASKS: 0/2 done | NOW: Run full test suite | NEXT: Update changelog')
 
-    // 当 todos 投影本身有更新时优先于 todoReminder
     projectedTodos = [
       { content: 'Run full test suite', status: 'completed' },
       { content: 'Update changelog', status: 'in_progress' },
@@ -1027,7 +998,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     }
     expect(updated.messages[0]!.content[0]!.text).toContain('TASKS: 1/2 done | NOW: Update changelog')
 
-    // 清空投影后若历史事件仍有 todo/write，老代无投影路径也能从 events 恢复
     projectedTodos = undefined
     projectedReminder = undefined
     const eventAgent = {
@@ -1061,7 +1031,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     const agent = makeAgent('opendesign', 'deepseek-v4.1-flash-1017', 'sess-low-ctx-quiet', 'high')
     const goal = { role: 'user', content: [{ type: 'text', text: 'Polish docs' }] }
     await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
-    // 第 1..5 步（低上下文且无未完成 todo）：第 3 步被静默跳过，直到 2×stepInterval = 第 6 步兜底触发
     for (let step = 1; step <= 5; step += 1) {
       const res = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
       expect(res.messages).toHaveLength(0)
@@ -1069,7 +1038,6 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     const fallback = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
     expect(fallback.messages).toHaveLength(1)
 
-    // 跨过 64K 门槛后，下一次 3 步即正常触发
     approx = 70_000
     for (let step = 1; step <= 2; step += 1) {
       const res = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }

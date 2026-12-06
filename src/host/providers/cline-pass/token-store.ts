@@ -17,14 +17,10 @@ import {
   PROVIDER_ID,
 } from './types.ts'
 
-/**
- * One stored Cline Pass API key.
- *
- * The gateway authenticates with a static key rather than the rotating OAuth
- * pair most lines in this plugin store, so there is no refresh token and nothing
- * expires. The key is host-only and never crosses to a browser; the settings
- * card renders the alias and the account row, never this value.
- */
+/** One stored Cline Pass API key. The gateway authenticates with a static key rather than the
+ * rotating OAuth pair most lines in this plugin store, so there is no refresh token and
+ * nothing expires. The key is host-only and never crosses to a browser; the settings card
+ * renders the alias and the account row, never this value. */
 interface ClinePassCredentialBase {
   /** User-chosen label so several accounts are distinguishable. */
   alias?: string
@@ -35,10 +31,9 @@ interface ClinePassCredentialBase {
 }
 
 /**
- * A static API key, the shape the standalone `dsh-cline-pass` plugin used.
- *
- * Kept as a fallback: the official clients now sign in with WorkOS OAuth, but
- * existing users may still hold a key, and a key has no refresh lifecycle.
+ * A static API key, the shape the standalone `dsh-cline-pass` plugin used. Kept as a fallback:
+ * the official clients now sign in with WorkOS OAuth, but existing users may still hold a key,
+ * and a key has no refresh lifecycle.
  */
 export interface ClinePassApiKeyCredentials extends ClinePassCredentialBase {
   /** Absent on records written before the OAuth path existed. */
@@ -48,11 +43,9 @@ export interface ClinePassApiKeyCredentials extends ClinePassCredentialBase {
 }
 
 /**
- * One Cline account signed in through WorkOS device authorization.
- *
- * `access` is the raw WorkOS access token; the wire bearer is
- * `workos:<access>` (Cline's own clients add that prefix). `refresh` rotates on
- * every refresh, so it is persisted before the new access token is used.
+ * One Cline account signed in through WorkOS device authorization. `access` is the raw WorkOS
+ * access token; the wire bearer is `workos:<access>` (Cline's own clients add that prefix).
+ * `refresh` rotates on every refresh, so it is persisted before the new access token is used.
  */
 export interface ClinePassOAuthCredentials extends ClinePassCredentialBase {
   kind: 'oauth'
@@ -153,15 +146,11 @@ export function listedClinePassCatalogModels(settings: { catalogModels: ClinePas
   return settings.catalogModels.filter(isListedClinePassCatalogModel)
 }
 
-/**
- * Everything this line stores besides credentials.
- *
- * `enabledModelIds === null` is "no filter": every catalogued model, including
- * ones a later scan adds. An array is an explicit selection, and an empty one
- * switches every model off. Modelling "all" as null rather than as an explicit
- * all-ids list means a model the service adds later is not silently hidden by a
- * selection made before it existed.
- */
+/** Everything this line stores besides credentials. `enabledModelIds === null` is "no filter":
+ * every catalogued model, including ones a later scan adds. An array is an explicit selection,
+ * and an empty one switches every model off. Modelling "all" as null rather than as an
+ * explicit all-ids list means a model the service adds later is not silently hidden by a
+ * selection made before it existed. */
 export interface ClinePassModelSettings {
   enabled: boolean
   baseURL: string
@@ -177,7 +166,6 @@ export interface ClinePassModelSettings {
   streamIdleTimeoutMs: number
   historyLimit: number
   exposeCatalog: boolean
-  /** Whether the `cline_pass_*` tools are registered on the next start. */
   exposeTools: boolean
 }
 
@@ -258,11 +246,9 @@ export function parseClinePassCredentials(value: unknown): ClinePassCredentials 
 }
 
 /**
- * The OS credential backend for this platform.
- *
- * Same matrix as every other line here: DPAPI on Windows, Keychain on macOS,
- * Secret Service on Linux. The plaintext JSON file is a migration source only,
- * never the live store.
+ * The OS credential backend for this platform. Same matrix as every other line here: DPAPI on
+ * Windows, Keychain on macOS, Secret Service on Linux. The plaintext JSON file is a migration
+ * source only, never the live store.
  */
 function createCredentialBackend(filePath: string): CredentialStore<ClinePassCredentials> {
   if (process.platform === 'win32') {
@@ -337,15 +323,11 @@ function positiveInteger(value: unknown, fallback: number, allowZero = false): n
   return value
 }
 
-/**
- * Keep a legacy gateway row the user is demonstrably using.
- *
- * Rows written before `origin` existed carry none, and the compact list hides
- * every unmarked non-`cline-pass/*` row. A row that is enabled, pinned or given
- * a context override is one the user already selected, so hiding it would drop
- * a working model out of the picker on upgrade; those rows become `custom`
- * instead. Everything else stays hidden as a search-index row.
- */
+/** Keep a legacy gateway row the user is demonstrably using. Rows written before `origin`
+ * existed carry none, and the compact list hides every unmarked non-`cline-pass/*` row. A row
+ * that is enabled, pinned or given a context override is one the user already selected, so
+ * hiding it would drop a working model out of the picker on upgrade; those rows become
+ * `custom` instead. Everything else stays hidden as a search-index row. */
 function promoteInUseCatalogRows(
   models: ClinePassCatalogModel[],
   enabledModelIds: string[] | null,
@@ -402,18 +384,14 @@ export function parseClinePassModelSettings(value: unknown): ClinePassModelSetti
   }
 }
 
-/** The document a fresh install starts from. */
 export function defaultClinePassModelSettings(): ClinePassModelSettings {
   return parseClinePassModelSettings({})
 }
 
 /**
- * Model and routing settings, bound to a JSON file beside the encrypted
- * credential store.
- *
- * The file is written atomically (temp + rename) so a crash mid-write leaves the
- * previous document intact rather than a truncated one that reads as "reset all
- * settings".
+ * Model and routing settings, bound to a JSON file beside the encrypted credential store. The
+ * file is written atomically (temp + rename) so a crash mid-write leaves the previous document
+ * intact rather than a truncated one that reads as "reset all settings".
  */
 export class ClinePassModelSettingsStore implements ClinePassPreferenceStore {
   private cached: ClinePassModelSettings | null = null
@@ -429,15 +407,10 @@ export class ClinePassModelSettingsStore implements ClinePassPreferenceStore {
     return this.cached ?? defaultClinePassModelSettings()
   }
 
-  /**
-   * Read the document at activation time, synchronously.
-   *
-   * The line has to decide whether to register its management tools before
-   * `apply()` returns: a tool list snapshotted by a running Session would not
-   * see a registration that landed a tick later. The file is small and plain
-   * JSON (only credentials are encrypted), so one sync read is the honest
-   * trade.
-   */
+  /** Read the document at activation time, synchronously. The line has to decide whether to
+   * register its management tools before `apply()` returns: a tool list snapshotted by a running
+   * Session would not see a registration that landed a tick later. The file is small and plain
+   * JSON (only credentials are encrypted), so one sync read is the honest trade. */
   readSync(): ClinePassModelSettings {
     if (this.cached !== null) return this.cached
     try {

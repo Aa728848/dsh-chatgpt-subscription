@@ -31,7 +31,6 @@ export interface CommandCodeLoginFlowState {
   error?: string
 }
 
-/** Credential body the studio POSTs back to the loopback callback. */
 export interface CommandCodeCallbackCredentials {
   apiKey: string
   state: string
@@ -96,13 +95,6 @@ function checkPortAvailable(port: number): Promise<boolean> {
 
 /**
  * First free loopback port in the probe range.
- *
- * The studio receives the port in the callback URL, so any free port works;
- * starting at the CLI's own default keeps behavior identical on a machine where
- * a server-side allowlist is ever introduced. `probe` is the seam the tests walk
- * a reserved run through, which is what lets the width of the window be asserted
- * without binding a thousand real sockets on a machine whose own reservations
- * move underneath the test.
  */
 export async function findAvailablePort(
   start = DEFAULT_CALLBACK_PORT,
@@ -212,18 +204,7 @@ export interface CommandCodeAuthServerHandle {
 }
 
 /**
- * One-shot loopback server the Command Code studio page posts the freshly
- * minted API key to.
- *
- * The contract is the official CLI's, because the studio page is the same
- * client: the browser POSTs `{apiKey,state,userId,userName,keyName}` as JSON or
- * form data from `https://commandcode.ai`, so the endpoint must answer the
- * cross-origin preflight (including Chrome's private-network request header)
- * and then redirect the tab to a human-readable completion page.
- *
- * @param port - loopback port to bind; the caller resolved a free one.
- * @param expectedState - state token the studio must echo back.
- * @param options - landing grace and clock seams for tests.
+ * One-shot loopback server the Command Code studio page posts the freshly minted API key to.
  */
 export function createAuthServer(
   port: number,
@@ -419,12 +400,9 @@ export function createAuthServer(
 }
 
 /**
- * Start the browser sign-in.
- *
- * Resolves immediately with the flow state the settings card polls; the
- * credential is validated against `/alpha/whoami` and persisted in the
- * background, exactly like the manual key path, so a key that cannot
- * authenticate is never stored.
+ * Start the browser sign-in. Resolves immediately with the flow state the settings card polls;
+ * the credential is validated against `/alpha/whoami` and persisted in the background, exactly
+ * like the manual key path, so a key that cannot authenticate is never stored.
  */
 export async function beginWebLogin(
   store: FileCredentialStore,
@@ -507,10 +485,9 @@ export async function beginWebLogin(
 }
 
 /**
- * Persist a manually entered API key after proving it authenticates.
- *
- * Manual entry is the recovery path when the browser flow is unavailable
- * (headless host, blocked popup, or a key minted in Command Code Studio).
+ * Persist a manually entered API key after proving it authenticates. Manual entry is the
+ * recovery path when the browser flow is unavailable (headless host, blocked popup, or a key
+ * minted in Command Code Studio).
  */
 export async function saveApiKey(
   store: FileCredentialStore,

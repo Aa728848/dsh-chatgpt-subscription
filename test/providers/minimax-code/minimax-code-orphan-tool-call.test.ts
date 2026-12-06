@@ -3,17 +3,9 @@ import type { GenerateOptions, Message } from '../../../src/host/common/llm-comp
 import { buildMinimaxRequest } from '../../../src/host/providers/minimax-code/mapper.ts'
 
 /**
- * An orphaned tool call is fatal on this wire.
- *
- * The Anthropic-compatible endpoint MiniMax serves validates the tool message
- * sequence: every `tool_result` must follow the assistant turn that issued the
- * matching `tool_use`, and every `tool_use` must be answered. One unpaired call
- * makes the whole request a `400 invalid params` (error code 2013), and the
- * request is not retryable - the same body fails the same way forever.
- *
- * The shape that produced it in the field: the model was told to call a tool
- * its tool list did not contain, so the call never ran and the history kept a
- * `tool_use` with no result. Every later request in that session then failed.
+ * An orphaned tool call is fatal on this wire. The Anthropic-compatible endpoint MiniMax serves validates the
+ * tool message sequence: every `tool_result` must follow the assistant turn that issued the matching
+ * `tool_use`, and every `tool_use` must be answered.
  */
 
 const MODEL = 'MiniMax-M2.7'
@@ -89,8 +81,8 @@ describe('minimax mapper: orphaned tool calls', () => {
   })
 
   it('drops a tool call that never got a result', () => {
-    // The field shape: the model named a tool it could not reach, so nothing
-    // ran and the history kept the call without an answer.
+    // The field shape: the model named a tool it could not reach, so nothing ran and the history kept the call without
+    // an answer.
     const messages = bodyOf([user('hi'), assistantCall('call_1'), user('go on')])
     expect(toolUseIds(messages)).toEqual([])
     // The assistant turn itself survives - it still has its text.
@@ -111,8 +103,8 @@ describe('minimax mapper: orphaned tool calls', () => {
   })
 
   it('leaves a request that would empty out untouched', () => {
-    // Cleaning must never turn a conversation into zero messages: that is a
-    // different failure, and the server would reject it for a new reason.
+    // Cleaning must never turn a conversation into zero messages: that is a different failure, and the server would
+    // reject it for a new reason.
     const messages = bodyOf([assistantCallOnly('call_1')])
     expect(messages.length).toBe(1)
   })

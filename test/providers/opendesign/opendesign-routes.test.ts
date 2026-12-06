@@ -1,10 +1,3 @@
-/**
- * The OpenDesign settings API: envelope shape, account handling, catalog sync,
- * visibility and the no-secret boundary.
- *
- * Nothing here reaches OpenDesign: the pool and credential store are in-memory,
- * the model settings file lives in a temp directory, and fetch is a double.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -204,9 +197,6 @@ describe('OpenDesign settings API', () => {
   })
 
   it('relogin clears the failure marker and keeps the account', async () => {
-    // A 403 that only ever concerned one model used to park a healthy account
-    // behind an `invalid` marker, and this line had no action that cleared it —
-    // the only way back was adding the account again under another identity.
     await pool.addAccount({ kind: 'api-key', apiKey: 'od_parked', alias: 'parked' })
     const accountId = (await pool.listAccounts())[0]!.id
     await pool.markAuthFailed(accountId, 'OpenDesign rejected this API key.', 'invalid')
@@ -257,8 +247,6 @@ describe('OpenDesign settings API', () => {
   })
 
   it('drops a forced reveal when the model leaves the selection', async () => {
-    // The card's un-tick posts only `enabledModelIds`; "not selected" must therefore
-    // also mean "no longer force-shown", or the record would outlive the tick.
     await settings.update({ servedModelIds: ['gpt-6-luna'], forceVisibleModels: ['claude-sonnet-5.5'] })
     const kept = await call({ url: '/opendesign/api/models', method: 'POST', body: { enabledModelIds: ['gpt-6-luna', 'claude-sonnet-5.5'] } })
     expect((kept.body.value as OpenDesignWebStatus).models.find((model) => model.id === 'claude-sonnet-5.5')!.forcedVisible).toBe(true)
@@ -871,13 +859,6 @@ describe('OpenDesign catalog metadata', () => {
   })
 })
 
-/**
- * The workspace id, on its own.
- *
- * It is an ADDRESS, not a credential: the coding-plan endpoint takes it in the
- * path and repeats it in a header, so the lookup's only jobs are "find the id a
- * control key can see" and "say why not, without throwing".
- */
 describe('OpenDesign workspace lookup', () => {
   it('reads the active workspace first, and does not list when it answered', async () => {
     const urls: string[] = []
@@ -966,13 +947,6 @@ describe('OpenDesign workspace lookup', () => {
   })
 })
 
-/**
- * The Design Plan's real allowance, on its own.
- *
- * The endpoint is the one the console draws "剩余 90 % / 81 %" from, and whether a
- * control-key Bearer is accepted there is UNVERIFIED — so every assertion below is
- * about either a field that survived validation or the refusal that did not.
- */
 describe('OpenDesign Design Plan usage', () => {
   it('reads both windows and sends the headers the console sends', async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = []

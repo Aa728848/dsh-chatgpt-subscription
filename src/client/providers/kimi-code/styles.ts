@@ -2,12 +2,9 @@ import { installPluginStyle } from '../../common/plugin-style.ts'
 
 export const STYLE_ID = 'dsh-kimi-code-settings-style'
 
-/**
- * Node the base control styles come from.
- *
- * The Kimi Code card renders the same controls as the sibling routes, so it
- * reuses one extracted stylesheet verbatim rather than re-declaring a parallel
- * design system that would drift from it.
+/** Node the base control styles come from. The Kimi Code card renders the same controls as the
+ * sibling routes, so it reuses one extracted stylesheet verbatim rather than re-declaring a
+ * parallel design system that would drift from it.
  */
 const BASE = `
 .dsha-page{box-sizing:border-box;color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:20px;max-width:780px;min-width:0;padding:2px 0 30px}

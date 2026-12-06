@@ -1,16 +1,4 @@
-/**
- * Russian language pack for this plugin's own settings surface.
- *
- * `@deepseek-ai/dsh-client-locale` has one registration form for a whole
- * namespace-bilingual dictionary (`register(ns, { zh, en })`, both shipped
- * locales required) and a single-locale form for everything a language pack
- * contributes. Russian goes through the second path: the language definition
- * first, then one dictionary per namespace.
- *
- * The declared fallback is `en`, so a key this pack misses reads as English
- * rather than as a raw key name. DSH 0.2.2 ships its own Russian UI locale;
- * this pack remains responsible only for the plugin-owned namespaces below.
- */
+/** Russian language pack: language definition plus one dictionary per plugin-owned namespace; the declared fallback is `en`. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { NS_CLAUDE } from '../providers/claude/locales.ts'
@@ -86,22 +74,10 @@ import { dictionary as tencentTokenHub } from './tencent-tokenhub.ts'
 import { dictionary as alibabaTokenPlan } from './alibaba-token-plan.ts'
 import { dictionary as openCodeZen } from './opencode-zen.ts'
 
-/** Language id of this pack: the value stored as `locale.preference`. */
 export const RU_LOCALE = 'ru'
 
-/**
- * Register the Russian language and every dictionary it covers.
- *
- * The runtime lives in `locale`, which the client plugin already injects, so
- * this cannot be mounted without it.
- *
- * @param ctx - client plugin context owning the locale service.
- */
 export function installRussianLocale(ctx: ClientContext): void {
-  // `addLanguage` arrived with the language-pack half of the locale contract. A
-  // harness generation without it cannot offer the language at all, so the
-  // dictionaries would be unreachable — skip the pack instead of failing the
-  // whole client plugin on a service that simply lacks the seam.
+  // `addLanguage` belongs to the language-pack contract; without it the pack cannot offer Russian, so skip rather than fail the whole client plugin.
   if (typeof ctx.locale?.addLanguage !== 'function') return
 
   ctx.effect(
@@ -109,16 +85,14 @@ export function installRussianLocale(ctx: ClientContext): void {
       try {
         return ctx.locale.addLanguage({ id: RU_LOCALE, label: 'Русский', fallback: 'en' })
       } catch {
-        // DSH 0.2.2 or another language pack may already have registered Russian;
-        // keep going so our provider dictionaries still attach.
+        // Another pack may already have registered Russian; keep going so these dictionaries still attach.
         return () => {}
       }
     },
     'dsh-chatgpt-subscription: ru language',
   )
 
-  // Namespace to dictionary. Order follows the hub card order so a gap in one
-  // line is easy to spot next to its neighbours.
+  // Namespace to dictionary, in hub card order so a gap is easy to spot.
   const dictionaries: Array<readonly [string, Record<string, string>]> = [
     [NS, hub],
     [NS_CLAUDE, claude],
@@ -132,11 +106,9 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_QODER, qoder],
     [NS_OPENDESIGN, openDesign],
     [NS_PROGRESS_UPDATES, progressUpdates],
-    // Appended, never inserted: a new line joins the end of the list so the
-    // registration order of the lines that were already shipped never moves.
+    // Append new lines: shipped registration order never moves.
     [NS_WORKBUDDY, workbuddy],
     [NS_DISPATCH_LEDGER, dispatchLedger],
-    // Antigravity（ACP）：追加在末尾，既有命名空间的注册顺序一律不动。
     [NS_ANTIGRAVITY_ACP, antigravityAcp],
     [NS_QIANWEN, qianwen],
     [NS_RELAYONE, relayOne],
@@ -150,7 +122,6 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_COPILOT, copilot],
     [NS_ARK, volcengineArk],
     [NS_ADVISOR, advisor],
-    // The plan and relay lines, appended at the end like every line before them.
     [NS_QIANFAN, qianfan],
     [NS_LONGCAT, longcat],
     [NS_XIAOMI_MIMO, xiaomiMimo],
@@ -158,7 +129,6 @@ export function installRussianLocale(ctx: ClientContext): void {
     [NS_ATP, alibabaTokenPlan],
     [NS_ZEN, openCodeZen],
     [NS_GROK, grok],
-    // Sub2API: appended at the end, preserving every earlier registration order.
     [NS_SUB2API, sub2Api],
     [NS_CODEARTS, codearts],
   ]
@@ -169,7 +139,7 @@ export function installRussianLocale(ctx: ClientContext): void {
         try {
           return ctx.locale.register(ns, RU_LOCALE, dictionary)
         } catch {
-          // In case another pack already contributed this namespace's Russian text.
+          // Another pack may already have contributed this namespace.
           return () => {}
         }
       },

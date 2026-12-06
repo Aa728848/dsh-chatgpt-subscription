@@ -1,35 +1,14 @@
-/**
- * 程序内的工具发现 API：`code_tools_list` / `code_tools_search` / `code_tools_describe`。
- *
- * 三个都是注册表上的**普通工具**，因此只存在于本预设里，也必然被本包自己的名字规则遮蔽——
- * 模型只能在程序内部调用它们，这与「遮蔽的工具只能从程序里够到」是同一条规则。
- *
- * 它们走完整执行管线（参数校验、策略、审批、守卫、超时），不是旁路接口。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/codemode/discovery
- */
+// 发现工具是程序内的普通工具，走完整执行管线；零命中按 namespace 给清单，避免模型换词盲搜。
 
 import type { CatalogEntry } from './transport.ts'
 import type { CodemodeRules } from './rules.ts'
 
-/** 一条公开的检索结果。 */
 export interface ToolHit {
-  /** 工具名。 */
   readonly name: string
-  /** 描述。 */
   readonly description: string
-  /** namespace（MCP 服务端名或 `plugin`）。 */
   readonly namespace: string
 }
 
-/**
- * 造三个发现工具（外加可选的 `code_debug`）。
- *
- * @param rules - 已归一化的规则。
- * @param catalog - 当前清单的读取函数。
- * @param debug - 调试信息读取函数（`code_debug` 用）。
- * @returns 原始工具定义数组。
- */
 export function createDiscoveryDefinitions(
   rules: CodemodeRules,
   catalog: () => readonly CatalogEntry[],
@@ -46,7 +25,6 @@ export function createDiscoveryDefinitions(
   return definitions
 }
 
-/** `code_tools_list`：整份清单（含被遮蔽的）。 */
 function listDefinition(name: string, catalog: () => readonly CatalogEntry[]) {
   return {
     name,
@@ -93,7 +71,6 @@ function listDefinition(name: string, catalog: () => readonly CatalogEntry[]) {
   }
 }
 
-/** `code_tools_search`：按名字 / 描述排序检索，返回完整参数 schema。 */
 function searchDefinition(name: string, rules: CodemodeRules, catalog: () => readonly CatalogEntry[]) {
   return {
     name,
@@ -185,7 +162,6 @@ function searchDefinition(name: string, rules: CodemodeRules, catalog: () => rea
   }
 }
 
-/** `code_tools_describe`：一个工具的完整描述与参数 schema。 */
 function describeDefinition(name: string, catalog: () => readonly CatalogEntry[]) {
   return {
     name,
@@ -244,7 +220,6 @@ function describeDefinition(name: string, catalog: () => readonly CatalogEntry[]
   }
 }
 
-/** `code_debug`：最近若干次 describe 决策（只在程序内可见）。 */
 function debugDefinition(name: string, debug: () => unknown) {
   return {
     name,
@@ -274,23 +249,12 @@ function debugDefinition(name: string, debug: () => unknown) {
   }
 }
 
-/** 读一个可选 namespace 参数。 */
 function namespaceOf(args: unknown): string | undefined {
   if (typeof args !== 'object' || args === null) return undefined
   const value = (args as Record<string, unknown>)['namespace']
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
 }
 
-/**
- * 零命中时的兜底浏览：按 namespace 分组，每组给出若干名字。
- *
- * 一次失败的检索不该让模型空手而归——它多半只会换词再搜一次，或者干脆瞎猜名字。
- * 这里直接给出分好组的清单，等于把「再搜」换成「挑一个」。
- *
- * @param entries - 当前清单。
- * @param limit - 总行数上限。
- * @returns 与命中同形的行。
- */
 function browseByNamespace(
   entries: readonly CatalogEntry[],
   limit: number,
@@ -320,7 +284,6 @@ function browseByNamespace(
   return rows
 }
 
-/** 一个工具名所属的 namespace。 */
 export function namespaceOfName(name: string): string {
   if (!name.startsWith('mcp__')) return 'plugin'
   const rest = name.slice('mcp__'.length)
@@ -328,12 +291,6 @@ export function namespaceOfName(name: string): string {
   return cut < 0 ? rest : rest.slice(0, cut)
 }
 
-/**
- * 中日韩文字范围：扩展 A、基本区、兼容表意文字、日文假名、韩文音节。
- *
- * 用 fromCharCode 拼而不写转义：这个字符类写错一层反斜杠不会报错，只会让中日韩
- * 分词整条静默失效（查询被切成空 token，然后按字母序返回一堆无关工具）。
- */
 const CJK_RUN = new RegExp(
   '['
   + String.fromCharCode(0x3400) + '-' + String.fromCharCode(0x4dbf)
@@ -345,19 +302,8 @@ const CJK_RUN = new RegExp(
   'g',
 )
 
-/** 英文 / 数字词。 */
 const WORD_RUN = /[a-z0-9]+/g
 
-/**
- * 分词：拉丁词按词切，中日韩按单字 + 二元组（作为分词器的廉价替代）。
- *
- * **刻意不做中英对照**。工具的检索词来自工具自己（名字、描述、参数名），跨语言
- * 落差交给模型：说明段明确要求用英文关键词检索，而模型本来就会翻译。一张手写的
- * 同义词表只能覆盖写表的人想到的那几个词，覆盖率永远是问号，维护成本却是常态。
- *
- * @param text - 任意文本（工具名、描述、参数名或查询）。
- * @returns 查询词。
- */
 function tokenize(text: string): string[] {
   const value = String(text ?? '').toLowerCase()
   const tokens: string[] = []
@@ -368,25 +314,12 @@ function tokenize(text: string): string[] {
   }
   return tokens
 }
-/**
- * 参数名也是强信号：`instId`、`sql`、`channel` 这类词往往只出现在参数里，而它恰恰是
- * 用户或模型用来定位工具的那个词。
- *
- * @param parameters - 工具的参数 JSON Schema。
- * @returns 参数名分词。
- */
 function parameterTokens(parameters: unknown): string[] {
   const tokens: string[] = []
   for (const key of propertiesOf(parameters)) tokens.push(...tokenize(key))
   return tokens
 }
 
-/**
- * 读出一个工具参数 schema 的属性名。
- *
- * @param parameters - 参数 JSON Schema。
- * @returns 属性名数组（没有时为 `[]`）。
- */
 function propertiesOf(parameters: unknown): string[] {
   if (typeof parameters !== 'object' || parameters === null) return []
   const properties = (parameters as { properties?: unknown }).properties
@@ -394,40 +327,18 @@ function propertiesOf(parameters: unknown): string[] {
   return Object.keys(properties)
 }
 
-/**
- * 参数名里是否存在与查询词**完全相同**的键。
- *
- * 索引只留了参数名的分词，丢掉了「原始键名」，所以这里在索引项上多存一份原始键名集合，
- * 只用于给完全匹配再加一点权重。
- *
- * @param indexed - 索引项。
- * @param term - 查询词。
- * @returns 命中时 1，否则 0。
- */
 function rawParameterHit(indexed: IndexedEntry, term: string): number {
   return indexed.parameterNames.has(term) ? 1 : 0
 }
 
-/** 一份工具的检索索引：名字、描述、参数名各自的词频。 */
 interface IndexedEntry {
-  /** 原始条目。 */
   readonly entry: CatalogEntry
-  /** 名字词频。 */
   readonly name: ReadonlyMap<string, number>
-  /** 描述词频。 */
   readonly description: ReadonlyMap<string, number>
-  /** 参数名集合（分词后）。 */
   readonly parameters: ReadonlySet<string>
-  /** 参数原始键名（小写），用于完全匹配加权。 */
   readonly parameterNames: ReadonlySet<string>
 }
 
-/**
- * 把一份清单建成检索索引，并给出每个词的文档频率（用于降噪加权）。
- *
- * @param entries - 当前清单。
- * @returns 索引项与词 → 出现次数。
- */
 function buildIndex(entries: readonly CatalogEntry[]): {
   readonly indexed: readonly IndexedEntry[]
   readonly documentFrequency: ReadonlyMap<string, number>
@@ -446,27 +357,12 @@ function buildIndex(entries: readonly CatalogEntry[]): {
   return { indexed, documentFrequency }
 }
 
-/** 统计词频。 */
 function countOf(tokens: readonly string[]): Map<string, number> {
   const counts = new Map<string, number>()
   for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1)
   return counts
 }
 
-/**
- * 一个工具的命中分数。
- *
- * 三处命中权重递减：名字 > 参数名 > 描述。每个词再乘一个 idf 权重，让 `ticker`、
- * `candle` 这类稀有词压过 `get`、`list`、`create` 这类几乎每个工具都有的泛词——否则
- * 「看一下 K 线」会被 `get_balance` 抢走（两者都命中 `get`）。
- *
- * @param indexed - 索引项。
- * @param terms - 去重后的查询词。
- * @param documentFrequency - 词 → 文档频率。
- * @param total - 清单规模。
- * @param query - 原始查询（用于整串子串加分）。
- * @returns 分数；0 表示不相关。
- */
 function scoreOf(
   indexed: IndexedEntry,
   terms: readonly string[],
@@ -498,13 +394,11 @@ function scoreOf(
   return score
 }
 
-/** 截断描述，避免清单输出过长。 */
 function clip(text: string, max = 240): string {
   const value = String(text ?? '')
   return value.length <= max ? value : value.slice(0, max - 1) + '…'
 }
 
-/** 安全 JSON 化。 */
 function safeJson(value: unknown): string {
   try {
     return JSON.stringify(value)

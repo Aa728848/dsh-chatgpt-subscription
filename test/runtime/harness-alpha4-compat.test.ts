@@ -445,7 +445,6 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
       trackRun: run => retention.trackRun(run),
       runAuthority: async () => ({ sandboxPolicy: { workspaceRoot: '/repo-a' } }),
       async callTool(request) {
-        // 同步触发 workspace-root/change：当前触发子调用不应被中止
         retention.cancelOnModeChange(session, { type: 'workspace-root/change', data: { cwd: '/repo-b' } })
         subCallAborted = request.signal.aborted
         return { value: { switched: true }, additionalContexts: [{ type: 'switched-note', cwd: '/repo-b' }] }
@@ -467,7 +466,6 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     expect(released).toEqual([agent])
     expect(retention.isActive(session)).toBe(false)
 
-    // 空闲态切换工作区根目录也应主动释放已保留 owner，且可通过 awaitIdleRelease 等待
     const idleOwner = retention.owner(agent)
     expect(idleOwner).toBe(agent)
     let idleDone = false
@@ -528,7 +526,6 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     expect(preStep).toBeDefined()
     expect(sessionEvent).toBeDefined()
 
-    // 1. fork/恢复会话（firstLiveSeq > 0, isSeeded: true）首次 step 自动追加 <system-reminder>
     const seededAgent = { session: { id: 'seeded-1', firstLiveSeq: 3, header: { isSeeded: true } } }
     const nextMock = vi.fn(async () => ({ kind: 'enter', messages: [] }))
     const d1 = await preStep!({ agent: seededAgent }, nextMock) as { kind: string; messages: Array<{ id?: string; content: Array<{ text?: string }> }> }
@@ -537,12 +534,10 @@ describe('DSH 0.2.3-alpha.4 跨代兼容桥接', () => {
     expect(d1.messages[0]?.content[0]?.text).toContain('<system-reminder>')
     expect(d1.messages[0]?.content[0]?.text).toContain('parent session has its own environment')
 
-    // 确认 user/message 落盘后清零 pending，下一 step 不再重复追加
     sessionEvent!(seededAgent.session, { type: 'user/message', data: { id: d1.messages[0]?.id } })
     const d2 = await preStep!({ agent: seededAgent }, async () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
     expect(d2.messages).toHaveLength(0)
 
-    // 2. 运行过 code_run 后显式 reset()：若 runtime 触发了 ptc-runtime/state-lost，则不重复调用 agent.inject()
     const inject = vi.fn()
     const liveAgent = { session: { id: 'live-1', firstLiveSeq: 0 }, inject }
     await registered.get('code_run')!.execute!({ code: 'return 1' }, {

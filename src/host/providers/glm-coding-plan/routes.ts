@@ -1,29 +1,3 @@
-/**
- * GLM（ZCode 账号）线路的 web 路由。
- *
- * 路由表与客户端 `src/client/glm-coding-plan/api.ts` 里那一份是**同一个约定**，两边必须逐条对上：
- *
- * ```
- * GET  /status           -> GlmStatusDto（页面的唯一读口）
- * POST /settings         GlmSettingsUpdateDto -> GlmStatusDto
- * POST /accounts         { action, accountId } / { action:'strategy', strategy } -> GlmStatusDto
- * POST /login/start      { region } -> GlmLoginFlowStatus
- * GET  /login/status     -> GlmLoginFlowStatus
- * POST /login/cancel     { region } -> GlmLoginFlowStatus
- * POST /login/manual     { region, code } -> GlmStatusDto
- * POST /adopt            { region } -> GlmAdoptResultDto
- * POST /connection/test  -> GlmConnectionDto
- * POST /quota            -> GlmStatusDto（强制刷新配额）
- * POST /catalog/refresh  -> GlmStatusDto
- * ```
- *
- * 信封：除 `/adopt` 与 `/connection/test` 外一律 `{ ok, value }`，因为客户端走的
- * `createLineApi` 会把信封拆掉、直接把 `value` 当 DTO 用；这两条路由的契约把 DTO 定在
- * 顶层，所以它们**直接**返回 DTO（`createLineApi` 对没有布尔 `ok` 的应答原样返回整体）。
- *
- * 同源校验不可省：每个 POST 都过 `isSameOriginMutation`，与兄弟线路同一份实现。
- * 本文件不持有任何凭据，所有落盘与兑换都交给 token-store / account-pool / oauth / adopt。
- */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -136,7 +110,6 @@ async function readRequestJson(request: IncomingMessage): Promise<Record<string,
   })
 }
 
-/** 一个请求寻址的子路径（剥掉契约前缀）。 */
 export function glmSubPathOf(requestUrl: string): string {
   const pathname = new URL(requestUrl || '/', 'http://dsh.local').pathname
   if (pathname === GLM_CODING_PLAN_ROUTE_PREFIX) return ''
@@ -152,7 +125,6 @@ export function glmSubPathOf(requestUrl: string): string {
  * `GlmWebLogin` 带着 `credentials`（含 access_token 与 Coding Plan Key）和 host 自己的
  * `loginId`。两者都不许过这条边界——冻结契约的 `GlmLoginFlowStatus` 里本来就没有它们，
  * 这里显式挑字段而不是展开整个对象，是为了让「以后有人给 GlmWebLogin 加一个字段」
- * 变成一次需要被看见的改动。
  */
 function loginStatusOf(login: GlmWebLogin | null): GlmLoginFlowStatus {
   if (login === null) return { status: 'idle' }
@@ -172,21 +144,15 @@ function loginStatusOf(login: GlmWebLogin | null): GlmLoginFlowStatus {
 
 export interface GlmCodingPlanRouteOptions {
   fetchFn?: typeof fetch
-  /** 本插件是否正在服务这条 Provider 路由；每次状态都重新读。 */
   serving?: boolean | (() => boolean)
-  /** 路由被别的适配器占用时的诊断文案；每次状态都重新读。 */
   conflict?: string | null | (() => string | null)
-  /** 号池；本进程装了才有。 */
   accountPool?: GlmCodingPlanAccountPool
-  /**
+    /**
    * 打开授权页的方式；缺省是**什么都不做**。
    *
    * 卡片（client/glm-coding-plan/useGlmCodingPlanSection.ts 的 window.open）才是
    * 唯一开浏览器的地方。host 再开一次就是同一场登录弹出两个一模一样的页面——
    * 兄弟线路 claude / command-code 早就把这条收敛掉了，这里的缺省跟着它们走。
-   *
-   * 这一栏存在的理由是测试：/login/start 一共被十几条路由用例打中，显式传入一个
-   * 空函数就把这条外部副作用整个摘掉；只有显式传入时才用传入的那一份。
    */
   openBrowser?: (url: string) => void
 }
@@ -225,7 +191,6 @@ function catalogFor(region: GlmRegion): readonly typeof GLM_MODEL_CATALOG[number
   return cached.length > 0 ? cached : modelsForRegion(region, GLM_MODEL_CATALOG)
 }
 
-/** 设置卡片渲染的模型总数（hub overview 与状态共用同一份读数）。 */
 export function glmCatalogSize(): number {
   return catalogSize(GLM_MODEL_CATALOG)
 }
@@ -233,13 +198,9 @@ export function glmCatalogSize(): number {
 export interface GlmStatusSources {
   options: GlmCodingPlanRouteOptions
   settings: GlmCodingPlanSettingsSource
-  /** 登录流程的公开状态（凭据不出这一层）。 */
   latestLogin: GlmWebLogin | null
-  /** 正在跑的配额刷新；缺省表示没有。 */
   quotaRefreshing: boolean
-  /** 上一次配额读失败的原因；读到快照时为 null。缺省表示没有失败可报。 */
   quotaError?: string | null
-  /** 本次读到的账号（卡片渲染用，不带任何凭据）。 */
   account: GlmCodingPlanCredentials | null
 }
 
@@ -267,8 +228,6 @@ export async function getGlmCodingPlanStatus(sources: GlmStatusSources): Promise
     storagePath: options.accountPool?.path() ?? '',
     region,
     account: credential === null ? null : {
-      // 非机密身份（契约明写这里只允许这些）。id 用组织 + 上游 user_id 拼，
-      // 与号池行的选择键无关：卡片用它显示「当前是谁」，轮转仍然由号池决定。
       id: credential.codingPlan.organizationId + ':' + (credential.userId ?? credential.codingPlan.apiKeyId),
       userId: credential.userId,
       email: credential.email,
@@ -435,7 +394,6 @@ export function registerGlmCodingPlanRoutes(
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
         const patch = patchFromBody(await readRequestJson(request))
-        // 先落盘再发事件：适配器读的就是这份设置，事件只负责让 DSH 重建模型选择器。
         await settings.update(patch)
         if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {
           ctx.emit?.('llm/adapters-updated')
@@ -542,17 +500,9 @@ export function registerGlmCodingPlanRoutes(
           latestLogin = await pollWebLogin(current.loginId, { fetchFn, onAuthenticated: persistLogin })
         }
         // 终态（complete / error）**留在 latestLogin 里**，不在这里清空。
-        //
         // 清空过会怎样：pollWebLogin 结束时 oauth.ts 已经把会话从它的表里删掉了，
         // 所以下一拍读到的 current 是 null，卡片于是把「登录完成」显示成
         // 「尚未开始登录」——用户刚看见账号进池，就被告知他从没登录过。
-        // 「读到一次就清」同样不行：卡片在流程结束前后会读好几次（2 秒一次的
-        // /login/status 轮询与它带出来的那次 /status 会交错完成），
-        // 先读走的那一次之后，后到的那些只会读到 idle。
-        //
-        // 选「留到下一次开流或用户取消」而不是定时过期：生命周期的边界本来就由
-        // 用户动作划出来（/login/start 覆盖、/login/cancel 清空），加一个时钟
-        // 只是把同一个竞态换成另一个竞态（卡片没在窗口内读到，成功同样会消失）。
         if (latestLogin === null) latestLogin = current
         const answer = loginStatusOf(latestLogin)
         return sendJson(response, 200, { ok: true, value: answer })
@@ -574,7 +524,7 @@ export function registerGlmCodingPlanRoutes(
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
         const body = await readRequestJson(request)
-        // 请求体带凭据，刻意不在冻结契约里（见 contracts 的文件头），由 host 自行解析。
+        // 请求体带凭据，刻意不在冻结契约里（冻结契约不含凭据请求体），由 host 自行解析。
         const raw = typeof body.code === 'string' ? body.code : ''
         if (raw.trim() === '') return sendJson(response, 400, { ok: false, error: t('glm.pasteCallback') })
         const current = latestLogin ?? getWebLoginStatus()
@@ -589,15 +539,13 @@ export function registerGlmCodingPlanRoutes(
         }
         if (submitted.status === 'error') {
           // 失败同样是终态：留住它，卡片才会说「登录失败 + 原因」。
-          // 这条分支原来回的是登录流程状态而不是整份 status，与文件头的路由表
-          // （POST /login/manual -> GlmStatusDto）以及客户端的读法都不一致：
-          // 卡片会把一份流程状态当整份状态用，模型区与账号区随即空掉。
+          // 这条分支原来回的是登录流程状态而不是整份 status，与路由表
+          // （POST /login/manual -> GlmStatusDto）以及客户端的读法都不一致。
           latestLogin = submitted
           return sendJson(response, 200, { ok: true, value: await readStatus() })
         }
         // code 只是「上游可能已经就绪了，去看一眼」的信号；真正的凭据仍旧来自 poll。
         latestLogin = await pollWebLogin(current.loginId, { fetchFn, onAuthenticated: persistLogin })
-        // 完成之后同样不清空：走粘贴这条路径登录成功时，卡片要在随后那次 /status 里
         // 看到的是「登录完成」而不是「尚未开始登录」（理由同 /login/status）。
         return sendJson(response, 200, { ok: true, value: await readStatus() })
       }
@@ -606,8 +554,7 @@ export function registerGlmCodingPlanRoutes(
         if (method !== 'POST') return sendMethodNotAllowed(response)
         if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
         const body = await readRequestJson(request)
-        // 请求里的 region 只作**提示**：本机凭据文件自带 `oauth:active_provider`，
-        // 那是事实本身。adopt 出来的 DTO 会回报它真实的区域，卡片据此切换。
+        // 请求里的 region 只作**提示**：本机凭据文件自带 oauth:active_provider。
         void regionFromBody(body)
         const outcome = await adoptZcodeSignIn({ fetchFn })
         if (outcome.adopted !== null && accountPool !== undefined) {

@@ -1,15 +1,4 @@
-/**
- * The shared "which models appear in the picker" list every provider section
- * renders.
- *
- * With `groupByVendor` on, the list switches to a left-vendor + right-model split
- * view with cross-vendor search and per-vendor batch toggle. The split stays on for
- * one-vendor and short catalogs too, so every line reads as the same picker; only
- * callers that skip grouping render the compact flat list.
- * A line whose catalog mixes vendors can pass `groupByVendor` instead of
- * resolving groups itself; the split view's copy comes from this component's
- * own locale namespace unless the caller overrides it.
- */
+/** Shared enabled-model list with an optional vendor/model split view; callers skipping grouping get the flat list. */
 import { useMemo, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { BrandMark, modelBrandMark, type ProviderMarkKey } from '../hub/brand-icons.tsx'
@@ -26,56 +15,38 @@ export interface ModelChecklistGroup {
 export interface ModelChecklistItem {
   id: string
   name: string
-  /** One quiet line under the name (e.g. the context window); omit when none. */
   hint?: string
-  /** Short right-aligned value (e.g. a consumption multiplier); omit when none. */
   meta?: string
   enabled: boolean
-  /** Optional vendor/category group. Two or more distinct groups activate split view. */
+  /** Two or more distinct groups activate the split view. */
   group?: ModelChecklistGroup
 }
 
 export interface ModelChecklistLabels {
   selectAll: string
   clearAll: string
-  /**
-   * `{count}` and `{total}` are replaced with the enabled/total numbers.
-   * Optional: a provider dictionary without the key gets the bare "3/8" form.
-   */
+  /** `{count}`/`{total}` placeholders; a missing key falls back to the bare "3/8" form. */
   countTemplate?: string
-  /** aria-label of the list itself; omit when the section header already names it. */
   list?: string
-  /** Label for the "All" tab in split-pane vendor mode. */
   allGroups?: string
-  /** Label for the "Enabled" tab in split-pane vendor mode. */
   enabledGroup?: string
-  /** Search input placeholder in split-pane vendor mode. */
   searchPlaceholder?: string
-  /** Empty-state text when a search matches nothing. */
   noMatches?: string
-  /** aria-label for the left vendor tablist in split-pane mode. */
   groupsNav?: string
 }
 
 interface Props {
   items: ModelChecklistItem[]
-  /** Disables every row and the header buttons while a commit is in flight. */
   busy: boolean
   onToggle(id: string, enabled: boolean): void
   onToggleAll(enabled: boolean): void
-  /** Optional batch toggle for the active vendor group in split-pane mode. */
   onToggleGroup?(ids: string[], enabled: boolean): void
-  /**
-   * Resolve each item's vendor from its id (items that already carry a `group`
-   * keep it). The split view is used for every vendor count, including one vendor;
-   * `minItems` stays as an optional caller override (default 0).
-   */
+  /** An item's own `group` wins; `minItems` only gates whether the split view appears. */
   groupByVendor?: boolean | ModelChecklistGrouping
   labels: ModelChecklistLabels
 }
 
 export interface ModelChecklistGrouping extends ModelVendorOptions {
-  /** Smallest catalog that gets the split view; default {@link DEFAULT_GROUP_MIN_ITEMS}. */
   minItems?: number
 }
 
@@ -131,8 +102,7 @@ export function ModelChecklist({ items: rawItems, busy, onToggle, onToggleAll, o
   const otherLabel = copy.otherGroup
   const minItems = typeof groupByVendor === 'object' ? (groupByVendor.minItems ?? DEFAULT_GROUP_MIN_ITEMS) : DEFAULT_GROUP_MIN_ITEMS
   const grouping = groupByVendor !== undefined && groupByVendor !== false && rawItems.length >= minItems
-  // A string key keeps an inline `{ ignorePrefixes: [...] }` literal from
-  // re-deriving every group on each parent render.
+  // A string key keeps an inline `{ ignorePrefixes: [...] }` literal from re-deriving every group on each parent render.
   const ignoreKey = typeof groupByVendor === 'object' ? (groupByVendor.ignorePrefixes ?? []).join('\n') : ''
   const items = useMemo<ModelChecklistItem[]>(() => {
     if (!grouping) return rawItems
@@ -234,8 +204,7 @@ export function ModelChecklist({ items: rawItems, busy, onToggle, onToggleAll, o
         ? enabledLabel
         : activeVendor?.label ?? allLabel
   const paneEnabledCount = visibleItems.filter((item) => item.enabled).length
-  // A single-vendor pane is the whole catalog, so its batch action is exactly
-  // the existing select-all/clear-all; no provider needs a second write path.
+  // A single-vendor pane is the whole catalog, so its batch action is exactly select-all/clear-all.
   const groupToggle = onToggleGroup ?? (vendors.length === 1
     ? (_ids: string[], enabled: boolean) => onToggleAll(enabled)
     : undefined)

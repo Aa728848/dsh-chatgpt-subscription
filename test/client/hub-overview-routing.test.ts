@@ -10,13 +10,7 @@ import { HUB_OVERVIEW_PATH } from '../../src/shared/hub-contracts.ts'
 import type { HubOverviewDto } from '../../src/shared/hub-contracts.ts'
 import type { SubscriptionPreferenceStore } from '../../src/host/providers/codex-chatgpt/preferences.ts'
 
-/**
- * The overview route is an `exact` GET sitting directly beside the provider's
- * `prefix` route, whose handler answers 405 to every non-POST request under the
- * same path. Whether the new GET is reachable at all therefore depends on the
- * harness matching exact routes before prefix routes — it does, and this file
- * pins that dependency against the real route registrations rather than a stub.
- */
+/** The overview GET sits beside a prefix route whose handler answers 405 to every non-POST; reachability depends on the harness matching exact routes before prefixes. This pins that dependency against the real registrations. */
 const servers: http.Server[] = []
 
 afterEach(async () => {
@@ -80,7 +74,6 @@ async function mount(): Promise<string> {
     watch: () => () => undefined,
   } as unknown as SubscriptionPreferenceStore
 
-  // Both real registrations, in the order src/index.ts applies them.
   registerRoutes(ctx, oauth, usage, preferences)
   registerHubOverviewRoutes(ctx, Array.from({ length: 8 }, (_, index) => ({
     id: `line-${index}`,
@@ -97,8 +90,6 @@ async function mount(): Promise<string> {
 
   expect(routes.filter((route) => route.kind === 'exact' && route.path === HUB_OVERVIEW_PATH)).toHaveLength(1)
   const server = http.createServer(dispatch(routes, (_request, response) => {
-    // The production fallback is the SPA dist server; its 404 shape is all this
-    // test needs from it.
     response.writeHead(404, { 'content-type': 'text/plain' })
     response.end('Not found')
   }))
@@ -126,10 +117,9 @@ describe('hub overview beside the provider route', () => {
 
   it('leaves every existing provider route exactly as it was', async () => {
     const origin = await mount()
-    // The sibling GET still answers from its own handler…
+    // The sibling GET still answers from its own handler.
     expect((await fetch(`${origin}${ROUTE_PREFIX}/status`)).status).toBe(200)
-    // …and the prefix handler still owns everything it used to, including its
-    // 405 for a GET on a POST-only path.
+    // The prefix handler still owns its 405 for a GET on a POST-only path.
     expect((await fetch(`${origin}${ROUTE_PREFIX}/preferences/update`)).status).toBe(405)
     expect((await fetch(`${origin}${ROUTE_PREFIX}/hub/nothing-here`)).status).toBe(405)
     // A path outside both routes falls through to the SPA fallback.

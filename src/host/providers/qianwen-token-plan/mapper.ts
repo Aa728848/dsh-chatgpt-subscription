@@ -505,7 +505,7 @@ export function readQianwenCacheUsage(state: QianwenStreamState): QianwenCacheUs
 }
 export function classifyQianwenFailure(status: number, detail: string): LlmError {
   let parsed: unknown = undefined
-  try { parsed = JSON.parse(detail) as unknown } catch { /* text below */ }
+  try { parsed = JSON.parse(detail) as unknown } catch {  }
   const record = isRecord(parsed) ? parsed : undefined
   const error = isRecord(record?.error) ? record.error : record
   const message = asString(error?.message) ?? detail.slice(0, 600) ?? 'HTTP ' + status

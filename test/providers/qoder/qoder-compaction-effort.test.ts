@@ -1,12 +1,3 @@
-/**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request, and this line falls back to
- * the configured default (none here). The effort is part of the request body the
- * upstream caches against, and the body is a reversible codec, so it can be decoded
- * and compared directly: the compaction must carry the same `reasoning_effort` the
- * main turn sent, not an empty one.
- */
 import { mkdtempSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -46,7 +37,6 @@ function sseResponse(body: string): Response {
   return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
 }
 
-/** Reverse of `encodeQoderBody`: alphabet map then the (involutive) three-way swap. */
 function decodeQoderBody(encoded: string): Record<string, unknown> {
   const reverse = new Map<string, string>()
   for (let i = 0; i < QODER_STD_ALPHABET.length; i++) reverse.set(QODER_BODY_ALPHABET[i]!, QODER_STD_ALPHABET[i]!)
@@ -61,7 +51,6 @@ function decodeQoderBody(encoded: string): Record<string, unknown> {
 
 afterEach(() => { vi.restoreAllMocks() })
 
-/** An adapter whose configured default effort is null, recording every request body. */
 async function buildAdapter(bodies: Array<Record<string, unknown>>): Promise<QoderAdapter> {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-effort-'))
   const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
@@ -84,7 +73,7 @@ async function send(adapter: QoderAdapter, overrides: Record<string, unknown>): 
     provider: 'qoder', model: 'DeepSeek-V4-Flash',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }], ...overrides,
   } as never
-  for await (const _chunk of adapter.stream(options)) { /* drain */ }
+  for await (const _chunk of adapter.stream(options)) {}
 }
 
 function effortOf(body: Record<string, unknown>): unknown {

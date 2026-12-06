@@ -67,13 +67,9 @@ async function searchCredentials(oauth: OAuthService, force = false): Promise<St
 }
 
 /**
- * Map a credential failure onto the right web error.
- *
- * The old single mapping called every failure "credentials are required", so
- * an unavailable account sent the user hunting for a sign-in problem they did
- * not have. The provider's own code is preserved and the reason is carried
- * through, because the two failures need opposite actions: refill the quota
- * versus sign in again.
+ * Map a credential failure onto the right web error. The provider's own code is preserved and
+ * the reason is carried through, because the two failures need opposite actions: refill the
+ * quota versus sign in again.
  */
 function credentialError(error: unknown): WebError {
   const reason = error instanceof Error && error.message !== '' ? error.message : ''
@@ -115,18 +111,11 @@ function sendSearch(
       accept: 'application/json',
       'content-type': 'application/json',
     },
-    // NO `max_output_tokens` here, and that is deliberate. This endpoint is
-    // /alpha/search, not the Responses path, and it rejects the field outright:
-    // a 400 whose body names it as an unsupported parameter. It used to be
-    // hard-coded to 4096 here, so every subscription search 400'd once upstream
-    // tightened validation, while the chat path kept working because the
-    // responses mapper is a different endpoint and legitimately sends it.
-    //
-    // Do not reintroduce an output cap here just in case: an absent field lets
-    // the service apply its own default, and a cap this client invents is one
-    // more thing to fall out of step with the contract. The result is truncated
-    // to `maxResults` by normalizeSearchResult below, which is the only limit
-    // the caller actually asked for.
+    // NO `max_output_tokens` here, and that is deliberate. This endpoint is /alpha/search, not
+    // the Responses path, and it rejects the field outright: a 400 whose body names it as an
+    // unsupported parameter. Do not reintroduce an output cap here just in case: an absent
+    // field lets the service apply its own default, and a cap this client invents is one more
+    // thing to fall out of step with the contract.
     body: JSON.stringify({
       id,
       model,
@@ -190,18 +179,9 @@ function readSource(value: unknown): WebSearchSource | null {
 }
 
 /**
- * The answer text, as the endpoint actually returns it.
- *
- * The live `/alpha/search` response carries three top-level fields:
- * `encrypted_output` (an opaque blob), `output` (the answer, with inline
- * citation markers) and `results` (the source list). The names above are the
- * older shapes the endpoint has used; `output` is the one it uses now, and
- * leaving it out meant every real search came back with NO answer text - the
- * harness tool then reported a bare source list, which reads as a working
- * search that simply found nothing to say.
- *
- * `encrypted_output` is deliberately not consulted: it is the encrypted
- * counterpart of `output`, not a fallback for it.
+ * The answer text, as the endpoint actually returns it. The live `/alpha/search` response
+ * carries three top-level fields: `encrypted_output` (an opaque blob), `output` (the answer,
+ * with inline citation markers) and `results` (the source list).
  */
 function readContent(data: unknown): string | undefined {
   const root = record(data)

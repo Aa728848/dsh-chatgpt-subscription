@@ -93,9 +93,7 @@ describe('claude-api request shape', () => {
 
   it('bounds max_tokens by the model cap', () => {
     expect(build(options([userText('u')], { maxTokens: 999_999 })).max_tokens).toBe(128_000)
-    // Adaptive thinking owns the ceiling, so even a caller that asks for nothing gets the cap.
     expect(build(options([userText('u')])).max_tokens).toBe(128_000)
-    // A model with no thinking keeps the modest fallback instead of reserving 128k of nothing.
     expect(build(options([userText('u')]), resolveClaudeApiModel('vendor/gateway-model')).max_tokens).toBe(16_384)
   })
 
@@ -105,11 +103,9 @@ describe('claude-api request shape', () => {
     const advisor = build(options([userText('u')], { maxTokens: 4096 }))
     expect(advisor.thinking).toMatchObject({ type: 'adaptive' })
     expect(advisor.max_tokens).toBe(128_000)
-    // Any ceiling below the cap is raised to it; the cap itself is never exceeded.
     expect(build(options([userText('u')], { maxTokens: 20_000 })).max_tokens).toBe(128_000)
     expect(build(options([userText('u')], { maxTokens: 999_999 })).max_tokens).toBe(128_000)
     expect(build(options([userText('u')], { maxTokens: 4096 }), resolveClaudeApiModel('claude-opus-4-5-20251101')).max_tokens).toBe(12_288)
-    // With thinking turned off nothing competes with the answer, so 4096 stays 4096.
     const noThinking = build(options([userText('u')], { maxTokens: 4096, reasoningEffort: effort('none') }), resolveClaudeApiModel('claude-opus-5'))
     expect(noThinking.thinking).toEqual({ type: 'disabled' })
     expect(noThinking.max_tokens).toBe(4096)
@@ -333,7 +329,6 @@ describe('claude-api cache breakpoints and speed', () => {
   it('writes ttl 1h at the 1h tier on the global system block and never marks tools there', () => {
     const opts = options([userText('u')], { system: 'prompt', tools: [tool('Bash'), tool('Read', true)] })
     const body = build(opts, fable(), { cacheTtl: '1h' })
-    // No tool marker while the global system block exists (see the test above).
     expect(countClaudeApiCacheBreakpoints(body)).toBe(2)
     const tools = body.tools as Array<Record<string, unknown>>
     expect(tools[0]?.cache_control).toBeUndefined()

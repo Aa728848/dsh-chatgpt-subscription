@@ -23,7 +23,6 @@ import type { DispatchLedgerEventLike } from '../../src/host/runtime/dispatch-le
 
 const POLICY = dispatchPolicyDescriptor({ tools: ['subagent', 'subagent_fork'], routes: [] })
 
-/** 一份合法的派发头字段。 */
 function dispatchFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -42,12 +41,10 @@ function dispatchFields(overrides: Record<string, unknown> = {}): Record<string,
   }
 }
 
-/** 把字段包成一段带头部的文本。 */
 function withHeader(fields: Record<string, unknown>, body = 'do the work'): string {
   return MANDATE_FENCE_OPEN + '\n' + JSON.stringify(fields) + '\n' + MANDATE_FENCE_CLOSE + '\n' + body
 }
 
-/** 一次原生工具调用。 */
 function nativeCall(seq: number, callId: string, prompt: string): DispatchLedgerEventLike {
   return {
     type: 'tool/call',
@@ -57,7 +54,6 @@ function nativeCall(seq: number, callId: string, prompt: string): DispatchLedger
   }
 }
 
-/** 一次原生工具结果。 */
 function nativeResult(seq: number, callId: string, isError: boolean, text: string): DispatchLedgerEventLike {
   return {
     type: 'tool/result',
@@ -78,7 +74,6 @@ function nativeResult(seq: number, callId: string, isError: boolean, text: strin
   }
 }
 
-/** 造一个会话。 */
 function makeSession(
   id: string,
   events: DispatchLedgerEventLike[],
@@ -92,12 +87,10 @@ function makeSession(
   }
 }
 
-/** 造一个执行上下文。 */
 function execFor(session: DispatchLedgerSessionLike): ToolRunContext {
   return { agent: { session } } as unknown as ToolRunContext
 }
 
-/** 读一次工具执行的结果。 */
 async function run(
   tool: ReturnType<typeof createDispatchLedgerTool>,
   args: Record<string, unknown>,
@@ -107,7 +100,6 @@ async function run(
   return value as unknown as Record<string, unknown>
 }
 
-/** 渲染一次工具结果。 */
 function render(
   tool: ReturnType<typeof createDispatchLedgerTool>,
   args: Record<string, unknown>,
@@ -409,17 +401,14 @@ describe('dispatch_ledger 工具：环境 prompt_ref', () => {
   })
 })
 
-/** 抽出一段文本里的全部 mandate 围栏块（不含围栏本身）。 */
 function fencesOf(text: string): string[] {
   return [...text.matchAll(/```dsh-mandate-v2\n([\s\S]*?)\n```/g)].map(match => match[1] ?? '')
 }
 
-/** 把一段围栏内容还原成解析结果。 */
 function parseFence(json: string) {
   return parseMandateHeader(MANDATE_FENCE_OPEN + '\n' + json + '\n' + MANDATE_FENCE_CLOSE + '\nbody')
 }
 
-/** 子代理自己的提示词事件（Mandate 就藏在这里）。 */
 function childPrompt(seq: number, prompt: string): DispatchLedgerEventLike {
   return {
     type: 'user/message',
@@ -449,8 +438,6 @@ describe('dispatch_ledger 工具：可复制的头部骨架', () => {
   })
 
   it('骨架排版成多行缩进，而不是单行压缩', async () => {
-    // 头部是模型和人一起读的：单行 JSON 放进对话栏就糊成一整块，brief / run /
-    // policy 谁也扫不出来。解析器只做 JSON.parse，多行与单行等价。
     const tool = createDispatchLedgerTool({
       cache: createDispatchLedgerCache(),
       policyFor: () => POLICY,
@@ -503,7 +490,6 @@ describe('dispatch_ledger 工具：可复制的头部骨架', () => {
       open: { runs: 0, briefs: 0, runsFull: false, briefsFull: false },
       protocol: DISPATCH_MANDATE_PROTOCOL,
     })
-    // 协议正文自带一段样板，所以只看骨架区（协议之前）有没有多出来的围栏。
     const head = text.split(DISPATCH_MANDATE_PROTOCOL)[0] ?? ''
     expect(fencesOf(head)).toHaveLength(0)
     expect(text.endsWith(DISPATCH_MANDATE_PROTOCOL)).toBe(true)

@@ -1,29 +1,6 @@
-/**
- * `minimax_generate_video` 在对话流里的工具卡片。
- *
- * ## 解剖结构照抄同一仓库的生图卡片
- *
- * 状态点 + 标题 + 摘要 + 媒体区，与 `src/client/CodexImageToolView.tsx` 一字不差的
- * 骨架（`.dsh-codex-image-tool` 那一族）。同一个对话里两张卡片是**同一种东西**：
- * 一条发丝线、8px 圆角、13px 标题、8px 状态点。差别只在媒体区——那边是图片格，
- * 这边是 16:9 的视频台。
- *
- * ## 三个阶段都要画
- *
- * `tool.call.toolview` 交来的 `block` 是阶段相关的：
- * - `phase: 'preparing'` —— 参数还在流式生成，结果无从谈起；
- * - `phase: 'start'` —— 参数完整，上游还在生成（**进行中**，视频台空着）；
- * - `'kind' in block` —— 已结算，`isError` 决定成功还是失败。
- *
- * 判断写法与生图卡片同款（`'kind' in block`），因为要面对的正是同一批阶段形状。
- *
- * ## 数据只来自 meta
- *
- * 视频路径在 `ToolResultNode.meta`（宿主写的 `output.presentationMeta`）里。工具的
- * 结构化 `value` 不随会话日志持久化，所以这里**不读 `value`**，也不读结果正文
- * 里的自然语言——读不到 meta 就画占位块，卡片照常显示标题与状态。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/minimax-code/MinimaxVideoToolView
+/** `minimax_generate_video` 在对话流里的工具卡片。 状态点 + 标题 + 摘要 + 媒体区，与 `src/client/CodexImageToolView.tsx`
+ * 一字不差的 骨架（`.dsh-codex-image-tool` 那一族）。同一个对话里两张卡片是**同一种东西**： 一条发丝线、8px 圆角、13px 标题、8px
+ * 状态点。差别只在媒体区——那边是图片格， 这边是 16:9 的视频台。
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
@@ -35,21 +12,17 @@ import {
 } from './video-contract.ts'
 import { useObjectUrl, VideoStage, type VideoStagePlaceholder } from './video-media.tsx'
 
-/**
- * 本卡片真正读到的 props。
- *
- * 不写 `PropsRuntime<'tool.call.toolview'>`：那个 owner 面由 ui-tool 合并，写宽一点
- * 就把本插件的一个编辑器面变成对另一个包的编译期依赖。这里只声明真正用到的字段，
- * 同时让这份视图在任何场合（jsdom 测试、故事预览）都能直接渲染。
+/** 本卡片真正读到的 props。 不写 `PropsRuntime<'tool.call.toolview'>`：那个 owner 面由 ui-tool 合并，写宽一点
+ * 就把本插件的一个编辑器面变成对另一个包的编译期依赖。这里只声明真正用到的字段， 同时让这份视图在任何场合（jsdom 测试、故事预览）都能直接渲染。
  */
 export interface MinimaxVideoToolViewProps {
-  /** 当前阶段的操作块。 */
+
   readonly block: MinimaxVideoBlock
-  /** 会话工作区根；宿主不认识这个会话时缺省。 */
+
   readonly cwd?: string | undefined
-  /** 打开一个文件（会进右侧栏预览）。 */
+
   readonly openFile?: ((path: string, options?: { line?: number }) => void) | undefined
-  /** 取视频字节的通道；缺席时视频台退回占位块。 */
+
   readonly readVideo?: ReadVideoBytes | undefined
   /** 会话 id，与 `readVideo` 一起用；缺席时同样退回占位块。 */
   readonly sessionId?: string | undefined
@@ -59,26 +32,24 @@ export interface MinimaxVideoToolViewProps {
   readonly [key: string]: unknown
 }
 
-/** 三个阶段的最小公共形状。 */
 export interface MinimaxVideoBlock {
-  /** 已结算的判别值；没有它就是在准备/进行中。 */
+
   readonly kind?: string
-  /** 已结算时：这次调用是否失败。 */
+
   readonly isError?: boolean
-  /** 结算结果的内容块；本视图只从中取一行文字摘要。 */
+
   readonly content?: readonly ContentBlock[]
-  /** 参数已完整时的 JSON 文本。 */
+
   readonly argsRaw?: string
-  /** 参数视图：流式阶段给到目前已到的前缀。 */
+
   readonly args?: {
     /** 读一个字符串参数。 @param key - 参数名。 @returns 当前文本。 */
     readonly text?: (key: string) => unknown
   }
-  /** 已结算时的结构化事实。 */
+
   readonly meta?: unknown
 }
 
-/** 兜底翻译：只在没有 locale 座位时用到，走同一份 zh 字典。 */
 function translate(key: MinimaxCodeLocaleKey): string {
   return (zh as Record<string, string>)[key] ?? key
 }
@@ -140,14 +111,7 @@ type VideoBytesState =
   | { readonly kind: 'ready', readonly data: Uint8Array }
   | { readonly kind: 'failed', readonly reason: VideoReadFailure, readonly limit: number | undefined }
 
-/**
- * 取一次视频字节。
- *
- * `enabled` 为假、或通道缺席时什么都不做——一张没有 meta 的卡片不该发出请求。
- * 卸载或换文件时 abort：面板关掉之后不该还有字节在路上。
- *
- * @param input - 通道、会话、路径与开关。
- * @returns 当前字节状态。
+/** 取一次视频字节。 `enabled` 为假、或通道缺席时什么都不做——一张没有 meta 的卡片不该发出请求。 卸载或换文件时 abort：面板关掉之后不该还有字节在路上。
  */
 function useVideoBytes(input: {
   readonly readVideo: ReadVideoBytes | undefined
@@ -167,8 +131,7 @@ function useVideoBytes(input: {
     setState({ kind: 'loading' })
     readVideo(sessionId, path, controller.signal).then((data) => {
       if (!live) return
-      // 一份「成功但没有字节」的结果与失败同义：它不能变成「永远在读」——
-      // 那正是这张卡片曾经一直停在「正在读取视频」的原因。
+      // A “successful” result with no bytes is a failure: otherwise the card would stay on “正在读取视频” forever.
       if (data instanceof Uint8Array) setState({ kind: 'ready', data })
       else setState({ kind: 'failed', reason: 'unreadable', limit: undefined })
     }, (error: unknown) => {
@@ -184,18 +147,8 @@ function useVideoBytes(input: {
   return state
 }
 
-/**
- * 视频台此刻该说什么。
- *
- * 四句话按「谁的问题」排：读不出来是产物的问题，通道缺席是本插件没接上，
- * 还在生成是时间的问题。**中文最多两句、结尾不加句号**（DSH 文案规则），
- * 英文同理用句点收尾。
- *
- * `too-large` 单独一句：那时文件好好的，只是宿主的整文件上限没把它交出来，
- * 说成「可能被移动或删除」是在冤枉它。
- *
- * @param input - 阶段、meta、字节状态与对象 URL 状态。
- * @returns 占位文案与色调。
+/** 视频台此刻该说什么。 `too-large` 单独一句：那时文件好好的，只是宿主的整文件上限没把它交出来， 说成「可能被移动或删除」是在冤枉它。
+ * 四句话按「谁的问题」排：读不出来是产物的问题，通道缺席是本插件没接上， 还在生成是时间的问题。**中文最多两句、结尾不加句号**（DSH 文案规则）， 英文同理用句点收尾。
  */
 function placeholderFor(input: {
   readonly settled: boolean
@@ -220,13 +173,7 @@ function placeholderFor(input: {
   return { text: t('videoUnplayable'), tone: 'danger' }
 }
 
-/**
- * 从参数里读提示词。
- *
- * 三个阶段的读法不同：流式阶段只有前缀视图（`args.text`），完整阶段才有
- * `argsRaw`。与生图卡片的 `promptFromBlock` 同款。
- * @param block - 当前阶段块。
- * @returns 提示词，或 `null`。
+/** 从参数里读提示词。 三个阶段的读法不同：流式阶段只有前缀视图（`args.text`），完整阶段才有 `argsRaw`。与生图卡片的 `promptFromBlock` 同款。
  */
 function promptFromBlock(block: MinimaxVideoBlock): string | null {
   const partial = partialPrompt(block)

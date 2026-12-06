@@ -1,6 +1,5 @@
 /**
- * One-shot "compact when this turn ends".
- * @module dsh-chatgpt-subscription/compact-after-turn
+ * One-shot "compact when this turn ends"; the switch is the only compaction intent.
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -14,11 +13,9 @@ import {
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { armedTaskDecision, type ArmedTaskFacts } from '../compaction-gate.ts'
 
-/** Sessions remembered at once; the oldest settled ones are dropped first. */
 const MAX_TRACKED_SESSIONS = 256
 const MAX_BODY_BYTES = 4 * 1024
 
-/** The slice of an Agent this controller reads. */
 export interface CompactAfterTurnSession {
   readonly id?: unknown
   readonly header?: { readonly origin?: unknown } | undefined
@@ -29,62 +26,49 @@ export interface CompactAfterTurnAgent {
   readonly id?: unknown
   readonly inbox?: { readonly nextStep?: readonly unknown[]; readonly nextTurn?: readonly unknown[] } | undefined
   readonly session?: CompactAfterTurnSession | undefined
-  /** DSH 0.2.3-alpha.3+ agent model accessor (reflects model/selection updates). */
+  /** Agent model accessor across harness generations: current() first, then options. */
   readonly model?: { current?(): { readonly provider?: unknown } | undefined } | undefined
-  /** Legacy / live agent options fallback. */
   readonly options?: { readonly provider?: unknown } | undefined
   /**
-   * The agent's own scope. A preset loads its compaction engine inside it, so
-   * the engine is read from here rather than from the plugin's root scope.
+   * The agent's own scope, where a preset loads its compaction engine; the plugin's
+   * root scope cannot see it.
    */
   readonly ctx?: { get?(name: string): unknown } | undefined
 }
 
-/**
- * Resolve the active LLM provider id for an agent across DSH generations:
- * 0.2.3-alpha.3+ `agent.model.current()` first, then `session.requestHeader()`, then `agent.options`.
- */
+/** Active provider id: `agent.model.current()`, then request header, then options. */
 export function resolveCompactAgentProvider(agent: CompactAfterTurnAgent | undefined): string | undefined {
   if (agent === undefined) return undefined
   try {
     const selected = agent.model?.current?.()?.provider
     if (typeof selected === 'string' && selected !== '') return selected
-  } catch { /* ignore faulty accessor */ }
+  } catch {  }
   try {
     const headerProvider = agent.session?.requestHeader?.()?.config?.provider
     if (typeof headerProvider === 'string' && headerProvider !== '') return headerProvider
-  } catch { /* ignore faulty accessor */ }
+  } catch {  }
   const optionProvider = agent.options?.provider
   return typeof optionProvider === 'string' && optionProvider !== '' ? optionProvider : undefined
 }
 
-/** The slice of a session event this controller reads. */
 export interface CompactAfterTurnEvent {
   readonly type?: unknown
   readonly data?: unknown
 }
 
 export interface CompactAfterTurnDeps {
-  /**
-   * The compaction entry for one agent (or for the Host, before any agent of
-   * the session was seen); undefined when there is no engine to call.
-   */
+  /** The compaction entry for one agent, or undefined when there is no engine. */
   readonly compactor: (agent: CompactAfterTurnAgent | undefined) => CompactNow | undefined
-  /** Persistent per-line policy for an eligible delegated session. */
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
   /**
-   * Per-line policy for a manually armed main session. The one-shot switch
-   * remains the only compaction intent; this policy says whether it should wait
-   * for the delegation batch to drain, compact now, or switch off without one.
+   * Policy for a manually armed main session: wait for delegated work to drain,
+   * compact now, or switch off. The one-shot switch remains the compaction intent.
    */
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
-  /** Fallback inbox projection when the live Agent does not expose its queue. */
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
-  /** Whether system notices also abort an in-flight automatic compaction. */
   readonly abortOnSystemInput?: () => boolean
   readonly now?: () => number
   readonly logger?: { warn(message: string): void; info?(message: string): void } | undefined
-  /** Defers the compaction out of the status listener; tests run it inline. */
   readonly defer?: (task: () => void) => void
 }
 
@@ -93,32 +77,23 @@ export type CompactNow = (agent: CompactAfterTurnAgent, signal: AbortSignal) => 
 interface SessionState {
   phase: CompactAfterTurnPhase
   last: CompactAfterTurnOutcomeDto | null
-  /** Reason kind of the latest `turn/end` seen while manually armed. */
   lastTurnEnd: string | null
-  /** Reason kind of the latest `turn/end` seen while `off` for automatic policy evaluation. */
   autoTurnEnd: string | null
-  /** True while a deferred automatic or armed policy check is pending for this session. */
   autoChecking: boolean
-  /** A delegation batch drained and the trigger is waiting for the agent to go idle. */
   pendingTaskComplete: boolean
-  /** Automatic intent deferred by queued input or a busy attempt; retry at the next safe idle. */
   autoDeferred: boolean
-  /** Whether the active attempt came from automatic policy rather than a manual arm. */
   automatic: boolean
-  /** Bumped on turn start, non-idle status, armed state change, or dispose to cancel stale auto checks. */
   epoch: number
   abort: AbortController | null
   /**
-   * The agent left idle, or a turn opened, while this session's attempt was in
-   * flight. Manual compaction runs as agent maintenance with the public status
-   * kept `idle`, so either signal means a turn contended for the agent.
+   * The agent left idle or a turn opened while an attempt was in flight. Manual
+   * compaction keeps the public status `idle`, so either signal means contention.
    */
   contended: boolean
   /** A `compaction/start` without its `compaction/end` was seen for this session. */
   compactionOpen: boolean
 }
 
-/** Refusal raised by {@link CompactAfterTurnController.setArmed}. */
 export class CompactAfterTurnError extends Error {
   constructor(readonly code: CompactAfterTurnErrorCode, message: string) {
     super(message)
@@ -128,12 +103,10 @@ export class CompactAfterTurnError extends Error {
 
 export class CompactAfterTurnController {
   private readonly sessions = new Map<string, SessionState>()
-  /** The latest agent seen per session; its scope is where the engine lives. */
   private readonly agents = new Map<string, CompactAfterTurnAgent>()
   /**
-   * Latest `agent/status` per session, kept outside {@link SessionState} because
-   * the state is pruned as soon as it carries nothing, while a drained delegation
-   * batch still needs to know whether the agent is idle right now.
+   * Latest status per session, kept outside the prunable state: a drained delegation
+   * batch still needs to know whether the agent is idle now.
    */
   private readonly statusById = new Map<string, unknown>()
   private readonly now: () => number
@@ -146,9 +119,8 @@ export class CompactAfterTurnController {
   }
 
   /**
-   * Whether the session can compact. A session whose agent was seen answers by
-   * that agent's scope; one not seen yet (no turn since the Host started) is
-   * taken as able, and an attempt without an engine is recorded as a failure.
+   * Whether the session can compact: an agent that was seen answers by its scope; a
+   * session not seen yet is assumed able, and a missing engine records a failure.
    */
   available(sessionId: string): boolean {
     const agent = this.agents.get(sessionId)
@@ -188,10 +160,6 @@ export class CompactAfterTurnController {
     return this.state(sessionId)
   }
 
-  /**
-   * `session/event` listener: remembers how an armed session's turn ended, and
-   * tracks the structural signals that classify a refused attempt as busy.
-   */
   observe(session: { readonly id?: unknown } | undefined, event: CompactAfterTurnEvent | undefined): void {
     const id = sessionIdOf(session)
     if (id === undefined) return
@@ -220,8 +188,8 @@ export class CompactAfterTurnController {
       case 'turn/start':
         state.epoch += 1
         state.autoTurnEnd = null
-        // A new turn means the session went back to work: a trigger that was
-        // waiting for the agent to go quiet describes a finished batch, not this one.
+        // A new turn means the session went back to work; a trigger waiting for idle
+        // describes a finished batch, not this turn.
         state.pendingTaskComplete = false
         if (state.phase === 'compacting') state.contended = true
         return
@@ -239,7 +207,7 @@ export class CompactAfterTurnController {
     }
   }
 
-  /** `agent/status` listener: an armed session (or eligible automatic child) that just went idle compacts once. */
+  /** Compact an armed session or eligible automatic child once it goes idle. */
   onStatus(agent: CompactAfterTurnAgent | undefined, status: unknown): void {
     if (this.disposed || agent === undefined) return
     const id = sessionIdOf(agent.session)
@@ -262,9 +230,8 @@ export class CompactAfterTurnController {
     if (state === undefined) return
     if (state.phase === 'armed') {
       if (state.autoChecking) return
-      // No turn has ended since the switch was armed: arming while idle waits for
-      // the next turn instead of compacting on the spot. A drained batch alone is
-      // not a turn end, so it cannot trigger the one-shot switch.
+      // Arming while idle waits for the next turn; a drained batch alone is not a turn
+      // end and cannot trigger the one-shot.
       if (state.lastTurnEnd === null) return
       if (state.lastTurnEnd === 'aborted') {
         state.lastTurnEnd = null
@@ -286,8 +253,8 @@ export class CompactAfterTurnController {
       this.defer(() => { void this.runAuto(id, state, agent, deferredEpoch) })
       return
     }
-    // A delegation batch drained while the agent was still busy: there is no
-    // turn end left to re-arm this session, so the pending trigger runs here.
+    // A batch drained while the agent was busy has no later turn end to re-arm it, so
+    // the pending trigger runs here; otherwise the same idle attempt answers it.
     if (state.pendingTaskComplete && state.autoTurnEnd === null && !state.autoChecking) {
       state.pendingTaskComplete = false
       state.autoChecking = true
@@ -298,26 +265,22 @@ export class CompactAfterTurnController {
     if (state.autoTurnEnd === null || state.autoChecking) return
     const turnEnd = state.autoTurnEnd
     state.autoTurnEnd = null
-    // A drained batch that was waiting for this idle is answered by the same attempt.
     state.pendingTaskComplete = false
-    // Automatic child compaction runs only after a completed turn; aborted/error turns stay untouched.
+    // Automatic child compaction runs only after a completed turn; aborted or errored turns stay untouched.
     if (turnEnd !== 'completed') {
       this.pruneIdleState(id, state)
       return
     }
-    // Keep `phase: 'off'` until `autoCompact(agent)` confirms eligibility so unrelated
-    // parent/other-provider sessions never flash `compacting` or block manual arming.
+    // Keep `phase: 'off'` until `autoCompact(agent)` confirms eligibility, so unrelated
+    // sessions never flash `compacting` or block manual arming.
     state.autoChecking = true
     const expectedEpoch = state.epoch
     this.defer(() => { void this.runAuto(id, state, agent, expectedEpoch) })
   }
 
   /**
-   * External trigger: every delegated child and background job of this session
-   * has settled, so the wait-time keepalive no longer applies. Automatic child
-   * compaction runs at the next idle; a manually armed main session is
-   * re-evaluated only after a turn has already ended.
-   * @param sessionId - the session whose delegation batch just drained.
+   * Every delegated child and background job has settled. Automatic child compaction
+   * runs at the next idle; an armed main session is re-evaluated only after a turn end.
    */
   requestTaskComplete(sessionId: string): void {
     if (this.disposed || sessionId === '' || (this.deps.autoCompact === undefined && this.deps.taskPolicy === undefined)) return
@@ -350,7 +313,6 @@ export class CompactAfterTurnController {
     this.defer(() => { void this.runAuto(sessionId, state, agent, expectedEpoch) })
   }
 
-  /** `agent/disposed` listener: a compaction must not outlive its agent. */
   onDisposed(agent: CompactAfterTurnAgent | undefined): void {
     const id = sessionIdOf(agent?.session)
     if (id === undefined) return
@@ -376,7 +338,6 @@ export class CompactAfterTurnController {
     this.statusById.clear()
   }
 
-  /** Take the manual one-shot path immediately; shared by normal and held triggers. */
   private startArmedCompaction(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
     if (this.hasPendingInput(agent)) {
       state.lastTurnEnd = 'completed'
@@ -395,7 +356,7 @@ export class CompactAfterTurnController {
     state.autoDeferred = false
     state.lastTurnEnd = null
     state.autoTurnEnd = null
-    // This compaction already covers a batch that drained: one attempt per trigger.
+    // This compaction already covers the drained batch: one attempt per trigger.
     state.pendingTaskComplete = false
     state.contended = false
     const abort = new AbortController()
@@ -403,7 +364,6 @@ export class CompactAfterTurnController {
     this.defer(() => { void this.run(id, state, agent, compactNow, abort, false) })
   }
 
-  /** Defer the armed policy read out of the status listener. */
   private scheduleArmedCheck(id: string, state: SessionState, agent: CompactAfterTurnAgent): void {
     if (this.disposed || state.autoChecking) return
     state.pendingTaskComplete = false
@@ -413,9 +373,8 @@ export class CompactAfterTurnController {
   }
 
   /**
-   * Ask the line policy whether the armed switch should wait, compact, or skip.
-   * A request that arrives while this read is in flight sets pendingTaskComplete
-   * and is picked up again in the finally block instead of being lost.
+   * Ask the line policy whether the armed switch should wait, compact or skip. A
+   * request arriving during this read is picked up again in `finally`.
    */
   private async runArmedPolicy(
     id: string,
@@ -431,9 +390,8 @@ export class CompactAfterTurnController {
       try {
         facts = await this.deps.taskPolicy?.(agent)
       } catch {
-        // The one-shot is the user's explicit intent. A failed optional policy
-        // read must not leave it armed forever: fall back to a normal turn-end
-        // compaction after the staleness check below.
+        // The one-shot is the user's explicit intent: a failed optional policy read must
+        // not leave it armed forever. Fall back to normal turn-end compaction.
         facts = undefined
       }
       if (this.disposed || this.sessions.get(id) !== state || state.phase !== 'armed' || state.epoch !== expectedEpoch || this.agents.get(id) !== agent) {
@@ -512,6 +470,7 @@ export class CompactAfterTurnController {
   ): Promise<void> {
     let rearm = false
     // Our own attempt has not appended its marker yet, so an open one is foreign.
+    // The session reopened before the engine got to it; retry at the next idle.
     const lockedBefore = state.compactionOpen
     try {
       if (abort.signal.aborted) throw abort.signal.reason
@@ -521,7 +480,6 @@ export class CompactAfterTurnController {
       this.deps.logger?.info?.(`compact-after-turn: session ${id} ${state.last.kind}`)
     } catch (error) {
       if (state.autoDeferred || (!abort.signal.aborted && (errorCode(error) === 'busy' || state.contended || lockedBefore))) {
-        // The session reopened before the engine got to it; try at the next idle.
         rearm = true
         if (automatic) state.autoDeferred = true
         if (!abort.signal.aborted && state.last?.kind !== 'deferred') state.last = null
@@ -535,8 +493,7 @@ export class CompactAfterTurnController {
         state.phase = rearm && !automatic ? 'armed' : 'off'
         if (rearm && !automatic) state.lastTurnEnd = 'completed'
         state.automatic = false
-        // A busy refusal means a new turn is (or was just) open; its own
-        // turn/end re-establishes the trigger.
+        // A busy refusal means a turn is open; its own turn/end re-establishes the trigger.
         if (!rearm || automatic) state.lastTurnEnd = null
         state.autoTurnEnd = null
       }
@@ -569,7 +526,6 @@ export class CompactAfterTurnController {
   private ensure(sessionId: string): SessionState {
     let state = this.sessions.get(sessionId)
     if (state !== undefined) {
-      // Refresh recency so the bound below drops the stalest entries.
       this.sessions.delete(sessionId)
       this.sessions.set(sessionId, state)
       return state
@@ -608,7 +564,6 @@ function errorMessage(error: unknown): string {
   return text.length > 300 ? text.slice(0, 300) + '…' : text
 }
 
-/** The Host surface {@link installCompactAfterTurn} needs; every member optional. */
 export interface CompactAfterTurnHost {
   on?(event: string, listener: (...args: any[]) => void): unknown
   get?(name: string): unknown
@@ -617,19 +572,15 @@ export interface CompactAfterTurnHost {
 }
 
 export interface CompactAfterTurnOptions {
-  /** Persistent per-line policy for delegated sessions. */
   readonly autoCompact?: (agent: CompactAfterTurnAgent) => boolean | Promise<boolean>
-  /** Per-line policy for a manually armed main session. */
   readonly taskPolicy?: (agent: CompactAfterTurnAgent) => ArmedTaskFacts | Promise<ArmedTaskFacts | undefined> | undefined
   readonly pendingInput?: (agent: CompactAfterTurnAgent) => boolean
   readonly abortOnSystemInput?: () => boolean
   /**
-   * The compaction engine as the caller's `inject(['compaction'])` scope holds
-   * it. A plugin that does not declare the service cannot read it through a
-   * plain `get`, so the entry point tracks it and hands it over here.
+   * The compaction engine from the caller's `inject(['compaction'])` scope; the entry
+   * point hands it over because a plugin cannot read the service through a plain `get`.
    */
   readonly engine?: () => unknown
-  /** Handed the live controller, so a sibling subsystem can raise the task-complete trigger. */
   readonly onController?: (controller: CompactAfterTurnController) => void
 }
 
@@ -641,10 +592,9 @@ interface CompactCommandRuntime {
 }
 
 /**
- * Resolve manual compaction lazily. Preset services live in an isolated Cordis
- * realm that is NOT agent.ctx's realm; the preset registry shares only scoped
- * contributions such as /compact with the agent. Prefer that canonical command
- * and retain direct-engine lookup for older or non-preset Host compositions.
+ * Resolve manual compaction lazily. Preset services live in an isolated Cordis realm
+ * that is not `agent.ctx`; prefer the shared `/compact` command, then fall back to
+ * the engine because older hosts may not expose the command runtime.
  */
 function compactorOf(host: CompactAfterTurnHost, options: CompactAfterTurnOptions, agent: CompactAfterTurnAgent | undefined): CompactNow | undefined {
   if (agent !== undefined) {
@@ -658,16 +608,15 @@ function compactorOf(host: CompactAfterTurnHost, options: CompactAfterTurnOption
           if (result === undefined) throw new CompactAfterTurnError('unavailable', 'This session has no compact command.')
           if (result.kind === 'success') return result.sourceEventSeq === undefined ? null : result
           const message = typeof result.text === 'string' ? result.text : 'Manual compaction failed.'
-          // The public command result carries human text rather than
-          // ManualCompactionError.code. The controller classifies busy from
-          // the events it observes; matching the current wording is only an
-          // extra hint for a refusal those events did not reveal.
+          // The public command result carries human text, not `ManualCompactionError.code`.
+          // Busy is classified from observed events; wording is only an extra hint when
+          // those events did not reveal a refusal.
           const busy = message.includes('active compaction') || message.includes('not idle')
           throw Object.assign(new Error(message), { code: busy ? 'busy' : 'summary' })
         }
       }
     } catch {
-      // An older Host may not expose the command runtime; try the engine below.
+      // An older host may expose neither the command runtime nor the engine lookup.
     }
   }
 
@@ -675,7 +624,6 @@ function compactorOf(host: CompactAfterTurnHost, options: CompactAfterTurnOption
   try {
     engine = agent?.ctx?.get?.('compaction') ?? options.engine?.() ?? host.get?.('compaction')
   } catch {
-    // A context that refuses the lookup has no engine for this plugin.
     return undefined
   }
   const compactNow = (engine as { compactNow?: unknown } | undefined)?.compactNow
@@ -683,7 +631,6 @@ function compactorOf(host: CompactAfterTurnHost, options: CompactAfterTurnOption
   return (agent, signal) => (compactNow as (agent: unknown, signal: AbortSignal) => Promise<unknown>).call(engine, agent, signal)
 }
 
-/** Install the listeners and the route; returns the disposer (undefined on a Host without an event bus). */
 export function installCompactAfterTurn(host: CompactAfterTurnHost, options: CompactAfterTurnOptions = {}): (() => void) | undefined {
   if (typeof host.on !== 'function') return undefined
   const controller = new CompactAfterTurnController({
@@ -713,7 +660,7 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
   }
 }
 
-/** `GET ?session=<id>` reads, `POST { sessionId, armed }` writes (same-origin only). */
+/** `GET ?session=<id>` reads; `POST { sessionId, armed }` writes (same-origin only). */
 export function createCompactAfterTurnHandler(controller: CompactAfterTurnController) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {

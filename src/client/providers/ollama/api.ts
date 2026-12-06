@@ -2,22 +2,13 @@ import type { OllamaWebStatus } from '../../../shared/ollama-contracts.ts'
 
 const API = '/ollama/api'
 
-/**
- * The Ollama settings API, as the card uses it.
- *
- * Deliberately the same envelope and the same fetch shape every other provider
- * section uses, so the shared account-pool card and this helper read alike.
- */
 export class OllamaApi {
   status(): Promise<OllamaWebStatus> {
     return request<OllamaWebStatus>(`${API}/status`)
   }
 
-  /**
-   * One pool action, returning the refreshed status.
-   *
-   * The host answers with the same envelope the status route uses, so the card
-   * never has to guess what the pool looks like after a change.
+  /** One pool action, returning the refreshed status. The host answers with the same envelope the
+   * status route uses, so the card never has to guess what the pool looks like after a change.
    */
   accountAction(
     action: 'add' | 'set-primary' | 'set-alias' | 'delete' | 'clear-cooldown' | 'strategy',
@@ -30,29 +21,18 @@ export class OllamaApi {
     return post(`${API}/catalog/refresh`, {})
   }
 
-  /**
-   * Store the default thinking level, answering with the refreshed status.
-   *
-   * '/settings' replies with the stored settings document rather than with the
-   * status the card renders, so the status is re-read behind the write. That is
-   * the same shape {@link refreshCatalog} needs, and it is why the return type is
-   * a status: handing the settings document to the renderer would blank the
-   * model list the user just configured.
-   *
-   * null is a real value ('do not specify'), not an absent one, so it is sent
-   * explicitly rather than left out of the body.
+  /** Store the default thinking level, answering with the refreshed status. null is a real value
+   * ('do not specify'), not an absent one, so it is sent explicitly rather than left out of the
+   * body.
    */
   setDefaultReasoningEffort(effort: string | null): Promise<OllamaWebStatus> {
     return post<unknown>(`${API}/settings`, { defaultReasoningEffort: effort })
       .then(() => this.status())
   }
 
-  /**
-   * Replace the enabled-model selection.
-   *
-   * The whole list is sent rather than a single id's new state, because the card
-   * offers bulk select and unselect and would otherwise have to read the current
-   * selection before it could answer 'turn this one off'.
+  /** Replace the enabled-model selection. The whole list is sent rather than a single id's new
+   * state, because the card offers bulk select and unselect and would otherwise have to read the
+   * current selection before it could answer 'turn this one off'.
    */
   setEnabledModels(enabledModelIds: string[] | null): Promise<{ enabledModelIds: string[] | null }> {
     return post(`${API}/models`, { enabledModelIds })
@@ -76,19 +56,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return envelope.value as T
 }
 
-/**
- * Read the {ok,value,error} envelope, or say why there was not one.
- *
- * `response.json()` is not a way to report an error. A body that is empty —
- * which is what DSH's web server sends for a route handler that rejected, and
- * what a proxy sends for a blocked request — throws the browser's own
- * "Failed to execute 'json' on 'Response': Unexpected end of JSON input" (issue
- * #36), a sentence that names neither the status nor the request. Reading the
- * text first costs one string and turns every unreadable answer into a message
- * that says what the Host actually replied.
- *
- * The body is never echoed back: it can be an HTML page of arbitrary size, and
- * its content-type alone is what identifies the failure.
+/** Read the {ok,value,error} envelope, or say why there was not one. The body is never echoed
+ * back: it can be an HTML page of arbitrary size, and its content-type alone is what identifies
+ * the failure.
  */
 async function readEnvelope<T>(
   response: Response,

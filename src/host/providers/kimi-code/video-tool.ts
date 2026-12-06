@@ -1,18 +1,9 @@
 /**
- * Tool that attaches a video for the next Kimi Code request.
- *
- * A video dropped into DSH's composer is now admitted directly by the pre-step
- * hook. This tool is the explicit ingress for a local path or URL: its bytes are
- * committed to the plugin's video store and then injected into the conversation
- * as a plugin-sourced user message, the same mechanism this plugin already uses
- * to return a generated image to the model.
- *
- * Two sources are accepted:
- *
- * - an absolute local path, read straight from disk;
- * - an http(s) URL, fetched through the deployment's proxy-aware fetch and
- *   checked against the same public-address policy the search/fetch provider
- *   uses, so this cannot become an SSRF primitive against the local network.
+ * Tool that attaches a video for the next Kimi Code request. A video dropped into DSH's composer is
+ * now admitted directly by the pre-step hook. This tool is the explicit ingress for a local path or
+ * URL: its bytes are committed to the plugin's video store and then injected into the conversation as
+ * a plugin-sourced user message, the same mechanism this plugin already uses to return a generated
+ * image to the model. Two sources are accepted.
  */
 
 import fs from 'node:fs/promises'
@@ -34,13 +25,11 @@ export interface KimiVideoToolOptions {
 }
 
 /**
- * Provider route this tool attaches videos for.
- *
- * A video block is this plugin's own extension to DSH's content vocabulary, so
- * injecting one while a different provider serves the session would hand that
- * adapter a block it has no case for. The tool therefore refuses unless the
- * routed provider is this one, which is the same contract `read_image` states
- * for a modality the active model does not declare.
+ * Provider route this tool attaches videos for. A video block is this plugin's own extension to DSH's
+ * content vocabulary, so injecting one while a different provider serves the session would hand that
+ * adapter a block it has no case for. The tool therefore refuses unless the routed provider is this
+ * one, which is the same contract `read_image` states for a modality the active model does not
+ * declare.
  */
 const KIMI_CODE_PROVIDER = 'kimi-code'
 

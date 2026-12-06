@@ -513,18 +513,9 @@ export class KimiCacheWaitController {
   }
 
   /**
-   * A child Session started a turn: make sure its parent counts it as running again.
-   *
-   * Two real cases produce a running child the catalog no longer reports:
-   * - the parent reuses a settled child through `send_message`, which appends no new
-   *   `subagent/catalog` event, so the settle notice left the child untracked;
-   * - the host restarted while children ran: they resume on their own, but this
-   *   controller starts empty and the idle parent never ends another turn to re-arm.
-   *
-   * The parent comes from the remembered catalog link, else the child's durable header.
-   * A parent this controller has never seen start or end a turn (it started after the
-   * parent's last turn) is adopted as waiting: it is idle while its children run, and its
-   * next real turn/start clears that again.
+   * A child Session started a turn: make sure its parent counts it as running again. Two real cases
+   * `send_message`, which appends no new `subagent/catalog` event, so the settle notice left the child
+   * untracked.
    */
   private reattachChild(session: CacheWaitSession): void {
     const childId = session.id

@@ -1,7 +1,4 @@
-/**
- * The hub's update routes: "is there a newer version of this plugin, and may I
- * install it from here?"
- */
+/** Update routes: is a newer plugin published, and may this Host install it? */
 import { randomUUID } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -21,95 +18,61 @@ import { isSameOriginMutation } from '../../common/same-origin.ts'
 export { UPDATE_CHECK_PATH, UPDATE_APPLY_PATH }
 
 /**
- * How many directories the manifest walk climbs.
- *
- * A bundled copy sits at `<root>/lib/index.js` and a source copy at
- * `<root>/src/host/update-check.ts`, so the answer is one or two hops in both
- * postures. The bound exists to stop the walk at a filesystem root instead of
- * letting a mis-placed module scan the whole disk.
+ * A bundled copy sits at `lib/index.js` and a source copy under `src/host`; two
+ * hops suffice. The bound stops a misplaced module from scanning to the root.
  */
 const MANIFEST_WALK_DEPTH = 6
 
-/** How long the registry gets to answer before the check reports itself failed. */
+/** Registry response deadline before the check reports failure. */
 const REGISTRY_TIMEOUT_MS = 8_000
 
-/** The manifest this process is running from. */
 export interface OwnManifest {
-  /** The `version` field, or null when the manifest carries none. */
   version: string | null
-  /** Directory holding that `package.json`: the plugin root, before symlinks are resolved. */
   root: string
 }
 
 /**
- * The `pluginManager` service as these routes use it.
- *
- * Structural rather than imported: the service ships with the Host, and this
- * plugin supports a peer range that predates it, so a build must compile (and
- * run) on a Host that never provides it.
+ * Structural, not imported: this plugin supports Host versions that predate the
+ * service, so a build must compile and run without it.
  */
 export interface UpdatePluginManager {
-  /** Installed bundles with the spec pnpm would accept; absent on older managers. */
   listBundles?(): Promise<readonly UpdateBundleRow[]>
-  /** Install one spec, as `dsh plugin add` would. */
   installBundle(spec: string, options?: {
     enabled?: boolean
     requestId?: string
   }): Promise<UpdateChangeResult>
   /**
-   * Remove one installed bundle, as `dsh plugin remove` would.
-   *
-   * Optional because older Hosts do not expose it: the update then has only the
-   * direct-install path, exactly as before this field existed.
+   * Optional because older Hosts do not expose removal; the update then has only the
+   * direct-install path.
    */
   removeBundle?(name: string): Promise<UpdateChangeResult>
 }
 
-/** The fields of one bundle row these routes read. */
 export interface UpdateBundleRow {
   name: string
-  /** The installable spec; carries `link:`/`file:` for a local dependency. */
   source?: string
   version?: string
 }
 
-/** The fields of one install result these routes read. */
 export interface UpdateChangeResult {
   application?: 'applied' | 'restart-required' | 'overridden' | 'failed' | 'cancelled'
   version?: string
-  /** Whether the profile files actually changed; a removal that reports false removed nothing. */
   changed?: boolean
   error?: { code?: string; diagnostic?: string }
   packageResult?: { output?: string }
 }
 
 export interface UpdateRouteOptions {
-  /**
-   * The fetch the registry question goes through.
-   *
-   * The Host's proxy-aware fetch, for the same reason every other line takes
-   * one: this deployment reaches the network through a local proxy, and a bare
-   * `fetch` would fail on a machine where every other request succeeds.
-   */
+  /** Proxy-aware fetch: a bare fetch would fail on deployments whose network goes through a local proxy. */
   fetchFn?: typeof fetch
-  /** Test seam: where the running copy's manifest is read from. */
   readManifest?: () => Promise<OwnManifest | null>
-  /** Test seam: the plugin manager this Host exposes; defaults to `ctx.get('pluginManager')`. */
   manager?: () => UpdatePluginManager | null
 }
 
 /**
- * Read this process's own manifest, climbing at most {@link MANIFEST_WALK_DEPTH} directories.
- *
- * The start point is this module's own URL, never a fixed relative path: a
- * bundled copy lives at `<root>/lib/index.js` and a source copy at
- * `<root>/src/host/update-check.ts`, so `../package.json` names two different
- * files depending on how the plugin was loaded. A `package.json` is accepted
- * only when its `name` is this package, which also stops the walk at a
- * workspace root that shares the directory tree.
- *
- * @param fromFile - The module URL to start from; defaults to this module's.
- * @returns the manifest, or null when no ancestor directory holds one.
+ * Start from this module's URL, never a fixed relative path: bundled and source
+ * layouts differ. Accept only a manifest whose `name` is this package, which also
+ * stops at a shared workspace root.
  */
 export async function readOwnManifest(fromFile: string = fileURLToPath(import.meta.url)): Promise<OwnManifest | null> {
   let directory = dirname(fromFile)
@@ -125,7 +88,6 @@ export async function readOwnManifest(fromFile: string = fileURLToPath(import.me
   return null
 }
 
-/** Read one JSON object, answering null for a missing, unreadable, or non-object file. */
 async function readJsonObject(path: string): Promise<Record<string, unknown> | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
@@ -138,30 +100,17 @@ async function readJsonObject(path: string): Promise<Record<string, unknown> | n
 }
 
 /**
- * Whether an installed copy is a local development link.
- *
- * A package installed from the registry resolves through a `node_modules`
- * directory; a `link:`/`file:` dependency resolves to wherever its author keeps
- * the sources, which is not under one. Matching whole path segments rather than
- * a substring keeps a directory named `node_modules-backup` from passing for
- * the real thing.
- *
- * @param root - The plugin root, after symlinks are resolved.
- * @returns the kind the path implies.
+ * A registry package resolves under `node_modules`; a `link:`/`file:` dependency
+ * resolves elsewhere. Match whole path segments so `node_modules-backup` cannot
+ * pass for the real thing.
  */
 export function installKindFromPath(root: string): UpdateInstallKind {
   return root.split(/[\\/]+/).includes('node_modules') ? 'registry' : 'link'
 }
 
 /**
- * The install kind the plugin manager reports, when it can report one.
- *
- * `listBundles` is the authoritative source: its `source` is the spec
- * `pnpm add` would take, produced from the profile manifest, so a `link:` or
- * `file:` dependency is still recognisable there even when the resolved
- * directory happens to sit under `node_modules`.
- *
- * @returns the kind, or null when this manager cannot say.
+ * `listBundles` is authoritative: its `source` is the spec pnpm would take, so a
+ * local dependency stays recognizable even under `node_modules`.
  */
 async function installKindFromManager(manager: UpdatePluginManager | null): Promise<UpdateInstallKind | null> {
   if (manager === null || typeof manager.listBundles !== 'function') return null
@@ -174,24 +123,22 @@ async function installKindFromManager(manager: UpdatePluginManager | null): Prom
   const row = rows.find((entry) => entry.name === UPDATE_PACKAGE_NAME)
   const source = row?.source
   if (source === undefined || source === '') return null
-  // A dependency installed under another name reads `<other-name>@link:/abs`.
+  // An aliased dependency reads `<other-name>@link:/abs`.
   const protocol = /^(?:[^:@/]*@)?(link|file):/.exec(source)?.[1]
   if (protocol === 'link' || protocol === 'file') return protocol
   return 'registry'
 }
 
-/** Resolve how this copy reached the disk, preferring the manager's own answer. */
+/** Prefer the manager's answer; fall back to the resolved path. */
 async function resolveInstallKind(manifest: OwnManifest | null, manager: UpdatePluginManager | null): Promise<UpdateInstallKind> {
   const reported = await installKindFromManager(manager)
   if (reported !== null) return reported
   if (manifest === null) return 'unknown'
-  // Resolve symlinks first: a `link:` dependency's directory can BE a symlink
-  // into `node_modules`, and the installed location is what decides.
+  // Resolve symlinks first: a `link:` directory can itself be a symlink.");
   const resolved = await realpath(manifest.root).catch(() => manifest.root)
   return installKindFromPath(resolved)
 }
 
-/** One parsed version: the numeric triple and the prerelease tail, if any. */
 interface ParsedVersion {
   parts: [number, number, number]
   prerelease: string | null
@@ -199,7 +146,6 @@ interface ParsedVersion {
 
 const VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
 
-/** Parse a semver string, answering null for anything this comparison cannot order. */
 function parseVersion(value: string): ParsedVersion | null {
   const match = VERSION_PATTERN.exec(value.trim())
   if (match === null) return null
@@ -210,16 +156,9 @@ function parseVersion(value: string): ParsedVersion | null {
 }
 
 /**
- * Compare two semver strings, prerelease versions included.
- *
- * Only what this feature needs is implemented — the numeric triple, and the rule
- * that a prerelease sorts below the same numbers' release. Build metadata is
- * ignored, as semver requires. A dot-separated prerelease tail is compared
- * identifier by identifier: numeric identifiers numerically, alphanumeric ones
- * by ASCII order, and a numeric identifier sorts below an alphanumeric one.
- *
- * @returns a negative number when `left` is older, 0 when equal, a positive
- * number when newer, and null when either side is not a version this can order.
+ * Numeric triple plus prerelease; a prerelease sorts below its release, build
+ * metadata is ignored, and identifiers compare numerically or by ASCII. Returns
+ * null when either side cannot be ordered.
  */
 export function compareVersions(left: string, right: string): number | null {
   const a = parseVersion(left)
@@ -230,7 +169,7 @@ export function compareVersions(left: string, right: string): number | null {
     if (difference !== 0) return difference
   }
   if (a.prerelease === b.prerelease) return 0
-  // No prerelease means the release, which outranks any prerelease of the same numbers.
+  // No prerelease means the release, which outranks prereleases of the same numbers.
   if (a.prerelease === null) return 1
   if (b.prerelease === null) return -1
   const left_ids = a.prerelease.split('.')
@@ -238,7 +177,7 @@ export function compareVersions(left: string, right: string): number | null {
   for (let index = 0; index < Math.max(left_ids.length, right_ids.length); index += 1) {
     const one = left_ids[index]
     const other = right_ids[index]
-    // A shorter identifier list is the smaller one when everything shared matches.
+    // A shorter identifier list sorts first when every shared identifier matches.
     if (one === undefined) return -1
     if (other === undefined) return 1
     if (one === other) continue
@@ -253,13 +192,8 @@ export function compareVersions(left: string, right: string): number | null {
 }
 
 /**
- * Ask the registry for the newest published version.
- *
- * Every failure — a refused connection, a proxy that will not answer, a timeout,
- * an HTML error page, a document without a `version` — is answered as null and
- * becomes `registry-unreachable` on the wire. The check is a convenience: a 500
- * here would read as "this plugin is broken" for a machine that is merely
- * offline.
+ * Every failure becomes null and `registry-unreachable` on the wire; a 500 would
+ * wrongly read as "this plugin is broken" on an offline machine.
  */
 async function readLatestPublishedVersion(fetchFn: typeof fetch): Promise<string | null> {
   try {
@@ -276,7 +210,6 @@ async function readLatestPublishedVersion(fetchFn: typeof fetch): Promise<string
   }
 }
 
-/** The manager this Host exposes, if it exposes one at all. */
 function resolveManager(ctx: Context, options: UpdateRouteOptions): UpdatePluginManager | null {
   if (options.manager !== undefined) return options.manager()
   const lookup = (ctx as { get?: (name: string) => unknown }).get
@@ -308,55 +241,38 @@ function sendFailure(
   sendJson(response, status, { ok: false, error: { code, message, ...extra } } satisfies UpdateFailureDto)
 }
 
-/** Wording shared by both routes, so a refusal reads the same wherever it happens. */
+/** Shared wording so a refusal reads the same from either route. */
 function developmentInstallMessage(): string {
   return `This copy is installed from a local path, so replacing it would overwrite the working tree it was linked from. Run ${UPDATE_MANUAL_COMMAND} to install the published package instead.`
 }
 
-/**
- * Why a one-tap update is unavailable, when it is.
- *
- * @param latest - The published version, null when the registry did not answer.
- * @param installKind - How this copy reached the disk.
- * @param hasManager - Whether a plugin manager can install.
- * @returns the blocking reason, or undefined when the offer stands.
- */
+/** The blocking reason, or undefined when the offer stands. */
 function blockedReasonFor(
   latest: string | null,
   installKind: UpdateInstallKind,
   hasManager: boolean,
 ): UpdateBlockedReason | undefined {
-  // A failed check comes first: with no published version there is nothing to
-  // install, whatever the other two facts say.
+  // A failed check comes first: with no published version there is nothing to install.
   if (latest === null) return 'registry-unreachable'
   if (installKind === 'link' || installKind === 'file') return 'development-install'
   if (!hasManager) return 'plugin-manager-missing'
-  // An unknown install kind still answers no reason: the caller's `canApply`
-  // requires `registry`, and an unreadable manifest leaves nothing to compare,
-  // so the offer is withheld by those two facts rather than by a third wording.
+  // An unknown install kind adds no reason: `canApply` already requires a registry.");
   return undefined
 }
 
-/** Wordings for the refusals whose bare code says nothing to a reader. */
 const INSTALL_FAILURE_HINTS: Readonly<Record<string, string>> = {
   'already-installed': 'This Host applies plugin changes itself and will not install over a package it already has; remove the plugin, then install it again from Settings › Plugins.',
   'not-bundle': 'The published package declares no bundle patch, so this Host would not load it.',
   'incompatible-version': 'The published package rejects the running DSH version.',
 }
 
-/** The error text of anything thrown, for a diagnostic that has to stay readable. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 /**
- * The machine-readable code a thrown manager failure carries, when it has one.
- *
- * The manager folds its own refusals into a returned result, but the same
- * refusals can still arrive as a thrown error — a lock, a direct call to a
- * private path — carrying the code as a property. Reading it keeps
- * `already-installed` recognisable either way, which is what decides whether the
- * update may remove the installed copy at all.
+ * Manager refusals normally arrive as results but may throw with the code as a
+ * property; reading it keeps `already-installed` recognizable either way.
  */
 function thrownCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined
@@ -365,36 +281,21 @@ function thrownCode(error: unknown): string | undefined {
 }
 
 /**
- * Install one spec, folding a rejected call into a reported result.
- *
- * `waitForInstall` is deliberately not consulted afterwards: it exists to recover
- * a response lost on the remote wire, whereas this call runs in the Host's own
- * process and resolves with the settled result (the manager drops its entry
- * before the call settles, so a wait would always answer null).
- *
- * @param manager - The Host's plugin manager.
- * @param spec - The exact spec to install; always one this module wrote down.
- * @returns the settled result, or a `failed` one when the call threw.
+ * Do not consult `waitForInstall`: this runs in-process and settles with the result;
+ * the manager has already dropped its entry, so a wait would answer null.
  */
 async function installSpec(manager: UpdatePluginManager, spec: string): Promise<UpdateChangeResult> {
   try {
-    // The request id groups the install's progress and log chunks under this one click.
+    // The request id groups this click's install progress and log chunks.
     return await manager.installBundle(spec, { enabled: true, requestId: randomUUID() })
   } catch (error) {
-    // The manager folds most failures into its result, so a rejection means the
-    // call itself could not run: a profile lock, a disposed manager. Still an
-    // outcome to report, not a 500 to throw.
+    // A rejection means the call could not run (profile lock, disposed manager);
+    // report it as an outcome, not a 500.
     return { application: 'failed', error: { code: thrownCode(error) ?? 'operation-error', diagnostic: messageOf(error) } }
   }
 }
 
-/**
- * Remove the installed copy of this package.
- *
- * @param manager - The Host's plugin manager.
- * @returns the settled result; `remove-unavailable` when this Host is too old to
- * remove a bundle, and `operation-error` when the call threw.
- */
+/** `remove-unavailable` on an old Host; `operation-error` when the call throws. */
 async function removeInstalledCopy(manager: UpdatePluginManager): Promise<UpdateChangeResult> {
   if (typeof manager.removeBundle !== 'function') {
     return { application: 'failed', error: { code: 'remove-unavailable', diagnostic: 'This Host exposes no removeBundle.' } }
@@ -406,24 +307,21 @@ async function removeInstalledCopy(manager: UpdatePluginManager): Promise<Update
   }
 }
 
-/** Whether a change settled the way a caller needs it to. */
 function settled(result: UpdateChangeResult): boolean {
   return result.application !== 'failed' && result.application !== 'cancelled'
 }
 
-/** One successful apply, with `restartRequired` read from the install's own answer. */
 function appliedOutcome(result: UpdateChangeResult, removedFirst: boolean): ApplyOutcome {
   return {
     ok: true,
     installed: result.version ?? 'unknown',
-    // A Host running an HMR profile reloads the replaced bundle live and answers
-    // `applied`; anything else leaves the loaded modules on the old version.
+    // An HMR profile reloads the replaced bundle live and answers `applied`; anything
+    // else leaves loaded modules on the old version.
     restartRequired: result.application !== 'applied',
     removedFirst,
   }
 }
 
-/** The settled outcome of one apply, before it becomes an HTTP status. */
 type ApplyOutcome =
   | { ok: true; installed: string; restartRequired: boolean; removedFirst: boolean }
   | {
@@ -435,11 +333,8 @@ type ApplyOutcome =
   }
 
 /**
- * Why the removal the official update path needs did not happen.
- *
- * Nothing is installed after this: with the working copy still on disk (or in a
- * state this route cannot read) the only honest outcome is a refusal that names
- * the way out.
+ * Nothing is installed after this: with the old copy gone or unreadable, the only
+ * honest outcome is a refusal naming the way out.
  */
 function removalFailureMessage(result: UpdateChangeResult): Pick<Extract<ApplyOutcome, { ok: false }>, 'code' | 'message'> {
   const code = result.error?.code
@@ -469,14 +364,9 @@ function removalFailureMessage(result: UpdateChangeResult): Pick<Extract<ApplyOu
 }
 
 /**
- * Put the previously running version back after an installation failed.
- *
- * The removal already happened by this point, so there is no working copy on
- * disk and nothing else will restore one. The version reinstall comes from the
- * manifest this process read itself — never from the request — and an unreadable
- * version skips the rollback rather than guessing one. The outcome is reported
- * either way: a card that showed only "failed" would leave the user with a
- * plugin that may no longer be installed.
+ * The removal already happened, so nothing else can restore a working copy. The
+ * version comes from this process's manifest, never the request; an unreadable
+ * version skips rollback rather than guessing. Report the outcome either way.
  */
 async function rollBackAfterFailedUpdate(
   manager: UpdatePluginManager,
@@ -513,20 +403,16 @@ async function rollBackAfterFailedUpdate(
 }
 
 /**
- * Install the published version, taking the official update path when this Host
- * refuses to install over a package it already has.
- *
- * The order is deliberate: the direct installation runs first, so a Host without
- * HMR — and any Host that accepts the install — never loses its working copy for
- * even a moment. Only the refusal an existing installation causes falls through
- * to remove-then-install, and only that path can report a rollback.
+ * Run direct installation first so a Host that accepts it never loses its working
+ * copy. Only an existing-installation refusal falls through to remove-then-install,
+ * which is the one path that can report a rollback.
  */
 async function applyPublishedUpdate(manager: UpdatePluginManager, currentVersion: string | null): Promise<ApplyOutcome> {
   const direct = await installSpec(manager, UPDATE_INSTALL_SPEC)
   if (settled(direct)) return appliedOutcome(direct, false)
   if (direct.error?.code !== 'already-installed') {
-    // Nothing about this failure involves the copy already on disk, so removing
-    // it would turn a failed update into an uninstalled plugin.
+    // The existing copy is unrelated to this failure; removing it would turn a failed
+    // update into an uninstalled plugin.
     return { ok: false, code: 'install-failed', message: installFailureMessage(direct) }
   }
   const removed = await removeInstalledCopy(manager)
@@ -539,11 +425,8 @@ async function applyPublishedUpdate(manager: UpdatePluginManager, currentVersion
 }
 
 /**
- * Why an installation did not happen, in the words the caller should read.
- *
- * The diagnostic is carried through rather than swallowed: pnpm's own output is
- * the only thing that says what went wrong, and a card that replaced it with
- * "failed" would leave the user with nothing to act on.
+ * Carry pnpm's diagnostic through: replacing it with "failed" leaves the user
+ * nothing to act on.
  */
 function installFailureMessage(result: UpdateChangeResult): string {
   const code = result.error?.code
@@ -553,20 +436,13 @@ function installFailureMessage(result: UpdateChangeResult): string {
   return parts.length === 0 ? 'The installation did not complete.' : parts.join(' ')
 }
 
-/**
- * Register the update check and the one-tap update.
- *
- * @param ctx - Host context whose `webServer` takes the two exact routes.
- * @param options - The proxy-aware fetch and the two test seams.
- * @returns a disposer for both routes.
- */
+/** Register the GET check and POST apply; returns a disposer for both. */
 export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions = {}): () => void {
   const fetchFn = options.fetchFn ?? fetch
   const readManifest = options.readManifest ?? (() => readOwnManifest())
 
   const checkHandler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    // The check is a read: it never mutates anything, and refusing every other
-    // method keeps a stray POST from reaching the registry on this path.
+    // The check is a read; reject other methods so a stray POST never reaches the registry.
     if (request.method !== 'GET') {
       sendMethodNotAllowed(response, 'GET')
       return
@@ -587,9 +463,8 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
       latest,
       updateAvailable,
       installKind,
-      // Installing is offered only when there is something to install AND every
-      // guard agrees; an unreadable install kind is not something to build a
-      // one-tap replacement on.
+      // Offer install only when something is installable and every guard agrees; an
+      // unreadable kind cannot support a one-tap replacement.
       canApply: updateAvailable && reason === undefined && installKind === 'registry',
       ...(reason === undefined ? {} : { reason }),
       command: UPDATE_MANUAL_COMMAND,
@@ -603,8 +478,8 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
       sendMethodNotAllowed(response, 'POST')
       return
     }
-    // A POST that installs a package into this profile is as consequential as a
-    // mutation gets, so it carries the same origin proof as every other one.
+    // Installing into this profile is a consequential mutation, so it needs the same
+    // origin proof as every other mutation.
     if (!isSameOriginMutation(request)) {
       sendFailure(response, 403, 'csrf-rejected', 'Cross-origin request rejected.')
       return
@@ -612,8 +487,7 @@ export function registerUpdateRoutes(ctx: Context, options: UpdateRouteOptions =
     const manifest = await readManifest()
     const manager = resolveManager(ctx, options)
     const installKind = await resolveInstallKind(manifest, manager)
-    // The order is the order the card guards in, so a host that answers the
-    // check one way cannot answer the apply the other.
+    // Match the card's guard order so check and apply cannot disagree.
     if (installKind === 'link' || installKind === 'file') {
       sendFailure(response, 409, 'development-install', developmentInstallMessage())
       return

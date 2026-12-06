@@ -1,10 +1,4 @@
-/**
- * Russian dictionary for the Kimi Code tab.
- *
- * Mirrors `kimi-code/locales.ts`: the same keys in the same order, wording taken
- * from `en`. The account-pool card is shared, so its labels come from
- * `./account-pool.ts` rather than being restated here.
- */
+/** Russian dictionary for the Kimi Code tab. */
 import type { KimiCodeLocaleKey } from '../providers/kimi-code/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
@@ -193,7 +187,7 @@ export const dictionary: Record<KimiCodeLocaleKey, string> = {
   authMethodApiKey: 'API-ключ тарифа',
   requests: 'запросов',
   tokens: 'токенов',
-  // Модель сжатия: только эта вкладка и только диалоги этой линии.
+  // Compression model: this tab only, and only its own conversations.
   compactionRoute: 'Модель сжатия',
   compactionRouteHint: 'Модель для сводок сжатия; пусто — модель диалога и лимит линии.',
   compactionRouteProvider: 'Линия',

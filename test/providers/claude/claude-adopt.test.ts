@@ -1,42 +1,6 @@
 /**
- * Tests for OPT-IN adoption of a pre-existing Claude Code sign-in.
- *
- * WHAT THIS FILE PROVES.
- *
- * 1. THE TRAP. The credential document carries OTHER access tokens besides the
- *    subscription one — notably mcpOAuth.*.accessToken for MCP servers — and a
- *    fixture holding BOTH must come back with the claudeAiOauth token. A document
- *    holding ONLY mcpOAuth must come back as undefined. Both orderings are
- *    covered, because a lazy tree walk would answer correctly for one of them by
- *    luck and wrongly for the other.
- * 2. Presence is content-free. claudeCodeCredentialPresence() answers yes/no
- *    without reading any file: readFile is a spy here and is asserted NOT to have
- *    been called. A second test makes the same point observably, with a fixture
- *    that is not even JSON but is still reported present.
- * 3. The reader never writes. The credential file's bytes, size and mtime are
- *    identical before and after both entry points run, the directory gains no
- *    entry, and a source-level guard asserts the module imports exactly
- *    readFile and stat from node:fs/promises and contains no write API at all.
- * 4. An unrecognised shape yields undefined and NEVER throws: wrong types, a
- *    missing token, a blank token, a non-JSON file, a directory in the file's
- *    place, an empty file, and a file that does not exist.
- * 5. Expiry is validated rather than assumed. A missing, non-finite, null or
- *    string expiresAt is stamped with the expired sentinel and reported expired,
- *    while a real expiry is honoured against an injected clock.
- * 6. The adopted marker exists and is not confused with a plugin-owned account.
- *
- * WHAT THIS FILE DOES NOT PROVE, and must not be read as proving. This machine
- * has NO Claude Code installation and NO credential file: every path this module
- * looks at was checked and is absent. Every fixture below is one this test wrote,
- * so these tests establish that the parser and the reader behave as designed
- * against a document shape assembled from secondary sources — NOT that a real
- * Claude Code writes that shape. A layout difference would show up here as
- * undefined (see 4), which is the intended failure mode, not a silent misread.
- *
- * This file mocks node:fs/promises, and only for the two call-through spies in 2.
- * Every test still reads and writes real temporary files through the delegated
- * originals, so the fixtures are ordinary files on disk rather than in-memory
- * fakes.
+ * Opt-in adoption reads only `claudeAiOauth`; an MCP token in the same document must never be adopted.
+ * Fixtures are local, and the reader leaves Claude Code's file untouched.
  */
 
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
@@ -97,14 +61,12 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
-/** A private directory that is removed after the test. */
 async function tempDir(prefix: string): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), prefix))
   directories.push(directory)
   return directory
 }
 
-/** Write one fixture file and answer its path. */
 async function writeFixture(contents: string, name = CLAUDE_CODE_CREDENTIAL_FILE): Promise<string> {
   const directory = await tempDir('dsh-claude-adopt-')
   const file = join(directory, name)
@@ -113,13 +75,7 @@ async function writeFixture(contents: string, name = CLAUDE_CODE_CREDENTIAL_FILE
 }
 
 /**
- * A credential document of the shape a Claude Code client is reported to write,
- * carrying BOTH access tokens, with the MCP block first.
- *
- * The MCP block is deliberately placed FIRST: JSON object order is preserved by
- * JSON.parse, so a "first accessToken found" scan would answer with the MCP token
- * on this fixture. That is what makes the assertion below meaningful rather than
- * incidental.
+ * A Claude Code document carrying both subscription and MCP tokens, MCP first so a naive first-token scan fails.
  */
 function documentWithBothTokens(): string {
   return JSON.stringify({
@@ -340,7 +296,6 @@ describe('unrecognised input never throws', () => {
     expect(await readClaudeCodeCredentials([notJson])).toBeUndefined()
     expect(await readClaudeCodeCredentials([empty])).toBeUndefined()
     expect(await readClaudeCodeCredentials([asDirectory])).toBeUndefined()
-    // An absent file is also a "no" from the presence check, not a throw.
     expect((await claudeCodeCredentialPresence([missing])).present).toBe(false)
     expect((await claudeCodeCredentialPresence([asDirectory])).present).toBe(false)
   })
@@ -408,7 +363,6 @@ describe('the adopted marker the pool must honour', () => {
     // A credential this plugin signed in itself: no marker, so it stays
     // refreshable and is never treated as a disposable snapshot.
     expect(isAdoptedClaudeCredential({ accessToken: 'a', refreshToken: 'r', expiresAt: FUTURE_EXPIRY })).toBe(false)
-    // A malformed marker is not a marker.
     expect(isAdoptedClaudeCredential({ adopted: true, credentials: {} })).toBe(false)
     expect(isAdoptedClaudeCredential({ adopted: false, source: 'claude-code', credentials: {} })).toBe(false)
     expect(isAdoptedClaudeCredential(null)).toBe(false)
@@ -425,7 +379,6 @@ describe('the reader never writes', () => {
       entries: (await readdir(directory)).sort(),
     }
 
-    // Both entry points: the startup check and the opted-in read.
     await claudeCodeCredentialPresence([file])
     const adopted = await readClaudeCodeCredentials([file])
     expect(adopted?.credentials.accessToken).toBe(CLAUDE_ACCESS_TOKEN)
@@ -438,7 +391,6 @@ describe('the reader never writes', () => {
     expect(after.bytes.equals(before.bytes)).toBe(true)
     expect(after.stats.size).toBe(before.stats.size)
     expect(after.stats.mtimeMs).toBe(before.stats.mtimeMs)
-    // No temporary file, no backup, no marker file left behind.
     expect(after.entries).toEqual(before.entries)
     expect(after.entries).toEqual([CLAUDE_CODE_CREDENTIAL_FILE])
   })

@@ -1,12 +1,6 @@
 // @vitest-environment node
 /**
- * Tests for the two MiniMax Code video tools.
- *
- * No request leaves this process: every one is a mock fetch. What is pinned
- * here is the contract the client and the user depend on - the two paths
- * through video understanding, the whole submit/poll/download/write chain of
- * generation, the workspace path the file lands at, the meta field names the
- * card reads, and the route gate.
+ * Tests for the two MiniMax Code video tools. No request leaves this process: every one is a mock fetch.
  */
 import fsPromises from 'node:fs/promises'
 import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
@@ -47,11 +41,9 @@ import { MAX_GENERATED_VIDEO_BYTES, GENERATED_VIDEO_DIR } from '../../../src/hos
 import { DEFAULT_MAX_MESSAGE_BODY_BYTES } from '../../../src/host/providers/minimax-code/types.ts'
 
 /**
- * A clip with a real ISO BMFF header.
- *
- * The head is the one the probes measured coming back from a live CDN -
- * `000000206674797069736f6d` ("ftypisom", docs/minimax-video-upload-probe.md
- * section 1) - so the container sniff accepts it for the reason it exists.
+ * A clip with a real ISO BMFF header. The head is the one the probes measured coming back from a live CDN -
+ * `000000206674797069736f6d` ("ftypisom", docs/minimax-video-upload-probe.md section 1) - so the container
+ * sniff accepts it for the reason it exists.
  */
 const MP4 = new Uint8Array([
   0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70,
@@ -72,12 +64,8 @@ const AVI = new Uint8Array([
 const MPEG_PS = new Uint8Array([0x00, 0x00, 0x01, 0xba, 0x44, 0x00, 0x04, 0x00, 0x04, 0x01, 0x00, 0x03])
 
 /**
- * The bytes from the fatal case: 1 MiB of `0x11`.
- *
- * This is MEASURED input, not a hypothetical. Sending exactly this to
- * videos_understand came back `success: true` with a detailed description of a
- * tabby cat (docs/minimax-video-free-checks.md section 4.4): no decoder can read
- * a picture out of it.
+ * MEASURED: the service answered these 1 MiB of `0x11` with `success: true` and a tabby-cat
+ * description (video-free-checks §4.4), so a byte sniff is the only thing that can reject it.
  */
 function fillerBytes(size = 1024 * 1024): Uint8Array {
   return new Uint8Array(size).fill(0x11)
@@ -113,24 +101,15 @@ function queuedFetch(plan: Array<{ status: number; body: unknown; headers?: Reco
 }
 
 /**
- * A MiniMax-CDN clip URL, the only host the `url` key is measured to accept.
- *
- * Carried as a constant because almost every understand test needs a URL that
- * reaches the service: after the third-party gate, `https://cdn.example.com/...`
- * is refused locally and would turn a transport assertion into a URL assertion.
+ * A MiniMax-CDN clip URL, the only host the `url` key is measured to accept. Carried as a constant because
+ * almost every understand test needs a URL that reaches the service: after the third-party gate,
+ * `https://cdn.example.com/...` is refused locally and would turn a transport assertion into a URL assertion.
  */
 const CDN_CLIP = 'https://' + MINIMAX_CDN_HOST + '/cdn-yingshi-ai-com/mcp/u1/general/1_2.mp4'
 
 /**
- * A videos_understand answer in the measured shape (probe §3.2, U3).
- *
- * `source` defaults to the inline receipt for the bytes of {@link MP4}, which is
- * what a healthy inline answer carries. It matters: a count that DISAGREES with
- * what was sent is now a failure of its own, so a fixture hardcoding
- * `inline:12865B` would describe the wrong clip every time.
- *
- * A URL source must pass the URL it cites, because the service echoes the URL
- * back rather than a count - passing the default there would look like a zero.
+ * A videos_understand answer in the measured shape (probe §3.2, U3). `source` defaults to the inline receipt
+ * for the bytes of {@link MP4}, which is what a healthy inline answer carries.
  */
 function answered(
   description: string,
@@ -145,20 +124,12 @@ function answered(
   }
 }
 
-/* ------------------------------------------------------------------------- *
- * Generation media: the first/last frame, the reference collections, and the
- * container-read reference-video length.
- *
- * EVERY ONE OF THESE RUNS WITHOUT A REAL REQUEST. The upload channel is the same
- * mock-fetch sequence the understanding tests use, so what is pinned here is the
- * payload SHAPE and the order of the refusal checks, not the network.
- * ------------------------------------------------------------------------- */
+
 
 /**
- * Build one ISO BMFF box: a 32-bit size, a four-letter type, then the payload.
- *
- * Constructing the containers by hand is what makes the reader arithmetic
- * checkable - a real clip would only tell us the number it happened to contain.
+ * Build one ISO BMFF box: a 32-bit size, a four-letter type, then the payload. Constructing the containers by
+ * hand is what makes the reader arithmetic checkable - a real clip would only tell us the number it happened to
+ * contain.
  */
 function box(type: string, ...payload: Uint8Array[]): Uint8Array {
   const body = Uint8Array.from(payload.flatMap(part => Array.from(part)))
@@ -169,29 +140,21 @@ function box(type: string, ...payload: Uint8Array[]): Uint8Array {
 }
 
 /**
- * An mvhd payload.
- *
- * The offsets the reader reads are the ones this builder writes, and they are
- * the ones the format defines: version 0 puts a 32-bit timescale at payload
- * offset 12 and the 32-bit duration at 16; version 1 moves them to 20 and 24,
- * with the duration 64 bits wide. Everything before them (version+flags,
- * creation and modification times) is zero here and ignored by the reader; every
- * field after the duration (rate, volume, the matrix, the next track id) is
- * deliberately absent - a reader that needed it would be doing more than
- * reading a length.
+ * An mvhd payload. The offsets the reader reads are the ones this builder writes, and they are the ones the
+ * format defines: version 0 puts a 32-bit timescale at payload offset 12 and the 32-bit duration at 16; version
+ * 1 moves them to 20 and 24, with the duration 64 bits wide.
  */
 function mvhd(version: 0 | 1, timescale: number, duration: number): Uint8Array {
   if (version === 0) {
-    // 4 version+flags, 4 creation time, 4 modification time, then timescale at
-    // 12 and duration at 16 - the offsets the reader must find them at.
+    // 4 version+flags, 4 creation time, 4 modification time, then timescale at 12 and duration at 16 - the offsets the
+    // reader must find them at.
     const payload = new Uint8Array(20)
     const view = new DataView(payload.buffer)
     view.setUint32(12, timescale)
     view.setUint32(16, duration)
     return payload
   }
-  // Version 1 widens both times to 64 bits, so the timescale moves to 20 and the
-  // 64-bit duration to 24.
+  // Version 1 widens both times to 64 bits, so the timescale moves to 20 and the 64-bit duration to 24.
   const payload = new Uint8Array(32)
   const view = new DataView(payload.buffer)
   payload[0] = 0x01
@@ -289,8 +252,8 @@ describe('readIsoBmffDurationSeconds', () => {
   })
 
   it('reads a version 1 mvhd, whose timescale and duration are 64 bits wide', async () => {
-    // 7200 / 600 = 12 s. Read with version 0 offsets this payload would yield a
-    // different number, which is why the version byte is checked, not assumed.
+    // 7200 / 600 = 12 s. Read with version 0 offsets this payload would yield a different number, which is why the
+    // version byte is checked, not assumed.
     const file = await writeMedia('v1.mp4', Uint8Array.from([...box('ftyp', FTYP_PAYLOAD), ...moovV1(600, 7200)]))
     expect(await readIsoBmffDurationSeconds(file)).toBe(12)
   })
@@ -305,8 +268,8 @@ describe('readIsoBmffDurationSeconds', () => {
   })
 
   it('finds the moov when it comes LAST, after the media data (ordinary layout)', async () => {
-    // The layout that breaks a naive "read the head" reader: the mvhd sits past a
-    // 64 KiB mdat, so the seek is the whole point of the implementation.
+    // The layout that breaks a naive "read the head" reader: the mvhd sits past a 64 KiB mdat, so the seek is the whole
+    // point of the implementation.
     const file = await writeMedia('moov-last.mp4', Uint8Array.from([
       ...box('ftyp', FTYP_PAYLOAD),
       ...mdat(64 * 1024),
@@ -530,9 +493,8 @@ describe('reference video durations', () => {
   })
 
   it('reports a container it cannot measure with the reader own error code, before uploading it', async () => {
-    // A real ftyp, then media data and no moov: the length simply is not there.
-    // The ORDER is the assertion as much as the code - measuring first means
-    // this costs no upload request at all.
+    // A real ftyp, then media data and no moov: the length simply is not there. The ORDER is the assertion as much as
+    // the code - measuring first means this costs no upload request at all.
     const file = await writeMedia('weird.mp4', Uint8Array.from([...box('ftyp', FTYP_PAYLOAD), ...mdat(32)]))
     const { fetchFn, calls } = queuedFetch([])
     const failure = await refusalOf(prepareVideoInput(file, 'referenceVideoPaths[0]', undefined, mediaContext({ fetchFn })))
@@ -544,8 +506,8 @@ describe('reference video durations', () => {
 
 describe('prepareGenerationMedia', () => {
   it('keys the prepared media by the SERVICE field names, not by the parameter names', async () => {
-    // THE FIELD-NAME TABLE FROM THE SPEC, section 0. Four of the five differ, and
-    // a body built by destructuring the arguments gets all four wrong.
+    // THE FIELD-NAME TABLE FROM THE SPEC, section 0. Four of the five differ, and a body built by destructuring the
+    // arguments gets all four wrong.
     const frame = await writeMedia('first.png', new Uint8Array([1, 2, 3]))
     const last = await writeMedia('last.png', new Uint8Array([4, 5, 6]))
     const { fetchFn } = queuedFetch([...uploadPair('first.png', 'image/png'), ...uploadPair('last.png', 'image/png')])
@@ -771,8 +733,7 @@ function generateTool(
     pool: extra.pool ?? pool(),
     pollIntervalMs: 1,
     generationBudgetMs: extra.budgetMs ?? 60_000,
-    // The real retry backoff is 1.5 s; a test asserting the retry HAPPENED does
-    // not need to spend it.
+    // The real retry backoff is 1.5 s; a test asserting the retry HAPPENED does not need to spend it.
     retryBackoffMs: 0,
     now: extra.now ?? (() => 1_700_000_000_000),
   }) as never as Executable
@@ -833,9 +794,8 @@ describe('minimax_understand_video', () => {
   }
 
   it('sends a local file as base64 under the data key, and nothing else', async () => {
-    // PROBE U3, the only form that worked: {video_info:[{data,prompt}]} answered
-    // success:true, while file_url (U1) and a signed url (U2) both answered
-    // success:false over HTTP 200. This pins the ONE proven form.
+    // PROBE U3, the only form that worked: {video_info:[{data,prompt}]} answered success:true, while file_url (U1) and
+    // a signed url (U2) both answered success:false over HTTP 200. This pins the ONE proven form.
     const file = path.join(work, 'clip.mp4')
     await writeFile(file, MP4)
     const { fetchFn, calls } = queuedFetch([{
@@ -852,17 +812,16 @@ describe('minimax_understand_video', () => {
 
     const media = mediaSent(calls[0])
     expect(media).toEqual({ data: Buffer.from(MP4).toString('base64'), prompt: '描述这个视频的内容' })
-    // The three keys that must never appear: file_url was U1's silent failure,
-    // url is the key U2 proved cannot read a signed URL, and file names a path
-    // on the SERVICE's machine rather than this one.
+    // The three keys that must never appear: file_url was U1's silent failure, url is the key U2 proved cannot read a
+    // signed URL, and file names a path on the SERVICE's machine rather than this one.
     expect(media).not.toHaveProperty('file_url')
     expect(media).not.toHaveProperty('url')
     expect(media).not.toHaveProperty('file')
   })
 
   it('passes a MiniMax CDN URL through under the url key', async () => {
-    // The ONE shape measured to work through the url key: the cdn_url this
-    // route's own upload returns, on cdn.hailuoai.com (upload probe section 4).
+    // The ONE shape measured to work through the url key: the cdn_url this route's own upload returns, on
+    // cdn.hailuoai.com (upload probe section 4).
     const cdnUrl = 'https://' + MINIMAX_CDN_HOST + '/cdn-yingshi-ai-com/mcp/u1/general/1_2.mp4'
     const { fetchFn, calls } = queuedFetch([{
       // A URL source echoes the URL back, so there is no inline count to check.
@@ -881,12 +840,10 @@ describe('minimax_understand_video', () => {
   })
 
   it('refuses a THIRD-PARTY public URL locally, without sending a request', async () => {
-    // MEASURED: two of the three third-party URLs the probe used were confirmed
-    // fetchable from this machine (HTTP 206, video/mp4, ftypmp42) and the
-    // service refused all three with "video_info.url could not be used as a
-    // media source" (docs/minimax-video-free-checks.md sections 5.2-5.3). So a
-    // third-party address is refused here rather than spent on a request whose
-    // answer is already known.
+    // MEASURED: two of the three third-party URLs the probe used were confirmed fetchable from this machine (HTTP 206,
+    // video/mp4, ftypmp42) and the service refused all three with "video_info.url could not be used as a media source"
+    // (docs/minimax-video-free-checks.md sections 5.2-5.3). So a third-party address is refused here rather than spent
+    // on a request whose answer is already known.
     const { fetchFn, calls } = queuedFetch([])
     const failure = await failureOf({ source: 'https://cdn.example.com/clip.mp4' }, fetchFn)
     expect(failure.code).toBe('MINIMAX_VIDEO_URL_NOT_MINIMAX_CDN')
@@ -898,9 +855,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('exempts the upload path, whose own cdn_url is on the MiniMax CDN host', async () => {
-    // The exemption is not a special case in the code: the host this route's
-    // upload returns IS the allowed host, which is why transport "upload" never
-    // trips the third-party check. Pinned so a future host change is visible.
+    // The exemption is not a special case in the code: the host this route's upload returns IS the allowed host, which
+    // is why transport "upload" never trips the third-party check. Pinned so a future host change is visible.
     const cdnUrl = 'https://' + MINIMAX_CDN_HOST + '/cdn/mcp/u1/general/9_9.mp4'
     const file = path.join(work, 'clip.mp4')
     await writeFile(file, MP4)
@@ -924,9 +880,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('fails when results[0].success is false, carrying the description', async () => {
-    // The exact defect: U1 answered HTTP 200 with base_resp.status_code 0 and
-    // results[0].success FALSE. Reading only the description reports that
-    // refusal as a successful analysis of nothing.
+    // The exact defect: U1 answered HTTP 200 with base_resp.status_code 0 and results[0].success FALSE. Reading only
+    // the description reports that refusal as a successful analysis of nothing.
     const { fetchFn } = queuedFetch([{
       status: 200,
       body: {
@@ -992,14 +947,10 @@ describe('minimax_understand_video', () => {
 
     expect(calls).toHaveLength(3)
     expect(calls[0]?.url).toBe('https://agent.minimax.cn/mavis/api/v1/mcp/get_upload_url')
-    // The three field names the service spelled out in its own error (probe
-    // §5). file_name / content_type / file_size were wrong on all three.
-    //
-    // `category` is the FOURTH field, and it is the one this body was missing:
-    // upstream's measured upload body carries it and names the temporary bucket
-    // the object lands in (docs/minimax-video-extended-spec.md section 2.1). It
-    // is asserted by exact equality rather than by `toMatchObject` on purpose -
-    // the point is that the body IS the measured shape, not a superset of it.
+    // The three field names the service spelled out in its own error (probe §5). file_name / content_type / file_size
+    // were wrong on all three. `category` is the FOURTH field, and it is the one this body was missing: upstream's
+    // measured upload body carries it and names the temporary bucket the object lands in
+    // (docs/minimax-video-extended-spec.md section 2.1).
     const granted = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>
     expect(granted).toEqual({
       filename: 'clip.webm',
@@ -1049,9 +1000,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('refuses a file above the inline budget WITHOUT sending anything', async () => {
-    // Base64 grows the bytes by 4/3 against the body cap, so an oversized clip
-    // must be refused here rather than by an opaque transport error after the
-    // bytes were encoded and sent.
+    // Base64 grows the bytes by 4/3 against the body cap, so an oversized clip must be refused here rather than by an
+    // opaque transport error after the bytes were encoded and sent.
     const budget = inlineVideoByteBudget()
     expect(budget).toBe(MAX_INLINE_VIDEO_BYTES)
     const file = path.join(work, 'huge.mp4')
@@ -1070,9 +1020,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('caps the UPLOAD path too, and refuses before a byte is read or a request is sent', async () => {
-    // Without this cap the upload path had NO ceiling at all: 2 GB would be
-    // read into memory and PUT as one object. The check must land on stats.size
-    // - reading the file first and comparing data.byteLength afterwards is the
+    // Without this cap the upload path had NO ceiling at all: 2 GB would be read into memory and PUT as one object. The
+    // check must land on stats.size - reading the file first and comparing data.byteLength afterwards is the
     // out-of-memory path this test exists to forbid.
     expect(MAX_UPLOAD_VIDEO_BYTES).toBe(MAX_GENERATED_VIDEO_BYTES)
     const file = path.join(work, 'huge-upload.mp4')
@@ -1085,8 +1034,8 @@ describe('minimax_understand_video', () => {
       .execute({ source: file, transport: 'upload' }, execution())
       .then(() => undefined, (error: unknown) => error as { code?: string; message?: string })
     expect(failure?.code).toBe('MINIMAX_VIDEO_TOO_LARGE')
-    // get_upload_url is a request too: an oversized file must not even reserve
-    // a target, so the call count is the assertion, not just "no PUT".
+    // get_upload_url is a request too: an oversized file must not even reserve a target, so the call count is the
+    // assertion, not just "no PUT".
     expect(calls).toHaveLength(0)
     // The message reports the numbers and that nothing left this process.
     expect(failure?.message).toContain('Nothing was uploaded and no request was made')
@@ -1095,10 +1044,9 @@ describe('minimax_understand_video', () => {
   })
 
   it('checks the upload cap after the stat and BEFORE anything is read into memory', async () => {
-    // The order is the point, not just the verdict: a `fs.readFile` followed by
-    // `data.byteLength > limit` would report the same error having already
-    // pulled the whole oversized file into memory - the exact failure this cap
-    // exists to prevent. A readFile spy makes that regression visible.
+    // The order is the point, not just the verdict: a `fs.readFile` followed by `data.byteLength > limit` would report
+    // the same error having already pulled the whole oversized file into memory - the exact failure this cap exists to
+    // prevent. A readFile spy makes that regression visible.
     const file = path.join(work, 'huge-unread.mp4')
     await writeFile(file, Buffer.alloc(0))
     await truncate(file, MAX_UPLOAD_VIDEO_BYTES + 1)
@@ -1115,8 +1063,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('uploads a file that fits the upload cap, end to end', async () => {
-    // The other side of the boundary: a file under the cap must reach all three
-    // steps rather than being caught by the new check.
+    // The other side of the boundary: a file under the cap must reach all three steps rather than being caught by the
+    // new check.
     expect(MP4.byteLength).toBeLessThan(MAX_UPLOAD_VIDEO_BYTES)
     const file = path.join(work, 'clip.mp4')
     await writeFile(file, MP4)
@@ -1133,8 +1081,8 @@ describe('minimax_understand_video', () => {
           base_resp: { status_code: 0 },
         },
       },
-      // A real OSS write answers 200 with an empty body, never 204 - the mock
-      // keeps the measured shape so a '=== 204' regression fails here.
+      // A real OSS write answers 200 with an empty body, never 204 - the mock keeps the measured shape so a '=== 204'
+      // regression fails here.
       { status: 200, body: '' },
       { status: 200, body: answered('a hand waves') },
     ])
@@ -1150,8 +1098,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('states in the tool description that upload is measured and that a description can misdescribe the clip', () => {
-    // The prose is part of the contract: the upload path is no longer an
-    // unproven opt-in, and fidelity is the caveat a caller must still see.
+    // The prose is part of the contract: the upload path is proven, and fidelity remains the caveat a
+    // caller must still see.
     const tool = understandTool(vi.fn() as never) as unknown as {
       description: string
       parameters: { properties: { transport: { description: string } } }
@@ -1167,8 +1115,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('shrinks the inline budget when the deployment pins a smaller body cap', () => {
-    // A deployment can lower the body ceiling with
-    // DSH_MINIMAX_CODE_MAX_BODY_BYTES; a fixed 40 MB would then still overflow.
+    // A deployment can lower the body ceiling with DSH_MINIMAX_CODE_MAX_BODY_BYTES; a fixed 40 MB would then still
+    // overflow.
     const small = inlineVideoByteBudget(8 * 1024 * 1024)
     expect(small).toBeLessThan(MAX_INLINE_VIDEO_BYTES)
     expect(small).toBeLessThanOrEqual(Math.floor((8 * 1024 * 1024 * 3) / 4))
@@ -1202,9 +1150,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('refuses a private-address URL before fetching it', async () => {
-    // A loopback literal is refused by the address policy. The CDN gate runs
-    // first and would refuse it too (127.0.0.1 is not the CDN host), so the test
-    // pins the OUTCOME both gates agree on: no request is made.
+    // A loopback literal is refused by the address policy. The CDN gate runs first and would refuse it too (127.0.0.1
+    // is not the CDN host), so the test pins the OUTCOME both gates agree on: no request is made.
     const { fetchFn, calls } = queuedFetch([])
     const failure = await failureOf({ source: 'http://127.0.0.1/a.mp4' }, fetchFn)
     expect(['MINIMAX_VIDEO_URL_NOT_MINIMAX_CDN', 'MINIMAX_VIDEO_BLOCKED_URL']).toContain(failure.code)
@@ -1224,11 +1171,9 @@ describe('minimax_understand_video', () => {
   })
 
   it('fails when the service received FEWER bytes than this route sent', async () => {
-    // MEASURED: on the inline path results[0].source echoes the byte count the
-    // service actually kept - a 1 048 576-byte request came back as
-    // "inline:1048576B" (docs/minimax-video-free-checks.md section 4.3). So a
-    // disagreeing count is proof the clip did not arrive whole, and any
-    // description beside it describes truncated bytes.
+    // MEASURED: on the inline path results[0].source echoes the byte count the service actually kept - a 1 048 576-byte
+    // request came back as "inline:1048576B" (docs/minimax-video-free-checks.md section 4.3). So a disagreeing count is
+    // proof the clip did not arrive whole, and any description beside it describes truncated bytes.
     const file = path.join(work, 'clip.mp4')
     await writeFile(file, MP4)
     const { fetchFn, calls } = queuedFetch([{
@@ -1255,9 +1200,8 @@ describe('minimax_understand_video', () => {
   })
 
   it('SKIPS the byte check when the source is not an inline count', async () => {
-    // The upload path cites a cdn_url and the service echoes the URL back, so
-    // there is no count to compare. Failing that shape would break the one path
-    // that is measured to work end to end.
+    // The upload path cites a cdn_url and the service echoes the URL back, so there is no count to compare. Failing
+    // that shape would break the one path that is measured to work end to end.
     const cdnUrl = 'https://' + MINIMAX_CDN_HOST + '/cdn/mcp/u1/general/7_7.mp4'
     const { fetchFn } = queuedFetch([{
       status: 200, body: answered('a hand waves', true, cdnUrl),
@@ -1274,16 +1218,14 @@ describe('minimax_understand_video', () => {
   })
 
   it('fails when the model says it never saw a video', async () => {
-    // MEASURED: for bytes it could not read, the service returned (in the very
-    // same run that invented an alley chase) "您似乎没有上传或附上任何视频" - "it
-    // looks like you did not upload or attach any video"
-    // (docs/minimax-video-free-checks.md section 4.4). That is the service
-    // stating nothing reached it; returning it as an analysis would tell the
-    // user the model looked at their file.
+    // MEASURED: for bytes it could not read, the service returned (in the very same run that invented an alley chase)
+    // "您似乎没有上传或附上任何视频" - "it looks like you did not upload or attach any video" (docs/minimax-video-free-checks.md
+    // section 4.4). That is the service stating nothing reached it; returning it as an analysis would tell the user the
+    // model looked at their file.
     const file = path.join(work, 'clip.mp4')
     await writeFile(file, MP4)
-    // Every phrase here is matched by the regex the probe fixed, so a fixture
-    // that quietly falls outside it would be testing the wrong thing.
+    // Every phrase here is matched by the regex the probe fixed, so a fixture that quietly falls outside it would be
+    // testing the wrong thing.
     for (const description of [
       '您似乎没有上传或附上任何视频',
       'I did not see a video in the request',
@@ -1293,8 +1235,7 @@ describe('minimax_understand_video', () => {
       const { fetchFn } = queuedFetch([{ status: 200, body: answered(description, true) }])
       const failure = await failureOf({ source: file }, fetchFn)
       expect(failure.code).toBe('MINIMAX_VIDEO_NOT_DECODED')
-      // The sentence the service used travels into the message, so the caller
-      // can see WHICH "no video" wording came back.
+      // The sentence the service used travels into the message, so the caller can see WHICH "no video" wording came back.
       expect(failure.message).toContain('did not see a video')
     }
   })
@@ -1316,8 +1257,8 @@ describe('minimax_understand_video', () => {
 
 describe('local container validation', () => {
   it('recognises the four container magics the accepted extensions map to', () => {
-    // The sniff is the gate that stops a non-video from being described, so the
-    // magics themselves are pinned rather than only exercised indirectly.
+    // The sniff is the gate that stops a non-video from being described, so the magics themselves are pinned rather
+    // than only exercised indirectly.
     expect(sniffVideoContainer(MP4)).toBe('iso-bmff')
     expect(sniffVideoContainer(WEBM)).toBe('matroska')
     expect(sniffVideoContainer(AVI)).toBe('avi')
@@ -1335,11 +1276,9 @@ describe('local container validation', () => {
   })
 
   it('refuses 0x11 filler with NOT_A_CONTAINER and sends NOTHING', async () => {
-    // THE fatal case, measured: 1 MiB of 0x11 was answered with
-    // results[0].success: true and a confident description of a tabby cat
-    // (docs/minimax-video-free-checks.md section 4.4). The file is a .mp4 by
-    // name, so only the bytes can catch it - and catching it HERE is what keeps
-    // the fabricated description from ever reaching the user.
+    // THE fatal case, measured: 1 MiB of 0x11 was answered with results[0].success: true and a confident description of
+    // a tabby cat (docs/minimax-video-free-checks.md section 4.4). The file is a .mp4 by name, so only the bytes can
+    // catch it - and catching it HERE is what keeps the fabricated description from ever reaching the user.
     const file = path.join(work, 'filler.mp4')
     await writeFile(file, fillerBytes())
     const { fetchFn, calls } = queuedFetch([])
@@ -1347,8 +1286,7 @@ describe('local container validation', () => {
       .execute({ source: file }, execution())
       .then(() => undefined, (error: unknown) => error as { code?: string; message?: string })
     expect(failure?.code).toBe('MINIMAX_VIDEO_NOT_A_CONTAINER')
-    // The message has to say the file was NOT sent, or the user will assume the
-    // model described it and got it wrong.
+    // The message has to say the file was NOT sent, or the user will assume the model described it and got it wrong.
     expect(failure?.message).toContain('NOTHING WAS SENT')
     expect(failure?.message).toContain('invented description')
     expect(calls).toHaveLength(0)
@@ -1367,10 +1305,9 @@ describe('local container validation', () => {
   })
 
   it('sniffs a SMALL head rather than reading the whole file', async () => {
-    // The gate must not become the out-of-memory path the size check exists to
-    // prevent: reading a large file's every byte only to refuse it would undo
-    // the point. A readFile spy on a maximal upload-sized file makes the
-    // regression visible.
+    // The gate must not become the out-of-memory path the size check exists to prevent: reading a large file's every
+    // byte only to refuse it would undo the point. A readFile spy on a maximal upload-sized file makes the regression
+    // visible.
     const file = path.join(work, 'big-ok.mp4')
     await writeFile(file, MP4)
     await truncate(file, 8 * 1024 * 1024)
@@ -1487,8 +1424,8 @@ describe('minimax_generate_video', () => {
   it('passes resolution and duration through when given', async () => {
     const { fetchFn, calls } = queuedFetch(successPlan())
     await generateTool(fetchFn).execute(
-      // Hailuo's own legal pair: 1080P is legal HERE (and illegal on H3), and 10
-      // is one of the two durations this model accepts.
+      // Hailuo's own legal pair: 1080P is legal HERE (and illegal on H3), and 10 is one of the two durations this model
+      // accepts.
       { prompt: 'a cat', model: 'MiniMax-Hailuo-2.3', resolution: '1080P', durationSeconds: 10 },
       execution(),
     )
@@ -1527,8 +1464,8 @@ describe('minimax_generate_video', () => {
   })
 
   it('refuses a download the address policy blocks, without writing a file', async () => {
-    // The URL comes from the SERVICE, which is exactly why the gate has to run:
-    // a compromised or buggy answer must not become a reader of this machine.
+    // The URL comes from the SERVICE, which is exactly why the gate has to run: a compromised or buggy answer must not
+    // become a reader of this machine.
     const { fetchFn, calls } = queuedFetch([
       { status: 200, body: { base_resp: { status_code: 0 }, task_id: 'task-ssrf' } },
       { status: 200, body: { base_resp: { status_code: 0 }, status: 'succeeded', video_url: 'http://127.0.0.1/secret.mp4' } },
@@ -1540,8 +1477,7 @@ describe('minimax_generate_video', () => {
   })
 
   it('refuses to generate when the session has no workspace to write into', async () => {
-    // Refused BEFORE the submit, so a billed generation is not spent on a file
-    // that could not be stored.
+    // Refused BEFORE the submit, so a billed generation is not spent on a file that could not be stored.
     const { fetchFn, calls } = queuedFetch([])
     const noWorkspace = { get: () => undefined }
     await expect(generateTool(fetchFn, { ctx: noWorkspace }).execute({ prompt: 'x' }, execution()))
@@ -1558,11 +1494,8 @@ describe('minimax_generate_video', () => {
   })
 
   it('does NOT retry a failed submit, because a second attempt is a second charge', async () => {
-    // The exact defect this pins: submit used to ride callWithRetry, so one
-    // transient 500 became three submits - three billed generations for a turn
-    // that then threw anyway. Upstream states the rule ("A submit attempt is
-    // terminal for that exact request in the current turn"), so the ONLY
-    // possible count is one.
+    // Upstream: "A submit attempt is terminal for that exact request in the current turn." A retried
+    // submit would bill another generation, so one request is the only allowed count.
     const { fetchFn, calls } = queuedFetch([
       { status: 500, body: { message: 'upstream busy' } },
       // Everything below is what a retry loop would have consumed.
@@ -1577,8 +1510,8 @@ describe('minimax_generate_video', () => {
   })
 
   it('does not retry a submit that fails at the transport level either', async () => {
-    // A retryable VERDICT is not the discriminator - the endpoint is. A transport
-    // failure is classified retryable, and it must still not be retried here.
+    // A retryable VERDICT is not the discriminator - the endpoint is. A transport failure is classified retryable, and
+    // it must still not be retried here.
     let attempts = 0
     const fetchFn = (async () => {
       attempts += 1
@@ -1590,11 +1523,10 @@ describe('minimax_generate_video', () => {
   })
 
   it('accepts ONLY succeeded as the terminal status, and does not accept "success"', async () => {
-    // MEASURED: a real generation went running -> succeeded. The probe never saw
-    // "success", so the branch that accepted it was a guess; a body carrying it
-    // must now be treated as an UNKNOWN status and run into the budget, not as
-    // a finished task with no URL (which would throw the misleading "no
-    // video_url" instead of naming the spelling it kept seeing).
+    // MEASURED: a real generation went running -> succeeded. The probe never saw "success", so the branch that accepted
+    // it was a guess; a body carrying it must now be treated as an UNKNOWN status and run into the budget, not as a
+    // finished task with no URL (which would throw the misleading "no video_url" instead of naming the spelling it kept
+    // seeing).
     const { fetchFn } = queuedFetch([
       { status: 200, body: { base_resp: { status_code: 0 }, task_id: 'task-guess' } },
       ...Array.from({ length: 12 }, () => ({
@@ -1655,29 +1587,8 @@ describe('minimax_generate_video', () => {
   })
 
   /**
-   * Run one generation and return the error instead of throwing.
-   *
-   * TWO TRAPS LIVE HERE, and both were paid for once:
-   *
-   * 1. THE MESSAGE MUST BE READ OFF THE ERROR, NOT SPREAD OUT OF IT. An Error's
-   *    `message` is a non-enumerable own property (`Object.keys(new Error('x'))`
-   *    is `[]`; `{ ...error }` really does drop it), so the old
-   *    `{ ...failure }` return handed every caller `message: undefined`. That is
-   *    not a silent wrong answer - `expect(undefined).toContain('x')` and
-   *    `expect(undefined).not.toContain('x')` BOTH throw under Vitest rather
-   *    than passing, so a message assertion through this helper showed up as a
-   *    confusing "invalid combination of arguments" failure rather than as an
-   *    honest one. Read the two fields explicitly; do not spread the error.
-   *
-   * 2. THE ERROR IS OPTIONAL, THE CALL COUNT IS NOT. `execute` resolving means
-   *    no error was thrown, so `failure` is legitimately undefined there - the
-   *    `calls` count is the whole result in that case, which is why both fields
-   *    stay optional in the return type.
-   *
-   * A caller-supplied `model` outside the tool argument schema's enum is
-   * refused by the argument layer BEFORE `execute` runs, so that path reports
-   * `INVALID_ARGS`. A model that gets PAST the schema still reaches
-   * {@link assertVideoModel}, and the test below covers both layers.
+   * Run one generation and return the error instead of throwing. TWO TRAPS LIVE HERE, and both were paid for
+   * once: 1.
    */
   async function generateFailureOf(
     args: Record<string, unknown>,
@@ -1705,18 +1616,15 @@ describe('minimax_generate_video', () => {
   }
 
   it('enforces the duration window PER MODEL, naming that model\'s own values', () => {
-    // MEASURED, verbatim from the service: "use 4-15 seconds for MiniMax-H3,
-    // 5-15 seconds for MiniMax-H3-Max, or 6/10 seconds for Hailuo 2.3"
-    // (docs/minimax-video-free-checks.md section 2.1). One shared 4-15 window was
-    // wrong for two of the three models, in both directions.
-    //
-    // H3: 3 is below its window, and the message must name H3's 4-15.
+    // MEASURED, verbatim from the service: "use 4-15 seconds for MiniMax-H3, 5-15 seconds for MiniMax-H3-Max, or 6/10
+    // seconds for Hailuo 2.3" (docs/minimax-video-free-checks.md section 2.1). One shared 4-15 window was wrong for two
+    // of the three models, in both directions.
     const h3 = errorOf(() => assertVideoDuration(3, 'MiniMax-H3'))
     expect(h3.code).toBe('MINIMAX_VIDEO_DURATION_OUT_OF_RANGE')
     expect(h3.message).toContain('4 to 15 seconds')
     expect(h3.message).toContain('MiniMax-H3')
 
-    // H3-Max: 4 is INSIDE the old shared window and ILLEGAL for this model.
+    // H3-Max: 4 is below this model's floor and illegal.
     const max = errorOf(() => assertVideoDuration(4, 'MiniMax-H3-Max'))
     expect(max.code).toBe('MINIMAX_VIDEO_DURATION_OUT_OF_RANGE')
     expect(max.message).toContain('5 to 15 seconds')
@@ -1738,8 +1646,7 @@ describe('minimax_generate_video', () => {
       )
       expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({ duration: durationSeconds })
     }
-    // The neighbours of the accepted set are refused, and the message names
-    // "6 or 10" rather than a range.
+    // The neighbours of the accepted set are refused, and the message names "6 or 10" rather than a range.
     for (const durationSeconds of [5, 7, 9, 11, 15]) {
       const failure = errorOf(() => assertVideoDuration(durationSeconds, 'MiniMax-Hailuo-2.3'))
       expect(failure.code).toBe('MINIMAX_VIDEO_DURATION_OUT_OF_RANGE')
@@ -1748,11 +1655,10 @@ describe('minimax_generate_video', () => {
   })
 
   it('treats duration 0 as MISSING, not as out of range', () => {
-    // MEASURED: asked for duration 0 the service answers "duration is required
-    // for MiniMax-H3" (docs/minimax-video-free-checks.md section 2.2), so 0 is
-    // the same class of error as omitting it. Reporting it as "out of range"
-    // would point the caller at the wrong fix and imply 0 was a legal-looking
-    // number that fell outside the window.
+    // MEASURED: asked for duration 0 the service answers "duration is required for MiniMax-H3"
+    // (docs/minimax-video-free-checks.md section 2.2), so 0 is the same class of error as omitting it. Reporting it as
+    // "out of range" would point the caller at the wrong fix and imply 0 was a legal-looking number that fell outside
+    // the window.
     for (const model of ['MiniMax-H3', 'MiniMax-H3-Max', 'MiniMax-Hailuo-2.3'] as const) {
       const failure = errorOf(() => assertVideoDuration(0, model))
       expect(failure.code).toBe('MINIMAX_VIDEO_DURATION_REQUIRED')
@@ -1788,9 +1694,8 @@ describe('minimax_generate_video', () => {
   })
 
   it('refuses resolutions that are not spellings at all, without sending anything', async () => {
-    // Two layers again. A value outside the parameter enum (4K, 720p, 2k, 1080,
-    // '') is refused by the tool argument layer before execute - which is already
-    // free and already correct - and the per-model validator covers everything
+    // Two layers again. A value outside the parameter enum (4K, 720p, 2k, 1080, '') is refused by the tool argument
+    // layer before execute - which is already free and already correct - and the per-model validator covers everything
     // that reaches it.
     for (const resolution of ['4K', '720p', '2k', '1080', '']) {
       const { fetchFn, calls } = queuedFetch([])
@@ -1805,17 +1710,15 @@ describe('minimax_generate_video', () => {
   })
 
   it('refuses 1080P on MiniMax-H3, naming 768P and 2K', async () => {
-    // MEASURED, verbatim: "model resolution for MiniMax-H3 must be 768P or 2K"
-    // (docs/minimax-video-free-checks.md section 2.3). 1080P is a real
-    // resolution, and it is ILLEGAL for this model - so the old union check let
-    // it through to a billed refusal.
+    // MEASURED, verbatim: "model resolution for MiniMax-H3 must be 768P or 2K" (docs/minimax-video-free-checks.md
+    // section 2.3). 1080P is a real resolution but illegal for this model; a union check would let
+    // it reach a billed refusal.
     const failure = errorOf(() => assertVideoResolution('1080P', 'MiniMax-H3'))
     expect(failure.code).toBe('MINIMAX_VIDEO_RESOLUTION_INVALID')
     expect(failure.message).toContain('768P')
     expect(failure.message).toContain('2K')
-    // 1080P is not OFFERED for this model: the listed options are exactly two.
-    // (The message still echoes what was received in its "got ..." tail, which
-    // is how the caller sees what it sent; what must not happen is 1080P
+    // 1080P is not OFFERED for this model: the listed options are exactly two. (The message still echoes what was
+    // received in its "got ..." tail, which is how the caller sees what it sent; what must not happen is 1080P
     // appearing among the accepted values.)
     const offered = /resolution must be one of ([^,]+(?:, [^,]+)*) for MiniMax-H3/.exec(failure.message ?? '')
     expect(offered?.[1]).toBe('"768P", "2K"')
@@ -1823,8 +1726,8 @@ describe('minimax_generate_video', () => {
   })
 
   it('is case-sensitive: a lowercase 768p is refused', () => {
-    // MEASURED: "720p" and "4K" came back with the IDENTICAL refusal sentence,
-    // so the match cannot be case-insensitive (section 2.3).
+    // MEASURED: "720p" and "4K" came back with the IDENTICAL refusal sentence, so the match cannot be case-insensitive
+    // (section 2.3).
     for (const model of ['MiniMax-H3', 'MiniMax-Hailuo-2.3'] as const) {
       const failure = errorOf(() => assertVideoResolution('768p', model))
       expect(failure.code).toBe('MINIMAX_VIDEO_RESOLUTION_INVALID')
@@ -1848,8 +1751,7 @@ describe('minimax_generate_video', () => {
   })
 
   it('accepts 1080P on Hailuo but refuses it on H3', async () => {
-    // The pair that proves the check really is per model rather than a union:
-    // one value, two models, opposite verdicts.
+    // The pair that proves the check really is per model rather than a union: one value, two models, opposite verdicts.
     const hailuo = queuedFetch(successPlan())
     await generateTool(hailuo.fetchFn).execute(
       { prompt: 'x', model: 'MiniMax-Hailuo-2.3', resolution: '1080P' },
@@ -1862,33 +1764,23 @@ describe('minimax_generate_video', () => {
       queuedFetch([]).fetchFn,
     )
     expect(h3.code).toBe('MINIMAX_VIDEO_RESOLUTION_INVALID')
-    // The message, not only the code: the refusal has to name the model and the
-    // set that IS legal for it, or the caller cannot tell which value to use.
+    // The message, not only the code: the refusal has to name the model and the set that IS legal for it, or the caller
+    // cannot tell which value to use.
     expect(h3.message).toContain('resolution must be one of "768P", "2K" for MiniMax-H3')
     expect(h3.message).toContain('got "1080P"')
   })
 
   it('refuses a model id this build has no rules for', async () => {
-    // Two layers, and BOTH matter. The tool argument schema lists the three ids,
-    // so a caller bypassing its own schema is stopped there (INVALID_ARGS, no
-    // request). assertVideoModel is the second layer, for any path that reaches
-    // execute without passing through that schema - a model with no rule cannot
-    // have its duration or resolution checked, and an unchecked submit is billed
-    // before the service refuses it.
+    // Two layers, and BOTH matter. The tool argument schema lists the three ids, so a caller bypassing its own schema
+    // is stopped there (INVALID_ARGS, no request). assertVideoModel is the second layer, for any path that reaches
+    // execute without passing through that schema - a model with no rule cannot have its duration or resolution
+    // checked, and an unchecked submit is billed before the service refuses it.
     for (const model of ['MiniMax-H4', 'hailuo', 'MiniMax-h3']) {
       const failure = await generateFailureOf({ prompt: 'x', model }, queuedFetch([]).fetchFn)
       expect(failure.calls).toBe(0)
       expect(['INVALID_ARGS', 'MINIMAX_VIDEO_MODEL_INVALID']).toContain(failure.code)
-      // Whichever layer refused it, the reason has to REACH THE CALLER, and this
-      // is the assertion that proves the error's message survives the helper:
-      // against the old spread copy `failure.message` was `undefined`, and
-      // `toContain` on undefined throws rather than passing, so this could never
-      // have gone green either way.
-      //
-      // Deliberately layer-agnostic: the schema layer says '"model" must be one
-      // of [...]' and assertVideoModel says 'model must be one of [...], got
-      // "MiniMax-H4"', so the shared, load-bearing content is the legal set -
-      // not the quoting, and not whether the refused value is echoed back.
+      // The error's message must reach the caller; spreading an Error drops its non-enumerable
+      // message, so both `toContain` directions would throw rather than prove anything.
       expect(failure.message).toContain('must be one of')
       expect(failure.message).toContain('MiniMax-H3-Max')
     }
@@ -1898,8 +1790,8 @@ describe('minimax_generate_video', () => {
   })
 
   it('accepts every model this build lists, including MiniMax-H3-Max', async () => {
-    // FACT: MiniMax-H3-Max exists. The service named it in its own duration rule
-    // ("5-15 seconds for MiniMax-H3-Max"); it was simply missing from the list.
+    // FACT: MiniMax-H3-Max exists. The service named it in its own duration rule ("5-15 seconds for MiniMax-H3-Max");
+    // it was simply missing from the list.
     for (const { model } of MINIMAX_VIDEO_MODEL_RULES) {
       const { fetchFn, calls } = queuedFetch(successPlan())
       await generateTool(fetchFn).execute({ prompt: 'x', model }, execution())
@@ -1920,9 +1812,8 @@ describe('minimax_generate_video', () => {
     expect(tool.description).toContain('5-15 for MiniMax-H3-Max')
     expect(tool.description).toContain('exactly 6 or 10 for MiniMax-Hailuo-2.3')
     expect(tool.description).toContain('case-sensitive')
-    // `ratio` and `aigcWatermark` ARE implemented now, so the description has to
-    // describe the RULE rather than deny the feature. The old assertion pinned
-    // the denial sentence and went stale the moment the linkage landed.
+    // `ratio` and `aigcWatermark` are implemented, so the description states the rule rather than
+    // denying the feature; pinning a denial sentence would go stale.
     expect(tool.description).toContain('ratio picks the shape of the clip')
     expect(tool.description).toContain('is REWRITTEN before it is sent')
     expect(tool.description).toContain('adaptive is not allowed for a text-only generation')
@@ -1947,34 +1838,21 @@ describe('minimax_generate_video', () => {
   })
 
   /**
-   * THE MEASURED RULE TABLE.
-   *
-   * Everything below is pinned to the service's own refusal sentences, quoted
-   * verbatim in docs/minimax-video-model-rules.md. The point of the group is that
-   * the three resolution sets are PAIRWISE DIFFERENT and none of them is the
-   * union, so a shared list - the shape this table used to have - can only ever
-   * be wrong for at least one model.
+   * THE MEASURED RULE TABLE. Everything below is pinned to the service's own refusal sentences, quoted verbatim
+   * in docs/minimax-video-model-rules.md.
    */
   describe('the measured per-model rules', () => {
     /** The sentence the service answers when a resolution is wrong for a model. */
     function offeredResolutions(message: string | undefined, model: string): string | undefined {
-      // The refusal reads: resolution must be one of "480P", "768P" for MiniMax-H3-Max, got ...
-      // The model id is escaped because "MiniMax-Hailuo-2.3" contains a dot.
+      // The refusal reads: resolution must be one of "480P", "768P" for MiniMax-H3-Max, got ... The model id is escaped
+      // because "MiniMax-Hailuo-2.3" contains a dot.
       const escaped = model.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       return new RegExp('resolution must be one of ([^,]+(?:, [^,]+)*) for ' + escaped).exec(message ?? '')?.[1]
     }
 
-    // NOTE: this block used to carry its own `refusalOf` helper - a verbatim
-    // copy of generateFailureOf whose only difference was that it read `message`
-    // off the error explicitly instead of spreading it. That spread is fixed, so
-    // the copy is gone and these cases use generateFailureOf like every other
-    // case in the file: one helper, one place to get it wrong.
-
     it('pins the table to the measured sets, with every row marked measured', () => {
-      // MEASURED, verbatim (docs/minimax-video-model-rules.md sections 1, 2.1 and 5):
-      //   model resolution for `MiniMax-H3` must be `768P` or `2K`
-      //   model resolution for `MiniMax-H3-Max` must be `480P` or `768P`
-      //   model resolution for `MiniMax-Hailuo-2.3` must be `768P` or `1080P`
+      // MEASURED (docs/minimax-video-model-rules.md): H3 accepts 768P/2K, H3-Max 480P/768P, and
+      // Hailuo 2.3 768P/1080P. The sets are pairwise different; no union is valid.
       const expected: Array<{ model: string; resolutions: string[] }> = [
         { model: 'MiniMax-H3', resolutions: ['768P', '2K'] },
         { model: 'MiniMax-H3-Max', resolutions: ['480P', '768P'] },
@@ -1983,18 +1861,15 @@ describe('minimax_generate_video', () => {
       for (const { model, resolutions } of expected) {
         const rule = MINIMAX_VIDEO_MODEL_RULES.find(entry => entry.model === model)
         expect(rule?.resolutions).toEqual(resolutions)
-        // NOTHING IS LEFT UNVERIFIED. The previous build carried 'inferred' on
-        // H3-Max (it had copied H3's pair) and 'documented' on Hailuo; both are
-        // measured now, and a regression to either weaker marker would mean the
-        // table is guessing again.
+        // Every row is measured; a weaker source marker would mean the table is guessing again.
         expect(rule?.resolutionSource).toBe('measured')
       }
       expect(MINIMAX_VIDEO_MODEL_RULES).toHaveLength(3)
     })
 
     it('has three sets that are pairwise different, and the union is no model\'s set', () => {
-      // The property that kills a shared whitelist outright: no model's set
-      // equals another's, and no model accepts the union of all three.
+      // The property that kills a shared whitelist outright: no model's set equals another's, and no model accepts the
+      // union of all three.
       const sets = MINIMAX_VIDEO_MODEL_RULES.map(rule => ({ model: rule.model, set: [...rule.resolutions] as string[] }))
       const union = [...new Set(sets.flatMap(entry => entry.set))]
       expect(union.sort()).toEqual(['1080P', '2K', '480P', '768P'])
@@ -2006,8 +1881,8 @@ describe('minimax_generate_video', () => {
           expect(sets[left]?.set).not.toEqual(sets[right]?.set)
         }
       }
-      // The three signatures that make the union unusable, each exclusive to ONE
-      // model: 2K is H3's alone, 480P is H3-Max's alone, 1080P is Hailuo's alone.
+      // The three signatures that make the union unusable, each exclusive to ONE model: 2K is H3's alone, 480P is
+      // H3-Max's alone, 1080P is Hailuo's alone.
       const holders = (resolution: string): string[] =>
         sets.filter(entry => entry.set.includes(resolution)).map(entry => entry.model)
       expect(holders('2K')).toEqual(['MiniMax-H3'])
@@ -2017,10 +1892,7 @@ describe('minimax_generate_video', () => {
     })
 
     it('refuses 2K on MiniMax-H3-Max and names 480P and 768P', async () => {
-      // THE CORE REGRESSION OF THIS ROUND. The previous table listed 768P/2K for
-      // H3-Max as an inference from H3, so this exact call was accepted locally
-      // and then refused upstream - a billed submit that could never succeed.
-      // MEASURED: "model resolution for MiniMax-H3-Max must be 480P or 768P".
+      // THE CORE REGRESSION OF THIS ROUND. MEASURED: "model resolution for MiniMax-H3-Max must be 480P or 768P".
       const validator = errorOf(() => assertVideoResolution('2K', 'MiniMax-H3-Max'))
       expect(validator.code).toBe('MINIMAX_VIDEO_RESOLUTION_INVALID')
       expect(validator.message).toContain('480P')
@@ -2028,9 +1900,8 @@ describe('minimax_generate_video', () => {
       expect(offeredResolutions(validator.message, 'MiniMax-H3-Max')).toBe('"480P", "768P"')
       expect(validator.message).toContain('got "2K"')
 
-      // Through execute the same value must spend NO request: 2K is inside the
-      // parameter enum (H3 accepts it), so the argument layer lets it through
-      // and only the per-model check stops it.
+      // Through execute the same value must spend NO request: 2K is inside the parameter enum (H3 accepts it), so the
+      // argument layer lets it through and only the per-model check stops it.
       const failure = await generateFailureOf(
         { prompt: 'x', model: 'MiniMax-H3-Max', resolution: '2K' },
         queuedFetch([]).fetchFn,
@@ -2042,8 +1913,8 @@ describe('minimax_generate_video', () => {
     })
 
     it('accepts 480P on MiniMax-H3-Max and refuses it on the other two models', async () => {
-      // 480P is the spelling ONLY H3-Max has, so it is the sharpest test that the
-      // check is per model rather than a union: accepted on one, refused on two.
+      // 480P is the spelling ONLY H3-Max has, so it is the sharpest test that the check is per model rather than a union:
+      // accepted on one, refused on two.
       const { fetchFn, calls } = queuedFetch(successPlan())
       await generateTool(fetchFn).execute(
         { prompt: 'x', model: 'MiniMax-H3-Max', resolution: '480P', durationSeconds: 5 },
@@ -2097,23 +1968,17 @@ describe('minimax_generate_video', () => {
         expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({ resolution: args.resolution })
       }
 
-      // 1080P stays refused on H3, and its message still names 768P/2K - the
-      // sentence this build has pinned since the first measurement.
+      // 1080P stays refused on H3; its message names the legal 768P/2K.
       const h3 = errorOf(() => assertVideoResolution('1080P', 'MiniMax-H3'))
       expect(h3.code).toBe('MINIMAX_VIDEO_RESOLUTION_INVALID')
       expect(offeredResolutions(h3.message, 'MiniMax-H3')).toBe('"768P", "2K"')
     })
 
     it('checks duration BEFORE resolution, the order the service uses', async () => {
-      // MEASURED ORDER: model -> duration -> resolution -> prompt -> ratio, each
-      // check executed and short-circuiting (docs/minimax-video-model-rules.md
-      // section 3.3). When one call breaks BOTH rules, the service answers about
-      // the duration and never reaches the resolution - so a client that reports
-      // the resolution first is showing the user an error the service would not
-      // have produced.
-      //
-      // Hailuo with duration 7 (only 6 and 10 are legal) and resolution 2K (only
-      // 768P and 1080P are legal): both wrong, and DURATION must win.
+      // MEASURED ORDER: model -> duration -> resolution -> prompt -> ratio, each check executed and short-circuiting
+      // (docs/minimax-video-model-rules.md section 3.3). When one call breaks BOTH rules, the service answers about the
+      // duration and never reaches the resolution - so a client that reports the resolution first is showing the user an
+      // error the service would not have produced.
       const both = await generateFailureOf(
         { prompt: 'x', model: 'MiniMax-Hailuo-2.3', durationSeconds: 7, resolution: '2K' },
         queuedFetch([]).fetchFn,
@@ -2123,8 +1988,8 @@ describe('minimax_generate_video', () => {
       expect(both.message).toContain('6 or 10 seconds')
       expect(both.message).not.toContain('resolution')
 
-      // H3-Max with duration 4 (below its floor of 5) and resolution 2K (not in
-      // its set): again the duration is the first rule broken upstream.
+      // H3-Max with duration 4 (below its floor of 5) and resolution 2K (not in its set): again the duration is the first
+      // rule broken upstream.
       const maxBoth = await generateFailureOf(
         { prompt: 'x', model: 'MiniMax-H3-Max', durationSeconds: 4, resolution: '2K' },
         queuedFetch([]).fetchFn,
@@ -2134,8 +1999,8 @@ describe('minimax_generate_video', () => {
       expect(maxBoth.message).toContain('5 to 15 seconds')
       expect(maxBoth.message).not.toContain('resolution')
 
-      // And the converse, so the test cannot pass by always blaming duration: a
-      // LEGAL duration with an illegal resolution reports the resolution.
+      // And the converse, so the test cannot pass by always blaming duration: a LEGAL duration with an illegal resolution
+      // reports the resolution.
       const resolutionOnly = await generateFailureOf(
         { prompt: 'x', model: 'MiniMax-H3-Max', durationSeconds: 5, resolution: '2K' },
         queuedFetch([]).fetchFn,
@@ -2149,25 +2014,23 @@ describe('minimax_generate_video', () => {
         parameters: { properties: { resolution: { enum: string[]; description: string } } }
       }
       const { enum: spellings, description } = tool.parameters.properties.resolution
-      // The enum can only be one list, and it is the union - which is exactly why
-      // the description has to carry the per-model pairs.
+      // The enum can only be one list, and it is the union - which is exactly why the description has to carry the
+      // per-model pairs.
       expect([...spellings].sort()).toEqual(['1080P', '2K', '480P', '768P'])
       expect(description).toContain('MiniMax-H3: 768P or 2K')
       expect(description).toContain('MiniMax-H3-Max: 480P or 768P')
       expect(description).toContain('MiniMax-Hailuo-2.3: 768P or 1080P')
       expect(description).toContain('UNION')
-      // The old wording presented H3-Max's resolutions as an inference; it must
-      // not come back, because it named 2K - the value that model always refuses.
+      // H3-Max's description must name the measured 480P/768P, never 2K.
       expect(description).not.toContain('inference')
     })
   })
 })
 
 describe('the extended submit surface', () => {
-  // These cover the wiring the two halves of the extended work meet in: the
-  // argument names the model types, the field names the service reads, the
-  // ratio the rules decide, and the one-submit guard that keeps a retry from
-  // paying twice.
+  // These cover the wiring the two halves of the extended work meet in: the argument names the model types, the field
+  // names the service reads, the ratio the rules decide, and the one-submit guard that keeps a retry from paying
+  // twice.
 
   it('sends the media under the SERVICE field names, not the argument names', async () => {
     const { fetchFn, calls } = queuedFetch(successPlan())
@@ -2243,9 +2106,8 @@ describe('the extended submit surface', () => {
   it('refuses a second identical submission in the same turn, without sending it', async () => {
     const { fetchFn, calls } = queuedFetch(successPlan())
     const tool = generateTool(fetchFn)
-    // The guard needs a session identity to mean anything: without one the key
-    // degrades to the body alone and two DIFFERENT generations would look
-    // alike. So the guard is exercised with a session that HAS an id.
+    // The guard needs a session identity to mean anything: without one the key degrades to the body alone and two
+    // DIFFERENT generations would look alike. So the guard is exercised with a session that HAS an id.
     const withSession = () => {
       const base = execution()
       return { ...base, agent: { ...base.agent, id: 'session-1' } }
@@ -2260,8 +2122,8 @@ describe('the extended submit surface', () => {
   })
 
   it('does NOT refuse a second generation that differs, in the same session', async () => {
-    // Two plans, so the second call has answers to consume: a DIFFERENT prompt
-    // is a different intention and must be sent, not refused as a duplicate.
+    // Two plans, so the second call has answers to consume: a DIFFERENT prompt is a different intention and must be
+    // sent, not refused as a duplicate.
     const { fetchFn, calls } = queuedFetch([...successPlan(), ...successPlan()])
     const tool = generateTool(fetchFn)
     const withSession = () => {

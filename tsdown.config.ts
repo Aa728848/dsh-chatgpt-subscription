@@ -14,7 +14,6 @@ const clientExternals = [
 
 const host: UserConfig = {
   name: packageId,
-  // 两个宿主入口：核心行与「进展更新」行（同包多组件，见 cordis.patch.yml）。
   entry: {
     index: 'src/index.ts',
     'progress-updates': 'src/entries/progress-updates.ts',
@@ -41,16 +40,13 @@ const host: UserConfig = {
       '@deepseek-ai/dsh-llm',
       '@deepseek-ai/dsh-session',
       '@deepseek-ai/dsh-session-store',
-      // Code Mode delegates its program sub-calls to the kernel's executor/pipeline, so
-      // bundling a second copy would silently defeat "one root/executor per scope" —
-      // the bundled copy would apply its own policy pipeline beside the host's.
-      // They must stay imports resolved from the running installation.
+      // Code Mode delegates sub-calls to the kernel's executor, so bundling a second
+      // copy would apply another policy pipeline; these imports must resolve from the host.
       '@deepseek-ai/dsh-tool-executor-native',
       '@deepseek-ai/dsh-tool-registry-native',
       '@deepseek-ai/dsh-tools/pipeline',
-      // `ptc-runtime-node` checks `resolved instanceof PtcInspectableValue`, so
-      // Code Mode must dynamically resolve the host's own runtime module rather
-      // than bundling a second copy whose class identity would never match.
+      // ptc-runtime-node checks instanceof, so Code Mode must resolve the host's
+      // module rather than bundle a second class identity.
       '@deepseek-ai/dsh-ptc-runtime',
     ],
   },

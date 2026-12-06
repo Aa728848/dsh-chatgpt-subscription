@@ -1,10 +1,6 @@
 /**
- * Server-side compaction for the claude-api line (spec: docs/claude-api-line-plan.md,
- * server compaction section). The request is built THROUGH buildClaudeApiRequest so system, tools,
- * cache markers and thinking are byte-identical to a main turn, then adjusted: the
- * trailing directive message is stripped, context_management / stop_sequences /
- * structured output / forced tool_choice are removed, compaction: { type: 'summarize',
- * instructions } is added, and max_tokens is at least 8192.
+ * Build server compaction through buildClaudeApiRequest so the shared prefix matches a
+ * main turn; remove client-only fields and add `compaction` with >=8192 output tokens.
  */
 
 import type { GenerateOptions } from '../../common/llm-compat.ts'
@@ -28,10 +24,8 @@ export function isClaudeApiCompactionRequest(options: GenerateOptions): boolean 
 const INSTRUCTION_FIRST_LINE = COMPACTION_INSTRUCTION.split('\n')[0] ?? ''
 
 /**
- * A copy of the options without the trailing directive user message, or null when the
- * last message is not that directive. The directive is recognized by the FIRST LINE of
- * either the shipped instruction or this repo's replacement (both exported by
- * src/host/compaction-prompt.ts); the harness may reword later sections without warning.
+ * Strip the trailing compaction directive, or null when the last message is not
+ * one. Recognition uses the first line only; the harness may reword later sections.
  */
 export function stripClaudeApiCompactionDirective(options: GenerateOptions): GenerateOptions | null {
   const messages = options.messages
@@ -44,8 +38,8 @@ export function stripClaudeApiCompactionDirective(options: GenerateOptions): Gen
 }
 
 /**
- * One compaction request. The shared mapper adds a wire-only user continuation when
- * the stripped history ends in assistant content, because upstream rejects prefill.
+ * One compaction request. The mapper adds a wire-only user continuation when the
+ * stripped history ends in assistant content, because upstream rejects prefill.
  */
 export function buildClaudeApiCompactionRequest(
   options: GenerateOptions,
@@ -65,10 +59,7 @@ export function buildClaudeApiCompactionRequest(
   return body
 }
 
-/**
- * Every error-text field of the three documented body shapes (official envelope, gateway
- * { error: { message } }, bare { code, message }); a non-JSON body is matched as raw text.
- */
+/** Error-text fields from the official, gateway and bare error shapes; raw text otherwise. */
 function compactionErrorTexts(bodyText: string): string[] {
   const parts: string[] = []
   try {
@@ -88,10 +79,9 @@ function compactionErrorTexts(bodyText: string): string[] {
 }
 
 /**
- * A 400 about the compaction BLOCK itself - its content/signature or its placement.
- * Such a block is stale or misplaced, not a missing capability: the caller forgets the
- * stored summary and retries once. Co-usage errors (compaction + context_management)
- * are request-shape problems and match neither predicate.
+ * A 400 about a stored block's content, signature or placement: forget it and retry
+ * once in text form. Co-usage with context_management is a request-shape bug, not
+ * a stale block, and matches neither predicate.
  */
 export function isClaudeApiCompactionBlockInvalid(status: number, bodyText: string): boolean {
   if (status !== 400) return false
@@ -101,11 +91,9 @@ export function isClaudeApiCompactionBlockInvalid(status: number, bodyText: stri
 }
 
 /**
- * Whether an upstream 400 is a real "server compaction not supported" signal: the
- * compaction parameter refused as an unknown/extra input, an unexpected/unsupported
- * anthropic-beta value naming compact-2026-09-04, or a message saying the model does
- * not support compaction. Block-validity errors and the context_management co-usage
- * error are explicitly NOT unsupported signals.
+ * A real "server compaction unsupported" 400: the parameter is rejected as
+ * unknown/extra, the 2026-09-04 beta is unsupported, or the model cannot compact.
+ * Block-validity and context_management errors are explicitly excluded.
  */
 export function isClaudeApiCompactionUnsupported(status: number, bodyText: string): boolean {
   if (status !== 400) return false
@@ -120,11 +108,7 @@ export function isClaudeApiCompactionUnsupported(status: number, bodyText: strin
   return false
 }
 
-/**
- * The trimmed text between <compacted-summary> and </compacted-summary> (the marker
- * the harness wraps a checkpoint in, see compaction-prompt.ts PRIOR_CHECKPOINT_OPEN_TAG),
- * or null when the text carries no such block.
- */
+/** Text between the harness checkpoint markers, or null when absent. */
 export function extractCheckpointSummary(text: string): string | null {
   const match = /<compacted-summary>([\s\S]*?)<\/compacted-summary>/.exec(text)
   if (match === null) return null

@@ -1,14 +1,7 @@
 /**
- * WS-7 extraction (zero requests): rebuild the model-visible message list that
- * turn 18 of the historical session actually sent, step by step.
- *
- * Turn 18 is the trajectory whose step 6 collapsed to a single blank
- * reasoning byte. This script reconstructs the request context for each of its
- * 16 model turns from the on-disk session log, so the replay can send the very
- * same context with the plugin's own buildChatRequest().
- *
- * Only model-visible content is taken. surfaceOp / interrupted / usage / stream
- * and every other metadata field is dropped: they were never message content.
+ * Rebuild the model-visible context from a session log for replay.
+ * A `surfaceOp` replace supersedes the earlier system message; concatenating both
+ * would double the prompt.
  */
 import fs from 'node:fs'
 import zlib from 'node:zlib'
@@ -66,7 +59,6 @@ export const REDACT = (s) => String(s)
 
 export const FILE = 'C:/Users/A/.dsh/sessions/--C-Users-A-Documents-ChatGPT-dsh-chatgpt-subscription--/session-cda91ba2-2d01-4ffa-8ffe-1c60af1f92b3/session.v4.jsonl.zstd'
 
-/** Text of one content-block list, mirroring mapper.ts textOf(). */
 function textOf(content) {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
@@ -79,11 +71,6 @@ function textOf(content) {
   return parts.join('')
 }
 
-/**
- * One model-visible message in the harness's own Message shape: exactly what
- * buildChatRequest() consumes. Reasoning is deliberately absent, matching
- * openAIAssistantContent() which never replays a thinking block.
- */
 function projectUserMessage(content) {
   const blocks = []
   for (const block of Array.isArray(content) ? content : []) {
@@ -91,9 +78,6 @@ function projectUserMessage(content) {
     if (block.type === 'text' && typeof block.text === 'string') {
       if (block.text !== '') blocks.push({ type: 'text', text: block.text })
     } else if (block.type === 'image') {
-      // The one image in this history has no resolvable attachment on a
-      // standalone replay; mapper would emit an [image: ...] placeholder for
-      // an unresolvable block anyway.
       blocks.push({ type: 'text', text: '[image: attached image]' })
     }
   }
@@ -109,7 +93,6 @@ function projectAssistantMessage(message) {
     else if (block.type === 'tool-call' && typeof block.name === 'string') {
       content.push({ type: 'tool-call', id: block.id, name: block.name, arguments: block.arguments })
     }
-    // reasoning: never replayed
   }
   if (content.length === 0) return null
   return { role: 'assistant', content, source: { kind: 'model' } }
@@ -124,40 +107,30 @@ function projectToolResultMessage(message) {
   }
 }
 
-/**
- * Walk the log in seq order and build the running model-visible message list,
- * snapshotting it immediately BEFORE each of turn 18's 16 model turns.
- */
 export function extractTurn18() {
   const s = readSession(FILE)
   const events = s.events.filter((e) => e.obj && typeof e.obj.seq === 'number').sort((a, b) => a.obj.seq - b.obj.seq)
 
-  // The historical request header: exact config + the exact tools array.
   let header = null
   for (const e of events) {
     if (e.obj.type === 'request/header') header = e.obj.data.header
   }
   if (!header) throw new Error('no request/header found')
 
-  // turn/start seq for turn 18, and its system message.
   const turn18Start = events.find((e) => e.obj.type === 'turn/start' && e.obj.data?.turn === 18)
   if (!turn18Start) throw new Error('no turn/start for turn 18')
   const turn18Seq = turn18Start.obj.seq
 
   let systemMessages = []
-  const messages = []          // running conversation, system excluded
+  const messages = []
   const steps = []
-  const seen = new Set()       // assistant seqs already captured
+  const seen = new Set()
 
   for (const e of events) {
     const o = e.obj
     const d = o.data || {}
     if (o.type === 'system/message') {
       const t = textOf(d.message?.content)
-      // Honor surfaceOp: turn 18's system/message carries
-      // {op:'replace', startSeq:8, endSeq:8}, so it SUPERSEDES turn 1's system
-      // message instead of joining it. Concatenating both would ship a system
-      // prompt twice the size the product actually sent.
       const sop = o.surfaceOp
       if (sop && typeof sop === 'object' && sop.op === 'replace') {
         const lo = typeof sop.startSeq === 'number' ? sop.startSeq : -Infinity
@@ -178,11 +151,7 @@ export function extractTurn18() {
     }
     if (o.type !== 'assistant/message') continue
 
-    // Every turn's assistant turn joins the context -- a tool message is only
-    // meaningful after the assistant message that requested it -- but only
-    // turn 18's turns get a snapshot.
     if (d.turn === 18 && o.seq >= turn18Seq) {
-    // Snapshot the context that was sent for this model turn.
     steps.push({
       step: d.step,
       seq: o.seq,

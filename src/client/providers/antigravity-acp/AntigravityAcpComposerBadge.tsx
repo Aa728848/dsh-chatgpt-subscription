@@ -10,14 +10,9 @@ import { PROVIDER_ROUTE_ID } from './route.ts'
 
 const API = new AntigravityAcpApi()
 
-/**
- * The status shape the shared badge understands.
- *
- * The shared badge keys on a top-level `authenticated` flag because that is what
- * every account-pool line answers. This line's status nests it under `auth`,
- * because its sign-in state is a different thing (the official process's, not a
- * pool row's) - so the flag is hoisted here rather than reshaping the wire
- * contract to fit a shared component.
+/** The status shape the shared badge understands. This line's status nests it under `auth`,
+ * because its sign-in state is a different thing (the official process's, not a pool row's) - so
+ * the flag is hoisted here rather than reshaping the wire contract to fit a shared component.
  */
 interface BadgeStatus extends AntigravityAcpStatusDto {
   authenticated: boolean
@@ -28,13 +23,9 @@ interface Props {
   loadModelDirectory(): void
 }
 
-/**
- * The composer badge for the Antigravity line.
- *
- * It shows what the official server actually reported - plan tier and the
- * latest token counts - and nothing else. There is deliberately no percentage:
- * ACP publishes no remaining quota, and a badge that invented one would be the
- * single most misleading pixel on the page.
+/** The composer badge for the Antigravity line. There is deliberately no percentage: ACP publishes
+ * no remaining quota, and a badge that invented one would be the single most misleading pixel on
+ * the page.
  */
 export function AntigravityAcpComposerBadge(props: Props): React.JSX.Element {
   const t = useLineDict(NS_ANTIGRAVITY_ACP, zh)

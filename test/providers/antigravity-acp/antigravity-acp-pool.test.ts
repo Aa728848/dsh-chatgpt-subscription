@@ -1,15 +1,9 @@
 /**
- * Process reuse and the per-process session cap.
- *
- * The idle pool used to be write-only: `release()` parked a process and started a
- * five-minute expiry timer, but no caller ever took one out, so every generation
- * paid a cold start and the pool only ever grew until it expired. These tests pin
- * the two properties that fix has to keep: a warm process is actually reused, and
- * one that has opened its session budget is disposed instead of handed back.
- *
- * `spawnClient` is the seam: it counts how many agent processes a sequence of
- * turns actually created, which is the only externally visible difference between
- * "reuse" and "spawn every time".
+ * Process reuse and the per-process session cap. expiry timer, but no caller ever took one out, so every generation paid a
+ * cold start and the pool only ever grew until it expired. These tests pin the two properties that fix has to keep: a warm
+ * process is actually reused, and one that has opened its session budget is disposed instead of handed back. `spawnClient`
+ * is the seam: it counts how many agent processes a sequence of turns actually created, which is the only externally
+ * visible difference between "reuse" and "spawn every time".
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -80,7 +74,7 @@ async function turn(adapter: AntigravityAcpAdapter, text: string): Promise<void>
     provider: 'antigravity-acp',
     model: 'gemini-4-carbon',
     messages: [{ role: 'user', content: [{ type: 'text', text }] }],
-  } as never)) { /* consume */ }
+  } as never)) { }
 }
 
 describe('process reuse', () => {

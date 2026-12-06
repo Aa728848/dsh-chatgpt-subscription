@@ -137,15 +137,11 @@ export function relayOneClaudeAdaptiveThinking(id: string): AdaptiveThinkingPoli
   return undefined
 }
 
-/**
- * RelayOne passes requests through to the vendor, so model facts follow the
- * vendor's public contract rather than a subscription line's lower plan cap.
- * Sources include the Claude/Gemini model tables, Alibaba's Qwen4-Max guide,
- * Step's Step-5 reasoning guide, and the sibling official-client registries in
- * kimi-code, minimax-code, glm-coding-plan and qianwen-token-plan.
- * SWE-2 has no published standalone API window/output limit; keep the local
- * conservative budget while exposing Cognition's documented effort ladder.
- */
+/** RelayOne passes requests through to the vendor, so model facts follow the vendor's public
+ * contract rather than a subscription line's lower plan cap. Sources include the Claude/Gemini
+ * model tables, Alibaba's Qwen4-Max guide, Step's Step-5 reasoning guide, and the sibling
+ * official-client registries in kimi-code, minimax-code, glm-coding-plan and
+ * qianwen-token-plan. */
 function modelFacts(id: string, protocol: RelayOneProtocol | null): Pick<RelayOneModelEntry, 'contextWindow' | 'maxOutputTokens' | 'supportsImages' | 'reasoningEfforts'> {
   const normalized = id.toLowerCase()
   const model = normalized.slice(normalized.lastIndexOf('/') + 1)

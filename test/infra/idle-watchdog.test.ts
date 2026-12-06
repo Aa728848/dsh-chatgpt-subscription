@@ -29,7 +29,6 @@ describe('idle-watchdog', () => {
   it('throws timeout LlmError when chunk delay exceeds idle timeout', async () => {
     async function* slowStream(signal: AbortSignal): AsyncIterable<string> {
       yield 'first'
-      // 模拟上游卡死挂起，等待很久
       await new Promise((resolve, reject) => {
         const timer = setTimeout(resolve, 500)
         signal.addEventListener('abort', () => {
@@ -91,8 +90,8 @@ describe('idle-watchdog', () => {
     expect((caught as LlmError).code).toBe('ABORTED')
   })
   it('rearms on transport pulses while the source yields nothing, then times out once they stop', async () => {
-    // 上游持续发数据，但解析器什么都不产出（状态帧、被截断的摘要都属于这一类）。
-    // 计时必须按「传输层收到数据」复位，否则一条活着的连接会被误判成静默。
+    // Keep-alives and discarded status frames count as transport activity; otherwise
+    // a live connection is misjudged as silent.
     const idleMs = 80
     const pulseWindowMs = 250
     let abortReason: unknown
@@ -112,13 +111,11 @@ describe('idle-watchdog', () => {
         activity.pulse()
       }, 25)
       try {
-        // 远超阈值：只靠 pulse 才撑得过去。
         await new Promise((resolve) => setTimeout(resolve, pulseWindowMs))
       } finally {
         clearInterval(pulse)
         pulseWindowEndedAt = Date.now()
       }
-      // 停止上报后彻底静默，看门狗必须按 timeoutCode 报错。
       await new Promise((resolve, reject) => {
         const timer = setTimeout(resolve, 2000)
         signal.addEventListener('abort', () => {
@@ -139,23 +136,21 @@ describe('idle-watchdog', () => {
       caught = err
     }
 
-    // 脉冲真的被送到了看门狗，并且第一阶段一次都没有误超时。
     expect(pulses).toBeGreaterThan(4)
     expect(abortedAt).toBeDefined()
-    // 关键断言：超时只发生在停止 pulse 之后。若 pulse 不复位计时，看门狗会在
-    // 第一个 idleMs 到点时就中止 signal，这条断言随之失败。
+    // Timeout must happen only after pulsing stops; if pulses did not reset the
+    // timer, the first idle window would abort the signal.
     expect(abortedAt!).toBeGreaterThanOrEqual(pulseWindowEndedAt!)
     expect(collected).toEqual([])
     expect(caught).toBeInstanceOf(LlmError)
     expect((caught as LlmError).code).toBe('TIMEOUT')
     expect((caught as LlmError).message).toContain(`stream idle timeout after ${idleMs}ms`)
-    // 传给看门狗的 timeoutCode 才是这次超时的身份，source 侧看到的正是它。
     expect(abortReason).toMatchObject({ code: 'TEST_TIMEOUT', timeoutMs: idleMs })
   })
 
   it('spends the first-value window on the wait before the first chunk, then the idle one', async () => {
-    // 首帧之前的静默是模型在思考：比共享空闲预算长、仍在首帧窗口内，必须活下来；
-    // 首帧之后再按共享预算判死，两段窗口互不替代。
+    // Silence before the first chunk is thinking time and uses the first-output
+    // window; after the first chunk the shared idle budget applies.
     const idleMs = 60
     const firstValueMs = 400
     async function* thinksThenAnswers(): AsyncIterable<string> {
@@ -182,7 +177,6 @@ describe('idle-watchdog', () => {
   it('keeps the idle budget for the gap after the first value even with a long first-value window', async () => {
     async function* stallsAfterFirst(signal: AbortSignal): AsyncIterable<string> {
       yield 'first'
-      // 首帧已经产出：这一段卡住就是真的卡住，不能拿首帧窗口去等它。
       await new Promise((resolve, reject) => {
         const timer = setTimeout(resolve, 2_000)
         signal.addEventListener('abort', () => {
@@ -234,7 +228,6 @@ describe('idle-watchdog', () => {
     let caught: unknown
     try {
       for await (const _chunk of wrapStreamWithWatchdog(neverAnswers, undefined, 60, 'TEST_TIMEOUT', 'test', 120)) {
-        // 一个值都不该到。
       }
     } catch (err) {
       caught = err
@@ -242,9 +235,7 @@ describe('idle-watchdog', () => {
 
     expect(caught).toBeInstanceOf(LlmError)
     expect((caught as LlmError).code).toBe('TIMEOUT')
-    // 两段窗口必须能从句子里分辨：这次是首帧窗口到点。
     expect((caught as LlmError).message).toContain('stream idle timeout after 120ms before the first chunk')
-    // 到点的那一段照样要把超时身份送到传输层。
     expect(abortReason).toMatchObject({ code: 'TEST_TIMEOUT', timeoutMs: 120 })
   })
 
@@ -275,7 +266,6 @@ describe('idle-watchdog', () => {
     const run = (async () => {
       try {
         for await (const _chunk of wrapStreamWithWatchdog(source, undefined, 1_000, 'TEST_TIMEOUT', 'test')) {
-          // The source rejects before producing a chunk.
         }
       } catch (error) {
         return error

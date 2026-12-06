@@ -1,17 +1,6 @@
 /**
- * Prune the team board archive.
- *
- * A board is kept after delivery so a run can be reviewed, which means the
- * archive needs a horizon rather than a delete-on-exit rule: this walks ONE
- * plugin-owned directory under the DSH home, removes boards older than the
- * retention window, and removes a run directory only when that board was its
- * only entry.
- *
- * Never recursive. A junction or symlink under the temp root would make a
- * recursive delete destroy a real tree somewhere else, so a link (or anything
- * that is not a plain directory) is skipped, and nothing but `board.jsonl` is
- * ever unlinked.
- * @module dsh-chatgpt-subscription/team-board-sweep
+ * Prune the team board archive. Boards stay after delivery for review, so the archive
+ * needs a retention horizon instead of delete-on-exit; only plugin-owned runs are swept.
  */
 
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
@@ -24,10 +13,8 @@ export const TEAM_BOARD_ROOT_NAME = 'team'
 /** The narrative file a run appends to, and the only name this sweep unlinks. */
 export const TEAM_BOARD_FILE = 'board.jsonl'
 
-/** How long a board stays reviewable before the next load prunes it. */
 export const TEAM_BOARD_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
-/** What one sweep changed. */
 export interface TeamBoardSweep {
   /** Board files unlinked. */
   readonly removedFiles: number
@@ -37,11 +24,7 @@ export interface TeamBoardSweep {
   readonly kept: number
 }
 
-/**
- * The directory the preset writes boards under, and the persona names.
- * @param base - DSH home, injectable for tests.
- * @returns the absolute root of the archive.
- */
+/** The archive root and persona names, with DSH home injectable for tests. */
 export function teamBoardRoot(base: string = dshHomeDir()): string {
   return join(base, TEAM_BOARD_ROOT_NAME)
 }
@@ -57,12 +40,8 @@ function isPlainDirectory(path: string): boolean {
 }
 
 /**
- * Remove boards past the retention window.
- *
- * Every failure is local to one entry and reported through `kept`; a read-only
- * temp root or a locked file must never fail plugin load.
- * @param options - root, clock, and the retention window.
- * @returns counts for the caller's log line.
+ * Remove boards past the retention window. Every failure stays local to one entry; a
+ * read-only root or locked file must never fail plugin load.
  */
 export function sweepTeamBoards(options: {
   root?: string
@@ -80,7 +59,7 @@ export function sweepTeamBoards(options: {
   try {
     entries = readdirSync(root)
   } catch {
-    // Absent root is the normal case: no run has ever written a board.
+    // Absent root is normal: no run has ever written a board.
     return { removedFiles: 0, removedDirs: 0, kept: 0 }
   }
 
@@ -98,7 +77,7 @@ export function sweepTeamBoards(options: {
       if (boardStat.isSymbolicLink()) { kept++; continue }
       unlinkSync(board)
       removedFiles++
-    } catch { /* no board there: fall through to the empty-directory check */ }
+    } catch { /* No board there: fall through to the empty-directory check. */ }
 
     let remaining: string[] = []
     try {

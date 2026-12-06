@@ -1,6 +1,3 @@
-/**
- * Provider-wire mapping for the MiniMax Code subscription.
- */
 
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -185,9 +182,6 @@ function imageBlockToAnthropic(
   return { type: 'image', source: { type: 'base64', media_type: resolved.mediaType, data: resolved.data } }
 }
 
-// ---------------------------------------------------------------------------
-// Message projection
-// ---------------------------------------------------------------------------
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -215,11 +209,8 @@ function toolResultText(blocks: unknown): string {
 }
 
 /**
- * Anthropic \`tool_result\` content for one tool result, or undefined when the
- * result carries no image.
- *
- * Returning undefined is what keeps a plain tool result a byte-identical string on
- * the wire: only a result that actually holds pixels takes the block-array form.
+ * Anthropic tool_result blocks, or undefined when the result contains no image;
+ * undefined keeps a plain result a byte-identical string on the wire.
  */
 function toolResultBlocks(blocks: unknown, images: ResolvedRequestImages): AnthropicBlock[] | undefined {
   if (!Array.isArray(blocks)) return undefined
@@ -262,43 +253,22 @@ function toolCallArguments(raw: unknown): string {
 }
 
 /**
- * Whether one message is a tool result.
- *
- * The provenance tag is what distinguishes it: a hand-built one-shot request may
- * carry messages without any source, and only a real tool-result message has one.
+ * Whether one message is a tool result; only a real tool-result message carries its provenance tag.
  */
 function isToolResultMessage(message: Message): boolean {
   return message.source?.kind === 'tool'
 }
 
 /**
- * The rule a tool-enabled session must follow before it calls a tool.
- *
- * The official agent states it in the system prompt of every session that has
- * tools: a non-trivial tool step starts with a user-visible assistant text
- * block. Thinking does not count - a model that reasons and then calls the tool
- * without saying anything has produced a step the user cannot see, and the
- * official agent asks for that preamble explicitly.
- *
- * It is appended to the assembled system text rather than replacing it: the
- * caller's own prompt keeps its place at the head (which is the cached prefix),
- * and this rule lands after it.
+ * Tool-enabled sessions must begin a non-trivial tool step with visible assistant text;
+ * thinking does not count. Appended after the caller system text to preserve the cached prefix.
  */
 export const TOOL_CALL_PREAMBLE_REMINDER =
   'For any non-trivial tool-call step, you MUST first send a non-empty, user-visible assistant text block. Thinking or reasoning content does not count as the preamble.'
 
 /**
- * Concatenated system-prompt text.
- *
- * The system prompt is the head of the prefix the service caches, so this is a
- * pure, order-stable fold of its inputs: options.system always leads and message
- * text follows in history order. Nothing per-turn is added here, because one
- * changed byte at the head invalidates the whole cached prefix.
- *
- * The ONE addition is {@link TOOL_CALL_PREAMBLE_REMINDER}, and it is added only
- * to a session that has both tools and a system prompt - a request with no tools
- * has no tool-call step to remind the model about, and a request with no system
- * text at all keeps `system === undefined` rather than gaining one.
+ * Order-stable system prompt fold: caller system text first, message text in history order.
+ * Only TOOL_CALL_PREAMBLE_REMINDER is appended, and only when tools and a system prompt both exist.
  */
 function leadingSystemText(options: GenerateOptions): string | undefined {
   const parts: string[] = []
@@ -333,11 +303,7 @@ function nonSystemMessages(options: GenerateOptions): Message[] {
 }
 
 /**
- * The `mm_file://` reference a Files API upload produced for one block.
- *
- * The upload runs before the request is built and records what it minted on the
- * block itself, so the builder reads it back rather than threading a side table
- * through the content walk. Absent means the media stays inline.
+ * The `mm_file://` reference recorded on a block by an upload; absent means the media stays inline.
  */
 function uploadedRefOf(block: Record<string, unknown>): string | undefined {
   return asString(block['uploadedRef'])
@@ -358,12 +324,8 @@ function anthropicUserContent(
       if (text !== '') blocks.push({ type: 'text', text })
       continue
     }
-    // A Files API upload replaces the bytes with a reference, which is the only
-    // way a large image or clip fits in a 64 MB request body. Checked BEFORE the
-    // inline paths, because an uploaded reference is the finished form of the
-    // media and must not be re-encoded.
-    // Measured shape: { type, source: { type: 'url', url: 'mm_file://<id>' } } -
-    // a bare id is rejected as not-http(s).
+    // An uploaded reference is the finished media form, so check it before re-encoding.
+    // Measured shape: `{ type, source: { type: "url", url: "mm_file://<id>" } }`; a bare id is rejected.
     const uploadedRef = uploadedRefOf(block)
     if (uploadedRef !== undefined && (block.type === 'image' || block.type === 'video')) {
       blocks.push({ type: block.type, source: { type: 'url', url: uploadedRef } })
@@ -386,12 +348,8 @@ function anthropicUserContent(
       continue
     }
     if (block.type === 'video') {
-      // Shape and framing both measured against this endpoint, not assumed:
-      // a { type: 'video', source: { type: 'base64', ... } } block is accepted and
-      // decoded (the service then runs ffprobe over the result), while a
-      // data-URL string fails at the ':' because it is decoded as bare base64.
-      // That is the opposite framing from Kimi's video_url, so the two lines
-      // cannot share the encoder even though they share the vocabulary.
+      // Measured: `{ type: "video", source: { type: "base64" } }` is accepted and decoded;
+      // a data URL fails at the colon, unlike the Kimi video_url framing.
       const outcome = videoBlockToInline(block, videos ?? new Map(), videoAccepted, videoOmissionText)
       if ('inline' in outcome) {
         blocks.push({
@@ -413,13 +371,8 @@ function anthropicUserContent(
 }
 
 /**
- * Native blocks to replay for one assistant turn, as the service issued them.
- *
- * Read from the message's stored replay state rather than rebuilt from the
- * visible reasoning text: a rebuilt block is not the block the model signed, and
- * the difference is exactly what the provider validates. Falls back to nothing
- * when a turn carries no stored state, which is the current behaviour for
- * history this route did not produce.
+ * Replay the assistant turn native blocks exactly as issued; a rebuilt block loses the signature.
+ * No stored state means nothing to replay.
  */
 /** Fingerprint the entire array of emitted visible blocks in an assistant message. */
 function computeVisibleContentHash(blocks: unknown): string {
@@ -435,11 +388,8 @@ function computeVisibleContentHash(blocks: unknown): string {
 }
 
 /**
- * Verbatim wire block to replay for one reasoning block.
- *
- * Verifies route, model, and auth owner provenance. Fails safely on legacy unscoped state
- * or any mismatch, dropping the replay block rather than submitting invalid state.
- * Preserves raw native text and signature binding.
+ * Return the verbatim signed thinking block only when route, model and auth-owner provenance match.
+ * Legacy unscoped or mismatched state is dropped.
  */
 function replayedThinkingBlock(
   message: Message,
@@ -476,17 +426,8 @@ function replayedThinkingBlock(
   if (expectedScope === undefined) return undefined
   if (expectedScope.route && stateRoute !== expectedScope.route) return undefined
   if (expectedScope.model && stateModel !== expectedScope.model) return undefined
-  // The auth owner is deliberately NOT compared.
-  //
-  // The owner hash changes whenever the account pool rotates to another account
-  // or the adapter renews a token - neither of which changes what the model
-  // signed. Rejecting on a difference threw away the model's OWN reasoning
-  // because a pool rotation happened between two turns, and the model then had
-  // to redo the work it had already done (and paid for) in the visible answer.
-  //
-  // What still has to hold is the scope itself: a stored state with no auth
-  // owner is legacy unscoped state and is rejected above, so a block from
-  // before this line tracked provenance still does not replay.
+  // The token itself may rotate without changing what the model signed; auth-owner mismatch alone is not rejected.
+  // An empty owner still marks legacy unscoped state and does not replay.
   if (!expectedScope.authOwner || expectedScope.authOwner.trim() === '') return undefined
 
   // Retrieve native block by block-index mapping, response.blocks, or response.nativeBlocks
@@ -542,11 +483,8 @@ function replayedThinkingBlock(
 }
 
 /**
- * 推理风格示范的未签名 `thinking` 块。
- *
- * 示范不是模型自己的输出，没有签名可回放；端点实测接受历史里的未签名 `thinking`
- * 块。只认本线路、本次请求模型的示范信封，且信封里的块位必须与内容对齐；其余一律
- * 交回降级路径（示范正文留在回合里）。
+ * 未签名 `thinking` 示范：只接受本线路、本请求模型且块位与内容对齐的信封，
+ * 其余交给降级路径，示范正文仍保留在回合里。
  */
 function seedThinkingBlock(
   message: Message,
@@ -605,19 +543,8 @@ function anthropicAssistantContent(
         blocks.push(replay)
         continue
       }
-      // The block could not be replayed as a signed thinking block: the
-      // signature is missing, the content hash does not match the stored one, or
-      // the history was compacted under the model.
-      //
-      // Dropping it SILENTLY deletes the model's reasoning from the
-      // conversation - and with it the only record of what the model had
-      // already worked out, so the next turn starts from a conversation that
-      // never mentioned it. The official agent degrades such a block to plain
-      // text instead (its `anthropic.ts` and `transform-messages.ts`), which
-      // keeps the reasoning in the turn.
-      //
-      // A redacted block has no visible text to keep, and a redaction marker is
-      // not the model's own words either, so both are still dropped.
+      // If a signed thinking block cannot replay, keep its visible text as plain reasoning instead of silently losing it.
+      // Redacted blocks have no text and are still dropped.
       const fallbackText = sanitizeText(typeof block.text === 'string' ? block.text : '')
       const trimmed = fallbackText.trim()
       if (trimmed !== '' && trimmed !== '[Reasoning redacted]') {
@@ -631,12 +558,7 @@ function anthropicAssistantContent(
 }
 
 /**
- * Merge neighbouring same-role turns.
- *
- * DSH history can hold two user messages in a row (an injected context notice
- * followed by the real turn) and a tool result is itself a user-role message; the
- * Messages wire wants one user turn, so consecutive turns of one role are folded
- * together in order.
+ * Fold consecutive same-role turns because the Messages wire expects alternating user and assistant turns.
  */
 function mergeAnthropicMessages(
   entries: Array<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }>,
@@ -678,22 +600,8 @@ export function thinkingFieldFor(
 }
 
 /**
- * The depth level one request carries, as `output_config`.
- *
- * The level belongs at the TOP level - `output_config.effort` - and accepts
- * low, medium, high, xhigh and max. There is no `default` member: the page
- * says omitting the field means max, so the old local `default` spelling never
- * reached the wire. This line no longer leans on that either: every model that
- * has levels states its default as NULL, so a request that asks for nothing
- * resolves to no `output_config` at all - which is what the official agent
- * sends when the conversation picked no level.
- *
- * The level is the DEPTH, not the channel: measured, low and max differ by
- * about 3x thinking and 4x latency, and it composes with the `thinking` object.
- *
- * @returns the value for `output_config`, or undefined when the request should
- *   carry no thinking control at all - which is the case for an unset, empty or
- *   unknown level.
+ * Build `output_config` from the effort level; null or unknown means no thinking control at all.
+ * Level is depth, not channel, and composes with the thinking switch.
  */
 export function outputConfigFor(
   modelId: string,
@@ -704,46 +612,20 @@ export function outputConfigFor(
   // always-on: nothing selectable, nothing to disable, and the model thinks by
   // default, so the honest request is the one that says nothing.
   if (model.thinking === 'always-on') return undefined
-  // A request that turns thinking off carries no level: the off state is the
-  // `thinking` object's job, and a level next to it would contradict it. For a
-  // forced-on model this leaves the request saying nothing at all, which is the
-  // measured behaviour: M3.1 keeps thinking whatever `none` says.
+  // Thinking off carries no effort level, which would contradict the thinking object.
   if (isThinkingDisabledEffort(requestedEffort)) return undefined
   const effort = effortForModel(modelId, requestedEffort)
   return effort === null ? undefined : { effort }
 }
 
 /**
- * Smallest output cap this line will send for a model whose thinking cannot be
- * turned off.
- *
- * Such a model spends its cap on reasoning before it emits any text, so a caller
- * that wants only a few words can be capped below the reasoning floor and get an
- * empty answer. Measured on the M3.1 forced-thinking path with a session-title
- * prompt: \`max_tokens: 64\` returns \`stop_reason: "max_tokens"\` with one thinking
- * block and no text; \`max_tokens: 512\` returns \`stop_reason: "end_turn"\` with the
- * title after ~53 output tokens.
- *
- * The floor only ever RAISES a cap smaller than this line's forced thinking needs,
- * so a caller that states a larger cap keeps it - the catalog's "preserving
- * explicit caller maxTokens" contract stays intact. It never raises past what
- * the catalog says the model can emit either: a floor the wire would reject is
- * not a floor.
+ * Forced-thinking models need at least 512 output tokens or a short request returns empty text.
+ * The floor only raises smaller caller caps and never exceeds the model ceiling.
  */
 export const MINIMAX_FORCED_THINKING_FLOOR_TOKENS = 512
 
 /**
- * Raise a cap that is too small for this line's forced thinking.
- *
- * Left alone: a model that can disable thinking (its caller may have asked for
- * thinking off on purpose, and raising the cap would not enable it but a caller
- * reading the number back would be misled), and an absent cap (the caller stated
- * none, so \`maxOutputTokensFor\` owns the ceiling).
- *
- * @param modelId - the routed model id.
- * @param requested - the caller's cap, undefined when it stated none.
- * @returns the cap to request, raised only when that is the difference between an
- * empty truncated answer and a usable one.
+ * Raise a forced-thinking cap to the usable floor; leave toggleable models and absent caps alone.
  */
 export function floorForcedThinkingTokens(modelId: string, requested: number | undefined): number | undefined {
   if (requested === undefined) return undefined
@@ -751,10 +633,7 @@ export function floorForcedThinkingTokens(modelId: string, requested: number | u
   const thinking = model?.thinking
   if (thinking !== 'always-on' && thinking !== 'forced-effort') return requested
   const raised = Math.max(requested, MINIMAX_FORCED_THINKING_FLOOR_TOKENS)
-  // Never past the declared ceiling. Every shipped entry declares far more than
-  // the floor, so this binds only for a future forced-thinking model whose
-  // ceiling sits under it - and it never lowers a cap the caller stated above
-  // its own ceiling, because that is the caller's number and not this one's.
+  // Never raise past the model declared output ceiling.
   return Math.min(raised, Math.max(requested, model?.maxTokens ?? requested))
 }
 
@@ -780,37 +659,18 @@ export function clampOutputToContext(
 }
 
 /**
- * Breakpoint budget the wire enforces.
- *
- * MiniMax's explicit-caching page caps a request at four `cache_control`
- * markers, the same number Anthropic allows (claude/mapper.ts). This module
- * marks at most three (see the module doc), so the budget is never the binding
- * constraint - the constant exists so a test can assert that against the REAL
- * number rather than a magic three.
+ * Wire cache-marker budget; this module marks at most three, so four is a test-visible real limit.
  */
 export const MAX_CACHE_BREAKPOINTS = 4
 
 /**
- * Block types the wire accepts a cache_control marker on.
- *
- * A marker on any other block is a request the server rejects, so the last
- * block of the last user message is marked only when its type is one of these
- * (the same set the Claude line guards on, since the wire vocabulary is the
- * same).
+ * Block types that legally accept a cache_control marker.
  */
 const CACHE_MARKABLE_BLOCK_TYPES: ReadonlySet<string> = new Set(['text', 'image', 'tool_result'])
 
 /**
- * The last block worth a cache breakpoint on the message list, if any.
- *
- * Marks the last block of the last USER message and nothing else, with two
- * load-bearing guards: the last message must be a user turn (a history ending
- * on an assistant turn - a prefill-shaped request - gets no message breakpoint
- * rather than a marker somewhere it was not asked for), and the block must be
- * one the wire accepts a marker on. An unmarkable block yields NO breakpoint
- * rather than one moved onto an earlier turn: an unmarked request is merely
- * uncached, while a marker on a block type the wire rejects fails the whole
- * turn.
+ * Mark the last markable block of the last user message only. An assistant-final or unmarkable block
+ * gets no marker: an uncached turn is better than a rejected one.
  */
 function lastCacheableUserBlock(messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: AnthropicBlock[] }>): AnthropicBlock | undefined {
   const lastMessage = messages[messages.length - 1]
@@ -821,14 +681,7 @@ function lastCacheableUserBlock(messages: ReadonlyArray<{ role: 'user' | 'assist
 }
 
 /**
- * Put the cache breakpoints on one built body, and report how many landed.
- *
- * Runs against the FINAL shape - the merged message list and the full tool
- * array - so the marker cannot land on a block the merge then moves.
- *
- * @param body - the built body, mutated in place: it was created by this module
- *   and has not been handed to a caller yet.
- * @returns the number of breakpoints written.
+ * Apply cache breakpoints to the final body and return how many were written.
  */
 function markMinimaxCacheBreakpoints(body: Record<string, unknown>): number {
   let marked = 0
@@ -864,12 +717,7 @@ function markMinimaxCacheBreakpoints(body: Record<string, unknown>): number {
 }
 
 /**
- * How many cache_control markers one built body carries.
- *
- * Walks the finished body rather than counting calls to the marker: the number
- * the wire enforces is the number of markers IN THE BYTES, so a test that
- * counts its own marking calls could pass while the body carried a fourth
- * breakpoint from somewhere else. Used by the tests only.
+ * Count markers in the finished body; tests use this rather than counting marker calls.
  */
 export function countMinimaxCacheBreakpoints(body: unknown): number {
   let count = 0
@@ -892,23 +740,13 @@ export function countMinimaxCacheBreakpoints(body: unknown): number {
 /** Options for one built request that are not part of the conversation itself. */
 export interface MinimaxRequestOptions {
   /**
-   * Emit prompt-cache breakpoints. Default TRUE: caching is what a caller that
-   * states nothing gets (see the module doc). Pass false only to opt out.
-   *
-   * When on, breakpoints go on the last system block, the last block of the
-   * last user message, and the last tool - at most
-   * {@link MAX_CACHE_BREAKPOINTS} in total, and `system` goes out as a block
-   * array because a plain string cannot carry a marker.
+   * Prompt-cache breakpoints default on; at most three mark the system, last user block and last tool.
    */
   cacheControl?: boolean
   /** Videos read for this request; absent means none were resolved. */
   videos?: ResolvedRequestVideos
   /**
-   * Whether the selected model declares video input.
-   *
-   * Only M3 and M3.1 do. When false a clip degrades to a text placeholder
-   * rather than being dropped, so the model asks for a description instead of
-   * answering as though the message were empty.
+   * Whether the selected model declares video input; otherwise a clip degrades to a text placeholder.
    */
   videoAccepted?: boolean
   /** Nonsecret hash of the adapter-selected auth owner, required to scope replay. */
@@ -953,16 +791,7 @@ export function buildMinimaxRequest(
   const outputConfig = outputConfigFor(options.model, requestedEffort)
   const thinking = thinkingFieldFor(options.model, requestedEffort)
   const modelDef = catalogEntry(options.model)
-  // Thinking and an explicit temperature are mutually exclusive on this
-  // protocol. "Engaged" means the request actually asks for thinking: a
-  // `disabled` object is the other side of the switch, and a request that
-  // turns thinking off may still carry a temperature.
-  //
-  // A model whose thinking is always on or forced on is engaged even when the
-  // request names no level at all - which is now the normal case, because an
-  // unset effort sends no `output_config`. Reading the mode off the catalog
-  // is what keeps the temperature out of those bodies: the model thinks
-  // whatever the request says, so a temperature next to it is a contradiction.
+  // Thinking and temperature are mutually exclusive; always-on and forced models count as thinking even with no level.
   const thinkingEngaged = outputConfig !== undefined
     || thinking?.type === 'adaptive'
     || modelDef?.thinking === 'always-on'
@@ -972,15 +801,7 @@ export function buildMinimaxRequest(
   const body: Record<string, unknown> = {
     model: options.model,
     max_tokens: maxTokens,
-    // REQUIRED. The adapter reads every response body as an SSE stream, and the
-    // service only answers with one when the request asks for it. Without this
-    // field the endpoint replies 200 `application/json` with a single complete
-    // message, which carries no `data:` line, no `message_stop` and no
-    // `stop_reason` — so `assertStreamComplete` reports a perfectly good answer
-    // as a truncated stream ("stream ended before its terminal event") and every
-    // turn on this line fails. The sibling lines that consume SSE request it in
-    // their own builders for the same reason (kimi-code/mapper.ts,
-    // claude/mapper.ts).
+    // Required: the adapter reads SSE, and without this the endpoint returns one JSON message that looks truncated.
     stream: true,
     messages: cleanOrphanedToolCalls(mergeAnthropicMessages(entries), mergeAnthropicMessages),
     // A cache breakpoint cannot sit on a plain string, so the system prompt
@@ -1015,18 +836,8 @@ export function buildMinimaxRequest(
 }
 
 /**
- * Reject a request past this route's byte ceiling, before spending the connection.
- *
- * The ceiling is this route's own (`maxMessageBodyBytes`), NOT Kimi Code's 2 MB
- * figure: that number belongs to Kimi's gateway, was imported here on the
- * "same family of endpoints" assumption, and refused locally conversations
- * MiniMax would have served. See `types.ts` for the full derivation. The
- * consequence that matters: this guard must never be the reason an ordinary
- * turn fails, so it sits far above any real conversation and fires only on a
- * runaway one.
- *
- * @returns the serialized body, so the caller about to send it does not serialize
- * a multi-megabyte string a second time.
+ * Enforce this route own body ceiling, not Kimi 2 MB. It must only catch runaway conversations.
+ * Returns the serialized body so the caller does not stringify it twice.
  */
 export function assertRequestBodyFits(
   body: Record<string, unknown>,
@@ -1043,9 +854,6 @@ export function assertRequestBodyFits(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Streaming
-// ---------------------------------------------------------------------------
 
 /** One tool call accumulating across content-block deltas. */
 interface PendingToolCall {
@@ -1079,22 +887,11 @@ export interface MinimaxStreamState {
   hasToolCall: boolean
   finishReason: string | null
   /**
-   * The wire `error` object of an in-band `error` event, recorded just before
-   * the mapper throws on it. The mapper cannot tell whether anything has reached
-   * the caller yet; the adapter can, and reclassifies a transient one from this
-   * while nothing has.
+   * Raw in-band error object, recorded for the adapter to reclassify before output starts.
    */
   streamError?: Record<string, unknown>
   /**
-   * The model id the service says it ANSWERED with, from
-   * `message_start.message.model`.
-   *
-   * Optional and one-way: a stream whose header omits the field simply leaves it
-   * undefined, and nothing here decides anything from it — the adapter compares it
-   * with the id the request carried. It is recorded rather than judged because the
-   * mapper cannot know what was asked for; see the adapter's check for why the
-   * comparison is the whole point of this route (this endpoint does not refuse an
-   * id it cannot route, it substitutes one).
+   * Model id reported in `message_start.message.model`; recorded only, because the adapter owns the comparison.
    */
   answeredModel?: string
   done: boolean
@@ -1179,17 +976,8 @@ function openTextBlock(state: MinimaxStreamState, type: 'text' | 'reasoning'): S
 }
 
 /**
- * The argument string one finished tool call carries.
- *
- * The model writes tool arguments in shapes the schema does not accept: numbers
- * as strings, an `edits` array as a JSON string, an array wrapped in
- * `{"item": [...]}`. DSH's tool guard then refuses the call over a shape the
- * model had no way to know was wrong, so the arguments are repaired here - at
- * the end of the stream, where the whole argument string is finally known.
- *
- * The repair is LOSSLESS, and it only runs when it changes something:
- * arguments that need no repair come out byte-for-byte as they arrived, and
- * arguments that do not parse as an object are left exactly as they were.
+ * Repair tool arguments the model emitted in schema-invalid but recoverable shapes;
+ * arguments that need no repair or do not parse are returned byte-for-byte.
  */
 function finalizeToolCallArguments(
   name: string,
@@ -1231,16 +1019,7 @@ function tokenUsage(state: MinimaxStreamState): TokenUsage {
 }
 
 /**
- * Which event ended the stream.
- *
- * `message_stop` is the terminal event the protocol promises. `stop-reason` means
- * the body simply ended after a `message_delta` carried one - the shape the
- * completeness check accepts on purpose ("treats a stop_reason without
- * message_stop as complete"). `stream-end` is a body that carried neither, which
- * `assertStreamComplete` rejects before this is ever reached.
- *
- * Not exported: the failure message below is its only reader, and a path with no
- * logger does not earn a public accessor for a single call site.
+ * Terminal event that ended the stream: `message_stop`, a stop reason without it, or an incomplete body.
  */
 function streamCompletion(state: MinimaxStreamState): 'message_stop' | 'stop-reason' | 'stream-end' {
   if (state.done) return 'message_stop'
@@ -1248,12 +1027,7 @@ function streamCompletion(state: MinimaxStreamState): 'message_stop' | 'stop-rea
 }
 
 /**
- * Whether the answer left the caller anything to act on: visible text or a tool
- * call. Reasoning alone does not count - a thought cannot drive a tool, and the
- * harness reads a tool-call-free stop as a finished turn.
- *
- * `hasContent` cannot answer this: that flag is set by `thinking_delta` too, so an
- * answer made of nothing but reasoning still reads as content.
+ * Whether the answer contains visible text or a tool call; reasoning alone is not actionable output.
  */
 function hasVisibleOutput(state: MinimaxStreamState): boolean {
   if (state.hasToolCall) return true
@@ -1261,12 +1035,7 @@ function hasVisibleOutput(state: MinimaxStreamState): boolean {
 }
 
 /**
- * The phrase this line stamps on the failure it reports for a turn that ended
- * without an answer or a tool call.
- *
- * Exported so a host-side hook can recognise that failure by construction,
- * instead of copying the sentence. Only the phrase is matched, never the whole
- * message: the rest of it carries diagnostics that may change.
+ * Stable phrase identifying a turn that ended with neither an answer nor a tool call.
  */
 export const NO_ANSWER_PHRASE = 'ended the turn without an answer or a tool call'
 
@@ -1274,11 +1043,7 @@ function finishReasonFor(state: MinimaxStreamState): FinishReason {
   const reason = state.finishReason ?? ''
   if (reason === 'length' || reason === 'max_tokens') return { kind: 'max-tokens' }
   if (state.hasToolCall || reason === 'tool_use' || reason === 'tool_calls') return { kind: 'tool-calls' }
-  // A stop with nothing behind it is not an answer the caller can use. This line's
-  // forced thinking can spend a whole response reasoning and then end the turn with
-  // `end_turn`, leaving no text and no tool call; the harness maps a tool-call-free
-  // stop to `completed` unconditionally, so without this the turn ends silently -
-  // no error, no retry, just a reply that stops.
+  // Forced thinking can consume the whole response and end with no visible output; report it instead of a silent completion.
   if (!hasVisibleOutput(state)) {
     return {
       kind: 'error',
@@ -1371,10 +1136,7 @@ export function processMinimaxStreamLine(line: string, state: MinimaxStreamState
     }
     const stop = message === undefined ? undefined : asString(message.stop_reason)
     if (stop !== undefined) state.finishReason = stop
-    // The only signal this endpoint gives that it did NOT route the requested id:
-    // measured, an unknown or retired model id is answered 200 by a substituted
-    // model, and `message.model` in this header is where the substitution shows.
-    // Read, not judged - an absent field stays undefined and fails nothing.
+    // Record the answered model id; an unknown requested id is silently substituted and this header is the only signal.
     const answered = message === undefined ? undefined : asString(message.model)
     if (answered !== undefined) state.answeredModel = answered
     return out
@@ -1529,13 +1291,7 @@ export function processMinimaxStreamLine(line: string, state: MinimaxStreamState
     const usage = isRecord(event.usage) ? event.usage : undefined
     if (usage !== undefined) {
       state.sawUsage = true
-      // Measured on this endpoint: message_start carries a zero-filled usage
-      // stub and the REAL counters arrive here, in the terminal delta - input
-      // as the UNCACHED portion only (input_tokens + cache_read_input_tokens
-      // is the full prompt, which is already DSH's disjoint accounting), with
-      // cache_read_input_tokens present only when a breakpoint actually hit.
-      // The fallbacks keep a delta that omits a counter from erasing the value
-      // message_start already gave, which is the Anthropic-public-API shape.
+      // Real usage arrives in the terminal delta; fallbacks prevent a sparse delta from erasing message_start counters.
       state.inputTokens = numberOr(usage.input_tokens, state.inputTokens)
       state.cacheReadTokens = numberOr(usage.cache_read_input_tokens, state.cacheReadTokens)
       state.cacheWriteTokens = numberOr(usage.cache_creation_input_tokens, state.cacheWriteTokens)

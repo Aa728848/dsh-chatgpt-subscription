@@ -79,14 +79,10 @@ function harness(options: { mirror?: KimiCodeCredentials | null } = {}) {
 }
 
 /**
- * What the pool document itself says about cooldown, read off the stored data
- * rather than off `listAccounts()`.
- *
- * The point of the overload tests is that nothing was WRITTEN, so the assertion
- * has to look at the persisted document. `listAccounts()` projects accounts for
- * the settings card and could in principle answer from a projection; this reads
- * the stored rows directly, so a cooldown that was written and then hidden would
- * still fail the test.
+ * What the pool document itself says about cooldown, read off the stored data rather than off
+ * `listAccounts()`. `listAccounts()` projects accounts for the settings card and could in principle
+ * answer from a projection; this reads the stored rows directly, so a cooldown that was written and
+ * then hidden would still fail the test.
  */
 function poolBackendDocument(data: { accounts: Array<{ cooldownUntil?: number; cooldownReason?: string }> }): {
   cooldownUntil: number[]
@@ -117,7 +113,7 @@ function modelSettingsStore() {
 }
 
 async function collect(stream: AsyncIterable<unknown>): Promise<void> {
-  for await (const _chunk of stream) { /* drain */ }
+  for await (const _chunk of stream) { }
 }
 
 afterEach(() => {
@@ -255,9 +251,8 @@ describe('KimiCodeAccountPool', () => {
   })
 
   it('renews an account credential on demand and mirrors it into the single store', async () => {
-    // The settings card asks for a credential by account id, outside any model
-    // request. It used to be handed the stored value, so an access token that
-    // expired between requests made the card report a 401.
+    // The settings card asks for a credential by account id, outside any model request; an
+    // expired access token must be renewed before the card reads it.
     const { pool, mirror, mirrorBackend } = harness()
     await mirrorBackend.save(credential(1))
     const account = await pool.addAccount(credential(1, { expiresAt: Date.now() + 1_000 }))
@@ -380,9 +375,8 @@ describe('Kimi Code pool routes', () => {
   })
 
   it('refreshes the pooled credential before the card asks the service for usage', async () => {
-    // The credential below is still "valid" locally, so only the refresh proves
-    // the card is not presenting the stored access token as-is. That is the bug
-    // that made a 15-minute-old token look like a rejected account.
+    // The credential is still "valid" locally, so only the refresh proves the card is not
+    // presenting the stored access token as-is; this is why a 15-minute-old token looked rejected.
     const { pool, mirror, mirrorBackend } = harness()
     await mirrorBackend.save(credential(1, { expiresAt: Date.now() + 1_000 }))
     await pool.addAccount(credential(1, { expiresAt: Date.now() + 1_000 }))
@@ -640,11 +634,9 @@ describe('KimiCodeAdapter account rotation', () => {
   })
 
   it('keeps an account in rotation after an overloaded 429 and really re-sends the request', async () => {
-    // The regression this locks: a 429 whose body names the ENGINE, not the
-    // account. Read as back-pressure it cooled the only account for 15 minutes,
-    // and every harness retry was then refused by isEligible before a single
-    // byte went out — three backoffs (3.2s, 6.1s, pure local time) against a
-    // signed-in account with a healthy quota.
+
+    // A lane-wide 403 filed as account auth failure cooled the only account and blocked every
+    // harness retry before a byte went out.
     const { pool, mirror, mirrorBackend } = harness()
     await mirrorBackend.save(credential(1))
     await pool.addAccount(credential(2))
@@ -693,8 +685,7 @@ describe('KimiCodeAdapter account rotation', () => {
     expect(authorizations).toEqual(['Bearer at-1'])
     expect(poolBackendDocument(await pool.read())).toEqual({ cooldownUntil: [], cooldownReasons: [] })
 
-    // And the turn after it is served, on the same account, with a request that
-    // actually left the process — the step that used to be blocked locally.
+    // The next turn is served on the same account, with a request that actually leaves the process.
     overloaded = false
     const assembled = new BlockAssembler()
     for await (const chunk of adapter.stream(turn)) assembled.push(chunk)
@@ -885,11 +876,9 @@ function fakeRequest(input: { url: string; method?: string; headers?: Record<str
 }
 
 /**
- * The card's title is the row's alias, and sign-in can only mint that alias
- * from what the token carries. A phone-signed-in account carries no address at
- * all, which is exactly the row that read `账号 N` forever: the nickname lives
- * on `/me`, only the quota read asks, and nothing used to carry the answer back
- * to the row. These pin the seam that does.
+ * The card's title is the row's alias, and sign-in can only mint that alias from what the token
+ * carries. A phone-signed-in account carries no address at all, which is exactly the row that read `账号
+ * N` forever: the nickname lives to the row. These pin the seam that does.
  */
 describe('KimiCodeAccountPool learning the profile', () => {
 

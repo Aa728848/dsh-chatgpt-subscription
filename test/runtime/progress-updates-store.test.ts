@@ -9,7 +9,6 @@ import {
 } from '../../src/host/runtime/progress-updates/store.ts'
 import type { ProgressUpdate } from '../../src/host/runtime/progress-updates/store.ts'
 
-/** 造一条进展，只需要 id 唯一就够测环形缓冲。 */
 function update(index: number): ProgressUpdate {
   return { id: `u${index}`, message: `message ${index}`, at: 1_000 + index }
 }
@@ -31,7 +30,6 @@ describe('capUpdates', () => {
     const input = Array.from({ length: MAX_UPDATES + 12 }, (_, index) => update(index))
     const capped = capUpdates(input)
     expect(capped).toHaveLength(MAX_UPDATES)
-    // 保留的是尾部：第一条是被丢到只剩最后 MAX_UPDATES 条之后的那一条。
     expect(capped[0]?.id).toBe(`u${12}`)
     expect(capped[capped.length - 1]?.id).toBe(`u${MAX_UPDATES + 11}`)
   })

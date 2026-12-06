@@ -1,23 +1,7 @@
-/**
- * 「子智能体」设置卡片的文案与命名空间。
- *
- * ## 为什么这里另起一个命名空间
- *
- * 宿主自带的子智能体设置页有自己的 `settings.subagent` 命名空间，而本卡是
- * **替换**它（同 id、更低 priority 遮蔽），不是与它并存。文案表因此归本插件所有：
- * 键名沿用本插件其余线路的扁平驼峰（`hubTitle`、`settingsEnabledName` 那一套），
- * 不引入宿主的点号风格。
- *
- * ## 键集是契约
- *
- * `SubagentLocaleKey` 由中文表反推，英文表用 `Record<SubagentLocaleKey, string>`
- * 钉死——少一条键编译期就报，而不是等到界面上渲染出键名本身。
- */
+/** Copy for the subagent settings card; the card replaces the host page, so this plugin owns the namespace. `SubagentLocaleKey` is derived from the Chinese table and the English table is pinned to the same keys. */
 
-/** 本卡片在 locale 服务里的命名空间。 */
 export const NS_SUBAGENT = 'dsh-subagent-settings' as const
 
-/** 中文文案（键集的唯一定义处）。 */
 export const zh = {
   overridden: '已覆盖',
   reset: '恢复默认',
@@ -86,10 +70,8 @@ export const zh = {
   subagentForkHint: '开启后，主代理可以用 subagent_fork 分出继承当前对话的子代理：沿用主代理模型、复用前缀缓存，不需要把主模型加进上方列表；子代理不能再分叉。关闭后 subagent_fork 不可用。',
 } as const
 
-/** 本命名空间的字典键联合。 */
 export type SubagentLocaleKey = keyof typeof zh
 
-/** 英文对照，键集与中文完全一致。 */
 export const en: Record<SubagentLocaleKey, string> = {
   overridden: 'Overridden',
   reset: 'Reset to default',
@@ -158,7 +140,6 @@ export const en: Record<SubagentLocaleKey, string> = {
   subagentForkHint: 'When enabled, the main agent can use subagent_fork to start a Subagent that inherits this conversation: it keeps the main agent model and reuses the prefix cache without adding that model to the list above, and a Subagent cannot fork again. When disabled, subagent_fork is unavailable.',
 }
 
-/** 与其余线路同形的字典包（四个内置语言 id 都指向那两份）。 */
 export const dictionaries = {
   zh,
   'zh-CN': zh,

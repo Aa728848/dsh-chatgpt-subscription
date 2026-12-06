@@ -318,11 +318,9 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
     await startedA.promise
     await startedB.promise
 
-    // Release B first, verifying B commits to the pool while A is suspended
     releaseB.resolve()
     const resB = await promiseB
 
-    // Release A next, verifying A does not overwrite B's committed credentials
     releaseA.resolve()
     const resA = await promiseA
 
@@ -399,13 +397,11 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
 
     await refreshStarted.promise
 
-    // Delete a1 while its refresh is in flight
     await pool.deleteAccount(a1.id)
 
     const midData = await pool.read()
     expect(midData.accounts.map((a) => a.id)).toEqual([a2.id])
 
-    // Allow a1's refresh to settle
     releaseRefresh.resolve()
 
     const result = await routingPromise
@@ -439,7 +435,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
 
     await refreshStarted.promise
 
-    // User re-authenticates with new tokens while refresh is in flight
     const reLoginCreds = {
       ...initialCreds,
       access: 'new-login-access',
@@ -448,15 +443,12 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
     }
     await pool.addAccount(reLoginCreds)
 
-    // Old refresh finishes
     releaseRefresh.resolve()
 
     const returnedCred = await freshPromise
 
-    // Returned credentials match the re-authenticated credentials
     expect(returnedCred.access).toBe('new-login-access')
 
-    // Stored credentials on disk are not overwritten by stale refresh
     const data = await pool.read()
     const stored = data.accounts.find((a) => a.id === a1.id)!
     expect(stored.credentials.access).toBe('new-login-access')
@@ -487,7 +479,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
 
     await refreshStarted.promise
 
-    // Re-login before the failing refresh settles
     const reLoginCreds = {
       ...initialCreds,
       access: 're-login-token',
@@ -496,7 +487,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
     }
     await pool.addAccount(reLoginCreds)
 
-    // Old refresh rejects with final error
     releaseRefresh.resolve()
 
     const cred = await freshPromise
@@ -530,16 +520,13 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
 
     const a1 = await pool.addAccount(makeCredential(1, 0), 'Account 1')
 
-    // First call fails
     await expect(pool.getFreshCredential(a1.id)).rejects.toThrow('Transient 503 Service Unavailable')
     expect(attempts).toBe(1)
 
-    // Verify account is not disabled in pool
     const dataMid = await pool.read()
     const storedMid = dataMid.accounts.find((a) => a.id === a1.id)!
     expect(storedMid.authStatus).toBeUndefined()
 
-    // Flight has been cleared: second call retries and succeeds
     shouldFail = false
     const recovered = await pool.getFreshCredential(a1.id)
     expect(attempts).toBe(2)
@@ -566,12 +553,10 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
 
     const a1 = await pool.addAccount(makeCredential(1, 0), 'Expiring Account')
 
-    // 9A: When saving the rotated token fails, getFreshCredential strictly throws
     backend.failSave = true
     await expect(pool.getFreshCredential(a1.id)).rejects.toThrow('MemoryBackend save failed')
     backend.failSave = false
 
-    // 9B: For an already-fresh account, getEffectiveAccount bookkeeping write failure does not block serving
     const a2 = await pool.addAccount(makeCredential(2, 3600_000), 'Fresh Account')
     await pool.setPrimary(a2.id)
 
@@ -580,7 +565,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
     expect(effective.account.id).toBe(a2.id)
     expect(effective.credentials.access).toBe(a2.credentials.access)
 
-    // In contrast, explicit user actions like markCooldown fail strictly under save failure
     await expect(pool.markCooldown(a2.id, 60_000, '429')).rejects.toThrow('MemoryBackend save failed')
   })
 
@@ -611,12 +595,8 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
     const a2 = await poolB.addAccount(makeCredential(2), 'Account 2')
     const a3 = await poolA.addAccount(makeCredential(3), 'Account 3')
 
-    // Initial state: a1 is primary
     mirroredHistory.length = 0
 
-    // 10A: Commit ordering prevents slow mirror from overwriting newer primary
-    // Transition 1: a1 -> a2 (triggers mirrorPrimary with access-2)
-    // Transition 2: a2 -> a3 (triggers mirrorPrimary with access-3)
     slowMirrorBarrier = createDeferred()
 
     const p1 = poolA.setPrimary(a2.id)
@@ -632,7 +612,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
     expect(mirroredHistory).toEqual([a2.credentials.access, a3.credentials.access])
     expect(mirroredHistory.at(-1)).toBe(a3.credentials.access)
 
-    // 10B: Identity revision is shared across instances for the same poolFile
     const revA0 = poolA.currentIdentityRevision()
     const revB0 = poolB.currentIdentityRevision()
     expect(revA0).toBe(revB0)
@@ -668,22 +647,17 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
       }),
     )
 
-    // Initially uninitialized pool file projects legacy account
     const init = await pool.read()
     expect(init.accounts).toHaveLength(1)
     expect(init.accounts[0]!.id).toBe('acc_primary')
 
-    // Adding account commits it to the pool
     const added = await pool.addAccount(legacyStore)
     expect(added.id).toBe('acc_primary')
 
-    // Deleting the account commits the empty pool and awaits mirrorPrimary(null)
     await pool.deleteAccount('acc_primary')
 
-    // Legacy store was cleared in-lock by mirrorPrimary(null)
     expect(legacyStore).toBeNull()
 
-    // Subsequent read on the explicitly empty pool does not resurrect the deleted account
     const afterDelete = await pool.read()
     expect(afterDelete.accounts).toHaveLength(0)
 
@@ -700,7 +674,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
       const cred1 = makeCredential(1)
       const acc = await pool.addAccount(cred1, 'Account 1')
 
-      // Case A: expected matches current credentials -> update succeeds
       const credUpdated = { ...cred1, access: 'access-1-v2' }
       const res1 = await pool.updateAccountCredentials(acc.id, credUpdated, cred1)
       expect(res1?.credentials.access).toBe('access-1-v2')
@@ -708,7 +681,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
       const data1 = await pool.read()
       expect(data1.accounts[0]!.credentials.access).toBe('access-1-v2')
 
-      // Case B: expected is stale (mismatches current credentials) -> write skipped, returns current
       const staleCred = cred1
       const res2 = await pool.updateAccountCredentials(acc.id, { ...cred1, access: 'access-1-stale' }, staleCred)
       expect(res2?.credentials.access).toBe('access-1-v2')
@@ -716,7 +688,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
       const data2 = await pool.read()
       expect(data2.accounts[0]!.credentials.access).toBe('access-1-v2')
 
-      // Case C: non-existent account -> returns undefined
       const res3 = await pool.updateAccountCredentials('non_existent', credUpdated)
       expect(res3).toBeUndefined()
     })
@@ -726,24 +697,20 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
       const backend = new MemoryBackend()
       const pool = new CustomProviderAccountPool(createHooks(backend, poolFile))
 
-      // addAccountToPool override refuses forbidden domain
       await expect(
         pool.addAccount(makeCredential(1, 3600_000, { email: 'user@forbidden.com' })),
       ).rejects.toThrow('Forbidden provider domain')
       expect(pool.addCalls).toBe(0)
 
-      // addAccountToPool override allows valid domain
       const acc1 = await pool.addAccount(makeCredential(2), 'Normal')
       expect(pool.addCalls).toBe(1)
 
       const accLocked = await pool.addAccount(makeCredential(3), 'locked')
       expect(pool.addCalls).toBe(2)
 
-      // deleteAccountFromPool override refuses locked account
       await expect(pool.deleteAccount(accLocked.id)).rejects.toThrow('Cannot delete locked account')
       expect(pool.deleteCalls).toBe(0)
 
-      // deleteAccountFromPool override allows normal account
       await pool.deleteAccount(acc1.id)
       expect(pool.deleteCalls).toBe(1)
     })
@@ -772,7 +739,6 @@ describe('AccountPoolCore Concurrency and Transactions', () => {
       expect(afterCommitExecuted).toBe(true)
       expect(committedAccountsCount).toBe(1)
 
-      // Public read and write methods remain operational
       const readData = await pool.read()
       expect(readData.accounts).toHaveLength(1)
 

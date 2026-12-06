@@ -5,12 +5,6 @@ import type { GenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import { normalizeGenerateOptions } from '../../../src/host/common/llm-compat.ts'
 import { buildResponsesPayload } from '../../../src/host/providers/codex-chatgpt/responses-mapper.ts'
 
-/**
- * The base instructions, as the developer message the official wire carries.
- *
- * The official request has no top-level `instructions` field any more: the base
- * instructions are an ordinary input item at the head of the conversation.
- */
 function developerText(payload: { input: Array<Record<string, unknown>> }): string {
   const message = payload.input.find(item => item.type === 'message' && item.role === 'developer')
   const content = message?.content
@@ -18,12 +12,6 @@ function developerText(payload: { input: Array<Record<string, unknown>> }): stri
   return content.map(part => String((part as Record<string, unknown>).text ?? '')).join('')
 }
 
-/**
- * The tool declarations a payload carries, whichever shape it uses.
- *
- * A Lite request declares its tools inside `input`, the standard request keeps
- * them at the top level, and both declare the same schemas.
- */
 function declaredTools(payload: { tools?: unknown; input: Array<Record<string, unknown>> }): Array<Record<string, unknown>> {
   if (Array.isArray(payload.tools)) return payload.tools as Array<Record<string, unknown>>
   const item = payload.input.find(entry => entry.type === 'additional_tools')

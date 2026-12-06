@@ -1,4 +1,3 @@
-/** Provider-neutral warm-account preference with a quota safety floor. */
 
 export interface AffinityQuotaWindow {
   readonly usedFraction?: number
@@ -16,7 +15,7 @@ function clampShare(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
-/** Tightest measured window; unknown remains null rather than pretending full/empty. */
+/** Tightest measured window; unknown stays null rather than pretending full or empty. */
 export function remainingQuotaShare(quota: AffinityQuota | null | undefined): number | null {
   if (quota === null || quota === undefined || quota.windows.length === 0) return null
   let tightest: number | null = null
@@ -44,7 +43,6 @@ export interface AffinityOrderInput {
   readonly floorShare?: number
 }
 
-/** Warm and sufficiently-funded accounts first; no preference is an empty list. */
 export function orderAffinityCandidates(input: AffinityOrderInput): string[] {
   const floor = input.floorShare ?? DEFAULT_AFFINITY_QUOTA_FLOOR_SHARE
   const measured: Array<{ id: string; share: number }> = []

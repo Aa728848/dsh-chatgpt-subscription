@@ -34,7 +34,7 @@ describe('mid-conversation tool additions', () => {
       tools: [tool('widget_catalog'), tool('widget_define', true)] as never,
     }), undefined, true, { messageTools: true })
 
-    // The deferred definition is declared through the message, never at the top:
+    // The deferred definition is declared through the message, never at the top.
     // a top-level entry would sit inside the very prefix being held still.
     expect((body.tools as Array<{ function: { name: string } }>).map((entry) => entry.function.name))
       .toEqual(['widget_catalog'])

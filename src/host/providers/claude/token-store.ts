@@ -1,6 +1,3 @@
-/**
- * Credential and model-settings persistence for the Claude subscription line.
- */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -34,46 +31,28 @@ export const CREDENTIAL_DOCUMENT_VERSION = 1
 /** Shape every generated internal id has, so a hand-edited id is refused. */
 const INTERNAL_ID_PATTERN = /^cl_[0-9a-f]{20}$/
 
-/** Account facts the exchange states about the signed-in user. */
 export interface ClaudeAccountInfo {
-  /** Stable account uuid the exchange reports, when it reports one. */
   uuid?: string
-  /** Account address, as the wire spells it. */
   email_address?: string
-  /** The same address, as a hand-written credential spells it. */
   emailAddress?: string
 }
 
 /**
- * One stored subscription credential.
- *
- * `scopes` is not decoration: `user:inference` is what makes the token usable
- * against /v1/messages at all, so its absence means this is not a subscription
- * credential and is refused rather than tried. See
- * {@link isSubscriptionCredential}.
+ * Stored subscription credential. `scopes` must contain `user:inference`; without
+ * it the token is not a subscription credential and is refused rather than tried.
  */
 export interface ClaudeCredentials {
-  /** Bearer access token. Host-only; never sent to a browser. */
   accessToken: string
-  /** Rotating refresh token. Host-only. */
   refreshToken: string
-  /** Unix milliseconds the access token stops being valid. */
   expiresAt: number
-  /** OAuth scopes the exchange granted. */
   scopes?: string[]
-  /** Subscription tier the exchange reported, when it reported one. */
   subscriptionType?: string
-  /** Account facts the exchange reported, when it reported any. */
   account?: ClaudeAccountInfo
 }
 
 /**
- * One account record in the credential document.
- *
- * The index signature is deliberate: a later chunk may hang its own fields on a
- * record (an alias, an added-at stamp, a primary flag), and a save from this
- * module must carry them through instead of silently dropping them. Nothing
- * here reads them.
+ * Credential-document record. The index signature preserves fields written by
+ * other code across a save; this module never reads them.
  */
 export interface ClaudeAccountRecord {
   /** Immutable routing key. See the module comment. */
@@ -86,7 +65,7 @@ export interface ClaudeAccountRecord {
 
 /** Whole credential file: every signed-in account, in insertion order. */
 export interface ClaudeCredentialDocument {
-  /** Format revision, so a later chunk can migrate without guessing. */
+  /** Format revision for migrations. */
   version: number
   accounts: ClaudeAccountRecord[]
   [key: string]: unknown
@@ -180,21 +159,11 @@ export function defaultClaudeSettings(): ClaudeModelSettings {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Identity
-// ---------------------------------------------------------------------------
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * A trimmed, non-empty string, or nothing.
- *
- * Tokens are trimmed on the way in as well: a token copied out of a browser by
- * hand can carry a trailing newline, and storing that verbatim would make the
- * seed below differ for what is one credential.
- */
+/** Trimmed non-empty string; trimming tokens prevents a pasted newline changing the seed. */
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
@@ -206,37 +175,19 @@ export function createInternalId(): string {
   return INTERNAL_ID_PREFIX + randomBytes(INTERNAL_ID_BYTES).toString('hex')
 }
 
-/**
- * Whether a value has the shape of an internal id this module minted.
- *
- * A shape test for the settings card and for tests — NOT a gate on the stored
- * document, which keeps a foreign id verbatim rather than discarding the account
- * it names.
- */
+/** Shape test for cards/tests only; foreign ids in the stored document are kept verbatim. */
 export function isClaudeAccountId(value: unknown): value is string {
   return typeof value === 'string' && INTERNAL_ID_PATTERN.test(value)
 }
 
-/**
- * Whether a credential is a *subscription* credential.
- *
- * The exchange can hand back a token that authenticates but is not entitled to
- * the routes this provider exists to serve; `user:inference` is the scope that
- * separates the two, so its absence is a refusal rather than a retry.
- */
+/** A subscription credential carries `user:inference`; absence is a refusal, not a retry. */
 export function isSubscriptionCredential(credentials: Pick<ClaudeCredentials, 'scopes'>): boolean {
   return (credentials.scopes ?? []).includes(SUBSCRIPTION_INFERENCE_SCOPE)
 }
 
 /**
- * Aliases one credential states about its account.
- *
- * Order is deliberate — uuid, then address — because {@link mergeIdentityKeys}
- * appends in this order and a stable order keeps the stored file diffable. The
- * `seed:` fallback is emitted ONLY when neither of the other two exists: a
- * seed is not identity, it is a fingerprint of a token that rotates, and mixing
- * it into a set that already has real identity would add noise that changes on
- * every refresh.
+ * Account aliases in stable order: uuid, address, then a seed only when neither
+ * exists. A seed fingerprints a rotating token and must not dilute real identity.
  */
 export function identityKeysFor(credentials: Pick<ClaudeCredentials, 'refreshToken' | 'account'>): string[] {
   const account = credentials.account
@@ -251,25 +202,15 @@ export function identityKeysFor(credentials: Pick<ClaudeCredentials, 'refreshTok
   return keys
 }
 
-/**
- * Digest standing in for identity when a credential states none.
- *
- * Hashes the trimmed token so a copy-paste artifact cannot mint a second seed
- * for one credential. It still cannot survive a rotation — see the module
- * comment; that is the accepted limitation.
- */
+/** Token-digest fallback identity; survives copy-paste but not rotation, an accepted limitation. */
 function seedFor(refreshToken: string): string {
   const token = refreshToken.trim()
   return createHash('sha256').update(token).digest('hex').slice(0, IDENTITY_SEED_LENGTH)
 }
 
 /**
- * Union of two alias sets, existing first.
- *
- * Append-only in both directions: a key already present is kept where it is, a
- * new key is appended, and an exact duplicate is not repeated. Nothing is ever
- * removed — including a `seed:` a credential has since outgrown, because a user
- * who signs in with the same token again would otherwise get a ghost row.
+ * Union aliases append-only: keep existing order, append new keys, never remove a
+ * seed, which would recreate a ghost row on the next sign-in.
  */
 export function mergeIdentityKeys(existing: readonly string[], incoming: readonly string[]): string[] {
   const merged: string[] = []
@@ -282,23 +223,13 @@ export function mergeIdentityKeys(existing: readonly string[], incoming: readonl
   return merged
 }
 
-// ---------------------------------------------------------------------------
-// Parsing
-// ---------------------------------------------------------------------------
-
 function optionalString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key]
   if (value === undefined || value === null) return undefined
   return nonEmptyString(value)
 }
 
-/**
- * Normalize a scopes value.
- *
- * RFC 6749 states `scope` as ONE space-delimited string, while an SDK wrapper
- * usually hands back the array; both are accepted and both become the array this
- * module stores, so the subscription test cannot be defeated by the encoding.
- */
+/** Accept RFC 6749's space-delimited scope string or an SDK array; store an array. */
 function normalizeScopes(value: unknown): string[] {
   if (typeof value === 'string') return value.split(/\s+/).filter((scope) => scope !== '')
   if (Array.isArray(value)) {
@@ -326,13 +257,8 @@ function parseAccountInfo(value: unknown): ClaudeAccountInfo | undefined {
 }
 
 /**
- * Validate and normalize one credential, strictly.
- *
- * Every field is rebuilt from a validated value rather than carried over from
- * the input, so nothing a caller happens to attach — an `undefined`-valued key
- * among it — can make the encrypted write fail its own read-back comparison.
- * A wrong shape throws; nothing is guessed, and in particular a credential with
- * no `user:inference` scope is refused here (see {@link isSubscriptionCredential}).
+ * Strictly rebuild a credential from validated values so no caller-attached field
+ * can break write verification. Wrong shapes throw; missing `user:inference` is refused.
  */
 export function parseClaudeCredentials(value: unknown): ClaudeCredentials {
   if (!isRecord(value)) throw new Error('Claude credential payload is invalid')
@@ -384,28 +310,18 @@ function parseAccountRecord(value: unknown): ClaudeAccountRecord | null {
       if (normalized !== undefined) identityKeys.push(normalized)
     }
   }
-  // A record with no id at all is the one shape that is still repaired rather
-  // than dropped: it states no way to address it, so it would be lost forever.
-  // One is minted here, which makes this parse non-idempotent for that record
-  // alone — the id it mints is what the next save persists. A foreign id from
-  // another writer is kept verbatim, because dropping it would lose an account
-  // this module can neither address nor reconstruct.
+  /**
+   * A record without an id is repaired by minting one; a foreign id is kept
+   * verbatim, because dropping it would lose an account this module cannot rebuild.
+   */
   const internalId = nonEmptyString(value.internalId) ?? createInternalId()
-  // The spread carries whatever a later chunk added to the record through a save
-  // unchanged. It is safe here in a way it is not in the credential parse above:
-  // this value came out of JSON, so it can hold no `undefined` that would
-  // vanish on the way back and fail the read-back comparison.
+  /** Spread first so fields added by other writers survive unchanged. */
   return { ...value, internalId, identityKeys, credentials }
 }
 
 /**
- * Validate one whole credential document, migrating the pre-two-layer shape.
- *
- * A bare credential object — one token pair, no account envelope — is what an
- * earlier build wrote, and it is accepted as a one-account document so an
- * existing sign-in survives the upgrade instead of forcing a re-login. The
- * record it becomes is minted an internal id right here, at the moment it is
- * first read.
+ * Validate a document and migrate the legacy bare credential into a one-account
+ * document, minting its internal id at first read.
  */
 export function parseClaudeCredentialDocument(value: unknown): ClaudeCredentialDocument {
   if (!isRecord(value)) throw new Error('Claude credential file payload is invalid')
@@ -424,9 +340,7 @@ export function parseClaudeCredentialDocument(value: unknown): ClaudeCredentialD
   for (const entry of value.accounts) {
     const record = parseAccountRecord(entry)
     if (record === null) continue
-    // Two records sharing an internal id are one record by definition, so the
-    // second is a duplicate of a corrupted file rather than an account being
-    // lost; the first copy wins.
+    /** Duplicate internal ids describe a corrupted file; the first record wins. */
     if (seen.has(record.internalId)) continue
     seen.add(record.internalId)
     accounts.push(record)
@@ -434,24 +348,12 @@ export function parseClaudeCredentialDocument(value: unknown): ClaudeCredentialD
   const version = typeof value.version === 'number' && Number.isFinite(value.version)
     ? value.version
     : CREDENTIAL_DOCUMENT_VERSION
-  // Spread before overriding, for the same reason as the record above.
   return { ...value, version, accounts }
 }
 
 /**
- * Validate one settings document.
- *
- * Unlike the credential parse this one is lenient by design: settings are
- * preferences, and a hand-edited or half-written value must degrade to the
- * shipped default for that one field instead of unlinking the user's model
- * choice entirely. Being lenient is also what lets a document written by an
- * EARLIER build keep working: this reader picks the fields it knows and ignores
- * every other key rather than rejecting the document for stating one, so a file
- * still carrying a key this build no longer has is read successfully and every
- * field it does have survives. Rejecting unknown keys here would answer "not
- * signed in" for a user whose model selection is sitting intact on disk.
- * The settings route's zod schema has the same property for its own store:
- * schemastery strips undeclared keys instead of failing on them.
+ * Lenient settings parse: one bad field falls back to its default, and unknown keys
+ * from older builds are ignored so a model selection cannot make the line unsigned.
  */
 export function parseClaudeModelSettings(value: unknown): ClaudeModelSettings {
   const record = isRecord(value) ? value : {}
@@ -524,10 +426,6 @@ function mergeClaudeSettings(current: ClaudeModelSettings, patch: ClaudeSettings
   }
 }
 
-// ---------------------------------------------------------------------------
-// Paths and platform backends
-// ---------------------------------------------------------------------------
-
 export function credentialPath(): string {
   return path.join(dshHomeDir(), 'storages', 'claude-credentials.json')
 }
@@ -541,12 +439,8 @@ function credentialAccount(filePath: string): string {
 }
 
 /**
- * The encrypted store this platform has, or a refusal.
- *
- * The same three-way choice as every sibling line, keyed on the same provider id
- * so the Keychain/Secret Service entry is named after the line that owns it.
- * There is deliberately no fourth branch: an unsupported platform gets a thrown
- * error rather than a plaintext file holding bearer tokens.
+ * Platform credential backend keyed by provider id. An unsupported platform throws;
+ * there is deliberately no plaintext fallback for bearer tokens.
  */
 function createCredentialBackend(filePath: string): CredentialStore<ClaudeCredentialDocument> {
   if (process.platform === 'win32') {
@@ -576,17 +470,9 @@ function serializeOn<T>(operations: Map<string, Promise<void>>, key: string, ope
   return result
 }
 
-// ---------------------------------------------------------------------------
-// Credential store
-// ---------------------------------------------------------------------------
-
 /**
- * Encrypted credential store; the plaintext JSON is only a migration source.
- *
- * Every mutation goes through {@link saveVerified}: encrypt, read the ciphertext
- * back, compare, and only then remove the plaintext. A verification failure
- * throws and leaves both the ciphertext and the plaintext as they were, so the
- * previous good data is never destroyed by a failed write.
+ * Encrypted store; plaintext JSON is migration-only. saveVerified encrypts, reads
+ * back, compares, and only then removes plaintext, so a failed write loses nothing.
  */
 export class FileCredentialStore {
   constructor(
@@ -601,12 +487,7 @@ export class FileCredentialStore {
     return kind + ': ' + PROVIDER_ID + '/' + credentialAccount(this.filePath)
   }
 
-  /**
-   * Test seam and extension point: the one place an id is minted.
-   *
-   * Overridable so a test can make the id deterministic without reaching into
-   * the randomness, and so a later chunk can mint ids through the same path.
-   */
+  /** The single id-minting seam; overridable for deterministic tests. */
   protected createAccountId(): string {
     return createInternalId()
   }
@@ -626,8 +507,7 @@ export class FileCredentialStore {
   }
 
   private async saveVerified(document: ClaudeCredentialDocument): Promise<ClaudeCredentialDocument> {
-    // Canonicalize before encrypting: what is stored is exactly what the read
-    // path will reconstruct, which is what makes the comparison below meaningful.
+    /** Canonicalize before writing so the read-back comparison is meaningful. */
     const canonical = parseClaudeCredentialDocument(document)
     await this.backend.save(canonical)
     const restored = await this.backend.load()
@@ -644,12 +524,11 @@ export class FileCredentialStore {
     const current = await this.backend.load()
     if (current !== null) {
       await this.removeLegacy()
-      // Parsed again even though a production backend validates on its own way
-      // out: a record this store will act on must have passed THIS parse, so the
-      // guarantees above cannot depend on which backend was injected. An
-      // already-valid document is unchanged by a second pass, and a record with
-      // no id at all is the one repair that happens here — see
-      // {@link parseAccountRecord}.
+      /**
+       * Parse through THIS module even when a backend already validated: guarantees
+       * must not depend on which backend was injected. Already-valid data is unchanged;
+       * a record without an id is the one repair here.
+       */
       return parseClaudeCredentialDocument(current)
     }
     let legacy: string
@@ -681,15 +560,9 @@ export class FileCredentialStore {
   }
 
   /**
-   * Store one credential, merging it into the account it belongs to.
-   *
-   * The merge is the whole point of the two-layer design: the same account
-   * saving a SECOND, rotated refresh token is matched by the uuid or address
-   * alias it still carries, so it updates the existing record — same
-   * `internalId`, union of aliases — instead of adding a ghost row. Pass
-   * `options.internalId` to address a record directly; that is what a re-login
-   * whose token states no identity uses, and it is the only way to fold such a
-   * credential onto a record the user picked by hand.
+   * Store a credential by merging into its account: uuid/address matches the same
+   * internalId and unions aliases instead of adding a ghost row. `options.internalId`
+   * addresses a record whose token states no identity.
    */
   saveAccount(
     credentials: ClaudeCredentials,
@@ -714,8 +587,7 @@ export class FileCredentialStore {
         accounts.push({ internalId, identityKeys: keys, credentials: parsed })
       } else {
         const prior = accounts[index] as ClaudeAccountRecord
-        // The prior record is spread first so anything a later chunk hung on it
-        // (alias, timestamps) survives a token refresh untouched.
+        /** Spread first so fields added by other writers survive a token refresh. */
         internalId = prior.internalId
         accounts[index] = {
           ...prior,
@@ -769,10 +641,6 @@ export class FileCredentialStore {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Model settings
-// ---------------------------------------------------------------------------
-
 /** Plain-JSON model settings used when the settings service is unavailable. */
 export class FileModelSettingsStore {
   constructor(private readonly filePath = modelSettingsPath()) {}
@@ -811,13 +679,7 @@ export class FileModelSettingsStore {
     })
   }
 
-  /**
-   * Read-modify-write under the same per-path lock the credentials use.
-   *
-   * Without it two patches landing together each read the same document and the
-   * second write silently discards the first — a lost model selection, with no
-   * error anywhere.
-   */
+  /** Read-modify-write under the per-path lock; otherwise concurrent patches lose one selection. */
   updateSettings(patch: ClaudeSettingsPatch): Promise<ClaudeModelSettings> {
     return serializeOn(settingsOperations, path.resolve(this.filePath), async () => {
       const next = mergeClaudeSettings(await this.read(), patch)
@@ -827,20 +689,16 @@ export class FileModelSettingsStore {
   }
 }
 
-/**
- * Bind the model selection to the DSH settings document when the harness still
- * offers one, and to the JSON file beside the credentials otherwise: a harness
- * without the register seam (0.1.7, and a headless test) reads that file back on
- * boot.
- */
+/** Persist via the DSH settings namespace when available, otherwise the JSON file beside credentials. */
 export function registerClaudePreferenceStore(
   settings?: unknown,
   fallbackStore = new FileModelSettingsStore(),
 ): ClaudePreferenceStore {
   if (!hasRegister(settings)) {
-    // With no settings namespace to persist in, the JSON file beside the
-    // credentials is the store. It is read once here, so a selection saved by an
-    // earlier run is still the selection on the next boot.
+    /**
+     * Without a settings namespace, use the JSON file beside the credentials. Read
+     * once so a selection from the previous run survives the next boot.
+     */
     let snapshot: ClaudeModelSettings = defaultClaudeSettings()
     void fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
     return {
@@ -902,14 +760,11 @@ export function registerClaudePreferenceStore(
       }
     },
     update: async (patch) => {
-      // Read once: two reads of a live scope could straddle a write from another
-      // subscriber, and merging against the second while persisting the first is
-      // exactly the lost update this store exists to avoid.
+      /** Read once; a second read could straddle another writer and lose an update. */
       const current = parseClaudeModelSettings(scope.get())
       const normalized = mergeClaudeSettings(current, patch)
       await scope.update(normalized)
-      // Mirror into the file as well, so a later run on a harness that dropped
-      // the register seam still finds the selection the user made.
+      /** Mirror into the file so a later harness without the register seam keeps the selection. */
       void fallbackStore.updateSettings(patch).catch(() => undefined)
       return normalized
     },

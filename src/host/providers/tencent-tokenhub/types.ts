@@ -1,15 +1,12 @@
-/** Host-only constants for the 腾讯 TokenHub（Token Plan）线路。 */
 import { TENCENT_TOKENHUB_PROVIDER_ID, TENCENT_TOKENHUB_PROVIDER_NAME, type TokenHubDeployment } from '../../../shared/tencent-tokenhub-contracts.ts'
 
 export const PROVIDER_ID = TENCENT_TOKENHUB_PROVIDER_ID
 export const PROVIDER_NAME = TENCENT_TOKENHUB_PROVIDER_NAME
 
 /**
- * TokenHub's plan endpoints (magpie internal/provider/presets.go, `tencent-cloud` preset;
- * Tencent docs product/1823/130060 for China and /130659 for the Global enterprise plan).
- * The plan path is `/plan/v3` for OpenAI Chat and Responses, `/plan/anthropic` for
- * Anthropic Messages. Pay-as-you-go (`/v1`) is deliberately not a line here: its key
- * belongs to accounts that never bought a plan, and it carries no windows to show.
+ * Plan paths are `/plan/v3` for OpenAI Chat/Responses and `/plan/anthropic` for Messages,
+ * used as written. Pay-as-you-go (`/v1`) is not a line here: its key belongs to accounts
+ * without a plan and exposes no windows.
  */
 export const TOKENHUB_HOST: Record<TokenHubDeployment, string> = {
   cn: 'https://tokenhub.tencentmaas.com',

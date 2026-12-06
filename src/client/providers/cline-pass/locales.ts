@@ -274,8 +274,6 @@ export const en = {
   limitQuota: 'Quota windows come from the gateway usage-limits endpoint; when it fails the card keeps the previous reading and says why.',
 } as const
 
-// Same shape every other provider locale exports: the host selects the active
-// locale and the section reads the flat dictionary through it.
 export const dictionaries = {
   zh,
   'zh-CN': zh,

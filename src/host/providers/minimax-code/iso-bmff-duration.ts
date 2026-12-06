@@ -1,16 +1,9 @@
-/**
- * The smallest ISO BMFF duration reader this route needs, with no decoder.
- * @module dsh-chatgpt-subscription/minimax-code/iso-bmff-duration
- */
 
 import fs from 'node:fs/promises'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 /**
- * Raised when a file's length cannot be read out of its ISO BMFF container.
- *
- * A `HarnessError` subclass rather than a bare `Error`, so the tool layer can
- * hand its `code` straight to the caller without re-wrapping the message.
+ * Raised when an ISO BMFF container has no readable duration.
  */
 export class IsoBmffDurationError extends HarnessError {
   constructor(message: string, code: string) {
@@ -25,11 +18,7 @@ const BOX_HEADER_BYTES = 8
 const BOX_LARGE_HEADER_BYTES = 16
 
 /**
- * Bytes of one `mvhd` payload that can matter.
- *
- * version 1 is the longer of the two: 4 bytes of version+flags, then 8+8 of
- * creation/modification times, 4 of timescale, and 8 of duration = 32. Version 0
- * needs only the first 20 of those.
+ * Enough bytes for either `mvhd` version: 32 for version 1, 20 for version 0.
  */
 const MVHD_MAX_READ_BYTES = 32
 /** Shortest version 0 `mvhd` payload that still contains a duration. */
@@ -38,14 +27,7 @@ const MVHD_V0_MIN_BYTES = 20
 const MVHD_V1_MIN_BYTES = 32
 
 /**
- * Box types a legitimate ISO BMFF file can START with.
- *
- * This is the "is it even an mp4/mov" test, and it is intentionally a small set
- * of real first boxes rather than "four printable characters": a WebM file's
- * EBML magic, a PNG header and a text file all fail it, which is what makes the
- * refusal trustworthy instead of merely cosmetic. A box type outside this set as
- * the FIRST box means the bytes are not ISO BMFF, and no amount of further
- * walking would find a `moov` in them.
+ * Real first-box types that identify ISO BMFF; printable bytes alone would accept WebM, PNG or text.
  */
 const ISO_BMFF_LEADING_BOX_TYPES: readonly string[] = [
   'ftyp', 'styp', 'moov', 'mdat', 'free', 'skip', 'wide', 'pnot', 'uuid',
@@ -89,20 +71,8 @@ function viewOf(bytes: Uint8Array): DataView {
 }
 
 /**
- * Parse one box header at `offset`, bounded by `limit` (end of file, or end of
- * the containing box).
- *
- * The three size spellings ISO BMFF defines are all handled, because real
- * encoders use all three: a plain 32-bit size, `1` meaning "the size is the
- * 64-bit field after the type" (used by boxes over 4 GiB), and `0` meaning
- * "this box runs to the end of its container".
- *
- * @param readAt - position-addressed reader.
- * @param offset - where the header starts.
- * @param limit - one past the last byte this box may occupy.
- * @param what - human name of the container, for the message.
- * @returns the parsed header, with absolute offsets.
- * @throws IsoBmffDurationError when the header is not a valid box header.
+ * Parse one box header, handling 32-bit, 64-bit and run-to-container size spellings.
+ * @throws IsoBmffDurationError for an invalid or truncated header.
  */
 async function readBoxHeader(
   readAt: ReadAt,
@@ -169,19 +139,8 @@ async function readBoxHeader(
 }
 
 /**
- * Read the duration in seconds out of one `mvhd` payload.
- *
- * THE TWO VERSIONS, and why both are needed: version 0 stores 32-bit
- * `timescale`/`duration` and version 1 stores 64-bit ones, at different offsets,
- * and both spellings appear in the wild (version 1 for anything whose internal
- * clock would overflow 32 bits). Reading a version 1 payload as version 0 yields
- * a plausible-looking but wrong number, so the version byte is checked rather
- * than assumed.
- *
- * @param payload - the first {@link MVHD_MAX_READ_BYTES} bytes of the box.
- * @returns `duration / timescale` in seconds.
- * @throws IsoBmffDurationError for a truncated payload, an unknown version, a
- *   zero timescale, or the "unknown duration" sentinel.
+ * Read duration from version 0 (32-bit) or version 1 (64-bit) `mvhd`; version 0 misreads v1.
+ * @throws IsoBmffDurationError for truncation, unknown version, zero timescale or unknown duration.
  */
 function durationFromMvhd(payload: Uint8Array): number {
   if (payload.length === 0) {
@@ -251,31 +210,8 @@ function durationFromMvhd(payload: Uint8Array): number {
 }
 
 /**
- * Read one mp4/mov file's length in seconds, without decoding a frame.
- *
- * The walk, in full:
- *
- * 1. `stat` the file - the size is the only bound needed, and nothing is read
- *    before it is known.
- * 2. From offset 0, read each TOP-LEVEL box header and jump to the next one, so
- *    an `mdat` is skipped by arithmetic rather than by reading it. The first box
- *    must be one of {@link ISO_BMFF_LEADING_BOX_TYPES}, which is where a
- *    non-mp4 file is caught.
- * 3. On `moov`, walk ITS direct children the same way until `mvhd` appears. A
- *    `trak` is skipped by size, exactly like `mdat`.
- * 4. Read the first {@link MVHD_MAX_READ_BYTES} bytes of `mvhd` and divide
- *    `duration` by `timescale`.
- *
- * Both measured layouts work for the same reason: the walk is driven by the
- * sizes the boxes declare, so it does not care whether `moov` came before or
- * after the media data. Faststart files find it on the first or second hop; a
- * camera/encoder file finds it after one seek over the entire `mdat`.
- *
- * @param filePath - absolute path to the file to read.
- * @returns the clip length in seconds, as an exact ratio.
- * @throws IsoBmffDurationError (a `HarnessError`) whenever the length cannot be
- *   established - a missing file, a non-ISO-BMFF file, a truncated box, a
- *   missing `moov`/`mvhd`, an unreadable `mvhd`, or a zero timescale.
+ * Walk top-level boxes to `moov`, then its children to `mvhd`; `mdat` and `trak` are skipped by size.
+ * Works for faststart and trailing-`moov` files without decoding a frame.
  */
 export async function readIsoBmffDurationSeconds(filePath: string): Promise<number> {
   const handle = await fs.open(filePath, 'r').catch((error: unknown) => {
@@ -294,12 +230,7 @@ export async function readIsoBmffDurationSeconds(filePath: string): Promise<numb
       )
     }
     const fileSize = stats.size
-    /**
-     * Positioned read: this is the "seek" the whole module is built around.
-     * `handle.read` fills at most `length` bytes from `position` and may come
-     * back short at end of file, so the loop below only ever returns what really
-     * exists.
-     */
+    // Positioned read: the seek this module is built around; a short read only returns bytes that exist.
     const readAt: ReadAt = async (position, length) => {
       const buffer = new Uint8Array(Math.max(0, length))
       let filled = 0
@@ -328,9 +259,7 @@ export async function readIsoBmffDurationSeconds(filePath: string): Promise<numb
         }
       }
       if (box.type === 'moov') {
-        // The moov is in hand: walk its direct children for mvhd. Everything
-        // else (trak, udta, iods, meta) is skipped by its declared size, so a
-        // file with several hundred frames of sample tables costs nothing.
+        // Walk `moov` children; sample tables and tracks are skipped by their declared sizes.
         for (let child = box.payloadStart; child < box.end;) {
           if (box.end - child < BOX_HEADER_BYTES) break
           const entry = await readBoxHeader(readAt, child, box.end, 'the moov box')

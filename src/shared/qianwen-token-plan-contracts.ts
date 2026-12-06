@@ -1,10 +1,6 @@
-/**
- * Public host/client contract for the Qwen Token Plan line.
- *
- * No API key, encrypted thinking payload, or request body crosses this boundary.
- * Upstream facts are sourced from the official Qianwen documentation recorded in
- * docs/qianwen-token-plan-line-plan.md.
- */
+/** Public host/client contract for the Qwen Token Plan line. No API key, encrypted thinking payload, or
+ * request body crosses this boundary. Upstream facts are sourced from the official Qianwen
+ * documentation recorded in docs/qianwen-token-plan-line-plan.md. */
 
 export const QIANWEN_TOKEN_PLAN_PROVIDER_ID = 'qianwen-token-plan'
 export const QIANWEN_TOKEN_PLAN_PROVIDER_NAME = 'Qwen Token Plan（千问）'

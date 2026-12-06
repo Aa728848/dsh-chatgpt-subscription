@@ -1,21 +1,17 @@
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 
-/**
- * Locale namespace of the Claude subscription tab.
- *
- * Its own namespace rather than the hub's, so a missing string surfaces as this
- * dictionary's key rather than as a wrong sentence borrowed from another
- * provider — the same reason every sibling line has one.
+/** Locale namespace of the Claude subscription tab. Its own namespace rather than the hub's, so a
+ * missing string surfaces as this dictionary's key rather than as a wrong sentence borrowed from
+ * another provider — the same reason every sibling line has one.
  */
 export const NS_CLAUDE = 'dsh-claude'
 
 export const zh = {
-  // The account-management card is shared with every other provider tab.
+
   ...accountPoolZh,
   title: 'Claude（订阅）',
   pageDesc: '登录 Claude Pro/Max 订阅，管理模型、思考档位、上下文窗口与额度。',
 
-  // --- Account card ---
   account: '账号',
   signedIn: '已登录',
   signedOut: '未登录',
@@ -28,7 +24,6 @@ export const zh = {
   sourceClaudeCode: '本机 Claude Code',
   adoptedBadge: '导入的快照',
 
-  // --- Sign-in flow ---
   signIn: '登录 Claude 账号',
   signInSection: '登录授权',
   signInAgain: '重新登录',
@@ -50,17 +45,10 @@ export const zh = {
   manualPasteSubmit: '提交授权码',
   manualPasteSubmitting: '提交中...',
 
-  // --- Adoption of the local Claude Code sign-in ---
   importClaudeCode: '导入本机 Claude Code 登录态',
   importing: '导入中...',
   stopImporting: '停止导入',
-  // Only the button's own labels live here now. The prose that used to sit under
-  // the pool — what the import does, whether one was found, where it looked — was
-  // removed: the button already names the action, and a click with no sign-in
-  // present returns the host's own sentence in the card's error strip, so the
-  // three paragraphs described a state the control itself already reports.
 
-  // --- Connection ---
   connection: '连接',
   testConnection: '测试连接',
   testingConnection: '测试中...',
@@ -72,7 +60,6 @@ export const zh = {
   routeOwned: '模型路由由本插件提供',
   routeConflict: '模型路由已被其他 Provider 占用：{detail}。请在 DSH 设置中移除重复的 Provider 配置后重试。',
 
-  // --- Models ---
   modelsSection: '模型',
   modelsHint: '勾选后模型才会出现在对话页的模型选择列表中。',
   refreshCatalog: '刷新模型目录',
@@ -87,7 +74,6 @@ export const zh = {
   thinkingModeBudget: '预算思考',
   thinkingModeNone: '无思考',
 
-  // --- Thinking ---
   enhanced: '思考设置',
   defaultReasoningEffort: '默认思考档位',
   defaultReasoningEffortHint: '下拉列出目录中的全部档位；实际发送的档位由模型自身能力决定。',
@@ -116,7 +102,6 @@ export const zh = {
   modelLadders: '各模型支持的档位',
   modelLadderNone: '该模型不接受思考档位',
 
-  // --- Context windows ---
   contextWindowSection: '模型上下文窗口',
   contextWindowHint: '默认取模型目录值；恢复默认会删除本地覆盖。',
   contextWindowReset: '恢复默认',
@@ -132,7 +117,6 @@ export const zh = {
   saving: '保存中...',
   tokens: 'tokens',
 
-  // --- Quota ---
   quotaSection: '用量与额度',
   quotaDesc: '数据来自 Claude 用量接口；页面可见时最多每 60 秒刷新一次。',
   refreshQuota: '刷新用量',
@@ -205,11 +189,6 @@ export const en: Record<keyof typeof zh, string> = {
   importClaudeCode: 'Import the local Claude Code sign-in',
   importing: 'Importing...',
   stopImporting: 'Stop importing',
-  // Only the button's own labels live here now. The prose that used to sit under
-  // the pool — what the import does, whether one was found, where it looked — was
-  // removed: the button already names the action, and a click with no sign-in
-  // present returns the host's own sentence in the card's error strip, so the
-  // three paragraphs described a state the control itself already reports.
 
   connection: 'Connection',
   testConnection: 'Test connection',

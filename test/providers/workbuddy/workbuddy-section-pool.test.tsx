@@ -1,18 +1,10 @@
 // @vitest-environment jsdom
 /**
- * The WorkBuddy tab renders the shared account card, like its four siblings —
- * plus the three facts only this gateway produces, drawn by the card itself.
- *
- * WorkBuddy was the fifth line to adopt the pool and the only one whose settings
- * card still hand-rolled its account list: the account management and identity
- * panels were in the opposite order, the heading and button styles differed, and
- * the models carried a capability line no sibling rendered. These assertions pin
- * the unified shape.
- *
- * The second half pins the line-private state. A whole-pool pause, an
- * account-scoped restriction and a single parked model are three different
- * answers to "can this account serve my request?", and the shared pool card
- * cannot tell them apart — so this card states them, and states the pause first.
+ * The WorkBuddy tab renders the shared account card, like its four siblings — plus the three facts
+ * only this gateway produces, drawn by the card itself. A whole-pool pause, an account-scoped
+ * restriction and a single parked model are three different answers to "can this account serve my
+ * request?", and the shared pool card cannot tell them apart — so this card states them, and states
+ * the pause first.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
@@ -212,7 +204,7 @@ describe('WorkBuddy settings card', () => {
       row.querySelector('.dsh-mcl-hint')?.textContent ?? '',
     ])
     // The account is cn, so each row states cn's own rate and nothing else.
-    // Measured 2026-10-09: deepseek-v4.1-flash is 0.11 on cn against 0.00 on
+
     // intl, and quoting the sibling number here would state a price this
     // account never pays. The rate trails the capability facts, which are what
     // the model accepts; the multiplier is what it costs.
@@ -238,8 +230,8 @@ describe('WorkBuddy settings card', () => {
 
   it('names both regions in the row when the account region is unknown', async () => {
     // No account read back yet, so the row cannot know which backend will bill
-    // it. The two published rates are stated instead of one being picked:
-    // measured 2026-10-09 these two anchors disagree on cn (0.11) and intl (0.00).
+    // it. The two published rates are stated instead of one being picked.
+
     await render({
       account: null,
       models: [
@@ -297,7 +289,7 @@ describe('WorkBuddy settings card', () => {
     const checkin = groups.find((group) => group.querySelector('h3')?.textContent === zh.dailyCheckin)!
     expect(checkin).toBeDefined()
     // The signed-in count must not absorb the account whose activity is simply
-    // inactive, which is what the card used to report as a sign-in.
+
     expect(checkin.textContent).toContain(zh.checkinToday.replace('{done}', '1').replace('{total}', '3'))
     expect(checkin.textContent).toContain(zh.checkinSkipped.replace('{count}', '1'))
     expect(checkin.textContent).toContain(zh.checkinFailed.replace('{count}', '1'))

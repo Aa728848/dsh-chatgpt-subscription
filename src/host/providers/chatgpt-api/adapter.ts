@@ -199,9 +199,9 @@ export class ChatGptApiAdapter extends LlmAdapter {
     activity?: StreamActivity,
   ): AsyncIterable<StreamChunk> {
     const settings = await this.settingsStore.read()
-    // DSH 0.1.7+ delivers each result as a role:'tool' message. Normalize at the
-    // adapter boundary so the mapper answers that call with function_call_output
-    // instead of forwarding an unsupported 'tool' role to the Responses API.
+    // The harness delivers each tool result as a role:'tool' message. Normalize at the
+    // adapter boundary so the mapper answers with function_call_output instead of
+    // forwarding an unsupported 'tool' role to the Responses API.
     const commonOptions = normalizeGenerateOptions(options)
     const images = this.options.attachments === undefined
       ? NO_RESOLVED_IMAGES

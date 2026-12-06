@@ -31,7 +31,7 @@ export function useGrokSection({ onModelChange }: GrokSectionProps = {}) {
   const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
   const [savingModel, setSavingModel] = useState<string | null>(null)
   const adopt = useCallback((next: GrokStatusDto) => {
-    // Tolerate a host bundle that predates the pool fields: an old status must not crash the hub.
+    // A host bundle missing the pool fields may answer without them; normalize to an empty list instead of crashing the hub.
     const normalized = { ...next, accounts: Array.isArray(next.accounts) ? next.accounts : [] }
     setStatus(normalized)
     setContextDrafts(contextDraftsFor(normalized))

@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Tests for `/video`: the command's availability gate, the preset rows, the draft
- * text that reaches the composer, the form-level parameter linkage, and the
- * defaults store.
- *
- * WHY THE LINKAGE IS TESTED HERE RATHER THAN ONLY IN THE HOST: the host already
- * has its own tests for `resolveVideoSubmissionRatio` and the per-model rule
- * table. What those cannot prove is that the CLIENT applies the same rules BEFORE
- * the user sees a control — a client that lets someone pick a ratio the host will
- * silently rewrite is the exact failure this entry point exists to prevent.
- *
- * NO REQUEST LEAVES THIS PROCESS.
+ * `/video` UI: availability, presets, composer draft, form-level parameter linkage and defaults.
+ * Linkage is checked here because the host already owns the ratio and model-rule tests.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -64,10 +55,8 @@ interface ActionCommand {
 }
 
 /**
- * A client context shaped like the real one for the two reads this plugin makes.
- *
- * `route` is what `faceOf('modelSelection')` answers, or undefined to model a
- * session whose projection has not landed yet.
+ * A client context shaped like the real one for the two reads this plugin makes. `route` is what
+ * `faceOf('modelSelection')` answers, or undefined to model a session whose projection has not landed yet.
  */
 function contextWith(input: {
   route?: { provider: string; model: string }
@@ -128,8 +117,8 @@ describe('/video command', () => {
     }) as unknown as ActionCommand
     expect(command.available({ sessionId: 's1' })).toBe(false)
     expect(command.available({ sessionId: 'unknown-session' })).toBe(false)
-    // And a context with no `sessions` service at all must not throw either: the
-    // slash menu calls this on every open, so one throw takes the whole menu down.
+    // And a context with no `sessions` service at all must not throw either: the slash menu calls this on every open,
+    // so one throw takes the whole menu down.
     const bare = createVideoCommand({} as never, {
       openForm: () => {},
       translate: translate as never,
@@ -138,8 +127,8 @@ describe('/video command', () => {
   })
 
   it('carries the menu glyph the slash menu renders beside the label', () => {
-    // The row has to line up with the built-in commands, which all ship an icon.
-    // A contribution without one renders as the only unindented row in the list.
+    // The row has to line up with the built-in commands, which all ship an icon. A contribution without one renders as
+    // the only unindented row in the list.
     const { ctx } = contextWith({ route: { provider: MINIMAX_CODE_PROVIDER, model: 'MiniMax-M3' } })
     const command = createVideoCommand(ctx, {
       openForm: () => {},
@@ -196,8 +185,8 @@ describe('/video command', () => {
     expect(text).toContain('durationSeconds=6')
     expect(text).toContain('resolution=2K')
     expect(text).toContain('aigc_watermark=true')
-    // The one-submit contract must travel WITH the request: the host's own guard
-    // only covers one session turn, so the model is the other half of it.
+    // The one-submit contract must travel WITH the request: the host's own guard only covers one session turn, so the
+    // model is the other half of it.
     expect(text).toContain('只调用一次')
   })
 
@@ -221,8 +210,8 @@ describe('/video command', () => {
     expect(text).toContain('referenceVideoPaths=/ws/v1.mp4')
     expect(text).toContain('referenceVideoDurationSeconds=5')
     expect(text).toContain('referenceAudioPaths=/ws/a.mp3')
-    // A keyframe submit is forced to adaptive by the host, so the text must say so
-    // rather than repeat a ratio the service is about to overwrite.
+    // A keyframe submit is forced to adaptive by the host, so the text must say so rather than repeat a ratio the
+    // service is about to overwrite.
     expect(text).toContain('ratio=adaptive')
     expect(text).not.toContain('ratio=16:9')
   })
@@ -235,8 +224,8 @@ describe('/video command', () => {
   })
 
   it('omits the ratio entirely for a Hailuo text-only submit', () => {
-    // Hailuo is outside the H3 linkage, so no ratio field is sent at all. Writing
-    // one here would describe a request that is not the one being made.
+    // Hailuo is outside the H3 linkage, so no ratio field is sent at all. Writing one here would describe a request
+    // that is not the one being made.
     const text = buildVideoDraftText({ prompt: 'p', model: 'MiniMax-Hailuo-2.3', media: {} })
     expect(text).not.toContain('ratio=')
   })
@@ -274,8 +263,8 @@ describe('form-level parameter linkage', () => {
     expect(choice.ratio).toBe(MINIMAX_KEYFRAME_RATIO)
     expect(choice.selectable).toBe(false)
     expect(choice.lockedReason).toBe('keyframes')
-    // No options at all: there is nothing for the user to pick, which is the
-    // point — the host would overwrite whatever they picked.
+    // No options at all: there is nothing for the user to pick, which is the point — the host would overwrite whatever
+    // they picked.
     expect(choice.options).toHaveLength(0)
   })
 
@@ -336,8 +325,8 @@ describe('form validation', () => {
     expect(videoModelRule('MiniMax-H3')?.resolutions).toEqual(['768P', '2K'])
     expect(videoModelRule('MiniMax-H3-Max')?.resolutions).toEqual(['480P', '768P'])
     expect(videoModelRule('MiniMax-Hailuo-2.3')?.resolutions).toEqual(['768P', '1080P'])
-    // The default resolution must be one the model actually accepts: 2K is H3's
-    // alone, so a shared default would make every H3-Max submit illegal.
+    // The default resolution must be one the model actually accepts: 2K is H3's alone, so a shared default would make
+    // every H3-Max submit illegal.
     for (const rule of VIDEO_MODEL_RULES) {
       expect(rule.resolutions).toContain(defaultResolution(rule.model))
       expect(durationChoices(rule.model)).toContain(defaultDuration(rule.model))
@@ -384,8 +373,8 @@ describe('form validation', () => {
 })
 
 describe('defaults store', () => {
-  // One case writes through the ambient localStorage on purpose; leave it clean
-  // so a later suite in the same worker cannot observe this suite's defaults.
+  // One case writes through the ambient localStorage on purpose; leave it clean so a later suite in the same worker
+  // cannot observe this suite's defaults.
   afterEach(() => {
     try {
       globalThis.localStorage?.removeItem(VIDEO_DEFAULTS_STORAGE_KEY)
@@ -428,9 +417,8 @@ describe('defaults store', () => {
   })
 
   it('repairs a duration the saved model cannot take', () => {
-    // The user changed the default model after setting a duration: 8 s is合法for
-    // H3 but Hailuo accepts only 6 or 10, so the value is replaced rather than
-    // carried into a form that would immediately show an error.
+    // The user changed the default model after setting a duration: 8 s is合法for H3 but Hailuo accepts only 6 or 10, so
+    // the value is replaced rather than carried into a form that would immediately show an error.
     const storage = fakeStorage()
     storage.setItem(VIDEO_DEFAULTS_STORAGE_KEY, JSON.stringify({ model: 'MiniMax-Hailuo-2.3', durationSeconds: 8 }))
     expect(readVideoDefaults(storage).durationSeconds).toBe(6)
@@ -443,9 +431,8 @@ describe('defaults store', () => {
     // An unusable store (private mode, quota) must not take the settings page down.
     expect(readVideoDefaults(fakeStorage({ broken: true }))).toEqual(normalizeVideoDefaults({}))
     expect(writeVideoDefaults({ model: 'MiniMax-H3', watermark: false }, fakeStorage({ broken: true }))).toBe(false)
-    // No override argument at all means "use this browser's localStorage", which
-    // jsdom provides, so the write SUCCEEDS here. What must not happen is a
-    // throw: the settings card calls this from an onChange handler.
+    // No override argument at all means "use this browser's localStorage", which jsdom provides, so the write SUCCEEDS
+    // here. What must not happen is a throw: the settings card calls this from an onChange handler.
     expect(() => writeVideoDefaults({ model: 'MiniMax-H3', watermark: false })).not.toThrow()
     expect(() => readVideoDefaults()).not.toThrow()
   })
@@ -455,9 +442,8 @@ describe('videoPresets', () => {
   it('names a duration and resolution its OWN model accepts', () => {
     const rows = videoPresets(translate as never)
     expect(rows).toHaveLength(MINIMAX_VIDEO_MODELS.length)
-    // Every preset must name a duration its OWN model accepts, and a resolution
-    // its own model accepts. This is the assertion that would have caught a
-    // preset built from the union instead of from the per-model table.
+    // Every preset must name a duration its OWN model accepts, and a resolution its own model accepts. This is the
+    // assertion that would have caught a preset built from the union instead of from the per-model table.
     for (const { preset } of rows) {
       const rule = videoModelRule(preset.model)
       expect(rule).toBeDefined()

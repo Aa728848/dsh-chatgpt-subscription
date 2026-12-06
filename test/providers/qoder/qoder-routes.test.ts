@@ -1,9 +1,3 @@
-/**
- * Qoder 路由的测试：状态面、设置写入点、同源校验、登录入口与 adopt 的裸 DTO。
- *
- * 全程内存后端 + mock fetch，不碰真实凭据与网络。路由表与
- * src/client/qoder/api.ts 的注释是同一份约定，错一条这里就红。
- */
 import { mkdtempSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -49,7 +43,6 @@ function fakeRequest(input: { url: string; method?: string; body?: unknown; orig
       list.push(listener)
       listeners.set(event, list)
       // 请求体必须在监听器注册时送达：handler 在 readRequestJson 之前有多个
-      // await，queueMicrotask 会在那些 await 的续体之前把 data/end 冲掉。
       if (event === 'data' && input.method === 'POST' && input.body !== undefined) {
         listener(Buffer.from(JSON.stringify(input.body)))
       }
@@ -157,7 +150,6 @@ describe('Qoder 路由', () => {
   it('注册在同一个前缀下', () => {
     const { dispose } = setup()
     dispose()
-    // 注册即前缀路由；前缀拼错时这里什么都拿不到。
     expect(true).toBe(true)
   })
 
@@ -173,7 +165,6 @@ describe('Qoder 路由', () => {
     expect(status.authenticated).toBe(true)
     expect(status.accounts).toHaveLength(1)
     expect(status.region).toBe('global')
-    // 兜底目录：没联网时选择器也不空。
     expect(status.models.length).toBeGreaterThan(0)
     // 没有任何凭据片段越过边界。
     expect(captured.raw).not.toContain('jt-secret')
@@ -192,7 +183,6 @@ describe('Qoder 路由', () => {
     expect(status.enabled).toBe(false)
     expect(status.defaultReasoningEffort).toBe('high')
     expect(status.contextWindowOverrides).toEqual({ Lite: 512_000 })
-    // 总开关的翻转要通知 DSH 重建模型选择器。
     expect(ctx.emit).toHaveBeenCalledWith('llm/adapters-updated')
     // 自由输入里认不出的档位被丢掉而不是被猜。
     const bogus = await call({
@@ -201,7 +191,6 @@ describe('Qoder 路由', () => {
       body: { defaultReasoningEffort: 'ultra' },
     })
     expect((bogus.body.value as QoderStatusDto).defaultReasoningEffort).toBe('high')
-    // 跨源：一律 403。
     const cross = await call({
       url: QODER_ROUTE_PREFIX + '/settings',
       method: 'POST',
@@ -231,11 +220,9 @@ describe('Qoder 路由', () => {
     const accounts = await pool.listAccounts()
     expect(accounts).toHaveLength(1)
     expect(accounts[0]!.region).toBe('cn')
-    // PAT 本体绝不越过边界。
     expect(captured.raw).not.toContain('pt-secret')
     expect(captured.raw).not.toContain('jt-new')
 
-    // 空 PAT 与兑换失败都是 400（卡片显示那句话）。
     const empty = await call({ url: QODER_ROUTE_PREFIX + '/login/manual', method: 'POST', body: { region: 'cn', token: '  ' } })
     expect(empty.status).toBe(400)
     dispose()
@@ -243,10 +230,8 @@ describe('Qoder 路由', () => {
 
   it('POST /adopt 返回裸 DTO（不走信封），失败永不阻断', async () => {
     const { call, dispose } = setup()
-    // 测试主机上没有 qodercli 的登录态文件（isolated-home），所以是 no-credentials-file。
     const captured = await call({ url: QODER_ROUTE_PREFIX + '/adopt', method: 'POST', body: {} })
     expect(captured.status).toBe(200)
-    // 裸 DTO：顶层就是 attempted/adopted/reason，没有 { ok, value } 信封。
     expect(captured.body.ok).not.toBe(true)
     expect(captured.body).toMatchObject({ attempted: false, adopted: false, reason: 'no-credentials-file' })
     dispose()
@@ -268,13 +253,11 @@ describe('Qoder 路由', () => {
   it('POST /settings 的模型勾选是三态：[] 全关、白名单、null 回到不过滤', async () => {
     const { call, dispose } = setup()
 
-    // 出厂是 null（不过滤）：目录里每一行都勾上。
     const initial = await call({ url: QODER_ROUTE_PREFIX + '/status' })
     const initialStatus = initial.body.value as QoderStatusDto
     expect(initialStatus.enabledModelIds).toBeNull()
     expect(initialStatus.models.every((model) => model.enabled)).toBe(true)
 
-    // [] = 全关：模型行一行都不勾，状态里如实是 []。
     const cleared = await call({
       url: QODER_ROUTE_PREFIX + '/settings',
       method: 'POST',
@@ -285,9 +268,6 @@ describe('Qoder 路由', () => {
     expect(clearedStatus.models.length).toBeGreaterThan(0)
     expect(clearedStatus.models.every((model) => !model.enabled)).toBe(true)
 
-    // 白名单在**兜底表阶段**不负责过滤：这里没有实时目录，白名单是另一套词汇，
-    // 拿它筛兜底表会让卡片显示「一个都没勾」而选择器里明明有模型。生效的选择因此
-    // 收敛成「不过滤」（null），勾选标记全部亮起；收敛本身发生在实时目录到达之后
     // （那一半由 adapter 的「白名单只在实时目录上收敛」那组用例钉住）。
     const whitelisted = await call({
       url: QODER_ROUTE_PREFIX + '/settings',
@@ -298,7 +278,6 @@ describe('Qoder 路由', () => {
     expect(whitelistedStatus.enabledModelIds).toBeNull()
     expect(whitelistedStatus.models.every((model) => model.enabled)).toBe(true)
 
-    // null = 回到不过滤。
     const unfiltered = await call({
       url: QODER_ROUTE_PREFIX + '/settings',
       method: 'POST',
@@ -326,10 +305,8 @@ describe('Qoder 路由', () => {
     const firstStatus = first.body.value as QoderStatusDto
     // 应答先出去：这一次拿到的是随包兜底表，而不是等上游回来的真实目录。
     expect(firstStatus.models.length).toBe(QODER_MODEL_CATALOG_GLOBAL.length)
-    // 但应答已经告诉客户端「目录马上会被顶掉」，卡片据此补读一次。
     expect(firstStatus.catalogRefreshing).toBe(true)
 
-    // 后台那次刷新落地：上游被打了一次。
     await waitFor(() => catalogCalls() === 1)
 
     // 第二次轮询：缓存已建立且新鲜，一次上游都不该再打。
@@ -338,7 +315,6 @@ describe('Qoder 路由', () => {
     expect(catalogCalls()).toBe(1)
     // 而且这一次下发的是真实目录：两条来自上游，不是兜底表。
     expect(secondStatus.models.map((model) => model.id)).toEqual(['Lite', 'Ultimate'])
-    // 不再需要补读，客户端不会反复来问。
     expect(secondStatus.catalogRefreshing).toBe(false)
 
     // 第三拍也一样：TTL 是 30 分钟，60 秒轮询在绝大多数拍上都命中缓存。
@@ -352,7 +328,6 @@ describe('Qoder 路由', () => {
     const { call, dispose } = setup({ fetchFn })
     const captured = await call({ url: QODER_ROUTE_PREFIX + '/status' })
     expect((captured.body.value as QoderStatusDto).catalogRefreshing).toBe(false)
-    // 给后台留出机会：它一次都不该被启动。
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(catalogCalls()).toBe(0)
     dispose()
@@ -362,11 +337,9 @@ describe('Qoder 路由', () => {
     const { call, dispose } = setup()
     expect((await call({ url: QODER_ROUTE_PREFIX + '/nope' })).status).toBe(404)
     expect((await call({ url: QODER_ROUTE_PREFIX + '/status', method: 'POST', body: {} })).status).toBe(405)
-    // CN 的设备流被 host 拒绝（卡片那边同时把按钮藏起来）。
     const cn = await call({ url: QODER_ROUTE_PREFIX + '/login/start', method: 'POST', body: { region: 'cn' } })
     expect(cn.status).toBe(200)
     expect((cn.body.value as { status: string }).status).toBe('error')
-    // cancel 回 idle。
     const cancelled = await call({ url: QODER_ROUTE_PREFIX + '/login/cancel', method: 'POST', body: {} })
     expect((cancelled.body.value as { status: string }).status).toBe('idle')
     const loginStatus = await call({ url: QODER_ROUTE_PREFIX + '/login/status' })
@@ -374,24 +347,15 @@ describe('Qoder 路由', () => {
     resetQoderLogin()
     dispose()
   })
-  // -------------------------------------------------------------------------
-  // 目录刷新落地后的事件
-  // -------------------------------------------------------------------------
 
   /**
    * `llm/adapters-updated` 是 DSH 重建模型选择器的唯一信号。
-   *
-   * `POST /catalog/refresh` 与应答背后那次自动刷新都会更新进程内目录，但旧实现
-   * 一条路径都不发这个事件（只有 `POST /settings` 改 enabled/enabledModelIds 时发）。
-   * 于是即使真实目录已经拿到，`session/modelCatalog` 的快照也不会重读，选择器
-   * 就一直停在空分组上。
    */
   it('POST /catalog/refresh 拿到新目录后发出 llm/adapters-updated', async () => {
     const { fetchFn, catalogCalls } = catalogFetchSpy(['Lite', 'Ultimate'])
     const { pool, call, dispose, ctx } = setup({ fetchFn })
     await pool.addAccount(credentials())
 
-    // 冷启动：进程里没有任何实时目录，这次刷新会真的带来一份新的。
     const captured = await call({ url: QODER_ROUTE_PREFIX + '/catalog/refresh', method: 'POST', body: {} })
     expect(captured.status).toBe(200)
     expect(catalogCalls()).toBe(1)
@@ -414,20 +378,16 @@ describe('Qoder 路由', () => {
     const { pool, call, dispose, ctx } = setup({ fetchFn })
     await pool.addAccount(credentials())
 
-    // 第一拍：真的拿到了新目录，事件发出。
     await call({ url: QODER_ROUTE_PREFIX + '/catalog/refresh', method: 'POST', body: {} })
     expect(ctx.emit).toHaveBeenCalledWith('llm/adapters-updated')
     expect(catalogCalls()).toBe(1)
 
-    // 第一拍的那一次事件已经记下了；从这里开始只数新增的。
     const emit = ctx.emit as unknown as { mock: { calls: unknown[][] } }
     const callsBefore = emit.mock.calls.length
     expect(callsBefore).toBe(1)
 
-    // 第二拍：上游答的还是同一批 id，目录没有变化。
     await call({ url: QODER_ROUTE_PREFIX + '/catalog/refresh', method: 'POST', body: {} })
     expect(catalogCalls()).toBe(2)
-    // 一次都不新增：目录没变，没有任何订阅方需要重读。
     expect(emit.mock.calls.length).toBe(callsBefore)
     dispose()
   })
@@ -443,28 +403,14 @@ describe('Qoder 路由', () => {
 
     const first = await call({ url: QODER_ROUTE_PREFIX + '/status' })
     expect((first.body.value as QoderStatusDto).models.length).toBe(QODER_MODEL_CATALOG_GLOBAL.length)
-    // 应答先出去，这次事件此时还不该发生（目录还没落地）。
     expect(ctx.emit).not.toHaveBeenCalledWith('llm/adapters-updated')
 
     await waitFor(() => catalogCalls() === 1)
-    // 刷新落地之后：目录真的换了，事件随之发出。
     await waitFor(() => (ctx.emit as unknown as { mock: { calls: unknown[][] } }).mock.calls.length > 0)
     expect(ctx.emit).toHaveBeenCalledWith('llm/adapters-updated')
     dispose()
   })
 
-  // -------------------------------------------------------------------------
-  // 兜底表阶段不按白名单收敛（缺陷 1 在状态面上的那一半）
-  // -------------------------------------------------------------------------
-
-  /**
-   * 冷启动时卡片不该显示「一个都没勾」。
-   *
-   * 用户的白名单是**实时目录**的词汇（`DeepSeek-Flash`），兜底表把同一批模型叫
-   * `DeepSeek-V4-Flash`。按白名单去筛兜底表必然收敛成空，于是适配器那边一个模型
-   * 都不返回、选择器里整个 Qoder 分组消失，卡片这边则显示「一个都没勾」——
-   * 同一个状态在两张面上说两句矛盾的话。
-   */
   it('兜底表阶段不按白名单收敛：卡片照常勾上，状态里的白名单原样保留', async () => {
     const { call, dispose } = setup()
     const whitelisted = await call({
@@ -474,12 +420,10 @@ describe('Qoder 路由', () => {
     })
     const status = whitelisted.body.value as QoderStatusDto
     // 兜底表阶段：生效的选择是「不过滤」（null），勾选标记全部亮起——而不是
-    // 按一套错词汇筛成空数组、让卡片说「一个都没勾」。
     expect(status.enabledModelIds).toBeNull()
     expect(status.models.length).toBe(QODER_MODEL_CATALOG_GLOBAL.length)
     expect(status.models.every((model) => model.enabled)).toBe(true)
 
-    // 而 `[]`（全关）在这个阶段照样生效：它是用户明确的意图，与词汇表无关。
     const cleared = await call({
       url: QODER_ROUTE_PREFIX + '/settings',
       method: 'POST',

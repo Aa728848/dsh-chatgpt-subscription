@@ -68,7 +68,6 @@ describe('strict runtime capability gate & evidence registry', () => {
   })
 
   it('requires non-empty explicit authMode, wire, model, provider, and capability', () => {
-    // Missing or empty authMode fails closed
     const noAuth = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -80,7 +79,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     expect(noAuth.state).toBe('unknown')
     expect(noAuth.reason).toContain('requires non-empty')
 
-    // Whitespace only authMode fails closed
     const wsAuth = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -90,7 +88,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(wsAuth.allowed).toBe(false)
 
-    // Empty wire fails closed
     expect(
       evaluateCapability({
         provider: 'ollama',
@@ -101,7 +98,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }).allowed,
     ).toBe(false)
 
-    // Empty model fails closed
     expect(
       evaluateCapability({
         provider: 'ollama',
@@ -124,19 +120,16 @@ describe('strict runtime capability gate & evidence registry', () => {
       'qwen2-vl',
     ])
 
-    // Legitimate known vision models match
     expect(isKnownOllamaVisionModel('llama3.2-vision:11b')).toBe(true)
     expect(isKnownOllamaVisionModel('llava:latest')).toBe(true)
     expect(isKnownOllamaVisionModel('qwen2.5-vl:7b')).toBe(true)
 
-    // Hijacked prefixes strictly do not match
     expect(isKnownOllamaVisionModel('llava-evil')).toBe(false)
     expect(isKnownOllamaVisionModel('llava-evil:13b')).toBe(false)
     expect(isKnownOllamaVisionModel('llama3.2-vision-unauthorized:latest')).toBe(false)
     expect(isKnownOllamaVisionModel('llama3:8b')).toBe(false)
     expect(isKnownOllamaVisionModel('mistral:7b')).toBe(false)
 
-    // Gate allows valid model with exact wire and authMode
     const validVision = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -148,7 +141,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     expect(validVision.state).toBe('supported')
     expect(validVision.evidence?.testPath).toBe('test/ollama-projection.test.ts')
 
-    // Gate allows native wire as well
     const nativeWireVision = evaluateCapability({
       provider: 'ollama',
       wire: 'native',
@@ -158,7 +150,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(nativeWireVision.allowed).toBe(true)
 
-    // Gate strictly rejects llava-evil
     const hijacked = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -169,7 +160,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     expect(hijacked.allowed).toBe(false)
     expect(hijacked.state).toBe('unknown')
 
-    // Gate strictly rejects non-vision model
     const nonVision = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -179,7 +169,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(nonVision.allowed).toBe(false)
 
-    // Incompatible auth mode rejected
     const badAuth = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -189,7 +178,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(badAuth.allowed).toBe(false)
 
-    // Incompatible wire rejected
     const badWire = evaluateCapability({
       provider: 'ollama',
       wire: 'grpc',
@@ -199,7 +187,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(badWire.allowed).toBe(false)
 
-    // requireCapability throws on rejected query
     expect(() =>
       requireCapability({
         provider: 'ollama',
@@ -221,7 +208,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     expect(isKnownOllamaThinkingModel('deepseek-r1-fake:latest')).toBe(false)
     expect(isKnownOllamaThinkingModel('llama3:8b')).toBe(false)
 
-    // Valid thinking model allowed
     const validThinking = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -233,7 +219,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     expect(validThinking.state).toBe('supported')
     expect(validThinking.evidence?.testPath).toBe('test/ollama-projection.test.ts')
 
-    // Non-thinking model denied
     const nonThinking = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -243,7 +228,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(nonThinking.allowed).toBe(false)
 
-    // Ollama thinking replay across turns is unverified/unsupported by cloud limits
     const thinkReplay = evaluateCapability({
       provider: 'ollama',
       wire: 'openai',
@@ -274,7 +258,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }
     }
 
-    // requireCapability succeeds
     const required = requireCapability({
       provider: 'command-code',
       wire: 'openai',
@@ -284,7 +267,6 @@ describe('strict runtime capability gate & evidence registry', () => {
     })
     expect(required.allowed).toBe(true)
 
-    // Unsupported wire fails closed
     expect(
       evaluateCapability({
         provider: 'command-code',
@@ -295,7 +277,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }).allowed,
     ).toBe(false)
 
-    // Unsupported auth mode fails closed
     expect(
       evaluateCapability({
         provider: 'command-code',
@@ -306,7 +287,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }).allowed,
     ).toBe(false)
 
-    // Other providers fail closed on ZDR
     expect(
       evaluateCapability({
         provider: 'codex-chatgpt',
@@ -319,7 +299,6 @@ describe('strict runtime capability gate & evidence registry', () => {
   })
 
   it('denies unverified features by default (MiniMax replay, Codex websocket)', () => {
-    // MiniMax thinking replay: offline implementation exists, but subscription gateway is unverified (W4)
     expect(
       evaluateCapability({
         provider: 'minimax-code',
@@ -330,7 +309,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }).allowed,
     ).toBe(false)
 
-    // Codex remote-v2 has an official offline contract and an implemented replay path.
     expect(
       evaluateCapability({
         provider: 'codex-chatgpt',
@@ -341,7 +319,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }).allowed,
     ).toBe(true)
 
-    // Codex tool search is unverified on subscription endpoint
     expect(
       evaluateCapability({
         provider: 'codex-chatgpt',
@@ -352,7 +329,6 @@ describe('strict runtime capability gate & evidence registry', () => {
       }).allowed,
     ).toBe(false)
 
-    // Codex WebSocket transport is unverified/unimplemented in production path
     expect(
       evaluateCapability({
         provider: 'codex-chatgpt',
@@ -403,15 +379,12 @@ describe('strict runtime capability gate & evidence registry', () => {
       capability: 'prompt-cache-read' as const,
     }
 
-    // Default registry rejects
     expect(evaluateCapability(query).allowed).toBe(false)
 
-    // Custom registry allows isolated evaluation
     const customEval = evaluateCapability(query, customTestRegistry)
     expect(customEval.allowed).toBe(true)
     expect(customEval.evidence?.id).toBe('test-custom-cap')
 
-    // Global registry remains untouched and frozen
     expect(evaluateCapability(query).allowed).toBe(false)
     expect(Object.isFrozen(CAPABILITY_EVIDENCE_REGISTRY)).toBe(true)
   })

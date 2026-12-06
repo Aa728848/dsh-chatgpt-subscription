@@ -21,16 +21,10 @@ import { PROVIDER_ID, resolveApiEnv } from './types.ts'
 import type { CommandCodeAccountQuota, CommandCodeAccountSummaryDto, CommandCodeApiEnv } from '../../../shared/command-code-contracts.ts'
 import type { PoolAccountQuotaDto } from '../../../shared/account-pool-contracts.ts'
 
-/**
- * One cached snapshot as the shared account card renders it.
- *
- * A usage window states its own consumed share, so it maps straight across; a
- * window whose share nobody measured is dropped rather than drawn at 0, which
- * would claim an unspent window no reading supports.
- *
- * Exported for the pool's regression tests; the card only reaches it through
- * the summary hook.
- */
+/** One cached snapshot as the shared account card renders it. A usage window states its own
+ * consumed share, so it maps straight across; a window whose share nobody measured is dropped
+ * rather than drawn at 0, which would claim an unspent window no reading supports. Exported
+ * for the pool's regression tests; the card only reaches it through the summary hook. */
 export function commandCodePoolQuota(cached: CommandCodeAccountQuota): PoolAccountQuotaDto | undefined {
   return poolQuota(cached.fetchedAt, cached.windows.map((window) => quotaWindow(
     window.label,
@@ -39,14 +33,10 @@ export function commandCodePoolQuota(cached: CommandCodeAccountQuota): PoolAccou
   )))
 }
 
-/**
- * This key's own newest snapshot, ready for the account card.
- *
- * Quota follows the account, so the pool reports what the line already
- * remembered for THIS account id. The lookup is a pure memory read: the card
- * builds its account list here, and that must never cost one upstream request
- * per pooled key.
- */
+/** This key's own newest snapshot, ready for the account card. Quota follows the account, so
+ * the pool reports what the line already remembered for THIS account id. The lookup is a pure
+ * memory read: the card builds its account list here, and that must never cost one upstream
+ * request per pooled key. */
 function quotaFor(accountId: string): PoolAccountQuotaDto | undefined {
   const cached = getCachedQuotaFor(accountId)
   return cached === undefined ? undefined : commandCodePoolQuota(cached)
@@ -71,10 +61,8 @@ export function commandCodePoolPath(): string {
 }
 
 /**
- * Stable identity of one key.
- *
- * A user id plus the key name is what Command Code Studio itself shows, so two
- * keys minted from the same account stay distinguishable; without a user id the
+ * Stable identity of one key. A user id plus the key name is what Command Code Studio itself
+ * shows, so two keys minted from the same account stay distinguishable; without a user id the
  * key's digest is the identity. The digest is never written anywhere.
  */
 export function commandCodeAccountKey(credentials: CommandCodeCredentials): string {
@@ -142,11 +130,9 @@ export interface CommandCodeAccountPoolOptions {
 }
 
 /**
- * Command Code's account pool.
- *
- * A Command Code credential is a long-lived bearer key with nothing to refresh,
- * so this wrapper only supplies identity, display facts and the mirror of the
- * single-credential file the plugin used before the pool existed.
+ * Command Code's account pool. A Command Code credential is a long-lived bearer key with
+ * nothing to refresh, so this wrapper only supplies identity, display facts and the mirror of
+ * the single-credential file the plugin used before the pool existed.
  */
 export class CommandCodeAccountPool extends AccountPoolCore<
   CommandCodeCredentials,
@@ -244,10 +230,9 @@ export class CommandCodeAccountPool extends AccountPoolCore<
   }
 
   /**
-   * Pick the key for the next request, with the API environment it belongs to.
-   *
-   * A key issued for one deployment must not be sent to another, so the
-   * environment travels with the credential rather than with the process.
+   * Pick the key for the next request, with the API environment it belongs to. A key issued for
+   * one deployment must not be sent to another, so the environment travels with the credential
+   * rather than with the process.
    */
   async getEffectiveCredential(
     excludeIds?: ReadonlySet<string>,

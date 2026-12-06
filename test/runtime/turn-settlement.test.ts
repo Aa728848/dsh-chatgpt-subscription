@@ -357,7 +357,6 @@ describe('#164 结构化收尾观测', () => {
         resumeTurn: 3,
       })
     }
-    // 清空 activeSubagents 后，后续无新派发时的回合结算不再被旧子代理拖入 waiting
     h.final(3)
     const lastSettle = h.records().at(-1)?.data as { category?: string; waitingOn?: unknown[] } | undefined
     expect(lastSettle?.waitingOn?.filter(item => (item as { kind?: string }).kind === 'subagent')).toEqual([])

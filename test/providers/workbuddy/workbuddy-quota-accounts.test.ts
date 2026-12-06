@@ -1,14 +1,9 @@
 /**
- * WorkBuddy quota follows the account, not the line.
- *
- * The pool's settings card renders each account its own reading, which needs
- * two things this file pins: the quota cache remembers one newest snapshot PER
- * ACCOUNT (bounded, oldest evicted) instead of one slot that only ever
- * described whichever account was read last, and the pool publishes that
- * snapshot on the account it belongs to — and on no other.
- *
- * The mapping from the billing DTO is pinned here too, because it is the one
- * place that decides which of the DTO's fields is the consumed share.
+ * WorkBuddy quota follows the account, not the line. The pool's settings card renders each account its own reading, which
+ * needs two things this file pins: the quota cache remembers one newest snapshot PER ACCOUNT (bounded, oldest evicted)
+ * instead of one slot that only ever described whichever account was read last, and the pool publishes that snapshot on the
+ * account it belongs to — and on no other. The mapping from the billing DTO is pinned here too, because it is the one place
+ * that decides which of the DTO's fields is the consumed share.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'

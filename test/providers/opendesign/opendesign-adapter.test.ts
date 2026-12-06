@@ -1,10 +1,3 @@
-/**
- * The OpenDesign adapter: stream translation over a live socket double, account
- * rotation on account-level refusals, and the pre-connection retry rule.
- *
- * Nothing here reaches OpenDesign: the pool and settings stores are in-memory
- * or in a temp directory, and fetch is a double.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -135,16 +128,6 @@ describe('OpenDesignAdapter', () => {
     expect(accounts[0]!.planLabel).toBe('gpt-6-luna')
   })
 
-  /**
-   * The header deadline is a HEADER deadline.
-   *
-   * A thinking-heavy answer can run for minutes, and the failure it used to
-   * cause was silent and repeatable: the deadline stayed armed on the fetch
-   * signal, so at 180s the body was aborted mid-reasoning with "The operation
-   * was aborted due to timeout", the host retried, and the retry died at the
-   * same wall clock. Here the budget is 30ms and the answer starts after 40ms,
-   * so an armed deadline fails this test while a cleared one passes.
-   */
   it('keeps streaming past the header deadline once the headers arrived', async () => {
     await pool.addAccount({ kind: 'api-key', apiKey: 'od_good' }, 'main')
     const encoder = new TextEncoder()
@@ -163,7 +146,7 @@ describe('OpenDesignAdapter', () => {
             settled = true
             try {
               controller.error(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
-            } catch { /* already closed */ }
+            } catch {   }
           })
           let index = 0
           const push = (): void => {
@@ -398,12 +381,6 @@ describe('OpenDesignAdapter plan filter', () => {
   })
 })
 
-/**
- * The wire-level seams that live at the adapter boundary rather than in the
- * mapper: the tool-update capability it advertises, the request image budget it
- * applies before resolving attachments, and the ordering refusal it raises
- * before a request can leave the process.
- */
 describe('OpenDesignAdapter wire seams', () => {
   it('advertises the in-history tool update mode older harnesses ignore', async () => {
     const adapter = new OpenDesignAdapter(settings, { fetchFn: (async () => new Response('{}')) as typeof fetch, accountPool: pool })
@@ -468,24 +445,12 @@ describe('OpenDesignAdapter wire seams', () => {
       if (typeof message.content === 'string') return message.role + ':text'
       return message.role + ':' + (message.content as Array<{ type: string }>).map((part) => part.type).join('+')
     })
-    // The first message no longer carries an image at all, so it collapses to
-    // the plain-string form (its text keeps both the original text and the
-    // placeholder); the second still sends its picture.
     expect(shape).toEqual(['user:text', 'user:image_url'])
     expect(wire).toContain(small.toString('base64').slice(0, 24))
     // Durable history is untouched: only the request that was about to be built changed.
     expect((messages[0]!.content[1] as { type: string }).type).toBe('image')
   })
 
-  /**
-   * The budget measures what is SENT, not what is STORED.
-   *
-   * An oversized image is downsized before delivery — that is what
-   * `readImageRequest` is for — so a 5 MB screenshot reaches the wire as a
-   * ~270 KB request version. Screening on `attachment.bytes` counted that image
-   * as ~6.7 MB of base64 and dropped it, which is the over-count the shared
-   * helper documents on `requestImagePayloadLength`.
-   */
   it('keeps an image whose stored bytes exceed the budget once a request version fits', async () => {
     await pool.addAccount({ kind: 'api-key', apiKey: 'od_good' }, 'main')
     let sent: Record<string, unknown> | undefined
@@ -570,16 +535,6 @@ describe('OpenDesignAdapter wire seams', () => {
   })
 })
 
-/**
- * The one replay a refused output budget earns.
- *
- * The generic OpenAI-compatible path stays on `max_tokens`, and a gateway that
- * serves a reasoning-era model under an id the official rule does not match
- * answers with the official refusal: it names the field it rejects and the one
- * it wants. That wording is answered ONCE by moving the budget to
- * `max_completion_tokens`. Any other 400 is the caller's mistake and is never
- * replayed.
- */
 describe('OpenDesignAdapter output budget downgrade', () => {
   const OFFICIAL_REFUSAL = "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
 

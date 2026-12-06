@@ -1,11 +1,3 @@
-/**
- * OpenDesign settings and pool documents: the parsers, the tri-state model
- * selection, and the write/read pair of the production store.
- *
- * The round-trip cases write with the production serializer and read with the
- * production parser — a hand-built fixture would prove the fixture, not the
- * store.
- */
 import { describe, expect, it } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -152,15 +144,6 @@ describe('OpenDesignModelSettingsStore', () => {
   })
 })
 
-/**
- * Interleaved writes.
- *
- * `syncCatalog` is fire-and-forget on this line, so a sync really can land between
- * a selection change's read and its write. Every mutator derives a WHOLE document
- * from the document it read, so two of them in flight at once each erase the
- * other's fields — the store therefore serializes them, and these three cases are
- * what holds it to that.
- */
 describe('OpenDesignModelSettingsStore write queue', () => {
   it('does not let an overlapping catalog sync swallow a selection change', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'opendesign-queue-'))
@@ -194,9 +177,6 @@ describe('OpenDesignModelSettingsStore write queue', () => {
       const file = path.join(dir, 'nested', 'models.json')
       const store = new OpenDesignModelSettingsStore(file)
       await store.update({ defaultMaxTokens: 1_000 })
-      // That write created `nested/`; hand the path back to a regular file so the
-      // NEXT write fails while creating the directory — a failure inside the queue,
-      // which is the case that used to poison it.
       await fs.rm(path.join(dir, 'nested', 'models.json'))
       await fs.rmdir(path.join(dir, 'nested'))
       await fs.writeFile(path.join(dir, 'nested'), 'blocker')

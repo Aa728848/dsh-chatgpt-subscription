@@ -1,10 +1,4 @@
-/**
- * Russian dictionary for the Claude subscription tab.
- *
- * Key set and order mirror the `zh` source; meaning follows `en`. The shared
- * account-pool labels come from `./account-pool.ts`, with the same overrides the
- * source applies on top of them.
- */
+/** Russian dictionary for the Claude subscription tab. */
 import { accountPoolRu } from './account-pool.ts'
 import type { ClaudeLocaleKey } from '../providers/claude/locales.ts'
 
@@ -14,7 +8,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   title: 'Claude (подписка)',
   pageDesc: 'Войдите в подписку Claude Pro/Max и управляйте моделями, уровнями рассуждений, контекстными окнами и квотой.',
 
-  // --- Account card ---
   account: 'Аккаунт',
   signedIn: 'Вход выполнен',
   signedOut: 'Вход не выполнен',
@@ -27,7 +20,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   sourceClaudeCode: 'Локальный Claude Code',
   adoptedBadge: 'Импортированный снимок',
 
-  // --- Sign-in flow ---
   signIn: 'Войти в Claude',
   signInSection: 'Вход',
   signInAgain: 'Войти заново',
@@ -49,12 +41,10 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   manualPasteSubmit: 'Отправить код',
   manualPasteSubmitting: 'Отправляем…',
 
-  // --- Adoption of the local Claude Code sign-in ---
   importClaudeCode: 'Импортировать вход локального Claude Code',
   importing: 'Импорт…',
   stopImporting: 'Остановить импорт',
 
-  // --- Connection ---
   connection: 'Соединение',
   testConnection: 'Проверить соединение',
   testingConnection: 'Проверяем…',
@@ -66,7 +56,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   routeOwned: 'Маршрут моделей обслуживает этот плагин',
   routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}. Удалите дублирующего провайдера в настройках DSH и повторите.',
 
-  // --- Models ---
   modelsSection: 'Модели',
   modelsHint: 'Модель попадает в список выбора модели на странице диалога, только если она отмечена.',
   refreshCatalog: 'Обновить каталог моделей',
@@ -81,7 +70,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   thinkingModeBudget: 'Рассуждения с бюджетом',
   thinkingModeNone: 'Без рассуждений',
 
-  // --- Thinking ---
   enhanced: 'Рассуждения',
   defaultReasoningEffort: 'Уровень рассуждений по умолчанию',
   defaultReasoningEffortHint: 'Показаны все уровни каталога; отправляется только поддерживаемый моделью.',
@@ -110,7 +98,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   modelLadders: 'Уровни по моделям',
   modelLadderNone: 'Эта модель не принимает уровень рассуждений',
 
-  // --- Context windows ---
   contextWindowSection: 'Контекстное окно модели',
   contextWindowHint: 'Берётся значение каталога; сброс удаляет локальное переопределение.',
   contextWindowReset: 'Сбросить к умолчанию',
@@ -126,7 +113,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   saving: 'Сохраняем…',
   tokens: 'токены',
 
-  // --- Quota ---
   quotaSection: 'Расход и квота',
   quotaDesc: 'Данные из эндпоинта расхода Claude; обновление не чаще раза в 60 секунд.',
   refreshQuota: 'Обновить расход',

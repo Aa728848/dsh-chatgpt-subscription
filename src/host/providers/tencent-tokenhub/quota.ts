@@ -1,15 +1,8 @@
-/**
- * TokenHub 套餐的额度窗口，从腾讯云控制面读取。
- *
- * 只有**企业版**有接口：TokenHub 的云 API 以 `DescribeTokenPlanList` /
- * `DescribeTokenPlan` 告诉账号的套餐用了多少（TOKENHUB_OPENAPI_VERSION、
- * TC3-HMAC-SHA256，用账号的 SecretId/SecretKey 签，绝不用套餐自己的 `sk-tp-` key）。
- * 个人版没有任何接口，控制台之外拿不到；拿不到就不出卡，绝不编一个 0 出来。
- * 来源：magpie internal/provider/tencent_usage.go（其注释引腾讯云 api/1823/132270）。
- *
- * 注意：签名实现按腾讯云文档的 TC3 规范写成纯函数，但**没有**对真实账号验证过；
- * 相关风险写在 docs/tencent-tokenhub-line-plan.md 的 left-unverified 里。
- */
+/** TokenHub 套餐的额度窗口，从腾讯云控制面读取。 只有**企业版**有接口：TokenHub 的云 API 以 `DescribeTokenPlanList` /
+ * `DescribeTokenPlan` 告诉账号的套餐用了多少（TOKENHUB_OPENAPI_VERSION、 TC3-HMAC-SHA256，用账号的 SecretId/SecretKey
+ * 签，绝不用套餐自己的 `sk-tp-` key）。 个人版没有任何接口，控制台之外拿不到；拿不到就不出卡，绝不编一个 0 出来。 来源：magpie
+ * internal/provider/tencent_usage.go（其注释引腾讯云 api/1823/132270）。 注意：签名实现按腾讯云文档的 TC3
+ * 规范写成纯函数，但**没有**对真实账号验证过； 相关风险写在 docs/tencent-tokenhub-line-plan.md 的 left-unverified 里。 */
 import { createHash, createHmac } from 'node:crypto'
 import type { TokenHubDeployment, TokenHubQuotaDto, TokenHubQuotaWindowDto } from '../../../shared/tencent-tokenhub-contracts.ts'
 import { TOKENHUB_OPENAPI_HOST, TOKENHUB_OPENAPI_REGION, TOKENHUB_OPENAPI_SERVICE, TOKENHUB_OPENAPI_VERSION } from './types.ts'

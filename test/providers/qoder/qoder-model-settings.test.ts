@@ -1,11 +1,3 @@
-/**
- * Qoder 模型勾选的**三态**（`null` = 不过滤 / `[]` = 全关 / 非空 = 白名单）。
- *
- * 钉的是这条线路曾经真出过的 bug：schemastery 把缺省的 `z.array(z.string())`
- * 归一化成 `[]`，于是「空数组」同时表示「没挑过」，卡片上的「全不选」提交 `[]`
- * 与「全选」完全等价——一个点不出效果的按钮。所以这里逐条验证三种状态都能
- * 原样穿过解析、合并、落盘与 register 接缝。
- */
 import { mkdtempSync, readFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -34,8 +26,6 @@ describe('parseQoderModelSettings（三态解析）', () => {
   })
 
   it('空数组如实保留：用户明确全关，不许被读成缺省', () => {
-    // 带着迁移标记的文档：`[]` 就是用户按下的「全不选」。
-    // （没有标记的 `[]` 是旧版本出厂值，读成 null——见下面「一次性迁移」那组。）
     expect(parseQoderModelSettings({
       enabledModelIds: [],
       selectionVersion: QODER_SELECTION_VERSION,
@@ -90,10 +80,6 @@ describe('QoderModelSettingsStore（落盘往返）', () => {
 })
 
 describe('旧版本 \`[]\` 的一次性迁移（selectionVersion）', () => {
-  // 旧版本的出厂值就是 []：defaultQoderModelSettings() 返回
-  // [...DEFAULT_VISIBLE_MODEL_IDS]，而 qoder 的 DEFAULT_VISIBLE_MODEL_IDS === []。
-  // 所以每一个老用户的落盘文件里都写着 "enabledModelIds": []，旧语义下那是
-  // 「不过滤」。没有迁移的话，升级后这些人会一个模型都不剩。
   function legacyDocument(): Record<string, unknown> {
     return {
       enabled: true,
@@ -109,10 +95,8 @@ describe('旧版本 \`[]\` 的一次性迁移（selectionVersion）', () => {
     const store = new QoderModelSettingsStore(path.join(dir, 'models.json'))
     await fs.writeFile(store.path(), JSON.stringify(legacyDocument(), null, 2) + '\n', 'utf8')
 
-    // 内存里的结果：旧版本的「没挑过」= 不过滤。
     expect((await store.read()).enabledModelIds).toBeNull()
 
-    // 落盘后的结果：标记补上了，空数组也真的被改写成 null。
     const onDisk = JSON.parse(readFileSync(store.path(), 'utf8')) as Record<string, unknown>
     expect(onDisk.selectionVersion).toBe(QODER_SELECTION_VERSION)
     expect(onDisk.enabledModelIds).toBeNull()
@@ -123,14 +107,11 @@ describe('旧版本 \`[]\` 的一次性迁移（selectionVersion）', () => {
     const store = new QoderModelSettingsStore(path.join(dir, 'models.json'))
     await fs.writeFile(store.path(), JSON.stringify(legacyDocument(), null, 2) + '\n', 'utf8')
 
-    // 第一次读：旧文档被迁移成 null。
     expect((await store.read()).enabledModelIds).toBeNull()
 
-    // 用户真的点了「全不选」。
     const cleared = await store.updateSettings({ enabledModelIds: [] })
     expect(cleared.enabledModelIds).toEqual([])
 
-    // 再读：必须还是 []，而不是被迁移逻辑当成旧版本默认值翻回 null。
     expect((await store.read()).enabledModelIds).toEqual([])
     const onDisk = JSON.parse(readFileSync(store.path(), 'utf8')) as Record<string, unknown>
     expect(onDisk.enabledModelIds).toEqual([])
@@ -153,7 +134,6 @@ describe('旧版本 \`[]\` 的一次性迁移（selectionVersion）', () => {
     const once = parseQoderModelSettings(legacy)
     const twice = parseQoderModelSettings(legacy)
     expect(twice).toEqual(once)
-    // 第一次：旧文档要迁移；解析结果已经带上标记，再拿它当文档就不再迁移。
     expect(needsQoderSelectionMigration(legacy)).toBe(true)
     expect(needsQoderSelectionMigration(once)).toBe(false)
     expect(parseQoderModelSettings(once).enabledModelIds).toBeNull()
@@ -181,7 +161,6 @@ describe('旧版本 \`[]\` 的一次性迁移（selectionVersion）', () => {
 })
 
 describe('registerQoderPreferenceStore（register 接缝上的三态）', () => {
-  /** 一个把值放在内存里的最小 settings 服务；schema 只用来暴露它的 default。 */
   function memorySettings(initial: Record<string, unknown> = {}): {
     service: unknown
     written: Record<string, unknown>[]
@@ -231,24 +210,20 @@ describe('registerQoderPreferenceStore（register 接缝上的三态）', () => 
   })
 
   it('旧版 register 文档（无标记 + []）也迁移成 null：两条后端同一套规则', async () => {
-    // 旧代码的 update() 写的是 `enabledModelIds: normalized.enabledModelIds ?? []`，
     // 所以 register 文档里同样会留下没有标记的 []。schema 的缺省值必须是 0（旧版），
     // 否则这些文档会被读成「全关」——文件后端修好了、register 还坏着的经典来路。
     const { service, written } = memorySettings({ enabledModelIds: [] })
     const store = registerQoderPreferenceStore(service, new QoderModelSettingsStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'qoder-reg5-')), 'models.json')))
     expect(store.status().enabledModelIds).toBeNull()
 
-    // 写回时盖上新标记：此后这份文档里的 [] 才是「用户点了全不选」。
     await store.update({ enabled: true })
     expect(written[written.length - 1]?.selectionVersion).toBe(QODER_SELECTION_VERSION)
 
-    // 用户真的点了「全不选」之后，再读就是 []（不会被二次迁移翻回 null）。
     await store.update({ enabledModelIds: [] })
     expect(store.status().enabledModelIds).toEqual([])
   })
 
   it('签到开关也存得下：schema 与 update 两条路都带着它', async () => {
-    // 漏掉任一条，用户勾上的开关就存不下来，`GET /checkin` 永远答「未启用」——
     // 那是「文件后端修好了、register 还坏着」的同一个坑。
     const { service, written } = memorySettings()
     const store = registerQoderPreferenceStore(service, new QoderModelSettingsStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'qoder-reg6-')), 'models.json')))

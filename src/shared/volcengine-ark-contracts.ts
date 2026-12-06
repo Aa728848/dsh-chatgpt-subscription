@@ -1,10 +1,6 @@
-/**
- * Public host/client contract for the Volcengine Ark line (火山方舟 Ark 套餐).
- *
- * Nothing secret crosses this boundary: the plan inference key, the account AccessKey
- * pair and every signed control-plane payload stay host-side. Every upstream constant
- * used here is sourced in docs/volcengine-ark-line-plan.md.
- */
+/** Public host/client contract for the Volcengine Ark line (火山方舟 Ark 套餐). Nothing secret crosses this
+ * boundary: the plan inference key, the account AccessKey pair and every signed control-plane payload
+ * stay host-side. Every upstream constant used here is sourced in docs/volcengine-ark-line-plan.md. */
 
 export const VOLCENGINE_ARK_PROVIDER_ID = 'volcengine-ark'
 export const VOLCENGINE_ARK_PROVIDER_NAME = '火山方舟（Ark 套餐）'

@@ -44,15 +44,9 @@ interface Props {
   loadModelDirectory?: () => void
 }
 
-/**
- * The Antigravity (ACP) settings tab.
- *
- * One line here is deliberately absent: the account-pool card. This line does not
- * own accounts - the official CLI does - so rendering a pool would either be an
- * empty shell or, worse, a second place that claims to manage a sign-in it cannot
- * see. What is left is what the user actually chooses: which executable runs,
- * which models appear, the default thinking level, and how the agent's permission
- * requests are answered.
+/** The Antigravity (ACP) settings tab. This line does not own accounts - the official CLI does -
+ * so rendering a pool would either be an empty shell or, worse, a second place that claims to
+ * manage a sign-in it cannot see.
  */
 export function AntigravityAcpSection(props: Props): React.ReactElement {
   const [status, setStatus] = useState<AntigravityAcpStatusDto | null>(null)
@@ -132,8 +126,7 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
     const next = checked
       ? [...new Set([...current, id])]
       : current.filter(entry => entry !== id)
-    // A selection that covers the whole catalogue is stored as null, so it keeps
-    // tracking models the upstream adds later instead of freezing at today's list.
+    // A full-catalogue selection is stored as null, so models the upstream adds later stay enabled.
     applyEnabled(next.length === all.length ? null : next)
   }, [status, isModelEnabled, applyEnabled])
 
@@ -351,8 +344,8 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         {status !== null && !status.enabled && (
           <p className="dsha-notice">{t.disabledHint}</p>
         )}
-        {/* 条款风险不再占据卡面正文：它太长，一屏就被它吃掉。原句整段保留在折叠区里
-            （默认收起、仍在 DOM 中），需要时展开即可，等于「隐藏」而不是「删掉」。 */}
+        {/* 条款风险不占卡面正文，避免长段免责声明挤掉操作内容；完整原句放在默认收起的
+            折叠区里，仍留在 DOM 中，需要时可展开。 */}
         <details className="dshagy-details">
           <summary>{t.complianceSummary}</summary>
           <p>{t.complianceNotice}</p>

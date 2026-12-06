@@ -5,45 +5,8 @@ import {
 } from '../../common/cache-hint.ts'
 
 /**
- * When it is worth telling the user their prompt cache has gone cold.
- *
- * Kimi's cache is automatic and content-hash based, so a client gets no marker
- * that it is no longer being reused — the only evidence is the read ratio in
- * the usage stream. A conversation that sat idle past the cache lifetime pays
- * the full prompt again on its next turn, and it is large enough on a real
- * codebase to be worth a sentence.
- *
- * The trigger mirrors the official client's: idle beyond the cache lifetime AND
- * a context large enough that reprocessing it actually costs something. The
- * upstream rules arrive from a remote config that a private deployment cannot
- * reach, so the lifetime here is the measured one; the decision function stays
- * a pure function of its inputs so swapping the source later changes only where
- * the number comes from.
- */
-
-/**
- * How long an entry survives, in milliseconds.
- *
- * MEASURED, not documented. The coding endpoint publishes no cache lifetime and
- * its `5m`/`1h` write tiers cannot be selected from any official client, so the
- * only figure available is the survival curve: 30 minutes, derived from the
- * endpoint's own measured behaviour.
- *
- * The measurement (2026-10-02/03, three replicas per age, one fresh prefix per
- * age so the probe does not renew what it is timing) put Kimi's coding plan at
- * 3/3 warm through 25 minutes, 1/3 at 30 minutes, and 0/3 at 35 minutes — a
- * 25–35 minute bracket around a fuzzy edge.
- *
- * 25 minutes is the last age at which every replica was still warm, and that is
- * what this notice needs: it must arrive BEFORE the entry is surely gone. The
- * 30-minute point where most replicas had gone cold is too late — by then the
- * user has already paid for the reprocessed prefix, so a notice there describes
- * the bill instead of preventing it.
- *
- * The old value was 5 minutes, taken from the `5m` write tier's NAME. On this
- * endpoint the name is not the lifetime: that estimate warned from minute 6
- * onward while the entry was still warm for another 19.
- */
+ * Measured cache lifetime. The endpoint publishes none, so 25 minutes is the observed warm boundary.
+*/
 export const CACHE_TTL_MS = 25 * 60 * 1000
 
 /**
@@ -102,7 +65,7 @@ export function resetSessionActivity(sessionId?: string): void {
 
 export type { CacheHintDecision, CacheHintInput } from '../../common/cache-hint.ts'
 
-/** Kimi supplies its measured defaults; other providers call the common pure function directly. */
+/** Hint only after idle past the measured TTL and for a context large enough that reprocessing is visible. */
 export function evaluateCacheHint(input: CacheHintInput): CacheHintDecision {
   return evaluateSharedCacheHint({
     ...input,

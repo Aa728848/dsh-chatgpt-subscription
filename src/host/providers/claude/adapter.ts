@@ -1,6 +1,3 @@
-/**
- * DSH adapter for the `claude-subscription` route.
- */
 
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
@@ -108,17 +105,8 @@ import {
 } from '../_claude-shared/claude-code-corrections.ts'
 
 /**
- * Transient-failure retry policy for the `claude-subscription` route.
- *
- * The subscription is fronted by a shared gateway, so a call can fail with an
- * upstream 5xx or an `overloaded_error` (529) while the credential and the
- * account stay perfectly usable. Those are classified as SERVER/RATE_LIMIT and
- * given bounded backoff. Deliberately outside the set: INVALID_CREDENTIAL (a
- * rejected token fails identically on every attempt) and ABORTED (the caller
- * already cancelled).
- *
- * The values are the SAME ones every sibling provider line in this plugin
- * states, so this route never retries less than the rest of the plugin.
+ * Retry policy for this route. A shared gateway can return 5xx or overloaded_error
+ * (529) on an otherwise healthy request, so retry after a short backoff.
  */
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
@@ -127,32 +115,15 @@ const RETRY_POLICY = resolveRetryPolicy({
   backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
 }, 'dsh-chatgpt-subscription.claude.retry')
 
-/**
- * Hard ceiling on requests one stream may issue while rotating accounts.
- *
- * Three, not "as many as the pool holds": the bound exists so a pool that keeps
- * reporting another available account cannot turn one turn into an unbounded
- * fan-out across every account the user owns.
- */
+/** Hard cap on accounts tried per stream; prevents a pool from spinning forever. */
 const MAX_ATTEMPTS = 3
 
-/**
- * Cooldown a 429 imposes when the service names no reset instant.
- *
- * Deliberately far shorter than the 5-hour window it may be reporting: the
- * accurate wait arrives as `retry-after` or as the ISO instant in the error
- * message, and this is only the fallback for a response that states neither.
- */
+/** Fallback 429 cooldown, deliberately far shorter than a 5-hour window. */
 export const POOL_COOLDOWN_MS = 15 * 60 * 1000
 
 /**
- * Ceiling on any cooldown derived from a stated reset instant.
- *
- * A weekly window can legitimately name a reset days out, and parking one
- * account for days after a misread instant would look exactly like a broken
- * pool. Five hours — the shortest subscription window — is long enough to cover
- * the case this branch exists for and short enough that a wrong reading costs a
- * rotation rather than an account.
+ * Cap cooldowns derived from a reset instant. A weekly window can name days out,
+ * and parking an account for days after a misread timestamp would be costly.
  */
 const MAX_COOLDOWN_MS = 5 * 60 * 60 * 1000
 
@@ -186,13 +157,7 @@ export function assertClaudeCliVersionMeetsFloor(
   )
 }
 
-/**
- * The pool surface this adapter uses, stated structurally.
- *
- * See module note A1: './account-pool.ts' is a sibling chunk's file, and typing
- * against the five methods actually called keeps this adapter compilable
- * whether or not that file has landed.
- */
+/** The five pool methods this adapter calls; typing structurally keeps them decoupled. */
 export interface ClaudeAccountPoolLike {
   getEffectiveAccount(
     excludeIds?: ReadonlySet<string>,
@@ -216,12 +181,7 @@ export interface ClaudeAdapterOptions {
   attachments?: AttachmentImageReader
   /** Live catalog loader seam; defaults to this account's managed listing. */
   loadCatalog?: (credentials: ClaudeCredentials) => Promise<readonly ClaudeModelEntry[]>
-  /**
-   * Multi-account pool this adapter rotates through.
-   *
-   * Absent leaves the line on its single-credential path, which is what a
-   * headless test and any caller that predates the pool use.
-   */
+  /** Optional pool. Absent leaves the line on its single-credential path. */
   accountPool?: ClaudeAccountPoolLike
   /** Optional deployment override for cache-prefix behaviour. */
   promptCache?: PromptCacheOverride
@@ -269,19 +229,8 @@ class ClaudeAccountTokenStore implements ClaudeTokenStore {
 }
 
 /**
- * Whether this model may state a tool change in the history.
- *
- * Gated on the same capability that licenses a mid-conversation system message,
- * because that message is what carries the change: a model that folds those
- * messages back into the top-level `system` field cannot take a tool change
- * without moving the head, which is the cost the capability exists to avoid.
- *
- * `DSH_CLAUDE_TOOL_UPDATE=0` turns it off for one account without a code change,
- * mirroring the escape hatch kimi-code and the codex line carry.
- *
- * @param modelId - exact model id.
- * @returns the mode to declare, or undefined when every request must restate the
- * complete tool list.
+ * Whether the model can state a tool change in history. Requires mid-conversation
+ * system support; `DSH_CLAUDE_TOOL_UPDATE=0` disables it per account.
  */
 export function toolUpdateMode(modelId: string): 'in-history' | undefined {
   if (!claudeSupportsMidConversationSystemMessages(modelId)) return undefined
@@ -331,14 +280,7 @@ export class ClaudeAdapter extends LlmAdapter {
     return RETRY_POLICY
   }
 
-  /**
-   * This route prices no visual tokens.
-   *
-   * The subscription bills in subscription windows rather than per image, so
-   * there is no per-image price to state and the harness's neutral estimate is
-   * the honest answer. Stated explicitly, as every sibling line does, so the
-   * absence is a decision rather than an unimplemented method.
-   */
+  /** No visual-token price: subscription billing is windowed, so the harness estimate is correct. */
   imageRequestPricing(): undefined {
     return undefined
   }
@@ -348,13 +290,8 @@ export class ClaudeAdapter extends LlmAdapter {
   }
 
   /**
-   * The account record the single-credential path serves.
-   *
-   * The pinned account wins while it exists in the document — that is the
-   * account the user chose on the card, and honouring it here keeps the
-   * single-credential path agreeing with what the card shows. Otherwise the
-   * document is in insertion order and the first record is the primary one,
-   * which is also what the pool mirrors into this store.
+   * Account for the single-credential path: the pinned account wins when present,
+   * otherwise the first document record (the pool's primary mirror).
    */
   private async primaryAccount(settings: ClaudeModelSettings): Promise<ClaudeAccountRecord | null> {
     const document = await this.store.read()
@@ -368,12 +305,8 @@ export class ClaudeAdapter extends LlmAdapter {
   }
 
   /**
-   * Catalog for one credential: the account's live listing, or the shipped table.
-   *
-   * client.ts's loader never rejects and never returns empty — it answers with
-   * the shipped table when the call fails, precisely so a failed listing cannot
-   * become the hard "model must be in the catalog" gate. The guard here is for a
-   * caller-supplied seam that does neither.
+   * Catalog for one credential. The production loader always falls back to the
+   * shipped table; the guard covers a custom seam that does neither.
    */
   private async catalog(credentials: ClaudeCredentials): Promise<readonly ClaudeModelEntry[]> {
     const load = this.options.loadCatalog
@@ -383,16 +316,9 @@ export class ClaudeAdapter extends LlmAdapter {
   }
 
   /**
-   * The catalog a REQUEST should be validated against.
-   *
-   * The same two branches {@link resolveModel} takes, in the same order, because
-   * the live listing is authoritative for which ids exist and a floor recorded
-   * for a live-only id would otherwise be skipped. An absent credential is not an
-   * error here: with no account there is nothing to list and the shipped table is
-   * the only answer available, which is exactly what the preview path already
-   * assumes. A credential that cannot be read degrades to the shipped table for
-   * the same reason — the floor check must not be the thing that turns a listing
-   * failure into a failed request.
+   * Catalog for request validation, same branch order as resolveModel: the live
+   * listing owns ids; a missing credential or failed listing uses the shipped table
+   * rather than failing the request.
    */
   private async catalogForRequest(): Promise<readonly ClaudeModelEntry[]> {
     const record = await this.primaryAccount(await this.settings()).catch(() => null)
@@ -457,15 +383,8 @@ export class ClaudeAdapter extends LlmAdapter {
       // never changes, and a withdrawn tool keeps its declaration so the cached
       // prefix survives. `DSH_CLAUDE_TOOL_UPDATE=0` turns it off per account.
       ...(toolUpdateMode(modelId) === undefined ? {} : { toolUpdate: toolUpdateMode(modelId) }),
-      // No `systemPromptUpdate: 'in-history'`: the system prompt travels in the
-      // body's own `system` field and never as a message, so this route cannot
-      // read a later system message as the effective prompt.
-      //
-      // The ladder is passed through VERBATIM. ReasoningEffortId is an
-      // unconstrained brand and the catalog's values are the wire's own effort
-      // strings — including 'xhigh' and 'max', which a convergence table would
-      // silently collapse. Converting here would advertise a rung the model does
-      // not take, and the mapper would then send the collapsed value.
+      // No systemPromptUpdate: the system prompt lives in body.system, never a message.
+      // The effort ladder passes through verbatim; xhigh/max are real wire levels.
       ...(efforts.length === 0
         ? {}
         : {
@@ -499,15 +418,8 @@ export class ClaudeAdapter extends LlmAdapter {
   }
 
   /**
-   * Read one credential for this attempt.
-   *
-   * Pooled and pre-pool are two different questions. With a pool this is a
-   * ROUTING decision — which account should serve this request — answered
-   * through cooldowns, auth status and the rotation strategy; the pool also owns
-   * refreshing the credential it hands back. Without one there is exactly one
-   * account, so the question is whether its token is still usable, and
-   * ensureAccessToken answers it single-flightedly (the refresh token rotates,
-   * so two callers must not each spend it).
+   * Resolve one credential: the pool routes by cooldown/auth/strategy and refreshes;
+   * the single-credential path uses ensureAccessToken, whose refresh is single-flight.
    */
   private async resolveCredential(
     pool: ClaudeAccountPoolLike | null,
@@ -556,24 +468,10 @@ export class ClaudeAdapter extends LlmAdapter {
   }
 
   /**
-   * One request attempt, after the credential for it has been chosen.
-   *
-   * A SEPARATE function from the rotation loop on purpose: importing
-   * './account-pool.ts' would make this adapter uncompilable while that sibling
-   * file is still being written (see the module note), so the rotation loop is
-   * driven by {@link shouldRotateAccount}, which bypasses the pool ENTIRELY when
-   * no credentials were resolved for it.
+   * One attempt after credential selection, separate from rotation. Rotation is
+   * driven by shouldRotateAccount, which bypasses the pool when none was resolved.
    */
-  /**
-   * The prompt-cache tier this line requests.
-   *
-   * A stored value wins; nothing stored falls back to the tier the OFFICIAL
-   * client uses for a subscription's main conversation, so a user comparing
-   * this plugin with Claude Code sees the same cache lifetime rather than half
-   * of it.
-   *
-   * @param settings - the document the caller already read for this turn.
-   */
+  /** Prompt-cache tier: stored value wins, else the official main-conversation tier. */
   private static cacheTtlFor(settings: ClaudeModelSettings | null, mainConversation = true): ClaudeCacheTtl {
     // A settings read that failed falls back with everything else: a request
     // must not fail because a preference document could not be read.
@@ -608,15 +506,8 @@ export class ClaudeAdapter extends LlmAdapter {
     corrections: ClaudeProtocolCorrections,
     cacheTtl: ClaudeCacheTtl,
   ): Promise<Response> {
-    // Resolved ONCE and used for both halves of the request: the marker in the
-    // body and the beta in the header. They license the same capability, and a
-    // request that asks for the one-hour tier in the body without the header is
-    // refused — so deriving the header from the body is the only way the two
-    // cannot drift.
-    //
-    // The caller resolves it once per call (see cacheTtlFor): the main
-    // conversation and everything else follow separate settings, each `null`
-    // meaning "as the official client".
+    // Resolve the cache tier once for both the body marker and the beta header so they
+    // cannot drift. Main and auxiliary settings are separate; null follows the official client.
     const catalog = await this.catalog(credentials)
     const capabilityScope = accountId ?? credentials.account?.uuid ?? 'single'
     const remembered = this.capabilityMemory.get(capabilityScope, requestOptions.model)
@@ -645,15 +536,8 @@ export class ClaudeAdapter extends LlmAdapter {
       // THE SAME table createStreamState is given — see the module note. Built
       // once by the caller and handed to both sides.
       toolNames,
-      // TRUE, and stated here rather than left to the builder's default, because
-      // the default is not the mechanism that keeps this working: caching is
-      // REQUEST-DRIVEN (Anthropic caches a prefix only where the request puts a
-      // cache_control breakpoint), so a request sent without breakpoints bills
-      // every turn as fresh input and returns no cache_read_input_tokens. This
-      // call site is the one that forgot to ask, which is why the route showed no
-      // cache hits at all; writing the intent down here means a future edit that
-      // changes the builder's default cannot silently turn caching back off for
-      // this provider. See the mapper's section 7 for where the breakpoints go.
+      // Caching is request-driven by cache_control breakpoints, so state it here: a future
+      // builder-default change must not silently disable caching for this provider.
       cacheControl: true,
       cacheTtl,
       catalog: effectiveCatalog,
@@ -799,19 +683,8 @@ export class ClaudeAdapter extends LlmAdapter {
 
   private async *requestStream(options: GenerateOptions, signal: AbortSignal, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
-    // RESOLVE THE IMAGES FIRST, THEN OFFLOAD — WITH THE SAME MAP.
-    //
-    // The order is not interchangeable, and the old order was wrong in a way
-    // that cost the user a picture on every turn: the offload pass measured the
-    // ESTIMATE of each image's size (its stored raw bytes), while the request
-    // actually carried the SCALED-DOWN request version, which is far smaller.
-    // An estimate that is too large therefore dropped images the request would
-    // have carried comfortably — and the images it dropped were the ones that
-    // had been scaled to fit.
-    //
-    // Measuring the resolved payloads instead means the budget is met by what
-    // is really sent, and it also lets the budget see that an image which
-    // resolved to 'unavailable' or 'oversized' carries no bytes at all.
+    // Resolve images before offload and measure the resolved payloads. Estimating stored
+    // bytes dropped scaled images; unavailable/oversized images carry zero bytes.
     const normalized = withStaticPrefixOrdering('claude', normalizeGenerateOptions(options), this.options.promptCache)
     const images = await resolveRequestImages(normalized, this.options.attachments, signal)
     const stickyImages: ResolvedRequestImages = new Map([...images].map(([id, image]) => [
@@ -879,27 +752,13 @@ export class ClaudeAdapter extends LlmAdapter {
     const tried = new Set<string>()
     let response: Response | undefined
     /**
-     * Set the moment ANY chunk reaches the caller, and never cleared.
-     *
-     * Deliberately broader than "a content delta or a tool block": a retry would
-     * duplicate a block-start the caller has already seen just as surely, so the
-     * conservative reading is the one that cannot be wrong.
-     *
-     * The rotation decision below is always reached with this false — a
-     * non-2xx response is answered before the body is touched, so a rotation is
-     * only ever weighed pre-stream. It is still passed in explicitly so the rule
-     * "never rotate after output" lives in {@link shouldRotateAccount} alone and
-     * a later reordering of this method cannot silently drop it.
+     * Set once any chunk reaches the caller and never cleared. Any observed chunk makes
+     * a retry duplicate content, so rotation is allowed only before the stream starts.
      */
     let outputStarted = false
     /**
-     * The account the response now being streamed was issued with.
-     *
-     * Hoisted out of the loop because the in-stream failure path needs it: a
-     * rate limit reported inside a 200 stream belongs to the account that was
-     * asked, and that account is what the failure takes out of rotation — the
-     * harness is about to repeat this request, and repeating it against the same
-     * exhausted account fails identically.
+     * Account that issued the open stream. An in-stream account-scoped rate limit must
+     * take this account out of rotation before the harness retries.
      */
     let usedAccountId: string | undefined
     const corrections: ClaudeProtocolCorrections = {}
@@ -1027,21 +886,12 @@ export class ClaudeAdapter extends LlmAdapter {
         // arrived before anything reached the caller, which is classified like
         // the response body it is equivalent to (see inBandStreamVerdict).
         if (error instanceof LlmError) {
-          // PROVIDER_ERROR is the ONLY verdict eligible for reclassification, and
-          // that restriction is load-bearing rather than tidy: a CONTEXT OVERFLOW
-          // the mapper already typed here is the signal the harness compacts on,
-          // and rewriting it into a retryable SERVER would throw that recovery
-          // away while the request keeps failing the same way. An event can carry
-          // a transient `type` AND an overflow message, so the code the mapper
-          // chose - not the type on the wire - decides this.
+          // Only PROVIDER_ERROR is reclassified. Rewriting a mapped CONTEXT OVERFLOW would
+          // discard the harness's compaction signal; the mapper's code, not the wire type, decides.
           if (outputStarted || error.code !== 'PROVIDER_ERROR' || state.streamError === undefined) throw error
           const verdict = inBandStreamVerdict(error, state.streamError, response.headers)
-          // The rotation cannot happen here — the body is already open — but the
-          // account CAN be taken out of rotation, which is what the pre-stream
-          // branch does for the same verdict and what makes the harness retry
-          // worth taking. Overload and a global limit are shared by every account
-          // behind the gateway, so they leave the pool untouched, exactly as
-          // shouldRotateAccount refuses to rotate them.
+          // Rotation cannot happen after output starts, but the account can leave rotation.
+          // Overload and global limits are shared, so they leave the pool untouched.
           if (verdict.failure !== null
             && shouldRotateAccount(verdict.failure, outputStarted)
             && usedAccountId !== undefined) {
@@ -1083,14 +933,8 @@ export class ClaudeAdapter extends LlmAdapter {
 }
 
 /**
- * The selection the picker should show, given what the account can call.
- *
- * A stored list that still equals the shipped default has never been edited, so
- * it cannot know about models the catalog has since added; treating it as
- * "everything this account can call" keeps a first run from hiding models
- * behind an unedited default. Any explicit edit is honoured exactly. See module
- * note A5 for why this mirrors the sibling providers' own function rather than
- * importing it.
+ * Picker selection: the unedited shipped default means every account model; explicit
+ * edits are honored exactly. Mirrors sibling providers without importing them.
  */
 function resolveEnabledModelIds(stored: readonly string[], available: readonly string[]): string[] {
   const shippedDefaults = new Set(DEFAULT_VISIBLE_MODEL_IDS)
@@ -1103,14 +947,8 @@ function resolveEnabledModelIds(stored: readonly string[], available: readonly s
 }
 
 /**
- * Effort to materialize as this route's default, or nothing.
- *
- * Membership, not convergence: the catalog's ladder IS the wire vocabulary, and
- * a configured level outside it is dropped rather than moved onto a neighbour.
- * Moving it would silently change how hard the model thinks, and the four
- * thinking forms each carry the effort differently, so there is no single
- * correct neighbour to pick. 'xhigh' and 'max' are real rungs on this route and
- * pass through untouched.
+ * Materialize a default effort only when it is on the catalog ladder. Never converge
+ * xhigh/max to a neighbor; that would change how hard the model thinks.
  */
 export function resolveDefaultReasoningEffort(
   efforts: readonly string[],
@@ -1122,18 +960,8 @@ export function resolveDefaultReasoningEffort(
 }
 
 /**
- * Whether one failed response may be retried on another account.
- *
- * Only two conditions qualify, and the reason is the same for both: they are
- * properties of ONE account. A credential verdict means that account's token is
- * finished; an ACCOUNT-SCOPED rate limit means that account's own window is
- * spent. A global rate limit, an overload and a generic 5xx are shared by every
- * account behind the same gateway — rotating against them burns the pool and can
- * loop, because the next account fails identically.
- *
- * The one absolute refusal is `outputStarted`: after the first chunk has
- * reached the caller, a retry would repeat text and re-issue a tool call, so the
- * failure is surfaced instead.
+ * Rotate only for an account-scoped failure: a dead credential or that account's own
+ * rate limit. Global limits, overload, 5xx and any post-output failure stay put.
  */
 export function shouldRotateAccount(failure: ClaudeFailure, outputStarted: boolean): boolean {
   if (outputStarted) return false
@@ -1141,13 +969,7 @@ export function shouldRotateAccount(failure: ClaudeFailure, outputStarted: boole
   return failure.kind === 'rate_limit_account' && failure.accountScoped
 }
 
-/**
- * Whether the pool still holds an account this request has not tried.
- *
- * Kept as a free function so the rotation decision reads as one boolean rather
- * than as a chain of `pool !== null` guards, and so the pre-pool path cannot
- * reach a pool method it has no account for.
- */
+/** Whether an untried account remains; keeps the pre-pool path away from pool methods. */
 async function poolHasAnotherAccount(
   pool: ClaudeAccountPoolLike | null,
   tried: ReadonlySet<string>,
@@ -1180,11 +1002,8 @@ export function codeForFailure(failure: ClaudeFailure): string {
 }
 
 /**
- * The DSH error an in-band `error` event becomes when it arrived BEFORE any
- * chunk reached the caller.
- * @param thrown - the mapper's PROVIDER_ERROR (or context-overflow) verdict.
- * @param streamError - the event's wire `error` object, from the stream state.
- * @param headers - the 200 response's headers, read for the rate-limit verdict.
+ * Build the DSH error for an in-band error before output, from the mapper verdict,
+ * the wire error object and the response's rate-limit headers.
  */
 export function inBandStreamVerdict(
   thrown: LlmError,
@@ -1219,12 +1038,8 @@ export interface InBandStreamVerdict {
 }
 
 /**
- * Turn one classified failure into the DSH error the caller sees.
- *
- * The facts the harness needs ride along: the HTTP status, and the delay the
- * provider asked for, which is where the retry policy reads its backoff from.
- * An unreadable status (0 from a transport failure) is omitted rather than
- * passed on, because LlmError validates it as a real HTTP status.
+ * Convert a classified failure to LlmError, carrying HTTP status and retry-after;
+ * status 0 is omitted because it is not a real HTTP status.
  */
 export function toLlmError(failure: ClaudeFailure): LlmError {
   const status = Number.isInteger(failure.status) && failure.status >= 100 && failure.status <= 599

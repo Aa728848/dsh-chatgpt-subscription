@@ -1,13 +1,9 @@
 /**
- * One-shot probe: which sibling line can actually serve a web search / fetch
- * channel, measured against the credentials this machine already stores.
- *
- * Read-only with respect to the repository and the credential files. Every
- * request is minimal and every printed value is a status, a URL, or a short
- * structural snippet — never a token.
- *
- * Run: npx vitest run --config vitest.probe.config.ts
- * Narrow it down with: $env:PROBE_ONLY='kimi'; npx vitest run --config vitest.probe.config.ts
+ * One-shot probe: which sibling line can serve web search/fetch with the
+ * credentials already stored. Read-only; prints only status, URL or a short
+ * secret-free snippet.
+ * Run: npx vitest run --config scripts/vitest.probe.config.ts
+ * Narrow with PROBE_ONLY='kimi'.
  */
 import { existsSync } from 'node:fs'
 import { test } from 'vitest'
@@ -33,7 +29,6 @@ function note(probe: string, status: ProbeResult['status'], evidence: string, ht
   results.push({ probe, status, evidence: evidence.slice(0, 400), ...(httpStatus === undefined ? {} : { httpStatus }) })
 }
 
-/** Collapse a body to a short, secret-free structural snippet. */
 function snippet(text: string): string {
   return text.replace(/\s+/g, ' ').slice(0, 400)
 }
@@ -64,7 +59,6 @@ async function probeKimi(): Promise<void> {
   const region = credentials.region
   const model = 'k3'
 
-  // Documented Moonshot shape: declare the builtin search tool on the OpenAI surface.
   try {
     const headers = await modelRequestHeaders(credentials.accessToken, 'openai')
     const { status, text } = await post(requestUrl('openai', region), { ...headers, accept: 'application/json' }, {
@@ -80,7 +74,6 @@ async function probeKimi(): Promise<void> {
     note('kimi:openai builtin_function $web_search', 'error', error instanceof Error ? error.message : String(error))
   }
 
-  // Anthropic-native server tool shape on the Messages surface.
   try {
     const headers = await modelRequestHeaders(credentials.accessToken, 'anthropic')
     const { status, text } = await post(requestUrl('anthropic', region), headers, {
@@ -94,7 +87,6 @@ async function probeKimi(): Promise<void> {
     note('kimi:anthropic web_search_20250305', 'error', error instanceof Error ? error.message : String(error))
   }
 
-  // Anthropic's server-side fetch tool, if this surface proxies it too.
   try {
     const headers = await modelRequestHeaders(credentials.accessToken, 'anthropic')
     const { status, text } = await post(requestUrl('anthropic', region), headers, {

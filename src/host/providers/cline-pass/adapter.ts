@@ -1,12 +1,3 @@
-/**
- * The Cline Pass LLM adapter: an OpenAI-compatible `chat/completions` stream
- * with per-account rotation and pre-first-token failover.
- *
- * Transport and mapping live in `client.ts` / `mapper.ts`; account selection
- * lives in `engine.ts`. Cline always chooses the upstream automatically.
- *
- * @module dsh-chatgpt-subscription/cline-pass-adapter
- */
 import {
   EMPTY_RESPONSE_CODE,
   LlmAdapter,
@@ -60,14 +51,10 @@ import {
   type AttachmentImageReader,
 } from '../../common/request-images.ts'
 
-/**
- * Retry policy for the `cline-pass` route.
- *
- * A 5xx from the gateway says nothing about this key, so it is classified as
- * `SERVER` and given the same bounded backoff the other lines use. Deliberately
- * outside the set: `AUTH` and `QUOTA` (the pool rotates past those) and
- * `ABORTED`.
- */
+/** Retry policy for the `cline-pass` route. A 5xx from the gateway says nothing about this key,
+ * so it is classified as `SERVER` and given the same bounded backoff the other lines use.
+ * Deliberately outside the set: `AUTH` and `QUOTA` (the pool rotates past those) and
+ * `ABORTED`. */
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
   maxRetries: 3,
@@ -78,31 +65,19 @@ const RETRY_POLICY = resolveRetryPolicy({
 /** How long one attempt may wait for response headers before it is abandoned. */
 const ATTEMPT_TIMEOUT_MS = 180_000
 
-/**
- * Retries for a failure that happened BEFORE the request was sent.
- *
- * A TLS handshake to the gateway can fail intermittently on a network path
- * where curl succeeds (the gateway is never contacted: the request has not
- * left the host). Retrying is safe because no HTTP
- * request reached the server, and it turns a one-in-two TLS failure into a rare
- * one. Errors after headers, or ambiguously mid-request, are never retried here.
- */
+/** Retries for a failure that happened BEFORE the request was sent. A TLS handshake to the
+ * gateway can fail intermittently on a network path where curl succeeds (the gateway is never
+ * contacted: the request has not left the host). Retrying is safe because no HTTP request
+ * reached the server, and it turns a one-in-two TLS failure into a rare one. Errors after
+ * headers, or ambiguously mid-request, are never retried here. */
 const TRANSPORT_RETRIES = 2
 const TRANSPORT_RETRY_BASE_MS = 400
 
-/**
- * The empty-reply rule.
- *
- * A turn that ends with no content at all and no tool call is a gateway fluke,
- * not an answer: the gateway accepted the request and completed the turn
- * without saying anything. Such a turn is REPLAYED — at most three attempts for
- * the round — and NOTHING of a failed attempt reaches the caller.
- *
- * Two replays plus the first attempt are the three attempts the round gets; a
- * fourth empty answer is reported as the empty response it is. The pause is
- * short enough to be invisible and long enough not to hammer the gateway, and
- * it is cancellable: a caller that cancels during the pause is cancelled.
- */
+/** The empty-reply rule. A turn that ends with no content at all and no tool call is a gateway
+ * fluke, not an answer: the gateway accepted the request and completed the turn without saying
+ * anything. Such a turn is REPLAYED — at most three attempts for the round — and NOTHING of a
+ * failed attempt reaches the caller. Two replays plus the first attempt are the three attempts
+ * the round gets; a fourth empty answer is reported as the empty response it is. */
 const EMPTY_REPLY_REPLAYS = 2
 const EMPTY_REPLY_DELAY_MS = 250
 
@@ -207,13 +182,10 @@ export class ClinePassAdapter extends LlmAdapter {
       id: modelId,
       name: info.displayName,
       inputModalities: info.input as LlmResolvedModelInfo['inputModalities'],
-      // Mid-conversation tool changes travel in the history instead of a
-      // rewritten declaration list. 'in-history' rather than 'addition-only'
-      // because only that mode can express a REMOVAL without shrinking tools:
-      // under addition-only the revoked tool is deleted from the list, which
-      // rewrites the cached prefix and pays for the whole prompt again. The
-      // mapper renders both changes as system text (see toolUpdateNotice); no
-      // native dynamic-tools schema is sent. An older harness ignores the field.
+      // Mid-conversation tool changes travel in the history instead of a rewritten declaration
+      // list. 'in-history' rather than 'addition-only' because only that mode can express a
+      // REMOVAL without shrinking tools: under addition-only the revoked tool is deleted from
+      // the list, which rewrites the cached prefix and pays for the whole prompt again.
       systemPromptUpdate: 'in-history',
       toolUpdate: 'in-history',
       context: { contextWindow: info.contextWindow },
@@ -258,17 +230,10 @@ export class ClinePassAdapter extends LlmAdapter {
     // One follow() at the entry, before the body is built: an auxiliary request without
     // a named effort inherits the session's, so the cache prefix still matches.
     const normalized = normalizeGenerateOptions(this.effortMemory.follow(rawOptions))
-    // RESOLVE FIRST, THEN MEASURE, THEN TRIM. The order is a correctness
-    // condition, not a preference: the budget counts base64 PAYLOAD, and for a
-    // durable image that payload is the downscaled request version the store
-    // derives — a 2 MB screenshot travels as a ~256 KiB version. Measuring an
-    // unresolved block falls back to attachment.bytes, which over-counts every
-    // scaled image, so trimming before resolution dropped images that fitted the
-    // budget with room to spare (see request-images.ts:133-143).
-    //
-    // The cost is a read of an image that is then dropped, and that is the
-    // accepted trade: an image dropped by mistake cannot be recovered from the
-    // request at all. Durable history is never rewritten either way.
+    // RESOLVE FIRST, THEN MEASURE, THEN TRIM. The order is a correctness condition, not a
+    // preference: the budget counts base64 PAYLOAD, and for a durable image that payload is
+    // the downscaled request version the store derives — a 2 MB screenshot travels as a ~256
+    // KiB version.
     const images = await resolveRequestImages(
       normalized,
       this.options.attachments as AttachmentImageReader | undefined,
@@ -277,14 +242,10 @@ export class ClinePassAdapter extends LlmAdapter {
       if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: error })
       return NO_RESOLVED_IMAGES
     })
-    // The oldest inline images become a visible placeholder once one request
-    // would carry more than the SHARED image budget (1.5 MiB). The budget stays
-    // shared on purpose: two lines that budget differently send different bytes
-    // for the same picture — so the second argument stays undefined and the
-    // shared default applies. The SAME resolved map reaches both the
-    // measurement and the replacement, so index N keeps naming the Nth measured
-    // occurrence, and it is the one buildClinePassBody reads below: no second
-    // resolution exists to disagree with.
+    // The oldest inline images become a visible placeholder once one request would carry more
+    // than the SHARED image budget (1.5 MiB). The budget stays shared on purpose: two lines
+    // that budget differently send different bytes for the same picture — so the second
+    // argument stays undefined and the shared default applies.
     const options: GenerateOptions = offloadOldestRequestImages(normalized, undefined, images)
     const connection: ClinePassConnection = {
       baseURL: settings.baseURL,
@@ -379,7 +340,7 @@ export class ClinePassAdapter extends LlmAdapter {
           try {
             const parsed = unwrapEnvelope(JSON.parse(raw))
             detail = errorMessage(parsed) || detail
-          } catch { /* keep the raw text */ }
+          } catch {}
           trace.push(attemptLabel)
           const code = streamErrorCode(detail, response.status)
           lastError = new LlmError(`${detail || `HTTP ${response.status}`} [model=${options.model}]`, code, { status: response.status })
@@ -501,12 +462,11 @@ export class ClinePassAdapter extends LlmAdapter {
           consumer.abort('Cline Pass stream consumer stopped')
           void iterator.return?.(undefined).catch(() => undefined)
         }
-        // A turn that proved nothing at all — no content, no tool call, and a
-        // normal stop — is a gateway fluke, not an answer. It is replayed: at
-        // most three attempts for the round, 250 ms apart, and NOTHING of the
-        // failed attempt reached the caller. A tool call, a non-empty answer, a
-        // length or error finish and a cancelled request are NOT replays: each
-        // of them is an answer, a verdict or a decision.
+        // A turn that proved nothing at all — no content, no tool call, and a normal stop — is a
+        // gateway fluke, not an answer. It is replayed: at most three attempts for the round, 250
+        // ms apart, and NOTHING of the failed attempt reached the caller. A tool call, a non-empty
+        // answer, a length or error finish and a cancelled request are NOT replays: each of them
+        // is an answer, a verdict or a decision.
         if (!contentSeen && isEmptyReply(finishChunk) && emptyReplays < EMPTY_REPLY_REPLAYS) {
           emptyReplays += 1
           trace.push(attemptLabel)
@@ -609,23 +569,17 @@ function withAttemptTimeout(signal: AbortSignal, timeoutMs = ATTEMPT_TIMEOUT_MS)
 }
 
 /**
- * Whether one chunk carries answer content.
- *
- * Text, reasoning and tool-call deltas are the answer; a block marker alone is
- * not, and neither is usage or the finish.
+ * Whether one chunk carries answer content. Text, reasoning and tool-call deltas are the
+ * answer; a block marker alone is not, and neither is usage or the finish.
  */
 function isContentChunk(chunk: StreamChunk): boolean {
   return chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta'
 }
 
-/**
- * Whether one finish says the turn proved nothing at all.
- *
- * The mapper answers a completed turn that opened no block with the empty
- * response code — that is, no content, no reasoning and no tool call — and only
- * after a NORMAL stop. A length or error finish carries its own verdict and is
- * never an empty reply.
- */
+/** Whether one finish says the turn proved nothing at all. The mapper answers a completed turn
+ * that opened no block with the empty response code — that is, no content, no reasoning and no
+ * tool call — and only after a NORMAL stop. A length or error finish carries its own verdict
+ * and is never an empty reply. */
 function isEmptyReply(finish: Extract<StreamChunk, { type: 'finish' }> | undefined): boolean {
   return finish !== undefined
     && finish.reason.kind === 'error'
@@ -633,11 +587,9 @@ function isEmptyReply(finish: Extract<StreamChunk, { type: 'finish' }> | undefin
 }
 
 /**
- * The usage of two attempts of the same round, added up.
- *
- * A replayed turn still spent tokens, and the caller is billed for what the
- * request really cost. The first attempt is returned unchanged, so a round that
- * never replayed reports exactly the usage it always reported.
+ * The usage of two attempts of the same round, added up. A replayed turn still spent tokens,
+ * and the caller is billed for what the request really cost. The first attempt is returned
+ * unchanged, so a round that never replayed reports exactly the usage it always reported.
  */
 export function mergeTokenUsage(current: TokenUsage | undefined, next: TokenUsage): TokenUsage {
   if (current === undefined) return next
@@ -658,11 +610,9 @@ export function mergeTokenUsage(current: TokenUsage | undefined, next: TokenUsag
 }
 
 /**
- * Whether a transport failure happened before any request was sent.
- *
- * Deliberately narrow: `other side closed`/`ECONNRESET` can happen after the
- * body was accepted, and replaying those is not safe. These are the handshake
- * and connect failures only.
+ * Whether a transport failure happened before any request was sent. Deliberately narrow:
+ * `other side closed`/`ECONNRESET` can happen after the body was accepted, and replaying those
+ * is not safe. These are the handshake and connect failures only.
  */
 function isPreConnectionFailure(error: unknown): boolean {
   const text = errorChain(error)
@@ -687,11 +637,9 @@ function errorMessage(payload: Record<string, unknown>): string {
 }
 
 /**
- * Report transport activity and the first byte without disturbing the stream.
- *
- * A keep-alive comment or an early frame reaches this before it reaches the SSE
- * parser, so the recorded moment is the gateway's first sign of life rather than
- * the caller's first content.
+ * Report transport activity and the first byte without disturbing the stream. A keep-alive
+ * comment or an early frame reaches this before it reaches the SSE parser, so the recorded
+ * moment is the gateway's first sign of life rather than the caller's first content.
  */
 function tapChunks(body: ReadableStream<Uint8Array>, onChunk: () => void): ReadableStream<Uint8Array> {
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -702,13 +650,10 @@ function tapChunks(body: ReadableStream<Uint8Array>, onChunk: () => void): Reada
   }))
 }
 
-/**
- * Watch a payload stream for routing metadata without disturbing it.
- *
- * The gateway attaches `provider_metadata.gateway.routing` to the message of a
- * non-streaming answer; in a stream it appears on whichever frame carries it,
- * so every frame is inspected and the last non-null reading wins.
- */
+/** Watch a payload stream for routing metadata without disturbing it. The gateway attaches
+ * `provider_metadata.gateway.routing` to the message of a non-streaming answer; in a stream it
+ * appears on whichever frame carries it, so every frame is inspected and the last non-null
+ * reading wins. */
 async function* tapRouting(
   payloads: AsyncIterable<unknown | '[DONE]'>,
   observed: { provider: string | null; canonical: string | null; pipeline: ClinePipeline | null; fingerprint: string | null; anonymous: boolean },

@@ -1,11 +1,3 @@
-/**
- * 保守结构化投影：只有可证明的结构才换成预览，其余原样。
- *
- * 这一组用例钉住「什么绝对不能动」：未知大文本、关键源码、契约/类型定义、
- * 子代理报告、非文本块、失败集装不进预算的大结果 —— 全部必须 `changed: false`，
- * 且内容与入参逐字相同。反过来，测试失败集、shell 错误集、grep/glob 计数、
- * 结构化行必须真的被结构化，并且保留一条能读回全文的 ref。
- */
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,17 +10,14 @@ import {
 } from '../../src/host/runtime/cache-warmup/projection.ts'
 import { FileResultReferenceStore } from '../../src/host/runtime/cache-warmup/store.ts'
 
-/** 本次测试创建的临时目录。 */
 const roots: string[] = []
 
-/** 建一个独立临时目录。 */
 async function makeRoot(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-cache-warmup-project-'))
   roots.push(root)
   return root
 }
 
-/** 逐条目清理（只删具体文件与空目录，不递归删树）。 */
 async function removeEntries(directory: string): Promise<void> {
   let entries
   try {
@@ -56,18 +45,9 @@ afterEach(async () => {
   }
 })
 
-/** 预热期预算（1200 字符）。 */
 const WARMUP: PreviewBudget = { maxChars: 1200, warmup: true, consecutiveHits: 0, hitRatio: 0 }
-/** 稳态预算（8000 字符）：真实会话里构建日志走的就是这一档。 */
 const STEADY: PreviewBudget = { maxChars: 8000, warmup: false, consecutiveHits: 2, hitRatio: 0.99 }
 
-/**
- * 把存储里的原文按页读完并拼回来。
- * @param store - 引用存储。
- * @param sessionId - 会话 id。
- * @param refId - 引用。
- * @returns 拼起来的完整原文。
- */
 async function readAllPages(
   store: FileResultReferenceStore,
   sessionId: string,
@@ -83,12 +63,9 @@ async function readAllPages(
     offset = page.nextOffset!
   }
 }
-/** 收紧到 700 字符的预算：够放下一份小失败集，但放不下长清单。 */
 const TIGHT: PreviewBudget = { maxChars: 700, warmup: true, consecutiveHits: 0, hitRatio: 0 }
-/** 极紧预算：任何完整失败集都装不下。 */
 const STARVED: PreviewBudget = { maxChars: 300, warmup: true, consecutiveHits: 0, hitRatio: 0 }
 
-/** 一份 vitest 风格的失败日志：60 行通过 + 4 个失败 + 汇总。 */
 function failingTestLog(failures = 4): string {
   const lines = [' RUN  v4.1.8 C:/repo']
   for (let index = 0; index < 60; index += 1) lines.push(` ✓ test/case-${index}.test.ts > works ${index} (2ms)`)
@@ -102,7 +79,6 @@ function failingTestLog(failures = 4): string {
   return lines.join('\n')
 }
 
-/** 一份 shell 构建失败日志：大量普通输出 + 4 行错误 + 退出码。 */
 function shellFailureLog(): string {
   const lines = ['$ npm run build']
   for (let index = 0; index < 60; index += 1) lines.push(`[build] compiled module ${index}`)
@@ -114,7 +90,6 @@ function shellFailureLog(): string {
   return lines.join('\n')
 }
 
-/** 一份 grep 输出：12 个文件 × 5 条命中。 */
 function grepLog(): string {
   const lines: string[] = []
   for (let file = 0; file < 12; file += 1) {
@@ -125,14 +100,12 @@ function grepLog(): string {
   return lines.join('\n')
 }
 
-/** 一份 glob 输出：200 条路径。 */
 function globLog(): string {
   const lines: string[] = []
   for (let index = 0; index < 200; index += 1) lines.push(`src/host/deep/mod-${index}.ts`)
   return lines.join('\n')
 }
 
-/** 一份 JSON Lines 结果：100 行、3 个字段。 */
 function jsonLinesLog(): string {
   const lines: string[] = []
   for (let index = 0; index < 100; index += 1) {
@@ -141,14 +114,12 @@ function jsonLinesLog(): string {
   return lines.join('\n')
 }
 
-/** 一份 TSV 表格：表头 + 90 行。 */
 function tsvLog(): string {
   const lines = ['path\tbytes\tlevel']
   for (let index = 0; index < 90; index += 1) lines.push(`src/host/file-${index}.ts\t${100 + index}\terror`)
   return lines.join('\n')
 }
 
-/** 一份无结构的大文本。 */
 function unknownLog(): string {
   const lines: string[] = []
   for (let index = 0; index < 120; index += 1) {
@@ -157,7 +128,6 @@ function unknownLog(): string {
   return lines.join('\n')
 }
 
-/** 一份源码（没有 interface/type 声明，避免被契约判定先吃掉）。 */
 function sourceLog(): string {
   const lines = ['import fs from node:fs']
   for (let index = 0; index < 60; index += 1) {
@@ -340,7 +310,6 @@ describe('projectToolResult 结构化投影', () => {
     for (let index = 0; index < 4; index += 1) expect(preview).toContain(`test/broken-${index}.test.ts`)
     expect(preview).toContain('4 failed | 240 passed')
 
-    // 度量自洽：输入 - 输出 = 省略。
     expect(result.metrics.inputChars).toBe(content.length)
     expect(result.metrics.outputChars).toBe(preview.length)
     expect(result.metrics.omittedChars).toBe(content.length - preview.length)
@@ -439,7 +408,6 @@ describe('projectToolResult 结构化投影', () => {
   it('code_run（Code Mode 的程序传输）与 run_code 得到同一份预览，并能精确读回原文', async () => {
     const store = new FileResultReferenceStore({ rootDir: await makeRoot() })
     const rawEnvelope = JSON.stringify({ exitCode: 1, command: 'vitest run', stdout: failingTestLog(3) })
-    // 传输族的两个名字走同一套策略：预设从 PTC 换成 Code Mode 之后行为不变。
     for (const toolName of ['run_code', 'code_run']) {
       const result = await projectToolResult({
         toolName,
@@ -483,7 +451,6 @@ describe('projectToolResult 结构化投影', () => {
       '      Tests  1 failed | 50 passed (51)',
     ].join('\n')
 
-    // 场景 A：双重 JSON 序列化字符串 JSON.stringify(JSON.stringify({ stdout: ansiLog }))
     const doubleStringified = JSON.stringify(JSON.stringify({ exitCode: 1, stdout: ansiLog }))
     const resA = await projectToolResult({
       toolName: 'run_code',
@@ -499,10 +466,8 @@ describe('projectToolResult 结构化投影', () => {
     expect(parsedA.exitCode).toBe(1)
     expect(parsedA.stdout).toContain('failures: 1 (complete set)')
     expect(parsedA.stdout).toContain('test\\broken-quote.test.ts > "quoted \\"suite\\"" > case 1')
-    // ANSI 控制字符已被清理，不会在 JSON 里变成 \u001b
     expect(resA.preview).not.toContain('\\u001b')
 
-    // 场景 B：顶层直接是 JSON.stringify(ansiLog) 字符串
     const singleStringified = JSON.stringify(ansiLog)
     const resB = await projectToolResult({
       toolName: 'run_code',
@@ -662,7 +627,6 @@ describe('projectToolResult 预算与保守边界', () => {
   })
 })
 
-/** 一份 50KB 级的构建日志：足够触发 DSH 的输出上限，但行数仍少于分页上限。 */
 function hugeBuildLog(): string {
   const lines: string[] = []
   for (let index = 0; index < 420; index += 1) {
@@ -674,12 +638,10 @@ function hugeBuildLog(): string {
   return lines.join('\n')
 }
 
-/** DSH 的 spill 提示尾部。 */
 function spillNotice(filePath: string, omitted: number): string {
   return `\n\n(Omitted ${omitted} bytes. Full formatted result stored at: ${filePath}. Use read with offset/limit, or grep this path to search within it.)`
 }
 
-/** 一份规范 grep 命中表。 */
 function canonicalMatches(): Array<{ path: string; lineNumber: number; line: string }> {
   const matches: Array<{ path: string; lineNumber: number; line: string }> = []
   for (let file = 0; file < 12; file += 1) {
@@ -759,7 +721,6 @@ describe('projectToolResult 的 JSON 信封扩展', () => {
     const parsed = JSON.parse(result.preview!) as { matches: string }
     expect(parsed.matches).toContain('matches: 60 across 12 files')
     expect(parsed.matches).toContain('src/host/mod-0.ts: 5')
-    // 存回去的是缩进 JSON：每行一个字段，store.page 翻页干净。
     const page = await store.page({ sessionId: 'grep-1', refId: result.refId!, limit: 512, maxBytes: 65_536 })
     expect(page.complete).toBe(true)
     expect(page.content).toContain('"lineNumber": 1')
@@ -821,15 +782,11 @@ describe('projectToolResult 的 spill 恢复', () => {
     })
     expect(result.changed).toBe(true)
     expect(result.metrics.strategy).toBe('test-failure')
-    // 度量按全文算：省略的是没进预览的那部分**全文**。
     expect(result.metrics.inputChars).toBe(full.length)
-    // 入库的是全文，翻页能读回未被截断的输出（单页上限 25 KB，翻完拼回原文）。
     expect(await readAllPages(store, 'spill-1', result.refId!)).toBe(full)
   })
 
   it('spill 读回的多读 JSON 信封：即使全文不足 20_000 字符也投影成 file-outline', async () => {
-    // 「超长**或**被 spill 截断」里的第二种情形：全文不到 20_000 字符，
-    // 但它是被截断过的，模型看不到后半段，所以值得换成摘要。
     const spillPath = path.join(await makeRoot(), 'multi-read-run_code.txt')
     const lines = Array.from(
       { length: 120 },
@@ -856,8 +813,6 @@ describe('projectToolResult 的 spill 恢复', () => {
     expect(result.metrics.strategy).toBe('file-outline')
     expect(result.preview).toContain('reads: 2 (complete set)')
     expect(result.preview).toContain('first: src/a.ts lines 1-120 (120)')
-    // 入库的是读回来的**完整** JSON，不是被截断的那一段。
-    // 复合信封按设计存缩进 JSON（每行一个字段，翻页干净），所以翻页读完再按语义比较。
     const collected = await readAllPages(store, 'spill-3', result.refId!)
     expect(JSON.parse(collected)).toEqual(JSON.parse(full))
   })
@@ -991,7 +946,6 @@ describe('projectToolResult 的复合 JSON 信封', () => {
 })
 
 describe('projectToolResult 的 OBS 复合清单', () => {
-  /** 一份真实的 `[OBS]` + `util.inspect` 复合程序结果：三个顶层成员、远超当前预算。 */
   function obsInspectComposite(extraPdf = ''): string {
     const pdf = Array.from(
       { length: 160 },
@@ -1193,7 +1147,6 @@ describe('projectToolResult 的 OBS 复合清单', () => {
 })
 
 describe('projectToolResult 的多节输出不再被契约判定挡住', () => {
-  /** 一份超长的多节输出：分节头 + 大量正文 + 两行 interface 声明。 */
   function oversizedSectionsWithContract(): string {
     const rules = Array.from(
       { length: 600 },
@@ -1236,7 +1189,6 @@ describe('projectToolResult 的多节输出不再被契约判定挡住', () => {
 })
 
 describe('projectToolResult 的 job_output 退出码在元数据里', () => {
-  /** 一份中文构建日志：正文里没有任何英文错误词，也不会被当成 shell 输出。 */
   function chineseBuildLog(): string {
     const lines: string[] = []
     for (let index = 0; index < 60; index += 1) {
@@ -1293,7 +1245,6 @@ describe('projectToolResult 的 job_output 退出码在元数据里', () => {
 })
 
 describe('projectToolResult 的错误集不再撑爆预算', () => {
-  /** 一份有 50 条错误行的构建日志：错误集本身就装不进稳态预算。 */
   function manyErrorBuildLog(): string {
     const lines = ['$ npm run build']
     for (let index = 0; index < 50; index += 1) {
@@ -1353,7 +1304,6 @@ describe('projectToolResult 的错误集不再撑爆预算', () => {
 })
 
 describe('projectToolResult 的超长多读/多节输出', () => {
-  /** 一份多读 JSON 信封：顶层两个键，各是一份 { path, offset, lines }。 */
   function multiReadEnvelope(): string {
     const lines = Array.from(
       { length: 400 },
@@ -1595,7 +1545,6 @@ describe('projectToolResult 的超长多读/多节输出', () => {
 })
 
 describe('projectToolResult 的批量程序返回（code_run 数组与路径映射）', () => {
-  /** 一份 `tools.grep` 的批量命中数组：60 条命中、12 个文件。 */
   function batchMatches(): Array<{ path: string, lineNumber: number, line: string }> {
     return Array.from({ length: 60 }, (_, index) => ({
       path: 'packages/client/src/feature/file' + (index % 12) + '.ts',
@@ -1604,7 +1553,6 @@ describe('projectToolResult 的批量程序返回（code_run 数组与路径映�
     }))
   }
 
-  /** 一份 `tools.read` 的批量返回：每个文件带完整递增行号。 */
   function batchReads(files: number, linesPerFile: number): Array<Record<string, unknown>> {
     return Array.from({ length: files }, (_, file) => ({
       path: 'packages/engine/src/module' + file + '.ts',

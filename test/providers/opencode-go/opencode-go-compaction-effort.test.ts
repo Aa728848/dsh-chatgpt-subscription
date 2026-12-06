@@ -1,10 +1,6 @@
-/**
- * A compaction summary follows the session's own reasoning effort.
- *
- * The harness names no effort on a compaction request; without inheriting the
- * session's level the line sends its settings default, a different body the
- * upstream cached prefix no longer matches.
- */
+/** A compaction summary follows the session's own reasoning effort. The harness names no effort on a
+ * compaction request; without inheriting the session's level the line sends its settings default, a
+ * different body the upstream cached prefix no longer matches. */
 import { describe, expect, it } from 'vitest'
 import { OpenCodeGoAdapter } from '../../../src/host/providers/opencode-go/adapter.ts'
 import { OpenCodeGoAccountPool } from '../../../src/host/providers/opencode-go/account-pool.ts'

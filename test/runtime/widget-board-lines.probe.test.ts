@@ -1,31 +1,3 @@
-/**
- * The end-to-end probe for shape C, against a RUNNING host.
- *
- * Skipped by default: it needs this plugin loaded in a host that answers on
- * loopback, and the whole suite must stay free of network and credentials.
- * Run it with:
- *
- *   LINE_CARD_PROBE=1 npx vitest run test/widget-board-lines.probe.test.ts
- *
- * It reads the real card for every line through the same registry the board
- * uses, prints one row per line (windows, credits, accounts, error) and asserts
- * only the invariants that must hold against ANY host state — a line that is
- * signed out or upstream-broken is a legitimate answer, a throw is not.
- *
- * WHAT IT CANNOT SHOW: the ACCOUNT half. This suite's setup file points DSH_HOME
- * at a private temp directory, so every pool reads an empty document here and
- * each row reports `pool=0`. That isolation is deliberate (it is what keeps a
- * test run from touching real credentials), so the live account half was
- * verified outside vitest, with the same registry and the real pools:
- *
- *   node --experimental-transform-types <probe>.mts
- *
- * which reported the real rows for all eleven lines (1-2 accounts each, active
- * account and strategy included). The same standalone run is what printed the
- * per-account `windows` lists this file cannot see: MiniMax Code answered two
- * accounts, each with its own 5-hour + weekly pair and its own numbers. The account mapping itself is covered here by
- * `widget-board-lines.test.ts`, whose pool fixtures are real captured rows.
- */
 import { describe, expect, it } from 'vitest'
 import { CodexAccountPool } from '../../src/host/providers/codex-chatgpt/codex-account-pool.ts'
 import { createPlatformTokenStore } from '../../src/host/infra/storage/platform-token-store.ts'
@@ -35,14 +7,6 @@ import type { LineCardData } from '../../src/host/runtime/widget-board/line-cont
 const ENABLED = process.env.LINE_CARD_PROBE === '1'
 const ORIGIN = process.env.LINE_CARD_ORIGIN ?? 'http://127.0.0.1:3080'
 
-/**
- * The pool mapping, as far as a probe can build it.
- *
- * Only the ChatGPT pool is constructible here: it is the one whose store this
- * package owns without a signed-in credential for another line. The other ten
- * lines are read through their STATUS routes, which is the quota half; their
- * account half is covered by the unit tests' fake pools.
- */
 function probePools(): Readonly<Record<string, LineAccountSource | undefined>> {
   try {
     return { codex: new CodexAccountPool({ store: createPlatformTokenStore() }) }
@@ -51,12 +15,6 @@ function probePools(): Readonly<Record<string, LineAccountSource | undefined>> {
   }
 }
 
-/**
- * One card as a table row.
- *
- * @param card - Shape C.
- * @returns The row.
- */
 function row(card: LineCardData): string {
   const windows = card.quota === null
     ? 'quota=null'
@@ -68,8 +26,6 @@ function row(card: LineCardData): string {
   const credits = card.quota?.credits === null || card.quota?.credits === undefined
     ? '-'
     : (card.quota.credits.unlimited ? 'unlimited' : card.quota.credits.balance ?? 'null')
-  // How many windows each account row states, in row order. '-' means the row
-  // omits the key, which is the honest answer for a line with no per-account hook.
   const accountWindows = card.accounts
     .map((account) => ('windows' in account ? String((account.windows ?? []).length) : '-'))
     .join('/')

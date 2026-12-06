@@ -1,9 +1,3 @@
-/**
- * W3b 的离线测试：GLM（ZCode 账号）线路的 OpenAI 兼容面映射。
- *
- * 全部离线——不碰网络、不需要真实凭据、不读 ~/.zcode。凭据只用脱敏字面量
- * id.secret（那是兑换链产出的形状，不是任何一把真 Key）。
- */
 
 import { describe, expect, it } from 'vitest'
 import { LlmError } from '@deepseek-ai/dsh-llm'
@@ -37,14 +31,12 @@ import {
   convergeGlmEffort,
 } from '../../../src/host/providers/glm-coding-plan/types.ts'
 
-/** GLM-5.3 那一档：三个思考档位、收图。 */
 const FULL_ROUTE: GlmOpenAiModelRoute = {
   reasoningEfforts: ['low', 'high', 'max'],
   supportsImages: true,
   defaultMaxTokens: 16_384,
 }
 
-/** 历史草案记录过的反例之一：glm-5.2 只有两个档位。 */
 const TWO_STEP_ROUTE: GlmOpenAiModelRoute = {
   reasoningEfforts: ['low', 'high'],
   supportsImages: false,
@@ -60,8 +52,6 @@ function userMessage(content: unknown[]): Message {
 }
 
 function systemMessage(text: string): Message {
-  // harness 的 MessageSourceMap 早已没有兜底的 plugin kind，本包自己声明了一个；
-  // 一条 system 贡献不声明任何形态。
   return {
     id: 'm0',
     role: 'system',
@@ -96,7 +86,6 @@ function sse(payload: unknown): string {
   return 'data: ' + (typeof payload === 'string' ? payload : JSON.stringify(payload))
 }
 
-/** 跑完整条流，返回终局块序列。 */
 function runStream(lines: string[]): StreamChunk[] {
   const state = createStreamState()
   const out: StreamChunk[] = []
@@ -105,8 +94,6 @@ function runStream(lines: string[]): StreamChunk[] {
   return out
 }
 
-// ---------------------------------------------------------------------------
-
 describe('端点与认证头', () => {
   it('两区都打 Coding Plan 专用面，绝不是通用开放平台面 /api/paas/v4', () => {
     expect(CHAT_PATH_OPENAI).toBe('/api/coding/paas/v4')
@@ -114,7 +101,6 @@ describe('端点与认证头', () => {
     expect(chatCompletionsUrl('cn')).toBe('https://open.bigmodel.cn/api/coding/paas/v4/chat/completions')
     expect(modelsUrl('intl')).toBe('https://api.z.ai/api/coding/paas/v4/models')
     expect(modelsUrl('cn')).toBe('https://open.bigmodel.cn/api/coding/paas/v4/models')
-    // 发错前缀不会报错，只会让套餐额度不生效（计划 §3.3），所以逐条钉死。
     for (const url of [chatCompletionsUrl('intl'), modelsUrl('cn')]) {
       expect(url).not.toContain('/api/paas/v4')
     }
@@ -239,8 +225,6 @@ describe('请求 body 形状', () => {
   })
 
   it('不支持的选项报 harness 的通用码 UNSUPPORTED_OPTION，不自造线路前缀', () => {
-    // harness 自己的 provider 就用这个串（llm-pi-ai 的 adapter），本线路的 Anthropic 面
-    // （mapper-anthropic.ts）也用同一个串。装配层要判断「这个面做不到这件事」时，
     // 只该有一个词要认，而不是先问是哪个面。
     expect(UNSUPPORTED_OPTION_CODE).toBe('UNSUPPORTED_OPTION')
   })
@@ -250,8 +234,6 @@ describe('请求 body 形状', () => {
     expect(stripMetaSchema({ $schema: 'x', type: 'object' })).toEqual({ type: 'object' })
   })
   it('冻结契约里的 GlmModelOption 可以整行直接传进来（字段名与类型都对得上）', () => {
-    // W6 的适配器要能把目录行原样交给 mapper，所以这里用真实类型钉住这条兼容关系，
-    // 免得日后目录字段改名时只有编译期才发现。
     const option: GlmModelOption = {
       id: 'glm-5.3',
       name: 'GLM-5.3',
@@ -288,7 +270,6 @@ describe('思考档位收敛（含越档反例）', () => {
 
   it('越档反例：minimal 必须落到 low，绝不能被误升成 high', () => {
     // 这就是只排 low/high/max 三档时踩过的坑：minimal 属于「未识别」，
-    // 而未识别一律落在中档，于是被发成 high —— 模型想得比用户要求的长得多，
     // 更慢而且多计费。
     const body = buildChatRequest(baseOptions({ reasoningEffort: 'minimal' as never }), undefined, FULL_ROUTE)
     expect(body.reasoning_effort).toBe('low')
@@ -440,7 +421,6 @@ describe('工具调用与参数', () => {
     ])
     const ends = chunks.filter((c) => c.type === 'block-end')
     expect(ends).toHaveLength(1)
-    // 逐字节等于模型分片拼起来的原文：转义没被解、小数尾零没被抹、键序没被重排。
     expect((ends[0]!.block as any).arguments).toBe(EXPECTED_ARGS)
     expect(ends[0]!.block).toEqual({ type: 'tool-call', id: 'call_1', name: 'read_file', arguments: EXPECTED_ARGS })
   })
@@ -476,7 +456,6 @@ describe('工具调用与参数', () => {
     ])
     const ends = chunks.filter((c) => c.type === 'block-end')
     expect(ends).toHaveLength(2)
-    // 被顶掉的那次调用保留自己的 id / 名字 / 参数，两次调用不串味。
     expect(ends.map((c) => c.block)).toEqual([
       { type: 'tool-call', id: 'call_00_a', name: 'progress_update', arguments: '{"title":"x"}' },
       { type: 'tool-call', id: 'call_01_b', name: 'code_run', arguments: '{"code":"1"}' },
@@ -536,9 +515,6 @@ describe('错误码分类', () => {
   })
 
   it('鉴权类一律是 AUTH：号池的鉴权出口用的就是它', () => {
-    // src/host/common/account-pool.ts 的鉴权失败出口全部用 'AUTH'
-    // （:635 / :710 / :715 / :749 / :839 / :845），W6 复用那份共享池，
-    // 所以这就是「这个账号要重登」的判断键。换个同义码号池就认不出来了。
     expect(classifyGlmOpenAiFailure(401, '').code).toBe('AUTH')
     expect(classifyGlmOpenAiFailure(403, '').code).toBe('AUTH')
     for (const code of [ERROR_CODE.AUTH_MISSING, ERROR_CODE.AUTH_INVALID, ERROR_CODE.AUTH_EXPIRED]) {
@@ -568,8 +544,6 @@ describe('错误码分类', () => {
     // 冻结 ERROR_CODE 表要求额度类**不可重试**：正文带着重置时刻，立即重试只会
     // 在已用尽的窗口上继续失败并多烧一次额度。这个性质由「QUOTA 不在下面这份
     // 可重试集合里」自动成立，所以把它钉死，而不是靠某处记得别重试。
-    // 取值来自各线路 adapter 的 retryableCodes（minimax-code / kimi-code /
-    // command-code 都是这一份）。
     const RETRYABLE_CODES = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']
     expect(RETRYABLE_CODES).not.toContain('QUOTA')
     for (const code of QUOTA_CODES) {
@@ -579,9 +553,7 @@ describe('错误码分类', () => {
   })
 
   it('未知模型报 NOT_FOUND，调用方式不对仍报通用码', () => {
-    // 未知模型 id 就是「这个资源不存在」，与其余线路的 404 同一个说法。
     expect(classifyGlmOpenAiFailure(400, '{"code":' + ERROR_CODE.UNKNOWN_MODEL + '}').code).toBe('NOT_FOUND')
-    // 「该模型不提供这个调用方式」不同：模型是在的，缺的是这个入口，
     // 所以不是「找不到」，提示应指向目录里的协议声明。
     expect(classifyGlmOpenAiFailure(400, '{"code":' + ERROR_CODE.WRONG_METHOD + '}').code).toBe('PROVIDER_ERROR')
   })
@@ -589,7 +561,6 @@ describe('错误码分类', () => {
   it('参数被拒报 INVALID_ARGS：不是 provider 故障，是本地请求构造有问题', () => {
     expect(classifyGlmOpenAiFailure(400, '{"code":' + ERROR_CODE.INVALID_PARAM + '}').code).toBe('INVALID_ARGS')
     expect(classifyGlmOpenAiFailure(400, '{"code":' + ERROR_CODE.MISSING_PARAM + '}').code).toBe('INVALID_ARGS')
-    // 账号权限不足与内容过滤是账号/输入侧条件，保持通用码。
     expect(classifyGlmOpenAiFailure(403, '{"code":' + ERROR_CODE.NO_PERMISSION + '}').code).toBe('PROVIDER_ERROR')
     expect(classifyGlmOpenAiFailure(400, '{"code":' + ERROR_CODE.CONTENT_FILTERED + '}').code).toBe('PROVIDER_ERROR')
   })
@@ -605,20 +576,16 @@ describe('错误码分类', () => {
   })
 
   it('retry-after 被读成 providerRetryAfterMs（与裸 429 判成什么码无关）', () => {
-    // 这条只管「响应头被读到并下发」这一件事。两者曾经被绑在同一处断言里，
     // 于是改码必须连带改这条断言，而那正是掩盖行为变更的入口。
-    // LlmError 把这些可序列化事实挂在 .failure 上，供重试策略读取。
     const limited = classifyGlmOpenAiFailure(
       429,
       '{"code":' + ERROR_CODE.RATE_LIMITED + '}',
       new Headers({ 'retry-after': '30' }),
     )
     expect(limited.failure.providerRetryAfterMs).toBe(30_000)
-    // 同一个头在裸 429 上照样读得到：它是真实存在的响应头，上游常拿它当重置提示，
-    // 界面上「N 秒后再试」比「未知错误」有用得多。它不改变本次的不可重试判定。
+    // 同一个头在裸 429 上照样读得到：它是真实存在的响应头，上游常拿它当重置提示。
     const bare = classifyGlmOpenAiFailure(429, '', new Headers({ 'retry-after': '30' }))
     expect(bare.failure.providerRetryAfterMs).toBe(30_000)
-    // 没有这个头时就没有这个字段，不编一个默认值出来。
     expect(classifyGlmOpenAiFailure(429, '{"code":' + ERROR_CODE.RATE_LIMITED + '}').failure.providerRetryAfterMs)
       .toBeUndefined()
   })
@@ -634,7 +601,6 @@ describe('错误码分类', () => {
     const RETRYABLE_CODES = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']
     expect(RETRYABLE_CODES).not.toContain(bare.code)
 
-    // 带了业务码就不一样：1302 是真正的限流，1305 是真正的过载，两者都可重试。
     expect(classifyGlmOpenAiFailure(429, '{"code":' + ERROR_CODE.RATE_LIMITED + '}').code).toBe('RATE_LIMIT')
     expect(classifyGlmOpenAiFailure(429, '{"code":' + ERROR_CODE.OVERLOADED + '}').code).toBe('SERVER')
   })
@@ -703,7 +669,6 @@ describe('图片预算', () => {
     const content = replaced.messages[0]!.content as any[]
     expect(content[0]).toEqual({ type: 'text', text: expect.stringContaining('image omitted') })
     expect(content[1]).toEqual({ type: 'text', text: '看看这张' })
-    // 持久历史不动，只改即将发出的那一份请求。
     expect((options.messages[0]!.content as any[])[0]).toHaveProperty('data')
   })
 

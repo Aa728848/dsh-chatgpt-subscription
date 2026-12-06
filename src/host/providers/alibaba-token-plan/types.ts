@@ -1,4 +1,3 @@
-/** Host-only constants for the Alibaba Token Plan line. */
 import {
   ALIBABA_TOKEN_PLAN_PROVIDER_ID,
   ALIBABA_TOKEN_PLAN_PROVIDER_NAME,
@@ -9,14 +8,9 @@ export const PROVIDER_ID = ALIBABA_TOKEN_PLAN_PROVIDER_ID
 export const PROVIDER_NAME = ALIBABA_TOKEN_PLAN_PROVIDER_NAME
 
 /**
- * Where one plan's windows are read: the host that mints a console token
- * (ACS3-signed with the account's AccessKey), the console gateway that answers the usage
- * query, and the gateway action name that deployment uses.
- *
- * Both hosts and the action come from magpie internal/provider/alibaba_usage.go (its
- * `aliSites` table), which cites Alibaba's own console client (modelstudioai/cli,
- * `bl usage token-plan`). Qwen Cloud's plan has no such console route in that source, so
- * its quota is reported as unavailable rather than guessed.
+ * Where one plan's quota is read: the console host that mints an AccessKey-signed token,
+ * the gateway that answers usage, and its action name (magpie `alibaba_usage.go`).
+ * Qwen Cloud has no console route, so it reports the capability as unavailable.
  */
 export interface AtpQuotaSite {
   region: string

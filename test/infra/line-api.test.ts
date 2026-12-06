@@ -31,17 +31,16 @@ describe('line api', () => {
   })
 
   it('reads the structured error shape instead of printing "[object Object]"', async () => {
-    // The ChatGPT routes answer `{ ok: false, error: { code, message } }`. Nine
-    // hand-rolled readers interpolated that object into an Error and rendered
-    // "[object Object]" in the settings card.
+    // ChatGPT routes answer `{ ok: false, error: { code, message } }`; interpolating
+    // that object into an Error renders "[object Object]" in the settings card.
     respond(JSON.stringify({ ok: false, error: { code: 'bad-request', message: 'Malformed JSON request.' } }), { status: 400 })
     const api = createLineApi('/api/dsh-chatgpt-subscription', 'ChatGPT')
     await expect(api.request('/preferences/update', { method: 'POST' })).rejects.toThrow('Malformed JSON request.')
   })
 
   it('names the line and the stale-host cause when the route answers with nothing', async () => {
-    // A route that is not mounted answers with an empty body, which is exactly
-    // what a browser bundle newer than the host process produces.
+    // An unmounted route returns an empty body, as a newer browser bundle does
+    // against an older host process.
     respond('', { status: 404 })
     const api = createLineApi('/kimi-code/api', 'Kimi Code')
     await expect(api.get('/status')).rejects.toThrow(/Kimi Code settings route did not answer.*restart DSH/)
@@ -54,8 +53,7 @@ describe('line api', () => {
   })
 
   it('returns a payload that documents itself instead of an envelope', async () => {
-    // MiniMax Code's own route table returns the DTO directly; the reader must
-    // not demand an envelope that never arrives.
+    // MiniMax Code returns the DTO directly, so the reader must not demand an envelope.
     respond(JSON.stringify({ enabled: true, models: [] }))
     const api = createLineApi('/minimax-code/api', 'MiniMax Code')
     await expect(api.get<{ enabled: boolean }>('/status')).resolves.toMatchObject({ enabled: true })
@@ -86,10 +84,8 @@ describe('line api', () => {
 })
 
 describe('the MiniMax Code reader', () => {
-  // This line kept its own copy of the reader after the other nine moved to the
-  // shared one, and the copy still carried the predicate the shared reader was
-  // written to drop: `{ ok: false, error }` with no `value`, answered 200, was
-  // returned as if it were a payload.
+  // A 200 with `ok:false` and no `value` must raise; returning it as payload hides
+  // the error behind a successful response.
   it('raises on a 200 that states ok:false, like every sibling line', async () => {
     respond(JSON.stringify({ ok: false, error: 'nope' }), { status: 200 })
     await expect(minimaxApi.get('/status')).rejects.toThrow('nope')

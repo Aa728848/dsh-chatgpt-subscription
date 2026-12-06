@@ -1,12 +1,3 @@
-/**
- * `team-policy-cache-guard` 的单元测试。
- *
- * 它守着内置 Agent Teams 的那处前缀重建：`team:policy` 段在开关关闭时是空串、
- * 打开时是整段指引。守卫把段从装配结果里摘掉、改为 `agent/pre-step` 的尾部用户
- * 消息投递一次，并在关闭时补一条撤销通知。
- *
- * 与其它守卫一样只做结构探测，所以这里用假的事件宿主，不引 harness 服务。
- */
 import { describe, expect, it } from 'vitest'
 import {
   TEAM_POLICY_SECTION,
@@ -15,30 +6,22 @@ import {
   resolveTeamPolicyCacheGuardEnabled,
 } from '../../src/host/runtime/guards/team-policy-cache-guard.ts'
 
-/** 事件监听器的宽松形状。 */
 type HostListener = (...args: never[]) => unknown
 
-/** 一段装配出来的系统段。 */
 interface FakeSection {
   name: string
   text: string
 }
 
-/** 一次装配结果。 */
 interface FakeAssembly {
   sections: FakeSection[]
 }
 
-/** 一条 pre-step 决策。 */
 interface FakeDecision {
   kind?: string
   messages: unknown[]
 }
 
-/**
- * 造一个假宿主。
- * @returns 上下文、监听器表与告警记录。
- */
 function createHost(): {
   ctx: Record<string, unknown>
   listeners: Map<string, HostListener>
@@ -62,13 +45,6 @@ function createHost(): {
   return { ctx, listeners, warnings }
 }
 
-/**
- * 跑一次 `system-prompt/assemble` 瀑布。
- * @param listeners - 监听器表。
- * @param scope - 装配 scope（会话装配时就是 agent）。
- * @param sections - 下游产出的段。
- * @returns 最终装配结果。
- */
 async function runAssemble(
   listeners: Map<string, HostListener>,
   scope: unknown,
@@ -83,13 +59,6 @@ async function runAssemble(
   ) => Promise<FakeAssembly>)({}, { scope }, async () => ({ sections }))
 }
 
-/**
- * 跑一次 `agent/pre-step` 瀑布。
- * @param listeners - 监听器表。
- * @param agent - 本步 agent。
- * @param messages - 本步已有的消息。
- * @returns 最终决策。
- */
 async function runPreStep(
   listeners: Map<string, HostListener>,
   agent: unknown,
@@ -103,11 +72,6 @@ async function runPreStep(
   ) => Promise<FakeDecision>)({ agent }, async () => ({ messages }))
 }
 
-/**
- * 读一条尾部通知的正文。
- * @param message - 投递出去的消息。
- * @returns 第一段文本。
- */
 function noticeText(message: unknown): string {
   const content = (message as { content?: { type?: unknown, text?: unknown }[] }).content
   const first = Array.isArray(content) ? content[0] : undefined
@@ -132,7 +96,6 @@ describe('installTeamPolicyCacheGuard', () => {
       const agent = { id: 'a' }
       const sections = [{ name: TEAM_POLICY_SECTION, text: 'board guidance' }, { name: 'other', text: 'x' }]
       const assembly = await runAssemble(listeners, agent, sections)
-      // 段原样留下：关掉的守卫不该改变装配结果。
       expect(assembly.sections.map(entry => entry.name)).toEqual([TEAM_POLICY_SECTION, 'other'])
       const decision = await runPreStep(listeners, agent)
       expect(decision.messages).toHaveLength(0)
@@ -158,7 +121,6 @@ describe('installTeamPolicyCacheGuard', () => {
       expect(first.messages).toHaveLength(2)
       expect(noticeText(first.messages[1])).toBe('board guidance')
 
-      // 同一次激活只投一次：再装配、再走一步都不重复。
       await runAssemble(listeners, agent, [{ name: TEAM_POLICY_SECTION, text: 'board guidance' }])
       const second = await runPreStep(listeners, agent)
       expect(second.messages).toHaveLength(0)
@@ -174,7 +136,6 @@ describe('installTeamPolicyCacheGuard', () => {
       const agent = { id: 'a' }
       await runAssemble(listeners, agent, [{ name: TEAM_POLICY_SECTION, text: 'first' }])
       await runPreStep(listeners, agent)
-      // 关闭：官方段回到空串。
       await runAssemble(listeners, agent, [{ name: TEAM_POLICY_SECTION, text: '' }])
       // 重新打开：给的是新正文，必须再投一次。
       await runAssemble(listeners, agent, [{ name: TEAM_POLICY_SECTION, text: 'second' }])
@@ -197,7 +158,6 @@ describe('installTeamPolicyCacheGuard', () => {
       const off = await runPreStep(listeners, agent)
       expect(off.messages).toHaveLength(1)
       expect(noticeText(off.messages[0])).toContain('was turned off')
-      // 撤销只补一次。
       const again = await runPreStep(listeners, agent)
       expect(again.messages).toHaveLength(0)
     } finally {
@@ -235,7 +195,6 @@ describe('installTeamPolicyCacheGuard', () => {
     const { ctx, listeners } = createHost()
     const guard = installTeamPolicyCacheGuard(ctx, { enabled: () => true })
     guard.dispose()
-    // dispose 摘掉监听器：瀑布里已经没有人，装配由下游直接决定。
     expect(listeners.has('system-prompt/assemble')).toBe(false)
     expect(listeners.has('agent/pre-step')).toBe(false)
   })
@@ -277,26 +236,21 @@ describe('installTeamPolicyCacheGuard', () => {
     tools.include(rawSource)
     tools.include(otherSource)
 
-    // 非 team 工具源原样透传
     expect(includedOther).toBe(otherSource)
     expect(includedTeam).toBeDefined()
     expect(includedTeam).not.toBe(rawSource)
 
     const agent = { id: 'lead' }
-    // Team 模式关闭时，守卫开启 -> 4 个工具仍全部可见且保持原 ToolDefinition 引用
     expect(includedTeam!.getAll(agent).map(entry => (entry as { name: string }).name)).toEqual([...TEAM_TOOL_NAMES])
     expect(includedTeam!.get('team_task_create', agent)).toBe(defs.get('team_task_create'))
 
-    // 动态关闭守卫 -> 立刻回到上游按开关隐藏行为
     guardEnabled = false
     expect(includedTeam!.getAll(agent)).toEqual([])
     expect(includedTeam!.get('team_task_create', agent)).toBeUndefined()
 
-    // 打开 Team 模式后仍返回原引用
     teamModeOn = true
     expect(includedTeam!.getAll(agent)).toEqual([...defs.values()])
 
-    // dispose 恢复原型 include 方法，并停止兜底暴露
     teamModeOn = false
     guardEnabled = true
     guard.dispose()

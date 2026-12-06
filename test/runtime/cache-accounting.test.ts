@@ -26,7 +26,6 @@ describe('cache accounting stays disjoint', () => {
       input_tokens_details: { cached_tokens: 700, cache_write_tokens: 100 },
     })
 
-    // 1000 total input = 200 plain + 700 read + 100 written.
     expect(reported).toEqual({ inputTokens: 200, cacheReadTokens: 700, cacheWriteTokens: 100, outputTokens: 20 })
   })
 

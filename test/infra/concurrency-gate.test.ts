@@ -140,13 +140,10 @@ describe('concurrency gate', () => {
     const first = await gate.acquire('a')
     const waiting = gate.acquire('a')
 
-    // Lifting the cap lets the waiter through. Both are now genuinely running,
-    // so both own a slot.
     gate.setLimit('a', 0)
     const second = await waiting
     expect(gate.inFlight('a')).toBe(2)
 
-    // Releasing one must leave the other still counted.
     first()
     expect(gate.inFlight('a')).toBe(1)
     second()
@@ -158,8 +155,8 @@ describe('concurrency gate', () => {
     const first = await gate.acquire('a')
     const second = await gate.acquire('a')
 
-    // A cap below the live count must not make the two holders look like one:
-    // the first release would then hand a stranger a free slot.
+    // Lowering the cap below live holders must not merge them; releasing one must not
+    // free a slot it never owned.
     gate.setLimit('a', 1)
     expect(gate.inFlight('a')).toBe(2)
 

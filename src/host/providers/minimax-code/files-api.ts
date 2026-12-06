@@ -1,7 +1,3 @@
-/**
- * MiniMax Code Files API client.
- * @module dsh-chatgpt-subscription/minimax-files-api
- */
 
 import { createHash } from 'node:crypto'
 import { dshHomeDir } from '../../common/home.ts'
@@ -17,19 +13,12 @@ export const FILES_UPLOAD_PATH = '/files/upload'
 export const FILE_REF_SCHEME = 'mm_file://'
 
 /**
- * Lifetime this client assumes for an uploaded file id.
- *
- * 12 hours, matching the official client's own default (its resolver falls back
- * to 43,200 seconds when the server states no TTL). It is deliberately shorter
- * than a day: a stale reference is worth a cheap re-upload, while a reference
- * that outlives its file is worth a failed turn.
+ * 12-hour TTL, matching the official fallback; short enough that an expired id causes a cheap re-upload.
  */
 export const DEFAULT_FILE_ID_TTL_SEC = 43_200
 
-/** Ceiling on one upload, so a runaway path cannot spend the whole budget. */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
-/** Time budget for one upload request. */
 export const UPLOAD_TIMEOUT_MS = 120_000
 
 /** Why one upload could not produce a usable file id. */
@@ -74,10 +63,7 @@ export interface FilesApiUploadOptions {
   /** Test seam: the clock, in epoch ms. */
   readonly nowMs?: () => number
   /**
-   * Test seam: where the id cache lives.
-   *
-   * `undefined` keeps it in memory, so a test neither reads the real cache
-   * file nor leaves ids behind in it.
+   * Test seam for the id cache; undefined keeps ids in memory.
    */
   readonly storePath?: string | undefined
 }
@@ -93,23 +79,14 @@ interface CachedFileIdStore {
 }
 
 /**
- * Uploaded file ids, keyed by content and account.
- *
- * Two things make the key what it is. Content: re-uploading identical bytes
- * for every turn would be pure waste, and the same clip recurs across a
- * conversation. Account: the account pool serves one conversation from several
- * accounts, and an id minted by one account is not assumed to be readable by
- * another - so the id is never shared across accounts. That assumption is
- * deliberately conservative: if the service turns out to scope ids globally, the
- * only cost is a redundant upload.
+ * File ids keyed by content and account. Reusing identical bytes avoids uploads;
+ * ids are not assumed readable across accounts, so the worst case is a redundant upload.
  */
 class FileIdStore {
   private readonly path: string | undefined
 
   /**
-   * @param path - cache file. An empty string selects the in-memory store: a test
-   *   must neither read nor write the real cache, because ids are scoped per
-   *   account and a stale entry makes a fresh upload look cached.
+   * An empty path selects the in-memory store so tests never touch the real cache.
    */
   constructor(path: string | undefined) {
     this.path = path === undefined || path === '' ? undefined : path
@@ -147,11 +124,7 @@ class FileIdStore {
 }
 
 /**
- * Forget every cached file id in the in-memory store.
- *
- * Test seam only. A file id is scoped to an account, so an id left over from
- * another test would make the next upload look cached and never exercise the
- * request at all.
+ * Test seam: clear the shared in-memory cache so one test cannot make another look cached.
  */
 export function resetInMemoryFileIds(): void {
   FileIdStore.memory = undefined
@@ -256,13 +229,8 @@ function filenameForMediaType(mediaType: string): string {
 }
 
 /**
- * The Files API upload URL for one messages URL.
- *
- * The upload is a SIBLING of `/messages`, not a child of it: the measured route
- * is `.../llm/v1/files/upload`. Appending to the messages URL would ask for
- * `/messages/files/upload`, which answers 503 `direct_route_not_configured` -
- * an error that reads like the feature is switched off rather than a path that
- * is one segment off.
+ * Uploads live at the sibling `.../llm/v1/files/upload`, not under `/messages`;
+ * the latter answers 503 `direct_route_not_configured`.
  */
 export function filesUploadUrl(messagesEndpoint: string): string {
   const trimmed = messagesEndpoint.trim().replace(/\/+$/, '')
@@ -284,13 +252,7 @@ export function filesPurposeFor(mediaType: string): 'image_understanding' | 'vid
 }
 
 /**
- * Upload one media file and return its id, reusing a live cached id when the
- * same bytes were already uploaded by the same account.
- *
- * @param accountKey - identifies the account the bytes are uploaded under.
- *   Ids are never shared across accounts; see {@link FileIdStore}.
- * @returns the file id, or undefined when the request should carry the media
- *   inline instead (too large, unconfigured, or the upload failed).
+ * Upload once per content/account pair and return a reusable id; undefined means keep the media inline.
  */
 export async function uploadMediaFile(
   request: Omit<FilesApiUploadRequest, 'purpose' | 'filename'>,
@@ -386,8 +348,7 @@ function describeRejection(payload: unknown, raw: string): string {
       return 'the Files API refused the upload (' + String(status) + '): ' + reason
     }
   }
-  // A body that is not JSON at all is a different failure from a JSON refusal,
-  // and "invalid params" from a gateway HTML page reads nothing like either.
+  // Distinguish an empty body from a JSON refusal or a gateway HTML error.
   if (raw.trim() === '') return 'the Files API returned an empty body'
   if (!isRecord(payload)) return 'the Files API returned a non-JSON body: ' + raw.slice(0, 120).replace(/\s+/g, ' ')
   return 'the Files API refused the upload without naming a reason'

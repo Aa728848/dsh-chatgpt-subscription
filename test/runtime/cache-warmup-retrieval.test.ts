@@ -203,7 +203,6 @@ describe('task-level cost baseline', () => {
     const editing = await projectToolResult({ toolName: 'read', sessionId: 's', content: source, navigation: false, budget: BUDGET, store })
     expect(editing.changed).toBe(false)
     expect(editing.content).toBe(source)
-    // 编辑/审查没有先预览再补读的第 2 次工具轮次，总输入与旧实现一致。
     expect(editing.metrics.inputChars).toBe(editing.metrics.outputChars)
   })
 })

@@ -8,12 +8,8 @@ import type {
   StepCodeQuotaWindowKey,
 } from '../../../shared/step-code-contracts.ts'
 
-/**
- * Step Code（Step Plan 订阅）线路的客户端命名空间。
- *
- * 与其余每条线路一个命名空间：卡片渲染自己的字典，不复用 hub 挂在
- * 'settings.section' 上的那张座位（那张座绑定的是 ChatGPT 的键集，
- * 键名重合的会被渲染成 ChatGPT 的措辞，不重合的会把键名本身打印出来）。
+/** Step Code（Step Plan 订阅）线路的客户端命名空间。 与其余每条线路一个命名空间：卡片渲染自己的字典，不复用 hub 挂在 'settings.section'
+ * 上的那张座位（那张座绑定的是 ChatGPT 的键集， 键名重合的会被渲染成 ChatGPT 的措辞，不重合的会把键名本身打印出来）。
  */
 export const NS_STEP_CODE = 'dsh-step-code'
 
@@ -234,7 +230,6 @@ export const zh = {
   cacheHitRatioUnavailable: '—',
 } as const
 
-
 export const en: Record<keyof typeof zh, string> = {
   ...accountPoolEn,
   title: 'Step Code (Step Plan subscription)',
@@ -404,10 +399,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   quotaCredentialSection: 'Quota credential (developer center)',
   quotaCredentialSource: 'Source',
-  // The former quotaCredentialHint + quotaCredentialRisk merged into this one line: both
-  // described the same boundary (the credential stays on the host and crosses it only in the
-  // request body of the submit you click), and split apart between the two action blocks they
-  // read as two unrelated warnings. Every statement survives; only the layout changed.
+  // One credential-boundary sentence covers the whole section; splitting it between the action blocks made the halves read as unrelated warnings.
   quotaCredentialFoot: 'The quota endpoint needs an Oasis-Token, and what is shown here is only whether one exists and where it came from — the credential itself stays on the host and is never sent to the front end. The password and the token reach the host only in the request body of the submit you click: they are never written to local storage, never placed in a URL, never logged, and no endpoint can read them back.',
   quotaCredentialNone: 'No quota credential yet, so the quota card cannot read anything.',
   quotaCredentialAuto: 'Exchanged from account + password (auto)',
@@ -483,20 +475,13 @@ export function campaignStateText(
   return dictionary[CAMPAIGN_STATE_KEYS[state]]
 }
 
-/**
- * 把本命名空间登记进框架的 LocaleNamespaceMap。
- *
- * 与 index.tsx 里那张表同款：胶囊的 `t` 来自框架注入，只有登记过命名空间才有类型，
- * 否则 `PropsLocale` 会退化成 `object`（没有 `t`）——那正是这条线路第一次
- * typecheck 报出来的错误。同一个键在同一张表里被两个文件各声明一次是允许的，
- * 因为两处写的类型完全相同。
+/** Registering the namespace gives the injected `t` its type; without it `PropsLocale` degrades to `object` and loses `t`.
  */
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     'dsh-step-code': StepCodeLocaleKey
   }
 }
-
 
 /** 一个额度窗口的键到「窗口长度（分钟）」的映射。窗口名由共享组件按长度本地化。 */
 export const QUOTA_WINDOW_MINUTES: Record<StepCodeQuotaWindowKey, number> = {
@@ -506,12 +491,8 @@ export const QUOTA_WINDOW_MINUTES: Record<StepCodeQuotaWindowKey, number> = {
   credit: 43_200,
 }
 
-/**
- * adopt 的每种 reason 对应一句不同的说明。
- *
- * 契约把「没找到文件」「读不出来」「形状不认识」「里面不是 Step 的登录态」分成四个
- * reason，正是为了让卡片给出不同的下一步（计划 D6、R6：adopt 失败永不阻断，一律回落
- * 浏览器登录）。合成一句「导入失败」会把用户引到错误的操作上。
+/** Each `adopt` reason gets its own next step; collapsing four distinct failures into “导入失败” would point users at the wrong action.
+ * Adopt failure never blocks the browser sign-in fallback.
  */
 export type AdoptReason = NonNullable<StepCodeAdoptResultDto['reason']>
 
@@ -559,11 +540,7 @@ export function quotaWindowKeyText(
   return dictionary[QUOTA_WINDOW_KEYS[key]]
 }
 
-/**
- * 额度快照的套餐形态 → 字典键。
- *
- * 三种取值各有各的话，刻意不做兜底串：unknown 说的是「认不出」，
- * 而不是「额度为 0」——后者是谎报。
+/** 额度快照的套餐形态 → 字典键。 三种取值各有各的话，刻意不做兜底串：unknown 说的是「认不出」， 而不是「额度为 0」——后者是谎报。
  */
 export type QuotaKind = StepCodeQuotaSnapshotDto['kind']
 
@@ -588,12 +565,7 @@ const QUOTA_CREDENTIAL_SOURCE_KEYS: Record<'auto' | 'manual', StepCodeLocaleKey>
   manual: 'quotaCredentialManual',
 }
 
-/**
- * 额度凭据来源的本地化文案。
- *
- * null（没有凭据）与 undefined（旧 host 没下发这个字段）都回落到「手动粘贴」这一支：
- * 卡片只在确实有凭据的那一行调用它，而「没有」另有 quotaCredentialNone 一句话，
- * 所以这里回落到哪一支都不会被读成「这是手动粘贴来的」。
+/** `undefined` (the host omitted the field) and `null` (no credential) both fall back to “manual paste” only where the card has already established that no credential exists.
  */
 export function quotaCredentialSourceText(
   source: QuotaCredentialSource,

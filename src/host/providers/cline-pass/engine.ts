@@ -1,10 +1,3 @@
-/**
- * The Cline Pass engine: ordinary model checks, account verification, catalog
- * reads and streaming transport. Cline owns model routing; no client-supplied
- * upstream pin or provider-options field is added to a request.
- *
- * @module dsh-chatgpt-subscription/cline-pass-engine
- */
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import {
   chatCompletion,
@@ -63,7 +56,6 @@ export class ClinePassEngine {
     }
   }
 
-  /** Send one small, automatically routed request and report what served it. */
   async test(
     model: string,
     { signal }: { signal?: AbortSignal } = {},
@@ -142,13 +134,10 @@ export class ClinePassEngine {
     }
   }
 
-  /**
-   * Check one account key against the gateway with a single small request.
-   *
-   * A key that authenticates but whose model still errors (a reasoning model
-   * burning `max_tokens` into an empty completion, for example) counts as
-   * authorized: only a real authentication failure is reported as one.
-   */
+  /** Check one account key against the gateway with a single small request. A key that
+   * authenticates but whose model still errors (a reasoning model burning `max_tokens` into an
+   * empty completion, for example) counts as authorized: only a real authentication failure is
+   * reported as one. */
   async testAccount({
     key,
     baseURL,

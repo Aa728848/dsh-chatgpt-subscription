@@ -35,14 +35,14 @@ describe('reverse_board mounting and planes', () => {
     clearReverseStoreRegistry()
     const dir = join(base, 'root')
     for (const child of ['cells', 'evidence', 'briefs']) {
-      try { for (const file of await readdir(join(dir, child))) await unlink(join(dir, child, file)) } catch { /* absent */ }
-      try { await rmdir(join(dir, child)) } catch { /* absent */ }
+      try { for (const file of await readdir(join(dir, child))) await unlink(join(dir, child, file)) } catch {  }
+      try { await rmdir(join(dir, child)) } catch {  }
     }
     for (const file of ['graph.jsonl', 'claims.jsonl', 'leases.jsonl', 'audit.jsonl', 'run.lock']) {
-      try { await unlink(join(dir, file)) } catch { /* absent */ }
+      try { await unlink(join(dir, file)) } catch {  }
     }
-    try { await rmdir(dir) } catch { /* absent */ }
-    try { await rmdir(base) } catch { /* absent */ }
+    try { await rmdir(dir) } catch {  }
+    try { await rmdir(base) } catch {  }
   })
 
   it('registers only when the reverse installer is invoked', () => {

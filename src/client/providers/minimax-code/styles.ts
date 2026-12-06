@@ -2,15 +2,6 @@ import { installPluginStyle } from '../../common/plugin-style.ts'
 
 export const STYLE_ID = 'dsh-minimax-code-settings-style'
 
-/**
- * MiniMax Code-only additions to the shared settings design system.
- *
- * The base control styles (.dsha-page, .dsha-group, .dsha-row, .dsha-models,
- * the device-code box, the meter, the composer badge, ...) come from the
- * stylesheet the sibling routes install, in the same order the client installs
- * them, so this file declares only what stays unique to this card: the mono
- * credential path and the model-name list.
- */
 export function installMinimaxCodeStyles(): void {
   installPluginStyle('minimax-code', `
 .dshm-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
@@ -22,13 +13,9 @@ export function installMinimaxCodeStyles(): void {
 .dshm-reset-pick{background:none;border:0.5px solid var(--dsw-alias-border-l2);cursor:pointer;padding:4px 8px}
 .dshm-reset-pick[aria-pressed="true"]{border-color:var(--dsw-alias-border-focus,var(--dsw-alias-border-l3));background:var(--dsw-alias-bg-layer-2)}
 
-/* ---- MiniMax 视频工具卡片与侧边栏视频台 ----
- * 解剖结构照抄同仓库的 .dsh-codex-image-tool 一族（发丝线、radius 8、13px 标题、
- * 8px 状态点、虚线占位块），所以两族卡片放在一起是同一个东西。字重全部 ≤500：
- * 强调靠字号与墨色，不靠加粗。颜色只用语义 token，不新增任何色值。
- *
- * 视频台是两个界面共用的同一个外框：对话流里约 460px 宽，侧边栏里通栏。16:9 的
- * 固定比例让它在两个尺寸下都是同一个形状。 */
+/* MiniMax 视频工具卡片与侧边栏视频台共用一套外框：发丝线、radius 8、13px 标题、
+ * 8px 状态点与虚线占位块。字重不超过 500，颜色只用语义 token；视频台固定 16:9，
+ * 在对话流与侧边栏中保持同一形状。 */
 .dshm-video-tool{border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;corner-shape:round;display:flex;flex-direction:column;gap:8px;margin:4px 0 4px 4px;max-width:520px;min-width:0;padding:10px 12px}
 .dshm-video-head{align-items:center;display:flex;font-size:13px;gap:8px;min-width:0}
 .dshm-video-dot{background:var(--dsw-alias-button-info-fill,#397ee8);border-radius:50%;corner-shape:round;display:inline-block;flex:none;height:8px;width:8px}
@@ -51,13 +38,9 @@ export function installMinimaxCodeStyles(): void {
 .dshm-video-doc-size{flex:none;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:560px){.dshm-video-tool{margin-left:0;max-width:100%}.dshm-video-foot{align-items:flex-start;flex-direction:column;gap:4px}.dshm-video-document{padding:12px 10px}}
 @media(prefers-reduced-motion:reduce){.dshm-video-path{transition:none}}
-/* ---- /video 参数弹窗与设置页的视频分区 ----
- * 解剖结构照抄同文件的 .dshm-video-* 一族与设置卡的 .dsha-* 基础类：发丝线 0.5px、
- * radius 8 配 corner-shape:round、字号只用 11/12/13 三档、字重 ≤500、颜色只走
- * --dsw-alias-* 语义 token，不新增任何色值。
- *
- * 弹窗本身是 body portal：输入框所在的容器有 overflow，就地渲染会被裁掉。 */
-/* 没有遮罩，所以这一层只是定位用的透明容器：居中、可滚动、点空白处即关闭。 */
+/* /video 弹窗与设置页视频分区沿用视频卡片的发丝线、圆角、字号、字重与语义颜色。
+ * 弹窗挂到 body portal，避免输入容器的 overflow 裁掉它；根层是无遮罩的透明定位容器，
+ * 负责居中、滚动与空白处关闭。 */
 .dshm-video-modal-root{align-items:center;display:flex;inset:0;justify-content:center;overflow:auto;padding:24px 16px;position:fixed;z-index:1000}
 .dshm-video-modal{background:var(--dsw-alias-bg-layer-1,#fff);border:0.5px solid var(--dsw-alias-border-l2);border-radius:12px;corner-shape:round;box-shadow:0 2px 6px color-mix(in srgb,var(--dsw-alias-label-primary,#000) 8%,transparent),0 24px 64px color-mix(in srgb,var(--dsw-alias-label-primary,#000) 24%,transparent);display:flex;flex-direction:column;margin:auto;max-height:calc(100vh - 48px);max-width:880px;min-width:0;position:relative;width:100%}
 .dshm-video-modal:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:2px}

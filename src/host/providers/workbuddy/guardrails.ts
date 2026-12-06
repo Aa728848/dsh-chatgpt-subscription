@@ -1,27 +1,9 @@
 /**
- * Local quota guardrails for the WorkBuddy line.
- *
- * The subscription meters an account × model over a 24h window (429 `code
- * 6004`), but it only says so AFTER the window is gone — and on the shared
- * account that window is minutes of a large model or a day of a small one. These
- * guardrails stop serving BEFORE that happens, so an exhausted window never has
- * to be discovered by a user staring at a 429.
- *
- * Three of the four guardrails workbuddy2api-hub ships are reproduced here, and
- * all three are EXACT — they read numbers this plugin already has:
- *
- *   reserveCredits    stop the account when its remaining credits fall below N
- *                     (the billing snapshot already reports the remainder)
- *   dailyTokens       stop the account for the rest of the local day at N tokens
- *   modelDailyTokens  stop ONE model for the rest of the local day at N tokens
- *
- * The fourth one there — a daily CREDITS budget — is deliberately NOT
- * reproduced: a request's credit cost is not on the wire this route reads, and
- * deriving it from the catalog multiplier × tokens would invent a number that
- * silently diverges from the bill. A guardrail that lies is worse than none.
- *
- * `0` means OFF for every field, and the default is all-off: an install that
- * never opens this setting behaves exactly as before.
+ * Local quota guardrails for the WorkBuddy line. The subscription meters an account × model over a 24h window (429 `code 6004`), but it only says so AFTER the window is gone — and on the shared account that window is minutes of a large model or a day of a
+ * small one. These guardrails stop serving BEFORE that happens, so an exhausted window never has to be discovered by a user staring at a 429. Three of the four guardrails workbuddy2api-hub ships are reproduced here, and all three are EXACT — they read numbers
+ * this plugin already has: reserveCredits stop the account when its remaining credits fall below N (the billing snapshot already reports the remainder) dailyTokens stop the account for the rest of the local day at N tokens modelDailyTokens stop ONE model for
+ * the rest of the local day at N tokens The fourth one there — a daily CREDITS budget — is deliberately NOT reproduced: a request's credit cost is not on the wire this route reads, and deriving it from the catalog multiplier × tokens would invent a number that
+ * silently diverges from the bill. A guardrail that lies is worse than none. `0` means OFF for every field, and the default is all-off: an install that never opens this setting behaves exactly as before.
  */
 
 import fs from 'node:fs/promises'

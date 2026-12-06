@@ -1,18 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The Cline Pass card and badge keep their own numbers current.
- *
- * Both surfaces read the same status route, and both used to read it exactly
- * once — at mount — so a quota window that moved while the tab stayed open was
- * never redrawn. These are the regressions this file locks down: the 60 s poll
- * only ticks while the tab is visible, an answer that reports a background
- * refresh is followed up shortly instead of waiting for the next tick, a failed
- * poll stays silent, and a click on the badge is the forced read rather than
- * another cheap GET.
- *
- * Only the tab-visibility knobs and the timer are faked; `Date` is left alone so
- * a fixture that stamps `fetchedAt` keeps meaning what it says.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

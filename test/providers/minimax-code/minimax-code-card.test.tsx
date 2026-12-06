@@ -62,8 +62,7 @@ describe('MiniMax Code card: sibling parity controls', () => {
     mockFetch()
     await render()
     const text = container.textContent ?? ''
-    // The controls every sibling line has, minus the provider switch, which
-    // lives on the overview card now.
+    // The controls every sibling line has, minus the provider switch, which lives on the overview card now.
     expect(text).toContain(zh.modelsSection)
     expect(text).toContain(zh.contextWindowSection)
     expect(text).toContain(zh.defaultReasoningEffort)

@@ -14,30 +14,13 @@ export type FetchLike = typeof fetch
 const SYSTEM_PROXY_CACHE_TTL_MS = 30_000
 
 /**
- * How long a proxied connection may take to establish.
- *
- * undici's default is 10 seconds, and it covers the TLS handshake with the
- * ORIGIN, not merely the hop to the proxy: a proxy whose route to
- * chatgpt.com goes through a slow node measured 1.2s to 18s for that
- * handshake alone, and the request after it took 31s end to end. The default
- * therefore killed requests that would have succeeded seconds later, and it
- * killed them as an opaque `fetch failed` - the underlying
- * `UND_ERR_CONNECT_TIMEOUT` never named the proxy, so the failure read as
- * "the search is broken" rather than "the line was slow".
- *
- * 60 seconds covers the measured worst case with room to spare. It bounds the
- * CONNECT phase only; the request itself keeps undici's own timeouts.
+ * undici's 10 s default covers TLS with the ORIGIN, not just the proxy hop; a slow
+ * route measured 1.2-18 s handshake and 31 s end to end, surfacing as opaque
+ * "fetch failed". 60 s bounds CONNECT only; request timeouts stay undici's.
  */
 const PROXY_CONNECT_TIMEOUT_MS = 60_000
 
-/**
- * The ProxyAgent constructor options for one proxy URL.
- *
- * `allowH2` is stated only when a caller asks to pin HTTP/1.1: ProxyAgent
- * forwards whatever it is given into the per-origin Agent, and `allowH2: false`
- * is what keeps h2 out of the tunnel's ALPN offer. Every other caller gets the
- * option object it had before, byte for byte.
- */
+/** `allowH2:false` keeps h2 out of the tunnel ALPN offer; other callers get the unchanged options. */
 export function proxyAgentOptions(
   uri: string,
   allowH2?: boolean,
@@ -51,74 +34,47 @@ export function proxyAgentOptions(
   }
 }
 
-/** One pool per (proxy, protocol policy, credential): neither policy nor identity may be shared. */
+/** One pool per (proxy, protocol policy, credential). */
 function agentCacheKey(proxyUrl: string, allowH2?: boolean, poolKey?: string, headersTimeoutMs?: number, line?: string): string {
-  // The line is part of the identity, not just the proxy URL: the same proxy
-  // configured for two lines may still differ in the protocol policy a caller
-  // pins, and sharing the pool would let the first caller's choice answer the
-  // second one's request.
+  // The provider line is part of the identity: two lines may pin different protocol
+  // policies, and sharing a pool would let the first choice answer the second.
   return `${line ?? 'shared'}:${poolKey ?? 'shared'}:${allowH2 === false ? 'h1' : 'auto'}:${headersTimeoutMs ?? 'default'}:${proxyUrl}`
 }
 
-/** The key of the dispatcher that serves one credential's unproxied traffic. */
 function directAgentKey(poolKey: string, allowH2?: boolean, omitAlpn?: boolean, headersTimeoutMs?: number): string {
   return `direct:${poolKey}:${allowH2 === true ? 'auto' : 'h1'}:${omitAlpn === true ? 'noalpn' : 'alpn'}:${headersTimeoutMs ?? 'default'}`
 }
 
 /**
- * How many pooled dispatchers may exist at once.
- *
- * A pool is per credential, so the bound has to clear the largest account pool
- * this plugin supports with room for a rotation or two. The oldest pool is
- * closed (not destroyed) when it is exceeded, so an evicted pool still finishes
- * the request it is serving.
+ * Pools are per credential; the bound clears the largest supported account pool.
+ * Eviction closes, rather than destroys, so an in-flight request can finish.
  */
 const DISPATCHER_POOL_CAPACITY = 64
 
 /**
- * The pool a request belongs to, derived from its credential.
- *
- * Two accounts must never share one TLS connection: the native client is one
- * credential per process, so a server watching a connection that carries several
- * different `Authorization` values is watching a rotating pool, which no real
- * client does. The token is hashed, so the map never holds a raw credential.
- *
- * A request with no `Authorization` header is not credentialed (project
- * discovery before a token exists, the Hub release manifest) and keeps the
- * shared pool.
+ * Two accounts must never share a TLS connection: a rotating pool would look like
+ * one client carrying several Authorization values. The token is hashed; an
+ * uncredentialed request keeps the shared pool.
  */
 function credentialPoolKey(init: Parameters<FetchLike>[1]): string | undefined {
   const headers = init?.headers
   if (headers === undefined) return undefined
-  // The host tsconfig has no DOM lib, so the fetch types arrive through
-  // `typeof fetch` while `Headers` is a runtime/undici global: the cast bridges
-  // the two without naming a DOM-only type in this file.
+  // No DOM lib in the host tsconfig: `typeof fetch` plus the undici global bridges
+  // without naming a DOM-only type.
   const authorization = new Headers(headers as never).get('authorization')
   if (!authorization) return undefined
   return createHash('sha256').update(authorization).digest('hex').slice(0, 16)
 }
 
-/** The connector contract undici's Client accepts for its `connect` option. */
 type Connector = ReturnType<typeof buildConnector>
 
-/** Timeout for establishing an origin connection on the native connector. */
 const NATIVE_CONNECT_TIMEOUT_MS = 30_000
 
-/** One connector instance serves every direct agent: it holds no state of its own. */
 const NATIVE_CONNECTOR = buildNativeConnector()
 
 /**
- * A connector that offers no ALPN at all.
- *
- * This is available to callers that deliberately need a TLS hello without ALPN;
- * undici's built-in connector otherwise advertises `http/1.1`. Offering nothing
- * does not change the protocol spoken when the server falls back to HTTP/1.1.
- *
- * SNI is set explicitly because undici may hand the connector an empty
- * `servername`; callers can supply the target hostname as a fallback.
- *
- * HTTP targets keep a plain TCP connect -- the ALPN question only exists for TLS.
- * `connectTls` / `connectTcp` are the seams that keep the shape testable.
+ * Offers no ALPN at all for callers that need a TLS hello without it; HTTP/1.1
+ * still works. SNI is explicit because undici may pass an empty servername.
  */
 export function buildNativeConnector(options: {
   connectTls?: typeof tls.connect
@@ -130,8 +86,7 @@ export function buildNativeConnector(options: {
   const timeoutMs = options.timeoutMs ?? NATIVE_CONNECT_TIMEOUT_MS
   return (connectorOptions, callback) => {
     const protocol = String(connectorOptions.protocol ?? 'https:')
-    // undici hands the authority over as `host` and leaves `port` empty for a
-    // default port; for plain HTTP the port can also arrive glued to the host.
+    // undici passes the authority as `host`; for plain HTTP the port may arrive glued.
     const rawHost = String(connectorOptions.hostname || connectorOptions.host || '')
     const glued = /^\[?([^\]]+)\]?:(\d+)$/.exec(rawHost)
     const host = glued === null ? rawHost : glued[1]
@@ -155,13 +110,9 @@ export function buildNativeConnector(options: {
 }
 
 /**
- * Drop headers before the request is written.
- *
- * `fetch` adds `sec-fetch-mode: cors` and `accept-language: *` to every request
- * and offers no way to suppress a header it adds itself. The dispatcher is the
- * seam it hands the header list to, so a consumer that imitates a non-browser
- * client can remove them there. The wrapped dispatcher keeps the inner agent's
- * pool: this is a filter, not a new connection pool.
+ * A dispatcher filter: fetch adds headers it offers no way to suppress, so a
+ * consumer imitating a non-browser client removes them here. It keeps the inner
+ * agent's pool; this is not a new connection pool.
  */
 export function stripDispatchHeaders<T extends object>(dispatcher: T, headers: readonly string[]): T {
   const banned = new Set(headers.map((name) => name.toLowerCase()))
@@ -190,8 +141,7 @@ export function stripDispatchHeaders<T extends object>(dispatcher: T, headers: r
     close: (...args: unknown[]) => inner.close(...args),
     destroy: (...args: unknown[]) => inner.destroy(...args),
   }
-  // Non-enumerable: the wrapped dispatcher stays reachable for diagnostics and
-  // tests without becoming part of the object's visible surface.
+  // Non-enumerable so diagnostics and tests can reach the inner dispatcher.
   Object.defineProperty(shaped, 'wrapped', { value: dispatcher, enumerable: false })
   return shaped as unknown as T
 }
@@ -221,7 +171,7 @@ export function parseWindowsProxyRegistry(stdout: string): string | null {
   const rawServer = serverMatch[1].trim()
   if (!rawServer) return null
 
-  // Format might be "http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891" or "127.0.0.1:7890"
+  // Accepts `http=...;https=...` or a bare `host:port`.
   if (rawServer.includes('=')) {
     const pairs = rawServer.split(';')
     const map: Record<string, string> = {}
@@ -271,11 +221,7 @@ export function parseMacOsScutilProxy(stdout: string): string | null {
 }
 
 export interface ParseEnvProxyOptions {
-  /**
-   * `$DSH_HOME/.env` consulted after the process environment; `null` disables
-   * the file fallback so a caller (or a test) never reads configuration behind
-   * the injected environment's back.
-   */
+  /** Optional env-file fallback; null disables it so tests never read behind the injected environment. */
   envFile?: string | null
 }
 
@@ -305,26 +251,19 @@ export function parseEnvProxy(
       }
     }
   } catch {
-    // best-effort fallback
   }
 
   return null
 }
 
 export interface ParseNoProxyOptions {
-  /**
-   * `$DSH_HOME/.env`, consulted after the process environment; `null` disables
-   * the file fallback, exactly like {@link ParseEnvProxyOptions}.
-   */
+  /** Optional `$DSH_HOME/.env` fallback; null disables it. */
   envFile?: string | null
 }
 
 /**
- * The raw `NO_PROXY` list, or an empty string when none is configured.
- *
- * Read next to the proxy itself on purpose: a proxy that a line is *told* to use
- * and a bypass list that lives somewhere else are how "the local gateway
- * suddenly goes through Clash" happens.
+ * Read beside the proxy on purpose: a proxy from one source and a bypass list from
+ * another is how a local gateway unexpectedly goes through the proxy.
  */
 export function parseNoProxy(
   env: Record<string, string | undefined> = process.env,
@@ -343,13 +282,12 @@ export function parseNoProxy(
       if (match) return (match[1] ?? '').trim()
     }
   } catch {
-    // best-effort fallback
   }
 
   return ''
 }
 
-/** {@link shouldBypassProxy} needs a port to honor a `host:port` entry. */
+/** A port is needed to honor a `host:port` bypass entry. */
 function defaultPortFor(protocol: string): string {
   if (protocol === 'http:') return '80'
   if (protocol === 'https:') return '443'
@@ -361,11 +299,8 @@ function normalizeHostForMatch(hostname: string): string {
 }
 
 /**
- * Whether a host is loopback, and therefore never worth a proxy hop.
- *
- * The whole `127.0.0.0/8` block, not just `127.0.0.1`: a second loopback alias
- * is a normal way to run a local gateway, and a proxy cannot reach it any
- * better than the process itself can.
+ * The whole `127.0.0.0/8` block: a second loopback alias is a normal local
+ * gateway, and a proxy cannot reach it better than this process can.
  */
 export function isLoopbackHostname(hostname: string): boolean {
   const host = normalizeHostForMatch(hostname)
@@ -375,12 +310,7 @@ export function isLoopbackHostname(hostname: string): boolean {
   return v4 !== null && v4[1] === '127'
 }
 
-/**
- * Standard `NO_PROXY` matching: `*`, exact hosts, domain suffixes, `host:port`.
- *
- * Deliberately not CIDR: a proxy configured for this plugin is a local GUI
- * proxy, and the entries that matter are the ones a user types.
- */
+/** `*`, exact hosts, domain suffixes and `host:port`; CIDR is deliberately unsupported. */
 export function noProxyBypasses(hostname: string, port: string, list: string): boolean {
   const host = normalizeHostForMatch(hostname)
   for (const raw of list.split(',')) {
@@ -412,11 +342,8 @@ export function noProxyBypasses(hostname: string, port: string, list: string): b
 }
 
 /**
- * Whether a request target must skip the proxy.
- *
- * Loopback first: a local gateway behind a proxy hop is a request the proxy has
- * to refuse (or worse, forwards to itself), and the plugin's own loopback reads
- * already use a bare fetch for the same reason.
+ * Loopback first: a local gateway behind a proxy is refused or forwarded to itself,
+ * and the plugin's own loopback reads already use bare fetch.
  */
 export function shouldBypassProxy(target: URL | string, noProxyList = ''): boolean {
   let url: URL
@@ -431,16 +358,9 @@ export function shouldBypassProxy(target: URL | string, noProxyList = ''): boole
 }
 
 /**
- * Run one system probe with no console window and no shell layer.
- *
- * `windowsHide` is not cosmetic here. `execSync` runs through `cmd.exe /d /s /c`,
- * and a host that has no console of its own (a detached `dsh web` host on Windows,
- * or any GUI-launched parent) gets a NEW VISIBLE console allocated for that
- * short-lived shell — the black window that flashed on every re-detection, because
- * the proxy cache TTL is only 5 seconds (#19, #91). `execFileSync` additionally
- * drops the shell hop, so one probe is one process instead of two and its argument
- * needs no quoting. `windowsHide` is a no-op on macOS and Linux, but it states the
- * intent once for every platform.
+ * `windowsHide` is not cosmetic: a console-less Windows host otherwise allocates a
+ * visible console for every probe. `execFileSync` also drops the shell hop, so one
+ * probe is one process. No-op elsewhere.
  */
 function runSystemProbe(file: string, args: string[]): string {
   return execFileSync(file, args, {
@@ -464,10 +384,7 @@ function runSystemProbeAsync(file: string, args: string[]): Promise<string> {
   })
 }
 
-/**
- * Read one GNOME proxy setting; `null` when `gsettings` is absent or the key is
- * unreadable (headless box, no dconf session).
- */
+/** Null when `gsettings` is absent or unreadable (headless box, no dconf session). */
 function readGsettings(key: string): string | null {
   try {
     const stdout = runSystemProbe('gsettings', ['get', key])
@@ -477,17 +394,15 @@ function readGsettings(key: string): string | null {
   }
 }
 
-/** gsettings prints strings single-quoted, ports bare, and absent keys as ''. */
+/** gsettings quotes strings, leaves ports bare, and prints absent keys as ''. */
 function gsettingsString(value: string | null): string {
   if (value === null) return ''
   return value.replace(/^['"]|['"]$/g, '').trim()
 }
 
 /**
- * GNOME's manual proxy, the Linux equivalent of the Windows registry read.
- *
- * `auto` is a PAC URL, which cannot be applied by posting through an agent, and
- * `none` means no system proxy; both fall through to the environment.
+ * GNOME's manual proxy; `auto` is a PAC URL that cannot be applied through an
+ * agent, and `none` means no proxy, so both fall through to the environment.
  */
 export function parseLinuxSystemProxy(read: (key: string) => string | null): string | null {
   if (gsettingsString(read('org.gnome.system.proxy mode')).toLowerCase() !== 'manual') return null
@@ -525,7 +440,6 @@ export function detectSystemProxy(
       if (detected) return detected
     }
   } catch {
-    // If system registry or scutil fails (e.g. restricted sandbox/permission), fall through to environment variables
   }
 
   return parseEnvProxy(env)
@@ -565,30 +479,20 @@ export async function detectSystemProxyAsync(
       }
     }
   } catch {
-    // Fall through to environment variables when system probe fails.
   }
 
   return parseEnvProxy(env)
 }
 
-/**
- * The URL a fetch call targets, for the bypass decision.
- *
- * A `Request` exposes its URL without consuming the body, so reading it here
- * costs the request nothing.
- */
+/** A Request exposes its URL without consuming the body. */
 function requestTarget(input: Parameters<FetchLike>[0]): string | URL {
   if (typeof input === 'string' || input instanceof URL) return input
   return (input as Request).url
 }
 
 /**
- * Whether an error is undici saying the pooled client under this request was
- * destroyed — the host surfaces it as `terminated: The client is destroyed`.
- *
- * Only that family qualifies: an ordinary connect failure belongs to the other
- * decision (the agent is healthy, the path is not), so it must not be replayed
- * here.
+ * Only undici's "client is destroyed" family qualifies; an ordinary connect
+ * failure belongs to the other decision, not to a retry here.
  */
 function isDestroyedClientError(error: unknown): boolean {
   let current: unknown = error
@@ -601,7 +505,6 @@ function isDestroyedClientError(error: unknown): boolean {
   return false
 }
 
-/** Called with the proxy URL the first time detection reports one after a `null`. */
 export type SystemProxyListener = (proxyUrl: string) => void
 
 export interface ProxyFetchOptions {
@@ -609,21 +512,12 @@ export interface ProxyFetchOptions {
   baseFetch?: FetchLike
   systemProxyDetector?: () => string | null
   /**
-   * The `NO_PROXY` list, read per request (subject to the same TTL as the system
-   * proxy) so an edit takes effect without a restart. A test injects this rather
-   * than inheriting the machine's own bypass list.
-   *
-   * This is the DEPLOYMENT list (process environment, then `$DSH_HOME/.env`).
-   * The settings card's own list is read from `getPreferences().noProxy` and
-   * merged with it, so a user who types hosts in the card does not have to
-   * abandon the file, and the file does not silently replace the card.
+   * Read per request (subject to the TTL) so edits apply without restart. This is the
+   * deployment list; the card's list is merged, so neither replaces the other.
    */
   noProxyReader?: () => string
   logger?: Pick<Console, 'info' | 'warn' | 'error'>
-  /**
-   * The proxied transport. Defaults to undici's own `fetch`; a test injects one
-   * so the "destroyed client" recovery below can be exercised without a proxy.
-   */
+  /** Defaults to undici's fetch; tests inject one to exercise destroyed-client recovery. */
   proxyFetchFn?: FetchLike
 }
 
@@ -644,7 +538,6 @@ export class ProxyManager {
   private readonly customDetectorProvided: boolean
   private inflightSystemProxyProbe: Promise<string | null> | null = null
   private readonly agents = new Map<string, ProxyAgent | Agent>()
-  /** One shaping wrapper per pooled dispatcher, so a pool keeps a stable identity. */
   private readonly shaped = new WeakMap<object, object>()
 
   constructor(options: ProxyFetchOptions) {
@@ -666,14 +559,14 @@ export class ProxyManager {
         try {
           listener(this.cachedSystemProxy)
         } catch {
-          // An observing listener must never break detection for the request that triggered it.
+          // An observing listener must never break detection for the triggering request.
         }
       }
     }
     return this.cachedSystemProxy
   }
 
-  /** Non-blocking system proxy probe for HTTP routes; avoids stalling the event loop on reg.exe/scutil. */
+  /** Non-blocking system probe; avoids stalling on reg.exe/scutil. */
   async getSystemProxyAsync(force = false): Promise<string | null> {
     if (this.customDetectorProvided) return this.getSystemProxy(force)
     const now = Date.now()
@@ -710,15 +603,13 @@ export class ProxyManager {
       this.cachedSystemProxy = null
       this.logger?.warn?.(`[dsh-chatgpt-subscription] Failed to detect system proxy: ${error instanceof Error ? error.message : String(error)}`)
     }
-    // Only the transition to a KNOWN proxy is announced. An absent proxy and a failed detection
-    // both read as `null`, so a listener acting on `null` would tear down a working route over one
-    // transient registry or `scutil` failure; the first detection is the caller's own result.
+    // Announce only the transition to a KNOWN proxy; null also means detection failed,
+    // and acting on it would tear down a working route over one transient error.
     if (hadDetected && previous === null && this.cachedSystemProxy !== null) {
       for (const listener of [...this.proxyListeners]) {
         try {
           listener(this.cachedSystemProxy)
         } catch {
-          // An observing listener must never break detection for the request that triggered it.
         }
       }
     }
@@ -726,17 +617,9 @@ export class ProxyManager {
   }
 
   /**
-   * The active `NO_PROXY` list, re-read at most once per TTL.
-   *
-   * Two sources, one answer: the deployment list from {@link ProxyFetchOptions.noProxyReader}
-   * and the list the settings card stores in `getPreferences().noProxy`. Neither
-   * replaces the other, because the card is the discoverable place and the
-   * environment file is the deployment-level place.
-   *
-   * A reader that throws (an unreadable `$DSH_HOME/.env`) reads as "no bypass
-   * list", never as "bypass everything": the wrong guess in that direction would
-   * take an active proxy away from every line at once. The same applies to one
-   * source failing: the other source still answers.
+   * Deployment and card bypass lists merged, neither replacing the other. A reader
+   * failure reads as "no bypass list", not "bypass everything"; the other source
+   * still answers.
    */
   getNoProxyList(force = false): string {
     const now = Date.now()
@@ -746,50 +629,29 @@ export class ProxyManager {
     return this.cachedNoProxy
   }
 
-  /** Both bypass sources, canonicalized and concatenated; each failure reads as empty. */
   private readNoProxyList(): string {
     const parts: string[] = []
     try {
       parts.push(this.noProxyReader())
     } catch {
-      // An unreadable deployment list never removes the card's own list.
     }
     try {
       parts.push(this.getPreferences().noProxy ?? '')
     } catch {
-      // A preferences read that fails leaves the deployment list in force.
     }
     return normalizeNoProxyList(parts.join(','))
   }
 
   /**
-   * Observe the system proxy becoming known.
-   *
-   * A proxy that appears after startup — or a first detection that failed — otherwise leaves every
-   * consumer on the decision it made at load, because `null` reads the same for "no proxy" and for
-   * "detection failed".
-   *
-   * @param listener - called with the detected proxy URL; a throw from it is ignored.
-   * @returns the disposer that stops observing.
+   * Observe a system proxy becoming known: null cannot distinguish "none" from
+   * "detection failed", so consumers would otherwise keep their load-time decision.
    */
   onSystemProxyDetected(listener: SystemProxyListener): () => void {
     this.proxyListeners.add(listener)
     return () => { this.proxyListeners.delete(listener) }
   }
 
-  /**
-   * The proxy one provider line actually uses.
-   *
-   * With a `line`, that line's own entry decides: an absent entry is the
-   * shipped `auto` default, so a fresh install keeps following the machine and
-   * a line a user never opened is not silently forced direct. Without a
-   * `line`, the retired shared pair answers — kept only so an older caller (or
-   * a deployment pinning the old field) still resolves to what it always did.
-   *
-   * @param line - Provider id whose entry should decide, or undefined for the
-   *   legacy shared setting.
-   * @returns the proxy URL in force, or null for a direct connection.
-   */
+  /** A line's own entry decides; absent means `auto`. The shared pair remains the fallback. */
   resolveActiveProxyUrl(line?: string): string | null {
     const prefs = this.getPreferences()
     const entry: LineProxyConfigDto | undefined = line === undefined
@@ -806,7 +668,6 @@ export class ProxyManager {
       return customUrl ? normalizeProxyUrl(customUrl) : null
     }
 
-    // Auto mode
     return this.getSystemProxy()
   }
 
@@ -814,24 +675,16 @@ export class ProxyManager {
     const key = agentCacheKey(proxyUrl, allowH2, poolKey, headersTimeoutMs, line)
     const existing = this.agents.get(key)
     if (existing instanceof ProxyAgent) return existing
-    // The options-object form, and deliberately not `new ProxyAgent(url, options)`:
-    // undici's ProxyAgent constructor takes ONE argument, so a second one is
-    // dropped silently and the connect timeout would never be applied - the
-    // agent would fall back to the 10s default and fail the same way it
-    // always did, with nothing in the code to show why.
+    // Use the options-object form: undici's ProxyAgent takes one argument, so a second
+    // is silently dropped and the connect timeout would never apply.
     const agent = new ProxyAgent(proxyAgentOptions(proxyUrl, allowH2, headersTimeoutMs))
     this.remember(key, agent)
     return agent
   }
 
   /**
-   * The dispatcher for one credential's direct (unproxied) traffic.
-   *
-   * Node's global fetch pools every origin in one process-wide agent, so a
-   * credentialed request cannot be given a private connection through it. The
-   * pooled path therefore dispatches through undici's own fetch with an agent of
-   * its own; HTTP/1.1 stays the default, because that is what the global fetch
-   * this replaces would have spoken.
+   * Node's global fetch shares one process-wide pool, so credentialed requests get
+   * their own undici fetch/agent. HTTP/1.1 remains the default, matching global fetch.
    */
   private getOrCreateDirectAgent(
     poolKey: string,
@@ -849,7 +702,6 @@ export class ProxyManager {
     return agent
   }
 
-  /** Store a dispatcher, retiring the oldest pool once the bound is reached. */
   private remember(key: string, agent: ProxyAgent | Agent): void {
     if (this.agents.size >= DISPATCHER_POOL_CAPACITY) {
       const oldest = this.agents.keys().next()
@@ -863,7 +715,6 @@ export class ProxyManager {
     this.agents.set(key, agent)
   }
 
-  /** Hand one request to a specific dispatcher through undici's fetch. */
   private dispatchWith(
     input: Parameters<FetchLike>[0],
     init: Parameters<FetchLike>[1],
@@ -873,34 +724,20 @@ export class ProxyManager {
   }
 
   /**
-   * A fetch that follows this manager's proxy policy, with optional protocol and
-   * credential pins for one consumer.
-   *
-   * `allowH2: false` keeps TLS at HTTP/1.1 for callers that require it; the native
-   * `language_server` speaks HTTP/1.1, and the direct path this manager falls
-   * back to is Node's global fetch, which offers http/1.1 only - without the pin
-   * the same route would speak h2 behind a proxy and HTTP/1.1 without one.
-   *
-   * `credentialPools: true` gives every distinct credential its own connection
-   * pool on both paths, which is what keeps a multi-account rotation from being
-   * visible as one connection carrying several identities.
+   * Follow this manager's proxy policy. `allowH2:false` keeps a caller's route on
+   * HTTP/1.1 both proxied and direct. `credentialPools` keeps a multi-account
+   * rotation from appearing as one connection with several identities.
    */
   createFetch(overrides?: {
     /**
-     * The provider line this fetch speaks for.
-     *
-     * It decides BOTH the proxy in force and the dispatcher cache key: two
-     * lines configured with different proxies must never share one `ProxyAgent`,
-     * or the second line silently borrows the first one's tunnel.
+     * Decides both the proxy and the dispatcher cache key: two lines with different
+     * proxies must never share one ProxyAgent.
      */
     line?: string
     allowH2?: boolean
     credentialPools?: boolean
-    /** Header names to drop before the request is written; see {@link stripDispatchHeaders}. */
     stripHeaders?: readonly string[]
-    /** Offer no ALPN on unproxied connections. Proxied ones cannot: ProxyAgent owns their connector. */
     omitAlpn?: boolean
-    /** Response-header deadline for this consumer; other callers keep undici's default. */
     headersTimeoutMs?: number
   }): FetchLike {
     const shape = <T extends object>(dispatcher: T): T => {
@@ -922,25 +759,19 @@ export class ProxyManager {
           : this.dispatchWith(input, init, shape(this.getOrCreateDirectAgent(poolKey ?? 'shared', overrides)))
       }
 
-      // A loopback target or a `NO_PROXY` host is reached better by this process
-      // than through a proxy hop: the plugin's own loopback reads already use a
-      // bare fetch for that reason, and a proxy whose DNS answers with its own
-      // fake-ip range (Clash/Mihomo) cannot be used to reach its own host at all.
+      // Loopback or NO_PROXY targets are reached better directly; a fake-ip proxy
+      // cannot reach its own host at all.
       if (shouldBypassProxy(requestTarget(input), this.getNoProxyList())) {
         return poolKey === undefined && overrides?.headersTimeoutMs === undefined
           ? this.baseFetch(input, init)
           : this.dispatchWith(input, init, shape(this.getOrCreateDirectAgent(poolKey ?? 'shared', overrides)))
       }
 
-      // One retry, and only for a client undici has already destroyed: the
-      // per-URL cache then holds a dead client, so every later request through
-      // this proxy fails instantly with "terminated: The client is destroyed".
-      // Evicting it and opening a fresh connection is the difference between a
-      // recovered answer and a line that stays broken until the process restarts.
+      // Retry once only for a destroyed client; the per-URL cache would otherwise keep
+      // failing instantly until the process restarts.
       for (let attempt = 0; ; attempt += 1) {
         try {
           const agent = shape(this.getOrCreateAgent(activeProxy, overrides?.allowH2, poolKey, overrides?.headersTimeoutMs, overrides?.line))
-          // undiciFetch supports dispatcher option
           return await this.dispatchWith(input, init, agent)
         } catch (error) {
           if (attempt === 0 && isDestroyedClientError(error)) {
@@ -956,10 +787,8 @@ export class ProxyManager {
   dispose(): void {
     this.proxyListeners.clear()
     for (const agent of this.agents.values()) {
-      // close(), not destroy(): destroy() tears the pooled connection out from
-      // under any answer still streaming through it, and the host reports that
-      // as "terminated: The client is destroyed" mid-thinking. close() lets the
-      // in-flight request finish and then releases the sockets.
+      // close(), not destroy(): destroy tears connections from under streaming answers;
+      // close lets the in-flight request finish, then releases sockets.
       void agent.close().catch(() => undefined)
     }
     this.agents.clear()

@@ -1,18 +1,3 @@
-/**
- * 工具结果修剪器（fork 版）与宿主级守卫的行为锁定。
- *
- * 断言按两条线组织：
- *
- * 1. **与官方实现一致的部分** —— 配置校验、码点切片、代理对不劈开、非文本块不计价、
- *    `compaction/prune` 与替换事件的先后顺序，全部逐字对照
- *    `@deepseek-ai/dsh-compaction-tool-result-pruner` 的规格测试；
- * 2. **fork 自己的部分** —— provider 感知的整场跳过，以及宿主平面上的跨 preset 守卫
- *    （它必须在 `ctx.reflect.store` 与 `agent.ctx.get` 两处都找到实例，且
- *    `dispose()` 之后一切复原）。
- *
- * 会话与事件全部用本地结构替身，不 import 任何 harness 的 session / token-meter 包：
- * 本包不依赖它们，测试也不该替它们做保证。
- */
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -37,47 +22,31 @@ import {
   installPtcSdkCacheGuard,
 } from '../../src/host/runtime/guards/ptc-sdk-cache-guard.ts'
 
-/** 小预算配置：头部 4 + 标记 + 尾部 3，阈值 50。 */
 const SMALL: ToolResultPruneConfig = {
   thresholdChars: 50,
   headChars: 4,
   tailChars: 3,
 }
 
-/** 计价替身返回的 token 数，用来断言 shadow-price 事件读的是 meter。 */
 const METER_TOKENS = 77
 
-/** 一条工具结果的结构描述。 */
 interface ToolResultSpec {
-  /** 工具调用 id。 */
   readonly callId: string
-  /** 内容块。 */
   readonly content: ContentBlock[]
 }
 
-/** 被 append 拦截下来的一条事件。 */
 interface AppendedEvent {
-  /** 事件类型。 */
   readonly type: string
-  /** 落点序号。 */
   readonly seq: number
-  /** 事件负载。 */
   readonly data: Record<string, unknown>
-  /** append 的第三个参数（surfaceOp / sourceEventSeqs）。 */
   readonly options: unknown
 }
 
-/** 会话替身。 */
 interface MockSession {
-  /** 表层节点。 */
   readonly nodes: number[]
-  /** 当前日志里的事件。 */
   readonly events: Map<number, { type: string; seq: number; data: Record<string, unknown> }>
-  /** append 记录。 */
   readonly appended: AppendedEvent[]
-  /** 被读取过的事件序号（用来断言"整场跳过时一次都没读"）。 */
   readonly reads: number[]
-  /** 传给被修剪方的会话对象。 */
   readonly session: {
     surface: { nodes: number[] }
     requestHeader?: () => { config: { provider: string } }
@@ -88,20 +57,6 @@ interface MockSession {
   }
 }
 
-/**
- * Apply a `surfaceOp` the way the harness's own `Session.append` does.
- *
- * A `replace` op takes the surface nodes the range covers out of the surface
- * and puts the new node in their place, so the surface keeps naming the
- * *replacement* event instead of the one it superseded. Without this the mock's
- * surface still names the original event, and a second pruning pass reads the
- * unpruned text again — which is exactly what the convergence assertion below
- * is about.
- *
- * @param nodes - the surface's node list, mutated in place.
- * @param options - `append`'s third argument.
- * @param seq - the sequence number of the event just appended.
- */
 function applySurfaceOp(nodes: number[], options: unknown, seq: number): void {
   const surfaceOp = (options as { surfaceOp?: { op?: string; startSeq?: number; endSeq?: number } } | undefined)?.surfaceOp
   if (surfaceOp?.op !== 'replace' || typeof surfaceOp.startSeq !== 'number') return
@@ -113,18 +68,9 @@ function applySurfaceOp(nodes: number[], options: unknown, seq: number): void {
   nodes.splice(start, end - start + 1, seq)
 }
 
-/**
- * 建一个会话替身。
- *
- * @param spec - provider 形状与工具结果列表。
- * @returns 替身句柄。
- */
 function createMockSession(spec: {
-  /** requestHeader().config.provider 的值。 */
   provider?: string
-  /** 扁平 session.provider 的值。 */
   flatProvider?: string
-  /** 工具结果列表。 */
   results: ToolResultSpec[]
 }): MockSession {
   const events = new Map<number, { type: string; seq: number; data: Record<string, unknown> }>()
@@ -177,16 +123,8 @@ function createMockSession(spec: {
   return { nodes, events, appended, reads, session }
 }
 
-/**
- * 建一个带计价替身的修剪器。
- *
- * @param config - 配置。
- * @returns 修剪器实例。
- */
 function createPruner(config: ToolResultPruneConfig = SMALL): ToolResultPruner {
   const ctx = new Context()
-  // 计价能力是声明注入的依赖；这里塞一个替身，让 shadow-price 事件的价格可断言。
-  // 宿主没有这个服务时实现按 0 计，所以塞不进去也不影响别的断言。
   try {
     ctx.provide('tokenMeter', { estimateMessage: () => METER_TOKENS })
   } catch {
@@ -195,25 +133,14 @@ function createPruner(config: ToolResultPruneConfig = SMALL): ToolResultPruner {
   return new ToolResultPruner(ctx, config)
 }
 
-/** 宿主上下文替身（守卫只用到 on/off/get/reflect.store）。 */
 interface FakeHost {
-  /** reflect.store：symbol → 服务记录。 */
   readonly store: Record<symbol, { name?: string; value?: unknown }>
-  /** 事件监听表。 */
   readonly listeners: Map<string, Array<{ listener: (...args: unknown[]) => void; options: unknown }>>
-  /** 交给守卫的上下文对象。 */
   readonly ctx: Record<string, unknown>
-  /** 派发一个事件。 */
   emit(name: string, ...args: unknown[]): void
-  /** 某事件的监听器数量。 */
   listenerCount(name: string): number
 }
 
-/**
- * 建一个宿主上下文替身。
- *
- * @returns 替身句柄。
- */
 function createFakeHost(): FakeHost {
   const store: Record<symbol, { name?: string; value?: unknown }> = {}
   const listeners = new Map<string, Array<{ listener: (...args: unknown[]) => void; options: unknown }>>()
@@ -460,7 +387,6 @@ describe('provider 感知的会话修剪', () => {
     expect(entry?.charsAfter).toBeLessThanOrEqual(SMALL.thresholdChars as number)
     expect(entry?.replacementSeq).toBeGreaterThan(originalSeq)
 
-    // 计价事件先落地，价格来自注入的 meter。
     expect(mock.appended).toHaveLength(2)
     const metering = mock.appended[0]
     expect(metering?.type).toBe('compaction/prune')
@@ -470,7 +396,6 @@ describe('provider 感知的会话修剪', () => {
       shadowedTokenCount: METER_TOKENS,
     })
 
-    // 替换事件带 surfaceOp: replace 与引用，其余数据原样保留，内容已修剪。
     const replacement = mock.appended[1]
     expect(replacement?.type).toBe('tool/result')
     expect(replacement?.options).toEqual({
@@ -558,7 +483,6 @@ describe('宿主级跨 preset 守卫', () => {
 
     const guard = installToolResultPrunerGuard(host.ctx)
     expect(existing.pruneSession).not.toBe(existingSpy)
-    // 幂等：同一个实例不会再叠一层。
     expect(guard.wrapPruner(existing)).toBe(false)
 
     const late = createPruner()
@@ -569,7 +493,6 @@ describe('宿主级跨 preset 守卫', () => {
     host.emit('agent/pre-step', { ctx: { reflect: { store: {} }, get: () => undefined } })
     expect(late.pruneSession).not.toBe(lateSpy)
 
-    // 名字明确是别的服务时一律不碰。
     const foreignPrune = (): { pruned: never[]; charsRemoved: number } => ({
       pruned: [],
       charsRemoved: 0,
@@ -583,14 +506,11 @@ describe('宿主级跨 preset 守卫', () => {
   })
 
   it('一个修剪器都包不上时点名一次，而不是静默空转', () => {
-    // 修剪器实例若落在守卫看不见的 realm，短路就完全失效：kimi-code 的历史工具结果
-    // 会被修剪，前缀缓存每轮重建，而界面上没有任何信号。这条 warn 是唯一的出口。
     const host = createFakeHost()
     const warnings: string[] = []
     ;(host.ctx as Record<string, unknown>)['logger'] = { warn: (message: string) => { warnings.push(message) } }
     const guard = installToolResultPrunerGuard(host.ctx)
 
-    // 前两轮还没到阈值：装得早的部署会在这里补上实例，不该误报。
     host.emit('agent/pre-step', { ctx: { reflect: { store: {} } } })
     host.emit('agent/pre-step', { ctx: { reflect: { store: {} } } })
     expect(warnings).toHaveLength(0)
@@ -691,14 +611,12 @@ describe('宿主级跨 preset 守卫', () => {
     expect(host.listenerCount('agent/pre-step')).toBe(0)
     expect(host.listenerCount('agent/request-error')).toBe(0)
 
-    // 销毁后再派发事件也不会重新包装。
     const latePruner = createPruner()
     const lateSpy = vi.spyOn(latePruner, 'pruneSession')
     host.store[Symbol('late')] = { name: PRUNER_SERVICE_NAME, value: latePruner }
     host.emit('agent/pre-step', { ctx: { reflect: { store: {} } } })
     expect(latePruner.pruneSession).toBe(lateSpy)
 
-    // 还原之后 kimi 会话重新走底层实现（短路已经被摘掉）。
     const kimi = createMockSession({
       provider: 'kimi-code',
       results: [{ callId: 'kimi-again', content: [{ type: 'text', text: 'k'.repeat(200) }] }],
@@ -751,19 +669,6 @@ describe('宿主级跨 preset 守卫', () => {
   })
 })
 
-/**
- * 派发一次瀑布事件，并拿回监听器的返回值。
- *
- * Cordis 的 `waterfall` 把**最外层监听器的返回值**当作整条链的结果：一个监听器
- * 不调用 `next()` 就等于替整条链做了决定（后续监听器与内置默认行为一个都不跑），
- * 瀑布的返回值也变成它自己的返回值。这个替身就是模拟那一次调用。
- *
- * @param host - 宿主替身。
- * @param event - 事件名。
- * @param payload - 事件载荷。
- * @param next - 瀑布的下一棒。
- * @returns 监听器的返回值。
- */
 async function emitWaterfall(
   host: FakeHost,
   event: string,
@@ -778,7 +683,6 @@ async function emitWaterfall(
 }
 
 describe('瀑布事件的 next() 转交', () => {
-  /** 瀑布的默认结果：一次「进入本步」。 */
   const ENTER = { kind: 'enter', messages: [] }
 
   it.each(['agent/pre-step', 'agent/request', 'agent/request-error'])(
@@ -820,7 +724,6 @@ describe('瀑布事件的 next() 转交', () => {
   it('扫描抛错时也照样转交', async () => {
     const host = createFakeHost()
     const guard = installToolResultPrunerGuard(host.ctx)
-    // 安装完成之后才把扫描弄崩：安装本身要扫一次。
     Object.defineProperty(host.ctx, 'reflect', {
       configurable: true,
       get() {
@@ -857,30 +760,18 @@ describe('瀑布事件的 next() 转交', () => {
   })
 })
 
-/** 一条假工具定义。 */
 interface FakeToolEntry {
-  /** 工具名。 */
   readonly name: string
 }
 
-/** 一个步骤准入集。 */
 interface FakeToolSet {
-  /** 本步准入的工具名。 */
   readonly admitted: readonly string[]
 }
 
-/** 假工具注册表：`definitions` 尊重步骤准入，与真实工具层的形状一致。 */
 interface FakeToolsService {
-  /** 可见定义。 */
   definitions(scope?: unknown, toolSet?: unknown): FakeToolEntry[]
 }
 
-/**
- * 建一个假工具注册表。
- *
- * @param entries - 初始工具表。
- * @returns 工具注册表替身。
- */
 function createFakeToolsService(entries: FakeToolEntry[]): FakeToolsService {
   return {
     definitions(_scope?: unknown, toolSet?: unknown): FakeToolEntry[] {
@@ -891,12 +782,6 @@ function createFakeToolsService(entries: FakeToolEntry[]): FakeToolsService {
   }
 }
 
-/**
- * 建一个装配 scope：请求头快照里带着 provider id。
- *
- * @param provider - provider id。
- * @returns scope 对象。
- */
 function createProviderScope(provider: string): Record<string, unknown> {
   return {
     session: {
@@ -905,14 +790,6 @@ function createProviderScope(provider: string): Record<string, unknown> {
   }
 }
 
-/**
- * 派发一次 `system-prompt/assemble` 瀑布。
- *
- * @param host - 宿主替身。
- * @param scope - 装配 scope。
- * @param next - 产出装配结果的下一棒。
- * @returns 装配结果。
- */
 async function emitAssemble(
   host: FakeHost,
   scope: unknown,
@@ -929,12 +806,6 @@ async function emitAssemble(
   return await listener({}, { scope }, next) as { sections: { name?: unknown; text?: unknown }[] }
 }
 
-/**
- * 取装配结果里 `tools:sdk` 段的正文。
- *
- * @param assembly - 装配结果。
- * @returns 段正文。
- */
 function sdkTextOf(assembly: { sections: { name?: unknown; text?: unknown }[] }): string {
   const section = assembly.sections.find(entry => entry.name === PTC_SDK_SECTION_NAME)
   return typeof section?.text === 'string' ? section.text : ''
@@ -981,7 +852,6 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
       sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK-V2' }],
     }))
 
-    // 第二步的声明漂移被换回第一步的字节：前缀缓存不因工具表抖动而重建。
     expect(sdkTextOf(first)).toBe('SDK-V1')
     expect(sdkTextOf(second)).toBe('SDK-V1')
 

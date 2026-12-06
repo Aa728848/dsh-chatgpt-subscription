@@ -4,11 +4,9 @@ export interface AdvisorTranscriptProjection {
   messages: Message[]
   sourceSystem: string
   omittedMessages: number
-  /** Tool calls whose real result fell outside the budget and got a placeholder instead. */
   orphanedToolCalls: number
 }
 
-/** Head/tail excerpt sizes for one message that alone is larger than the budget. */
 const TRIM_HEAD_CHARS = 4_000
 const TRIM_TAIL_CHARS = 2_000
 
@@ -38,15 +36,8 @@ function withoutImages(messages: readonly Message[]): Message[] {
 }
 
 /**
- * Collapse a message that alone exceeds the budget into a head/tail excerpt. Without
- * this an oversized tool output either evicts every recent message or arrives as an
- * unexplained truncation, and the advisor reviews evidence it cannot see the end of.
- *
- * Only prose is cut. Every structural block — above all a `tool-call` — survives, because
- * a call that disappears here orphans the result that follows it, and a provider that
- * validates the pairing rejects the whole request rather than the excerpt ("tool_call_id
- * … is not found"). A call's argument is therefore never shortened either: half a JSON
- * body is not an excerpt the advisor can act on.
+ * Collapse a message larger than the whole budget into a head/tail excerpt; otherwise
+ * one oversized result evicts all recent evidence or arrives as unexplained truncation.
  */
 function trimToBudget(message: Message, characters: number): Message {
   const structural = message.content.filter((block) => block.type !== 'text' && block.type !== 'reasoning')
@@ -62,19 +53,13 @@ function trimToBudget(message: Message, characters: number): Message {
   return { ...message, content } as Message
 }
 
-/** The system messages the caller lifts out of the transcript into the advisor prompt. */
 export function advisorSourceSystem(input: readonly Message[]): string {
   return input.filter((message) => message.role === 'system').map(textOf).filter(Boolean).join('\n\n')
 }
 
 /**
- * Preserve the original task and recent evidence while fitting a separate Advisor budget.
- *
- * Two invariants outrank the budget: calls and results travel as pairs — a `tool-call` is
- * never sent without a matching `tool` result, and a result is never sent whose call this
- * projection dropped (some providers reject either shape, and the ones that accept it show
- * the advisor a self-contradicting history) — and the newest evidence survives even when
- * that message alone is larger than the whole budget.
+ * Fit the original task and recent evidence into the Advisor budget. Calls and
+ * results travel as pairs: a `tool-call` is never sent without its result.
  */
 export function projectAdvisorTranscript(
   input: readonly Message[],
@@ -85,10 +70,8 @@ export function projectAdvisorTranscript(
   const projected = options.includeImages ? [...candidates] : withoutImages(candidates)
   const firstTaskIndex = projected.findIndex((message) => message.role === 'user' && textOf(message).trim() !== '')
   if (firstTaskIndex < 0) return { messages: projected, sourceSystem, omittedMessages: 0, orphanedToolCalls: 0 }
-  // `reservedTokens` is the caller's system prompt outside `sourceSystem`: the
-  // advisor instructions, language directive, review focus, and explicit evidence.
-  // It must be deducted here or a long evidence attachment silently pushes the
-  // request past the model window after projection has already sized the transcript.
+  // `reservedTokens` is the caller's system prompt outside `sourceSystem`; deduct it
+  // here or a long evidence attachment silently pushes the request past the window.
   const reserved = Math.max(0, options.reservedTokens ?? 0)
   const budget = Math.max(1_000, options.contextTokenBudget - options.maxTokens - Math.ceil(sourceSystem.length / 4) - reserved)
   const first = projected[firstTaskIndex]!
@@ -104,35 +87,29 @@ export function projectAdvisorTranscript(
   }
   const kept = projected.filter((message) => selected.has(message))
   const repaired = repairToolPairs(kept)
-  // The selection above already keeps the whole set inside the budget, so nothing is cut
-  // here except a message larger than the entire budget. Excerpting everything above an
-  // equal share spent half the budget to throw away evidence the advisor could have read.
+  // Selection already fits the whole set; only a single message larger than the entire
+  // budget is excerpted here.
   const budgetCharacters = Math.max(600, Math.floor(budget * 4))
   let messages = repaired.messages.map((message) => trimToBudget(message, budgetCharacters))
-  // The original task and the newest message are kept whatever they cost, so that pair is
-  // the only thing that can push the set past the budget: every other message was admitted
-  // by the selection loop against it. Only then does the whole set fall back to an equal
-  // share, which is the one case where it genuinely does not fit.
+  // The original task and newest message are kept whatever they cost, so only that pair
+  // can push the set past the budget; only then does it fall back to an equal share.
   if (estimate(first) + (latest === first ? 0 : estimate(latest)) > budget) {
     const share = Math.max(600, Math.floor(budgetCharacters / Math.max(1, messages.length)))
     messages = messages.map((message) => trimToBudget(message, share))
   }
-  // Trimming is the only pass that rewrites a body, so the pairing invariant is re-checked
-  // after it rather than trusted.
+  // Trimming is the only pass that rewrites a body, so re-check the pairing invariant.
   const trimmed = repairToolPairs(messages)
   return {
     messages: trimmed.messages,
     sourceSystem,
-    // Counted against the selection, not the final list: the placeholder results added for
-    // unanswered calls are not messages this projection failed to fit.
     omittedMessages: projected.length - kept.length,
     orphanedToolCalls: repaired.orphaned + trimmed.orphaned,
   }
 }
 
 /**
- * Drop tool results whose call is gone, and answer every call whose result is gone
- * with an explicit placeholder result. One forward pass, so cost stays linear.
+ * Drop orphaned tool results and answer every orphaned call with an explicit
+ * placeholder in one forward pass, keeping cost linear.
  */
 function repairToolPairs(messages: readonly Message[]): { messages: Message[]; orphaned: number } {
   const callIds = new Set<string>()
@@ -152,8 +129,8 @@ function repairToolPairs(messages: readonly Message[]): { messages: Message[]; o
     out.push(message)
     const calls = message.content.filter((block) => block.type === 'tool-call')
     if (calls.length === 0) continue
-    // Placeholders go right after the call; the main loop emits any real results
-    // that survived the budget on its next iterations.
+    // Placeholders go directly after the call; surviving real results follow on the
+    // main loop's next iterations.
     for (const block of calls) {
       if (block.type !== 'tool-call' || resultIds.has(block.id)) continue
       orphaned += 1

@@ -23,7 +23,6 @@ import {
   type DispatchLedgerState,
 } from '../../src/host/runtime/dispatch-ledger/ledger.ts'
 
-/** 一份合法的派发头字段。 */
 function dispatchFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -42,7 +41,6 @@ function dispatchFields(overrides: Record<string, unknown> = {}): Record<string,
   }
 }
 
-/** 一份合法的报告头字段。 */
 function reportFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 2,
@@ -58,17 +56,14 @@ function reportFields(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-/** 把字段包成一段带头部的文本。 */
 function withHeader(fields: Record<string, unknown>, body = 'do the work'): string {
   return MANDATE_FENCE_OPEN + '\n' + JSON.stringify(fields) + '\n' + MANDATE_FENCE_CLOSE + '\n' + body
 }
 
-/** 命名空间键。 */
 function nsOf(brief_id: string, run_id: string, idem: string): string {
   return brief_id + '\u0000' + run_id + '\u0000' + idem
 }
 
-/** 一次原生工具调用。 */
 function nativeCall(
   seq: number,
   callId: string,
@@ -83,7 +78,6 @@ function nativeCall(
   }
 }
 
-/** 一次原生工具结果。 */
 function nativeResult(
   seq: number,
   callId: string,
@@ -109,7 +103,6 @@ function nativeResult(
   }
 }
 
-/** 一次 PTC 子派发开始。 */
 function ptcStart(
   seq: number,
   subCallId: string,
@@ -130,7 +123,6 @@ function ptcStart(
   }
 }
 
-/** 一次 PTC 子派发结算。 */
 function ptcSettle(
   seq: number,
   subCallId: string,
@@ -155,7 +147,6 @@ function ptcSettle(
   }
 }
 
-/** 一次收件箱投递（报告落在第二个 text block）。 */
 function inboxSplice(seq: number, messageText: string): DispatchLedgerEventLike {
   return {
     type: 'agent/inbox/spliced',
@@ -177,12 +168,10 @@ function inboxSplice(seq: number, messageText: string): DispatchLedgerEventLike 
   }
 }
 
-/** 守卫拒绝文案。 */
 function denial(code: string): string {
   return 'Error: DISPATCH_LEDGER_V2:' + code + ': because'
 }
 
-/** 折一串事件。 */
 function fold(events: DispatchLedgerEventLike[]): DispatchLedgerState {
   return foldDispatchLedgerEvents(events)
 }
@@ -203,7 +192,6 @@ describe('账本折叠：Native 路径', () => {
     expect(run?.tool).toBe('subagent')
     expect(run?.task).toEqual(['task://req-42'])
     expect(run?.boundary).toEqual(['src/host/dispatch-ledger/**'])
-    // 正文哈希由插件自己算：模型给不了也伪造不了
     expect(run?.body_sha256).toBe(sha256Hex('do the work'))
   })
 
@@ -287,7 +275,6 @@ describe('账本折叠：PTC 路径', () => {
     const run = state.runs[nsOf('b-7f', 'r-1', 'i-1')]
     expect(run?.attemptTotals.guardDenied).toBe(1)
     expect(run?.attempts[0]?.denialCode).toBe('MANDATE_DUPLICATE')
-    // 唯一一次尝试被守卫拒 → 从未派发出去 → denied
     expect(run?.state).toBe('denied')
   })
 })
@@ -337,7 +324,6 @@ describe('并发拒绝不释放原来的运行', () => {
     const run = state.runs[nsOf('b-7f', 'r-1', 'i-1')]
     expect(run?.state).toBe('denied')
     expect(run?.attemptTotals.guardDenied).toBe(1)
-    // 被守卫拒掉的尝试只能审计：命名空间照样永久占着
     expect(isNamespaceClaimedByAnother(state, nsOf('b-7f', 'r-1', 'i-1'), 'someone-else')).toBe(true)
   })
 
@@ -496,7 +482,6 @@ describe('容量与截断', () => {
     }
     const state = fold(events)
     expect(Object.keys(state.runs)).toHaveLength(MAX_RUNS_PER_SESSION + 20)
-    // 最老的那条命名空间仍然占着
     const oldest = nsOf('b-0', 'r-1', 'i-1')
     expect(state.runs[oldest]).toBeDefined()
     expect(isNamespaceClaimedByAnother(state, oldest, 'someone-else')).toBe(true)
@@ -538,10 +523,8 @@ describe('容量与截断', () => {
     expect(capacity.briefsFull).toBe(true)
     expect(capacity.runsFull).toBe(false)
     expect(capacity.full).toBe(true)
-    // 已存在的工作项再开一次运行不占新的工作项名额
     expect(dispatchLedgerCapacity(state, 'b-0').full).toBe(false)
     expect(dispatchLedgerCapacity(state, 'b-0').brief?.runs).toBe(1)
-    // 一个全新工作项会被容量挡住
     expect(dispatchLedgerCapacity(state, 'b-brand-new').full).toBe(true)
   })
 

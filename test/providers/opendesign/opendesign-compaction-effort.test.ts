@@ -1,10 +1,3 @@
-/**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request. The effort is part of what
- * the gateway caches against, so an unnamed compaction at a different level (or
- * with no level at all) re-reads the whole conversation cold.
- */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -67,7 +60,7 @@ function buildAdapter(bodies: Array<Record<string, unknown>>): OpenDesignAdapter
 
 async function send(adapter: OpenDesignAdapter, overrides: Record<string, unknown>): Promise<void> {
   const opts = { model: 'gpt-6-luna', messages: [], ...overrides } as unknown as GenerateOptions
-  for await (const _chunk of adapter.stream(opts)) { /* drain */ }
+  for await (const _chunk of adapter.stream(opts)) {   }
 }
 
 describe('OpenDesign auxiliary request effort', () => {

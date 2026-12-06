@@ -12,12 +12,9 @@ export interface CopilotComposerQuotaProps {
   loadModelDirectory(): void
 }
 
-/**
- * The composer badge for the Copilot line.
- *
- * Quota belongs to the GitHub account, and a pool has several, so the badge shows the
- * most-consumed window across the accounts the host has already read: that is the one
- * that stops the next request first.
+/** The composer badge for the Copilot line. Quota belongs to the GitHub account, and a pool has
+ * several, so the badge shows the most-consumed window across the accounts the host has already
+ * read: that is the one that stops the next request first.
  */
 export function CopilotComposerQuota(props: CopilotComposerQuotaProps): React.JSX.Element {
   return <ComposerQuotaBadge
@@ -30,7 +27,6 @@ export function CopilotComposerQuota(props: CopilotComposerQuotaProps): React.JS
   />
 }
 
-/** The line's own number picker, exported so a test can pin the rule. */
 export function selectCopilotFacts(status: CopilotWebStatus | null, _modelId?: string): ComposerQuotaFacts | null {
   if (status === null || !status.authenticated) return null
   const windows = status.accounts

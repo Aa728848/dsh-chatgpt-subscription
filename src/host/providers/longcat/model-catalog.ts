@@ -1,16 +1,7 @@
 /**
- * The LongCat model table and its live listing.
- *
- * LongCat answers GET /openai/v1/models with `{ object: "list", data: [{ id }] }`
- * (magpie internal/provider/longcat_test.go pins that shape), so the line keeps the
- * live listing as its catalog and a small bundled table for the capabilities the
- * listing does not carry.
- *
- * Capability source: models.dev's `longcat` provider (LongCat-2.5 lists text, image and
- * video input; LongCat-2.0 text only; both declare reasoning and tool calls, and both
- * publish a 1M context window). This line maps image input only, so it advertises
- * text+image until a video wire path is verified; everything else is a conservative
- * local budget and is overridable per model in the settings card.
+ * The live listing is the catalog; the bundled table only carries capabilities it omits.
+ * LongCat-2.5 declares video input but this line maps image only, so it advertises
+ * text+image until video is verified; other windows stay conservative and overridable.
  */
 import { catalogSnapshotName, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import {
@@ -89,11 +80,8 @@ export function parseLongcatModelList(value: unknown): LongcatModelEntry[] | und
   return entries
 }
 
-/* --------------------------------------------------------------------------- */
 /* Catalog snapshot: written and read by the pair below, never by hand (§5.9).   */
-/* --------------------------------------------------------------------------- */
 
-/** The writer half of the codec. */
 export function persistedLongcatModelEntries(entries: readonly LongcatModelEntry[]): LongcatModelEntry[] {
   return entries.map(item => ({ ...item, reasoningEfforts: [...item.reasoningEfforts] }))
 }

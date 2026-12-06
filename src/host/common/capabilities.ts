@@ -1,25 +1,18 @@
 /**
- * Explicit evidence registry and runtime capability gate.
- *
- * Preserves legacy exports and inventory TABLE while introducing a strict,
- * verified capability gate. evaluateCapability / requireCapability allow ONLY
- * verified offline-contract or live-validated matching evidence.
- * Requires non-empty provider, wire, model, authMode, and capability.
- * All unverified/unimplemented queries fail closed.
- *
- * @module dsh-chatgpt-subscription/capabilities
+ * Evidence registry and capability gate: only verified offline-contract or
+ * live-validated evidence passes. Missing fields or no matching evidence fail
+ * closed, so production must call the gate rather than infer from names.
  */
 
 /** Whether a documented provider feature is known to work on this route. */
 export type CapabilityState = 'supported' | 'unsupported' | 'unknown'
 
-/** Evidence validation tiers. */
+/** Validation tiers: live telemetry, offline contract, then speculative (fail closed). */
 export type EvidenceLevel =
-  | 'live-validated'   // Verified against live production endpoint telemetry
-  | 'offline-contract' // Verified by official offline contract, test fixtures, or client source
-  | 'unverified'       // Candidate or speculative; fail closed
+  | 'live-validated'
+  | 'offline-contract'
+  | 'unverified'
 
-/** Supported capability features across all routes. */
 export type Capability =
   | 'prompt-cache-read'
   | 'prompt-cache-write'
@@ -34,7 +27,6 @@ export type Capability =
   | 'websocket-transport'
   | 'zdr'
 
-/** Concrete evidence record for a capability. */
 export interface CapabilityEvidenceRecord {
   readonly id: string
   readonly provider: string
@@ -52,7 +44,6 @@ export interface CapabilityEvidenceRecord {
   readonly notes?: string
 }
 
-/** Target query for capability evaluation. All fields are required. */
 export interface CapabilityQuery {
   readonly provider: string
   readonly wire: string
@@ -61,7 +52,6 @@ export interface CapabilityQuery {
   readonly capability: Capability
 }
 
-/** Evaluation outcome returned by evaluateCapability. */
 export interface CapabilityEvaluation {
   readonly allowed: boolean
   readonly state: CapabilityState
@@ -71,7 +61,6 @@ export interface CapabilityEvaluation {
   readonly reason?: string
 }
 
-/** Error thrown by requireCapability when a capability contract fails. */
 export class CapabilityError extends Error {
   readonly query: CapabilityQuery
   readonly evaluation: CapabilityEvaluation
@@ -84,11 +73,8 @@ export class CapabilityError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Ollama exact known model prefix definitions (accessible without cyclic import)
-// ---------------------------------------------------------------------------
+// Ollama model lists live here only to avoid a cyclic import; they are not capability inference.
 
-/** Known Ollama vision model prefixes per official model documentation. */
 export const KNOWN_OLLAMA_VISION_PREFIXES = [
   'llava',
   'bakllava',
@@ -99,23 +85,17 @@ export const KNOWN_OLLAMA_VISION_PREFIXES = [
   'qwen2-vl',
 ] as const
 
-/**
- * Matcher for Ollama vision models, aligned with src/host/ollama/types.ts.
- * Checks exact base name before ':' or '/' to prevent partial hijacking (e.g. 'llava-evil').
- */
+/** Match the exact base name before ':' or '/', so `llava-evil` cannot hijack. */
 export function isKnownOllamaVisionModel(modelId: string): boolean {
   const trimmed = modelId.toLowerCase().trim()
   const base = trimmed.split(':')[0]?.trim() ?? ''
   return (KNOWN_OLLAMA_VISION_PREFIXES as readonly string[]).includes(base)
 }
 
-/** Ollama thinking models with level control ('low'|'medium'|'high'). */
 export const KNOWN_OLLAMA_THINKING_LEVELS_PREFIXES = ['gpt-oss'] as const
 
-/** Ollama thinking models with boolean control (true|false). */
 export const KNOWN_OLLAMA_THINKING_BOOLEAN_PREFIXES = ['deepseek-r1', 'qwq', 'qwen3'] as const
 
-/** Matcher for Ollama thinking models, aligned with src/host/ollama/types.ts. */
 export function isKnownOllamaThinkingModel(modelId: string): boolean {
   const trimmed = modelId.toLowerCase().trim()
   const base = trimmed.split(':')[0]?.trim() ?? ''
@@ -125,12 +105,8 @@ export function isKnownOllamaThinkingModel(modelId: string): boolean {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Verified Capability Evidence Registry (Immutable)
-// ---------------------------------------------------------------------------
 
 const VERIFIED_RECORDS: readonly CapabilityEvidenceRecord[] = [
-  // 1. Ollama Native Image (strictly gated to exact known vision model prefixes)
   {
     id: 'ollama-native-image',
     provider: 'ollama',
@@ -146,7 +122,6 @@ const VERIFIED_RECORDS: readonly CapabilityEvidenceRecord[] = [
     versionTag: '0.2.0-rc.2',
     notes: 'Supported strictly for verified vision model prefixes (llava, bakllava, llama3.2-vision, moondream, minicpm-v, qwen2.5-vl, qwen2-vl). Exact boundary prevents llava-evil.',
   },
-  // 2. Ollama Thinking Control (mapped think parameter for known thinking models)
   {
     id: 'ollama-thinking-control',
     provider: 'ollama',
@@ -163,7 +138,6 @@ const VERIFIED_RECORDS: readonly CapabilityEvidenceRecord[] = [
     versionTag: '0.2.0-rc.2',
     notes: 'Model-level think control for gpt-oss (levels) and deepseek-r1/qwq/qwen3 (boolean). Replay across turns remains unsupported.',
   },
-  // 3. Command Code ZDR across all wires (protocol invariant, official contract)
   {
     id: 'command-code-zdr',
     provider: 'command-code',
@@ -228,7 +202,6 @@ const VERIFIED_RECORDS: readonly CapabilityEvidenceRecord[] = [
   },
 ]
 
-/** Immutable validated capability evidence registry. */
 export const CAPABILITY_EVIDENCE_REGISTRY: readonly CapabilityEvidenceRecord[] = Object.freeze(
   VERIFIED_RECORDS.map(r => Object.freeze({
     ...r,
@@ -238,9 +211,6 @@ export const CAPABILITY_EVIDENCE_REGISTRY: readonly CapabilityEvidenceRecord[] =
   })),
 )
 
-// ---------------------------------------------------------------------------
-// Match helpers & Registry queries
-// ---------------------------------------------------------------------------
 
 function matchesWire(expected: string | readonly string[], actual: string): boolean {
   const normActual = actual.toLowerCase().trim()
@@ -283,7 +253,6 @@ function matchesModel(
   })
 }
 
-/** Query evidence records matching the given criteria. Supports optional pure registry argument for tests. */
 export function queryCapabilityEvidence(
   query: Partial<CapabilityQuery>,
   registry: readonly CapabilityEvidenceRecord[] = CAPABILITY_EVIDENCE_REGISTRY,
@@ -298,14 +267,8 @@ export function queryCapabilityEvidence(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Primary Capability Gating API
-// ---------------------------------------------------------------------------
 
-/**
- * Evaluate whether a capability is permitted for a concrete request target.
- * Fails closed if query is missing explicit fields, or lacks matching verified evidence.
- */
+/** Fail closed when required fields are missing or no verified evidence matches. */
 export function evaluateCapability(
   query: CapabilityQuery,
   registry: readonly CapabilityEvidenceRecord[] = CAPABILITY_EVIDENCE_REGISTRY,
@@ -350,9 +313,7 @@ export function evaluateCapability(
   }
 }
 
-/**
- * Require that a capability is supported and allowed. Throws CapabilityError otherwise.
- */
+/** Throw CapabilityError unless the capability is supported and allowed. */
 export function requireCapability(
   query: CapabilityQuery,
   registry: readonly CapabilityEvidenceRecord[] = CAPABILITY_EVIDENCE_REGISTRY,
@@ -368,11 +329,7 @@ export function requireCapability(
   return result
 }
 
-// ---------------------------------------------------------------------------
-// Convenience Production Paths
-// ---------------------------------------------------------------------------
 
-/** Whether Zero Data Retention (ZDR) is supported for this provider, wire, model, and auth mode. */
 export function supportsZdr(
   provider: string,
   wire: string,
@@ -382,19 +339,14 @@ export function supportsZdr(
   return evaluateCapability({ provider, wire, model, authMode, capability: 'zdr' }).allowed
 }
 
-/** Whether Ollama image input is supported for the target model. */
 export function supportsOllamaImage(model: string, wire = 'openai', authMode = 'api-key'): boolean {
   return evaluateCapability({ provider: 'ollama', wire, model, authMode, capability: 'native-image' }).allowed
 }
 
-/** Whether Ollama thinking control is supported for the target model. */
 export function supportsOllamaThinkingControl(model: string, wire = 'openai', authMode = 'api-key'): boolean {
   return evaluateCapability({ provider: 'ollama', wire, model, authMode, capability: 'thinking-control' }).allowed
 }
 
-// ---------------------------------------------------------------------------
-// Legacy Compatibility Table & Functions (Preserved)
-// ---------------------------------------------------------------------------
 
 const TABLE: Readonly<Record<string, Readonly<Partial<Record<Capability, CapabilityState>>>>> = {
   'codex-chatgpt': { 'prompt-cache-read': 'supported', 'prompt-cache-write': 'supported', 'thinking-replay': 'supported', 'server-side-compaction': 'supported', 'tool-search': 'unknown', 'append-only-tools': 'unknown', 'native-image': 'supported', 'native-video': 'unsupported', 'multi-agent-server': 'unknown', 'websocket-transport': 'unsupported', zdr: 'unknown' },
@@ -405,21 +357,18 @@ const TABLE: Readonly<Record<string, Readonly<Partial<Record<Capability, Capabil
   ollama: { 'prompt-cache-read': 'unsupported', 'prompt-cache-write': 'unsupported', 'thinking-replay': 'unsupported', 'server-side-compaction': 'unsupported', 'tool-search': 'unsupported', 'append-only-tools': 'unsupported', 'native-image': 'supported', 'native-video': 'unsupported', 'multi-agent-server': 'unsupported', 'websocket-transport': 'unsupported', zdr: 'unsupported' },
 }
 
-/** State of one capability on one route in legacy inventory. */
 export function capabilityOf(provider: string, capability: Capability): CapabilityState {
   return TABLE[provider]?.[capability] ?? 'unknown'
 }
 
 /**
- * Legacy inventory helper, not permission to send a model-specific parameter.
- * Production builders must use evaluateCapability / requireCapability.
- * @deprecated Use evaluateCapability or requireCapability for runtime capability gating.
+ * Legacy inventory only, never permission to send a model-specific parameter.
+ * Production builders must use `evaluateCapability` / `requireCapability`.
  */
 export function maySend(provider: string, capability: Capability): boolean {
   return capabilityOf(provider, capability) === 'supported'
 }
 
-/** The whole matrix, for diagnostics and tests. */
 export function capabilityTable(): Readonly<Record<string, Readonly<Partial<Record<Capability, CapabilityState>>>>> {
   return TABLE
 }

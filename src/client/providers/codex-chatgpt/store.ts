@@ -1,10 +1,5 @@
-/**
- * The observable a model-directory store exposes to a composer badge.
- *
- * Harness 0.1.1 and earlier declared this shape in
- * `@deepseek-ai/dsh-client-runtime`; 0.1.2 replaced that package with
- * `@deepseek-ai/dsh-client-store`. A badge reads only the observable members,
- * so the two it needs are declared here instead of imported from either home.
+/** Observable surface a composer badge needs from the model-directory store.
+ * Only the observable members are declared here, so the badge does not depend on a particular client-runtime package generation.
  */
 export interface SnapshotStore<T> {
   /** Read the cached snapshot reference. */

@@ -1,14 +1,6 @@
 /**
- * The hub overview route: one read-only answer that summarizes every
- * subscription line, so the settings page's opening screen renders all of its
- * provider cards from a single request instead of fanning out to eight status
- * endpoints.
- *
- * Aggregation is assembled here but the facts are not: each line owns its
- * `read` closure (built in src/index.ts where that line's stores are in
- * scope), so this module never learns how a line stores accounts or what
- * "enabled" means for it. The route is GET-only and carries no secrets, so it
- * needs no same-origin mutation guard.
+ * GET-only overview: one request summarizes every line, while each line owns its
+ * read closure and its meaning of "enabled". No secrets, so no mutation guard.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -18,9 +10,7 @@ import type { HubOverviewDto, HubProviderSummaryDto } from '../../../shared/hub-
 
 export { HUB_OVERVIEW_PATH }
 
-/** One line's contribution to the overview; the read closure is the line's own. */
 export interface HubSummarySource {
-  /** Client descriptor key the card is rendered from, e.g. 'chatgpt'. */
   id: string
   providerId: string
   canToggle: boolean
@@ -30,7 +20,7 @@ export interface HubSummarySource {
 export const HUB_OVERVIEW_SOURCE_TIMEOUT_MS = 2_500
 
 export interface HubOverviewRouteOptions {
-  /** Per-source read ceiling so one slow provider cannot stall the entire overview. */
+  /** Per-source read ceiling so one slow provider cannot stall the overview. */
   sourceTimeoutMs?: number
 }
 
@@ -55,16 +45,14 @@ export function registerHubOverviewRoutes(
 ): () => void {
   const sourceTimeoutMs = options.sourceTimeoutMs ?? HUB_OVERVIEW_SOURCE_TIMEOUT_MS
   const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    // The overview is a read. Rejecting every other method keeps it that way even
-    // though the harness routes an exact path regardless of method.
+    // Read-only: reject every other method even though the router matches by path.
     if (request.method !== 'GET') {
       response.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8' })
       response.end(JSON.stringify({ ok: false, error: { code: 'bad-request', message: 'Method not allowed.' } }))
       return
     }
-    // A line whose store cannot be read or stalls must not take the whole overview
-    // down with it: it degrades to a placeholder card the UI marks as unreadable,
-    // and every other card still answers.
+    // One failing line degrades to a placeholder card without taking the overview
+    // down; every other card still answers.
     const settled = await Promise.allSettled(sources.map(async (source) => ({
       id: source.id,
       providerId: source.providerId,
@@ -78,9 +66,7 @@ export function registerHubOverviewRoutes(
         id: source.id,
         providerId: source.providerId,
         canToggle: source.canToggle,
-        // A line with no switch is always servable — `enabled` is false only
-        // where a switch exists to be off. The failure is reported through
-        // `error`, which is what the card renders from.
+        // A line without a switch is always servable; failures surface through `error`.
         enabled: !source.canToggle,
         accountCount: 0,
         authenticated: false,

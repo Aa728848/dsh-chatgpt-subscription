@@ -1,11 +1,6 @@
 // @vitest-environment node
 /**
- * Tests for the Matrix media gateway client.
- *
- * Every request here is a mock: this file must never reach MiniMax. What it
- * pins is the CONTRACT - the endpoint the gateway lives at, the four headers a
- * media call carries, and the two failure kinds (a business refusal inside an
- * HTTP 200, and a non-2xx answer classified by the line's existing verdict).
+ * Tests for the Matrix media gateway client. Every request here is a mock: this file must never reach MiniMax.
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -50,8 +45,8 @@ describe('matrixToolUrl', () => {
   })
 
   it('never uses the check-in surface host', () => {
-    // agent.minimaxi.com serves the check-in line, not the Matrix gateway: the
-    // upstream tree spells it LEGACY. Sending a media call there would miss.
+    // agent.minimaxi.com serves the check-in line, not the Matrix gateway: the upstream tree spells it LEGACY. Sending
+    // a media call there would miss.
     for (const region of ['cn', 'global'] as const) {
       expect(matrixToolUrl(region, MATRIX_TOOL_VIDEOS_UNDERSTAND)).not.toContain('minimaxi.com')
     }
@@ -120,8 +115,7 @@ describe('callMatrixTool', () => {
   })
 
   it('treats an envelope with no base_resp as a success', async () => {
-    // "The wrapper said nothing" is not a refusal: a tool that answers a bare
-    // payload is still answering.
+    // "The wrapper said nothing" is not a refusal: a tool that answers a bare payload is still answering.
     const { fetchFn } = mockFetch(200, JSON.stringify({ task_id: 't-1' }))
     const response = await callMatrixTool({
       region: 'cn', accessToken: 'tok', tool: MATRIX_TOOL_VIDEOS_UNDERSTAND, body: {}, fetchFn,
@@ -148,10 +142,8 @@ describe('callMatrixTool', () => {
   })
 
   it('reports a non-zero top-level code as a terminal business failure', async () => {
-    // The second half of upstream's gate (matrix-tools/client.ts:140-158): after
-    // base_resp is stripped, a non-zero `code` on the payload is ALSO a
-    // business failure. Reading only base_resp.status_code reported {"code":123}
-    // as a SUCCESS, which is the defect this pins.
+    // Upstream's gate also rejects a non-zero top-level `code` after base_resp is stripped. Reading
+    // only base_resp.status_code would report {"code":123} as success.
     const { fetchFn } = mockFetch(200, JSON.stringify({ base_resp: { status_code: 0 }, code: 123 }))
     const failure = await callMatrixTool({
       region: 'cn', accessToken: 'tok', tool: MATRIX_TOOL_VIDEOS_UNDERSTAND, body: {}, fetchFn,
@@ -160,8 +152,7 @@ describe('callMatrixTool', () => {
     expect(failure.code).toBe('MINIMAX_MATRIX_BUSINESS_ERROR')
     expect(failure.status).toBe(200)
     expect(failure.classification.code).toBe('PROVIDER_ERROR')
-    // Terminal, for the same reason a base_resp refusal is: asking again is the
-    // same question.
+    // Terminal, for the same reason a base_resp refusal is: asking again is the same question.
     expect(failure.classification.retryable).toBe(false)
     expect(failure.classification.accountScoped).toBe(false)
     expect(failure.message).toContain('code 123')
@@ -192,8 +183,8 @@ describe('callMatrixTool', () => {
   })
 
   it('treats a zero top-level code as a success', async () => {
-    // The measured get_voice_list answer carries code: 0 at the top level, and
-    // reading it must not turn a working call into a refusal.
+    // The measured get_voice_list answer carries code: 0 at the top level, and reading it must not turn a working call
+    // into a refusal.
     const { fetchFn } = mockFetch(200, JSON.stringify({
       base_resp: { status_code: 0 }, code: 0, content: 'a cat walks',
     }))
@@ -204,8 +195,8 @@ describe('callMatrixTool', () => {
   })
 
   it('does not read a nested code as the envelope verdict', async () => {
-    // Upstream reads `code` as a SIBLING of the payload fields, not from inside
-    // data/result. A nested code is that tool's own business field.
+    // Upstream reads `code` as a SIBLING of the payload fields, not from inside data/result. A nested code is that
+    // tool's own business field.
     const { fetchFn } = mockFetch(200, JSON.stringify({
       base_resp: { status_code: 0 }, data: { code: 123, task_id: 't-9' },
     }))
@@ -244,8 +235,7 @@ describe('callMatrixTool', () => {
     }).catch((caught: unknown) => caught) as MatrixToolError
     expect(failure.classification.code).toBe('RATE_LIMIT')
     expect(failure.classification.retryable).toBe(true)
-    // Back-pressure is the plan's, not one account's: cooling this account
-    // would empty the pool without helping.
+    // Back-pressure is the plan's, not one account's: cooling this account would empty the pool without helping.
     expect(failure.classification.accountScoped).toBe(false)
   })
 
@@ -274,8 +264,8 @@ describe('callMatrixTool', () => {
   })
 
   it('carries the reused classification shape on every failure', async () => {
-    // The four fields are the contract the rest of the line reads; a failure
-    // that dropped one would break a caller switched from the Messages route.
+    // The four fields are the contract the rest of the line reads; a failure that dropped one would break a caller
+    // switched from the Messages route.
     const { fetchFn } = mockFetch(503, '{}')
     const failure = await callMatrixTool({
       region: 'cn', accessToken: 'tok', tool: MATRIX_TOOL_VIDEOS_UNDERSTAND, body: {}, fetchFn,

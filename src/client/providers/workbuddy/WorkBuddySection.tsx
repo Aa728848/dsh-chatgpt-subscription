@@ -1,20 +1,6 @@
-/**
- * The WorkBuddy subscription settings card.
- *
- * Markup only: every piece of state, every effect and every request this card
- * makes lives in 'useWorkBuddySection.ts', which returns one named shape the JSX
- * below reads. The two files are the split of a single 885-line component — the
- * behaviour is unchanged, and this one should stay render-shaped.
- *
- * Three line-private facts are drawn here rather than taught to a shared
- * component, because none of them belongs to any other line:
- *
- *   - the whole-pool pause. A pause is a decision about the POOL — nothing is
- *     routable — and no per-account field can express it, so it is stated before
- *     the account list and never softened into "3 accounts available";
- *   - the per-model park. The upstream refuses one MODEL (429) while the account
- *     keeps serving the rest, so the row names the model and when it lifts;
- *   - the account-scoped restriction, which bars the account itself.
+/** The WorkBuddy subscription settings card. Markup only: every piece of state, every effect and
+ * every request this card makes lives in 'useWorkBuddySection.ts', which returns one named shape
+ * the JSX below reads.
  */
 import React, { useEffect, useState } from 'react'
 import type { PoolStorageDto } from '../../../shared/contracts.ts'
@@ -85,12 +71,11 @@ export function creditMultiplierHint(
   const intl = rate('intl')
   if (cn === null) return intl === null ? null : `${labels.multiplier} ${intl}x`
   if (intl === null || intl === cn) return `${labels.multiplier} ${cn}x`
-  // Both regions, cn first, each qualified: an unqualified pair would read as
-  // one rate with a stray number beside it. The join comes from `labels.pair`
-  // too — a separator written here would be the one piece of this string the
-  // dictionary could not reach, and it is exactly where the two languages
-  // diverge (a full-width bracket already carries its own spacing, an ASCII one
-  // does not, so `(China)/ 0.00x` glued the entries together).
+  // Both regions, cn first, each qualified: an unqualified pair would read as one rate with a stray number
+  // beside it. The join comes from `labels.pair` too — a separator written here would be the one piece of this
+  // string the dictionary could not reach, and it is exactly where the two languages diverge (a full-width
+  // bracket already carries its own spacing, an ASCII one does not, so `(China)/ 0.00x` glued the entries
+  // together).
   return `${labels.multiplier} ${labels.pair(
     labels.region(`${cn}x`, 'cn'),
     labels.region(`${intl}x`, 'intl'),
@@ -125,13 +110,10 @@ export type PoolStateLabels = Pick<
   | 'poolStorageUnavailableStore'
 >
 
-/**
- * The store that actually holds the pool document, in the reader's words.
- *
- * One label per BACKEND and not per configured value: `keyring` resolves to DPAPI
- * on Windows, the Keychain on macOS and the Secret Service on Linux, so a reader
- * looking at an unreadable pool needs to know which store answered. Every branch
- * is spelled out, so a new backend cannot reach the card as a raw fallback.
+/** The store that actually holds the pool document, in the reader's words. One label per BACKEND
+ * and not per configured value: `keyring` resolves to DPAPI on Windows, the Keychain on macOS and
+ * the Secret Service on Linux, so a reader looking at an unreadable pool needs to know which
+ * store answered.
  */
 export function poolStorageBackendLabel(storage: PoolStorageDto, t: PoolStateLabels): string {
   switch (storage.backend) {
@@ -159,12 +141,9 @@ export function poolStorageLine(storage: PoolStorageDto | undefined, t: PoolStat
   return `${t.poolStorageLabel}: ${poolStorageBackendLabel(storage, t)} · ${state}`
 }
 
-/**
- * The sentences the whole-pool banner states, in order of importance.
- *
- * Exported because it is the rule this card exists to get right: a paused pool
- * has to reach the screen as "nothing is routable", never as a healthy account
- * count. `now` is a parameter so one render walks one instant.
+/** The sentences the whole-pool banner states, in order of importance. `now` is a parameter so one
+ * render walks one instant. Exported because it is the rule this card exists to get right: a
+ * paused pool has to reach the screen as "nothing is routable", never as a healthy account count.
  */
 export function poolStateLines(
   pool: WorkBuddyPoolStateDto | undefined,
@@ -657,12 +636,9 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
           </button>
         </div>
         <p className="dsha-muted">{t.quotaDesc}</p>
-        {/* The progress bars moved into each account card: quota follows the
-            account, so a bar here could only ever describe whichever account
-            happened to be active when the snapshot was read. What stays is what
-            has no per-account bar to live in — the package and its credits, the
-            cycle counters, the meters that state no share, and the freshness of
-            this reading. */}
+        {/* Quota bars live on each account card because quota follows the account.
+         * This block keeps only facts without a per-account bar: package credits, cycle counters, shareless meters and reading freshness.
+         */}
         <p className="dsha-muted">{poolLabels.quotaFactsScope}</p>
 
         {!authenticated ? (

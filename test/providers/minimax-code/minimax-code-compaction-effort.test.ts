@@ -1,10 +1,7 @@
 /**
- * A compaction summary follows the session's own effort.
- *
- * The harness names no effort on a compaction request, and this line's default is
- * "say nothing" (null), so without the effort memory a compaction body would omit
- * `output_config.effort` while the main turn carried one. The effort is part of
- * what the upstream caches against, so that mismatch sends the conversation cold.
+ * A compaction summary follows the session's own effort. The harness names no effort on a compaction request,
+ * and this line's default is "say nothing" (null), so without the effort memory a compaction body would omit
+ * `output_config.effort` while the main turn carried one.
  */
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -69,7 +66,7 @@ async function send(adapter: MinimaxCodeAdapter, overrides: Record<string, unkno
     model: 'MiniMax-M3.1-Flash',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
     ...overrides,
-  } as never)) { /* drain */ }
+  } as never)) { }
 }
 
 describe('MiniMax Code auxiliary request effort', () => {

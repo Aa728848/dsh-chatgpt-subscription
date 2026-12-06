@@ -1,12 +1,9 @@
 /**
- * Cross-turn ACP session reuse: the fix for "every user message opens a new
- * conversation and replays the whole history".
- *
- * The scripted server below records every protocol frame it receives into a JSONL
- * file, so these tests assert on what the agent actually saw - how many
- * conversations were opened, which prompt text reached the same session, and
- * whether a model switch was applied as a config option instead of a new session.
- * A boot record per process makes "did a new `agy` have to start" observable too.
+ * Cross-turn ACP session reuse: a user message continues the same conversation instead of opening
+ * a new one and replaying history. The scripted server records every protocol frame into a JSONL
+ * file, so these tests assert what the agent saw: how many conversations opened, which prompt
+ * reached the same session, and whether a model switch was a config option rather than a new
+ * session. A boot record per process makes "did a new `agy` start" observable too.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -173,7 +170,7 @@ describe('ACP session reuse across turns', () => {
         messages: [user('first request'), assistant('finished the earlier work'), user('now the second one')],
       }) as never))
 
-      // No second conversation: the whole point of the fix.
+      // No second conversation: the whole point of reuse.
       expect(harness.events.of('session/new')).toHaveLength(1)
       // One process, reused, rather than a fresh `agy` per message.
       expect(harness.events.boot()).toBe(1)
@@ -223,8 +220,8 @@ describe('ACP session reuse across turns', () => {
     const harness = adapterHarness()
     try {
       await collect(harness.adapter.stream(optionsOf() as never))
-      // What a compaction looks like to this adapter: the history no longer begins
-      // with what the agent was told, so the parked session cannot be trusted.
+
+      // A summary that does not begin with what the agent was told makes the parked session untrustworthy.
       await collect(harness.adapter.stream(optionsOf({
         messages: [user('[summary] earlier work'), assistant('summary read'), user('carry on')],
       }) as never))
@@ -282,12 +279,11 @@ describe('ACP session reuse across turns', () => {
       expect(harness.events.boot()).toBe(1)
       expect(harness.events.of('session/new')).toHaveLength(2)
 
-      // The running prompt was cancelled rather than silently abandoned. Asserted
-      // after the second generation on purpose: `session/cancel` is a fire-and-forget
-      // notification, and it shares the child's stdin with the frames of the turn
-      // that follows, so by the time that turn has answered the server has already
-      // read it. Reading the log straight after the abort is a race the Linux
-      // runner loses even when the client behaved correctly.
+      // The running prompt was cancelled rather than silently abandoned. Asserted after the second
+      // generation on purpose: `session/cancel` is a fire-and-forget notification, and it shares the child's
+      // stdin with the frames of the turn that follows, so by the time that turn has answered the server has
+      // already read it. Reading the log straight after the abort is a race the Linux runner loses even when
+      // the client behaved correctly.
       const cancels = harness.events.of('notify').filter((event) => event.method === 'session/cancel')
       expect(cancels).toHaveLength(1)
       expect(cancels[0]?.sessionId).toBe('session-1')
@@ -327,10 +323,9 @@ describe('ACP session reuse across turns', () => {
   })
 
   it('does not cancel the answer the user is reading when a title request arrives', async () => {
-    // The bug this pins: the auxiliary decision used to come *after* the live
-    // lookup, so a title request - same DSH session id, one-message history, fired
-    // while the first answer is still streaming - failed the "same conversation"
-    // comparison and closed the live turn it had just found.
+
+    // The auxiliary decision runs before the live lookup: a title request shares the DSH session
+    // id but has one-message history, and must not close the live turn it finds.
     const harness = adapterHarness()
     try {
       const reading = collect(harness.adapter.stream(optionsOf({ messages: [user('SLOW main request')] }) as never))

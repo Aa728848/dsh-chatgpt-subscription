@@ -40,14 +40,10 @@ export interface AtpSettings {
   contextWindowOverrides: Record<string, number>
   defaultReasoningEffort: AtpReasoningEffort | null
   imageDetail: AtpImageDetail
-  /**
-   * Send Alibaba's explicit prefix-cache markers (`cache_control: ephemeral`).
-   *
-   * Off by default: the vendor documents explicit caching for the OpenAI-compatible
-   * protocol, but this line calls a *plan* endpoint, and whether that endpoint accepts a
-   * marker inside a content block has not been observed. Turning it on is an opt-in
-   * upside, not a default claim.
-   */
+  /** Send Alibaba's explicit prefix-cache markers (`cache_control: ephemeral`). Off by default: the
+   * vendor documents explicit caching for the OpenAI-compatible protocol, but this line calls a *plan*
+   * endpoint, and whether that endpoint accepts a marker inside a content block has not been observed.
+   * Turning it on is an opt-in upside, not a default claim. */
   explicitCache: boolean
   deployment: AtpDeploymentId
 }
@@ -136,11 +132,8 @@ export class AtpCredentialStore {
 }
 
 export const ATP_SELECTION_VERSION = 1
-/**
- * No build has ever shipped a different default selection for this line, so there is no
- * legacy document to migrate today. The marker and this list stay anyway: the next time the
- * shipped default changes, a document still holding exactly the old default without the
- * marker must migrate to null (all models) rather than being read as a deliberate all-off.
+/** A document with an older marker keeps the same invariant: a missing selection stays
+ * unset (`null`), while an explicit empty list (`[]`) stays all-off.
  */
 const PRE_RELEASE_DEFAULT_IDS: readonly string[] = []
 const sameIds = (left: readonly string[] | null, right: readonly string[]): boolean =>

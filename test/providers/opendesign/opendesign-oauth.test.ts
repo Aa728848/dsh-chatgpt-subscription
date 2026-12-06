@@ -1,14 +1,3 @@
-/**
- * OpenDesign device-authorization sign-in: create, poll, completion into the
- * pool, and the failure vocabulary.
- *
- * The wire contract is probed live (2026-10-21) — the create call's 201 body
- * and the pending poll's 200 body are quoted in docs/opendesign-line-plan.md —
- * and the approval frame's shape is inferred from upstream issue
- * nexu-io/open-design#8870 (never observed: nobody approved a probe). The
- * reader keys on key presence rather than a status string, which is what makes
- * that inference safe to ship.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -57,7 +46,7 @@ function createAnswer(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-/** The approved poll body, per the shape the pending frame implies plus #8870. */
+/** Approved poll body: control/runtime keys plus the account identity. */
 function approvedAnswer(): Record<string, unknown> {
   return {
     ...createAnswer(),

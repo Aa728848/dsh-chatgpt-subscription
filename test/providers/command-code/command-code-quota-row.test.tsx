@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The Command Code tab draws quota inside each account row.
- *
- * Quota follows the account: rotation decides which key spends the next
- * request, so the page-level block may no longer draw a per-window progress bar
- * — it could only ever describe whichever key was active when the snapshot was
- * read. The bar moved into the account card; the page-level block keeps the
- * facts that have no per-account bar to live in.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'

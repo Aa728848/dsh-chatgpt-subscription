@@ -142,7 +142,7 @@ describe('ClaudeApiCatalogManager snapshot scope', () => {
     expect(f.catalog.snapshot().live).toBe(false)
     expect(f.catalog.snapshot().entries.map(entry => entry.id)).toEqual(FALLBACK_IDS)
     expect(f.fetchFn).not.toHaveBeenCalled()
-    // The old scope's file is untouched: switching back must find it again.
+    // A file from another scope is untouched: switching back must find it again.
     await expect(fs.access(catalogSnapshotPath(f.scope(CLAUDE_API_DEFAULT_BASE_URL)))).resolves.toBeUndefined()
   })
   it('discards the snapshot when the key changes', async () => {

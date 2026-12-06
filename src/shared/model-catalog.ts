@@ -3,31 +3,24 @@ import type { CodexOutputVerbosity } from './contracts.ts'
 export type CodexModelModality = 'text' | 'image'
 
 export const GPT_56_MAX_CONTEXT_WINDOW = 1_000_000
-// Codex subscription limits from the model catalog; the public API advertises 1.05M
-// for these families instead.
+// Codex subscription limits from the model catalog; the public API advertises 1.05M for these families.
 export const GPT_6_MAX_CONTEXT_WINDOW = 872_000
 /** Default context for GPT-6 models other than the 500K GPT-6.1 Terra entry. */
 export const GPT_6_DEFAULT_CONTEXT_WINDOW = 272_000
-/** Output cap of the GPT-6 family; the vendor declares 128K for all three. */
+/** GPT-6 family output cap declared by the vendor as 128K. */
 export const GPT_6_MAX_TOKENS = 128_000
-/** Output cap for the models predating the GPT-6 family. */
+/** Output cap for models predating GPT-6. */
 export const CODEX_DEFAULT_MAX_TOKENS = 32_768
 
 /**
- * What one model speaks on the wire.
- *
- * Kept apart from the catalog entry on purpose: this is a property of the
- * PROTOCOL the model speaks, not of the account's entitlement to it, and the
- * request builder needs it per attempt rather than per picker row.
+ * Wire protocol fact, separate from account entitlement: the request builder
+ * needs it per attempt, not per picker row.
  */
 export interface CodexWireCapabilities {
-  /** Whether the model speaks the Responses Lite protocol. */
   useResponsesLite: boolean
-  /** Catalog context window used to derive the native compaction threshold. */
   contextWindow?: number | null
-  /** Catalog-provided automatic compaction threshold, when present. */
   autoCompactTokenLimit?: number | null
-  /** Opaque model-configuration compatibility key for native checkpoints. */
+  /** Opaque compatibility key for native checkpoints. */
   compHash?: string | null
 }
 
@@ -40,37 +33,21 @@ export interface CodexModelCatalogEntry {
   reasoningProfile: 'standard' | 'gpt-5.6' | 'gpt-6'
   supportsReasoningSummary: boolean
   /**
-   * Whether the Responses `text.verbosity` control applies to this model.
-   *
-   * Official Codex gates the field on the catalog's own `support_verbosity`:
-   * a model that does not accept it is sent none, and the official client warns
-   * instead of guessing. An absent flag therefore means "not established" — this
-   * line will not invent the field for a model it has no evidence about.
+   * Official Codex gates verbosity on catalog `support_verbosity`; absent means
+   * not established, so this line never invents the field.
    */
   supportsOutputVerbosity?: boolean
   /**
-   * Verbosity the official client sends when the user has chosen none.
-   *
-   * Read from the same catalog: every model the backend currently lists declares
-   * `default_verbosity: "low"`, so "follow the provider" means low — not the
-   * server's own (medium) fallback, which is what omitting the field gets.
+   * Official client sends `low` when the user chooses none; omitting the field
+   * would get the server's medium fallback.
    */
   defaultOutputVerbosity?: CodexOutputVerbosity
-  /** Output cap when the caller omits one; falls back to {@link CODEX_DEFAULT_MAX_TOKENS}. */
   maxTokens?: number
   fallbackModelId?: string
   /**
-   * Whether the model speaks the Responses Lite protocol.
-   *
-   * Lite is a different request SHAPE, not a different endpoint: the tool
-   * declarations travel inside `input` as an `additional_tools` item instead of
-   * a top-level `tools` array, the request carries a Lite header, and the
-   * reasoning block asks for the whole conversation as context.
-   *
-   * The official catalog states this per model, and the backend's live listing
-   * states it too, so a model this table has never heard of is NOT Lite: an
-   * absent flag means "not established", and inventing the Lite shape for a
-   * model that does not speak it is a request the backend cannot answer.
+   * Lite is a different request shape (tools inside `input`, Lite header, full
+   * conversation context), not another endpoint. Absent means not established:
+   * sending the Lite body to a non-Lite model fails.
    */
   useResponsesLite?: boolean
 }
@@ -219,15 +196,9 @@ export const CODEX_MODEL_CATALOG = [
     reasoningProfile: 'standard',
     supportsReasoningSummary: false,
   },
-  // GPT-6.2, released 2026-11-17 in ChatGPT Work and Codex. Every wire fact
-  // below is the official Codex catalog's own declaration
-  // (codex-rs/models-manager/models.json, fetched 2026-11-18): Astra 272K /
-  // Sol 500K default window, both max_context_window 872K,
-  // default_reasoning_level "low", use_responses_lite true, support_verbosity
-  // true / default_verbosity "low", text+image input. The catalog also lists an
-  // `ultra` level (automatic task delegation); like the rest of the GPT-6
-  // family this line exposes only the Responses efforts, not that orchestration
-  // tier (see GPT_6_REASONING_EFFORTS).
+  // Source: official Codex catalog (asOf 2026-11-18): Astra 272K / Sol 500K
+  // default context (872K max), low reasoning, Responses Lite, verbosity, text+image.
+  // The catalog's `ultra` orchestration tier is not exposed here.
   {
     id: 'gpt-6.2-astra',
     name: '6.2 Astra',
@@ -275,7 +246,6 @@ export const DEFAULT_CODEX_MODEL = CODEX_MODEL_CATALOG[0]
 
 export const STANDARD_REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'] as const
 export const GPT_56_REASONING_EFFORTS = [...STANDARD_REASONING_EFFORTS, 'max'] as const
-// Ultra in Codex also controls subagent orchestration; expose the Responses efforts here.
 export const GPT_6_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type CodexReasoningEffort = typeof GPT_56_REASONING_EFFORTS[number]
 
@@ -300,9 +270,8 @@ export function isCodexModelId(model: unknown): model is CodexModelId {
 }
 
 /**
- * Upper bound for one model's context window override. The Codex subscription
- * caps the whole GPT-6 family at 872K and everything older at 1M, so a model's
- * catalog default is where the number starts, not where it has to stay.
+ * Codex caps GPT-6 at 872K and older models at 1M; a catalog default is a
+ * starting point, not a ceiling.
  */
 export function contextWindowLimitForModel(model: CodexModelId): number {
   return resolveCodexCatalogEntry(model).reasoningProfile === 'gpt-6'
@@ -322,44 +291,20 @@ export function codexModelSupportsReasoningSummary(model: string): boolean {
   return resolveCodexCatalogEntry(model).supportsReasoningSummary
 }
 
-/**
- * Whether the shipped table says this model speaks the Responses Lite protocol.
- *
- * An id this table has never heard of is NOT Lite. The official catalog states
- * the flag per model and the backend's live listing states it too, so a model
- * with no statement has no established Lite shape - and sending the Lite body
- * to a model that does not speak it is a request the backend cannot answer.
- *
- * @param model - the model id.
- * @returns whether the model is a Lite model.
- */
+/** An id this table never heard of is not Lite; silence is not evidence. */
 export function codexModelUsesResponsesLite(model: string): boolean {
   return codexCatalogEntryById(model)?.useResponsesLite === true
 }
 
 /**
- * One catalog entry by exact id, or undefined when this table has no record.
- *
- * Deliberately NOT {@link resolveCodexCatalogEntry}, which answers an unknown id
- * with the default entry: that substitution is the right guide for a model whose
- * capabilities only need a sensible floor, but it cannot tell "this model
- * declares verbosity support" apart from "nobody said". A wire field must not be
- * invented from silence.
+ * Unknown ids stay unknown here, unlike `resolveCodexCatalogEntry`'s default:
+ * a wire field must not be invented from silence.
  */
 function codexCatalogEntryById(model: string): CodexModelCatalogEntry | undefined {
   return CODEX_MODEL_CATALOG.find((entry) => entry.id === model)
 }
 
-/**
- * Verbosity to send when the user has not chosen one.
- *
- * "Follow the provider" has to mean what the provider's own client sends. The
- * official catalog declares `default_verbosity: "low"` for every model it
- * lists, so the answer is low — not the server's implicit medium, which is what
- * omitting the field gets.
- *
- * @returns the verbosity to send, or `undefined` to omit the field entirely.
- */
+/** "Follow the provider" means the catalog's declared `low`, not the server's medium fallback. */
 export function codexDefaultOutputVerbosity(model: string): CodexOutputVerbosity | undefined {
   const entry = codexCatalogEntryById(model)
   if (entry?.supportsOutputVerbosity !== true) return undefined
@@ -367,25 +312,16 @@ export function codexDefaultOutputVerbosity(model: string): CodexOutputVerbosity
 }
 
 /**
- * Declared output ceiling for one model, or the pre-GPT-6 default when it
- * declares none.
- *
- * This is NOT a request field. The subscription Responses endpoint rejects
- * `max_output_tokens` outright (400 Unsupported parameter, issue #29 — and the
- * official CLI's own request struct has no such field), so nothing is sent to
- * the wire from here. The value reaches DSH only as the adapter's
- * `defaultMaxTokens`, which compaction uses as a local completion reservation
- * when it plans a fold; that number never leaves this process.
+ * Not a request field: the subscription endpoint rejects `max_output_tokens`.
+ * The value only seeds DSH's local completion reservation for compaction.
  */
 export function codexModelMaxTokens(model: string): number {
   return resolveCodexCatalogEntry(model).maxTokens ?? CODEX_DEFAULT_MAX_TOKENS
 }
 
 /**
- * The effort the Responses wire accepts for one model. The GPT-6 family dropped
- * `none`/`minimal`, so a request that still carries one — a session started on an
- * older model, or the `none` default of a model this route no longer offers — is
- * sent as `low` instead of being rejected.
+ * GPT-6 dropped `none`/`minimal`; older sessions still sending one are mapped
+ * to `low` instead of rejected.
  */
 export function codexWireReasoningEffort(model: string, effort: string): string {
   if (resolveCodexCatalogEntry(model).reasoningProfile !== 'gpt-6') return effort

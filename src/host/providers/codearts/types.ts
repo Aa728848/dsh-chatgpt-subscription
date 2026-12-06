@@ -1,4 +1,3 @@
-/** Host-only constants for the Huawei Cloud CodeArts line. */
 import {
   CODEARTS_PROVIDER_ID,
   CODEARTS_PROVIDER_NAME,

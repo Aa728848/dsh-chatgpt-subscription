@@ -1,21 +1,5 @@
 /**
- * One-shot probe: does the DeepSeek V4.1 Flash reasoning-style seed change
- * MiniMax-M4's thinking form?
- *
- * The seed (`src/host/runtime/deepseek-v41-flash/reasoning-seed.ts`) is gated to
- * V4.1 Flash, so this probe bypasses the gate and feeds the same seed turns to
- * MiniMax-M4 on the two lines that serve it on this machine:
- *
- * - `qoder`: the seed rides the envelope carriage as `reasoning_content`, exactly
- *   how V4.1 Flash receives it there - a real thinking exemplar.
- * - `minimax-code`: the Messages mapper sends the seed turns as unsigned `thinking`
- *   blocks under a replay scope.
- *
- * Both arms now go through the shipped paths (`insertReasoningSeed` + the line's own
- * mapper/adapter), so this probe doubles as an end-to-end check of the M4 switch.
- *
- * Preflight (no quota): npx vitest run --config scripts/vitest.probe.config.ts probe-minimax-m4-reasoning-seed
- * Live (spends quota):    PROBE_REASONING_SEED=1 [PROBE_LINES=qoder,minimax-code] npx vitest run --config scripts/vitest.probe.config.ts probe-minimax-m4-reasoning-seed
+ * One-shot probe: does the DeepSeek V4.1 Flash reasoning-style seed change MiniMax-M4's thinking form?
  */
 import { test } from 'vitest'
 import { writeFileSync } from 'node:fs'

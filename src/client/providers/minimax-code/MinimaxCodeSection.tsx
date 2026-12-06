@@ -1,10 +1,6 @@
-/**
- * The MiniMax Code settings card.
- *
- * Markup only: every piece of state, every effect and every request this card
- * makes lives in 'useMinimaxCodeSection.ts', which returns one named shape the
- * JSX below reads. The two files are the split of a single 915-line component —
- * the behaviour is unchanged, and this one should stay render-shaped.
+/** The MiniMax Code settings card. Markup only: every piece of state, every effect and every
+ * request this card makes lives in 'useMinimaxCodeSection.ts', which returns one named shape the
+ * JSX below reads.
  */
 import React from 'react'
 import {
@@ -34,15 +30,9 @@ function thinkingLabel(mode: MinimaxCodeModelOption['thinking'], t: Translate): 
   return t('thinkingToggle')
 }
 
-/**
- * Minutes still left on the access token, or null once it has run out.
- *
- * MiniMax Code's token lives about ONE HOUR — measured, not the day an earlier
- * note assumed — so minutes are the unit the card reports: hours would turn the
- * whole remaining life into a single digit and hide the point at which the Host
- * renews the credential. One decimal is kept, so a countdown that is running
- * out reads as 0.4 rather than as nothing; below one minute the token is
- * treated as already gone.
+/** Minutes still left on the access token, or null once it has run out. One decimal is kept, so a
+ * countdown that is running out reads as 0.4 rather than as nothing; below one minute the token
+ * is treated as already gone.
  */
 export function remainingMinutes(expiresAtMs: number | undefined): string | null {
   if (expiresAtMs === undefined || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0) return null
@@ -70,15 +60,10 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
 
   const t: Translate = fallbackTranslate
 
-  /*
-   * The video defaults are read ONCE on the first render and kept in a ref rather
-   * than a state: they are the form's starting values, not a live value, and
-   * re-reading localStorage on every render would both cost work and reset the
-   * section's own controls mid-edit (the section holds its own state).
-   *
-   * A lazy initializer inside the section would re-read on every remount and lose
-   * an unsaved pick; holding it here means the section always starts from what was
-   * last saved successfully.
+  /* The video defaults are read ONCE on the first render and kept in a ref rather than a state:
+   * they are the form's starting values, not a live value, and re-reading localStorage on every
+   * render would both cost work and reset the section's own controls mid-edit (the section holds
+   * its own state).
    */
   const videoDefaultsRef = React.useRef<VideoDefaults | null>(null)
   if (videoDefaultsRef.current === null) videoDefaultsRef.current = readVideoDefaults()
@@ -255,12 +240,10 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
             </button>
           )}
           {flow === null && authenticated && (
-            // A native sign-in is the desktop app's, so this plugin cannot end it.
-            // The button stays (hiding it would leave the user guessing where
-            // sign-out went) but is disabled, and the reason is rendered as text
-            // below rather than only as a tooltip: a disabled button does not fire
-            // the hover events a tooltip needs, so a title alone would leave the
-            // control unexplained.
+            // A native sign-in is the desktop app's, so this plugin cannot end it. The button stays (hiding it would leave
+            // the user guessing where sign-out went) but is disabled, and the reason is rendered as text below rather than
+            // only as a tooltip: a disabled button does not fire the hover events a tooltip needs, so a title alone would
+            // leave the control unexplained.
             <button
               className="dsha-btn"
               disabled={busy !== null || status?.ownedByPlugin === false}
@@ -401,14 +384,10 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
             {busy === 'quota' ? t('quotaRefreshing') : t('quotaRefresh')}
           </button>
         </div>
-        {/*
-          The progress bars moved into each account card: quota follows the
-          account, so a bar here could only ever describe whichever account
-          happened to be active when the snapshot was read. What stays is what has
-          no per-account bar to live in — the plan, each window's name with its
-          counts and reset moment, the freshness of this reading, and the stale
-          flag — and the note below says which account those facts describe.
-        */}
+        {/* What stays is what has no per-account bar to live in — the plan, each window's name with its
+         * counts and reset moment, the freshness of this reading, and the stale flag — and the note below
+         * says which account those facts describe.
+         */}
         <p className="dsha-muted">{t('quotaFactsScope')}</p>
         {quota === undefined
           ? (
@@ -435,16 +414,7 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
                   <span>{t('quotaUsedShare').replace('{percent}', String(Math.round(quota.usedPercent)))}</span>
                 )}
               </div>
-              {/* The per-window rows are gone: each window's remaining share, its
-                  counts and its reset moment are drawn on the account card that
-                  owns the snapshot. The card title above stays because the
-                  aggregate share has no per-account home. */}
-              {/*
-                The last read failed but the host is still serving the numbers that
-                last parsed. Showing them WITH that qualification beats the old
-                behaviour of replacing a working quota box with a sentence that
-                read like a sign-in prompt.
-              */}
+              {/* The last read failed, but the host still serves the last parsed numbers. */}
               {status?.quotaUnavailable === 'stale' && (
                 <p className="dsha-notice dshm-quota-note">{t('quotaStale')}</p>
               )}
@@ -452,13 +422,11 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
           )}
       </section>
 
-      {/*
-        The reset-card panel mirrors the official client's usage page: the cards
-        still held, one picked at a time, and the last 30 days of flow. It renders
-        only once the host has answered with a panel — a line that cannot read
-        one shows nothing here rather than an empty box, and the first read is
-        silent while it is still in flight.
-      */}
+      {/* The reset-card panel mirrors the official client's usage page: the cards still held, one picked
+       * at a time, and the last 30 days of flow. It renders only once the host has answered with a
+       * panel — a line that cannot read one shows nothing here rather than an empty box, and the first
+       * read is silent while it is still in flight.
+       */}
       {resetCards !== null && (
         <section className="dsha-group">
           <div className="dsha-grouphead">
@@ -536,12 +504,10 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
         </section>
       )}
 
-      {/*
-        The video half of this line: what /video starts from, and what has been
-        generated so far. Both sections read only local facts — the defaults from
-        this browser, the history from the host ledger — so neither can fail the
-        rest of the card.
-      */}
+      {/* The video half of this line: what /video starts from, and what has been generated so far. Both
+       * sections read only local facts — the defaults from this browser, the history from the host
+       * ledger — so neither can fail the rest of the card.
+       */}
       <VideoDefaultsSection
         t={t}
         initial={videoDefaultsRef.current}

@@ -1,53 +1,6 @@
 /**
- * Live probe: what does this endpoint actually answer when it CANNOT serve a
- * request, and can this line tell those refusals apart without reading prose?
- *
- * Three questions drove this file, and every one of them was previously
- * answered only from second-hand material:
- *
- * 1. DELISTING. When a model id stops being servable, what comes back? An
- *    answer that can be recognized as "this model cannot be called" is what
- *    makes automatic removal from the picker safe. An answer indistinguishable
- *    from "a parameter was wrong" is not - treating it as a delisting would
- *    silently drop a model the account still pays for, and that is worse than
- *    offering a model that fails, because a failure is visible.
- * 2. WHERE THE NUMBER LIVES. A parallel change wants to judge 2056/2067 by
- *    `base_resp.status_code` rather than by wording. That is only possible if an
- *    Anthropic-shaped request refusal carries that field at all - the envelope
- *    is documented on the QUOTA and Files surfaces, not on this one - so the
- *    bodies below are dumped structurally instead of being summarized.
- * 3. THE OUTPUT CAP. models.dev says 512000 for M3, the upstream fallback table
- *    says 128000, and this line ships 128000 as a value nobody measured. What
- *    the service ACCEPTS is the only thing that can settle it.
- *
- * Q1 IS NOT ANSWERED BY THE STATUS ALONE. A 200 is not proof that the id was
- * served: the head of the stream names the model that actually answered, so
- * every accepted case records that field and the first assistant text. An id the
- * gateway does not know has to show up SOMEWHERE, and if it does not show up in
- * either the status or the answered-by field, then it does not show up at all.
- *
- * QUOTA DISCIPLINE. Every prompt is one short line, and every request that could
- * be ACCEPTED is abandoned after its first bytes: an accepted
- * `max_tokens: 512000` request is evidence about VALIDATION and nothing else -
- * it is not an invitation to generate 512K tokens. Nothing here walks a model
- * list either; a sweep is the shape that actually costs a subscription its
- * window, and the catalog is hardcoded for the same reason. The two cases that
- * cost nothing (an empty body, a deliberately wrong bearer) are there precisely
- * because they buy an envelope shape for free.
- *
- * NOTHING IDENTIFYING IS PRINTED. These bodies are written by a service that
- * knows who is calling, so every string is scrubbed of addresses, UUIDs and
- * token-shaped runs before it can reach a log. What survives is the structural
- * fact this probe exists for: field names, numeric codes, the answered-by
- * model, and the service's own wording.
- *
- * The bodies come from the real `buildMinimaxRequest`, so a case measures what
- * the adapter would send. The exceptions are the cases whose entire point is a
- * shape the mapper cannot produce (an empty body, malformed JSON) or a header
- * the line would never send, and each of those says so out loud on its own
- * evidence line.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-capabilities
+ * Live probe: what does this endpoint answer when it cannot serve a request, and can the line tell
+ * those refusals apart without relying on prose?
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'
@@ -71,10 +24,8 @@ const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', cus
 const fetchFn = proxy.createFetch()
 
 /**
- * The shortest prompt that still produces a real turn.
- *
- * Deliberately one line: none of these questions is about the answer, and a
- * long prompt would only add input tokens to every case.
+ * The shortest prompt that still produces a real turn. Deliberately one line: none of these questions is about
+ * the answer, and a long prompt would only add input tokens to every case.
  */
 const PROMPT = 'Reply with the single word ok.'
 
@@ -82,18 +33,11 @@ const PROMPT = 'Reply with the single word ok.'
 const MODEL_LIVE = 'MiniMax-M3'
 const MODEL_LIVE_ALT = 'MiniMax-M3.1-Flash'
 
-// ---------------------------------------------------------------------------
-// Redaction
-// ---------------------------------------------------------------------------
+
 
 /**
- * Text that is safe to put in a log line.
- *
- * An error body is written by a service that knows exactly who is calling and
- * may echo it back, so the scrubbing happens on the way OUT rather than being
- * assumed unnecessary. What is removed is only ever something that could name a
- * person or a session - an address, a UUID, a JWT, a long opaque run. Wording is
- * kept, because the wording is half the evidence.
+ * Text that is safe to put in a log line. An error body is written by a service that knows exactly who is
+ * calling and may echo it back, so the scrubbing happens on the way OUT rather than being assumed unnecessary.
  */
 function scrub(text: string): string {
   return text
@@ -108,9 +52,7 @@ function oneLine(text: string, limit = 400): string {
   return flat.length > limit ? flat.slice(0, limit) + '...' : flat
 }
 
-// ---------------------------------------------------------------------------
-// Structural dump of a response body
-// ---------------------------------------------------------------------------
+
 
 interface Field {
   path: string
@@ -119,11 +61,9 @@ interface Field {
 }
 
 /**
- * Walk a body and record every field with its path and type.
- *
- * This is the part of the evidence that cannot be inferred later: a numeric
- * code is only actionable if the PATH it sits at is known, and two envelopes
- * that both carry a number are two different detectors.
+ * Walk a body and record every field with its path and type. This is the part of the evidence that cannot be
+ * inferred later: a numeric code is only actionable if the PATH it sits at is known, and two envelopes that
+ * both carry a number are two different detectors.
  */
 function fieldsOf(value: unknown, path = '', out: Field[] = [], depth = 0): Field[] {
   const at = path === '' ? '$' : path
@@ -155,11 +95,9 @@ function fieldsOf(value: unknown, path = '', out: Field[] = [], depth = 0): Fiel
 }
 
 /**
- * The numbers a detector would have to read, wherever the envelope put them.
- *
- * Searched instead of asserted: the point of the run is to learn which path a
- * refusal uses, and a helper that only looked where the quota envelope puts its
- * code would report "no numeric code" for a refusal that carries one elsewhere.
+ * The numbers a detector would have to read, wherever the envelope put them. Searched instead of asserted: the
+ * point of the run is to learn which path a refusal uses, and a helper that only looked where the quota
+ * envelope puts its code would report "no numeric code" for a refusal that carries one elsewhere.
  */
 function numericCodes(body: unknown): string[] {
   const found: string[] = []
@@ -186,9 +124,7 @@ function codesInWording(text: string): string[] {
   return found
 }
 
-// ---------------------------------------------------------------------------
-// Early-abandon read of an accepted stream
-// ---------------------------------------------------------------------------
+
 
 interface EarlyStream {
   chars: number
@@ -204,14 +140,9 @@ interface EarlyStream {
 }
 
 /**
- * Take a few bytes off an accepted response, then abort the connection.
- *
- * The abort is the whole point: an accepted request has already produced the
- * evidence (it validated), and every further token is quota spent on an answer
- * nobody reads. Reading the HEAD is still worth it twice over - it distinguishes
- * a genuinely streaming 200 from a 200 carrying its refusal in-band, and its
- * `message_start.message.model` is the only place the service says which model
- * really answered a request for an id it may not have recognized.
+ * Take a few bytes off an accepted response, then abort the connection. The abort is the whole point: an
+ * accepted request has already produced the evidence (it validated), and every further token is quota spent on
+ * an answer nobody reads.
  */
 async function readEarly(response: Response, controller: AbortController): Promise<EarlyStream> {
   const body = (response as unknown as { body?: ReadableStream<Uint8Array> | null }).body
@@ -287,19 +218,15 @@ async function readEarly(response: Response, controller: AbortController): Promi
   return result
 }
 
-// ---------------------------------------------------------------------------
-// One probe case
-// ---------------------------------------------------------------------------
+
 
 interface ProbeCase {
   id: string
   /** Which of the four questions this case answers. */
   question: string
   /**
-   * What this case changes relative to a plain mapper build, in words.
-   *
-   * Stated per case because "we sent a slightly different body" is exactly the
-   * kind of detail that makes a measurement unreproducible later.
+   * What this case changes relative to a plain mapper build, in words. Stated per case because "we sent a
+   * slightly different body" is exactly the kind of detail that makes a measurement unreproducible later.
    */
   changed: string
   /** Body the mapper produced. */
@@ -307,10 +234,8 @@ interface ProbeCase {
   /** Raw bytes for a case that must not be JSON the mapper could produce. */
   rawBody?: string
   /**
-   * Header replacement for a case whose point is the AUTH SHAPE.
-   *
-   * Only the deliberately-wrong bearer uses it, and it uses a literal that is
-   * not this account's token: nothing real is ever weakened to take a reading.
+   * Header replacement for a case whose point is the AUTH SHAPE. Only the deliberately-wrong bearer uses it, and
+   * it uses a literal that is not this account's token: nothing real is ever weakened to take a reading.
    */
   headers?: Record<string, string>
 }
@@ -359,8 +284,8 @@ async function runCase(item: ProbeCase, url: string, headers: Record<string, str
       signal,
     }) as unknown as Response
   } catch (error) {
-    // A credential/quota/network failure here is a fact about the RUN, not about
-    // the service's refusal shape, and it must be reported as such.
+    // A credential/quota/network failure here is a fact about the RUN, not about the service's refusal shape, and it
+    // must be reported as such.
     const message = oneLine(error instanceof Error ? error.message : String(error), 200)
     console.log('[probe]   transport failure: ' + message)
     observations.push({
@@ -430,9 +355,7 @@ async function runCase(item: ProbeCase, url: string, headers: Record<string, str
   })
 }
 
-// ---------------------------------------------------------------------------
-// Request shapes
-// ---------------------------------------------------------------------------
+
 
 /** A real, minimal mapper request: the shape a caller with a tiny turn sends. */
 function requestFor(model: string, maxTokens: number): GenerateOptions {
@@ -446,9 +369,7 @@ function requestFor(model: string, maxTokens: number): GenerateOptions {
 function caseList(): ProbeCase[] {
   const cases: ProbeCase[] = []
 
-  // --- Q4 first: the account has to be healthy before any of the rest means
-  // --- anything. A quota or credential failure upstream would otherwise be
-  // --- read as "the model was rejected", which is the one wrong conclusion.
+  // Q4 control first: a quota or credential failure would otherwise be misread as a model rejection.
   cases.push({
     id: 'Q4-control-M3',
     question: '4',
@@ -462,10 +383,7 @@ function caseList(): ProbeCase[] {
     body: buildMinimaxRequest(requestFor(MODEL_LIVE_ALT, 32)),
   })
 
-  // --- Q1: what a delisted model looks like. Four flavours of "not servable",
-  // --- because they may not share one answer: an id that exists in the public
-  // --- catalog but not on this subscription, an id that never existed, and two
-  // --- real but old ids this line once named.
+  // Q1: unknown, delisted and retired ids may not share one "not servable" answer.
   for (const model of ['MiniMax-M2.5', 'modelless-probe-id-zzz']) {
     cases.push({
       id: 'Q1-unknown-' + model,
@@ -482,9 +400,8 @@ function caseList(): ProbeCase[] {
       body: buildMinimaxRequest(requestFor(model, 32)),
     })
   }
-  // The boundary of the same question: a model field that is not a model at
-  // all. If a delisting is ever detectable, this is the shape it has to look
-  // like, so the absence of a refusal here is itself the finding.
+  // The boundary of the same question: a model field that is not a model at all. If a delisting is ever detectable,
+  // this is the shape it has to look like, so the absence of a refusal here is itself the finding.
   cases.push({
     id: 'Q1-empty-model',
     question: '1',
@@ -492,14 +409,8 @@ function caseList(): ProbeCase[] {
     body: buildMinimaxRequest(requestFor('', 32)),
   })
 
-  // WHY THE TWO CASES ABOVE NEED A CONTROL. "The gateway answered with M3" and
-  // "the M3 request itself answered with M3" are the same string, so a served
-  // model equal to M3 cannot tell substitution apart from a coincidence. Two
-  // shapes break the tie without spending anything new: an unknown id with
-  // thinking explicitly OFF (the substitute would have to come back with no
-  // thinking object at all, which is exactly what this line's M3 refuses to
-  // do), and an unknown id whose cap only a large model could accept (a small
-  // model substituted for it would refuse).
+  // WHY THE TWO CASES ABOVE NEED A CONTROL. "The gateway answered with M3" and "the M3 request itself answered with
+  // M3" are the same string, so a served model equal to M3 cannot tell substitution apart from a coincidence.
   cases.push({
     id: 'Q1-unknown-thinking-off',
     question: '1',
@@ -516,9 +427,7 @@ function caseList(): ProbeCase[] {
     body: buildMinimaxRequest(requestFor('modelless-probe-id-zzz', 512_000)),
   })
 
-  // --- Q2: a parameter that is wrong, sent on an otherwise perfect request.
-  // --- The cap goes through the builder's own option, so the body is still the
-  // --- mapper's - that field is the only thing that differs.
+  // Q2: one invalid parameter on an otherwise valid request; the mapper still builds the body.
   cases.push({
     id: 'Q2-max-tokens-zero',
     question: '2',
@@ -531,9 +440,8 @@ function caseList(): ProbeCase[] {
     changed: 'maxTokens=999999999 passed to the mapper with a one-line prompt',
     body: buildMinimaxRequest(requestFor(MODEL_LIVE, 999_999_999)),
   })
-  // The two shapes the mapper cannot build, on purpose: an empty object is what
-  // a client that forgot every field sends, and malformed JSON answers the
-  // separate question of whether the refusal is JSON at all.
+  // The two shapes the mapper cannot build, on purpose: an empty object is what a client that forgot every field
+  // sends, and malformed JSON answers the separate question of whether the refusal is JSON at all.
   cases.push({
     id: 'Q2-empty-object',
     question: '2',
@@ -546,9 +454,8 @@ function caseList(): ProbeCase[] {
     changed: 'HAND-BUILT: the literal bytes {"model": - deliberately not valid JSON',
     rawBody: '{"model":',
   })
-  // The second envelope this service is known to use, bought for free: a wrong
-  // bearer is refused before any model work happens, and its body is the one
-  // place a numeric `code` has actually been measured on this route.
+  // The second envelope this service is known to use, bought for free: a wrong bearer is refused before any model
+  // work happens, and its body is the one place a numeric `code` has actually been measured on this route.
   cases.push({
     id: 'Q2-wrong-bearer',
     question: '2',
@@ -557,8 +464,7 @@ function caseList(): ProbeCase[] {
     headers: { ...modelRequestHeaders('probe-invalid-bearer-not-a-credential') },
   })
 
-  // --- Q3: the output cap. Both requests are ACCEPTED-then-abandoned if the
-  // --- service takes them; neither is allowed to run.
+  // Q3: output-cap requests are accepted-then-abandoned if served; neither may keep running.
   for (const maxTokens of [128_000, 512_000]) {
     cases.push({
       id: 'Q3-max-tokens-' + maxTokens,
@@ -572,23 +478,23 @@ function caseList(): ProbeCase[] {
 }
 
 test('minimax code refusal shapes and request ceilings', async () => {
-  // The pool, not the bare store: the native MiniMax Code auth directory is
-  // gone on this machine, and the plugin's own pool still holds the sessions.
+  // The pool, not the bare store: the native MiniMax Code auth directory is gone on this machine, and the plugin's
+  // own pool still holds the sessions.
   const pool = new MinimaxCodeAccountPool({ store: new MinimaxCodeCredentialStore() })
   let credentials: Awaited<ReturnType<typeof pool.getFreshCredential>>
   try {
     credentials = await pool.getFreshCredential(undefined, fetchFn)
   } catch (error) {
-    // Reported rather than thrown: "no account" is one of the answers this
-    // probe is allowed to return, and a stack trace would hide it.
+    // Reported rather than thrown: "no account" is one of the answers this probe is allowed to return, and a stack
+    // trace would hide it.
     console.log('[probe] NO CREDENTIAL - every case below is unmeasurable: '
       + oneLine(error instanceof Error ? error.message : String(error), 300))
     return
   }
   const url = messagesUrl(credentials.region)
   const headers = modelRequestHeaders(credentials.accessToken)
-  // Region is printed because a cn/global split changes every refusal shape;
-  // the token, the account id and the address are not, and never reach a log.
+  // Region is printed because a cn/global split changes every refusal shape; the token, the account id and the
+  // address are not, and never reach a log.
   console.log('[probe] endpoint=' + url + ' region=' + credentials.region)
 
   for (const item of caseList()) {

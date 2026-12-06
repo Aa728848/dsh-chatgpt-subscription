@@ -1,19 +1,10 @@
-/**
- * Where a generated video is written, and how the path it gets is derived.
- * @module dsh-chatgpt-subscription/minimax-code/media-store
- */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 /**
- * Largest single generated video this route will write.
- *
- * A 15-second 2K H3 clip is a few tens of megabytes, so 200 MB is not a
- * prediction of the output size — it is the ceiling that stops a runaway
- * download (a wrong URL that streams an ISO, a redirect to something huge) from
- * filling the user's disk. Nothing legitimate comes near it.
+ * Disk-fill guard for downloaded generated videos; legitimate 2K clips stay far below 200 MB.
  */
 export const MAX_GENERATED_VIDEO_BYTES = 200 * 1024 * 1024
 
@@ -35,19 +26,13 @@ export interface MediaStoreTarget {
   /** Absolute directory the file is written into. */
   readonly directory: string
   /**
-   * Whether the root came from the working-directory service (true) or from
-   * the session header (false). Reported so a caller can tell a live directory
-   * from the creation-time one.
+   * Whether the root came from the live working-directory service or the session header.
    */
   readonly fromWorkingDirectory: boolean
 }
 
 /**
- * The least a tool execution must expose for {@link resolveMediaStoreTarget}.
- *
- * Structural rather than the registry's own `ToolRunContext` so a test can
- * hand in a plain object; every field is optional because a tool is also
- * executed by tooling that composes no agent at all.
+ * Structural minimum for a tool execution, so tests can pass a plain object.
  */
 export interface MediaStoreExec {
   readonly signal?: AbortSignal
@@ -62,12 +47,7 @@ export interface WorkingDirectoryLookup {
 }
 
 /**
- * The session's current working directory, or undefined when nothing can name
- * one.
- *
- * @param ctx - anything with a `get` that returns the harness services.
- * @param exec - the tool execution naming the agent and its cancellation.
- * @returns an absolute directory, or undefined.
+ * Resolve the session working directory, or undefined when no directory can be named.
  */
 export async function resolveSessionRoot(
   ctx: { get(name: string): unknown },
@@ -83,10 +63,8 @@ export async function resolveSessionRoot(
           return { root: path.resolve(root), fromWorkingDirectory: true }
         }
       } catch {
-        // A working directory that cannot be produced (a moved project, an
-        // inactive context) falls through to the header rather than failing the
-        // write: the header still names where this session was created, which
-        // is a usable answer.
+        // If the working directory cannot be produced, fall back to the session header root.
+        // It still names a usable location; failing the write would be worse.
       }
     }
     const headerCwd = agent.session?.header?.cwd
@@ -98,12 +76,7 @@ export async function resolveSessionRoot(
 }
 
 /**
- * Resolve where a generated video will be written for one execution.
- *
- * @param ctx - host context, for the working-directory service.
- * @param exec - the tool execution.
- * @returns the resolved target.
- * @throws MediaStoreError when no workspace directory can be named at all.
+ * Resolve where one generated video will be written for this execution.
  */
 export async function resolveMediaStoreTarget(
   ctx: { get(name: string): unknown },
@@ -127,18 +100,8 @@ export async function resolveMediaStoreTarget(
 }
 
 /**
- * A filesystem-safe file name derived from values this module controls.
- *
- * Every part is generated here — a timestamp, the task id the service issued and
- * a fixed extension — and everything outside `[A-Za-z0-9._-]` is replaced, so a
- * task id carrying a separator cannot climb out of the directory. The caller
- * never supplies a path, which is what makes path traversal impossible rather
- * than merely filtered.
- *
- * @param taskId - upstream task id (or an equivalent generated identity).
- * @param extension - leading-dot extension, e.g. `.mp4`.
- * @param now - clock, injected so a test can pin the name.
- * @returns a leaf file name with no directory component.
+ * Build a collision-free leaf name from a timestamp, sanitized task id and fixed extension.
+ * The caller supplies no path, so path traversal is impossible rather than filtered.
  */
 export function generatedVideoFileName(
   taskId: string,
@@ -171,15 +134,7 @@ export interface StoredVideo {
 }
 
 /**
- * Write one generated video into the workspace.
- *
- * @param target - the resolved target from {@link resolveMediaStoreTarget}.
- * @param data - the complete video bytes.
- * @param taskId - upstream task id, used to derive the file name.
- * @param mediaType - media type the response declared, for the extension.
- * @param now - clock, injected for a pinned test name.
- * @returns the workspace-relative path and its absolute counterpart.
- * @throws MediaStoreError for an empty or oversized payload.
+ * Write generated video bytes, refusing empty or oversized payloads.
  */
 export async function writeGeneratedVideo(
   target: MediaStoreTarget,
@@ -201,9 +156,7 @@ export async function writeGeneratedVideo(
   }
   const name = generatedVideoFileName(options.taskId, extensionForMediaType(options.mediaType), options.now)
   const absolutePath = path.join(target.directory, name)
-  // Belt and braces: the name is built from a sanitized task id and a fixed
-  // extension, and the joined path is still proven to sit directly inside the
-  // directory before anything is created.
+  // Belt and braces: verify the joined path still sits directly inside the target directory.
   if (path.dirname(absolutePath) !== target.directory || path.basename(absolutePath) !== name) {
     throw new MediaStoreError(
       'cannot write the generated video: the derived file name did not resolve inside the video directory',

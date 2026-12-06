@@ -1,7 +1,3 @@
-/**
- * Workspace-safe file transfer for MiniMax Matrix image and audio tools.
- * @module dsh-chatgpt-subscription/minimax-code/media-files
- */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'

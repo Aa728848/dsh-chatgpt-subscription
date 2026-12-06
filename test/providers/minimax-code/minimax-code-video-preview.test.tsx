@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
 /**
- * 侧边栏视频渲染器：定义形状 + 16:9 视频台。
- *
- * 定义那一半是**契约**：`priority: 'extension'` 决定外部实现压过内置实现，
- * `binaryExtensions` 漏一个后缀，`register` 就会直接抛（它要求前者是
- * `extensions` 的子集）。所以这里逐项断言形状，而不是只断言「注册过」。
- *
- * 组件那一半只有两个会失败的地方：地址解析与字节的**来路**。字节由宿主读好
- * 再从 keyed 槽的 `content` 交下来（定义声明的是 `loading: 'bytes-complete'`），
- * 所以这里钉的是「消费宿主交下来的那一段」，而不是「自己去读一遍」。
+ * 侧边栏视频渲染器。定义里的 `priority` 和 `binaryExtensions`/`extensions` 子集关系是注册契约，
+ * 必须逐项断言；组件只消费宿主按 `bytes-complete` 交下来的字节，不自行读取。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
@@ -36,8 +29,8 @@ describe('minimax video document preview definition', () => {
 
   it('declares every suffix binary, since none of them is readable text', () => {
     const definition = minimaxVideoPreviewDefinition(() => 'Video')
-    // `register` rejects a binary suffix outside `extensions`; this is the
-    // superset check that would otherwise throw at load.
+    // `register` rejects a binary suffix outside `extensions`; this is the superset check that would otherwise throw at
+    // load.
     expect([...definition.binaryExtensions].sort()).toEqual([...definition.extensions].sort())
     expect(definition.binaryExtensions).toHaveLength(MINIMAX_VIDEO_EXTENSIONS.length)
   })
@@ -98,10 +91,7 @@ describe('MinimaxVideoDocumentBody', () => {
   })
 
   /**
-   * 渲染一次。
-   *
-   * `content` 就是宿主交下来的那段内容：定义声明 `loading: 'bytes-complete'`，
-   * 所以宿主替这个实现把整段文件读好，再从 keyed 槽的 `content` 交下来。
+   * 渲染一次。 `content` 就是宿主交下来的那段内容：定义声明 `loading: 'bytes-complete'`， 所以宿主替这个实现把整段文件读好，再从 keyed 槽的 `content` 交下来。
    * 正文**不再自己读**——自己读要把同一段字节在 RPC 上再传一次。
    */
   async function render(content?: { readonly kind?: string, readonly data?: Uint8Array }) {
@@ -128,8 +118,7 @@ describe('MinimaxVideoDocumentBody', () => {
   })
 
   it('reads no file of its own: the Host already delivered the bytes', async () => {
-    // 曾经这里自己去读 `workspaceFiles.readBytes`，而那条远端把结果装成
-    // { ok, value }：字节永远是 undefined，右侧栏于是放不出画面。
+    // Host-delivered bytes are rendered directly; the preview performs no second workspace read.
     await render({ kind: 'bytes', data: new Uint8Array([1]) })
     expect(container.querySelector('video')).not.toBeNull()
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1)

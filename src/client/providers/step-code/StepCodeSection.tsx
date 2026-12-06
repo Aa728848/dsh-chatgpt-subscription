@@ -1,26 +1,5 @@
-/**
- * Step Code（Step Plan 订阅）设置卡片。
- *
- * 纯渲染：状态、副作用与请求都在 'useStepCodeSection.ts'，两者之间只通过一个具名结构
- * 交接（GLM / MiniMax Code 同款分工）。
- *
- * 本文件没有新建任何 UI 组件：进入入口（hub 卡片）在 hub/providers.tsx，账号池与它的
- * 配额条在 AccountPoolSection，模型勾选在 ModelChecklist，上下文窗口在
- * ContextWindowEditor，输入框胶囊在 StepCodeComposerQuota.tsx。
- *
- * 两条它自己负责的渲染规则：
- *
- *   1. **能力只画契约里的字段**：图片输入、思考档位、上下文窗口全部来自 host 生成的
- *      hint，客户端不按模型名推断任何一项；同一事实只呈现一次——勾选列表的行已经带了
- *      那句话，所以下面不再另起一块把已勾选模型的能力重列一遍；
- *   2. **缓存只画 token 维度**：读入量与命中率一条条，没数据就是占位符；写侧在本线路
- *      恒为 0，用 STEP_CODE_CACHE_WRITE_NOTE 标注而不是画一条永远是 0 的进度条；
- *      单价未文档化，因此整页不出现任何金额。
- *
- * 版面纪律（全卡适用）：**每个分组标题下最多留一行说明**，其余原句收进 .dshsc-details
- * 折叠区（moreNotes 辅助函数），阅读顺序因此固定为「标题 → 一句话 → 控件 → 折叠的补充
- * 说明」。实现坐标（读侧字段优先级链、端点路径、plan_family 的机器值）不留在正文：
- * 它们解释的是这份数据怎么来的，而不是用户现在该做什么——但也绝不删除，一律进折叠区。
+/** Settings card for Step Code; all state, effects and requests live in `useStepCodeSection.ts`.
+ * Capabilities are rendered only from host-provided fields, and cache facts stay token-only because prices are undocumented.
  */
 import React from 'react'
 import {
@@ -77,10 +56,7 @@ function tokenText(value: number): string {
   }
 }
 
-/**
- * 快照里的「机器坐标」合成一句：plan_family 的机器值与实际应答的端点路径。
- *
- * 它们解释的是这份快照**怎么来的**，不是用户现在该做什么，所以不进正文；但也绝不
+/** 快照里的「机器坐标」合成一句：plan_family 的机器值与实际应答的端点路径。 它们解释的是这份快照**怎么来的**，不是用户现在该做什么，所以不进正文；但也绝不
  * 删除——调用方把它们放进本组的折叠区。没有任何值时返回 null，折叠区便少这一段。
  */
 function quotaMachineFactsText(
@@ -105,12 +81,8 @@ const EFFORT_LABEL_KEYS: Record<StepCodeReasoningEffort, StepCodeLocaleKey> = {
   max: 'effortMax',
 }
 
-/**
- * 一组补充说明的折叠区。
- *
- * 版面纪律是「标题 → 一句话 → 控件 → 折叠的补充说明」，所以每组只把真正必要的那一句
- * 留在正文，其余**原句**收进这里。折叠不是删除：每一句仍然渲染进 DOM，仍然在
- * textContent 里，只是默认不占版面。空段落先滤掉，全空的组干脆不画这个折叠区。
+/** 一组补充说明的折叠区。 版面纪律是「标题 → 一句话 → 控件 → 折叠的补充说明」，所以每组只把真正必要的那一句 留在正文，其余**原句**收进这里。折叠不是删除：每一句仍然渲染进
+ * DOM，仍然在 textContent 里，只是默认不占版面。空段落先滤掉，全空的组干脆不画这个折叠区。
  */
 function moreNotes(summary: string, paragraphs: ReadonlyArray<string | null>): React.JSX.Element | null {
   const kept = paragraphs.filter((line): line is string => line !== null && line !== '')
@@ -123,10 +95,7 @@ function moreNotes(summary: string, paragraphs: ReadonlyArray<string | null>): R
   )
 }
 
-/**
- * 老式窗口的一行：已用百分比 + 重置时刻。
- *
- * `usedPercent` 为 null（上游没给有界额度）时说成「没给百分比」而不是画一条 0% 的条——
+/** 老式窗口的一行：已用百分比 + 重置时刻。 `usedPercent` 为 null（上游没给有界额度）时说成「没给百分比」而不是画一条 0% 的条——
  * 「不知道」与「一点没花」在界面上必须长得不一样。
  */
 function quotaWindowRow(
@@ -248,10 +217,9 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
         onRelogin={(accountId) => void accountAction('relogin', accountId)}
         onSetStrategy={(strategy) => void setStrategy(strategy)}
         renderLoginActions={() => (
-          // 标题行只放两个按钮，与 GLM / Claude 同一套写法（.dsha-grouphead 是一行
-          // justify-content:space-between，第三个会被 .dsha-account-add-actions 的 flex-wrap
-          // 挤到下一行——需求方实测反馈）。凭据类型已经在上面那张卡的 select 上选好，
-          // 因此主按钮不需要像 GLM 那样再分国区/国际区两个。
+          // 标题行只放两个按钮：.dsha-grouphead 是单行 space-between，
+          // 第三个按钮会被 .dsha-account-add-actions 的 flex-wrap 挤到下一行。
+          // 凭据类型已在上方 select 选好，主按钮无需按区域拆成两个。
           <div className="dsha-account-add-actions">
             <button
               className="dsha-btn dsha-btn-primary"
@@ -377,17 +345,9 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
           </div>
         )}
 
-        {/* 兜底入口行：闲置时它只有**一行**（一句 idle 说明 + 手工粘贴开关），而不是一段
-            带「登录授权」小标题的登录区。手工粘贴兜底**不删**：浏览器打不开时它是唯一能
-            完成登录的地方，所以开关常驻、输入区默认收起（展开态由 useStepCodeSection 跟着
-            pending / error 自动打开），需要时随时点开。
-
-            idle 说明跟着这一行走，是因为 idle 说的是「**本进程**还没开过流」，不是「你没
-            登录」：host 的 flow 是进程内变量（oauth.ts 里 let flow + resetStepCodeLogin），
-            重启 host 后回到 idle，而号池里的账号还在。所以两态必须分两句：池里已经有账号
-            时说「已有 N 个可用」，只有池子真的空着才说「尚未开始登录」。判据取 authenticated
-            （host 由 accountCount > 0 下发，见 routes.ts）而不是登录流程的状态——后者在
-            重启后已经不再描述任何登录事实。 */}
+        {/* 兜底入口行：闲置时它只有**一行**（一句 idle 说明 + 手工粘贴开关），而不是一段 带「登录授权」小标题的登录区。手工粘贴兜底**不删**：浏览器打不开时它是唯一能
+         * 完成登录的地方，所以开关常驻、输入区默认收起（展开态由 useStepCodeSection 跟着 pending / error 自动打开），需要时随时点开。
+         */}
         <div className="dshsc-paste">
           {login !== null && login.status === 'idle' && (
             <span className="dsha-muted dshsc-paste-note">
@@ -529,13 +489,9 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
             />
           </label>
         </div>
-        {/* 折叠的补充说明，一句都没删：
-            - cacheDesc：服务端自动前缀缓存这一段的由来；
-            - 读侧字段优先级链是「实现坐标」——它解释 host 为什么读到这个数，不是用户现在
-              该做什么，而且在 .dsha-row 里必然折成两行、把整卡行高拉参差，所以整串进
-              这里；test/step-code-ui.test.tsx 断言的正是这串字，它仍在 textContent 里；
-            - cachePricingNote：单价未文档化（四个 cost 键全是 0），因此整页没有金额；
-            - cacheRequestParamsNote：打开能力位会发出未文档化的字段。 */}
+        {/* Folded notes preserve the original wording: cache origin, read-field precedence, the no-price rule and the undocumented request parameters.
+         * They stay out of the main layout because they explain where the data came from, not what the user should do.
+         */}
         {moreNotes(t.moreNotes, [
           t.cacheDesc,
           `${t.cacheFieldOrder}: ${STEP_CODE_CACHE_READ_FIELD_ORDER.join(' → ')}`,
@@ -560,10 +516,9 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
               items={models.map((model: StepCodeModelOption) => ({
                 id: model.id,
                 name: model.name,
-                // 契约里仍然有 hint（host 仍在生成它），但这一行**不传**：需求方实测反馈
-                // 「模型行下面不需要介绍文字」。能力事实没有因此消失——它已经写在标题下
-                // 那一行里（能力不从模型名推断，全部取自上游目录字段），而具体到某个
-                // 模型的档位/输入模态/窗口，由默认思考档位与上下文窗口两组如实呈现。
+                // 契约仍提供 hint，但模型行不渲染介绍文字；能力事实已在标题下
+                // 那一行说明（全部取自上游目录字段），具体档位、输入模态与窗口
+                // 由默认思考档位和上下文窗口两组呈现。
                 enabled: model.enabled,
               }))}
               busy={busy !== null}
@@ -820,8 +775,8 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
         <div className="dsha-grouphead">
           <h3>{t.quotaCredentialSection}</h3>
         </div>
-        {/* 状态区：有没有 / 来源 / 账号 / 过期各占一行 .dsha-row，「清除」收在 .dsha-actions
-            里右对齐（共享类本来就是 flex-end），不再单独占一整行宽按钮。 */}
+        {/* 状态区：有没有 / 来源 / 账号 / 过期各占一行 .dsha-row；「清除」在
+            .dsha-actions 里右对齐，不单独占一整行。 */}
         {quotaCredential === null || quotaCredential.hasCredential !== true ? (
           <div className="dsha-empty">{t.quotaCredentialNone}</div>
         ) : (
@@ -914,9 +869,8 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
           </div>
         </div>
 
-        {/* 原先的 quotaCredentialHint 与 quotaCredentialRisk 合成这一句：两句说的是同一条
-            边界（凭据只存在于 host、只在点击提交的那一刻过一趟请求体），所以它属于整段
-            而不是某一个操作块——放在最下面，不夹在两个输入块中间。 */}
+        {/* 凭据边界由这一句统一说明：凭据只存在于 host，只在点击提交时经过一次请求体。
+            它属于整段而不是某个操作块，所以放在最下面，不夹在两个输入块之间。 */}
         <p className="dsha-muted">{t.quotaCredentialFoot}</p>
       </section>
 

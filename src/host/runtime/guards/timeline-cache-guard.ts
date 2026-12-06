@@ -1,24 +1,13 @@
-/**
- * 「Timeline 规划段前缀缓存守卫」—— 把实验性 Timeline 插件随 volatile 设置变化的
- * 那段 system prompt 冻结下来，变更改为尾部投递一次。
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/timeline-cache-guard
- */
+// Freeze the timeline system section and timeline_tasks descriptions; live changes replay once at the tail while the cached prefix stays byte-stable.
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { isDeepSeekV41FlashScope } from '../deepseek-v41-flash/match.ts'
 import { isOpenModelPrefixCacheProtected } from '../open-models/profiles.ts'
 import { KIMI_CODE_PROVIDER, MINIMAX_CODE_PROVIDER, readScopeProvider } from './ptc-sdk-cache-guard.ts'
 
-/** Timeline 的规划指引段名。 */
 export const TIMELINE_SECTION = 'timeline:planning'
 
-/** Timeline 的任务更新工具名；它的描述随 `taskPrompt` 变。 */
 export const TIMELINE_TASK_TOOL = 'timeline_tasks'
 
-/**
- * 默认受保护的 provider 名单。
- *
- * 这些线路都依赖前缀缓存且未声明 `systemPromptUpdate: 'in-history'`：系统段一改就是整段重建。
- */
 export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze([
   KIMI_CODE_PROVIDER,
   MINIMAX_CODE_PROVIDER,
@@ -40,148 +29,89 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'codearts',
 ])
 
-/** 尾部通知的来源 kind（本包自有）。 */
 export const TIMELINE_NOTICE_SOURCE_KIND = 'timeline-cache-notice'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** 本包在 agent/pre-step 末尾追加的 Timeline 规划指引更新（不是新的用户回合）。 */
     'timeline-cache-notice': { kind: 'timeline-cache-notice' } & { form?: 'notice', summary?: string }
   }
 }
 
-/** 守卫交回的句柄。 */
 export interface TimelineCacheGuard {
-  /** 摘掉本守卫挂上的全部东西（幂等）。 */
   dispose(): void
 }
 
-/** 守卫选项。 */
 export interface TimelineCacheGuardOptions {
-  /** 是否启用；每次装配与每步都重读，所以设置保存后下一步就生效。默认开启。 */
   readonly enabled?: () => boolean
-  /** 命中即冻结的 provider 名单；省略时用 {@link DEFAULT_TIMELINE_CACHE_PROVIDERS}。 */
   readonly providers?: readonly string[]
-  /**
-   * 可选的模型/作用域级准入谓词。省略且未显式覆盖 `providers` 时，默认额外覆盖
-   * DeepSeek V4.1 Flash，绝不影响同线路其它模型。
-   */
   readonly matchScope?: (scope: unknown, modelSelection?: unknown) => boolean
 }
 
-/**
- * 从插件配置里读开关。
- * @param config - 插件配置（结构化：只读一个键）。
- * @returns 是否启用本守卫；未声明时按开启处理（宿主 schema 的默认值）。
- */
 export function resolveTimelineCacheGuardEnabled(
   config: { timelineCacheGuard?: unknown } | undefined,
 ): boolean {
   return config?.timelineCacheGuard !== false
 }
 
-/** 一个 scope 的冻结状态。 */
 interface GuardState {
-  /** 首次装配到的正文；之后一律回放这一份。 */
   frozen: string
-  /** 冻结之后出现过的、还没投递的新正文。 */
   pending: string | undefined
 }
 
-/** 装配期见过 `timeline:planning` 段没有（用来判断守卫是不是在空转）。 */
 interface GuardStats {
-  /** 是否至少见过一次该段。 */
   seen: boolean
-  /** 是否已经为「从没见过」报过警。 */
   warned: boolean
-  /** 是否已经为「没有工具层」报过警。 */
   warnedTools: boolean
 }
 
-/** 事件订阅面。 */
 interface EventHostLike {
   on?(name: string, listener: (...args: never[]) => unknown): (() => void) | undefined
 }
 
-/** 日志面。 */
 interface LoggerLike {
   warn(message: string, ...rest: unknown[]): void
 }
 
-/** 系统段（只读名字、正文与退役标记）。 */
 interface AssembledSectionLike {
-  /** 段名。 */
   name?: unknown
-  /** 段正文。 */
   text?: unknown
-  /** DSH 0.2.3+：该段注册已被卸载，正文为退役提示。 */
   retire?: unknown
 }
 
-/** 一次装配的呈现面。 */
 interface PresentationLike {
-  /** 已解析的段。 */
   sections?: AssembledSectionLike[]
-  /** 传给模型的工具 schema 列表（DSH 0.2.3-alpha.3+ 在此冻结描述，不触碰原始 ToolDefinition 引用）。 */
   tools?: readonly ToolDefinitionLike[]
 }
 
-/** 装配上下文里本守卫会读的部分。 */
 interface AssembleContextLike {
-  /** 本次装配的 scope（会话装配时就是 agent）。 */
   scope?: unknown
-  /** 装配发起方 agent（部分宿主直接给 agent）。 */
   agent?: unknown
-  /** 当步模型选择（首步或刚切模型时尚未写入 requestHeader）。 */
   modelSelection?: unknown
 }
 
-/** 一条 pre-step 决策。 */
 interface PreStepDecisionLike {
-  /** enter / reject。 */
   kind?: string
-  /** 本步输入消息。 */
   messages?: unknown[]
 }
 
-/** pre-step 载荷。 */
 interface PreStepPayloadLike {
-  /** 本步 agent。 */
   agent?: unknown
-  /** 取消信号。 */
   signal?: { aborted?: boolean }
 }
 
-/** 被包装的 `definitions` 原签名。 */
 type DefinitionsMethod = (this: unknown, scope?: unknown, toolSet?: unknown) => readonly unknown[]
 
-/** 工具定义（只读描述）。 */
 interface ToolDefinitionLike {
-  /** 工具名。 */
   name?: unknown
-  /** 工具描述（timeline 用 getter 实现，所以必须自己先读一次再替换）。 */
   description?: unknown
 }
 
-/** 没有 scope 的装配（会话标题之类）用的桶键。 */
 const GLOBAL_KEY = Object.freeze({})
 
-/**
- * 桶键：agent 对象本身，或全局桶。
- * @param value - scope / agent。
- * @returns WeakMap 键。
- */
 function bucketOf(value: unknown): object {
   return typeof value === 'object' && value !== null ? value as object : GLOBAL_KEY
 }
 
-/**
- * 订阅一个事件。
- * @param ctx - 宿主上下文。
- * @param event - 事件名。
- * @param listener - 监听器。
- * @returns 解绑函数或 undefined。
- */
 function subscribe(
   ctx: unknown,
   event: string,
@@ -196,11 +126,6 @@ function subscribe(
   }
 }
 
-/**
- * 记一条警告。
- * @param ctx - 宿主上下文。
- * @param message - 正文。
- */
 function logWarn(ctx: unknown, message: string): void {
   try {
     (ctx as { logger?: LoggerLike } | undefined)?.logger?.warn(message)
@@ -209,12 +134,6 @@ function logWarn(ctx: unknown, message: string): void {
   }
 }
 
-/**
- * 造一条尾部通知消息。
- * @param text - 正文。
- * @param summary - 卡片上显示的一句摘要。
- * @returns 用户角色的通知消息。
- */
 function createNotice(text: string, summary: string): unknown {
   return createUserMessage({
     content: [{ type: 'text', text }],
@@ -222,27 +141,11 @@ function createNotice(text: string, summary: string): unknown {
   })
 }
 
-/**
- * 新正文的尾部投递正文。
- *
- * 完整重放一遍段文本，而不是只投一条「语言变了」：模型需要的是新的写作要求本身，
- * 而它已经在**旧**要求下工作了很久，只说一句「变了」等于让它自己猜变了什么。
- * @param text - 冻结之后出现的新段文本。
- * @returns 通知正文。
- */
 export function timelineGuidanceUpdateText(text: string): string {
   return 'Timeline planning guidance was updated. It replaces any earlier Timeline planning instruction '
     + 'you were given; follow this version from now on.\n\n' + text
 }
 
-/**
- * 装一台「Timeline 规划段前缀缓存守卫」。
- *
- * 幂等性留给调用方：同一个 ctx 装两次会得到两条监听器，宿主入口应当只装一次。
- * @param ctx - 宿主上下文（结构化：老代 ctx 也认）。
- * @param options - 开关与线路名单。
- * @returns 句柄，dispose 摘掉全部挂载。
- */
 export function installTimelineCacheGuard(
   ctx: unknown,
   options: TimelineCacheGuardOptions = {},
@@ -293,7 +196,6 @@ export function installTimelineCacheGuard(
     return state
   }
 
-  // ── 1. 冻结 timeline:planning 与 assembly.tools 中的 timeline_tasks ─────────
   const onAssemble = async (
     _assembly: PresentationLike,
     context: AssembleContextLike,
@@ -359,7 +261,6 @@ export function installTimelineCacheGuard(
     }
   }
 
-  // ── 2. 一次变更投一次尾部消息 ─────────────────────────────────────────────
   const onPreStep = async (
     payload: PreStepPayloadLike,
     next: () => Promise<PreStepDecisionLike | undefined>,
@@ -379,20 +280,8 @@ export function installTimelineCacheGuard(
     }
   }
 
-  // ── 3. 冻结 timeline_tasks 的描述 ─────────────────────────────────────────
-  /**
-   * 冻结下来的工具描述，**按装配 scope 分桶**。
-   *
-   * 只记「每个 scope 第一次见到的那个值」：timeline 的 description 是 getter，每次
-   * 读都反映当时的 `taskPrompt`，所以比较基准必须是字符串快照，不能是函数引用。
-   *
-   * 按 scope 而不是按进程：同一个宿主可以同时跑两个部署（npm 拷贝与仓库 link），
-   * 两者的 taskPrompt 合法地不同；进程级单例会让后一个部署拿到前一个的文案，
-   * 表现成「换了提示词却没生效」而不是任何可诊断的错误。
-   */
   const frozenToolDescriptions = new WeakMap<object, Map<string, string>>()
 
-  /** 取一个 scope 的描述快照表，按需创建。 */
   const descriptionsOf = (scope: unknown): Map<string, string> => {
     const bucket = bucketOf(scope)
     let table = frozenToolDescriptions.get(bucket)
@@ -426,14 +315,6 @@ export function installTimelineCacheGuard(
     return changed ? frozen : list
   }
 
-  /**
-   * 方法的真实宿主：Cordis 的 `Service` 代理读属性时会把方法**绑定到读取它的那一层
-   * 作用域**，所以 `const original = tools.definitions` 拿到的是已经绑好的函数，
-   * 再 `original.call(tools, …)` 会把根作用域塞回每一个子作用域。真正要包的是原型上
-   * 那份未绑定的实现（与 `ptc-sdk-cache-guard.ts` 同一套处理）。
-   * @param service - 候选服务实例。
-   * @returns 目标；方法不存在时 undefined。
-   */
   const resolveMethodTarget = (
     service: unknown,
   ): { holder: object; name: 'definitions'; original: DefinitionsMethod; descriptor?: PropertyDescriptor } | undefined => {

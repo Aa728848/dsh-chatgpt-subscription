@@ -1,16 +1,3 @@
-/**
- * The OpenDesign line mounted whole: the hub card and the picker must count the
- * same models.
- *
- * They used to be two calculations — the adapter had a private visibility rule and
- * the hub card read a copy in line.ts that knew nothing about the plan — so the
- * card could report models the picker refused to offer. Both now read
- * `openDesignVisibleModelIds`, and this file is what holds them to it.
- *
- * Nothing here reaches OpenDesign: the line is mounted over a fake context, the
- * settings live under the private `DSH_HOME` every test file gets, and fetch is a
- * double.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'

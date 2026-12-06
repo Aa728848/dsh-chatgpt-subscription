@@ -1,4 +1,4 @@
-/** Substantive-progress projection; ordinary graph churn never resets a stall. @module */
+/** Substantive-progress projection; ordinary graph churn never resets a stall. */
 import type { ReverseEvent, ReverseNode, ReverseProgress, ReverseProgressKind, ReverseState } from './types.ts'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -24,7 +24,6 @@ function nodeProgress(previous: ReverseNode | undefined, node: ReverseNode): { f
   return undefined
 }
 
-/** Return the substantive increment carried by one event, if any. */
 export function progressForEvent(state: ReverseState, event: ReverseEvent): { fingerprint: string, kind: ReverseProgressKind } | undefined {
   if (event.kind === 'evidence' && isRecord(event.payload.evidence)) {
     const id = event.payload.evidence.id

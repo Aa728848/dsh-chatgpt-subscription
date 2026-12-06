@@ -1,11 +1,6 @@
 /**
- * Which media tools the plugin actually registers.
- *
- * The MiniMax tools are the expensive half of this plugin's tool list, and
- * they are only useful to a deployment that serves the MiniMax Code route. The
- * gate is read once, during load, from the line's own settings — so what these
- * tests pin is the decision, not a hypothetical about reloading: a disabled
- * line must not put its schemas on every request.
+ * Which media tools the plugin actually registers. The MiniMax tools are the expensive half of this plugin's
+ * tool list, and they are only useful to a deployment that serves the MiniMax Code route.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -46,12 +41,9 @@ afterEach(() => {
 })
 
 /**
- * Mount the whole plugin against a fake host.
- *
- * @param minimaxSettings - the persisted document the MiniMax settings scope
- *   answers with, so a test can start the plugin with the line already off.
- * @param config - core registration-time settings under test.
- * @returns every tool name the plugin registered, in registration order.
+ * Mount the whole plugin against a fake host. @param minimaxSettings - the persisted document the MiniMax
+ * settings scope answers with, so a test can start the plugin with the line already off. @param config - core
+ * registration-time settings under test. @returns every tool name the plugin registered, in registration order.
  */
 function mountPlugin(minimaxSettings: SettingsValue, config: Pick<PluginConfigShape, 'mediaTools'> = {}): string[] {
   const registeredTools: string[] = []
@@ -116,9 +108,8 @@ describe('MiniMax media tools follow the line switch', () => {
   it('registers every MiniMax media tool while the line is enabled', () => {
     const tools = mountPlugin({ enabled: true })
     for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).toContain(name)
-    // The other always-on tools are independent of this switch. `progress_update`
-    // is NOT among them any more: it moved to its own component row
-    // (`entry-progress-updates.ts`), so this row must not claim it.
+    // The other always-on tools are independent of this switch. `progress_update` is NOT among them any more: it moved
+    // to its own component row (`entry-progress-updates.ts`), so this row must not claim it.
     expect(tools).not.toContain('progress_update')
     expect(tools).toContain('codex_image_generate')
   })
@@ -126,8 +117,8 @@ describe('MiniMax media tools follow the line switch', () => {
   it('registers no MiniMax media tool when the line is switched off, and keeps the rest', () => {
     const tools = mountPlugin({ enabled: false })
     for (const name of MINIMAX_MEDIA_TOOLS) expect(tools).not.toContain(name)
-    // A disabled line must cost nothing, but it must not take the rest with it:
-    // The server-side image routes serve every deployment.
+    // A disabled line must cost nothing, but it must not take the rest with it: The server-side image routes serve
+    // every deployment.
     expect(tools).not.toContain('progress_update')
     expect(tools).toContain('codex_image_generate')
     expect(tools).toContain('kimi_attach_video')

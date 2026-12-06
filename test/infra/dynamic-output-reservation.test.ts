@@ -46,8 +46,8 @@ function fixture(provider: string, anthropic = false, overrides: Record<string, 
   return { bodies, adapter: new MinimaxCodeAdapter(store, { fetchFn }, settings) }
 }
 
-// DSH compaction-basic 0.2.0-rc.2 contract; intentionally no runtime dependency
-// on that optional plugin. Inputs come from the real LLM service, not a wire cap.
+// DSH compaction-basic 0.2.0-rc.2 contract, with no runtime dependency on that
+// optional plugin; inputs come from the real LLM service, not a wire cap.
 function pressure(window: number, reserved: number) {
   const messageBudget = window - reserved
   const threshold = Math.floor(Math.min(window * 0.8, messageBudget - 65_536))
@@ -64,12 +64,9 @@ async function runtime(provider: string, adapter: KimiCodeAdapter | MinimaxCodeA
   return ctx.llm
 }
 
-// The window each route PUBLISHES, which is what DSH computes its compaction
-// pressure from. Kimi Code publishes the declared window unchanged unless the
-// deployment opted into early compaction with DSH_KIMI_CODE_BYTES_PER_TOKEN;
-// with it set, the published window is min(declared, byte-derived cap). The
-// expectation follows the same rule instead of hardcoding either number, so this
-// table stays honest whether the knob is off (the normal case) or on.
+// The published window drives DSH compaction pressure. Kimi Code publishes the
+// declared window unless DSH_KIMI_CODE_BYTES_PER_TOKEN opts into a byte cap.
+// Expectations follow the same rule, so the table holds with the knob off or on.
 const publishedWindow = (declared: number): number => {
   const cap = byteDerivedTokenCap()
   return cap === undefined ? declared : Math.min(declared, cap)
@@ -109,7 +106,7 @@ describe('dynamic output budgets are not fixed compaction reservations', () => {
           ...(maxTokens === undefined ? {} : { maxTokens }) })
         expect(prepared.config.maxTokens).toBe(maxTokens)
         const request = { ...prepared.config, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] } as GenerateOptions
-        for await (const _chunk of prepared.stream(request)) { /* consume mocked SSE */ }
+        for await (const _chunk of prepared.stream(request)) {  }
         expect(bodies).toHaveLength(1)
         expect(bodies[0]?.[wire.field]).toBe(maxTokens ?? Math.min(wire.cap, wire.window - 4096 - 2))
         expect(request.maxTokens).toBe(maxTokens)
@@ -124,7 +121,7 @@ describe('dynamic output budgets are not fixed compaction reservations', () => {
       expect(info.context?.contextWindow).toBe(window)
       expect(pressure(window, prepared.config.maxTokens ?? info.defaultMaxTokens ?? 0)).toBe(65_536)
       for await (const _chunk of prepared.stream({ ...prepared.config,
-        messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(240_000) }] }] } as GenerateOptions)) { /* consume */ }
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(240_000) }] }] } as GenerateOptions)) {  }
       expect(bodies[0]?.[wire.field]).toBe(window - 4096 - 60_000)
     })
   }

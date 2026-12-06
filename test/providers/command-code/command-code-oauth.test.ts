@@ -45,10 +45,6 @@ describe('Command Code browser sign-in', () => {
 
   it('finds a loopback port in the CLI probe range', async () => {
     const port = await findAvailablePort()
-    // Bounded by the constants rather than the literals this used to spell out:
-    // the same two-sided range check, still asserting that the port found lies
-    // inside the window the flow actually probes, and now tracking that window
-    // instead of orphaning a number the next edit would change underneath it.
     expect(port).toBeGreaterThanOrEqual(DEFAULT_CALLBACK_PORT)
     expect(port).toBeLessThan(DEFAULT_CALLBACK_PORT + CALLBACK_PORT_ATTEMPTS)
   })

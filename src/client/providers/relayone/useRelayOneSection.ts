@@ -48,11 +48,8 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     } catch (cause) { setError(messageOf(cause)); throw cause }
     finally { setBusy(null) }
   }, [adopt, onModelChange])
-  /**
-   * Add one key to the pool.
-   *
-   * The host verifies it against the upstream before storing it, so a refusal
-   * arrives here as an error and the rotation is left untouched.
+  /** Add one key to the pool. The host verifies it against the upstream before storing it, so a
+   * refusal arrives here as an error and the rotation is left untouched.
    */
   const saveKey = useCallback(async () => {
     const apiKey = keyValue.trim()
@@ -65,7 +62,7 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(null) }
   }, [adopt, keyValue, onModelChange])
-  /** Verify a key without storing it. */
+
   const testKey = useCallback(async () => {
     const apiKey = keyValue.trim()
     if (apiKey === '') return
@@ -76,7 +73,7 @@ export function useRelayOneSection({ onModelChange }: RelayOneSectionProps = {})
     } catch (cause) { setError(messageOf(cause)) }
     finally { setBusy(null) }
   }, [adopt, keyValue, onModelChange])
-  /** One pool action, named so the card can disable every control at once. */
+
   const accountAction = useCallback(async (
     label: string,
     action: RelayOneAccountAction,

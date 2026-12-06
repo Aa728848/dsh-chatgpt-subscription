@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Unit tests for the media intake layer.
- *
- * Three entry points (browse / drop / paste) all end up calling one normalizer, and
- * that normalizer is the only thing standing between a user and a billed request the
- * host will refuse. These cases pin the boundary: what counts as a local path, what
- * is a link, and what has no path at all.
+ * Unit tests for the media intake layer. Three entry points (browse / drop / paste) all end up calling one
+ * normalizer, and that normalizer is the only thing standing between a user and a billed request the host will
+ * refuse.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -40,8 +37,8 @@ describe('normalizeMediaLine', () => {
   })
 
   it('does not mistake a Windows drive letter for a URL scheme', () => {
-    // C: looks like scheme: unless single letters are excluded; a drive path that
-    // gets rejected here would make the panel unusable on Windows.
+    // C: looks like scheme: unless single letters are excluded; a drive path that gets rejected here would make the
+    // panel unusable on Windows.
     expect(normalizeMediaLine('D:\\clips\\v1.mp4')).toEqual({ path: 'D:\\clips\\v1.mp4' })
   })
 
@@ -58,8 +55,8 @@ describe('normalizeMediaLine', () => {
   })
 
   it('accepts the one URL host the host route actually reads', () => {
-    // cdn.hailuoai.com is the only address prepareMediaInput lets through
-    // (assertMinimaxCdnUrl); anything else is refused before the model sees it.
+    // cdn.hailuoai.com is the only address prepareMediaInput lets through (assertMinimaxCdnUrl); anything else is
+    // refused before the model sees it.
     const cdn = 'https://cdn.hailuoai.com/video/out/a.mp4'
     expect(normalizeMediaLine(cdn)).toEqual({ path: cdn })
     expect(isMinimaxCdnUrl(cdn)).toBe(true)

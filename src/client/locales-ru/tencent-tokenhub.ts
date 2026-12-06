@@ -1,6 +1,6 @@
 import type { TokenHubLocaleKey } from '../providers/tencent-tokenhub/locales.ts'
 
-/** Russian dictionary for the Tencent TokenHub card. */
+/** Russian dictionary for Tencent TokenHub. */
 export const dictionary: Record<TokenHubLocaleKey, string> = {
   title: 'Tencent TokenHub (Token Plan)',
   pageDesc: 'Ключ тарифа для моделей TokenHub; расход enterprise — через SecretKey.',

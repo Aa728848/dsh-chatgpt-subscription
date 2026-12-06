@@ -1,13 +1,7 @@
 /**
- * TokenHub 套餐的模型表。
- *
- * 套餐本身没有可用 listing：`/plan/v3/models` 未在上游文档中公布，故此处以腾讯
- * 文档 model 清单为准（magpie internal/provider/presets.go 的 `tencent-cloud` 预设转录：
- * 中国站 product/1823/130060、全球企业版 product/1823/130659）。目录不会被实时清单过滤。
- *
- * 上下文窗口与输出上限**不是**腾讯公布的数字，而是本机保守预算，且可在设置页按模型覆盖。
- * 图片输入能力同样未公布：上游没有声明哪个套餐模型接受图片，因此一律按纯文本处理，
- * 宁可在文档里标 unverified，也不猜一个能力出来。
+ * 套餐没有可用 listing，故以腾讯文档 model 清单为准，且不被实时清单过滤。magpie
+ * `tencent-cloud` 预设转录自中国站 product/1823/130060、全球企业版 /130659。窗口与输出
+ * 上限、图片能力都不是上游公布值：按保守本地预算处理，可在设置页按模型覆盖。
  */
 import type { TokenHubDeployment, TokenHubModelOption, TokenHubReasoningEffort } from '../../../shared/tencent-tokenhub-contracts.ts'
 import { TOKENHUB_REASONING_EFFORTS } from '../../../shared/tencent-tokenhub-contracts.ts'
@@ -113,9 +107,7 @@ export function catalogModelOptions(
     }))
 }
 
-/* ------------------------------------------------------------------ */
 /* 目录快照：只由下面这一对函数写读，绝不手写。 */
-/* ------------------------------------------------------------------ */
 
 export const TOKENHUB_CATALOG_SNAPSHOT_VERSION = 1
 
@@ -148,7 +140,6 @@ export function snapshotFromCatalog(capturedAt: number, deployment: TokenHubDepl
   }
 }
 
-/** 写入半边。 */
 export function serializeTokenHubCatalogSnapshot(snapshot: TokenHubCatalogSnapshot): string {
   return JSON.stringify({
     version: TOKENHUB_CATALOG_SNAPSHOT_VERSION,

@@ -2,118 +2,42 @@
  * Per-model capabilities for the Claude subscription line.
  */
 
-/** One model's shipped capability entry. */
 export interface ClaudeModelEntry {
-  /** Exact model id to put on the wire. */
   id: string
-  /** Display name. Transcribed from the reference, including its "(latest)" suffix. */
   name: string
-  /** Context window DSH assumes before the server's own listing contradicts it. */
   contextWindow: number
-  /** Output cap requested when the caller omits one. */
   maxTokens: number
-  /** Whether the model accepts image input. */
   supportsImage: boolean
-  /** Whether a `temperature` may be sent at all. */
   supportsTemperature: boolean
   /**
-   * Which thinking form this model needs.
-   *
-   * - `mid-convo` — the model is managed under mid-conversation effort. The
-   *   request MUST send `{ type: 'adaptive', block_binding: { prefix_mismatch_behavior:
-   *   'drop_block' } }` plus `output_config.effort`; the reference's own comment
-   *   says why: "Managed effort models always use adaptive thinking so prefix
-   *   mismatches can be dropped instead of surfacing as persistent 400
-   *   responses." This is the strictest case and it is checked FIRST.
-   * - `adaptive` — the model decides when and how much to think; the request
-   *   sends `{ type: 'adaptive' }` and names an effort separately. The
-   *   budget form is rejected.
-   * - `budget` — the older form: `{ type: 'enabled', budget_tokens }`.
-   * - `none` — the model does not reason, so no thinking field is sent.
+   * `mid-convo` always sends adaptive + block_binding + output_config; `adaptive`
+   * omits the forced effort; `budget` is legacy; `none` omits thinking.
    */
   thinkingMode: 'mid-convo' | 'adaptive' | 'budget' | 'none'
-  /**
-   * Thinking levels this model exposes, in escalating order.
-   *
-   * These are the *wire* effort values, already collapsed by the reference's own
-   * mapper, so a caller picks one of these and it is sent unchanged. Empty means
-   * the model exposes no selectable level.
-   */
+  /** Wire effort levels, lowest first; empty means the model exposes none. */
   reasoningEfforts: readonly string[]
-  /**
-   * Whether thinking can be turned off.
-   *
-   * False means the model states `off: null` (or has no map and no reasoning
-   * at all): sending `{ type: 'disabled' }` is not a supported request.
-   */
+  /** False when the model cannot accept `{ type: 'disabled' }`. */
   canDisableThinking: boolean
   /**
-   * Lowest reported client version upstream serves this model to, when known.
-   *
-   * ABSENT MEANS "NO KNOWN FLOOR", WHICH IS NOT THE SAME AS "NO FLOOR". Upstream
-   * enforces a minimum reported client version per model and answers a claim
-   * below it with HTTP 400 / `claude_code_version_too_old`
-   * ({@link ERROR_CODE_CLIENT_VERSION_TOO_OLD} in types.ts, whose doc comment
-   * states the invariant that ties this field to `CLAUDE_CLI_VERSION`). Most
-   * rows here predate any reason to record a number, and a floor that is guessed
-   * is worse than one that is absent in both directions: too low and the request
-   * still reaches the server and is refused there, too high and this line
-   * refuses a model the user could actually call. So the field is set ONLY where
-   * a floor has been observed, and a reader must never read its absence as
-   * evidence that a model accepts any client version.
-   *
-   * The value is a dotted numeric version compared by
-   * `compareDottedVersions` / `meetsDottedVersionFloor` in types.ts.
+   * Observed minimum client version, if any. Absence means no known floor, not all
+   * versions: a guessed floor either fails late or wrongly refuses a usable model.
    */
   minCliVersion?: string
   /**
-   * Whether the vendor documents this model as running the preserved-thinking
-   * PREFIX CHECK (today: Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5). On accounts
-   * created on or after 2026-08-31 a replayed thinking block whose prefix (system, tools,
-   * earlier messages) changed is then a 400 on every retry, unless the request
-   * sets `block_binding.prefix_mismatch_behavior: 'drop_block'`. DSH edits that
-   * prefix in normal use (compaction, a changed tool list, image offload), so
-   * the adaptive form adds the binding for these models; 'mid-convo' always
-   * sends it. Absent means not documented as checking.
+   * Documented prefix-check model: replayed thinking after a prefix edit is a 400
+   * unless the request sends block_binding drop_block. DSH edits prefixes during
+   * normal use, so adaptive rows must bind; `mid-convo` always does.
    */
   bindsThinkingToPrefix?: boolean
-  /** Subscription fast-mode support; absent falls back to the captured capability map. */
   fastMode?: 'ga' | 'beta' | null
-  /** Official context_management clear_thinking support. Adaptive rows default true. */
   contextEditing?: boolean
-  /** Runtime or binary override for in-place system messages. */
   midConversationSystem?: boolean
 }
 
 /**
- * Eighteen rows: the snapshot's own sixteen, plus the two Sonnet 4.5 aliases
- * it no longer carries. Fable 5.2 is now part of the snapshot; its adaptive
- * thinking and no-temperature choices are declared divergences in the test.
- *
- * The order matters and is not cosmetic. The test asserts the snapshot's ids
- * appear in the table as a SUBSEQUENCE, so a curated row may be appended or
- * placed anywhere that leaves the transcribed rows in their relative order —
- * but the snapshot's order is the one a reader can diff against, so the
- * transcribed rows keep it and a curated row is appended rather than dropped
- * into the middle of them.
- *
- * `claude-haiku-4-5` and `claude-sonnet-4-5` are the dated aliases that
- * track the newest build; each has a pinned sibling below it. Offering both is
- * intentional: the alias follows an upstream upgrade without a config change,
- * while the pinned id is what a caller repeats when it must not move.
- *
- * Quoting is deliberately inconsistent below, because the `name` field is
- * transcribed rather than formatted: the snapshot quotes two of these names —
- * `'Claude Opus 4.5'` and `'Claude Sonnet 4.5'` — to distinguish them from
- * their `(latest)` aliases, and leaves every other name bare. Formatting the
- * table `name` to match this repository's style is therefore not free: it
- * breaks the fidelity lock on those two rows. A curated row has no snapshot
- * name to match, so it follows the majority and is left bare.
- *
- * `claude-fable-5` carries an `allowedFallbackModels` list in the reference
- * (Opus 4.8 and Opus 5). That is a server-side routing hint for the
- * `server-side-fallback` beta, outside this table's scope, and no later chunk
- * in this line may read it from here — it is not transcribed.
+ * Snapshot rows plus curated aliases. Snapshot ids must stay a subsequence, so append
+ * curated rows. The dated 4.5 aliases are intentional; quote `name` exactly to keep
+ * the fidelity lock. Fable 5's server-side fallback list is out of scope.
  */
 export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
   {
@@ -138,8 +62,7 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     canDisableThinking: false,
   },
-  // Official model catalog 5102. The default effort is MEDIUM, so adaptive
-  // preserves the vendor default; per_turn_effort still gets prefix binding.
+  /** Default effort is medium, so adaptive keeps the server default; prefix binding still applies. */
   {
     id: 'claude-fable-5-2',
     name: 'Claude Fable 5.2',
@@ -174,59 +97,31 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     reasoningEfforts: ['low', 'medium', 'high'],
     canDisableThinking: true,
   },
-  // TRANSCRIBED row that keeps TWO fields from the vendor's documentation
-  // (`thinkingMode` and `canDisableThinking`, recorded in
-  // SNAPSHOT_AGREES_BUT_CURATED_WINS in the fidelity test). The reference
-  // snapshot (pi-ai >= 1.1.0) carries this model in this position, and every
-  // other field below is checked against it.
+  /**
+   * Snapshot row with curated thinkingMode and canDisableThinking, recorded as a
+   * declared divergence in the fidelity test.
+   */
   {
     id: 'claude-haiku-5-5',
     name: 'Claude Haiku 5.5',
     contextWindow: 1000000,
     maxTokens: 128000,
     supportsImage: true,
-    // Documented as unsupported, and not merely "incompatible with thinking" as
-    // on the opus rows: the migration guide states the request must OMIT
-    // temperature, top_p and top_k. A temperature has to be 1 and a top_p has to
-    // be 0.99; anything else, a top_p of 1 included, is a 400.
+    /** Temperature, top_p and top_k must be omitted; any non-default value is a 400. */
     supportsTemperature: false,
-    // 'adaptive' for two independent reasons, and NEITHER of them is 'budget':
-    // the manual budget form { type: 'enabled', budget_tokens: N } is a 400 on
-    // this model, so the row that inherited 'budget' from claude-haiku-4-5 would
-    // send a request the model refuses outright.
-    //
-    // And NOT 'mid-convo', which is the subtle one. This model's documented
-    // default effort is MEDIUM, and 'mid-convo' sends
-    // output_config = { effort: <named> ?? 'high' } — it forces high whenever the
-    // caller names nothing, so the row would think — and bill — a rung harder
-    // than the vendor's own default. Same reasoning, and same deliberate
-    // divergence, as claude-opus-5-5 below.
+    /**
+     * Adaptive, not budget (budget is a 400) and not mid-convo (which would force
+     * high and override this model's documented medium default).
+     */
     thinkingMode: 'adaptive',
-    // All five documented levels. 'minimal' is not among them: this is the first
-    // Haiku model with effort levels at all, and the ladder starts at 'low'.
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    // TRUE, and the only curated divergence on this flag. The vendor documents the
-    // asymmetry precisely: thinking: { type: 'disabled' } works at low, medium
-    // and high, and is a 400 at xhigh and max.
-    //
-    // That is safe to encode as a plain true here because of HOW this line sends
-    // the form: claudeThinking writes { type: 'disabled' } only when the caller
-    // asked for thinking off, and in that case it names NO effort at all — so
-    // the request runs at the server's own default (medium), which is inside the
-    // documented window. The xhigh/max refusals are only reachable by naming one
-    // of those levels, and naming one means thinking is on, which sends the
-    // adaptive form instead. So the flag is a documented YES, not an optimistic
-    // default: reading "400 above xhigh" as "cannot be disabled" would wrongly
-    // take the off switch away from the levels that accept it.
+    /**
+     * Disable works at low/medium/high and is a 400 at xhigh/max. Safe as a plain
+     * true because a disable request names no effort and therefore runs at medium.
+     */
     canDisableThinking: true,
-    // No floor recorded: none has been OBSERVED for this model (see the interface
-    // doc comment), exactly as for claude-sonnet-5-5. The model first shipped in
-    // Claude Code 2.1.293, and CLAUDE_CLI_VERSION is kept at or above that
-    // release instead — claiming below it is how the request would be refused.
-    // Documented as a prefix-check model ("Changing earlier turns invalidates
-    // thinking blocks"), so the adaptive form sends block_binding WITHOUT
-    // mid-convo's forced effort — which is the whole reason the row is not
-    // mid-convo.
+    /** No floor observed for this row. */
+    /** Documented prefix-check model; adaptive sends block_binding without forcing an effort. */
     bindsThinkingToPrefix: true,
   },
   {
@@ -293,64 +188,42 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     supportsTemperature: false,
     thinkingMode: 'mid-convo',
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    // Accepted at high or below; the disabled path leaves effort unset.
+    /** Accepted at high or below; the disabled path leaves effort unset. */
     canDisableThinking: true,
   },
-  // TRANSCRIBED row that keeps ONE field from the vendor's documentation. The
-  // reference snapshot (pi-ai >= 0.87.1) DOES carry this model, and the
-  // fidelity lock checks every field below against it — except `thinkingMode`,
-  // the declared exception recorded in SNAPSHOT_AGREES_BUT_CURATED_WINS in the
-  // fidelity test. Transcribing that field would force effort=high when the
-  // caller names none, outranking this model's documented MEDIUM default. The
-  // field's own comment below carries the reasoning.
+  /**
+   * Snapshot row with one curated field, thinkingMode; the fidelity test records
+   * that divergence. Transcribing it would force high over the documented medium default.
+   */
   {
     id: 'claude-opus-5-5',
     name: 'Claude Opus 5.5',
     contextWindow: 1000000,
     maxTokens: 128000,
     supportsImage: true,
-    // Documented as unsupported: temperature is incompatible with extended
-    // thinking on this model, which is always on (same generation as the
-    // opus-4-7 / opus-4-8 / opus-5 rows above, which also refuse it).
+    /** Temperature is incompatible with this model's always-on extended thinking. */
     supportsTemperature: false,
-    // 'adaptive', NOT 'mid-convo' — and the difference is not cosmetic.
-    // 'mid-convo' sends output_config = { effort: <named effort> ?? 'high' },
-    // i.e. it FORCES high when the caller names nothing. That is right for the
-    // two mid-convo rows above because the vendor documents high as their
-    // default effort. This model's documented default effort is MEDIUM, so
-    // 'mid-convo' here would silently outrank the model's own default and make
-    // every request think — and bill — harder than the user asked for.
-    // 'adaptive' sends { type: 'adaptive' }, which is the form the vendor names
-    // as equivalent to omitting the field entirely.
+    /**
+     * Adaptive, not mid-convo: mid-convo forces high when no effort is named, while
+     * this model's documented default is medium. Adaptive matches omitting the field.
+     */
     thinkingMode: 'adaptive',
-    // All five documented effort levels, which is the full ladder this table
-    // stores for any model that offers them.
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    // Thinking is ALWAYS ON for this model: the vendor documents that a request
-    // sending thinking: { type: 'disabled' } — or the manual budget form
-    // thinking: { type: 'enabled', budget_tokens: N } — is a 400
-    // invalid_request_error, and that the only accepted forms are an omitted
-    // thinking field or thinking: { type: 'adaptive' }. So "can this model be
-    // told to stop thinking" is documented NO, not unknown.
+    /**
+     * Thinking is always on: both disabled and manual budget forms are 400s, leaving
+     * only adaptive or an omitted thinking field.
+     */
     canDisableThinking: false,
-    // OBSERVED, not inferred: this model is refused with
-    // claude_code_version_too_old whose text names "version 2.1.280 or newer"
-    // as the requirement, so the floor is a number upstream stated rather than a
-    // guess about how new a model is. It is the reason CLAUDE_CLI_VERSION had to
-    // move off 2.1.251, and the reason the field exists at all: with the floor
-    // recorded here, a version that is too low is refused LOCALLY, before the
-    // request is sent, instead of as an opaque upstream 400 that names neither
-    // the model nor the number the user has to reach.
-    //
-    // This is the ONLY row in the table carrying a floor. Do not spread the
-    // value to its neighbours and do not invent floors for them: see the
-    // interface doc comment for why an absent floor is the honest value.
+    /**
+     * Observed floor: upstream refused this model with "version 2.1.280 or newer".
+     * This is the only row with a floor; a local pre-flight refusal is clearer than
+     * an opaque upstream 400. Do not copy the value to neighbours.
+     */
     minCliVersion: '2.1.280',
-    // Documented as running the preserved-thinking prefix check. This is what
-    // lets it stay 'adaptive' (no forced effort) and still send block_binding.
+    /** Documented prefix-check model; mid-convo already sends the binding. */
     bindsThinkingToPrefix: true,
   },
-  // Sonnet 4.5 has a 200k standard window; this adapter does not request the 1M beta.
+  /** Standard 200K window; this adapter does not request the 1M beta here. */
   {
     id: 'claude-sonnet-4-5',
     name: 'Claude Sonnet 4.5 (latest)',
@@ -390,48 +263,34 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
     contextWindow: 1000000,
     maxTokens: 128000,
     supportsImage: true,
-    // The reference snapshot refuses a non-default temperature on this row;
-    // matching it avoids sending a sampling control the adapter would include.
+    /** The reference snapshot refuses a non-default temperature on this row. */
     supportsTemperature: false,
     thinkingMode: 'adaptive',
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     canDisableThinking: true,
   },
-  // TRANSCRIBED row (carried in the reference snapshot from pi-ai >= 1.1.0),
-  // whose snapshot fields agree with the vendor's documentation on every
-  // transcribed column.
+  /** Snapshot row whose transcribed fields agree with the vendor documentation. */
   {
     id: 'claude-sonnet-5-5',
     name: 'Claude Sonnet 5.5',
     contextWindow: 1000000,
     maxTokens: 128000,
     supportsImage: true,
-    // Documented: a non-default temperature, top_p or top_k is a 400.
+    /** A non-default temperature, top_p or top_k is a 400. */
     supportsTemperature: false,
-    // 'mid-convo', and here — unlike Opus 5.5 above — that is the documented
-    // choice, for two reasons that both come from the vendor's pages:
-    // 1. its documented default effort is HIGH, so the form's forced
-    //    `effort: 'high'` when the caller names none IS the model's own default;
-    // 2. its thinking blocks are bound to the conversation prefix, and for
-    //    accounts created on or after 2026-08-31 a replay after any prefix edit
-    //    (system, tools, an earlier message) is a 400 unless the request sets
-    //    block_binding.prefix_mismatch_behavior = 'drop_block' — the field this
-    //    form sends. DSH folds later system messages into the system prompt, so
-    //    that edit is not hypothetical here.
-    // The newer reference (pi-ai >= 0.99.1) flags this model supportsMidConvoEffort,
-    // which is the same verdict.
+    /**
+     * Mid-convo is correct here: it matches the documented high default and sends the
+     * prefix binding these thinking blocks require.
+     */
     thinkingMode: 'mid-convo',
-    // All five documented effort levels; 'minimal' maps to null in the newer
-    // reference, so the ladder starts at 'low'.
     reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    // Documented: thinking: { type: 'disabled' } is a 400 that points to
-    // 'between_tools', and the manual budget form is a 400 too. 'between_tools'
-    // is not a form this line sends, so thinking cannot be turned off here.
+    /**
+     * Disabled and manual budget forms are 400s; `between_tools` is not a form this
+     * line sends, so thinking cannot be turned off.
+     */
     canDisableThinking: false,
-    // No floor recorded: none has been OBSERVED for this model (see the
-    // interface doc comment). It first shipped in Claude Code 2.1.284, and
-    // CLAUDE_CLI_VERSION is kept at or above that release instead.
-    // Documented prefix-check model; 'mid-convo' already sends the binding.
+    /** No floor observed for this row. */
+    /** Documented prefix-check model; mid-convo already sends the binding. */
     bindsThinkingToPrefix: true,
   },
 ] as const) as readonly ClaudeModelEntry[]
@@ -440,41 +299,15 @@ export const CLAUDE_MODELS: readonly ClaudeModelEntry[] = Object.freeze([
 export const CLAUDE_MODEL_IDS: readonly string[] = CLAUDE_MODELS.map((model) => model.id)
 
 /**
- * The shipped table in the shape the adapter reads before a live listing answers.
- *
- * Identical to {@link CLAUDE_MODELS}: the table is already the full snapshot, and
- * hiding an entry from the fallback would leave the user no way to reach a model
- * the account may well be entitled to. The live `GET /v1/models` narrows it.
+ * Shipped fallback is the full table. The live listing narrows it; hiding rows
+ * here would make entitled models unreachable before the first listing.
  */
 export const FALLBACK_MODELS: readonly ClaudeModelEntry[] = CLAUDE_MODELS
 
 /**
- * Models the picker offers on a fresh install.
- *
- * `claude-opus-5-5` leads: it is the newest flagship in the table, and a fresh
- * install that has to find the best model in the model card is a worse first
- * run than one that starts on it.
- *
- * Deliberately short. The table holds both the moving alias and its pinned twin
- * for two families, so a fresh picker that leads with every row is harder to use
- * than one that leads with the general-purpose ids. The rest stay selectable
- * from the model card and are one click away.
- *
- * The list tracks ONE current model per family rather than the newest of each,
- * so a slot follows its family's newest release in place instead of growing: the
- * Haiku slot is `claude-haiku-5-5`, which replaced `claude-haiku-4-5` when that
- * model shipped. That is a deliberate swap and not a silent append — a list that
- * offered both generations of every family would be longer than the picker it
- * feeds, and the older Haiku stays one click away in the card.
- *
- * This list is the SHIPPED DEFAULT, and edits to it are a deliberate onboarding
- * decision rather than a no-op: a stored list that still equals the shipped
- * default counts as "never edited", and the routes and adapter read it that way
- * (see `resolveEnabledModelIds`), treating an untouched default as "the user
- * cannot have meant to hide a model the catalog added later" and falling back to
- * everything the account can call. Changing this list therefore changes what a
- * fresh install — and every install still sitting on the unedited default —
- * ends up with, not just the checkbox a new user sees ticked.
+ * Fresh-install picker defaults: one current model per family, flagship first.
+ * A stored list equal to this default is treated as never edited, so changing it
+ * also changes onboarding for existing installs still on the default.
  */
 export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = [
   'claude-opus-5-5',
@@ -486,9 +319,6 @@ export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = [
 
 const BY_ID = new Map(CLAUDE_MODELS.map((model) => [model.id, model]))
 
-/**
- * The capability shape an id this line has never heard of inherits.
- */
 export const CLAUDE_CURRENT_MODEL_CAPABILITIES: Omit<ClaudeModelEntry, 'id' | 'name'> = {
   contextWindow: 1_000_000,
   maxTokens: 128_000,
@@ -512,28 +342,18 @@ const CLAUDE_FAST_MODE_CAPABILITIES: Readonly<Record<string, 'ga' | 'beta'>> = O
   'claude-opus-4-8': 'beta',
 })
 
-/**
- * Look one model up, or receive the current-model template.
- *
- * A known id resolves to its own row. An unknown one resolves to
- * {@link CLAUDE_CURRENT_MODEL_CAPABILITIES} rather than to a claim-nothing
- * stub — see that constant's doc comment for why "claims nothing" is the
- * worse answer for an id the server named but this table has not caught up
- * with.
- */
+/** Resolve a known row, or the current-generation template for an unknown id. */
 export function resolveClaudeModel(modelId: string, catalog: readonly ClaudeModelEntry[] = CLAUDE_MODELS): ClaudeModelEntry {
   const known = catalog.find((model) => model.id === modelId)
   const resolved: ClaudeModelEntry = known ?? {
     id: modelId,
     name: modelId,
     ...CLAUDE_CURRENT_MODEL_CAPABILITIES,
-    // A copy, so a caller that mutates the ladder cannot reach the template
-    // itself (the same reason {@link claudeReasoningEfforts} copies).
+    /** Copy the ladder so caller mutations cannot reach the frozen template. */
     reasoningEfforts: [...CLAUDE_CURRENT_MODEL_CAPABILITIES.reasoningEfforts],
   }
   if (modelId === 'claude-mythos-5') {
-    // Binary catalog 2.1.330: no adaptive_thinking, effort, context_management or
-    // mid-conversation tool-change capability. Live availability remains unverified.
+    /** Binary 2.1.330 has none of the newer capabilities; live availability is unverified. */
     return {
       ...resolved,
       thinkingMode: 'budget',
@@ -549,27 +369,9 @@ export function resolveClaudeModel(modelId: string, catalog: readonly ClaudeMode
 }
 
 /**
- * The models the vendor documents as accepting a MID-CONVERSATION system
- * message — a `{"role": "system"}` entry inside `messages`, at the point in
- * the conversation where the instruction starts to apply.
- *
- * TRANSCRIBED from the vendor's own "Mid-conversation system messages and tool
- * changes" page, whose supported-model list names exactly these eleven models:
- * Claude Fable 5.2, Claude Fable 5.1, Claude Mythos 5.1, Claude Fable 5, Claude Mythos 5, Claude
- * Mythos Preview, Claude Opus 5.5, Claude Opus 4.8, Claude Opus 5, Claude Sonnet
- * 5.5 and Claude Haiku 5.5. No beta header is required for the feature.
- *
- * TWO ABSENCES ARE LOAD-BEARING and are the reason this is a list rather than
- * a family rule:
- *
- * - Claude Sonnet 5 is NOT on it. The vendor says so in as many words: "This
- *   feature is not available on Claude Sonnet 5. Use the top-level `system`
- *   field there instead."
- * - The 4.x rows are not on it either, and neither are the Haiku 4.5 rows.
- *
- * A model that is not on this list keeps the FOLDED behaviour: its historical
- * system messages are concatenated into the top-level `system` field, exactly
- * as before.
+ * Vendor-documented models that keep a mid-conversation `role: "system"` message
+ * in place. Sonnet 5, the 4.x rows and Haiku 4.5 are deliberately absent, so
+ * keep this an explicit list rather than a family rule.
  */
 export const CLAUDE_MID_CONVERSATION_SYSTEM_MESSAGE_MODEL_IDS: readonly string[] = Object.freeze([
   'claude-fable-5-2',
@@ -585,27 +387,9 @@ export const CLAUDE_MID_CONVERSATION_SYSTEM_MESSAGE_MODEL_IDS: readonly string[]
 ])
 
 /**
- * Whether one model keeps a historical `role: "system"` message IN PLACE
- * inside `messages` rather than folding it into the top-level `system`
- * field.
- *
- * The rule has two branches and the SECOND one is the surprising one:
- *
- * 1. A model the vendor documents as supporting mid-conversation system
- *    messages keeps them in place. Folding one into the top-level `system`
- *    field moves it to the HEAD of the request, which changes the cached
- *    prefix from its first byte and invalidates the cache for the system prompt
- *    and every message after it — the exact cost the feature exists to avoid.
- *
- * 2. A model this table has NEVER HEARD OF also keeps them in place, because
- *    an unknown id inherits the current-generation template
- *    ({@link CLAUDE_CURRENT_MODEL_CAPABILITIES}), and every current-generation
- *    model is on the list above. The check is against the SHIPPED table rather
- *    than against a caller's catalog on purpose: the live listing names ids
- *    this table predates, and those ids are exactly the "unknown" case.
- *
- * A model that IS known and is NOT on the list keeps the folded behaviour: the
- * top-level `system` field is the only place its instructions can live.
+ * Keep historical system messages in place only for documented models and unknown
+ * ids (which inherit the current template). Folding moves the instruction to the
+ * head, changes the cached prefix and invalidates the cache this feature avoids.
  */
 export function claudeSupportsMidConversationSystemMessages(modelId: string, catalog?: readonly ClaudeModelEntry[]): boolean {
   const entry = resolveClaudeModel(modelId, catalog ?? CLAUDE_MODELS)
@@ -623,14 +407,7 @@ export function maxOutputTokensFor(modelId: string, catalog?: readonly ClaudeMod
   return resolveClaudeModel(modelId, catalog ?? CLAUDE_MODELS).maxTokens
 }
 
-/**
- * Thinking levels one model exposes, as a COPY.
- *
- * A copy rather than the table's own array: callers converge a configured effort
- * onto the ladder and a few of them sort or mutate what they are handed, and a
- * mutation that escaped into the frozen table would silently change every later
- * request in the process.
- */
+/** Effort levels as a copy; callers may sort or mutate the ladder. */
 export function claudeReasoningEfforts(modelId: string, catalog?: readonly ClaudeModelEntry[]): string[] {
   return [...resolveClaudeModel(modelId, catalog ?? CLAUDE_MODELS).reasoningEfforts]
 }
@@ -671,19 +448,9 @@ export function claudeModelCanDisableThinking(modelId: string, catalog?: readonl
 }
 
 /**
- * Lowest reported client version upstream serves one model to, when known.
- *
- * `undefined` means "no known floor" — NOT "no floor" — so a caller must treat it
- * as "nothing to check" rather than as "any version is fine". The distinction
- * matters because the caller is a pre-flight refusal: an absent floor must let
- * the request through (refusing it would invent a restriction nobody recorded),
- * while a present floor must block a claim below it.
- *
- * Unlike the other per-model lookups this one does NOT resolve through the
- * conservative stub for an unknown id. The stub describes capabilities this line
- * assumes; a version floor is a fact about the server that this line either has
- * or has not observed, and manufacturing one for an unknown id would refuse a
- * model nobody has evidence against.
+ * Observed floor, or undefined when none is known. Unlike capability lookups this
+ * does not use the unknown-id template: manufacturing a floor would refuse a model
+ * with no evidence against it.
  */
 export function claudeMinCliVersionFor(modelId: string, catalog?: readonly ClaudeModelEntry[]): string | undefined {
   const rows = catalog ?? CLAUDE_MODELS

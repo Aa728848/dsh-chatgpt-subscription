@@ -14,15 +14,12 @@ import {
 
 const ROUTE_PREFIX = '/ollama/api'
 
-/** Where a user creates the keys this line stores. */
 export const OLLAMA_KEYS_URL = 'https://ollama.com/settings/keys'
 
 /**
- * The one sentence every refused thinking level answers with.
- *
- * Names the accepted values because the card sends its own dropdown values, so a
- * rejected body is a stale card talking to a newer line (or the reverse), and
- * the fix is on whichever side moved.
+ * The one sentence every refused thinking level answers with. Names the accepted values
+ * because the card sends its own dropdown values, so a rejected body is a stale card talking
+ * to a newer line (or the reverse), and the fix is on whichever side moved.
  */
 const UNSUPPORTED_EFFORT_ERROR =
   'Unsupported reasoning effort. Expected null, or one of: none, low, medium, high.'
@@ -63,11 +60,8 @@ export interface OllamaRouteOptions {
 }
 
 /**
- * The sentence the card shows for a catalog read that produced nothing.
- *
- * Every one of these used to collapse into "Could not read the model list from
- * Ollama", which told a user nothing they could act on — the complaint in issue
- * #36. The four causes have four different remedies, so they are named apart.
+ * The sentence the card shows for a catalog read that produced nothing. The four causes have
+ * four different remedies, so they are named apart.
  */
 function catalogFailureMessage(result: OllamaCatalogResult): string {
   switch (result.failure) {
@@ -84,7 +78,6 @@ function catalogFailureMessage(result: OllamaCatalogResult): string {
   }
 }
 
-/** Whether one account can serve a request right now. */
 function isUsable(account: { cooldownUntil?: number; authStatus?: string }, now: number): boolean {
   if (account.authStatus !== undefined && account.authStatus !== 'ok') return false
   if (typeof account.cooldownUntil === 'number' && account.cooldownUntil > now) return false
@@ -113,18 +106,13 @@ export async function getOllamaWebStatus(options: OllamaRouteOptions): Promise<O
     enabledModelIds: settings.enabledModelIds,
     usable: accounts.some(account => isUsable(account, now)),
     catalogSynced: settings.catalogModels.length > 0,
-    // Coerced rather than passed through: this line's whole status used to be
-    // blanked by one absent field, and a settings store built against an older
-    // shape must not be able to do that here.
     defaultReasoningEffort: settings.defaultReasoningEffort ?? null,
   }
 }
 
 /**
- * Register the Ollama settings API.
- *
- * The surface is deliberately the same one every other line exposes - status,
- * accounts, models - so the shared settings card and the client API helper
+ * Register the Ollama settings API. The surface is deliberately the same one every other line
+ * exposes - status, accounts, models - so the shared settings card and the client API helper
  * work against it without a per-provider special case.
  */
 export function registerOllamaRoutes(ctx: Context, options: OllamaRouteOptions): () => void {
@@ -139,13 +127,8 @@ export function registerOllamaRoutes(ctx: Context, options: OllamaRouteOptions):
       const path = url.pathname.replace(/^\/ollama\/api\/?/, '')
       const method = request.method ?? 'GET'
 
-      // Every branch below answers inside this try. A handler that rejects gets
-      // no envelope at all: DSH's web server catches it and answers a bare
-      // 400 with an empty body, which the card could only report as the browser's
-      // "Failed to execute 'json' on 'Response': Unexpected end of JSON input"
-      // (issue #36) — the real cause was logged on the host and nowhere else.
-      // The siblings already wrap their handlers this way; this line was the
-      // one that did not.
+      // Every branch below answers inside this try. The siblings already wrap their handlers
+      // this way; this line was the one that did not.
       try {
       if (path === '' || path === 'status') {
         return sendJson(response, 200, { ok: true, value: await getOllamaWebStatus(options) })
@@ -279,10 +262,7 @@ export function registerOllamaRoutes(ctx: Context, options: OllamaRouteOptions):
           await modelSettings.update({ enabled: body.enabled })
           touched = true
         }
-        // Null is "no filter": every catalogued model, including ones a later
-        // sync adds. An array is an explicit selection — and an empty one
-        // switches every model off, which the old empty-means-all shape could
-        // not say at all.
+        // Null is "no filter": every catalogued model, including ones a later sync adds.
         if (Array.isArray(body.enabledModelIds) || body.enabledModelIds === null) {
           await modelSettings.update({
             enabledModelIds: Array.isArray(body.enabledModelIds)

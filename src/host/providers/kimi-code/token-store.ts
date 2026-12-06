@@ -62,14 +62,9 @@ export interface KimiCodeCredentials {
   /** Unix milliseconds the credential was obtained. */
   authenticatedAt?: number
   /**
-   * How this credential authenticates.
-   *
-   * Absent means the OAuth device-code pair this line has always stored, so
-   * every credential written before API keys existed reads back unchanged.
-   * `api-key` is a Kimi Code membership API key pasted from the Kimi Code
-   * console: it is sent exactly where an access token would be (bearer /
-   * `x-api-key`), it has no refresh token, and it does not expire on a clock —
-   * only a 401 from the service says it is no longer good.
+   * How this credential authenticates. `api-key` is a Kimi Code membership API key pasted from the Kimi
+   * Code console: it is sent exactly where an access token would be (bearer / `x-api-key`), it has no
+   * good.
    */
   authKind?: 'api-key'
 }
@@ -103,15 +98,10 @@ export interface KimiCodeCatalogModel {
    */
   supportsDynamicTools?: boolean
   /**
-   * Server-declared toggle support for thinking.
-   *
-   * The three-state declaration, and the one that wins over the older
-   * `supports_reasoning` boolean: `only` means the model reasons at every
-   * level and cannot be turned off, `no` means it does not reason at all, and
-   * `both` means it can be toggled. A model declaring `only` must not be
-   * offered a `none` effort, because the service rejects one.
-   *
-   * Absent on older servers, where the effort list alone is the evidence.
+   * Server-declared toggle support for thinking. The three-state declaration, and the one that wins over
+   * the older `supports_reasoning` boolean: `only` means the model reasons at every level and cannot be
+   * turned off, `no` means it does not reason at all, and `both` means it can be toggled. A model
+   * declaring `only` must not be offered a `none` effort, because the service rejects one.
    */
   thinkingType?: KimiCodeThinkingType
   /**
@@ -159,8 +149,8 @@ const DEFAULT_ENABLED_MODEL_IDS = FALLBACK_MODELS.map((model) => model.id)
 
 /**
  * Bind the model selection to the DSH settings document when the harness still
- * offers one, and to the JSON file beside it otherwise: a harness without the
- * register seam (0.1.7, and a headless test) reads that file back on boot.
+ * offers one, and to the JSON file beside it otherwise; a harness without the
+ * register seam, or a headless test, reads that file back on boot.
  */
 export function registerKimiCodePreferenceStore(
   settings?: unknown,

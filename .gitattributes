@@ -1,7 +1,5 @@
-# Auto-detect text files and normalize line endings to LF across all platforms
 * text=auto eol=lf
 
-# Explicitly declare text files
 *.ts text eol=lf
 *.tsx text eol=lf
 *.js text eol=lf
@@ -22,7 +20,6 @@
 .gitattributes text eol=lf
 .editorconfig text eol=lf
 
-# Explicitly declare binary files
 *.png binary
 *.jpg binary
 *.jpeg binary

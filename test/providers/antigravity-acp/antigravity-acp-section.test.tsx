@@ -81,9 +81,9 @@ describe('AntigravityAcpSection', () => {
     await act(async () => root.render(createElement(AntigravityAcpSection, {})))
     const labels = [...container.querySelectorAll('select')]
       .map((select) => select.getAttribute('aria-label'))
-    // Both switches exist and are distinct: "tool permissions" answers the agent's
-    // own permission requests, this one decides what happens when the agent runs a
-    // tool of its own. Merging them was the bug the issue reported.
+    // Both switches exist and are distinct: "tool permissions" answers the agent's own
+    // permission requests, this one decides what happens when the agent runs a tool of its own.
+    // They stay separate so neither setting can silently govern the other.
     expect(labels).toContain('自带工具')
     expect(labels).toContain('工具权限')
     const native = [...container.querySelectorAll('select')]
@@ -121,7 +121,7 @@ describe('AntigravityAcpSection', () => {
 
   it('offers a restore-automatic button that clears the configured executable path', async () => {
     // The catalog already ships a "restore automatic resolution" label; the card
-    // used to render only "save path", so the reset wording was dead. The user
+    // The user
     // action that matters is the request body: a null path tells the host to go
     // back to resolving the executable itself.
     const requests: { url: string; body: string | null }[] = []

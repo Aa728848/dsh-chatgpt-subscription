@@ -1,4 +1,3 @@
-/** TokenHub plan Chat Completions wire mapping. No network I/O lives here. */
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -142,11 +141,9 @@ export function buildTokenHubChatRequest(
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
   settings: TokenHubSettings = defaultTokenHubSettings(),
   /**
-   * Cache parameters for this request, or empty to send none.
-   *
-   * TokenHub's OpenAI-protocol cache switch is a top-level `prompt_cache_options`
-   * (official doc: https://cloud.tencent.com.cn/document/product/1823/132232); omitting
-   * it leaves the upstream default. The caller decides, and retries without it.
+   * The OpenAI-protocol cache switch is a top-level `prompt_cache_options`; omitting it
+   * leaves the upstream default. The caller decides and retries without it (official doc:
+   * https://cloud.tencent.com.cn/document/product/1823/132232).
    */
   cacheParams: Record<string, unknown> = {},
 ): TokenHubRequestBuild {
@@ -233,11 +230,9 @@ export function buildTokenHubChatRequest(
 }
 
 /**
- * Says whether a 400/422 body is TokenHub refusing our cache parameter.
- *
- * The documented example is `/v1`; this line calls the plan endpoint `/plan/v3`, so the
- * field is sent on evidence and degrades on refusal. Matching on the field name keeps an
- * ordinary bad request from being retried.
+ * Match only the cache field name: the plan endpoint may refuse a field its `/v1` example
+ * documents, but a generic 400 (context overflow, bad tool schema) must not be retried as
+ * a cache issue.
  */
 export function tokenhubCacheFieldRejected(detail: string): boolean {
   return /prompt_cache_options|cache_control|unknown (field|parameter)|unrecognized|unsupported (field|parameter|param)|additional propert/i.test(detail)
@@ -439,7 +434,7 @@ export function readTokenHubCacheUsage(state: TokenHubStreamState): TokenHubCach
 }
 export function classifyTokenHubFailure(status: number, detail: string): LlmError {
   let parsed: unknown = undefined
-  try { parsed = JSON.parse(detail) as unknown } catch { /* text below */ }
+  try { parsed = JSON.parse(detail) as unknown } catch {  }
   const record = isRecord(parsed) ? parsed : undefined
   const error = isRecord(record?.error) ? record.error : record
   const message = asString(error?.message) ?? (detail.slice(0, 600) || 'HTTP ' + status)

@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Layout tests for the Kimi capability table.
- *
- * The first revision rendered capability prose inline beside each model name,
- * which stretched the name column and misaligned the descriptions. These pin
- * the structure that replaced it: one column per capability, short tags, and a
- * per-model hover carrying the detail.
+ * Layout tests for the Kimi capability table: one column per capability, short tags, and a
+ * per-model hover carrying the detail. Inline prose would stretch the name column and misalign
+ * the descriptions.
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'

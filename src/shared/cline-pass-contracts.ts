@@ -6,28 +6,20 @@ import type {
   PoolAccountSummaryDto,
 } from './account-pool-contracts.ts'
 
-/**
- * Wire contracts for the Cline Pass line's settings API.
- *
- * The line is API-key based: there is no OAuth flow, no token expiry, and no
- * per-account identity beyond the key and the alias a user gives it. What the
- * card does render beyond the shared account facts is response routing observed
- * from each model. None of it is a credential, and none of it controls routing.
- */
+/** Wire contracts for the Cline Pass line's settings API. The line is API-key based: there is
+ * no OAuth flow, no token expiry, and no per-account identity beyond the key and the alias a
+ * user gives it. What the card does render beyond the shared account facts is response routing
+ * observed from each model. None of it is a credential, and none of it controls routing. */
 
 export const CLINE_PASS_PROVIDER_ID = 'cline-pass'
 export const CLINE_PASS_PROVIDER_NAME = 'Cline Pass'
 export const CLINE_PASS_ROUTE_PREFIX = '/cline-pass/api'
 
-/**
- * The gateway's anonymous contributor-route label.
- *
- * When Cline routes a model id onto the VMC fallback net, the serving channel
- * reports itself as `openai-compatible-private` and the resolved slug moves
- * under `private/…-contributor`. Answers from it may be used for training and
- * carry no zero-data-retention guarantee, so an answer served there is a fact
- * the user must see.
- */
+/** The gateway's anonymous contributor-route label. When Cline routes a model id onto the VMC
+ * fallback net, the serving channel reports itself as `openai-compatible-private` and the
+ * resolved slug moves under `private/…-contributor`. Answers from it may be used for training
+ * and carry no zero-data-retention guarantee, so an answer served there is a fact the user
+ * must see. */
 export const CLINE_PASS_ANONYMOUS_UPSTREAMS: readonly string[] = Object.freeze(['openai-compatible-private'])
 
 /** Whether a channel name or resolved slug names the anonymous contributor route. */
@@ -50,9 +42,7 @@ export interface ClinePassModelDto {
   maxTokens: number
   reasoning: boolean
   input: string[]
-  /** Whether the route advertises this model to the picker. */
   enabled: boolean
-  /** Pipeline observed in the latest response, not a routing preference. */
   pipeline: string
   lastProvider: string
   lastMs: number
@@ -96,7 +86,6 @@ export interface ClinePassAccountSummaryDto extends PoolAccountSummaryDto {
 export interface ClinePassLoginFlowDto {
   id: string
   status: 'idle' | 'pending' | 'complete' | 'failed' | 'cancelled'
-  /** Short code the user enters at `verificationUri`. */
   userCode: string
   verificationUri: string
   /** Unix milliseconds the device code expires. */
@@ -104,7 +93,6 @@ export interface ClinePassLoginFlowDto {
   /** Seconds between polls, as WorkOS asked. */
   intervalSeconds: number
   error: string
-  /** Account label once the flow completes. */
   accountAlias: string
 }
 
@@ -116,17 +104,13 @@ export interface ClinePassPoolStatusDto {
 
 /** Everything the settings card renders for the Cline Pass tab. */
 export interface ClinePassWebStatus {
-  /** Whether the line serves its route and appears in the picker at all. */
   enabled: boolean
   providerId: string
   baseURL: string
-  /** Whether this plugin currently owns the route. */
   serving: boolean
   /** Why another adapter owns the route, or null while this plugin owns it. */
   conflict: string | null
-  /** Whether the `cline_pass_*` management tools are registered (needs restart). */
   exposeTools: boolean
-  /** Whether at least one account can currently serve a request. */
   usable: boolean
   /** Alias of `usable`, named for the shared composer badge's contract. */
   authenticated: boolean
@@ -137,10 +121,9 @@ export interface ClinePassWebStatus {
   catalogCount: number
   usage: ClinePassUsageDto | null
   /**
-   * Whether a quota refresh is running behind this answer.
-   *
-   * `usage` above is the cache, not a live read; a client that sees this should
-   * read the status again shortly rather than treat the numbers as final.
+   * Whether a quota refresh is running behind this answer. `usage` above is the cache, not a
+   * live read; a client that sees this should read the status again shortly rather than treat
+   * the numbers as final.
    */
   quotaRefreshing?: boolean
   historySize: number
@@ -149,7 +132,6 @@ export interface ClinePassWebStatus {
   settings: ClinePassSettingsDto
 }
 
-/** The line-level knobs the advanced block edits. */
 export interface ClinePassSettingsDto {
   baseURL: string
   defaultContextWindow: number
@@ -194,7 +176,6 @@ export interface ClinePassCatalogAddResultDto {
   status: ClinePassWebStatus
 }
 
-/** Outcome of one small, automatically routed model request. */
 export interface ClinePassTestResultDto {
   ok: boolean
   model: string
@@ -242,7 +223,6 @@ export interface ClinePassHistoryRowDto {
   warnings: string[]
 }
 
-/** Outcome of checking one API key with a single small request. */
 export interface ClinePassAuthResult {
   ok: boolean
   authorized: boolean
@@ -281,10 +261,9 @@ export function clinePassWindowDurationMins(type: string): number | undefined {
 }
 
 /**
- * Project one account's Cline Pass usage reading into the shared
- * {@link PoolAccountQuotaDto} shape that AccountPoolSection renders inside the
- * account row. A failed reading returns undefined so the card does not draw
- * fabricated zero bars.
+ * Project one account's Cline Pass usage reading into the shared {@link PoolAccountQuotaDto}
+ * shape that AccountPoolSection renders inside the account row. A failed reading returns
+ * undefined so the card does not draw fabricated zero bars.
  */
 export function clinePassAccountQuota(reading: ClinePassUsageAccountDto | undefined): PoolAccountQuotaDto | undefined {
   if (reading === undefined || !reading.ok) return undefined

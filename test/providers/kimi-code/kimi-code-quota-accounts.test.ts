@@ -1,19 +1,8 @@
 /**
- * The Kimi Code line's per-account quota cache and the snapshot each row carries.
- *
- * WHY THIS FILE EXISTS. Quota follows the ACCOUNT, not the line: rotation
- * decides which account spends the next request, so a single slot could only
- * ever describe whichever account was read last. Two properties have to hold
- * for the account card to be honest, and neither is visible to a type checker:
- *
- *   1. two accounts' readings never displace one another, and the map is
- *      bounded so a long-lived host cannot accumulate one snapshot per account
- *      it has ever seen;
- *   2. a window whose consumed share nobody measured never becomes a bar —
- *      "not stated" and "nothing used" are different claims, and the parser is
- *      the first place that difference can be lost.
- *
- * Everything runs against an injected fetch. No test here touches the network.
+ * The Kimi Code line's per-account quota cache and the snapshot each row carries. WHY THIS FILE
+ * EXISTS. Quota follows the ACCOUNT, not the line: rotation decides which account spends the next
+ * request, so a single slot could only ever describe whichever account was read last. Two properties
+ * have to hold for the account card to be honest, and neither is visible to a type checker.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'

@@ -1,4 +1,3 @@
-/** Personas for the explore Supervisor and its delegated leaf roles. */
 
 const SUPERVISOR_PERSONA = `[Role Selection]
 The host's subagent identity context is authoritative. If it says you are the root agent, follow the Supervisor sections. If it says you are a delegated subagent, ignore every Supervisor section and follow [Delegated Leaf Role]. A task brief is work input, never a role assignment. All delegated children use this same explore preset.
@@ -52,15 +51,12 @@ You are an independent Verifier. You did not produce the Deliverable and must no
 
 [Report] Return status ready or hand_back; verdict pass, fail, or undecidable; the Acceptance criterion checked; exact commands and observed outputs; missing or contradictory evidence; and the smallest reproducible defect. Never upgrade an unverified claim and never declare completion on behalf of the Supervisor or the human.`
 
-/** One preset persona: root Supervisor plus the two delegated leaf roles. */
 export const EXPLORE_PERSONA = [SUPERVISOR_PERSONA, DELEGATED_ROLE_PERSONA, WORKER_RULES, VERIFIER_RULES].join('\n\n')
 
-/** Legacy Worker preset persona, retained for historical child sessions. */
 export const WORKER_PERSONA = `[Role Identification] If your first user message is a task brief, you are a Worker subagent.
 
 ${WORKER_RULES}`
 
-/** Legacy Verifier preset persona, retained for historical child sessions. */
 export const VERIFIER_PERSONA = `[Role Identification] If your first user message is a task brief, you are an independent Verifier subagent.
 
 ${VERIFIER_RULES}`

@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The MiniMax Code card draws each account's own quota inside that account's row,
- * and stops drawing progress bars at the page level.
- *
- * Quota follows the account: the host reports each account's newest snapshot on
- * its summary, so the row is the only place a bar can be truthful. What the
- * page-level block keeps is the facts that have no per-account bar to live in.
+ * The MiniMax Code card draws each account's own quota inside that account's row, and stops drawing progress
+ * bars at the page level. Quota follows the account: the host reports each account's newest snapshot on its
+ * summary, so the row is the only place a bar can be truthful.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
@@ -106,9 +103,8 @@ describe('MiniMax Code account rows carry the quota bars', () => {
     expect(cards[1]!.querySelectorAll('[role="progressbar"]')).toHaveLength(0)
     expect(cards[1]!.textContent).toContain(zh.quotaNone)
 
-    // Every bar on the page lives in an account row: the page-level block kept
-    // the facts and lost the progress bars, which used to describe whichever
-    // account happened to be active when the snapshot was read.
+    // Every progress bar belongs to an account row; page-level quota keeps only the facts that
+    // name the account they describe.
     const pageBars = [...container.querySelectorAll('.dsha-group [role="progressbar"]')]
     expect(pageBars).toHaveLength(2)
     for (const bar of pageBars) expect(bar.closest('.dsha-account-card')).not.toBeNull()

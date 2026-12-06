@@ -1,4 +1,3 @@
-/** Execution guard that keeps an explore child inside its delegated leaf role. @module */
 
 const ROOT_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'supervisor',
@@ -22,7 +21,6 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-/** Whether the host created this Agent as a delegated child. */
 export function isDelegatedExploreAgent(agent: unknown): boolean {
   const session = recordOf(recordOf(agent)?.session)
   return recordOf(session?.header)?.origin === 'subagent'
@@ -30,11 +28,8 @@ export function isDelegatedExploreAgent(agent: unknown): boolean {
 
 /**
  * Deny root-only tools for an explore child while leaving root sessions untouched.
- *
- * The guard runs at the tool execution layer, so it also covers program-only
- * sub-calls. `send_message` remains available for the child's report.
- * @param execution - the host tool execution context.
- * @returns a denial message for a delegated child, otherwise undefined.
+ * Runs at the tool execution layer, so program-only sub-calls are covered too;
+ * `send_message` remains available for the child's report.
  */
 export function delegatedRoleGuard(execution: ToolExecutionLike): string | undefined {
   if (!isDelegatedExploreAgent(execution.agent)) return undefined

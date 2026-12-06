@@ -1,10 +1,4 @@
-/**
- * Copy of the shared model checklist's split vendor view.
- *
- * The checklist owns this namespace so every provider line gets the same
- * vendor-view wording without carrying its own copy of these keys; a line may
- * still override any label through the checklist's `labels` prop.
- */
+/** Vendor-view copy owned by the checklist so provider lines need no copies. */
 export const NS_MODEL_CHECKLIST = 'dsh-model-checklist'
 
 const zh = {

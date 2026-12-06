@@ -1,6 +1,5 @@
 /**
  * Kimi Code 会话的「重复刹车」（Repeat Breaker）。
- * @module dsh-chatgpt-subscription/host/kimi-code/repeat-breaker
  */
 
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
@@ -50,9 +49,6 @@ export const REMINDER_TEXT_1 = '<system-reminder>\n'
 
 /**
  * 造第二段提醒文案（连击 5-7 次时用）。
- *
- * @param repeatCount - 当前连击次数，原样写进文案。
- * @returns 提醒正文。
  */
 export function makeReminderText2(repeatCount: number): string {
   return '<system-reminder>\n'
@@ -90,9 +86,6 @@ export const REPEAT_BREAKER_EXEMPT_TOOLS: readonly string[] = TOOL_RUNAWAY_EXEMP
 
 /**
  * 判断一个工具是不是不计入连击的协调类工具。
- *
- * @param toolName - 工具名。
- * @returns 豁免时为 true。
  */
 export function isRepeatBreakerExemptTool(toolName: string): boolean {
   return isToolRunawayExemptTool(toolName)
@@ -105,13 +98,7 @@ export type KimiRepeatBreakerEnv = { readonly [key: string]: string | undefined 
 const DISABLED_ENV_VALUES: ReadonlySet<string> = new Set(['0', 'false', 'no', 'off'])
 
 /**
- * 读重复刹车当前是否启用。
- *
- * **默认开启**：刹车是保护，不是功能开关。只有环境变量明确写成
- * 0 / false / no / off（大小写不敏感）才关掉它。
- *
- * @param env - 环境变量视图；默认读 process.env。
- * @returns 启用时为 true。
+ * 读重复刹车当前是否启用。 **默认开启**：刹车是保护，不是功能开关。只有环境变量明确写成 0 / false / no / off（大小写不敏感）才关掉它。
  */
 export function isKimiRepeatBreakerEnabled(env: KimiRepeatBreakerEnv = process.env): boolean {
   const raw = env[REPEAT_BREAKER_ENV]
@@ -121,9 +108,6 @@ export function isKimiRepeatBreakerEnabled(env: KimiRepeatBreakerEnv = process.e
 
 /**
  * 判断一个值是不是对象（数组也算）。
- *
- * @param value - 任意值。
- * @returns 是对象时为 true。
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -131,9 +115,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * 读一个未知字段为非空字符串。
- *
- * @param value - 候选值。
- * @returns 字符串，或任何其它类型的 undefined。
  */
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
@@ -162,18 +143,9 @@ interface AgentLike {
 }
 
 /**
- * 读一次工具调用所属的线路。
- *
- * provider 的四个来源按可靠性排序：**请求头快照**（唯一反映「已经真的路由到
- * 哪个 provider」的那一份）→ **模型选择面**（首步还没有请求头时唯一还能说出
- * 这一场走哪条线路的地方）→ **agent 选项**（还没发出请求时唯一的意图）→
- * **agent 自身的 provider 字段**（最后的兜底）。
- *
- * 每一处读取都独立 try/catch：任何一处抛错都只是「这一处读不到」，不改变
- * 其余来源的行为，也不让整次读取失败。
- *
- * @param agent - 事件里的调用方 agent。
- * @returns 线路信息；读不到的字段省略。
+ * 读一次工具调用所属的线路。 provider 的四个来源按可靠性排序：**请求头快照**（唯一反映「已经真的路由到 哪个 provider」的那一份）→
+ * **模型选择面**（首步还没有请求头时唯一还能说出 这一场走哪条线路的地方）→ **agent 选项**（还没发出请求时唯一的意图）→ **agent 自身的 provider
+ * 字段**（最后的兜底）。 每一处读取都独立 try/catch：任何一处抛错都只是「这一处读不到」，不改变 其余来源的行为，也不让整次读取失败。
  */
 export function kimiSessionRouteOf(agent: unknown): KimiSessionRoute {
   const record = isRecord(agent) ? (agent as unknown as AgentLike) : undefined
@@ -206,22 +178,13 @@ export function kimiSessionRouteOf(agent: unknown): KimiSessionRoute {
 
 /**
  * 判断一次工具调用是不是 Kimi Code 这条线路上的。
- *
- * @param agent - 事件里的调用方 agent。
- * @returns 是 Kimi Code 时为 true。
  */
 export function isKimiSession(agent: unknown): boolean {
   return kimiSessionRouteOf(agent).provider === KIMI_CODE_PROVIDER
 }
 
 /**
- * 递归把一个值重排成「键名有序」的形状。
- *
- * 数组**保持原序**：数组元素的顺序本身就是语义（[1, 2] 与 [2, 1] 不是同一件事），
- * 只有对象的键名顺序没有语义。
- *
- * @param value - 当前值。
- * @returns 重排后的值。
+ * 递归把一个值重排成「键名有序」的形状。 数组**保持原序**：数组元素的顺序本身就是语义（[1, 2] 与 [2, 1] 不是同一件事）， 只有对象的键名顺序没有语义。
  */
 /** 造一次工具调用的规范键；实现由所有线路共享。 */
 export function canonicalKimiToolCallKey(toolName: string, args: unknown): string {
@@ -242,21 +205,10 @@ export interface KimiRepeatBreakerState {
 export interface KimiRepeatBreaker {
   /**
    * 执行前判定：这一次调用要不要被拦下。
-   *
-   * @param sessionId - 会话标识。
-   * @param toolName - 工具名。
-   * @param args - 工具参数。
-   * @returns 拒绝理由（只有强停那一种）；不拦时是 undefined。
    */
   checkBeforeExecute(sessionId: string, toolName: string, args: unknown): string | undefined
   /**
    * 执行后记账：算出这一连击要不要给模型追加提醒。
-   *
-   * @param sessionId - 会话标识。
-   * @param toolName - 工具名。
-   * @param args - 工具参数。
-   * @param observation - 可选的本次执行可观察事实（用于同族错误与不变轮询判定）。
-   * @returns 提醒正文；不提醒时是 undefined。
    */
   recordAfterExecute(
     sessionId: string,
@@ -266,19 +218,12 @@ export interface KimiRepeatBreaker {
   ): string | undefined
   /**
    * 重置一个会话的连击计数（新一轮用户输入时调用）。
-   *
-   * @param sessionId - 会话标识。
    */
   resetSession(sessionId: string): void
 }
 
 /**
- * 造一台重复刹车。
- *
- * 状态**按会话**分开：连击是「这场对话里的同一件事重复了多少次」，两个会话
- * 互不相干。
- *
- * @returns 一台重复刹车。
+ * 造一台重复刹车。 状态**按会话**分开：连击是「这场对话里的同一件事重复了多少次」，两个会话 互不相干。
  */
 function repeatReminder(count: number): string | undefined {
   if (count >= REPEAT_REMINDER_3_START) return REMINDER_TEXT_3
@@ -334,9 +279,6 @@ export interface KimiRepeatBreakerOptions {
 
 /**
  * 读宿主上下文上的工具注册面。
- *
- * @param ctx - 宿主上下文。
- * @returns 工具注册面；没有时为 undefined。
  */
 function toolsServiceOf(ctx: KimiRepeatBreakerContext): ToolsLike | undefined {
   const read = ctx.get
@@ -363,9 +305,6 @@ const MODULE_ID = 'kimi-repeat-breaker'
 
 /**
  * 单实例守卫：本模块已挂载时放弃本次安装。
- *
- * @param ctx - 宿主上下文。
- * @returns 释放函数（交出挂载权）；已经挂载过时返回 undefined。
  */
 function claimMount(ctx: KimiRepeatBreakerContext): (() => void) | undefined {
   const registry = globalThis as { [MOUNTED]?: unknown }
@@ -384,10 +323,6 @@ function claimMount(ctx: KimiRepeatBreakerContext): (() => void) | undefined {
 
 /**
  * 把一条 post-execute 决策接上附加上下文，保住它原有的形状。
- *
- * @param decision - next() 交回来的决策。
- * @param contexts - 要追加的上下文。
- * @returns 追加后的决策。
  */
 function withAdditionalContexts(decision: PostToolDecision, contexts: UserMessage[]): PostToolDecision {
   const additionalContexts = [...decision.additionalContexts ?? [], ...contexts]
@@ -405,9 +340,6 @@ function withAdditionalContexts(decision: PostToolDecision, contexts: UserMessag
 
 /**
  * 造一条重复刹车的提醒上下文。
- *
- * @param text - 提醒正文。
- * @returns 可直接放进 additionalContexts 的用户角色消息。
  */
 function createRepeatBreakerReminder(text: string): UserMessage {
   return createUserMessage({
@@ -421,13 +353,7 @@ function createRepeatBreakerReminder(text: string): UserMessage {
 }
 
 /**
- * 判断一条消息是不是**真的**用户发言。
- *
- * 本模块自己追加的提醒也是 user 角色的消息（宿主要求附加上下文走 user 角色），
- * 所以判定不能只看角色：得看来源是不是 user。
- *
- * @param message - 候选消息。
- * @returns 是真人用户发言时为 true。
+ * 判断一条消息是不是**真的**用户发言。 本模块自己追加的提醒也是 user 角色的消息（宿主要求附加上下文走 user 角色）， 所以判定不能只看角色：得看来源是不是 user。
  */
 function isRealUserTurn(message: unknown): boolean {
   if (!isRecord(message)) return false
@@ -439,15 +365,8 @@ function isRealUserTurn(message: unknown): boolean {
 }
 
 /**
- * 装上 Kimi Code 的重复刹车。
- *
- * 四条接缝：ctx.tools.guard()（强停时拦下调用）、tools/post-execute（三段提醒）、
- * agent/pre-step（新一轮用户输入重置连击）、agent/disposed（会话拆除时清状态）。
- * 工具声明面一个字节都不改。
- *
- * @param ctx - 宿主插件上下文。
- * @param options - 安装选项。
- * @returns 卸载函数。
+ * 装上 Kimi Code 的重复刹车。 四条接缝：ctx.tools.guard()（强停时拦下调用）、tools/post-execute（三段提醒）、
+ * agent/pre-step（新一轮用户输入重置连击）、agent/disposed（会话拆除时清状态）。 工具声明面一个字节都不改。
  */
 export function installKimiRepeatBreaker(
   ctx: KimiRepeatBreakerContext,

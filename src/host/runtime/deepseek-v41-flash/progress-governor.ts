@@ -1,11 +1,6 @@
 /**
- * DeepSeek V4.1 Flash 进展治理：识别“没有新证据、修改或任务完成”的长程空转并分级纠偏。
- *
- * 与推理坍塌守卫互补：后者识别重复或回环的推理文本，这里不看文本是否重复，只看行动是否推进。
- * 不设全局思考上限：只有在已经提醒过且此后仍无进展时，单次超长推理才会被截断并续接。
- * 最后一级要求模型就具体阻塞点向用户提问，而不是继续空转或把未完成的工作当作完成交付。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/deepseek-v41-flash/progress-governor
+ * V4.1 Flash 进展治理：识别没有新证据、修改或任务完成的长程空转并分级纠偏。它只看
+ * 行动是否推进，与看文本重复的推理坍塌守卫互补；最后一级要求就具体阻塞点提问。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
@@ -17,7 +12,6 @@ import {
 import { isDeepSeekV41Flash, readScopeRoute } from './match.ts'
 import { isRealUserMessage } from './state-anchor.ts'
 
-/** 进展检查通知的固定开头。 */
 export const DEEPSEEK_V41_FLASH_PROGRESS_PREFIX = '[V4.1-Flash Progress Check'
 
 /** 一、二、三级干预对应的无进展步数门槛。 */
@@ -26,16 +20,11 @@ export const PROGRESS_STEP_THRESHOLDS: readonly [number, number, number] = Objec
 /** 一、二、三级干预对应的无进展累计推理字符门槛。 */
 export const PROGRESS_REASONING_CHAR_THRESHOLDS: readonly [number, number, number] = Object.freeze([24_000, 48_000, 80_000] as const)
 
-/** 已停滞时，单次推理超过该字符数即截断续接。 */
 export const PROGRESS_STREAM_CUT_CHARS = 32_000
 
-/** 一次用户请求内最多截断的次数。 */
 const DEFAULT_MAX_STREAM_CUTS = 2
-/** 一次用户请求内最多发出的进展通知数。 */
 const DEFAULT_MAX_NOTICES = 6
-/** 记住的证据指纹上限。 */
 const MAX_EVIDENCE = 256
-/** 参数与结果参与指纹计算的最大字符数。 */
 const MAX_FINGERPRINT_CHARS = 32_768
 
 /** 成功即视为实质修改的工具。 */
@@ -48,17 +37,11 @@ const IGNORED_TOOLS: ReadonlySet<string> = new Set(['progress_update', 'dispatch
 type Level = 0 | 1 | 2 | 3
 
 export interface ProgressGovernorOptions {
-  /** 活引用开关；返回 false 时完全旁路。 */
   readonly enabled?: () => boolean
-  /** 三级无进展步数门槛（严格递增）。 */
   readonly stepThresholds?: readonly [number, number, number]
-  /** 三级无进展累计推理字符门槛（严格递增）。 */
   readonly reasoningCharThresholds?: readonly [number, number, number]
-  /** 已停滞时单次推理的截断门槛。 */
   readonly streamCutChars?: number
-  /** 一次用户请求内最多截断次数。 */
   readonly maxStreamCutsPerRequest?: number
-  /** 一次用户请求内最多通知次数。 */
   readonly maxNoticesPerRequest?: number
 }
 
@@ -123,7 +106,6 @@ function markProgress(state: GovernorState): void {
   state.deliveredLevel = 0
 }
 
-/** 截断过长文本，保留首尾，让指纹对超大输出仍然稳定。 */
 function boundText(text: string): string {
   if (text.length <= MAX_FINGERPRINT_CHARS) return text
   const half = MAX_FINGERPRINT_CHARS / 2
@@ -156,7 +138,6 @@ function resultText(result: unknown): string {
   return parts.join('\n')
 }
 
-/** FNV-1a 32 位摘要：只用于判断“是否见过”，不承担安全用途。 */
 function digest(text: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < text.length; i += 1) {
@@ -179,7 +160,6 @@ function todoProgress(state: GovernorState, args: unknown): boolean {
   return progressed
 }
 
-/** 一次成功工具调用是否推进了任务。 */
 function classifyProgress(state: GovernorState, name: string, args: unknown, result: unknown): boolean {
   if (USER_INPUT_TOOLS.has(name)) return true
   if (name === 'todo_write') return todoProgress(state, args)
@@ -198,7 +178,6 @@ function classifyProgress(state: GovernorState, name: string, args: unknown, res
   return true
 }
 
-/** 渲染进展检查通知。 */
 export function renderProgressNotice(input: {
   readonly level: 1 | 2 | 3
   readonly steps: number
@@ -238,7 +217,7 @@ function subscribe(host: HostLike, event: string, listener: (...args: never[]) =
       if (typeof handle === 'function') return handle as () => void
       if (isRecord(handle) && typeof handle['dispose'] === 'function') return () => { (handle as { dispose(): void }).dispose() }
       return () => {
-        try { host.off?.(event, listener) } catch { /* 已移除 */ }
+        try { host.off?.(event, listener) } catch {  }
       }
     } catch {
       continue
@@ -247,13 +226,7 @@ function subscribe(host: HostLike, event: string, listener: (...args: never[]) =
   return undefined
 }
 
-/**
- * 安装 DeepSeek V4.1 Flash 进展治理器。
- *
- * @param ctx - 宿主上下文（结构探测，兼容各代宿主）。
- * @param options - 阈值与开关覆盖；非法阈值立即抛错。
- * @returns 幂等释放函数。
- */
+/** 安装 V4.1 Flash 进展治理器；非法阈值立即抛错。 */
 export function installDeepSeekV41FlashProgressGovernor(
   ctx: unknown,
   options: ProgressGovernorOptions = {},
@@ -298,7 +271,7 @@ export function installDeepSeekV41FlashProgressGovernor(
   }
 
   const warn = (message: string): void => {
-    try { host.logger?.warn(`[dsh-chatgpt-subscription] ${message}`) } catch { /* 日志失败不影响主流程 */ }
+    try { host.logger?.warn(`[dsh-chatgpt-subscription] ${message}`) } catch {  }
   }
 
   const onPreStep = async (
@@ -353,7 +326,6 @@ export function installDeepSeekV41FlashProgressGovernor(
     return decision
   }
 
-  /** 已停滞时截断超长推理，并以升一级的通知续接（保留待处理输入）。 */
   const cut = (state: GovernorState, agent: GuardAgentLike, sessionId: string): void => {
     state.cutsThisRequest += 1
     const level = Math.min(3, Math.max(state.level, state.deliveredLevel) + 1) as 1 | 2 | 3
@@ -422,7 +394,7 @@ export function installDeepSeekV41FlashProgressGovernor(
     if (disposed) return
     disposed = true
     for (const release of releases) {
-      try { release?.() } catch { /* 忽略单点卸载异常 */ }
+      try { release?.() } catch {  }
     }
     states.clear()
   }

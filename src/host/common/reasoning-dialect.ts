@@ -1,4 +1,3 @@
-/** Learn the reasoning field a concrete OpenAI-compatible endpoint speaks. */
 
 export const KNOWN_REASONING_KEYS = ['reasoning_content', 'reasoning_details', 'reasoning'] as const
 
@@ -10,7 +9,7 @@ export class ReasoningKeyDialect {
     private readonly keys: readonly string[] = KNOWN_REASONING_KEYS,
   ) {}
 
-  /** Record an observed field and return its text. Empty strings still teach the key. */
+  /** Record an observed field; an empty string still teaches the key. */
   observe(source: unknown): string | undefined {
     if (typeof source !== 'object' || source === null) return undefined
     const record = source as Record<string, unknown>
@@ -24,7 +23,6 @@ export class ReasoningKeyDialect {
     return undefined
   }
 
-  /** Record a previously parsed fragment without re-reading the wire object. */
   observeKey(key: string): void {
     if (this.keys.includes(key)) this.learn(key)
   }
@@ -42,7 +40,7 @@ export class ReasoningKeyDialect {
   }
 }
 
-/** Provider+endpoint isolation; one gateway's dialect never contaminates another. */
+/** Provider+endpoint isolation: one gateway's dialect never contaminates another. */
 export class ReasoningDialectRegistry {
   private readonly dialects = new Map<string, ReasoningKeyDialect>()
 

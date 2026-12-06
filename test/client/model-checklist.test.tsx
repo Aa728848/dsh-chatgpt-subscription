@@ -58,18 +58,17 @@ describe('ModelChecklist', () => {
     expect(rows()[0]!.querySelector('.dsh-mcl-name')?.textContent).toBe('5.6 Sol')
     expect(rows()[0]!.querySelector('.dsh-mcl-hint')?.textContent).toBe('272K tokens')
     expect(rows()[0]!.querySelector('.dsh-mcl-meta')?.textContent).toBe('0.4×')
-    // A row without a hint renders no hint line at all.
+    // A row without a hint renders no hint line.
     expect(rows()[1]!.querySelector('.dsh-mcl-hint')).toBeNull()
     expect(rows()[1]!.querySelector('.dsh-mcl-meta')).toBeNull()
-    // The header counts the enabled share.
     expect(container.querySelector('.dsh-mcl-count')?.textContent).toBe('已启用 2/4')
   })
 
   it('draws a vendor mark for ids a rule claims and none for the rest', async () => {
     await render()
-    expect(rows()[0]!.querySelector('svg')).not.toBeNull() // gpt → openai
-    expect(rows()[1]!.querySelector('svg')).not.toBeNull() // claude
-    expect(rows()[2]!.querySelector('svg')).not.toBeNull() // kimi
+    expect(rows()[0]!.querySelector('svg')).not.toBeNull()
+    expect(rows()[1]!.querySelector('svg')).not.toBeNull()
+    expect(rows()[2]!.querySelector('svg')).not.toBeNull()
     // An unknown vendor gets no mark rather than a wrong one.
     expect(rows()[3]!.querySelector('svg')).toBeNull()
   })
@@ -85,7 +84,6 @@ describe('ModelChecklist', () => {
   it('commits the bulk actions and disables the one that would be a no-op', async () => {
     const { onToggleAll } = await render()
     const [selectAll, clearAll] = [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-action')]
-    // Two of four are on: both directions are meaningful.
     expect(selectAll!.disabled).toBe(false)
     expect(clearAll!.disabled).toBe(false)
     await act(async () => selectAll!.click())
@@ -100,9 +98,7 @@ describe('ModelChecklist', () => {
     expect(selectAll!.disabled).toBe(true)
     expect(clearAll!.disabled).toBe(false)
 
-    // "All off" is a legal terminal state (an explicit empty selection), not a
-    // no-op: clear-all stays clickable so the commit that produced it is
-    // repeatable, and select-all is the way back.
+    // "All off" is a legal terminal state (an explicit empty selection), not a no-op: clear-all stays clickable and select-all is the way back.
     await render({ items: ITEMS.map((item) => ({ ...item, enabled: false })) })
     ;[selectAll, clearAll] = [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-action')]
     expect(selectAll!.disabled).toBe(false)
@@ -120,9 +116,7 @@ describe('ModelChecklist', () => {
   it('names the list with the label its section supplies', async () => {
     await render()
     expect(container.querySelector('.dsh-mcl-list')?.getAttribute('aria-label')).toBe('模型')
-    // A section that supplies none leaves the group unnamed. That is the state a
-    // provider line must not be in: it had a list with an accessible name before
-    // this component existed.
+    // An unnamed group must not happen: every provider line needs a named list.
     await render({ labels: { selectAll: '全选', clearAll: '全不选' } })
     expect(container.querySelector('.dsh-mcl-list')?.getAttribute('aria-label')).toBeNull()
   })
@@ -141,21 +135,17 @@ describe('ModelChecklist', () => {
       labels: { ...LABELS, allGroups: '全部', enabledGroup: '已启用', searchPlaceholder: '搜索模型…', noMatches: '无匹配' },
     })
 
-    // Defaults to first vendor (Anthropic) with only its 2 models shown on the right.
     expect(container.querySelector('.dsh-mcl-split')).not.toBeNull()
     expect(rows().map((r) => r.title)).toEqual(['claude-sonnet-5', 'claude-opus-5'])
 
-    // Clicking a vendor on the left switches the right pane.
     const openaiTab = container.querySelector<HTMLButtonElement>('.dsh-mcl-vendor[data-vendor="openai"]')!
     await act(async () => openaiTab.click())
     expect(rows().map((r) => r.title)).toEqual(['gpt-6-astra'])
 
-    // Group select-all targets only the active vendor's ids.
     const groupSelectAll = container.querySelector<HTMLButtonElement>('.dsh-mcl-pane-head .dsh-mcl-action')!
     await act(async () => groupSelectAll.click())
     expect(onToggleGroup).toHaveBeenCalledWith(['gpt-6-astra'], true)
 
-    // Cross-vendor search matches across all vendors regardless of active tab.
     const search = container.querySelector<HTMLInputElement>('.dsh-mcl-search')!
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -164,13 +154,11 @@ describe('ModelChecklist', () => {
     })
     expect(rows().map((r) => r.title)).toEqual(['deepseek/deepseek-v4-pro'])
 
-    // Pressing Escape clears search and returns to the active vendor.
     await act(async () => {
       search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     })
     expect(rows().map((r) => r.title)).toEqual(['gpt-6-astra'])
 
-    // Clicking "Enabled" tab shows only enabled models across vendors.
     const enabledTab = [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-vendor')]
       .find((btn) => btn.querySelector('.dsh-mcl-vendor-name')?.textContent === '已启用')!
     await act(async () => enabledTab.click())
@@ -192,7 +180,7 @@ describe('ModelChecklist', () => {
     expect(container.querySelector('.dsh-mcl-split')).not.toBeNull()
     const vendorKeys = [...container.querySelectorAll<HTMLButtonElement>('.dsh-mcl-vendor[data-vendor]')].map((b) => b.dataset.vendor)
     expect(vendorKeys).toEqual(['qwen', 'deepseek', 'other'])
-    // The first vendor is active and its batch toggle covers only its own ids.
+    // The first vendor is active and its batch toggle covers only its ids.
     expect(rows().map((r) => r.title)).toEqual(['Qwen3.8-Max', 'qwen3.7-plus'])
     await act(async () => container.querySelector<HTMLButtonElement>('.dsh-mcl-pane-head .dsh-mcl-action')!.click())
     expect(onToggleGroup).toHaveBeenCalledWith(['Qwen3.8-Max', 'qwen3.7-plus'], true)
@@ -254,7 +242,7 @@ describe('modelVendorGroup', () => {
   it('prefers the model family over an unknown namespace, and skips line-own prefixes', () => {
     expect(modelVendorGroup('huihui_ai/deepseek-r1-abliterated', '其他').key).toBe('deepseek')
     expect(modelVendorGroup('cline-pass/qwen3.8-max', '其他', { ignorePrefixes: ['cline-pass'] }).key).toBe('qwen')
-    // Without the skip the line prefix would read as a vendor of its own.
+    // Without the skip the line prefix would be read as a vendor.
     expect(modelVendorGroup('cline-pass/mystery', '其他').key).toBe('cline-pass')
   })
 })

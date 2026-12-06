@@ -131,8 +131,8 @@ describe('MiniMax Code line', () => {
       const credentials = await store.read()
       expect(credentials?.accessToken).toBe('access-global')
       expect(credentials?.region).toBe('global')
-      // The path the card reports must name the file actually in force, which is
-      // the global one — not the constructor's default region.
+      // The path the card reports must name the file actually in force, which is the global one — not the constructor's
+      // default region.
       const provenance = await store.readWithProvenance()
       expect(provenance.source).toBe('minimax-native')
       expect(provenance.path).toBe(authJsonPath('global'))
@@ -176,8 +176,8 @@ describe('MiniMax Code line', () => {
       expect(status.serving).toBe(false)
       expect(status.conflict).toBe('another adapter owns it')
       expect(status.ownedByPlugin).toBe(false)
-      // `models` is the card's render model (id + enabled + effective window),
-      // not a bare id list: this is the settings surface every sibling line has.
+      // `models` is the card's render model (id + enabled + effective window), not a bare id list: this is the settings
+      // surface every sibling line has.
       expect(status.models.map((model) => model.id)).toEqual(minimaxCodeModelIds())
       expect(status.models.every((model) => model.enabled)).toBe(true)
       expect(status.enabled).toBe(true)
@@ -233,11 +233,10 @@ describe('MiniMax Code line', () => {
   })
 
   describe('the request asks for the stream the adapter parses', () => {
-    // The stream flag itself, and the parser's verdicts on a real stream versus a
-    // non-SSE body, are covered by test/minimax-code-mapper.test.ts. What is
-    // asserted here is the shape that file does not build: the flag has to survive
-    // the branches that add system text, tools and thinking, because losing it on
-    // exactly those requests is what would break tool-calling turns silently.
+    // The stream flag itself, and the parser's verdicts on a real stream versus a non-SSE body, are covered by
+    // test/minimax-code-mapper.test.ts. What is asserted here is the shape that file does not build: the flag has to
+    // survive the branches that add system text, tools and thinking, because losing it on exactly those requests is
+    // what would break tool-calling turns silently.
     it('keeps stream: true on a body carrying system text, tools and thinking', () => {
       const body = buildMinimaxRequest({
         model: 'MiniMax-M3',
@@ -250,8 +249,8 @@ describe('MiniMax Code line', () => {
       } as never)
       expect(body.stream).toBe(true)
       expect(body.tools).toBeDefined()
-      // Prefix caching is automatic for M3/M3.1/M4. No explicit breakpoint is
-      // needed on the system text; the tool-call preamble rule remains appended.
+      // Prefix caching is automatic for M3/M3.1/M4. No explicit breakpoint is needed on the system text; the tool-call
+      // preamble rule remains appended.
       expect(body.system).toBe('be brief\n\n' + TOOL_CALL_PREAMBLE_REMINDER)
     })
   })
@@ -271,9 +270,8 @@ describe('MiniMax Code line', () => {
 
   describe('catalog claims match what the route can send', () => {
     it('advertises video only on the models that take it', () => {
-      // The catalog is a claim DSH's capability pipeline acts on, so it may
-      // list video only now that a real byte reader exists and the endpoint's
-      // block shape has been measured rather than assumed.
+      // The catalog is a claim DSH's capability pipeline acts on, so it may list video only now that a real byte reader
+      // exists and the endpoint's block shape has been measured rather than assumed.
       for (const model of MINIMAX_CODE_MODELS) {
         const expected = model.id === 'MiniMax-M3' || model.id === 'MiniMax-M3.1-Flash' || model.id === 'MiniMax-M4'
         expect(model.inputModalities.includes('video')).toBe(expected)
@@ -298,9 +296,8 @@ describe('MiniMax Code line', () => {
           videoAccepted: true,
         },
       )
-      // The shape and the framing were both measured: this endpoint decodes
-      // { type: 'video', source: { type: 'base64', ... } } with BARE base64, and
-      // a data-URL string fails at the ':' because it is read as base64.
+      // The shape and the framing were both measured: this endpoint decodes { type: 'video', source: { type: 'base64',
+      // ... } } with BARE base64, and a data-URL string fails at the ':' because it is read as base64.
       const block = (body['messages'] as Array<{ content: unknown[] }>)[0]!.content
         .find((b) => (b as { type?: string }).type === 'video') as Record<string, unknown>
       expect(block['source']).toEqual({ type: 'base64', media_type: 'video/mp4', data: 'AAAA' })
@@ -326,8 +323,7 @@ describe('MiniMax Code line', () => {
         undefined,
         { videoAccepted: true },
       )
-      // No reader resolved it, so the model must be told rather than left to
-      // answer about an empty message.
+      // No reader resolved it, so the model must be told rather than left to answer about an empty message.
       const serialized = JSON.stringify(body)
       expect(serialized).not.toMatch(/"type": ?"video"/)
       expect(serialized).toContain('video omitted')
@@ -374,9 +370,7 @@ describe('MiniMax Code line', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// In-band stream errors
-// ---------------------------------------------------------------------------
+
 
 describe('minimax-code in-band stream errors', () => {
   const MESSAGE_START = { type: 'message_start', message: { usage: { input_tokens: 1 } } }
@@ -417,7 +411,7 @@ describe('minimax-code in-band stream errors', () => {
       for await (const _chunk of adapter.stream({
         provider: 'minimax-code', model: 'MiniMax-M3',
         messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
-      } as never)) { /* drain */ }
+      } as never)) { }
     } catch (error) {
       return error
     }
@@ -425,9 +419,8 @@ describe('minimax-code in-band stream errors', () => {
   }
 
   it('reclassifies a transient in-band failure while nothing has reached the caller', async () => {
-    // The shape that ended a real turn: HTTP 200, message_start, then an
-    // overloaded_error event. The same overload sent as a 529 is SERVER, so the
-    // in-band copy must not be the one that ends the turn on the first try.
+    // The shape that ended a real turn: HTTP 200, message_start, then an overloaded_error event. The same overload sent
+    // as a 529 is SERVER, so the in-band copy must not be the one that ends the turn on the first try.
     const policy = new MinimaxCodeAdapter(new MinimaxCodeCredentialStore()).providerRetryPolicy()
     const retryable = policy.mode === 'normal' ? policy.retryableCodes : []
     for (const [type, message, code] of [
@@ -440,12 +433,11 @@ describe('minimax-code in-band stream errors', () => {
         [MESSAGE_START, { type: 'error', error: { type, message } }], calls,
       ))
       expect(failure).toMatchObject({ code })
-      // The provider's own diagnostic stays in the message, so the notice still
-      // says what happened rather than becoming a bare code.
+      // The provider's own diagnostic stays in the message, so the notice still says what happened rather than becoming a
+      // bare code.
       expect((failure as Error).message).toContain(message)
       expect(retryable).toContain(code)
-      // Classified, not re-requested inside the stream: the harness retry policy
-      // owns the repeat.
+      // Classified, not re-requested inside the stream: the harness retry policy owns the repeat.
       expect(calls).toHaveLength(1)
     }
   })
@@ -474,10 +466,9 @@ describe('minimax-code in-band stream errors', () => {
   })
 
   it('never rewrites a context-overflow verdict the mapper already typed', async () => {
-    // A transient wire type and an overflow message can arrive together. The
-    // mapper's code is what the harness acts on - CONTEXT_OVERFLOW is the signal
-    // compaction runs on - so rewriting it into a retryable SERVER would throw
-    // that recovery away while the request keeps failing identically.
+    // A transient wire type and an overflow message can arrive together. The mapper's code is what the harness acts on
+    // - CONTEXT_OVERFLOW is the signal compaction runs on - so rewriting it into a retryable SERVER would throw that
+    // recovery away while the request keeps failing identically.
     const calls: string[] = []
     const failure = await failureOf(await adapterFor([
       MESSAGE_START,

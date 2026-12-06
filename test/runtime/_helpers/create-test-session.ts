@@ -5,12 +5,9 @@ import type { Session } from '@deepseek-ai/dsh-session'
 const req = createRequire(import.meta.url)
 
 /**
- * 跨代构造测试用内存 `Session`：
- * - DSH >= 0.2.3-alpha.4：`Session.fromData(new ArraySessionData({ header, inheritedEventCount: 0, events: [] }), { mode: 'create' })`
- * - DSH <= 0.2.3-alpha.3：`Session.create(id, undefined, header)`（在 `< 0.2.3` 缺少 `buildSessionHeader` 时从默认 `header` 扩展 `meta`）
- *
- * 使用 `createRequire` 动态读取新包，避免旧代洁净室类型检查因缺少
- * `@deepseek-ai/dsh-session-store` / `@deepseek-ai/dsh-session-data` 而失败。
+ * Test memory `Session` across DSH generations: `Session.fromData` on
+ * >= 0.2.3-alpha.4, `Session.create` on <= 0.2.3-alpha.3, and the
+ * `buildSessionHeader` fallback below 0.2.3.
  */
 export function createTestSession(id: string, meta?: Record<string, unknown>): Session {
   const buildHeader = (dshSession as unknown as {

@@ -229,7 +229,7 @@ describe('WorkBuddy composer badge', () => {
 
   it('reports the pause even when no quota snapshot was ever read', () => {
     // The pause is a fact about the POOL, not about the last quota reading. A
-    // pool that stopped before any snapshot existed answers `quota: null` (or
+    // pool paused before any snapshot existed answers `quota: null` (or
     // omits it), and an "unavailable" badge there would read as "we have not
     // looked yet" — the opposite of "nothing will be served".
     const withNullQuota = { ...statusWith(null), pool: { paused: true, pauseReason: 'manual pause' } }
@@ -286,7 +286,7 @@ describe('WorkBuddy credit multiplier hint', () => {
   })
 
   it('states nothing when the known region published no rate', () => {
-    // Measured 2026-10-09: the two backends do not always agree, and a model
+
     // asked of the wrong region is rejected upstream. Falling back to the
     // sibling region would print a price this account never pays.
     expect(creditMultiplierHint({ intl: '0.00' }, 'cn', labels(zh))).toBeNull()
@@ -314,7 +314,7 @@ describe('WorkBuddy credit multiplier hint', () => {
 
   it('names both regions, cn first, when they disagree', () => {
     // The join is the dictionary's too, so it spaces both sides: the Chinese
-    // form gained a space it used to absorb inside its full-width bracket. That
+    // That
     // is the deliberate trade for one separator template both languages read.
     expect(creditMultiplierHint({ cn: '0.11', intl: '0.00' }, null, labels(zh)))
       .toBe('倍率 0.11x（国区） / 0.00x（国际区）')

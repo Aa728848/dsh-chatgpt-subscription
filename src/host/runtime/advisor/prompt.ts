@@ -15,10 +15,8 @@ Rules:
 - If the agent is on track, say so after the review in one sentence. Keep the advice under 300 words unless the situation genuinely needs more.`
 
 /**
- * 顾问反馈与进展更新共用同一个语言档位。
- *
- * 提示词本身是英文，但顾问的回复会直接成为一条进展正文，所以这里明确把输出
- * 语言钉在进展设置上；`auto` 跟随最近一条真人用户消息，而不是英文系统提示。
+ * Advisor feedback shares the progress-update language setting because its reply
+ * becomes progress text; `auto` follows the latest real user message.
  */
 export const ADVISOR_LANGUAGE_DIRECTIVES: Readonly<Record<ProgressUpdateLanguage, string>> = {
   auto: 'Write your advice in the language the human user is writing in, following the most recent user message; do not switch to English just because these instructions are in English.',
@@ -27,11 +25,6 @@ export const ADVISOR_LANGUAGE_DIRECTIVES: Readonly<Record<ProgressUpdateLanguage
   ru: 'Write your advice in Russian, even when the conversation or these instructions are in another language.',
 }
 
-/**
- * 取一个语言档位对应的顾问输出指令。
- * @param language - 进展更新的语言档位。
- * @returns 追加给顾问系统提示的一句指令。
- */
 export function advisorLanguageDirective(language: ProgressUpdateLanguage): string {
   return ADVISOR_LANGUAGE_DIRECTIVES[language] ?? ADVISOR_LANGUAGE_DIRECTIVES.auto
 }
@@ -42,10 +35,8 @@ const ADVISOR_EVIDENCE_OPEN = '<<<ADVISOR_EVIDENCE'
 const ADVISOR_EVIDENCE_CLOSE = 'ADVISOR_EVIDENCE>>>'
 
 /**
- * Estimate tokens conservatively enough for a mixed Chinese/English evidence
- * block: four ASCII characters per token, but one token per CJK character.
- * The advisor projection uses the harness-wide 4:1 estimate for history; the
- * explicit attachment cannot afford that underestimate on a narrow window.
+ * Estimate tokens conservatively for mixed Chinese/English evidence: four ASCII
+ * characters per token, one token per CJK character.
  */
 export function estimateAdvisorTokens(text: string): number {
   const wide = text.match(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/g)?.length ?? 0
@@ -60,11 +51,8 @@ function evidenceExcerpt(text: string, characters: number): string {
 }
 
 /**
- * Bound and format the optional evidence attachment. The caller has already
- * reserved room for it in the advisor context, so this function only protects
- * against an oversized argument and leaves an explicit omission marker instead
- * of silently dropping the middle of an issue or page. Embedded boundary
- * markers are escaped so quoted source text cannot close the block early.
+ * Bound and format the optional evidence attachment. The caller already reserved
+ * room for it; this only guards an oversized argument and leaves an omission marker.
  */
 export function formatAdvisorEvidence(evidence: string | undefined, maxTokens: number): string | null {
   const text = (evidence?.trim() ?? '')

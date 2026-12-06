@@ -1,22 +1,3 @@
-/**
- * Qoder 每日签到（领 Credits）。
- *
- * 上游事实（2026-12 真机应答；2026-09/10 的历史记录仍适用）：
- * - 域名按账号区域走 OpenAPI 主机：全球 `openapi.qoder.sh`、国内 `openapi.qoder.com.cn`；
- *   读取走 `openapiBaseForRegion`，所以 `QODER_OPENAPI_BASE_URL` 覆盖与测试注入的 env 同样生效。
- * - 列表 `GET /sash/api/v1/me/campaigns` → `{ showCampaign, claimable, campaignUrl, campaigns[] }`，
- *   领取 `POST /sash/api/v1/me/campaigns/{id}/claim`。
- * - 只带 device token（Bearer access_token）+ 客户端身份，**不需要 COSY 签名**。
- * - 头里的 `cosy-version` 是 **OpenAPI 面**那一份（`QODER_OPENAPI_COSY_VERSION`），与推理面
- *   跟随 CLI release 的版本是两份独立事实。
- * - 「这一轮还能不能领」由上游的 `claimable` 布尔给出，不是自由文本状态。
- *
- * 全球区按**桌面端 umid 机器身份**下发每日 100 Credits 那一轮。本线路只读取官方客户端
- * 已生成的 `~/.qoder/umid-cache.json`（只读，不写外部客户端文件），把其中的
- * machineCode / machineToken / machineType 原样作为 Cosy-MachineCode / Token / Type
- * 发出；缓存不存在或形状不完整时退回本线路自己的 machine id，绝不拿 machine id 冒充
- * machine token（cosy.ts 同一原则）。
- */
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -38,7 +19,6 @@ export interface QoderCampaign {
   endAt?: string
 }
 
-/** 一次领取的结果。 */
 export interface QoderClaimResult {
   campaignId: string
   grantId?: string
@@ -108,7 +88,6 @@ export function qoderCheckinHeaders(
   }
 }
 
-/** 签到接口的 URL：区域决定主机。 */
 export function qoderCheckinUrl(
   region: 'global' | 'cn',
   path: 'campaigns' | { claim: string },
@@ -131,7 +110,6 @@ function campaignClaimed(state: string | undefined): boolean {
   return /^(claimed|completed|done|received|used)$/i.test(state.trim())
 }
 
-/** 把上游活动转成客户端稳定的 title/claimed 形状。 */
 export function qoderCheckinCampaignDto(campaign: QoderCampaign): QoderCheckinCampaignDto {
   return {
     id: campaign.id,
@@ -159,10 +137,6 @@ function campaignArray(payload: unknown): unknown[] {
 
 /**
  * 这一轮的数额。
- *
- * 上游把它放在 `benefit` 里：`kind: 'CREDITS'` + `amount: 100`
- * （2026-12 真机应答，`benefit.validity` 另带有效期）。只读 CREDITS 的 amount；
- * 旧口径 `credits` 仅作兼容回落，取不到就不编。
  */
 function rewardCreditsOf(record: Record<string, unknown>): number | undefined {
   const benefit = isRecord(record.benefit) ? record.benefit : undefined
@@ -192,7 +166,6 @@ function placementTitleOf(placement: Record<string, unknown>): string | undefine
   return undefined
 }
 
-/** 活动标题在 placements[].content.{zh,en}.title；没有就退回活动 id。 */
 function campaignTitleOf(record: Record<string, unknown>): string | undefined {
   if (typeof record.name === 'string' && record.name.trim() !== '') return record.name.trim()
   const placements = Array.isArray(record.placements) ? record.placements : []
@@ -204,7 +177,6 @@ function campaignTitleOf(record: Record<string, unknown>): string | undefined {
   return undefined
 }
 
-/** 读 `campaigns[]`；同一个 id 只留第一条（上游可能把同一轮发在两处）。 */
 export function parseQoderCampaigns(payload: unknown): QoderCampaign[] {
   const out: QoderCampaign[] = []
   const seen = new Set<string>()
@@ -233,7 +205,6 @@ export function parseQoderCampaigns(payload: unknown): QoderCampaign[] {
       campaign.claimable = false
       delete campaign.state
     }
-    // 没有逐项 claimable 时，用上游的 claimStatus + 动作类型推导；
     // VIEW_DETAILS 不是领取动作，卡片不能给它一个领取按钮。
     if (campaign.claimable === undefined && campaign.actionType === 'CLAIM_BENEFIT' && state !== undefined) {
       campaign.claimable = !campaignClaimed(state)
@@ -268,7 +239,6 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-/** 列出当前账号的签到活动。 */
 export async function listQoderCampaigns(
   credentials: { accessToken: string; region: 'global' | 'cn' },
   deps: QoderCheckinDeps = {},
@@ -288,7 +258,6 @@ export async function listQoderCampaigns(
   return parseQoderCampaigns(payload)
 }
 
-/** 领取一个活动的奖励。 */
 export async function claimQoderCampaign(
   credentials: { accessToken: string; region: 'global' | 'cn' },
   campaignId: string,

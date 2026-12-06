@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Tests for the workspace directory lister behind the media blocks' `@` completion.
- *
- * The panel cannot read the filesystem: the only way it can offer real candidates is
- * `remote.workspaceFiles.list`. These cases pin the two properties that matter —
- * it resolves the remote the way the rest of this plugin does, and it degrades to an
- * empty list instead of throwing, because it runs on every keystroke.
+ * Tests for the workspace directory lister behind the media blocks' `@` completion. The panel cannot read the
+ * filesystem: the only way it can offer real candidates is `remote.workspaceFiles.list`.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { joinWorkspacePath, workspaceListerFor } from '../../../src/client/providers/minimax-code/video-workspace.ts'

@@ -19,9 +19,7 @@ const payloadFor = (options: Record<string, unknown>) => buildResponsesPayload(
 // `default_reasoning_summary: "none"` and `default_verbosity: "low"`.
 describe('official Codex request defaults', () => {
   it('omits the reasoning summary the provider default does not ask for', async () => {
-    // `summary` is omitted, not sent as "none"/"auto". Asking for "auto" is
-    // what this line used to do, and it buys tokens the official client never
-    // spends: the summary is generated output, billed with the answer.
+    // `summary` is omitted, not sent as "none"/"auto".
     const payload = await payloadFor({ reasoningEffort: 'high' })
 
     // The model is a Lite one, so the block also asks for the whole

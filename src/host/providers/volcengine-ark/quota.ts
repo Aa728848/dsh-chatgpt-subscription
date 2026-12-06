@@ -1,13 +1,8 @@
-/**
- * The Ark plans' quota windows, read from Volcengine's control plane.
- *
- * Ark tells a plan's 5-hour / weekly / monthly windows only to the account's control
- * plane, signed with the account's AccessKey ID + Secret — never to the plan's
- * inference key (magpie internal/provider/volcengine_usage.go, whose comment cites
- * #1427). Actions: GetCodingPlanUsage for the Coding Plan, GetAFPUsage for the Agent
- * Plan; service `ark`, version 2024-01-01. A plan we hold no access key for produces
- * a placeholder, never a zero.
- */
+/** The Ark plans' quota windows, read from Volcengine's control plane. Ark tells a plan's 5-hour / weekly /
+ * monthly windows only to the account's control plane, signed with the account's AccessKey ID + Secret — never
+ * to the plan's inference key.
+ * Actions: GetCodingPlanUsage for the Coding Plan, GetAFPUsage for the Agent Plan; service `ark`, version
+ * 2024-01-01. A plan we hold no access key for produces a placeholder, never a zero. */
 import { createHash, createHmac } from 'node:crypto'
 import type { ArkPlanId, ArkQuotaDto, ArkQuotaWindowDto } from '../../../shared/volcengine-ark-contracts.ts'
 import { ARK_OPENAPI_HOST, ARK_OPENAPI_REGION, ARK_OPENAPI_SERVICE, ARK_OPENAPI_VERSION } from './types.ts'

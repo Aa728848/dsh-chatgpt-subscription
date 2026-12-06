@@ -1,26 +1,6 @@
 /**
- * Code Mode 预设行 —— 本包自己的「原生工具 + 程序传输」呈现方式。
- *
- * 这一行挂在 `dispatch` 预设里（见 presets/dispatch/agent.cordis.yml 与 src/host/agent-preset.ts），
- * 因此它注册的工具、它选中的 executor、它提供的提示词段都属于**这个预设的会话**，其它预设
- * 完全不受影响。
- *
- * ## 它替掉了什么
- *
- * 内核的 `ptc` 呈现方式只把 `run_code` 交给模型，其余工具一律硬拒（UNKNOWN_TOOL），
- * `standard` 又完全没有程序传输——「原生工具 + 程序」这个组合在内核里表达不出来。本行用
- * `standard` 的原生工具面 + 自己的 `code_run` 把这个组合重建，再把预设清单以外的工具
- * 挡在上下文之外，只留程序内可达。
- *
- * ## 四件事
- *
- * 1. 注册发现工具（list / search / describe / debug）；
- * 2. 注册程序传输工具 `code_run`；
- * 3. 选一个执行器：`describe()` 丢掉预设清单以外的名字，`execute()` 派发前拒绝模型直呼，
- *    其余整批委托给内核原生执行器（完整策略 / 审批 / post-execute 管线）；
- * 4. 提供**恒定**的 Code Mode 说明段，替换内核那份 SDK 声明段。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/codemode
+ * Code Mode 预设行：本包自己的“原生工具 + 程序传输”呈现方式。行只在 `dispatch`
+ * 预设中挂载；它注册的工具、执行器与提示词段都属于该预设的会话。
  */
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -69,18 +49,13 @@ import {
   type SandboxEscalationInput,
 } from '../host/runtime/codemode/transport.ts'
 
-/** Cordis 插件名。 */
 export const name = 'codemode'
 
-/** 依赖的服务。 */
 export const inject = ['tools', 'systemPrompt']
 
-/** 决策环长度：只留给 `code_debug`。 */
 const DEBUG_RING = 50
 
-/** 宿主 `@deepseek-ai/dsh-ptc-runtime` 真实类引用。 */
 export interface HostPtcRuntimeClasses {
-  /** 是否通过了与运行中宿主 `PtcRuntime` 原型链的 `instanceof` 同源校验。 */
   readonly hostMatched: boolean
   readonly PtcImage?: new (path: string, attachment: unknown) => unknown
   readonly PtcInspectableValue?: new (value: object, text: string) => unknown
@@ -114,7 +89,6 @@ interface ToolsPipelineModuleLike {
 
 let cachedToolsPipelinePromise: Promise<ToolsPipelineModuleLike | undefined> | undefined
 
-/** 从给定根目录解析包（或子路径）的真实入口 file:// URL（经过 realpathSync 归一化）。 */
 function resolvePackageModuleUrl(rootDir: string, specifier: string): string | undefined {
   let req: NodeRequire
   try {
@@ -158,7 +132,6 @@ function resolvePackageModuleUrl(rootDir: string, specifier: string): string | u
   }
 }
 
-/** 同步加载旧代（0.2.2–0.2.3-alpha.2）的 `@deepseek-ai/dsh-tool-executor-native`。 */
 function loadLegacyNativeToolExecutor(ctx: unknown): LegacyNativeToolExecutorCtor | undefined {
   const roots = new Set<string>()
   contextBaseDirs(ctx, roots)
@@ -178,7 +151,6 @@ function loadLegacyNativeToolExecutor(ctx: unknown): LegacyNativeToolExecutorCto
       const found = tryRequire(createRequire(join(rootDir, 'package.json')))
       if (found !== undefined) return found
     } catch {
-      // 忽略无法构造 require 的候选目录。
     }
   }
   try {
@@ -188,7 +160,6 @@ function loadLegacyNativeToolExecutor(ctx: unknown): LegacyNativeToolExecutorCto
   }
 }
 
-/** 按需加载 DSH 0.2.3-alpha.3+ `@deepseek-ai/dsh-tools/pipeline`，供程序内子调用走完整策略管线。 */
 async function loadToolsPipeline(ctx: unknown): Promise<ToolsPipelineModuleLike | undefined> {
   if (cachedToolsPipelinePromise !== undefined) return cachedToolsPipelinePromise
   cachedToolsPipelinePromise = (async (): Promise<ToolsPipelineModuleLike | undefined> => {
@@ -208,7 +179,6 @@ async function loadToolsPipeline(ctx: unknown): Promise<ToolsPipelineModuleLike 
           }
         }
       } catch {
-        // 尝试下一个候选路径。
       }
       return undefined
     }
@@ -228,7 +198,6 @@ async function loadToolsPipeline(ctx: unknown): Promise<ToolsPipelineModuleLike 
 const resolvedPtcClassesByProto = new WeakMap<object, HostPtcRuntimeClasses>()
 const pendingPtcClassesByProto = new WeakMap<object, Promise<HostPtcRuntimeClasses>>()
 
-/** 展开 Cordis 代理链，拿到最底层真实的 runtime 对象。 */
 function unwrapRuntimeInstance(runtime: unknown): object | undefined {
   if (typeof runtime !== 'object' || runtime === null) return undefined
   let current: object = runtime
@@ -246,7 +215,6 @@ function unwrapRuntimeInstance(runtime: unknown): object | undefined {
   return current
 }
 
-/** 判定 runtime 实例是否继承自真实的 `PtcRuntime` 类（而非测试里的普通 mock 对象）。 */
 function isRealPtcRuntimeInstance(runtime: object | undefined): boolean {
   if (runtime === undefined) return false
   let proto: unknown = Object.getPrototypeOf(runtime)
@@ -258,7 +226,6 @@ function isRealPtcRuntimeInstance(runtime: object | undefined): boolean {
   return false
 }
 
-/** 安全读取可能是 Cordis Context 代理对象上的属性：未声明 inject 的服务属性优先走 `get()` 并吞掉反射异常。 */
 function safeReadProp(target: unknown, key: string): unknown {
   if (typeof target !== 'object' || target === null) return undefined
   const record = target as Record<string, unknown>
@@ -267,7 +234,6 @@ function safeReadProp(target: unknown, key: string): unknown {
       const viaGet = (record['get'] as (name: string) => unknown).call(target, key)
       if (viaGet !== undefined) return viaGet
     } catch {
-      // ignore
     }
   }
   try {
@@ -277,7 +243,6 @@ function safeReadProp(target: unknown, key: string): unknown {
   }
 }
 
-/** 从 Cordis ctx / loader 上尽量收集宿主运行根目录。 */
 function contextBaseDirs(source: unknown, roots: Set<string>): void {
   if (typeof source !== 'object' || source === null) return
   const addDir = (value: unknown): void => {
@@ -298,7 +263,6 @@ function contextBaseDirs(source: unknown, roots: Set<string>): void {
   }
 }
 
-/** 从给定根目录解析 `@deepseek-ai/dsh-ptc-runtime` 的真实入口 file:// URL（经过 realpathSync 归一化）。 */
 function resolvePtcRuntimeModuleUrl(rootDir: string): string | undefined {
   let req: NodeRequire
   try {
@@ -310,7 +274,6 @@ function resolvePtcRuntimeModuleUrl(rootDir: string): string | undefined {
   try {
     entryPath = req.resolve(PTC_RUNTIME_PACKAGE)
   } catch {
-    // 若未来改为 import-only 导出条件导致 require.resolve 失败，则直接读其 package.json 的 exports/main。
     try {
       const manifestPath = req.resolve(`${PTC_RUNTIME_PACKAGE}/package.json`)
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
@@ -339,7 +302,6 @@ function resolvePtcRuntimeModuleUrl(rootDir: string): string | undefined {
   }
 }
 
-/** 从已导入模块提取 `PtcImage` / `PtcInspectableValue` 构造函数。 */
 function extractPtcClasses(mod: Record<string, unknown>, hostMatched: boolean): HostPtcRuntimeClasses {
   return {
     hostMatched,
@@ -353,16 +315,9 @@ function extractPtcClasses(mod: Record<string, unknown>, hostMatched: boolean): 
 }
 
 /**
- * 解析与当前运行中宿主 `ptcRuntime` 同源的 `@deepseek-ai/dsh-ptc-runtime` 类引用。
- *
- * `ptc-runtime-node` 的 `bindings.ts` 使用 `instanceof PtcImage` 与 `instanceof PtcInspectableValue`
- * 校验返回值；当本插件通过 Junction/symlink 或独立安装目录加载时，直接 `import('@deepseek-ai/dsh-ptc-runtime')`
- * 可能加载到插件自己 `node_modules` 中的副本，导致 `instanceof` 为 `false` 并触发
- * `binding resolution must be lossless JSON`。
- *
- * 因此当 `runtime` 是真实 `PtcRuntime` 子类实例时，必须优先从宿主运行目录（`ctx`/`loader`/profile/`argv[1]`）
- * 解析 `realpath` 入口并以 `rawRuntime instanceof mod.PtcRuntime` 做严格身份铁闸校验；无法确认同源时返回空对象，
- * 宁可退回普通 lossless JSON 与 `deferContext`，也绝不将异源类实例交给宿主运行时。
+ * Resolve the host's own `PtcImage` / `PtcInspectableValue` classes. `ptc-runtime-node`
+ * validates values with `instanceof`; a symlinked or duplicated copy fails that check,
+ * so candidates must be real host-same-origin classes.
  */
 export async function resolveHostPtcRuntimeClasses(
   runtime: unknown,
@@ -394,7 +349,6 @@ export async function resolveHostPtcRuntimeClasses(
           return extractPtcClasses(mod, true)
         }
       } catch {
-        // 忽略无法加载的候选，继续尝试下一个目录。
       }
       return undefined
     }
@@ -405,13 +359,11 @@ export async function resolveHostPtcRuntimeClasses(
       const matched = await tryModule(url)
       if (matched !== undefined) return matched
     }
-    // 最后兜底一次裸 specifier（同样须通过 instanceof 铁闸）。
     const fallbackMatched = await tryModule(PTC_RUNTIME_PACKAGE)
     if (fallbackMatched !== undefined) return fallbackMatched
     return { hostMatched: false }
   }
 
-  // 非真实 PtcRuntime 子类（如单元测试 mock runtime）：加载当前进程的包即可，缺包时返回空。
   try {
     const mod = (await import(PTC_RUNTIME_PACKAGE)) as Record<string, unknown>
     return extractPtcClasses(mod, false)
@@ -420,7 +372,6 @@ export async function resolveHostPtcRuntimeClasses(
   }
 }
 
-/** 按 runtime 原型缓存并读取宿主同源类引用。 */
 function runtimeCacheKey(runtime: unknown): object | undefined {
   const raw = unwrapRuntimeInstance(runtime)
   if (raw === undefined) return undefined
@@ -455,43 +406,28 @@ function loadPtcRuntimeClassesFor(runtime: unknown, ctx?: unknown): Promise<Host
   return pending
 }
 
-/** 本行会读到的服务（结构探测，不 import 内核类型）。 */
 interface ToolsServiceLike {
-  /** 注册一个工具定义。 */
   register(definition: unknown): () => void
-  /** DSH 0.2.3-alpha.3+：选中本作用域的根注册表。 */
   setRoot?(registry: unknown): () => void
-  /** DSH 0.2.3-alpha.4+：选中本作用域的环境注册表（同时标志 `ToolExecutionInput.parent` 为 `{ token, environment }` 对象）。 */
   setEnvironments?(registry: unknown): () => void
-  /** DSH 0.2.2–0.2.3-alpha.2：选中本作用域的执行器。 */
   setExecutor?(executor: unknown): () => void
-  /** 执行一整批调用。 */
   execute(input: unknown): Promise<ToolBatchResultLike>
-  /** 按名字解析定义。 */
   get(name: string, scope?: object): unknown
-  /** 按调用方作用域与步骤准入枚举可见定义（DSH 0.2.2–0.2.3-alpha.2）。 */
   definitions?(scope?: unknown, toolSet?: unknown): readonly unknown[]
-  /** 守卫校验面（用于判断 ctx 是否为真实 ToolsService 管线）。 */
   checkGuards?(exec: unknown): unknown
 }
 
-/** 一次批量执行的结果（只读需要的字段）。 */
 interface ToolBatchResultLike {
-  /** 与入参一一对应的结果。 */
   readonly results: readonly { readonly callId: string; readonly result: ToolResultLike }[]
-  /** 需要转发给下一步的附加上下文。 */
   readonly additionalContexts?: readonly unknown[]
-  /** 是否有子调用要求结束回合。 */
   readonly concluded?: boolean
 }
 
-/** 严格加宽阶梯（对齐 `@deepseek-ai/dsh-sandbox` 的 `WIDER_MODES`）。 */
 const WIDER_SANDBOX_MODES: Record<string, readonly EscalationTargetMode[]> = {
   'read-only': ['workspace-write', 'danger-full-access'],
   'workspace-write': ['danger-full-access'],
 }
 
-/** 宿主审批服务的结构契约。 */
 interface ApprovalServiceLike {
   request(req: {
     agent: unknown
@@ -503,31 +439,18 @@ interface ApprovalServiceLike {
   }): Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
 }
 
-/** 一条执行结果（只读需要的字段）。 */
 interface ToolResultLike {
-  /** 是否失败。 */
   readonly isError: boolean
-  /** 失败时的结构化错误。 */
   readonly error?: {
-    /** 给人看的一句话。 */
     readonly message?: string
-    /** 失败身份（名称 / 业务码 / 原始细节），回放事件原样带走。 */
     readonly info?: { readonly name?: unknown; readonly code?: unknown; readonly reason?: unknown }
   }
-  /** 成功时的规范值。 */
   readonly value?: unknown
-  /** 面向前模型的内容块。 */
   readonly content?: readonly unknown[]
-  /** 工具自带的展示元数据，回放事件原样带走。 */
   readonly meta?: unknown
 }
 
-/**
- * 装配本行。
- *
- * @param ctx - 预设作用域上的行上下文。
- * @param config - 行配置（{@link CodemodeConfig}）。
- */
+/** 装配本行；日志失败不得让一轮对话失败。 */
 export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   const context = ctx as {
     tools: ToolsServiceLike
@@ -541,7 +464,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     try {
       context.logger?.[level]?.(message)
     } catch {
-      // 日志永远不能让一轮对话失败。
     }
   }
   const tools = context.tools
@@ -553,7 +475,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     }
   }
 
-  /** 读一个内核服务（缺失或未挂载时为 undefined）。 */
   const serviceOf = (name: string): unknown => {
     try {
       return context.get?.(name)
@@ -563,11 +484,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   }
 
   /**
-   * 取会话级运行授权：目录与文件策略都读内核服务，本行只转交、不自己造。
-   *
-   * `ptcRuntime.run()` 在 DSH 0.2.2 起要求已解析的策略与目录；缺了这两项，程序会带着部署
-   * 默认值（通常是 read-only 与部署根目录）执行，或者干脆被运行时拒绝。老代 harness 没有这两个
-   * 服务，返回 undefined 让它照旧兜底。
+   * Session-level run authority: directory and file policy come from host services and are
+   * only forwarded here. Older hosts return undefined and keep their own defaults.
    */
   const runAuthority = async (agent: unknown, signal: AbortSignal): Promise<RunAuthority | undefined> => {
     const authority: { cwd?: string; sandboxPolicy?: unknown } = {}
@@ -580,7 +498,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         const resolved = policy.resolve(session === undefined ? {} : { session })
         if (resolved !== undefined) authority.sandboxPolicy = resolved
       } catch {
-        // 解析失败不该让 code_run 直接失败：运行时会退回它自己的缺省策略。
+        // A resolution failure must not fail code_run; the runtime falls back to its own policy.
+        // No directory: use the policy's working root as the starting point.
       }
     }
     const directories = serviceOf('workingDirectory') as
@@ -590,14 +509,12 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       try {
         authority.cwd = await directories.ensure(agent, signal)
       } catch {
-        // 目录取不到时让策略里的工作根当起点。
       }
     }
     return authority
   }
 
   const rules = createRules(config)
-  // 预热宿主 `@deepseek-ai/dsh-ptc-runtime` 类引用（不阻塞同步 apply）。
   const initialRuntime = runtimeOf()
   if (initialRuntime !== undefined) void loadPtcRuntimeClassesFor(initialRuntime, ctx)
   const retention = createRetention(runtimeOf)
@@ -681,11 +598,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   }
 
   /**
-   * 把一条子调用回放记录交给 `tools/ptc-dispatch-log` 瀑布（内核 `ptc.ts` 的同名钩子）。
-   *
-   * 监听器的失败必须在这里吞掉：它决定的只是日志副本长什么样，不是程序拿到的结果。内核
-   * 用 `scopeTarget(tools, agent)` 当接收方；本包不依赖 `@deepseek-ai/dsh-scope`，直接以
-   * `tools` 为接收方——作用域过滤由宿主自己的监听器完成。
+   * Hand one sub-call replay record to the `tools/ptc-dispatch-log` waterfall. Listener
+   * failures are swallowed: they shape only the log copy, never the program's result.
    */
   const shapeDispatchLog = async (dispatch: DispatchLogShape): Promise<readonly unknown[]> => {
     const waterfall = context.waterfall
@@ -712,7 +626,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       + rules.options.hiddenPrefixes.join(', ') + '). Mount this row inside an agent preset to hide every tool the preset does not own.')
   }
 
-  /** 最近一次 describe / getAll 收到的完整定义集（含被遮蔽的），作为兜底快照。 */
   let catalog: CatalogEntry[] = []
   const debugRing: unknown[] = []
   let firstDescribeLogged = false
@@ -720,14 +633,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   let rootPipelineInstance: ToolExecutionPipelineLike | undefined
   let rootPipelineModule: ToolsPipelineModuleLike | undefined
 
-  /**
-   * 解析当前调用方 agent 与步骤准入下的完整未遮蔽工具清单。
-   *
-   * - DSH 0.2.3-alpha.3+（`setRoot` 模式）：从 `rootRegistry.bindings(agent, toolStep)` 读取
-   *   `ctx.tools` 注入的未遮蔽注册表视图，并按 `toolStep` 钉死步骤绑定；
-   * - DSH 0.2.2–0.2.3-alpha.2（`setExecutor` 模式）：从 `ctx.tools.definitions(agent, toolSet)` 实时读取；
-   * - 测试替身未提供上述接口时回退到最近一次 `catalog`。
-   */
   const resolveCatalog = (agent?: unknown, stepOrToolSet?: unknown): readonly CatalogEntry[] => {
     if (rootRegistry !== undefined) {
       try {
@@ -739,7 +644,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
             .filter((entry) => isToolVisible(entry, agent))
         }
       } catch {
-        // 回退到最近一次清单。
       }
     }
     if (agent !== undefined && typeof tools.definitions === 'function') {
@@ -751,7 +655,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
             .filter((entry) => isToolVisible(entry, agent))
         }
       } catch {
-        // 回退到执行器级最近一次清单。
       }
     }
     return catalog.filter((entry) => isToolVisible(entry, agent))
@@ -849,9 +752,9 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         const ptcClasses = getCachedPtcClasses(runtime)
         const HostPtcImage = ptcClasses?.PtcImage
         if (HostPtcImage !== undefined) return new HostPtcImage(readonlyPath, attachment)
-        // 真实 PtcRuntime 子类若未能拿到宿主同源 PtcImage 类，绝不塞入异源 PtcImageLike
-        //（否则 ptc-runtime-node 会因 instanceof 失败报 binding resolution must be lossless JSON），
-        // 返回 undefined 走 transport.ts 的 deferContext 零丢图兜底。
+        // Real PtcRuntime subclasses must never receive an `PtcImageLike` from another copy:
+        // ptc-runtime-node rejects it on `instanceof`, so return undefined and let transport
+        // defer the context without losing images.
         if (isRealPtcRuntimeInstance(unwrapRuntimeInstance(runtime))) return undefined
         return new PtcImageLike(readonlyPath, attachment)
       }
@@ -876,7 +779,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
             return makeImage(access.readonlyPath)
           }
         } catch {
-          // 回退到工具自身的路径字段。
         }
       }
       if (typeof fallbackPath === 'string' && fallbackPath.length > 0) {
@@ -891,7 +793,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     trackRun: (run) => retention.trackRun(run),
     shapeDispatchLog,
     async callTool(request: CallToolRequest): Promise<CallToolOutcome> {
-      // 确保首次工具返回前已完成与宿主 runtime 同源的 `PtcImage` / `PtcInspectableValue` 类解析。
       const activeRuntime = runtimeOf()
       if (getCachedPtcClasses(activeRuntime) === undefined) {
         await loadPtcRuntimeClassesFor(activeRuntime, ctx)
@@ -923,8 +824,8 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
             }
             const step = request.toolStep ?? request.toolSet
             const pipeline = rootPipelineInstance
-            // DSH 0.2.3-alpha.3+：携带外层 `token` 时统一走 `prepare/dispatch/complete` 透传 `parent`；
-            // alpha.4+（存在 `tools.setEnvironments`）传 `{ token, environment }`，alpha.3 传裸 `token`。
+            // DSH 0.2.3-alpha.3+ passes the outer token as `parent`; alpha.4+ wraps it as
+            // `{ token, environment }`, while alpha.3 passes the bare token.
             if (
               request.token !== undefined
               && typeof pipeline.prepare === 'function'
@@ -991,7 +892,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
       }
       const result = batch.results?.[0]?.result
       if (result === undefined) return { error: 'sub-call produced no result' }
-      // 内容块与展示元数据只给回放事件用；程序拿的仍是 value / text。
       const content = result.content ?? []
       const additionalContexts = Array.isArray(batch.additionalContexts) && batch.additionalContexts.length > 0
         ? batch.additionalContexts
@@ -1015,8 +915,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     },
   }
 
-  // 1. 发现工具（普通工具，因此会按同一套名字规则被遮蔽，只能程序内调）。
-  // 程序内检索读这次运行的清单快照；快照之外（理论上不会发生，遮蔽工具只能程序内调）退回执行器级清单。
   for (const definition of createDiscoveryDefinitions(
     rules,
     () => currentCatalogSnapshot() ?? catalog,
@@ -1024,12 +922,10 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
   )) {
     tools.register(definition)
   }
-  // 2. 程序传输。
   const transportDef = createTransportDefinition(host, rules)
   tools.register(transportDef)
 
-  // DSH 0.2.3-alpha.4+：`ptc-runtime/state-lost` 与恢复/fork 会话首次 step 自动投递常驻环境重置提醒。
-  // 严格遵守 Cordis waterfall 契约：无论内部是否命中/抛错，永远调用并返回 `next()` 的结果。
+  // Cordis waterfall contract: always call and return `next()`, whatever happens inside.
   if (typeof context.on === 'function') {
     try {
       const offPreStep = context.on('agent/pre-step', (async (...args: unknown[]) => {
@@ -1079,7 +975,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
         }, 'codemode state-lost pre-step reminder')
       }
     } catch {
-      // 忽略不支持 agent/pre-step 订阅的精简宿主/测试桩。
     }
   }
 
@@ -1111,7 +1006,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     if (stateBefore !== undefined) stateBefore.notifiedByEvent = false
     try {
       await retention.reset(agent, () => {
-        // 若运行时已通过 `ptc-runtime/state-lost` 排入下一 step 的重置提醒，不再重复注入。
+        // Do not duplicate a reset notice the runtime already queued for the next step.
         if (agentObj !== undefined && retainedStates.get(agentObj)?.notifiedByEvent === true) return
         const inject = agentObj !== undefined
           ? (agentObj as { readonly inject?: (message: unknown) => void }).inject
@@ -1146,9 +1041,7 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     }
   }
 
-  // 3. + 4. 根注册表（DSH 0.2.3-alpha.3+）或执行器（DSH 0.2.2–0.2.3-alpha.2）与恒定说明段。
   if (typeof tools.setRoot === 'function') {
-    // 预热宿主 `@deepseek-ai/dsh-tools/pipeline`，不阻塞同步 apply。
     void loadToolsPipeline(ctx).then((mod) => {
       if (mod !== undefined) rootPipelineModule = mod
     })
@@ -1242,7 +1135,6 @@ export function apply(ctx: unknown, config: CodemodeConfig = {}): void {
     + rules.options.metaTools.join(', ') + '], hiding [' + rules.options.hiddenPrefixes.join(', ') + ']' + scopeNote)
 }
 
-/** 把一个工具定义投影成程序清单条目。 */
 function toCatalogEntry(definition: unknown): CatalogEntry | undefined {
   if (typeof definition !== 'object' || definition === null) return undefined
   const record = definition as Record<string, unknown>
@@ -1251,8 +1143,8 @@ function toCatalogEntry(definition: unknown): CatalogEntry | undefined {
   const description = typeof record['description'] === 'string' ? record['description'] : ''
   const safe = record['isConcurrencySafe']
   const declaredOutput = record['output']
-  // `output` 是 `{ schema, render, presentationMeta }`；只有 `schema` 对程序内的模型有用，
-  // 而它是「这个工具回什么形状」的唯一权威来源（`read` 回 `{ lines }` 就是从这里知道的）。
+  // `output.schema` is the only authoritative shape for a program-visible tool result;
+  // presentation metadata is not sent into the program.
   const output = typeof declaredOutput === 'object' && declaredOutput !== null
     ? (declaredOutput as { readonly schema?: unknown }).schema
     : undefined
@@ -1268,7 +1160,6 @@ function toCatalogEntry(definition: unknown): CatalogEntry | undefined {
   return entry
 }
 
-/** 参数序列化成线上形状（`ToolCallBlock.arguments` 是字符串）。 */
 function stringifyArguments(args: unknown): string {
   if (args === undefined) return '{}'
   try {
@@ -1278,7 +1169,6 @@ function stringifyArguments(args: unknown): string {
   }
 }
 
-/** 一条失败结果的面向前模型文本。 */
 function errorTextOf(result: ToolResultLike): string {
   const message = typeof result.error?.message === 'string' ? result.error.message : undefined
   if (message !== undefined && message.length > 0) return message
@@ -1286,15 +1176,7 @@ function errorTextOf(result: ToolResultLike): string {
   return text.length > 0 ? text : 'tool call failed'
 }
 
-/**
- * 读出结构化失败身份。
- *
- * 内核把 `result.error.info` 原样放进回放事件的 `error` 字段；缺任一必填项时给空
- * 对象，让调用方可以无条件展开。
- *
- * @param result - 一条失败结果。
- * @returns 带 `errorInfo` 的对象，或空对象。
- */
+/** Read the structured failure identity, or an empty object when any field is missing. */
 function errorInfoOf(result: ToolResultLike): {
   errorInfo?: { readonly name: string; readonly code: string; readonly reason?: string }
 } {
@@ -1307,12 +1189,10 @@ function errorInfoOf(result: ToolResultLike): {
   return { errorInfo: { name, code, ...reason === undefined ? {} : { reason } } }
 }
 
-/** 非空字符串，或 `undefined`。 */
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-/** 把内容块里的文本拼起来。 */
 function textOf(content: readonly unknown[] | undefined): string {
   if (!Array.isArray(content)) return ''
   const parts: string[] = []
@@ -1324,7 +1204,6 @@ function textOf(content: readonly unknown[] | undefined): string {
   return parts.join('\n')
 }
 
-/** 一个抛出值的消息。 */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

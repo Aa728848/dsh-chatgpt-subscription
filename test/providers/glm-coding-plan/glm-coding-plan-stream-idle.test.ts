@@ -20,10 +20,6 @@ vi.mock('../../../src/host/providers/glm-coding-plan/types.ts', async (importOri
   STREAM_IDLE_TIMEOUT_MS: 250,
 }))
 
-/**
- * 随包目录四行全是 anthropic 面，openai 面只能由运行期目录带进来。
- * 这里换掉的是目录来源——看门狗没有被换掉。
- */
 let CACHED_CATALOG: GlmModelEntry[] = []
 vi.mock('../../../src/host/providers/glm-coding-plan/client.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -33,7 +29,6 @@ vi.mock('../../../src/host/providers/glm-coding-plan/client.ts', async (importOr
 const TIMEOUT_MS = 250
 /** 心跳间隔必须远小于阈值，否则一次机器卡顿就会误伤正向用例。 */
 const HEARTBEAT_GAP_MS = 40
-/** 纯注释心跳帧：连接活着，但解析器什么都不产出。 */
 const HEARTBEAT = ': ping\n\n'
 
 const OPENAI_ENTRY: GlmModelEntry = {
@@ -72,13 +67,6 @@ function credentials(): GlmCodingPlanCredentials {
   })
 }
 
-/**
- * A response body that hands out bytes on a real timeline.
- *
- * The watchdog only *notifies* through its signal — it never rejects the pending
- * `reader.read()` itself — so a fake body that ignores abort would hang the
- * silence case forever instead of proving the timeout still fires.
- */
 function scheduledBody(
   signal: AbortSignal | null | undefined,
   plan: ReadonlyArray<{ text: string; afterMs: number }>,
@@ -107,7 +95,6 @@ function scheduledBody(
         try {
           controller.error(signal.reason)
         } catch {
-          // 流已经结束，abort 只是迟到的通知。
         }
       })
     },
@@ -117,7 +104,6 @@ function scheduledBody(
   })
 }
 
-/** 心跳若干次之后才吐出真正的内容帧。 */
 function heartbeatsThen(frames: string[], count: number): Array<{ text: string; afterMs: number }> {
   const plan: Array<{ text: string; afterMs: number }> = []
   for (let index = 0; index < count; index += 1) plan.push({ text: HEARTBEAT, afterMs: HEARTBEAT_GAP_MS })
@@ -175,14 +161,12 @@ afterEach(() => {
 })
 
 describe('GLM Coding Plan idle watchdog counts transport activity, not displayable chunks', () => {
-  // 这条线路有两份读取分支，两个都接线，所以两个都验。
   it.each([
     ['anthropic', 'GLM-5.3', ANTHROPIC_COMPLETION],
     ['openai', OPENAI_ENTRY.id, OPENAI_COMPLETION],
   ])('survives a heartbeat-only %s run that never produces a chunk', async (wire, model, completion) => {
     if (wire === 'openai') CACHED_CATALOG = [OPENAI_ENTRY]
     const fetchFn = (async (_url: any, init: any) => new Response(
-      // 25 × 40ms = 1000ms 的纯心跳，是 250ms 阈值的四倍。
       scheduledBody(init?.signal, heartbeatsThen([completion], 25)),
       { status: 200, headers: { 'content-type': 'text/event-stream' } },
     )) as unknown as typeof fetch

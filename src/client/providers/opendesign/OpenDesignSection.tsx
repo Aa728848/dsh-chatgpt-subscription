@@ -39,11 +39,8 @@ function detail(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * The tier as the card spells it.
- *
- * The service answers lower case (`go`, `plus`, …); a single capitalized word
- * is what the plan cards on the pricing page use, and it keeps the row from
+/** The tier as the card spells it. The service answers lower case (`go`, `plus`, …); a single
+ * capitalized word is what the plan cards on the pricing page use, and it keeps the row from
  * reading like a machine token next to "浏览器授权".
  */
 function planName(plan: string | undefined): string {
@@ -82,27 +79,16 @@ function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
-/**
- * Whether the plan the gateway bills for withholds this model.
- *
- * The host adds `served: false` to a catalog entry the current plan does not
- * provide. Such a row stays listed — unchecking it is what hides it, and
- * checking it is how a user forces it visible — so the card labels it rather
- * than dropping it. The field is optional: `true` and an absent field both mean
- * served, so the badge and the note never appear for them and every row renders
- * exactly as it did before this marker existed.
+/** Whether the plan the gateway bills for withholds this model.
+ * The field is optional: `true` and an absent field both mean served, so no badge or note appears for them.
  */
 function unserved(model: OpenDesignModelDto): boolean {
   return model.served === false
 }
 
-/**
- * A window's length in the words the service sold it in.
- *
- * A policy states seconds, and the tier's windows are round days and hours:
- * naming 604800 seconds "168 小时" would describe the window differently from
- * the console the user reads it in. A whole day stays a day; anything shorter
- * counts hours, then minutes.
+/** A window's length in the words the service sold it in. A policy states seconds, and the tier's
+ * windows are round days and hours: naming 604800 seconds "168 小时" would describe the window
+ * differently from the console the user reads it in.
  */
 function planWindowName(seconds: number, labels: typeof zh): string {
   if (seconds >= 86_400 && seconds % 86_400 === 0) {
@@ -114,12 +100,9 @@ function planWindowName(seconds: number, labels: typeof zh): string {
   return labels.usageWindowMinutes.replace('{count}', formatDecimal(seconds / 60))
 }
 
-/**
- * One Design Plan window as the card draws it.
- *
- * `used` is derived here rather than served: the endpoint states each window's
- * own grant and what is left of it, so the share is measurable — and a window
- * that cannot state one carries null so no bar is invented for it.
+/** One Design Plan window as the card draws it. `used` is derived here rather than served: the
+ * endpoint states each window's own grant and what is left of it, so the share is measurable —
+ * and a window that cannot state one carries null so no bar is invented for it.
  */
 interface PlanWindowRow {
   key: string
@@ -129,12 +112,9 @@ interface PlanWindowRow {
   resetsAt: number | null
 }
 
-/**
- * The windows worth drawing, or none at all.
- *
- * A failed window read and a workspace that configures no window mean the same
- * thing here: there is no measurement to draw, so the caller says that in words
- * instead of showing an empty bar.
+/** The windows worth drawing, or none at all. A failed window read and a workspace that configures
+ * no window mean the same thing here: there is no measurement to draw, so the caller says that in
+ * words instead of showing an empty bar.
  */
 function planWindowRows(plan: OpenDesignCodingPlanDto | undefined, labels: typeof zh): PlanWindowRow[] {
   if (plan === undefined || plan.error !== '') return []
@@ -180,17 +160,9 @@ function settingsFormOf(status: OpenDesignWebStatus): SettingsForm {
   }
 }
 
-/**
- * One account's plan and credit facts.
- *
- * The billing summary prices what is left and what was consumed but omits the
- * grant, so nothing on it can be drawn as "percent of the period used". The
- * Design Plan endpoint does state a grant per window — five hours, seven days —
- * beside what is left of it, so those windows are the only bars drawn here, each
- * measured against its own policy. A failed window read, or a workspace with no
- * window configured, gets one weak line instead of an empty bar, and the numeric
- * grid still carries every figure the summary did send. A failed wallet read
- * still shows the billing figures, because they are different surfaces of the
+/** One account's plan and credit facts. The billing summary prices what is left and what was
+ * consumed but omits the grant, so nothing on it can be drawn as "percent of the period used". A
+ * failed wallet read still shows the billing figures, because they are different surfaces of the
  * same account.
  */
 function UsageCard(props: { entry: OpenDesignUsageAccountDto; labels: typeof zh }): React.ReactElement {
@@ -307,16 +279,10 @@ function UsageCard(props: { entry: OpenDesignUsageAccountDto; labels: typeof zh 
   )
 }
 
-/**
- * The OpenDesign tab.
- *
- * The account card, its badges and the rotation picker are the shared
- * {@link AccountPoolSection}, so this line looks like every other provider tab
- * by construction. What is written here is only what is genuinely OpenDesign's:
- * pasting a console-issued API key, the catalog sync, and the plan/credit card
- * fed by the billing summary. That summary needs a control key, which only a
- * browser sign-in issues: a pasted key gets the explanation, never an invented
- * figure.
+/** The OpenDesign tab. The account card, its badges and the rotation picker are the shared {@link
+ * AccountPoolSection}, so this line looks like every other provider tab by construction. What is
+ * written here is only what is genuinely OpenDesign's: pasting a console-issued API key, the
+ * catalog sync, and the plan/credit card fed by the billing summary.
  */
 export function OpenDesignSection(props: Props): React.ReactElement {
   const [status, setStatus] = useState<OpenDesignWebStatus | null>(null)
@@ -335,8 +301,7 @@ export function OpenDesignSection(props: Props): React.ReactElement {
     try {
       const next = await API.status()
       setStatus(next)
-      // A host from before this field existed must degrade to "settings not
-      // editable", not take the whole settings page down.
+      // A host that omits this field degrades to read-only settings instead of breaking the whole page.
       setSettingsForm((current) => current ?? (next.settings === undefined ? null : settingsFormOf(next)))
       setError(null)
     } catch (cause) {
@@ -350,15 +315,8 @@ export function OpenDesignSection(props: Props): React.ReactElement {
 
   const autoUsageRead = useRef(false)
 
-  /**
-   * Read plan/credits + wallet for every account that has a control key.
-   *
-   * The card fires this once when it opens. Status only carries readings taken
-   * during this host process, so without it a fresh page shows "尚未读取" until
-   * the user finds the refresh button — which is exactly how the plan and the
-   * credits came to look missing. Silent mode raises no banner: a pool whose
-   * only account is a pasted key has nothing to read, and that is already
-   * explained in the section hint.
+  /** Read plan/credits and wallet for every account that has a control key.
+   * Status only carries readings taken during this host process, so a fresh page otherwise shows “尚未读取” until the user finds refresh; silent mode raises no banner when only a pasted key exists.
    */
   const loadUsage = useCallback(async (silent: boolean) => {
     try {
@@ -460,14 +418,10 @@ export function OpenDesignSection(props: Props): React.ReactElement {
     }).catch((cause) => setError(detail(cause)))
   }, [loginFlow])
 
-  /**
-   * Re-authorize one account.
-   *
-   * The failure marker is cleared first and nothing is deleted, which is the
-   * same contract every sibling line's card has. A row parked by a refusal that
-   * was never about its key — the plan withholding one model answers 403 too —
-   * comes back as soon as the marker is gone; a row whose key really is dead is
-   * no worse off, because the next request parks it again for the same reason.
+  /** Re-authorize one account. A row parked by a refusal that was never about its key — the plan
+   * withholding one model answers 403 too — comes back as soon as the marker is cleared; a row whose
+   * key really is dead is no worse off, because the next request parks it again for the same
+   * reason.
    */
   const reloginAccount = useCallback((accountId: string) => {
     void (async () => {

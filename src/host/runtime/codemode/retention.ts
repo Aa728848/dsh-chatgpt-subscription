@@ -1,51 +1,21 @@
-/**
- * 常驻执行环境的生命周期与会话级调用协调（对齐内核 `ptc.ts` 与 `PtcCalls`）。
- *
- * 部署把 `@deepseek-ai/dsh-ptc-runtime-node` 配成 `executionMode: persistent-in-memory` 时，
- * 同一个 agent 的多次 `code_run` 会共用一个常驻 REPL：顶层变量、函数与 `import` 的模块
- * 跨调用存活。可以不去用，但**不能只注册不释放**——常驻环境没有空闲过期，忘了释放会让子进程
- * 活到进程结束。
- *
- * 所以这里把「传了 owner」与「注册了释放」写进同一个动作：结构性无法表达「传了却没释放」。
- * 清理有三条路，覆盖所有生命周期终点与显式重置：
- *
- * 1. 挂在 **agent.ctx** 上的释放（对齐 `ptc.ts` 的 `stateOwners`）：展开 Cordis 包装链后按原初
- *    runtime provider 去重登记 `agent.ctx.effect`，即使本包早已卸载，agent 销毁也会释放它的环境；
- * 2. 挂在**插件**上的 teardown：卸载或热重载本包时先中止并排空在飞调用，再释放所有遗留环境；
- * 3. 会话级 `PtcCalls` 协调：新调用进入前等待同会话已取消的前序调用与进行中的 `reset` 彻底排空，
- *    避免前一次取消的收尾清理撞上后一次调用的 `assertIdle()`。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/codemode/retention
- */
+// 常驻 REPL 没有空闲过期：传 owner 与登记释放是同一动作；agent.ctx、插件 teardown 与会话排空覆盖所有终点。
 
 import { CodeRunFailedError, WorkspaceRootChangedError, type ActiveRunHandle, type PtcRuntimeLike } from './transport.ts'
 
-/** Cordis 服务包装链指向原初实现的符号描述。 */
 const CORDIS_ORIGINAL_DESCRIPTION = 'cordis.original'
 
-/** 常驻环境管理与会话调用协调句柄。 */
 export interface CodemodeRetention {
-  /** 取一个 agent 的 owner（缺省用 agent 本身，并在 `agent.ctx` 上登记一次释放 effect）。 */
   owner(agent: unknown): object
-  /** 释放一个 owner 的常驻环境（默认吞异常幂等；`strict: true` 供 `reset()` 原样上抛失败）。 */
   release(owner: object, options?: { readonly strict?: boolean }): Promise<void>
-  /** 新调用进入前等待同会话已 abort 的前序调用及进行中的 reset 排空（对齐 `PtcCalls.run`）。 */
   awaitPredecessors(agent: unknown, signal: AbortSignal): Promise<void>
-  /** 登记一只在飞运行；返回的 disposer 必须在 `lane.drain()` 完成后调用以唤醒后续等待者。 */
   trackRun(run: ActiveRunHandle): () => void
-  /** 会话的 `sandbox/mode` 与 `workspace-root/change` 事件监听器。 */
   cancelOnModeChange(session: unknown, event: unknown): void
-  /** 检查指定会话当前是否有在飞或排队中的程序调用。 */
   isActive(sessionOrAgent: unknown): boolean
-  /** 等待因空闲 `workspace-root/change` 触发的释放完成（若存在）。 */
   awaitIdleRelease(sessionOrAgent: unknown): Promise<void>
-  /** 重置指定会话的常驻环境（对齐 `PtcCalls.reset`）；失败时阻塞该会话后续运行直至重试成功。 */
   reset(agent: unknown, notify?: () => void): Promise<void>
-  /** 中止并排空所有在飞调用与重置，释放所有遗留环境（插件卸载时调用）。 */
   dispose(): Promise<void>
 }
 
-/** 会话里一只在飞程序：取消入口、生效沙箱模式/工作区根与完整收尾 Promise。 */
 interface TrackedCall {
   readonly controller: AbortController
   readonly workspaceController?: AbortController
@@ -56,18 +26,11 @@ interface TrackedCall {
   readonly resolveDone: () => void
 }
 
-/** 会话级一次环境重置的状态。 */
 interface TrackedReset {
   readonly done: Promise<void>
   settled: boolean
 }
 
-/**
- * 造一个常驻环境与会话调用协调管理器。
- *
- * @param runtimeOf - 读当前运行时的函数（每次调用重读，运行时可能晚于本插件挂载）。
- * @returns 管理句柄。
- */
 export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): CodemodeRetention {
   const live = new Set<object>()
   const released = new WeakSet<object>()
@@ -98,7 +61,6 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
     }
   }
 
-  /** 在 `agent.ctx` 上按原初 runtime provider 去重挂一次释放钩子（对齐 `ptc.ts:669-684`）。 */
   const bindAgentLifecycle = (owner: object): void => {
     const runtime = runtimeOf()
     if (runtime === undefined || typeof runtime !== 'object' || runtime === null) return
@@ -308,9 +270,6 @@ export function createRetention(runtimeOf: () => PtcRuntimeLike | undefined): Co
   }
 }
 
-/**
- * 展开 Cordis 服务代理上的 `[symbols.original]` 链，定位原初 provider 对象。
- */
 function unwrapOriginalProvider(runtime: object): object {
   let current: object = runtime
   for (let depth = 0; depth < 8; depth += 1) {
@@ -327,9 +286,6 @@ function unwrapOriginalProvider(runtime: object): object {
   return current
 }
 
-/**
- * 一个会话的身份键（优先用 `session.id`，无 id 时退回会话对象本身）。
- */
 export function sessionKeyOf(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return undefined
   const nested = (value as { readonly session?: unknown }).session
@@ -339,10 +295,8 @@ export function sessionKeyOf(value: unknown): unknown {
   return session
 }
 
-/** 一个抛出值的消息。 */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** 没有 agent 的调用（例如服务级直调）共用的 owner。 */
 const fallbackOwner: object = Object.freeze({ kind: 'codemode-sessionless' })

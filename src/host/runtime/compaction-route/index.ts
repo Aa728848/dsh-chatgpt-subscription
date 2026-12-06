@@ -1,7 +1,6 @@
 /**
- * Route an automatic compaction summary to a model other than the one that
- * built the conversation.
- * @module dsh-chatgpt-subscription/compaction-route
+ * Route an automatic compaction summary to another model; only the provider whose
+ * settings page owns the switch is eligible.
  */
 
 import {
@@ -13,13 +12,10 @@ import {
   type CompactionTargetFacts,
 } from '../../../shared/compaction-route.ts'
 
-/** The subset of `llm/stream` options this router reads or replaces. */
 export interface CompactionStreamOptions {
   readonly provider?: string | undefined
   readonly model?: string | undefined
-  /** `compaction` on an auxiliary summary call; absent on a conversation turn. */
   readonly purpose?: string | undefined
-  /** Output cap the host attaches; dropped on a re-routed call. */
   readonly maxTokens?: number | undefined
   readonly messages?: readonly CompactionMessage[] | undefined
   readonly tools?: readonly unknown[] | undefined
@@ -27,29 +23,24 @@ export interface CompactionStreamOptions {
   readonly signal?: AbortSignal | undefined
 }
 
-/** One request message, narrowed to the content blocks the router inspects. */
 export interface CompactionMessage {
   readonly content?: readonly CompactionBlock[] | undefined
 }
 
-/** One content block; only its type is read. */
 export interface CompactionBlock {
   readonly type?: string | undefined
 }
 
-/** A chunk as it crosses the stream boundary; only the finish reason is read. */
 export interface CompactionChunk {
   readonly type: string
   readonly reason?: { readonly kind?: string | undefined } | undefined
 }
 
-/** The `llm/stream` waterfall listener this router registers. */
 export type CompactionStreamListener = (
   options: CompactionStreamOptions,
   next: () => AsyncIterable<CompactionChunk>,
 ) => AsyncIterable<CompactionChunk>
 
-/** One entry of the provider model directory, as the decision needs it. */
 export interface CompactionModelInfo {
   readonly provider: string
   readonly id: string
@@ -63,7 +54,7 @@ export type CompactionRouteOutcome =
     readonly provider: string
     readonly model: string
     readonly at: number
-    /** The payload carried images the target cannot take inline. */
+    /** Images the target cannot take inline. */
     readonly imagesProjected: boolean
   }
   | {
@@ -79,25 +70,17 @@ export type CompactionRouteOutcome =
     readonly reason: CompactionSkipReason
   }
 
-/** Services the router needs, injected so the decision is testable without a host. */
 export interface CompactionRouteDeps {
-  /** Issue one request through the LLM service, re-entering the waterfall. */
   readonly stream: (options: CompactionStreamOptions) => AsyncIterable<CompactionChunk>
   /**
-   * The only provider whose sessions may be re-routed.
-   *
-   * A session on any other provider is released untouched, whatever
-   * `readTarget` reports: this setting is offered on one line's settings page,
-   * so it must not spend another line's quota or change another line's output.
+   * Only this provider's sessions may be re-routed. Another line's session is released
+   * untouched, so this setting can never spend that line's quota or credentials.
    */
   readonly scopeProvider: string
-  /** The live target; read per request so a settings change applies at once. */
   readonly readTarget: () => CompactionRouteTarget | null
-  /** Provider directory lookup; absent leaves every target admissible. */
   readonly listModels?: ((provider: string) => Promise<readonly CompactionModelInfo[]>) | undefined
 }
 
-/** The context surface this router needs, declared structurally per harness generation. */
 export interface CompactionRouteContext {
   on?(
     event: 'llm/stream',
@@ -107,25 +90,16 @@ export interface CompactionRouteContext {
   logger?: { warn(message: string): void } | undefined
 }
 
-/** Live handle: the last outcome for a settings card, plus teardown. */
 export interface CompactionRouteHandle {
   status(): CompactionRouteOutcome | null
   dispose(): void
 }
 
-/** How long one provider's model directory is reused. */
 const MODEL_CACHE_MS = 60_000
 
 /**
- * Install the `llm/stream` listener.
- *
- * Returns `undefined` when the host exposes no event bus, so a caller can skip
- * installation instead of failing the plugin's load.
- *
- * @param ctx - structural context: the event bus and a logger.
- * @param deps - the LLM stream, the scoped provider, the live target, and the
- *   optional directory.
- * @returns the live handle, or `undefined` on a host without an event bus.
+ * Install the `llm/stream` listener; undefined when the host exposes no event bus, so
+ * installation can be skipped instead of failing the plugin load.
  */
 export function installCompactionRoute(
   ctx: CompactionRouteContext,
@@ -134,8 +108,8 @@ export function installCompactionRoute(
   const on = ctx.on
   if (typeof on !== 'function') return undefined
   let outcome: CompactionRouteOutcome | null = null
-  // Marks a request this listener already re-routed, so the nested call it
-  // issues does not route itself again.
+  // Marks a request this listener already re-routed, so its nested call does not
+  // route itself again.
   const rerouted = new WeakSet<object>()
   const directory = new Map<string, { at: number; models: readonly CompactionModelInfo[] }>()
 
@@ -158,8 +132,8 @@ export function installCompactionRoute(
     const target = deps.readTarget()
     if (target === null) return yield* next()
     if (target.provider === options.provider && target.model === options.model) return yield* next()
-    // Scope gate: a session on another line is released here, before the
-    // directory is read, so the setting costs that line nothing at all.
+    // Scope gate: release another line's session before reading its directory, so the
+    // setting costs that line nothing.
     if (options.provider !== deps.scopeProvider) return yield* next()
     const facts = await factsFor(target)
     const needs = payloadNeeds(options)
@@ -207,11 +181,7 @@ export function installCompactionRoute(
   }
 }
 
-/**
- * Read what the payload actually carries.
- * @param options - the compaction request.
- * @returns whether it carries an image or a video block.
- */
+/** Read whether the payload carries an image or video block. */
 export function payloadNeeds(options: CompactionStreamOptions): CompactionPayloadNeeds {
   let image = false
   let video = false
@@ -224,12 +194,7 @@ export function payloadNeeds(options: CompactionStreamOptions): CompactionPayloa
   return { image, video }
 }
 
-/**
- * Build the request for the chosen target: the same conversation, no output cap.
- * @param options - the original compaction request.
- * @param target - the route to send it to.
- * @returns a detached request object.
- */
+/** Build a detached request for the target: same conversation, no output cap. */
 export function withoutOutputCap(
   options: CompactionStreamOptions,
   target: CompactionRouteTarget,
@@ -243,12 +208,9 @@ type CollectResult =
   | { readonly ok: false; readonly reason: string }
 
 /**
- * Run one attempt to completion, keeping its chunks only when it finished
- * cleanly.
- *
- * The stream is opened inside the try, not before it: an adapter that rejects
- * before yielding anything (an exhausted quota, a rejected credential) throws
- * from the call itself, and that is the same fallback case as a failed stream.
+ * Run one attempt to completion and keep its chunks only on a clean finish. The
+ * stream opens inside the try, because an adapter can reject before yielding
+ * (exhausted quota, rejected credential) and that refusal must release the router.
  */
 async function collect(open: () => AsyncIterable<CompactionChunk>): Promise<CollectResult> {
   const chunks: CompactionChunk[] = []

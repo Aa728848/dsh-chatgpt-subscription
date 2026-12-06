@@ -2,10 +2,9 @@
 /**
  * The settings card's SIGNED-IN presentation.
  *
- * The bug this file pins: the card said "已登录" in body copy while the only
- * action still read "登录 Google 账号", and nothing reported the result of a
- * sign-in attempt - so a user could not tell whether they were signed in or
- * whether the click had done anything.
+ * The card must say "已登录" and offer the matching account action, and report the result of a
+ * sign-in attempt, so a user can tell whether they are signed in and whether the click did
+ * anything.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'

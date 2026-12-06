@@ -1,10 +1,4 @@
-/**
- * Russian wording for the Antigravity (ACP) namespace.
- *
- * Key set and order follow the `zh` object key for key; the meaning is taken
- * from `en`. No shared account-pool labels are repeated here: this line owns no
- * account pool, so the shared card's vocabulary never reaches this page.
- */
+/** Russian dictionary for Antigravity (ACP); it owns no account pool. */
 import type { AntigravityAcpLocaleKey } from '../providers/antigravity-acp/locales.ts'
 
 export const dictionary: Record<AntigravityAcpLocaleKey, string> = {

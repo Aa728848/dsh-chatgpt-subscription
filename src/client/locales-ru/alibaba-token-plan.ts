@@ -1,6 +1,6 @@
 import type { AtpLocaleKey } from '../providers/alibaba-token-plan/locales.ts'
 
-/** Russian dictionary for the Alibaba Token Plan card. */
+/** Russian dictionary for Alibaba Token Plan. */
 export const dictionary: Record<AtpLocaleKey, string> = {
   title: 'Alibaba Bailian (Token Plan)',
   pageDesc: 'Ключ тарифа для моделей Bailian, Alibaba Cloud и Qwen Cloud.',

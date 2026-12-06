@@ -1,19 +1,3 @@
-/**
- * Static facts about the Command Code provider API.
- *
- * Command Code publishes two surfaces this plugin uses:
- *
- * - the **provider API** (`https://api.commandcode.ai/provider/v1`) which is an
- *   OpenAI-compatible `/chat/completions` endpoint, an Anthropic-compatible
- *   `/messages` endpoint, and a public `/models` catalog; and
- * - the **alpha API** (`https://api.commandcode.ai/alpha/*`) the official CLI
- *   uses for account, billing, and usage facts.
- *
- * Model ids are served by exactly one of the two provider endpoints: Anthropic
- * models are rejected on `/chat/completions` and OpenAI-format models are
- * rejected on `/messages`, so the route is decided per model, not per request.
- * See https://commandcode.ai/blog/command-code-provider-api.
- */
 
 import type { CommandCodeApiEnv, CommandCodeWire } from '../../../shared/command-code-contracts.ts'
 import { COMMAND_CODE_CATALOG_ONLY_MODELS, commandCodeModelDef, COMMAND_CODE_MODELS } from './model-catalog.ts'
@@ -23,7 +7,6 @@ export const PROVIDER_NAME = 'Command Code'
 
 /** Browser sign-in page the CLI opens; it redirects back to our loopback server. */
 export const STUDIO_PATH = '/studio/auth/cli'
-/** Query parameter that carries the loopback callback URL to the studio page. */
 export const STUDIO_CALLBACK_PARAM = 'callback'
 /** Studio client marker; mirrors the value the official CLI sends. */
 export const STUDIO_CLIENT = 'cli'
@@ -47,34 +30,15 @@ export const PROVIDER_API_PREFIX = '/provider/v1'
 export const WHOAMI_PATH = '/alpha/whoami'
 /** Credit balance for the signed-in account. */
 export const BILLING_CREDITS_PATH = '/alpha/billing/credits'
-/** Plan / subscription facts for the signed-in account. */
 export const BILLING_SUBSCRIPTIONS_PATH = '/alpha/billing/subscriptions'
-/** Rolling usage accounting for the signed-in account. */
 export const USAGE_SUMMARY_PATH = '/alpha/usage/summary'
 
 /** First loopback port tried for the browser callback; matches the official CLI. */
 export const DEFAULT_CALLBACK_PORT = 5959
-/**
- * Consecutive ports probed when the default is taken.
- *
- * The CLI opens its own search at 5959, which {@link DEFAULT_CALLBACK_PORT}
- * keeps, so on an ordinary machine this line still lands on the port the CLI
- * would. The WIDTH is recovery budget, not compatibility: the studio is handed
- * whatever port this returns in the callback URL, so ports past the CLI's own
- * range were already reachable here before the window was widened, and starting
- * at the CLI default is what preserves the "behaves like the CLI" property if the
- * studio ever does pin an allowlist.
- *
- * The failure shape makes the width matter more than it does for a line that has
- * a manual flow to fall back to: exhausting this window is a thrown error and a
- * dead sign-in, not a downgrade. Windows (Hyper-V/WinNAT) reserves TCP port
- * ranges of no fixed width that change on every reboot — one host was measured
- * holding 277 consecutive ports — so a ten-port window is one reboot away from
- * failing outright and a wider one is not. 1024 matches the other two sign-in
- * lines here and still ends at 6983: clear of the privileged ports, clear of the
- * OS dynamic range, and walked one failed bind at a time (~0.35ms each), so the
- * worst case costs a fraction of a second once per sign-in.
- */
+/** Consecutive loopback ports probed from the CLI's 5959 default. The width is recovery budget:
+ * Windows reserves variable ranges that can be hundreds of ports wide, and exhausting this
+ * window fails sign-in outright. 1024 ports stay below the OS dynamic range and cost only a
+ * fraction of a second to probe. */
 export const CALLBACK_PORT_ATTEMPTS = 1024
 export const CALLBACK_PATH = '/callback'
 /** Page the studio's browser tab lands on after a successful POST; CLI-compatible. */
@@ -98,20 +62,17 @@ export const DEFAULT_MAX_TOKENS = 32_768
 export const DEFAULT_CONTEXT_WINDOW = 128_000
 
 /**
- * Idle ceiling for one streaming response before it is declared stalled.
- *
- * Strictly inside the transport's own 300 s stream timeout; see
- * `host/common/idle-watchdog.ts` for the measured basis.
+ * Idle ceiling for one streaming response before it is declared stalled. Strictly inside the
+ * transport's own 300 s stream timeout; see `host/common/idle-watchdog.ts` for the measured
+ * basis.
  */
 export const STREAM_IDLE_TIMEOUT_MS = 120_000
 export const STREAM_IDLE_TIMEOUT_CODE = 'LLM_STREAM_IDLE_TIMEOUT'
 
 /**
- * Product identity for the provider API's `User-Agent`.
- *
- * The alpha routes are identified as the CLI (they are the CLI's own API); the
- * provider routes are ordinary model calls, so they carry this plugin's
- * attribution instead of impersonating a client it is not.
+ * Product identity for the provider API's `User-Agent`. The alpha routes are identified as the
+ * CLI (they are the CLI's own API); the provider routes are ordinary model calls, so they
+ * carry this plugin's attribution instead of impersonating a client it is not.
  */
 export const PLUGIN_USER_AGENT = 'dsh-chatgpt-subscription (+https://github.com/Aa728848/dsh-chatgpt-subscription)'
 
@@ -149,27 +110,18 @@ export function providerUrl(env: CommandCodeApiEnv = resolveApiEnv()): string {
 }
 
 /**
- * Which provider endpoint serves a model id.
- *
- * The split the API enforces is Anthropic-format vs OpenAI-format, and the
- * Anthropic-served catalog is exactly the `claude-*` family. Everything else —
- * the open-weight models and the GPT models — is OpenAI Chat Completions.
- *
- * @param modelId - exact model id from the live catalog or a caller.
- * @returns the wire dialect to build the request for.
+ * Which provider endpoint serves a model id. The split the API enforces is Anthropic-format vs
+ * OpenAI-format, and the Anthropic-served catalog is exactly the `claude-*` family. Everything
+ * else — the open-weight models and the GPT models — is OpenAI Chat Completions.
  */
 export function wireForModel(modelId: string): CommandCodeWire {
   return /^claude[-/]/i.test(modelId.trim()) ? 'anthropic' : 'openai'
 }
 
-/**
- * Wire one catalog entry says it is served on, when the catalog said so.
- *
- * The provider publishes `supported_endpoints` per model, and that is the
- * authority on which route answers for it. A model the catalog does not describe
- * returns undefined so the caller falls back to {@link wireForModel} instead of
- * being sent to a route nobody vouched for.
- */
+/** Wire one catalog entry says it is served on, when the catalog said so. The provider
+ * publishes `supported_endpoints` per model, and that is the authority on which route answers
+ * for it. A model the catalog does not describe returns undefined so the caller falls back to
+ * {@link wireForModel} instead of being sent to a route nobody vouched for. */
 export function wireForCatalogEntry(entry: { supportedEndpoints?: readonly string[] }): CommandCodeWire | undefined {
   for (const endpoint of entry.supportedEndpoints ?? []) {
     if (/\/v1\/messages\b|\bmessages\b/i.test(endpoint)) return 'anthropic'
@@ -180,26 +132,9 @@ export function wireForCatalogEntry(entry: { supportedEndpoints?: readonly strin
 }
 
 /**
- * Reasoning levels one model advertises, in DSH's vocabulary.
- *
- * The registry is the authority: a model it describes but gives no
- * `reasoningEfforts` is a non-reasoning model, which is why that answers with an
- * empty list rather than a default level. A model the registry does not
- * describe declares nothing either — guessing from the family name is exactly
- * how `deepseek-v4-flash` got treated as a reasoner with image input when it is
- * text-only with a different effort set.
- *
- * One level is translated rather than copied. Command Code names the
- * "do not think" level `off`; DSH names the same level `none` (as the Kimi and
- * Anthropic lines here already do). Both spellings are accepted on the way in —
- * a stored selection or a session started elsewhere may carry either — but the
- * adapter only ever advertises `none`, so the picker shows the level DSH
- * understands.
- *
- * `off` is also what the CLI's `thinkingHook` keys on to send no reasoning
- * field at all, and the OpenAI-family wire has no such level, so
- * {@link wireReasoningEffort} drops it before the request is built rather than
- * transmitting a value the endpoint would reject.
+ * Reasoning levels one model advertises, in DSH's vocabulary. The registry is the authority: a
+ * model it describes but gives no `reasoningEfforts` is a non-reasoning model, which is why
+ * that answers with an empty list rather than a default level.
  */
 export function reasoningEffortsFor(modelId: string): string[] {
   const declared = commandCodeModelDef(modelId)?.reasoningEfforts ?? []
@@ -207,20 +142,16 @@ export function reasoningEffortsFor(modelId: string): string[] {
 }
 
 /**
- * The level that means "think as little as possible" on this route.
- *
- * DSH's spelling, matching the Kimi and Claude lines. Kept as a constant
- * because three separate places compare against it — the catalog translation,
- * the wire filter below, and the Anthropic thinking budget.
+ * The level that means "think as little as possible" on this route. DSH's spelling, matching
+ * the Kimi and Claude lines. Kept as a constant because three separate places compare against
+ * it — the catalog translation, the wire filter below, and the Anthropic thinking budget.
  */
 export const DISABLED_THINKING_EFFORT = 'none'
 
 /**
- * Whether one effort survives onto the provider wire.
- *
- * `none` is a real DSH level but not a Command Code one: it is expressed by
- * OMITTING the field, which is exactly what the official CLI does when its
- * effort is `off`. Every other level this route advertises passes through.
+ * Whether one effort survives onto the provider wire. `none` is a real DSH level but not a
+ * Command Code one: it is expressed by OMITTING the field, which is exactly what the official
+ * CLI does when its effort is `off`. Every other level this route advertises passes through.
  */
 export function wireReasoningEffort(effort: string | undefined | null): string | undefined {
   if (effort === undefined || effort === null) return undefined
@@ -229,13 +160,10 @@ export function wireReasoningEffort(effort: string | undefined | null): string |
   return value
 }
 
-/**
- * Accepted request modalities for one model.
- *
- * An unknown model falls back to text-only: DSH turns a false "no images" into
- * a visible placeholder the user can correct by switching models, while a false
- * "images accepted" sends bytes to an endpoint that rejects the whole request.
- */
+/** Accepted request modalities for one model. An unknown model falls back to text-only: DSH
+ * turns a false "no images" into a visible placeholder the user can correct by switching
+ * models, while a false "images accepted" sends bytes to an endpoint that rejects the whole
+ * request. */
 export function inputModalitiesFor(modelId: string): Array<'text' | 'image'> {
   const declared = commandCodeModelDef(modelId)?.inputModalities ?? ['text']
   // The registry declares a `file` modality for one model, and DSH's own
@@ -245,13 +173,10 @@ export function inputModalitiesFor(modelId: string): Array<'text' | 'image'> {
   return declared.filter((modality): modality is 'text' | 'image' => modality !== 'file')
 }
 
-/**
- * Thinking-token budget one Anthropic-route reasoning level asks for.
- *
- * The registry's two extra levels are covered too: `xhigh` sits between `high`
- * and `max` (it is the level Claude Opus 5 / Fable 5 and Muse Spark 1.3 expose
- * above `high`), and `minimal` is the cheapest supported budget.
- */
+/** Thinking-token budget one Anthropic-route reasoning level asks for. The registry's two extra
+ * levels are covered too: `xhigh` sits between `high` and `max` (it is the level Claude Opus 5
+ * / Fable 5 and Muse Spark 1.3 expose above `high`), and `minimal` is the cheapest supported
+ * budget. */
 export function anthropicThinkingBudget(effort: string): number | null {
   switch (effort) {
     case 'minimal': return 1_024
@@ -264,41 +189,25 @@ export function anthropicThinkingBudget(effort: string): number | null {
   }
 }
 
-/**
- * Output cap the official registry DECLARES for one model, or undefined when it
- * declares none.
- *
- * A registry that declares no cap is not a model with a small cap: it is a model
- * whose cap the provider decides. The table this plugin shipped before carried
- * a hand-written cross-provider guess for those models, and a guess is wrong in
- * both directions - too small truncates the answer, too large is refused by the
- * provider. The official registry is the only authority, so a model that
- * declares nothing there declares nothing on the wire either.
- */
+/** Output cap the official registry declares for one model, or undefined when it declares none.
+ * A missing cap means the provider decides; never substitute a cross-provider guess. */
 export function declaredMaxOutputTokens(modelId: string): number | undefined {
   return commandCodeModelDef(modelId)?.maxTokens ?? undefined
 }
 
-/**
- * Output cap the host reserves against when the caller asks for none.
- *
- * This is HOST metadata: the number the settings card shows and the number a
- * compaction reserves against. It is NOT a wire cap, and a request that carries
- * no cap of its own sends none - see `requestMaxTokens` in `./mapper.ts`.
- */
+/** Output cap the host reserves against when the caller asks for none. This is HOST metadata:
+ * the number the settings card shows and the number a compaction reserves against. It is NOT a
+ * wire cap, and a request that carries no cap of its own sends none - see `requestMaxTokens`
+ * in `./mapper.ts`. */
 export function maxOutputTokensFor(modelId: string): number {
   return declaredMaxOutputTokens(modelId) ?? DEFAULT_MAX_TOKENS
 }
 
-/**
- * Context windows used before the live catalog has ever been fetched.
- *
- * The public `/provider/v1/models` endpoint reports `context_length` for every
- * model and is the authority once reachable; these values only keep the model
- * picker usable on a machine that cannot reach the catalog yet. They are drawn
- * from the registry rather than hand-listed, so a model cannot drift between the
- * offline fallback and its real capability entry.
- */
+/** Context windows used before the live catalog has ever been fetched. The public
+ * `/provider/v1/models` endpoint reports `context_length` for every model and is the authority
+ * once reachable; these values only keep the model picker usable on a machine that cannot
+ * reach the catalog yet. They are drawn from the registry rather than hand-listed, so a model
+ * cannot drift between the offline fallback and its real capability entry. */
 export const FALLBACK_MODELS: ReadonlyArray<{ id: string; name: string; contextWindow: number }> =
   [
     ...COMMAND_CODE_MODELS,

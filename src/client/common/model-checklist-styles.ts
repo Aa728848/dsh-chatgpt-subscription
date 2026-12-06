@@ -1,8 +1,4 @@
-/**
- * Styles for the shared ModelChecklist (see ModelChecklist.tsx). Row metrics
- * and hover follow the claude-style model picker so the settings list and the
- * conversation picker read as one surface.
- */
+/** Styles for the shared ModelChecklist. */
 import { installPluginStyle } from './plugin-style.ts'
 
 const CSS = `

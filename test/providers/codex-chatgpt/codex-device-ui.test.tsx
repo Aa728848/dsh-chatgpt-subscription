@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The device-code panel the ChatGPT card opens for a headless host.
- *
- * The host side has its own suite (`codex-device-login.test.ts`); this one is
- * about what the user sees: the code big enough to copy, the page to type it on,
- * a countdown that actually counts, a Cancel that ends the flow, and — the part
- * most easily got wrong — an error that leaves the panel open instead of taking
- * the code away.
- */
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -104,12 +95,6 @@ const codexStatus = (overrides: Record<string, unknown> = {}): Record<string, un
 
 interface Call { url: string; method: string; body?: unknown }
 
-/**
- * Mount the card. `device` is the answer the device route gives.
- *
- * `holdDevice` leaves the device route unanswered until the returned
- * `releaseDevice` is called — the state a second click has to be judged in.
- */
 async function mount(device: { status?: number; body: unknown } = {
   body: { loginId: 'device-1', userCode: 'ABCD-EFGH', verificationUrl: 'https://auth.openai.com/codex/device', expiresAt: Math.floor(Date.now() / 1000) + 900, now: Math.floor(Date.now() / 1000) },
 }, options: { holdDevice?: boolean } = {}): Promise<Call[] & { releaseDevice?: () => Promise<void> }> {

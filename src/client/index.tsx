@@ -135,14 +135,7 @@ import { installSessionQuotaStyles } from './features/session-quota/styles.ts'
 import { RELAYONE_IMAGE_TOOL_NAME, RELAYONE_VIDEO_TOOL_NAME } from '../shared/relayone-contracts.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
-  /**
-   * Every namespace this plugin registers, typed by that line's own dictionary.
-   *
-   * These were `any`, which made a renamed or misspelled key invisible to the
-   * compiler: the card rendered the key name itself and only a human noticed.
-   * Each line exports its key union beside its dictionaries, so this map is now
-   * the compile-time half of the locale contract.
-   */
+  /** Every registered namespace, typed by its own dictionary, so a renamed key is a compile error instead of rendering the key name. */
   interface LocaleNamespaceMap {
     'dsh-chatgpt-subscription': LocaleKey
     'dsh-claude': ClaudeLocaleKey
@@ -195,14 +188,11 @@ export const inject = [
 ]
 
 export function apply(ctx: ClientContext): void {
-  // The provider cards resolve their copy through this runtime instead of their
-  // own dictionary object, so their text follows the active locale.
+  // Provider cards resolve copy through this runtime so text follows the active locale.
   installLineLocale(ctx.locale)
-// The Host composes provider names and its own errors without any locale of its
-// own; this is the one seam that tells it which language the page is in.
+// The Host composes provider names and errors without a locale; this tells it which language the page is in.
 ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription: host locale mirror')
-  // Russian is a language pack, not a third column of the shipped dictionaries:
-  // it registers itself as a selectable language and one dictionary per namespace.
+  // Russian is a language pack: it registers as a selectable language and one dictionary per namespace.
   installRussianLocale(ctx)
   ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-chatgpt-subscription: dictionaries')
   ctx.effect(() => installStyles(), 'dsh-chatgpt-subscription: styles')
@@ -234,7 +224,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     return () => {}
   }, 'dsh-glm-coding-plan: styles')
   ctx.effect(() => ctx.locale.register(NS_OLLAMA, ollamaDicts), 'dsh-ollama: dictionaries')
-  // Antigravity（ACP）：追加在既有线路之后。样式表无条件安装；数据是否出现由宿主决定。
+  // Antigravity (ACP): styles install unconditionally; the host decides whether data appears.
   ctx.effect(() => ctx.locale.register(NS_ANTIGRAVITY_ACP, antigravityAcpDicts), 'dsh-antigravity-acp: dictionaries')
   ctx.effect(() => {
     installAntigravityAcpStyles()
@@ -286,8 +276,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => installAdvisorStyles(), 'dsh-advisor: styles')
   ctx.effect(() => ctx.locale.register(NS_SESSION_QUOTA, sessionQuotaDicts), 'dsh-session-quota: dictionaries')
   ctx.effect(() => installSessionQuotaStyles(), 'dsh-session-quota: styles')
-  // Claude API: dictionaries and styles only. The line has no quota badge, so it
-  // registers no conversation.input.right slot (a user decision).
+  // Claude API: dictionaries and styles only; no quota badge slot.
   ctx.effect(() => ctx.locale.register(NS_CLAUDE_API, claudeApiDicts), 'dsh-claude-api: dictionaries')
   ctx.effect(() => {
     installClaudeApiStyles()
@@ -296,7 +285,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   // ChatGPT API: dictionaries and styles only; no quota badge slot.
   ctx.effect(() => ctx.locale.register(NS_CHATGPT_API, chatgptApiDicts), 'dsh-chatgpt-api: dictionaries')
   ctx.effect(() => { installChatGptApiStyles(); return () => {} }, 'dsh-chatgpt-api: styles')
-  // AWS Quick: no account-pool or quota slot; settings dictionary and styles only.
+  // AWS Quick: settings dictionary and styles only; no account-pool or quota slot.
   ctx.effect(() => ctx.locale.register(NS_AWS_QUICK, awsQuickDicts), 'dsh-aws-quick: dictionaries')
   ctx.effect(() => { installAwsQuickStyles(); return () => {} }, 'dsh-aws-quick: styles')
   ctx.effect(() => ctx.locale.register(NS_OPENCODE_GO, openCodeGoDicts), 'dsh-opencode-go: dictionaries')
@@ -323,17 +312,14 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
   ctx.effect(() => { installAtpStyles(); return () => {} }, 'dsh-alibaba-token-plan: styles')
   ctx.effect(() => ctx.locale.register(NS_ZEN, zenDicts), 'dsh-opencode-zen: dictionaries')
   ctx.effect(() => { installZenStyles(); return () => {} }, 'dsh-opencode-zen: styles')
-  // 「子智能体」设置卡：遮蔽宿主同名卡（同 id、priority -10），并在宿主的授权清单
-  // 之外再记一份「全局默认 + 按主代理模型」的两级列表。样式表无条件安装，
-  // 注册本身在 installSubagentSettingsCard 里按服务是否就绪决定。
+  // Subagent card: same id and lower priority shadow the host card; the plugin keeps its own global-plus-per-primary-model lists.
   ctx.effect(() => ctx.locale.register(NS_SUBAGENT, subagentDicts), 'dsh-subagent-settings: dictionaries')
   ctx.effect(() => ctx.locale.register(NS_DISPATCH_LEDGER, dispatchLedgerDicts), 'dsh-dispatch-ledger: dictionaries')
   ctx.effect(() => {
     installSubagentStyles()
     return () => {}
   }, 'dsh-subagent-settings: styles')
-  // Badge variants the shared account-pool card adds on top of each provider's
-  // own stylesheet; additive, so it never restyles an existing tab.
+  // Additive badge variants for the shared account-pool card; no existing tab is restyled.
   ctx.effect(() => {
     installPoolStyles()
     installCodemodeStyles()
@@ -357,11 +343,9 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     }
   }
 
-  // One sidebar entry hosts every subscription provider behind tabs instead
-  // of registering a separate settings page per provider.
+  // One sidebar entry hosts every provider behind tabs instead of a separate settings page per line.
   const ProviderHubSectionWrapper: React.FC<React.ComponentProps<typeof ProviderHubSection>> = (props) => {
-    // The hub reuses the refresh callback contract so a model toggle in any
-    // provider tab repaints the conversation model picker.
+    // The hub reuses the refresh callback contract so a model toggle repaints the conversation picker.
     return <ProviderHubSection {...props} onModelChange={handleModelDirectoryReload} />
   }
 
@@ -393,43 +377,31 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'claude-quota', order: 41, locale: NS_CLAUDE,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, ClaudeComposerQuota))
-  // 顺序 42：接在 claude-quota(41) 之后顺延，而不是插进既有号之间。
-  // 这串 order 只要求互不撞号且保持递增；给新线路重排既有线路的号，会让一条已经
-  // 上线的线路的槽位位置无谓地变一次，顺延则旧号全部不动。
+  // Slot orders are append-only: a new line takes the next number, leaving every existing position unchanged.
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'glm-coding-plan-quota', order: 42, locale: NS_GLM_CODING_PLAN,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, GlmCodingPlanComposerQuota))
-  // 顺序 43：接在 glm-coding-plan-quota(42) 之后顺延，理由与 42 那条注释相同——
-  // 既有槽位一个 order 都不动，新线路只往后拿号。
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'step-code-quota', order: 43, locale: NS_STEP_CODE,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, StepCodeComposerQuota))
-  // 顺序 44：同样接在既有线路之后顺延，不动 35–43 任何一格。
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'cline-pass-quota', order: 44, locale: NS_CLINE_PASS,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, ClinePassComposerQuota))
-  // 顺序 45：接在 cline-pass-quota(44) 之后顺延，理由同上——既有槽位一个 order 都不动。
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'qoder-quota', order: 45, locale: NS_QODER,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, QoderComposerQuota))
-  // 顺序 46：接在 qoder-quota(45) 之后顺延，理由同上——既有槽位一个 order 都不动。
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'opendesign-quota', order: 46, locale: NS_OPENDESIGN,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, OpenDesignComposerQuota))
-  // 顺序 47：WorkBuddy 只取新末尾，历史 39 空位不复用。
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'workbuddy-quota', order: 47, locale: NS_WORKBUDDY,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, WorkBuddyComposerQuota))
-  // 顺序 48：Antigravity（ACP）。Append-only：47 及以前的 order 全部不动，
-  // 注册顺序也接在 WorkBuddy 之后（注入序列与 order 同序）。
-  // 本线路的胶囊只显示套餐档位与最近一轮 token 用量；官方 ACP 不公布剩余额度，
-  // 因此 selectFacts 永远返回不带 percent 的事实，不会画出伪造的百分比条。
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'antigravity-acp-quota', order: 48, locale: NS_ANTIGRAVITY_ACP,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
@@ -446,9 +418,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'opencode-go-quota', order: 51, locale: NS_OPENCODE_GO,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, OpenCodeGoComposerQuota))
-  // One-shot "compact after this turn" row in the composer's model menu. The
-  // slot arrived in DSH 0.2.2-rc.2; on an older harness it is never provided,
-  // so this registration simply never runs (and a refusal must not fail apply).
+  // One-shot "compact after this turn" row; older harnesses never provide the slot, so this registration simply does not run.
   ctx.slots.inject('conversation.input.model.options', () => {
     try {
       return ctx.slots.register({
@@ -461,8 +431,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       return () => {}
     }
   })
-  // Advisor expands its model list inline, so native and redrawn model selectors
-  // both work even when the selector skin does not implement keyed detail panes.
+  // Advisor expands models inline, so native and redrawn selectors both work without keyed detail panes.
   ctx.slots.inject('conversation.input.right', () => {
     try {
       const inject = (sessionId: string): AdvisorInjected => {
@@ -514,7 +483,6 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'conversation.input.right', id: 'grok-quota', order: 62, locale: NS_GROK,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
   }, GrokComposerQuota))
-  // Order 63: Huawei Cloud CodeArts. Append-only: all earlier badge orders stay put.
   ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'codearts-quota', order: 63, locale: NS_CODEARTS,
     inject: (sessionId) => composerBadgeInject(ctx, sessionId),
@@ -527,9 +495,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       loadImage: imageLoader(ctx, sessionId),
     }),
   }, CodexImageToolView))
-  // MiniMax 生成视频：与上面的生图卡片同一种解剖结构，只是媒体区换成 16:9 视频台。
-  // 视频读不出来时卡片照常显示，只有视频台退回虚线占位——所以这里即使取字节日志
-  // 通道缺席也不影响注册。
+  // MiniMax video uses the same anatomy as the image card, with a 16:9 stage; unreadable video falls back to a placeholder.
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview',
     key: MINIMAX_VIDEO_TOOL_NAME,
@@ -539,7 +505,6 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       readVideo: videoBytesLoader(ctx),
     }),
   }, MinimaxVideoToolView))
-  // RelayOne reuses the existing media anatomy and durable attachment/workspace contracts.
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
     name: 'tool.call.toolview', key: RELAYONE_IMAGE_TOOL_NAME, locale: NS,
     inject: (sessionId) => ({ loadImage: imageLoader(ctx, sessionId) }),
@@ -548,7 +513,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     name: 'tool.call.toolview', key: RELAYONE_VIDEO_TOOL_NAME, locale: NS_MINIMAX_CODE,
     inject: (sessionId) => ({ sessionId, readVideo: videoBytesLoader(ctx) }),
   }, MinimaxVideoToolView))
-  // Code Mode `code_run`：与宿主内置 `run_code` 对齐的折叠行（含子调用活动摘要与完全展开联动）+ 语法高亮源码卡片 + 独立输出区。
+  // Code Mode `code_run`: collapsible row aligned with the host's `run_code`, syntax-highlighted source and separate output.
   const useProgramCallsOpen = createUseProgramCallsOpen(ctx as unknown as { get?(name: string): unknown })
   const sessionsService = (ctx as unknown as { sessions?: SessionsServiceLike }).sessions
     ?? (typeof (ctx as { get?: unknown }).get === 'function'
@@ -563,18 +528,9 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
       useProgramCallsOpen,
     }),
   }, CodeRunToolView))
-  // DSH 0.2.3-alpha.4+ 会话岛：面板收起时在胶囊上显示正在运行中的顾问评审与长耗时媒体任务。
+  // DSH 0.2.3-alpha.4+ session island: running advisor reviews and long media tasks on the collapsed capsule.
   installSessionIslandActivities(ctx as never)
-  // 派发卡片：按工具名占用 `tool.call.toolview`（占用即替换整行），把 mandate 头
-  // 拆成结构、把结果与 MANDATE_* 拒绝码单独留在醒目位置。只影响这两个工具名。
-  //
-  // `priority: -10` 不是可选装饰：宿主自己的 `details-toolview` 已经用**默认**
-  // priority 0 占了 `subagent` 与 `subagent_fork`。keyed 槽位一个 key 在一个
-  // priority 上只允许一条，同优先级再注册会抛错；而这个错发生在 `apply()` 里，
-  // Cordis 会判定整个客户端插件启动失败并**回滚它的全部注册**——设置枢纽、额度
-  // 胶囊、工具卡片会一起消失。keyed 槽位里最低优先级的那条渲染，所以降到 -10
-  // 才是"遮蔽宿主那张 details 行"，用同 id + `priority: -10` 遮蔽宿主设置卡
-  // 是同一个道理（见 ./subagent/index.ts）。
+  // Mandate card occupies `tool.call.toolview` for subagent tools. `priority: -10` is required: the host already registered these keys at priority 0, and a duplicate at the same priority throws inside apply, rolling back every client registration. Lowest priority renders.
   for (const key of ['subagent', 'subagent_fork'] as const) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview',
@@ -584,32 +540,18 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
     }, MandateToolView))
   }
 
-  // MiniMax 视频的侧边栏渲染器：两段注册（定义 + keyed 正文），id 是同一个字符串。
-  // 形状照抄宿主 ui-sidebar-documentpreview 的 image/index.ts。
   installVideoDocumentPreview(ctx)
 
-  // 「子智能体」设置卡：注册进插件页的 `plugins.item`，只在宿主服务这两个命名空间
-  // 时出现。服务缺席时整段是空操作，绝不会让 apply() 抛错。
+  // Subagent settings card in `plugins.item`, only when the host serves both namespaces; absence is a no-op.
   installSubagentSettingsCard(ctx)
 
-  // 「进展更新」客户端半边：对话流进展行、侧栏面板、以及它自己的设置分区。
-  // 单独一个子模块（./progress-updates/），与 kimi-code 这些线路同一种
-  // 组织方式：入口只负责调用，注册细节留在子模块里。
+  // Progress Updates client half: transcript rows, sidebar panel and its own settings section.
   installProgressUpdatesClient(ctx)
 
-  // 会话详情栏订阅额度卡片：挂到 DSH 原生 `conversation.session.panel.section`
-  // 槽位；检测到槽位可用时自动隐藏底部输入框胶囊，旧版宿主无此槽位时保持原胶囊。
+  // Session-details quota card; when its slot is active the bottom composer capsules hide, otherwise they remain.
   installSessionQuotaPanel(ctx)
 
-  // MiniMax 视频的第二个用户入口：`/video` 斜杠命令 + 参数弹窗。
-  //
-  // 视频工具是模型自主调用的，用户唯一的入口是自然语言，于是他既不知道有哪些参数，
-  // 也无从知道那些参数会怎么被联动规则改写。命令给出参数，弹窗给出表单，提交只把
-  // 参数**填进输入框**——用户看一眼再发送（详见 ./minimax-code/video-command.ts）。
-  //
-  // 两段分开注册，理由与「进展更新」那段相同：命令挂在宿主的 commandUi 上，弹窗
-  // 容器挂在 conversation.input.overlay 上，任何一段缺席都只该少一个功能，而不是
-  // 让整个插件 apply 失败。
+  // MiniMax video command: `/video` plus a parameter dialog. Submitting only fills the composer so the user reviews before sending. The command and overlay register separately, so either can be absent without failing apply.
   ctx.effect(() => installVideoCommand(ctx), 'dsh-minimax-code: /video command')
   const VideoCommandHost = createVideoCommandHost(ctx)
   ctx.slots.inject('conversation.input.overlay', () => {
@@ -628,18 +570,7 @@ ctx.effect(() => installHostLocaleMirror(ctx.locale), 'dsh-chatgpt-subscription:
 
 type ImageUrlResolver = (sessionId: string, attachment: ImageAttachmentRef) => Promise<string>
 
-/**
- * The seats every composer badge is handed.
- *
- * Seven registrations each repeated this eight-line factory verbatim, and the
- * only difference between them was whether ChatGPT's own badge also reads the
- * subscription API directly. It lives here so a badge added later cannot forget
- * the directory seat (the badge resolves the session's model list through it) or
- * the reload callback that keeps that list fresh.
- *
- * The session id arrives as a plain string while the directory service takes the
- * branded one, so the cast lives here rather than at seven call sites.
- */
+/** Composer-badge seats built once so a later badge cannot forget the model-directory seat or its reload callback; the branded session-id cast lives here rather than at seven call sites. */
 function composerBadgeInject(ctx: ClientContext, sessionId: string, options: { withApi?: boolean } = {}) {
   const directory = ctx.modelDirectories.directoryFor(sessionId as SessionId)
   return {
@@ -651,28 +582,9 @@ function composerBadgeInject(ctx: ClientContext, sessionId: string, options: { w
   }
 }
 
-/**
- * Why the seven registrations below are spelled out rather than driven from a
- * table.
- *
- * `ctx.slots.register` is generic over the slot key *and* the locale namespace,
- * and it is overloaded; the component's props are composed from both. A table
- * would have to hold components of different namespaces, so the correlation
- * between a row's `locale` and its `component` would be erased — and a helper
- * that keeps the correlation generically fails overload resolution inside its
- * own body, because the namespace parameter is still unresolved there. Both
- * roads end in a cast against the harness's composed-props internals, which is a
- * version-sensitive seam this plugin does not add. What each row repeats is only
- * the registration object; the eight-line seat factory is
- * {@link composerBadgeInject}.
- */
+/** Registrations stay spelled out because `ctx.slots.register` is generic over both slot key and namespace; a table would erase that correlation and end in a cast against harness internals. */
 
-/**
- * Resolve one session-authorized image URL.
- *
- * Harness 0.1.2 moved this from `resolveImage` on `conversation` to `imageUrl`
- * on `uiConversation`, so both shapes stay supported.
- */
+/** Harness 0.1.2 moved image resolution from `conversation.resolveImage` to `uiConversation.imageUrl`; support both shapes. */
 function imageLoader(ctx: ClientContext, sessionId: string): ImageLoader {
   const current = ctx.get('uiConversation') as unknown as { imageUrl?: ImageUrlResolver } | undefined
   const currentResolve = current?.imageUrl?.bind(current)
@@ -683,41 +595,17 @@ function imageLoader(ctx: ClientContext, sessionId: string): ImageLoader {
   return () => Promise.reject(new Error('no client service resolves an image URL'))
 }
 
-/**
- * 从上下文里读一个**可选**的浏览器服务，读不到就当作没有。
- *
- * 只有 `get` 是 Cordis 的基础成员；没写进 `inject` 的服务名直接当属性读会抛错。
- * 而本文件要读的这几个（`remote` 的命名空间、宿主的 `documentPreviews`）都属于
- * 「装了才有」：文档预览插件不是本插件的依赖。
- *
- * 与 `./progress-updates/index.ts` 的 `serviceOf` 同形——那边这么写是因为
- * `sidebarRight*` 可选，这边同理。测试里的上下文替身没有 `get`，所以取值本身
- * 也必须包在 try 里，而不是只包 `ctx.get` 的调用。
- *
- * @param ctx - 浏览器根上下文。
- * @param name - 服务名。
- * @returns 服务实例，或 undefined。
- */
+/** Read an optional service through `ctx.get`; names outside the static inject list throw on property access, and a test double may not even expose `get`. */
 function optionalService(ctx: ClientContext, name: string): unknown {
   try {
     return (ctx as unknown as { get?: (service: string) => unknown }).get?.(name)
   } catch {
-    // 上下文拒绝查询（服务不存在或已卸载）：按缺失处理。
+    // The context refused the lookup (service absent or unloaded): treat it as missing.
     return undefined
   }
 }
 
-/**
- * 从上下文里解析 `remote.workspaceFiles` 命名空间。
- *
- * 在真实宿主中，`remote.workspaceFiles` 是 `ClientRemoteService` 通过
- * `new RemoteNamespaceService(ctx, 'workspaceFiles')` 注册的独立 Cordis 服务
- * （服务名 `'remote.workspaceFiles'`）。由于本插件的静态 `inject` 只声明了
- * `'remote'` 与 `'remote.session'`，直接读 `ctx.remote.workspaceFiles` 属性会触发
- * Cordis 的属性守卫并抛出 `cannot get property "remote.workspaceFiles" without inject`。
- * 因此这里优先走 `optionalService(ctx, 'remote.workspaceFiles')`（即 `ctx.get`），
- * 仅在测试替身把 `workspaceFiles` 挂成普通对象属性时才在 `try/catch` 内回退读取。
- */
+/** `remote.workspaceFiles` is a separate Cordis service outside the static inject list; read it through `optionalService`, with a guarded property fallback for test doubles. */
 function resolveWorkspaceFiles(ctx: ClientContext): WorkspaceFilesRemote['workspaceFiles'] | undefined {
   const direct = optionalService(ctx, 'remote.workspaceFiles') as WorkspaceFilesRemote['workspaceFiles'] | undefined
   if (typeof direct?.readBytes === 'function') return direct
@@ -726,25 +614,18 @@ function resolveWorkspaceFiles(ctx: ClientContext): WorkspaceFilesRemote['worksp
     const nested = remote?.workspaceFiles
     if (typeof nested?.readBytes === 'function') return nested
   } catch {
-    // Cordis 拒绝未声明 inject 的 `remote.workspaceFiles` 属性读：按缺失处理。
+    // Cordis refused the undeclared `remote.workspaceFiles` property read: treat it as missing.
   }
   return undefined
 }
 
-/**
- * 取视频字节：把 `ctx.remote.workspaceFiles` 的整文件读取收成一条窄通道。
- * @param ctx - 浏览器根上下文。
- * @returns 与 `readBytes` 同形的取字节通道。
- */
 function videoBytesLoader(ctx: ClientContext): ReadVideoBytes {
   return async (sessionId, path, signal) => {
     const workspaceFiles = resolveWorkspaceFiles(ctx)
     if (workspaceFiles === undefined) {
       throw new Error('no remote workspaceFiles reader is mounted')
     }
-    // ≤0.1.6 那一代把整文件读取放在 readAll 上；≥0.1.7 把它并进了
-    // readBytes 的 options 形态。旧世代的 readBytes 收的是**字节窗口**，
-    // 拿它读整文件只会读到 maxBytes 那么多，所以那一代走 readAll。
+    // Harness ≤0.1.6 exposes whole-file reads as `readAll`; ≥0.1.7 folds them into `readBytes` options. The older `readBytes` takes a byte window and would truncate.
     if (typeof workspaceFiles.readAll === 'function') {
       const readAll = workspaceFiles.readAll.bind(workspaceFiles)
       return unwrapVideoBytes(await readAll(sessionId, path, signal))
@@ -757,42 +638,18 @@ function videoBytesLoader(ctx: ClientContext): ReadVideoBytes {
   }
 }
 
-/**
- * 从上下文里取 `documentPreviews` 注册表。
- *
- * 先试属性读（供 `ctx.inject(['documentPreviews'], scope => …)` 的子 scope 与测试
- * 替身使用），被 Cordis 拒绝时退回 `optionalService`（`ctx.get`）。
- */
+/** Try property access for injected child scopes and test doubles, then fall back to `optionalService`. */
 function documentPreviewsOf(scope: ClientContext): DocumentPreviewRegistryService | undefined {
   try {
     const direct = (scope as unknown as { documentPreviews?: DocumentPreviewRegistryService }).documentPreviews
     if (direct !== undefined) return direct
   } catch {
-    // Cordis 拒绝未声明 inject 的属性读：退回 optionalService。
+    // Cordis refused the undeclared property read: fall back to optionalService.
   }
   return optionalService(scope, 'documentPreviews') as DocumentPreviewRegistryService | undefined
 }
 
-/**
- * 挂载 MiniMax 视频的侧边栏渲染器。
- *
- * 两个注册各管一半，形状逐字照抄宿主
- * `ui-sidebar-documentpreview/src/client/image/index.ts`：
- *
- * 1. `documentPreviews.register` 声明「mp4/webm/mov/m4v 归我」，`priority: 'extension'`
- *    让外部实现排在内置实现之前（`document/registry.ts` 的排序规则）；
- * 2. `sidebar.right.tab.document` 的 keyed 槽用**同一个 id** 注册正文。
- *
- * 两段都包在 `ctx.effect` 里，返回注册器给的幂等卸载函数：插件行被禁用时定义与
- * 正文一起消失，不会留下一个注册了却渲染不出的实现。
- *
- * `documentPreviews` 是宿主文档预览插件通过 `ctx.reflect.provide` 给的服务，它的
- * `inject` 比本插件多 `sidebarRightTabs` / `remote.workspaceFiles` / `resources`，
- * 因此在浏览器启动时通常晚于本插件激活。若它在 `apply(ctx)` 瞬间尚未上线，则通过
- * `ctx.inject(['documentPreviews'], …)` 在它上线时自动补注册。
- *
- * @param ctx - 浏览器根上下文。
- */
+/** Mount the MiniMax video sidebar renderer in two registrations sharing one id: declare mp4/webm/mov/m4v at extension priority, then render the keyed tab body. Both register under `ctx.effect`, and a late `documentPreviews` service is picked up through `ctx.inject`. */
 function installVideoDocumentPreview(ctx: ClientContext): void {
   const registerPreview = (scope: ClientContext): (() => void) => {
     const registry = documentPreviewsOf(scope)
@@ -817,9 +674,7 @@ function installVideoDocumentPreview(ctx: ClientContext): void {
       scope.effect(() => registerPreview(scope), 'dsh-minimax-code: video preview definition')
     })
   }
-  // 正文不注入取字节通道：定义的 `loading: 'bytes-complete'` 已经让宿主把整段
-  // 文件读好，再通过 keyed 槽的 `content` 交下来（内置的图像渲染器同一条路）。
-  // 自己再读一遍等于把同一段字节在 RPC 上传两次。
+  // Do not inject a byte channel: `loading: 'bytes-complete'` already hands the full file through the slot's `content`, and reading again would send it twice.
   ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register({
     name: 'sidebar.right.tab.document',
     key: MINIMAX_VIDEO_PREVIEW_ID,

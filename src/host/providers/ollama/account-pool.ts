@@ -22,12 +22,11 @@ import type { OllamaAccountSummaryDto } from '../../../shared/ollama-contracts.t
 export interface OllamaPoolAccount extends PoolAccountShape<OllamaCredentials> {
   /** Model id this account last served, for the card's detail line. */
   lastModelId?: string
-  // What this key has consumed, accumulated locally. Counted from the token
-  // counts Ollama's own API reports on each response (prompt_eval_count and
-  // eval_count) and summed here. This measures spend, it is NOT a quota: the
-  // service publishes no account limit, no remaining balance and no reset time,
-  // so nothing can report what is left - only what has gone. A user who needs a
-  // remaining figure has to read the web dashboard.
+  // What this key has consumed, accumulated locally. Counted from the token counts Ollama's
+  // own API reports on each response (prompt_eval_count and eval_count) and summed here.
+  // This measures spend, it is NOT a quota: the service publishes no account limit, no
+  // remaining balance and no reset time, so nothing can report what is left - only what has
+  // gone. A user who needs a remaining figure has to read the web dashboard.
   usage?: {
     inputTokens: number
     outputTokens: number
@@ -48,14 +47,10 @@ export function ollamaPoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'ollama-pool.json')
 }
 
-/**
- * Stable identity of one key.
- *
- * Ollama hands the user a bare key and nothing else — no account id, no email —
- * so the key's own digest is the only identity available. It is never written
- * anywhere: it exists to tell two pasted keys apart inside the pool document,
- * and it is not a credential and cannot be used as one.
- */
+/** Stable identity of one key. Ollama hands the user a bare key and nothing else — no account
+ * id, no email — so the key's own digest is the only identity available. It is never written
+ * anywhere: it exists to tell two pasted keys apart inside the pool document, and it is not a
+ * credential and cannot be used as one. */
 export function ollamaAccountKey(credentials: OllamaCredentials): string {
   return createHash('sha256').update(credentials.apiKey).digest('hex')
 }
@@ -67,7 +62,6 @@ function optionalString(record: Record<string, unknown>, key: string): string | 
   return value
 }
 
-/** Non-negative integer, or undefined for anything else. */
 function counter(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined
   return Math.floor(value)
@@ -143,10 +137,8 @@ export interface OllamaAccountPoolOptions {
 }
 
 /**
- * Ollama's account pool.
- *
- * An Ollama credential is a static key that never expires, so this wrapper
- * supplies identity, the display alias a user chose, and the mirror of the
+ * Ollama's account pool. An Ollama credential is a static key that never expires, so this
+ * wrapper supplies identity, the display alias a user chose, and the mirror of the
  * single-credential file — no refresh logic is needed anywhere.
  */
 export class OllamaAccountPool extends AccountPoolCore<
@@ -211,13 +203,10 @@ export class OllamaAccountPool extends AccountPoolCore<
     this.store = store
   }
 
-  /**
-   * Pick the key for the next request, skipping accounts already tried.
-   *
-   * Ollama's credential carries no deployment dimension - there is one cloud
-   * endpoint and every key is valid for it - so the account and its key are
-   * returned together and nothing has to be attached to the credential.
-   */
+  /** Pick the key for the next request, skipping accounts already tried. Ollama's credential
+   * carries no deployment dimension - there is one cloud endpoint and every key is valid for it
+   * - so the account and its key are returned together and nothing has to be attached to the
+   * credential. */
   async getEffectiveCredential(
     excludeIds?: ReadonlySet<string>,
     fetchFn: typeof fetch = fetch,
@@ -230,12 +219,11 @@ export class OllamaAccountPool extends AccountPoolCore<
     return this.store
   }
 
-  // Add one completed turn to an account's running totals. Called after the
-  // stream ends, so a turn that failed mid-answer contributes nothing even
-  // though the service may still have billed for it: the counts are only read
-  // off a completed response. The write goes through the core's locked mutation
-  // path so a concurrent rotation cannot lose it, and a missing account is not
-  // an error - the pool may have been edited while a request was in flight.
+  // Add one completed turn to an account's running totals. Called after the stream ends, so
+  // a turn that failed mid-answer contributes nothing even though the service may still have
+  // billed for it: the counts are only read off a completed response. The write goes through
+  // the core's locked mutation path so a concurrent rotation cannot lose it, and a missing
+  // account is not an error - the pool may have been edited while a request was in flight.
   async recordUsage(accountId: string, inputTokens: number, outputTokens: number): Promise<void> {
     if (inputTokens <= 0 && outputTokens <= 0) return
     await this.updatePool((data) => {

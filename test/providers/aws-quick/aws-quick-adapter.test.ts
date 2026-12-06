@@ -129,7 +129,7 @@ describe('AWS Quick adapter',()=>{
   try{
    const fake=fakeConnection([[{kind:'text',delta:'OK'},{kind:'done',reason:'stop'}]])
    const adapter=new AwsQuickAdapter({settings:new AwsQuickSettingsStore(file),outpost,openConnection:async()=>fake.connection})
-   const big='Writing code for run_code. '.repeat(4000) // ~104 KB, like the preset in #126
+    const big='Writing code for run_code. '.repeat(4000) // ~104 KB, large enough to exceed the request budget
    const req={model:'quick-balanced',sessionId:'s',tools:[],messages:[{role:'system',content:[{type:'text',text:big}]},{role:'user',content:[{type:'text',text:'OK'}]}]}
    const chunks=await collect(adapter.stream(req as never));expect(chunks.at(-1)).toMatchObject({reason:{kind:'stop'}})
    // The latest user input is preserved verbatim, not trimmed.

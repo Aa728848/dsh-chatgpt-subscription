@@ -1,12 +1,6 @@
 /**
- * The Host's own language support: normalization, the runtime the client mirror
- * fills, and the provider names built on top of it.
- *
- * Two invariants are load-bearing and are asserted here rather than left to the
- * compiler: Chinese stays the default (an install that never mirrors must keep
- * the wording it shipped with), and the three dictionaries carry the same keys
- * with the same placeholders (a value that lost a `{name}` renders a sentence
- * with a hole in it, which no type can catch).
+ * Chinese remains the default when no mirror arrives, and the three dictionaries
+ * must carry the same keys and placeholders.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES, normalizeLocale } from '../../src/shared/i18n-contracts.ts'

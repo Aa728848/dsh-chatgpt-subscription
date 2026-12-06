@@ -1,6 +1,3 @@
-/**
- * GLM（ZCode 账号）线路的 **OpenAI 兼容面**（协议 B）线映射。
- */
 
 import {
   CONTEXT_OVERFLOW_CODE,
@@ -40,47 +37,23 @@ import {
  * 与上游那张业务码表不是一回事——`ERROR_CODE` 说的是上游说了什么，
  * 这一个说的是本线路在发请求之前就知道做不到。处置因此不同：后者不该重试，
  * 也不该让用户以为「上游出问题了」，而是换模型或换调用方式。
- *
- * 取值是 harness 的**通用码** `UNSUPPORTED_OPTION`，不是本线路自造的：harness 自己的
- * provider 就在用同一个串（`packages/llm/llm-pi-ai/src/adapter.ts:335` 抛的是
- * `new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')`），
- * 本线路的 Anthropic 面（`mapper-anthropic.ts`）也用同一个串。
- *
- * 所以两个面共用一个码：装配层要判断「这个面做不到这件事」时，只有一个词要认，
- * 而不是先问是哪个面。自造一个带线路前缀的码会让调用方多学一个词，
- * 也会让同一个线路的两面出现两个说法。
  */
 export const UNSUPPORTED_OPTION_CODE = 'UNSUPPORTED_OPTION'
 
-/** 上游 Chat Completions 路径，接在 `CHAT_PATH_OPENAI` 之后。 */
 export const CHAT_COMPLETIONS_SEGMENT = '/chat/completions'
 
-/** 上游模型清单路径，接在同一个 `CHAT_PATH_OPENAI` 之后。 */
 export const MODELS_SEGMENT = '/models'
 
-/** 本面一个完整请求的 URL：`{apiBase}{CHAT_PATH_OPENAI}/chat/completions`。 */
 export function chatCompletionsUrl(region: GlmRegion, env: NodeJS.ProcessEnv = process.env): string {
   return apiBaseForRegion(region, env) + CHAT_PATH_OPENAI + CHAT_COMPLETIONS_SEGMENT
 }
 
-/** 本面模型清单的 URL：`{apiBase}{CHAT_PATH_OPENAI}/models`。 */
 export function modelsUrl(region: GlmRegion, env: NodeJS.ProcessEnv = process.env): string {
   return apiBaseForRegion(region, env) + CHAT_PATH_OPENAI + MODELS_SEGMENT
 }
 
 /**
  * OpenAI 兼容面的请求头。
- *
- * 认证是 `Authorization: Bearer {credential}`，credential 是兑换链换出来的
- * `{id}.{secret}` Coding Plan Key（计划 §3.2、§3.3）。
- *
- * **刻意不发 `x-api-key`**：双头是 **Anthropic 兼容面**的性质，官方源码注释逐字写着
- * 「Anthropic 兼容网关会同时读取 x-api-key 和 Bearer Authorization」
- * （`model/model-execution.ts:425-437`，计划 §3.3）。本面只读 Bearer，
- * 多发一个头不会更好，只会让日后复审误以为两面共用一套认证。
- *
- * 配额接口则**反过来**用裸 Key、不加 Bearer（见 `./types.ts` 的 `QUOTA_PATH` 注释），
- * 那是另一条路，不归本文件管。
  */
 export function glmOpenAiHeaders(
   credential: string,
@@ -94,10 +67,6 @@ export function glmOpenAiHeaders(
     ...extra,
   }
 }
-
-// ---------------------------------------------------------------------------
-// 读原始值的几个小助手
-// ---------------------------------------------------------------------------
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -119,16 +88,8 @@ function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
 }
 
-// ---------------------------------------------------------------------------
-// 逐模型能力声明
-// ---------------------------------------------------------------------------
-
 /**
  * 调用方（适配器）交给本映射的**逐模型**能力声明。
- *
- * 存在的原因是一条硬规则：**能力不得从模型名推断**（计划 §1、§7）——
- * 历史草案记录过 `glm-5.3-flash` 收图而 `glm-5.3` 不收、`glm-5.2` 两个档位而
- * `glm-5.3` 三个。所以本文件只读声明，绝不看 `options.model` 里的字符串。
  */
 export interface GlmOpenAiModelRoute {
   /**
@@ -138,13 +99,12 @@ export interface GlmOpenAiModelRoute {
    * `convergeGlmEffort` 对空梯子返回 null，调用方据此不发，而不是发一个模型不认的值。
    */
   readonly reasoningEfforts: readonly string[]
-  /** 是否接受 image 输入。 */
+
   readonly supportsImages: boolean
   /**
    * 调用方未给 `maxTokens` 时本线路请求的输出上限。
    *
-   * 缺省取 `DEFAULT_MAX_TOKENS`，那个常量在 `./types.ts` 里已标注**未验证**
-   * （它不是任何 GLM-5.x 模型的官方上限，只是历史兜底值）。
+   * 缺省取 `DEFAULT_MAX_TOKENS`，它不是任何 GLM-5.x 模型的官方上限，只是保守兜底值。
    */
   readonly defaultMaxTokens?: number
 }
@@ -161,19 +121,12 @@ export const UNDECLARED_MODEL_ROUTE: GlmOpenAiModelRoute = {
   supportsImages: false,
 }
 
-// ---------------------------------------------------------------------------
-// Durable request images
-// ---------------------------------------------------------------------------
-
-/** 本面需要的附件接缝：一个持久图片的已验证字节。 */
 export type AttachmentImageReader = Pick<AttachmentStore, 'readImage'>
 
-/** 一个请求内已解析的持久图片，或「已证明读不出来」。 */
 export type ResolvedRequestImage =
   | { readonly kind: 'inline'; readonly mediaType: string; readonly data: string }
   | { readonly kind: 'unavailable' }
 
-/** 按持久附件 id 索引的图片；由一次请求构建消费。 */
 export type ResolvedRequestImages = ReadonlyMap<string, ResolvedRequestImage>
 
 const NO_RESOLVED_IMAGES: ResolvedRequestImages = new Map()
@@ -183,9 +136,6 @@ const NO_RESOLVED_IMAGES: ResolvedRequestImages = new Map()
  *
  * 取本仓库其余 OpenAI 形状线路的同一个值（`zhipu` 的同名常量），
  * 理由是让图文与工具 schema 留在同一个 body 里。
- *
- * **未验证**：GLM Coding Plan 这个面对单请求图片字节的真实上限没有实测样本，
- * 缺一份超限请求的真实响应。W5 的客户端一旦拿到真实 413/1214 响应即可调整此值。
  */
 export const MAX_REQUEST_IMAGE_BYTES = 12 * 1024 * 1024
 
@@ -193,7 +143,6 @@ const OMITTED_IMAGE_TEXT =
   '[image omitted to keep the request within its image limit; older images are omitted first. '
   + 'If this image is still needed, read its file again when a path is available; otherwise ask the user to attach it again.]'
 
-/** 本面接受的内联 base64 媒体类型。 */
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 function attachmentOf(block: Record<string, unknown>): ImageAttachmentRef | undefined {
@@ -251,7 +200,7 @@ function collectRequestImageBytes(content: unknown, lengths: number[]): void {
 /**
  * 一次请求的图片字节超出 {@link MAX_REQUEST_IMAGE_BYTES} 时，把最老的内联图片换成占位文本。
  *
- * 持久历史不动，只改即将发出的那一份请求。
+ * 已存消息不动，只改即将发出的那一份请求。
  */
 export function offloadOldestRequestImages(options: GenerateOptions): GenerateOptions {
   const lengths: number[] = []
@@ -371,10 +320,6 @@ function imageBlockToInline(block: Record<string, unknown>, images: ResolvedRequ
   return resolved?.kind === 'inline' ? { mediaType: resolved.mediaType, data: resolved.data } : undefined
 }
 
-// ---------------------------------------------------------------------------
-// 消息投影
-// ---------------------------------------------------------------------------
-
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
   if (!Array.isArray(content)) return ''
@@ -402,7 +347,6 @@ function toolResultText(blocks: unknown): string {
     .join('')
 }
 
-/** 一个工具结果的 `image_url` 块；它们骑在一条 user 消息上。 */
 function toolResultImageBlocks(blocks: unknown, images: ResolvedRequestImages): OpenAIMessage[] {
   if (!Array.isArray(blocks)) return []
   const out: OpenAIMessage[] = []
@@ -458,7 +402,7 @@ function nonSystemMessages(options: GenerateOptions): Message[] {
   return out
 }
 
-/** 把前导连续系统贡献收成开头那一条 system 消息；中置增量系统消息留在历史原位保缓存。 */
+/** 把前导连续系统贡献收成开头那一条 system 消息；中置增量系统消息留在原位置保缓存。 */
 function leadingSystemText(options: GenerateOptions): string | undefined {
   const parts: string[] = []
   if (typeof options.system === 'string' && options.system.trim() !== '') parts.push(options.system)
@@ -470,17 +414,12 @@ function leadingSystemText(options: GenerateOptions): string | undefined {
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
 
-/** 去掉上游网关会拒或会忽略的 JSON-Schema 元关键字。 */
 export function stripMetaSchema(schema: unknown): Record<string, unknown> {
   if (!isRecord(schema)) return { type: 'object', properties: {} }
   const copy: Record<string, unknown> = { ...schema }
   delete copy.$schema
   return copy
 }
-
-// ---------------------------------------------------------------------------
-// OpenAI Chat Completions 请求
-// ---------------------------------------------------------------------------
 
 type OpenAIMessage = Record<string, unknown>
 
@@ -526,8 +465,7 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
         function: { name: block.name, arguments: toolCallArguments(block.arguments) },
       })
     }
-    // reasoning 块从不在回放里重发：这个端点不收没有签名的思考块
-    // （历史 mapper 注释）。所以本线路的请求体永远不带思考。
+    // 这个端点不收没有签名的思考块，所以本线路的请求体永远不带思考。
   }
   return { content: textParts.join(''), toolCalls }
 }
@@ -538,8 +476,6 @@ function openAIAssistantContent(message: Message): { content: string; toolCalls:
  * `reasoning_effort` 先经 `convergeGlmEffort()` 收敛到目录声明的梯子上：
  * DSH 的词汇比上游宽，而上游收到不认识的档位会直接报 1214。
  * 梯子为空时**不发**该字段，而不是发一个模型不认的值。
- *
- * `thinking` 与 `stream_options` 一律**不发**，理由见文件头第 3、4 条。
  */
 export function buildChatRequest(
   options: GenerateOptions,
@@ -574,7 +510,7 @@ export function buildChatRequest(
       const { content, toolCalls } = openAIAssistantContent(message)
       const entry: OpenAIMessage = { role: 'assistant', content }
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
-      // 既无文本也无调用的 assistant 轮在这里什么都不带。
+
       if (content !== '' || toolCalls.length > 0) messages.push(entry)
       continue
     }
@@ -583,21 +519,13 @@ export function buildChatRequest(
     messages.push({ role: 'user', content })
   }
 
-  // 档位收敛跨两套词汇表排名：`minimal` 会落到 `low` 而不是被误升成 `high`
-  // （只排上游那三档时，未识别一律落中档，那正是本仓库历史记录过的 bug）。
-  //
-  // `none`（DSH 词汇表里「关思考」）同样被发成 `low`，这是**本面无法表达关思考的后果**，
-  // 不是映射出错：这个面唯一的关思考拼法是 `thinking.type`，而本线路任何模型都不发它
-  // （见文件头第 3 条——GLM-5.3 / GLM-5.3-FLASH / GLM-4.7 把那个值当错误）。
-  // 换句话说：用户要求关、模型关不掉，这里给出的是梯子最低档，
-  // 与 minimax 线的 forced-thinking 先例同一形状。
   const requested = options.reasoningEffort === undefined ? '' : String(options.reasoningEffort).trim()
   const effort = requested === '' ? null : convergeGlmEffort(requested, route.reasoningEfforts)
 
   return {
     model: options.model,
     messages,
-    // 本线路只走流式：没有一条同步分支去处理非流式响应。
+
     stream: true,
     max_tokens: options.maxTokens ?? route.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
@@ -606,7 +534,7 @@ export function buildChatRequest(
       ? {
           tools: options.tools.map((tool) => ({
             // `toolUpdate: 'in-history'` 下的延迟声明在此剥离 `deferLoading`（OpenAI 兼容面不认该字段），
-            // 工具增删变化由历史中的 `<system-reminder>` 原位传达，移除工具时不改写声明前缀。
+            // 工具增删变化由消息序列中的 `<system-reminder>` 原位传达，移除工具时不改写声明前缀。
             type: 'function',
             function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
           })),
@@ -616,10 +544,6 @@ export function buildChatRequest(
     ...(effort === null ? {} : { reasoning_effort: effort }),
   }
 }
-
-// ---------------------------------------------------------------------------
-// 业务错误码分类
-// ---------------------------------------------------------------------------
 
 /**
  * 从一份响应正文里读出平台自己的数字业务码。
@@ -634,29 +558,6 @@ export function readGlmErrorCode(detail: string): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-/**
- * 把一次失败的 HTTP 响应映射成一个 DSH 失败。
- *
- * 「可重试」一列照 `./types.ts` 的 `ERROR_CODE` 表读：只有 `RATE_LIMITED` 与
- * `OVERLOADED` 值得退避重试；`USAGE_LIMIT` / `PLAN_LIMIT` 带着重置时刻，
- * 立即重试只会在已用尽的窗口上继续失败。
- *
- * **这张码表与 Anthropic 面（`mapper-anthropic.ts`）必须逐行对齐**：同一个上游业务码
- * 在两个面上要报同一个 LlmError code，否则装配层要判断「这是要重登」「这是额度用尽」
- * 「这是模型不存在」时就得先问是哪个面。所以**改这里必须同时改那里**，反之亦然。
- *
- * 三个键的选择理由（不是随手挑的）：
- *
- * - `AUTH`：共享号池 `src/host/common/account-pool.ts` 的鉴权失败出口一律用这个串
- *   （:635 / :710 / :715 / :749 / :839 / :845），W6 复用那份池，所以它就是
- *   「这个账号要重登」的判断键。
- * - `QUOTA`：harness 导出的规范码，语义就是「账号额度或余额已耗尽」；
- *   它不在任何线路的 retryableCodes 里，所以额度类「不可重试」这条要求自动成立。
- * - `NOT_FOUND`：语义是「资源不存在」，与其余线路一致（404 也报这个）。
- *
- * `INVALID_ARGS` 同样是 harness 的通用码：参数被拒不是 provider 故障，
- * 不该退化成通用错误——那条路会让装配层以为该找上游，而它要找的是本地的请求构造。
- */
 /**
  * `ERROR_CODE` 表里三个鉴权码。
  *
@@ -675,14 +576,18 @@ const AUTH_BUSINESS_CODES = new Set<number>([
  * 这张集合的用处是让状态行不再压过业务码：`NO_PERMISSION`(1220) 的文档状态**就是 403**，
  * 可它说的不是「凭据坏了」，是「套餐没开这个 API」。按状态行读会把一个套餐权限问题
  * 报成鉴权失败，装配层随后把这个账号踢去重新登录，而重新登录根本解决不了套餐问题。
- *
- * 这正是冻结 `ERROR_CODE` 表那句「分类不能停在状态行」的字面意思，也是 Anthropic 面
- * 已经做对的事（它先查业务码，只在没有业务码时才让状态行兜底）。
  */
 const NON_AUTH_BUSINESS_CODES = new Set<number>(
   Object.values(ERROR_CODE).filter((value) => !AUTH_BUSINESS_CODES.has(value)),
 )
 
+/**
+ * 把一次失败的 HTTP 响应映射成一个 DSH 失败。
+ *
+ * 「可重试」一列照 `./types.ts` 的 `ERROR_CODE` 表读：只有 `RATE_LIMITED` 与
+ * `OVERLOADED` 值得退避重试；`USAGE_LIMIT` / `PLAN_LIMIT` 带着重置时刻，
+ * 立即重试只会在已用尽的窗口上继续失败。
+ */
 export function classifyGlmOpenAiFailure(
   status: number,
   detail: string,
@@ -693,7 +598,6 @@ export function classifyGlmOpenAiFailure(
 
   // 鉴权失败报 `AUTH`：共享号池的鉴权出口用的就是它，装配层靠这一个键判断
   // 「这个账号要重新登录」，换成一个同义但不同的码会让号池认不出来。
-  //
   // 判据是「业务码说了算，状态行只在业务码不认识时兜底」：带着 1220（套餐没开这个 API）
   // 的 403 不是凭据问题，若按状态行读就会把它报成 AUTH，然后号池把这个账号送去重登，
   // 而重登解决不了套餐问题——用户看到的会是「明明套餐在，却一直要重新登录」。
@@ -816,30 +720,10 @@ export function classifyGlmOpenAiFailure(
   }
 
   // 裸 429（正文没给业务码）判**不可重试**。
-  //
   // 先验：这一族里**可重试的只有限流与过载那几条**（`RATE_LIMITED` / `OVERLOADED`，
   // 以及后补的 `RATE_LIMIT_TRANSIENT` / `OVERLOADED_BUSINESS`），其余全是额度类
   // 或终局的限流类（`NO_BALANCE` / `USAGE_LIMIT` / `PLAN_EXPIRED` / `PLAN_LIMIT` /
   // `MODEL_NOT_IN_PLAN` / `RATE_LIMIT_BLOCKED` / `FAIR_USE_LIMITED` / `USAGE_LIMIT_5H` …）。
-  // 这里刻意**不写条数**：`ERROR_CODE` 表会随官方错误码表增补，静态计数一改就又是一次
-  // 过时注释——要复审请读表本身，不要读计数。
-  // 表的注释逐字写着「`USAGE_LIMIT` / `PLAN_LIMIT` 带重置时刻，正确处置是等窗口重置
-  // 或提示用户，立即重试只会在已用尽的窗口上继续失败」。
-  //
-  // 所以缺少业务码时，默认应当是**不可重试**：把真实原因报给用户，而不是赌它是限流
-  // 然后进入自动退避重试——赌错的后果是在一个已经用尽的窗口上反复失败，
-  // 还会多烧一次额度。
-  //
-  // `retry-after` 在这里仍然读取并下发：它是一个真实存在的响应头，上游常拿它当重置提示，
-  // 界面上「N 秒后再试」比「未知错误」有用得多。它不改变本次的不可重试判定。
-  //
-  // **与 Anthropic 面（`mapper-anthropic.ts`）一致，改一处必须同时改另一处。**
-  //
-  // **本面当前不可达**：随包目录里四个模型（`GLM-5.3` / `GLM-5.3-Flash` /
-  // `GLM-5.2` / `GLM-5-Turbo`）的 `wire` 全是 `'anthropic'`，未知模型按 D3 拒绝而不猜协议，
-  // 所以没有一行请求走这个面。上一轮官方对齐（effort 出口改 `output_config`、补业务码）
-  // **只改了 Anthropic 面**：本文件的字段名与判定逻辑一行未动，本轮只把上面那句会随表
-  // 增补而过时的静态计数换成不依赖条数的说法——**未随本轮实测，也未改变任何行为**。
   if (status === 429) {
     const after = headers ? retryAfterMs(headers) : undefined
     return new LlmError(
@@ -857,10 +741,6 @@ export function classifyGlmOpenAiFailure(
   return new LlmError(`${PROVIDER_NAME} 接口错误（${status}）:${suffix || '无响应正文'}`, 'PROVIDER_ERROR', { status })
 }
 
-// ---------------------------------------------------------------------------
-// 流式
-// ---------------------------------------------------------------------------
-
 interface PendingToolCall {
   blockIndex: number
   id: string
@@ -869,18 +749,17 @@ interface PendingToolCall {
   started: boolean
 }
 
-/** 一次流式响应的累积状态。 */
 export interface GlmOpenAiStreamState {
   blocks: OutboundContentBlock[]
   current: { index: number; type: 'text' | 'reasoning'; text: string } | null
-  /** 线上工具下标 -> 累积中的调用。 */
+
   toolCalls: Map<number, PendingToolCall>
   hasContent: boolean
   hasToolCall: boolean
   finishReason: string | null
-  /** `[DONE]` 哨兵到了。 */
+
   done: boolean
-  /** 终止块已经发出过。 */
+
   finished: boolean
   inputTokens: number
   outputTokens: number
@@ -945,7 +824,6 @@ function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
-/** 喂进来一条 `/chat/completions` 的 SSE 行。 */
 export function processStreamLine(line: string, state: GlmOpenAiStreamState): StreamChunk[] {
   const trimmed = line.trim()
   if (state.finished || !trimmed.startsWith('data:')) return []
@@ -1076,7 +954,6 @@ function applyToolDelta(entry: Record<string, unknown>, state: GlmOpenAiStreamSt
     if (name !== undefined && name !== '') call.name = name
   }
 
-  // 参数片段按原样累加，从不解析再序列化：分片边界与转义都属于模型给的原文。
   const argsDelta = asString(fn.arguments) ?? ''
   if (argsDelta !== '') call.arguments += argsDelta
 

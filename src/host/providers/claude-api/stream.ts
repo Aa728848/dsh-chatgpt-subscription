@@ -1,19 +1,7 @@
 /**
- * SSE state machine for the claude-api line: one Anthropic Messages event line in,
- * DSH StreamChunks out. Mirrors relayone/mapper-anthropic.ts (read, not imported)
- * with the claude-api additions:
- *
- * - a content_block_start of type "compaction" arrives WHOLE (no deltas): its content
- *   is emitted as text and exposed as state.compaction for the adapter to store;
- * - thinking blocks with empty text but a signature are kept for replay; unsigned
- *   thinking is not replayable and gets a null replay slot;
- * - server_tool_use and its result blocks are kept for replay verbatim without
- *   emitting DSH blocks (the harness must not dispatch a server-side call locally);
- * - usage is read from message_start / message_delta and, when usage.iterations is
- *   present, summed over the iterations (top-level counts are 0 on a compaction
- *   response);
- * - stop_reason "compaction" finishes normally; a stream without message_stop is an
- *   error (assertClaudeApiStreamComplete), never a success.
+ * Anthropic Messages SSE -> DSH StreamChunks. Compaction blocks arrive whole and
+ * are exposed for replay; signed thinking and server-tool blocks replay verbatim;
+ * usage sums `iterations` when present; a stream without message_stop is an error.
  */
 
 import { LlmError, type OutboundContentBlock, type StreamChunk, type TokenUsage } from '../../common/llm-compat.ts'

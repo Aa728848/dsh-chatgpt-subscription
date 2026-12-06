@@ -93,7 +93,6 @@ function adoptedCredentials(): GlmCodingPlanCredentials {
   })
 }
 
-/** 内存号池后端：平台后端在无 keyring 的 CI 上不可用。 */
 function memoryPoolBackend<T>(): CredentialStore<T> {
   let data: T | null = null
   return {
@@ -124,7 +123,6 @@ describe('GLM 适配器：按 wire 路由两个 mapper', () => {
   })
 
   it('openai 面打 Coding Plan 专用前缀，且只发 Bearer', () => {
-    // 随包目录四行全是 anthropic（计划 §6.1 的注记），所以这里用一行自造能力行。
     const entry: GlmModelEntry = {
       ...undeclaredGlmModelEntry('glm-openai-row'),
       wire: 'openai',
@@ -158,7 +156,6 @@ describe('GLM 适配器：ladder 由装配层传入', () => {
     // 官方 Anthropic 面的 effort 出口是 output_config.effort，不是顶层 reasoning_effort。
     expect(plan.body.output_config).toEqual({ effort: 'low' })
     expect(plan.body.reasoning_effort).toBeUndefined()
-    // GLM-5.3 家族的官方 map 没有 disabled 分支，所以恒开发 type: enabled。
     expect(plan.body.thinking).toEqual({ type: 'enabled' })
   })
 
@@ -174,8 +171,6 @@ describe('GLM 适配器：ladder 由装配层传入', () => {
   })
 
   it('目录的 thinkingDisableable 被传进 mapper：GLM-5.2 可关、GLM-5.3 / GLM-5.4 恒开', () => {
-    // 官方规则集逐字：GLM-5.2 的 reasoningLevel.values 是 ["disabled","high","max"]，
-    // GLM-5.3 / GLM-5.4 是 ["low","high","max"]——没有 disabled。
     const none = { reasoningEffort: 'none' as never }
     const glm52 = buildGlmRequestPlan(options('GLM-5.2', none), {
       region: 'intl',
@@ -203,7 +198,6 @@ describe('GLM 适配器：ladder 由装配层传入', () => {
   })
 
   it('GLM-5-Turbo 是开关型：关思考时只发 disabled', () => {
-    // 官方 .*GLM-5-Turbo.* 的 reasoningLevel.values 是 ["disabled","enabled"]。
     const plan = buildGlmRequestPlan(
       options('GLM-5-Turbo', { reasoningEffort: 'none' as never }),
       { region: 'intl', entry: resolveGlmModel('GLM-5-Turbo') },
@@ -241,8 +235,6 @@ describe('GLM 适配器：冷却键看 429，而不是只看 code', () => {
   it('额度用尽的 429（code 1308）判成 QUOTA，但仍然冷却该账号', () => {
     const failure = classifyGlmOpenAiFailure(429, JSON.stringify({ code: 1308, message: '用量窗口已用尽' }))
     expect(failure.code).toBe('QUOTA')
-    // 这就是本条规则的全部要点：只看 code 的话这里永远不会冷却，
-    // 号池会一遍又一遍把同一个已用尽账号派出去。
     const decision = glmCooldownDecision({ status: 429, body: { code: 1308 } })
     expect(decision.cooldown).toBe(true)
     expect(decision.durationMs).toBe(GLM_POOL_COOLDOWN_MS)
@@ -405,7 +397,6 @@ describe('GLM 号池：adopt 账号永不可刷新', () => {
     expect(rows[0]?.removable).toBe(false)
     const stored = (await pool.read()).accounts[0]!.credentials
     await expect(pool.renewCredential(rows[0]!.id)).rejects.toBeInstanceOf(GlmAdoptedCredentialRefreshError)
-    // 判别式在**写回与读回之后**仍在：这是「永不可刷新」跨重启成立的全部原因。
     expect(isAdoptedZcodeCredential(stored)).toBe(true)
 
     const browserPool = new GlmCodingPlanAccountPool({ backend: memoryPoolBackend() })

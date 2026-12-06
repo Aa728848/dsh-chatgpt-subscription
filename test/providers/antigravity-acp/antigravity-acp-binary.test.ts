@@ -1,11 +1,8 @@
 /**
- * Binary resolution and download.
- *
- * No test here touches the network: the archive is either already a fixture file
- * or fetched through an injected `fetch`. What is asserted is the order in which
- * candidates are tried, and the two safety properties that make the download
- * acceptable at all - a redirect is refused, and a hash mismatch deletes the
- * bytes instead of executing them.
+ * Binary resolution and download. No test here touches the network: the archive is either already a
+ * fixture file or fetched through an injected `fetch`. What is asserted is the order in which
+ * candidates are tried, and the two safety properties that make the download acceptable at all - a
+ * redirect is refused, and a hash mismatch deletes the bytes instead of executing them.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

@@ -1,11 +1,5 @@
-/**
- * Capability table for the Kimi model list.
- *
- * Extracted from the settings card so the layout is testable: an earlier
- * revision inlined each capability as prose beside the model name, which
- * stretched the name column and pushed the descriptions out of alignment.
- * Capabilities are now short tags in their own columns, with the per-model
- * detail kept in a hover title.
+/** Capability table for the Kimi model list, extracted so the layout is testable.
+ * Short tags keep model names aligned; per-model wire, thinking and limit facts live in the hover title.
  */
 import React from 'react'
 import type { KimiCodeModelOption } from '../../../shared/kimi-code-contracts.ts'
@@ -13,11 +7,9 @@ import { useLineDict } from '../../common/line-locale.ts'
 import { effortLadder, wireLabel } from './labels.ts'
 import { NS_KIMI_CODE, zh } from './locales.ts'
 
-/**
- * Render one quota multiplier the way the official table states it: "2x", "3x".
- *
- * The value is transcribed, never computed — the service is the only party that
- * knows how a request is billed, so this shows what the model table declares.
+/** Render one quota multiplier the way the official table states it: "2x", "3x". The value is
+ * transcribed, never computed — the service is the only party that knows how a request is billed,
+ * so this shows what the model table declares.
  */
 function formatMultiplier(value: number): string {
   return `${value}x`
@@ -84,12 +76,10 @@ export function KimiModelCapabilities({ models }: KimiModelCapabilitiesProps): R
                 </td>
                 <td className="dsha-cap-notes">
                   {model.quotaMultiplier === null
-                    // An unpublished multiplier is stated, not left blank: this
-                    // line is the only cost fact the table carries, so a missing
-                    // line would read as a row that was skipped. No number is
-                    // invented — the official table publishes none for these ids.
-                    // Its own line like a published multiplier, in the tertiary
-                    // "off" tone rather than the primary tone a real value gets.
+                    // An unpublished multiplier is stated, not left blank: this line is the only cost fact the table carries, so a
+                    // missing line would read as a row that was skipped. No number is invented — the official table publishes none
+                    // for these ids. Its own line like a published multiplier, in the tertiary "off" tone rather than the primary
+                    // tone a real value gets.
                     ? <div className="dsha-cap-off">{t.quotaCost} {t.quotaUnknown}</div>
                     : (
                       <span className="dsha-cap-cost">

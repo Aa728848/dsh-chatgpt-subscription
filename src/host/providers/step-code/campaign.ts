@@ -1,9 +1,3 @@
-/**
- * Step Code 额度活动：官方 Dashboard 协议、持久化状态与自动领取调度。
- *
- * 领取是写操作，所以这里的所有 guard 都默认失败关闭：查询不到唯一可领取活动、
- * 状态文件写不进去、结果不确定或身份被拒绝时，一律不提交。
- */
 
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -306,7 +300,6 @@ export async function readStepCampaignGrants(
   return parseStepCampaignGrants(result.payload)
 }
 
-/** 自动领取状态文件；只保存哈希身份与非机密结果。 */
 export function stepCampaignStatePath(): string {
   return path.join(dshHomeDir(), 'storages', 'step-code-campaign.json')
 }
@@ -403,7 +396,7 @@ export class StepCodeCampaignService {
     this.now = options.now ?? (() => Date.now())
   }
 
-  /** 释放 timer 时一并中止在途请求。 */
+
   dispose(): void {
     this.disposed = true
     this.controller.abort()
@@ -420,7 +413,7 @@ export class StepCodeCampaignService {
         if (entry !== undefined) this.entries[key] = entry
       }
     } catch {
-      // 缺失或损坏的状态文件从空状态开始；上游查询仍是每一次提交的权威 guard。
+
     }
   }
 
@@ -476,7 +469,7 @@ export class StepCodeCampaignService {
     }
   }
 
-  /** 自动与检查共用一个单飞流程；检查永不 claim。 */
+
   run(mode: 'auto' | 'check'): Promise<void> {
     if (this.current !== null) return this.current
     const running = this.execute(mode).finally(() => {

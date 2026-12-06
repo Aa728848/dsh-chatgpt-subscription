@@ -1,14 +1,3 @@
-/**
- * The OpenDesign LLM adapter: an OpenAI-compatible `chat/completions` stream
- * with per-account rotation and pre-first-token account failover.
- *
- * Transport and mapping live in `client.ts` / `mapper.ts`. This module owns the
- * request loop: which account, and when an attempt is abandoned. There is no
- * channel layer: the gateway chooses the upstream, and a request proves nothing
- * beyond the account that served it.
- *
- * @module dsh-chatgpt-subscription/opendesign-adapter
- */
 import {
   LlmAdapter,
   ReasoningEffortId,
@@ -57,14 +46,10 @@ import {
 } from '../../common/request-images.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 
-/**
- * Retry policy for the `opendesign` route.
- *
- * A 5xx from the gateway says nothing about this key, so it is classified as
- * `SERVER` and given the same bounded backoff the other lines use. Deliberately
- * outside the set: `AUTH` and `QUOTA` (the pool rotates past those) and
- * `ABORTED`.
- */
+/** Retry policy for the `opendesign` route. A 5xx from the gateway says nothing about this key,
+ * so it is classified as `SERVER` and given the same bounded backoff the other lines use.
+ * Deliberately outside the set: `AUTH` and `QUOTA` (the pool rotates past those) and
+ * `ABORTED`. */
 const RETRY_POLICY = resolveRetryPolicy({
   mode: 'normal',
   maxRetries: 3,
@@ -79,63 +64,40 @@ const RETRY_POLICY = resolveRetryPolicy({
 /** How long one attempt may wait for response headers before it is abandoned. */
 const ATTEMPT_TIMEOUT_MS = 180_000
 
-/**
- * Retries for a failure that happened BEFORE the request was sent.
- *
- * A TLS handshake to the gateway can fail intermittently on a network path
- * where curl succeeds. Retrying is safe because no HTTP request reached the
- * server. Errors after headers, or ambiguously mid-request, are never retried
- * here.
- */
+/** Retries for a failure that happened BEFORE the request was sent. A TLS handshake to the
+ * gateway can fail intermittently on a network path where curl succeeds. Retrying is safe
+ * because no HTTP request reached the server. Errors after headers, or ambiguously
+ * mid-request, are never retried here. */
 const TRANSPORT_RETRIES = 2
 const TRANSPORT_RETRY_BASE_MS = 400
 
-/**
- * Fallback effort ladder for a model no source describes.
- *
- * Per-model ladders come from the shipped table (transcribed from this
- * repository's sibling registries) and from the live catalog; this trio is only
- * what a model with no data at all is offered. The wire carries the id string,
- * so an over-offered level is ignored rather than refused by most gateways —
- * but the ladder still prefers published data for anything the tables know.
- */
+/** Fallback effort ladder for a model no source describes. Per-model ladders come from the
+ * shipped table (transcribed from this repository's sibling registries) and from the live
+ * catalog; this trio is only what a model with no data at all is offered. The wire carries the
+ * id string, so an over-offered level is ignored rather than refused by most gateways — but
+ * the ladder still prefers published data for anything the tables know. */
 export const REASONING_EFFORT_IDS = DEFAULT_EFFORTS
 
-/**
- * How this route carries a mid-conversation tool change, or undefined for none.
- *
- * `in-history`, not `addition-only`: both append an addition, but only
- * `in-history` can also express a REMOVAL. Under `addition-only` a revoked
- * tool is deleted from the declaration list, the top-level `tools` array
- * shrinks, and the gateway's prefix match is thrown away for the whole prompt.
- *
- * The field is spread into the descriptor only when this route wants one, so a
- * harness generation that does not know it simply never reads it — no version
- * check, and no change to the message shape either way: mapper.ts renders each
- * change as a system sentence and never introduces a native dynamic-tool
- * declaration, which an OpenAI-compatible gateway has no field for.
- */
+/** How this route carries a mid-conversation tool change, or undefined for none. `in-history`,
+ * not `addition-only`: both append an addition, but only `in-history` can also express a
+ * REMOVAL. Under `addition-only` a revoked tool is deleted from the declaration list, the
+ * top-level `tools` array shrinks, and the gateway's prefix match is thrown away for the whole
+ * prompt. */
 export function toolUpdateMode(): 'in-history' | undefined {
   return 'in-history'
 }
 
 export interface OpenDesignAdapterOptions {
-  /** Proxy-aware fetch for live chat streams. */
   fetchFn: typeof fetch
   /** Durable attachment service, for request images. */
   attachments?: AttachmentImageReader
   /** The account pool this adapter rotates over. */
   accountPool: OpenDesignAccountPool
-  /**
-   * How long one attempt may wait for response HEADERS, before the path is
-   * declared dead (`ATTEMPT_TIMEOUT_MS` by default).
-   *
-   * This is a header deadline, not a request deadline: it is cleared the moment
-   * the response arrives, because what bounds an answer's length afterwards is
-   * the stream idle watchdog (activity-based, resettable) and not a clock. The
-   * option exists so a test can prove that distinction with a 30ms budget
-   * instead of waiting three minutes.
-   */
+  /** How long one attempt may wait for response HEADERS, before the path is declared dead
+   * (`ATTEMPT_TIMEOUT_MS` by default). This is a header deadline, not a request deadline: it is
+   * cleared the moment the response arrives, because what bounds an answer's length afterwards
+   * is the stream idle watchdog (activity-based, resettable) and not a clock. The option exists
+   * so a test can prove that distinction with a 30ms budget instead of waiting three minutes. */
   headerTimeoutMs?: number
 }
 
@@ -180,12 +142,9 @@ export class OpenDesignAdapter extends LlmAdapter {
     return this.modelSettings.read()
   }
 
-  /*
-   * There is deliberately no visibility rule here: the ids the picker is offered
-   * come from `openDesignVisibleModelIds` in ./line.ts, shared with the status
-   * route and the hub card. A private copy is what let the hub card count models
-   * the picker refused to show, so this adapter reads the one implementation
-   * instead of keeping a second with the same intent.
+  /**
+   * There is deliberately no visibility rule here: the ids the picker is offered come from
+   * `openDesignVisibleModelIds` in ./line.ts, shared with the status route and the hub card.
    */
 
   /** One model's resolved descriptor, from the shipped table plus live data. */
@@ -275,24 +234,9 @@ export class OpenDesignAdapter extends LlmAdapter {
     if (settings.enabled === false) {
       throw new LlmError(`${PROVIDER_NAME} is disabled in Settings > Subscription. Enable the line there, then retry.`, 'INVALID_REQUEST')
     }
-    // ONE normalization, then ONE attachment resolution, then the image budget
-    // measured on that resolution, then the body — in that order, because the
-    // budget is about the bytes that are SENT and only the resolution knows
-    // them. An oversized image travels as a downscaled request version (a 5 MB
-    // screenshot reaches the wire as ~270 KB), so budgeting the STORED bytes
-    // first over-counted every scaled image by megabytes and replaced pictures
-    // that fitted comfortably.
-    //
-    // The two steps share ONE map: the same resolution that measured the payload
-    // builds the body, so nothing is read twice and index N still names the Nth
-    // occurrence for both the measurement and the replacement.
-    //
-    // The budget is the shared default (1.5 MiB), not a number of this line's
-    // own: it bounds the body the gateway accepts, which is a property of the
-    // deployment rather than of this endpoint. Durable history is untouched —
-    // only the request about to be sent changes.
-    // Follow the session's remembered effort BEFORE the body is built, so an
-    // unnamed auxiliary request carries the same reasoning effort as the main turn.
+    // ONE normalization, then ONE attachment resolution, then the image budget measured on
+    // that resolution, then the body — in that order, because the budget is about the bytes
+    // that are SENT and only the resolution knows them.
     const normalized: GenerateOptions = this.effortMemory.follow(normalizeGenerateOptions(rawOptions))
     const images = await resolveRequestImages(
       normalized,
@@ -391,7 +335,7 @@ export class OpenDesignAdapter extends LlmAdapter {
           try {
             const parsed: unknown = JSON.parse(raw)
             detail = firstMessage(parsed) || detail
-          } catch { /* keep the raw text */ }
+          } catch {}
           // The one replay a refused output budget earns. The gateway named
           // the field it rejects AND the field it wants, so the budget travels in
           // the wanted field instead — once. Any other 400 stays a 400.
@@ -479,20 +423,8 @@ export class OpenDesignAdapter extends LlmAdapter {
 }
 
 /**
- * A caller signal combined with the attempt's CLEARABLE header deadline.
- *
- * The clear is not a nicety, it is the difference between a header deadline and
- * a request deadline. `AbortSignal.timeout` is absolute and cannot be disarmed,
- * so attaching one to the fetch signal and leaving it there keeps counting
- * through the whole response body — a model that thinks for more than
- * `ATTEMPT_TIMEOUT_MS` then dies mid-answer with "The operation was aborted due
- * to timeout", is retried by the host, and dies again at the same wall clock.
- * That is exactly what happened here: two attempts streamed reasoning for 155s
- * and 173s and both were cut 180s after their request went out.
- *
- * Cleared after the headers (see the transport loop), at which point the stream
- * idle watchdog owns liveness: it watches for SILENCE and resets on every
- * chunk, so a long thinking pass is fine and a dead socket is still caught.
+ * A caller signal combined with the attempt's CLEARABLE header deadline. The clear is not a
+ * nicety, it is the difference between a header deadline and a request deadline.
  */
 function withAttemptTimeout(signal: AbortSignal, timeoutMs = ATTEMPT_TIMEOUT_MS): { signal: AbortSignal; clear: () => void } {
   const deadline = new AbortController()
@@ -506,11 +438,9 @@ function withAttemptTimeout(signal: AbortSignal, timeoutMs = ATTEMPT_TIMEOUT_MS)
 }
 
 /**
- * Whether a transport failure happened before any request was sent.
- *
- * Deliberately narrow: `other side closed`/`ECONNRESET` can happen after the
- * body was accepted, and replaying those is not safe. These are the handshake
- * and connect failures only.
+ * Whether a transport failure happened before any request was sent. Deliberately narrow:
+ * `other side closed`/`ECONNRESET` can happen after the body was accepted, and replaying those
+ * is not safe. These are the handshake and connect failures only.
  */
 function isPreConnectionFailure(error: unknown): boolean {
   const text = errorChain(error)
@@ -527,11 +457,9 @@ function errorChain(error: unknown): string {
 }
 
 /**
- * Report transport activity without disturbing the stream.
- *
- * A keep-alive comment or an early frame reaches this before it reaches the SSE
- * parser, so the watchdog's clock resets on the gateway's first sign of life
- * rather than on the caller's first content.
+ * Report transport activity without disturbing the stream. A keep-alive comment or an early
+ * frame reaches this before it reaches the SSE parser, so the watchdog's clock resets on the
+ * gateway's first sign of life rather than on the caller's first content.
  */
 function tapChunks(body: ReadableStream<Uint8Array>, onChunk: () => void): ReadableStream<Uint8Array> {
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({

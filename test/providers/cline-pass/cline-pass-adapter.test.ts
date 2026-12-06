@@ -1,7 +1,3 @@
-/**
- * The Cline Pass request loop: a pinned channel is abandoned only before the
- * first delivered chunk, and the next candidate serves the turn.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
@@ -254,8 +250,7 @@ describe('ClinePassAdapter', () => {
             controller.error(new Error('The operation was aborted due to timeout'))
           })
           controller.enqueue(encoder.encode(first + '\n\n'))
-          // The body finishes after the old whole-attempt budget. A live stream
-          // must not be aborted by a timer meant only for response headers.
+          // A live stream must not be aborted by a timer meant only for response headers.
           setTimeout(() => {
             if (aborted) return
             controller.enqueue(encoder.encode(rest.join('\n\n')))
@@ -340,17 +335,6 @@ describe('ClinePassAdapter confirmed fixes', () => {
   })
 })
 
-/**
- * The stored size is NOT the wire size, and the budget is measured on the wire.
- *
- * `requestImagePayloadLength` counts the base64 an image block actually sends, and
- * with a resolved map it takes that length from the request version the harness
- * derived: a 2 MB screenshot leaves the host as a ~256 KiB request version. The
- * adapter used to offload BEFORE resolving, so the only number available was
- * `attachment.bytes` — which over-counts every scaled image (see
- * request-images.ts:133-143), so an image that fitted the shared budget with room
- * to spare was dropped as if it were megabytes over it.
- */
 describe('ClinePassAdapter image budget', () => {
   /** One durable `{ type: 'image', attachment }` block: no inline data, so only the store can answer. */
   function attachmentImage(attachmentId: string, storedBytes: number): Record<string, unknown> {
@@ -458,16 +442,6 @@ describe('ClinePassAdapter image budget', () => {
   })
 })
 
-/**
- * The empty-reply rule.
- *
- * A turn that ends with no content at all and no tool call is a gateway fluke,
- * not an answer. The turn is replayed — at most THREE attempts for the round,
- * 250 ms apart — and NOTHING of a failed attempt reaches the caller: the chunks
- * are held until content proves itself, so a replay can neither leak an empty
- * block nor repeat text the caller already has. The usage of every attempt is
- * aggregated into the one usage the caller sees.
- */
 describe('ClinePassAdapter empty reply', () => {
   /** A completed turn with no content, no tool call and a normal stop. */
   const EMPTY_SSE = [

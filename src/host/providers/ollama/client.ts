@@ -21,16 +21,13 @@ export interface OllamaChatMessage {
   content: string
   /** Image parts this turn carries; the OpenAI surface takes an array, the native one too. */
   images?: string[]
-  /** Tool call id a `tool` result answers. */
   toolCallId?: string
-  /** Assistant tool calls that produced this turn. */
   toolCalls?: OllamaToolCall[]
 }
 
 export interface OllamaToolCall {
   id: string
   name: string
-  /** Raw JSON the model produced for the arguments. */
   arguments: string
 }
 
@@ -49,18 +46,10 @@ export interface OllamaRequest {
   signal?: AbortSignal
 }
 
-/**
- * Token accounting one completed turn reports.
- *
- * These are the counts Ollama's own OpenAPI documents on the chat response
- * (`prompt_eval_count` and `eval_count`), so they measure what this key has
- * actually spent rather than anything inferred from the text.
- *
- * They are NOT a quota. The service publishes no account limit, no remaining
- * balance and no reset time anywhere in its API: upstream issues #15132 and
- * #15663 asked for one and both were closed. So nothing here can say how much
- * is left - only what has been consumed.
- */
+/** Token accounting one completed turn reports. These are the counts Ollama's own OpenAPI
+ * documents on the chat response (`prompt_eval_count` and `eval_count`), so they measure what
+ * this key has actually spent rather than anything inferred from the text. They are NOT a
+ * quota. The service publishes no account limit, remaining balance, or reset time. */
 export interface OllamaUsage {
   inputTokens: number
   outputTokens: number
@@ -85,16 +74,10 @@ export function headersFor(credentials: OllamaCredentials, accept: string): Reco
   return { ...ollamaHeaders(credentials.apiKey), accept }
 }
 
-/**
- * Build the request body for one wire shape.
- *
- * The two surfaces are not translations of each other — the native API nests the
- * assistant's tool calls under `message.tool_calls` and expects results under a
- * `tool` role without ids, while the OpenAI surface uses `tool_calls` and
- * `tool_call_id`. Mapping them through one shared builder would have to guess at
- * the fields the other surface does not carry, so each is written out where its
- * own rules stay visible.
- */
+/** Build the request body for one wire shape. The two surfaces are not translations of each
+ * other — the native API nests the assistant's tool calls under `message.tool_calls` and
+ * expects results under a `tool` role without ids, while the OpenAI surface uses `tool_calls`
+ * and `tool_call_id`. */
 export function buildBody(wire: OllamaWire, request: OllamaRequest): unknown {
   if (wire === 'openai') return buildOpenAIBody(request)
   return buildNativeBody(request)
@@ -283,11 +266,9 @@ export function chatUrl(wire: OllamaWire): string {
 }
 
 /**
- * Start one streaming chat call.
- *
- * The HTTP status is surfaced through a promise rather than by handing back the
- * Response, because the caller has to decide between retrying this account and
- * failing the turn, and both need the status before any body is read.
+ * Start one streaming chat call. The HTTP status is surfaced through a promise rather than by
+ * handing back the Response, because the caller has to decide between retrying this account
+ * and failing the turn, and both need the status before any body is read.
  */
 export function startChat(
   fetchFn: typeof fetch,
@@ -307,12 +288,11 @@ export function startChat(
     resolveStatus = resolve
     rejectStatus = reject
   })
-  // The request is issued EAGERLY, before anything pulls the generator.
-  // A generator body does not run until its first `next()`, so opening the
-  // connection inside it would leave a caller that awaits `status` first
-  // waiting forever for a response that was never requested - and the account
-  // failover path awaits exactly that, so the deadlock would fire on the 429 and
-  // 403 branches that exist to recover from a bad key.
+  // The request is issued EAGERLY, before anything pulls the generator. A generator body
+  // does not run until its first `next()`, so opening the connection inside it would leave a
+  // caller that awaits `status` first waiting forever for a response that was never
+  // requested - and the account failover path awaits exactly that, so the deadlock would
+  // fire on the 429 and 403 branches that exist to recover from a bad key.
   const opened = fetchFn(chatUrl(wire), {
     method: 'POST',
     headers: headersFor(credentials, 'text/event-stream'),
@@ -349,7 +329,6 @@ async function safeErrorText(response: Response): Promise<string> {
   }
 }
 
-/** Parse the SSE stream of either surface. */
 async function* readStream(
   response: Response,
   wire: OllamaWire,
@@ -480,17 +459,11 @@ function parseNativeChunk(record: Record<string, unknown>, pending: Map<number, 
   return events
 }
 
-/**
- * Read token counts off an OpenAI-compatible chunk.
- *
- * Ollama names them the OpenAI way here (`prompt_tokens` / `completion_tokens`),
- * while the native surface uses `prompt_eval_count` / `eval_count`. Both are
- * accepted on both paths because the service documents the native names in its
- * own OpenAPI and an OpenAI-compatible alias in the compatibility layer, and a
- * counter that silently read zero on the wrong surface would be worse than none.
- *
- * Returns null when the chunk carries neither pair, which is every content chunk.
- */
+/** Read token counts off an OpenAI-compatible chunk. Ollama names them the OpenAI way here
+ * (`prompt_tokens` / `completion_tokens`), while the native surface uses `prompt_eval_count` /
+ * `eval_count`. Both are accepted on both paths because the service documents the native names
+ * in its own OpenAPI and an OpenAI-compatible alias in the compatibility layer, and a counter
+ * that silently read zero on the wrong surface would be worse than none. */
 function readUsage(record: Record<string, unknown>): OllamaUsage | null {
   const container = (typeof record.usage === 'object' && record.usage !== null
     ? record.usage as Record<string, unknown>
@@ -501,7 +474,6 @@ function readUsage(record: Record<string, unknown>): OllamaUsage | null {
   return { inputTokens: input ?? 0, outputTokens: output ?? 0 }
 }
 
-/** The native surface's names, read from the chunk itself. */
 function readNativeUsage(record: Record<string, unknown>): OllamaUsage | null {
   const input = firstNumber(record, ['prompt_eval_count', 'prompt_tokens', 'input_tokens'])
   const output = firstNumber(record, ['eval_count', 'completion_tokens', 'output_tokens'])
@@ -519,15 +491,11 @@ function firstNumber(record: Record<string, unknown>, keys: string[]): number | 
   return undefined
 }
 
-/**
- * Fold one streamed tool-call delta into the pending set.
- *
- * Nothing is emitted here: a call is only complete once the stream has ended, and
- * emitting a half-received argument string would have the caller act on a tool
- * invocation that does not exist yet. The native surface sends no id, so a stable
- * synthetic one is minted from the delta index — the only handle both surfaces
- * agree on for pairing a call with its result.
- */
+/** Fold one streamed tool-call delta into the pending set. Nothing is emitted here: a call is
+ * only complete once the stream has ended, and emitting a half-received argument string would
+ * have the caller act on a tool invocation that does not exist yet. The native surface sends
+ * no id, so a stable synthetic one is minted from the delta index — the only handle both
+ * surfaces agree on for pairing a call with its result. */
 function accumulateToolCall(
   raw: unknown,
   pending: Map<number, OllamaToolCall>,
@@ -552,18 +520,11 @@ function accumulateToolCall(
   pending.set(index, call)
 }
 
-/**
- * Why a catalog read came back without a list.
- *
- * These are the four things that can go wrong between the card asking for a sync
- * and the service answering, and they are kept apart because each one has a
- * different fix on the user's side: `auth` is a key Ollama refused, `upstream` is
- * Ollama refusing for some other reason, `unreachable` is a network or proxy
- * problem, and `malformed` is a reply that is not the documented `/api/tags`
- * document at all. Collapsing them into one "could not read the model list"
- * sentence leaves the user with nothing to act on, which is the complaint behind
- * issue #36.
- */
+/** Why a catalog read came back without a list. These are the four things that can go wrong
+ * between the card asking for a sync and the service answering, and they are kept apart
+ * because each one has a different fix on the user's side: `auth` is a key Ollama refused,
+ * `upstream` is Ollama refusing for some other reason, `unreachable` is a network or proxy
+ * problem, and `malformed` is a reply that is not the documented `/api/tags` document at all. */
 export type OllamaCatalogFailure = 'auth' | 'upstream' | 'unreachable' | 'malformed'
 
 /** One catalog read, with the reason it produced no list. */
@@ -575,14 +536,10 @@ export interface OllamaCatalogResult {
   status?: number
 }
 
-/**
- * Read the model catalog.
- *
- * `/api/tags` is the native surface's own list and needs no translation; the
- * OpenAI `/models` endpoint would be a subset of it. Returns an empty list rather
- * than throwing, so a failed sync degrades to the cached selection instead of
- * making the line unusable.
- */
+/** Read the model catalog. `/api/tags` is the native surface's own list and needs no
+ * translation; the OpenAI `/models` endpoint would be a subset of it. Returns an empty list
+ * rather than throwing, so a failed sync degrades to the cached selection instead of making
+ * the line unusable. */
 export async function loadCatalog(
   fetchFn: typeof fetch,
   credentials: OllamaCredentials,
@@ -591,11 +548,9 @@ export async function loadCatalog(
 }
 
 /**
- * The same read as {@link loadCatalog}, keeping the reason it failed.
- *
- * Never throws, for the reason its wrapper has always given. What it adds is that
- * "failed" stops being one opaque state, so the settings card can name the
- * cause instead of asking the user to guess.
+ * The same read as {@link loadCatalog}, keeping the reason it failed. Never throws, for the
+ * reason its wrapper has always given. What it adds is that "failed" stops being one opaque
+ * state, so the settings card can name the cause instead of asking the user to guess.
  */
 export async function fetchCatalog(
   fetchFn: typeof fetch,
@@ -623,9 +578,8 @@ export async function fetchCatalog(
   try {
     data = await response.json()
   } catch {
-    // A 200 whose body is an HTML interstitial — a captive portal, a corporate
-    // proxy, a CDN challenge. This is the same parse that used to throw straight
-    // through the route and out of the web server.
+    // A 200 whose body is an HTML interstitial — a captive portal, a corporate proxy, a CDN
+    // challenge.
     return { models: [], failure: 'malformed' }
   }
   if (typeof data !== 'object' || data === null) return { models: [], failure: 'malformed' }
@@ -671,20 +625,11 @@ export async function loadOpenAIModels(
   return ids
 }
 
-/**
- * Read what one model says about its own thinking.
- *
- * `POST /api/show` is the only place a model states the values `think` accepts,
- * and the ladder this line offers has to be exactly those values: DSH rejects an
- * effort that is not on the ladder before a request is built, and the service
- * rejects a `think` it does not know. So the metadata, not a prefix list, is
- * what the picker is built from.
- *
- * Returns undefined rather than throwing for every way this can fail - no key, a
- * 401, a 500, a proxy's HTML where JSON was promised, a document that is not
- * `/api/show`. The caller falls back to what it already knew about the model,
- * and a failed probe must never be what breaks a turn.
- */
+/** Read what one model says about its own thinking. `POST /api/show` is the only place a model
+ * states the values `think` accepts, and the ladder this line offers has to be exactly those
+ * values: DSH rejects an effort that is not on the ladder before a request is built, and the
+ * service rejects a `think` it does not know. So the metadata, not a prefix list, is what the
+ * picker is built from. */
 export async function fetchModelThinking(
   fetchFn: typeof fetch,
   credentials: OllamaCredentials,

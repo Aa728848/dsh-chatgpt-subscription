@@ -1,14 +1,12 @@
 import {describe,expect,it} from 'vitest'
 import {installSessionTitleGuard,type SessionTitleChunk,type SessionTitleStreamListener} from '../../src/host/runtime/session-title-guard/index.ts'
 
-// Capture the listener a context hands to `on('llm/stream', ...)`.
 function capture(deps:{providers:readonly string[];enabled?:()=>boolean}){
  const listeners:SessionTitleStreamListener[]=[]
  const ctx={on:(event:string,listener:SessionTitleStreamListener)=>{expect(event).toBe('llm/stream');listeners.push(listener);return ()=>undefined}}
  const handle=installSessionTitleGuard(ctx,deps)
  return {handle,listener:listeners[0]!}
 }
-// A `next` that records it was reached and yields one sentinel adapter chunk.
 function next(){
  const state={called:false}
  const fn=()=>{state.called=true;return (async function*(){yield {type:'adapter-chunk'} as SessionTitleChunk})()}

@@ -12,7 +12,6 @@ import type { PromptCacheOverride } from '../../src/host/common/prompt-cache-pol
 
 const HOUR_MS = 3_600_000
 const FIVE_MINUTES_MS = 300_000
-/** The 1h tier minus the 5-minute keepalive margin, like every line. */
 const CLAUDE_DECISION_MS = 3_300_000
 const PARENT = 'parent-cache-wait-jobs'
 const CHILD = 'child-cache-wait-jobs'
@@ -76,7 +75,6 @@ function turn(type: 'turn/start' | 'turn/end', turnNumber = 1) {
   return { type, data: { turn: turnNumber, ...(type === 'turn/end' ? { reason: { kind: 'completed' } } : {}) } }
 }
 
-/** The durable shape dsh-jobs-local appends to the OWNER session. */
 function jobRegistered(jobId: string) {
   return { type: 'job/registered', data: { jobId, owner: PARENT, kind: 'bash', label: 'build', startedAt: 0 } }
 }
@@ -112,7 +110,6 @@ function harness(options: {
   return { clock, activity, agent, controller, parent }
 }
 
-/** End the keepalive turn the way a real main turn does: activity refreshes, then turn/end. */
 function keepaliveTurnEnded(h: ReturnType<typeof harness>, turnNumber: number): void {
   h.controller.observe(h.parent, turn('turn/start', turnNumber))
   h.activity.lastActiveAt = h.clock.now
@@ -206,7 +203,6 @@ describe('cache wait while background jobs run', () => {
     expect(h.clock.nextAt).toBe(300_000)
     h.clock.advance(300_000)
     expect(h.agent.steer).toHaveBeenCalledTimes(1)
-    // One keepalive per idle window: nothing re-arms itself until a turn finishes.
     h.clock.advance(600_000)
     expect(h.agent.steer).toHaveBeenCalledTimes(1)
     expect(h.clock.pending).toBe(0)
@@ -439,12 +435,10 @@ describe('deployment overrides on an opted-in line', () => {
 })
 
 describe('cache wait re-attaches children it stopped tracking', () => {
-  /** The durable shape the current host appends for a child's completion notice. */
   function settled(childId = CHILD) {
     return { type: 'user/message', data: { content: [{ type: 'text', text: 'finished' }], source: { kind: 'subagent-settled', senderSessionId: childId } } }
   }
 
-  /** A controller whose activity only the claude-api store knows, like a real claude-api session. */
   function claudeApiHarness() {
     const clock = new ManualClock()
     const activity: MutableActivity = { lastActiveAt: 0, totalTokens: 4_096, ttlMs: HOUR_MS }
@@ -465,7 +459,6 @@ describe('cache wait re-attaches children it stopped tracking', () => {
     h.controller.observe(h.parent, turn('turn/end'))
     expect(h.clock.pending).toBe(1)
 
-    // The child reports back; the parent's next turn reuses it with send_message.
     h.clock.advance(10 * 60_000)
     h.controller.observe(h.parent, turn('turn/start', 2))
     h.controller.observe(h.parent, settled())
@@ -483,7 +476,6 @@ describe('cache wait re-attaches children it stopped tracking', () => {
 
   it('adopts an idle parent after a host restart when its child resumes', () => {
     const h = claudeApiHarness()
-    // The restarted host replays nothing: the parent only appends a seed marker.
     h.clock.advance(40 * 60_000)
     h.controller.observe({ id: PARENT }, { type: 'session/end-seed', data: {} })
     h.controller.observe(
@@ -491,7 +483,6 @@ describe('cache wait re-attaches children it stopped tracking', () => {
       turn('turn/start'),
     )
     expect(h.controller.snapshot(PARENT)).toMatchObject({ waiting: true, childCount: 1, scheduled: true })
-    // Scheduled from the persisted issue time, not from the restart.
     expect(h.clock.nextAt).toBe(CLAUDE_DECISION_MS)
     h.clock.advance(CLAUDE_DECISION_MS - 40 * 60_000)
     expect(h.agent.steer).toHaveBeenCalledTimes(1)

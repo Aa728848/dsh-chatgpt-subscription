@@ -1,26 +1,3 @@
-/**
- * GLM（ZCode 账号）线路的上游 I/O：模型目录、配额、订阅列表，外加凭据验活的转出。
- *
- * 本文件有两条互相矛盾、且**不可互相抄**的认证规则，写错任何一处都会得到一个看似合理的
- * 401/鉴权失败，所以它们各自写在自己的函数上方：
- *
- * 1. **模型面**（目录拉取、Anthropic 面、OpenAI 面）用 `Authorization: Bearer {id.secret}`，
- *    Anthropic 面还要**成对**发 `x-api-key`。这两个请求头函数直接委托给
- *    `./mapper-anthropic.ts` 与 `./mapper-openai.ts` 的实现——它们才是发请求的路径，
- *    在这里另写一份就等于给「认证头」留下第二处可以漂移的真相。
- * 2. **配额 / 订阅面**用**裸 Key**，`authorization: <id>.<secret>`，**不加 `Bearer` 前缀**
- *    （逐字证据：`docs/bigmodel-coding-plan-usage-quota.md`，计划 §3.4；官方文档写明
- *    加了 Bearer 会鉴权失败）。`test/glm-coding-plan-client.test.ts` 对此有回归断言。
- *
- * 配额解析的语义照 dsh-web 仓库 `packages/dsh-usage/src/core/adapters.ts` 的 `glmPlan()`
- * 对齐（只读参考，没有复制代码），三条要点都是逐条照抄它的行为：
- *
- * - 上层信封要求 `success === true`，否则不解析；
- * - `TIME_LIMIT` 是 MCP 请求上限，**不是套餐窗口**，跳过；
- * - `unit` 用 `./types.ts` 的 `QUOTA_UNIT_WINDOW` 映射，**未知 unit 一律丢弃**，不发明窗口；
- * - `TOKENS_LIMIT` 的比例取 `percentage`，`CREDIT_LIMIT` 取 `currentValue / usage` 的比例
- *   （两者都不成比例时才退回 `percentage`）。
- */
 
 import type {
   GlmQuotaSnapshotDto,
@@ -65,13 +42,8 @@ export interface GlmRequestOptions {
   fetchFn?: typeof fetch
   signal?: AbortSignal
   env?: NodeJS.ProcessEnv
-  /** 单次请求超时；缺省走 `DISCOVERY_TIMEOUT_MS`。 */
   timeoutMs?: number
 }
-
-// ---------------------------------------------------------------------------
-// 小工具
-// ---------------------------------------------------------------------------
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -94,12 +66,10 @@ function asNumber(value: unknown): number | undefined {
   return undefined
 }
 
-/** 读一个非空字符串。 */
 function asText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
-/** 把比例夹进可渲染的 0-100 区间（照参考实现的 `clampPercent`）。 */
 function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value))
 }
@@ -114,14 +84,9 @@ function failure(detail: string): string {
   return PROVIDER_NAME + ' ' + detail
 }
 
-/** 响应正文的一句话摘要（去换行、截断），用于把上游原因带给调用方。 */
 function summarize(text: string): string {
   return text.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200)
 }
-
-// ---------------------------------------------------------------------------
-// 请求头（三个面，三套规则）
-// ---------------------------------------------------------------------------
 
 /**
  * Anthropic 面的请求头（双头：`x-api-key` + `Authorization: Bearer`，同值）。
@@ -145,12 +110,6 @@ export function glmOpenAiProbeHeaders(codingPlanKey: string): Record<string, str
 
 /**
  * 配额 / 订阅面的请求头：**裸 Key，不加 `Bearer`**。
- *
- * 逐字证据：`docs/bigmodel-coding-plan-usage-quota.md`（计划 §3.4）——加了 Bearer 前缀会鉴权失败。
- * 这与模型面正好相反，所以这里没有任何「兼容两种写法」的分支：
- * 那种写法在上游表现为一次必然失败的请求，而失败原因（401）不会告诉你前缀多写了。
- *
- * @param codingPlanKey - 兑换链拼出的 `{apiKeyId}.{secretKey}`。空白即抛错，不发一个注定被拒的请求。
  */
 export function quotaRequestHeaders(codingPlanKey: string): Record<string, string> {
   const key = codingPlanKey.trim()
@@ -160,53 +119,30 @@ export function quotaRequestHeaders(codingPlanKey: string): Record<string, strin
   return {
     'content-type': 'application/json',
     accept: 'application/json',
-    // 裸 Key。禁止在这里拼 'Bearer '——见本函数注释。
     authorization: key,
     'user-agent': USER_AGENT,
     'accept-language': 'en-US,en',
   }
 }
 
-// ---------------------------------------------------------------------------
-// URL
-// ---------------------------------------------------------------------------
-
 /**
  * 配额 URL：`{business}{QUOTA_PATH}`。
  *
  * 走**业务面** host（国区 `bigmodel.cn` / 国际区 `api.z.ai`）而不是模型面：
  * `./types.ts` 的 `businessHost()` 就是这条路的唯一出处。
- *
- * **未验证**：官方文档写「区域 host `https://api.z.ai` 或 `https://bigmodel.cn`，
- * 国区亦可用 `open.bigmodel.cn`」，国区到底哪个是规范入口没有实测样本（计划 D9：无实机账号）。
- * 本文件取 `businessHost()`，需要指向另一个部署时用 `DSH_GLM_*_BUSINESS_HOST` 覆盖。
  */
 export function quotaUrl(region: GlmRegion, env: NodeJS.ProcessEnv = process.env): string {
   return businessHost(region, env) + QUOTA_PATH
 }
 
-/** 订阅列表 URL：`{business}{SUBSCRIPTION_PATH}`（套餐名 / 续费时刻）。 */
 export function subscriptionUrl(region: GlmRegion, env: NodeJS.ProcessEnv = process.env): string {
   return businessHost(region, env) + SUBSCRIPTION_PATH
 }
 
 export { modelsUrl, QUOTA_PATH, SUBSCRIPTION_PATH }
 
-// ---------------------------------------------------------------------------
-// 模型目录
-// ---------------------------------------------------------------------------
-
 /**
  * 解析 `/api/coding/paas/v4/models` 的响应。
- *
- * 与随包目录合并的规则（照历史实现 `7e40fce:src/host/zhipu/client.ts` 的 `parseCatalogModels`）：
- * **目录里的能力声明永远是权威，实时列表只补它明确给出的那一个字段**——上下文窗口。
- * 梯子、收不收图、可不可关思考、协议面这四项实时列表都不公布（**未验证**：没有样本证明它会公布），
- * 让它们被列表的沉默改写成「猜」就是本文件存在的反面。
- *
- * **未验证**：列表的字段名。历史实现读 `context_window` / `contextWindow` /
- * `max_input_tokens`，本文件连 `context_length` 一起认；真实响应样本缺一份，
- * 上游若换了字段名，表现是「退回随包目录的窗口值」而不是崩溃。
  */
 export function parseCatalogListing(payload: unknown, region: GlmRegion): GlmModelEntry[] {
   const root = asRecord(payload)
@@ -340,18 +276,12 @@ export async function loadCatalog(
   }
 }
 
-// ---------------------------------------------------------------------------
-// 配额
-// ---------------------------------------------------------------------------
-
-/** 上游 `limits` 数组里的一行（只保留本线路要用的字段）。 */
 export interface GlmQuotaLimitRow {
   type: string
   unit: number | undefined
   percentage: number | undefined
   currentValue: number | undefined
   usage: number | undefined
-  /** 重置时刻（Unix 毫秒）；上游没给或给了非正值时为 null。 */
   resetsAt: number | null
 }
 
@@ -360,9 +290,6 @@ export interface GlmQuotaLimitRow {
  *
  * 这里**只做搬运不做筛选**：`TIME_LIMIT` 与未知 `unit` 的丢弃发生在
  * {@link parseQuotaSnapshot} 里，留在同一处才能一眼看清「哪些行被丢掉、为什么」。
- *
- * **未验证**：字段名。字段取自历史实现与 dsh-usage 的 `glmPlan()`（`unit` / `type` /
- * `percentage` / `currentValue` / `usage` / `nextResetTime`），没有一份真实响应样本。
  */
 export function parseQuotaLimits(payload: unknown): GlmQuotaLimitRow[] {
   const data = asRecord(asRecord(payload)?.['data'])
@@ -401,9 +328,6 @@ function quotaWindowKeyFor(unit: number | undefined): GlmQuotaWindowKey | undefi
 
 /**
  * 一行配额对应的已用百分比；算不出来时 undefined（**不是 0**）。
- *
- * `null` 与 `0` 是两种主张：null 是「上游没给出有界额度」，画成进度条等于谎报用量
- * （`./types.ts` 里给 W6 的装配规则第三条）。所以算不出来就交出 undefined，让调用方丢弃该窗口。
  */
 function usedPercentOf(row: GlmQuotaLimitRow): number | undefined {
   if (row.type === QUOTA_ROW_TYPE.credit) {
@@ -414,34 +338,15 @@ function usedPercentOf(row: GlmQuotaLimitRow): number | undefined {
   return row.percentage === undefined ? undefined : clampPercent(row.percentage)
 }
 
-/** 解析配额快照时由调用方补上的东西（订阅列表读到的部分）。 */
 export interface GlmQuotaParseOptions {
-  /** 订阅列表给出的展示套餐名。 */
   planName?: string | null
-  /** 订阅列表给出的续费时刻（Unix 毫秒）。 */
   renewsAt?: number | null
-  /** 本次读取时刻（Unix 毫秒）。 */
   now?: number
-  /** 实际应答的端点路径，供设置卡片诊断。 */
   sources?: readonly string[]
 }
 
 /**
  * 解析一次配额响应成 `GlmQuotaSnapshotDto`；不可解析时返回 null。
- *
- * 与参考实现 `glmPlan()` 一致的四条：
- *
- * 1. 上层信封必须 `success === true`，否则不解析（这个端点会用 HTTP 200 回一个业务失败）；
- * 2. `TIME_LIMIT` 是 MCP 请求上限，**不是套餐窗口**，跳过；
- * 3. `unit` 走封闭映射，**未知编号丢弃**；
- * 4. 剩下的行里 `TOKENS_LIMIT` 取 `percentage`、`CREDIT_LIMIT` 取 `currentValue/usage`。
- *
- * 另外两个本仓库自己的决定：
- *
- * - **同一个窗口键只保留第一行**。上游若给了两行 unit 3，画出来就是两条一模一样的额度条，
- *   而第二条可能是别的计量口径；宁可少画一条，也不把两种口径混成一条。
- * - **一个窗口都没有时返回 null**（参考实现同样把「无窗口」当成没有快照）。
- *   一份没有窗口的快照会在卡片上渲染成「什么都没消耗」，那比不显示更糟。
  */
 export function parseQuotaSnapshot(
   payload: unknown,
@@ -474,7 +379,6 @@ export function parseQuotaSnapshot(
     renewsAt: options.renewsAt ?? null,
     fetchedAt: options.now ?? Date.now(),
     sources: options.sources === undefined ? [QUOTA_PATH] : [...options.sources],
-    // 读到了配额快照只说明这把 Key 被认出来了，**不等于**账号有付费套餐：
     // 免费体验额度账号同样可能读得到。所以这里按 level 判定，认不出就是 unknown，
     // 绝不因为「读到快照」就报成 plan。
     allowance: isGlmPlanLevel(data['level']) ? 'plan' : 'unknown',
@@ -486,7 +390,6 @@ export function isGlmPlanLevel(value: unknown): value is string {
   return typeof value === 'string' && (QUOTA_PLAN_LEVELS as readonly string[]).includes(value)
 }
 
-/** 订阅列表读到的套餐事实。 */
 export interface GlmSubscriptionPlan {
   planName: string | null
   renewsAt: number | null
@@ -497,10 +400,6 @@ export interface GlmSubscriptionPlan {
  *
  * **尽力而为**：读不到套餐名不影响配额窗口（它们来自另一个端点），
  * 所以本函数的任何不确定都只表现为 null，不会让整张配额卡片失败。
- *
- * **未验证**：字段名。读法取自历史实现（`planName` / `name` / `productName`、
- * `expireTime` / `expiredTime` / `renewTime`，`data` 可以是对象也可以是数组），
- * 没有一份真实响应样本；上游换字段名时表现为「卡片上没有套餐名」，而不是崩溃。
  */
 export function parseSubscriptionPlan(payload: unknown): GlmSubscriptionPlan {
   const root = asRecord(payload)
@@ -528,16 +427,9 @@ export function parseSubscriptionPlan(payload: unknown): GlmSubscriptionPlan {
   return { planName, renewsAt }
 }
 
-// ---------------------------------------------------------------------------
-// 配额缓存
-// ---------------------------------------------------------------------------
-
-/** 一次配额读的结果。失败以 `error` 呈现，不以异常呈现。 */
 export interface GlmQuotaRead {
   snapshot: GlmQuotaSnapshotDto | null
-  /** 面向用户的失败原因；成功时为 null。与 `GlmStatusDto.quotaError` 是同一个位置。 */
   error: string | null
-  /** 这次是否直接命中缓存。 */
   fromCache: boolean
 }
 
@@ -548,7 +440,6 @@ interface QuotaEntry {
   error: string | null
 }
 
-/** 最多记住多少个账号的快照（与 minimax-code 同一条上界：进程不该按见过的 id 无限增长）。 */
 const QUOTA_ACCOUNT_LIMIT = 20
 
 let quotaSnapshot: QuotaEntry | null = null
@@ -573,7 +464,6 @@ function rememberQuota(entry: QuotaEntry): void {
   }
 }
 
-/** 最近一次读到的快照，不发请求。 */
 export function getCachedQuota(): GlmQuotaSnapshotDto | null {
   return quotaSnapshot?.snapshot ?? null
 }
@@ -629,15 +519,6 @@ export async function fetchSubscriptionPlan(
  *
  * 走缓存：命中 `QUOTA_CACHE_TTL_MS` 内的同账号结果直接返回（设置卡片在轮询这个接口）。
  * 订阅列表是**尽力而为**的第二段：它只补套餐名与续费时刻，失败不影响已经拿到的窗口。
- *
- * 为什么不抛异常而用 `error`：卡片的降级契约是「没有数字 + 一句原因」
- * （`GlmStatusDto.quota` 可空、`quotaError` 与它并列），抛异常会把同一个决定
- * 推给七个调用点各写一遍。需要「没读到就算失败」的调用方（连接测试）用
- * {@link verifyCodingPlanKey}，它本来就会抛。
- *
- * @param accountId - 这次读是为哪个池内账号做的；缓存按它分桶。
- * @throws 只有一种：凭据是空白。那是调用方的 bug（不该把空凭据发到网络上），
- *   所以它同步抛出，与「上游读失败返回 `error`」那条路径分开。
  */
 export async function fetchGlmQuota(
   region: GlmRegion,

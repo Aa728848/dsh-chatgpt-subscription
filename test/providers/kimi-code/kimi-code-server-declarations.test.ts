@@ -197,13 +197,8 @@ describe('status lifecycle', () => {
 })
 
 /**
- * The unified listing the service now publishes.
- *
- * The same facts as the flat listing, nested: the window under `limit.context`,
- * the thinking declaration and the effort ladder under `reasoning`, the
- * accepted media under `modalities.input` and the message-level tool flag
- * under `tools.dynamic_load`. A listing in this shape used to be dropped
- * outright, because it carries no `context_length` for the picker to read.
+ * Unified `/models` schema: the flat facts are nested under `limit.context`, `reasoning`,
+ * `modalities.input`, and `tools.dynamic_load`.
  */
 describe('unified /models schema', () => {
   it('reads the window and the input cap from the nested limit', async () => {

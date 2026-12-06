@@ -1,22 +1,9 @@
 /**
- * Recovery of tool calls the model PRINTED instead of emitting structurally.
- *
- * Measured upstream behaviour (and the reason workbuddy2api-hub has the same
- * recovery, `wb_proxy.py` "Printed tool calls on the Chat Completions path"):
- * a tools request sometimes answers with the call spelled out inside `content`
- * — either the full-width DSML form
- *
- *     <||DSML|| calls><||DSML|| invoke name="run_code">
- *       <||DSML|| parameter name="code">print(1)</||DSML|| parameter>
- *     </||DSML|| invoke></||DSML|| calls>
- *
- * or a hybrid the model mixes on its own: a plain opening tag closed by DSML
- * tags, with the first parameter's close tag swallowed. Forwarded verbatim the
- * client sees prose, finds no call, and the turn simply ends — reported by
- * users as "it keeps stopping by itself".
- *
- * A structured `tool_calls` delta always wins; this only runs for text, which
- * is why the recovery is a pure function over the accumulated content.
+ * Recovery of tool calls the model PRINTED instead of emitting structurally. Measured upstream behaviour (and the reason workbuddy2api-hub has the same recovery, `wb_proxy.py` "Printed tool
+ * calls on the Chat Completions path"): a tools request sometimes answers with the call spelled out inside `content` — either the full-width DSML form <||DSML|| calls><||DSML|| invoke
+ * name="run_code"> <||DSML|| parameter name="code">print(1)</||DSML|| parameter> </||DSML|| invoke></||DSML|| calls> or a hybrid the model mixes on its own: a plain opening tag closed by DSML
+ * tags, with the first parameter's close tag swallowed. Forwarded verbatim the client sees prose, finds no call, and the turn simply ends — reported by users as "it keeps stopping by itself". A
+ * structured `tool_calls` delta always wins; this only runs for text, which is why the recovery is a pure function over the accumulated content.
  */
 
 import { randomUUID } from 'node:crypto';

@@ -1,15 +1,3 @@
-/**
- * Cline Pass wire mapping: the harness conversation in, an OpenAI-compatible
- * `chat/completions` body out; decoded SSE frames in, harness stream chunks out.
- *
- * The request order rules matter more than they look: an assistant message
- * carrying `tool_calls` must be followed immediately by one `tool` message per
- * call id, or a validating gateway rejects the whole request with "insufficient
- * tool messages following tool_calls message". Everything that would otherwise
- * land inside that run is held back until the group closes.
- *
- * @module dsh-chatgpt-subscription/cline-pass-mapper
- */
 import {
   EMPTY_RESPONSE_CODE,
   ToolCallId,
@@ -37,16 +25,6 @@ import { ReasoningKeyDialect } from '../../common/reasoning-dialect.ts'
 
 const clineReasoningDialect = new ReasoningKeyDialect()
 
-/**
- * The one wording the shared detector does not know.
- *
- * `common/context-overflow.ts` reads the provider wording every other line of
- * this plugin reads, but it does not know this line's older phrase. Dropping it
- * would turn a refusal that used to recover into a plain 400, so the exact
- * wording is kept beside the shared judgement — and ONLY that wording: the
- * other phrases the old private regex carried are either already in the shared
- * vocabulary or were the over-broad guesses this change removed.
- */
 const LEGACY_TOO_MANY_TOKENS = /too many tokens/i
 
 /** One OpenAI wire message. */
@@ -58,7 +36,6 @@ export interface ClinePassWireMessage {
   tool_call_id?: string
 }
 
-/** One automatically routed request body. */
 export interface ClinePassWireBody {
   model: string
   messages: ClinePassWireMessage[]
@@ -75,15 +52,12 @@ export interface ClinePassWireBody {
   thinking?: { type: 'disabled' }
 }
 
-/** Lead-in text for the user message that carries images recovered from tool results. */
 const TOOL_RESULT_IMAGE_TEXT = 'Attached image(s) from tool result:'
 
-/** Join a message's text blocks. */
 function flattenText(blocks: readonly CompatContentBlock[] | undefined): string {
   return (blocks ?? []).filter((block) => block.type === 'text').map((block) => block.text).join('')
 }
 
-/** Convert one assistant message, keeping tool calls and reasoning. */
 function serializeAssistant(message: Message): ClinePassWireMessage {
   const content = message.content ?? []
   const text = flattenText(content)
@@ -109,35 +83,20 @@ function imagePart(block: unknown, images: ResolvedRequestImages): Record<string
   return { type: 'image_url', image_url: { url: `data:${inline.mediaType};base64,${inline.data}` } }
 }
 
-/**
- * Whether one model id names a DeepSeek model.
- *
- * DeepSeek's own Chat Completions contract carries a disabled reasoning level as
- * `thinking: { type: 'disabled' }` rather than as a `reasoning_effort` value, so
- * the translation below is scoped to this model family. Read from the model id's
- * own segment so a provider-prefixed spelling (`cline-pass/...`, or a canonical
- * `deepseek/...` slug) is recognised either way.
- */
+/** Whether one model id names a DeepSeek model. DeepSeek's own Chat Completions contract
+ * carries a disabled reasoning level as `thinking: { type: 'disabled' }` rather than as a
+ * `reasoning_effort` value, so the translation below is scoped to this model family. Read from
+ * the model id's own segment so a provider-prefixed spelling (`cline-pass/...`, or a canonical
+ * `deepseek/...` slug) is recognised either way. */
 function isDeepSeekModel(modelId: string): boolean {
   const bare = modelId.slice(modelId.lastIndexOf('/') + 1).trim()
   return /^deepseek/i.test(bare)
 }
 
-/**
- * Whether one model id names an OpenAI reasoning-era family that refuses the
- * legacy output-budget field.
- *
- * Transcribed from the official Cline baseline (cline/cline@ca7402c,
- * `sdk/packages/llms/src/providers/model-facts.ts`): the o-series (o1/o3/o4,
- * including -mini, -pro and dated variants) and gpt-5 and every later
- * single-digit family. Those models reject `max_tokens` and require
- * `max_completion_tokens`; every other id keeps the field it always sent.
- *
- * The boundaries are non-alphanumeric on BOTH sides, so `gpt-4o`, `gpt-35-turbo`,
- * `yolo1` and `chatgpt-5` never match, while `openai/o3-mini`, `azure-o1` and
- * `gpt-5.2` do. The version digit stays single on purpose: two digits would
- * match Azure's `gpt-35-turbo`.
- */
+/** Whether one model id names an OpenAI reasoning-era family that refuses the legacy
+ * output-budget field. Transcribed from the official Cline baseline (cline/cline@ca7402c,
+ * `sdk/packages/llms/src/providers/model-facts.ts`): the o-series (o1/o3/o4, including -mini,
+ * -pro and dated variants) and gpt-5 and every later single-digit family. */
 export function wantsCompletionTokens(modelId: string): boolean {
   const normalized = modelId.trim().toLowerCase()
   return /(^|[^a-z0-9])o[134](?=$|[^a-z0-9])/.test(normalized)
@@ -157,20 +116,15 @@ function toolNamesOf(blocks: readonly CompatContentBlock[] | undefined, type: 't
   return names
 }
 
-/** One quoted, comma-joined list of tool names. */
 function quotedList(names: readonly string[]): string {
   return names.map((name) => '"' + name + '"').join(', ')
 }
 
-/**
- * The model-facing text of a mid-conversation tool change, or '' when there is none.
- *
- * `in-history` means the harness stopped rewriting the declaration list: an
- * added tool still travels in `tools`, and a removed one keeps its declaration
- * so the prefix survives. The history note is therefore the only thing that
- * tells the model a removal happened, which is why the removal sentence is
- * imperative rather than descriptive.
- */
+/** The model-facing text of a mid-conversation tool change, or '' when there is none.
+ * `in-history` means the harness stopped rewriting the declaration list: an added tool still
+ * travels in `tools`, and a removed one keeps its declaration so the prefix survives. The
+ * history note is therefore the only thing that tells the model a removal happened, which is
+ * why the removal sentence is imperative rather than descriptive. */
 function toolUpdateNotice(blocks: readonly CompatContentBlock[] | undefined): string {
   const added = toolNamesOf(blocks, 'tool-addition')
   const removed = toolNamesOf(blocks, 'tool-removal')
@@ -188,7 +142,6 @@ function toolUpdateNotice(blocks: readonly CompatContentBlock[] | undefined): st
   return notices.join('\n')
 }
 
-/** Recursively collect image parts from blocks, including nested tool results. */
 function collectImageParts(blocks: unknown, images: ResolvedRequestImages, target: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
   if (!Array.isArray(blocks)) return target
   for (const block of blocks) {
@@ -199,23 +152,14 @@ function collectImageParts(blocks: unknown, images: ResolvedRequestImages, targe
   return target
 }
 
-/**
- * Convert the harness conversation to wire messages.
- *
- * Tool results become standalone `role: 'tool'` messages. A user message
- * carrying an image switches to the OpenAI content-part array; a text-only one
- * keeps the plain-string form. An image nested in a tool result has no OpenAI
- * `tool` wire spelling, so it rides a following user message instead — the same
- * shape the shipped adapters use. Deferring that message until the next non-tool
- * message keeps a parallel group's answers contiguous.
- *
- * `developer` becomes `system`: the newer OpenAI spelling is not accepted by
- * every OpenAI-compatible gateway, while `system` is.
- */
+/** Convert the harness conversation to wire messages. Tool results become standalone `role:
+ * 'tool'` messages. A user message carrying an image switches to the OpenAI content-part
+ * array; a text-only one keeps the plain-string form. An image nested in a tool result has no
+ * OpenAI `tool` wire spelling, so it rides a following user message instead — the same shape
+ * the shipped adapters use. */
 export function serializeMessages(messages: readonly Message[], images: ResolvedRequestImages): ClinePassWireMessage[] {
   const wire: ClinePassWireMessage[] = []
   let pendingToolImages: Array<Record<string, unknown>> = []
-  /** Call ids of the most recent assistant tool_calls still awaiting an answer. */
   let awaiting: string[] = []
   /** Messages held back so they cannot split the group; emitted in order. */
   let deferred: ClinePassWireMessage[] = []
@@ -239,15 +183,11 @@ export function serializeMessages(messages: readonly Message[], images: Resolved
     pendingToolImages = []
     emit(message)
   }
-  /**
-   * A tool answer: it closes its own id, and the group when it was the last.
-   *
-   * An answer whose call id has no pending `tool_call` is refused here, before
-   * anything is sent. Forwarding it produces an OpenAI message sequence the
-   * gateway rejects (a `tool` message with no declaration in front of it), and
-   * the gateway's 400 names neither the call nor the turn, so the failure is
-   * raised locally with the id that has no question.
-   */
+  /** A tool answer: it closes its own id, and the group when it was the last. An answer whose
+   * call id has no pending `tool_call` is refused here, before anything is sent. Forwarding it
+   * produces an OpenAI message sequence the gateway rejects (a `tool` message with no
+   * declaration in front of it), and the gateway's 400 names neither the call nor the turn, so
+   * the failure is raised locally with the id that has no question. */
   const answer = (callId: string, content: readonly CompatContentBlock[] | undefined): void => {
     if (!awaiting.includes(callId)) {
       throw new LlmError(
@@ -278,8 +218,7 @@ export function serializeMessages(messages: readonly Message[], images: Resolved
     }
     if (message.role === 'assistant') {
       flushToolImages()
-      // A turn boundary. Anything still held belongs before the new turn, and an
-      // unanswered group from the previous turn can no longer be answered.
+      // A turn boundary.
       flushDeferred()
       wire.push(serializeAssistant(message))
       awaiting = (message.content ?? []).filter((block) => block.type === 'tool-call').map((block) => block.id)
@@ -314,9 +253,6 @@ export function serializeMessages(messages: readonly Message[], images: Resolved
 
 /**
  * Build the wire request for one harness call, before pinning.
- * @param options - the harness request (model, system, history, tools, sampling).
- * @param connection - resolved connection facts (default output budget).
- * @param images - attachmentId → prepared request version.
  */
 export function buildClinePassBody(
   options: GenerateOptions,
@@ -359,7 +295,6 @@ export function buildClinePassBody(
   }
 }
 
-/** Map an OpenAI `finish_reason` to the harness finish reason. */
 export function mapFinishReason(reason: string): StreamChunk & { type: 'finish' } {
   switch (reason) {
     case 'stop':
@@ -377,10 +312,9 @@ export function mapFinishReason(reason: string): StreamChunk & { type: 'finish' 
 }
 
 /**
- * Map OpenAI usage fields to disjoint harness counts.
- *
- * `prompt_tokens` includes cache hits per the OpenAI convention, and the harness
- * counts are disjoint, so cached tokens are subtracted out of `inputTokens`.
+ * Map OpenAI usage fields to disjoint harness counts. `prompt_tokens` includes cache hits per
+ * the OpenAI convention, and the harness counts are disjoint, so cached tokens are subtracted
+ * out of `inputTokens`.
  */
 export function mapUsage(usage: Record<string, unknown> | null | undefined): TokenUsage {
   const promptDetails = isRecord(usage?.prompt_tokens_details) ? usage.prompt_tokens_details : undefined
@@ -407,10 +341,9 @@ function acceptIdentity(current: string | undefined, incoming: unknown): string 
 }
 
 /**
- * Read one delta's reasoning text, tolerating both wire spellings.
- *
- * Prefers the string field, and falls back to joining the `reasoning_details`
- * parts, which is where a gateway that omits the flat field puts the same text.
+ * Read one delta's reasoning text, tolerating both wire spellings. Prefers the string field,
+ * and falls back to joining the `reasoning_details` parts, which is where a gateway that omits
+ * the flat field puts the same text.
  */
 export function reasoningOf(delta: Record<string, unknown>): string | undefined {
   clineReasoningDialect.observe(delta)
@@ -498,7 +431,6 @@ export async function* parseServerSentEvents(body: ReadableStream<Uint8Array>): 
   throw new LlmError('stream ended without [DONE]', 'STREAM_CLOSED')
 }
 
-/** Assemble the terminal content block for one open block. */
 function closeBlock(block: { kind: 'text' | 'reasoning' | 'tool-call'; text: string; callId?: string; name?: string }): ContentBlock {
   switch (block.kind) {
     case 'text':
@@ -510,28 +442,18 @@ function closeBlock(block: { kind: 'text' | 'reasoning' | 'tool-call'; text: str
   }
 }
 
-/**
- * Whether one failure is the SSE parser's own "the body ended without [DONE]".
- *
- * Structural rather than `instanceof`: what has to match is the code the parser
- * assigns, and a second copy of this module (or a harness generation that ships
- * its own LlmError class) would fail an identity test on a value that is
- * otherwise exactly the signal this decision is about.
- */
+/** Whether one failure is the SSE parser's own "the body ended without [DONE]". Structural
+ * rather than `instanceof`: what has to match is the code the parser assigns, and a second
+ * copy of this module (or a harness generation that ships its own LlmError class) would fail
+ * an identity test on a value that is otherwise exactly the signal this decision is about. */
 function isMissingSentinel(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'STREAM_CLOSED'
 }
 
 /**
- * End the payload iteration instead of throwing when a body stops cleanly.
- *
- * The parser can only report "no [DONE] arrived" by throwing, and that is NOT a
- * failure on its own: the gateway sometimes closes the response right after the
- * terminal frame. Whether the response actually completed is decided by the
- * frames that were seen, which is knowledge this generator does not have — so it
- * only removes the transport signal and leaves the verdict to {@link translate}.
- * Every other failure passes through untouched, including the error frames a 200
- * body can carry.
+ * End the payload iteration instead of throwing when a body stops cleanly. The parser can only
+ * report "no [DONE] arrived" by throwing, and that is NOT a failure on its own: the gateway
+ * sometimes closes the response right after the terminal frame.
  */
 async function* tolerateMissingSentinel(
   payloads: AsyncIterable<unknown | '[DONE]'>,
@@ -543,20 +465,11 @@ async function* tolerateMissingSentinel(
   }
 }
 
-/**
- * Translate decoded SSE payloads into harness stream chunks.
- *
- * Deltas stream through as they arrive; block ends, usage and the finish reason
- * are all deferred to the `[DONE]` sentinel, so no chunk ever follows `finish`.
- * A completion with no content at all becomes an `EMPTY_RESPONSE` error finish
- * rather than a silent empty message.
- *
- * A missing `[DONE]` is not a failure by itself. Once a valid `finish_reason`
- * has been seen the response IS complete, and it closes exactly as a `[DONE]`
- * one does — block ends, usage and finish all preserved. A body that carried
- * content but never named a finish reason is a truncation, and still fails with
- * `STREAM_CLOSED`.
- */
+/** Translate decoded SSE payloads into harness stream chunks. Deltas stream through as they
+ * arrive; block ends, usage and the finish reason are all deferred to the `[DONE]` sentinel,
+ * so no chunk ever follows `finish`. A completion with no content at all becomes an
+ * `EMPTY_RESPONSE` error finish rather than a silent empty message. A missing `[DONE]` is not
+ * a failure by itself. */
 export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>): AsyncGenerator<StreamChunk> {
   let nextIndex = 0
   type OpenText = { index: number; kind: 'text'; text: string }
@@ -640,13 +553,10 @@ export async function* translate(payloads: AsyncIterable<unknown | '[DONE]'>): A
         if (!isRecord(call)) continue
         const index = Number(call.index ?? 0)
         let block = toolBlocks.get(index)
-        // A gateway that omits `index` (or repeats `0`) while streaming a second
-        // parallel call would otherwise fold two calls into one block: the later
-        // id and name would overwrite the earlier ones and both argument
-        // fragments would concatenate into `{...}{...}`, which is not JSON. A
-        // different non-empty id behind an already settled id IS a new call, so
-        // it opens its own block here; the superseded block stays in `order` and
-        // still receives its own block-end in the closing chunks.
+        // A gateway that omits `index` (or repeats `0`) while streaming a second parallel call
+        // would otherwise fold two calls into one block: the later id and name would overwrite the
+        // earlier ones and both argument fragments would concatenate into `{...}{...}`, which is
+        // not JSON.
         if (
           block !== undefined &&
           typeof call.id === 'string' &&

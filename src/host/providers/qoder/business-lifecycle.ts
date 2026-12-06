@@ -1,8 +1,3 @@
-/** 一轮用户输入对应的 Qoder business 记录与幂等闭合。
- *
- * 同一轮工具补全共用 id/begin_at；只有普通主轮次的最终回答或中止才闭合。
- * 标题、压缩等辅助 purpose 不进入主轮次账本。
- */
 import { randomUUID } from 'node:crypto'
 import { buildQoderCosyHeaders, encodeQoderBody } from './cosy.ts'
 import { qoderCosyIdentityOf, type QoderUpstreamCredential } from './client.ts'
@@ -57,7 +52,6 @@ export class QoderBusinessLifecycle {
     return { beginAt: now }
   }
 
-  /** 发送一次 BUSINESS_FINISH；重复闭合、辅助请求和缺失记录都是空操作。 */
   async finish(
     id: string,
     credentials: QoderUpstreamCredential,

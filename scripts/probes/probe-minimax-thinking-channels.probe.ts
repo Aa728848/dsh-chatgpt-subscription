@@ -1,12 +1,7 @@
 /**
- * One-shot probe: where does MiniMax-M3 actually put its reasoning in the
- * response stream, and does the shape of the request change that channel?
- *
- * Two bodies (baseline vs upstream's `thinking:{type:'adaptive'}`), same prompt.
- * The SSE is walked generically: every string-bearing path is recorded with its
- * length, so the channel carrying the reasoning is discovered rather than assumed.
- *
- * Run: npx vitest run --config vitest.probe.config.ts probe-minimax-thinking-channels
+ * One-shot probe: where does MiniMax-M3 actually put its reasoning in the response stream, and does the shape
+ * of the request change that channel? Two bodies (baseline vs upstream's `thinking:{type:'adaptive'}`), same
+ * prompt.
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'
@@ -101,15 +96,14 @@ async function dump(label: string, url: string, headers: Record<string, string>,
 }
 
 test('minimax M3 reasoning channel', async () => {
-  // The pool, not the bare store: the native MiniMax Code auth directory is
-  // gone on this machine, and the plugin's own pool still holds the sessions.
+  // The pool, not the bare store: the native MiniMax Code auth directory is gone on this machine, and the plugin's
+  // own pool still holds the sessions.
   const pool = new MinimaxCodeAccountPool({ store: new MinimaxCodeCredentialStore() })
   const credentials = await pool.getFreshCredential(undefined, fetchFn)
   const url = messagesUrl(credentials.region)
   const headers = modelRequestHeaders(credentials.accessToken)
 
-  // A: the OLD shape - the thinking object stripped off what the mapper
-  // builds, which is exactly what this line used to send.
+  // A: the mapper's body with `thinking` removed, isolating the thinking object from everything else.
   const withoutThinking = (body: Record<string, unknown>): Record<string, unknown> => {
     const copy = { ...body }
     delete copy.thinking

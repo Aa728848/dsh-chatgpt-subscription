@@ -1,4 +1,3 @@
-/** CodeArts model catalog: live discovery, conservative fallback and snapshot codec. */
 import type { CodeartsModelOption, CodeartsReasoningEffort } from '../../../shared/codearts-contracts.ts'
 import { isCodeartsReasoningEffort } from '../../../shared/codearts-contracts.ts'
 import { readCatalogSnapshot, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'

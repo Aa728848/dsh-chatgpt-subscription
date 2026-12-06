@@ -26,7 +26,6 @@ describe('buildClaudeApiHeaders', () => {
     const headers = buildClaudeApiHeaders({ apiKey: KEY, version: '2.1.330', sessionUuid: SESSION, betas: CLAUDE_API_BASE_BETAS, stream: true, firstParty: TEST_FIRST_PARTY_CONTEXT })
     expect(Object.keys(headers).sort()).toEqual(pairs.map(([name]) => name.toLowerCase()).sort())
     expect(Object.keys(headers).every(name => name === name.toLowerCase())).toBe(true)
-    // The captured client streams with accept: application/json, not text/event-stream.
     const captured = new Map(pairs.map(([name, value]) => [name.toLowerCase(), value]))
     expect(captured.get('accept')).toBe('application/json')
     expect(headers.accept).toBe('application/json')

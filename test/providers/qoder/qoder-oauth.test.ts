@@ -1,9 +1,3 @@
-/**
- * Qoder 登录的测试：设备流参数、授权页 URL、轮询状态机、PAT 兑换与刷新。
- *
- * 全程 mock fetch，不碰真实网络与真实凭据。协议常量逐字对照
- * qodercli2api docs/oauth.md §2 与 pi-provider 的实现。
- */
 import { describe, expect, it, vi } from 'vitest'
 import {
   beginQoderLogin,
@@ -19,7 +13,6 @@ import { QODER_DEVICE_CLIENT_ID } from '../../../src/host/providers/qoder/types.
 import { qoderRefreshFailureStatus } from '../../../src/host/providers/qoder/account-pool.ts'
 import type { QoderCredentials } from '../../../src/host/providers/qoder/token-store.ts'
 
-/** 一条 fetch 脚本：按顺序回答，每次调用记录 url 与 body。 */
 function fetchScript(answers: Array<{ status?: number; body?: unknown }>): {
   fetchFn: typeof fetch
   calls: Array<{ url: string; body?: unknown }>
@@ -39,7 +32,6 @@ function fetchScript(answers: Array<{ status?: number; body?: unknown }>): {
 describe('设备流参数与授权页', () => {
   it('PKCE 风格参数的形状（docs/oauth.md §2.1）', () => {
     const params = createQoderDeviceParams({ HOME: '/tmp/qoder-test-none' } as NodeJS.ProcessEnv)
-    // verifier 43..128 字符（32 字节 base64url = 43）。
     expect(params.verifier).toMatch(/^[A-Za-z0-9\-._~]{43,128}$/)
     expect(params.challenge).toMatch(/^[A-Za-z0-9\-_]{43}$/)
     expect(params.nonce).toMatch(/^[0-9a-f-]{36}$/)
@@ -94,9 +86,9 @@ describe('beginQoderLogin 状态机', () => {
 
   it('全球区：pending → 轮询到 ready → complete，凭据交给 onSave', async () => {
     const { fetchFn } = fetchScript([
-      { status: 404 },  // 第一拍 pending
+      { status: 404 },
       { status: 200, body: { token: 'jt-1', user_id: 'u-1', refresh_token: 'jrt-1', expires_in: 86_400_000 } },
-      { status: 200, body: { id: 'u-1', email: 'me@qoder.com', name: 'Me' } },  // userinfo 补齐
+      { status: 200, body: { id: 'u-1', email: 'me@qoder.com', name: 'Me' } },
     ])
     const saved: QoderCredentials[] = []
     const flow = await beginQoderLogin('global', {
@@ -129,8 +121,6 @@ describe('PAT 兑换与刷新', () => {
     ])
     const credentials = await qoderCredentialsFromPat('pt-secret', 'cn', { fetchFn })
     expect(calls[0]!.url).toBe('https://openapi.qoder.com.cn/api/v1/jobToken/exchange')
-    // 请求体形状逐字对齐官方 CLI 1.1.74（qodercli2api docs/oauth.md §3）：
-    // personal_token + machine_id，machine_id 是本机既有那把。
     expect(calls[0]!.body).toMatchObject({ personal_token: 'pt-secret' })
     expect((calls[0]!.body as { machine_id?: string }).machine_id).toMatch(/^[0-9a-f-]{36}$/)
     expect(calls[1]!.url).toBe('https://openapi.qoder.com.cn/api/v1/userinfo')
@@ -150,7 +140,6 @@ describe('PAT 兑换与刷新', () => {
       const url = String(input)
       calls.push(url)
       if (url.startsWith('https://openapi.qoder.sh/')) {
-        // 全球区端点：中国站的 PAT 在这里只会得到一句 BadRequest。
         return Response.json(
           { errorCode: 'BadRequest', errorMessage: 'Bad request', requestId: 'r-1' },
           { status: 400 },
@@ -221,7 +210,6 @@ describe('PAT 兑换与刷新', () => {
     expect(calls[1]).toBe('https://openapi.qoder.com.cn/api/v1/jobToken/exchange')
     expect(refreshed.region).toBe('cn')
     expect(refreshed.accessToken).toBe('jt-cn')
-    // 刷新不改的身份事实仍然保持原样。
     expect(refreshed.authenticatedAt).toBe(movedFrom.authenticatedAt)
   })
 

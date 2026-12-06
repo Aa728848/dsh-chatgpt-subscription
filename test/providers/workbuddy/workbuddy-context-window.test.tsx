@@ -1,17 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The WorkBuddy "模型上下文窗口" card lists the checked models only.
- *
- * The section used to render every catalog row, so a model the user had not
- * checked was editable there while DSH never offered it. Each row is now backed
- * by a checked model and can be restored to the catalog length, and one
- * section-level button clears every stored override.
- *
- * The DOM asserted here is the shared editor's, unchanged from the shape this
- * line shipped: the row is '.dsha-context-row', the capacity input carries
- * `<model> context window` as its aria-label, and the restore button is
- * `<model> <restore-label>`. Moving this card onto the shared component must not
- * rename a single one of them.
+ * The WorkBuddy "模型上下文窗口" card lists the checked models only. The DOM asserted here is the shared
+ * editor's, unchanged from the shape this line shipped: the row is '.dsha-context-row', the capacity
+ * input carries `<model> context window` as its aria-label, and the restore button is `<model>
+ * <restore-label>`. Moving this card onto the shared component must not rename a single one of them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
@@ -250,8 +242,7 @@ describe('WorkBuddy context window section', () => {
   })
 
   it('restores every stored override at once', async () => {
-    // One stored override belongs to a model the user has since unchecked: the
-    // batch restore must still send it.
+    // A stored override for a model the user has not selected must still be restored.
     overrides = { 'glm-5.3': 1_000_000, 'hunyuan-t1': 512_000 }
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     await render()

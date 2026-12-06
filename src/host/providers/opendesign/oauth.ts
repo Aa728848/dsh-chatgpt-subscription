@@ -1,28 +1,3 @@
-/**
- * OpenDesign account sign-in: browser device authorization against the AMR API.
- *
- * This reimplements the official `vela login` flow over its public HTTP
- * contract, probed live on 2026-10-21 and cross-checked against upstream issue
- * nexu-io/open-design#8870:
- *
- * 1. `POST {apiBase}/cli/device-authorizations` with `{host, profile,
- *    cliVersion}` → 201 `{deviceId, userCode, status: 'pending', expiresAt,
- *    deviceSecret, activationUrl, pollIntervalSeconds}` (probed; the probe's
- *    201 body is quoted in docs/opendesign-line-plan.md);
- * 2. the user opens `activationUrl` (the Cloud console's CLI-activation page)
- *    and confirms the user code;
- * 3. `POST {apiBase}/cli/device-authorizations/{deviceId}/token` with
- *    `{deviceSecret}` polls: while pending it answers 200 with
- *    `status: 'pending'` and null keys (probed); on approval the same fields
- *    carry a `vela_ctrl_…` control key, an `sk-amr-…` runtime key and the
- *    user object (per #8870; the approved frame itself was not observed — the
- *    reader keys on key presence, never on a status string).
- *
- * Keys issued this way carry no published expiry: a revoked key is replaced by
- * signing in again, so there is no refresh chain here.
- *
- * @module dsh-chatgpt-subscription/opendesign-oauth
- */
 import {
   AMR_API_BASE,
   DEVICE_AUTHORIZATIONS_PATH,
@@ -128,17 +103,14 @@ export async function startOpenDesignDeviceAuth(
   }
 }
 
-/** One poll verdict: still waiting, or the issued credential pair. */
 export type OpenDesignDevicePoll =
   | { pending: true }
   | { pending: false; credentials: OpenDesignOAuthCredentials }
 
 /**
- * Step 3: one poll of the device grant.
- *
- * Completion is read from the payload's SHAPE: `runtimeKey`/`controlKey`
- * present means approved, whatever `status` says; a non-pending status with no
- * keys is a refusal (denied or expired), reported with the service's own words.
+ * Step 3: one poll of the device grant. Completion is read from the payload's SHAPE:
+ * `runtimeKey`/`controlKey` present means approved, whatever `status` says; a non-pending
+ * status with no keys is a refusal (denied or expired), reported with the service's own words.
  */
 export async function pollOpenDesignDevice(
   fetchFn: typeof fetch,
@@ -226,14 +198,10 @@ export interface OpenDesignLoginOptions {
   logger?: { warn(message: string, ...args: unknown[]): void }
 }
 
-/**
- * One device-authorization sign-in at a time.
- *
- * Polling is driven by the card (`GET /login/status`): each request makes at
- * most one AMR call, and only after the advertised interval has elapsed. A host
- * restart therefore loses the pending flow rather than keeping a poll loop
- * alive with no reader — the same contract the sibling lines use.
- */
+/** One device-authorization sign-in at a time. Polling is driven by the card (`GET
+ * /login/status`): each request makes at most one AMR call, and only after the advertised
+ * interval has elapsed. A host restart therefore loses the pending flow rather than keeping a
+ * poll loop alive with no reader — the same contract the sibling lines use. */
 export class OpenDesignLoginManager {
   private flow: InternalFlow | null = null
   private sequence = 0
@@ -242,8 +210,6 @@ export class OpenDesignLoginManager {
 
   /** Start a new flow, cancelling any previous one. */
   async begin({ signal }: { signal?: AbortSignal } = {}): Promise<OpenDesignLoginFlow> {
-    // A second sign-in replaces the first; the old flow must reach a terminal
-    // state so a late poll from it cannot resurrect an abandoned attempt.
     if (this.flow !== null && this.flow.dto.status === 'pending') this.flow.dto.status = 'cancelled'
     const device = await startOpenDesignDeviceAuth(this.options.fetchFn, {
       ...(this.options.apiBase === undefined ? {} : { apiBase: this.options.apiBase }),
@@ -278,10 +244,8 @@ export class OpenDesignLoginManager {
   }
 
   /**
-   * Advance one flow and return its state.
-   *
-   * A flow the caller does not name is not advanced: two cards (or a stale one)
-   * cannot spend each other's polls.
+   * Advance one flow and return its state. A flow the caller does not name is not advanced: two
+   * cards (or a stale one) cannot spend each other's polls.
    */
   async status(id: string, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OpenDesignLoginFlow> {
     const flow = this.flow

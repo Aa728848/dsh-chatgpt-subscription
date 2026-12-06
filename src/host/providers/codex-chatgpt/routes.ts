@@ -44,23 +44,16 @@ const MAX_BODY_BYTES = 64 * 1024
 /** Read-only audit provider the optional route serves. */
 export type RouteAuditReader = (sessionId: string) => Promise<SubagentRouteAuditDto>
 
-/**
- * Test seam for the adopt routes: the paths the Codex reader consults.
- *
- * Present for the same reason the Claude line carries 'adoptPaths': the reader
- * resolves its own path from CODEX_HOME, and a test must point it at a fixture
- * rather than at the machine it is running on. Production callers take the default.
- */
+/** Test seam for the adopt routes: the paths the Codex reader consults. Present for the same
+ * reason the Claude line carries 'adoptPaths': the reader resolves its own path from
+ * CODEX_HOME, and a test must point it at a fixture rather than at the machine it is running
+ * on. Production callers take the default. */
 export interface RouteAdoptOptions {
   adoptPaths?: readonly string[]
-  /**
-   * Where the account-storage choice is persisted, when this host has a place.
-   *
-   * Absent means the route is not served at all: a host that did not wire the
-   * setting answers 404 for `POST /storage` — it answers that in the handler
-   * itself, because a bare `Error` thrown from there is mapped to `internal` and
-   * would report a 500 for a route that simply does not exist here.
-   */
+  /** Where the account-storage choice is persisted, when this host has a place. Absent means the
+   * route is not served at all: a host that did not wire the setting answers 404 for `POST
+   * /storage` — it answers that in the handler itself, because a bare `Error` thrown from there
+   * is mapped to `internal` and would report a 500 for a route that simply does not exist here. */
   storage?: PoolStorageSettings
 }
 
@@ -322,12 +315,11 @@ export function registerRoutes(
           // status route asks whether one exists and never reads it. Keep it that
           // way — see 'codex-adopt.ts' Rule 2.
           if (accountPool === undefined) {
-            // Refused rather than written into the single-credential store, and
-            // the reason is a real limitation rather than caution: that store's
-            // own record has no adopted marker, so the line would treat a
-            // borrowed credential as its own and REFRESH it. That refresh is the
-            // cross-process race the whole adoption design exists to avoid, and it
-            // would leave the user signed out of the Codex CLI.
+            // Refused rather than written into the single-credential store, and the reason is a real
+            // limitation rather than caution: that store's own record has no adopted marker, so the
+            // line would treat a borrowed credential as its own and REFRESH it. That refresh is the
+            // cross-process race the whole adoption design exists to avoid, and it would leave the
+            // user signed out of the Codex CLI.
             jsonError(response, 400, {
               code: 'bad-request',
               message: 'Importing a local Codex CLI sign-in needs the account pool, which is not installed.',
@@ -542,7 +534,6 @@ function field(value: Record<string, unknown>, name: string): string | null {
   return typeof candidate === 'string' && candidate !== '' ? candidate : null
 }
 
-/** The provider and model directory a compaction target is chosen from. */
 async function compactionCandidates(ctx: Context): Promise<CompactionCandidatesDto> {
   const llm = (ctx as unknown as { llm?: CompactionDirectory }).llm
   if (llm === undefined || typeof llm.listProviders !== 'function') return { providers: [] }
@@ -572,16 +563,10 @@ interface CompactionDirectory {
   }>>
 }
 
-/**
- * A proxy URL with any credential half removed.
- *
- * The status route reports which proxy a line uses, and a custom proxy may carry
- * `user:pass@`. The card only needs to say WHICH proxy answered, so the user
- * half never travels: a settings page is not a place to re-display a secret
- * that was typed once.
- * @param value - Resolved proxy URL, or null for a direct connection.
- * @returns the URL without credentials, or null.
- */
+/** A proxy URL with any credential half removed. The status route reports which proxy a line
+ * uses, and a custom proxy may carry `user:pass@`. The card only needs to say WHICH proxy
+ * answered, so the user half never travels: a settings page is not a place to re-display a
+ * secret that was typed once. */
 function maskProxyUrl(value: string | null): string | null {
   if (value === null) return null
   try {

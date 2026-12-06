@@ -1,20 +1,9 @@
 /**
- * Cache accounting and the thinking gate, on the wires this line actually speaks.
- *
- * These cases used to live in a file about the Responses dialect, and they were
- * never about that protocol: the chat-completions usage split, the Anthropic
- * total that excludes the cache, the per-tier cache-write headers, and the gate
- * that lifts a disabled-thinking request are properties of the chat and
- * Anthropic wires themselves. They are kept (and kept green) here.
- *
- * The three claims worth stating because each can look right and be wrong:
- *
- * - chat-completions `prompt_tokens` is the TOTAL input, so fresh = total minus
- *   BOTH the hit and the write; subtracting only the hit double-counts writes;
- * - Anthropic `input_tokens` EXCLUDES the cache, so subtracting anything there
- *   would produce a negative fresh count;
- * - the 5m/1h split exists only in the response headers, so a missing header is
- *   silence (0) rather than a claim that nothing was written to that tier.
+ * Cache accounting and the thinking gate, on the wires this line actually speaks. about the Responses
+ * dialect, and they were never about that protocol: the chat-completions usage split, the Anthropic
+ * total that excludes the cache, the per-tier cache-write headers, and the gate that lifts a
+ * disabled-thinking request are properties of the chat and Anthropic wires themselves. They are kept
+ * (and kept green) here. The three claims worth stating because each can look right and be wrong.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
@@ -102,9 +91,7 @@ describe('cache write accounting per wire', () => {
   })
 })
 
-/* ------------------------------------------------------------------------- */
 /* Adapter: the same accounting, through a real turn                            */
-/* ------------------------------------------------------------------------- */
 
 const CATALOG: KimiCodeCatalogModel[] = [
   { id: 'k3', name: 'K3', contextWindow: 262_144, reasoningEfforts: ['low', 'high', 'max'], defaultReasoningEffort: 'high' },
@@ -123,7 +110,13 @@ function credentials(): KimiCodeCredentials {
   }
 }
 
-/** An SSE response, with the headers the service states its cache tier split in. */
+/**
+ * Cache accounting and the thinking gate on the chat and Anthropic wires: the usage split, the Anthropic total that excludes the cache, the per-tier
+ * cache-write headers, and the gate that lifts a disabled-thinking request. Three claims worth stating because each can look right and be wrong: -
+ * chat-completions `prompt_tokens` is the TOTAL input, so fresh = total minus BOTH the hit and the write; subtracting only the hit double-counts writes; -
+ * Anthropic `input_tokens` EXCLUDES the cache, so subtracting anything there would produce a negative fresh count; - the 5m/1h split exists only in the
+ * response headers, so a missing header is silence (0) rather than a claim that nothing was written to that tier.
+ */
 function sseResponse(frames: unknown[], headers: Record<string, string> = {}): Response {
   const bytes = new TextEncoder().encode(frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join(''))
   return new Response(new ReadableStream({
@@ -253,7 +246,7 @@ describe('the chat-completions wire through the adapter', () => {
  * Measured against the live service: `/chat/completions` states
  * `prompt_tokens_details.cached_tokens` and no write field at all, while
  * `/v1/messages` states `cache_creation_input_tokens: 0` explicitly. Printing
- * both as "0" is the bug these cases exist to prevent.
+ * both as "0" is why both are printed.
  */
 describe('a reported zero versus silence', () => {
   /** The chat-completions usage this line actually receives, verbatim. */

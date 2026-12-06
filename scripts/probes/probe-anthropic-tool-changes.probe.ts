@@ -1,26 +1,8 @@
 /**
- * One-shot probe: does an Anthropic-shaped subscription line accept a
- * mid-conversation `tool_addition` block, and which beta marker does it want?
- *
- * The question this answers is not "is the field documented" — it is "does THIS
- * upstream implement it". GLM's Anthropic-compatible face already refuses it in
- * this repo's own code, which is exactly why a probe is needed per line instead
- * of an inference from the protocol shape.
- *
- * Wired today: minimax-code (its own `probeRequestHeaders` + `messagesUrl`, so
- * the probe cannot drift from the line's real Bearer rule). The other
- * Anthropic-shaped lines need their own auth path before they can run here; the
- * request body below is identical for all of them.
- *
- * Each marker is tried separately, because the two betas license different
- * shapes: `mid-conversation-tool-changes-2026-07-01` covers a change that names a
- * declared tool, `inline-tools-2026-09-15` adds defining one by value. This body
- * names a declared tool, so the narrow marker should be the one that works.
- *
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-anthropic-tool-changes.probe.ts
- *
- * Reads real `~/.dsh` credentials and never prints a token: only status codes,
- * error text and whether the tool was called.
+ * One-shot probe: whether an Anthropic-shaped line accepts a mid-conversation
+ * tool addition, per line and beta marker. Reads real ~/.dsh credentials and
+ * prints only status/errors, never a token.
+ * Run: npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-anthropic-tool-changes.probe.ts
  */
 import { test } from 'vitest'
 import { MinimaxCodeCredentialStore } from '../../src/host/providers/minimax-code/token-store.ts'
@@ -49,11 +31,6 @@ const tool = (name: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-/**
- * The canonical change shape: the added tool is DECLARED at the head with
- * `defer_loading` and the block names it. Both halves matter — the declaration
- * is what keeps the head stable, the block is what makes the tool callable.
- */
 const body = {
   model: PROBE_MODEL,
   max_tokens: 64,
@@ -69,13 +46,6 @@ const body = {
   ],
 }
 
-/**
- * Command Code's Anthropic face, asked the same three questions.
- *
- * This line routes per MODEL, not per request: a `claude-*` id goes to
- * `/messages`, everything else to `/chat/completions`. So the model id is part of
- * the probe, not a detail of it.
- */
 test('command-code: does the Anthropic face accept a tool_addition block', async () => {
   const store = new CommandCodeCredentialStore()
   const credentials = await store.read().catch(() => null)
@@ -104,7 +74,6 @@ test('command-code: does the Anthropic face accept a tool_addition block', async
       const parsed = JSON.parse(text) as { content?: { type?: string; name?: string }[] }
       called = (parsed.content ?? []).filter((block) => block.type === 'tool_use').map((block) => String(block.name))
     } catch {
-      /* status alone is enough */
     }
     console.log(`[probe] ${label}: HTTP ${response.status} calls=[${called.join(',')}]`)
   }
@@ -121,14 +90,6 @@ test('command-code: does the Anthropic face accept a tool_addition block', async
   }
 })
 
-/**
- * GLM's Anthropic face, asked the same three questions.
- *
- * The line already refuses `tool-addition` in its own mapper, so this probe is
- * the outer check: does the upstream refuse it too, or does it accept the block
- * while the plugin declines to send one? Either answer is worth knowing, because
- * they need different fixes.
- */
 test('glm-coding-plan: does the Anthropic face accept a tool_addition block', async () => {
   const store = new GlmCodingPlanCredentialStore()
   const credentials = await store.read()
@@ -164,12 +125,10 @@ test('glm-coding-plan: does the Anthropic face accept a tool_addition block', as
       const parsed = JSON.parse(text) as { content?: { type?: string; name?: string }[] }
       called = (parsed.content ?? []).filter((block) => block.type === 'tool_use').map((block) => String(block.name))
     } catch {
-      /* status alone is enough */
     }
     console.log(`[probe] ${label}: HTTP ${response.status} calls=[${called.join(',')}]`)
   }
 
-  // Deferral alone: accepted means the field travels, refused means it does not.
   await ask('defer_loading only (no block, no beta)', {
     model,
     max_tokens: 32,
@@ -184,10 +143,6 @@ test('glm-coding-plan: does the Anthropic face accept a tool_addition block', as
 })
 
 test('minimax-code: does the Anthropic face accept a tool_addition block', async () => {
-  // The account lives in the POOL, not in the single-account store: the settings
-  // card signs in through the pool, and a store-only read reports "not signed in"
-  // for a subscription that is in fact signed in. Ask the same object the adapter
-  // asks.
   const store = new MinimaxCodeCredentialStore()
   let credentials
   try {
@@ -196,7 +151,6 @@ test('minimax-code: does the Anthropic face accept a tool_addition block', async
     credentials = effective.credentials
     console.log('[probe] minimax-code account =', effective.account.id.slice(0, 12) + '…', 'region =', credentials.region)
   } catch (error) {
-    // A store with no pool account still answers through the single-account path.
     try {
       credentials = await ensureAccessToken(store, {})
     } catch (fallback) {
@@ -208,9 +162,6 @@ test('minimax-code: does the Anthropic face accept a tool_addition block', async
   const url = messagesUrl(credentials.region)
   console.log('[probe] minimax-code url =', url, 'model =', PROBE_MODEL)
 
-  // The deferral half on its own: if `defer_loading` is accepted but the block
-  // that activates a tool is refused, a deferred tool can never become callable,
-  // so the line has no usable update channel either way.
   const withoutChange = {
     model: PROBE_MODEL,
     max_tokens: 32,
@@ -251,7 +202,6 @@ test('minimax-code: does the Anthropic face accept a tool_addition block', async
       blocks = content.map((block) => String(block.type ?? '?'))
       called = content.filter((block) => block.type === 'tool_use').map((block) => String(block.name))
     } catch {
-      /* a non-JSON body is reported only by status */
     }
     console.log(`[probe] beta=${beta}: HTTP ${response.status} blocks=[${blocks.join(',')}] calls=[${called.join(',')}]`)
   }

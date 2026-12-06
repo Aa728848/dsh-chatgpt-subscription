@@ -1,12 +1,6 @@
 /**
- * Quota follows the account on the MiniMax Code line.
- *
- * The line's usage cache used to be one global slot with no account key at all,
- * which is the shape that makes a bar lie: a rotation moves which credential is
- * spent next, so the slot described whichever account happened to be active
- * when it was read. These tests pin the two halves of the fix — the cache keeps
- * each account's own read (bounded, evicting the oldest), and the pool publishes
- * that read on that account's summary and on no other.
+ * Quota follows the account: each pool row publishes only its own newest usage read, so a
+ * rotation cannot make a bar describe another account.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
@@ -118,8 +112,8 @@ describe('minimaxCodePoolQuota', () => {
     const quota = parseTokenPlanQuota(payload([row()]), 1_700_000_000_000)!
     const dto = minimaxCodePoolQuota(quota)!
     expect(dto.fetchedAt).toBe(1_700_000_000_000)
-    // The line's own card calls these 5 小时窗口 / 每周窗口, so 300 / 10080 minutes
-    // is what lets the shared account card name an unlabeled window.
+    // The line's own card calls these 5 小时窗口 / 每周窗口, so 300 / 10080 minutes is what lets the shared account card name
+    // an unlabeled window.
     expect(dto.windows.map((window) => [window.label, window.windowDurationMins])).toEqual([
       ['', 300],
       ['', 10_080],
@@ -136,8 +130,8 @@ describe('minimaxCodePoolQuota', () => {
         // No percentage was read for this one: a null is not 0.
         { key: 'interval', remainingPercent: null },
         { key: 'weekly', remainingPercent: 80, usedPercent: 20 },
-        // Unlimited states no consumed share at all, and the per-account shape
-        // cannot say "unlimited", so it is dropped instead of drawn as empty.
+        // Unlimited states no consumed share at all, and the per-account shape cannot say "unlimited", so it is dropped
+        // instead of drawn as empty.
         { key: 'weekly', remainingPercent: null, unlimited: true },
       ],
     })!
@@ -215,8 +209,7 @@ describe('MiniMax Code pool summaries', () => {
     const { pool } = harness()
     const first = await pool.addAccount(credential(1))
     const second = await pool.addAccount(credential(2))
-    // A stub that must never be called: resolving the target performs no network
-    // request and moves no rotation state.
+    // A stub that must never be called: resolving the target performs no network request and moves no rotation state.
     const fetchFn = vi.fn(async () => { throw new Error('the read target must not fetch') }) as unknown as typeof fetch
 
     expect((await pool.getQuotaReadTarget(fetchFn)).accountId).toBe(first.id)
@@ -237,8 +230,8 @@ describe('MiniMax Code pool summaries', () => {
     const published = summaries.find((entry) => entry.id === read.id)!
     expect(published.quota?.windows.map((window) => window.windowDurationMins)).toEqual([300, 10_080])
     expect(published.quota?.windows[0]?.usedPercent).toBe(25)
-    // Absent means "never read for this account" — a different claim from
-    // "nothing used", which is why it is not an empty snapshot.
+    // Absent means "never read for this account" — a different claim from "nothing used", which is why it is not an
+    // empty snapshot.
     expect(summaries.find((entry) => entry.id === unread.id)!.quota).toBeUndefined()
 
     // Building the list is a memory read: it starts no upstream request.

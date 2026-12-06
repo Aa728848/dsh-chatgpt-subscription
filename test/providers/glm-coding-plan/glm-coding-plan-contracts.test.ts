@@ -202,7 +202,6 @@ describe('模型面路径', () => {
 
   it('OpenAI 面必须是 Coding Plan 专用面，不能是通用面', () => {
     expect(CHAT_PATH_OPENAI).toBe('/api/coding/paas/v4')
-    // 通用面走套餐时额度不生效（官方 QA 文档 Common mistakes 段），所以这里要显式钉死。
     expect(CHAT_PATH_OPENAI).not.toBe('/api/paas/v4')
     expect(CHAT_PATH_OPENAI.startsWith('/api/coding/')).toBe(true)
   })
@@ -256,8 +255,6 @@ describe('配额与订阅端点', () => {
 
 describe('窗口长度映射（W6 装配号池配额时要用的那座桥）', () => {
   it('覆盖 GlmQuotaWindowKey 的全部取值', () => {
-    // 覆盖性由两处类型保证：types.ts 里这张表的声明本身是 Record<GlmQuotaWindowKey, number>，
-    // 加上下面这行赋值——以后往 GlmQuotaWindowKey 加一个 key 却忘了配长度，这两处都会编译失败。
     const cover: Record<GlmQuotaWindowKey, number> = QUOTA_WINDOW_MINUTES
     expect(Object.keys(cover).sort()).toEqual(['five-hour', 'monthly', 'weekly'])
   })
@@ -318,7 +315,6 @@ describe('思考档位收敛', () => {
   })
 
   it('minimal 收敛到 low，而不是被抬成 high', () => {
-    // 这是本仓库历史记录下来的 bug：只排上游那三档时 minimal 属于「未识别」，
     // 未识别一律落中档，于是用户要的「尽量少想」被发成 high —— 更慢而且多计费。
     expect(convergeGlmEffort('minimal', LADDER)).toBe('low')
     expect(convergeGlmEffort('none', LADDER)).toBe('low')
@@ -377,8 +373,6 @@ describe('契约边界不传凭据', () => {
    *
    * `key` 这一支是为本线路的凭据形态准备的：兑换链换出来的就是一把 Coding Plan Key，
    * 字段叫 `codingPlanKey` / `apiKey` / `secretKey` 都不会被漏掉。
-   * 代价是裸 `key` 也会命中（`GlmQuotaWindow.key` 是窗口标识），
-   * 那属于下面白名单逐个说明过的情况，而不是正则该放过的。
    */
   const secretish =
     /token|secret|password|credential|key|authorization|bearer|jwt/i

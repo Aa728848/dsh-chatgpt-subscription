@@ -1,27 +1,3 @@
-/**
- * Qoder（订阅）线路的上游 I/O：模型目录 + 额度 + userinfo + PAT 兑换 + 令牌刷新。
- *
- * 本文件只做两件事：**把请求发到上游**，以及**把上游的载荷翻译成本线路的形状**。
- * 对话传输（编码 body、拆信封流）不在这里——那是 mapper.ts / adapter.ts 的活。
- *
- * ---------------------------------------------------------------------------
- * 三条必须记住的上游事实（逐字证据在每处注释里）
- * ---------------------------------------------------------------------------
- *
- * 1. **目录与对话都要 COSY 签名。** 模型列表是一个带 COSY 头的 GET（无 body；
- *    签名里 body 分量是空串）。OpenAPI 面（PAT 兑换 / userinfo / 额度 / 设备轮询）
- *    是 plain Bearer，不签名（pi-provider 的全部 openapi 调用一致）。
- * 2. **COSY 版本落后会拿到缩减目录。** 版本每日跟随 Qoder CLI 的 release feed
- *    （pi-provider cosy-version.ts 同一设计），失败回落随包版本。
- * 3. **额度失败绝不影响模型请求。** 额度是非公开个人端点（计划 §5、§9 风险 1），
- *    它的一切都返回**值**（QoderQuotaRead），没有一条路径把错误抛给调用方之外的边界。
- *
- * ---------------------------------------------------------------------------
- * 注入缝
- * ---------------------------------------------------------------------------
- * 每个网络函数都接受 fetchFn（默认 fetch）与 env（默认 process.env），且 env
- * **在调用时**读取（不是模块加载时），这样单测不碰真实网络也不碰真实凭据。
- */
 
 import {
   catalogSnapshotName,
@@ -77,12 +53,7 @@ import { t } from '../../common/i18n/index.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 
-// ---------------------------------------------------------------------------
-// 小工具（纯、只读、无副作用）
-// ---------------------------------------------------------------------------
-
 export interface QoderRequestOptions {
-  /** 测试缝。默认 fetch。 */
   fetchFn?: typeof fetch
   signal?: AbortSignal
   /** 环境变量读取处。默认 process.env，且**调用时**读取。 */
@@ -111,14 +82,9 @@ function asQuotaNumber(value: unknown): number | undefined {
   return undefined
 }
 
-/** 错误详情去控制字符并截断（卡片与日志共用同一口径）。 */
 export function qoderErrorDetail(text: string, limit = 240): string {
   return text.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, limit)
 }
-
-// ---------------------------------------------------------------------------
-// 上游凭据与 COSY 身份
-// ---------------------------------------------------------------------------
 
 /**
  * 本线路发上游请求需要的那份凭据切片。
@@ -139,11 +105,6 @@ export interface QoderUpstreamCredential {
 
 /**
  * 凭据切片 → COSY 身份。
- *
- * UserInfo 的字段顺序**固定**（uid / security_oauth_token / name / aid / email，
- * 逐字 pi-provider \`cosy.ts\` 的 UserInfo 形状）：它原样进 AES 明文，而官方算法
- * 对 raw 字符串原样处理（docs/oauth.md §5），所以这里手写键序而不是 JSON.stringify
- * 一个对象——后者的键序是实现细节，不是协议事实。
  */
 export function qoderCosyIdentityOf(
   credentials: QoderUpstreamCredential,
@@ -166,7 +127,6 @@ export function qoderCosyIdentityOf(
   }
 }
 
-/** OpenAPI 面请求的头（plain Bearer，不签名；逐字 pi-provider pat.ts 的头集）。 */
 export function qoderOpenapiHeaders(credentials: { accessToken: string }): Record<string, string> {
   return {
     accept: 'application/json',
@@ -177,11 +137,6 @@ export function qoderOpenapiHeaders(credentials: { accessToken: string }): Recor
   }
 }
 
-// ---------------------------------------------------------------------------
-// COSY 版本跟随（逐字 pi-provider cosy-version.ts 的设计）
-// ---------------------------------------------------------------------------
-
-/** 版本缓存的磁盘位置（目录缓存旁边）。 */
 function cosyVersionCachePath(): string {
   return path.join(dshHomeDir(), 'storages', 'qoder-cosy-version.json')
 }
@@ -199,7 +154,6 @@ export function isQoderCliVersion(value: unknown): value is string {
   return typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value)
 }
 
-/** x.y.z 的数字比较。 */
 export function compareQoderCliVersions(a: string, b: string): number {
   const pa = a.split('.').map(Number)
   const pb = b.split('.').map(Number)
@@ -227,7 +181,6 @@ async function writeCosyVersionCache(data: QoderCosyVersionCache): Promise<void>
     await mkdir(path.dirname(cosyVersionCachePath()), { recursive: true })
     await writeFile(cosyVersionCachePath(), JSON.stringify(data, null, 2) + '\n', 'utf8')
   } catch {
-    // 只读的家目录不许把请求弄死：内存里的那份仍然生效。
   }
 }
 
@@ -245,10 +198,6 @@ export function getQoderCosyVersion(): string {
 
 /**
  * 跟随 Qoder CLI 的最新 release（每日最多一次，失败完全容忍）。
- *
- * 逐字 pi-provider \`refreshGatewayCosyVersion\` 的设计：网关给 COSY 版本落后的客户端
- * 发**缩减的**模型目录，所以签名身份要跟着 CLI 走；但任何失败（离线、坏载荷、更旧的
- * tag）都回落到既有版本——签名绝不依赖这次 fetch 成功。
  */
 export async function refreshQoderCosyVersion(options: QoderRequestOptions & { force?: boolean } = {}): Promise<void> {
   const now = Date.now()
@@ -284,16 +233,10 @@ export async function refreshQoderCosyVersion(options: QoderRequestOptions & { f
   return cosyVersionRefreshInFlight
 }
 
-/** 测试用：清掉进程内版本缓存。 */
 export function clearQoderCosyVersionCache(): void {
   cosyVersionMem = undefined
 }
 
-// ---------------------------------------------------------------------------
-// 模型目录（COSY 签名的 GET + TTL 缓存 + 磁盘快照）
-// ---------------------------------------------------------------------------
-
-/** 模型列表 URL。 */
 export function qoderModelListUrl(region: QoderRegion, env: NodeJS.ProcessEnv = process.env): string {
   return inferenceBaseForRegion(region, env) + MODEL_LIST_PATH + '?' + MODEL_LIST_QUERY
 }
@@ -387,7 +330,6 @@ async function requestQoderModelCatalog(
   const fetchFn = options.fetchFn ?? fetch
   const env = options.env ?? process.env
   if (credentials.accessToken.trim() === '') return []
-  // 先跟随 COSY 版本（节流在函数内）：版本落后会拿到缩减目录（types.ts 的注释）。
   // 版本跟随失败不影响目录：用缓存/随包版本签名，下一个刷新窗口再试。
   await refreshQoderCosyVersion({ fetchFn, signal: options.signal, env }).catch(() => undefined)
   return resolveQoderCatalog((clientType) => probeQoderModelCatalog(credentials, options, clientType))
@@ -405,14 +347,11 @@ export async function fetchQoderModelCatalog(
 let cachedCatalog:
   | { region: QoderRegion; entries: QoderCatalogEntry[]; fetchedAt: number }
   | undefined
-/** 每次清缓存都推进它，好让已经在飞的请求不发布结果（照抄 step-code/client.ts）。 */
 let catalogCacheEpoch = 0
 let catalogInFlight: Promise<QoderCatalogEntry[]> | null = null
 let catalogInFlightRegion: QoderRegion | null = null
-/** 本进程已经为哪些区域试过磁盘快照。 */
 const catalogSnapshotScopesLoaded = new Set<QoderRegion>()
 
-/** 本进程当前记住的目录（纯内存读，不触发任何网络请求）。 */
 export function getCachedQoderModelCatalog(region?: QoderRegion): readonly QoderCatalogEntry[] {
   if (region !== undefined) return cachedCatalog?.region === region ? cachedCatalog.entries : []
   return cachedCatalog?.entries ?? []
@@ -420,31 +359,6 @@ export function getCachedQoderModelCatalog(region?: QoderRegion): readonly Qoder
 
 /**
  * 本进程此刻拿到的目录是**实时目录**（上游真的答过）还是**随包兜底表**。
- *
- * 这条判定必须单独导出、口径只有一处，因为下游对它有两个消费者而两处的后果都很具体：
- *
- * - `adapter.listModels` 与状态面的勾选标记要知道「这一份目录是不是这个账号真实可用的
- *   集合」，才知道用不用用户的白名单去筛它（见下面的「两套 id 词汇表」）；
- * - 任何自己拼「缓存有没有 / 是不是空」的地方都会与它漂：一处按 `undefined` 判空、
- *   另一处按「条目数为 0」判空，兜底表就会被当成本账号的真实目录。
- *
- * -------------------------------------------------------------------------
- * 两套 id 词汇表（这是缺陷 1 的证据，别再合并它们）
- * -------------------------------------------------------------------------
- * 用户的白名单是在设置卡片上对着**实时目录**勾出来的 id，而实时目录的 id 就是上游
- * `display_name` 去空白（model-catalog.ts `toQoderModelId`）；随包兜底表照录
- * pi-provider 的静态表，同一批模型在两边**叫法不同**：
- *
- * | 实时目录（用户勾的） | 随包兜底表 |
- * | --- | --- |
- * | `DeepSeek-Flash` | `DeepSeek-V4-Flash` |
- * | `Qwen3.8-Flash` | `Qwen3.8-Max` / `Qwen3.7-Plus` |
- * | `Ultimate` | `Ultimate`（少数恰好同名） |
- *
- * 所以「用白名单去筛兜底表」这件事在冷启动时必然收敛成空集，而 `listModels` 返回空
- * 会让 DSH 把整个 provider 分组过滤掉——选择器里连 Qoder 都不剩。
- *
- * @param region 要判定的区域（目录是区域的属性，别的区域的缓存不算数）。
  */
 export function qoderCatalogIsLive(region: QoderRegion): boolean {
   return cachedCatalog !== undefined
@@ -452,7 +366,6 @@ export function qoderCatalogIsLive(region: QoderRegion): boolean {
     && cachedCatalog.entries.length > 0
 }
 
-/** 清掉内存目录、快照 scope 与在飞的去重。 */
 export function clearCachedQoderModelCatalog(): void {
   cachedCatalog = undefined
   catalogCacheEpoch += 1
@@ -462,29 +375,7 @@ export function clearCachedQoderModelCatalog(): void {
 }
 
 /**
- * 当前进程的目录缓存是否「需要（或应该）拉一次」：空缓存、别的区域的缓存、
- * 或者已经旧到过了 {@link CATALOG_CACHE_TTL_MS}。
- *
- * 之所以把这条判定单独导出，是因为它有两个消费者而只能有一份口径：设置卡片的
- * `GET /status` 要在应答背后决定「这次要不要顺手拉一次」，而不是每条路径
- * 各写一遍「有没有缓存 / 过没过期」。判定口径分叉的那种后果很具体——一处按
- * `undefined` 判空、另一处按「条目数为 0」判空，于是空数组缓存永远被判成
- * 「有缓存，不用拉」，选择器就永远停在兜底表上。
- *
- * 读的是与 {@link loadQoderModelCatalog} **同一个** `cachedCatalog` 与其
- * `fetchedAt`，所以「这里说不用拉」与「那边会直接命中缓存」是同一件事。
- * 纯读：不联网、不写缓存、不改任何状态，因此可以在应答路径上随手调用。
- *
- * @param region 要判定的区域（目录是区域的属性，别的区域的缓存不算数）。
- * @param now    当前时刻；显式传入是为了让「过期」这件事在测试里可确定。
- */
-/**
  * 缓存目录的写入时刻（Unix 毫秒），没有缓存时为 undefined。
- *
- * 给「过期判定」的测试一个**确定**的基准：测试原先在 await 返回后用
- * `Date.now()` 去推边界，而缓存里的 `fetchedAt` 是稍早一次 `Date.now()`，
- * 两次读时钟之间的毫秒差会让「差一毫秒到期仍算新鲜」这条断言偶发翻车。
- * 读的是与 {@link qoderCatalogNeedsRefresh} 同一个字段，纯读、无副作用。
  */
 export function qoderCatalogFetchedAt(region: QoderRegion): number | undefined {
   const cached = cachedCatalog
@@ -492,6 +383,7 @@ export function qoderCatalogFetchedAt(region: QoderRegion): number | undefined {
   return cached.fetchedAt
 }
 
+/** 当前区域的目录缓存是否需要刷新：空、跨区或超过 TTL。 */
 export function qoderCatalogNeedsRefresh(region: QoderRegion, now: number = Date.now()): boolean {
   // 判定与 {@link qoderCatalogIsLive} **同一口径**：反过来读那一个函数，两处就不会漂。
   if (!qoderCatalogIsLive(region)) return true
@@ -500,20 +392,7 @@ export function qoderCatalogNeedsRefresh(region: QoderRegion, now: number = Date
 
 /**
  * 进程内实时目录的指纹：还没有实时目录（只有随包兜底表）时是空数组的序列化。
- *
  * 「这次刷新有没有真的换掉目录」的判定**只有这一处**。它有两个调用方，而两处
- * 判错的后果都很具体：
- *
- * - `routes.ts` 的刷新路径在这一条上决定发不发 `llm/adapters-updated`：这张卡片
- *   每 60 秒轮询一次，无条件发就等于让模型选择器每拍重建一遍；
- * - `index.ts` 的**启动预热**同样要发一次，而且启动那一刻根本没有任何订阅方在等，
- *   发早发晚都不影响正确性——但它与刷新路径必须是同一句判词，否则「目录变了没有」
- *   在两条路径上会给出两个答案。
- *
- * 用 id 序列而不是数组引用：{@link loadQoderModelCatalog} 命中缓存时会把**同一个
- * 数组**交回来，按引用比较永远相等，那样「目录真的变了」就永远判不出来。
- *
- * @param region 要取指纹的区域（目录是区域的属性，别的区域的缓存不算数）。
  */
 export function qoderCatalogFingerprint(region: QoderRegion): string {
   return JSON.stringify(getCachedQoderModelCatalog(region).map((entry) => entry.id))
@@ -524,20 +403,12 @@ export function qoderCatalogFingerprint(region: QoderRegion): string {
  *
  * 抽成一处是因为它有**两个入口**，而两个入口必须落进同一份状态：启动预热
  * （{@link warmQoderModelCatalog}）与懒加载（{@link loadQoderModelCatalog}）。
- * `catalogSnapshotScopesLoaded` 让「每个区域只读一次盘」这件事在两条路径之间
- * 共享——预热读过的区域，第一次 `loadQoderModelCatalog` 就不会再读一遍。
- *
- * @returns 回填成功时快照的 `fetchedAt`，没有可用快照时为 0（调用方照旧取上游）。
  */
 async function rehydrateQoderCatalogFromSnapshot(region: QoderRegion): Promise<number> {
   if (catalogSnapshotScopesLoaded.has(region)) return 0
   catalogSnapshotScopesLoaded.add(region)
   const rehydratedAt = await rehydrateCatalogCache(
     catalogSnapshotName('qoder', region),
-    // 快照的读取侧必须与写入侧（refreshQoderModelCatalog 的 persistedQoderModelRecord）
-    // 互为反函数。这里曾经错用 parseQoderModelListing（它只认上游的 { chat } 载荷），
-    // 于是任何快照都解析成空数组被丢掉——磁盘上明明有真实目录，冷启动却永远从兜底表
-    // 起步。形状对不上时是静默的，所以这条注释与那一对函数必须一起存在。
     (value) => {
       const entries = parsePersistedQoderModelEntries(value, region)
       return entries.length > 0 ? entries : undefined
@@ -547,7 +418,6 @@ async function rehydrateQoderCatalogFromSnapshot(region: QoderRegion): Promise<n
     },
     0,
   )
-  // accept 收到的 fetchedAt 就是快照写入时刻（= 上一次上游真的答过的时刻），
   // 所以回填出来的缓存天然带着正确的 TTL 起点，不会被立刻判成过期。
   return rehydratedAt
 }
@@ -566,11 +436,8 @@ export async function warmQoderModelCatalog(
   let baseline = qoderCatalogFingerprint(region)
   try {
     const rehydratedAt = await rehydrateQoderCatalogFromSnapshot(region)
-    // 基线取在**回填之后**：没有快照时它仍是空数组的序列化（这一次上游取到什么就是
-    // 什么变化），有快照时它是快照那一版（上游与它不同才是真的变化）。
     baseline = qoderCatalogFingerprint(region)
     if (rehydratedAt > 0) {
-      // 快照已经就位：这一次调用**不等网络**，它只让上游刷新跑在背后
       // （陈旧缓存分支：立刻返回旧值 + fire-and-forget 刷新）。
       void loadQoderModelCatalog(credentials, options).catch(() => undefined)
       return baseline
@@ -585,14 +452,8 @@ export async function warmQoderModelCatalog(
 }
 
 /**
- * TTL 缓存 + in-flight 去重 + 磁盘快照的目录读取（三层各解决一件事，
- * 照抄 step-code/client.ts 的同名结构）：
- *
- * - **TTL**：目录不是快变数据；
- * - **in-flight 去重**：同一个区域上并发的两个调用共用一次请求；
- * - **磁盘快照**（catalog-snapshot.ts）：冷启动不等网络；快照按区域分文件。
- *
- * force: true 跳过缓存与快照直接重取（设置卡片的「刷新」按钮用）。
+ * - **TTL**：目录不是快变数据。
+ * - **in-flight 去重**：同一个区域上并发的两个调用共用一次请求。
  */
 export async function loadQoderModelCatalog(
   credentials: QoderUpstreamCredential,
@@ -610,8 +471,7 @@ export async function loadQoderModelCatalog(
     void refreshQoderModelCatalog(credentials, options).catch(() => undefined)
     return cachedCatalog.entries
   }
-  // 快照回填与启动预热**同一处实现**（rehydrateQoderCatalogFromSnapshot）：
-  // 预热已经读过的区域这里直接返回 0，不会再读一次盘。
+  // 快照回填与启动预热共用 rehydrateQoderCatalogFromSnapshot。
   const rehydratedAt = await rehydrateQoderCatalogFromSnapshot(region)
   if (rehydratedAt > 0) {
     // 陈旧缓存立刻返回旧值 + 后台刷新：冷启动的第一拍就不等网络。
@@ -638,8 +498,6 @@ function refreshQoderModelCatalog(
       if (entries.length > 0) {
         const fetchedAt = Date.now()
         cachedCatalog = { region, entries, fetchedAt }
-        // 快照存**上游原始载荷**的还原（条目是解析结果；写回条目本身——快照的读取侧
-        // 用 parsePersistedQoderModelEntries 再过一遍，字段缺了走兜底，与首次解析一致）。
         void writeCatalogSnapshot(
           catalogSnapshotName('qoder', region),
           entries.map(persistedQoderModelRecord),
@@ -660,11 +518,6 @@ function refreshQoderModelCatalog(
   })
 }
 
-// ---------------------------------------------------------------------------
-// userinfo / PAT 兑换 / 令牌刷新 / 设备轮询（OpenAPI 面，plain Bearer）
-// ---------------------------------------------------------------------------
-
-/** 上游 userinfo 的账号事实。 */
 export interface QoderUserInfo {
   userID: string
   email: string
@@ -675,9 +528,6 @@ export interface QoderUserInfo {
 }
 
 /**
- * GET {openapi}/api/v1/userinfo（Bearer job token；best-effort 字段读取，
- * 逐字 pi-provider pat.ts \`fetchUserInfo\` 的字段名）。
- *
  * 失败**抛错**（与目录不同）：调用方是登录/刷新路径，一把读不出 userinfo 的 token
  * 在 CN 会被推理面拒成「Login expired」（105），让调用方知道比静默兜底诚实。
  */
@@ -699,7 +549,6 @@ export async function fetchQoderUserInfo(
   }
   const payload = (await response.json().catch(() => undefined)) as unknown
   if (!isRecord(payload)) throw new Error(t('qo.userinfoNotJson', { provider: PROVIDER_NAME }))
-  // 逐字段「可能缺失」地读（计划 §9 风险 5：这份载荷没有逐字 schema）。
   const tags = Array.isArray(payload.organization_tags)
     ? payload.organization_tags.filter((tag): tag is string => typeof tag === 'string' && tag !== '')
     : undefined
@@ -713,13 +562,9 @@ export async function fetchQoderUserInfo(
   }
 }
 
-/** PAT 兑换的返回值。 */
 export interface QoderJobTokenExchange {
-  /** 短期 job token（\`jt-...\`）。 */
   token: string
-  /** job refresh token（\`jrt-...\`）；上游没给时为 null。 */
   refreshToken: string | null
-  /** 过期时刻（Unix 毫秒，已含安全边）。 */
   expiresAt: number
 }
 
@@ -728,7 +573,6 @@ export interface QoderJobTokenExchange {
  */
 export class QoderPatExchangeError extends Error {
   readonly status: number
-  /** 兑换打的是哪个区（区域猜错是这类 400 最常见的真因）。 */
   readonly region: QoderRegion
 
   constructor(message: string, status: number, region: QoderRegion) {
@@ -752,14 +596,6 @@ export function qoderPatRejectionStatus(status: number): boolean {
 
 /**
  * POST {openapi}/api/v1/jobToken/exchange，体 \`{"personal_token":"<pt-...>","machine_id":…}\`。
- *
- * PAT 不能直接鉴权，必须先兑换（docs.qoder.com/cli/authentication + pi-provider pat.ts）。
- * 失败抛 {@link QoderPatExchangeError}（登录路径要如实告诉用户 PAT 被拒）。
- *
- * **`machine_id` 是官方 CLI 1.1.74 的请求体字段**（qodercli2api `docs/oauth.md` §3：
- * `getMachineIdentityRequestFields` 为 exchange/refresh 补上既有 machine_id，
- * 没有 UMID 时不补 machine_token，也不拿 machine_id 冒充它）。早先按 pi-provider
- * 只发 `personal_token` 的形状在实测里仍可能被服务端接受，但没有理由不发这个官方字段。
  */
 export async function exchangeQoderJobToken(
   personalToken: string,
@@ -802,9 +638,6 @@ export async function exchangeQoderJobToken(
 
 /**
  * POST {center}/algo/api/v3/user/refresh_token（Bearer access + \`{"refreshToken"}\`）。
- *
- * 逐字 pi-provider \`refreshQoderTokenForMode\` 的请求形状（live 验证）。
- * 失败抛错由调用方（号池的 refresh 钩子）分类。
  */
 export async function refreshQoderAccessToken(
   credentials: { accessToken: string; refreshToken: string },
@@ -835,22 +668,15 @@ export async function refreshQoderAccessToken(
   if (token === undefined) throw new Error(t('qo.refreshNoToken', { provider: PROVIDER_NAME }))
   return {
     token,
-    // token 轮换：上游给了新的就用新的，没给就留住旧的那把（pi-provider 同一规则）。
     refreshToken: asText(payload.refresh_token) ?? credentials.refreshToken,
     expiresAt: qoderExpiresAtFrom(payload.expires_at, payload.expires_in),
   }
 }
 
-// ---------------------------------------------------------------------------
-// 额度（非公开个人端点；失败以值返回，绝不抛）
-// ---------------------------------------------------------------------------
-
-/** 一次额度读取的结果；失败以值返回而不是抛出（路由据此下发 quotaError）。 */
 export type QoderQuotaRead =
   | { ok: true; snapshot: QoderQuotaSnapshotDto }
   | { ok: false; error: string }
 
-/** 一只桶的归一化（org 桶的总额字段是 \`cap\` 而不是 \`total\`，逐字 pi-provider usage.ts）。 */
 function normalizeQoderBucket(value: unknown, kind: QoderQuotaBucketKind): QoderQuotaBucketDto | undefined {
   if (!isRecord(value)) return undefined
   const total = asQuotaNumber(kind === 'org' ? (value.cap ?? value.total) : value.total) ?? null
@@ -889,14 +715,11 @@ export function normalizeQoderQuotaSnapshot(
   // 上游另外报的两个字段：额度用尽（isQuotaExceeded）与升级页（upgradeUrl）。
   // 它们是**账号层面的事实**，不是某只桶的数字：三只桶全是 0 时上游也会说
   // 「额度已用尽」，而卡片此前只看得见 0/0，于是「额度看着还在」与「请求被拒」
-  // 同时成立（issue #74）。
   const quotaExceeded = value.isQuotaExceeded === true
   const upgradeUrl = asText(value.upgradeUrl) ?? null
   // 一只桶都不认识时快照不下发（卡片显示「读不出来」而不是一张全空的卡）——
   // 但上游明说额度已用尽时除外：那是一条真事实，丢掉它卡片就会继续显示「有额度」。
   if (buckets.length === 0 && !quotaExceeded) return undefined
-  // expiresAt 是 Unix 毫秒（pi-provider usage.ts 的契约注释）；越界值丢弃而不是让
-  // 格式化炸掉（8.64e15 是 JS Date 的上界）。
   const expiresRaw = asQuotaNumber(value.expiresAt) ?? null
   const expiresAt = expiresRaw !== null && expiresRaw <= 8.64e15 ? expiresRaw : null
   return { buckets, expiresAt, quotaExceeded, upgradeUrl, fetchedAt, region }
@@ -924,9 +747,6 @@ export function clearCachedQoderQuota(): void {
 
 /**
  * GET {openapi}/api/v2/quota/usage（Bearer job token）。
- *
- * ⚠ 非公开个人端点（计划 §5、§9 风险 1）。TTL 缓存 + 在飞去重；失败以值返回。
- * \`cacheKey\` 是号池账号 id：快照记在**账号**名下，额度跟着账号走。
  */
 export async function loadQoderQuota(
   credentials: QoderUpstreamCredential,

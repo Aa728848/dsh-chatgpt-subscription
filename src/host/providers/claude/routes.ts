@@ -1,6 +1,3 @@
-/**
- * The '/claude/api' surface: the settings card for the Claude subscription line.
- */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -78,14 +75,12 @@ import {
   type ClaudeQuotaWindow,
   type ClaudeThinkingMode,
   type ClaudeWebStatus,
-  /** The shared declaration, imported under its own name so it can be re-exported below. */
   type ClaudeAccountSummaryDto,
 } from '../../../shared/claude-contracts.ts'
 
 /** Ceiling on one request body. Identical to every sibling line's. */
 const MAX_BODY_BYTES = 64 * 1024
 
-/** Prefix this line's routes are registered under. */
 export const ROUTE_PREFIX = '/claude/api'
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
@@ -122,19 +117,9 @@ async function readRequestJson(request: IncomingMessage): Promise<Record<string,
   })
 }
 
-// ---------------------------------------------------------------------------
-// Model options
-// ---------------------------------------------------------------------------
-
 /**
- * The selection the card should show.
- *
- * A stored list that still equals the shipped default has never been edited, so
- * it cannot know about models the live listing has since added; treating it as
- * "everything this account can call" keeps a first run from hiding models behind
- * an unedited default. Any explicit edit is honoured exactly. The rule is the
- * same one every sibling line states, and it is stated locally because the
- * helper is not shared.
+ * Picker selection: a stored value equal to the shipped default counts as unedited
+ * and means every model the account can call; explicit edits are honored exactly.
  */
 export function resolveEnabledModelIds(
   stored: readonly string[],
@@ -181,10 +166,6 @@ export function buildClaudeModelOptions(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Quota
-// ---------------------------------------------------------------------------
-
 function quotaWindowDto(window: {
   id: string
   label: string
@@ -208,12 +189,8 @@ function quotaWindowDto(window: {
 }
 
 /**
- * The overage pool, as one meter.
- *
- * The descriptor's own unit is the account's currency in its minor unit, and the
- * card renders it with the percentage beside it — so the two numbers travel
- * together rather than being merged into one, which would lose which of them the
- * payload actually stated.
+ * Overage meter. The descriptor's minor-unit currency and the percentage travel
+ * separately so the card can show which number the payload actually stated.
  */
 function extraUsageMeter(extra: ClaudeQuotaSnapshot['extraUsage']): ClaudeMeter | null {
   if (extra === null) return null
@@ -229,24 +206,14 @@ function extraUsageMeter(extra: ClaudeQuotaSnapshot['extraUsage']): ClaudeMeter 
 }
 
 /**
- * The cached snapshot's own shape, taken from the function that produces it.
- *
- * Indexed off 'getCachedQuota' rather than imported by name on purpose:
- * 'client.ts' exports a `ClaudeAccountQuota` that is NOT the shared DTO of the
- * same name — it is the internal snapshot, whose `extraUsage` carries the
- * payload's own field spelling. Importing it under the shared name would shadow
- * the DTO and quietly type this module against the wrong one, which is exactly
- * the failure the two aliases below exist to prevent.
+ * Internal cached snapshot type, indexed off getCachedQuota to avoid shadowing the
+ * shared `ClaudeAccountQuota` DTO with a different shape.
  */
 type ClaudeQuotaSnapshot = NonNullable<ReturnType<typeof getCachedQuota>>
 
 /**
- * One cached quota snapshot, as the card renders it.
- *
- * Extracted rather than inlined so the null case is handled in exactly one
- * place: 'client.ts' distinguishes "no snapshot" from "a snapshot with no
- * windows", and flattening the two here would render an account that has never
- * been read identically to one whose payload carried nothing.
+ * Render one cached snapshot, keeping "no snapshot" distinct from "a snapshot
+ * with no windows".
  */
 function quotaDto(quota: ClaudeQuotaSnapshot | null): ClaudeAccountQuota | null {
   if (quota === null) return null
@@ -260,10 +227,6 @@ function quotaDto(quota: ClaudeQuotaSnapshot | null): ClaudeAccountQuota | null 
   }
 }
 
-// ---------------------------------------------------------------------------
-// Status
-// ---------------------------------------------------------------------------
-
 export interface ClaudeStatusOptions {
   fetchFn?: typeof fetch
   /** Shared Claude Code version used by the Messages connectivity probe. */
@@ -274,22 +237,13 @@ export interface ClaudeStatusOptions {
   conflict?: string | null | (() => string | null)
   /** Multi-account pool this line schedules through; absent keeps the single-account card. */
   accountPool?: ClaudeAccountPool
-  /**
-   * Test seam for the model listing.
-   *
-   * Defaults to 'client.ts''s loader against the resolved credential; injected so
-   * a test drives the card without a network round trip.
-   */
+  /** Test seam for model listing; defaults to the client loader against the resolved credential. */
   loadCatalog?: (credentials: ClaudeCredentials) => Promise<readonly ClaudeModelEntry[]>
   /** Test seam for adoption: the paths the reader consults. */
   adoptPaths?: readonly string[]
   /**
-   * Test seam for the sign-in flow.
-   *
-   * Mirrors 'oauth.ts''s own BeginLoginOptions so a test never opens a browser
-   * and never binds a loopback port. The route always overrides fetchFn with the
-   * one it was registered with, so the flow and the rest of the surface share a
-   * single fetch.
+   * Test seam for sign-in. Mirrors BeginLoginOptions; the host never opens a browser
+   * because the card does, and tests never bind a port.
    */
   login?: Omit<BeginLoginOptions, 'fetchFn'>
 }
@@ -298,7 +252,6 @@ function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
   return typeof value === 'function' ? (value as () => T)() : value ?? fallback
 }
 
-/** The account the card would display: electron from the credential alone. */
 function accountDto(credentials: ClaudeCredentials | undefined): ClaudeAccount | null {
   if (credentials === undefined) return null
   const account = credentials.account
@@ -311,19 +264,13 @@ function accountDto(credentials: ClaudeCredentials | undefined): ClaudeAccount |
   return { email, subscriptionType }
 }
 
-/**
- * Everything the settings card renders: the account, the catalog, the quota.
- *
- * Exported so a caller (and a test) can render the same payload the route
- * returns without going through the HTTP surface.
- */
+/** Settings-card payload, exported so tests can render it without HTTP. */
 export async function getClaudeWebStatus(
   store: FileCredentialStore,
   modelSettings: FileModelSettingsStore,
   preferences: ClaudePreferenceStore | undefined,
   options: ClaudeStatusOptions = {},
   quotaError: string | null = null,
-  /** Credential and id the route already resolved for this request. */
   active: { id: string | undefined; credentials: ClaudeCredentials | undefined } = { id: undefined, credentials: undefined },
 ): Promise<ClaudeWebStatus> {
   const settings: ClaudeModelSettings = preferences ? preferences.status() : await modelSettings.read()
@@ -394,16 +341,9 @@ export async function getClaudeWebStatus(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Route registration
-// ---------------------------------------------------------------------------
-
 /**
- * Register the Claude subscription settings routes under '/claude/api'.
- *
- * Returns the disposer. Registration is UNCONDITIONAL: the card's status poll is
- * how the user learns whether this plugin owns the provider route, so the
- * surface has to answer even when another adapter family holds the id.
+ * Register settings routes under /claude/api and return the disposer. Registration
+ * is unconditional so the status poll still reports a competing adapter.
  */
 export function registerClaudeRoutes(
   ctx: Context,
@@ -420,12 +360,9 @@ export function registerClaudeRoutes(
   const quotaRefresh = new QuotaRefresh()
 
   /**
-   * Signal every quota read on this registration shares.
-   *
-   * One controller per registration and never aborted mid-flight: it exists so
-   * the reads are addressable as a group, and an AbortSignal is one-shot, so a
-   * controller left in the aborted state would make every later refresh fail
-   * instantly — a bug that would look exactly like "Anthropic is down".
+   * One quota controller per registration. Never abort in flight: AbortSignal is
+   * one-shot, and a pre-aborted controller would make every later refresh look like
+   * an Anthropic outage.
    */
   const quotaAbort = new AbortController()
 
@@ -435,13 +372,7 @@ export function registerClaudeRoutes(
   const patchSettings = async (patch: ClaudeSettingsPatch): Promise<ClaudeModelSettings> =>
     preferences ? preferences.update(patch) : await modelSettings.updateSettings(patch)
 
-  /**
-   * The account that would serve the next request.
-   *
-   * Quota, catalog and connection probes all belong to ONE credential, and with
-   * a pool that is the active account rather than whatever the single-credential
-   * file happens to hold first.
-   */
+  /** Active credential for quota, catalog and probes; with a pool it is the routing table's choice. */
   const activeAccount = async (): Promise<{ id: string | undefined; credentials: ClaudeCredentials | undefined }> => {
     const current = await settings()
     if (pool === undefined) {
@@ -463,23 +394,9 @@ export function registerClaudeRoutes(
   }
 
   /**
-   * The credential the card should spend right now, renewed when a pool is in
-   * charge.
-   *
-   * Every card path below (status, quota, the connection probe, the catalog
-   * refresh) used to hand out {@link activeAccount}'s STORED value. An access
-   * token lives for hours, not days, so a managed account left idle overnight
-   * presented a token that had already died: the usage read and the probe were
-   * answered 401, and the card rendered that as a credential the user had to
-   * replace by signing in again — for a refresh token that was still good, and
-   * for a model request path that renews by itself.
-   *
-   * The pool owns both the rotation and the write-back, so asking it here also
-   * updates the expiry the card displays (the account list is read from the pool
-   * rows). Without a pool there is no rotation to consult: the single-credential
-   * store keeps its own behaviour. A borrowed Claude Code snapshot keeps its
-   * never-refresh invariant for free — the pool's own guard refuses it before a
-   * request is made — and simply answers with the stored credential.
+   * Credential the card should spend, renewed through the pool when present. Card
+   * reads used a stored token, which died overnight; the pool renews and writes back.
+   * Without a pool the single-credential store keeps its behavior; adoption is never refreshed.
    */
   const effectiveCredentials = async (
     target: { id: string | undefined; credentials: ClaudeCredentials | undefined },
@@ -497,13 +414,8 @@ export function registerClaudeRoutes(
   }
 
   /**
-   * The store the sign-in flow writes through.
-   *
-   * With a pool the write goes through the pool, because the pool is the routing
-   * table: a credential written only into the document would be visible to the
-   * card and invisible to the request path. With a target account id the write
-   * is addressed at THAT account, which is what makes a re-login repair the row
-   * the user clicked instead of adding a second one.
+   * Store the sign-in flow writes through. With a pool it must write through the
+   * routing table and address the target account, so re-login repairs that row.
    */
   const loginStore = (accountId?: string): ClaudeTokenStore => ({
     read: async () => pool !== undefined && accountId !== undefined
@@ -533,24 +445,14 @@ export function registerClaudeRoutes(
   })
 
   /**
-   * Options for every sign-in this surface starts.
-   *
-   * The CARD opens the authorization page (`window.open`, which the desktop
-   * shell hands to the system browser). The host must not open it as well: it
-   * did, and every sign-in showed the user two identical login pages. A test may
-   * still inject its own opener through `options.login`.
+   * Sign-in options. The card opens the authorization page; the host must not open a
+   * second one, and tests may inject their own opener.
    */
   const loginOptions: BeginLoginOptions = { openBrowser: () => undefined, ...(options.login ?? {}), fetchFn }
 
   const readStatus = (
     quotaError: string | null = null,
-    /**
-     * Credential this request already resolved — and renewed — for itself.
-     *
-     * Passed by the status route so the payload and the quota read describe the
-     * credential that was actually spent. Omitted means "read the active one",
-     * which is what every route that only renders the result needs.
-     */
+    /** Credential already resolved (and maybe renewed) by this request; omitted means read the active one. */
     resolved?: { id: string | undefined; credentials: ClaudeCredentials | undefined },
   ): Promise<ClaudeWebStatus> =>
     (resolved === undefined ? activeAccount() : Promise.resolve(resolved))
@@ -894,13 +796,9 @@ export function registerClaudeRoutes(
           // credential file; the status route asks whether one exists and never
           // reads it. Keep it that way — see 'adopt.ts' Rule 2.
           if (pool === undefined) {
-            // Refused rather than written into the credential document, and the
-            // reason is a real limitation rather than caution: the document's
-            // parser is strict and requires the 'user:inference' scope, which an
-            // adopted snapshot may not state — and, more importantly, a record
-            // written there has no adopted marker, so the line would treat a
-            // borrowed credential as its own and REFRESH it. That refresh is the
-            // cross-process race the whole adoption design exists to avoid.
+            // Refused rather than written to the credential document: the parser requires the
+            // user:inference scope, and a record without the adopted marker would be refreshed,
+            // creating the cross-process rotation race adoption exists to avoid.
             return sendJson(response, 400, {
               ok: false,
               error: 'Importing a local Claude Code sign-in needs the account pool, which is not installed.',
@@ -966,19 +864,11 @@ export function registerClaudeRoutes(
   })
 }
 
-// ---------------------------------------------------------------------------
-// Compile-time equivalence with the frozen host modules
-// ---------------------------------------------------------------------------
-//
-// 'src/shared/claude-contracts.ts' cannot import anything under 'src/host/' — it
-// is compiled by the CLIENT project, which has no Node types and does not list
-// 'src/host/**' in its include — so the two declarations it restates cannot be
-// re-exported. These assertions are what closes that gap instead: each one is a
-// line of TypeScript that stops compiling if the two sides diverge, which is the
-// same protection a re-export would have given, minus the direction the build
-// makes impossible.
-//
-// They live HERE because this module is the only place that reads both sides.
+/**
+ * Compile-time equivalence with the host modules. The shared contract is built
+ * by the client project, which cannot import src/host, so each assertion below
+ * fails compilation if the two declarations diverge.
+ */
 
 /** Mutual assignability, as a type-level boolean. Divergence is 'never'. */
 type MutuallyAssignable<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never
@@ -986,33 +876,21 @@ type MutuallyAssignable<A, B> = [A] extends [B] ? ([B] extends [A] ? true : neve
 /** The pool module's own summary DTO, under an alias that keeps the import honest. */
 type PoolSummaryDto = PoolClaudeAccountSummaryDto
 
-// Both directions, so a field added to either side fails here. This is the exact
-// check the task's "RE-EXPORT it from your contracts module rather than declaring
-// a second copy" was protecting against — and it is enforced rather than
-// asserted in prose.
+/** Both directions, so a field added on either side fails here. */
 const _summaryDtoMatchesPool =
   true satisfies MutuallyAssignable<ClaudeAccountSummaryDto, PoolSummaryDto>
 
-// The catalog's own thinking vocabulary. Unlike the reasoning ladder below, this
-// one survives the frozen table's 'as readonly ClaudeModelEntry[]' annotation,
-// because 'thinkingMode' is an explicit literal union rather than 'string[]'.
+/**
+ * Unlike the reasoning ladder, thinkingMode survives the table's annotation and
+ * can be checked directly.
+ */
 const _thinkingModeMatchesCatalog =
   true satisfies MutuallyAssignable<ClaudeThinkingMode, ClaudeModelEntry['thinkingMode']>
 
 /**
- * The reasoning ladder, CHECKED AT RUNTIME on import.
- *
- * It cannot be checked at the type level, and the reason is worth stating so a
- * later reader does not "fix" it wrongly: the frozen catalog widens
- * 'reasoningEfforts' to 'readonly string[]' through its own annotation, so the
- * literal levels are gone by the time anything can index them — and the shared
- * module cannot reach the catalog at all. So the check runs here, where the
- * catalog IS readable, and it throws rather than warns.
- *
- * Throwing is the deliberate choice. The alternative is a card that silently
- * offers a level the wire will reject, or omits one it would accept, and both
- * are worse than a Host that refuses to start: this constant is a build-time
- * constant, so a mismatch means the package was assembled wrongly.
+ * Runtime check of the reasoning ladder against the catalog. The catalog annotation
+ * widens the literal levels and the shared module cannot reach it. A mismatch means
+ * the package was assembled wrong, so refuse to start rather than offer bad levels.
  */
 function assertReasoningEffortsMatchCatalog(catalog: readonly ClaudeModelEntry[]): void {
   const present = new Set<string>()
@@ -1041,10 +919,6 @@ export function claudeReasoningEffortDrift(): { missing: string[]; extra: string
 }
 
 assertReasoningEffortsMatchCatalog(FALLBACK_MODELS)
-
-// ---------------------------------------------------------------------------
-// Public surface
-// ---------------------------------------------------------------------------
 
 export {
   DEFAULT_CONTEXT_WINDOW,

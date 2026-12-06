@@ -21,16 +21,14 @@ export function isClaudeApiCacheTtl(value: unknown): value is ClaudeApiCacheTtl 
 }
 
 /**
- * Where the reported Claude Code version came from.
- * env: operator pin; npm: fetched by this process; cached: last fetched result on disk; default: shipped value.
+ * `env`: operator pin; `npm`: fetched now; `cached`: last fetched result;
+ * `default`: shipped value.
  */
 export type ClaudeApiClientVersionSource = 'env' | 'npm' | 'cached' | 'default'
 export interface ClaudeApiClientVersionDto {
   value: string
   source: ClaudeApiClientVersionSource
-  /** When the value was fetched from npm; null for env and default. */
   fetchedAt: number | null
-  /** The newer version waiting for the line to go idle; null when none is pending. */
   pending: string | null
 }
 
@@ -119,11 +117,9 @@ export type ClaudeApiBaseUrlError = 'empty' | 'invalid' | 'scheme' | 'credential
 export type ClaudeApiBaseUrlResult = { ok: true; value: string } | { ok: false; reason: ClaudeApiBaseUrlError }
 
 /**
- * Normalize a user-entered endpoint to an origin plus optional path prefix.
- *
- * Both https and http are accepted (a user decision: plain-http LAN gateways are allowed).
- * A trailing slash and a trailing /v1 are dropped because every request path this line
- * sends already starts with /v1. Embedded credentials, a query string and a fragment are refused.
+ * Normalize an endpoint to an origin plus optional path prefix. Plain http is
+ * allowed for LAN gateways. A trailing slash and /v1 are dropped because request
+ * paths already start with /v1. Credentials, query strings and fragments are refused.
  */
 export function normalizeClaudeApiBaseUrl(input: unknown): ClaudeApiBaseUrlResult {
   if (typeof input !== 'string' || input.trim() === '') return { ok: false, reason: 'empty' }

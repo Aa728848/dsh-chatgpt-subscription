@@ -1,25 +1,9 @@
 /**
- * Projection of this harness's conversation onto ACP prompt content, plus the
- * fingerprint that decides whether an existing ACP session may be reused.
- *
- * ACP has no message list: a session is created once, prompted, and then keeps
- * its own transcript. DSH, on the other hand, re-sends the whole assembled
- * history on every model call - including the calls that only exist because a
- * tool just ran. Both facts have to be reconciled, and this module is the seam:
- *
- * - **A new ACP session** is fed the entire DSH history as one prompt, because
- *   that history is the only transcript the model may rely on.
- * - **An existing ACP session** is fed only the messages DSH added since the
- *   last prompt, because the agent already has the rest.
- * - A mismatch (compaction, an edited turn, a rewritten prefix) means the ACP
- *   transcript can no longer be trusted as a prefix of DSH's: the session is
- *   abandoned and replayed in full, behind a history boundary marker. A different
- *   model is not a mismatch - it is a config option of the same conversation.
- *
- * The fingerprint is an HMAC-style digest rather than a stored transcript: it
- * costs one hash per message and never keeps a second copy of user content.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/history
+ * Projection of this harness's conversation onto ACP prompt content, plus the fingerprint that decides
+ * whether an existing ACP session may be reused. ACP has no message list: a session is created once,
+ * prompted, and then keeps its own transcript. DSH, on the other hand, re-sends the whole assembled
+ * history on every model call - including the calls that only exist because a tool just ran. Both
+ * facts have to be reconciled, and this module is the seam.
  */
 
 import { createHash } from 'node:crypto'
@@ -43,18 +27,10 @@ export type AcpPromptBlock =
 export const ACP_MAX_INLINE_IMAGE_BYTES = 12 * 1024 * 1024
 
 /**
- * The sentence every replayed transcript ends with.
- *
- * ACP has no notion of "this is the current task". A session created now and fed
- * a hundred messages is one long prompt, and a transcript that reads like a stack
- * of outstanding requests is exactly how a long session ends up redoing its first
- * request: the user writes "go with A" and the agent, reading a wall of earlier
- * instructions, starts over on the first one. The anchor marks where the history
- * ends and which line the turn is about.
- *
- * It is appended to a *replay* only. A fresh session's first prompt already ends
- * with the request it is answering, and a boundary sentence there would be noise
- * on every cold start.
+ * The sentence every replayed transcript ends with. ACP has no notion of "this is the current task".
+ * The anchor marks where the history ends and which line the turn is about. It is appended to a
+ * *replay* only. A fresh session's first prompt already ends with the request it is answering, and a
+ * boundary sentence there would be noise on every cold start.
  */
 export const REPLAY_ANCHOR_INSTRUCTION = [
   '[history boundary]',
@@ -66,9 +42,11 @@ export const REPLAY_ANCHOR_INSTRUCTION = [
   'Model names, providers and routing mentioned in older turns describe the turn they ran on, not the one you are answering now.',
 ].join(' ')
 
-/**
- * Heading of the oldest request copy in a replay, placed right after the
- * instructions so the task is readable before any history is.
+/*
+ * A replay is a whole conversation handed to an agent that has never seen it. The harness appends
+ * synthetic `user` messages after the human turn, so an anchor must quote the active request and
+ * keep synthetic turns from being read as instructions; the history also keeps every earlier
+ * instruction and tool result, so above a size budget older traffic becomes a bounded archive.
  */
 export const ACTIVE_REQUEST_HEADING = '[active request for this turn]'
 
@@ -79,14 +57,9 @@ export const CURRENT_REQUEST_HEADING = '[current human request]'
 export const REPLAY_ARCHIVE_HEADING = '[archived conversation - context only]'
 
 /**
- * Size above which a replay stops being a verbatim transcript.
- *
- * A long DSH session re-sends its whole history on every model call, and that
- * history carries each turn's tool traffic. Replaying it into a fresh session
- * produced multi-hundred-kilobyte prompts in which the actual request was a few
- * dozen characters at the end of a wall of already-finished work: the agent read
- * the wall and continued the old task. Above this budget the older turns are
- * archived as plain text instead.
+ * Size above which a replay stops being a verbatim transcript. A long DSH session re-sends its whole
+ * history on every model call, and that history carries each turn's tool traffic. Above this budget
+ * the older turns are archived as plain text instead.
  */
 export const REPLAY_COMPACT_TRIGGER_CHARS = 200_000
 
@@ -116,17 +89,12 @@ export interface AcpPrompt {
   blocks: AcpPromptBlock[]
   /** Number of DSH messages this prompt covers, counted from the start of the history. */
   coveredMessages: number
-  /** Digest over the covered messages, used to recognise a matching prefix later. */
+
   fingerprint: string
 }
 
 /**
  * Build the prompt for one generation.
- *
- * @param options - Normalized request options.
- * @param images - Images resolved for this request, keyed by attachment id.
- * @param fromMessage - Index of the first DSH message this prompt must carry; 0 replays everything.
- * @returns The blocks to send, plus what they cover.
  */
 export function buildPrompt(
   options: GenerateOptions,
@@ -246,17 +214,9 @@ function truncateUtf8(text: string, maxBytes: number): string {
 }
 
 /**
- * Digest over a message range.
- *
- * Only the parts the model can see take part: role, block type and payload. Ids
- * and sources are deliberately excluded, because DSH re-stamps them between
- * generations and a fingerprint that changed on every turn would force a cold
- * replay every time.
- *
- * @param messages - Normalized history.
- * @param from - First index covered.
- * @param to - One past the last index covered.
- * @returns Hex digest.
+ * Digest over a message range. Only the parts the model can see take part: role, block type and
+ * payload. Ids and sources are deliberately excluded, because DSH re-stamps them between generations
+ * and a fingerprint that changed on every turn would force a cold replay every time.
  */
 export function fingerprintMessages(messages: readonly Message[], from: number, to: number): string {
   const hash = createHash('sha256')
@@ -272,16 +232,10 @@ export function fingerprintMessages(messages: readonly Message[], from: number, 
 }
 
 /**
- * Digest over the tool catalogue an ACP session's bridge exposes.
- *
- * The catalogue is fixed when the session is created: the agent listed it once,
- * and the bridge answers `listChanged: false`, so a session resumed after the
- * harness's tool set changed would keep offering the old schemas to the agent. The
- * digest is therefore part of "may this session be reused", and a changed
- * catalogue forces a fresh session.
- *
- * @param tools - The tool schemas of one request.
- * @returns Hex digest; one catalogue always produces one value.
+ * Digest over the tool catalogue an ACP session's bridge exposes. The catalogue is fixed when the
+ * session is created: the agent listed it once, and the bridge answers `listChanged: false`, so a
+ * agent. The digest is therefore part of "may this session be reused", and a changed catalogue forces
+ * a fresh session.
  */
 export function fingerprintTools(tools: GenerateOptions['tools']): string {
   const hash = createHash('sha256')
@@ -305,11 +259,6 @@ export function fingerprintTools(tools: GenerateOptions['tools']): string {
 
 /**
  * Whether `messages` still begins with everything a live ACP session has seen.
- *
- * @param messages - The history about to be sent.
- * @param covered - How many messages the session was last told about.
- * @param fingerprint - Digest that covered range produced at the time.
- * @returns whether the prefix is unchanged and at least one new message follows.
  */
 export function canContinue(
   messages: readonly Message[],
@@ -320,27 +269,11 @@ export function canContinue(
   return fingerprintMessages(messages, 0, covered) === fingerprint
 }
 
-/* ------------------------------------------------------------------------- *
- * Replay framing
- *
- * A replay is the one prompt in this line that is not obviously a task: it is a
- * whole conversation handed to an agent that has never seen it, and two things
- * go wrong with it.
- *
- * 1. The harness appends synthetic `user` messages after the human turn it is
- *    answering - plugin recall, time snapshots, progress reminders. An anchor
- *    that says "the current request is the LAST user message" therefore points at
- *    a synthetic message, and the agent answers that instead of the human.
- * 2. The history keeps the full instructions of every earlier turn plus every
- *    tool call and its result. Verbatim, one reproported 183-message session was
- *    11 instruction copies and ~1.45 M characters, in which the newest request
- *    was a few dozen characters at the end of a wall of finished work.
- *
- * So a replay quotes the request verbatim instead of describing it, quotes it
- * twice (after the instructions and after the history boundary), keeps one copy
- * of each instruction role, and above a size budget replaces the older tool
- * traffic with a bounded plain-text archive.
- * ------------------------------------------------------------------------- */
+/*
+ * Replay framing: synthetic user messages follow the human turn, so the request is quoted explicitly.
+ * Earlier instructions and tool traffic are retained once; above the budget, older tool traffic becomes
+ * a bounded plain-text archive so the newest request stays visible.
+ */
 
 /** Whether a system message carries DSH 0.2.3+ section attribution (incremental deltas). */
 function hasSectionedSystemSource(message: Message | undefined): boolean {
@@ -404,14 +337,10 @@ function renderMessages(
 const COMPACT_CHECKPOINT_KIND = 'compact-checkpoint'
 
 /**
- * Whether this `user` message was injected by something other than a human.
- *
- * A message without a source kind is treated as human: older harness generations
- * do not stamp one, and mistaking the real request for synthetic context is worse
- * than the reverse. A compaction checkpoint is the other message that must count:
- * it replaces the span that carried the task, so after an in-turn compaction it is
- * the only message left saying what the turn is about. Filtered as noise, the
- * cold replay carried no request at all and the agent answered that none was given.
+ * Whether this `user` message was injected by something other than a human. A compaction checkpoint is
+ * the other message that must count: it replaces the span that carried the task, so after an in-turn
+ * compaction it is the only message left saying what the turn is about. Filtered as noise, the cold
+ * replay carried no request at all and the agent answered that none was given.
  */
 function isSyntheticUserMessage(message: Message): boolean {
   if (message.role !== 'user') return false
@@ -446,7 +375,7 @@ function plainTextOf(message: Message): string {
   return parts.join('\n').trim()
 }
 
-/** Rough rendered size of a message set; only used to pick the replay shape. */
+
 function estimateReplayChars(messages: readonly Message[], indices: readonly number[]): number {
   let total = 0
   for (const index of indices) {
@@ -596,10 +525,7 @@ function appendMessage(
 }
 
 /**
- * Render one block.
- *
- * @returns text for anything textual, an image block for an admitted image, or
- * undefined for a block the prompt must not carry.
+ * Render one block. undefined for a block the prompt must not carry.
  */
 function renderBlock(
   block: ContentBlock,

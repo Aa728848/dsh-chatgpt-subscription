@@ -25,12 +25,9 @@ import {
 } from '../../../src/host/providers/minimax-code/oauth.ts'
 
 /**
- * Temp roots this file points the two credential directories at.
- *
- * They are cleaned up by naming the files written here and then removing the
- * (now empty) directories deepest-first: a recursive delete walks through a
- * junction and destroys its target, so it is not used here even for a tree this
- * test created.
+ * Temp roots this file points the two credential directories at. They are cleaned up by naming the files
+ * written here and then removing the (now empty) directories deepest-first: a recursive delete walks through a
+ * junction and destroys its target, so it is not used here even for a tree this test created.
  */
 let dshHome = ''
 let minimaxHome = ''
@@ -68,8 +65,8 @@ afterEach(async () => {
     path.join(dshHome, 'storages'),
     dshHome,
   ]
-  // rmdir refuses a non-empty directory, which is the point: anything left
-  // behind is deliberate and visible rather than silently swept away.
+  // rmdir refuses a non-empty directory, which is the point: anything left behind is deliberate and visible rather
+  // than silently swept away.
   for (const directory of directories) await fs.rmdir(directory).catch(() => undefined)
 })
 
@@ -155,11 +152,9 @@ async function writeNativeCredential(region: 'cn' | 'global', value: {
 }
 
 /**
- * Await the plugin's own single-credential mirror reaching an expected refresh
- * token.
- *
- * The mirror is written fire-and-forget: a bookkeeping write must never fail the
- * request that triggered it, so the file is polled instead of assumed written.
+ * Await the plugin's own single-credential mirror reaching an expected refresh token. The mirror is written
+ * fire-and-forget: a bookkeeping write must never fail the request that triggered it, so the file is polled
+ * instead of assumed written.
  */
 async function waitForMirror(refreshToken: string): Promise<MinimaxCodeCredentials> {
   let seen: MinimaxCodeCredentials | null = null
@@ -218,8 +213,8 @@ describe('parseMinimaxCodePoolData', () => {
     const account = parsed.accounts[0]!
     expect(account.region).toBe('global')
     expect(account.source).toBe('minimax-native')
-    // Both survive: losing either would make a rotation land in the plugin's file
-    // and offer a delete that must never be offered.
+    // Both survive: losing either would make a rotation land in the plugin's file and offer a delete that must never be
+    // offered.
     expect(account.credentials.source).toBe('minimax-native')
     expect(account.credentials.recordKey).toBe('rk')
     expect(account.credentials.buildEnv).toBe('prod')
@@ -297,8 +292,8 @@ describe('MinimaxCodeAccountPool', () => {
     // A rotation changes both tokens and keeps the identity.
     expect(minimaxCodePoolIdentity({ ...native, accessToken: 'a2', refreshToken: 'r2' }))
       .toBe('native:cn:record-key-hash')
-    // A credential that states nothing stable has no key at all, so it is added
-    // rather than merged into an unrelated row.
+    // A credential that states nothing stable has no key at all, so it is added rather than merged into an unrelated
+    // row.
     expect(minimaxCodePoolIdentity(credential(1, { loginEpoch: '' }))).toBeUndefined()
     // Two sign-ins are two accounts, each with its own refresh chain.
     expect(minimaxCodePoolIdentity(credential(1))).toBe('signin:cn:signin-1')
@@ -339,8 +334,8 @@ describe('MinimaxCodeAccountPool', () => {
     expect(String(tokenFetch.mock.calls[0]![0])).toContain('account.minimax.io')
     expect(credentials.accessToken).toBe('at-refreshed')
     expect(credentials.region).toBe('global')
-    // The pool remembers the rotation, and the desktop app's own file received it
-    // in place — with its schema and record key intact.
+    // The pool remembers the rotation, and the desktop app's own file received it in place — with its schema and record
+    // key intact.
     const stored = (await pool.read()).accounts.find((entry) => entry.id === account.id)!
     expect(stored.credentials.refreshToken).toBe('rt-refreshed')
     expect(stored.region).toBe('global')
@@ -366,9 +361,8 @@ describe('MinimaxCodeAccountPool', () => {
       .toBe('rt-r')
     // Nothing was written under the app's auth directory: no file exists there.
     await expect(fs.readdir(path.join(minimaxHome, 'auth'))).rejects.toThrow()
-    // The rotated pair did reach the plugin's own mirror file. The mirror write is
-    // fire-and-forget by design (a bookkeeping write must never fail a request),
-    // so the file is awaited rather than assumed to be there already.
+    // The rotated pair did reach the plugin's own mirror file. The mirror write is fire-and-forget by design (a
+    // bookkeeping write must never fail a request), so the file is awaited rather than assumed to be there already.
     const mirrored = await waitForMirror('rt-r')
     expect(mirrored.refreshToken).toBe('rt-r')
   })
@@ -427,10 +421,9 @@ describe('MinimaxCodeAccountPool', () => {
     expect(adopted.source).toBe('minimax-native')
     expect((await pool.listAccounts())[0]!.removable).toBe(false)
 
-    // The first adopt mirrors its primary back through the store, fire-and-forget.
-    // Draining that write through the store's own serialization queue before the
-    // file is changed is what keeps a stale mirror write from landing on top of the
-    // rotation and making this test flaky.
+    // The first adopt mirrors its primary back through the store, fire-and-forget. Draining that write through the
+    // store's own serialization queue before the file is changed is what keeps a stale mirror write from landing on top
+    // of the rotation and making this test flaky.
     await pool.mirrorStore().read()
     await writeNativeCredential('cn', { refreshToken: 'rt-rotated', accessToken: 'at-rotated' })
     const again = await pool.adoptNativeAccount()
@@ -438,13 +431,12 @@ describe('MinimaxCodeAccountPool', () => {
     expect(again.credentials.refreshToken).toBe('rt-rotated')
     expect(await pool.listAccounts()).toHaveLength(1)
 
-    // Drain the pool's fire-and-forget primary mirror before deleting the app's
-    // file: the write is queued on that very path, and a write already in flight
-    // would atomically recreate `auth.json` after the removal and make this test
+    // Drain the pool's fire-and-forget primary mirror before deleting the app's file: the write is queued on that very
+    // path, and a write already in flight would atomically recreate `auth.json` after the removal and make this test
     // hang on a race rather than on behaviour.
     await store.read()
-    // Once the app's file is gone there is nothing of its kind to adopt, and the
-    // plugin's own mirror is not mistaken for it.
+    // Once the app's file is gone there is nothing of its kind to adopt, and the plugin's own mirror is not mistaken
+    // for it.
     await fs.rm(path.join(minimaxHome, 'auth', 'prod', 'cn', 'mcode-public', 'auth.json'), { force: true })
     await expect(pool.adoptNativeAccount()).rejects.toThrow(/桌面端/)
   })

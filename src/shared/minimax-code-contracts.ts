@@ -1,9 +1,3 @@
-/**
- * MiniMax Code（编程订阅）线路的共享契约。
- *
- * host 与 client 两半只依赖本文件的类型与常量，互不 import。
- * 本文件由调度者冻结：类型名与常量名不得更改，可追加。
- */
 
 import type {
   AccountRotationStrategy,
@@ -17,40 +11,18 @@ export const MINIMAX_CODE_PROVIDER_NAME = 'MiniMax Code（编程订阅）'
 export type MinimaxCodeRegion = 'cn' | 'global'
 
 /**
- * 思考档位；M2.7 恒定开启且没有档位，M3 为开关二态，M3.1 强制开启并可选档位。
- *
- * **这里没有 `default` 档**，是重新基线后的结论，不是遗漏：
- *
- * - 上游的模型目录（models.dev 快照，`filecdn.minimax.chat/public/models-dev/api.json`）
- *   里 MiniMax 的 `reasoning_options` 对 M3 只写 `[{"type":"toggle"}]`，对 M2.7 系列是
- *   `[]`，**任何模型都没有名为 default 的档位**；
- * - harness 自己的档位词表（`off|minimal|low|medium|high|xhigh|max`）同样没有它。
- *
- * 插件曾经自造过一个本地拼写来表达「调用方没选」，但它从不上线——官方文档说
- * 省略 effort 即 max——于是「没选 = 最贵档」这件事对用户完全不可见，而模型卡片
- * 上还挂着一个永远选不中的假档位。现在「没选」由每个模型真实的默认档承担
- * （M3 与 M3.1 都是 max），不再需要假档位。
+ * 思考档位词汇；没有 `default` 档，调用方未选时不发送 effort，由各模型真实默认值决定。
  */
 export type MinimaxCodeReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /**
- * 全线共用的思考档位，按从小到大的顺序排列。
- *
- * 设置卡片只渲染这一份列表：档位是线路级的词汇表（`isMinimaxCodeReasoningEffort`
- * 就是按它校验的），而不是单个模型的能力表。某个模型实际接受哪些档位由
- * `MinimaxCodeModelOption.reasoningEfforts` 单独给出——把两者合成一份会让卡片
- * 在给一个只认 high 的模型显示 max 时无从判断是模型不支持还是文案没写。
+ * 线路级思考档位表，供设置卡片渲染；单个模型接受哪些档位由 `reasoningEfforts` 给出。
  */
 export const MINIMAX_CODE_REASONING_EFFORTS: readonly MinimaxCodeReasoningEffort[] =
   ['low', 'medium', 'high', 'xhigh', 'max']
 
 /**
- * 路由前缀（host 暴露、client 消费）。
- *
- * 与其余各订阅线路一致：每条线路把自己的设置面挂在 `/<line>/api` 下
- * （claude / command-code / kimi-code 都是如此），
- * 而不是挂到 Codex 那条线路的 `/api/dsh-chatgpt-subscription` 前缀下面。
- * 唯一的 `/api/dsh-chatgpt-subscription` 前缀属于 Codex 自己的路由表。
+ * 线路路由前缀；与 claude、kimi-code 等线路一致，不复用 Codex 的 `/api/dsh-chatgpt-subscription`。
  */
 export const MINIMAX_CODE_ROUTE_PREFIX = '/minimax-code/api'
 
@@ -77,11 +49,7 @@ export interface MinimaxCodeWebLogin {
 }
 
 /**
- * 一个配额窗口。
- *
- * Token Plan 同时给两个窗口：5 小时滚动窗口与每周窗口。两者都要单独呈现，
- * 因为周窗口还带一个显示倍率（服务端返回 percentage 与 boost 两个值，渲染值
- * 是两者相乘），而把两个窗口合成一个数字会让用户无法判断是哪一边快用完了。
+ * 一个配额窗口；5 小时与每周窗口分别呈现，周窗口的渲染值是 percentage × boost。
  */
 export interface MinimaxCodeQuotaWindow {
   /** 稳定标识，由客户端本地化成窗口名；不要在这里放展示文案。 */
@@ -113,12 +81,7 @@ export interface MinimaxCodeQuota {
 export type MinimaxCodeThinkingModeDto = 'always-on' | 'toggle' | 'forced-effort'
 
 /**
- * 设置卡片渲染的一行模型。
- *
- * 硬编码目录（host 的 `MINIMAX_CODE_MODELS`）带的是「模型是什么」，这里带的是
- * 「这个安装当前怎么用它」：启用与否、生效的上下文窗口、请求缺省输出上限。
- * 两者分开是因为前者随代码发布、后者随用户设置变化；把设置混进目录会让一份
- * 用户数据看起来像一条已发布的目录项。
+ * 设置卡片的一行模型：目录描述模型是什么，这里描述本安装当前如何启用和限制它。
  */
 export interface MinimaxCodeModelOption {
   id: string
@@ -141,12 +104,7 @@ export interface MinimaxCodeModelOption {
 }
 
 /**
- * 每日签到偏好。
- *
- * 签到面同时覆盖 cn 与 global 两个区域（官方 CLI 的 public-gateway 对两个
- * region 各有源站），因此这里不只限国区：账号自己的
- * region 决定走哪个源站。没有可配置的窗口：宿主启动后的第一次 tick
- * 就是当天签到。
+ * 每日签到偏好；账号自己的 region 决定源站，没有可配置窗口。
  */
 export interface MinimaxCodeCheckinSettings {
   /** 是否由进程内调度器自动签到。 */
@@ -194,24 +152,12 @@ export interface MinimaxCodeWebStatus {
   /** 无可用用量快照时为 undefined，UI 应优雅降级。 */
   quota?: MinimaxCodeQuota
   /**
-   * 用量快照缺失、且原因值得告诉用户时给出。
-   *
-   * - `credential-not-accepted`：端点应答了，但**拒绝本线路持有的凭据类型**——
-   *   `/v1/token_plan/remains` 只接受平台 API 密钥，MiniMax Code 的
-   *   `mcode-public` 登录态在四种认证写法下都被拒（`base_resp.status_code: 1004`）。
-   * - `unreachable`：没有任何候选主机给出可用应答。
-   * - `token-expired`：所有候选主机都以 401/403 拒绝了 bearer，且随后那一次
-   *   续期也失败了。注意这**不等于**未登录：access token 一小时到期是常态，
-   *   账号仍然是登录态，UI 不应据此提示重新登录。
-   * - `stale`：本次读取失败，但卡片仍在渲染上一次成功解析出的数值——数值是真的，
-   *   只是不再新鲜。
+   * 用量快照缺失原因：credential-not-accepted、unreachable、token-expired 或 stale。
+   * token-expired 表示 token 到期，不等于未登录，UI 不应据此要求重新登录。
    */
   quotaUnavailable?: 'credential-not-accepted' | 'unreachable' | 'token-expired' | 'stale'
   /**
-   * 本次应答背后是否正在刷新用量。
-   *
-   * 卡片先用已有快照作答、不等待上游请求；该值为 true 时客户端应当稍后
-   * 再问一次，让刷新后的快照尽快上屏。
+   * 本次应答是否正在刷新用量；true 时客户端应稍后重问以取得新快照。
    */
   quotaRefreshing?: boolean
   /** 本插件是否正在服务该 Provider 路由；被别的适配器占用时为 false。 */
@@ -219,21 +165,11 @@ export interface MinimaxCodeWebStatus {
   /** 路由被别的适配器占用时的诊断文案。 */
   conflict: string | null
   /**
-   * 凭据是否由本插件自己持有（即本插件设备码登录写下的那一份）。
-   *
-   * false 有两种情况：尚未登录，或当前登录态属于 MiniMax Code 桌面端自己
-   * （`~/.minimax/auth`）。后者本插件**会**在需要时续期并原子写回（只读优先），
-   * 但**不会删除**它——删掉等于把用户从正在运行的官方客户端里踢下线。因此
-   * 「登出」对它无效，卡片必须据此禁用按钮并说明原因，而不是给出一个按下去
-   * 没有效果的按钮。
+   * 凭据是否由本插件持有；桌面端凭据只续期不删除，因此登出对它无效。
    */
   ownedByPlugin: boolean
   /**
-   * 号池里的账号，供设置卡片的「账号管理」渲染。
-   *
-   * 与其余各线路同构（复用同一个共享卡片与同一份 DTO）：每条元素只带非机密的
-   * 展示信息，令牌永远不过这条边界。桌面端自有账号在其中会被标为
-   * `removable: false`——它归 MiniMax Code 所有，本插件只读与续期。
+   * 号池账号的非机密展示条目；桌面端账号标记为不可删除。
    */
   accounts?: PoolAccountSummaryDto[]
   /** 下一个请求会使用的账号。 */
@@ -273,11 +209,7 @@ export interface MinimaxCodeResetCardsDto {
 }
 
 /**
- * 消费一张卡的结果。
- *
- * 服务端用 out_biz_no 去重，所以客户端必须能区分「成功了」与「不确定」：
- * REPLAYED / LOCK_BUSY / RETRYABLE_FAIL 都要求用户用同一张卡重试来确认结果，
- * 而不是换一张卡——换卡会真的多消费一张。
+ * 消费重置卡的结果；REPLAYED/LOCK_BUSY/RETRYABLE_FAIL 需要用同一张卡重试确认，换卡会多消费。
  */
 export type MinimaxCodeResetOutcome =
   | 'SUCCESS'

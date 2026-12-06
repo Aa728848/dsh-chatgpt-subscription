@@ -1,27 +1,6 @@
 /**
- * Security and behaviour tests for the Claude subscription OAuth flow.
- *
- * WHAT THESE TESTS ARE FOR.
- *
- * Most of them exist because a plausible-looking implementation gets the
- * property WRONG in a way no type checker can see, and each is named after the
- * property rather than after the function:
- *
- *   1. the authorize URL must not contain the PKCE verifier — the locally
- *      installed reference leaks it there (it sends 'state: verifier');
- *   2. concurrent ensureAccessToken callers must share exactly ONE refresh — on
- *      a rotation endpoint a burst spends the same refresh token twice and
- *      signs the user out over a race they never caused;
- *   3. a browser callback and a pasted code must race to exactly ONE exchange —
- *      two exchanges of one authorization code collect a final verdict on a
- *      code that was in fact valid, with the same effect;
- *   4. the polled status payload must carry no token material at any point.
- *
- * Everything runs against injected seams: a fetch mock, an injected listener,
- * an injected port probe, an injected browser opener. No test touches the real
- * network, opens a browser, or binds a port it did not choose — where a
- * listener is used it is created by this file, so the test never races with the
- * developer's own machine state or with another test run.
+ * OAuth security invariants: the PKCE verifier never enters the authorize URL, and concurrent callers share one refresh.
+ * A browser callback and a pasted code race to exactly one exchange; polled status never carries token material.
  */
 
 import { createHash } from 'node:crypto'
@@ -58,10 +37,6 @@ import {
   loopbackRedirectUri,
 } from '../../../src/host/providers/claude/types.ts'
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 /** Distinctive secret sentinels, so a leak is greppable rather than plausible. */
 const ACCESS_TOKEN = 'ACCESS-TOKEN-SENTINEL-8f3a'
 const REFRESH_TOKEN = 'REFRESH-TOKEN-SENTINEL-91cd'
@@ -73,7 +48,6 @@ interface FetchCall {
   headers: Record<string, string>
 }
 
-/** A fetch stub that records every body it was handed. */
 function recordingFetch(respond: (call: FetchCall, index: number) => Response | Promise<Response>) {
   const calls: FetchCall[] = []
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -90,7 +64,6 @@ function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/** A successful token response. */
 function tokenBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     access_token: ACCESS_TOKEN,
@@ -102,13 +75,7 @@ function tokenBody(overrides: Record<string, unknown> = {}): Record<string, unkn
 }
 
 /** An in-memory store, so nothing here depends on token-store.ts. */
-/**
- * An in-memory store written in the SIBLING store's own credential shape.
- *
- * Deliberately the real type, not a local stand-in: the whole point of these
- * cases is that what this module writes is what the store will accept, and a
- * hand-rolled shape would let the two drift while every test stayed green.
- */
+/** Uses the sibling store's real credential type so writer and reader cannot drift. */
 function memoryStore(initial: ClaudeCredentials | null) {
   let value = initial
   const writes: ClaudeCredentials[] = []
@@ -138,10 +105,6 @@ function deferred<T = void>() {
   return { promise, resolve, reject }
 }
 
-// ---------------------------------------------------------------------------
-// Loopback helpers
-// ---------------------------------------------------------------------------
-
 function listenOn(port: number, host = LOOPBACK_HOST): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = http.createServer()
@@ -160,13 +123,7 @@ function probePort(port: number): Promise<boolean> {
 }
 
 /**
- * The first bindable port in the range the flow itself probes.
- *
- * The default port may genuinely be occupied on the machine running the tests,
- * and the frozen redirect-URI helper will not invent a port, so the test
- * discovers the port the probe will actually resolve and asserts against that
- * one. The discovery cannot drift from the implementation: it walks the same
- * range from the same constant.
+ * Finds the first bindable port by walking the same range as the flow; the default port may be occupied.
  */
 async function firstBindablePort(start = DEFAULT_CALLBACK_PORT): Promise<number> {
   for (let port = start; port < DEFAULT_CALLBACK_PORT + CALLBACK_PORT_ATTEMPTS; port += 1) {
@@ -180,7 +137,6 @@ interface CallbackResponse {
   body: string
 }
 
-/** Send one request to a callback listener and read the whole answer. */
 function sendCallback(port: number, path: string, options: { localAddress?: string } = {}): Promise<CallbackResponse> {
   return new Promise((resolve, reject) => {
     const request = httpRequest({
@@ -222,16 +178,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// ---------------------------------------------------------------------------
-// 1. PKCE and state independence
-// ---------------------------------------------------------------------------
-
 describe('PKCE material', () => {
   it('derives the challenge from the verifier and draws the state independently', () => {
     const material = generatePkceMaterial()
     expect(material.verifier.length).toBeGreaterThanOrEqual(43)
     expect(material.challenge).toBe(createHash('sha256').update(material.verifier).digest('base64url'))
-    // The state is a second draw, not a function of the verifier.
     expect(material.state).not.toBe(material.verifier)
     expect(material.state).not.toBe(material.challenge)
     // At least 16 bytes, which is 22 base64url characters.
@@ -318,10 +269,6 @@ describe('PKCE material', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 2. Manual sign-in input
-// ---------------------------------------------------------------------------
-
 describe('manual sign-in input', () => {
   it('accepts a full redirect URL, a code#state pair, and a query fragment', () => {
     expect(resolveLoginInput('https://platform.claude.com/oauth/code/callback?code=abc&state=xyz'))
@@ -351,10 +298,6 @@ describe('manual sign-in input', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 3. Flow isolation between the two modes
-// ---------------------------------------------------------------------------
-
 describe('flow isolation', () => {
   it('abandons the previous flow and issues a new authorization request when the mode changes', async () => {
     const store = memoryStore(null)
@@ -375,12 +318,10 @@ describe('flow isolation', () => {
     expect(loopback.mode).toBe('loopback')
     expect(loopback.redirectUri).toBe(loopbackRedirectUri(freePort))
 
-    // A NEW flow: nothing about the authorization request survives the switch.
     expect(loopback.flowId).not.toBe(manual.flowId)
     expect(loopback.authUrl).not.toBe(manual.authUrl)
     expect(stateOf(loopback)).not.toBe(stateOf(manual))
 
-    // The abandoned flow's code/state pair can no longer exchange anything.
     const stale = await submitLoginInput(AUTHORIZATION_CODE + '#' + stateOf(manual))
     expect(stale.ok).toBe(false)
     if (!stale.ok) {
@@ -432,10 +373,6 @@ describe('flow isolation', () => {
     expect(opened).toEqual([status.authUrl])
   })
 })
-
-// ---------------------------------------------------------------------------
-// 4. Loopback listener
-// ---------------------------------------------------------------------------
 
 describe('loopback callback listener', () => {
   it('binds IPv4 loopback and completes the sign-in on the callback path', async () => {
@@ -604,11 +541,9 @@ describe('loopback callback listener', () => {
 
     const rejected = await sendCallback(freePort, CALLBACK_PATH + '?code=' + AUTHORIZATION_CODE + '&state=not-the-state')
     expect(rejected.status).toBe(400)
-    // The flow is untouched: no exchange happened and the sign-in is still live.
     expect(stub.calls).toHaveLength(0)
     expect(getLoginStatus().status).toBe('pending')
 
-    // ...so the REAL callback still succeeds afterwards.
     const accepted = await sendCallback(freePort, CALLBACK_PATH + '?code=' + AUTHORIZATION_CODE + '&state=' + stateOf(flow))
     expect(accepted.status).toBe(200)
     expect(stub.calls).toHaveLength(1)
@@ -638,10 +573,6 @@ describe('loopback callback listener', () => {
     expect(await resolveCallbackPort(async () => false, 4)).toBeNull()
   })
 })
-
-// ---------------------------------------------------------------------------
-// 5. Exactly-once exchange
-// ---------------------------------------------------------------------------
 
 describe('exactly-once exchange', () => {
   it('lets a pasted code and a browser callback race to exactly ONE exchange', async () => {
@@ -673,17 +604,14 @@ describe('exactly-once exchange', () => {
     const paste = submitLoginInput(AUTHORIZATION_CODE + '#' + state)
     expect(stub.calls).toHaveLength(1)
 
-    // The browser callback now arrives for the SAME code, mid-exchange.
     const raced = await sendCallback(freePort, CALLBACK_PATH + '?code=' + AUTHORIZATION_CODE + '&state=' + state)
     expect(raced.status).toBe(409)
     expect(raced.body).toContain('already in progress')
-    // The loser performed NO second exchange.
     expect(stub.calls).toHaveLength(1)
 
     gate.resolve()
     await expect(paste).resolves.toEqual({ ok: true })
     expect(stub.calls).toHaveLength(1)
-    // The one exchange that happened carried this flow's verifier.
     expect(String(stub.calls[0]?.body.code_verifier ?? '').length).toBeGreaterThanOrEqual(43)
     expect(store.current()?.accessToken).toBe(ACCESS_TOKEN)
     expect(store.current()?.refreshToken).toBe(REFRESH_TOKEN)
@@ -734,13 +662,11 @@ describe('exactly-once exchange', () => {
     expect(replay.status).toBe(410)
     expect(stub.calls).toHaveLength(1)
 
-    // The pasted path has the same semantics.
     const latePaste = await submitLoginInput(AUTHORIZATION_CODE + '#' + state)
     expect(latePaste.ok).toBe(false)
     if (!latePaste.ok) expect(latePaste.httpStatus).toBe(410)
     expect(stub.calls).toHaveLength(1)
 
-    // And after a cancel there is no flow at all to exchange against.
     cancelLogin()
     const afterCancel = await submitLoginInput(AUTHORIZATION_CODE + '#' + state)
     expect(afterCancel.ok).toBe(false)
@@ -763,7 +689,6 @@ describe('exactly-once exchange', () => {
     cancelLogin()
     expect(getLoginStatus()).toEqual({ status: 'idle' })
 
-    // The port really came back: it can be bound again immediately.
     const rebind = await listenOn(freePort)
     await new Promise<void>((resolve) => rebind.close(() => resolve()))
   })
@@ -791,10 +716,6 @@ describe('exactly-once exchange', () => {
     if (!late.ok) expect(late.httpStatus).toBe(410)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 6. Token exchange, classification, refresh semantics
-// ---------------------------------------------------------------------------
 
 describe('token exchange', () => {
   it('treats a missing access token or a missing refresh token as an error', async () => {
@@ -932,7 +853,6 @@ describe('token exchange', () => {
     const omitted = recordingFetch(() => jsonResponse({ access_token: ACCESS_TOKEN, expires_in: 3600 }))
     const keptResult = await ensureAccessToken(kept.store, { fetchFn: omitted.fn })
     expect(keptResult.accessToken).toBe(ACCESS_TOKEN)
-    // Nothing new was reported, so nothing is thrown away.
     expect(keptResult.refreshToken).toBe('still-good-refresh-token')
     expect(kept.current()?.refreshToken).toBe('still-good-refresh-token')
   })
@@ -969,7 +889,6 @@ describe('token exchange', () => {
       expect(stub.calls[0]?.body.scope).toBe(OAUTH_REFRESH_FALLBACK_SCOPES)
     }
     expect(OAUTH_REFRESH_FALLBACK_SCOPES.split(' ')).not.toContain('org:create_api_key')
-    // Every scope the fallback asks for is one the authorize request asked for too.
     for (const scope of OAUTH_REFRESH_FALLBACK_SCOPES.split(' ')) {
       expect(OAUTH_SCOPES.split(' ')).toContain(scope)
     }
@@ -982,10 +901,6 @@ describe('token exchange', () => {
     expect(refreshScopeFor(['org:create_api_key', 'user:inference'])).toBe('org:create_api_key user:inference')
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Single-flight refresh
-// ---------------------------------------------------------------------------
 
 describe('ensureAccessToken', () => {
   it('shares exactly ONE refresh between concurrent callers', async () => {
@@ -1073,10 +988,6 @@ describe('ensureAccessToken', () => {
     expect(stub.calls).toHaveLength(4)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 8. Secret hygiene of the polled status
-// ---------------------------------------------------------------------------
 
 describe('status payload hygiene', () => {
   it('carries no token material, and holds the state only inside the authorize URL that must carry it', async () => {

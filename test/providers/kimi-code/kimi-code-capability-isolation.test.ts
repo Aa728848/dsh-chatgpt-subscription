@@ -1,11 +1,8 @@
 /**
- * Isolation tests for the plugin-wide modality widening.
- *
- * `ModelModalityMap`/`ContentBlockMap` are merged module-wide the moment any
- * file in this package augments them, and this package ships four provider
- * routes. These tests pin the two ways that could go wrong: a sibling route
- * starting to advertise video, and a video block reaching a sibling mapper
- * that has no case for it.
+ * Isolation tests for the plugin-wide modality widening. `ModelModalityMap`/`ContentBlockMap` are
+ * merged module-wide the moment any file in this package augments them, and this package ships four
+ * provider routes. These tests pin the two ways that could go wrong: a sibling route starting to
+ * advertise video, and a video block reaching a sibling mapper that has no case for it.
  */
 import { describe, expect, it } from 'vitest'
 import type { GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
@@ -24,9 +21,8 @@ function videoMessage(): Message {
 
 describe('the widening does not leak video into sibling routes', () => {
   it('keeps every Command Code model free of the video modality', () => {
-    // Command Code's registry predates the widening; if the augmentation ever
-    // became a runtime value rather than a type, these would start reporting
-    // video and DSH would hand the adapter bytes it cannot send.
+    // Command Code's registry has no video modality; a runtime augmentation must not make these
+    // report video, or DSH would hand the adapter bytes it cannot send.
     for (const id of ['claude-sonnet-4-6', 'gpt-5', 'deepseek-v4.1-flash']) {
       expect(commandCodeModalities(id)).not.toContain('video')
     }
@@ -80,7 +76,7 @@ describe('the widening does not leak video into sibling routes', () => {
 
 describe('declarations cannot reach a sibling route', () => {
   it('keeps the symbol carrier out of a Command Code request', () => {
-    // The carrier is non-enumerable, so a sibling serializer must not see it;
+    // The carrier is non-enumerable, so a sibling serializer must not see it.
     // this pins that a shared history cannot smuggle tools into another route.
     const message = { role: 'system', content: [] } as unknown as Message
     Object.defineProperty(message, Symbol.for('dsh-chatgpt-subscription.kimi-code.messageTools'), {

@@ -1,23 +1,7 @@
 /**
- * Minimal ACP v1 client over stdio JSON-RPC.
- *
- * Why hand-written: the protocol surface this line needs is small and stable
- * (initialize / session\/* / a handful of notifications), and this repository's
- * rule is that a provider line adds no runtime dependency it cannot justify. The
- * official SDK would be a second protocol implementation inside a bundle that
- * already ships one transport per line; the frames below are transcribed from
- * the running server's own output, not from a specification draft.
- *
- * Two invariants shape this file:
- *
- * 1. **stdout carries protocol only.** Anything this process wants to say goes to
- *    stderr or nowhere. A stray `console.log` in a caller would corrupt the
- *    stream, so nothing here writes to stdout either.
- * 2. **A frame is a complete line.** NDJSON split across chunk boundaries is
- *    normal on a pipe; splitting on the newline is therefore not "good enough",
- *    it is the only correct rule, and a decoder must carry its remainder.
- *
- * @module dsh-chatgpt-subscription/host/antigravity-acp/acp-client
+ * Minimal ACP v1 client over stdio JSON-RPC. The needed protocol surface is small and
+ * stable, so this avoids a second implementation and an unjustified runtime dependency.
+ * Stdout carries protocol only; NDJSON frames must be assembled across chunk boundaries.
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -191,13 +175,9 @@ export class AcpClient {
   }
 
   /**
-   * Remember the capabilities an `initialize` result advertised.
-   *
-   * ACP requires clients to check a session capability before using its method;
-   * a warm process reused across turns therefore keeps this bit alongside the
-   * connection rather than letting each turn guess from the server version.
-   *
-   * @param value - The raw `initialize` result.
+   * Remember the capabilities an `initialize` result advertised. ACP requires clients to check a session
+   * capability before using its method; a warm process reused across turns therefore keeps this bit
+   * alongside the connection rather than letting each turn guess from the server version.
    */
   noteAgentCapabilities(value: unknown): void {
     const root = value as {
@@ -219,13 +199,9 @@ export class AcpClient {
   }
 
   /**
-   * Replace the handlers for the next turn.
-   *
-   * A warm process outlives the turn that started it, and every turn owns its own
-   * update queue and bridge. Re-binding is how a pooled connection is handed to
-   * the next turn without leaking the previous turn's queue into it.
-   *
-   * @param handlers - the next turn's callbacks.
+   * Replace the handlers for the next turn. A warm process outlives the turn that started it, and every
+   * turn owns its own update queue and bridge. Re-binding is how a pooled connection is handed to the
+   * next turn without leaking the previous turn's queue into it.
    */
   rebind(handlers: AcpClientHandlers): void {
     this.handlers = handlers
@@ -238,11 +214,6 @@ export class AcpClient {
 
   /**
    * Send one request and resolve with its `result`.
-   *
-   * @param method - ACP method name.
-   * @param params - Method parameters.
-   * @param signal - Caller cancellation; aborting rejects this request only.
-   * @returns The `result` payload, opaque to this class.
    */
   request(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
     if (this.closed) return Promise.reject(new AcpError('Antigravity ACP process is not running'))

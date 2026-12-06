@@ -1,15 +1,9 @@
 /**
- * Static facts about the WorkBuddy / CodeBuddy subscription backend.
- *
- * WorkBuddy is Tencent's CodeBuddy IDE subscription. Its model backend is a
- * plain OpenAI-compatible `/chat/completions` endpoint that the official IDE
- * calls directly; this plugin speaks the same wire instead of going through a
- * converter process.
- *
- * Everything asserted here was measured against a live subscription (see the
- * comments on each constant); the surprising constraints are that the endpoint
- * is **stream-only** and that the international region requires the first
- * message to be a system prompt.
+ * Static facts about the WorkBuddy / CodeBuddy subscription backend. WorkBuddy is Tencent's CodeBuddy IDE subscription. Its
+ * model backend is a plain OpenAI-compatible `/chat/completions` endpoint that the official IDE calls directly; this plugin
+ * speaks the same wire instead of going through a converter process. Everything asserted here was measured against a live
+ * subscription (see the comments on each constant); the surprising constraints are that the endpoint is **stream-only** and
+ * that the international region requires the first message to be a system prompt.
  */
 
 import { WORKBUDDY_RESTRICTED_ACCOUNT_CODE } from '../../../shared/workbuddy-contracts.ts'
@@ -20,7 +14,6 @@ import type { WorkBuddyRegion } from '../../../shared/workbuddy-contracts.ts'
 export const PROVIDER_ID = 'workbuddy-subscription'
 export const PROVIDER_NAME = 'WorkBuddy（CodeBuddy 订阅）'
 
-/** Domestic backend. */
 export const CN_BACKEND = 'https://copilot.tencent.com'
 
 /**
@@ -38,13 +31,11 @@ export const DEFAULT_DOMAIN = 'www.codebuddy.cn'
 /** Chat surface, appended to a region backend. */
 export const CHAT_PATH = '/v2/chat/completions'
 /**
- * Anthropic Messages surface, appended to a region backend.
- *
- * Only the domestic deployment serves it, and only for the Claude models —
- * see `workBuddyModelRoute` in the shared contracts, which is what decides
- * whether a request may be built against this path at all. Source:
- * `magpie-community/plugins@1e7122e1` `packages/workbuddy/index.mjs` L141
- * (`apiMessages = <endpoint>/v1`) and L132-157.
+ * Anthropic Messages surface, appended to a region backend. Only the domestic deployment serves it,
+ * and only for the Claude models — see `workBuddyModelRoute` in the shared contracts, which is what
+ * decides whether a request may be built against this path at all. Source:
+ * `magpie-community/plugins@1e7122e1` `packages/workbuddy/index.mjs` L141 (`apiMessages =
+ * <endpoint>/v1`) and L132-157.
  */
 export const MESSAGES_PATH = '/v1/messages'
 /**
@@ -78,13 +69,11 @@ export const LOGIN_POLL_INTERVAL_MS = 1_500
 export const LOGIN_TIMEOUT_MS = 5 * 60 * 1000
 
 /**
- * User-Agent every request carries.
- *
- * Measured: `CodeBuddyIDE` is accepted by the chat endpoint but rejected by
- * `/v3/config` with 400 `code 12403` ("check ua, get coding copilot version
- * error"), and the international chat endpoint answers 401 to it outright. The
- * CLI identity is accepted by all three surfaces on both regions, so it is the
- * single identity this route uses rather than switching per endpoint.
+ * User-Agent every request carries. Measured: `CodeBuddyIDE` is accepted by the chat endpoint but
+ * rejected by `/v3/config` with 400 `code 12403` ("check ua, get coding copilot version error"), and
+ * the international chat endpoint answers 401 to it outright. The CLI identity is accepted by all
+ * three surfaces on both regions, so it is the single identity this route uses rather than switching
+ * per endpoint.
  */
 export const CLIENT_USER_AGENT = 'CLI/2.63.2 CodeBuddy/2.63.2'
 
@@ -99,15 +88,9 @@ export const HEADER_REQUESTED_WITH = 'x-requested-with'
 export const CLIENT_PRODUCT = 'SaaS'
 
 /**
- * Conversation header group the international gateway gates on.
- *
- * Measured 2026-10 on `www.workbuddy.ai`: a request carrying the identity
- * headers alone answers 400 `code 11128` whatever its message shape, while
- * adding exactly these five answers 200 with a normal SSE body. The other
- * headers the official client sends (trace context, `X-Agent-Intent`,
- * `X-Agent-Purpose`, `x-codebuddy-request`, its own user agent) were added one
- * at a time and each left the outcome unchanged, so this group is the minimal
- * sufficient set rather than a copy of the whole client.
+ * Conversation header group the international gateway gates on. `www.workbuddy.ai`: a request carrying
+ * the identity headers alone answers 400 `code 11128` whatever its message shape, while adding exactly
+ * these five answers 200 with a normal SSE body.
  */
 export const HEADER_CONVERSATION_ID = 'x-conversation-id'
 export const HEADER_CONVERSATION_REQUEST_ID = 'x-conversation-request-id'
@@ -152,19 +135,14 @@ export const ERROR_CODE = {
   /** Model not served in this region — a wrong-region request. */
   MODEL_UNAVAILABLE: 11102,
   /**
-   * Gateway channel verification refused the request.
-   *
-   * The code is overloaded upstream, so the message — not the code — decides
-   * what it means. Measured 2026-09: the international chat endpoint answers it
-   * for a request that does not open with a system turn. Measured 2026-10: the
-   * same code, with `msg: "conversation id missing"`, is the answer to *every*
-   * request that omits the {@link HEADER_CONVERSATION_ID} group, whatever its
-   * message shape. Read `msg` before concluding the history is at fault.
+   * Gateway channel verification refused the request. The code is overloaded upstream, so the message —
+   * not the code — decides what it means. does not open with a system turn. the answer to *every*
+   * request that omits the {@link HEADER_CONVERSATION_ID} group, whatever its message shape. Read `msg`
+   * before concluding the history is at fault.
    */
   SECURITY_BLOCKED: 11128,
   /** Provider rejected the parameters, e.g. an unsupported image for that model. */
   PROVIDER_REJECTED: 11133,
-  /** Upstream vendor error. */
   UPSTREAM_ERROR: 11134,
   /** Image could not be decoded or is not an accepted format. */
   INVALID_IMAGE: 11135,

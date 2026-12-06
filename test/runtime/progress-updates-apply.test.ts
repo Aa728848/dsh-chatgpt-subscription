@@ -7,38 +7,20 @@ import { PROGRESS_SECTION_NAME } from '../../src/host/runtime/progress-updates/p
 import { NUDGE_THRESHOLD } from '../../src/host/runtime/progress-updates/store.ts'
 import { NOTIFY_USER_TOOL } from '../../src/host/runtime/progress-updates/tool.ts'
 
-/**
- * 宿主半边接线：工具注册、提示词分节、24 轮催促、设置的即时生效，以及重复挂载
- * 的单实例守卫。用假 ctx 驱动真实的挂载函数，不引入任何运行时服务。
- *
- * 这里的假 ctx 刻意做成**真实 Cordis 的形状**：可选服务（sessions /
- * sessionProjections 等）只出现在 `get()` 后面，直接读属性会抛
- * `cannot get property "..." without inject`。线上真出现过一次这样的回归，把
- * 整个插件打成了 degraded，所以测试必须能复现那个边界。
- */
 
-/** 一个 volatile 字段，正如 loader 在运行中的 fiber 上提交的那样。 */
 function volatileField<T>(value: T): { get(): T, set(next: T): void } {
   let current = value
   return { get: () => current, set: (next) => { current = next } }
 }
 
-/** 每个用例收集的 disposer，用完统一释放（等价于一次行重载拆掉旧实例）。 */
 const disposers: Array<() => void> = []
 
-/**
- * effect 的替身：跑一次副作用函数，把它的 disposer 收进 disposers。
- * 只依赖模块级的 disposers，不捕获任何用例局部变量，所以放在模块作用域。
- * @param fn - 要跑的副作用函数。
- * @returns 副作用函数交回的 disposer，原样返回给插件。
- */
 const effect = (fn: () => unknown) => {
   const disposer = fn()
   disposers.push(disposer as () => void)
   return disposer
 }
 
-/** 假执行里能覆盖的字段：工具名，以及插件只读 agent 血缘时用到的那几个。 */
 interface PostExecuteOverride {
   name?: string
   agent?: {
@@ -47,7 +29,6 @@ interface PostExecuteOverride {
   }
 }
 
-/** 伪造的 step 投影：读 agent 上挂着的 stepSeq，模拟 agent-loop 的 turnBoundary。 */
 const stepProjection = {
   stateOf: (session: unknown) => {
     const seq = (session as { stepSeq?: number } | undefined)?.stepSeq
@@ -55,46 +36,28 @@ const stepProjection = {
   },
 }
 
-/**
- * 造一次「第 stepSeq 步、名为 name」的工具执行。
- * 只由常量拼装、不捕获用例局部变量，所以放在模块作用域。
- * @param stepSeq - 该工具所属的模型步序号。
- * @param name - 工具名，默认是最常见的 read。
- * @returns post-execute 需要的执行字段子集。
- */
 const stepExec = (stepSeq: number, name = 'read') => ({
   name,
   agent: { id: 'root', session: { header: { id: 'root' }, stepSeq } },
 })
 
-/** post-execute 监听器的签名（只用得到这三样）。 */
 type PostExecuteListener = (
   exec: ToolExecution,
   result: unknown,
   next: () => Promise<PostToolDecision>,
 ) => Promise<PostToolDecision>
 
-/** pre-step 监听器的签名（本模块只用到载荷与 next）。 */
 type PreStepListener = (
   payload: { agent?: unknown, signal?: { aborted?: boolean } },
   next: () => Promise<{ kind?: string, messages?: unknown[] }>,
 ) => Promise<{ kind?: string, messages?: unknown[] }>
 
-/** 会话表（血缘查找用），每个用例重建。 */
 let sessionTable = new Map<string, { header: { id?: string, origin?: string, parentSession?: string } }>()
 
-/** 会话投影服务；缺省不提供 turnBoundary（退化为按工具结果计数）。 */
 let projections: { stateOf: (session: unknown, key: 'turnBoundary') => { lastStepStartSeq?: number | null } | undefined } = {
   stateOf: () => undefined,
 }
 
-/**
- * 造一个假宿主上下文。
- *
- * `get()` 是可选服务的唯一入口；服务名**不作为属性**挂在 ctx 上，直接访问会
- * 抛错——这正是真实 Cordis 对没写进 inject 的服务所做的事。
- * @returns 假 ctx 与几个断言用的探针。
- */
 function makeCtx() {
   const tools = new Map<string, ToolDefinition>()
   const sections = new Map<string, PromptSection>()
@@ -123,8 +86,6 @@ function makeCtx() {
         }
       }
       if (key === 'webServer') {
-        // 路由本身由 progress-updates-live-ref-and-route.test.ts 专门验收；
-        // 这里只需要它存在，好让挂载的 route 分支跑得通。
         return { register: () => () => {} }
       }
       if (key === 'sessions') return { get: (id: string) => sessionTable.get(id) }
@@ -132,7 +93,6 @@ function makeCtx() {
       return undefined
     },
   }
-  // 真实 Cordis 的边界：没 inject 的服务读属性当场抛。
   const ctx = base as Record<string, unknown>
   for (const name of ['tools', 'systemPrompt', 'webServer', 'sessions', 'sessionProjections', 'logger']) {
     Object.defineProperty(ctx, name, {
@@ -143,12 +103,6 @@ function makeCtx() {
     ctx,
     tools,
     sections,
-    /**
-     * 手动触发一次 post-execute，跑真实的监听器。
-     * @param exec - 覆盖默认执行的字段（工具名、agent 等）。
-     * @param next - 下游决策；缺省是原样接受。
-     * @returns 监听器最终交出的决策。
-     */
     async postExecute(
       exec: PostExecuteOverride = {},
       next: () => Promise<PostToolDecision> = async () => ({ kind: 'accept' }),
@@ -161,12 +115,6 @@ function makeCtx() {
         next,
       )
     },
-    /**
-     * 手动触发一次 pre-step，跑真实的监听器。
-     * @param agent - 本步的 agent（决定通知投递到哪个会话桶）。
-     * @param next - 下游决策；缺省是带一条用户消息的 enter。
-     * @returns 监听器最终交出的决策。
-     */
     async preStep(
       agent: unknown = { session: { header: { id: 'root' } } },
       next: () => Promise<{ kind?: string, messages?: unknown[] }> = async () => ({
@@ -190,7 +138,6 @@ function disposeAll(): void {
 beforeEach(() => {
   sessionTable = new Map()
   projections = { stateOf: () => undefined }
-  // 每个用例显式挂载；上一个用例的挂载在 afterEach 里释放。
   disposers.length = 0
 })
 
@@ -198,13 +145,6 @@ afterEach(() => {
   disposeAll()
 })
 
-/**
- * 按本插件 Config 字段的形状挂载一次（与 src/index.ts 的调用处一致）。
- * @param enabled - 总开关，可以是活引用。
- * @param nudgeThreshold - 催促阈值，可以是活引用。
- * @param language - 输出语言，可以是活引用。
- * @returns 假 ctx 与探针。
- */
 function mount(
   enabled: boolean | { get(): boolean } = true,
   nudgeThreshold?: number | { get(): number },
@@ -277,21 +217,17 @@ describe('apply: 提示词引导', () => {
   it('输出语言不进分节：三个档位渲染出的分节逐字节相同', () => {
     const read = (fake: ReturnType<typeof mount>): string =>
       (fake.sections.get(PROGRESS_SECTION_NAME)!.text as () => string)()
-    // 单实例守卫：同一个进程里第二次挂载是空操作，所以读一次就卸一次。
     const auto = read(mount(true))
     disposeAll()
     const chinese = read(mount(true, undefined, 'zh'))
     disposeAll()
     const english = read(mount(true, undefined, 'en'))
     disposeAll()
-    // 语言档位不再进系统提示词：渲染结果一变，harness 就地替换最早那条 system
-    // 消息，整段内容前缀随之作废（Kimi Code 按内容前缀命中）。
     expect(chinese).toBe(auto)
     expect(english).toBe(auto)
     expect(auto).toContain('the language the user is writing in')
     expect(auto).not.toContain('Simplified Chinese')
     expect(auto).not.toContain('every progress update in English')
-    // 活引用：同一个引用就地换值，不重挂插件行
     const live = {
       value: 'auto' as string,
       get() { return this.value },
@@ -305,14 +241,8 @@ describe('apply: 提示词引导', () => {
 })
 
 describe('apply: 语言覆盖走尾部消息', () => {
-  /** 稳定的会话对象：同一个 id 永远拿到同一个 session，通知才认得出「同一个会话」。 */
   const sessionTableOf = new Map<string, { header: { id: string } }>()
 
-  /**
-   * 造一个带会话的 agent。
-   * @param id - 会话 id。
-   * @returns agent。
-   */
   function agentOf(id: string): { session: { header: { id: string } } } {
     let session = sessionTableOf.get(id)
     if (session === undefined) {
@@ -322,7 +252,6 @@ describe('apply: 语言覆盖走尾部消息', () => {
     return { session }
   }
 
-  /** 取一条通知消息的正文。 */
   function textOf(message: unknown): string {
     const content = (message as { content?: { text?: string }[] } | undefined)?.content
     return content?.[0]?.text ?? ''
@@ -342,7 +271,6 @@ describe('apply: 语言覆盖走尾部消息', () => {
     expect(notice.role).toBe('user')
     expect(notice.source?.kind).toBe('progress-updates-language')
     expect(textOf(notice)).toContain('Simplified Chinese')
-    // 第二步：同一档位，不再投。
     const second = await fake.preStep(agentOf('zh-session'))
     expect(second.messages).toHaveLength(1)
   })
@@ -362,7 +290,6 @@ describe('apply: 语言覆盖走尾部消息', () => {
     const back = await fake.preStep(agentOf('switch-session'))
     expect(back.messages).toHaveLength(2)
     expect(textOf(back.messages[1])).toContain('override ended')
-    // 回到 auto 之后不再投。
     expect((await fake.preStep(agentOf('switch-session'))).messages).toHaveLength(1)
   })
 
@@ -443,7 +370,6 @@ describe('apply: 24 轮催促', () => {
     // eslint-disable-next-line no-await-in-loop -- 预热轮次必须顺序累积到阈值，并行会让计数停在 1 轮。
     for (let index = 0; index < NUDGE_THRESHOLD - 1; index += 1) await fake.postExecute({})
     await fake.postExecute({ name: NOTIFY_USER_TOOL })
-    // 计数已经归零：再来不足一个完整阈值的轮次也不该注入。
     for (let round = 1; round < NUDGE_THRESHOLD; round += 1) {
       // eslint-disable-next-line no-await-in-loop -- 催促计数逐轮累积：本轮结果取决于上一轮的计数，并行会改掉被测语义。
       expect((await fake.postExecute({})).additionalContexts ?? [], `round ${round}`).toHaveLength(0)
@@ -455,7 +381,6 @@ describe('apply: 24 轮催促', () => {
     // eslint-disable-next-line no-await-in-loop -- 预热轮次必须顺序累积到阈值，并行会让计数停在 1 轮。
     for (let index = 0; index < NUDGE_THRESHOLD - 1; index += 1) await fake.postExecute({})
     const tool = fake.tools.get(NOTIFY_USER_TOOL)!
-    // 只执行实际工具，不投喂对应的 post-execute：模拟嵌套调用只露出外层 code_run。
     expect(await tool.execute({ message: 'nested update' }, {} as never)).toEqual({ displayed: true })
     for (let round = 1; round < NUDGE_THRESHOLD; round += 1) {
       // eslint-disable-next-line no-await-in-loop -- 催促计数逐轮累积：本轮结果取决于上一轮的计数，并行会改掉被测语义。
@@ -470,7 +395,6 @@ describe('apply: 24 轮催促', () => {
       // eslint-disable-next-line no-await-in-loop -- 催促计数逐轮累积：本轮结果取决于上一轮的计数，并行会改掉被测语义。
       expect((await fake.postExecute({})).additionalContexts ?? []).toHaveLength(0)
     }
-    // 打开开关之后要重新攒满阈值：关闭期间的轮次没有被计过数。
     enabled.set(true)
     for (let round = 1; round < NUDGE_THRESHOLD; round += 1) {
       // eslint-disable-next-line no-await-in-loop -- 催促计数逐轮累积：本轮结果取决于上一轮的计数，并行会改掉被测语义。
@@ -503,7 +427,6 @@ describe('apply: 24 轮催促', () => {
     const rootExec = { agent: { id: 'root', session: { header: { id: 'root' } } } }
     const childExec = { agent: { id: 'child', session: { header: { id: 'child', origin: 'subagent', parentSession: 'root' } } } }
 
-    // 主 agent 与 subagent 各跑约一半：各自都不够阈值，合起来正好达到阈值。
     for (let round = 0; round < NUDGE_THRESHOLD / 2; round += 1) {
       // eslint-disable-next-line no-await-in-loop -- 催促计数逐轮累积：本轮结果取决于上一轮的计数，并行会改掉被测语义。
       expect((await fake.postExecute(rootExec)).additionalContexts ?? []).toHaveLength(0)
@@ -561,13 +484,11 @@ describe('apply: 按模型步去重', () => {
     projections = stepProjection
     const fake = mount(volatileField(true))
 
-    // 第一步：一次并行发 3 个工具 —— 只应算作 1 轮。
     for (let call = 0; call < 3; call += 1) {
       // eslint-disable-next-line no-await-in-loop -- 依次投喂同一模型步内的多条工具结果，后一条要看到前一条的计数状态。
       const decision = await fake.postExecute({ agent: { id: 'root', session: { header: { id: 'root' }, stepSeq: 1 } } })
       expect(decision.additionalContexts ?? [], `call ${call}`).toHaveLength(0)
     }
-    // 再走剩余步数（每步各 1 条工具结果），加上第一步正好达到阈值。
     for (let step = 2; step < NUDGE_THRESHOLD; step += 1) {
       // eslint-disable-next-line no-await-in-loop -- 按模型步推进：每一步都要等上一步的计数落定。
       const decision = await fake.postExecute({ agent: { id: 'root', session: { header: { id: 'root' }, stepSeq: step } } })
@@ -593,9 +514,7 @@ describe('apply: 按模型步去重', () => {
       // eslint-disable-next-line no-await-in-loop -- 按模型步推进：每一步都要等上一步的计数落定。
       expect((await fake.postExecute(stepExec(step))).additionalContexts ?? [], `step ${step}`).toHaveLength(0)
     }
-    // 阈值所在步模型报了进展：计数归零，这一步也不算轮次。
     await fake.postExecute(stepExec(NUDGE_THRESHOLD, NOTIFY_USER_TOOL))
-    // 同一步里跟在进展更新之后的工具结果也不计入。
     expect((await fake.postExecute(stepExec(NUDGE_THRESHOLD))).additionalContexts ?? []).toHaveLength(0)
   })
 })
@@ -635,11 +554,9 @@ describe('真实 Cordis 边界：apply 绝不读 inject 之外的服务属性', 
   it('服务在挂载之后才出现也能读到（读的是调用时的快照，不是 apply 时的）', async () => {
     const ctx = new Context()
     const registered: string[] = []
-    // 挂载时宿主还没有 tools 服务，按 apply 的写法这里谁都不会报错。
     const disposal = installProgressUpdates(ctx as never, {
       settings: () => resolveProgressUpdatesSettings({ progressUpdates: true }),
     })
-    // 之后宿主树 settle，tools 服务上线；下一次工具注册/使用时重新 get() 就能看到。
     expect(registered).toEqual([])
     disposal()
   })
@@ -651,7 +568,6 @@ describe('设置：loader 的活引用', () => {
     const fake = mount(enabled)
     const tool = fake.tools.get(NOTIFY_USER_TOOL)!
     expect(await tool.execute({ message: '第一条' } as never, {} as never)).toEqual({ displayed: true })
-    // 设置保存：loader 把新值就地写进同一个引用，不重挂插件行。
     enabled.set(false)
     expect(await tool.execute({ message: '第二条' } as never, {} as never)).toEqual({ displayed: false })
     enabled.set(true)
@@ -665,7 +581,6 @@ describe('设置：loader 的活引用', () => {
   })
 
   it('resolveProgressUpdatesSettings 缺省时给出 8 轮阈值', () => {
-    // 缺省即**开启**：没配置过的用户装上插件就能用进展更新，不必先去设置里翻开关。
     expect(resolveProgressUpdatesSettings()).toEqual({ enabled: true, nudgeThreshold: NUDGE_THRESHOLD, language: 'auto' })
     expect(resolveProgressUpdatesSettings({ progressUpdates: true })).toEqual({ enabled: true, nudgeThreshold: NUDGE_THRESHOLD, language: 'auto' })
   })

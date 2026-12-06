@@ -1,11 +1,6 @@
-/**
- * The WorkBuddy card's state, effects and actions.
- *
- * Split out of 'WorkBuddySection.tsx' so that file is markup and this one is
- * behaviour: what the card tracks, what it derives from a status answer, and
- * every request a control can make. The view reads one named shape — see
- * `WorkBuddySectionView` — so the contract between the two is visible here
- * rather than inferred from the JSX.
+/** The WorkBuddy card's state, effects and actions. The view reads one named shape — see
+ * `WorkBuddySectionView` — so the contract between the two is visible here rather than inferred
+ * from the JSX.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
@@ -38,17 +33,9 @@ export interface WorkBuddySectionProps {
   loadModelDirectory?: () => void
 }
 
-/**
- * The shared card's label set.
- *
- * Only the labels WorkBuddy genuinely words differently are taken from this
- * tab's dictionary; everything else is the shared set, so the five provider tabs
- * cannot drift apart in wording.
- *
- * Deliberately NOT overridden here: the per-model park. `AccountPoolLabels`
- * carries no such key — a model park is this line's own vocabulary, and widening
- * the shared set for one line would make every sibling answer a word it never
- * renders. The card draws those parks itself, inside `renderDetails`.
+/** The shared card's label set. `AccountPoolLabels` carries no such key — a model park is this
+ * line's own vocabulary, and widening the shared set for one line would make every sibling answer
+ * a word it never renders.
  */
 function accountPoolLabels(t: typeof zh): AccountPoolLabels {
   return {
@@ -76,13 +63,8 @@ interface ConnectionPayload {
   checkedAt: number
 }
 
-/**
- * Call one settings route through the shared reader.
- *
- * This line is where the shared reader's tolerance came from: reading the body
- * as text first is what lets a route that is not mounted (an empty body, which
- * is exactly what a stale host half produces) be reported as such instead of as
- * a bare "Unexpected end of JSON input".
+/** Call one settings route through the shared reader.
+ * Reading the body as text first lets an unmounted route report a sentence instead of a bare JSON parse error.
  */
 const api = createLineApi(API, 'WorkBuddy')
 
@@ -93,15 +75,10 @@ export interface ReasoningEffortChoice {
   models: string[]
 }
 
-/**
- * Reasoning levels the default-effort control may offer.
- *
- * The levels come from what this account's models actually declare — never from
- * the shipped enum alone. The setting is one global default applied to whichever
- * model a conversation uses, so the list is their union; each entry carries the
- * models behind it, and a level only some models accept is labelled as such.
- * Order follows {@link WORKBUDDY_REASONING_EFFORTS}, which is the escalating
- * order the upstream ladder uses.
+/** Reasoning levels the default-effort control may offer. The levels come from what this account's
+ * models actually declare — never from the shipped enum alone. The setting is one global default
+ * applied to whichever model a conversation uses, so the list is their union; each entry carries
+ * the models behind it, and a level only some models accept is labelled as such.
  */
 export function reasoningEffortChoices(models: WorkBuddyModelOption[]): ReasoningEffortChoice[] {
   const declared = new Map<string, string[]>()
@@ -117,12 +94,9 @@ export function reasoningEffortChoices(models: WorkBuddyModelOption[]): Reasonin
     .map((effort) => ({ value: effort, models: declared.get(effort)! }))
 }
 
-/**
- * Whether a saved default is unusable for every model on this account.
- *
- * The adapter drops a level the chosen model does not accept instead of sending
- * it, so a value that no model declares silently does nothing. Reporting it is
- * what keeps that from looking like the setting was applied.
+/** Whether a saved default is unusable for every model on this account. The adapter drops a level
+ * the chosen model does not accept instead of sending it, so a value that no model declares
+ * silently does nothing.
  */
 export function unsupportedReasoningEffort(
   configured: WorkBuddyReasoningEffort | null | undefined,
@@ -143,73 +117,63 @@ function normalizeStatus(data: WorkBuddyWebStatus): WorkBuddyWebStatus {
   }
 }
 
-/**
- * Everything the card's view consumes, grouped by kind.
- *
- * Returned as one named shape instead of one status blob: a reader can see at a
- * glance what the hook tracks, what it computes from a status answer, and what
- * the view is allowed to ask it to do.
+/** Everything the card's view consumes, grouped by kind. Returned as one named shape instead of
+ * one status blob: a reader can see at a glance what the hook tracks, what it computes from a
+ * status answer, and what the view is allowed to ask it to do.
  */
 export interface WorkBuddySectionView {
-  /** Values that change as the card runs. */
+
   state: {
-    /** Last status answer; null until the first read lands. */
+
     status: WorkBuddyWebStatus | null
-    /** True until the first status read settles, whatever its outcome. */
+
     loading: boolean
-    /** Id of the action in flight, or null; every disabled control reads it. */
+
     busy: string | null
-    /** The failure the card's error strip shows. */
+
     error: string | null
-    /** Result of the last explicit connection test. */
+
     connection: ConnectionPayload | null
     /** Line the host reports while a regional sign-in is being polled. */
     loginProgress: string | null
-    /** One free-text capacity draft per model, keyed by model id. */
+
     contextDrafts: Record<string, string>
-    /** Model id whose context-window save or restore is in flight. */
+
     savingModel: string | null
   }
-  /** Facts read straight off the current status answer. */
+
   derived: {
-    /** Every account row the shared pool card lists. */
+
     poolAccounts: WorkBuddyAccountSummaryDto[]
     /** Levels this account's models declare, each with the models behind it. */
     effortChoices: ReasoningEffortChoice[]
     /** Every catalog model, enabled or not; the effort labels count them. */
     allModels: WorkBuddyModelOption[]
-    /**
-     * A saved default no current model declares, when there is one.
-     *
-     * The adapter drops a level the chosen model does not accept, so reporting
-     * this is what keeps an inert setting from looking applied.
+    /** A saved default no current model declares, when there is one. The adapter drops a level the
+     * chosen model does not accept, so reporting this is what keeps an inert setting from looking
+     * applied.
      */
     strayEffort: WorkBuddyReasoningEffort | null
-    /** Models the context-window editor offers: the enabled ones only. */
+
     contextModels: WorkBuddyModelOption[]
-    /** How many stored overrides exist, whether or not a row still shows them. */
+
     overrideCount: number
-    /** The displayed account's quota snapshot, when the host has one. */
+
     quota: WorkBuddyAccountQuota | null | undefined
     /** Whether a credential is signed in; every authenticated control reads it. */
     authenticated: boolean
-    /**
-     * A failed status read with no answer to fall back on.
-     *
-     * A failed read leaves `status` null, which must NOT be rendered as "no
-     * credential found": that claims a credential problem when the real cause is
-     * an unreachable route.
+    /** A failed status read with no answer to fall back on. A failed read leaves `status` null, which
+     * must NOT be rendered as "no credential found": that claims a credential problem when the real
+     * cause is an unreachable route.
      */
     unreachable: boolean
-    /**
-     * The line's dictionary, handed to the shared pool card as one object.
-     *
-     * The hook already owns it for its own sentences, so the view takes the same
-     * object from here rather than reaching for a second import.
+    /** The line's dictionary, handed to the shared pool card as one object. The hook already owns it
+     * for its own sentences, so the view takes the same object from here rather than reaching for a
+     * second import.
      */
     poolLabels: AccountPoolLabels
   }
-  /** Everything the view can trigger. */
+
   actions: {
     /** Start a regional sign-in; its flow is polled until it settles. */
     login(region: 'cn' | 'intl'): Promise<void>
@@ -238,11 +202,11 @@ export interface WorkBuddySectionView {
     saveContextWindow(modelId: string): Promise<void>
     resetContextWindow(modelId: string): Promise<void>
     resetAllContextWindows(): Promise<void>
-    /** Edit one capacity draft mid-typing; the editor never parses it. */
+
     updateContextDraft(modelId: string, draft: string): void
-    /** Switch which client identity chat requests present. */
+
     updateOutboundIdentity(setting: WorkBuddyOutboundSetting): Promise<void>
-    /** Arm, change or clear the local quota guardrails. */
+
     updateGuardrails(guardrails: Partial<WorkBuddyGuardrailsDto>): Promise<void>
     /** Store the desktop client's at-rest key so sealed credentials can be read. */
     saveAtRestKey(key: string): Promise<void>
@@ -322,11 +286,7 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
       if (document.visibilityState === 'visible') void loadStatus(true)
     }
     document.addEventListener('visibilitychange', refreshWhenVisible)
-    // The same visible-only poll every sibling tab runs. This one was missing,
-    // so the card sat on the account list it read when the tab was opened: a
-    // cooldown that had since lifted, a model park that had since appeared, or a
-    // pool pause that had been raised stayed on screen until the page was
-    // reloaded by hand.
+    // The visible-only poll keeps cooldowns, model parks and pool pauses current while the tab is open; without it stale state survives until a manual reload.
     const timer = window.setInterval(refreshWhenVisible, 60_000)
     return () => {
       window.clearInterval(timer)
@@ -511,7 +471,6 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
     }
   }
 
-  /** Switch which client identity chat requests present. */
   const updateOutboundIdentity = async (outboundIdentity: WorkBuddyOutboundSetting) => {
     try {
       setBusy('outbound')
@@ -528,7 +487,6 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
     }
   }
 
-  /** Arm, change or clear the local quota guardrails. */
   const updateGuardrails = async (guardrails: Partial<WorkBuddyGuardrailsDto>) => {
     try {
       setBusy('guardrails')
@@ -722,7 +680,7 @@ export function useWorkBuddySection({ onModelChange, loadModelDirectory }: WorkB
     }
   }
 
-  /** Clear every stored override, including models the picker no longer shows. */
+  /** Clear every stored override, including models absent from the picker. */
   const resetAllContextWindows = async () => {
     const models = Object.keys(status?.contextWindowOverrides ?? {})
     if (models.length === 0) return

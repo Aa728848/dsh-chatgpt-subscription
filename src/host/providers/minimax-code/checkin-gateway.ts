@@ -1,26 +1,3 @@
-/**
- * Wire half of the MiniMax Code daily check-in.
- *
- * Everything in this file is measured against, or ported from, the official
- * client's own open source (`MiniMax-AI/minimax-code`, MIT):
- * `packages/tui/src/checkin/http-gateway.ts` does the two check-in calls and
- * `packages/tui/src/runtime/public-gateway.ts` builds the request. The wire
- * shape was additionally verified live against the CN deployment with this
- * machine's own credential (see the 0.2.0-rc.1-era probe notes in the
- * changelog): `GET signin/status` and `POST signin/claim` answer exactly the
- * shapes validated below, and a duplicate claim answers
- * `claim_result: 2` (AlreadyClaimed) rather than an error.
- *
- * The `yy` / `x-timestamp` / `x-signature` headers are the same first-party
- * attribution literals this package's `types.ts` product-token note discusses.
- * The official source's own comment calls them wire-protocol constants that
- * are "not credentials or a security boundary" — authorization is the Bearer
- * token. Unlike the quota read (where they are optional and stay off by
- * default), the check-in gateway refuses requests without them, so this
- * feature cannot exist without sending them; that trade is recorded in the
- * changelog and was made explicitly, not by default. The User-Agent stays the
- * plugin's own honest one — it is NOT part of the signed surface.
- */
 
 import { createHash } from 'node:crypto'
 import type { MinimaxCodeRegion } from '../../../shared/minimax-code-contracts.ts'
@@ -46,11 +23,7 @@ export const SIGNIN_CLAIM_ALREADY = 2
 export const CHECKIN_TIMEOUT_MS = 30_000
 
 /**
- * Salt the first-party clients mix into `x-signature`.
- *
- * Inline in the official client's public bundle and in its open-source CLI
- * (`public-gateway.ts`); the comment there calls it a wire-protocol constant,
- * since changing it needs a coordinated server-side rollout.
+ * First-party signature salt; changing it requires a coordinated server rollout.
  */
 const SIGNATURE_SALT = 'I*7Cf%WZ#S&%1RlZJ&C2'
 
@@ -94,7 +67,7 @@ export interface MinimaxCodeAccountIdentity {
 }
 
 /**
- * Non-secret identity of the SIGN-IN a check-in credential came from.
+ * Non-secret identity of the sign-in behind a credential.
  */
 export function checkinAccountIdentity(credentials: {
   region?: string | undefined
@@ -115,11 +88,8 @@ const CLAIM_RESULTS = new Set([SIGNIN_CLAIM_FRESH, SIGNIN_CLAIM_ALREADY])
 const PANEL_SCENES = new Set([0, 1, 2, 3, 4])
 
 /**
- * Validate one panel response. Ported from the official
- * `validateSigninPanel`: exactly seven days, day numbers 1..7 without
- * repeats, at most one claimable and at most one "today". A panel that fails
- * this is a wire surprise, and treating it as "nothing to do" would silently
- * skip the day, so validation throws.
+ * Validate a seven-day panel: day numbers 1..7 without repeats, at most one claimable and one today.
+ * Throws instead of silently skipping a malformed day.
  */
 export function validateSigninPanel(value: unknown): SigninPanel {
   const panel = value as Partial<SigninPanel> | null
@@ -162,11 +132,7 @@ export function validateClaimSigninData(value: unknown): ClaimSigninData {
 }
 
 /**
- * The consecutive-claimed count ending today, from one panel.
- *
- * Ported from the official `getCurrentSigninStreak`: when today is claimed it
- * counts; when today is still claimable the streak up to yesterday is what a
- * claim would extend, so that is what the card shows.
+ * Consecutive claimed days ending today; when today is unclaimed, the streak a claim would extend.
  */
 export function currentSigninStreak(days: readonly SigninDayItem[]): number {
   const sorted = [...days].sort((left, right) => left.day_no - right.day_no)
@@ -197,17 +163,9 @@ function readString(record: Record<string, unknown> | undefined, ...keys: string
 }
 
 /**
- * One signed request, built the way the official CLI builds it
- * (`createPublicGatewayRequest`).
- *
- * The query constants (`device_platform=web`, `is_desktop=1`, `client=mcode`,
- * `browser_name=mcode`, `device_id=0`) are the gateway's protocol vocabulary
- * for this surface, copied verbatim; `desktop_version` reports THIS plugin's
- * version, because it is the version field of the client making the request
- * and inventing the official app's number would be the one genuinely false
- * statement available here. `yy` hashes the millisecond clock while
- * `x-timestamp` / `x-signature` use whole seconds — both spellings are in
- * the official source and the mismatch is deliberate, not a typo to fix.
+ * Build one signed request like the official client. Query literals are protocol vocabulary;
+ * `desktop_version` reports this plugin version. `yy` uses milliseconds while `x-timestamp`
+ * and `x-signature` use seconds by design.
  */
 function createCheckinRequest(input: {
   origin: string
@@ -256,11 +214,8 @@ function createCheckinRequest(input: {
 }
 
 /**
- * The identity call uses the matrix account surface's own query vocabulary
- * (`device_platform=mcode`, no `is_desktop`/`desktop_version`) — the two
- * surfaces spell the same device differently in the official client, and the
- * difference is load-bearing: mixing them is what an "invalid access token"
- * answer means when the token itself is fine.
+ * The identity surface spells the device differently (no `is_desktop` or `desktop_version`);
+ * mixing the two yields "invalid access token" even with a valid token.
  */
 function createIdentityRequest(input: {
   origin: string
@@ -324,10 +279,7 @@ function languageFor(region: MinimaxCodeRegion): string {
 }
 
 /**
- * Resolve the account's realUserID (and display fields) through the identity
- * surface. The check-in query string needs realUserID and the OAuth document
- * does not carry it, so it is resolved once per scheduler pass and cached in
- * the check-in state afterwards.
+ * Resolve realUserID, which the OAuth document lacks but the check-in query needs; cached per account.
  */
 export async function fetchAccountIdentity(
   accessToken: string,

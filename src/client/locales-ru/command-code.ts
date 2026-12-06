@@ -1,9 +1,4 @@
-/**
- * Russian wording for the Command Code namespace.
- *
- * Key set and order follow the `zh` object key for key; the meaning is taken
- * from `en`. The account-pool subset comes from `account-pool.ts`.
- */
+/** Russian dictionary for Command Code. */
 import type { CommandCodeLocaleKey } from '../providers/command-code/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 

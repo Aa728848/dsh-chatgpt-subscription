@@ -1,16 +1,9 @@
 /**
- * Live probe: one real Antigravity (ACP) turn through this line's adapter.
- *
- * Skipped by default, like every other probe in this directory: it needs the
- * official `agy` CLI installed and signed in, and the offline suite must stay
- * free of network and credentials. Run it with:
- *
- *   npx vitest run --config vitest.config.ts test/antigravity-acp.probe.test.ts
- *
- * It prints what the agent actually answered and asserts only what must hold for
- * ANY answer: the protocol negotiated, a session was created, and the turn
- * settled with a finish reason. A refusal or an auth wall is a legitimate live
- * result; a crash is not.
+ * Live probe: one real Antigravity (ACP) turn through this line's adapter. Skipped by default, like every other probe in this
+ * directory: it needs the official `agy` CLI installed and signed in, and the offline suite must stay free of network and credentials.
+ * Run it with: npx vitest run --config vitest.config.ts test/antigravity-acp.probe.test.ts It prints what the agent actually answered
+ * and asserts only what must hold for ANY answer: the protocol negotiated, a session was created, and the turn settled with a finish
+ * reason. A refusal or an auth wall is a legitimate live result; a crash is not.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'

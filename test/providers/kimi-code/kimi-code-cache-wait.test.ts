@@ -216,7 +216,7 @@ describe('KimiCacheWaitController', () => {
     expect(h.agent.steer).toHaveBeenCalledTimes(2)
     expect(h.controller.snapshot(PARENT)).toMatchObject({ warmupUsed: true, warmupCount: 2, lastDecision: 'warmup' })
 
-    // Third cycle at 60m while child still runs:
+    // Third cycle at 60m while the child still runs.
     h.controller.observe(h.parent, turn('turn/start', 3))
     h.activity.lastActiveAt = h.clock.now
     h.controller.observe(h.parent, turn('turn/end', 3))

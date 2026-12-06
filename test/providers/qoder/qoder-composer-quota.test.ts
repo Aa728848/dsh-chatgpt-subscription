@@ -1,9 +1,3 @@
-/**
- * Qoder 输入框额度胶囊的挑选口径（纯函数，不挂载）。
- *
- * 钉的是：只按有总额的桶选已用比例最高的那只；没有可计量的桶时**不渲染**——
- * 装一个占位数字比不显示更像坏了。
- */
 import { describe, expect, it } from 'vitest'
 import { selectBadgeFacts } from '../../../src/client/providers/qoder/QoderComposerQuota.tsx'
 import type { QoderStatusDto } from '../../../src/shared/qoder-contracts.ts'
@@ -40,7 +34,6 @@ describe('selectBadgeFacts（Qoder 胶囊）', () => {
       fetchedAt: Date.now(),
       region: 'global',
     }))
-    // 加购桶已用 90%，比个人桶的 20% 更紧。
     expect(facts).toMatchObject({ text: '10%' })
     expect(facts!.tooltip).toContain('10%')
     expect(facts!.tooltip).toContain('50')

@@ -3,7 +3,7 @@ import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.t
 export const NS_MINIMAX_CODE = 'dsh-minimax-code'
 
 export const zh = {
-  // The account-management card is shared with every other provider tab.
+
   ...accountPoolZh,
   title: 'MiniMax Code',
   pageDesc: '登录 MiniMax Code 编程订阅（设备码 OAuth），复用本机 MiniMax Code 的登录态，管理账号、连接与模型。',
@@ -69,7 +69,7 @@ export const zh = {
   quotaUsedShare: '已用 {percent}%',
   quotaRefresh: '刷新用量',
   quotaRefreshing: '刷新中...',
-  // --- 限额重置卡（官方「限额重置」）---
+
   resetSection: '限额重置',
   resetHint: '订阅附带的限额重置卡可以立即重置用量限额。请先选择一张卡，再确认消费。',
   resetConfirm: '请选择一张卡并确认消费。完成后会重新读取用量，不会自动重发对话。',
@@ -91,7 +91,7 @@ export const zh = {
   resetOutcomeExpired: '该卡已过期，无法用于重置；列表已刷新。',
   resetOutcomeNotFound: '该卡不存在或已不可用；列表已刷新。',
   composerLabel: '额度',
-  // --- 与兄弟线路对齐的设置面（模型勾选 / 上下文窗口 / 默认思考深度）---
+
   selectAll: '全选',
   unselectAll: '全不选',
   enhanced: '增强功能',
@@ -107,7 +107,7 @@ export const zh = {
   save: '保存',
   saving: '保存中...',
   invalidCapacity: '容量格式无效：{value}',
-  // --- 思考形态（与 model-catalog.ts 的三种模式同名同义）---
+
   thinkingAlwaysOn: '恒定开启（无档位）',
   thinkingToggle: '可关闭',
   thinkingForced: '强制开启（可选档位）',
@@ -115,7 +115,7 @@ export const zh = {
   capImage: '图片',
   loading: '加载中...',
   unknown: '—',
-  // --- 视频工具（对话流卡片 + 侧边栏视频台）---
+
   // 中文提示最多两句、结尾不加句号（DSH 文案规则）。
   videoToolTitle: '视频',
   videoToolRunning: '正在生成视频',
@@ -131,7 +131,7 @@ export const zh = {
   videoFailed: '这次生成没有成功，没有可播放的文件',
   videoSize: '{size}',
   videoTitle: '视频',
-  // --- /video 命令与参数弹窗 ---
+
   // 中文提示最多两句、结尾不加句号（DSH 文案规则）。
   videoCommandLabel: '生成视频',
   videoCommandDesc: '写一句描述，选好参数再填入输入框',
@@ -192,7 +192,7 @@ export const zh = {
   videoDraftFilled: '参数已填入输入框，确认后发送',
   videoDraftFailed: '没有找到这个会话的输入框，参数未填入',
   videoNotMinimax: '这个命令只在 MiniMax Code 会话里可用',
-  // --- 设置页：默认参数与生成历史 ---
+
   videoDefaultsSection: '视频默认参数',
   videoDefaultsHint: '打开 /video 时表单的初始值，只影响表单，不会自动生成',
   videoDefaultsSaved: '已保存',

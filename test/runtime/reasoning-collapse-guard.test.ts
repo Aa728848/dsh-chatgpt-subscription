@@ -21,13 +21,8 @@ import {
   type ReasoningCollapseContext,
 } from '../../src/host/runtime/reasoning-collapse-guard/index.ts'
 
-/** The `notice` summary the guard stamps on every resume message. */
 const RESUME_SUMMARY = 'Reasoning collapsed; the attempt was stopped and resumed.'
 
-/**
- * Add the random identity the message factory assigns, so an assertion can state
- * the whole message without pinning a generated uuid.
- */
 function identify(message: Record<string, unknown>): Record<string, unknown> {
   return { ...message, id: expect.any(String) }
 }
@@ -38,7 +33,6 @@ function fixture(name: string): string {
   return readFileSync(new URL(name, FIXTURE_DIR), 'utf8')
 }
 
-/** Slice text into the deltas a stream would deliver. */
 function slices(text: string, size = 64): string[] {
   const out: string[] = []
   for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size))
@@ -56,7 +50,6 @@ interface RecordingAgent extends GuardAgentLike {
   readonly id: string
   readonly cancels: Array<{ cause: unknown; options: unknown }>
   readonly steers: unknown[]
-  /** Set by a test to prove a failed resume is reported instead of dropped. */
   steerError?: Error
 }
 
@@ -78,7 +71,6 @@ function recordingAgent(id = 'session-a'): RecordingAgent {
   return agent
 }
 
-/** A loop-built request: it names the session whose Agent owns the stream. */
 function turnRequest(
   signal: AbortSignal,
   extra: { model?: string; sessionId?: string; purpose?: string } = {},
@@ -87,7 +79,6 @@ function turnRequest(
 }
 
 interface HarnessOptions {
-  /** Omit the `ctx.agents` service, as a host without the registry would. */
   readonly registry?: boolean
 }
 
@@ -95,13 +86,9 @@ interface Harness {
   readonly ctx: ReasoningCollapseContext
   readonly warnings: string[]
   readonly source: () => AsyncIterable<GuardChunk>
-  /** Dispatch one `llm/stream` waterfall the way the harness runtime does. */
   readonly dispatch: (options: GuardStreamOptions) => AsyncIterable<GuardChunk>
-  /** Number of listeners still registered on each event. */
   readonly listeners: () => { stream: number; agent: number }
-  /** Deliver `agent/created` once, at creation, as the harness does. */
   readonly created: (agent: RecordingAgent) => void
-  /** Deliver `agent/disposed` once, as the harness does. */
   readonly disposed: (agent: RecordingAgent) => void
 }
 
@@ -112,9 +99,6 @@ function harness(
 ): Harness {
   const queue = [...script]
   const warnings: string[] = []
-  // Agents handed to the harness already exist: the guard under test is
-  // installed after they were created, exactly like a plugin load that follows
-  // an open session.
   const live = new Set<RecordingAgent>(agents === undefined ? [] : Array.isArray(agents) ? agents : [agents])
   const streams = new Set<GuardStreamListener>()
   const created = new Set<GuardAgentEventListener>()
@@ -146,8 +130,6 @@ function harness(
     const chunks = queue.shift() ?? []
     return (async function* () { yield* chunks })()
   }
-  // The runtime enters the waterfall itself; a listener either calls `next()`
-  // or short-circuits the chain, exactly like `ctx.waterfall(ctx, 'llm/stream', …)`.
   const dispatch = (options: GuardStreamOptions): AsyncIterable<GuardChunk> => {
     const listeners = [...streams]
     const terminal = (): AsyncIterable<GuardChunk> => source()
@@ -175,7 +157,6 @@ function harness(
   }
 }
 
-/** A complete reasoning block followed by an answer and a finish. */
 function reasoningChunks(text: string, deltaSize = 64): GuardChunk[] {
   const chunks: GuardChunk[] = [{ type: 'block-start' }]
   for (const part of slices(text, deltaSize)) chunks.push({ type: 'reasoning-delta', text: part })
@@ -189,18 +170,10 @@ async function drain(stream: AsyncIterable<GuardChunk>): Promise<GuardChunk[]> {
   return out
 }
 
-/**
- * Run one scripted response through the guarded stream.
- *
- * The real runtime hands the guard a `next` that starts the model stream, and
- * the guard calls it once per attempt. The harness therefore dequeues one
- * response per `run`, and `next` replays that same response on any repeat call.
- */
 async function run(test: Harness, options: GuardStreamOptions): Promise<GuardChunk[]> {
   return drain(test.dispatch(options))
 }
 
-/** Let the queued resume microtask run. */
 async function settle(): Promise<void> {
   await Promise.resolve()
   await Promise.resolve()
@@ -262,7 +235,6 @@ describe('splitSentences', () => {
 })
 
 describe('semanticRecurrence', () => {
-  /** The trailing window the guard scores, which is not the whole fixture. */
   function tail(text: string, chars = DEFAULT_GUARD_OPTIONS.windowChars): string {
     return text.slice(-chars)
   }
@@ -313,7 +285,6 @@ describe('semanticRecurrence', () => {
       `Round ${i + 1} judged ${dims[i % 6]} at ${scores[(i * 5) % 6]} for that row.`,
     ).join(' ')
     expect(semanticRecurrence(enumerated, 6)).toBeGreaterThan(0.35)
-    // What keeps that list alive is the other signal, not this one.
     expect(collapseScore(enumerated, 8)).toBeLessThan(0.85)
   })
 
@@ -436,9 +407,6 @@ describe('option validation', () => {
   })
 
   it('holds the low-literal path stricter than the high one under any configuration', () => {
-    // Derived rather than validated, so no configuration can flatten the
-    // gradient — including the one a caller reaches for when switching a path
-    // off by moving the other path's threshold past it.
     for (const options of [
       {},
       { semanticThreshold: 0.9 },
@@ -484,8 +452,6 @@ describe('detection', () => {
 
     const chunks = await run(test, turnRequest(new AbortController().signal, { model: 'test-model' }))
 
-    // The stream ends before its finish chunk: the truncated attempt is what
-    // stops the runaway, not the output-token ceiling.
     expect(chunks.some(chunk => chunk.type === 'finish')).toBe(false)
     expect(agent.cancels).toHaveLength(1)
     expect(agent.cancels[0]!.cause).toEqual({ kind: 'hook', reason: 'reasoning-collapse-guard' })
@@ -521,19 +487,11 @@ describe('detection', () => {
     await run(test, turnRequest(new AbortController().signal))
     await settle()
 
-    // The guard's own steer call cannot fail silently: the harness validates
-    // every admitted message in `session.append` and throws before logging a
-    // message that is not identified, has no source, or has the wrong role. The
-    // pre-fix literal `{ role: 'user', content }` was refused exactly there —
-    // after the abort had already been taken — which ended the turn with a
-    // repairable splice violation and no answer. Reproduce that boundary
-    // directly instead of asserting the shape the guard happens to build.
     const resume = agent.steers[0] as Record<string, unknown>
     expect(() => adoptSessionEvent({
       type: 'user/message',
       seq: 0 as never,
       time: 0,
-      // The harness appends an admitted prompt exactly this way.
       surfaceOp: 'append',
       data: resume as never,
     } as never)).not.toThrow()
@@ -556,8 +514,6 @@ describe('detection', () => {
     await drain(iterator)
     await settle()
 
-    // The abort is raised while the stream is still being drained; the resume is
-    // queued on a microtask and therefore lands after it.
     expect(order).toEqual(['cancel', 'steer'])
   })
 
@@ -670,10 +626,6 @@ describe('detection', () => {
   })
 })
 
-/**
- * One logical answer repeated around a fixed frame, the way a report is
- * written. Recurrence votes for it; the other two signals are what stop it.
- */
 function variedList(): string {
   const dims = ['simplicity', 'maintainability', 'decoupling', 'coverage', 'naming', 'structure']
   const scores = ['92', '88', '95', '71', '84', '90']
@@ -764,9 +716,6 @@ describe('dual signal gradient', () => {
 
   it('does not act on a lone confirmed window', async () => {
     const agent = recordingAgent()
-    // A stream that collapses, clears, and collapses again: the two bursts are
-    // separated by a window in which the signals disagree, so neither streak
-    // ever reaches the confirmation count.
     const chatter = 'Thinking about the next step in the plan.\n\n'
     const script = [
       [
@@ -791,9 +740,6 @@ describe('dual signal gradient', () => {
 
   it('requires the agreeing windows to be consecutive, not merely numerous', async () => {
     const agent = recordingAgent()
-    // Three reasoning blocks, each scored on its own output: two of them
-    // collapse hard enough for both signals to agree, and the one between
-    // them is ordinary work that disagrees.
     const dims = ['simplicity', 'maintainability', 'decoupling', 'coverage', 'naming', 'structure']
     const scores = ['92', '88', '95', '71', '84', '90']
     const ordinary = Array.from({ length: 24 }, (_, i) =>
@@ -807,9 +753,6 @@ describe('dual signal gradient', () => {
     }
     chunks.push({ type: 'finish' })
     const test = harness([chunks], agent)
-    // Six windows agree across this stream, more than the four this guard is
-    // allowed to act on — but they arrive as two runs of three, and a run has
-    // to reach the count on its own before anything is stopped.
     installReasoningCollapseGuard(test.ctx, { semanticConfirmations: 4, now: () => 0 })
 
     const drained = await run(test, turnRequest(new AbortController().signal))
@@ -862,23 +805,11 @@ describe('dual signal gradient', () => {
 
     await run(test, turnRequest(new AbortController().signal))
 
-    // Below semanticMinSentences as well as minWindowChars, so neither signal
-    // has anything to say and the guard stays silent rather than guessing.
     expect(splitSentences(SHORT_REPETITIVE).length).toBeLessThan(8)
     expect(test.warnings).toHaveLength(0)
     expect(agent.cancels).toHaveLength(0)
   })
 })
-/**
- * A model restating the same twelve conclusions in two different sets of
- * words, over and over. At six or more cycles it measures 0.692 literally,
- * which clears the low-literal floor and can never reach `threshold`, so the
- * high-literal path is structurally closed to it.
- *
- * The cycle count is a parameter because the length decides how many windows
- * clear the low-literal bars, and a test that needs the streak to stop short
- * of its confirmation count has to be able to choose that length.
- */
 function paraphraseLoop(cycles = 8): string {
     const first = [
       'Let me go back to the selector that the runtime actually resolves.',
@@ -950,8 +881,6 @@ describe('low-literal path', () => {
   it('does not act when the literal score is in the band but the semantic one is not strong enough', async () => {
     const agent = recordingAgent()
     const test = harness([reasoningChunks(paraphraseLoop())], agent)
-    // The low band is open, and the semantic score clears the high bar, but
-    // not the stricter one this path demands.
     installReasoningCollapseGuard(test.ctx, { semanticStrictThreshold: 0.999999, now: () => 0 })
 
     const chunks = await run(test, turnRequest(new AbortController().signal))
@@ -964,8 +893,6 @@ describe('low-literal path', () => {
   it('does not act when the semantic score is strong but the literal one is under the floor', async () => {
     const agent = recordingAgent()
     const test = harness([reasoningChunks(paraphraseLoop())], agent)
-    // The mirror image: strong semantics, and literal evidence the floor
-    // refuses. A low score is not a weak score, it is no score.
     installReasoningCollapseGuard(test.ctx, { semanticLiteralFloor: 0.99, now: () => 0 })
 
     const chunks = await run(test, turnRequest(new AbortController().signal))
@@ -976,8 +903,6 @@ describe('low-literal path', () => {
   })
 
   it('waits longer on the low-literal path than on the high one', async () => {
-    // The two paths are measured against the same sample, and the difference
-    // is the gradient itself rather than an assertion about the defaults.
     const high = DEFAULT_GUARD_OPTIONS.semanticConfirmations
     const low = DEFAULT_GUARD_OPTIONS.semanticStrictConfirmations
     expect(low).toBeGreaterThan(high)
@@ -1010,8 +935,6 @@ describe('low-literal path', () => {
     const tail = variedList().slice(-4096)
     expect(semanticRecurrence(tail, 6)).toBeGreaterThan(DEFAULT_GUARD_OPTIONS.semanticStrictThreshold)
     expect(collapseScore(tail, 8)).toBeGreaterThan(DEFAULT_GUARD_OPTIONS.semanticLiteralFloor)
-    // Every line is a sentence that has not been written before, which is
-    // what the low path is barred from acting on.
     expect(distinctSentenceRatio(variedList())).toBe(1)
     expect(test.warnings.join(' ')).not.toContain('low-literal bars hold')
     expect(drained.some(chunk => chunk.type === 'finish')).toBe(true)
@@ -1128,8 +1051,6 @@ describe('agent resolution', () => {
 
       const chunks = await run(test, turnRequest(new AbortController().signal, { purpose }))
 
-      // A one-shot call owns no turn to resume, and truncating it is a hard
-      // error rather than a runaway.
       expect(chunks.some(chunk => chunk.type === 'finish'), purpose).toBe(true)
       expect(agent.cancels, purpose).toHaveLength(0)
     }
@@ -1223,7 +1144,6 @@ describe('cooldown and disposal', () => {
     const test = harness([reasoningChunks(COLLAPSED)], agent)
     const dispose = installReasoningCollapseGuard(test.ctx, { now: () => 0 })!
 
-    // One stream listener plus the two agent lifecycle listeners.
     expect(test.listeners()).toEqual({ stream: 1, agent: 2 })
     dispose()
     expect(test.listeners()).toEqual({ stream: 0, agent: 0 })
@@ -1349,6 +1269,5 @@ describe('installation', () => {
   })
 })
 
-/** The public option type must stay assignable from a plain object literal. */
 const _optionsTypecheck: GuardOptions = { threshold: 0.9, includeModels: ['m'] }
 void _optionsTypecheck

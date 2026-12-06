@@ -1,7 +1,4 @@
-/**
- * 宿主级的「跨 preset 修剪守卫」。
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/tool-result-pruner-guard
- */
+// Cross-preset pruning guard; wrap the unbound prototype method and preserve the caller's this so scopes cannot cross.
 import {
   DEFAULT_SKIP_PROVIDERS,
   PRUNER_SERVICE_NAME,
@@ -9,93 +6,41 @@ import {
   shouldSkipPruningForSession,
 } from '../../../entries/tool-result-pruner.ts'
 
-/** 守卫的选项。 */
 export interface ToolResultPrunerGuardOptions {
-  /**
-   * 命中即整场跳过修剪的 provider 名单。
-   *
-   * 省略时用入口模块的默认值（`['kimi-code', 'minimax-code']`）。
-   */
   skipProviders?: readonly string[]
-  /**
-   * 未显式替换 `skipProviders` 时，是否额外按模型跳过 DeepSeek V4.1 Flash 以保护
-   * 50x 前缀缓存。接受活引用读取器；默认开启。
-   */
   skipDeepSeekV41Flash?: () => boolean
-  /**
-   * 未显式替换 `skipProviders` 时，是否额外按模型跳过跨线路主力开源模型以保护
-   * 前缀缓存。接受活引用读取器；默认开启。
-   */
   skipOpenModels?: () => boolean
 }
 
-/** 守卫句柄。 */
 export interface ToolResultPrunerGuard {
-  /** 还原被包装的 `pruneSession` 并移除事件监听；可重复调用。 */
   dispose(): void
-  /**
-   * 立刻尝试包装一个修剪器实例。
-   *
-   * @param pruner - 候选实例（结构探测，不看类身份）。
-   * @returns 本次是否真的包上了（已包过、不是修剪器、已销毁都为 `false`）。
-   */
   wrapPruner(pruner: unknown): boolean
 }
 
-/** 被包装方法的原签名（`this` 由调用点决定）。 */
 type PruneSessionMethod = (this: unknown, session: unknown) => unknown
 
-/** 事件监听器签名（瀑布事件要把 `next()` 的结果回传，故返回值不是 `void`）。 */
 type Listener = (...args: unknown[]) => unknown
 
-/** `ctx.on` 的第三个参数形态（布尔是 `prepend` 的简写）。 */
 type ListenerOptions = boolean | { prepend?: boolean }
 
-/** reflect store 里的一条服务实现记录（即 `reflect.d.ts` 的 `Impl`）。 */
 interface ServiceImplLike {
-  /** 服务名。 */
   name?: unknown
-  /** 当前服务值。 */
   value?: unknown
-  /** 个别代把值放在 `impl` 上。 */
   impl?: unknown
 }
 
-/** 只按结构描述宿主上下文里我们用到的四样东西。 */
 interface HostContextLike {
-  /** 反射与解析层。 */
   reflect?: { store?: Record<symbol, unknown> }
-  /** 注册监听器。 */
   on?: (name: string, listener: Listener, options?: ListenerOptions) => unknown
-  /** 老代移除监听器的入口。 */
   off?: (name: string, listener: Listener) => unknown
-  /** 按名字取服务（不要求注入）。 */
   get?: (name: string, strict?: boolean) => unknown
-  /** 日志面（可选）：空转时的点名只走这里。 */
   logger?: { warn?: (message: string, ...rest: unknown[]) => void }
 }
 
-/**
- * 扫过多少次事件之后仍然一个修剪器都没包上，就点名一次。
- *
- * 只数「有事件、但一次都没成功」的轮次：装得太早的部署会在第一两步里补上，
- * 连着几步还包不上就不是时序问题，而是实例真的不在守卫看得见的位置。
- */
 const INERT_WARN_AFTER_EVENTS = 3
 
-/** 会先跑一遍扫描的宿主事件（全部是 Cordis 瀑布事件，监听器必须转交 `next()`）。 */
 const GUARDED_EVENTS: readonly string[] = ['agent/pre-step', 'agent/request', 'agent/request-error']
 
-/**
- * 安装跨 preset 守卫。
- *
- * 安装时会立刻扫一次（覆盖"守卫晚于修剪器挂载"），随后靠 `agent/pre-step` 与
- * `agent/request-error` 覆盖"修剪器晚于守卫挂载"。
- *
- * @param ctx - 宿主上下文（结构探测；传入非对象时只返回一个空守卫）。
- * @param options - 守卫选项。
- * @returns 可销毁的句柄。
- */
 export function installToolResultPrunerGuard(
   ctx: unknown,
   options: ToolResultPrunerGuardOptions = {},
@@ -120,29 +65,15 @@ export function installToolResultPrunerGuard(
       return false
     }
   }
-  /** 已包装过的实例（幂等标记）。 */
   const alreadyWrapped = new WeakSet<object>()
-  /** 已包装过的「方法宿主 + 方法名」：同一个原型不叠第二层包装。 */
   const patchedMethods = new WeakMap<object, Set<string>>()
-  /** 已包装的方法，销毁时逐条还原。 */
   const restores: Array<() => void> = []
-  /** 事件监听的 disposer。 */
   const disposers: Array<() => void> = []
   let disposed = false
-  /** 已经包上的实例数（含直接调用 `wrapPruner` 的外部调用）。 */
   let wrappedCount = 0
-  /** 已经跑过的事件轮次。 */
   let eventRounds = 0
-  /** 空转点名只报一次。 */
   let inertWarned = false
 
-  /**
-   * 连跑几轮事件仍然一个实例都没包上时，点名一次。
-   *
-   * 这个守卫是纯旁路：包不上时它什么都不做、也不报错，于是部署里「修剪器在
-   * 另一层 realm、守卫根本看不见」会静默退化成「kimi-code 的历史工具结果被修剪，
-   * 前缀缓存每轮重建」。一条 warn 是唯一能把这种静默退化变成可诊断事实的通道。
-   */
   const warnIfInert = (): void => {
     if (inertWarned || wrappedCount > 0) return
     if (eventRounds < INERT_WARN_AFTER_EVENTS) return
@@ -157,12 +88,6 @@ export function installToolResultPrunerGuard(
     }
   }
 
-  /**
-   * 把一个修剪器实例的 `pruneSession` 包上 provider 短路。
-   *
-   * @param pruner - 候选实例。
-   * @returns 是否真的包上了。
-   */
   const wrapPruner = (pruner: unknown): boolean => {
     if (disposed || !isRecord(pruner)) return false
     if (alreadyWrapped.has(pruner)) return false
@@ -193,15 +118,6 @@ export function installToolResultPrunerGuard(
     return true
   }
 
-  /**
-   * 按 reflect store 里的一条记录包装其中的修剪器实例。
-   *
-   * 名字对不上就跳过；名字缺失（个别代不填 `name`）时只按结构判断——"有
-   * `pruneSession` 方法"。名字明确是别的服务则一律不碰。
-   *
-   * @param entry - store 里的一条记录。
-   * @returns 是否包上了新实例。
-   */
   const wrapStoreEntry = (entry: unknown): boolean => {
     if (!isRecord(entry)) return false
     const record = entry as ServiceImplLike
@@ -212,12 +128,6 @@ export function installToolResultPrunerGuard(
     return wrapPruner(entry)
   }
 
-  /**
-   * 扫描一个上下文自己的 reflect store。
-   *
-   * @param target - 任意宿主上下文（宿主平面或某个 agent 的 realm）。
-   * @returns 本次新包上的实例数。
-   */
   const scanStore = (target: unknown): number => {
     if (!isRecord(target)) return 0
     const store = (target as HostContextLike).reflect?.store
@@ -229,13 +139,6 @@ export function installToolResultPrunerGuard(
     return count
   }
 
-  /**
-   * 用 `ctx.get(name)` 取一个服务并尝试包装。
-   *
-   * @param target - 任意宿主上下文。
-   * @param name - 服务名。
-   * @returns 是否包上了新实例。
-   */
   const wrapServiceFrom = (target: unknown, name: string): boolean => {
     if (!isRecord(target)) return false
     const get = (target as HostContextLike).get
@@ -248,11 +151,6 @@ export function installToolResultPrunerGuard(
     }
   }
 
-  /**
-   * 扫描宿主平面的所有已知位置。
-   *
-   * @returns 本次新包上的实例数。
-   */
   const scanAndWrap = (): number => {
     if (disposed) return 0
     let count = scanStore(host)
@@ -260,24 +158,6 @@ export function installToolResultPrunerGuard(
     return count
   }
 
-  /**
-   * 事件回调：先扫宿主平面，再扫事件里那个 agent 自己的 realm。
-   *
-   * ## 瀑布必须转交
-   *
-   * `agent/pre-step` / `agent/request` / `agent/request-error` 在 DSH 里是 Cordis
-   * **瀑布**事件（`ctx.waterfall`），最后一个参数就是 `next`。瀑布的返回值是**最外层监听器
-   * 的返回值**：不调用 `next()` 等于替整条链做了决定——后续监听器（连同内置的
-   * 默认行为）一个都不会跑，瀑布的返回值也变成监听器自己的返回值（这里是
-   * `undefined`）。`agent-loop` 随后读 `decision.kind`，于是每一轮都炸成
-   * `TypeError: Cannot read properties of undefined (reading 'kind')`。
-   *
-   * 所以扫描照旧做（扫描失败也只吞掉扫描本身），但 `next()` **必须**在所有分支上
-   * 被调用，并把它的结果原样交回去。
-   *
-   * @param args - 事件参数（最后一个参数可能是 `next`）。
-   * @returns `next()` 的结果；没有 `next` 时为 `undefined`。
-   */
   const handleAgentEvent: Listener = (...args) => {
     // 瀑布的 `next` 永远是最后一个参数；`typeof fn === 'object'` 为假，所以
     // `findAgentContext` /`isRecord` 之类的结构探测本来就认不出它，不会误认。
@@ -329,18 +209,6 @@ export function installToolResultPrunerGuard(
   }
 }
 
-/**
- * 注册一个监听器，优先用 `prepend: true`。
- *
- * 守卫要赶在这一步真正的动作之前，所以先试 `{ prepend: true }`（4.x），再试
- * 布尔简写 `true`（只认布尔的代），都不行就退回普通注册——顺序不那么重要时
- * 也总比不注册好。
- *
- * @param host - 宿主上下文。
- * @param event - 事件名。
- * @param listener - 回调。
- * @returns 移除监听器的 disposer；宿主不支持事件时为 `undefined`。
- */
 function subscribe(
   host: HostContextLike | undefined,
   event: string,
@@ -371,12 +239,6 @@ function subscribe(
   return undefined
 }
 
-/**
- * 从一条 service 记录里读服务名。
- *
- * @param record - `ctx.reflect.store` 里的一条记录。
- * @returns 服务名；读不到时为 `undefined`。
- */
 function readServiceName(record: ServiceImplLike): string | undefined {
   if (typeof record.name === 'string') return record.name
   const impl = record.impl
@@ -386,15 +248,6 @@ function readServiceName(record: ServiceImplLike): string | undefined {
   return undefined
 }
 
-/**
- * 从一次事件派发的参数里找出 agent 的上下文。
- *
- * 事件载荷在不同代里是 `agent`、`(agent, ...)` 或 `{ agent, ... }`；三种都认，
- * 认不出就返回 `undefined`（不是错误）。
- *
- * @param args - 事件参数。
- * @returns agent 的上下文；认不出时为 `undefined`。
- */
 function findAgentContext(args: readonly unknown[]): HostContextLike | undefined {
   for (const arg of args) {
     const direct = readContext(arg)
@@ -407,12 +260,6 @@ function findAgentContext(args: readonly unknown[]): HostContextLike | undefined
   return undefined
 }
 
-/**
- * 读一个对象上的 `ctx`，并要求它看起来确实是个上下文。
- *
- * @param value - 候选 agent。
- * @returns 上下文；不像时返回 `undefined`。
- */
 function readContext(value: unknown): HostContextLike | undefined {
   if (!isRecord(value)) return undefined
   const ctx = value['ctx']
@@ -421,53 +268,19 @@ function readContext(value: unknown): HostContextLike | undefined {
   return undefined
 }
 
-/**
- * 判断一个值是否是普通对象。
- *
- * @param value - 任意值。
- * @returns 是非 null 的对象时为 `true`。
- */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-/**
- * 一个未绑定的方法（`this` 由调用点决定）。
- */
 type UnboundMethod = (this: unknown, ...args: unknown[]) => unknown
 
-/**
- * 一个待包装的方法：装它的位置、未绑定的原实现与原描述符。
- */
 interface MethodTarget {
-  /** 包装写在哪：原型（真实 Cordis `Service`）或实例（单测里的普通假对象）。 */
   holder: object
-  /** 方法名。 */
   name: string
-  /** 未绑定的原实现。 */
   original: UnboundMethod
-  /** 原实现的属性描述符（还原用）。 */
   descriptor: PropertyDescriptor | undefined
 }
 
-/**
- * 定位一个待包装的方法。
- *
- * Cordis 的 `Service` 代理在读属性时会把方法**绑定到读取它的那一层作用域**
- * （`Reflect.get(target, prop, receiver).bind(receiver)`）。于是
- * `const original = tools.register` 拿到的是一份**已经绑到根作用域**的函数；再
- * `original.call(tools, …)` 就把根作用域硬塞回每一个 preset 的注册里，全局层
- * 于是撞上 "already registered"。
- *
- * 真正要的是**原型上那份未绑定的方法**：包装器用 `original.call(this, …)` 把
- * 调用方自己的 receiver 传下去，服务里的 `this.ctx` 才留在调用方那一层作用域
- * （child ctx）里。方法挂在原型上时（真实 Cordis `Service`），包装也写在原型上；
- * 只有普通假对象（单测）才把方法作为自有属性挂在实例上。
- *
- * @param service - 服务实例（可以是 Cordis 的跟踪代理）。
- * @param name - 方法名。
- * @returns 目标；方法不存在时为 `undefined`。
- */
 function resolveMethodTarget(service: unknown, name: string): MethodTarget | undefined {
   if (typeof service !== 'object' || service === null) return undefined
   const own = service as Record<string, unknown>
@@ -495,13 +308,6 @@ function resolveMethodTarget(service: unknown, name: string): MethodTarget | und
   }
 }
 
-/**
- * 把一个包装写到方法所在的位置上。
- *
- * @param target - 目标。
- * @param replacement - 包装实现。
- * @returns 是否装上了。
- */
 function installMethod(target: MethodTarget, replacement: UnboundMethod): boolean {
   try {
     Object.defineProperty(target.holder, target.name, {
@@ -516,11 +322,6 @@ function installMethod(target: MethodTarget, replacement: UnboundMethod): boolea
   }
 }
 
-/**
- * 还原方法所在位置上原来的实现。
- *
- * @param target - 目标。
- */
 function restoreMethod(target: MethodTarget): void {
   try {
     if (target.descriptor === undefined) {
@@ -533,25 +334,10 @@ function restoreMethod(target: MethodTarget): void {
   }
 }
 
-/**
- * 判断某个「方法宿主 + 方法名」是不是已经被本守卫包过。
- *
- * @param patched - 已包装记录。
- * @param holder - 方法宿主。
- * @param name - 方法名。
- * @returns 是否已经包过。
- */
 function alreadyPatched(patched: WeakMap<object, Set<string>>, holder: object, name: string): boolean {
   return patched.get(holder)?.has(name) === true
 }
 
-/**
- * 记下某个「方法宿主 + 方法名」已经被本守卫包过。
- *
- * @param patched - 已包装记录。
- * @param holder - 方法宿主。
- * @param name - 方法名。
- */
 function markPatched(patched: WeakMap<object, Set<string>>, holder: object, name: string): void {
   const names = patched.get(holder)
   if (names === undefined) patched.set(holder, new Set([name]))

@@ -13,15 +13,6 @@ import {
 } from '../../../src/host/common/llm-compat.ts'
 import type { GenerateOptions, StreamChunk } from '../../../src/host/common/llm-compat.ts'
 
-/**
- * Reproduction for "Astra does not react after a background subagent finishes".
- *
- * The Codex/Responses route is the only route in this deployment whose text is
- * assembled exclusively from streaming deltas. These cases pin both halves:
- * the runtime settlement notice DOES reach the wire, and an answer that the
- * backend delivers through its terminal events must still become visible text
- * instead of a silently empty assistant message.
- */
 
 const NOTICE = 'Background subagent session-child-1 finished and will do no further work unless you send it more.\nIts closing message:\nAll done.'
 

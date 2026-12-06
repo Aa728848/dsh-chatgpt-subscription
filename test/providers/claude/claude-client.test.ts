@@ -1,31 +1,6 @@
 /**
- * Tests for the Claude subscription HTTP surface.
- *
- * WHAT THESE TESTS ARE FOR. Each one is named after the property it protects
- * rather than after the function it calls, because every property below is one
- * that a plausible implementation gets WRONG in a way no type checker can see:
- *
- *   1. a subscription request must carry NO x-api-key — sending both it and the
- *      bearer token is a documented 401 cause, and the realistic way the bug
- *      returns is a caller spreading another provider's header map;
- *   2. the reported client version must be read at CALL time, because upstream
- *      enforces a minimum and the pin exists precisely so a running host can
- *      react to claude_code_version_too_old without a restart;
- *   3. the live model listing may write the context window and NOTHING else —
- *      image support and the thinking form are catalog facts that the listing
- *      does not speak about, and a merge that clobbered them would produce
- *      requests the model rejects;
- *   4. the two quota sources are in DIFFERENT UNITS: the usage payload's
- *      utilization is a percent 0-100 while the unified response header's is a
- *      fraction 0-1, and their reset instants are ISO 8601 versus epoch SECONDS.
- *      A parser that conflates either pair shows a confidently wrong number;
- *   5. response-header data may feed the badge but may not permanently replace a
- *      full read, so the cache tracks "last write" and "last full read"
- *      separately.
- *
- * Everything runs against an injected fetch. No test in this file touches the
- * network, and no endpoint's behaviour is asserted without a fixture that was
- * written down here.
+ * Subscription HTTP surface: bearer-only auth, call-time client version, and separate quota units.
+ * Listing updates only context windows; header data warms the badge but never replaces a full read.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -76,10 +51,6 @@ import {
 } from '../../../src/host/providers/claude/types.ts'
 import type { ClaudeCredentials } from '../../../src/host/providers/claude/token-store.ts'
 
-// ---------------------------------------------------------------------------
-// Fixtures and helpers
-// ---------------------------------------------------------------------------
-
 /** Distinctive secret sentinel, so a leak would be greppable rather than plausible. */
 const ACCESS_TOKEN = 'ACCESS-TOKEN-SENTINEL-8f3a'
 /** The credential's cache key, spelled the way the module derives it. */
@@ -102,25 +73,12 @@ interface FetchCall {
   method: string
   headers: Record<string, string>
   body: unknown
-  /** The redirect mode the request was issued with, when one was named. */
   redirect?: string
-  /**
-   * The abort signal the request was issued with, when one was named.
-   *
-   * `null` IS a value here: `RequestInit.signal` is typed
-   * `AbortSignal | null | undefined`, and a caller may pass an explicit null
-   * rather than omitting the field. The record keeps what was actually sent
-   * instead of narrowing it away.
-   */
+  /** Keeps an explicit `null` signal: callers may pass it instead of omitting the field. */
   signal?: AbortSignal | null
 }
 
-/**
- * A fetch stub that records every call.
- *
- * The recorded headers are read through a real Headers object so the assertions
- * below are case-insensitive, exactly as the wire is.
- */
+/** Recorded headers go through a real `Headers`, so assertions are case-insensitive like the wire. */
 function recordingFetch(respond: (call: FetchCall, index: number) => Response | Promise<Response>) {
   const calls: FetchCall[] = []
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -149,7 +107,6 @@ function errorResponse(status: number, type: ClaudeErrorType | string, message: 
   return jsonResponse({ type: 'error', error: { type, message } }, status, headers)
 }
 
-/** The unified rate-limit headers, as one map. */
 function unifiedHeaders(entries: Record<string, string> = {}): Headers {
   return new Headers(entries)
 }
@@ -168,10 +125,6 @@ afterEach(() => {
   clearCachedCatalog()
   clearCachedQuota()
 })
-
-// ---------------------------------------------------------------------------
-// 1. Headers
-// ---------------------------------------------------------------------------
 
 describe('subscription request headers', () => {
   it('never sends x-api-key alongside the bearer token', () => {
@@ -251,10 +204,6 @@ describe('subscription request headers', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 2. Model listing
-// ---------------------------------------------------------------------------
-
 describe('model listing', () => {
   it('reads the listing envelope and keeps every capability from the catalog', () => {
     const merged = mergeListingIntoCatalog([
@@ -269,7 +218,6 @@ describe('model listing', () => {
     // Without the listing, this model would still report 1M; with it, 500K.
     expect(resolveClaudeModel('claude-opus-4-7').contextWindow).toBe(1_000_000)
     expect(merged[0]?.contextWindow).toBe(500_000)
-    // Capabilities that the listing said nothing about are untouched.
     expect(merged[0]?.supportsTemperature).toBe(false)
     expect(merged[0]?.thinkingMode).toBe('adaptive')
     expect(merged[0]?.reasoningEfforts).toEqual(resolveClaudeModel('claude-opus-4-7').reasoningEfforts)
@@ -316,7 +264,6 @@ describe('model listing', () => {
     expect(fetchStub.calls[0]?.method).toBe('GET')
     expect(fetchStub.calls[0]?.headers.authorization).toBe('Bearer ' + ACCESS_TOKEN)
     expect('x-api-key' in (fetchStub.calls[0]?.headers ?? {})).toBe(false)
-    // Only the ids the server named: the catalog is not widened by the listing.
     expect(models.map((model) => model.id)).toEqual(['claude-opus-4-7', 'claude-sonnet-4-6'])
     expect(models[0]?.contextWindow).toBe(400_000)
     expect(models[1]?.contextWindow).toBe(300_000)
@@ -339,7 +286,6 @@ describe('model listing', () => {
     // shares with the older discovery ceiling.
     expect(MODELS_DISCOVERY_TIMEOUT_MS).toBe(3_000)
     expect(timeoutSpy).toHaveBeenCalledWith(MODELS_DISCOVERY_TIMEOUT_MS)
-    // The request is bounded at all.
     expect(fetchStub.calls[0]?.signal).toBeDefined()
     timeoutSpy.mockRestore()
   })
@@ -356,7 +302,6 @@ describe('model listing', () => {
     // working instead of showing nothing.
     expect(models).toBe(FALLBACK_MODELS)
     expect(isCatalogFallback()).toBe(true)
-    // The redirect was not followed either.
     expect(fetchStub.calls[0]?.redirect).toBe('manual')
   })
 
@@ -485,10 +430,6 @@ describe('model listing', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 3. Quota — the usage payload, whose unit is a PERCENT
-// ---------------------------------------------------------------------------
-
 /** A usage body with the documented keys, plus one churning feature-flag key. */
 function usageBody(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -560,10 +501,6 @@ describe('quota — the usage payload reports a PERCENT (0-100)', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 4. Quota — the response headers, whose unit is a FRACTION
-// ---------------------------------------------------------------------------
-
 describe('quota — the unified response headers report a FRACTION (0-1)', () => {
   it('reads a 5h utilization of 0.25 as 25 percent used', () => {
     const reading = parseQuotaHeaders(unifiedHeaders({
@@ -577,10 +514,8 @@ describe('quota — the unified response headers report a FRACTION (0-1)', () =>
     const fiveHour = reading.windows[0]!
     // The header's own unit is preserved on the wire-shaped fields...
     expect(fiveHour.usedFraction).toBe(0.25)
-    // ...and the percent is derived at this boundary, once.
     expect(fiveHour.usedPercent).toBe(25)
     expect(fiveHour.remainingPercent).toBe(75)
-    // Epoch SECONDS in, ISO 8601 out.
     expect(fiveHour.resetsAt).toBe(RESET_ISO)
     expect(reading.status).toBe('allowed')
     expect(reading.representativeClaim).toBe('five_hour')
@@ -596,7 +531,6 @@ describe('quota — the unified response headers report a FRACTION (0-1)', () =>
       'anthropic-ratelimit-unified-5h-reset': String(Date.parse(RESET_ISO)),
     }))
     expect(reading.windows[0]?.resetsAt).toBeNull()
-    // The window itself survives: only the instant was unusable.
     expect(reading.windows[0]?.usedPercent).toBe(25)
   })
 
@@ -655,7 +589,6 @@ describe('the two quota units are handled distinctly', () => {
     expect(headerWindow.id).toBe(bodyWindow.id)
     expect(headerWindow.windowMinutes).toBe(bodyWindow.windowMinutes)
     expect(headerWindow.resetsAt).toBe(bodyWindow.resetsAt)
-    // Only the provenance differs.
     expect(headerWindow.source).toBe('headers')
     expect(bodyWindow.source).toBe('usage')
   })
@@ -674,10 +607,6 @@ describe('the two quota units are handled distinctly', () => {
     expect(headerWindow.remainingPercent).toBe(0)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 5. Quota — caching and the header-versus-full-read policy
-// ---------------------------------------------------------------------------
 
 describe('quota caching policy', () => {
   it('reads the usage endpoint and stores the account snapshot', async () => {
@@ -749,13 +678,10 @@ describe('quota caching policy', () => {
     expect(recorded?.fetchedAt).toBe(fetched.fetchedAt)
     expect(recorded?.observedAt).toBe(Date.now())
     expect(recorded?.status).toBe('allowed')
-    // The 5h window the headers carried is now in the percent form.
     const fiveHour = recorded?.windows.find((window) => window.id === 'five_hour')
     expect(fiveHour?.usedPercent).toBe(25)
     expect(fiveHour?.source).toBe('headers')
-    // A window the headers did not mention keeps what the full read said.
     expect(recorded?.windows.find((window) => window.id === 'seven_day')?.usedPercent).toBe(0)
-    // And the order the payload established is preserved for the card.
     expect(recorded?.windows.map((window) => window.id)).toEqual(['five_hour', 'seven_day'])
   })
 
@@ -787,7 +713,6 @@ describe('quota caching policy', () => {
 
     const outage = recordingFetch(() => new Response('gateway down', { status: 502 }))
     const afterOutage = await fetchAccountQuota(CREDENTIALS, { fetchFn: outage.fn, force: true })
-    // A transient outage says nothing about the account's usage.
     expect(afterOutage).toBe(previous)
 
     const rejected = recordingFetch(() => errorResponse(401, ERROR_TYPE.AUTHENTICATION, 'OAuth token has been revoked'))
@@ -848,10 +773,6 @@ describe('quota caching policy', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 6. Connectivity probe
-// ---------------------------------------------------------------------------
-
 describe('connectivity probe', () => {
   it('posts one minimal message and reports the latency', async () => {
     const fetchStub = recordingFetch(() => jsonResponse({ id: 'msg_1', stop_reason: 'max_tokens' }))
@@ -905,10 +826,6 @@ describe('connectivity probe', () => {
     expect(result.failure.retryable).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// 7. Failure classification
-// ---------------------------------------------------------------------------
 
 describe('failure classification', () => {
   it('treats 401 and an untyped 403 as a FINAL credential failure', () => {

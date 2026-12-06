@@ -15,12 +15,9 @@ const HEARTBEAT_GAP_MS = 40
 /** A comment-only frame: the connection is alive, the parser emits nothing. */
 const HEARTBEAT = ': ping\n\n'
 
-/**
- * A body that hands out bytes on a real timeline and honours abort.
- *
- * The watchdog only *notifies* through its signal, so a body that ignored abort
- * would leave the silence case hanging instead of proving the timeout fires.
- */
+/** A body that hands out bytes on a real timeline and honours abort. The watchdog only *notifies*
+ * through its signal, so a body that ignored abort would leave the silence case hanging instead of
+ * proving the timeout fires. */
 function scheduledBody(
   signal: AbortSignal | null | undefined,
   plan: ReadonlyArray<{ text: string; afterMs: number }>,

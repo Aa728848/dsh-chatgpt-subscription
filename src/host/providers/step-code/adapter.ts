@@ -1,28 +1,3 @@
-/**
- * Step Code（Step Plan 订阅）线路的 DSH 适配器。
- *
- * 形状与 GLM 同构（`extends LlmAdapter`：`listModels` / `resolveModel` /
- * `prepareCall` / `stream` / `catalog` / `credentialFor`），但它**不碰任何协议细节**：
- *
- * - 请求体、流解析、用量与错误分类全部来自 `./mapper.ts`；
- * - URL 全部来自 `./client.ts`（`stepChatCompletionsUrl` / `stepModelCatalogUrl`）；
- * - 目录的归一化全部来自 `./model-catalog.ts`。
- *
- * 也就是说本文件只回答三件事：**这一行请求用哪个目录行**、**用哪把凭据**、
- * **失败之后换不换账号**。任何一份 URL 拼接或 JSON 解析在这里出现第二遍，
- * 就等于给线路造了第二条会漂移的真相。
- *
- * 三处刻意如此：
- *
- * 1. **凭据只在 `credentialFor()` 一处取。** 有号池时轮转，没有池时读单凭据存储
- *    （无头 host 与测试的形态）。两条路径都**不刷新**：Step 的 api_key 永不过期，
- *    号池的 refresh 钩子恒抛 `StepCodeCredentialRefreshError`，所以这里没有「捕获后重登」
- *    这种分支——上游撤销一把 Key 的唯一诚实的处置是 401 时的 `markAuthFailed`。
- * 2. **请求路径不联网。** 目录只读 `client.ts` 的进程内缓存，随包目录兜底；
- *    实时目录是 `/catalog/refresh` 与登录/adopt 的产物。
- * 3. **缓存用量在本进程累计。** 累计器住在本文件（流的末端是唯一知道用量帧的地方），
- *    `/status` 由 `readStepCodeCacheStats()` 读它；路由不另算第二套口径。
- */
 
 import {
   LlmAdapter,
@@ -105,8 +80,6 @@ import type {
 } from '../../../shared/step-code-contracts.ts'
 
 /**
- * 这条路由的瞬时故障重试策略，与兄弟线路逐字一致。
- *
  * 刻意不在集合里：AUTH（被拒的 Key 每次都一样，而它只能重新授权）、
  * PROVIDER_ERROR（400 或套餐拒绝）、ABORTED（调用方自己取消）。
  */
@@ -132,15 +105,8 @@ export const STEP_CODE_POOL_COOLDOWN_MS = 5 * 60 * 1000
 
 /**
  * 目录缓存 → 能力行。
- *
  * `client.ts` 的缓存装的是 `StepCodeCatalogEntry`（**只含端点真的报了的字段**），
  * 而请求面与设置面要的是 `model-catalog.ts` 的 `StepCodeModelEntry`。
- * 这里把前者还原成上游载荷再交给 {@link parseStepCodeModelListing}，而不是自己映射一遍：
- * 档位表、`model_type` 过滤、上下文窗口兜底与 hint 生成都因此只有**一份**实现。
- *
- * 还原是等价的：缓存条目里每个字段都对应上游记录里的同名键，
- * 而 `model_type` 的过滤在 `client.ts` 已经按同一条规则做过一次，
- * 再跑一遍得到同一份集合（缓存里要么全带 `model_type` 要么全不带）。
  */
 export function stepCodeModelCatalogFrom(
   entries: readonly StepCodeCatalogEntry[],
@@ -170,17 +136,11 @@ export function cachedStepCodeModelCatalog(profile?: StepCodeProfile): readonly 
   return runtime.length > 0 ? runtime : STEP_CODE_MODEL_CATALOG
 }
 
-/** 设置卡片渲染的模型总数（hub 概览与状态共用同一份读数）。 */
 export function stepCodeCatalogSize(): number {
   return catalogSize(STEP_CODE_MODEL_CATALOG)
 }
 
-// ---------------------------------------------------------------------------
-// 进程内缓存用量累计
-// ---------------------------------------------------------------------------
-
 interface StepCodeCacheTotals {
-  /** 本轮聚合的 prompt token（未命中 + 缓存读入 + 写侧）。 */
   promptTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
@@ -189,11 +149,8 @@ interface StepCodeCacheTotals {
 
 /**
  * 本进程累计的缓存用量。
- *
  * 写成模块级而不是适配器实例级，是因为契约里的 `StepCodeStatusDto.cacheStats` 说的是
  * 「本进程累计」：设置路由读的就是这一份，而适配器与路由之间除了 index 的装配块之外
- * 没有别的通道（index 传进 `registerStepCodeRoutes` 的是 `{ serving, conflict, accountPool, fetchFn }`，
- * 没有适配器）。
  */
 let cacheTotals: StepCodeCacheTotals = {
   promptTokens: 0,
@@ -227,25 +184,17 @@ export function readStepCodeCacheStats(): StepCodeCacheStatsDto | undefined {
   if (cacheTotals.requests === 0) return undefined
   return {
     cacheReadTokens: cacheTotals.cacheReadTokens,
-    // 未命中的输入 = 本轮聚合 prompt 减去缓存读入的那部分（写侧在本线路恒为 0）。
     missedInputTokens: Math.max(0, cacheTotals.promptTokens - cacheTotals.cacheReadTokens),
     cacheWriteTokens: cacheTotals.cacheWriteTokens,
     requests: cacheTotals.requests,
   }
 }
 
-// ---------------------------------------------------------------------------
-// 适配器
-// ---------------------------------------------------------------------------
-
-/** 一行请求要用的凭据：发请求只需要 `client.ts` 认得的那三件事。 */
 export interface StepCodePickedCredential {
-  /** 号池里的账号 id；无池（单凭据路径）时为 null。 */
   accountId: string | null
   credentials: StepCodeUpstreamCredential
 }
 
-/** 流式请求的头：认证头来自 client.ts，accept 换成 SSE。 */
 function streamHeadersFor(credentials: StepCodeUpstreamCredential): Record<string, string> {
   return { ...stepCodeModelHeaders(credentials), accept: 'text/event-stream' }
 }
@@ -253,9 +202,7 @@ function streamHeadersFor(credentials: StepCodeUpstreamCredential): Record<strin
 export interface StepCodeAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
-  /** 多账号号池；缺省走单凭据路径（无头 host 与测试）。 */
   accountPool?: StepCodeAccountPool
-  /** Optional deployment override for cache-prefix behaviour. */
   promptCache?: PromptCacheOverride
 }
 
@@ -385,7 +332,6 @@ export class StepCodeAdapter extends LlmAdapter {
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const prov = provider || PROVIDER_ID
     const settings = await this.settings()
-    // 总开关关掉后本线路在选择器里一个模型都不出现（与兄弟线路逐字一致）。
     if (settings.enabled === false) return []
     const picked = await this.credentialFor().catch(() => null)
     if (picked === null) return []
@@ -399,7 +345,6 @@ export class StepCodeAdapter extends LlmAdapter {
         provider: prov,
         id: model.id,
         name: model.name,
-        // 收不收图按目录逐行声明（enable_vision_input），不从模型名推断。
         inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
       }))
   }
@@ -415,14 +360,10 @@ export class StepCodeAdapter extends LlmAdapter {
       ? override
       : defaultContextWindowFor(model, catalog)
     const efforts = entry.reasoningEfforts
-    // 用户配置的那一档优先；未配置时用模型自己的默认（Step 5 系列是 high）。
-    // 模型不认就交回上游自己的默认——发一个上游拒收的值更糟。
     const configured = settings.defaultReasoningEffort ?? defaultStepCodeReasoningEffort(model)
     const defaultEffortId = configured !== null && configured !== undefined && efforts.includes(configured)
       ? ReasoningEffortId(configured)
       : undefined
-    // host 侧的输出预留**只认目录真实声明的 cap**，没有就不发布。
-    //
     // 上下文窗口是「能读多少」，不是「能写多少」：拿它当输出上限，等于替上游
     // 编一个上限出来。而且这份元数据会**一路走到 wire**——宿主在调用方没指定
     // 时会用它填请求的 maxTokens（DSH 的 resolveCallWithInfo），所以窗口派生的
@@ -483,11 +424,8 @@ export class StepCodeAdapter extends LlmAdapter {
     const fetchFn = this.options.fetchFn ?? fetch
     const settings = await this.settings()
     const normalized = withStaticPrefixOrdering('step-code', normalizeGenerateOptions(options), this.options.promptCache)
-    // 图片**先解析**，再把**同一份解析结果**交给预算关卡。
-    //
     // 顺序反了，预算量的是**存储字节**：一张 5 MB 的截图会被算成 ~6.7 MB 的 base64，
     // 于是「缩放后其实只有 ~350 KB、装得下」的图被当成超限而丢掉。
-    // 先解析再量，量的就是**真正上线的字节**，缩放后的图不再被误丢。
     const images = await resolveRequestImages(normalized, this.options.attachments, signal)
     const requestOptions = offloadOldestStepCodeRequestImages(normalized, images)
 
@@ -502,7 +440,6 @@ export class StepCodeAdapter extends LlmAdapter {
       const catalog = this.catalog(picked.credentials.profile)
       const entry = resolveStepCodeModel(options.model, catalog)
       // 请求体与输出上限口径全部来自 mapper；本文件不拼字段。
-      //
       // **wire 上的输出上限只有两种来源**：调用方自己要的，或目录**真实**声明的 cap。
       // 上下文窗口是 host 元数据（压缩与溢出判断），不是上游的输出上限——
       // 把它当 wire 默认发出去，就是拿一个自己编的数去限上游，所以这里不再传它。
@@ -589,15 +526,12 @@ export class StepCodeAdapter extends LlmAdapter {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        // 传输层收到字节就是连接还活着的证据：心跳帧不产生任何可展示 chunk，
         // 计时判据因此下沉到传输层，而不是解析器是否产出。
         if (value !== undefined && value.byteLength > 0) activity?.pulse()
         buffer += decoder.decode(value, { stream: true })
         const lines = buffer.split('\n')
         buffer = lines.pop() ?? ''
         for (const line of lines) {
-          // 每个完整帧各上报一次；纯注释帧（": ping" / ": keep-alive"）正是
-          // 展示层计时会误判成静默的那种。
           activity?.pulse()
           for (const chunk of processStreamLine(line, state)) yield chunk
           if (state.finished) return
@@ -635,7 +569,6 @@ export class StepCodeAdapter extends LlmAdapter {
   }
 }
 
-/** Cache-expiry hint for one session, or the latest recorded session when omitted. */
 export function readStepCodeCacheHint(
   sessionId?: string,
   override?: PromptCacheOverride,

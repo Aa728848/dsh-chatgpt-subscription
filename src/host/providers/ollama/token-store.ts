@@ -9,19 +9,11 @@ import { SecretServiceCredentialStore } from '../../infra/storage/credential-sto
 import { dshHomeDir } from '../../common/home.ts'
 import type { OllamaCatalogModel } from './types.ts'
 
-/**
- * One stored Ollama credential.
- *
- * Ollama cloud authenticates with a static API key rather than the rotating
- * OAuth pair the other lines in this plugin store, so there is no refresh token
- * and nothing expires: per docs/api/authentication, keys do not expire and are
- * revoked from the account settings page. That is the whole credential, and it
- * is why a pool account here is "a key a user pasted" rather than "a session this
- * plugin established".
- *
- * The key is host-only and never crosses to a browser; a settings card renders
- * the alias and status, never this value.
- */
+/** One stored Ollama credential. Ollama cloud authenticates with a static API key rather than
+ * the rotating OAuth pair the other lines in this plugin store, so there is no refresh token
+ * and nothing expires: per docs/api/authentication, keys do not expire and are revoked from
+ * the account settings page. That is the whole credential, and it is why a pool account here
+ * is "a key a user pasted" rather than "a session this plugin established". */
 export interface OllamaCredentials {
   /** Bearer key from https://ollama.com/settings/keys. Host-only. */
   apiKey: string
@@ -90,11 +82,9 @@ export function parseOllamaCredentials(value: unknown): OllamaCredentials {
 }
 
 /**
- * The OS credential backend for this platform.
- *
- * Same matrix as every other line here: DPAPI on Windows, Keychain on macOS,
- * Secret Service on Linux. The plaintext JSON file is a migration source only,
- * never the live store.
+ * The OS credential backend for this platform. Same matrix as every other line here: DPAPI on
+ * Windows, Keychain on macOS, Secret Service on Linux. The plaintext JSON file is a migration
+ * source only, never the live store.
  */
 function createCredentialBackend(filePath: string): CredentialStore<OllamaCredentials> {
   if (process.platform === 'win32') {
@@ -135,10 +125,9 @@ export class FileCredentialStore {
 }
 
 /**
- * The selection as one settings file means it. Version 2 stores the tri-state
- * as-is; a file from before then could not say "none" at all — its empty array
- * was the untouched default, so it is read as "no filter", the behaviour it
- * always had.
+ * The selection as one settings file means it. Version 2 stores the tri-state as-is; a file
+ * from before then could not say "none" at all — its empty array was the untouched default, so
+ * it is read as "no filter", the behaviour it always had.
  */
 function readEnabledModelIds(record: Record<string, unknown>): string[] | null {
   const value = record.enabledModelIds

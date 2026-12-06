@@ -47,10 +47,9 @@ function fingerprint(entries: readonly ClaudeApiModelEntry[]): string {
 }
 
 /**
- * Live, credential-and-endpoint-scoped model catalog with local-first rehydration.
- *
- * Before any listing this key produced, the catalog is the shipped fallback table
- * and is reported as NOT live, so a user's whitelist never filters it away.
+ * Credential-and-endpoint-scoped model catalog with local-first rehydration. Until
+ * this key has produced a listing, the shipped fallback is reported as not live so
+ * a user whitelist cannot hide the whole line.
  */
 export class ClaudeApiCatalogManager {
   private readonly pool: ClaudeApiAccountPool

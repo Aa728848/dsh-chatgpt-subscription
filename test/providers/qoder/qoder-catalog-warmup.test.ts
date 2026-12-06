@@ -1,16 +1,3 @@
-/**
- * Qoder 目录的**启动预热**回归：重启之后，模型选择器不该先看到随包兜底表。
- *
- * 缺陷的形状（这一组用例钉的就是它）：进程内的 `cachedCatalog` 随宿主重启清空，
- * 而磁盘快照 `<DSH_HOME>/storages/qoder-global-catalog.json` 里躺着上一次的真实目录。
- * 快照原先只由 `loadQoderModelCatalog` 懒加载回填，而它唯一的调用方是设置页那几条
- * 路由（`GET /status` / 登录 / adopt / `POST /catalog/refresh`）——于是「重启之后、
- * 第一次打开设置页之前」，`adapter.listModels` 读到的是随包兜底表（全球区 15 条），
- * 选择器把这一大片缺省模型摊出来，用户点一下设置页它才恢复正常。
- *
- * 这一组用例全部用假 fetch + 私有 `DSH_HOME`（`test/setup/isolated-home.ts`），
- * 不碰真实凭据与网络。
- */
 import fs from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,20 +22,14 @@ import type { QoderCredentials } from '../../../src/host/providers/qoder/token-s
 const REGION = 'global'
 const SNAPSHOT = catalogSnapshotName('qoder', REGION)
 
-/** 本文件写的那份快照文件（与生产同一个文件名：`qoder-global-catalog.json`）。 */
 function snapshotFile(): string {
   return catalogSnapshotPath(SNAPSHOT)
 }
 
-/**
- * 一份**新鲜**快照的写入时刻：落在 TTL 之内，于是回填之后不会再去打上游
- * （「重启后选择器第一眼看到的就是它」的那个场景）。
- */
 function freshAt(): number {
   return Date.now()
 }
 
-/** 一份**过期**快照的写入时刻：过了 TTL，回填之后会顺手在背后刷新一次上游。 */
 function staleAt(): number {
   return Date.now() - 31 * 60 * 1000
 }
@@ -161,7 +142,6 @@ async function waitFor(condition: () => boolean, timeoutMs = 5_000): Promise<voi
   }
 }
 
-/** 给后台刷新与那一次指纹比对留出落地的机会。 */
 function settle(ms = 300): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -213,20 +193,16 @@ describe('Qoder 目录的启动预热', () => {
   })
 
   /**
-   * 任务 B：同一个性质在 `loadQoderModelCatalog` 上的那一半。
-   *
-   * 快照回填之后必须**立刻返回旧值并把刷新丢到背后**（第 446-449 行那段），而不是
-   * await 网络——否则冷启动的第一拍仍然要等一次上游。
+   * 快照回填后 `loadQoderModelCatalog` 必须立刻返回旧值，并把刷新放到背后，
+   * 而不是 await 网络——否则冷启动的第一拍仍要等一次上游。
    */
   it('loadQoderModelCatalog 在快照回填后立刻返回旧值、刷新跑在背后', async () => {
-    // 过期的快照：回填之后**一定会**触发一次后台刷新，才谈得上「不等它」。
     await writeCatalogSnapshot(SNAPSHOT, snapshotRecords('Qwen3.8-Flash'), staleAt())
     const gated = gatedCatalogFetch()
 
     const entries = await loadQoderModelCatalog(upstreamCredential(), { fetchFn: gated.fetchFn })
 
     expect(entries.map((entry) => entry.id)).toEqual(['Qwen3.8-Flash'])
-    // 这次读**没有**等上游：刷新已经发出，但还挂在闸上没有 settle。
     await waitFor(() => gated.catalogCalls() === 1)
     expect(gated.catalogSettled()).toBe(0)
     expect(getCachedQoderModelCatalog(REGION).map((entry) => entry.id)).toEqual(['Qwen3.8-Flash'])
@@ -236,7 +212,6 @@ describe('Qoder 目录的启动预热', () => {
     const gated = gatedCatalogFetch()
     const ctx = fakeContext()
 
-    // 没有装号池。
     await expect(warmQoderCatalogOnStartup(ctx, { fetchFn: gated.fetchFn })).resolves.toBeUndefined()
     // 装了号池但池是空的：getQuotaReadTarget 会抛，这里必须被吞掉。
     await expect(warmQoderCatalogOnStartup(ctx, { fetchFn: gated.fetchFn, accountPool: newPool() }))
@@ -268,7 +243,6 @@ describe('Qoder 目录的启动预热', () => {
     expect(gated.catalogSettled()).toBe(0)
     expect(emitCount(ctx)).toBe(0)
 
-    // 后台刷新落地：目录真的换了，事件随之发出（且只发一次）。
     await waitFor(() => gated.catalogCalls() === 1)
     gated.releaseAll()
     await waitFor(() => emitCount(ctx) > 0)
@@ -278,7 +252,6 @@ describe('Qoder 目录的启动预热', () => {
   })
 
   it('目录没有变化时一次都不发 llm/adapters-updated', async () => {
-    // 过期的快照 + 上游答同一批 id：会真的刷新一次，但目录没变，所以一次事件都不发。
     await writeCatalogSnapshot(SNAPSHOT, snapshotRecords('Lite', 'Ultimate'), staleAt())
     const gated = gatedCatalogFetch(() => ['Lite', 'Ultimate'])
     const ctx = fakeContext()

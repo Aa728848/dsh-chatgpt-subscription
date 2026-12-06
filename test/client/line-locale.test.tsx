@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
-/**
- * Provider cards follow the active locale.
- *
- * Every card used to render its `zh` object directly, so the whole detail page
- * stayed Chinese on an English UI even though the dictionaries carry a complete
- * English half. This pins the fix at the DOM level: the same card renders
- * English under an English locale, Chinese under a Chinese one, and switches
- * without a remount when the user changes the language.
- */
+/** Cards follow the active locale: the same card renders English under an English locale and Chinese under a Chinese one, switching without a remount. A card that renders its dictionary directly would pin the page to Chinese. */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,11 +35,6 @@ function status(): ClaudeWebStatus {
   }
 }
 
-/**
- * The slice of LocaleRuntime the cards use, with one namespace registered and
- * the active locale writable — enough to prove a card reads the registry and
- * re-renders on a switch, which is the whole contract under test.
- */
 function fakeLocale(initial: 'en' | 'zh'): LocaleRuntime & { setLocale(id: 'en' | 'zh'): void } {
   let active: 'en' | 'zh' = initial
   let revision = 0
@@ -112,8 +99,7 @@ describe('provider cards read the registered namespace, not their own dictionary
     const node = await mount()
 
     expect(node.textContent).toContain(en.quotaSection)
-    // The shipped dictionary is still there and still Chinese; what changed is
-    // that the card no longer renders it unconditionally.
+    // The shipped dictionary stays Chinese; rendering always goes through the locale registry.
     expect(zh.quotaSection).not.toBe(en.quotaSection)
     expect(node.textContent).not.toContain(zh.quotaSection)
   })
@@ -138,8 +124,7 @@ describe('provider cards read the registered namespace, not their own dictionary
   })
 
   it('keeps every registered namespace bilingual, so a switch can never leave a gap', () => {
-    // The bug was reachable only because the dictionaries themselves were fine:
-    // key parity is what makes "render the active locale" a safe default.
+    // Key parity between dictionaries is what makes "render the active locale" safe.
     expect(Object.keys(dictionaries.en).sort()).toEqual(Object.keys(dictionaries.zh).sort())
   })
 })

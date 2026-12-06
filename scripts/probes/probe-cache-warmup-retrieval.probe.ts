@@ -1,14 +1,8 @@
 /**
- * Real Kimi cache smoke for retrieval projection.
- *
- * Exactly four model requests, with no retry:
- * A/C create two independent prefixes, B appends a raw file result, and D appends
- * its projected outline. Both continuations must read their own prefix back;
- * D's uncached suffix must be smaller than B's. No credentials or result bodies
- * are printed.
- *
- * Run:
- *   npx vitest run --config vitest.probe.config.ts scripts/probe-cache-warmup-retrieval.probe.ts
+ * Real Kimi cache smoke for retrieval projection: four requests, no retry.
+ * A/C create prefixes; B appends a raw file result and D its outline; D's
+ * uncached suffix must be smaller. Prints no credentials or result bodies.
+ * Run: npx vitest run --config scripts/vitest.probe.config.ts scripts/probes/probe-cache-warmup-retrieval.probe.ts
  */
 import { expect, test } from 'vitest'
 import { ensureAccessToken, kimiIdentityHeaders } from '../../src/host/providers/kimi-code/oauth.ts'
@@ -95,7 +89,6 @@ async function send(
       const parsed = JSON.parse(payload) as Record<string, unknown>
       if (parsed.usage !== undefined && parsed.usage !== null) usage = parsed.usage as Record<string, unknown>
     } catch {
-      // Keep-alive frame.
     }
   }
   const details = usage.prompt_tokens_details as Record<string, unknown> | undefined

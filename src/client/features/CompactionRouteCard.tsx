@@ -5,7 +5,6 @@ import type {
 } from '../../shared/contracts.ts'
 import type { SubscriptionApi } from '../providers/codex-chatgpt/api.ts'
 
-/** Labels the settings page supplies, so this card carries no locale of its own. */
 export interface CompactionRouteCardLabels {
   title: string
   hint: string
@@ -14,7 +13,6 @@ export interface CompactionRouteCardLabels {
   save: string
   clear: string
   change: string
-  /** Shown as the current value when no route is configured. */
   follow: string
   saved: string
   failed: string
@@ -33,19 +31,7 @@ export interface CompactionRouteCardProps {
   readonly onSaved: (preferences: SubscriptionPreferencesDto) => void
 }
 
-/**
- * Choose the model an automatic compaction summarizes on.
- *
- * The route lives in this plugin's preferences and is applied by the host's
- * `llm/stream` listener, so a saved choice takes effect on the next compaction
- * without a restart. Both selects are needed together: a model id alone belongs
- * to no route.
- *
- * The picker loads its directory on demand rather than on mount: opening the
- * settings page must not cost a request to every line (that page is opened for
- * unrelated reasons all the time), and the card already knows the saved route
- * from the status it was rendered with.
- */
+/** Picks the model automatic compaction summarizes on; a model id alone belongs to no route, so both selects are needed. The directory loads on open, not on mount: the settings page is opened for unrelated reasons. */
 export function CompactionRouteCard({ api, preferences, disabled = false, labels, onSaved }: CompactionRouteCardProps): React.JSX.Element {
   const [picking, setPicking] = useState(false)
   const [candidates, setCandidates] = useState<CompactionCandidatesDto | null>(null)
@@ -70,8 +56,7 @@ export function CompactionRouteCard({ api, preferences, disabled = false, labels
     if (picking && candidates === null) void load()
   }, [picking, candidates, load])
 
-  // A saved route seeds the selects. It is seeded rather than fetched so the
-  // card states what is configured even when the directory cannot be read.
+  // Seed from the saved route so the card still states it when the directory cannot be read.
   useEffect(() => {
     const saved = preferences?.compactionRoute ?? null
     if (saved === null) return
@@ -86,9 +71,7 @@ export function CompactionRouteCard({ api, preferences, disabled = false, labels
   const savedModel = preferences?.compactionRoute?.model ?? ''
   const dirty = provider !== savedProvider || model !== savedModel
   const canSave = provider !== '' && model !== '' && dirty && !busy && !disabled
-  // A saved route the directory no longer offers still has to be visible: a
-  // blank select would read as "nothing is configured" while the host keeps
-  // summarizing on that route.
+  // A saved route the directory no longer offers stays visible; a blank select would read as "nothing configured".
   const providerOptions = savedProvider === '' || providers.some((entry) => entry.id === savedProvider)
     ? providers
     : [{ id: savedProvider, name: savedProvider }, ...providers]

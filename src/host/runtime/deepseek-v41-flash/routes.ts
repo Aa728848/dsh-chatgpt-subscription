@@ -1,33 +1,30 @@
 /**
- * 「精简思考示范」的只读目录路由。
- *
- * 设置页不能自己猜哪些供应商与模型支持示范回放：模型目录和承载方式都在宿主。
- * 这里把 LLM 注册表里的真实路线按模型识别、线路承载方式与运行期门控过滤后，
- * 只交给浏览器一份可勾选清单。
+ * 只读目录路由，向设置页提供真正能回放示范的供应商模型路线；过滤依赖模型识别、
+ * 线路承载方式与运行期门控，设置页不自行猜测。
  */
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { REASONING_SEED_ROUTES_PATH, type ReasoningSeedRouteOption } from '../../../shared/reasoning-seed-models.ts'
 import { isLegacyReasoningSeedModel, reasoningSeedCarriage, reasoningSeedSupport } from './reasoning-seed.ts'
 
-/** 目录读取所需的最小 LLM 注册表面。 */
 export interface ReasoningSeedCatalogReader {
   listProviders(): readonly { id?: unknown; name?: unknown }[]
   listModels(provider: string): Promise<readonly { id?: unknown; name?: unknown }[]>
+  /** 目录已立即返回旧快照、但后台刷新仍未完成。 */
+  pending?(provider: string): boolean
 }
 
-/** 目录过滤选项。 */
 export interface ReasoningSeedCatalogOptions {
-  /** 运行期线路门控，例如 Command Code 只有 ZDR 路由才转发历史思考。 */
   readonly allowProvider?: (provider: string) => boolean | undefined
+  /** 单次目录请求最多等待多久；超时线路留给后台与后续请求补齐。 */
+  readonly timeoutMs?: number
 }
 
-/** 目录构建结果；失败线路不影响其余线路。 */
 export interface ReasoningSeedCatalogResult {
-  /** 当前可选的供应商模型路线。 */
   readonly routes: readonly ReasoningSeedRouteOption[]
-  /** 读取模型目录失败的供应商 id。 */
   readonly failures: readonly string[]
+  /** 仍在后台读取、下一次请求可继续等待的供应商。 */
+  readonly pending: readonly string[]
 }
 
 const JSON_HEADERS = {
@@ -36,33 +33,72 @@ const JSON_HEADERS = {
   'referrer-policy': 'no-referrer',
 } satisfies OutgoingHttpHeaders
 
-/**
- * 从 LLM 注册表构建可回放路线。
- * @param reader - 宿主 LLM 注册表。
- * @param options - 运行期线路门控。
- * @returns 路线与读取失败的供应商。
- */
+/** 目录接口的响应预算；避免一个远程目录拖住整个设置页请求。 */
+export const REASONING_SEED_ROUTE_BUDGET_MS = 250
+
+/** 模型目录缓存寿命；供应商拓扑或设置变化会立即失效。 */
+export const REASONING_SEED_CATALOG_TTL_MS = 5 * 60_000
+
+/** 悬挂读取多久后允许重试；避免一次永不正常结束的调用永久阻塞目录。 */
+export const REASONING_SEED_CATALOG_IN_FLIGHT_TTL_MS = 15_000
+
+/** 每个供应商最多保留一个被替换的悬挂读取，防止永久挂起时后台请求无界累积。 */
+export const REASONING_SEED_CATALOG_MAX_ABANDONED_READS = 1
+
+type CatalogModels = readonly { id?: unknown; name?: unknown }[]
+type CatalogRead =
+  | { readonly status: 'ready'; readonly models: CatalogModels }
+  | { readonly status: 'pending' }
+
+async function readCatalogModels(
+  reader: ReasoningSeedCatalogReader,
+  provider: string,
+  timeoutMs: number | undefined,
+): Promise<CatalogRead> {
+  const request = Promise.resolve().then(() => reader.listModels(provider))
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return { status: 'ready', models: await request }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<CatalogRead>((resolve) => {
+    timer = setTimeout(() => { resolve({ status: 'pending' }) }, timeoutMs)
+  })
+  try {
+    return await Promise.race([
+      request.then((models): CatalogRead => ({ status: 'ready', models })),
+      timeout,
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 export async function listReasoningSeedRoutes(
   reader: ReasoningSeedCatalogReader,
   options: ReasoningSeedCatalogOptions = {},
 ): Promise<ReasoningSeedCatalogResult> {
   const providers = reader.listProviders()
-  const failures: string[] = []
-  const groups = await Promise.all(providers.map(async (provider): Promise<ReasoningSeedRouteOption[]> => {
+  const groups = await Promise.all(providers.map(async (provider): Promise<{
+    routes: ReasoningSeedRouteOption[]
+    failure?: string
+    pending?: string
+  }> => {
     const id = typeof provider.id === 'string' ? provider.id.trim() : ''
-    if (id === '' || reasoningSeedCarriage(id) === undefined) return []
+    if (id === '' || reasoningSeedCarriage(id) === undefined) return { routes: [] }
     try {
-      if (options.allowProvider !== undefined && options.allowProvider(id) !== true) return []
+      if (options.allowProvider !== undefined && options.allowProvider(id) !== true) return { routes: [] }
     } catch {
-      return []
+      return { routes: [] }
     }
     let models: readonly { id?: unknown; name?: unknown }[]
     try {
-      models = await reader.listModels(id)
+      const read = await readCatalogModels(reader, id, options.timeoutMs)
+      if (read.status === 'pending') return { routes: [], pending: id }
+      models = read.models
     } catch {
-      failures.push(id)
-      return []
+      return { routes: [], failure: id }
     }
+    const refreshing = reader.pending?.(id) === true
     const providerName = typeof provider.name === 'string' && provider.name.trim() !== '' ? provider.name.trim() : id
     const seen = new Set<string>()
     const routes: ReasoningSeedRouteOption[] = []
@@ -82,17 +118,124 @@ export async function listReasoningSeedRoutes(
         legacyDefault: support.family !== undefined && isLegacyReasoningSeedModel(support.family),
       })
     }
-    return routes
+    return refreshing ? { routes, pending: id } : { routes }
   }))
-  return { routes: groups.flat(), failures }
+  return {
+    routes: groups.flatMap((group) => group.routes),
+    failures: groups.flatMap((group) => group.failure === undefined ? [] : [group.failure]),
+    pending: groups.flatMap((group) => group.pending === undefined ? [] : [group.pending]),
+  }
+}
+
+export interface ReasoningSeedCatalogCache {
+  readonly reader: ReasoningSeedCatalogReader
+  invalidate(): void
+}
+
+export interface ReasoningSeedCatalogCacheOptions {
+  readonly ttlMs?: number
+  readonly inFlightTtlMs?: number
 }
 
 /**
- * 注册目录路由 `GET /api/dsh-chatgpt-subscription/reasoning-seed/routes`。
- * @param reader - 宿主 LLM 注册表。
- * @param options - 运行期线路门控。
- * @returns 可注册的 Web 路由。
+ * 缓存成功的模型目录并合并并发读取；过期快照立即返回并后台刷新，失效后的旧请求
+ * 不能回填新目录。悬挂读取超过期限后可重试，恢复后不会继续复用旧 Promise。
  */
+export function cacheReasoningSeedCatalog(
+  reader: ReasoningSeedCatalogReader,
+  options: ReasoningSeedCatalogCacheOptions = {},
+): ReasoningSeedCatalogCache {
+  const ttlMs = Math.max(0, options.ttlMs ?? REASONING_SEED_CATALOG_TTL_MS)
+  const inFlightTtlMs = Math.max(0, options.inFlightTtlMs ?? REASONING_SEED_CATALOG_IN_FLIGHT_TTL_MS)
+  const cached = new Map<string, { models: CatalogModels; expiresAt: number; retryAt: number }>()
+  const inFlight = new Map<string, { generation: number; promise: Promise<CatalogModels>; startedAt: number }>()
+  const abandoned = new Map<string, Set<Promise<CatalogModels>>>()
+  let generation = 0
+  const abandon = (provider: string, promise: Promise<CatalogModels>): void => {
+    const pending = abandoned.get(provider) ?? new Set<Promise<CatalogModels>>()
+    pending.add(promise)
+    abandoned.set(provider, pending)
+  }
+  const canRetry = (provider: string): boolean =>
+    (abandoned.get(provider)?.size ?? 0) < REASONING_SEED_CATALOG_MAX_ABANDONED_READS
+  const startRefresh = (provider: string): Promise<CatalogModels> => {
+    const startedAt = generation
+    const promise = Promise.resolve()
+      .then(() => reader.listModels(provider))
+      .then((models) => {
+        if (startedAt === generation && inFlight.get(provider)?.promise === promise) {
+          cached.set(provider, { models, expiresAt: Date.now() + ttlMs, retryAt: 0 })
+        }
+        return models
+      })
+      .catch((error: unknown) => {
+        if (startedAt === generation && inFlight.get(provider)?.promise === promise) {
+          const entry = cached.get(provider)
+          if (entry !== undefined) entry.retryAt = Date.now() + inFlightTtlMs
+        }
+        throw error
+      })
+      .finally(() => {
+        if (inFlight.get(provider)?.promise === promise) {
+          inFlight.delete(provider)
+          return
+        }
+        const pending = abandoned.get(provider)
+        if (pending?.delete(promise) === true && pending.size === 0) abandoned.delete(provider)
+      })
+    inFlight.set(provider, { generation: startedAt, promise, startedAt: Date.now() })
+    return promise
+  }
+  const listModels = (provider: string): Promise<CatalogModels> => {
+    const now = Date.now()
+    const entry = cached.get(provider)
+    if (entry !== undefined && entry.expiresAt > now) return Promise.resolve(entry.models)
+    const active = inFlight.get(provider)
+    const sameGeneration = active?.generation === generation
+    const activeCurrent = sameGeneration === true && now - active.startedAt < inFlightTtlMs
+    if (entry !== undefined) {
+      if (active !== undefined && sameGeneration !== true) {
+        abandon(provider, active.promise)
+        void startRefresh(provider).catch(() => undefined)
+      } else if (active !== undefined && !activeCurrent) {
+        if (canRetry(provider)) {
+          abandon(provider, active.promise)
+          void startRefresh(provider).catch(() => undefined)
+        }
+      } else if (entry.retryAt <= now) {
+        void startRefresh(provider).catch(() => undefined)
+      }
+      return Promise.resolve(entry.models)
+    }
+    if (activeCurrent) return active.promise
+    if (active !== undefined) {
+      if (sameGeneration !== true || canRetry(provider)) {
+        abandon(provider, active.promise)
+        return startRefresh(provider)
+      }
+      return active.promise
+    }
+    return startRefresh(provider)
+  }
+  return {
+    reader: {
+      listProviders: () => reader.listProviders(),
+      listModels,
+      pending: (provider) => {
+        const active = inFlight.get(provider)
+        if (active?.generation !== generation) return false
+        if (Date.now() - active.startedAt < inFlightTtlMs) return true
+        return !canRetry(provider)
+      },
+    },
+    invalidate: () => {
+      generation += 1
+      cached.clear()
+    },
+  }
+}
+
+/** 注册 `GET /api/dsh-chatgpt-subscription/reasoning-seed/routes`。 */
 export function makeReasoningSeedRoutesRoute(
   reader: ReasoningSeedCatalogReader,
   options: ReasoningSeedCatalogOptions = {},
@@ -104,7 +247,12 @@ export function makeReasoningSeedRoutesRoute(
       try {
         const result = await listReasoningSeedRoutes(reader, options)
         response.writeHead(200, JSON_HEADERS)
-        response.end(JSON.stringify({ ok: true, routes: result.routes, failures: result.failures }))
+        response.end(JSON.stringify({
+          ok: true,
+          routes: result.routes,
+          failures: result.failures,
+          pending: result.pending,
+        }))
       } catch {
         response.writeHead(503, JSON_HEADERS)
         response.end(JSON.stringify({ ok: false, routes: [] }))

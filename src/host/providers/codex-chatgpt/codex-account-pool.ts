@@ -1,6 +1,3 @@
-/**
- * The ChatGPT account pool.
- */
 
 import path from 'node:path'
 import { TOKEN_REFRESH_MARGIN_MS } from '../../../compat.ts'
@@ -39,17 +36,15 @@ export type CodexPoolAccountSource = 'managed' | typeof CODEX_CLI_CREDENTIAL_SOU
 /** One pooled ChatGPT account: the credential plus the facts the card renders. */
 export interface CodexPoolAccount extends PoolAccountShape<StoredOAuthCredentials> {
   /**
-   * Which store owns the credential. Only managed rows may be refreshed.
-   *
-   * Derived from the credential rather than trusted from the row, so the two
-   * spellings of the marker can never disagree about one account.
+   * Which store owns the credential. Only managed rows may be refreshed. Derived from the
+   * credential rather than trusted from the row, so the two spellings of the marker can never
+   * disagree about one account.
    */
   source: CodexPoolAccountSource
   /**
-   * Whether this row is a borrowed snapshot.
-   *
-   * Required rather than optional: every construction site has to state it, which
-   * is what keeps a stale true from surviving an in-place re-authorization.
+   * Whether this row is a borrowed snapshot. Required rather than optional: every construction
+   * site has to state it, which is what keeps a stale true from surviving an in-place
+   * re-authorization.
    */
   adopted: boolean
   /** The Codex CLI file an adopted snapshot was read from; absent for managed rows. */
@@ -59,50 +54,37 @@ export interface CodexPoolAccount extends PoolAccountShape<StoredOAuthCredential
   accountId?: string
 }
 
-/**
- * Whether a pooled credential is an adopted snapshot.
- *
- * The two fields, and only those two: a plain credential carries no 'adopted'
- * field and must never be mistaken for a snapshot, because treating a
- * plugin-owned account as a disposable one would freeze it out of refreshing and
- * make deleteAccount refuse to remove an account the user signed in here.
- */
+/** Whether a pooled credential is an adopted snapshot. The two fields, and only those two: a
+ * plain credential carries no 'adopted' field and must never be mistaken for a snapshot,
+ * because treating a plugin-owned account as a disposable one would freeze it out of
+ * refreshing and make deleteAccount refuse to remove an account the user signed in here. */
 export function isAdoptedCodexPoolCredential(credentials: StoredOAuthCredentials): boolean {
   return credentials.adopted === true && credentials.source === CODEX_CLI_CREDENTIAL_SOURCE
 }
 
-/**
- * Whether a credential must be refreshed before the next request.
- *
- * FALSE for every adopted snapshot, valid or expired. That is this pool's core
- * rule: an adopted credential is borrowed for exactly as long as the Codex CLI
- * vouched for it, and this pool has no business rotating a token another process
- * is rotating too. See the module comment.
- */
+/** Whether a credential must be refreshed before the next request. FALSE for every adopted
+ * snapshot, valid or expired. That is this pool's core rule: an adopted credential is borrowed
+ * for exactly as long as the Codex CLI vouched for it, and this pool has no business rotating
+ * a token another process is rotating too. See the module comment. */
 export function codexNeedsRefresh(credentials: StoredOAuthCredentials, now: number): boolean {
   if (isAdoptedCodexPoolCredential(credentials)) return false
   return credentials.expiresAt - now <= TOKEN_REFRESH_MARGIN_MS
 }
 
-/**
- * Why a stored credential is already known to be unusable, or nothing.
- *
- * Reported purely — nothing is written here — and consulted by the core for both
- * routing eligibility and credential usability, which is what makes an expired
- * snapshot non-routable WITHOUT a write on every read. The hint names the remedy
- * in the Codex CLI, because that is where the user has to go: re-adopting here is
- * only possible after the CLI itself signed in again.
- */
+/** Why a stored credential is already known to be unusable, or nothing. Reported purely —
+ * nothing is written here — and consulted by the core for both routing eligibility and
+ * credential usability, which is what makes an expired snapshot non-routable WITHOUT a write
+ * on every read. The hint names the remedy in the Codex CLI, because that is where the user
+ * has to go: re-adopting here is only possible after the CLI itself signed in again. */
 export function codexAuthRejectedReason(credentials: StoredOAuthCredentials): string | undefined {
   if (!isAdoptedCodexPoolCredential(credentials)) return undefined
   return isAdoptedCodexCredentialExpired(credentials) ? ADOPTED_CODEX_CREDENTIAL_EXPIRED_HINT : undefined
 }
 
 /**
- * Message raised if a refresh of a still-valid adopted snapshot were attempted.
- *
- * Unreachable through this pool's own paths (see the module comment); it exists
- * because 'unreachable' is a claim the guard has to be able to make good on.
+ * Message raised if a refresh of a still-valid adopted snapshot were attempted. Unreachable
+ * through this pool's own paths (see the module comment); it exists because 'unreachable' is a
+ * claim the guard has to be able to make good on.
  */
 export const ADOPTED_NEVER_REFRESHED_MESSAGE =
   'The sign-in imported from the Codex CLI is never refreshed by this plugin: the Codex '
@@ -117,19 +99,14 @@ export class CodexAdoptedCredentialError extends Error {
   }
 }
 
-/**
- * One account as the ChatGPT settings card renders it.
- *
- * Declared here rather than under 'src/shared/', for the same reason the Claude
- * line declares its own: source and provenance are this pool's vocabulary, and a
- * second copy in the shared contracts module is one that can drift. The base is
- * the shared summary, so every existing consumer of listAccounts() keeps working
- * unchanged — the extra fields are additive.
- */
+/** One account as the ChatGPT settings card renders it. Declared here rather than under
+ * 'src/shared/', for the same reason the Claude line declares its own: source and provenance
+ * are this pool's vocabulary, and a second copy in the shared contracts module is one that can
+ * drift. The base is the shared summary, so every existing consumer of listAccounts() keeps
+ * working unchanged — the extra fields are additive. */
 export interface CodexAccountSummaryDto extends PoolAccountSummaryDto {
   /** Where the credential came from; a card offers different actions per source. */
   source?: CodexPoolAccountSource
-  /** Whether this row is a snapshot borrowed from a local Codex CLI sign-in. */
   adopted?: boolean
   /** The Codex CLI file an adopted snapshot was read from. */
   sourcePath?: string
@@ -217,28 +194,21 @@ export interface CodexAccountPoolOptions {
   maxAccounts?: number
 }
 
-/**
- * Per-account in-flight requests, shared by every ChatGPT request this host
- * makes. A fan-out of subagents is what reaches a plan's concurrency bound, so
- * the bound is enforced here rather than discovered by cooling every account at
- * once. Limits are learned from upstream evidence (see
- * {@link CodexAccountPool.noteConcurrencySignal}), never assumed.
- */
+/** Per-account in-flight requests, shared by every ChatGPT request this host makes. A fan-out
+ * of subagents is what reaches a plan's concurrency bound, so the bound is enforced here
+ * rather than discovered by cooling every account at once. Limits are learned from upstream
+ * evidence (see {@link CodexAccountPool.noteConcurrencySignal}), never assumed. */
 const concurrency = new ConcurrencyGate()
 
 export function chatGPTConcurrency(): ConcurrencyGate {
   return concurrency
 }
 
-/**
- * One ChatGPT usage snapshot as the account card's per-account quota.
- *
- * A bucket lists its windows either in `windows` or, on older payloads, only as
- * the `primary`/`secondary` pair — the same fallback the quota card itself
- * applies, so the account row cannot show fewer windows than the card does. The
- * label stays empty on purpose: a ChatGPT window is named by its length, and
- * the card localizes that length in the reader's own language.
- */
+/** One ChatGPT usage snapshot as the account card's per-account quota. A bucket lists its
+ * windows either in `windows` or, on older payloads, only as the `primary`/`secondary` pair —
+ * the same fallback the quota card itself applies, so the account row cannot show fewer
+ * windows than the card does. The label stays empty on purpose: a ChatGPT window is named by
+ * its length, and the card localizes that length in the reader's own language. */
 export function codexAccountQuota(snapshot: { usage: QuotaUsageDto; fetchedAt: number }): PoolAccountQuotaDto | undefined {
   return poolQuota(snapshot.fetchedAt, snapshot.usage.buckets.flatMap((bucket) => {
     const windows = bucket.windows.length > 0
@@ -288,9 +258,6 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
           // consequence — on a record that is now plugin-owned.
           adopted,
           source: adopted ? CODEX_CLI_CREDENTIAL_SOURCE : 'managed',
-          // Cleared explicitly rather than omitted, for the same merge reason: a
-          // re-authorization that follows an import must not keep naming a file it
-          // no longer has anything to do with.
           sourcePath: adopted ? credentials.sourcePath : undefined,
           ...(credentials.email === undefined ? {} : { email: credentials.email }),
           ...(credentials.planType === undefined ? {} : { planType: credentials.planType }),
@@ -350,12 +317,11 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
           await store.clear()
           return
         }
-        // A borrowed snapshot is NEVER copied into this plugin's own
-        // single-credential store. It is not this plugin's sign-in to keep, and
-        // mirroring it would make the pre-pool projection hand a Codex CLI
-        // snapshot back as though the user had signed in here — and would
-        // overwrite the managed sign-in this store exists to keep. The pool still
-        // routes the row; only the mirror is skipped.
+        // A borrowed snapshot is NEVER copied into this plugin's own single-credential store. It
+        // is not this plugin's sign-in to keep, and mirroring it would make the pre-pool
+        // projection hand a Codex CLI snapshot back as though the user had signed in here — and
+        // would overwrite the managed sign-in this store exists to keep. The pool still routes the
+        // row; only the mirror is skipped.
         if (isAdoptedCodexPoolCredential(credentials)) return
         await store.save(credentials)
       },
@@ -402,27 +368,19 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     this.refresherRef.current = refresher
   }
 
-  /**
-   * Wire in a cached-quota verdict.
-   *
-   * The return value is the time the account's Codex window reopens; a lookup
-   * returning undefined (or a past time) leaves the account routable. This is
-   * how an exhausted window is skipped before a request is even attempted,
-   * instead of discovering it from a 429.
-   */
+  /** Wire in a cached-quota verdict. The return value is the time the account's Codex window
+   * reopens; a lookup returning undefined (or a past time) leaves the account routable. This is
+   * how an exhausted window is skipped before a request is even attempted, instead of
+   * discovering it from a 429. */
   setQuotaBlockedUntil(lookup: (account: CodexPoolAccount, now: number) => number | undefined): void {
     this.quotaBlockedUntil = lookup
   }
 
-  /**
-   * Wire in the account's own newest quota snapshot, for display only.
-   *
-   * The same map that already spares an exhausted account a wasted request also
-   * answers "what did this account's window look like last time we read it".
-   * The lookup must be a memory read: it runs while the settings card builds
-   * its account list, and that page must never fan out an upstream request per
-   * pooled account.
-   */
+  /** Wire in the account's own newest quota snapshot, for display only. The same map that already
+   * spares an exhausted account a wasted request also answers "what did this account's window
+   * look like last time we read it". The lookup must be a memory read: it runs while the
+   * settings card builds its account list, and that page must never fan out an upstream request
+   * per pooled account. */
   setQuotaSnapshot(lookup: (account: CodexPoolAccount) => PoolAccountQuotaDto | undefined): void {
     this.quotaSnapshotRef.current = lookup
   }
@@ -437,7 +395,6 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     return blockedUntil === undefined || blockedUntil <= now
   }
 
-  /** Add or update a file's accounts in one storage transaction. */
   async importAccounts(credentials: readonly StoredOAuthCredentials[]): Promise<void> {
     await this.updatePool((data) => {
       for (const credential of credentials) this.addAccountToPool(data, credential)
@@ -445,10 +402,9 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
   }
 
   /**
-   * Force one account's token refresh and persist the rotated pair.
-   *
-   * Used after a 401: the core refreshes proactively when a token is close to
-   * expiry, but a server-side revocation is only discovered by the request.
+   * Force one account's token refresh and persist the rotated pair. Used after a 401: the core
+   * refreshes proactively when a token is close to expiry, but a server-side revocation is only
+   * discovered by the request.
    */
   async refreshAccountNow(accountId: string): Promise<StoredOAuthCredentials> {
     const data = await this.read()
@@ -462,15 +418,11 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     return this.renewCredential(accountId, fetch, account.credentials)
   }
 
-  /**
-   * Remove one account inside a transaction, refusing a borrowed snapshot.
-   *
-   * The check lives HERE rather than in the public delete method so it cannot be
-   * separated from the removal by a concurrent change, and so every caller of the
-   * core's own deletion inherits it. The remedy is a separate action
-   * ({@link removeImportedAccount}): a card must not destroy an account this plugin
-   * did not create with the same button that deletes its own.
-   */
+  /** Remove one account inside a transaction, refusing a borrowed snapshot. The check lives HERE
+   * rather than in the public delete method so it cannot be separated from the removal by a
+   * concurrent change, and so every caller of the core's own deletion inherits it. The remedy is
+   * a separate action ({@link removeImportedAccount}): a card must not destroy an account this
+   * plugin did not create with the same button that deletes its own. */
   protected override deleteAccountFromPool(data: PoolData<CodexPoolAccount>, accountId: string): void {
     if (data.accounts.find((account) => account.id === accountId)?.adopted === true) {
       throw new Error('The sign-in imported from the Codex CLI is not an account this plugin owns; remove the import instead.')
@@ -478,14 +430,10 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     super.deleteAccountFromPool(data, accountId)
   }
 
-  /**
-   * Drop an imported snapshot from the pool — the card's 'remove import' action.
-   *
-   * Separate from {@link deleteAccount} because that refuses one, and because the
-   * user is asking to stop borrowing a sign-in, not to sign out of an account. The
-   * Codex CLI's own file is touched by neither path: not deleted, not rewritten,
-   * not moved. This only forgets the copy.
-   */
+  /** Drop an imported snapshot from the pool — the card's 'remove import' action. Separate from
+   * {@link deleteAccount} because that refuses one, and because the user is asking to stop
+   * borrowing a sign-in, not to sign out of an account. The Codex CLI's own file is touched by
+   * neither path: not deleted, not rewritten, not moved. This only forgets the copy. */
   async removeImportedAccount(accountId: string): Promise<void> {
     return this.updatePool((data) => {
       const target = data.accounts.find((account) => account.id === accountId)
@@ -506,7 +454,6 @@ export class CodexAccountPool extends AccountPoolCore<StoredOAuthCredentials, Co
     return this.store
   }
 
-  /** Rotation strategy currently configured. */
   async strategy(): Promise<AccountRotationStrategy> {
     return (await this.read()).rotationStrategy
   }

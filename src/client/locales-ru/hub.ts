@@ -1,10 +1,4 @@
-/**
- * Russian dictionary for the ChatGPT subscription hub (the overview screen).
- *
- * Key set and order mirror the `zh` source; meaning follows `en`. The shared
- * account-pool labels come from `./account-pool.ts`, with the same overrides the
- * source applies on top of them.
- */
+/** Russian dictionary for the subscription hub overview. */
 import { accountPoolRu } from './account-pool.ts'
 import type { LocaleKey } from '../providers/codex-chatgpt/locales.ts'
 
@@ -57,10 +51,7 @@ export const dictionary: Record<LocaleKey, string> = {
   proxyDetectedEffective: ' (уже действует)',
   proxyNoneDetected: 'Системный прокси не обнаружен, соединение напрямую',
   proxyDirectHint: 'Все запросы этого плагина идут напрямую, без прокси-сервера.',
-  // Где лежит пул аккаунтов: сам выбор и всё, что его объясняет. Карточка называет
-  // хранилище, которое реально выбрано на этом хосте (`keyring` — это три разных
-  // хранилища в зависимости от платформы), потому что «не удалось сохранить
-  // аккаунт» — ровно тот сбой, который этот переключатель и лечит.
+  // Name the storage this host actually uses (`keyring` covers three platform stores), because "could not save the account" is the failure this switch fixes.
   poolStorageTitle: 'Где хранить аккаунты',
   poolStorageKeyring: 'Связка ключей рабочего стола',
   poolStorageCredentials: 'Хранилище DSH',
@@ -169,7 +160,6 @@ export const dictionary: Record<LocaleKey, string> = {
   imagePreviewOpenOriginal: 'Открыть оригинал',
   retry: 'Повторить',
   unknown: 'Неизвестно',
-  // The hub overview: the settings page's opening screen.
   hubBack: 'Подписки',
   hubOverviewHint: 'Перетаскивайте маркеры, чтобы менять порядок линий. Справа выбирается режим прокси, а переключатель решает, показывать ли провайдера в списке моделей.',
   hubAccountCount: 'Аккаунтов: {count}',
@@ -222,7 +212,6 @@ export const dictionary: Record<LocaleKey, string> = {
   hubBatchEnable: 'Включить',
   hubBatchDisable: 'Выключить',
   hubBatchHide: 'Скрыть из списка',
-  // The overview's update control.
   hubUpdateCheck: 'Проверить обновления',
   hubUpdateChecking: 'Проверяем…',
   hubUpdateApply: 'Обновить до v{version}',
@@ -242,15 +231,13 @@ export const dictionary: Record<LocaleKey, string> = {
   hubUpdateManualOnly: 'Доступна версия {version}; этот способ установки не обновляется сам',
   hubUpdateCheckFailed: 'Проверка не удалась: реестр npm недоступен, проверьте сеть или прокси',
   hubUpdateCommandLabel: 'Команда для ручного обновления',
-  // The import button in the account pool's login row.
   localCodexLoginImport: 'Импорт локального входа',
   localCodexLoginImporting: 'Импорт…',
   credentialFileImport: 'Импорт CPA / sub2api',
   credentialFileImporting: 'Импорт…',
   credentialFileImportDetail: 'Импорт аккаунтов ChatGPT из CPA ZIP или sub2api JSON',
   credentialFileImportResult: 'Импортировано аккаунтов {format}: {count}; пропущено: {skipped}.',
-  // Вход по коду устройства: тот же вход, но без обратного вызова на localhost,
-  // поэтому он работает на сервере и на headless-хосте.
+  // Device-code sign-in uses no localhost callback, so it works on servers and headless hosts.
   deviceCodeLogin: 'Вход по коду устройства',
   deviceCodeLoginStarting: 'Получаем код…',
   deviceCodeLoginDetail: 'Добавить аккаунт по коду устройства',
@@ -259,12 +246,11 @@ export const dictionary: Record<LocaleKey, string> = {
   deviceCodeOpen: 'Открыть страницу подтверждения',
   deviceCodeCopy: 'Копировать в буфер обмена',
   deviceCodeWaiting: 'Ждём подтверждения… осталось {time}',
-  // The pool's undo for the imported local sign-in: the host clears every row at once.
+  // Undo for the imported local sign-in: the host clears every row at once.
   stopImporting: 'Остановить импорт всех локальных входов',
   stopImportingLabel: 'Остановить импорт всех локальных входов (сейчас {count})',
   stopImportingBusy: 'Останавливаем импорт…',
   stopImportingHint: 'Остановка лишь заставляет плагин забыть копию входа локального CLI; собственный файл входа Codex CLI не удаляется и не меняется. Пул аккаунтов не позволяет удалять заимствованные учётные данные по одному, поэтому здесь импорт останавливается сразу для всех.',
-  // Названия карточек в обзоре: по одному на каждого провайдера.
   'cardName.chatgpt': 'ChatGPT',
   'cardName.command-code': 'Command Code',
   'cardName.kimi-code': 'Kimi Code',

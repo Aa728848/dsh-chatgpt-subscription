@@ -11,13 +11,11 @@ import { createWorkBuddyStore } from '../../support/workbuddy-fixtures.ts'
 import type { WorkBuddyModelEntry } from '../../../src/host/providers/workbuddy/model-catalog.ts'
 
 /**
- * The image budget of this line, measured on the bytes that go on the wire.
- *
- * The route reuses the shared kernel: the request is budgeted against the
- * RESOLVED images, so a screenshot the harness scaled down is measured at the
- * size it is actually sent at. Budgeting before the resolution existed measured
- * the STORED picture instead, and the route's 1.5 MB ceiling then dropped a
- * 2 MB screenshot that reaches the wire as a few kilobytes.
+ * The image budget of this line, measured on the bytes that go on the wire. The route reuses the
+ * shared kernel: the request is budgeted against the RESOLVED images, so a screenshot the harness
+ * scaled down is measured at the size it is actually sent at. Budgeting before the resolution existed
+ * measured the STORED picture instead, and the route's 1.5 MB ceiling then dropped a 2 MB screenshot
+ * that reaches the wire as a few kilobytes.
  */
 
 const CATALOG: WorkBuddyModelEntry[] = [
@@ -103,13 +101,18 @@ async function send(
     provider: 'workbuddy-subscription',
     model: 'glm-5.3',
     messages,
-  } as unknown as GenerateOptions)) { /* consume */ }
+  } as unknown as GenerateOptions)) { }
 
   expect(bodies).toHaveLength(1)
   return bodies[0]
 }
 
-/** The chat body is gzipped on the wire; the plain JSON form is read as it is. */
+/**
+ * The image budget of this line, measured on the bytes that go on the wire. The route reuses the shared kernel: the
+ * request is budgeted against the RESOLVED images, so a screenshot the harness scaled down is measured at the size it is
+ * actually sent at. Budgeting before the resolution existed measured the STORED picture instead, and the route's 1.5 MB
+ * ceiling then dropped a 2 MB screenshot that reaches the wire as a few kilobytes.
+ */
 function decodeBody(init: { body?: BodyInit | null } | undefined): any {
   const body = init?.body
   if (typeof body === 'string') return JSON.parse(body)
@@ -195,7 +198,7 @@ describe('WorkBuddy request image budget', () => {
   })
 
   it('keeps an unreadable image visible instead of spending the budget on it', async () => {
-    // An image the attachment service cannot read carries no bytes on the wire:
+    // An image the attachment service cannot read carries no bytes on the wire.
     // it is serialized as a short text marker. Counting its stored size would
     // spend the budget on a picture that is not there and replace it with a
     // second placeholder, so the model is told the picture is missing twice.
@@ -217,7 +220,7 @@ describe('WorkBuddy request image budget', () => {
 
   it('measures an image that rides inside a tool result', async () => {
     // A screenshot tool hands its picture back inside the tool result, and the
-    // route sends those pixels. A budget that stopped at the top level would
+    // route sends those pixels. A budget that covered only the top level would
     // not see them, so the request would grow past the ceiling while the route
     // believed it was inside it.
     const oldest = new Uint8Array(1024 * 1024).fill(1)

@@ -1,9 +1,3 @@
-/**
- * Qoder 模型目录的测试：上游目录解析、随包兜底表、未声明行、档位收敛。
- *
- * 字段语义逐字对照 pi-provider \`catalog.ts\`：\`max_input_tokens\` 是陈旧的 180K 地板
- * （不可信），窗口只信 \`context_config\` 的最大 \`token_count\`。
- */
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   clearCachedQoderModelCatalog,
@@ -32,12 +26,6 @@ import {
 } from '../../../src/host/providers/qoder/model-catalog.ts'
 import { convergeQoderEffort, QODER_MAX_OUTPUT_TOKENS } from '../../../src/host/providers/qoder/types.ts'
 
-/**
- * 一份只答「模型目录」的假 fetch。
- *
- * 别的 URL（COSY 版本跟随走的是 GitHub releases）一律回 404——那条路径是
- * 尽力而为的，404 会被安静地吞掉，正好让这里只数真正关心的那一次请求。
- */
 function mockCatalogFetch(modelIds: string[]): typeof fetch {
   return (async (input: RequestInfo | URL) => {
     const url = String(input)
@@ -159,7 +147,6 @@ describe('parseQoderModelListing', () => {
   })
 
   it('thinking_config 的两种形态：effort 梯子与 toggle 开关', () => {
-    // effort 形态：enabled.efforts 的键集是完整梯子。
     const efforts = readQoderThinkingConfig({
       thinking_config: { disabled: {}, enabled: { efforts: { low: {}, high: {}, xhigh: {} } } },
     })
@@ -167,7 +154,6 @@ describe('parseQoderModelListing', () => {
     // toggle 形态：只有开关，没有档位。
     const toggle = readQoderThinkingConfig({ thinking_config: { enabled: {} } })
     expect(toggle).toEqual({ efforts: [], thinkingDisableable: false, isReasoning: true })
-    // 没有 thinking_config：看 is_reasoning。
     expect(readQoderThinkingConfig({ is_reasoning: true })).toMatchObject({ efforts: [], isReasoning: true })
     expect(readQoderThinkingConfig({})).toMatchObject({ efforts: [], isReasoning: false })
   })
@@ -186,7 +172,6 @@ describe('随包兜底表与未声明行', () => {
     const lite = QODER_MODEL_CATALOG_GLOBAL.find((entry) => entry.id === 'Lite')!
     expect(lite.upstreamKey).toBe('lite')
     expect(lite.regions).toEqual(['global'])
-    // CN 的 Auto 保守 200K（pi-provider 注释：未在 1M 实测过）。
     expect(QODER_MODEL_CATALOG_CN.find((entry) => entry.id === 'Auto')!.defaultContextWindow).toBe(200_000)
     expect(bundledQoderCatalog('cn')).toBe(QODER_MODEL_CATALOG_CN)
   })
@@ -230,7 +215,6 @@ describe('随包兜底表与未声明行', () => {
     })
     expect(entry.hint).toContain('未声明模型')
     // resolve 找不到时回落未声明行；按上游 key 也能找到（请求面拿的是 key）。
-    // CN 兜底表的 id 逐字照录 pi-provider staticCnModels（带连字符，与全球区不同）。
     const resolved = resolveQoderModel('qmodel', QODER_MODEL_CATALOG_CN, 'cn')
     expect(resolved.id).toBe('Qwen3.7-Plus')
     expect(resolveQoderModel('nope', QODER_MODEL_CATALOG_CN, 'cn').hint).toContain('未声明模型')
@@ -251,7 +235,6 @@ describe('随包兜底表与未声明行', () => {
 
   it('catalogModelOptions：空勾选是「全关」而不是「不过滤」（三态的 []）', () => {
     const options = catalogModelOptions(QODER_MODEL_CATALOG_GLOBAL, { enabledModelIds: [] })
-    // 目录非空，却一行都不勾：这正是旧语义里点不出来的那个状态。
     expect(options.length).toBeGreaterThan(0)
     expect(options.every((model) => model.enabled)).toBe(false)
   })
@@ -260,7 +243,6 @@ describe('随包兜底表与未声明行', () => {
 describe('convergeQoderEnabledModelIds（白名单收敛到当前目录）', () => {
   it('null 原样返回 null：不过滤不是一张空表', () => {
     expect(convergeQoderEnabledModelIds(null, ['a', 'b'])).toBeNull()
-    // 目录为空时也一样：null 依旧是 null，不会被折成「全关」。
     expect(convergeQoderEnabledModelIds(null, [])).toBeNull()
   })
 
@@ -281,14 +263,6 @@ describe('convergeQoderEnabledModelIds（白名单收敛到当前目录）', () 
   })
 })
 
-/**
- * 目录缓存「该不该拉一次」的判定。
- *
- * 这条判定是 host 在 GET /status 应答背后是否启动刷新的**唯一**口径，所以三态
- * 必须逐条钉住：空缓存要拉、未过期不拉、过期要拉。判错的方向只有两种，两种都
- * 很难在界面上看出来——把「该拉」判成「不拉」，选择器就永远停在随包兜底表上；
- * 把「不该拉」判成「该拉」，每一次 60 秒轮询都是一次上游请求。
- */
 /** 一份够用的上游凭据切片：这条判定只看区域，其余字段按契约补齐即可。 */
 function catalogCredential(region: 'global' | 'cn' = 'global'): QoderUpstreamCredential {
   return { accessToken: 'jt-1', region, uid: null, email: null, accountName: null }
@@ -300,7 +274,6 @@ function catalogCredential(region: 'global' | 'cn' = 'global'): QoderUpstreamCre
  * 这个顺序是要紧的：缓存里的 `fetchedAt` 是拉取落地的那一刻，只有在它之后取的
  * now 才一定满足 `now >= fetchedAt`。反过来先取 now 再去拉，fetchedAt 会比 now
  * 晚几毫秒，「now + TTL」就落在 TTL 之内，一条本该证明「过期了」的断言会安静地
- * 变成「还没过期」——这一条正是这么红过两次的。
  */
 async function warmCatalog(region: 'global' | 'cn' = 'global'): Promise<number> {
   await loadQoderModelCatalog(catalogCredential(region), { fetchFn: mockCatalogFetch(['Lite']) })
@@ -320,11 +293,9 @@ describe('qoderCatalogNeedsRefresh（答复背后要不要拉目录）', () => {
     // 目录取不到时 loadQoderModelCatalog 走空目录、不写缓存，所以假 fetch 必须
     // 供一份真能被解析的载荷，缓存才会真的被建立起来。
     await warmCatalog()
-    // 基准取缓存**自己**记下的 fetchedAt：拿 await 返回后的 Date.now() 去推边界，
-    // 两次读时钟之间的毫秒差会让下面这条「差一毫秒仍新鲜」偶发翻车。
+    // 基准取缓存**自己**记下的 fetchedAt：拿 await 返回后的 Date.now() 去推边界。
     const fetchedAt = qoderCatalogFetchedAt('global')!
     expect(qoderCatalogNeedsRefresh('global', fetchedAt)).toBe(false)
-    // 差一毫秒到期：仍然算新鲜（判定是 >= TTL 才算过期）。
     expect(qoderCatalogNeedsRefresh('global', fetchedAt + CATALOG_CACHE_TTL_MS - 1)).toBe(false)
   })
 
@@ -340,14 +311,6 @@ describe('qoderCatalogNeedsRefresh（答复背后要不要拉目录）', () => {
   })
 })
 
-
-/**
- * 兜底表阶段不做白名单过滤的那条规则的**词汇表证据**与判定本身。
- *
- * 这一组钉的是缺陷 1 的前提：用户的白名单来自实时目录（上游 `display_name` 去空白），
- * 随包兜底表来自 pi-provider 的静态表，同一批模型在两边**叫法不同**。只要这条前提
- * 还在，「用白名单筛兜底表」就必然收敛成空集。
- */
 describe('qoderCatalogIsLive（这一份目录是实时的还是兜底表）', () => {
   beforeEach(() => {
     clearCachedQoderModelCatalog()
@@ -365,7 +328,6 @@ describe('qoderCatalogIsLive（这一份目录是实时的还是兜底表）', (
   })
 
   it('与 qoderCatalogNeedsRefresh 同一条口径：说「不是实时」就等于说「该拉一次」', async () => {
-    // 冷启动：两者是同一个判断的两面，不可能出现「不需要拉但又没有实时目录」。
     expect(qoderCatalogIsLive('global')).toBe(false)
     expect(qoderCatalogNeedsRefresh('global')).toBe(true)
     const after = await warmCatalog()
@@ -374,22 +336,12 @@ describe('qoderCatalogIsLive（这一份目录是实时的还是兜底表）', (
   })
 })
 
-/**
- * 两套 id 词汇表的证据（就写在测试里，别只写在注释里）。
- *
- * 实时目录的公开 id 是上游 `display_name` 去空白，兜底表照录 pi-provider 的静态表：
- * `DeepSeek-Flash` / `Qwen3.8-Flash` 这种名字只存在于实时目录那一套，兜底表里
- * 对应的一行叫 `DeepSeek-V4-Flash` / `Qwen3.8-Max`。所以白名单里出现前者时，
- * 拿它去筛后者一定是空集。
- */
 describe('两套 id 词汇表（白名单来自实时目录，兜底表是另一套名字）', () => {
   it('实时目录词汇里的 id 在兜底表里根本不存在', () => {
     const liveIds = ['DeepSeek-Flash', 'Qwen3.8-Flash']
     const bundledIds = bundledQoderCatalog('global').map((entry) => entry.id)
     for (const id of liveIds) expect(bundledIds).not.toContain(id)
-    // 而旧实现正是拿这份白名单去 converge 这份兜底表——必然收敛成空表。
     expect(convergeQoderEnabledModelIds(liveIds, bundledIds)).toEqual([])
-    // 兜底表里与之对应的行叫另一个名字（同一个模型，两种词汇）。
     expect(bundledIds).toContain('DeepSeek-V4-Flash')
   })
 })
@@ -409,7 +361,6 @@ describe('convergeQoderEffort（档位收敛到模型真实梯子）', () => {
 
 describe('落盘快照必须带回档位梯子', () => {
   it('写入侧写出的 thinking_config 能被读取侧解析回同一套能力', () => {
-    // 上游 effort 形态：五档 + 可关闭；另一个 toggle 形态：能推理但没有档位。
     const [ladder, toggle] = parseQoderModelListing({
       chat: [
         {
@@ -435,7 +386,6 @@ describe('落盘快照必须带回档位梯子', () => {
       ],
     }, 'global')
 
-    // 生产写入侧 → 生产读取侧。
     const restored = parsePersistedQoderModelEntries(
       [ladder!, toggle!].map(persistedQoderModelRecord),
       'global',

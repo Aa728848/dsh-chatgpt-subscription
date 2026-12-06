@@ -2,28 +2,8 @@ const QODER_V41_FLASH_REPLAY_NAMES: ReadonlySet<string> = new Set(['DeepSeek-Fla
 
 /**
  * Qoder（订阅）线路对话端的 wire mapping。
- *
  * 这条线路的协议面**不是** OpenAI：它把一份 OpenAI 形状的对话包进 Qoder 自己的
  * \`RemoteChatAsk\` 信封，过一道自定义 body codec，再用 COSY 头签名（cosy.ts）。
- * 本文件只管「对话形状 ⇄ 信封里的 \`messages\`/\`parameters\`」与「信封 SSE ⇄ DSH chunks」；
- * 签名与编码在 cosy.ts，传输在 adapter.ts——三层各管一层，是因为每层都有独立的
- * fixture/测试锁定它（cosy 层有 frozen fixtures，本层有 mapper 测试）。
- *
- * 逐字来源（docs/qoder-line-plan.md §3.5/§3.6）：
- *
- * - 请求信封字段集：qodercli2api \`infer-user-no-org.json\` 的 \`body_raw\`（frozen fixture）；
- * - \`parameters\` 里的思考控制：pi-provider \`stream.ts\`（\`enable_thinking\` 布尔 +
- *   \`reasoning_effort\` 档位，仅当目录的 \`thinking_config.enabled.efforts\` 存在才发档位）；
- * - 响应信封：\`data:{headers, body, statusCodeValue}\`，\`body\` 再解析出 OpenAI chunk；
- *   \`[DONE]\` 两种形态（裸帧与信封 \`body:"[DONE]"\`）都结束读取；\`event:finish\` 是
- *   权威终止事件（qodercli2api §7）；
- * - usage 口径：\`prompt_tokens\` **含** \`cached_tokens\`，DSH 互斥计数所以减回去
- *   （pi-provider \`stream.ts\` 同一减法）。
- *
- * 与 step-code mapper 同源的辅助（消息投影、图片预算、tool_call 聚合）按同一套写，
- * 因为上游信封里装的确实是 OpenAI 形状的消息数组。
- *
- * @module dsh-chatgpt-subscription/qoder-mapper
  */
 
 import { randomUUID, createHash } from 'node:crypto'
@@ -65,10 +45,6 @@ const qoderReasoningDialect = new ReasoningKeyDialect()
 export { resolveRequestImages }
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages }
 
-// ---------------------------------------------------------------------------
-// 小工具
-// ---------------------------------------------------------------------------
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -85,12 +61,10 @@ function safeJsonParse(text: string): unknown {
   }
 }
 
-/** 丢掉 NUL（多个网关都拒 prompt 里的 NUL）。 */
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
 }
 
-/** 一个有限非负数字，或 undefined 让解析链跳过它。 */
 function optionalNumber(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : undefined
   if (typeof value === 'string') {
@@ -128,10 +102,6 @@ function numberAtPath(source: Record<string, unknown>, path: string): number | u
   return optionalNumber(cursor)
 }
 
-// ---------------------------------------------------------------------------
-// 请求侧常量
-// ---------------------------------------------------------------------------
-
 /**
  * 一次请求允许携带的 Base64 图片总量。
  *
@@ -143,26 +113,12 @@ export const QODER_MAX_REQUEST_IMAGE_BYTES = 12 * 1024 * 1024
 /** 共享图片预算，供想要插件保守上限的调用方使用。 */
 export const QODER_SHARED_IMAGE_BUDGET = SHARED_IMAGE_BUDGET
 
-/**
- * \`request_id\` 重复时上游报的业务错误码（逐字 qodercli2api §5：
- * 服务端对重复值返回 code 103）。它**不是**可安全自动重试的状态——
- * 重试必须用新的 request_id，而不是重发同一份。
- */
 export const QODER_ERROR_DUPLICATE_REQUEST_ID = '103'
 
-/** token 失效的业务错误码（CN 报「Login expired」，pi-provider oauth.ts 注释）。 */
 export const QODER_ERROR_LOGIN_EXPIRED = '105'
 
 /**
  * 响应侧「缓存读入量」的解析优先级，从先到后。
- *
- * 1. \`prompt_tokens_details.cached_tokens\` —— OpenAI 规范的字段（pi-provider 的主读法）；
- * 2. **顶层 \`cached_tokens\`** —— Qoder 网关可能直接平铺（step-code 线路的教训：
- *    官方文档只展示顶层字段时，它必须在自己那条分支上被认）；
- * 3. \`prompt_cache_hit_tokens\` —— DeepSeek 一族网关的命名（Qoder 的部分模型上游是它）；
- * 4. 0。
- *
- * 都不命中时取 0：0 表示「上游没报」，而不是「一定没命中」。
  */
 export const QODER_CACHE_READ_FIELD_ORDER = [
   'prompt_tokens_details.cached_tokens',
@@ -170,13 +126,9 @@ export const QODER_CACHE_READ_FIELD_ORDER = [
   'prompt_cache_hit_tokens',
 ] as const
 
-// ---------------------------------------------------------------------------
-// 请求图片
-// ---------------------------------------------------------------------------
-
 /**
  * 一次请求超过 {@link QODER_MAX_REQUEST_IMAGE_BYTES} 时，把最旧的内联图片换成
- * 可见占位文本。持久历史不动，只有即将发出的这份请求变（与兄弟线路同一机制）。
+ * 可见占位文本。已存消息不动，只有即将发出的这份请求变（与兄弟线路同一机制）。
  */
 export function offloadOldestQoderRequestImages(
   options: GenerateOptions,
@@ -185,11 +137,6 @@ export function offloadOldestQoderRequestImages(
   return offloadOldestImagesWithinBudget(options, QODER_MAX_REQUEST_IMAGE_BYTES, images)
 }
 
-// ---------------------------------------------------------------------------
-// 消息投影（DSH 词汇 → 信封里的 OpenAI 形状）
-// ---------------------------------------------------------------------------
-
-/** 信封里的消息形状（OpenAI Chat Completions 词汇）。 */
 type QoderWireMessage = Record<string, unknown>
 
 function textOf(content: unknown): string {
@@ -211,14 +158,12 @@ function toolResultText(blocks: unknown): string {
       if (!isRecord(block)) return ''
       if (block.type === 'text' && typeof block.text === 'string') return sanitizeText(block.text)
       if (block.type === 'tool-result') return toolResultText(block.content)
-      // 工具结果里的图片只命名不内联：role:"tool" 的消息只能带文本。
       if (block.type === 'image') return '[image: ' + (attachmentLabel(block) ?? 'attached image') + ']'
       return ''
     })
     .join('')
 }
 
-/** 图片发不出去时的占位文本。 */
 function visionRefusalText(block: Record<string, unknown>, supportsImages: boolean): string {
   if (!supportsImages) {
     const label = attachmentLabel(block)
@@ -228,7 +173,6 @@ function visionRefusalText(block: Record<string, unknown>, supportsImages: boole
   return unavailableImageText(block)
 }
 
-/** 一条工具结果里的 \`image_url\` 块；它们搭后面那条 user 消息的车。 */
 function toolResultImageBlocks(
   blocks: unknown,
   images: ResolvedRequestImages,
@@ -266,11 +210,6 @@ function toolCallArguments(raw: unknown): string {
   }
 }
 
-/**
- * 收窄一个 tool_call id 到 Qoder 接受的形状（\`^[a-zA-Z0-9_-]{1,64}$\`，
- * 逐字 pi-provider transform.ts 的注释）。线上重写，映射不回内部——
- * DSH 自己的 id 本来就在这个形状里，这只是对上游边界的防守。
- */
 export function qoderWireToolCallId(id: string): string {
   const sanitized = id.replace(/[^a-zA-Z0-9_-]/g, '-')
   const trimmed = sanitized.replace(/^-+|-+$/g, '')
@@ -305,7 +244,7 @@ function nonSystemMessages(options: GenerateOptions): Message[] {
   return out
 }
 
-/** 收集前导连续 system/developer 贡献到领头的 system 文本；中置增量留在历史原位保缓存。 */
+/** 收集前导连续 system/developer 贡献到领头的 system 文本；中置增量留在原位置保缓存。 */
 function leadingSystemText(options: GenerateOptions): string | undefined {
   const parts: string[] = []
   if (typeof options.system === 'string' && options.system.trim() !== '') parts.push(options.system)
@@ -345,11 +284,8 @@ function qoderUserContent(
   return parts
 }
 
-/** 推理回放的诊断计数（按**消息**计，不按块计）。 */
 export interface QoderReplayDiagnostics {
-  /** 历史消息的推理来自别的 provider/模型，或根本没有来源标记：整条不回放。 */
   skippedForeignReasoning: number
-  /** 来源标记在、但这一块在标记里没有位置（旧版本拼出来的消息）：不回放。 */
   skippedUnmarkedReasoning: number
   /** 块在标记里，但没有可见文本（密文或空串形态）：跳过，不要回放一个空串。 */
   skippedEmptyReasoning: number
@@ -371,15 +307,6 @@ function qoderReplayModelMatches(responseModel: unknown, model: string): boolean
 
 /**
  * 把助手消息拆成上游要的三段，并决定**这条消息的推理能不能回放**。
- *
- * 回放的前提是 `message.source.replayState` 记着同一 provider、同一模型：Qoder 这条线路
- * 可以在 Auto / Ultimate / Qwen / DeepSeek / GLM / Kimi 之间随时切换，换过模型之后上一轮
- * 的思考就不属于当前模型。把它当作当前模型的思考回传，既是错误上下文，也白花 token，
- * 个别上游还会因此直接报错。没有来源标记的消息（旧版本插件写的、别的客户端写的）同样
- * 不回放 —— 我们不知道它来自谁，就不假装知道。
- *
- * 例外只有一种：推理风格示范。它不是模型自己的思考，信封里记的是本次请求的可见 id
- * （与上行 key 对不上），所以按「示范 + 可见 id 与本次请求一致」放行。
  */
 function qoderAssistantContent(
   message: Message,
@@ -418,7 +345,6 @@ function qoderAssistantContent(
         continue
       }
       // 推理回放在带外字段：Qoder 用 reasoning_content 返回它，放进可见 content
-      // 会污染后续轮次（pi-provider transform.ts 同一决定）。
       reasoningParts.push(sanitizeText(block.text))
     } else if (block.type === 'tool-call' && typeof block.name === 'string') {
       const id = typeof block.id === 'string' && block.id !== '' ? block.id : 'call_' + toolCalls.length
@@ -433,25 +359,15 @@ function qoderAssistantContent(
   return { content: textParts.join(''), toolCalls, reasoning: reasoningParts.join('') }
 }
 
-// ---------------------------------------------------------------------------
-// 请求 envelope
-// ---------------------------------------------------------------------------
-
-/** 线上请求需要的、而对话本身不携带的旋钮。 */
 export interface QoderWireRequestOptions {
-  /** 所选模型是否声明图片输入（\`is_vl\`）。 */
   supportsImages?: boolean
-  /** 调用方没给输出上限时用的上限；通常取目录行的 \`defaultMaxTokens\`。 */
   defaultMaxTokens?: number
   /** 该模型是否推理模型（不是推理模型就一个思考字段都不发）。 */
   reasoning?: boolean
-  /** 该模型声明的真实档位梯子；空 = 没有 effort 字段（toggle 形态或不推理）。 */
   reasoningEfforts?: readonly string[]
-  /** 思考能否关闭（目录 \`thinking_config.disabled\`）。 */
   thinkingDisableable?: boolean
 }
 
-/** 出厂默认：不认图、不发思考字段、没有梯子。 */
 export const DEFAULT_QODER_WIRE_REQUEST_OPTIONS: QoderWireRequestOptions = {
   supportsImages: false,
   reasoning: false,
@@ -482,15 +398,7 @@ export function qoderRequestOptionsFor(
 
 /**
  * 发到线上的思考控制（\`parameters\` 里的两个字段），或两个都不发。
- *
- * 逐字 pi-provider \`stream.ts\` 的语义（来源 \`@qoder-ai/qodercli\`）：
- *
- * - 模型不是推理模型 → 一个字段都不发；
- * - 推理模型但调用方没选档位 → \`enable_thinking: false\`（不默认让它想——
- *   想了更慢更费额度，用户没要求）；
- * - 调用方选了档位：收敛到模型真实梯子（types.ts 的 convergeQoderEffort）；
- *   梯子是 effort 形态才发 \`reasoning_effort\`，toggle 形态只发开关；
- *   收敛到 \`none\`（或模型说思考可关而调用方要关）→ \`enable_thinking: false\`。
+ * - 模型不是推理模型 → 一个字段都不发。
  */
 export function resolveQoderThinking(
   requested: unknown,
@@ -512,15 +420,6 @@ export function resolveQoderThinking(
 
 /**
  * 中和 Qoder 上游的品牌身份句检测。
- *
- * 受控 A/B（shuishuipingan/qoder2api-hub docs/risk-control-and-queueing.md §7）确认：
- * `You are <Brand>,` 与 `powered by <Brand>.` 会被上游判成第三方客户端，返回
- * `10605 / queueType:p1 / queueCount:0 / serviceAvailable:false`；这是硬拒绝伪装成
- * 排队，等待不会放行。DSH 的系统提示首句正好是
- * `You are an AI agent powered by DeepSeek Harness.`。
- *
- * 只做字符级最小中和：在紧跟品牌名的逗号/句号前插一个空格，品牌、语序与语义全部保留；
- * 自家品牌 Qoder 豁免，避免扰动普通请求的前缀缓存。函数是幂等的。
  */
 export function neutralizeQoderIdentityPhrases(text: string): string {
   const brand = '([A-Z][A-Za-z0-9]*(?:[ -][A-Z0-9][A-Za-z0-9]*)*)'
@@ -531,7 +430,6 @@ export function neutralizeQoderIdentityPhrases(text: string): string {
       name === 'Qoder' ? match : 'powered by ' + name + ' .')
 }
 
-/** 对一条 wire 消息里的所有文本字段做身份句中转（内容、reasoning、内容块 text）。 */
 function guardQoderWireMessage(message: QoderWireMessage): QoderWireMessage {
   const next: QoderWireMessage = { ...message }
   if (typeof next.content === 'string') next.content = neutralizeQoderIdentityPhrases(next.content)
@@ -559,11 +457,8 @@ export function qoderSessionId(uid: string, modelKey: string, sessionId: string 
 
 /**
  * 一个用户 turn 的稳定 request_set_id。
- *
  * 官方 SDK 在整个 agent turn 内复用同一个 requestSetId（工具步进不换），
  * 只在用户下一条消息时换新的；队列恢复也按这个 id 分组。这里用
- * sessionId + 最后一条 user 消息 id 生成确定性 UUID：同一轮所有步骤相同，
- * 不同轮/不同会话不同。没有 user 消息时退回会话级稳定值，不随工具结果变化。
  */
 export function qoderRequestSetId(sessionId: string | undefined, messages: readonly Message[]): string {
   let lastUser: Message | undefined
@@ -593,17 +488,11 @@ export function qoderRequestSetId(sessionId: string | undefined, messages: reado
     + '-' + hex.slice(16, 20) + '-' + hex.slice(20, 32)
 }
 
-/** 装配一份 RemoteChatAsk 的调用方材料。 */
 export interface QoderChatRequestContext {
-  /** 上行模型 key（\`X-Model-Key\` / \`model_config.key\`）。 */
   modelKey: string
-  /** 目录行（\`model_config\` 的其余字段从这里还原成上游形状）。 */
   entry: QoderModelEntry | undefined
-  /** 当前生效的 COSY 版本（\`business.version\` 填它，与官方 CLI 一致）。 */
   cosyVersion: string
-  /** 同一用户轮次稳定的 business.begin_at。 */
   businessBeginAt?: number
-  /** DSH 会话 id（缓存亲和的稳定段之外的那一段）。 */
   sessionId?: string
   /**
    * 推理回放的诊断累计（由本函数填入，调用方读回记账）。
@@ -612,27 +501,17 @@ export interface QoderChatRequestContext {
    * 往里塞诊断字段会改变序列化结果。
    */
   replay?: QoderReplayDiagnostics
-  /**
+    /**
    * 当前账号的 uid（上游账号 id，\`Cosy-User\` 头用的同一个值）。
    *
    * 它进 \`session_id\` 的**稳定段**：同一段对话在同一个账号下要落在同一段会话上
    * （缓存亲和），换账号就必须换一段，否则两个账号的对话会串到同一段会话上去。
-   * 缺 uid 时退回旧兜底（稳定段只由模型决定）——那是「我们只知道这么多」，
-   * 不是编一个账号出来。
    */
   uid?: string | null
 }
 
 /**
  * 拼一份 RemoteChatAsk 请求体（**未编码**的 JSON 对象）。
- *
- * 字段集与取值逐字按 frozen fixture 的 \`body_raw\`（docs/qoder-line-plan.md §3.5）；
- * 顶层 \`system\` 与领头的 \`role:system\` 消息**都填**（官方 CLI 两处都填——
- * fixture 锁定；pi-provider 实测顶层字段被服务端忽略，填两份是无害的冗余）。
- *
- * 返回对象之后，调用方（adapter）**必须**用 \`JSON.stringify\` 串行化一次、
- * 拿那一份字节去编码+签名+发送：签名覆盖的是字节，任何中间的一道
- * parse/re-marshal 都会让签名的字节与发送的字节漂移。
  */
 export function buildQoderChatRequest(
   options: GenerateOptions,
@@ -643,7 +522,6 @@ export function buildQoderChatRequest(
   const supportsImages = request.supportsImages === true
   const replay = context.replay ?? createQoderReplayDiagnostics()
   const messages: QoderWireMessage[] = []
-  // 领头的 system 消息（顶层 system 字段服务端忽略，见文件头）。
   const system = leadingSystemText(options)
   if (system !== undefined) messages.push({ role: 'system', content: system })
 
@@ -651,8 +529,6 @@ export function buildQoderChatRequest(
   for (let index = 0; index < conversation.length; index++) {
     const message = conversation[index]!
     if (isToolResultMessage(message)) {
-      // 并行工具调用会连着发好几条 tool 消息，中间夹一个 user 会断开这一串。
-      // 整串扫完，图片收集起来，串后追加一条 user（pi-provider transform.ts 同一形状）。
       const imageBlocks: QoderWireMessage[] = []
       while (index < conversation.length && isToolResultMessage(conversation[index]!)) {
         const current = conversation[index]!
@@ -668,8 +544,6 @@ export function buildQoderChatRequest(
     }
     if (message.role === 'assistant') {
       const { content, toolCalls, reasoning } = qoderAssistantContent(message, context.modelKey, replay, options.model)
-      // 上游会丢掉 content 为 null 的 assistant 消息（pi-provider 注释逐字），
-      // 于是后面的 tool 结果变成孤儿。有调用或推理但没可见文本时注入一个空格占位。
       const entry: QoderWireMessage = {
         role: 'assistant',
         content: content !== '' ? content : (toolCalls.length > 0 || reasoning !== '' ? ' ' : null),
@@ -731,8 +605,6 @@ export function buildQoderChatRequest(
       type: 'agent',
       version: context.cosyVersion,
     },
-    // 官方 fixture 的 chat_context 是 {}（infer-user-no-org.json）；pi-provider 填了
-    // extra.modelConfig。按 fixture 发最小形态（计划 §9 风险 10）。
     chat_context: {},
     // 官方 SDK 把 chat_record_id 设为本次 request_id（唯一），不是请求内容哈希。
     chat_record_id: requestId,
@@ -760,10 +632,6 @@ export function buildQoderChatRequest(
     session_type: 'qodercli',
     source: 1,
     stream: true,
-    // 顶层 `system` 服务端实测忽略，真正生效的是领头 `role:system` 消息。
-    // 两份都发会让大系统提示的请求体接近翻倍，把请求推进上游的托管排队通道
-    // （2026-12 真机：33K 提示 + 工具时 encoded body 约 106KB，稳定 10605/p1；
-    // 只留消息里那份后恢复）。保留字段形状，但不再重复正文。
     system: '',
     task_id: 'common',
     tools,
@@ -771,7 +639,6 @@ export function buildQoderChatRequest(
   }
 }
 
-/** business.name 使用本轮最后一条用户文本的前 30 字符。 */
 export function qoderBusinessName(messages: GenerateOptions['messages']): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i]!.role !== 'user') continue
@@ -786,13 +653,7 @@ export function qoderBusinessName(messages: GenerateOptions['messages']): string
   return ''
 }
 
-// ---------------------------------------------------------------------------
-// Usage
-// ---------------------------------------------------------------------------
-
-/** 一帧 usage 读下来的归一化结果。 */
 export interface QoderParsedUsage {
-  /** 端点的聚合 prompt 计数（缓存拆分前）。 */
   promptTokens: number
   /** 未命中输入，与两个缓存桶互斥。 */
   inputTokens: number
@@ -813,13 +674,6 @@ export function readQoderCacheReadTokens(usage: Record<string, unknown>): number
 
 /**
  * 归一化一帧 \`usage\` 到 DSH 的互斥计数。
- *
- * Qoder 遵循 OpenAI 语义：\`prompt_tokens\` **含** \`cached_tokens\`，所以缓存两桶
- * 从聚合里减回去（pi-provider \`stream.ts\` 的同一减法）。\`cacheable_tokens\` 是容量
- * 指标而不是写入计数（首轮写入时它也是 0），**不**映射到 cacheWrite。
- *
- * \`usage.credits\` / \`billable\`（Qoder 的计费字段）不进 DSH 的 TokenUsage——
- * 它没有对应的格子，而订阅单价未公开，折成金额是编造（计划 §5）。
  */
 export function parseQoderUsage(raw: unknown): QoderParsedUsage | undefined {
   if (!isRecord(raw)) return undefined
@@ -838,10 +692,6 @@ export function parseQoderUsage(raw: unknown): QoderParsedUsage | undefined {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 信封 SSE 解析
-// ---------------------------------------------------------------------------
-
 interface PendingToolCall {
   blockIndex: number
   id: string
@@ -850,7 +700,6 @@ interface PendingToolCall {
   started: boolean
 }
 
-/** 一条 Qoder 流式响应的累计状态。 */
 export interface QoderStreamState {
   blocks: OutboundContentBlock[]
   /**
@@ -862,14 +711,11 @@ export interface QoderStreamState {
    */
   replayModel: string | null
   current: OpenTextBlock | null
-  /** wire tool index -> 累计中的调用。 */
   toolCalls: Map<number, PendingToolCall>
   hasContent: boolean
   hasToolCall: boolean
   finishReason: string | null
-  /** 终止依据到了（\`[DONE]\` 任一形态或 \`event:finish\`）。 */
   done: boolean
-  /** 终止 chunks 已经发出过。 */
   finished: boolean
   inputTokens: number
   outputTokens: number
@@ -998,10 +844,7 @@ function applyToolDelta(entry: Record<string, unknown>, state: QoderStreamState)
 
   let call = state.toolCalls.get(wireIndex)
   const incomingId = asString(entry.id)
-  // 网关在流第二个并行调用时省略 `index`（或重复 `0`）会把两次调用并进同一个块：
   // 后到的 id/name 覆盖先前的，两段参数碎片还会拼成 `{...}{...}` —— 那不是 JSON。
-  // 已经定下的 id 之后又来了不同的非空 id，就是一次新调用：这里先把被顶掉的那次
-  // 结清（与 closeToolCalls 同一套 id 归一化），新调用再另开自己的块。
   if (call !== undefined && incomingId !== undefined && call.id !== 'call_' + wireIndex && incomingId !== call.id) {
     // 没有 name 的调用从未对宿主可见（见下方延迟 block-start）；被顶掉时也不要
     // 补一个空名 block-end，否则会写出一条无法匹配工具结果的 tool/call。
@@ -1031,7 +874,6 @@ function applyToolDelta(entry: Record<string, unknown>, state: QoderStreamState)
     if (name !== undefined && name !== '') call.name = name
   }
 
-  // 参数碎片逐字拼接，调用完整后才解析一次（模型产出的证据不在中途改写）。
   const argsDelta = asString(fn?.arguments) ?? ''
   if (argsDelta !== '') call.arguments += argsDelta
 
@@ -1074,15 +916,6 @@ function applyToolDelta(entry: Record<string, unknown>, state: QoderStreamState)
 
 /**
  * 喂一行 SSE。
- *
- * 信封形状（qodercli2api §7，pi-provider \`stream.ts\` 同一读法）：
- *
- * - \`data:{"headers":{…},"body":"<inner JSON string>","statusCodeValue":200}\`：
- *   \`body\` 再解析一次得到 OpenAI \`chat.completion.chunk\`；
- * - \`statusCodeValue != 200\` 是**错误信封**，转成 LlmError 抛出；
- * - \`[DONE]\` 两种形态都结束：裸 \`data:[DONE]\` 与信封 \`body:"[DONE]"\`；
- * - \`event:finish\` 是权威终止事件（它自己的 data 里是耗时统计，不是内容）；
- * - 心跳与其它 \`event:\` 帧不产生任何 chunk（调用方在字节层喂看门狗）。
  */
 export function processQoderStreamLine(line: string, state: QoderStreamState): StreamChunk[] {
   const trimmed = line.trim()
@@ -1112,7 +945,6 @@ export function processQoderStreamLine(line: string, state: QoderStreamState): S
 
   const rawBody = envelope.body
   const innerStr = asString(rawBody)
-  // 信封包着的 [DONE]（qodercli2api §7 明确它有这一形态）。
   if (innerStr === '[DONE]') {
     state.done = true
     return closeQoderStream(state)
@@ -1148,7 +980,6 @@ export function processQoderStreamLine(line: string, state: QoderStreamState): S
     }
   }
 
-  // usage 先记账：端点把它放在最后一帧，而那帧可能同时带 finish_reason。
   const usage = parseQoderUsage(inner.usage)
   if (usage !== undefined) {
     state.sawUsage = true
@@ -1249,11 +1080,6 @@ export function assertQoderStreamComplete(state: QoderStreamState): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 失败分类
-// ---------------------------------------------------------------------------
-
-/** 错误体里引用回消息的最大长度。 */
 const MAX_FAILURE_DETAIL_LENGTH = 600
 
 /**
@@ -1262,14 +1088,11 @@ const MAX_FAILURE_DETAIL_LENGTH = 600
  * 上游把它作为 **HTTP 200 + SSE 错误信封** 送达（\`statusCodeValue: 403\`），
  * body 里带着 403 → 10605 的码链、\`subCode: RESOURCE_LIMIT\`、排队人数与
  * \`retryAfterSeconds\`。它描述的是**上游容量**，不是凭据——把它分类成 AUTH
- * 会把用户引向「重建令牌 / 重新登录」的死路，而那把令牌根本没坏。
  */
 export const QODER_ERROR_RESOURCE_LIMIT = '10605'
 
-/** 上游排队时的 subCode（与 {@link QODER_ERROR_RESOURCE_LIMIT} 成对出现）。 */
 export const QODER_ERROR_SUB_RESOURCE_LIMIT = 'RESOURCE_LIMIT'
 
-/** 上游排队 subCode 的已知拼写变体（上游历史报文偶现 `REOSURCE_LIMIT`）。 */
 export const QODER_ERROR_SUB_RESOURCE_LIMIT_TYPO = 'REOSURCE_LIMIT'
 
 const RESOURCE_LIMIT_SUB_CODES: ReadonlySet<string> = new Set([
@@ -1302,27 +1125,18 @@ export const QODER_ERROR_DAILY_QUOTA_EXCEEDED = '110'
  * `serviceAvailable` / `isQueued` 描述的是上游当下的容量状态。
  */
 export interface QoderFailureFacts {
-  /** 出现过的业务码（字符串化；码链可能不止一个，如 403 → 10605）。 */
   codes: string[]
-  /** 出现过的 subCode。 */
   subCodes: string[]
-  /** 收集到的错误消息文本（用于识别未带标准 subCode 的排队/容量提示）。 */
   messages?: string[]
-  /** 排队人数（上游报「前面还有多少人在等」）。 */
   queueCount?: number
   /** 上游建议的重试等待秒数。 */
   retryAfterSeconds?: number
-  /** 上游报的服务可用性。 */
   serviceAvailable?: boolean
-  /** 上游报「本次请求被排队」。 */
   isQueued?: boolean
   /** 被排队的模型 key（上游的模型标识，不是 DSH 的公开 id）。 */
   modelKey?: string
-  /** 额度用尽时的购买页。 */
   pricingUrl?: string
-  /** 额度用尽时的升级页。 */
   upgradeUrl?: string
-  /** 上游报「额度已用尽」。 */
   quotaExceeded?: boolean
 }
 
@@ -1330,7 +1144,6 @@ export interface QoderFailureFacts {
 const FAILURE_FACT_MAX_DEPTH = 8
 const FAILURE_FACT_MAX_NODES = 240
 
-/** 一个码字段的值（字符串或数字）转成字符串。 */
 function qoderCodeText(value: unknown): string | undefined {
   if (typeof value === 'string') {
     const trimmed = value.trim()
@@ -1340,12 +1153,10 @@ function qoderCodeText(value: unknown): string | undefined {
   return undefined
 }
 
-/** 一个 URL 字段的值。 */
 function qoderUrlText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
-/** 信封外层 `statusCode` 文本或数字到 HTTP 状态码的映射。 */
 function statusFromQoderText(value: unknown): number | undefined {
   const num = optionalNumber(value)
   if (num !== undefined && num >= 100 && num <= 599) return Math.trunc(num)
@@ -1377,7 +1188,6 @@ function statusFromQoderText(value: unknown): number | undefined {
   }
 }
 
-/** 从内层业务码推断隐含的 HTTP 状态码（当外层 statusCodeValue 仍是 200 或缺失时）。 */
 function inferQoderStatusFromFacts(facts: QoderFailureFacts): number | undefined {
   for (const code of facts.codes) {
     if (code === '401' || code === '403' || code === '404' || code === '429' || code === '500' || code === '502' || code === '503' || code === '504') {
@@ -1517,14 +1327,10 @@ function collectQoderFailureFacts(
  * 上游还有一类未带 `RESOURCE_LIMIT` 结构字段的 403：文案只说模型暂时不可用、
  * 请稍后重试。它是容量 / 模型可用性问题，不是凭据被拒——归 AUTH 会让有额度的
  * 账号被提示重新登录，也失去切换到同线路其它模型的机会。
- *
- * 只认带 model / service / upstream 或「模型 / 服务 / 上游」限定的措辞，
- * 不拿一句泛泛的 `try again later` 改写普通 403（登录失效的文案也可能这么说）。
  */
 const QODER_MODEL_UNAVAILABLE_WORDING =
   /\bmodel\b[^"\\\n]{0,48}\b(?:temporarily\s+)?(?:unavailable|not\s+available|busy)\b|\b(?:service|upstream)\b[^"\\\n]{0,32}\b(?:temporarily\s+)?unavailable\b|(?:模型|服务|上游)[^"\\\n]{0,24}(?:暂不可用|暂时不可用|不可用|繁忙|暂忙)/i
 
-/** 文本里是否明确指出了排队 / 资源不足（不含笼统的 rate limit，免得改写普通 429）。 */
 function hasQoderQueueWording(text: string): boolean {
   return /RESO?URCE_LIMIT|REOSURCE_LIMIT|\b10605\b|queueCount|queue_count|isQueued|is_queued|正在排队|排队等待|模型排队|queue(?:d|ing)\b/i.test(text)
 }
@@ -1535,8 +1341,6 @@ function hasQoderQueueWording(text: string): boolean {
  * 认两种凭据：上游**点名**的（`RESOURCE_LIMIT` / `REOSURCE_LIMIT` / 10605）与 403 搭配的容量信号
  * （服务不可用 / 这次在排队 / 前面排了人 / 消息明说排队）。点名的凭据压过状态码——429 带上
  * RESOURCE_LIMIT 说的是「上游没容量」，不是「这个账号被限流」（与 kimi-code 把
- * 「引擎过载」从 429 里分出来是同一判断）；只有排队人数这种弱信号时，429 的含义
- * 不变，号池照旧冷却账号并轮转。
  */
 export function isQoderResourceLimited(
   facts: QoderFailureFacts,
@@ -1556,7 +1360,6 @@ export function isQoderResourceLimited(
     || hasQoderQueueWording(combinedText)
 }
 
-/** 上游是否明确报告「当前模型暂时不可用」（403 且带模型级措辞）。 */
 export function isQoderModelUnavailable(
   facts: QoderFailureFacts,
   status: number | undefined,
@@ -1588,13 +1391,9 @@ export function isQoderQueueFailure(error: unknown): boolean {
 export interface QoderQueueHint {
   /** 上游建议的重试等待秒数。 */
   retryAfterSeconds?: number
-  /** 上游报的排队人数。 */
   queueCount?: number
-  /** 上游报的服务可用性。 */
   serviceAvailable?: boolean
-  /** 上游报「本次请求被排队」。 */
   isQueued?: boolean
-  /** 被排队的上游模型 key。 */
   modelKey?: string
 }
 
@@ -1613,7 +1412,6 @@ export function qoderQueueHintOf(error: unknown): QoderQueueHint | undefined {
   if (facts?.serviceAvailable !== undefined) hint.serviceAvailable = facts.serviceAvailable
   if (facts?.isQueued !== undefined) hint.isQueued = facts.isQueued
   if (facts?.modelKey !== undefined) hint.modelKey = facts.modelKey
-  // 结构化事实没挂上时，LlmError 自己带的等待提示仍是上游说的数字。
   if (hint.retryAfterSeconds === undefined) {
     const after = (error as { providerRetryAfterMs?: unknown }).providerRetryAfterMs
     if (typeof after === 'number' && Number.isFinite(after) && after > 0) {
@@ -1694,22 +1492,8 @@ function qoderQuotaExhaustedMessage(facts: QoderFailureFacts, status: number | u
 
 /**
  * 把一次失败（非 2xx 响应，或信封里的错误状态）分类成 DSH failure。
- *
  * 错误码是 harness 的共享词汇而不是本线路自己的：号池认得 `AUTH`
  * （「这个账号必须重新登录」），而重试集合不会捡起一次套餐拒绝。
- * Qoder 的业务码各有归处：
- *
- * - `103`（重复 request_id）不是可安全自动重试的状态（qodercli2api §8 原话）；
- * - `105`（Login expired）归 AUTH；
- * - `10605` / `RESOURCE_LIMIT`（上游排队、资源不足）归 **SERVER**——它描述的是
- *   上游容量，换账号与重新登录都救不了，退避重试才有意义（与 kimi-code 的
- *   「引擎过载」同一判断：过载不是账号被限流，所以不借 RATE_LIMIT 的语义）；
- * - `112`（额度用尽，带 pricingUrl）归 **QUOTA**——额度恢复前这一请求不可能成功，
- *   而 DSH 正是用这个码显示「当前请求的额度已用尽」。
- *
- * 剩下认不出原因的 403 仍然归 AUTH：那时「凭据被拒」是上游最常见的那一种。
- * 但把一次排队误报成「API 密钥无效」会让人去重建一把根本没坏的令牌，
- * 所以上面两条必须先于它判掉。
  */
 export function classifyQoderFailure(status: number, detail: string): LlmError {
   const trimmed = detail.trim().slice(0, MAX_FAILURE_DETAIL_LENGTH)
@@ -1730,7 +1514,6 @@ export function classifyQoderEnvelopeFailure(status: number, envelope: Record<st
   return classifyQoderFailureFacts(status, trimmed, qoderFailureFacts([envelope, safeJsonParse(bodyText)]))
 }
 
-/** 事实齐了以后的那次判定（AUTH / QUOTA / SERVER 的先后是硬要求）。 */
 function classifyQoderFailureFacts(
   status: number | undefined,
   detail: string,

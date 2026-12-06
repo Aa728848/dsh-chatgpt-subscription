@@ -41,15 +41,12 @@ describe('model request concurrency', () => {
     for (const path of ['/oauth/token','/v1/models','/alpha/whoami']) expect(isModelRequest('https://example.test'+path, request())).toBe(false)
   })
   it('gates the Qoder generation POST and leaves its catalog, quota and token calls out', () => {
-    // The Qoder line speaks its own COSY-signed protocol: the generation POST is
-    // {inference}/algo/api/v2/service/pro/sse/agent_chat_generation, and no
-    // OpenAI/Anthropic-style suffix names it. Without this the provider's
-    // concurrency limit was configured but never applied to a single request.
+    // Qoder's COSY generation endpoint has no OpenAI/Anthropic-style suffix; it
+    // must still be recognized or the configured concurrency limit never applies.
     const generation = 'https://api3.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation'
       + '?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1'
     expect(isModelRequest(generation, request())).toBe(true)
-    // The model catalog, the quota and the user info are GETs: a refresh or a
-    // quota read must never queue behind a generation.
+    // Catalog, quota and user-info reads are GETs and must not queue behind a generation.
     expect(isModelRequest('https://api3.qoder.sh/algo/api/v2/model/list?Encode=1')).toBe(false)
     expect(isModelRequest('https://api3.qoder.sh/api/v2/quota/usage')).toBe(false)
     expect(isModelRequest('https://api3.qoder.sh/api/v1/userinfo')).toBe(false)
@@ -64,7 +61,6 @@ describe('model request concurrency', () => {
     const first = await wrapped(generation, request())
     const pending = wrapped(generation, request())
     await Promise.resolve(); expect(base).toHaveBeenCalledTimes(1)
-    // A catalog read goes straight through while the generation holds the slot.
     const catalog = await wrapped('https://api3.qoder.sh/algo/api/v2/model/list?Encode=1')
     expect(await catalog.text()).toBe('body')
     expect(base).toHaveBeenCalledTimes(2)

@@ -22,12 +22,9 @@ import {
 type AttachmentImageReader = CommandCodeImageReader & KimiImageReader
 
 /**
- * Tool-result images have to survive the trip to the wire. Every mapper used to
- * read only the top level of a message, so an image nested inside a
- * `tool-result` was collected as nothing and flattened to "[image: name]" text:
- * the model was told a picture existed without ever receiving one. These cover
- * the collection, the flattening, and — just as importantly — that a tool result
- * with no image still serializes exactly as it did before.
+ * Tool-result images must survive to the wire. Mappers that read only the top
+ * level flatten a nested image to "[image: name]", telling the model a picture
+ * exists without sending one.
  */
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -101,9 +98,8 @@ function kimiOptions(messages: Message[]): GenerateOptions {
 }
 
 /**
- * The same exchange as {@link toolResultMessages}, in the shape harness 0.1.7
- * delivers: the tool result is its own `role: 'tool'` message, normalized at the
- * adapter boundary before any mapper reads it.
+ * The same exchange in 0.1.7+ shape: a `role: 'tool'` message normalized at the
+ * adapter boundary before mappers read it.
  * @param content - raw result blocks the tool returned.
  */
 function currentGenerationMessages(content: readonly unknown[]): Message[] {
@@ -161,8 +157,8 @@ describe.each([
       { type: 'text', text: 'screenshot taken' },
       { type: 'image', attachment: ATTACHMENT },
     ])
-    // The harness delivered one `role: 'tool'` message; the mappers read the
-    // user-role tool result the adapter normalized it into.
+    // The harness delivered one `role: 'tool'` message; the adapter normalized it into
+    // the user-role tool result the mappers read.
     const images = await resolve(makeOptions(messages), reader())
     expect([...images.keys()]).toEqual(['sha256:tool-result-shot'])
     expect(images.get('sha256:tool-result-shot')).toEqual({
@@ -227,9 +223,8 @@ describe('command-code tool-result images', () => {
     const wire = body.messages as Array<Record<string, unknown>>
 
     expect(wire.map((m) => m.role)).toEqual(['assistant', 'tool', 'tool', 'user'])
-    // The two tool messages stay adjacent: a user message between them would be
-    // rejected by upstreams that require each tool_call answered contiguously.
-    // Their text is untouched — the image travels beside it, not instead of it.
+    // Tool messages stay adjacent because upstreams require each tool call answered
+    // contiguously; their text is untouched, with the image travelling beside it.
     expect(wire[1]).toEqual({ role: 'tool', tool_call_id: 'call_1', content: 'shot[image: screenshot.png]' })
     expect(wire[2]).toEqual({ role: 'tool', tool_call_id: 'call_2', content: 'ok' })
     expect(wire[3]!.content).toEqual([
@@ -308,8 +303,6 @@ describe('kimi-code tool-result images', () => {
     const wire = body.messages as Array<Record<string, unknown>>
 
     expect(wire.map((m) => m.role)).toEqual(['assistant', 'tool', 'tool', 'user'])
-    // The two tool messages stay adjacent and keep their text; the image rides
-    // on the user message appended after the run.
     expect(wire[1]!.role).toBe('tool')
     expect(wire[1]!.tool_call_id).toBe('call_1')
     expect(wire[1]!.content).toBe('shot[image: screenshot.png]')

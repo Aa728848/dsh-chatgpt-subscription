@@ -16,7 +16,6 @@ export interface CodexRemoteCompactionCheckpoint {
 
 let rejected = false
 
-/** Whether the Codex line currently owns compaction instead of DSH. */
 export function codexRemoteCompactionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   if (rejected) return false
   const raw = (env.DSH_CODEX_REMOTE_COMPACTION ?? '').trim().toLowerCase()
@@ -82,7 +81,6 @@ export function withCodexCompactionTrigger(
   return { ...payload, input: [...input, { type: 'compaction_trigger' }] }
 }
 
-/** Keep the static head and the latest user turn around a fresh checkpoint. */
 export function projectFreshCodexCompaction<T extends Record<string, unknown>>(
   payload: T,
   checkpoint: CodexRemoteCompactionCheckpoint,
@@ -153,7 +151,6 @@ export function checkpointFromOutputItems(
   }
 }
 
-/** Finish-chunk metadata persisted on the ordinary assistant answer. */
 export function codexCompactionReplayMetadata(
   checkpoint: CodexRemoteCompactionCheckpoint,
 ): Record<string, unknown> {

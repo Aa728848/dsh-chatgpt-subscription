@@ -1,17 +1,4 @@
 // @vitest-environment node
-/**
- * `code_run` 的参数容错：那 16 条 `codemode: invalid …` 报错里，一半是可以救回来的。
- *
- * 审计（`docs/codemode-code-run-error-audit.md`）里量到两种真实形态：
- *
- * 1. **两段 JSON 拼接**——模型想在一次调用里既汇报又执行，
- *    参数变成 `{"title":…,"message":…}{"code":…}`，整段解析必失败（实测 7/7 可救）；
- * 2. **别名键 / 纯程序文本**——源码被写进 `program` / `source`，或干脆只有一段源码。
- *
- * 这里钉住三件事：程序必须跑起来、简报要补发、拒绝时错误文本要带原始片段。
- *
- * @module test/codemode-argument-recovery
- */
 
 import { describe, expect, it } from 'vitest'
 
@@ -20,20 +7,12 @@ import { createTransportDefinition } from '../../src/host/runtime/codemode/trans
 
 const rules = createRules({})
 
-/** 一次调用看到的入参，测试用它断言「程序跑了什么、简报发了什么」。 */
 interface Probe {
   readonly programs: string[]
   readonly progress: unknown[]
   readonly titles: (string | undefined)[]
 }
 
-/**
- * 造一个最小运行环境并跑一次程序传输。
- *
- * @param args - 工具收到的原始参数。
- * @param options - 工具清单与运行时行为。
- * @returns 传输输出与探针。
- */
 async function runTransport(
   args: unknown,
   options: { catalog?: readonly { name: string; description?: string; parameters?: unknown }[]; failProgress?: boolean } = {},
@@ -392,13 +371,11 @@ describe('参数容错：直接文件工具调用', () => {
 
 describe('参数容错：损坏负载', () => {
   it('对象头被 DSML 残留污染时，补读 "code" 并照常执行', async () => {
-    // 真实形态（session-b3b7b035 turn3/step15）：网关把对象头切坏，`"code"` 的值仍是完整程序。
     const program = 'const r = await tools.read({ file_path: "a.ts" })\nreturn r.lines.length'
     const damaged = '{"code_badge_none">\n</｜｜DSML｜｜: "Check for now-unused imports after deletion", "code": '
       + JSON.stringify(program) + '}'
     const { output, probe } = await runTransport(damaged)
     expect(probe.programs).toEqual([program])
-    // 描述键本身也被切坏了，标题退回源码首行——比整段拒绝多给一轮，标题只是降级。
     expect(probe.titles[0]).toBe('const r = await tools.read({ file_path: "a.ts" })')
     expect(output.result).toBe('ok')
   })
@@ -460,7 +437,6 @@ describe('参数容错：拒绝时给回显', () => {
   })
 
   it('损坏负载补不出程序时明确拒绝，不把整段当源码', async () => {
-    // 真实形态（session-b3b7b035 turn3/step26）：对象头与键名都被切坏，`"code"` 无值可补。
     const message = await fail('{"code_edit_note: "Record real full-suite numbers in CHANGELOG"}')
     expect(message).toContain('codemode: invalid arguments')
     expect(message).toContain('looks damaged')

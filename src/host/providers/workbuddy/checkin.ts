@@ -1,28 +1,9 @@
 /**
- * Daily check-in scheduler for the CN-region billing activity.
- *
- * Ported from workbuddy2api's `daily_checkin.py` and adapted to this host:
- * the cron job becomes an in-process timer (the plugin runs inside the DSH
- * host, so a day the host never runs is a day nothing signs in — accepted and
- * documented), and the per-file state JSON becomes one state document under
- * the harness home. The semantics are kept exactly:
- *
- * - **CN only.** The international deployment exposes no check-in surface, so
- *   those accounts are skipped rather than failing daily.
- * - **Idempotent.** The activity status is queried first; an account already
- *   signed in (by anyone) is only recorded. An account whose activity reports
- *   no entitlement is parked (see {@link CHECKIN_INACTIVE_RECHECK_MS}) rather
- *   than abandoned for the day: the host often starts before the activity's
- *   daily opening, and treating that first answer as final cost the account its
- *   only chance to sign in. Once everyone is settled, a tick sends no requests.
- * - **Bounded.** A failing account is retried at most {@link CHECKIN_ATTEMPT_CAP}
- *   times a day, so a broken account cannot turn the ten-minute tick into a
- *   request loop. A manual run ignores the cap and the window, like the
- *   reference script's `--now`, and is queued behind an in-flight run rather
- *   than dropped into it (a click must actually mean "try again now").
- *
- * Tokens stay host-side: the only write beyond the state file is the existing
- * credential store's refresh write-back, reused here unchanged.
+ * Daily check-in scheduler for the CN-region billing activity. Runs as an in-process timer, so a day
+ * the host never runs is a missed day. CN only; idempotent (queries status first); an account with no
+ * entitlement is parked until CHECKIN_INACTIVE_RECHECK_MS; CHECKIN_ATTEMPT_CAP bounds retries. A
+ * manual run ignores the cap and queues behind an in-flight run. Tokens stay host-side; only the
+ * existing credential store writes refresh tokens back.
  */
 
 import fs from 'node:fs/promises'
@@ -92,11 +73,8 @@ interface CheckinAccountState {
   /** Local date this entry describes; an older entry is yesterday's news. */
   date: string
   /**
-   * Confirmed signed in today, so nothing more to do until tomorrow.
-   *
-   * Deliberately distinct from 'the activity answered inactive': that is a
-   * transient condition the scheduler re-checks, and conflating the two made
-   * the card report a sign-in that never happened.
+   * Confirmed signed in today, so the scheduler has nothing left to do for this account.
+   * Distinct from an inactive activity response, which remains eligible for re-checking.
    */
   done: boolean
   /** Failed attempts today, capped at {@link CHECKIN_ATTEMPT_CAP} for automatic runs. */
@@ -253,13 +231,11 @@ export class WorkBuddyCheckinService {
   }
 
   /**
-   * One scheduler pass. Automatic passes honour the toggle and the retry cap;
-   * a manual pass (`manual: true`, the card's "check in now") ignores both
-   * but still respects an account already signed in today.
-   *
-   * A manual pass that lands while a run is already in flight is *queued*, not
-   * absorbed: joining the running pass would silently discard the one thing the
-   * button promises, that the retry cap and the toggle are bypassed now.
+   * One scheduler pass. Automatic passes honour the toggle and the retry cap; a manual pass (`manual:
+   * true`, the card's "check in now") ignores both but still respects an account already signed in
+   * today. A manual pass that lands while a run is already in flight is *queued*, not absorbed: joining
+   * the running pass would silently discard the one thing the button promises, that the retry cap and
+   * the toggle are bypassed now.
    */
   async tick(manual = false): Promise<void> {
     // An automatic tick is already-running-or-pending work: another would only
@@ -305,7 +281,7 @@ export class WorkBuddyCheckinService {
 
   private async run(manual: boolean): Promise<void> {
     // The preference store warms up asynchronously on harnesses without the
-    // register seam (0.1.7's SettingsForms). Reading `settings()` before that
+    // register seam. Reading `settings()` before that
     // read settles answers from shipped defaults, which is how a user who had
     // turned check-in off still got signed in once on every restart.
     await this.ready()

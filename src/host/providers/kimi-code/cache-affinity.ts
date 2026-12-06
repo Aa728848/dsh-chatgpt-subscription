@@ -1,20 +1,9 @@
 /**
- * Which account should serve this request when one of them still has it warm.
- *
- * Kimi's prefix cache lives on the service, one cache per account, so two
- * accounts in the same pool do not share a warm prefix: the account that
- * answered this exact prompt a minute ago reads it back at the cache price,
- * while the account the rotation strategy happens to pick reprocesses the whole
- * thing. Rotation cannot see that difference — it knows cooldowns, tokens and
- * last use, never prompt content — so the request names the accounts it would
- * rather use and the pool honours the order.
- *
- * The whole decision is here, as a pure function of four inputs, for the same
- * reason `cache-hint` is: the numbers behind it (how long an entry survives, how
- * much a cache read costs against a fresh one) are measured elsewhere, and
- * swapping a source must change only where a value comes from, never the rule.
- *
- * @module dsh-chatgpt-subscription/kimi-code-cache-affinity
+ * Which account should serve this request when one of them still has it warm. Kimi's prefix cache lives on the service, one cache per account, so two accounts in the same pool do not share
+ * a warm prefix: the account that answered this exact prompt a minute ago reads it back at the cache price, while the account the rotation strategy happens to pick reprocesses the whole
+ * thing. Rotation cannot see that difference — it knows cooldowns, tokens and last use, never prompt content — so the request names the accounts it would rather use and the pool honours
+ * the order. The whole decision is here, as a pure function of four inputs, for the same reason `cache-hint` is: the numbers behind it (how long an entry survives, how much a cache read
+ * costs against a fresh one) are measured elsewhere, and swapping a source must change only where a value comes from, never the rule.
  */
 
 import type { KimiCodeAccountQuota } from '../../../shared/kimi-code-contracts.ts'
@@ -26,28 +15,15 @@ import {
 
 /**
  * Remaining share below which a warm account stops being preferred.
- *
- * Affinity is a discount, not a right: an account holding 4% of its window can
- * serve a few cheap cache reads and then take the line offline mid-conversation,
- * which costs far more than the prefix it saved. 20% is the same floor the
- * background warmup uses before it spends anything (`DEFAULT_MIN_WARMUP_QUOTA_RATIO`),
- * so the two decisions agree about when an account is running dry instead of
- * each inventing its own answer.
  */
 export const AFFINITY_QUOTA_FLOOR_SHARE = DEFAULT_AFFINITY_QUOTA_FLOOR_SHARE
 
 /**
- * The share of its tightest window an account has left, or null when unknown.
- *
- * The TIGHTEST window is the only honest answer: a pool row can carry several
- * at once, and an account with 90% of a weekly window but 2% of its five-hour
- * one is about to be refused. A window whose consumption was never measured
- * is skipped rather than read as empty or full, and a snapshot with no measured
- * window at all answers null — "unknown", which the caller treats as "not
- * provably short" instead of blocking the account on a number nobody measured.
- *
- * @param quota - The account's newest quota snapshot, when one was ever read.
- * @returns the smallest remaining fraction in `[0, 1]`, or null when unknown.
+ * The share of its tightest window an account has left, or null when unknown. The TIGHTEST window is the only honest
+ * answer: a pool row can carry several at once, and an account with 90% of a weekly window but 2% of its five-hour one
+ * is about to be refused. A window whose consumption was never measured is skipped rather than read as empty or full,
+ * and a snapshot with no measured window at all answers null — "unknown", which the caller treats as "not provably
+ * short" instead of blocking the account on a number nobody measured.
  */
 export function remainingQuotaShare(quota: KimiCodeAccountQuota | null | undefined): number | null {
   return sharedRemainingQuotaShare(quota)
@@ -67,16 +43,10 @@ export const CACHE_AFFINITY_SETTING_DESCRIPTION =
 export const CACHE_AFFINITY_ENV = 'DSH_KIMI_CODE_CACHE_AFFINITY'
 
 /**
- * Resolve whether cache-affinity routing is enabled.
- *
- * Enabled by default. `0`/`false`/`no`/`off` and `1`/`true`/`yes`/`on` override
- * the stored setting; otherwise the live `cacheAffinity` setting (default
- * `true`) governs. Anything unreadable falls back to enabled rather than
- * throwing inside a request path.
- *
- * @param config - Plugin config carrying the live setting.
- * @param env - Environment to consult; `process.env` in production.
- * @returns whether a request may state an account preference.
+ * Resolve whether cache-affinity routing is enabled. Enabled by default. `0`/`false`/`no`/`off` and
+ * `1`/`true`/`yes`/`on` override the stored setting; otherwise the live `cacheAffinity` setting
+ * (default `true`) governs. Anything unreadable falls back to enabled rather than throwing inside a
+ * request path.
  */
 export function resolveCacheAffinityEnabled(
   config?: { cacheAffinity?: { get(): boolean | undefined } | boolean },
@@ -120,23 +90,11 @@ export interface AffinityOrderInput {
 }
 
 /**
- * Order the accounts this request would rather use, warmest and safest first.
- *
- * Only accounts whose prefix is warm AND whose remaining share is either
- * unknown or at least the floor are returned: a warm account that is nearly
- * spent is deliberately absent, because the pool then falls back to its own
- * rotation instead of spending the last of a window on a discount. An empty
- * result means "no preference" — the caller passes no hint at all and the
- * strategy behaves exactly as it would have without this module.
- *
- * Order: a warm account with a known-and-sufficient share first (largest
- * remaining first, so two warm accounts spread the load instead of always
- * spending one), then a warm account whose share nobody measured. Unknown last
- * because a measured account is a better bet than an unmeasured one, but still
- * listed: an unmeasured warm account is not evidence of anything bad.
- *
- * @param input - candidates plus the quota evidence behind them.
- * @returns account ids in preference order; empty when nothing is preferred.
+ * Order the accounts this request would rather use, warmest and safest first. Only accounts whose prefix is warm AND whose remaining share is either unknown or at least the floor are
+ * returned: a warm account that is nearly spent is deliberately absent, because the pool then falls back to its own rotation instead of spending the last of a window on a discount. An
+ * empty result means "no preference" — the caller passes no hint at all and the strategy behaves exactly as it would have without this module. Order: a warm account with a
+ * known-and-sufficient share first (largest remaining first, so two warm accounts spread the load instead of always spending one), then a warm account whose share nobody measured. Unknown
+ * last because a measured account is a better bet than an unmeasured one, but still listed: an unmeasured warm account is not evidence of anything bad.
  */
 export function orderAffinityCandidates(input: AffinityOrderInput): string[] {
   return orderSharedAffinityCandidates(input)

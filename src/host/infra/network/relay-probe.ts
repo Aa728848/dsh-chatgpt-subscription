@@ -1,53 +1,35 @@
 /**
- * Read-only diagnostic probe for the child→parent subagent relay.
- *
- * The probe answers one question with evidence: when a continuable child tells
- * its parent it finished (`send_message` or the runtime settlement notice),
- * what did the parent's side actually do — was the message inserted into the
- * inbox, claimed, turned into a model request, and did that turn produce any
- * visible content? It observes durable session events plus the live Agent
- * snapshot and writes metadata-only lines: never prompt text, never file
- * contents, never credentials. The only message text it copies is a bounded
- * excerpt of a tool result that matches a known delivery-failure marker.
- *
- * It is inert unless {@link RELAY_PROBE_ENV} is truthy, it never throws into the
- * host (a diagnostic must not break the deployment), and it writes nothing but
- * the log file.
- *
- * @module dsh-chatgpt-subscription/relay-probe
+ * Read-only child-to-parent delivery diagnostic from durable events plus live Agent:
+ * metadata only, bounded result excerpt for known failures, inert unless enabled,
+ * never throws.
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
 
-/** Environment switch: any of `1`, `true`, `yes`, `on` enables the probe. */
 export const RELAY_PROBE_ENV = 'DSH_CHATGPT_SUBSCRIPTION_RELAY_PROBE'
 
-/** Environment override for the log path (default `$DSH_HOME/relay-probe.log`). */
 export const RELAY_PROBE_FILE_ENV = 'DSH_CHATGPT_SUBSCRIPTION_RELAY_PROBE_FILE'
 
-/** Default log file name inside the DSH home. */
 export const RELAY_PROBE_FILE_NAME = 'relay-probe.log'
 
-/** A probe log is truncated once it grows past this size. */
 export const RELAY_PROBE_MAX_BYTES = 2 * 1024 * 1024
 
 const SUMMARY_MAX = 120
 const EXCERPT_MAX = 200
 const DEFAULT_MAX_OBSERVED_SESSIONS = 64
 
-/** Message source kinds that cross the child→parent delivery boundary. */
 export const RELAY_SOURCE_KINDS: readonly string[] = [
   'agent-message',
   'subagent-settled',
   'subagent-report',
 ]
 
-/** Tool names a child uses to report back to its parent. */
+/** Tool names a child uses to report back. */
 const CHILD_SEND_TOOLS: readonly string[] = ['send_message', 'report']
 
-/** Phrases that mark a delivery the runtime refused. */
+/** Phrases marking a delivery the runtime refused. */
 const DELIVERY_FAILURE_MARKERS: readonly string[] = [
   'direct parent is not live',
   'PARENT_UNAVAILABLE',
@@ -56,10 +38,8 @@ const DELIVERY_FAILURE_MARKERS: readonly string[] = [
   'ACTIVATION_CLOSING',
 ]
 
-/** One Session as this probe reads it. */
 export interface ProbeSession {
   readonly id: string
-  /** A real Session header carries many more fields; only two are read here. */
   readonly header?: {
     readonly origin?: unknown
     readonly parentSession?: unknown
@@ -67,14 +47,12 @@ export interface ProbeSession {
   } | undefined
 }
 
-/** One durable session event as this probe reads it. */
 export interface ProbeEvent {
   readonly type?: unknown
   readonly seq?: unknown
   readonly data?: unknown
 }
 
-/** Live Agent fields this probe snapshots (never mutated). */
 export interface ProbeAgent {
   readonly status?: unknown
   readonly inbox?: {
@@ -83,17 +61,14 @@ export interface ProbeAgent {
   } | undefined
 }
 
-/** Registry lookup for the live Agent behind a Session id. */
 export interface AgentsLookup {
   get(id: string): ProbeAgent | undefined
 }
 
-/** Where probe lines go. */
 export interface RelayProbeSink {
   write(line: string): void
 }
 
-/** Construction inputs for {@link RelayProbe}. */
 export interface RelayProbeOptions {
   readonly sink: RelayProbeSink
   readonly agents?: AgentsLookup | undefined
@@ -101,7 +76,6 @@ export interface RelayProbeOptions {
   readonly maxObservedSessions?: number | undefined
 }
 
-/** The Context surface {@link installRelayProbe} needs. */
 export interface RelayProbeContext {
   on(event: 'session/event', listener: (session: ProbeSession, event: ProbeEvent) => void): unknown
   get?(name: string): unknown
@@ -122,13 +96,11 @@ function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-/** Collapse to one bounded log-safe line. */
 function oneLine(value: string, max: number): string {
   const flat = value.replace(/\s+/g, ' ').trim()
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
 }
 
-/** Durable label for a Session: full ids so a captured line matches the GUI list. */
 function sessionTag(session: ProbeSession | undefined): string {
   if (session === undefined) return 'session=?'
   const id = typeof session.id === 'string' && session.id !== '' ? session.id : '?'
@@ -138,7 +110,6 @@ function sessionTag(session: ProbeSession | undefined): string {
   return `session=${id}${parentTag}${origin === undefined ? '' : ` origin=${origin}`}`
 }
 
-/** Block-type histogram plus whether a message carries anything the user can see. */
 function blocksSummary(content: unknown): string {
   if (!Array.isArray(content)) return 'blocks=none visible=no'
   const counts = new Map<string, number>()
@@ -159,18 +130,13 @@ function blocksSummary(content: unknown): string {
   return `blocks=${histogram || 'none'} chars=${chars} visible=${visible ? 'yes' : 'no'}`
 }
 
-/**
- * Observes delivery boundaries and the parent turns they should produce.
- *
- * Every method is fail-open: an unexpected shape is dropped, never thrown.
- */
+/** Every method is fail-open: an unexpected shape is dropped, never thrown. */
 export class RelayProbe {
   private readonly observed = new Set<string>()
   private readonly started: number
   private readonly clock: () => number
   private readonly maxObserved: number
   private seen: number | undefined
-  /** Count of observations dropped by the fail-open boundary. */
   failures = 0
 
   constructor(private readonly options: RelayProbeOptions) {
@@ -179,7 +145,6 @@ export class RelayProbe {
     this.maxObserved = Math.max(1, options.maxObservedSessions ?? DEFAULT_MAX_OBSERVED_SESSIONS)
   }
 
-  /** Observe one durable session event. */
   observe(session: ProbeSession, event: ProbeEvent): void {
     try {
       this.step(session, event)
@@ -238,7 +203,6 @@ export class RelayProbe {
     }
   }
 
-  /** A delivery entering (or leaving) the parent's inbox. */
   private onSplice(session: ProbeSession, data: Record<string, unknown>): void {
     const target = text(data.target) ?? '?'
     const inserted = Array.isArray(data.inserted) ? data.inserted : []
@@ -262,7 +226,6 @@ export class RelayProbe {
     this.line(`inbox-splice ${sessionTag(session)} target=${target} inserted=${inserted.length} removed=${removed}${outcome === undefined ? '' : ` outcome=${outcome}`} pending=${this.pending(session)}`)
   }
 
-  /** A message committed to the session surface — for a relay, the claim. */
   private onUserMessage(session: ProbeSession, data: Record<string, unknown>): void {
     const message = record(data.message)
     const source = record(message?.source)
@@ -276,7 +239,6 @@ export class RelayProbe {
     if (boundary) this.line(`agent-state ${this.agentState(session)}`)
   }
 
-  /** A child attempting to report to its parent. */
   private onToolCall(session: ProbeSession, data: Record<string, unknown>): void {
     const message = record(data.message)
     if (!Array.isArray(message?.content)) return
@@ -289,7 +251,6 @@ export class RelayProbe {
     }
   }
 
-  /** A tool result that may be a refused delivery. */
   private onToolResult(session: ProbeSession, data: Record<string, unknown>): void {
     const message = record(data.message)
     if (!Array.isArray(message?.content)) return
@@ -341,7 +302,6 @@ export class RelayProbe {
     return `${form === undefined ? '' : ` form=${form}`}${plugin === undefined ? '' : ` plugin=${plugin}`}${summary === undefined ? '' : ` summary=${JSON.stringify(oneLine(summary, SUMMARY_MAX))}`}`
   }
 
-  /** Live snapshot of the Agent behind this Session, when it is resident. */
   private agentState(session: ProbeSession): string {
     const agent = this.options.agents?.get(session.id)
     if (agent === undefined) return `${sessionTag(session)} resident=no`
@@ -374,54 +334,35 @@ export class RelayProbe {
     }
   }
 
-  /** One startup line so a captured file says which process wrote it. */
   head(path: string): void {
     this.line(`probe-start pid=${process.pid} path=${JSON.stringify(path)}`)
   }
 
-  /** Sessions currently under observation. */
   get observedCount(): number {
     return this.observed.size
   }
 
-  /** Event sequence number of the last observed event, when present. */
   mark(seq: unknown): void {
     const value = count(seq)
     if (value !== undefined) this.seen = value
   }
 
-  /** Last observed durable sequence number, when the log carried one. */
   get lastSeq(): number | undefined {
     return this.seen
   }
 }
 
-/** Where the probe reads a fallback value from, beside the process environment. */
 export interface RelayProbeEnvOptions {
-  /**
-   * An env-file consulted after the process environment. Defaults to no file so
-   * a caller (or a test) never reads configuration behind the injected
-   * environment's back; {@link relayProbeEnvFile} names the deployment default.
-   */
+  /** Env-file fallback is opt-in, so a caller never reads configuration behind the injected environment. */
   readonly envFile?: string | null
-  /** DSH home used for the default log path and env file. */
   readonly home?: string
 }
 
-/** The deployment's env file, `$DSH_HOME/.env`, as the proxy settings already read it. */
 export function relayProbeEnvFile(home: string = dshHomeDir()): string {
   return join(home, '.env')
 }
 
-/**
- * Read one probe key from the process environment, then from the env file.
- * The key is always one of this module's own constants, so it is safe to
- * interpolate into the lookup pattern.
- * @param key - constant probe key.
- * @param env - environment to read first.
- * @param options - optional env-file fallback and DSH home.
- * @returns the trimmed value, or undefined when neither source sets one.
- */
+/** Read a constant probe key from the process environment, then the optional env file. */
 export function relayProbeEnvValue(
   key: string,
   env: Record<string, string | undefined>,
@@ -441,7 +382,6 @@ export function relayProbeEnvValue(
   }
 }
 
-/** Whether the environment enables the probe. */
 export function relayProbeEnabled(
   env: Record<string, string | undefined> = process.env,
   options: RelayProbeEnvOptions = {},
@@ -450,7 +390,6 @@ export function relayProbeEnabled(
   return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
 }
 
-/** Resolve the probe log path from the environment. */
 export function relayProbeLogPath(
   env: Record<string, string | undefined> = process.env,
   options: RelayProbeEnvOptions = {},
@@ -459,7 +398,6 @@ export function relayProbeLogPath(
   return override ?? join(options.home ?? dshHomeDir(), RELAY_PROBE_FILE_NAME)
 }
 
-/** Append-only file sink that truncates itself past a size cap. */
 export function createFileRelayProbeSink(
   options: { path: string; maxBytes?: number },
 ): RelayProbeSink {
@@ -476,18 +414,12 @@ export function createFileRelayProbeSink(
         if (size > maxBytes) writeFileSync(options.path, '', 'utf8')
         appendFileSync(options.path, `${line}\n`, 'utf8')
       } catch {
-        // A diagnostic sink must never break the host process.
       }
     },
   }
 }
 
-/**
- * Subscribe the probe to durable session events.
- * @param ctx - host context (or its probe-facing subset).
- * @param options - sink, optional agent lookup, and optional clock.
- * @returns the disposer that detaches the listener.
- */
+/** Attach the probe to durable events; the returned disposer detaches it. */
 export function installRelayProbe(
   ctx: RelayProbeContext,
   options: RelayProbeOptions & { path?: string },

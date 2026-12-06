@@ -1,32 +1,4 @@
-/**
- * 设置页里的「进展更新」分区：说明 + 缓存、计划、执行守卫、工具失控治理、
- * 阈值、语言与面板等卡片行。
- *
- * ## 视觉来源
- *
- * 结构与排版照订阅服务那套 hub 设置页（`../hub/hub-styles.ts` 的 `dsh-hub-card*`
- * 与 `../hub/HubOverview.tsx` 的三行布局）：左侧一个方块标记，中间名称 + 一行
- * 说明，右侧控件。CSS 逐条抄进 `./styles.ts`（方案 B：不做跨包同步）。
- *
- * ## 两级，但都在设置分区内
- *
- * 主列表保留总开关、缓存/执行/团队三个分类入口、顾问、精简思考、阈值、语言与
- * 进展面板入口。三个分类以及顾问、精简思考各有一层二级配置：一级卡片只给摘要与
- * 「配置」，点开后在同一分区内切换为具体字段或模型列表，返回按钮回到主列表。
- * 二级页不会打开设置弹层之外的新面板。
- *
- * ## 数据
- *
- * 开关、阈值与输出语言经 {@link ProgressSettingsForm} 读写（见 `./settings-binding.ts`）：写入
- * 走宿主共享设置表单，三条字段在宿主 `Config` schema 里都是 `volatile()`，保存即
- * 生效，不需要重启插件行。表单通道缺席（没有设置服务的部署）时控件渲染成禁用态，
- * 并在说明行写明原因——宁可不给点，也不做一个存不住的假开关。
- *
- * 文案全部走 locale（本插件 `dsh-progress-updates` 命名空间），组件本身不出现
- * 硬编码文案。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/client/progress-updates/settings-section
- */
+/** Progress Updates settings section: main list plus advisor and reasoning-seed subpages, following the subscription hub card layout. Values are read and written through the shared form; without that service the controls render disabled rather than as switches that cannot save. */
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
@@ -47,36 +19,29 @@ import type {
   ProgressUpdatesSettingsValues,
 } from './settings-binding.ts'
 
-/** 入口注入给设置页的座位：按 kind 打开侧栏面板。 */
 export interface ProgressUpdatesSettingsInjected {
-  /** 打开右侧栏的进展面板（阶段一注册的那个 kind）。 */
   openPanel: () => void
-  /** 设置表单通道；缺席表示这个部署没有可用的设置服务。 */
   settings?: ProgressSettingsForm
-  /** 读取宿主当前可回放的供应商模型目录；缺席时二级页显示不可用。 */
-  loadReasoningSeedRoutes?: () => Promise<readonly ReasoningSeedRouteOption[]>
+  loadReasoningSeedRoutes?: (options?: {
+    readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
+  }) => Promise<readonly ReasoningSeedRouteOption[]>
 }
 
-/** 设置壳交来的 owner 面：关掉设置面板。 */
 export interface SettingsShellProps {
-  /** 关掉设置面板（开关状态由壳持有）。 */
   close: () => void
 }
 
-/** 组件 props：壳的关闭回调 + 注入的打开动作与表单 + 可选文案座位。 */
 export type ProgressUpdatesSettingsProps = ProgressUpdatesSettingsInjected & SettingsShellProps & CopySeat
 
-/** 阈值的允许范围，与宿主 schema（`min(1).max(50)`）一致。 */
+/** Threshold range, matching the host schema `min(1).max(50)`. */
 export const NUDGE_THRESHOLD_MIN = 1
-/** 阈值上限。 */
 export const NUDGE_THRESHOLD_MAX = 50
-/** 宿主 schema 里的默认阈值（`NUDGE_THRESHOLD`，两处同一个数）。 */
 export const NUDGE_THRESHOLD_DEFAULT = 24
 
-/** 压缩阈值默认值：0 表示不限制，与宿主 schema 的默认一致。 */
+/** 0 means no limit, matching the host schema default. */
 export const COMPACT_THRESHOLD_DEFAULT = 0
 
-/** 顾问数字字段的范围与默认值，逐项照抄宿主 `Config` schema。 */
+/** Advisor numeric ranges and defaults, copied from the host `Config` schema. */
 export const ADVISOR_LIMITS = {
   budget: { min: 0, max: 10_000_000, step: 1, fallback: 200_000 },
   output: { min: 256, max: 32_768, step: 1, fallback: 4_096 },
@@ -85,10 +50,7 @@ export const ADVISOR_LIMITS = {
   retries: { min: 0, max: 3, step: 1, fallback: 1 },
 } as const
 
-/**
- * 没有表单通道时的空快照。写成模块级常量，是因为
- * `useSyncExternalStore` 要求 `getSnapshot` 返回稳定引用。
- */
+/** Stable empty snapshot: `useSyncExternalStore` requires a stable reference. */
 const NO_SETTINGS_SNAPSHOT: ConfigFormSnapshot<ProgressUpdatesSettingsValues> = Object.freeze({
   status: 'unavailable',
   value: undefined,
@@ -98,13 +60,10 @@ const NO_SETTINGS_SNAPSHOT: ConfigFormSnapshot<ProgressUpdatesSettingsValues> = 
   writable: false,
 }) as ConfigFormSnapshot<ProgressUpdatesSettingsValues>
 
-/** 没有表单通道时的订阅（永不回调）。 */
 const NO_SETTINGS_SUBSCRIBE = (): (() => void) => () => {}
 
-/** 没有表单通道时的快照读取。 */
 const NO_SETTINGS_READ = (): ConfigFormSnapshot<ProgressUpdatesSettingsValues> => NO_SETTINGS_SNAPSHOT
 
-/** 行尾 chevron，与 hub 卡片同一个形状（14px、1.5 描边）。 */
 function Chevron(): ReactNode {
   return (
     <svg
@@ -116,7 +75,6 @@ function Chevron(): ReactNode {
   )
 }
 
-/** 第一行的标记：一条带箭头的进展线。 */
 function ProgressMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -126,7 +84,6 @@ function ProgressMark(): ReactNode {
   )
 }
 
-/** 第二行的标记：三条阈值刻度。 */
 function ThresholdMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -135,7 +92,6 @@ function ThresholdMark(): ReactNode {
   )
 }
 
-/** 第三行的标记：一个地球，对应「输出语言」。 */
 function LanguageMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -146,7 +102,6 @@ function LanguageMark(): ReactNode {
   )
 }
 
-/** 第四行的标记：一块右侧栏面板。 */
 function CacheWarmupMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -165,7 +120,6 @@ function RetrievalMark(): ReactNode {
   )
 }
 
-/** 等待缓存续热那一行的标记：带循环刷新弧线的时钟（周期续热保活）。 */
 function CacheWaitWarmupMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -176,7 +130,6 @@ function CacheWaitWarmupMark(): ReactNode {
   )
 }
 
-/** 压缩阈值那一行的标记：一条被两侧箭头压向中间的横线（上下文够长才压）。 */
 function CompactThresholdMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -187,7 +140,6 @@ function CompactThresholdMark(): ReactNode {
   )
 }
 
-/** 账号缓存亲和那一行的标记：号池两层里靠上的那层带勾（优先用缓存还热的账号）。 */
 function CacheAffinityMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -198,7 +150,6 @@ function CacheAffinityMark(): ReactNode {
   )
 }
 
-/** 精简思考示范那一行的标记：一个灯泡（示范一段更短的思考先例）。 */
 function ReasoningSeedMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -208,7 +159,6 @@ function ReasoningSeedMark(): ReactNode {
   )
 }
 
-/** 计划模式管线那一行的标记：一份带勾的计划（计划先出、再交审批）。 */
 function PlanModeMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -218,7 +168,6 @@ function PlanModeMark(): ReactNode {
   )
 }
 
-/** 调度执行守卫那一行的标记：一面带勾的盾牌（挡住越权调用）。 */
 function DispatchGuardMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -228,10 +177,6 @@ function DispatchGuardMark(): ReactNode {
   )
 }
 
-/**
- * 「Agent Teams 策略段」标记：一块带勾选行的共享任务板。
- * @returns 与其它行同规格的 20px 图标。
- */
 function TeamBoardMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -242,7 +187,6 @@ function TeamBoardMark(): ReactNode {
   )
 }
 
-/** 媒体工具那一行的标记：一张带播放符号的图片（生图与视频共用）。 */
 function MediaToolsMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -262,7 +206,6 @@ function PanelMark(): ReactNode {
   )
 }
 
-/** 顾问开关那一行的标记：两枚对望的气泡（第二意见）。 */
 function AdvisorMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -272,7 +215,6 @@ function AdvisorMark(): ReactNode {
   )
 }
 
-/** 顾问预算那一行的标记：一枚硬币（成本闸门）。 */
 function AdvisorBudgetMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -283,7 +225,6 @@ function AdvisorBudgetMark(): ReactNode {
   )
 }
 
-/** 顾问输出上限那一行的标记：一块向下收窄的量尺。 */
 function AdvisorOutputMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -293,7 +234,6 @@ function AdvisorOutputMark(): ReactNode {
   )
 }
 
-/** 顾问上下文预算那一行的标记：一叠层叠的历史。 */
 function AdvisorContextMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -304,7 +244,6 @@ function AdvisorContextMark(): ReactNode {
   )
 }
 
-/** 顾问超时那一行的标记：一只钟。 */
 function AdvisorTimeoutMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -314,7 +253,6 @@ function AdvisorTimeoutMark(): ReactNode {
   )
 }
 
-/** 顾问重试那一行的标记：一段循环箭头。 */
 function AdvisorRetryMark(): ReactNode {
   return (
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -324,19 +262,12 @@ function AdvisorRetryMark(): ReactNode {
   )
 }
 
-
-/** 二级页里按供应商聚合的一组可回放模型。 */
 interface ReasoningSeedProviderGroup {
   readonly provider: string
   readonly providerName: string
   readonly routes: readonly ReasoningSeedRouteOption[]
 }
 
-/**
- * 按供应商聚合目录路线，保持宿主返回顺序。
- * @param routes - 宿主目录。
- * @returns 供应商分组。
- */
 function groupReasoningSeedRoutes(
   routes: readonly ReasoningSeedRouteOption[],
 ): ReasoningSeedProviderGroup[] {
@@ -356,27 +287,14 @@ function groupReasoningSeedRoutes(
   }))
 }
 
-/**
- * 一行卡片的外壳：左侧方块、中间名称与说明、右侧控件。
- * @param props - 行内各部件与是否关闭态。
- * @returns 一行设置。
- */
 function CardRow(props: {
-  /** 行标识，落到 data-dsh-part 上供测试与皮肤锚定。 */
   part: string
-  /** 左侧标记的品牌色（方块底色按它淡染）。 */
   brand: string
-  /** 左侧标记。 */
   mark: ReactNode
-  /** 名称。 */
   name: string
-  /** 名称下方那一行说明。 */
   note: string
-  /** 说明是否按错误色渲染（写入被拒时用）。 */
   danger?: boolean
-  /** 行是否显示为关闭态（名称与说明变淡）。 */
   enabled?: boolean
-  /** 右侧控件。 */
   children: ReactNode
 }): ReactNode {
   const { part, brand, mark, name, note, danger, enabled, children } = props
@@ -404,27 +322,19 @@ function CardRow(props: {
   )
 }
 
-/**
- * 进展更新的设置分区：主列表加顾问、精简思考示范两层配置。
- * @param props - 壳的关闭回调、注入的打开动作与表单、文案座位。
- * @returns 设置页里的这一页。
- */
 export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsProps): ReactNode {
   const { openPanel, close, settings, loadReasoningSeedRoutes, t } = props
   const translate = (key: string): string => (t === undefined ? fallbackTranslate(key) : t(key as never))
 
-  // 表单快照走 useSyncExternalStore：宿主接受写入后表单会重发快照，开关与输入框
-  // 因此显示的是**宿主真正接受的值**，而不是本组件乐观猜的值。通道缺席时挂一组
-  // 恒定的空座位——hook 不能有条件地少调。
+  // Render the host-accepted value, not an optimistic guess; a missing form channel still calls the same hooks with a constant empty seat.
   const snapshot = useSyncExternalStore(
     settings?.subscribe ?? NO_SETTINGS_SUBSCRIBE,
     settings?.getSnapshot ?? NO_SETTINGS_READ,
     settings?.getSnapshot ?? NO_SETTINGS_READ,
   )
 
-  /** 写入被拒/失败时落在哪一行、说什么。 */
   const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
-  // 同一时刻只开一个二级页：两个入口都从主列表进入，返回后回到同一条路由。
+  // Only one subpage at a time; both open from the main list and return there.
   const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
@@ -432,46 +342,41 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   }>({ status: 'idle', routes: [] })
 
   const value = snapshot.value ?? {}
-  // 没有表单通道，或宿主还没答上来/明确说这份文档不收写入：都只能只读。
+  // No form channel, no answer yet, or a non-writable document: read-only.
   const writable = settings !== undefined && snapshot.status === 'ready' && snapshot.writable
   const enabled = value.progressUpdates !== false
   const cacheWarmup = value.cacheWarmup !== false
   const retrieval = value.cacheWarmupRetrieval !== false
   const cacheWaitWarmup = value.cacheWaitWarmup !== false
-  // 缺键 = 开：宿主 schema 上是 default(true)，老配置没有这个键时界面必须同样读成开，
-  // 否则用户看到的是关着、而号池其实照旧按缓存亲和选账号。
+  // Missing key = on, matching the host default; otherwise the UI would show off while affinity still runs.
   const cacheAffinity = value.cacheAffinity !== false
-  // 缺键 = 开：宿主 schema 上是 `default(true)`，老配置没有这个键时界面必须同样
-  // 读成开，否则用户看到的是关着、而调度模式其实照旧自动进计划模式。
+  // Missing key = on, matching the host default; otherwise the UI would show off while plan mode still runs.
   const planModePipeline = value.planModePipeline !== false
-  // 缺键 = 开：宿主 schema 上是 default(true)，老配置没有这个键时界面必须同样读成开，
-  // 否则用户看到的是关着、而守卫其实照旧生效。
+  // Missing key = on, matching the host default; otherwise the UI would show off while the guard still runs.
   const dispatchExecutionGuard = value.dispatchExecutionGuard !== false
-  // 缺键 = 开：所有线路获得提醒，只有 Kimi 的既有强停配置保持不变。
+  // Missing key = on: every line warns, but Kimi's existing hard-stop config stays unchanged.
   const toolRunawayGuard = value.toolRunawayGuard !== false
   const completionObservation = value.completionObservation !== false
   const completionCheck = value.completionCheck === true
   const completionQuestionCheck = value.completionQuestionCheck === true
   const completionBlockerMarkers = value.completionBlockerMarkers === true
   const compactAfterTurnAbortOnSystemInput = value.compactAfterTurnAbortOnSystemInput !== false
-  // 缺键 = 开：与宿主注册期开关一致，老配置升级后不会意外失去媒体工具。
+  // Missing key = on, matching the registration-time switch, so an upgrade cannot silently lose the media tools.
   const mediaTools = value.mediaTools !== false
-  // 新字段缺键时回显旧开关，保证升级前已经打开的两个模型仍勾着；
-  // 一旦新字段存在（包括空数组），旧开关只作为历史配置，不再参与显示。
+  // Echo the two legacy booleans only when `reasoningSeedTargets` is absent; once it exists (even empty), they stop affecting display.
   const explicitReasoningSeedTargets = value.reasoningSeedTargets === undefined
     ? undefined
     : parseReasoningSeedTargets(value.reasoningSeedTargets)
   const legacyReasoningSeedModels: ReasoningSeedModelId[] = []
   if (value.deepseekV41FlashReasoningSeed === true) legacyReasoningSeedModels.push('deepseek-v41-flash')
   if (value.minimaxM4ReasoningSeed === true) legacyReasoningSeedModels.push('minimax-m4')
-  // 缺键 = CodeArts V4.1 Flash 默认开启；显式空数组仍然表示关闭。旧开关只保留
-  // “明确开启”的接管语义，否则默认路线继续生效。
+  // Missing key = CodeArts V4.1 Flash default on; an explicit empty array still means off, and the legacy switch only takes over when explicitly on.
   const reasoningSeedActive = explicitReasoningSeedTargets === undefined
     ? true
     : explicitReasoningSeedTargets.length > 0
-  // 缺键 = 开：宿主 schema 上是 default(true)，缺键时界面必须同样读成开。
+  // Missing key = on, matching the host default.
   const teamPolicyCacheGuard = value.teamPolicyCacheGuard !== false
-  // 顾问这一组：缺键一律落回宿主 schema 的默认值，界面读数与运行时一致。
+  // Advisor fields fall back to the host schema defaults, so the UI matches runtime.
   const advisorEnabled = value.advisorEnabled === true
   const advisorBudget = typeof value.advisorSessionTokenBudget === 'number'
     ? value.advisorSessionTokenBudget : ADVISOR_LIMITS.budget.fallback
@@ -486,29 +391,25 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const threshold = typeof value.progressUpdatesNudgeThreshold === 'number'
     ? value.progressUpdatesNudgeThreshold
     : NUDGE_THRESHOLD_DEFAULT
-  // 语言只有三个合法取值；读不到（老配置）就是 auto，与宿主 schema 的默认一致。
+  // Only three values are legal; an old config without the key means auto, the host default.
   const language: ProgressUpdatesLanguage = value.progressUpdatesLanguage === 'zh'
     || value.progressUpdatesLanguage === 'en'
     || value.progressUpdatesLanguage === 'ru'
     ? value.progressUpdatesLanguage
     : 'auto'
 
-  // 输入框的草稿文本：宿主没有立刻接受时（例如打了个超出范围的半截数字），
-  // 输入框仍要显示用户敲的东西，而不是弹回旧值。宿主值一变就重新同步。
+  // Keep the typed draft while the host has not accepted it, then resync when the host value changes.
   const [draft, setDraft] = useState(() => String(threshold))
   useEffect(() => { setDraft(String(threshold)) }, [threshold])
 
-  // 压缩阈值：缺键落回宿主默认的 0（不限制）。输入接受 1000000 / 100K / 1M。
+  // Missing key = 0 (no limit); 1000000 / 100K / 1M are accepted.
   const compactThreshold = typeof value.compactAfterTasksThreshold === 'number'
     ? value.compactAfterTasksThreshold
     : COMPACT_THRESHOLD_DEFAULT
   const [compactThresholdDraft, setCompactThresholdDraft] = useState(() => formatCapacity(compactThreshold))
   useEffect(() => { setCompactThresholdDraft(formatCapacity(compactThreshold)) }, [compactThreshold])
 
-  /**
-   * 顾问的五个数字字段各有一份草稿文本：与催促阈值同一条策略——只有落进
-   * 宿主 schema 范围的整数才提交，半截输入留在框里不打扰宿主。
-   */
+  /** One draft per advisor numeric field; only in-range integers commit, half-typed input stays local. */
   const advisorNumbers = {
     advisorBudget: advisorBudget,
     advisorOutput: advisorOutput,
@@ -523,13 +424,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     setAdvisorDrafts(Object.fromEntries(Object.entries(advisorNumbers).map(([key, value]) => [key, String(value)])))
   }, [advisorBudget, advisorOutput, advisorContext, advisorTimeout, advisorRetry])
 
-  /**
-   * 提交一个顾问数字字段。
-   * @param row - 出问题的是哪一行。
-   * @param field - 本插件 Config 的根字段名。
-   * @param raw - 输入框原始文本。
-   * @param bounds - 合法范围。
-   */
   const editAdvisorNumber = (
     row: 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry',
     field: ProgressUpdatesField,
@@ -542,12 +436,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     write(row, field, parsed)
   }
 
-  /**
-   * 写一个字段；宿主拒绝、传输失败、没有通道都落到该行的说明行上。
-   * @param row - 出问题的是哪一行。
-   * @param field - 字段名（本插件 Config 的根字段）。
-   * @param next - 新值。
-   */
   const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
     setFailure(undefined)
     if (settings === undefined) {
@@ -561,8 +449,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
       setFailure({ row, text: error instanceof Error ? error.message : String(error) })
       return
     }
-    // false 是契约里的拒绝/跳过答复（宿主不收这个值、条目不可写），必须让用户
-    // 看见，否则没落地的值会读成已生效。
+    // `false` means rejected or skipped; show it, or an unapplied value would read as effective.
     void Promise.resolve(answer).then(
       (accepted) => {
         if (!accepted) setFailure({ row, text: translate('settingsSaveFailed') })
@@ -575,34 +462,31 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     )
   }
 
-  /** 读取宿主目录；失败时保留二级页并提供重试。 */
+  /** Keep the subpage available with a retry when the directory read fails. */
   const loadReasoningSeedCatalog = async (): Promise<void> => {
     if (loadReasoningSeedRoutes === undefined) {
       setReasoningSeedCatalog({ status: 'error', routes: [] })
       return
     }
-    setReasoningSeedCatalog({ status: 'loading', routes: [] })
+    setReasoningSeedCatalog((current) => ({ status: 'loading', routes: current.routes }))
     try {
-      const routes = await loadReasoningSeedRoutes()
+      const routes = await loadReasoningSeedRoutes({
+        onRoutes: (available) => { setReasoningSeedCatalog({ status: 'loading', routes: available }) },
+      })
       setReasoningSeedCatalog({ status: 'ready', routes })
     } catch {
-      setReasoningSeedCatalog({ status: 'error', routes: [] })
+      setReasoningSeedCatalog((current) => ({ status: 'error', routes: current.routes }))
     }
   }
 
-  /** 打开二级配置页；第一次打开时才读取目录。 */
+  /** Open a subpage; the directory loads on first open only. */
   const openReasoningSeedDetail = (): void => {
     setDetailView('reasoningSeed')
     if (reasoningSeedCatalog.status === 'idle') void loadReasoningSeedCatalog()
   }
 
-  /** 打开顾问的二级配置页。 */
   const openAdvisorDetail = (): void => { setDetailView('advisor') }
 
-  /**
-   * 切换一条供应商模型路线；空集合即关闭整个功能。
-   * @param target - 要切换的供应商模型路线。
-   */
   const toggleReasoningSeedTarget = (target: ReasoningSeedTarget): void => {
     const routes = reasoningSeedCatalog.routes
     const catalogKeys = new Set(routes.map((route) => reasoningSeedTargetKey(route)))
@@ -623,10 +507,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     ])
   }
 
-  /**
-   * 阈值输入：只有落进 1..50 的整数才提交，半截输入不打扰宿主。
-   * @param raw - 输入框的原始文本。
-   */
   const editThreshold = (raw: string): void => {
     setDraft(raw)
     const parsed = Number(raw)
@@ -634,17 +514,11 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     write('threshold', 'progressUpdatesNudgeThreshold', parsed)
   }
 
-  /**
-   * 压缩阈值输入：输入期间只改草稿，避免每次按键都写入并触发 K/M 回显。
-   * @param raw - 输入框的原始文本。
-   */
+  /** While typing, only the draft changes, so every keystroke does not write and trigger K/M echoing. */
   const editCompactThreshold = (raw: string): void => {
     setCompactThresholdDraft(raw)
   }
 
-  /**
-   * 提交压缩阈值：失焦或 Enter 时解析一次；非法输入回到宿主当前值。
-   */
   const commitCompactThreshold = (): void => {
     const raw = compactThresholdDraft
     const parsed = parseCapacityOrZero(raw)
@@ -657,22 +531,21 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     write('compactThreshold', 'compactAfterTasksThreshold', parsed)
   }
 
-  /** 打开面板再收起设置。 */
   const open = (): void => {
-    // 先开面板再关设置：顺序反过来的话，壳一收起来面板会跟着那一帧一起丢焦点。
+    // Open the panel before closing settings; the reverse order drops panel focus with the closing shell.
     try {
       openPanel()
     } catch {
-      // 没装右侧栏时打开必然抛错；设置页不该因此整页报错。
+      // With no right sidebar the open call throws; the settings page must not fail with it.
     }
     try {
       close()
     } catch {
-      // 壳的关闭回调缺失或已失效：按钮本身仍然完成了一次打开。
+      // The shell's close callback is missing or stale; the button still performed an open.
     }
   }
 
-  const reasoningSeedGroups = reasoningSeedCatalog.status === 'ready'
+  const reasoningSeedGroups = reasoningSeedCatalog.status !== 'idle'
     ? groupReasoningSeedRoutes(reasoningSeedCatalog.routes)
     : []
   const catalogTargetKeys = new Set(reasoningSeedCatalog.routes.map((route) => reasoningSeedTargetKey(route)))
@@ -681,13 +554,13 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     .map((route) => ({ provider: route.provider, model: route.model }))
   const configuredReasoningSeedTargets = explicitReasoningSeedTargets
     ?? (legacyReasoningSeedTargets.length > 0 ? legacyReasoningSeedTargets : [...DEFAULT_REASONING_SEED_TARGETS])
-  const extraReasoningSeedTargets = reasoningSeedCatalog.status === 'ready'
+  const extraReasoningSeedTargets = reasoningSeedCatalog.status !== 'idle'
     ? configuredReasoningSeedTargets.filter((target) => !catalogTargetKeys.has(reasoningSeedTargetKey(target)))
     : []
   const activeReasoningSeedTargets = explicitReasoningSeedTargets ?? configuredReasoningSeedTargets
   const activeReasoningSeedKeys = new Set(activeReasoningSeedTargets.map((target) => reasoningSeedTargetKey(target)))
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
-  // 二级页收起后，主卡片仍要能看出顾问组里有一次保存失败。
+  // Keep the main card showing a failed advisor save after the subpage closes.
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
   const failureIn = (rows: readonly string[]): string | undefined =>
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
@@ -1061,8 +934,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     )
   }
 
-
-  if (detailView === 'advisor') {
+if (detailView === 'advisor') {
     return (
       <div className="dsh-progress-overview" data-dsh-plugin="progress-updates" data-dsh-part="settings-advisor-detail">
         <div className="dsh-progress-detail-head">
@@ -1523,9 +1395,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
             <option value="auto">{translate('settingsLanguageAuto')}</option>
             <option value="zh">{translate('settingsLanguageZh')}</option>
             <option value="en">{translate('settingsLanguageEn')}</option>
-            {/* A forced language, not the UI language: 'auto' already follows the
-                conversation, and this one exists for a user who wants Russian
-                output while chatting in another language. */}
+            {/* Forced language, not UI language: 'auto' follows the conversation, while this is for Russian output in another UI language. */}
             <option value="ru">{translate('settingsLanguageRu')}</option>
           </select>
         </CardRow>

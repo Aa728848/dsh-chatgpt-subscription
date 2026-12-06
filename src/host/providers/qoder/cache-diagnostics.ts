@@ -1,4 +1,3 @@
-/** 逐请求缓存观察的进程内环形缓冲；只保留最近若干条，重启清空。 */
 import { createHash } from 'node:crypto'
 import type { QoderCacheObservationDto } from '../../../shared/qoder-contracts.ts'
 
@@ -18,7 +17,6 @@ function toolNames(tools: unknown): string {
     .join(',')
 }
 
-/** 记录一条带用量的请求；没有用量帧的请求不调用。 */
 export function recordQoderCacheObservation(input: {
   readonly model: string
   readonly accountId: string | null
@@ -48,12 +46,10 @@ export function recordQoderCacheObservation(input: {
   while (observations.length > MAX_OBSERVATIONS) observations.shift()
 }
 
-/** 最近请求的快照（副本），最新在后。 */
 export function readQoderCacheObservations(): QoderCacheObservationDto[] {
   return observations.map((item) => ({ ...item }))
 }
 
-/** 测试用：清空。 */
 export function resetQoderCacheObservationsForTests(): void {
   observations.length = 0
 }

@@ -1,14 +1,10 @@
-/** Public Advisor contracts shared by Host and Web; never include credentials or transcript content. */
 export const CONSULT_ADVISOR_TOOL_NAME = 'consult_advisor'
 export const ADVISOR_STATE_PATH = '/advisor/state'
 /**
- * 顾问请求的默认预算：9 分钟。
- *
- * 工具/Code Run 的外层上限是 PTC 的 600 秒硬顶；请求留 60 秒收尾，避免
- * 顾问刚好在工具截止点返回时被外层抢先取消。
+ * 默认预算 9 分钟：PTC 外层硬顶 600 秒，留 60 秒收尾，避免顾问返回时
+ * 被外层取消。
  */
 export const ADVISOR_DEFAULT_TIMEOUT_MS = 540_000
-/** 顾问工具的时限：吃满 PTC 的 600 秒上限，给请求留出收尾余量。 */
 export const ADVISOR_TOOL_TIMEOUT_MS = 600_000
 export const ADVISOR_DEFAULT_MAX_TOKENS = 4_096
 export const ADVISOR_DEFAULT_CONTEXT_TOKENS = 100_000
@@ -25,16 +21,13 @@ export interface AdvisorLimits {
   timeoutMs: number
   maxRetries: number
   contextTokenBudget: number
-  /** Cumulative advisor tokens one conversation may spend before consultations stop. */
   sessionTokenBudget: number
 }
-/** Cumulative advisor spend for one conversation, reported separately from main-model usage. */
 export interface AdvisorUsage {
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
-  /** How many consultations were actually answered. */
   calls: number
 }
 export interface AdvisorStateDto {
@@ -43,7 +36,7 @@ export interface AdvisorStateDto {
   selection: AdvisorRoute | null
   defaultEnabled: boolean
   defaultSelection: AdvisorRoute | null
-  /** True when this session has no choice of its own and follows an inherited one (an ancestor session or the user-level default). */
+  /** 本会话无独立选择，继承祖先会话或用户级默认。 */
   inherited: boolean
   limits: AdvisorLimits
   usage: AdvisorUsage

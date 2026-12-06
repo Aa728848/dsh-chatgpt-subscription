@@ -8,14 +8,12 @@ import {
 import { CopilotOAuthError } from './oauth.ts'
 
 /**
- * How long before expiry a session token is traded again.
- *
- * magpie renews at two minutes left (`account.go:1768`, `time.Until(...) > 2*time.Minute`);
- * an inference request takes long enough that "still valid now" is not enough.
+ * Renew two minutes before expiry: an inference request can outlast the remaining
+ * validity, so "still valid now" is not enough (magpie `account.go`).
  */
 export const COPILOT_SESSION_MARGIN_MS = 2 * 60_000
 
-/** `copilot_plan` → display label (magpie `copilot_accounts.go:346-350`). */
+/** `copilot_plan` → display label (magpie `copilot_accounts.go`). */
 const PLAN_LABELS: Readonly<Record<string, string>> = Object.freeze({
   free: 'Free',
   individual: 'Pro',
@@ -37,11 +35,8 @@ function wireNumber(value: number | string | undefined | null): number | null {
 }
 
 /**
- * Derive the display label from the plan and the SKU.
- *
- * Education and Free are decided by the SKU first: those two plans report a
- * generic `copilot_plan` and only the SKU distinguishes them
- * (magpie copilot_entitlement.go:12-26).
+ * Education and Free both report a generic `copilot_plan`; only the SKU distinguishes
+ * them, so derive the display label from SKU first (magpie `copilot_entitlement.go`).
  */
 export function copilotPlanLabel(plan: string, accessTypeSku: string): string {
   if (accessTypeSku === 'free_educational_quota') return 'Education'
@@ -86,11 +81,8 @@ function snapshotOf(key: string, raw: unknown): CopilotQuotaSnapshotDto | null {
 }
 
 /**
- * The quota snapshots `copilot_internal/user` carries, in wire order.
- *
- * The key is the window's own name (`premium_interactions`, `chat`): the line
- * never invents one, so a plan that publishes nothing produces an empty list and
- * the card shows no meter at all.
+ * The window key is its own name (`premium_interactions`, `chat`); never invent one.
+ * A plan that publishes no snapshots yields an empty list and no meter.
  */
 export function parseCopilotQuotaSnapshots(value: unknown): CopilotQuotaSnapshotDto[] {
   if (!isRecord(value)) return []
@@ -114,12 +106,9 @@ export function copilotQuotaUsedPercent(snapshot: CopilotQuotaSnapshotDto): numb
 }
 
 /**
- * Who a GitHub token belongs to, and which Copilot plan it carries.
- *
- * Two reads, in the order magpie does them (copilot_accounts.go:354-393): the
- * login first, then the entitlement. A 401/403/404 on the entitlement means the
- * account simply has no Copilot subscription, which is a sign-in answer rather
- * than a transport failure.
+ * Read login first, then entitlement (magpie `copilot_accounts.go`). A 401/403/404 on the
+ * entitlement means the account has no Copilot subscription: a sign-in answer, not a
+ * transport failure.
  */
 export async function readCopilotAccountFacts(
   token: string,
@@ -162,12 +151,8 @@ export class CopilotSessionTokenError extends Error {
 }
 
 /**
- * Trade the GitHub token for a Copilot session token.
- *
- * The reply is `{ token, expires_at }` with the expiry in SECONDS
- * (magpie `account.go:1424-1425`). A 403 means this token belongs to the
- * Copilot CLI, which is not allowed to make the trade; callers fall back to
- * presenting the GitHub token itself (see {@link CopilotSessionTokenCache}).
+ * The reply's `expires_at` is in SECONDS. A 403 means a Copilot-CLI token cannot be
+ * traded; callers must present the GitHub token itself (see {@link CopilotSessionTokenCache}).
  */
 export async function exchangeCopilotSessionToken(
   credentials: CopilotCredentials,
@@ -202,13 +187,9 @@ export function copilotSessionNeedsRenewal(session: CopilotSessionToken | null, 
 }
 
 /**
- * Per-account session-token cache.
- *
- * The GitHub token is long-lived and the session token is short-lived, so the
- * exchange is cached per account and re-run on expiry — not on every request,
- * and not via a refresh token (the exchange issues no refresh grant at all).
- * A 403 trades are remembered per account: repeating a refused trade on every
- * request would cost one round trip per request for nothing.
+ * Cache the short-lived session token per account and re-trade on expiry, not every
+ * request. The exchange issues no refresh grant. Remember a refused 403 trade so it is
+ * not retried pointlessly.
  */
 export class CopilotSessionTokenCache {
   private readonly sessions = new Map<string, CopilotSessionToken>()
@@ -235,7 +216,7 @@ export class CopilotSessionTokenCache {
     } catch (error) {
       if (error instanceof CopilotSessionTokenError && error.status === 403) {
         // The CLI's token is refused by the trade; presenting it directly is what
-        // the official CLI does (magpie copilot_cli.go:3-6).
+        // the official CLI does (magpie copilot_cli.go).
         this.refused.add(accountId)
         return { token: credentials.githubToken, traded: false }
       }

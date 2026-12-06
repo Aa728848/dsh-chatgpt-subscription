@@ -1,13 +1,8 @@
-/**
- * Command Code model capability table.
- */
 
 /**
- * One modality the official registry declares for a model.
- *
- * `file` is part of the official vocabulary but not of DSH's: the harness's
- * modality map knows `text` and `image`, and this route sends no file parts, so
- * the registry's `file` never reaches the harness.
+ * One modality the official registry declares for a model. `file` is part of the official
+ * vocabulary but not of DSH's: the harness's modality map knows `text` and `image`, and this
+ * route sends no file parts, so the registry's `file` never reaches the harness.
  */
 export type CommandCodeModality = 'text' | 'image' | 'file'
 
@@ -1011,15 +1006,11 @@ export const COMMAND_CODE_MODELS: readonly CommandCodeModelDef[] = [
   },
 ]
 
-/**
- * Models the public catalog serves that the embedded CLI registry does not yet
- * transcribe.
- *
- * The registry snapshot pinned by the catalog test is a faithful CLI artifact;
- * an id that appears only on `/provider/v1/models` must not be inserted into it.
- * This overlay keeps the live-only model selectable offline while claiming only
- * the fields the public listing actually publishes.
- */
+/** Models the public catalog serves that the embedded CLI registry does not yet transcribe. The
+ * registry snapshot pinned by the catalog test is a faithful CLI artifact; an id that appears
+ * only on `/provider/v1/models` must not be inserted into it. This overlay keeps the live-only
+ * model selectable offline while claiming only the fields the public listing actually
+ * publishes. */
 export const COMMAND_CODE_CATALOG_ONLY_MODELS: readonly CommandCodeModelDef[] = [
   {
     id: 'minimax/minimax-m4',
@@ -1040,14 +1031,11 @@ export function commandCodeModelDef(modelId: string): CommandCodeModelDef | unde
     ?? COMMAND_CODE_CATALOG_ONLY_MODELS.find((model) => model.id === modelId)
 }
 
-/**
- * One catalog refresh's changes to the shipped default selection, newest first.
- *
- * Applying these in order reconstructs every earlier unedited selection: remove
- * the ids that refresh added, then restore the ids it retired. Keeping each
- * generation separate matters once two refreshes have shipped; folding their
- * additions into one list would skip the intermediate default entirely.
- */
+/** One catalog refresh's changes to the shipped default selection, newest first. Applying these
+ * in order reconstructs every earlier unedited selection: remove the ids that refresh added,
+ * then restore the ids it retired. Keeping each generation separate matters once two refreshes
+ * have shipped; folding their additions into one list would skip the intermediate default
+ * entirely. */
 export interface ShippedDefaultMigration {
   version: string
   added: readonly string[]

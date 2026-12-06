@@ -1,11 +1,9 @@
 /**
- * Which account a "re-login" on one row is allowed to sign back in as.
- *
- * The device flow authorizes whichever account the browser already is, and the
- * pool then adds THAT account. Without a binding, clicking "re-login" on one row
- * while another account is signed in replaced a different row and moved the
- * rotation with it — the card then looked like the pool had switched by itself.
- * These pin the refusal, and that a refusal writes nothing at all.
+ * Which account a "re-login" on one row is allowed to sign back in as. The device flow authorizes
+ * whichever account the browser already is, and the pool then adds THAT account. Without a binding,
+ * clicking "re-login" on one row while another account is signed in replaced a different row and moved
+ * the rotation with it — the card then looked like the pool had switched by itself. These pin the
+ * refusal, and that a refusal writes nothing at all.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
@@ -175,7 +173,7 @@ function harness(fetchFn: typeof fetch): {
   return { pool, routeStore, handler: routes[0]!.handler, opened }
 }
 
-/** Poll the flow the way the card does until it is no longer pending. */
+
 async function settledFlow(handler: Handler): Promise<KimiCodeLoginFlowStatus> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const exchange = fakeExchange()

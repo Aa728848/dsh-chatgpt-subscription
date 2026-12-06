@@ -1,4 +1,3 @@
-/** Signed HTTP primitives shared by CodeArts chat, catalog and quota requests. */
 import { createHash } from 'node:crypto'
 import type { CodeartsCredentials } from './token-store.ts'
 import { signCodeartsRequest } from './signer.ts'

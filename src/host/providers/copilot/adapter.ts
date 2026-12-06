@@ -37,24 +37,16 @@ const RETRY_POLICY = resolveRetryPolicy({
   backoff: { initialDelayMs: 1500, maxDelayMs: 15_000, jitterRatio: 0.2 },
 }, 'dsh-chatgpt-subscription.copilot.retry')
 
-/**
- * Process-wide serialization of same-prefix requests.
- *
- * Copilot publishes no cache TTL, so the coordinator is given no warm window: it
- * only stops two requests that share one cold prefix from racing each other into
- * two separate cache entries.
- */
+/** Process-wide serialization of same-prefix requests. Copilot publishes no cache TTL, so the
+ * coordinator is given no warm window: it only stops two requests that share one cold prefix from
+ * racing each other into two separate cache entries. */
 const prefixRequests = new PrefixRequestCoordinator({ waitMs: 2500 })
 
-/**
- * The guarded transport: trade the session token at call time, then send.
- *
- * The trade is deliberately late (inside both the coordinator and the budget-recovery
- * wrapper) so a re-trade cannot reorder two requests that share one cached prefix, and a
- * recovered retry carries the same bearer decision as the first attempt. Exported so the
- * recovery path can be driven directly in tests without inventing a wire output cap the
- * endpoint may refuse.
- */
+/** The guarded transport: trade the session token at call time, then send. The trade is deliberately
+ * late (inside both the coordinator and the budget-recovery wrapper) so a re-trade cannot reorder two
+ * requests that share one cached prefix, and a recovered retry carries the same bearer decision as the
+ * first attempt. Exported so the recovery path can be driven directly in tests without inventing a
+ * wire output cap the endpoint may refuse. */
 export function copilotGuardedFetch(
   baseFetch: typeof fetch,
   bearer: () => Promise<{ token: string }>,

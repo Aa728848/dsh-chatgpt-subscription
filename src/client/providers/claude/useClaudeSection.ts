@@ -1,11 +1,6 @@
-/**
- * The Claude card's state, effects and actions.
- *
- * Split out of 'ClaudeSection.tsx' so that file is markup and this one is
- * behaviour: what the card tracks, what it derives from a status answer, and
- * every request a control can make. The view reads one named shape — see
- * `ClaudeSectionView` — so the contract between the two is visible here rather
- * than inferred from a thousand lines of JSX.
+/** The Claude card's state, effects and actions. The view reads one named shape — see
+ * `ClaudeSectionView` — so the contract between the two is visible here rather than inferred from
+ * a thousand lines of JSX.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
@@ -30,12 +25,9 @@ import { useLineDict } from '../../common/line-locale.ts'
 const API = '/claude/api'
 const api = createLineApi(API, 'Claude')
 
-/**
- * The poll cadence of a pending sign-in.
- *
- * There is NO SSE channel in this plugin — every sibling line polls
- * 'login/status' on a timer while the user is in the browser, and this one does
- * the same so a stalled flow is visible rather than silent.
+/** The poll cadence of a pending sign-in. There is NO SSE channel in this plugin — every sibling
+ * line polls 'login/status' on a timer while the user is in the browser, and this one does the
+ * same so a stalled flow is visible rather than silent.
  */
 const LOGIN_POLL_MS = 2000
 
@@ -45,73 +37,68 @@ export interface ClaudeSectionProps {
   loadModelDirectory?: () => void
 }
 
-/**
- * Everything the card's view consumes, grouped by kind.
- *
- * Returned as one named shape instead of one status blob: a reader can see at a
- * glance what the hook tracks, what it computes from a status answer, and what
- * the view is allowed to ask it to do.
+/** Everything the card's view consumes, grouped by kind. Returned as one named shape instead of
+ * one status blob: a reader can see at a glance what the hook tracks, what it computes from a
+ * status answer, and what the view is allowed to ask it to do.
  */
 export interface ClaudeSectionView {
-  /** Values that change as the card runs. */
+
   state: {
-    /** Last status answer; null until the first read lands. */
+
     status: ClaudeWebStatus | null
-    /** True until the first status read settles, whatever its outcome. */
+
     loading: boolean
-    /** Id of the action in flight, or null; every disabled control reads it. */
+
     busy: string | null
-    /** The failure the card's error strip shows. */
+
     error: string | null
-    /** The sign-in flow being polled, when one is running. */
+
     flow: ClaudeLoginFlowDto | null
-    /** Result of the last explicit connection test. */
+
     connection: ClaudeConnectionDto | null
-    /** What the user has typed into the manual-paste box. */
+
     pasteValue: string
-    /** One free-text capacity draft per model, keyed by model id. */
+
     contextDrafts: Record<string, string>
-    /** Model id whose context-window save or restore is in flight. */
+
     savingModel: string | null
-    /** One free-text max_tokens draft per model, keyed by model id. */
+
     maxTokensDrafts: Record<string, string>
   }
-  /** Facts read straight off the current status answer. */
+
   derived: {
-    /** Every account row the shared pool card lists. */
+
     accounts: ClaudeAccountSummaryDto[]
-    /** Whether any row is a snapshot of a sign-in this plugin does not own. */
+
     hasAdopted: boolean
-    /** Models the context-window editor offers: the enabled ones only. */
+
     contextModels: ClaudeModelOption[]
-    /** How many stored overrides exist, whether or not a row still shows them. */
+
     overrideCount: number
-    /** Models with a saved max_tokens. */
+
     maxTokensOverrideCount: number
-    /** The displayed account's quota snapshot, when the host has one. */
+
     quota: ClaudeAccountQuota | null | undefined
-    /** Windows of that snapshot, shortest first. */
+
     windows: ClaudeQuotaWindow[]
-    /**
-     * The line's dictionary, handed to the shared pool card as one object.
-     *
-     * The hook already owns it for its own sentences, so the view takes the same
-     * object from here rather than reaching for a second import.
+    /** The line's dictionary, handed to the shared pool card as one object. The hook already owns it
+     * for its own sentences, so the view takes the same object from here rather than reaching for a
+     * second import.
      */
     poolLabels: typeof zh
   }
-  /** Everything the view can trigger. */
+
   actions: {
     /** Start a sign-in; opens the authorize page when the flow carries one. */
     login(): Promise<void>
     cancelLogin(): Promise<void>
-    /** Finish a manual-mode sign-in with the pasted code. */
+
     submitPaste(): Promise<void>
     /** Add the local Claude Code sign-in as a snapshot. */
     adopt(): Promise<void>
     /** Forget every imported snapshot, or one of them. */
     stopImporting(accountId?: string): Promise<void>
-    /** One account-level action on the shared pool card. */
+
     accountAction(
       action: 'set-primary' | 'delete' | 'clear-cooldown',
       accountId: string,
@@ -138,9 +125,9 @@ export interface ClaudeSectionView {
     saveMaxTokens(modelId: string): Promise<void>
     resetMaxTokens(modelId: string): Promise<void>
     resetAllMaxTokens(): Promise<void>
-    /** Edit one capacity draft mid-typing; the editor never parses it. */
+
     updateContextDraft(modelId: string, draft: string): void
-    /** Edit the manual-paste box. */
+
     setPasteValue(value: string): void
   }
 }
@@ -176,7 +163,6 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     loadModelDirectory?.()
   }, [onModelChange, loadModelDirectory])
 
-  /** Report one failure in the card's error strip. */
   const reportError = useCallback((err: unknown): void => {
     setError(err instanceof Error ? err.message : String(err))
   }, [])
@@ -218,9 +204,7 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
   // per-account re-login — ends in the same 'pending' state, so one effect
   // drives all of them.
   useEffect(() => {
-    // 'exchanging' too: the host reports it while the code is redeemed, and a
-    // poll that lands in that window used to stop polling for good - the card
-    // then sat on "exchanging" while the host had long finished signing in.
+    // Polling continues through `exchanging`; stopping there could leave the card stuck after the host finished the exchange.
     if (flow?.status !== 'pending' && flow?.status !== 'exchanging') return
     const timer = window.setInterval(() => {
       void (async () => {
@@ -252,10 +236,8 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
         body: JSON.stringify({}),
       })
       setFlow(next)
-      // The card is the ONLY place the page is opened; the host no longer opens
-      // it too (that showed two identical login pages). The desktop shell hands
-      // window.open to the system browser, and a blocked popup changes nothing:
-      // the card renders the link below.
+      // The card alone opens the authorization page; opening it from the host too produced duplicate tabs.
+      // If a popup is blocked, the same link stays visible below.
       if (next.authUrl) window.open(next.authUrl, '_blank', 'noopener,noreferrer')
     } catch (err) {
       reportError(err)
@@ -273,7 +255,6 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     }
   }
 
-  /** Finish a manual-mode sign-in with the code the user pasted. */
   const submitPaste = async () => {
     if (pasteValue.trim() === '') return
     try {
@@ -336,7 +317,6 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     }
   }
 
-  /** One account-level action on the shared pool card. */
   const accountAction = async (
     action: 'set-primary' | 'delete' | 'clear-cooldown',
     accountId: string,
@@ -373,12 +353,9 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     }
   }
 
-  /**
-   * Re-authorize ONE account.
-   *
-   * Nothing is deleted: the sign-in route is addressed at this account id, so
-   * the new credential lands in that row and keeps its alias and place in the
-   * rotation. The flow DTO it returns is what starts the polling above.
+  /** Re-authorize ONE account. Nothing is deleted: the sign-in route is addressed at this account
+   * id, so the new credential lands in that row and keeps its alias and place in the rotation. The
+   * flow DTO it returns is what starts the polling above.
    */
   const relogin = (accountId: string): void => {
     void (async () => {
@@ -558,12 +535,9 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     }
   }
 
-  /**
-   * Clear one override.
-   *
-   * `null` is the card's "restore the catalog default" and the host preserves
-   * it through its own normalization, which is what makes this a delete rather
-   * than a save of the default value.
+  /** Clear one override. `null` is the card's "restore the catalog default" and the host preserves
+   * it through its own normalization, which is what makes this a delete rather than a save of the
+   * default value.
    */
   const resetContextWindow = async (modelId: string) => {
     try {
@@ -586,7 +560,7 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     }
   }
 
-  /** Clear every stored override, including models the picker no longer shows. */
+  /** Clear every stored override, including models absent from the picker. */
   const resetAllContextWindows = async () => {
     const models = Object.keys(status?.contextWindowOverrides ?? {})
     if (models.length === 0) return

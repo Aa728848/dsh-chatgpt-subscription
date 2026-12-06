@@ -1,26 +1,3 @@
-/**
- * Step Code 线路的号池：共享 `AccountPoolCore` 之上的薄封装。
- *
- * 存储、序列化、可用性、轮转、429 冷却都由 `src/host/common/account-pool.ts` 管；
- * 本文件只回答「Step 这条线的凭据长什么样、谁能被刷新、身份怎么算、卡片怎么装配」。
- *
- * 四个与兄弟线路不同的地方，各有理由：
- *
- * 1. **两区可以同时在池里。** 区域是凭据的属性（计划 §1），一区铸造的 Key 被另一区拒绝，
- *    所以去重键里必须带区域：否则同一个账号名在两个部署上会被合并成一行，
- *    然后那一行的凭据被拿去打另一个区的主机——一次不会被任何本地检查发现的串区。
- * 2. **凭据永不过期、永不刷新。** `needsRefresh` 恒为 false，`refresh` **一定抛错**；
- *    `expiresAt` 恒为 `STATIC_EXPIRES_AT`（Number.MAX_SAFE_INTEGER）且刻意**不**实现
- *    `expiresAt` 钩子——把一个「永不过期」写成卡片上的 expiresAt 会让人以为它会过期。
- *    适配器收到 401 时 markAuthFailed，那才是上游自己说的失效。
- * 3. **adopt 快照可删。** 与 codex/claude/glm 不同：本插件只读 `~/.stepcode/auth.json`，
- *    从不写它；删掉池里的一行只是删掉本插件自己的加密记录，用户的 stepcode 会话不动。
- *    所以这里没有 glm 那条「adopt 账号不可删」的规则。
- * 4. **额度装配复用共享的 `quotaWindow()` / `poolQuota()`**，不另写第三份。
- *    窗口长度取 types.ts 的 QUOTA_WINDOW_MINUTES（共享窗口 DTO 里没有窗口 key，
- *    那是线路自己的桥），`label` 传空串（窗口名的规范在客户端字典里），
- *    `usedPercent` 为 null 的窗口由 `quotaWindow()` 丢弃（null 不是 0%，是「未说明」）。
- */
 
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -74,10 +51,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 它是 `oauth.ts` 的 `StepCodeStoredCredential` 加两个**来源**标记：
  *
  * - `adopted`：这一份是本机 stepcode 登录态的拷贝（卡片的来源标记）。
- * - `sourcePath`：读到它的确切文件，卡片可以显示给用户。
- *
- * 凭据本身（access / refresh / expires / profile / uid）与 OAuth 模块装配的完全一致，
- * 因为它们**就是**同一个东西：Step 的 api_key 不分来源，池里也不该分。
  */
 export interface StepCodeCredentials extends StepCodeStoredCredential {
   adopted?: true
@@ -86,18 +59,13 @@ export interface StepCodeCredentials extends StepCodeStoredCredential {
 
 /** 一个池内账号行。凭据整个随行存放；其余是卡片渲染用的非机密事实。 */
 export interface StepCodePoolAccount extends PoolAccountShape<StepCodeCredentials> {
-  /** 账号所属区域；由凭据的 profile 决定，这里是给它做索引用。 */
   region: StepCodeRegion
-  /** 这份凭据的来源（浏览器授权 / 手动粘贴 / adopt），供卡片显示。 */
   source: StepCodeCredentialSource
-  /** 控制台侧的账号显示名（非机密）。 */
   accountName?: string
 }
 
-/** 凭据来源，逐字取自 types.ts 的 PROFILE_HOSTS[].credentialSource 之外的用户动作。 */
 export type StepCodeCredentialSource = 'browser' | 'apiKey' | 'adopt'
 
-/** 号池切片：共享摘要 + 本线路的 profile 与区域。 */
 export type StepCodeAccountSummary = StepCodeAccountSummaryDto
 
 /** 本线路自己的加密号池文件。与凭据文件分开：池可以有多行，凭据文件只有主账号一份。 */
@@ -105,7 +73,6 @@ export function stepCodePoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'step-code-pool.json')
 }
 
-/** keychain / Secret Service 的服务名。与其它线路各用各的，互不相干。 */
 export const STEP_CODE_POOL_KEYCHAIN_SERVICE = 'dsh-step-code-pool'
 
 /**
@@ -113,10 +80,6 @@ export const STEP_CODE_POOL_KEYCHAIN_SERVICE = 'dsh-step-code-pool'
  *
  * 组成是「区域 + uid」，两段都非机密，也都不随重新登录而变（Step 的 api_key 每次登录
  * 都可能换一把新的，拿 api_key 当键会让同一个账号每次登录都长成新账号，号池无限增长）。
- *
- * 没有 uid 时退回「区域 + api_key 的 SHA-256 前 16 字节」：那是**指纹**，不是身份，
- * 但它至少保证同一把 Key 落到同一行；两段全空才返回 undefined，那时核心自己生成
- * `acc_<random>`，把这一行**新增**而不是与某个无关凭据合并。
  */
 export function stepCodePoolIdentity(credentials: StepCodeCredentials): string | undefined {
   const uid = (credentials.uid ?? '').trim()
@@ -126,7 +89,6 @@ export function stepCodePoolIdentity(credentials: StepCodeCredentials): string |
   return credentials.profile + ':key:' + createHash('sha256').update(key).digest('hex').slice(0, 16)
 }
 
-/** 账号没有自带可认名字时的默认别名。 */
 function defaultAliasFor(credentials: StepCodeCredentials, position: number): string {
   const uid = (credentials.uid ?? '').trim()
   const suffix = credentials.adopted === true ? '（来自 stepcode 客户端）' : '账号 ' + position
@@ -200,8 +162,6 @@ export function parseStepCodeCredentials(value: unknown): StepCodeCredentials {
  *
  * 凭据重新过一遍 `parseStepCodeCredentials`，所以一行不可能装着一份 store 会拒绝写回的形状。
  * `region` / `source` 必须显式恢复：行上的这两个字段是索引，丢了会让卡片把国区账号画成国际区。
- * 一行凭据读不通就**丢弃这一行**而不是整体报错——`read()` 会吞掉一次加载失败并回落，
- * 抛错等于让一行坏数据带走整个池。
  */
 export function parseStepCodePoolData(value: unknown): PoolData<StepCodePoolAccount> {
   if (!isRecord(value)) throw new Error(t('sc.poolPayloadInvalid', { provider: PROVIDER_NAME }))
@@ -248,8 +208,6 @@ export function parseStepCodePoolData(value: unknown): PoolData<StepCodePoolAcco
  *
  * 每个窗口**按长度**而不是按一个字符串来标注：窗口名的规范在客户端字典里，host 没有
  * 资格下发展示文案，而知道自己长度的窗口可以让共享卡片直接从长度推出名字。
- * `usedPercent` 为 null 的窗口由 `quotaWindow()` 丢掉——null 不是 0%，是「未说明」，
- * 画成一条进度条等于谎报用量。
  */
 export function stepCodePoolQuota(
   snapshot: StepCodeQuotaSnapshotDto | null | undefined,
@@ -266,15 +224,9 @@ export function stepCodePoolQuota(
   return poolQuota(snapshot.fetchedAt, windows)
 }
 
-// ---------------------------------------------------------------------------
-// 号池
-// ---------------------------------------------------------------------------
-
-/** 本线路号池的构造选项。全部可选：生产按池文件路径构造平台后端。 */
 export interface StepCodeAccountPoolOptions {
   /** 测试缝；生产按池文件路径构造平台后端（DPAPI / Keychain / SecretService）。 */
   backend?: CredentialStore<PoolData<StepCodePoolAccount>>
-  /** 本池接受的账号数上限。 */
   maxAccounts?: number
   /** 用户在设置里钉住的账号；钉住的账号冷却时自动让位给轮转（核心自己处理）。 */
   preferAccountId?: () => string | null
@@ -282,10 +234,6 @@ export interface StepCodeAccountPoolOptions {
 
 /**
  * 对一份凭据提出的刷新。
- *
- * 它**永远不会成功**，而**必须**是一个显式错误而不是一次静默的空操作：核心的刷新路径
- * 会把这个错误报给用户，而静默返回旧凭据会让一次注定失败的请求看起来像成功了。
- * 逐字照抄官方 refreshStepOAuth（index.ts:316-321）的拒绝语义。
  */
 export class StepCodeCredentialRefreshError extends Error {
   constructor() {
@@ -320,15 +268,11 @@ export class StepCodeAccountPool extends AccountPoolCore<
         addedAt,
         isPrimary,
       }),
-      // **刻意不实现 expiresAt**：Step 的 api_key 永不过期，而 expires = MAX_SAFE_INTEGER
+            // **刻意不实现 expiresAt**：Step 的 api_key 永不过期，而 expires = MAX_SAFE_INTEGER
       // 在卡片上会长成一条「expiresAt: 9007199254740991」，让人以为它会过期。
       // 「上游什么时候不再认这把 Key」只有上游知道，适配器收到 401 时 markAuthFailed 才是答案。
-      //
       // **不实现 needsRefresh**：没有 expiresAt 时核心本来就不会主动刷新，而显式写成
-      // `() => false` 会在将来有人补上 expiresAt 之后悄悄变成一句谎话。
-      //
-      // **refresh 一定抛错**：任何「续期」路径在这里都得到一句明确的拒绝，
-      // 而不是一次拿哨兵去换新凭据的徒劳请求。
+      // **refresh 一定抛错**：任何「续期」路径在这里都得到一句明确的拒绝。
       refresh: async () => { throw new StepCodeCredentialRefreshError() },
       // 一次失败**不**判死：这个账号没有自己会被轮换的令牌（api_key 只能重新授权），
       // 所以上游的一次网络故障或 5xx 不足以说明它坏了。真正的处置在适配器。
@@ -404,13 +348,11 @@ export class StepCodeAccountPool extends AccountPoolCore<
     return this.getEffectiveAccount(excludeIds, fetchFn, false, undefined, selection)
   }
 
-  /**
+    /**
    * 一次额度读属于哪个账号，连同读它用的凭据。
    *
    * 写在这里而不是路由里，是因为它是线路形状的：路由需要的是凭据**和**这次读所属的账号，
    * 这样快照才能记在它描述的那一行上，不会被一次轮转画到另一行名下。
-   * 选谁读是核心自己对「没有指名账号的调用方」的规则，这里照抄那三行，
-   * 因为核心只通过 `getFreshCredential` 暴露凭据本身。
    */
   async getQuotaReadTarget(fetchFn: typeof fetch = fetch): Promise<{
     accountId: string
@@ -436,12 +378,10 @@ export class StepCodeAccountPool extends AccountPoolCore<
   }
 }
 
-/** 状态应答里的号池切片。 */
 export interface StepCodePoolStatus {
   accounts: StepCodeAccountSummary[]
   activeAccountId?: string
   rotationStrategy: AccountRotationStrategy
-  /** 本进程是否装上了号池。 */
   poolInstalled: boolean
 }
 
@@ -468,16 +408,6 @@ export async function stepCodePoolStatus(
 
 /**
  * 把池状态装配成 `StepCodeStatusDto` 的号池切片。
- *
- * 这是**唯一**装配号池切片的地方（照抄 glm 的 `glmCodingPlanPoolStatus` + 同族先例）：
- * 一旦卡片、hub 汇总与适配器各装配一次，三处就会在「activeAccountId 缺失时给不给"
- * activeAccountId: undefined"」这种细节上漂移。
- *
- * 两个刻意的省略：
- *
- * - `activeAccountId` 只在**真的读到**时下发（共享 DTO 的 enabledModelIds 语义同源：
- *   缺省 = 没有钉住，而不是「钉住了 undefined」）。
- * - 读不出来的池给空列表而不是抛错：连接那一半仍然值得渲染。
  */
 export async function stepCodePoolStatusSlice(
   pool: StepCodeAccountPool | undefined,

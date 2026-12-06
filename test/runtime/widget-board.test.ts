@@ -20,48 +20,22 @@ import {
   type WidgetBoardService,
 } from '../../src/host/runtime/widget-board/provider.ts'
 
-/**
- * The provider, driven through its real registration function against doubles.
- *
- * The design under test is the boundary: what the board is handed (names,
- * versions, directory), what happens when any of that is missing or broken, and
- * that the one card this package ships names registrations this provider really
- * publishes.
- *
- * The two ChatGPT-only cards this provider used to publish are deliberately
- * absent: their shapes, their unit conversion and their capabilities went with
- * the cards that read them, so the cases covering them were deleted rather than
- * rewritten. What is left is what still exists — one `line-card` data source and
- * its three line capabilities — plus the lifecycle rules that outlived both
- * designs.
- */
 
-/** A directory the test owns, so nothing depends on the package layout. */
 const TEST_DIRECTORY = path.join(path.sep, 'test-widgets')
 
-/** What one widget-type registration captured. */
 interface RegistrationGroup {
   dataSources?: WidgetBoardDataSourceRegistration[]
   capabilities?: WidgetBoardCapabilityRegistration[]
 }
 
-/** A fake board plus everything it was handed. */
 interface FakeBoard {
   service: WidgetBoardService
   widgetTypes: Array<{ apiVersion: number, provider: string, directory: string }>
   groups: RegistrationGroup[]
   disposed: () => number
-  /** Open the gate a `manual` board holds its registration behind. */
   release: () => void
 }
 
-/**
- * A board double that records registrations.
- *
- * @param config - apiVersion to report, whether capabilities exist, and whether
- *   `registerWidgetType` should answer late (to exercise a load racing an unload).
- * @returns The board and what it was handed.
- */
 function fakeBoard(config: { apiVersion?: unknown, capabilities?: boolean, manual?: boolean } = {}): FakeBoard {
   const widgetTypes: FakeBoard['widgetTypes'] = []
   const groups: RegistrationGroup[] = []
@@ -98,7 +72,6 @@ function fakeBoard(config: { apiVersion?: unknown, capabilities?: boolean, manua
   }
 }
 
-/** A host context whose `inject` hands over the board (or nothing). */
 function fakeContext(service: WidgetBoardService | undefined) {
   const warnings: string[] = []
   const disposers: Array<() => void> = []
@@ -117,29 +90,14 @@ function fakeContext(service: WidgetBoardService | undefined) {
   return { ctx, warnings, disposers, injected }
 }
 
-/** Let the fire-and-forget registration settle. */
 async function settled(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-/**
- * The line registry options a real composition hands over, minus any pool.
- *
- * A registration reads no pool and calls no route, so an empty mapping is
- * enough: what is under test here is the registration, not a card read.
- */
 function lineOptions() {
   return { origin: () => 'http://127.0.0.1:3080', pools: {} }
 }
 
-/**
- * Register the provider against a fake board.
- *
- * @param board - The board to inject.
- * @param options - Directory override, and whether the composition has a line
- *   registry at all.
- * @returns The fake board, the host context and the disposers it collected.
- */
 async function start(
   board: FakeBoard,
   options: { directory?: string, lines?: boolean } = {},
@@ -153,12 +111,10 @@ async function start(
   return { ...host, board }
 }
 
-/** Every registration a group holds, data sources first. */
 function registrationsOf(group: RegistrationGroup | undefined) {
   return [...(group?.dataSources ?? []), ...(group?.capabilities ?? [])]
 }
 
-/** The board's own id rule, in the shape a manifest has to satisfy. */
 const BOARD_ID = /^[a-z][a-z0-9.-]{1,39}$/
 
 describe('widget board registration', () => {
@@ -258,8 +214,6 @@ describe('widget board registration', () => {
     await settled()
     expect(board.disposed()).toBe(1)
 
-    // Unloaded while the directory was still being read: the registration that
-    // lands afterwards is handed back instead of published.
     const late = fakeBoard({ manual: true })
     const pending = await start(late)
     for (const dispose of pending.disposers) dispose()
@@ -278,29 +232,16 @@ describe('widget board registration', () => {
   })
 
   it('resolves the shipped widget directory from the loaded module', () => {
-    // From `src/` in a test run and from `lib/` in the built package: both walk up
-    // to the package.json that names this package.
     expect(widgetsDirectory()).toBe(path.resolve(__dirname, '..', '..', 'widgets'))
   })
 })
 
-/**
- * What one shipped card's manifest states, as read from this package.
- *
- * Only the two fields that have to agree with a registration are modelled: the
- * data source the card reads and the capabilities it calls.
- */
 interface CardManifest {
   file: string
   source: unknown
   capabilities: unknown
 }
 
-/**
- * Every card this package ships, in directory order.
- *
- * @returns One entry per `widgets/<id>/widget.json`.
- */
 function shippedCards(): CardManifest[] {
   const root = path.resolve(__dirname, '..', '..', 'widgets')
   const ids = fs.readdirSync(root, { withFileTypes: true })

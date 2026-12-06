@@ -1,22 +1,6 @@
 /**
- * One-time import of the preferences earlier releases kept in the harness's own
- * settings document.
- *
- * Before harness 0.1.7 the plugin registered the `dsh-chatgpt-subscription`
- * namespace, so the harness persisted these preferences into
- * `$DSH_HOME/settings.yaml`. That document no longer exists from 0.1.7 on — the
- * plugin owns its storage there — so a generation without the register seam reads
- * the old section once and seeds the plugin document from it. A harness that
- * moved the document itself renames it to `settings.yaml.imported`, which is why
- * both names are read.
- *
- * The section is read from text rather than through a YAML dependency: this
- * package ships no YAML parser, and only its own four shapes ever appear under
- * that key — scalars, one nested map (`contextWindowOverrides`), block sequences
- * (`visibleModelIds`), and inline flow arrays. Anything the reader cannot make
- * sense of is left out, and the schema that validates the document decides what
- * the values mean.
- * @module dsh-chatgpt-subscription/legacy-preferences
+ * One-time import of legacy preferences from `$DSH_HOME/settings.yaml`. Both the live and
+ * `.imported` names are read; text parsing avoids adding a YAML dependency.
  */
 
 import fs from 'node:fs/promises'
@@ -24,16 +8,9 @@ import path from 'node:path'
 import { PREFERENCES_NAMESPACE } from '../../shared/preferences.ts'
 import { dshHomeDir } from './home.ts'
 
-/** Documents earlier harness releases may still hold the section in, in read order. */
 const LEGACY_DOCUMENTS = ['settings.yaml', 'settings.yaml.imported'] as const
 
-/**
- * Read the plugin's preferences out of the settings documents of earlier releases.
- *
- * @param homeDir - Harness home holding the documents; defaults to the live one.
- * @returns The stored preference values, or `undefined` when no document carries
- * a non-empty section for this plugin.
- */
+/** Stored preference values, or undefined when no document has a non-empty section. */
 export async function readLegacyPreferences(homeDir = dshHomeDir()): Promise<Record<string, unknown> | undefined> {
   for (const name of LEGACY_DOCUMENTS) {
     const document = await fs.readFile(path.join(homeDir, name), 'utf8').catch(() => undefined)
@@ -44,17 +21,14 @@ export async function readLegacyPreferences(homeDir = dshHomeDir()): Promise<Rec
   return undefined
 }
 
-/** Lines that carry content: blank and comment-only lines never do. */
 function contentLines(document: string): string[] {
   return document.split(/\r?\n/).filter((line) => line.trim() !== '' && !line.trimStart().startsWith('#'))
 }
 
-/** Indentation width of one line. */
 function indentOf(line: string): number {
   return line.length - line.trimStart().length
 }
 
-/** The `key: value` split of one mapping entry, or `undefined` for a line that is not one. */
 function entryOf(line: string): { key: string; inline: string } | undefined {
   const match = /^\s*("[^"]*"|'[^']*'|[^:\s][^:]*):(?:\s+(.*))?$/.exec(line)
   if (match === null) return undefined
@@ -63,7 +37,6 @@ function entryOf(line: string): { key: string; inline: string } | undefined {
   return { key: quoted ? rawKey.slice(1, -1) : rawKey, inline: (match[2] ?? '').trim() }
 }
 
-/** Parse one indented mapping block. */
 function parseMap(lines: readonly string[], indent: number): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   let index = 0
@@ -91,7 +64,6 @@ function parseMap(lines: readonly string[], indent: number): Record<string, unkn
   return result
 }
 
-/** Parse one block sequence; entries that are not plain scalars make the whole key unusable. */
 function parseSequence(lines: readonly string[], indent: number): unknown[] | undefined {
   const result: unknown[] = []
   for (const line of lines) {
@@ -105,14 +77,12 @@ function parseSequence(lines: readonly string[], indent: number): unknown[] | un
   return result
 }
 
-/** A trailing ` # comment`, kept out of plain scalars and ignored inside quotes. */
 function stripComment(raw: string): string {
   if (raw.startsWith('"') || raw.startsWith("'")) return raw
   const index = raw.search(/\s#/)
   return index === -1 ? raw : raw.slice(0, index).trimEnd()
 }
 
-/** Index of the quote closing a scalar that opens at index 0. */
 function closingQuoteIndex(text: string, quote: string): number | undefined {
   for (let index = 1; index < text.length; index += 1) {
     const char = text[index]
@@ -130,7 +100,6 @@ function closingQuoteIndex(text: string, quote: string): number | undefined {
   return undefined
 }
 
-/** A quoted scalar; anything after its closing quote is a trailing comment. */
 function parseQuoted(text: string): unknown | undefined {
   const quote = text[0]
   if (quote !== '"' && quote !== "'") return undefined
@@ -145,7 +114,6 @@ function parseQuoted(text: string): unknown | undefined {
   }
 }
 
-/** One scalar, flow array, or quoted string. */
 function parseScalar(raw: string): unknown {
   const text = stripComment(raw)
   const quoted = parseQuoted(text)
@@ -163,7 +131,6 @@ function parseScalar(raw: string): unknown {
   return text
 }
 
-/** The block nested under one top-level `id:` key. */
 function sectionOf(document: string, id: string): Record<string, unknown> | undefined {
   const lines = contentLines(document)
   const start = lines.findIndex((line) => indentOf(line) === 0 && entryOf(line)?.key === id)

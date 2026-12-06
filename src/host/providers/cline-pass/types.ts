@@ -1,16 +1,3 @@
-/**
- * Static facts about the Cline Pass subscription and its gateway.
- *
- * The upstream is an OpenAI-compatible `chat/completions` endpoint
- * (`https://api.cline.bot/api/v1`). Routing is always decided by that gateway;
- * this plugin does not send client-side provider selection fields.
- *
- * The model table below is transcribed from the Cline Pass subscription list and
- * the public `models.dev` catalog. It is a fallback, not a ceiling: a model the
- * live catalog scan discovers is described by what that scan published, and a
- * model this release has never heard of is adopted with conservative metadata
- * rather than hidden.
- */
 
 export const PROVIDER_ID = 'cline-pass'
 export const PROVIDER_NAME = 'Cline Pass'
@@ -40,10 +27,8 @@ export const DEFAULT_MAX_TOKENS = 64_000
 /** Streams one account may keep open at once; `0` lifts the cap. */
 export const DEFAULT_MAX_CONCURRENT_REQUESTS = 16
 
-/** Idle budget for one Cline Pass stream, overridable per account. */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000
 
-/** Request-history rows retained in memory. */
 export const DEFAULT_HISTORY_LIMIT = 100
 
 /** How long one account-level refusal keeps an account out of the pool. */
@@ -113,7 +98,6 @@ export interface ClinePassModelInfo {
   input: readonly string[]
 }
 
-/** Connection facts one request is built from. */
 export interface ClinePassConnection {
   baseURL: string
   displayName: string
@@ -129,7 +113,6 @@ export interface ClinePassDiscoveredModel {
   name?: string
   contextWindow?: number
   maxTokens?: number
-  /** The seam vocabulary spelling (`models.dev`). */
   input?: string[]
   /** The upstream gateway's spelling. */
   inputModalities?: string[]

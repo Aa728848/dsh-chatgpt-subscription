@@ -40,7 +40,6 @@ function agent(messages = [user('Implement the feature')], header?: { provider: 
   }
 }
 
-/** One minimal prompt assembly carrying the model-facing tool schemas. */
 interface ToolAssembly {
   sections: unknown[]
   contexts: unknown[]
@@ -48,7 +47,6 @@ interface ToolAssembly {
   tools: { name: string }[]
 }
 
-/** A same-origin mutation request accepted by the advisor state route. */
 function advisorMutation(body: unknown) {
   return Object.assign(Readable.from([JSON.stringify(body)]), {
     method: 'POST',
@@ -57,18 +55,16 @@ function advisorMutation(body: unknown) {
   })
 }
 
-/** Capture one route response without opening a socket. */
 function routeResponse() {
   let status = 0
   let body = ''
   return {
     writeHead(code: number) { status = code },
-    setHeader() { /* unused by the success path */ },
+    setHeader() {  },
     end(value: string) { body = value },
     get result() { return { status, body: JSON.parse(body) as unknown } },
   }
 }
-/** True when any member of a value is `undefined`, which a tool result may not contain. */
 function hasUndefinedValue(value: unknown): boolean {
   if (value === undefined) return true
   if (Array.isArray(value)) return value.some(hasUndefinedValue)
@@ -199,9 +195,6 @@ describe('advisor tool visibility', () => {
     expect(isToolVisible(registered[0], sessionA)).toBe(false)
     expect(isToolNameVisible('consult_advisor', sessionA)).toBe(false)
 
-    // With the advisor off the hook strips its tool from the assembly. Assemblies
-    // that carry no tool list at all (compaction, titles, child turns) must pass
-    // straight through; stripping from an absent list used to fail the whole turn.
     const toolLess = { sections: [], contexts: [], variables: {} }
     const passed = await listeners[0]!(toolLess as never, { scope: sessionA }, async () => toolLess as never)
     expect(passed).toBe(toolLess)
@@ -409,7 +402,6 @@ describe('AdvisorService', () => {
     const overridden = await selections.state('brand-new')
     expect(overridden.enabled).toBe(false)
     expect(overridden.inherited).toBe(false)
-    // Reverting the override falls back to the user default again.
     await selections.update('brand-new', { enabled: null })
     expect((await selections.state('brand-new')).enabled).toBe(true)
   })
@@ -436,7 +428,6 @@ describe('advisor defaults for new conversations', () => {
     expect(fresh.enabled).toBe(true)
     expect(fresh.selection).toEqual({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high' })
     expect(fresh.defaultSelection).toEqual(fresh.selection)
-    // The conversation that made its own choice keeps it.
     expect((await selections.state('first')).selection).toEqual({ provider: 'kimi-code', model: 'k2' })
   })
 
@@ -477,7 +468,6 @@ describe('firstAvailableAdvisorRoute', () => {
 })
 
 describe('delegated sessions follow their conversation', () => {
-  /** Stands in for the Session registry: one literal parent link per session id. */
   function lineage(parents: Record<string, string | undefined>) {
     return (sessionId: string) => (parents[sessionId] === undefined ? undefined : { parentSession: parents[sessionId] })
   }
@@ -530,7 +520,6 @@ describe('delegated sessions follow their conversation', () => {
     const service = new AdvisorService(selections, { stream: () => success() })
     const first = await service.consult({ question: 'first' }, childAgent('child', 'main'), new AbortController().signal)
     expect(first.status).toBe('ok')
-    // The spend is the conversation's, visible from the root and from the child alike.
     expect((await selections.state('main')).usage.calls).toBe(1)
     expect((await selections.state('child', { parentSession: 'main' })).usage.calls).toBe(1)
     const second = await service.consult({ question: 'second' }, childAgent('child', 'main'), new AbortController().signal)
@@ -575,7 +564,6 @@ describe('delegated sessions follow their conversation', () => {
   it('folds spend a delegated session saved before this walk existed', async () => {
     const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
     files.push(file)
-    // A document written by the previous version: the child carries its own spend.
     await fs.writeFile(file, JSON.stringify({
       defaults: {},
       sessions: {
@@ -586,7 +574,6 @@ describe('delegated sessions follow their conversation', () => {
     const selections = new AdvisorSelectionStore(defaults, file, lineage({ child: 'main' }))
     const merged = await selections.addUsage('child', { inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }, { parentSession: 'main' })
     expect(merged).toMatchObject({ inputTokens: 65, outputTokens: 5, calls: 3 })
-    // Folded once: the next read reports the same conversation total, not twice it.
     expect((await selections.state('main', { parentSession: undefined })).usage).toMatchObject({ inputTokens: 65, calls: 3 })
   })
 })

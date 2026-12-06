@@ -303,12 +303,10 @@ describe('an adopted snapshot is borrowed, never owned', () => {
     const backend = new MemoryBackend(parseCodexPoolData)
     const pool = new CodexAccountPool({ store: new MemoryTokenStore(), backend: backend as never })
     const sourcePath = 'C:\\Users\\a\\.codex\\auth.json'
-    // The SAME account, imported and then signed in through this plugin. The
-    // dedupe key is the (workspace, user) pair, so the two credentials have to
-    // agree on BOTH halves: the snapshot states the very id the managed sign-in
-    // does, and the user it names is the same person. That is what lets one row be
-    // recognized as the other without asking the user — and, conversely, what stops
-    // a different member of the same workspace from being folded into this row.
+    // The SAME account, imported and then signed in through this plugin. The dedupe key is the
+    // (workspace, user) pair, so the two credentials have to agree on BOTH halves: the
+    // snapshot states the very id the managed sign-in does, and the user it names is the same
+    // person.
     const imported = {
       ...adoptedCredential(1, 3_600_000, sourcePath),
       accountId: 'acct-1',
@@ -450,7 +448,6 @@ describe('Codex pool request paths', () => {
     expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'served by account two' })
     const cooling = (await pool.listAccounts()).find((entry) => entry.id === first.id)
     expect(cooling?.cooldownUntil).toBeGreaterThan(Date.now())
-    // The next request no longer touches the cooled account.
     calls.length = 0
     await collect(client.stream({ provider: 'codex-chatgpt', model: 'gpt-5.6-sol', messages: [] } as unknown as GenerateOptions))
     expect(calls.every((call) => call.authorization === 'Bearer access-2')).toBe(true)

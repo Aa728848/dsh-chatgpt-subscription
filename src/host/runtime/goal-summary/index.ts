@@ -1,11 +1,6 @@
 /**
- * 目标摘要：用主对话同一 provider/model 压缩状态锚里的 GOAL。
- *
- * 摘要是可选增强，不是正确性前提。状态锚先保存原始目标并用确定性规则逐项保真；
- * 本服务只在主请求成功结束后，以完全相同的 system/tools/messages 前缀在尾部追加一条
- * 摘要指令。输出必须逐项通过编号校验才会进入本地缓存，任何失败都继续使用确定性结果。
- *
- * @module @eddyskywalker/dsh-chatgpt-subscription/host/goal-summary
+ * 目标摘要：用主对话同一 provider/model 压缩状态锚里的 GOAL。摘要是可选增强，任何
+ * 失败都继续使用确定性结果；输出必须逐项通过编号校验才会进入缓存。
  */
 import { createHash } from 'node:crypto'
 import * as Llm from '@deepseek-ai/dsh-llm'
@@ -24,20 +19,15 @@ declare module '@deepseek-ai/dsh-llm/types' {
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    /** 只进入一次摘要请求、不写入会话历史的目标摘要指令。 */
     'goal-summary': { kind: 'goal-summary' } & { form?: 'notice'; summary?: string }
   }
 }
 
-/** 摘要请求的消息来源 kind。 */
 export const GOAL_SUMMARY_SOURCE_KIND = 'goal-summary'
-/** 摘要请求的辅助用途；主对话请求不设置 purpose。 */
 export const GOAL_SUMMARY_PURPOSE = 'goal-summary'
 /** 提示词或输出结构变化时递增，使旧缓存自然失效。 */
 export const GOAL_SUMMARY_PROMPT_VERSION = 1
-/** 模型摘要允许的最大字符数；状态锚正文仍由渲染器继续约束。 */
 export const GOAL_SUMMARY_MAX_CHARS = 480
-/** 原始目标超过该长度时不重复塞进尾部指令，避免无意义地放大上下文。 */
 const MAX_SOURCE_CHARS = 12_000
 const DEFAULT_TIMEOUT_MS = 120_000
 const DEFAULT_MAX_TOKENS = 2_048
@@ -63,13 +53,11 @@ interface SummaryEntry {
   readonly usage?: TokenUsage
 }
 
-/** 摘要必须归属的精确主请求路由；缺任一字段时不摘要。 */
 export interface GoalSummaryRoute {
   readonly provider?: string
   readonly model?: string
 }
 
-/** 状态锚只依赖的两个同步操作；请求在主模型调用结束后异步完成。 */
 export interface GoalSummaryLookup {
   request(sessionId: string | undefined, source: string, route: GoalSummaryRoute): void
   lookup(source: string, route: GoalSummaryRoute): string | undefined
@@ -120,7 +108,7 @@ function subscribe(
         return () => { (handle['dispose'] as () => void)() }
       }
       return () => {
-        try { host.off?.(event, listener) } catch { /* 忽略已移除监听。 */ }
+        try { host.off?.(event, listener) } catch {  }
       }
     } catch {
       continue
@@ -139,7 +127,7 @@ function llmOf(host: EventHostLike | undefined): LlmServiceLike | undefined {
   }
 }
 
-/** 只接受 agent-loop 组装的主请求；旧代没有该身份时宁可不摘要，也不误抓标题/压缩请求。 */
+/** 只接受 agent-loop 组装的主请求；缺身份时宁可不摘要，也不误抓标题/压缩请求。 */
 function isMainRequest(options: GenerateOptions): boolean {
   const marker = (Llm as unknown as { isAgentLoopRequest?: (request: GenerateOptions) => boolean }).isAgentLoopRequest
   if (typeof marker !== 'function' || options.purpose !== undefined) return false
@@ -183,7 +171,7 @@ function backticked(text: string): string[] {
 
 const NEGATION = /不得|禁止|不要|不能|不可|严禁|无需|避免|未完成|do not|don't|must not|never|without/i
 
-/** 用于确认摘要没有把一个事项压成与来源毫无关系的空话。 */
+/** 确认摘要没有把一个事项压成与来源无关的空话。 */
 function salientTokens(text: string): Set<string> {
   const tokens = new Set<string>()
   for (const match of text.matchAll(/`([^`\n]+)`|([A-Za-z_][A-Za-z0-9_./:-]{2,})/g)) {
@@ -196,7 +184,7 @@ function salientTokens(text: string): Set<string> {
   return tokens
 }
 
-/** 解析并校验模型输出；任何结构、编号或凭空出现的代码片段都视为失败。 */
+/** 解析并校验输出；结构、编号或凭空出现的代码片段都视为失败。 */
 export function parseGoalSummary(text: string, source: string): string | undefined {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
   const start = trimmed.indexOf('{')
@@ -228,7 +216,7 @@ export function parseGoalSummary(text: string, source: string): string | undefin
   const result = normalized.join(' ')
   if (result.length > GOAL_SUMMARY_MAX_CHARS) return undefined
   const sourceTokens = backticked(source)
-  // 摘要可以缩短命令（例如只保留 `cargo test`），但不能出现来源里没有的代码片段。
+  // 摘要可以缩短命令，但不能出现来源里没有的代码片段。
   if (backticked(result).some(token => !sourceTokens.some(sourceToken => sourceToken.includes(token)))) return undefined
   return result
 }
@@ -248,7 +236,7 @@ function summaryInstruction(source: string): string {
   ].join('\n')
 }
 
-/** 安装一个进程内共享的目标摘要服务。 */
+/** 安装进程内共享的目标摘要服务。 */
 export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}): GoalSummaryHandle {
   const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
   const timeoutMs = Math.max(1_000, config.timeoutMs ?? DEFAULT_TIMEOUT_MS)
@@ -349,7 +337,7 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
         yield chunk
       }
     } finally {
-      // 消费方可能在收到 finish 后立即停止；只要主流已成功结束，就仍应调度摘要。
+      // 消费方收到 finish 后可能立即停止；主流已成功结束就仍应调度摘要。
       if (main && completed && !disposed && isEnabled(config.enabled)) launch(sessionId!, options)
     }
   }
@@ -379,7 +367,7 @@ export function installGoalSummary(ctx: unknown, config: GoalSummaryOptions = {}
     dispose() {
       if (disposed) return
       disposed = true
-      try { offStream?.() } catch { /* 忽略单点卸载异常。 */ }
+      try { offStream?.() } catch {  }
       for (const controller of controllers) controller.abort(new Error('goal summary disposed'))
       controllers.clear()
       pending.clear()

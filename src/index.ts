@@ -193,10 +193,8 @@ import {
   installMinimaxRuntimeEnhancements,
   type MinimaxRuntimeEnhancementsContext,
 } from './host/providers/minimax-code/runtime-enhancements.ts'
-// The line that does not persist its model catalog in model settings keeps it
-// in memory; the overview reads the size from there (see `catalogTotal`).
-// The quota reader rides the same import because the board's per-account hook
-// needs the line's OWN client (see the `accountQuotaClients` wiring below).
+// MinMax keeps its model catalog in memory; overview reads its size from there.
+// The quota reader shares the import because the board needs this line's client.
 import {
   catalogSize as minimaxCodeCatalogSize,
   fetchTokenPlanQuota as fetchMinimaxTokenPlanQuota,
@@ -330,7 +328,9 @@ import {
   resolveReasoningSeedSelection,
 } from './host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 import {
+  cacheReasoningSeedCatalog,
   makeReasoningSeedRoutesRoute,
+  REASONING_SEED_ROUTE_BUDGET_MS,
   type ReasoningSeedCatalogReader,
 } from './host/runtime/deepseek-v41-flash/routes.ts'
 import {
@@ -440,33 +440,20 @@ interface Volatile<T> {
 }
 
 /**
- * 运行期配置形状：标了 `volatile()` 的字段在 loader 解析之后是**活引用**。
- *
- * 这一份是插件体在 `apply` 里真正拿到的形状，也是 {@link Config} schema 的输出
- * 类型；{@link ConfigInput} 才是 profile 里写的普通值。
+ * 运行期配置：`volatile()` 字段在 loader 解析后是活引用，这也是 apply 实际拿到的形状。
+ * profile 里的普通值见 ConfigInput。
  */
 export interface Config {
   /**
-   * 「进展更新」总开关。打开后 agent 可以用 `progress_update` 工具在不结束回
-   * 合的前提下主动汇报多步任务的进展，网页在对话流里显示成一行，右侧栏面板汇
-   * 总。默认开启。
-   *
-   * 声明成 {@link Volatile} 是因为 schema 里标了 `volatile()`：loader 把这个字段
-   * 解析成一个活引用交进 `apply`，设置一保存就就地写新值、不重挂插件行。
-   *
-   * **实现搬到了独立的 loader 行**（`src/entry-progress-updates.ts`），但字段留在
-   * 这里：profile 的 patch 层按 id 替换整行 config，用户的 profile 早就在这一行写过
-   * `progressUpdates`；字段若搬去新行，那条 patch 会把新行的配置整体抹掉。
-   *
-   * 与「缓存预热」不同，这一项**不挑线路**：工具、提示词与催促都挂在插件自己的
-   * loader 行上，任何线路的 agent 都能用。
+   * 进展更新总开关，默认开启。volatile 使设置保存后原地生效。
+   * 字段留在核心行而非独立 loader 行：profile patch 按行 id 替换整行 config，搬走会抹掉
+   * 用户已写的配置。工具、提示词与催促都挂在插件行，任何线路可用。
    */
   progressUpdates?: Volatile<boolean>
-  /** 进展更新的催促阈值：连续这么多轮带工具调用却没有进展更新时提醒一次。默认 24。 */
+  /** 连续这么多轮有工具调用却没有进展更新时提醒一次；默认 24。 */
   progressUpdatesNudgeThreshold?: Volatile<number>
-  /** 进展更新的输出语言：`auto` 跟随对话（默认）、`zh` 中文、`en` 英文、`ru` 俄文。 */
+  /** 输出语言：auto 跟随对话（默认）、zh、en、ru。 */
   progressUpdatesLanguage?: Volatile<ProgressUpdateLanguage>
-  /** Read-only second-model review; volatile fields apply without rebuilding the tool table. */
   advisorEnabled?: Volatile<boolean>
   advisorProvider?: Volatile<string>
   advisorModel?: Volatile<string>
@@ -475,39 +462,23 @@ export interface Config {
   advisorTimeoutMs?: Volatile<number>
   advisorMaxRetries?: Volatile<number>
   advisorContextTokenBudget?: Volatile<number>
-  /** 单个对话累计可消耗的顾问 token 上限；0 表示不限制。默认 200000。 */
+  /** 单对话累计顾问 token 上限；0 不限，默认 200000。 */
   advisorSessionTokenBudget?: Volatile<number>
   /**
-   * 「计划模式管线」总开关：打开后调度模式可以在 R-G 澄清访谈收敛之后用
-   * `enter_plan_mode` 主动进入计划模式（下一步才开始探索并出计划，计划由官方
-   * `exit_plan_mode` 提交审批），在放弃规划时用 `leave_plan_mode` 退出。默认开启。
-   *
-   * **实现在独立的 loader 行**（`src/entry-plan-mode-pipeline.ts`，由调度模式的
-   * planning 组挂载），字段留在这里的理由与「进展更新」相同：profile 的 patch 层
-   * 按行 id 替换整行 config，字段若写进 preset 行，用户早先在核心行写的键就失效。
-   *
-   * 声明成 {@link Volatile} 是因为 schema 里标了 `volatile()`：设置保存时就地写新值，
-   * 递交下去的读取器每次重读活引用，因此下一步就生效、不重挂任何一行。
+   * 计划模式管线总开关，默认开启。volatile 保存后下一步生效。
+   * 实现位于独立 loader 行，字段留在核心行同样是为了不抹掉 profile 中已有的键。
    */
   planModePipeline?: Volatile<boolean>
   /**
-   * 「调度执行守卫」总开关：打开后在**执行期**拦住两类越界调用——子代理直接调用
-   * 主控专用工具（提问/计划模式/目标/交付），以及子代理还在跑时用 `sleep` 空等。
-   * 默认开启。
-   *
-   * 声明成 {@link Volatile} 是因为 schema 里标了 `volatile()`：设置一保存就地写
-   * 新值，递交下去的读取器每次重读活引用，因此下一步就生效、不重挂任何一行。
-   *
-   * 这个守卫**只**用 `ctx.tools.guard()` 这条执行期接缝：不碰 `tools.definitions`、
-   * 不碰 `tools.register`、不听 `system-prompt/assemble`，所以工具声明面（Kimi Code
-   * 的 `tools:sdk` 段与顶层工具 schema）保持逐字节恒定，前缀缓存零漂移。
+   * 调度执行守卫总开关，默认开启。只在执行期用 `ctx.tools.guard()` 拦截子代理越权与
+   * sleep 空等，不碰工具声明面，因此前缀缓存零漂移。volatile 保存后下一步生效。
    */
   dispatchExecutionGuard?: Volatile<boolean>
-  /** 工具失控治理总开关：对零增量病态信号（同参重复/同族连续报错/无变化轮询）分级提醒；只有 Kimi 保留第 12 次同参强停。 */
+  /** 工具失控治理：对同参重复、同族报错、不变轮询分级提醒；仅 Kimi 保留第 12 次强停。 */
   toolRunawayGuard?: Volatile<boolean>
   /** 记录 waiting/open-todos/asked/done 收尾原因与统计，默认开启。 */
   completionObservation?: Volatile<boolean>
-  /** DS V4.1 Flash 有未完成待办时进行完成度检查，默认关闭。 */
+  /** DS V4.1 Flash 有未完成待办时做完成度检查，默认关闭。 */
   completionCheck?: Volatile<boolean>
   /** 可逆范围内的询问式结尾检查，默认关闭。 */
   completionQuestionCheck?: Volatile<boolean>
@@ -516,222 +487,111 @@ export interface Config {
   /** 系统通知进入收件箱时也中止自动压缩，默认开启。 */
   compactAfterTurnAbortOnSystemInput?: Volatile<boolean>
   /**
-   * 图片/视频工具总开关：控制 Codex 生图、Kimi 视频挂载，以及
-   * MiniMax 视频生成与理解这四个工具的注册。默认开启。
-   *
-   * volatile 只负责允许设置表单保存；apply 只读取一次，不在会话中途热切换。
-   * 修改后重载插件或重启 DSH；既有会话在工具表实际变化后重建一次前缀。
+   * 四个图片/视频工具的总开关，默认开启。volatile 只允许保存；apply 只读一次，不热切换，
+   * 修改后需重载插件或重启。
    */
   mediaTools?: Volatile<boolean>
   /**
-   * 「Agent Teams 策略段」缓存守卫：默认开启。
-   *
-   * 内置 `@deepseek-ai/dsh-tool-agent-team` 的 `team:policy` 段在开关关闭时是空串、
-   * 打开时是整段指引，中途切换会改写 system prompt 并刷掉整段前缀缓存。打开本开关
-   * 后守卫把该段从装配结果里摘掉，改为切换时以**尾部用户消息**投递一次（与计划模式
-   * 同一套做法），system 段因此逐字节恒定。
-   *
-   * 只有「会话中途切开关」才付那次重建；开会话时就是目标状态则本来就零成本，所以
-   * 默认开启。volatile：设置保存后下一步就生效，不重挂任何一行。
+   * Agent Teams 策略段缓存守卫，默认开启。该段开/关会改写 system prompt；守卫摘段并以
+   * 尾部用户消息投递，使 system 段逐字节恒定。volatile 保存后下一步生效。
    */
   teamPolicyCacheGuard?: Volatile<boolean>
   /**
-   * 「Timeline 规划段」缓存守卫：默认开启。
-   *
-   * 实验性 Timeline 插件把 `timeline:planning` 注册成 system 段，而这段正文里拼进了
-   * `config.language` / `uiLanguage`；自定义 `taskPrompt` 还通过 getter 挂在
-   * `timeline_tasks` 的工具描述上。两者都是 volatile，会话中途改一次就改写系统提示或
-   * 工具表。Kimi Code 与 MiniMax Code 没有声明 `systemPromptUpdate: 'in-history'`，
-   * 一改就是整段前缀重建。
-   *
-   * 本守卫把该段按会话冻结在首次装配到的正文上，变更改为**尾部用户消息**投递一次；
-   * 同时冻结 `timeline_tasks` 的描述。只在真正出现该段时才动手，没装 timeline 时
-   * 完全静默。volatile：设置保存后下一步就生效。
+   * Timeline 规划段缓存守卫，默认开启。该段与任务工具描述都会随 volatile 设置变化；
+   * 守卫按会话冻结正文并改为尾部投递，未安装 Timeline 时完全静默。
    */
-  /** 「Timeline 规划段」缓存守卫（默认开启）：冻结系统段与任务工具描述，变更改为尾部投递。 */
   timelineCacheGuard?: Volatile<boolean>
-  /**
-   * 仅针对 DeepSeek V4.1 Flash（含 1017 快照与官方 `deepseek-flash`）的专项优化总开关：
-   * 静态思考与可读性排版纪律、紧凑尾部状态锚、入库前观测头、无损双信号推理坍塌守卫、
-   * 无进展分级纠偏与 50x 前缀缓存保护。严格按模型隔离，绝不影响其它线路与模型。
-   */
+  /** DeepSeek V4.1 Flash 专项优化总开关，严格按模型隔离，不影响其它线路。 */
   deepseekV41FlashOptimization?: Volatile<boolean>
   /**
-   * 实验性（默认关闭）：为选中的供应商模型路线插入固定的精简思考示范。
-   * 只改请求、不写会话；路线由宿主模型目录提供，并在运行期按模型识别与线路
-   * 承载能力再次门控。
-   *
-   * 未设置时沿用下面两个旧布尔开关；一旦设置（包括空数组）就由本字段完全接管。
+   * 实验性精简思考示范，默认关闭。只改请求不写会话；未设置时沿用旧布尔开关，
+   * 一旦设置（包括空数组）就完全接管。
    */
   reasoningSeedTargets?: Volatile<readonly ReasoningSeedTarget[] | undefined>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: Volatile<boolean>
   /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   minimaxM4ReasoningSeed?: Volatile<boolean>
-  /**
-   * 面向项目内各大开源模型（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、MiniMax M3/M3.1/M2.7、
-   * Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、LongCat 2.0 及 Ollama 本地推理模型）
-   * 的运行时专项优化总开关：按架构阵营提供尾部静态纪律、零改前缀状态锚、入库前观测头、Kimi 只读空转
-   * 提醒与 ESC ANSI 清洗、跨线路前缀缓存守护与无损推理坍塌熔断。严格按模型隔离，绝不影响闭源模型。
-   */
+  /** 各主力开源模型家族的运行时专项优化总开关，按模型隔离，不影响闭源模型。 */
   openModelsOptimization?: Volatile<boolean>
   /**
-   * 「结果预览」总开关：受控线路上超大的 `run_code` / `code_run` 与日志工具结果会被换成带 `ref://`
-   * 引用的预览，原文由 `cache_warmup_result` 精确补读。默认开启。
-   *
-   * 线路范围由 `cacheWarmupProviders` 控制；缺省兼容回退仍是 Kimi。
-   *
-   * 声明成 {@link Volatile} 是因为 schema 里标了 `volatile()`：设置一保存就地写
-   * 新值、不重挂插件行。语义上它**只影响之后产生的新结果**——已经进入历史的
-   * preview 与 refId 是历史的一部分，不随开关变化。
+   * 结果预览总开关，默认开启。超大工具结果换成 ref:// 预览，原文由 cache_warmup_result
+   * 补读；只影响之后产生的新结果。线路范围由 cacheWarmupProviders 控制。
    */
   cacheWarmup?: Volatile<boolean>
-  /** 允许产生新结果预览的线路；默认覆盖 controlled providers，空数组表示全部关闭。 */
+  /** 产生新结果预览的线路；默认覆盖 controlled providers，空数组全部关闭。 */
   cacheWarmupProviders?: Volatile<readonly string[]>
   /**
-   * 跳过本插件自有线路上的自动会话标题请求：DSH 会在首条消息后再发一次辅助
-   * `llm/stream`（`purpose: 'session-title'`）走会话当前线路、花同一份额度；
-   * 开启后在 `llm/stream` 瀑布层短路这次请求（不触达适配器、零消耗），标题改用
-   * DSH 的确定性首条消息回退标题。默认开启。
+   * 跳过本插件线路上的自动会话标题请求（purpose: session-title），改用确定性首条消息标题，
+   * 避免额外消耗；默认开启。
    */
   skipSessionTitle?: Volatile<boolean>
-  /**
-   * 检索型结果投影独立开关：默认开启，只影响明确导航任务之后的新结果。
-   *
-   * 与总开关共用 `cacheWarmupProviders` 的线路范围。
-   */
+  /** 检索型结果投影独立开关，默认开启；与总开关共用线路范围。 */
   cacheWarmupRetrieval?: Volatile<boolean>
   /**
-   * 「等待缓存续热」开关：Kimi Code 线路上主会话等待子代理完成期间，每空闲满
-   * 20 分钟自动触发一次轻量续热，只要子代理仍在运行就持续续热以防 25 分钟缓存
-   * 过期重建。默认开启。
+   * 等待缓存续热：Kimi 主会话等待子代理时每 20 分钟续热一次，防止 25 分钟缓存过期重建。
    */
   cacheWaitWarmup?: Volatile<boolean>
-  /**
-   * 「账号缓存亲和」开关：Kimi Code 号池在轮换时优先选「这条前缀的缓存还热着」
-   * 的账号，前提是该账号剩余额度不低于 20%。默认开启；关闭后完全按原轮换策略。
-   */
+  /** 账号缓存亲和：轮换优先选前缀缓存仍热且余额不低于 20% 的账号。 */
   cacheAffinity?: Volatile<boolean>
-  /**
-   * 会话「全部任务完成后压缩」的阈值：上下文不足这个 token 数就不压缩。
-   *
-   * 0 表示不限制。三条线路各自的开关决定是否启用，这个值只决定够不够格；
-   * 同一份阈值也门控子代理完成后的自动压缩。
-   */
+  /** 全部任务完成后压缩的上下文阈值；0 不限，同时门控子代理完成后的自动压缩。 */
   compactAfterTasksThreshold?: Volatile<number>
   /** 部署级缓存语义覆盖；非 volatile，修改后重载插件。 */
   promptCacheOverrides?: Record<string, PromptCacheOverride>
-  /** Independent web fetch selection; auto preserves proxy/search-driven selection.
-   * Plugin mode uses the plugin destination policy, not DSH DNS pinning, even without a proxy. */
+  /** Web fetch 选择；auto 沿用代理/搜索驱动的选择，plugin 使用插件目标策略。 */
   fetchProvider?: 'auto' | 'plugin' | 'dsh'
-  /** Plugin fetch decoded character limit (positive safe integer); the DSH tool may truncate again. */
+  /** 插件 fetch 解码字符上限；DSH 工具可能再次截断。 */
   fetchMaxBodyChars?: number
-  /** Plugin fetch response byte limit (positive safe integer). */
+  /** 插件 fetch 响应字节上限。 */
   fetchMaxResponseBytes?: number
   /**
-   * Whether to sync this package's bundled agent presets into the
-   * harness-home preset root (`<dshHome>/.agent-presets`) at startup, making
-   * them selectable for new sessions on any machine that installs the plugin.
-   * Default `true`. Only the preset ids this package ships are ever written
-   * or retired; presets the user authored are never touched.
+   * 启动时把本包内置 preset 同步到 harness-home 的 preset 根目录，默认开启。
+   * 只写/退役本包自己的 id，绝不碰用户自建 preset。
    */
   syncAgentPresets?: boolean
   /**
-   * Whether the Subagent model allowlist also governs the route a delegation
-   * that selects no model would inherit from its parent. Default `true`; set
-   * `false` to leave inherited routes to the built-in delegation tool.
+   * 子代理模型白名单是否也约束“未选模型、继承父路由”的委派；默认开启。
    */
   subagentModelAuthorization?: boolean
-  /** Delegation tool names the authorization guard recognizes (default `subagent`). */
+  /** 授权守卫识别的委派工具名，默认 subagent。 */
   subagentModelTools?: string[]
   /**
-   * Delegation tools that always run their child on the calling agent's route
-   * and therefore expose no `provider`/`model` (default `['subagent_fork', 'spawn_teammate']`).
-   * An allowlist-carrying Session then still denies the call when the inherited
-   * route is not authorized, instead of silently running an unauthorized child.
-   * Set `[]` to leave these tools on the built-in behavior.
+   * 始终在调用者路由上运行、因而不暴露 provider/model 的委派工具，默认
+   * `['subagent_fork','spawn_teammate']`；空数组交回内建行为。
    */
   subagentModelInheritTools?: string[]
-  /**
-   * `session` (default) enforces the allowlist a Session recorded, matching the
-   * delegation tool's snapshot; `preference` also enforces the current Settings
-   * card allowlist for Sessions that recorded none.
-   */
+  /** session 按会话记录的名单执行；preference 也对未记录名单的会话执行当前设置。 */
   subagentModelScope?: 'session' | 'preference'
   /**
-   * Reasoning-collapse guard tuning. **Disabled by default**: the guard is
-   * shipped and fully wired, but this line no longer installs it unless a
-   * deployment explicitly opts in. Set the key to an object (`{}` accepts the
-   * shipped defaults) to turn the break back on; `false` keeps it off.
+   * 推理坍塌守卫调优，默认关闭。设为对象（{} 用默认值）才启用，false 保持关闭。
    */
   reasoningCollapseGuard?: GuardOptions | false
-  /**
-   * Resume a turn that ended without an answer or a tool call. Omit the key
-   * (or set it to `false`) to leave the turn failed; the shipped defaults
-   * apply otherwise.
-   */
+  /** 回合无回答也无工具调用时是否续跑；缺省或 false 保持失败。 */
   noAnswerResume?: NoAnswerResumeOptions | false
-  /**
-   * Idle budget for one Codex Responses stream, in milliseconds.
-   *
-   * Counted on transport activity rather than on visible chunks, so status
-   * frames and truncated reasoning keep the connection alive. `0` is not a
-   * disable switch: the floor is 1ms, and a real stall still times out.
-   */
+  /** Codex 流空闲预算，毫秒。按传输活动计时；0 不是关闭，实际下限 1ms。 */
   codexStreamIdleTimeoutMs?: number
   /**
-   * Where every provider line's account pool is stored.
-   *
-   * `keyring` (default) is the platform store — DPAPI on Windows, the Keychain on
-   * macOS, the Secret Service on Linux — which is what every existing install has.
-   * `credentials` puts the pool in DSH's own credential store through the
-   * credentials seam, which is the value a server without a desktop keyring needs:
-   * there the keyring is absent, and the account could not be saved at all.
-   *
-   * The settings card writes its own choice into the plugin's storage document,
-   * which then takes precedence over this value; a profile that never mentions the
-   * key keeps the default.
+   * 每个线路账号池的存储位置。keyring 用平台密钥环；credentials 用 DSH 凭据库，
+   * 适合没有桌面密钥环的服务器。设置卡的选择会覆盖这里的部署默认。
    */
   poolStorage?: PoolStorageMode
 }
 
-/**
- * profile 里写的配置形状：volatile 字段在这里仍是普通值。
- *
- * 两者必须分开声明——schemastery 的 `z<S, T>` 是「输入 / 输出」二元组，写成一个
- * 合并的接口会让 schema 与声明互相矛盾（`volatile()` 的字段输出是引用，输入是
- * 值）。分开放还有一个好处：测试与部署方写配置时用的是 {@link ConfigInput}，
- * 手写活引用不会被误认为合法部署配置。
- */
+/** profile 输入形状：volatile 字段在这里是普通值，与运行期 Config 分开声明。 */
 export interface ConfigInput {
-  /** Independent web fetch selection; auto preserves proxy/search-driven selection.
-   * Plugin mode uses the plugin destination policy, not DSH DNS pinning, even without a proxy. */
   fetchProvider?: 'auto' | 'plugin' | 'dsh'
-  /** Plugin fetch decoded character limit (positive safe integer); the DSH tool may truncate again. */
   fetchMaxBodyChars?: number
-  /** Plugin fetch response byte limit (positive safe integer). */
   fetchMaxResponseBytes?: number
-  /** Whether to sync this package's bundled agent presets into the harness-home preset root. */
   syncAgentPresets?: boolean
-  /** Whether the Subagent model allowlist also governs the route a delegation would inherit. */
   subagentModelAuthorization?: boolean
-  /** Delegation tool names the authorization guard recognizes (default `subagent`). */
   subagentModelTools?: string[]
-  /** Delegation tools that always run their child on the calling agent's route. */
   subagentModelInheritTools?: string[]
-  /** `session` (default) enforces the recorded allowlist; `preference` also enforces the current card. */
   subagentModelScope?: 'session' | 'preference'
-  /** Reasoning-collapse guard tuning; `false` keeps the guard off. */
   reasoningCollapseGuard?: GuardOptions | false
-  /** Resume a turn that ended without an answer or a tool call; `false` leaves it failed. */
   noAnswerResume?: NoAnswerResumeOptions | false
-  /** 「进展更新」总开关（默认开启）。 */
   progressUpdates?: boolean
-  /** 进展更新的催促阈值（默认 24）。 */
   progressUpdatesNudgeThreshold?: number
-  /** 进展更新的输出语言（默认 auto：跟随对话）。 */
   progressUpdatesLanguage?: ProgressUpdateLanguage
-  /** 顾问默认关闭；Provider/Model 是全局默认，对话内选择会覆盖它们。 */
   advisorEnabled?: boolean
   advisorProvider?: string
   advisorModel?: string
@@ -740,60 +600,31 @@ export interface ConfigInput {
   advisorTimeoutMs?: number
   advisorMaxRetries?: number
   advisorContextTokenBudget?: number
-  /** 单个对话累计可消耗的顾问 token 上限；0 表示不限制。 */
   advisorSessionTokenBudget?: number
-  /** 「计划模式管线」总开关（默认开启）：允许调度模式用 enter_plan_mode / leave_plan_mode。 */
   planModePipeline?: boolean
-  /** 「调度执行守卫」总开关（默认开启）：执行期拦截子代理越权调用与等待期空等。 */
   dispatchExecutionGuard?: boolean
-  /** 工具失控治理总开关（默认开启）：仅针对零增量病态信号（同参重复/同族报错/不变轮询）分级提醒；非 Kimi 线路只提醒，不继承强停。 */
   toolRunawayGuard?: boolean
-  /** 收尾原因与提醒统计（默认开启）。 */
   completionObservation?: boolean
-  /** DS 完成度检查（默认关闭）。 */
   completionCheck?: boolean
-  /** 询问式结尾检查（默认关闭）。 */
   completionQuestionCheck?: boolean
-  /** DS 阻塞类别标记（默认关闭）。 */
   completionBlockerMarkers?: boolean
-  /** 系统通知也中止自动压缩（默认开启）。 */
   compactAfterTurnAbortOnSystemInput?: boolean
-  /** 四个图片/视频工具的注册期总开关（默认开启；修改后重载插件或重启）。 */
   mediaTools?: boolean
-  /** 「Agent Teams 策略段」缓存守卫（默认开启）：摘段并改为尾部投递。 */
   teamPolicyCacheGuard?: boolean
-  /** 「Timeline 规划段」缓存守卫（默认开启）：冻结系统段与任务工具描述，变更改为尾部投递。 */
   timelineCacheGuard?: boolean
-  /** 仅针对 DeepSeek V4.1 Flash 的专项优化总开关（默认开启，严格按模型隔离）。 */
   deepseekV41FlashOptimization?: boolean
-  /** 实验性：精简思考示范的具体供应商模型路线（默认未设置即关闭）；空数组关闭。 */
   reasoningSeedTargets?: ReasoningSeedTarget[]
-  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   deepseekV41FlashReasoningSeed?: boolean
-  /** @deprecated 使用 `reasoningSeedTargets`；仅在新字段缺席时参与兼容。 */
   minimaxM4ReasoningSeed?: boolean
-  /** 面向各主力开源模型家族的运行时专项优化总开关（默认开启，严格按模型隔离，不影响闭源模型）。 */
   openModelsOptimization?: boolean
-  /** 「结果预览」总开关（默认开启；只影响之后产生的新结果）。 */
   cacheWarmup?: boolean
-  /** 允许产生新结果预览的线路；默认覆盖 controlled providers。 */
   cacheWarmupProviders?: string[]
-  /** 检索型结果投影独立开关（默认开启；只影响之后产生的新结果）。 */
   cacheWarmupRetrieval?: boolean
-  /** 「等待缓存续热」开关（默认开启；等待子代理期间每 20 分钟持续触发续热）。 */
   cacheWaitWarmup?: boolean
-  /** 「账号缓存亲和」开关（默认开启；轮换优先选前缀缓存还热的账号）。 */
   cacheAffinity?: boolean
-  /** 部署级缓存语义覆盖；非 volatile，修改后重载插件。 */
   promptCacheOverrides?: Record<string, PromptCacheOverride>
-  /** Idle budget for one Codex Responses stream, in milliseconds. */
   codexStreamIdleTimeoutMs?: number
-  /**
-   * 号池存储后端：`keyring`（默认，平台密钥环）或 `credentials`（DSH 凭据库，服务器推荐）。
-   *
-   * 没有 `auto`：按探测结果换存储会让一个号池在两份存储之间来回搬，而「号池搬家了」
-   * 和「号池里的账号丢了」在界面上长得一模一样。不可用的选择照实报错，不替换。
-   */
+  /** 号池存储后端：keyring（平台密钥环）或 credentials（DSH 凭据库，服务器推荐）。没有 auto，不可用选择照实报错。 */
   poolStorage?: PoolStorageMode
 }
 
@@ -907,62 +738,37 @@ export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', '
 
 export function apply(ctx: Context, pluginConfig: Config = {}): void {
   const promptCacheOverrides = parsePromptCacheOverrides(pluginConfig.promptCacheOverrides)
-  // MiniMax's video budget is stated in base64 bytes; native attachments are raw.
+  // MiniMax 的视频预算按 base64 字节计，原生附件是原始字节。
   const minimaxNativeVideoBytes = Math.floor(MINIMAX_MAX_REQUEST_VIDEO_BYTES * 3 / 4)
-  // The language every Host-side composer answers in. Created once per apply and
-  // published to the module-level slot, because thirteen adapters and the route
-  // table all speak without sharing a constructor: they read the language at the
-  // moment they compose a sentence, and the client mirrors the browser's resolved
-  // locale into it through POST /i18n/locale. Detached on dispose so a reload
-  // cannot leave a stale runtime behind.
+  // Host 语言运行时只建一次并发布到模块槽；各适配器在组句时读取，dispose 时摘除。
   const localeRuntime = new HostLocaleRuntime()
   installHostLocale(localeRuntime)
   ctx.effect(() => () => installHostLocale(undefined), 'dsh-chatgpt-subscription: host locale')
-  // A video dropped into DSH's composer arrives as a generic FileBlock. Widen it
-  // at agent/pre-step, before the LLM service projects files to handle text, and
-  // only for the routes whose own mapper can carry a video block.
+  // 原生视频在 agent/pre-step、文件被投影成文本之前放宽为 video 块，仅限能承载的线路。
   installNativeVideoAdmission(ctx, {
     [KIMI_CODE_PROVIDER_ID]: MAX_VIDEO_FILE_BYTES,
     [MINIMAX_CODE_PROVIDER_ID]: minimaxNativeVideoBytes,
   }, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const fetchConfiguration = resolveFetchConfiguration(pluginConfig)
-  // Where every line's account pool lives. Read here, once, because the choice is
-  // one per deployment: the twelve multi-account pools are built below from that one value.
-  //
-  // Two sources, in this order: the settings card's own document (written by
-  // `POST /storage`, remembered across restarts) and the profile's `poolStorage`.
-  // The getter is a function rather than a captured value because the card may
-  // change it while the host runs — `PoolStorageSettings.update` bumps the
-  // revision every pool checks before using its cached backend.
-  //
-  // The credential store is OPTIONAL and read through `get`: harnesses before 0.2
-  // have no such service, and declaring it in `inject` would make the whole plugin
-  // fail to mount on those hosts — turning "your pools go somewhere else here"
-  // into "this plugin does not load".
+  // 号池存储位置：设置卡文档优先，其次 profile poolStorage；getter 让运行中的设置变更生效。
+  // 凭据存储可选并通过 get 读取：旧 host 没有该服务，inject 会导致插件无法挂载。
   const poolStorageSettings = new PoolStorageSettings()
   void poolStorageSettings.hydrate().catch(() => undefined)
   configurePoolStorage({
     mode: () => poolStorageSettings.effective(pluginConfig.poolStorage),
     ready: () => poolStorageSettings.hydrate().catch(() => undefined),
-    // A getter, not a captured value: `credentials` is not in `inject`, so nothing
-    // orders it before this `apply`, and a service captured here would stay
-    // `undefined` for the life of the process on a host that mounts it a moment
-    // later — `poolStorage: 'credentials'` would report `no-credentials-service`
-    // forever, with no retry on the revision the settings card bumps.
+    // Getter, not captured: credentials is absent from inject, and a late-mounted
+    // service captured here would report no-credentials-service forever.
     credentials: () => asCredentialsSeam(ctx.get('credentials')),
     logger: ctx.logger,
   })
-  // Ship the bundled agent presets. Harness 0.1.7 registers presets from a
-  // plugin row instead of reading the harness-home root, so the runtime
-  // declaration is preferred and the home copy stays the mechanism for every
-  // generation before it — or the fallback when the declaration is unavailable.
+  // Newer harnesses register presets from the plugin row; older ones read the
+  // harness-home copy, which remains the fallback.
   if (pluginConfig.syncAgentPresets !== false) {
     ctx.effect(
       () => {
-        // Every preset goes through the same probe. Any legacy result keeps the
-        // bundled tree copy as the fallback; a preset-specific registration
-        // failure is logged by installPreset, and a declaration-capable harness
-        // does not read that copied tree, so the limitation stays visible.
+        // A preset-specific registration failure is logged; declaration-capable hosts do
+        // not read the copied tree, so the limitation stays visible.
         const installs = [
           installDispatchPreset(ctx),
           installReversePreset(ctx),
@@ -975,9 +781,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     )
   }
 
-  // A board is a runtime draft the team preset deletes on delivery, so one that
-  // survives belongs to a run that crashed. Sweep the plugin's own temp
-  // namespace on load: by file name, never recursively, never through a link.
+  // A surviving board belongs to a crashed run. Sweep this plugin's temp namespace
+  // by file name, never recursively and never through a link.
   try {
     const swept = sweepTeamBoards()
     if (swept.removedFiles > 0 || swept.removedDirs > 0) {
@@ -988,30 +793,23 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     ctx.logger.warn('[dsh-chatgpt-subscription] team board sweep skipped: ' + String(error))
   }
 
-  // 进展更新的实现跑在自己的 loader 行上，设置却声明在这里（见 Config）。
-  // 两行的挂载顺序不归任何一方管，所以两边都留了座位：先挂的一方等另一方来交。
+  // 进展更新实现在自己的 loader 行上，开关声明在这里；两行挂载顺序不定，因此先挂的一方
+  // 等待另一方交付。
   attachProgressSettings(() => resolveProgressUpdatesSettings(pluginConfig))
 
-  // 「计划模式管线」的实现跑在 preset 的独立行上，开关声明在这里（见 Config）。
-  // 两行分属 host 面与 agent 面、挂载顺序不归任何一方管，递交下去的是**读取函数**
-  // 而不是一份值：每次都重读 volatile 活引用，设置一保存下一步就生效。
+  // 计划模式管线在 preset 行上，开关声明在这里；递交读取函数而非值，每次读 volatile 引用。
   attachPlanModePipelineSettings(() => resolvePlanModePipelineEnabled(pluginConfig))
 
-  // The Advisor tool stays registered with a stable schema. Session switches are
-  // read only when the tool executes, so toggling never rebuilds the main prefix.
+  // Advisor 工具保持稳定 schema；会话开关只在执行时读取，切换不重建主前缀。
   ctx.effect(() => installAdvisor(ctx, pluginConfig), 'dsh-chatgpt-subscription: advisor')
 
   const store = createPlatformTokenStore()
   const preferences = registerPreferenceStore(ctx.settings)
-  // The fallback document is read off the plugin-load path: the store reports
-  // the shipped defaults until the file lands, and a read failure is harmless.
+  // 回退文档在加载路径外读取；文件落地前用出厂默认，读取失败无害。
   void preferences.hydrate().catch(() => undefined)
 
-  // A host summarizes a compaction on the conversation's own model unless its
-  // preset names another route, and that preset is not this plugin's to edit.
-  // Re-routing the call at `llm/stream` turns the choice into a setting and
-  // covers every preset rather than only the one this plugin ships. Inert while
-  // no target is configured.
+  // 压缩默认用会话自身模型；预设不属于本插件，改在 llm/stream 处重路由即可覆盖所有预设，
+  // 未配置目标时保持惰性。
   ctx.effect(() => {
     const llm = ctx.llm as unknown as {
       stream(options: CompactionStreamOptions): AsyncIterable<CompactionChunk>
@@ -1025,9 +823,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       {
         stream: (options) => llm.stream(options),
         listModels: (provider) => llm.listModels(provider),
-        // Scoped to the line whose settings page offers the card: a session on
-        // any other provider keeps its own model for compaction, so configuring
-        // this never changes what another line produces or spends.
+        // 仅限提供该卡片的线路；其它线路仍用自己的模型压缩，互不影响。
         scopeProvider: KIMI_CODE_PROVIDER_ID,
         readTarget: () => preferences.status().compactionRoute ?? null,
       },
@@ -1039,26 +835,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: compaction route')
 
-  // The compaction directive is a private constant of the harness's own
-  // summarizer, so no preset can edit it; splicing it at `llm/stream` is the
-  // only seam that reaches it. The rewrite touches the FINAL message only, so
-  // every earlier message stays byte-identical and the cache prefix still
-  // matches — see src/host/compaction-prompt.ts.
+  // 压缩指令是 harness 私有常量，预设无法修改；在 llm/stream 处拼接是唯一接缝。
+  // 只改最后一条消息，前面字节不变，缓存前缀仍匹配。
   ctx.effect(() => {
     const handle = installCompactionPrompt({
       on: (event, listener, options) => (ctx as unknown as CompactionPromptContext).on?.(event, listener, options),
-      // A frozen request is re-dispatched through the llm service instead of keeping the shipped directive.
       get: (name) => ctx.get(name),
       logger: ctx.logger,
     })
     return () => handle?.dispose()
   }, 'dsh-chatgpt-subscription: compaction prompt')
 
-  // The automatic session-title request is one extra model call on the session's
-  // own line, charged to that line's quota. On this plugin's lines the user does
-  // not want it: short-circuit it at `llm/stream` so the adapter is never
-  // dispatched (no request, no spend) and the title falls back to DSH's
-  // deterministic first-message title. Other providers keep their titles.
+  // 自动标题是当前线路的一次额外请求，会消耗额度。本插件线路在 llm/stream 短路，
+  // 适配器不派发、零消耗，标题回退到 DSH 的确定性首条消息标题。
   ctx.effect(() => {
     const handle = installSessionTitleGuard(
       {
@@ -1072,19 +861,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => handle?.dispose()
   }, 'dsh-chatgpt-subscription: session title guard')
 
-  // The four host-plane guards below extend the forked preset services to the
-  // presets this package does NOT own (the built-in standard / ptc / cordis
-  // ones). Each guard only flattens one seam in place, restores exactly what
-  // it wrapped on dispose(), and is idempotent — none of them is a second
-  // implementation of the service it guards. They live here, on the host
-  // plane, because a preset isolates its own rows into a realm the host store
-  // cannot see.
-  //
-  // The pruner guard has to find the instance in BOTH the host's reflect
-  // store and the agent realm's toolResultPruner lookup, and the plan-mode
-  // guard has to be installed BEFORE the official plan-mode row registers its
-  // tool (the tool layer has no "edit one registered entry" API), so a late
-  // install only warns.
+  /**
+   * 这些 host 面守卫把服务扩展到本包不拥有的 preset：原地压平一个接缝，dispose 时
+   * 精确还原，且幂等。pruner 要同时查两处注册表；plan-mode 必须在官方行注册工具前安装，
+   * 晚装只告警。
+   */
   const deepSeekV41FlashEnabled = (): boolean => resolveDeepSeekV41FlashOptimizationEnabled(pluginConfig)
   const openModelsEnabled = (): boolean => resolveOpenModelsOptimizationEnabled(pluginConfig)
   const matchProtectedModelScope = (scope: unknown, modelSelection?: unknown): boolean =>
@@ -1116,9 +897,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: settled job guard')
 
-  // Agent Teams 策略段：内置 team 的 `team:policy` 段在开关翻转时从空串变成整段
-  // 指引，会改写 system prompt。守卫默认开启，把这一段摘出呈现、改为尾部投递一次，
-  // system 段逐字节恒定。与计划模式守卫同一套接缝，互不重叠。
+  // Agent Teams 策略段开关翻转会改写 system prompt；守卫摘段并改为尾部投递一次，
+  // 使 system 段恒定，与计划模式守卫共用接缝且互不重叠。
   ctx.effect(() => {
     const guard = installTeamPolicyCacheGuard(ctx, {
       enabled: () => resolveTeamPolicyCacheGuardEnabled(pluginConfig),
@@ -1126,10 +906,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: team policy cache guard')
 
-  // 实验性 Timeline 插件把显示语言拼进 `timeline:planning` 系统段，把写作提示词挂在
-  // `timeline_tasks` 的描述 getter 上：两者都是 volatile，改一次就改写系统提示或工具表。
-  // Kimi/MiniMax 没有 in-history 的 systemPromptUpdate，代价是整段前缀重建。守卫按会话
-  // 冻结首次见到的正文，变更改为尾部投递；没装 timeline 时它只记一条 warn。
+  // Timeline 把语言与写作提示词暴露为 volatile；守卫按会话冻结首次正文并改为尾部投递，
+  // 未安装 timeline 时只记一条 warn。
   ctx.effect(() => {
     const guard = installTimelineCacheGuard(ctx, {
       enabled: () => resolveTimelineCacheGuardEnabled(pluginConfig),
@@ -1138,14 +916,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: timeline cache guard')
 
-  // DeepSeek V4.1 Flash 状态锚使用主对话同一路由与原前缀异步压缩 GOAL；
-  // 摘要未就绪或校验失败时继续使用确定性结果。开源模型状态锚默认关闭。
+  // V4.1 Flash 状态锚用主对话同路由异步压缩 GOAL；摘要未就绪或校验失败时用确定性结果。
   const goalSummary = installGoalSummary(ctx)
   ctx.effect(() => () => goalSummary.dispose(), 'dsh-chatgpt-subscription: goal summary')
 
-  // DeepSeek V4.1 Flash（含 1017）专属运行时优化总成：严格按模型门控，绝不触碰
-  // 其它线路与其它模型。当全局 `reasoningCollapseGuard` 已显式启用时跳过内置坍塌
-  // 守卫，避免同一流上叠两层监听器。
+  // V4.1 Flash 专属运行时优化，严格按模型门控；全局 reasoningCollapseGuard 已启用时跳过
+  // 内置坍塌守卫，避免叠两层监听器。
   ctx.effect(() => {
     const handle = installDeepSeekV41FlashOptimizations(ctx, {
       enabled: deepSeekV41FlashEnabled,
@@ -1156,8 +932,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash optimizations')
 
-  // 实验性精简思考示范：具体供应商模型路线默认关闭；按模型与线路承载能力双重门控。
-  // Command Code's default route drops historical reasoning for V4.1 Flash; ZDR forwards it.
+  // 精简思考示范：具体路线默认关闭，按模型与线路承载能力双重门控。
+  // Command Code 默认路由丢弃 V4.1 Flash 历史推理；ZDR 会转发。
   const reasoningSeedProviderAllowed = (provider: string): boolean => provider !== 'command-code'
     || resolveZeroDataRetention(undefined, commandCodePreferences.status().zeroDataRetention)
   ctx.effect(() => installDeepSeekV41FlashReasoningSeed(ctx, {
@@ -1165,18 +941,23 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     allowProvider: reasoningSeedProviderAllowed,
   }), 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash reasoning seed')
 
-  // 设置页二级配置的只读目录：只把当前安装、且能承载示范回放的供应商模型
-  // 交给浏览器，避免客户端维护一份会与真实目录漂移的静态清单。
+  // 只把当前安装且能承载示范回放的路线交给浏览器，避免静态清单与真实目录漂移。
   ctx.effect(() => {
     const llm = ctx.llm as unknown as ReasoningSeedCatalogReader
-    return ctx.webServer.register(makeReasoningSeedRoutesRoute(llm, {
+    const catalog = cacheReasoningSeedCatalog(llm)
+    const unsubscribe = ctx.on('llm/adapters-updated', catalog.invalidate)
+    const dispose = ctx.webServer.register(makeReasoningSeedRoutesRoute(catalog.reader, {
       allowProvider: reasoningSeedProviderAllowed,
+      timeoutMs: REASONING_SEED_ROUTE_BUDGET_MS,
     }))
+    return () => {
+      unsubscribe()
+      dispose()
+    }
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
 
-  // 其余主力开源模型（Kimi K3/K3.1、GLM-5.x、DeepSeek-V4 Pro/Flash、MiniMax M3/M3.1、
-  // Qwen 3.5–4、Step 3.5–5、MiMo V2.6、Ling 3.1、Hunyuan Hy4、LongCat 2.0、Ollama 本地推理）
-  // 专属运行时优化总成：严格按模型门控，排除 V4.1 Flash 与全部闭源模型。
+  // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
+  // Hunyuan、LongCat、Ollama）的优化总成；严格按模型门控，排除 V4.1 Flash 与闭源模型。
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {
       enabled: openModelsEnabled,
@@ -1186,9 +967,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: open-models runtime optimizations')
 
-  // MiniMax Code 的运行时增强：参数修复（edits 的 JSON 字符串、数字/布尔字符串、
-  // {"item": [...]} 拆包）、PTC 直调提醒、工具级失控守卫。三样都只对 MiniMax
-  // Code 这条线路生效，线路判定走结构探测，不碰工具声明面。
+  // MiniMax 专属：参数修复、PTC 直调提醒、工具失控守卫；线路判定走结构探测，
+  // 不碰工具声明面。
   ctx.effect(
     () => installMinimaxRuntimeEnhancements(ctx as unknown as MinimaxRuntimeEnhancementsContext, {
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
@@ -1196,56 +976,48 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     'dsh-chatgpt-subscription: MiniMax runtime enhancements',
   )
 
-  // Kimi Code 的「重复刹车」：同一次工具调用连着重复太多次时，按官方
-  // AgentToolDedupeService 的四段文案提醒模型换策略，第 12 次起由执行期守卫
-  // 接管这一轮。线路判定走结构探测，只对 Kimi Code 这条线路生效，不碰工具
-  // 声明面。
+  // Kimi 重复刹车：同调用连续重复时按官方四段文案提醒，第 12 次起交给执行期守卫；
+  // 仅对 Kimi 生效，不碰工具声明面。
   ctx.effect(
     () => installKimiRepeatBreaker(ctx as unknown as KimiRepeatBreakerContext, {
-      // MiniMax keeps its richer official runaway profile in its own installer;
-      // every other line shares graduated reminders without inheriting Kimi's veto.
+      // MiniMax 使用自己更完整的官方失控配置；其它线路共享分级提醒，不继承 Kimi 强停。
       providers: CONTROLLED_PROVIDERS.filter(provider => provider !== 'minimax-code'),
       globalEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
     }),
     'dsh-chatgpt-subscription: shared tool runaway guard',
   )
 
-  // 参数流失控后的单次恢复：提示追加到失败 attempt 之后，由同一 turn/step
-  // 立即重试；第二次仍失控则交还默认错误处理。只处理本模块自己的专用错误码。
+  // 参数流失控后的单次恢复：提示追加到失败 attempt 后并由同一 turn/step 立即重试；
+  // 第二次仍失控则交还默认错误处理。
   ctx.effect(
     () => installKimiToolArgumentRecovery(ctx as unknown as KimiToolArgumentRecoveryContext),
     'dsh-chatgpt-subscription: Kimi tool argument recovery',
   )
 
-  // 调度执行守卫：执行期拦截子代理越权调用主控专用工具，以及等待子代理期间的纯
-  // sleep 空等。它只走 `ctx.tools.guard()` 这一条接缝，不碰工具声明面，Kimi Code
-  // 的前缀缓存零漂移。开关是 volatile 的，每次执行都重读活引用，因此设置保存后
-  // 下一步就生效，既不重挂这一行，也不重挂插件行。
+  // 调度执行守卫：执行期拦截子代理越权与等待期 sleep 空等，只走 ctx.tools.guard()，
+  // 不碰工具声明面，Kimi 前缀缓存零漂移。开关为 volatile，每次执行重读。
   ctx.effect(() => installDispatchExecutionGuard(ctx, {
     enabled: () => resolveDispatchExecutionGuardEnabled(pluginConfig),
   }), 'dsh-chatgpt-subscription: dispatch execution guard')
 
-  // 调度账本：执行期守卫（防重 + 所有权）+ 只读查询工具。开关复用
-  // dispatchExecutionGuard，不新增设置项；工具一次性注册，守卫只走
-  // ctx.tools.guard()，两者都不碰工具声明面。
+  // 调度账本：执行期防重/所有权守卫加只读查询工具；复用 dispatchExecutionGuard 开关，
+  // 一次性注册，只走 ctx.tools.guard()，不碰工具声明面。
   ctx.effect(() => installDispatchLedger(ctx, {
     enabled: () => resolveDispatchExecutionGuardEnabled(pluginConfig),
     sessions: () => ctx.get('sessions') as DispatchLedgerSessions | undefined,
-    // 提示词修订号：对 preset 的**稳定序列化文本**取摘要。装配时算一次，
-    // 值只进工具结果与守卫校验——不进 system prompt，前缀缓存零漂移。
+    // 提示词修订号取 preset 稳定序列化文本的摘要；只进工具结果与守卫校验，不进 system
+    // prompt，前缀缓存零漂移。
     promptRef: promptRefDescriptor(canonicalPromptSourceText(DISPATCH_PRESET)).ref,
   }), 'dsh-chatgpt-subscription: dispatch ledger')
 
   const commandCodeStore = new CommandCodeCredentialStore()
-  // One credential per Command Code key, with the pre-pool file projected as the
-  // primary account so an existing install needs no migration.
+  // Command Code 每把 Key 一个凭据；旧单凭据文件投影为主账号，无需迁移。
   const commandCodeAccountPool = new CommandCodeAccountPool({ store: commandCodeStore })
   const commandCodeModelSettings = new CommandCodeModelSettingsStore()
   const commandCodePreferences = registerCommandCodePreferenceStore(ctx.settings, commandCodeModelSettings)
 
   const kimiCodeStore = new KimiCodeCredentialStore()
-  // One credential per signed-in Kimi Code account, with the pre-pool file
-  // projected as the primary account so an existing install needs no migration.
+  // Kimi 每个登录账号一个凭据；旧单凭据文件投影为主账号，无需迁移。
   const kimiCodeAccountPool = new KimiCodeAccountPool({ store: kimiCodeStore })
   const kimiCodeModelSettings = new KimiCodeModelSettingsStore()
   const kimiCodePreferences = registerKimiCodePreferenceStore(ctx.settings, kimiCodeModelSettings)
@@ -1258,62 +1030,50 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: compaction policy guard')
 
-  // MiniMax Code owns its own credential file and keeps it fresh, so this line
-  // reads and renews that file rather than keeping a second one of its own.
+  // MiniMax 自己维护 auth.json；本线路读取并续期该文件，不再保存第二份。
   const minimaxCodeStore = new MinimaxCodeCredentialStore()
-  // The model selection is registered when the harness still has that seam and
-  // mirrored into the JSON file beside it otherwise. The card's routes and the
-  // adapter are handed the same store, so a toggle in the card is what the next
-  // model pick and the next request both see.
+  // 有设置 seam 时注册模型选择，否则镜像到 JSON 文件；设置卡、模型选择和请求共用
+  // 同一个 store。
   const minimaxCodeModelSettings = new MinimaxCodeModelSettingsStore()
   const minimaxCodePreferences = registerMinimaxCodePreferenceStore(ctx.settings, minimaxCodeModelSettings)
-  // The account pool. This line pools a credential it does not own: MiniMax
-  // Code's own `auth.json` is adopted and renewed in place but never deleted,
-  // which is what lets a user who is already signed in to the desktop app
-  // rotate between accounts without signing in twice.
+  // 号池采用 MiniMax 自己的 auth.json，原地续期但从不删除，已登录桌面端的用户可
+  // 直接轮换账号，无需二次登录。
   const minimaxCodeAccountPool = new MinimaxCodeAccountPool({ store: minimaxCodeStore })
 
   const claudeStore = new ClaudeCredentialStore()
   const claudeModelSettings = new ClaudeModelSettingsStore()
   const claudePreferences = registerClaudePreferenceStore(ctx.settings, claudeModelSettings)
-  // The pool is the routing table and the credential document is its mirrored
-  // primary, so a pre-pool sign-in needs no migration. The card's pinned account
-  // is read on each pick, because it can change while the adapter serves.
+  // 号池是路由表，凭据文档是镜像主账号；每次选号重读 pinned account，因为它在服务
+  // 期间可能变化。
   const claudeAccountPool = new ClaudeAccountPool({
     store: claudeStore,
     preferAccountId: () => claudePreferences.status().selectedAccountId,
   })
 
-  // GLM（ZCode 账号）：浏览器 OAuth 登录与 adopt 产出同一种凭据，一个池里可以同时
-  // 有国区与国际区账号。凭据文件是号池主账号的镜像，只在号池为空时投影出一个账号。
+  // GLM：浏览器 OAuth 与 adopt 产出同种凭据，国区/国际区可同池；凭据文件仅镜像主账号。
   const glmCodingPlanStore = new GlmCodingPlanCredentialStore()
   const glmCodingPlanModelSettings = new GlmCodingPlanModelSettingsStore()
   const glmCodingPlanPreferences = registerGlmCodingPlanPreferenceStore(ctx.settings, glmCodingPlanModelSettings)
   const glmCodingPlanAccountPool = new GlmCodingPlanAccountPool({
     store: glmCodingPlanStore,
-    // 卡片可以钉住一个账号，而它能在适配器服务请求期间改变，所以每次选号都读一次。
     preferAccountId: () => glmCodingPlanPreferences.status().selectedAccountId ?? null,
   })
 
-  // Step Code（Step Plan 订阅）：国区与国际区可以同时在池里，区域由凭据的 profile
-  // 唯一决定（一个区的 Key 打另一区的端点会被拒，所以去重键里带着区域）。
-  // 这条线路的凭据永不过期也没有刷新链，号池的 refresh 钩子因此恒抛错——那是刻意的。
+  // Step Code：区域由凭据 profile 唯一决定（去重键含区域）；凭据不过期也无刷新链，
+  // refresh 钩子恒抛错是刻意的。
   const stepCodeStore = new StepCodeCredentialStore()
   const stepCodeModelSettings = new StepCodeModelSettingsStore()
   const stepCodePreferences = registerStepCodePreferenceStore(ctx.settings, stepCodeModelSettings)
   const stepCodeAccountPool = new StepCodeAccountPool({
-    // 卡片可以钉住一个账号，而它能在适配器服务请求期间改变，所以每次选号都读一次。
     preferAccountId: () => stepCodePreferences.status().selectedAccountId,
   })
 
-  // Qoder（订阅）：全球区与中国站可以同时在池里，区域由凭据唯一决定
-  // （一个区的 token 打另一区的端点会被拒，所以去重键里带着区域）。
-  // 与 step-code 不同，这条线路的凭据会过期、可刷新，号池的 refresh 钩子是活的。
+  // Qoder：全球区/中国站可同池，区域由凭据唯一决定（去重键含区域）。与 step-code
+  // 不同，凭据会过期且可刷新，refresh 钩子是活的。
   const qoderStore = new QoderCredentialStore()
   const qoderModelSettings = new QoderModelSettingsStore()
   const qoderPreferences = registerQoderPreferenceStore(ctx.settings, qoderModelSettings)
   const qoderAccountPool = new QoderAccountPool({
-    // 卡片可以钉住一个账号，而它能在适配器服务请求期间改变，所以每次选号都读一次。
     preferAccountId: () => qoderPreferences.status().selectedAccountId,
   })
 
@@ -1354,8 +1114,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       const sessions = scoped.get('sessions') as SessionsResolver | undefined
       if (sessions === undefined) return
       scoped.effect(() => {
-        // A tools service without the guard extension keeps the built-in
-        // delegation behavior instead of failing this plugin's load.
+        // A tools service without the guard extension keeps built-in delegation instead of
+        // failing plugin load.
         if (typeof scoped.tools?.guard !== 'function') return () => undefined
         return installSubagentModelAuthorization(scoped, sessions, {
           toolNames: delegationToolNames,
@@ -1367,14 +1127,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
   }
 
-  // Stop a reasoning stream that degenerates into repetition before it burns
-  // the output budget, then let the turn resume on a fresh step. The guard
-  // subscribes to the `llm/stream` waterfall, whose signature is identical on
-  // every harness generation this plugin supports, and is inert when the host
-  // exposes no event bus. Configured to `false` it is never installed at all,
-  // and `false` is the default: this line is switched off, so every code path
-  // below (install, resume queue, per-turn breaker bookkeeping) stays unwired
-  // until a deployment opts back in.
+  /**
+   * Stop degenerate reasoning repetition before it burns the output budget, then
+   * resume on a fresh step. Inert without an event bus; default false leaves all
+   * install, queue and per-turn bookkeeping unwired until opted in.
+   */
   if (pluginConfig.reasoningCollapseGuard !== false) {
     const guardOptions: GuardOptions = pluginConfig.reasoningCollapseGuard ?? {}
     ctx.effect(() => {
@@ -1387,10 +1144,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }, 'dsh-chatgpt-subscription: reasoning collapse guard')
   }
 
-  // A turn this line reports as answerless is honest but unfinished: the
-  // harness has no representation for "the model stopped before it did
-  // anything", so nothing continues it. The hook steers one continuation once
-  // the Agent is idle. Configured to `false` it is never installed at all.
+  /**
+   * An answerless turn is honest but unfinished; the harness cannot continue it.
+   * The hook steers one continuation once the Agent is idle. Default false means
+   * it is never installed.
+   */
   if (pluginConfig.noAnswerResume !== false) {
     const resumeOptions: NoAnswerResumeOptions = pluginConfig.noAnswerResume ?? {}
     ctx.effect(() => {
@@ -1403,15 +1161,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }, 'dsh-chatgpt-subscription: no-answer resume')
   }
 
-  // 结果预览：把 Kimi 线路上可结构化提取的超大 `run_code` 结果换成带 `ref://`
-  // 引用的预览，原文由 `cache_warmup_result` 精确补读。
-  //
-  // 与上面两个钩子不同，这里**没有** `if (config.cacheWarmup !== false)` 的门：
-  // 开关是 volatile 活引用，apply 时读到的值不是最终值，真正的判定在每次投影时
-  // 重读（见 `install.ts` 的 `projectDecision`）。所以"关掉"不是一个安装参数，
-  // 而是每次投影前重新求值的一次判断。
+  // 将 Kimi 超大 run_code 结果换成 ref:// 预览，原文由 cache_warmup_result 补读。
+  // 没有安装期开关：volatile 值在 apply 时不是最终值，每次投影由 projectDecision
+  // 重读，关闭是逐次判断。
   ctx.effect(() => installCacheWarmup(ctx as unknown as CacheWarmupContext, {
-    // 函数而不是快照：设置卡保存后就地写新值，不重挂插件行。
+    // 函数而非快照：设置卡保存后就地生效，不重挂插件行。
     settings: () => resolveCacheWarmupSettings(pluginConfig),
     admitRoute: route =>
       (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
@@ -1429,17 +1183,16 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     },
   }), 'dsh-chatgpt-subscription: cache warmup')
 
-  // Parent waiting is separate from provider cache lifetime. The controller
-  // watches turn and delegation events, never imposes a deadline on a child,
-  // and continuously warms the parent cache every 20 minutes while children run.
+  // Parent waiting is separate from provider cache lifetime: watch turn/delegation
+  // events, never deadline a child, and warm every 20 minutes while children run.
   let claudeAdapter: ClaudeAdapter | undefined
   let claudeApiPreferences: ClaudeApiSettingsStore | undefined
-  // 「全部任务完成后压缩」的两个把手：续热控制器回答「还有委托任务在跑吗」，
-  // 压缩控制器接住「委托批次刚刚清空」。两个安装块互相引用，所以先声明后接线。
+  // 续热控制器回答“还有委托在跑吗”，压缩控制器接住“批次刚清空”；两个安装块互相引用，
+  // 先声明后接线。
   let cacheWaitPendingWork: ((sessionId: string) => boolean) | undefined
   let requestTaskComplete: ((sessionId: string) => void) | undefined
 
-  /** 主对话上一次请求的规模与写入的缓存档，取自该线路自己的活动记录。 */
+  /** 主对话上次请求的规模与缓存档，取自该线路活动记录。 */
   const sessionActivity = (provider: string, sessionId: string | undefined): { totalTokens?: number; ttlMs?: number } => {
     if (sessionId === undefined || sessionId === '') return {}
     if (provider === KIMI_CODE_PROVIDER_ID) {
@@ -1452,7 +1205,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       : { totalTokens: activity.totalTokens, ...(activity.ttlMs === undefined ? {} : { ttlMs: activity.ttlMs }) }
   }
 
-  /** 该线路自动续热所用的缓存档；线路没有续热时 undefined。 */
+  /** 该线路自动续热使用的缓存档；无续热时 undefined。 */
   const keepaliveTierMs = (provider: string): number | undefined => {
     try {
       const policy = promptCachePolicyOf(provider)
@@ -1462,12 +1215,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     }
   }
 
-  /** 主对话实际请求的缓存档：先看记录，再看线路设置。 */
+  /** 实际请求缓存档：先看记录，再看线路设置；null 是官方默认 1 小时档。 */
   const mainTierMs = async (provider: string, sessionId: string | undefined): Promise<number | undefined> => {
     const recorded = sessionActivity(provider, sessionId).ttlMs
     if (recorded !== undefined) return recorded
     if (provider === CLAUDE_PROVIDER_ID || provider === 'claude') {
-      // `null` 是官方订阅默认值，也就是 1 小时档。
       return claudePreferences.status().cacheTtl === '5m' ? 5 * 60_000 : 60 * 60_000
     }
     if (provider === CLAUDE_API_PROVIDER_ID) {
@@ -1476,7 +1228,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return undefined
   }
 
-  /** 该线路「全部任务完成后压缩」开关。 */
   const autoCompactAfterTasksOf = async (provider: string): Promise<boolean> => {
     if (provider === KIMI_CODE_PROVIDER_ID) return kimiCodePreferences.status().autoCompactAfterTasks === true
     if (provider === CLAUDE_PROVIDER_ID || provider === 'claude') return claudePreferences.status().autoCompactAfterTasks === true
@@ -1504,12 +1255,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return dispose
   }, 'dsh-chatgpt-subscription: Kimi cache wait')
 
-  // One-shot "compact when this turn ends", armed from the composer's model menu.
-  // The controller resolves the agent-scoped /compact command because preset
-  // service realms are not agent.ctx realms. A root-level engine is tracked as
-  // a compatibility fallback through an optional inject scope: declaring
-  // `compaction` in `inject` would keep the whole plugin from mounting on a
-  // Host that composes none at the root.
+  // One-shot compact when this turn ends. The controller uses the agent-scoped
+  // /compact command because preset realms differ; root engines are an optional
+  // compatibility fallback, so compaction is not declared in inject.
   let compactionEngine: unknown
   ctx.inject(['compaction'], scoped => {
     compactionEngine = scoped.get('compaction')
@@ -1539,7 +1287,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           ? sessionActivity(provider, sessionId).totalTokens
           : undefined
         if (delegated) {
-          // 子代理沿用各自线路的开关；阈值对它们同样生效（未到阈值就不压）。
+          // 子代理沿用各自线路开关；未到阈值仍不压缩。
           if (provider === CLAUDE_PROVIDER_ID || provider === 'claude' || provider === 'claude-subscription') {
             return claudePreferences.status().autoCompactSubagents && !belowThreshold(threshold, contextTokens)
           }
@@ -1549,8 +1297,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
           return false
         }
-        // 主对话的压缩意图只来自一次性的「本轮结束后压缩」。线路开关只决定
-        // 这次压缩要不要等到委托批次结束，不再自己触发压缩。
+        // 主对话只在一次性“本轮结束后压缩”时触发；线路开关只决定是否等待委托批次结束。
         return false
       },
       taskPolicy: async (agent): Promise<ArmedTaskFacts | undefined> => {
@@ -1563,7 +1310,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         if (!(await autoCompactAfterTasksOf(provider))) {
           return { enabled: false, pendingWork: false, eligible: true }
         }
-        // 5 分钟档没有续热窗口：线路开关失效，回到一次性开关原本的时点。
+        // 5 分钟档没有续热窗口，回到一次性开关原本的时点。
         const writtenTtlMs = await mainTierMs(provider, typeof sessionId === 'string' ? sessionId : undefined)
         const keepaliveTtlMs = keepaliveTierMs(provider)
         if (writtenTtlMs !== undefined && keepaliveTtlMs !== undefined && writtenTtlMs !== keepaliveTtlMs) {
@@ -1599,10 +1346,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     logger: ctx.logger,
   }), 'dsh-chatgpt-subscription: turn settlement')
 
-  // One read-only diagnostic probe, inert unless the deployment enables it.
-  // It answers "what did the parent side do with the child's completion
-  // message" from durable session events plus the live Agent snapshot. See
-  // src/host/relay-probe.ts; it writes metadata only, to one log file.
+  // Read-only relay diagnostic: durable events plus live Agent snapshot answer what
+  // the parent did with the child's completion. Metadata only, one log file.
   const probeEnvFile = relayProbeEnvFile()
   if (relayProbeEnabled(process.env, { envFile: probeEnvFile })) {
     const probePath = relayProbeLogPath(process.env, { envFile: probeEnvFile })
@@ -1620,36 +1365,30 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       getPreferences: () => preferences.status(),
       logger: ctx.logger,
     })
-    // One proxy chain per provider line. The manager resolves each line's own
-    // stored choice, so two lines can sit behind different proxies (or one
-    // direct) at the same time; the cached wrapper keeps the object identity
-    // stable for consumers that compare it.
+    // One proxy chain per line, so lines can sit behind different proxies; the cached
+    // wrapper keeps a stable object identity.
     const lineProxyFetches = new Map<string, ReturnType<ProxyManager['createFetch']>>()
     const proxyFetchFor = (line: string): ReturnType<ProxyManager['createFetch']> => {
       let fetchForLine = lineProxyFetches.get(line)
       if (fetchForLine === undefined) {
-        // Kimi's 360 s first-chunk budget must precede its transport safety
-        // net; undici's default 300 s header deadline would otherwise surface a
-        // retryable TRANSPORT failure before the application can reject the retry.
+        // Kimi's 360 s first-chunk budget must precede the transport net; undici's 300 s
+        // header deadline would otherwise surface a retryable TRANSPORT failure first.
         fetchForLine = proxyManager.createFetch({
           line,
           ...(line === 'kimi-code' ? { headersTimeoutMs: KIMI_CODE_TRANSPORT_HEADERS_TIMEOUT_MS } : {}),
-          // OpenDesign sits behind Cloudflare and is often reached through a
-          // local proxy. Both may reset an h2 stream mid-flight with
-          // NGHTTP2_PROTOCOL_ERROR; HTTP/1.1 is the protocol every hop accepts.
+          // Cloudflare and local proxies can reset h2 with NGHTTP2_PROTOCOL_ERROR; HTTP/1.1
+          // is accepted by every hop.
           ...(line === 'opendesign' ? { allowH2: false } : {}),
         })
         lineProxyFetches.set(line, fetchForLine)
       }
       return fetchForLine
     }
-    // Plugin-owned requests that belong to no single provider line (web fetch
-    // takeover, search, update check, media tools) follow the ChatGPT line:
-    // they are the ChatGPT subscription's own capabilities, and a deployment
-    // that routes ChatGPT through the local proxy needs them to go with it.
+    // Plugin-owned requests with no line (web fetch, search, update check, media)
+    // follow the ChatGPT line and its proxy.
     const proxyFetch = proxyFetchFor('codex-chatgpt')
     const providerLimits = readModelRequestLimits()
-    // Opt-in diagnosis only: three separate waits for the next slow-first-token report.
+    // Opt-in diagnosis only: three separate waits for slow-first-token reports.
     const providerTiming = process.env.DSH_PROVIDER_TIMING === '1'
       ? (record: unknown): void => ctx.logger.info('[provider-timing] ' + JSON.stringify(record))
       : undefined
@@ -1690,20 +1429,14 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       { fetchFn: modelFetch.ollama, attachments: ctx.attachments },
       ollamaAccountPool,
     )
-    // Antigravity（ACP）: the official `agy` CLI owns the protocol, the sign-in and
-    // the network; this plugin only translates one harness call into one ACP turn
-    // and routes the agent's tool calls back through its own MCP bridge.
-    //
-    // Single account on purpose: the ACP server holds exactly one credential set,
-    // and this line neither reads nor copies it. A pool here would be a promise
-    // the protocol cannot keep.
+    // Antigravity ACP：官方 agy CLI 持有协议、登录与网络；插件只翻译一次调用并把
+    // 工具回调路由回 MCP 桥。单账号设计：ACP 只持有一套凭据，本线路不读不拷贝，
+    // 号池会承诺协议做不到的事。
     const antigravityAcpSettings = new AntigravityAcpSettingsStore()
     const antigravityAcpSessionState = new AntigravityAcpSessionStateStore()
     const antigravityAcpCooldown = new AntigravityAcpUpstreamCooldownStore()
-    // One resolution, shared by every reader. Finding the executable reads the
-    // disk and spawns `agy --version`; the card, the composer badge and the
-    // self-check all ask, so the answer is cached and the download is only
-    // permitted to an explicit answer.
+    // Resolve the executable once: finding it reads disk and runs agy --version; the card,
+    // badge and self-check share the cached answer. Download only on explicit action.
     const antigravityAcpBinary = new AcpBinaryCache(async (options) => {
       const settings = await antigravityAcpSettings.read()
       return resolveAcpBinary(settings.binaryPath, { download: options.download !== false })
@@ -1731,19 +1464,13 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       sessionState: antigravityAcpSessionState,
       cooldown: antigravityAcpCooldown,
     })
-    // Cold start reads the persisted snapshot (milliseconds); the live refresh runs
-    // behind it, exactly like every other line's catalog.
+    // Cold start reads the persisted snapshot; live refresh runs behind it.
     void antigravityAcpCatalog.rehydrate().catch(() => undefined)
-    // The auth probe costs one process spawn. The card polls, the hub polls, and
-    // three readers on one screen must not mean three `agy` launches, so the answer
-    // is cached for a few minutes and invalidated by an explicit sign-in or refresh.
-    //
-    // The probe itself may not install anything: it is what the hub overview card
-    // and the status route answer with, and a page render used to be enough to
-    // download the release. This resolver reports only what is already on disk, so
-    // "not installed yet" answers as "not signed in" instead of starting an
-    // install behind a card. A real turn, the refresh click and the self-check
-    // download through `resolveAntigravityLaunch`.
+    /**
+     * Cache the auth probe (each spawns agy) and invalidate on sign-in/refresh. The
+     * probe never installs: it reports only what is on disk, so "not installed" answers
+     * "not signed in" rather than downloading behind a card.
+     */
     const antigravityAcpAuth = new AcpAuthCache(() => probeAuthWithLaunch(async () => {
       const resolved = await antigravityAcpBinary.read({ download: false })
       if (resolved.binary === undefined) {
@@ -1755,11 +1482,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         version: resolved.binary.version,
       }
     }))
-    // The video reader this route needs. Tool-attached clips live in the plugin's
-    // content-addressed store; a clip dropped into DSH's composer stays in the
-    // harness attachment store and is marked `dsh-file`. Both paths verify their
-    // bytes before handing them over, and both call sites share one object so the
-    // behaviour cannot drift.
+    // Tool clips live in the plugin's store, composer clips in DSH's attachment store and
+    // are marked dsh-file; both verify bytes and share one reader.
     const kimiVideos = {
       readVideo: async (ref: VideoAttachmentRef, signal?: AbortSignal) => {
         if (ref.origin === 'dsh-file') {
@@ -1776,8 +1500,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         fetchFn: modelFetch['kimi-code'],
         attachments: ctx.attachments,
         videos: kimiVideos,
-        // Live getter: the switch is volatile in settings, so a captured value
-        // would keep routing by an answer the user has already changed.
+        // Live getter: a captured volatile value would route by an answer the user changed.
         cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
       },
       kimiCodeAccountPool,
@@ -1792,13 +1515,11 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       providerId: OLLAMA_PROVIDER_ID,
       label: OLLAMA_PROVIDER_NAME,
       adapter: ollamaAdapter,
-      // This line has never watched `llm/adapters-updated`; it claims once at
-      // setup and keeps that behaviour here.
+      // This line never watched adapters-updated; it claims once at setup.
       watch: false,
     })
-    // The settings API is registered unconditionally: the card is how a user adds
-    // their first key, so gating it on the adapter winning the route would leave a
-    // contested id with no way to configure it at all.
+    // Settings register unconditionally: the card is the only way to add the first key,
+    // so gating on winning the route would strand a contested id.
     const disposeOllamaRoutes = registerOllamaRoutes(ctx, {
       accountPool: ollamaAccountPool,
       modelSettings: ollamaModelSettings,
@@ -1813,9 +1534,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       label: ANTIGRAVITY_ACP_PROVIDER_NAME,
       adapter: antigravityAcpAdapter,
     })
-    // Routes are unconditional for the same reason every other line registers them
-    // unconditionally: the card is how a user signs in the first time, so gating it
-    // on the route claim would leave a contested id with no way to configure it.
     const disposeAntigravityAcpRoutes = registerAntigravityAcpRoutes(ctx, {
       settings: antigravityAcpSettings,
       catalog: antigravityAcpCatalog,
@@ -1832,7 +1550,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         try {
           const launch = await resolveAntigravityLaunch()
           const started = await antigravityAcpLogin.start(launch, loginOptions)
-          // A sign-in changes the answer, so the cached one must not outlive it.
+          // A sign-in changes the answer, so its cached probe must not outlive it.
           antigravityAcpAuth.invalidate()
           return started
         } catch (error) {
@@ -1878,9 +1596,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       }),
       conflict: () => antigravityAcpClaim.conflict(),
     })
-    // The subagent half is registered only where the host has a `subagents`
-    // service; older generations simply do not get it, and the main-model line is
-    // unaffected either way.
+    // Subagent registration only where a subagents service exists; older generations
+    // and the main-model line are unaffected.
     const disposeAntigravityAcpSubagent = registerAntigravityAcpSubagent(ctx, {
       resolveLaunch: resolveAntigravityLaunch,
       settings: antigravityAcpSettings,
@@ -1920,9 +1637,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       label: GLM_CODING_PLAN_PROVIDER_NAME,
       adapter: glmCodingPlanAdapter,
     })
-    // Registered unconditionally: the card is how a user signs in for the first
-    // time, so gating it on winning the route would leave a contested id with no
-    // way to configure it at all.
     const disposeGlmCodingPlanRoutes = registerGlmCodingPlanRoutes(
       ctx,
       glmCodingPlanSettingsSource(glmCodingPlanPreferences, glmCodingPlanModelSettings),
@@ -1934,9 +1648,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
     )
 
-    // The native-composer path for this route. Its mapper can carry a video
-    // block, but no tool creates one here; the pre-step admission adds it and
-    // this reader hands the harness-stored bytes to the mapper.
+    // Native-composer videos use the pre-step admission; this reader hands DSH-stored
+    // bytes to the mapper.
     const minimaxVideos = {
       readVideo: async (ref: VideoAttachmentRef, signal?: AbortSignal) => {
         if (ref.origin === 'dsh-file') {
@@ -1957,9 +1670,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       adapter: minimaxCodeAdapter,
     })
 
-    // The daily check-in scheduler (official-client recipe; both regions). The
-    // host owns the cadence: the startup pass is the daily run, the interval
-    // covers a process that survives midnight.
+    // Daily check-in scheduler: the startup pass is the daily run; the interval covers a
+    // process that survives midnight.
+    // process that survives midnight.
     let minimaxCodeAppVersion: string | undefined
     try {
       const requireFn = createRequire(import.meta.url)
@@ -1971,9 +1684,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const minimaxCodeCheckin = new MinimaxCodeCheckinService(minimaxCodeAccountPool, {
       fetchFn: proxyFetchFor('minimax-code'),
       settings: () => minimaxCodePreferences.status().checkin ?? { enabled: true },
-      // The preference store may still be warming up on a harness without the
-      // register seam; without this the startup pass reads shipped defaults and
-      // signs in even though the user had switched check-in off.
+      // Wait for the preference store on hosts without the register seam; otherwise startup
+      // reads defaults and checks in after the user disabled it.
       ready: () => minimaxCodePreferences.ready(),
       ...(minimaxCodeAppVersion === undefined ? {} : { appVersion: minimaxCodeAppVersion }),
       logger: ctx.logger,
@@ -2001,10 +1713,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       claudePreferences,
       { fetchFn: modelFetch.claude, attachments: ctx.attachments, accountPool: claudeAccountPool, promptCache: promptCacheOverrides.claude, version: claudeCodeVersion, isDelegatedSession: (sessionId) => isDelegatedSession(sessionId, ctx) },
     )
-    // Registered unconditionally: there is no acknowledgement, flag or other
-    // prior state that can hold this line back. The only thing that can keep the
-    // route unclaimed is another adapter family already owning the id, and that
-    // is reported rather than hidden by {@link claimProviderRoute}'s catch.
+    // Registered unconditionally: no prior state holds it back. Only another adapter
+    // owning the id prevents the claim, and claimProviderRoute reports that.
     const claudeClaim = claimProviderRoute(ctx, {
       providerId: CLAUDE_PROVIDER_ID,
       label: CLAUDE_PROVIDER_NAME,
@@ -2041,9 +1751,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       label: STEP_CODE_PROVIDER_NAME,
       adapter: stepCodeAdapter,
     })
-    // Registered unconditionally: the card is how a user signs in for the first
-    // time, so gating it on winning the route would leave a contested id with no
-    // way to configure it at all.
     const disposeStepCodeRoutes = registerStepCodeRoutes(
       ctx,
       stepCodeSettingsSource(stepCodePreferences, stepCodeModelSettings),
@@ -2056,9 +1763,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
     )
 
-    // Cline Pass: the API-key subscription line. Its stores, pool, engine,
-    // adapter and settings routes are assembled inside the line module; this
-    // wiring only registers the claim and keeps the disposers together.
+    // Cline Pass: stores, pool, engine, adapter and routes live in the line module;
+    // this wiring claims the route and owns the disposers.
     const clinePassLine = createClinePassLine(ctx, {
       fetchFn: proxyFetchFor('cline-pass'),
       modelFetchFn: modelFetch['cline-pass'],
@@ -2086,9 +1792,6 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       label: QODER_PROVIDER_NAME,
       adapter: qoderAdapter,
     })
-    // Registered unconditionally: the card is how a user signs in for the first
-    // time, so gating it on winning the route would leave a contested id with no
-    // way to configure it at all.
     const disposeQoderRoutes = registerQoderRoutes(
       ctx,
       qoderSettingsSource(qoderPreferences, qoderModelSettings),
@@ -2099,29 +1802,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         accountPool: qoderAccountPool,
       },
     )
-    // 启动时预热 Qoder 的模型目录，跑在插件装载**背后**。
-    //
-    // 为什么要在启动时预热：进程内的 cachedCatalog 在宿主重启后是空的，可磁盘快照
-    // （~/.dsh/storages/qoder-global-catalog.json）里躺着上一次的真实目录。原先唯一
-    // 回填它的入口是设置页的 GET /status / 登录 / adopt / POST /catalog/refresh，
-    // 于是「重启之后、第一次打开设置页之前」，adapter.listModels 读到的是随包兜底表
-    // （全球区 15 条缺省模型），模型选择器先把这一大片假模型摊出来，打开一次设置页
-    // 才恢复正常。预热把这段空窗压到进程启动的第一拍（快照是本地读，几十毫秒）。
-    //
-    // 为什么不能 await：没有快照的机器上，预热就是一次真实的上游请求（COSY 版本 +
-    // 签名 + 目录端点，上限 DISCOVERY_TIMEOUT_MS）。await 在装配里等于让整个插件的
-    // 装载挂在一条可降级的网络请求上——离线、上游抽风都会变成「插件装不上」，而这条
-    // 线路在没有目录时本来就有一张随包兜底表可用。所以：不等待，失败一律吞掉。
+    /**
+     * 启动时预热 Qoder 目录，跑在插件装载背后：磁盘快照可在重启后立即回填，否则第一次
+     * 打开设置页前会显示随包兜底表。不能 await：无快照时是一次真实上游请求，等待会让离线
+     * 变成插件装不上；失败吞掉。
+     */
     void warmQoderCatalogOnStartup(ctx, {
       fetchFn: proxyFetchFor('qoder'),
       accountPool: qoderAccountPool,
     }).catch(() => undefined)
 
-    // OpenDesign: the API-key subscription line. Its stores, pool, adapter and
-    // settings routes are assembled inside the line module; this wiring only
-    // keeps the disposers together. The live catalog needs no warm-up call here:
-    // synced entries persist in the line's own settings document, so a restart
-    // rehydrates them from a local read with no network in the path.
+    // OpenDesign: line internals live in its module. Synced catalog entries persist in
+    // the line's settings, so restart rehydrates from a local read with no network.
     const openDesignLine = createOpenDesignLine(ctx, {
       fetchFn: proxyFetchFor('opendesign'),
       modelFetchFn: modelFetch['opendesign'],
@@ -2173,8 +1865,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     )
     void workBuddyAccountPool.syncDesktopAccounts().catch(() => undefined)
 
-    // Qwen Token Plan: one encrypted API key, a static official Qwen4 catalog,
-    // explicit prefix caching and native encrypted-thinking replay. No pool.
+    // Qwen Token Plan: one encrypted key, static official catalog, explicit prefix
+    // caching and encrypted-thinking replay. No pool.
     const qianwenStore = new QianwenCredentialStore()
     const qianwenSettings = new QianwenSettingsStore()
     const qianwenAdapter = new QianwenTokenPlanAdapter(qianwenStore, qianwenSettings, {
@@ -2192,9 +1884,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       conflict: () => qianwenClaim.conflict(),
     })
 
-    // Huawei Cloud CodeArts: OAuth2 (PKCE + DPoP) -> temporary STS AK/SK -> signed
-    // Chat Completions. The pool owns rotation/refresh; the catalog is discovered from
-    // the account's own CodeArts routes and persists a snapshot for cold starts.
+    // CodeArts: OAuth2 (PKCE + DPoP) to temporary STS keys, then signed Chat
+    // Completions. Pool owns rotation; catalog is discovered and snapshotted.
     const codeartsStore = new CodeartsCredentialStore()
     const codeartsSettings = new CodeartsSettingsStore()
     const codeartsPool = new CodeartsAccountPool({ store: codeartsStore })
@@ -2221,9 +1912,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void codeartsCatalog.warm().catch(() => undefined)
 
-    // RelayOne: a multi-key pool over one line, credential-scoped live groups and
-    // three wire protocols. The pool mirrors its primary key into the pre-pool
-    // single-key file, so an existing install keeps working without re-entering it.
+    // RelayOne: multi-key pool, credential-scoped live groups, three wire protocols.
+    // The primary key is mirrored into the pre-pool file for existing installs.
     const relayOneStore = new RelayOneCredentialStore()
     const relayOneSettings = new RelayOneSettingsStore()
     const relayOnePool = new RelayOneAccountPool({ store: relayOneStore })
@@ -2306,7 +1996,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void warmChatGptApiCatalogOnStartup(chatgptApiCatalog).catch(() => undefined)
 
-    // AWS Quick: one official outpost and one account. No pool and no invented quota.
+    // AWS Quick: one official outpost and one account; no pool and no invented quota.
     const awsQuickSettings = new AwsQuickSettingsStore()
     const awsQuickOutpost = new AwsQuickOutpost(awsQuickSettings)
     const awsQuickToolBridge = new AwsQuickToolBridge(awsQuickOutpost)
@@ -2342,9 +2032,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(SUB2API_PROVIDER_ID), serving: () => sub2ApiClaim.serving(), conflict: () => sub2ApiClaim.conflict(),
     })
 
-    // GitHub Copilot: GitHub device-flow sign-in, a pooled subscription account and a
-    // session token exchanged per request. The catalog is fetched with that session token
-    // and persisted, so a cold start lists models without waiting on the network.
+    // Copilot: device-flow sign-in, pooled account, per-request session token; the
+    // persisted catalog lets a cold start list models without waiting on the network.
     const copilotPool = new CopilotAccountPool()
     const copilotSettings = new CopilotSettingsStore()
     const copilotSessions = new CopilotSessionTokenCache()
@@ -2369,8 +2058,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       serving: () => copilotClaim.serving(),
       conflict: () => copilotClaim.conflict(),
     })
-    // Warm from the persisted listing first (a local read), then let the refresh run
-    // behind it: setup never waits on the network for a model list.
+    // Warm from the persisted listing, then refresh behind it; setup never waits.
     void (async () => {
       const data = await copilotPool.read()
       const activeId = data.activeAccountId ?? data.accounts.find(account => account.isPrimary)?.id ?? data.accounts[0]?.id
@@ -2379,9 +2067,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       await copilotCatalog.refresh(false)
     })().catch(() => undefined)
 
-    // Volcengine Ark: Coding Plan or Agent Plan on one encrypted inference key. The plan's
-    // windows come from the account AccessKey pair through a signed control-plane call,
-    // never from the inference key, so a missing pair shows no card rather than a guess.
+    // Ark: Coding/Agent Plan on one encrypted inference key. Quota windows come from the
+    // AccessKey pair, never the inference key; a missing pair shows no card instead of a guess.
     const arkStore = new ArkCredentialStore()
     const arkSettings = new ArkSettingsStore()
     const arkAdapter = new VolcengineArkAdapter(arkStore, arkSettings, {
@@ -2396,8 +2083,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(VOLCENGINE_ARK_PROVIDER_ID), serving: () => arkClaim.serving(), conflict: () => arkClaim.conflict(),
     })
 
-    // Qianfan Token Plan: one encrypted key, two deployments. Its quota lives on Baidu Cloud's
-    // console session and is not reachable from a key, so the card says so instead of guessing.
+    // Qianfan: one encrypted key, two deployments. Quota lives in Baidu Cloud's console
+    // session, unreachable from a key, so the card says so.
     const qianfanStore = new QianfanCredentialStore()
     const qianfanSettings = new QianfanSettingsStore()
     const qianfanAdapter = new QianfanTokenPlanAdapter(qianfanStore, qianfanSettings, {
@@ -2412,8 +2099,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(QIANFAN_TOKEN_PLAN_PROVIDER_ID), serving: () => qianfanClaim.serving(), conflict: () => qianfanClaim.conflict(),
     })
 
-    // LongCat: same single-key shape, with a live listing behind a catalog manager so a cold
-    // start lists models from the persisted snapshot instead of waiting on the network.
+    // LongCat: single key and a catalog manager; cold start reads the persisted snapshot.
     const longcatStore = new LongcatCredentialStore()
     const longcatSettings = new LongcatSettingsStore()
     const longcatCatalog = new LongcatCatalogManager()
@@ -2445,7 +2131,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(XIAOMI_MIMO_PROVIDER_ID), serving: () => xiaomiMimoClaim.serving(), conflict: () => xiaomiMimoClaim.conflict(),
     })
 
-    // Grok: official Grok Build OAuth for SuperGrok/X Premium+, or an xAI API key.
+    // Grok: official Grok Build OAuth or an xAI API key.
     const grokStore = new GrokCredentialStore()
     const grokSettings = new GrokSettingsStore()
     const grokCatalog = new GrokCatalogManager()
@@ -2466,8 +2152,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void grokCatalog.restore().catch(() => undefined)
 
-    // Tencent TokenHub: the plan key for inference, an optional SecretId/SecretKey for the
-    // enterprise plan's windows. The pair never enters a DTO.
+    // Tencent TokenHub: plan key for inference, optional SecretId/SecretKey for enterprise
+    // quota; the pair never enters a DTO.
     const tokenHubStore = new TokenHubCredentialStore()
     const tokenHubSettings = new TokenHubSettingsStore()
     const tokenHubAdapter = new TencentTokenHubAdapter(tokenHubStore, tokenHubSettings, {
@@ -2482,7 +2168,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(TENCENT_TOKENHUB_PROVIDER_ID), serving: () => tokenHubClaim.serving(), conflict: () => tokenHubClaim.conflict(),
     })
 
-    // Alibaba Token Plan: one line over three consoles (Bailian, Alibaba Cloud, Qwen Cloud).
+    // Alibaba Token Plan: one line over Bailian, Alibaba Cloud and Qwen Cloud.
     const atpStore = new AtpCredentialStore()
     const atpSettings = new AtpSettingsStore()
     const atpAdapter = new AlibabaTokenPlanAdapter(atpStore, atpSettings, {
@@ -2497,8 +2183,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: proxyFetchFor(ALIBABA_TOKEN_PLAN_PROVIDER_ID), serving: () => atpClaim.serving(), conflict: () => atpClaim.conflict(),
     })
 
-    // OpenCode Zen: the only line that works with no credential at all. Its catalog is public,
-    // so the cache scope names the tier rather than the key.
+    // OpenCode Zen works with no credential; the public catalog's cache scope names the tier.
     const zenStore = new OpenCodeZenCredentialStore()
     const zenSettings = new OpenCodeZenSettingsStore()
     const zenCatalog = new OpenCodeZenCatalogManager()
@@ -2514,42 +2199,32 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const disposeZenRoutes = registerOpenCodeZenRoutes(ctx, zenStore, zenSettings, {
       fetchFn: proxyFetchFor(OPENCODE_ZEN_PROVIDER_ID), serving: () => zenClaim.serving(), conflict: () => zenClaim.conflict(), catalog: zenCatalog,
     })
-    // Warm the public listing behind setup, never in front of it: a keyless scope needs no sign-in.
+    // Warm the public listing behind setup, never in front; a keyless scope needs no sign-in.
     void zenCatalog.warm(null).catch(() => undefined)
 
-    // The ChatGPT account pool. Its mirror store is the same platform store the
-    // plugin used before the pool existed, so a pre-pool sign-in is projected as
-    // the primary account and nothing has to be migrated up front.
+    // ChatGPT pool mirrors into the platform store, so a pre-pool sign-in is projected as
+    // primary without an import step.
+    // sign-in is the primary account with no migration.
     const codexAccountPool = new CodexAccountPool({ store })
     const oauth = new OAuthService(store, { fetchFn: proxyFetch, logger: ctx.logger, pool: codexAccountPool })
     const usage = new UsageService(oauth, { fetchFn: proxyFetch })
-    // A pooled account whose last known Codex window is spent is skipped before
-    // a request is spent on it, instead of rediscovering the same 429 each time.
+    // Skip an account whose known Codex window is spent instead of rediscovering its 429.
     codexAccountPool.setQuotaBlockedUntil((account, now) => usage.blockedUntilFor(account.id, account.credentials, now))
-    // The same per-account snapshots answer the settings card: each account row
-    // draws its own window progress, instead of one figure that belongs to
-    // whichever account was active when it was read. The row id keys it, so a
-    // token refresh cannot strand a row's meters on the credential it rotated
-    // away from.
+    // Per-account snapshots let each card row draw its own window. The row id keys them, so
+    // a token refresh cannot strand meters on the old credential.
     codexAccountPool.setQuotaSnapshot((account) => {
       const snapshot = usage.snapshotFor(account.id, account.credentials)
       return snapshot === undefined ? undefined : codexAccountQuota(snapshot)
     })
-    // The widget board's half of this plugin: one widget-type directory, one
-    // `line-card` data source and three line capabilities, all registered under
-    // one handle that is dropped when this plugin unloads. The board is optional
-    // and the service is absent on every host that does not have it, in which
-    // case this is a no-op and the plugin behaves exactly as it did before the
-    // call existed. The ChatGPT line contributes through `lines` like every other
-    // line; there is no ChatGPT-only quota/account source any more, so nothing
-    // here has to hand over `usage`, `oauth` or the pool object.
+    /**
+     * Optional widget board: one widget-type dir, one line-card source and three line
+     * capabilities under one handle. Without the service this is a no-op. ChatGPT
+     * contributes through `lines`; no ChatGPT-only quota/account source remains.
+     */
     registerWidgetBoard(ctx as unknown as WidgetBoardContext, {
-      // The line registry's line → pool mapping. It lives HERE because this is
-      // the one scope that holds every pool; the registry itself imports no
-      // concrete pool class and learns a line only through this table. The
-      // quota half reaches each line over loopback HTTP through its own route,
-      // so the origin is resolved per read rather than captured now: the
-      // listener may not have bound a port yet at this point in the load.
+      // Line-to-pool mapping lives here because this scope holds every pool; the registry
+      // imports no pool class. Quota reaches lines over loopback HTTP, with origin resolved
+      // per read because the listener may not have bound yet.
       lines: {
         origin: () => webServerOrigin(ctx.webServer),
         pools: {
@@ -2565,29 +2240,19 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           'command-code': commandCodeAccountPool,
           workbuddy: workBuddyAccountPool,
         },
-        // The two lines whose card shows a quota PER ACCOUNT. A pool row carries
-        // a snapshot only for the account that was actually read, so on a
-        // two-account line the second row had nothing to draw; these clients let
-        // the registry ask each account for its own numbers instead.
-        //
-        // Injected HERE because this is the one scope that holds both clients —
-        // the registry itself imports no line, which is what keeps it a
-        // description of eleven lines rather than a twelfth implementation.
-        // Every other line is absent on purpose and keeps the behaviour it had.
-        //
-        // Neither client is called with a "force": the registry caches one
-        // reading per (line, account) for a minute, and both clients cache too,
-        // so a board polling every 60 s costs at most one upstream read per
-        // account per minute.
+        /**
+         * The two lines whose card shows quota PER ACCOUNT get clients here; a pool row only
+         * carries the account that was read. The registry imports no line. No force: one
+         * reading per (line, account) per minute plus the clients' own caches.
+         */
         accountQuotaClients: {
           qoder: async (credentials, { fetchFn, accountId }) => {
             const read = await loadQoderQuota(
               credentials as Parameters<typeof loadQoderQuota>[0],
               {
                 fetchFn,
-                // The snapshot is remembered against the POOL ACCOUNT, not the
-                // line: quota follows the account, and keying it by the line is
-                // how one row ends up drawing another row's numbers.
+                // Key snapshots by pool account, not line: quota follows the account, or one row
+                // draws another row's numbers.
                 cacheKey: accountId,
               },
             )
@@ -2618,8 +2283,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       codexStreamIdleTimeoutMs: pluginConfig.codexStreamIdleTimeoutMs,
       promptCache: promptCacheOverrides['codex-chatgpt'],
     })
-    // The live listing is the authority on what this plan serves; without a
-    // credential the loader reports none and the shipped table stands in.
+    // The live listing is authoritative; without a credential the shipped table stands in.
     const adapter = new CodexChatGptAdapter(responses, preferences, (options) => (
       oauth.credentials(undefined, { purpose: 'tool' })
         .then((credentials) => loadCodexCatalog(credentials, { fetchFn: proxyFetch, signal: options?.signal }))
@@ -2627,26 +2291,17 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     ))
 
     const searchSwitcher = new SearchProviderSwitcher(ctx.loader)
-    // DSH's built-in fetch provider resolves and pins the addresses this machine's resolver
-    // returns, and it proxies only when the process environment names a proxy — the OS proxy this
-    // plugin reads is invisible to it. On a machine whose proxy tool answers DNS with its own
-    // fake-ip range (Clash/Mihomo's 198.18.0.0/15, the usual companion of a system proxy) that
-    // combination fails every `web_fetch` with WEB_BLOCKED_URL before the proxy is ever consulted.
-    // While this plugin has a proxy to route through, its own provider serves the tool instead:
-    // the proxy resolves the origin, exactly like a hop DSH routes through a proxy, and the
-    // provider still refuses non-public addresses a URL states outright. With no proxy configured
-    // the built-in provider keeps the tool, resolution pinning and all.
+    /**
+     * DSH's built-in fetch resolves and pins local DNS and only proxies from the process
+     * env, so behind a fake-ip system proxy every web_fetch fails. While this plugin has a
+     * proxy, its provider serves instead; with none, built-in keeps the tool.
+     */
     let lastFetchDiagnostic: string | undefined
-    // The selection must be computed from the STORED preferences, never from the
-    // shipped defaults. Those defaults are exactly what the `web` entry already
-    // holds (`deepseek-official` search, `http` fetch), so a pass that runs before
-    // the preferences document has hydrated is not merely stale: it agrees with
-    // the entry, returns `applied` without writing anything, and leaves DSH's own
-    // fetch provider in place with no later event to repair it. That is the state
-    // this machine was found in — the user had picked the Codex line and a proxy,
-    // every `web_fetch` still failed on the built-in provider's resolve-and-pin
-    // step, and the switcher kept reporting `applied` because nothing had ever
-    // asked it to look again.
+    /**
+     * Compute from STORED preferences, never shipped defaults: defaults agree with the
+     * existing entry, so an early pass reports `applied` without writing and leaves the
+     * built-in provider in place with no later event to repair it.
+     */
     const applyWebProviders = (): void => {
       void preferences.hydrate().then(() => {
         const current = preferences.status()
@@ -2668,11 +2323,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       })
     }
 
-    // The guard above stops an unauthorized route before a child starts, but it
-    // only sees a model-authored tool call. A fork inherits its route by design,
-    // and ralph/workflow/any plugin can start a child with no delegation tool at
-    // all, so those children are invisible to it. This reader reconstructs what
-    // actually ran from durable session facts and reports it; it never blocks.
+    // The route guard only sees model-authored tool calls. A fork inherits its route, and
+    // other plugins can start children without a delegation tool, so this reader
+    // reconstructs what ran from durable facts and reports it without blocking.
     const readRouteAudit = (sessionId: string): Promise<SubagentRouteAuditDto> => {
       const sessions = ctx.get('sessions') as unknown as AuditedSessions
       const target = sessions.get(sessionId)
@@ -2700,22 +2353,16 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       })
     }
 
-    // Each provider's own "is there a local sign-in to reuse?" answer is its
-    // own reader's business: the ChatGPT line stats the Codex CLI credential on
-    // its own /status, and the Claude line answers the same question on its own
-    // route. Nothing aggregates them here, so no collaborator is threaded through
-    // this wiring just to produce a row of stats about someone else's file.
+    // Each line answers its own local sign-in question on its own status route; nothing
+    // aggregates collaborators here.
     const disposeRoutes = registerRoutes(
       ctx, oauth, usage, preferences, proxyManager, searchSwitcher, readRouteAudit, codexAccountPool, fetchConfiguration,
-      // The one mutable deployment choice this table owns; the object is the
-      // writer, so the route cannot store a mode without invalidating the pools.
+      // The one mutable deployment choice: the object is the writer, so a mode cannot be
+      // stored without invalidating pools.
       { storage: poolStorageSettings })
 
-    // The hub overview's one-request summary of every subscription line. Each
-    // line's read closure stays beside the stores it reads; the aggregation
-    // module itself learns nothing about how a line stores accounts. All reads
-    // are local snapshots — no upstream call is ever triggered by the settings
-    // page's opening screen.
+    // Overview summary: read closures stay beside their stores, all reads are local
+    // snapshots, and opening settings never triggers an upstream call.
     const routable = (accounts: readonly { authStatus?: string }[]): boolean =>
       accounts.some((account) => account.authStatus === undefined || account.authStatus === 'ok')
     const accountHintOf = (
@@ -2726,8 +2373,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       const label = active.alias?.trim() || active.planType?.trim() || active.nickname?.trim() || active.email?.trim()
       return label && label.length > 0 ? label : undefined
     }
-    // The plan and relay lines share one summary shape: the card only needs whether the line is
-    // on, whether it holds a credential, and how many models are checked — none of it per-line.
+    // Plan and relay lines share one summary shape: enabled, credential present, model count.
     const planLineSummary = (
       current: { enabled: boolean },
       credentials: unknown,
@@ -2904,8 +2550,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           const accounts = await ollamaAccountPool.listAccounts().catch(() => [])
           const current = await ollamaModelSettings.read()
           const total = catalogTotal(current.catalogModels.length)
-          // The selection is a tri-state: null is "no filter" (every synced
-          // model), an array is explicit — and an empty one switches all off.
+          // Selection is tri-state: null means every synced model, [] switches all off.
           const selected = current.enabledModelIds === null ? total : current.enabledModelIds.length
           const accountHint = accountHintOf(accounts)
           const modelIds = current.enabledModelIds ?? current.catalogModels.map(model => model.id)
@@ -2921,9 +2566,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         },
       },
       {
-        // Antigravity（ACP）: no account pool, so `accountCount` is the one account
-        // the official CLI holds (0 until it answers), and the model counts come
-        // from the same rehydrated catalogue the picker reads.
+        // ACP has no pool; accountCount is the CLI's one account (0 until it answers), and
+        // model counts come from the rehydrated catalogue.
         id: 'antigravity-acp',
         providerId: ANTIGRAVITY_ACP_PROVIDER_ID,
         canToggle: true,
@@ -2931,8 +2575,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           const current = await antigravityAcpSettings.read()
           // The switch is answered before anything is probed. This card is polled
           // by the settings page every time it opens, and the sign-in probe costs a
-          // whole `agy` process; a line the user switched off must not launch the
-          // official CLI just to decorate a card.
+          // A disabled line must not launch agy just to decorate a card.
           if (!current.enabled) {
             return {
               enabled: false,
@@ -2945,8 +2588,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           const catalog = await antigravityAcpCatalog.rehydrate()
           const total = catalog === undefined ? null : catalogTotal(catalog.models.length)
           const selected = current.enabledModelIds === null ? total : current.enabledModelIds.length
-          // Never block the overview route on spawning `agy` + Google `session/new`.
-          // Answer immediately from the in-memory cache and warm in the background if stale.
+          // Never block the overview on spawning agy; answer from cache and warm stale data in background.
           const cachedAuth = antigravityAcpAuth.peek()
           if (cachedAuth === undefined) {
             void antigravityAcpAuth.read().catch(() => undefined)
@@ -2983,10 +2625,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      // Cline Pass: appended last, like every line added after the first one, so
-      // no existing card position moves.
+      // Cline Pass is appended last so no existing card position moves.
       clinePassLine.hubSource,
-      // Qoder（订阅）：再往后追加一格，既有线路的卡片顺序保持不动。
+      // Qoder appends after, keeping existing card order.
       {
         id: 'qoder',
         providerId: QODER_PROVIDER_ID,
@@ -3021,7 +2662,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      // OpenDesign（订阅，API Key）：再往后追加一格，既有线路的卡片顺序保持不动。
+      // OpenDesign appends after, keeping existing card order.
       openDesignLine.hubSource,
       {
         id: 'workbuddy',
@@ -3238,7 +2879,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         id: 'opencode-zen', providerId: OPENCODE_ZEN_PROVIDER_ID, canToggle: true,
         read: async () => {
           const [current, credentials] = await Promise.all([zenSettings.read(), zenStore.read()])
-          // Keyless is a usable state, not an unauthenticated one: the free models need no key.
+          // Keyless is usable, not unauthenticated: free models need no key.
           return { ...planLineSummary(current, credentials, openCodeZenModelOptions(zenCatalog.entriesNow(), current), OPENCODE_ZEN_MODEL_CATALOG.length), authenticated: true }
         },
       },
@@ -3272,43 +2913,25 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
     ]
     const disposeHubOverview = registerHubOverviewRoutes(ctx, hubSources)
-    // 概览页右端的「检测更新 / 更新插件」。注册在这里而不是 routes.ts：它不属于任何
-    // 一条订阅线路，而是整页的一个事实。fetch 用宿主的代理 fetch——本部署走本地代理，
-    // 裸 fetch 在这里连不上 npm 源；一键安装走宿主的 pluginManager（pnpm），
-    // 服务不可用时路由自己降级为「只给命令」。
+    // Update check/apply belongs to the page, not a line. Host proxy fetch is required
+    // here; one-tap install uses pluginManager and degrades to command-only when absent.
     const disposeUpdateRoutes = registerUpdateRoutes(ctx, { fetchFn: proxyFetch })
     const disposeAdapter = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
-    // Registration-time gate: volatile permits the settings write, but the live
-    // reference is read exactly once and no `{ when }` is added. The tool table is a
-    // Kimi prefix-cache input, so it changes only with a plugin reload. Default-on
-    // preserves every existing deployment's declarations byte-for-byte.
+    // Read the volatile switch once at registration: the tool table feeds Kimi's prefix
+    // cache, so changes require a reload. Default-on keeps existing declarations stable.
     const mediaToolsEnabled = pluginConfig.mediaTools?.get() !== false
     const disposeImageTool = mediaToolsEnabled
       ? ctx.tools.register(createCodexImageTool(oauth, ctx.attachments, { fetchFn: proxyFetch }))
       : () => undefined
-    // The video ingress for the Kimi route. Registered here because the tool
-    // needs the plugin context to resolve the calling session's route before it
-    // agrees to attach anything.
+    // Kimi video ingress: needs the calling session's route before attaching.
     const disposeVideoTool = mediaToolsEnabled
       ? ctx.tools.register(createKimiVideoTool(ctx, { fetchFn: proxyFetchFor('kimi-code') }))
       : () => undefined
-    // The media tools for the MiniMax Code route. They ride the Matrix
-    // gateway beside the Messages route (host/minimax-code/matrix-client.ts)
-    // and present this line's own subscription credential, which is why the
-    // pool — not the bare credential store — is what they read: the native
-    // ~/.minimax directory this route once shared is gone on a fresh install,
-    // and only a pooled account still holds a live session.
-    //
-    // All require the global media switch AND this line to be enabled. A user
-    // who turned either off never registers them, so their schemas do not consume
-    // context on requests from deployments that cannot use them. Registration
-    // happens during load and reads the synchronous
-    // `status()` snapshot: a registered tool cannot be pulled back out of a
-    // conversation's tool list, so the switch takes effect on the next start —
-    // the same trade cline-pass/line.ts makes for `exposeTools`. On a harness
-    // with no settings seam `status()` answers the shipped default
-    // (`enabled: true`) until its disk read lands, which keeps the pre-change
-    // behaviour there rather than silently dropping the tools.
+    /**
+     * MiniMax media tools ride Matrix and use this line's pooled credential; they need the
+     * global media switch and this line enabled. Registration reads the synchronous status
+     * snapshot; changes apply next start.
+     */
     const minimaxMediaToolsEnabled = mediaToolsEnabled && minimaxCodePreferences.status().enabled
     const disposeMinimaxUnderstandVideoTool = minimaxMediaToolsEnabled
       ? ctx.tools.register(
@@ -3324,8 +2947,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ? createMinimaxMediaTools(ctx, { fetchFn: proxyFetchFor('minimax-code'), pool: minimaxCodeAccountPool })
         .map(tool => ctx.tools.register(tool))
       : []
-    // RelayOne media follows the SAME global mediaTools gate as Codex/Kimi/MiniMax.
-    // The line's enabled flag and key are checked again at execution time.
+    // RelayOne media uses the same global mediaTools gate; enabled flag and key are
+    // checked again at execution time.
     const relayOneMediaStores = { store: relayOneStore, settingsStore: relayOneSettings, catalog: relayOneCatalog, pool: relayOnePool }
     const disposeRelayOneImageTool = mediaToolsEnabled
       ? ctx.tools.register(createRelayOneImageTool(ctx.attachments, relayOneMediaStores, { fetchFn: proxyFetchFor(RELAYONE_PROVIDER_ID) }))
@@ -3340,7 +2963,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       ? ctx.tools.register(createGrokVideoTool(ctx, grokPool, { fetchFn: proxyFetchFor(GROK_PROVIDER_ID) }))
       : () => undefined
 
-    // Rebind providers when web reloads    // Rebind providers when web reloads without resetting the saved default provider selection.
+    // Rebind providers when web reloads without resetting the saved selection.
     ctx.inject(['web'], ctx => {
       ctx.web.registerSearchProvider(createCodexSearchProvider(oauth, { fetchFn: proxyFetch }))
       ctx.web.registerFetchProvider(createCodexFetchProvider({
@@ -3348,41 +2971,31 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         maxBodyChars: fetchConfiguration.fetchMaxBodyChars,
         maxResponseBytes: fetchConfiguration.fetchMaxResponseBytes,
       }))
-      // Registering a provider is safe here; selecting one is not. A selection
-      // rewrites the `web` entry's config, which restarts it and unloads every
-      // entry that injects `web`. The profile composes as one loader update and
-      // the host audits that composition the moment it settles, so a restart
-      // started from this callback is read mid-unload and reported as
-      // "N entries did not activate", naming `web` and its consumers at
-      // `fiber state 5` (UNLOADING). Defer past that audit; readiness and every
-      // later preference or proxy change still reconcile the selection.
+      /**
+       * Registering is safe; selecting rewrites web config, restarts it and unloads
+       * consumers, which the host audits as UNLOADING. Defer past the audit; readiness and
+       * later changes still reconcile.
+       */
       setTimeout(applyWebProviders, 0)
     })
 
-    // Any preference can change the selection: the search picker chooses the search backend, and
-    // the proxy settings decide whether this plugin's provider is the one that can reach the web.
-    // The selection re-reads the hydrated store, so the changed document is what
-    // it acts on whether or not the callback's own snapshot is threaded through.
+    // Any preference can change selection (search backend, proxy); selection re-reads
+    // the hydrated store, so it acts on the changed document.
     const disposePreferenceWatch = preferences.watch(() => applyWebProviders())
 
-    // The launcher publishes readiness only after the full host tree has settled.
-    // Reconcile then as well as on service injection; neither timers nor a user
-    // preference toggle should be needed to repair a startup configuration race.
+    // Reconcile on launcher readiness and service injection; no timer or user toggle
+    // should be needed to repair a startup race.
     const appReady = ctx.get('appReady') as { onReady(listener: () => void): () => void } | undefined
     const disposeReadyWatch = appReady?.onReady(() => applyWebProviders())
 
-    // A proxy that only becomes known after startup — the tool that provides it wasn't running yet,
-    // or the first detection failed — must re-select too, or the built-in provider keeps the tool
-    // for the rest of the process and every fetch it cannot reach fails.
+    // A proxy discovered after startup must re-select, or the built-in provider keeps the
+    // tool and every unreachable fetch fails for the process lifetime.
     const disposeProxyWatch = proxyManager.onSystemProxyDetected(() => {
       applyWebProviders()
     })
 
-    // Every trigger above is an event this plugin does not own the timing of, and
-    // a selection only holds for as long as the loader keeps the config it was
-    // written into. Re-check on a timer, which is the one trigger that needs no
-    // event at all: it repairs a write a later composition discarded, and it
-    // costs a loader scan when nothing drifted.
+    // These triggers are outside this plugin's timing, and a selection holds only while
+    // the loader keeps its config. The timer needs no event and repairs a discarded write.
     const disposeWebProviderReconciler = startWebProviderReconciler({ reconcile: () => applyWebProviders() })
 
     return () => {
@@ -3474,12 +3087,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }, 'dsh-chatgpt-subscription: adapter, routes, and lifecycle')
 }
 
-/**
- * Probe the official CLI's sign-in state without holding a client open.
- *
- * The hub overview asks every card in one request; a probe per render would spawn
- * a process each time, so this one is bounded and always cleans up after itself.
- */
+/** Bounded CLI sign-in probe that always cleans up; the overview asks every card at once. */
 async function probeAuthWithLaunch(
   resolveLaunch: () => Promise<{ command: string; args: string[]; version?: string }>,
 ): Promise<{ authenticated: boolean; method?: string; tier?: { id: string; name: string } }> {
@@ -3834,7 +3442,6 @@ export {
   KIMI_CODE_MODELS,
   kimiCodeModelDef,
 } from './host/providers/kimi-code/model-catalog.ts'
-// --- GLM（ZCode 账号）-------------------------------------------------------------
 export {
   GlmCodingPlanAdapter,
   GLM_CODING_PLAN_RETRY_POLICY_CONFIG,
@@ -3913,7 +3520,6 @@ export {
   verifyCodingPlanKey as verifyGlmCodingPlanKey,
 } from './host/providers/glm-coding-plan/client.ts'
 
-// --- MiniMax Code -----------------------------------------------------------------
 export { MinimaxCodeAdapter, classifyMinimaxFailure, MINIMAX_CODE_RETRY_POLICY_CONFIG } from './host/providers/minimax-code/adapter.ts'
 export {
   MinimaxCodeAccountPool,
@@ -4037,7 +3643,6 @@ export {
   type MinimaxCodeWebStatus,
 } from './shared/minimax-code-contracts.ts'
 
-// --- Step Code（Step Plan 订阅）---------------------------------------------------
 export {
   StepCodeAdapter,
   STEP_CODE_POOL_COOLDOWN_MS,
@@ -4101,7 +3706,6 @@ export {
   type StepCodeReasoningEffort,
   type StepCodeStatusDto,
 } from './shared/step-code-contracts.ts'
-// --- Cline Pass（API Key 订阅线路）------------------------------------------------
 export {
   ClinePassAdapter,
   type ClinePassAdapterOptions,

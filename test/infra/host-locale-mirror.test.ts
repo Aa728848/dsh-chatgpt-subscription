@@ -1,8 +1,6 @@
 /**
- * The client half of the language seam: the browser's resolved locale is the
- * only place the Host can learn which language the page is in, so what this
- * module posts — and when it stops posting — is what the Host's own copy is
- * built on.
+ * The Host learns the page language only from the client mirror; what it posts,
+ * and when it stops, defines the Host's own copy.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ROUTE_PREFIX } from '../../src/compat.ts'
@@ -79,8 +77,6 @@ describe('installHostLocaleMirror', () => {
     installHostLocaleMirror(fakeLocale('ru') as never)
     await Promise.resolve()
     await Promise.resolve()
-    // A later page load or switch re-posts the same language because the failure
-    // cleared the "already sent" marker.
     installHostLocaleMirror(fakeLocale('ru') as never)
     expect(fetchStub).toHaveBeenCalledTimes(2)
   })

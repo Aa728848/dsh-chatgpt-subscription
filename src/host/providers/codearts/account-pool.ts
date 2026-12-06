@@ -1,4 +1,3 @@
-/** CodeArts account pool: OAuth credentials, rotation, cooldown and per-account quota. */
 import path from 'node:path'
 import {
   AccountPoolCore, normalizeRotationStrategy, type AccountPoolHooks, type PoolAccountShape, type PoolData,

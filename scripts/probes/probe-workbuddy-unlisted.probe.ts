@@ -1,19 +1,8 @@
 /**
- * One-shot probe: characterize a model the gateway serves but does not publish
- * in `/v3/config`, by asking the live endpoint directly.
- *
- * Each fact is settled by the gateway's own answer rather than by the name:
- *   reasoning ladder \u2014 every level this route can name is tried; the ones the
- *     model rejects answer 400 `code 11150`, which is how the ladder is read
- *     off a model that publishes none
- *   image support \u2014 a 1x1 PNG the model either accepts or rejects
- *   output cap \u2014 the largest `max_tokens` the model accepts, found by asking
- *     for more than it serves until it says no
- *
- * Nothing but a model id, a status and a short structural snippet is ever
- * printed \u2014 never a token.
- *
- * Run: npx vitest run --config vitest.probe.config.ts scripts/probe-workbuddy-unlisted.probe.ts
+ * Characterize a model the gateway serves but does not publish in `/v3/config` by asking the live
+ * endpoint: reasoning ladder, image support, and output cap, each from the gateway's own answer.
+ * Prints only a model id, status, and short structural snippet, never a token. Run: npx vitest run
+ * --config vitest.probe.config.ts scripts/probes/probe-workbuddy-unlisted.probe.ts
  */
 import { test } from 'vitest'
 import { ProxyManager } from '../../src/host/infra/network/proxy-manager.ts'

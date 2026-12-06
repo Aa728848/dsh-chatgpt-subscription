@@ -77,22 +77,11 @@ async function makeSettings(): Promise<FileModelSettingsStore> {
 }
 
 /**
- * Point this test's storage at a private home, so no snapshot can cross over.
- *
- * `loadConfigCatalog` persists its catalog with a fire-and-forget write, and
- * `catalogSnapshotPath` resolves `DSH_HOME` when that write *runs*, not when it
- * is queued. A write still in flight when a test ends therefore lands after any
- * cleanup — a delete alone cannot win that race, which is why the region test
- * failed on CI: it expects `[]` for intl+offline, but an earlier case's intl
- * listing was written back to disk and rehydrated by its first cache miss.
- *
- * Giving every test its own home removes the race instead of narrowing it: a
- * late write can only recreate a file under the *previous* test's directory,
- * which nothing reads again. `dshHomeDir()` reads the variable per call, so
- * pointing it here is enough.
- *
- * The public-catalog tests below read `DSH_HOME` too, so this is scoped to the
- * whole file rather than to one case.
+ * Point this test's storage at a private home, so no snapshot can cross over. `loadConfigCatalog`
+ * persists its catalog with a fire-and-forget write, and `catalogSnapshotPath` resolves `DSH_HOME`
+ * when that write *runs*, not when it is queued. Giving every test its own home removes the race
+ * instead of narrowing it: a late write can only recreate a file under the *previous* test's
+ * directory, which nothing reads again.
  */
 let homeBefore: string | undefined
 
@@ -192,13 +181,8 @@ describe('WorkBuddy config catalog parsing', () => {
   })
 
   it('treats a lone `effort` field as a DEFAULT over the standard ladder', () => {
-    // Regression, both directions. `{ effort: 'high' }` first became a one-entry
-    // ladder, so a caller's explicit `low` was rejected as unsupported and
-    // silently replaced by the default; widening it instead to every level this
-    // route can name then put `minimal`/`xhigh` in DSH's picker on a model that
-    // has neither. Measured on `deepseek-v4.1-flash`, which reports exactly this
-    // shape, the model accepts `low`/`high`/`max` and routes every other value
-    // into the nearest of them.
+    // A lone `{ effort: 'high' }` names the default over the standard `low`/`high`/`max` ladder;
+    // an explicit `low` stays `low` and no wider level is advertised.
     const models = parseConfigModels(CONFIG, 'cn')
     const deepseek = models.find((m) => m.id === 'deepseek-v4.1-flash')!
     expect(deepseek.reasoningEfforts).toEqual(['low', 'high', 'max'])
@@ -218,12 +202,10 @@ describe('WorkBuddy config catalog parsing', () => {
   })
 
   it('converges a declared default the model ladder does not contain', () => {
-    // Regression: the gateway names a default from a wider vocabulary than the
-    // ladder it publishes. `minimax-m3` reports `effort: 'medium'` while
-    // exposing only low/high/max. Left unconverged, the level-resolution step
-    // drops it, no `reasoning_effort` is sent, and the model answers with an
-    // EMPTY `reasoning_content` (measured: 0 characters over three samples,
-    // versus 282-659 with the field).
+
+    // `minimax-m3` reports `effort: 'medium'` while exposing only low/high/max. Left unconverged, the
+    // level-resolution step drops it, no `reasoning_effort` is sent, and the model answers with an EMPTY
+    // `reasoning_content` (measured: 0 characters over three samples, versus 282-659 with the field).
     const models = parseConfigModels(CONFIG, 'cn')
     const medium = models.find((m) => m.id === 'minimax-m3')!
     expect(medium.reasoningEfforts).toEqual(['low', 'high', 'max'])
@@ -588,7 +570,7 @@ describe('WorkBuddy model selection', () => {
   it('passes the published multiplier through, every region the entry carries', () => {
     // Whole-table passthrough, deliberately not trimmed to one account's
     // region: this DTO is also read with no account in hand, and such a caller
-    // would otherwise be told nothing. Measured 2026-10-09, the one id the two
+    // would otherwise be told nothing.
     // backends rate differently must reach the card with both keys.
     const options = buildModelOptions(
       FALLBACK_MODELS,
@@ -1303,9 +1285,9 @@ describe('WorkBuddy routes', () => {
   })
 
   it('reports an account hidden under the pre-fix name-derived key as hidden', async () => {
-    // The account's file states only its display name, so the old code hid it
-    // as `cn:tester`. The heal moves it to its uid; the card must still show
-    // it as hidden rather than silently restoring it into the rotation.
+
+    // A hidden account stored under the name-derived key `cn:tester` is healed to its uid but
+    // must stay hidden rather than silently returning to the rotation.
     const uuid = 'uid-from-token'
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wb-route-hide-'))
     temporaryDirs.push(dir)

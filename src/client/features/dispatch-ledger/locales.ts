@@ -1,12 +1,6 @@
-/**
- * 「派发卡片」在 locale 服务里的命名空间。
- *
- * 与其余线路同一个命名习惯（`dsh-<线路>`）：账单相关的文案自成一表，
- * 不去占本插件通用字典的键位。
- */
+/** 「派发卡片」的 locale 命名空间。 */
 export const NS_DISPATCH_LEDGER = 'dsh-dispatch-ledger' as const
 
-/** 中文文案。 */
 export const zh = {
   mandateTitle: '派发子代理',
   mandateTitleFork: '派发子代理（继承上下文）',
@@ -31,10 +25,8 @@ export const zh = {
   mandateNoBody: '（没有正文）',
 }
 
-/** 该表全部键。 */
 export type DispatchLedgerLocaleKey = keyof typeof zh
 
-/** 英文文案。 */
 export const en: Record<DispatchLedgerLocaleKey, string> = {
   mandateTitle: 'Subagent dispatch',
   mandateTitleFork: 'Subagent dispatch (inherits context)',
@@ -59,5 +51,4 @@ export const en: Record<DispatchLedgerLocaleKey, string> = {
   mandateNoBody: '(no body)',
 }
 
-/** 注册进 locale 服务的双语字典。 */
 export const dictionaries = { zh, en }

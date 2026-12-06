@@ -1,27 +1,5 @@
-/**
- * GLM（ZCode 账号）线路的凭据 / 模型设置 / 偏好三件套。
- *
- * 本线路**自己拥有**它的凭据文件：不像 minimax-code 那样读桌面客户端的 auth.json，
- * 也不像 claude 那样把一份 adopt 快照当权威。浏览器 OAuth 登录与 adopt 走的是同一条
- * 兑换链（计划 D4），两者产出**同一种** `GlmCodingPlanKey`，所以下游（号池、适配器）
- * 不必区分来源——除了**一件**事：
- *
- * - adopt 来的账号**永不可刷新**。它只是本机 ZCode 客户端登录态的一份拷贝，
- *   上游那边才是权威；计划 §3.6 又明确「没有 refresh 接口」，所以拷贝一旦落后，
- *   唯一能做的是让它失效并让用户重新登录，而不是花钱去刷新它。
- * - 浏览器登录来的账号可以在 access_token 仍然有效时被上游拒绝之后**重新兑换**一把
- *   Coding Plan Key（兑换链的输入就是 access_token），这不算「刷新」，是重跑一次链。
- *
- * 这条区别必须落在**凭据本身**上而不是落在号池的某个内存标记上：号池文件会被重新读、
- * 会被另一处代码改写，一个只活在内存里的判断会在重启后消失，于是 adopt 账号被刷新一次
- * ——那是一次拿别人的登录态去花额度的请求。因此这里用 adopt.ts 自己的判别式字段
- * （`adopted: true` + `source: 'zcode-client'` + `codingPlan`）落盘，
- * `isAdoptedZcodeCredential()` 对**整份凭据对象**直接给出答案。
- *
- * 三件套的分工与兄弟线路一致：凭据走 DPAPI / Keychain / Secret Service；
- * 模型设置是明文 JSON，带写后回读校验；偏好在 harness 还提供 register 接缝时注册进
- * 设置文档，没有就落回那个 JSON 文件。
- */
+
+/** 本线路自持凭据；adopt 账号不可刷新，浏览器账号可重跑兑换链。 */
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -43,11 +21,6 @@ import { ZCODE_CREDENTIAL_SOURCE, type GlmAdoptedCredential } from './adopt.ts'
 import type { GlmCliCredentials } from './oauth.ts'
 import type { GlmCodingPlanKey } from './exchange.ts'
 
-// ---------------------------------------------------------------------------
-// 凭据
-// ---------------------------------------------------------------------------
-
-/** 本线路在设置文档里注册的命名空间。 */
 export const GLM_CODING_PLAN_PREFERENCES_NAMESPACE = 'dsh-glm-coding-plan'
 
 /**
@@ -59,30 +32,18 @@ export type GlmCodingPlanCredentialOrigin = 'browser' | 'adopt'
 
 /**
  * 一份可服务请求的 Coding Plan 凭据。
- *
  * 真正发请求用的是 `codingPlan.codingPlanKey`（`{apiKeyId}.{secretKey}`）：模型面把它
  * 放进 Bearer / x-api-key，配额面把它**裸着**放进 authorization（两种写法的证据见
- * `mapper-anthropic.ts` 与 `client.ts` 的注释）。其余字段分三类：
- *
- * - 兑换链的输入与留档（accessToken 等）：重新兑换一把 Key 时唯一的输入；
- * - 非机密的账号事实（userId / email）：卡片渲染用；
- * - adopt 判别式（`adopted` / `source` / `sourcePath`）：见文件头。
- *
- * 区域不另存一份：它由 `codingPlan.region` 决定，而区域是**凭据的属性**（计划 §3.3），
- * 一个池里可以同时有两区账号。
  */
 export interface GlmCodingPlanCredentials {
-  /** 兑换链产物（已含验活）。 */
   codingPlan: GlmCodingPlanKey
   origin: GlmCodingPlanCredentialOrigin
   /** OAuth access_token：重新兑换 Coding Plan Key 的唯一输入。 */
   accessToken: string
-  /** 上游同包下发，但**没有**对应的刷新接口（计划 §3.6），只留档与诊断。 */
   refreshToken: string | null
   userId: string | null
   email: string | null
   displayName: string | null
-  /** 本插件接管这份登录态的时刻（Unix 毫秒）。 */
   authenticatedAt: number
 
   // --- adopt 判别式：浏览器登录来的凭据没有这三个字段 ------------------------
@@ -91,9 +52,7 @@ export interface GlmCodingPlanCredentials {
    * `codingPlan`；一个布尔比一句注释更难被忽略，而这条判断一旦失效就是一次越权刷新。
    */
   adopted?: true
-  /** 恒为 `ZCODE_CREDENTIAL_SOURCE`（'zcode-client'）。 */
   source?: typeof ZCODE_CREDENTIAL_SOURCE
-  /** 读的是哪个文件，卡片照它显示。 */
   sourcePath?: string
 }
 
@@ -172,7 +131,6 @@ export function parseGlmCodingPlanCredentials(value: unknown): GlmCodingPlanCred
   return credentials
 }
 
-/** 一份值是否带着 adopt 判别式（本地判读，供落盘解析用）。 */
 function isAdoptedSnapshot(value: Record<string, unknown>): boolean {
   return value.adopted === true && value.source === ZCODE_CREDENTIAL_SOURCE
 }
@@ -231,7 +189,6 @@ export function credentialPath(): string {
   return path.join(dshHomeDir(), 'storages', 'glm-coding-plan-credentials.json')
 }
 
-/** 模型设置文件路径。 */
 export function modelSettingsPath(): string {
   return path.join(dshHomeDir(), 'storages', 'glm-coding-plan-models.json')
 }
@@ -274,8 +231,7 @@ function serialize<T>(key: string, operation: () => Promise<T>): Promise<T> {
  * 写入之后回读比对，避免「写成功了但下一次启动读到的是别的东西」。
  */
 export class GlmCodingPlanCredentialStore {
-  // 显式声明而不是构造函数参数属性：Node 的类型擦除加载器不接受参数属性，
-  // 而这个包是被直接以 TypeScript 形式导入的。
+  // 显式声明而不是构造函数参数属性：Node 的类型擦除加载器不接受参数属性。
   private readonly filePath: string
   private readonly backend: CredentialStore<GlmCodingPlanCredentials>
 
@@ -284,7 +240,6 @@ export class GlmCodingPlanCredentialStore {
     this.backend = backend ?? createCredentialBackend(filePath)
   }
 
-  /** 人可读的存储位置说明（Windows DPAPI / macOS Keychain / Linux Secret Service）。 */
   path(): string {
     if (process.platform === 'win32') return this.filePath + '.dpapi'
     const kind = process.platform === 'darwin' ? 'Keychain' : 'Secret Service'
@@ -350,16 +305,11 @@ export class GlmCodingPlanCredentialStore {
 
   delete(): Promise<void> {
     return this.serialize(async () => {
-      // 先删迁移来源：一次失败的登出不能让它复活。
       await this.removeLegacy()
       await this.backend.clear()
     })
   }
 }
-
-// ---------------------------------------------------------------------------
-// 模型设置与偏好
-// ---------------------------------------------------------------------------
 
 /**
  * 本线路设置文档里**用户自己**的那一半。
@@ -368,15 +318,10 @@ export class GlmCodingPlanCredentialStore {
  * 版本的设置文件读到这份构建已经不再服务的模型列表。
  */
 export interface GlmCodingPlanModelSettings {
-  /** 线路总开关。只有显式 false 才是关闭。 */
   enabled?: boolean
-  /** DSH 提供给会话模型选择器的目录 id。 */
   enabledModelIds: string[]
-  /** 逐模型上下文窗口覆盖；缺省用目录声明值。 */
   contextWindowOverrides: Record<string, number>
-  /** 会话没指定档位时用的档位；null 表示各模型用自己的默认。 */
   defaultReasoningEffort: GlmReasoningEffort | null
-  /** 手动指定下一个请求使用的账号；null 交回号池调度。 */
   selectedAccountId: string | null
 }
 
@@ -412,7 +357,6 @@ export interface GlmCodingPlanPreferenceStore {
 
 const DEFAULT_ENABLED_MODEL_IDS: string[] = [...DEFAULT_VISIBLE_MODEL_IDS]
 
-/** 一次全新安装的设置：全开、无覆盖、无指定账号。 */
 function defaultGlmCodingPlanSettings(): GlmCodingPlanModelSettings {
   return {
     enabled: true,
@@ -447,7 +391,6 @@ function parseGlmCodingPlanModelSettings(value: unknown): GlmCodingPlanModelSett
   }
   return {
     // 只有显式 false 才是关闭：键缺失是出厂状态，把它读成「关」会让一个从没碰过开关的
-    // 用户看不到任何模型。
     enabled: value.enabled !== false,
     enabledModelIds,
     contextWindowOverrides,
@@ -544,9 +487,7 @@ export function registerGlmCodingPlanPreferenceStore(
   fallbackStore: GlmCodingPlanModelSettingsStore = new GlmCodingPlanModelSettingsStore(),
 ): GlmCodingPlanPreferenceStore {
   if (!hasRegister(settings)) {
-    // 没有设置命名空间可写时，凭据旁边的 JSON 文件就是 store。它在这里被读一次，
-    // 于是上一次运行保存的选择在这一次启动后仍然有效；这次读不被 await，
-    // 免得在启动时装配插件的一方被一次磁盘读挡住，`status()` 在它落定前先回答默认值。
+    // 没有设置命名空间可写时，凭据旁边的 JSON 文件就是 store。它在这里被读一次。
     let snapshot: GlmCodingPlanModelSettings = defaultGlmCodingPlanSettings()
     const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
     return {
@@ -596,12 +537,10 @@ export function registerGlmCodingPlanPreferenceStore(
     ready: async () => undefined,
     status: currentValue,
     update: async (patch) => {
-      // 只读一次：两次读一个活的 scope 可能跨过另一个订阅者的写入，
       // 拿第二读去合并、第一读去落盘，正是这个 store 要避免的丢失更新。
       const normalized = mergeGlmCodingPlanSettings(currentValue(), patch)
       await scope.update(normalized)
       // 同时镜像进文件，这样下一次跑在没有 register 接缝的 harness 上时用户的选择还在。
-      // 镜像是尽力而为的：刚刚成功落盘的是注册文档。
       void fallbackStore.updateSettings(patch).catch(() => undefined)
       return normalized
     },

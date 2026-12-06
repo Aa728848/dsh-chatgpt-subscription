@@ -28,13 +28,10 @@ export interface CopilotSectionProps {
   load?: () => Promise<CopilotWebStatus>
 }
 
-/**
- * The Copilot settings card.
- *
- * Same shape as every other card in this plugin: the account pool heading row owns the
- * sign-in entry points, models go through the shared checklist, and the reasoning and
- * context controls sit in one row. A flow is process-local, so `idle` with a populated
- * pool renders "the pool already holds n" rather than "signed out".
+/** The Copilot settings card. A flow is process-local, so `idle` with a populated pool renders
+ * "the pool already holds n" rather than "signed out". Same shape as every other card in this
+ * plugin: the account pool heading row owns the sign-in entry points, models go through the
+ * shared checklist, and the reasoning and context controls sit in one row.
  */
 export function CopilotSection(props: CopilotSectionProps = {}): React.JSX.Element {
   const t = useLineDict(NS_COPILOT, zh)
