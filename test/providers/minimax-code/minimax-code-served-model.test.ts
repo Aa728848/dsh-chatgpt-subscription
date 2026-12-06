@@ -9,6 +9,7 @@ import {
   processMinimaxStreamLine,
 } from '../../../src/host/providers/minimax-code/mapper.ts'
 import { resetRefreshRejections } from '../../../src/host/providers/minimax-code/oauth.ts'
+import { promptCacheActivityStore } from '../../../src/host/common/cache-activity.ts'
 
 /**
  * Check whether the model that answered is the model that was asked for. MEASURED: /messages
@@ -108,6 +109,21 @@ async function drain(adapter: MinimaxCodeAdapter, model: string): Promise<Drain>
 }
 
 describe('a model id the request asked for that the service did not route', () => {
+  it('records the cache activity that the wait keepalive reads', async () => {
+    const adapter = await adapterFor(answerStream('MiniMax-M4'))
+    for await (const _ of adapter.stream({
+      provider: 'minimax-code',
+      model: 'MiniMax-M4',
+      sessionId: 'minimax-cache-activity',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    } as never)) void _
+
+    expect(promptCacheActivityStore('minimax-code').read('minimax-cache-activity')).toMatchObject({
+      totalTokens: 3,
+      ttlMs: 30 * 60_000,
+    })
+  })
+
   it('completes normally when the header names the id the request sent', async () => {
     // The ordinary case, and the one that must never start failing: the service echoes the id it was asked for. Nothing
     // about this turn is unusual, so the whole existing pipeline - block starts, text deltas, the terminal finish - has

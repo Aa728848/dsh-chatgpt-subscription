@@ -5,6 +5,7 @@ import { clearCachedQoderModelCatalog, loadQoderModelCatalog } from '../../../sr
 import { qoderSessionId } from '../../../src/host/providers/qoder/mapper.ts'
 import { bundledQoderCatalog } from '../../../src/host/providers/qoder/model-catalog.ts'
 import { QoderCredentialStore, QoderModelSettingsStore, type QoderCredentials } from '../../../src/host/providers/qoder/token-store.ts'
+import { promptCacheActivityStore } from '../../../src/host/common/cache-activity.ts'
 import {
   QODER_BODY_ALPHABET,
   QODER_BODY_PADDING_CHAR,
@@ -105,6 +106,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     for await (const chunk of prepared.stream({
       provider: 'qoder',
       model: 'Lite',
+      sessionId: 'qoder-cache-activity',
       messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
     } as never)) {
       chunks.push(chunk as Record<string, unknown>)
@@ -123,6 +125,10 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     const usage = chunks.find((chunk) => chunk.type === 'usage') as { usage: { inputTokens: number; outputTokens: number } }
     expect(usage.usage).toMatchObject({ inputTokens: 10, outputTokens: 2 })
     expect(chunks[chunks.length - 1]!.type).toBe('finish')
+    expect(promptCacheActivityStore('qoder').read('qoder-cache-activity')).toMatchObject({
+      totalTokens: 10,
+      ttlMs: 30 * 60_000,
+    })
     expect(timings.at(-1)).toMatchObject({ provider: 'qoder', model: 'Lite', outcome: 'completed' })
     expect(timings.at(-1)?.headersMs).toBeGreaterThanOrEqual(0)
     expect(timings.at(-1)?.firstContentMs).toBeGreaterThanOrEqual(0)

@@ -12,6 +12,8 @@ export interface PromptCachePolicy {
   readonly mode: PromptCacheMode
   readonly scope: PromptCacheScope
   readonly ttlMs?: number
+  /** Idle point at which wait keepalive is decided; defaults to ttlMs minus five minutes. */
+  readonly warmupMs?: number
   readonly staticPrefix: boolean
   readonly coldStart: ColdStartMode
   readonly stickyImages: boolean
@@ -76,14 +78,22 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
     ttlMs: 60 * MINUTE_MS, waitJobs: true,
   }),
   // MiniMax caches prefixes server-side; M3/M3.1/M4 reject explicit `cache_control`.
+  // The M4 route measured about 30 minutes through Qoder; keep that TTL and decide
+  // the keepalive at Kimi's 20-minute point instead of five minutes early.
   'minimax-code': policy({
-    mode: 'automatic', scope: 'unknown', staticPrefix: true, coldStart: 'in-flight',
-    stickyImages: true, affinity: false, waitWarmup: false, hint: false,
+    mode: 'automatic', scope: 'unknown', ttlMs: 30 * MINUTE_MS, warmupMs: 20 * MINUTE_MS,
+    staticPrefix: true, coldStart: 'in-flight', stickyImages: true,
+    affinity: false, waitWarmup: true, hint: false, waitJobs: true,
   }),
   'glm-coding-plan': policy({ ...DISABLED, mode: 'automatic' }),
   'command-code': policy({ ...DISABLED, mode: 'automatic' }),
   'cline-pass': policy({ ...DISABLED, mode: 'automatic' }),
-  qoder: policy({ ...DISABLED, mode: 'automatic' }),
+  // Qoder keeps the conversation on one account and session id; its M4 route
+  // measured the same 30-minute lifetime, so it uses the same 20-minute point.
+  qoder: policy({
+    ...DISABLED, mode: 'automatic', ttlMs: 30 * MINUTE_MS, warmupMs: 20 * MINUTE_MS,
+    coldStart: 'in-flight', waitWarmup: true, waitJobs: true,
+  }),
   opendesign: policy({ ...DISABLED, mode: 'automatic' }),
   'workbuddy-subscription': policy({ ...DISABLED, mode: 'automatic' }),
   ollama: DISABLED,
@@ -156,7 +166,7 @@ export const PROMPT_CACHE_POLICIES: Readonly<Record<string, PromptCachePolicy>> 
 })
 
 const OVERRIDE_KEYS = new Set([
-  'mode', 'scope', 'ttlMs', 'staticPrefix', 'coldStart', 'stickyImages',
+  'mode', 'scope', 'ttlMs', 'warmupMs', 'staticPrefix', 'coldStart', 'stickyImages',
   'affinity', 'waitWarmup', 'hint',
   'waitJobs',
 ])
@@ -179,9 +189,9 @@ export function parsePromptCacheOverride(provider: string, value: unknown): Prom
       if (entry !== 'account' && entry !== 'shared' && entry !== 'unknown') throw new Error(`invalid prompt cache scope for "${provider}"`)
     } else if (key === 'coldStart') {
       if (entry !== 'off' && entry !== 'in-flight' && entry !== 'warm') throw new Error(`invalid cold-start mode for "${provider}"`)
-    } else if (key === 'ttlMs') {
+    } else if (key === 'ttlMs' || key === 'warmupMs') {
       if (!Number.isSafeInteger(entry) || (entry as number) <= 0 || (entry as number) > MAX_CACHE_TTL_MS) {
-        throw new Error(`prompt cache ttlMs for "${provider}" must be a positive safe integer no greater than ${MAX_CACHE_TTL_MS}`)
+        throw new Error(`prompt cache ${key} for "${provider}" must be a positive safe integer no greater than ${MAX_CACHE_TTL_MS}`)
       }
     } else if ((BOOLEAN_KEYS as readonly string[]).includes(key) && typeof entry !== 'boolean') {
       throw new Error(`prompt cache ${key} for "${provider}" must be boolean`)
@@ -209,6 +219,10 @@ function validateResolved(provider: string, value: PromptCachePolicy): PromptCac
   if (requiresTtl && value.ttlMs === undefined) {
     throw new Error(`prompt cache policy for "${provider}" needs a measured ttlMs for warm/waitWarmup/hint`)
   }
+  if (value.warmupMs !== undefined) {
+    if (value.ttlMs === undefined) throw new Error(`prompt cache warmupMs for "${provider}" needs a ttlMs`)
+    if (value.warmupMs >= value.ttlMs) throw new Error(`prompt cache warmupMs for "${provider}" must be less than ttlMs`)
+  }
   if (value.affinity && value.scope !== 'account') {
     throw new Error(`prompt cache affinity for "${provider}" needs scope:"account"`)
   }
@@ -222,7 +236,13 @@ export function promptCachePolicyKey(provider: string): string {
 export function promptCachePolicyOf(provider: string, override?: PromptCacheOverride): PromptCachePolicy {
   const base = PROMPT_CACHE_POLICIES[provider] ?? PROMPT_CACHE_POLICIES[POLICY_ID_ALIASES[provider] ?? ''] ?? DISABLED
   const parsed = override === undefined ? undefined : parsePromptCacheOverride(provider, override)
-  return validateResolved(provider, { ...base, ...parsed })
+  const merged = { ...base, ...parsed }
+  // A deployment that moves the TTL must not inherit a warmup point measured
+  // for the built-in lifetime; only an explicit warmupMs survives the move.
+  const warmupMs = parsed?.ttlMs !== undefined && parsed.warmupMs === undefined
+    ? undefined
+    : merged.warmupMs
+  return validateResolved(provider, { ...merged, warmupMs })
 }
 
 export function resolvePromptCachePolicies(overrides?: unknown): Readonly<Record<string, PromptCachePolicy>> {

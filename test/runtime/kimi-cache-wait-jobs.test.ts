@@ -9,6 +9,7 @@ import {
   type CacheWaitTimer,
 } from '../../src/host/providers/kimi-code/cache-wait.ts'
 import type { PromptCacheOverride } from '../../src/host/common/prompt-cache-policy.ts'
+import { promptCacheActivityStore } from '../../src/host/common/cache-activity.ts'
 
 const HOUR_MS = 3_600_000
 const FIVE_MINUTES_MS = 300_000
@@ -191,6 +192,39 @@ describe('cache wait while background jobs run', () => {
     expect(h.clock.pending).toBe(0)
     h.clock.advance(CACHE_WAIT_DECISION_MS)
     expect(h.agent.steer).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the same 20-minute point on qoder and minimax-code with their measured 30-minute TTL', () => {
+    for (const provider of ['qoder', 'minimax-code']) {
+      const h = harness({ provider, ttlMs: 30 * 60_000 })
+      h.controller.observe(h.parent, catalog())
+      h.controller.observe(h.parent, turn('turn/end'))
+      expect(h.clock.nextAt).toBe(20 * 60_000)
+      h.clock.advance(20 * 60_000 - 1)
+      expect(h.agent.steer).not.toHaveBeenCalled()
+      h.clock.advance(1)
+      expect(h.agent.steer).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('schedules from the activity the adapters actually persist', () => {
+    for (const provider of ['qoder', 'minimax-code']) {
+      const sessionId = 'persisted-activity-' + provider
+      promptCacheActivityStore(provider).record(sessionId, 4_096, 0, 30 * 60_000)
+      const clock = new ManualClock()
+      const agent = { id: sessionId, steer: vi.fn() }
+      const controller = new KimiCacheWaitController({
+        now: () => clock.now,
+        timer: clock.timer,
+        agents: { get: id => id === sessionId ? agent : undefined },
+      })
+      const parent = session(sessionId, provider)
+      controller.observe(parent, catalog('persisted-child-' + provider))
+      controller.observe(parent, turn('turn/end'))
+      expect(clock.nextAt).toBe(20 * 60_000)
+      clock.advance(20 * 60_000)
+      expect(agent.steer).toHaveBeenCalledTimes(1)
+    }
   })
 
   it('decides five minutes before the ttl when an override enables waitJobs on another line', () => {

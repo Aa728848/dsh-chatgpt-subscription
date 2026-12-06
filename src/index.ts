@@ -1780,6 +1780,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         attachments: ctx.attachments,
         accountPool: qoderAccountPool,
         cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
+        promptCache: promptCacheOverrides['qoder'],
         timing: providerTiming ?? (record => {
           const firstMs = record.firstContentMs === null ? record.totalMs
             : record.preFetchMs + (record.headersMs ?? 0) + record.firstContentMs

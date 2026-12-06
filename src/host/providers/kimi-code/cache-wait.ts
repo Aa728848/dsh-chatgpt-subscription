@@ -39,7 +39,7 @@ const MAX_DIAGNOSTIC_ID_LENGTH = 128
  * Providers whose activity store can name a parent's line when its request header is gone
  * (e.g. after a host restart). Order breaks ties; kimi-code stays first for compatibility.
  */
-const WAIT_PROVIDER_CANDIDATES = ['kimi-code', 'claude-subscription', 'claude-api'] as const
+const WAIT_PROVIDER_CANDIDATES = ['kimi-code', 'claude-subscription', 'claude-api', 'qoder', 'minimax-code'] as const
 
 export interface CacheWaitSession {
   readonly id: string
@@ -850,8 +850,8 @@ export class KimiCacheWaitController {
     if (!Number.isFinite(effectiveLastActiveAt)) return
     state.lastActiveAt = effectiveLastActiveAt
     const now = this.now()
-    const computedDecisionMs = cacheWaitDecisionMs(cachePolicy.ttlMs)
-    if (computedDecisionMs === undefined) {
+    const computedDecisionMs = cachePolicy.warmupMs ?? cacheWaitDecisionMs(cachePolicy.ttlMs)
+    if (computedDecisionMs === undefined || computedDecisionMs > cachePolicy.ttlMs - CACHE_WAIT_MARGIN_MS) {
       // No room for the margin: schedule nothing at all, and say so once per provider.
       if (!SHORT_TTL_WARNED.has(provider)) {
         SHORT_TTL_WARNED.add(provider)

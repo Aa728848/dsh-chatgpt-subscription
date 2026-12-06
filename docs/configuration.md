@@ -69,7 +69,7 @@
     mediaTools: true                      # 注册 14 个图像/音频/视频工具（重载插件或重启后生效）
     cacheWarmup: true                     # 受控线路的大结果 ref:// 预览（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
-    cacheWaitWarmup: true                 # 等待子代理或后台任务期间的续热：Kimi 与 Claude API 1h 档默认启用（热生效）
+    cacheWaitWarmup: true                 # 等待子代理或后台任务期间的续热：Kimi、Claude、Qoder、MiniMax 默认启用（热生效）
     cacheAffinity: true                   # 轮换优先选前缀缓存仍热的账号（剩余额度 ≥20%，热生效）
     promptCacheOverrides: {}              # 部署级缓存语义覆盖；修改后重载插件
 ```
@@ -108,10 +108,10 @@
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
-| `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：默认用于 Kimi（空闲 20 分钟 / TTL 25 分钟）、Claude 订阅与 Claude API 的 1 小时缓存档（空闲 55 分钟 / TTL 60 分钟，5m 档不做）；其他线路需 TTL 与显式策略 |
+| `cacheWaitWarmup` | `boolean` | `true` | **热生效（volatile）** | 等待期缓存保活，子代理与后台任务都算委派：默认用于 Kimi、Qoder 与 MiniMax（空闲 20 分钟）、Claude 订阅与 Claude API 的 1 小时缓存档（空闲 55 分钟，5m 档不做）；其他线路需 TTL 与显式策略 |
 | `compactAfterTasksThreshold` | `number` | `0` | **热生效（volatile）** | 会话完成时的压缩阈值（token）：上下文不足该值就跳过压缩，0 表示不限制；同时约束子代理完成后的自动压缩。主对话是否等待全部任务完成，由三条线路各自的「全部任务完成后压缩」开关决定；该开关只改变本轮开关的执行时机，不单独触发压缩 |
 | `cacheAffinity` | `boolean` | `true` | **热生效（volatile）** | 轮换时优先选择该前缀缓存仍热且剩余额度 ≥20% 的账号 |
-| `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
+| `promptCacheOverrides` | `Record<string, object>` | `{}` | **重载插件** | 覆盖线路缓存 TTL、续热时间点（`warmupMs`）、账号作用域、冷启动、亲和、续热（`waitWarmup` / `waitJobs`）与提示；未知证据默认关闭 |
 
 #### 收尾观测与自动压缩延后
 
@@ -148,13 +148,15 @@ promptCacheOverrides:
     waitJobs: false      # 后台任务是否也算委派；仅在 waitWarmup 开启时有意义
 ```
 
-`mode: none` 会强制关闭该线路的全部缓存优化；`affinity` 需要 `scope: account`；`coldStart: warm`、`waitWarmup`、`hint` 都要求正整数 `ttlMs`。未知字段、非法数值和矛盾组合会在启动时报错，而不是静默开启。
+`mode: none` 会强制关闭该线路的全部缓存优化；`affinity` 需要 `scope: account`；`coldStart: warm`、`waitWarmup`、`hint` 都要求正整数 `ttlMs`；`warmupMs` 必须小于 `ttlMs`。只覆盖 `ttlMs` 而未写 `warmupMs` 时，续热点回到默认的 TTL 前 5 分钟，不会继承旧 TTL 的专用时间点。未知字段、非法数值和矛盾组合会在启动时报错，而不是静默开启。
 
-**`waitJobs`（布尔，默认 `false`）**：等待续热是否把**运行中的后台任务**也算作委派，而不只是子代理。只在 `waitWarmup` 开启时有意义；只写 `waitWarmup: false` 关掉续热时不必同时改它。内置只有 `kimi-code`、`claude`（订阅，路由 id `claude-subscription`）与 `claude-api` 为 `true`，其余线路一律 `false`，行为与之前完全一致。任务证据来自宿主写进所有者会话的 `job/registered` / `job/settled` 事件；不发这两个事件的旧世代宿主上该开关自然失效。决策点对**所有线路**统一为 `ttlMs - 5 分钟`（导出纯函数 `cacheWaitDecisionMs(ttlMs)`，余量常量 `CACHE_WAIT_MARGIN_MS`）：Kimi 的 25 分钟 TTL 得到 20 分钟，Claude API 的 1 小时档得到 55 分钟。TTL ≤ 5 分钟时余量放不下，该线路**没有续热**：不排定时器、不产生请求，每进程每线路只告警一次；策略校验不变，这样的部署照常启动。
+**`waitJobs`（布尔，默认 `false`）**：等待续热是否把**运行中的后台任务**也算作委派，而不只是子代理。只在 `waitWarmup` 开启时有意义；只写 `waitWarmup: false` 关掉续热时不必同时改它。内置 `kimi-code`、`qoder`、`minimax-code`、`claude`（订阅，路由 id `claude-subscription`）与 `claude-api` 为 `true`，其余线路一律 `false`。任务证据来自宿主写进所有者会话的 `job/registered` / `job/settled` 事件；不发这两个事件的旧世代宿主上该开关自然失效。未指定 `warmupMs` 时，决策点为 `ttlMs - 5 分钟`（导出纯函数 `cacheWaitDecisionMs(ttlMs)`，余量常量 `CACHE_WAIT_MARGIN_MS`）：Kimi 的 25 分钟 TTL 得到 20 分钟，Claude API 的 1 小时档得到 55 分钟。Qoder 与 MiniMax 保留约 30 分钟实测 TTL，但把 `warmupMs` 固定为 20 分钟，与 Kimi 的实际续热节奏一致。TTL ≤ 5 分钟且没有更早的 `warmupMs` 时余量放不下，该线路**没有续热**：不排定时器、不产生请求，每进程每线路只告警一次；策略校验不变，这样的部署照常启动。
 
 **两条 Claude 线路的档位门**：`cacheWaitWarmup` 现在也管 Claude 订阅与 Claude API，但只在 **1 小时缓存档**生效（订阅线路的「跟随官方」留空即 1h）。适配器把每个主轮次实际写入的缓存寿命记进活动存储，控制器发现记录寿命与策略 `ttlMs`（3_600_000）不一致时对该会话不排定时器、不续热；5 分钟档因此从不产生续热请求。空闲时钟从请求**发出**时算起，流结束只补用量。订阅卡片另有默认关闭的 cache-keepalive：开启且实际为 1h 时，决策点先按上一响应的 request-id 调用 cache_touch，固定原账号；拒绝、404 或网络失败都在同次决策回退到原 steer 续热，5m 和 API 线路不使用 touch。
 
 **策略 id 与路由 id**：Claude 订阅线路自身代码按 `claude` 读策略，宿主路由 id 则是 `claude-subscription`。等待控制器按路由 id 解析，因此策略表带一份别名（`claude-subscription` → `claude`），两个 id 解析到同一份事实；活动记录按路由 id 写入。
+
+**Qoder 与 MiniMax 的 20 分钟续热**：两条线路都按服务端自动前缀缓存处理，不新增 `cache_control` 字段。适配器在收到带用量的响应后，把本轮缓存寿命（约 30 分钟）和请求发出时间写入活动存储；等待控制器只在记录寿命与策略一致时，于空闲满 20 分钟且仍有子代理或后台任务运行时发一次轻量续热。没有用量帧、请求失败或线路切换时不会续期。
 
 #### `reasoningCollapseGuard` 可选调参字段
 

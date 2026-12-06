@@ -84,6 +84,9 @@ import { qoderAffinityHint, rememberQoderAffinity } from './account-affinity.ts'
 import { readQoderCacheObservations, recordQoderCacheObservation } from './cache-diagnostics.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import type { QoderCacheStatsDto, QoderRegion } from '../../../shared/qoder-contracts.ts'
+import { promptCacheActivityStore } from '../../common/cache-activity.ts'
+import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
+import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 
 /**
  * 刻意不在集合里：AUTH（被拒的 token 每次都一样，而它只能重新授权）、
@@ -319,6 +322,7 @@ export interface QoderAdapterOptions {
   accountPool?: QoderAccountPool
   queueSleep?: (ms: number, signal: AbortSignal) => Promise<void>
   cacheAffinity?: () => boolean
+  promptCache?: PromptCacheOverride
   /** 诊断缝：只在部署显式开启时记录首字三段耗时。 */
   timing?: (record: StreamTimingRecord) => void
 }
@@ -946,6 +950,18 @@ export class QoderAdapter extends LlmAdapter {
         // 缓存用量在这里记账：流的末端是唯一同时知道「这次请求有没有用量帧」的地方，
         // 而没有用量帧的一拍不计入样本（否则 requests 会把没报用量的请求算进来）。
         if (state.sawUsage) {
+          const promptTokens = state.inputTokens + state.cacheReadTokens + state.cacheWriteTokens
+          const cachePolicy = promptCachePolicyOf('qoder', this.options.promptCache)
+          if (options.sessionId !== undefined && cachePolicy.ttlMs !== undefined) {
+            promptCacheActivityStore('qoder').record(options.sessionId, promptTokens, requestStartedAt, cachePolicy.ttlMs)
+          }
+          if (options.sessionId !== undefined) recordCacheWarmupUsage({
+            sessionId: options.sessionId, provider: 'qoder',
+            inputTokens: state.inputTokens, cacheReadTokens: state.cacheReadTokens,
+            outputTokens: state.outputTokens, totalTokens: promptTokens, at: requestStartedAt,
+            ...(cachePolicy.ttlMs === undefined ? {} : { cacheTtlMs: cachePolicy.ttlMs }),
+            blockAlignedContinuation: false,
+          })
           rememberQoderCacheUsage({
             inputTokens: state.inputTokens,
             outputTokens: state.outputTokens,

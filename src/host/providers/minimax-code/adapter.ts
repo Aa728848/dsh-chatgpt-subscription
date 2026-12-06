@@ -83,6 +83,8 @@ import { wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-w
 import { orderReasoningEfforts } from '../../common/reasoning-efforts.ts'
 import { requestImageTargetOrOriginal } from '../../common/request-images.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
+import { promptCacheActivityStore } from '../../common/cache-activity.ts'
+import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 
 /**
  * Retry 5xx, rate limit, transport and timeout failures; never a refused credential, provider 4xx or an aborted call.
@@ -696,6 +698,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
+    const requestStartedAt = Date.now()
     const settings = await this.settings()
     const entry = minimaxCodeModelDef(options.model)
     // Use the same context-window reader as the card and resolveModel, so overrides affect requests.
@@ -1031,6 +1034,20 @@ export class MinimaxCodeAdapter extends LlmAdapter {
         throw error
       }
     } finally {
+      if (state.sawUsage) {
+        const cachePolicy = promptCachePolicyOf('minimax-code', this.options.promptCache)
+        const promptTokens = state.inputTokens + state.cacheReadTokens + state.cacheWriteTokens
+        if (options.sessionId !== undefined && cachePolicy.ttlMs !== undefined) {
+          promptCacheActivityStore('minimax-code').record(options.sessionId, promptTokens, requestStartedAt, cachePolicy.ttlMs)
+        }
+        if (options.sessionId !== undefined) recordCacheWarmupUsage({
+          sessionId: options.sessionId, provider: 'minimax-code',
+          inputTokens: state.inputTokens, cacheReadTokens: state.cacheReadTokens,
+          outputTokens: state.outputTokens, totalTokens: promptTokens, at: requestStartedAt,
+          ...(cachePolicy.ttlMs === undefined ? {} : { cacheTtlMs: cachePolicy.ttlMs }),
+          blockAlignedContinuation: false,
+        })
+      }
       void reader.cancel().catch(() => undefined)
     }
   }

@@ -205,7 +205,7 @@
   - **粘性双水位内联图片预算**：默认 20 MiB 高水位 / 10 MiB 低水位（`DSH_KIMI_CODE_MAX_IMAGE_BYTES` 可覆盖），只计量实际发送的 base64 字节；OpenAI 协议下成功上传的 `ms://` 图片引用不占该预算，上传失败回退为内联时重新计量。已淘汰旧图持久化记录，避免后续轮次反复重算打断前缀缓存；
   - **请求体守卫与自动压缩衔接**：1M 档模型默认上限 **24 MiB**、256K 档默认 **2 MiB**（`DSH_KIMI_CODE_MAX_BODY_BYTES` 可覆盖），超限抛出 `CONTEXT_WINDOW_EXCEEDED` 交由 DSH 自动压缩重试；另支持 `DSH_KIMI_CODE_BYTES_PER_TOKEN` 提前压缩折算；
   - **缓存预热与等待策略**：自动监测约 25 分钟前缀缓存存活窗口，配合 `cache-warmup` 子系统（大结果 `ref://` 预览 + `cache_warmup_result` 精确分页补读）、主代理等待子代理或后台任务期间的可选轻量续热（决策点为 TTL 前 5 分钟，默认 20 分钟），以及四段式重复工具调用刹车（`KIMI_CODE_REPEAT_BREAKER`）。
-  - **共享化边界**：结果预览与分级重复提醒可覆盖其他受控线路；静态前缀排序和 in-flight 冷启动协调已复用到 Codex、Step、Claude、MiniMax。账号亲和、warm 跳过、等待续热和 hosted media 仍按各线路证据与 `promptCacheOverrides` 启用，Kimi 的 TTL、协议字段和错误词表不向外复制。
+  - **共享化边界**：结果预览与分级重复提醒可覆盖其他受控线路；静态前缀排序和 in-flight 冷启动协调已复用到 Codex、Step、Claude、MiniMax。账号亲和、warm 跳过和 hosted media 仍按各线路证据与 `promptCacheOverrides` 启用；等待续热另按线路策略开放给 Qoder 与 MiniMax，Kimi 的 TTL、协议字段和错误词表不向外复制。
   - **慢预填充与断流**：首 chunk 前允许等待 360 秒，专用响应头传输兜底为 420 秒；首 chunk 后按 120 秒传输活动预算检测断流。看门狗 TIMEOUT 不自动重试，避免上游已接收长前缀后重复写入缓存并消耗额度。
 - **额度窗口**：展示 5 小时、7 天、月度会员共享池、月度 Kimi Code 池四个窗口与加油包余额。
 
@@ -226,6 +226,7 @@
   - 宿主自动压缩对齐官方 `contextManagement.compactionTriggerAt` 的口径：扣除输出预留后按 95% 触发（DSH 策略为 `thresholdRatio: 0.95`、`headroomTokens: 0`）；用户在 preset 中显式写的模型策略仍优先，MiniMax 请求体不增加任何压缩字段；
   - 思考控制统一走 `output_config.effort`（M2.7 恒开无档位，M3 开关二态，M3.1 Flash 与 M4 强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`；未选档位时不发 `output_config`，由服务端默认值处理）；携带 `interleaved-thinking-2025-05-14` 支持跨轮签名思考回放；
   - **M4 能力边界**：`MiniMax-M4` 是 3T 参数旗舰，原生 1M 上下文（随包默认 512K，可在模型卡中提高），输入能力按官方 Codex / Oh My Pi 配置声明为文本与图片；官方当前配置未声明视频输入，因此不把 M4 列入视频工作流；已纳入开源模型长上下文优化画像（缓存保护、入库前预览、观测头与推理坍塌守卫；状态锚默认关闭）；
+  - **缓存续热**：MiniMax 使用服务端自动前缀缓存，按 Qoder 线路 `MiniMax-M4` 实测约 30 分钟缓存寿命；主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同，不发送 `cache_control`；
   - 请求体默认上限 **64 MB**，单次请求图片预算 **16 MB**（可通过 `DSH_MINIMAX_CODE_MAX_BODY_BYTES` / `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` 覆盖）；
   - **全套视频工作流**：M3 / M3.1 Flash 支持原生视频块输入，输入框直接添加的视频会自动转为视频块；注册 `minimax_generate_video`（支持 MiniMax-H3 / H3-Max / Hailuo-2.3 文生视频、首尾帧与多模态参考，自动下载至工作区）与 `minimax_understand_video` 工具，客户端配套提供 `/video` 交互式参数弹窗、对话内播放器与右侧栏文档预览器；
   - **图像与音频媒体工具**：`minimax_generate_image`（H3 Image 生图/参考图编辑）、`minimax_search_images`、`minimax_reverse_image_search`、`minimax_list_voices`、`minimax_generate_speech`、`minimax_generate_music`、`minimax_understand_audio`、`minimax_transcribe_audio`；输入/输出限制在会话工作区，全部受全局 `mediaTools` 与本线路启用开关控制。普通 Web 搜索和模型原生图片理解沿用 DSH 既有能力；
@@ -318,6 +319,7 @@
   - 对接 Qoder 自有 `RemoteChatAsk` 信封 + 自定义 body codec + COSY 请求头签名 + 信封 SSE；生成请求纳入共享并发闸门，会话亲和 `session_id` 按账号 `uid + model` 隔离；
   - 模型目录通过 COSY 签名实时发现并结合随包能力兜底表解析 `context_config`、`is_vl`、`thinking_config`；
   - 全球区兜底表已加入 `MiniMax-M4`（上行 key `mmodel_latest`，1M 窗口、图像输入、五档思考且不可关闭）；中国站目录未列 M4，不做跨区继承。
+  - **缓存续热**：Qoder 按账号和会话复用服务端前缀缓存；`MiniMax-M4` 实测缓存寿命约 30 分钟。主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同。
   - 上游报容量不足时按报文给出的建议秒数等待后重试（单次封顶 45 秒、单回合累计 90 秒、最多 3 次，只认上游给的数字）；服务整体无容量时**不**轮换模型，只有在真的排进队列（有人排队）时才换到不排队的模型，并在输入框胶囊上显示「排队中 N」。等待与看门狗共用同一取消信号，可随时中断。
   - 目录请求优先使用较新的客户端协议族，仅在返回空目录时回落到旧协议族并在进程内记住；请求失败不触发探测，直接用随包目录。
   - 每日签到领取 Credits 为可选项，**默认关闭**；关闭时不会向上游发出任何请求。

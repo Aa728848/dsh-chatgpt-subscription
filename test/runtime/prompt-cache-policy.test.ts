@@ -18,7 +18,7 @@ describe('prompt cache policy defaults', () => {
   })
 
   it('allows in-flight coordination without inventing a warm TTL', () => {
-    for (const provider of ['codex-chatgpt', 'step-code', 'claude', 'minimax-code']) {
+    for (const provider of ['codex-chatgpt', 'step-code', 'claude']) {
       expect(promptCachePolicyOf(provider).coldStart).toBe('in-flight')
       expect(promptCachePolicyOf(provider).affinity).toBe(false)
       expect(promptCachePolicyOf(provider).waitWarmup).toBe(provider === 'claude')
@@ -28,6 +28,14 @@ describe('prompt cache policy defaults', () => {
   it('uses MiniMax server-side automatic caching without explicit cache controls', () => {
     expect(promptCachePolicyOf('minimax-code')).toMatchObject({
       mode: 'automatic', staticPrefix: true, coldStart: 'in-flight', affinity: false,
+      ttlMs: 30 * 60_000, warmupMs: 20 * 60_000, waitWarmup: true, waitJobs: true,
+    })
+  })
+
+  it('gives Qoder the same measured 30-minute TTL and 20-minute keepalive point', () => {
+    expect(promptCachePolicyOf('qoder')).toMatchObject({
+      mode: 'automatic', ttlMs: 30 * 60_000, warmupMs: 20 * 60_000,
+      waitWarmup: true, waitJobs: true, hint: false,
     })
   })
 
@@ -62,9 +70,13 @@ describe('prompt cache overrides', () => {
   })
 
   it('rejects warm, hints, and wait warmup without a TTL', () => {
-    expect(() => promptCachePolicyOf('qoder', { coldStart: 'warm' })).toThrow(/ttlMs/)
-    expect(() => promptCachePolicyOf('qoder', { hint: true })).toThrow(/ttlMs/)
-    expect(() => promptCachePolicyOf('qoder', { waitWarmup: true })).toThrow(/ttlMs/)
+    for (const override of [
+      { coldStart: 'warm' as const },
+      { hint: true },
+      { waitWarmup: true },
+    ]) {
+      expect(() => promptCachePolicyOf('new-provider', { mode: 'automatic', ...override })).toThrow(/ttlMs/)
+    }
   })
 
   it('mode none disables every mechanism even when an override asks for them', () => {
@@ -76,6 +88,7 @@ describe('prompt cache overrides', () => {
   it('rejects unknown fields, invalid numbers, and invalid provider ids', () => {
     expect(() => parsePromptCacheOverride('qoder', { unexpected: true })).toThrow(/unknown field/)
     expect(() => parsePromptCacheOverride('qoder', { ttlMs: 0 })).toThrow(/ttlMs/)
+    expect(() => parsePromptCacheOverride('qoder', { warmupMs: 0 })).toThrow(/warmupMs/)
     expect(() => parsePromptCacheOverride('qoder', { hint: 1 })).toThrow(/boolean/)
     expect(() => parsePromptCacheOverrides({ '../bad': {} })).toThrow(/provider id/)
     expect(() => parsePromptCacheOverrides([])).toThrow(/object/)
@@ -85,6 +98,13 @@ describe('prompt cache overrides', () => {
     const policies = resolvePromptCachePolicies({ 'new-provider': { mode: 'automatic', coldStart: 'in-flight' } })
     expect(policies['new-provider']?.coldStart).toBe('in-flight')
     expect(policies['kimi-code']?.coldStart).toBe('warm')
+  })
+
+  it('accepts an explicit keepalive point only inside its TTL', () => {
+    expect(promptCachePolicyOf('qoder', { warmupMs: 15 * 60_000 }).warmupMs).toBe(15 * 60_000)
+    expect(promptCachePolicyOf('qoder', { ttlMs: 15 * 60_000 }).warmupMs).toBeUndefined()
+    expect(() => promptCachePolicyOf('qoder', { warmupMs: 30 * 60_000 })).toThrow(/less than ttlMs/)
+    expect(() => promptCachePolicyOf('new-provider', { mode: 'automatic', warmupMs: 60_000 })).toThrow(/ttlMs/)
   })
 })
 
@@ -97,9 +117,9 @@ describe('volatile config reads', () => {
 })
 
 describe('waitJobs opt-in', () => {
-  it('is false for every line except kimi-code, claude and claude-api', () => {
+  it('is false for every line except the cache-wait lines', () => {
     const policies = resolvePromptCachePolicies()
-    const optedIn = new Set(['kimi-code', 'claude', 'claude-api'])
+    const optedIn = new Set(['kimi-code', 'claude', 'claude-api', 'qoder', 'minimax-code'])
     for (const [provider, policy] of Object.entries(policies)) {
       expect(policy.waitJobs).toBe(optedIn.has(provider))
     }
