@@ -13,9 +13,10 @@ export interface Config {
   stewardWakeSeconds?: number
 }
 
-export function apply(ctx: Context): void {
-  const config = (ctx as Context & { readonly config?: Config }).config
-  const intervalMs = typeof config?.stewardWakeSeconds === 'number' && Number.isFinite(config.stewardWakeSeconds)
+export function apply(ctx: Context, config: Config = {}): void {
+  // The Loader passes row config as the second argument. Reading ctx.config
+  // touches an uninjected service and makes the whole reverse preset unmountable.
+  const intervalMs = typeof config.stewardWakeSeconds === 'number' && Number.isFinite(config.stewardWakeSeconds)
     ? config.stewardWakeSeconds * 1000
     : undefined
   ctx.effect(

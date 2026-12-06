@@ -65,9 +65,12 @@ describe('reverse_board mounting and planes', () => {
       get(name: string) {
         return name === 'tools' ? { register(tool: { name: string }) { registered.push(tool); return () => { disposed = true } } } : undefined
       },
+      // Row config arrives as apply's second argument; touching ctx.config would
+      // fail on the Cordis proxy and mark the reverse preset broken.
+      get config(): never { throw new Error('ctx.config must not be read') },
       effect(run: () => () => void) { effectDisposer = run() },
     }
-    applyReverseBoardEntry(ctx as never)
+    applyReverseBoardEntry(ctx as never, { stewardWakeSeconds: 1 })
     expect(registered.map(tool => tool.name)).toEqual(['reverse_board'])
     effectDisposer?.()
     expect(disposed).toBe(true)
