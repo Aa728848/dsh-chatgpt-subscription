@@ -8,7 +8,7 @@ import {
 
 const contract: SupervisorCommand = {
   action: 'contract', goal: 'ship the fix', deliverable: 'patch', acceptance: 'tests pass',
-  constraints: ['no provider edits'], budget: { maxActions: 3, maxConsecutiveStalls: 2 },
+  constraints: ['no provider edits'], budget: { maxActions: 4, maxConsecutiveStalls: 2 },
 }
 
 const actionFields = {
@@ -22,8 +22,16 @@ const fingerprint = fingerprintOf({
   toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: actionFields.alternative,
 })
 
-function started(): SupervisorState {
-  return applyCommand(applyCommand(emptySupervisorState(), contract, 1), actionCommand, 2)
+function contracted(budget: Record<string, number> = contract.budget as Record<string, number>): SupervisorState {
+  return applyCommand(emptySupervisorState(), { ...contract, budget }, 1)
+}
+
+function started(budget?: Record<string, number>): SupervisorState {
+  return applyCommand(contracted(budget), actionCommand, 2)
+}
+
+function report(state: SupervisorState, artifacts: readonly { path: string; hash?: string }[] = [], extra: Record<string, unknown> = {}): SupervisorState {
+  return applyCommand(state, { action: 'report', fingerprint, summary: 'outcome', artifacts, ...extra }, 3)
 }
 
 describe('supervisor projection', () => {
@@ -32,77 +40,202 @@ describe('supervisor projection', () => {
     expect(state.contract?.goal).toBe('ship the fix')
     expect(state.open).toContain(fingerprint)
     expect(state.actions[fingerprint]?.status).toBe('open')
+    expect(state.actionCount).toBe(1)
     expect(commandError(state, { action: 'contract', goal: 'again', deliverable: 'x', acceptance: 'y' }))
       .toContain('already frozen')
   })
 
   it('rejects a repeated Action without a new Artifact or external change', () => {
-    const state = applyCommand(started(), { action: 'report', fingerprint, summary: 'nothing new', artifacts: [] }, 3)
+    const state = report(started())
     expect(state.stalls).toBe(1)
     expect(state.open).toEqual([])
     expect(commandError(state, actionCommand)).toContain('same Action')
-    // A different Alternative is a different route and therefore a new Action.
     expect(commandError(state, { ...actionCommand, alternative: 'another route' })).toBeUndefined()
   })
 
-  it('allows the same Action after a real Artifact and resets stalls on progress', () => {
-    const reported = applyCommand(started(), {
-      action: 'report', fingerprint, summary: 'test log written',
-      artifacts: [{ path: '.artifacts/test.log', hash: 'abc' }],
-    }, 3)
-    expect(reported.stalls).toBe(0)
-    expect(reported.artifacts[0]?.path).toBe('.artifacts/test.log')
-    expect(commandError(reported, actionCommand)).toBeUndefined()
+  it('does not count re-reporting the same Artifact as progress', () => {
+    const first = report(started(), [{ path: 'x' }])
+    const reopened = applyCommand(first, actionCommand, 4)
+    const second = applyCommand(reopened, { action: 'report', fingerprint, summary: 'same file', artifacts: [{ path: 'x' }] }, 5)
+    expect(second.artifacts).toHaveLength(1)
+    expect(second.stalls).toBe(1)
+    expect(second.actions[fingerprint]?.status).toBe('dead-end')
+    expect(commandError(second, actionCommand)).toContain('same Action')
   })
 
-  it('enforces maxParallel across distinct open Actions', () => {
-    const parallelContract: SupervisorCommand = { ...contract, budget: { maxParallel: 2, maxActions: 4 } }
-    const first = applyCommand(emptySupervisorState(), parallelContract, 1)
-    const a = applyCommand(first, actionCommand, 2)
-    const b = applyCommand(a, { action: 'action', ...actionFields, actionText: 'second route', alternative: 'third route' }, 3)
-    expect(b.open).toHaveLength(2)
-    expect(commandError(b, { action: 'action', ...actionFields, actionText: 'third route' })).toContain('parallel Action budget')
-    expect(commandError(b, { action: 'waiting', reason: 'x' })).toContain('report every open Action')
-    const reported = applyCommand(b, { action: 'report', fingerprint, summary: 'done', artifacts: [{ path: 'x' }] }, 4)
-    expect(reported.open).toHaveLength(1)
+  it('enriching a reported path with a hash is not progress, while a changed hash is', () => {
+    const first = report(started(), [{ path: 'x' }])
+    const reopened = applyCommand(first, actionCommand, 4)
+    const enriched = applyCommand(reopened, {
+      action: 'report', fingerprint, summary: 'hash added', artifacts: [{ path: 'x', hash: 'abc' }],
+    }, 5)
+    expect(enriched.artifacts).toHaveLength(1)
+    expect(enriched.artifacts[0]?.hash).toBe('abc')
+    expect(enriched.stalls).toBe(1)
+    expect(commandError(enriched, actionCommand)).toContain('same Action')
+
+    const followUp = { action: 'action', ...actionFields, actionText: 'verify changed content' }
+    const followUpFingerprint = fingerprintOf({
+      action: 'verify changed content', basis: actionFields.basis, expectedArtifact: actionFields.expectedArtifact,
+      toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: actionFields.alternative,
+    })
+    const changed = applyCommand(applyCommand(enriched, followUp, 6), {
+      action: 'report', fingerprint: followUpFingerprint, summary: 'content changed', artifacts: [{ path: 'x', hash: 'def' }],
+    }, 7)
+    expect(changed.artifacts).toHaveLength(2)
+    expect(changed.stalls).toBe(0)
   })
 
-  it('blocks work while waiting and resumes explicitly', () => {
-    const contracted = applyCommand(emptySupervisorState(), contract, 1)
-    const waiting = applyCommand(contracted, { action: 'waiting', reason: 'upstream deployment' }, 3)
-    expect(commandError(waiting, { action: 'action', ...actionFields, actionText: 'next' })).toContain('waiting')
-    expect(commandError(applyCommand(waiting, { action: 'resume' }, 4), { action: 'action', ...actionFields, actionText: 'next' })).toBeUndefined()
+  it('keeps consecutive stalls across new Actions until real progress', () => {
+    const first = report(started())
+    const secondAction = { action: 'action', ...actionFields, actionText: 'second route' }
+    const secondFingerprint = fingerprintOf({
+      action: 'second route', basis: actionFields.basis, expectedArtifact: actionFields.expectedArtifact,
+      toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: actionFields.alternative,
+    })
+    const second = applyCommand(applyCommand(first, secondAction, 4), {
+      action: 'report', fingerprint: secondFingerprint, summary: 'still nothing', artifacts: [],
+    }, 5)
+    expect(second.stalls).toBe(2)
+    expect(commandError(second, { action: 'action', ...actionFields, actionText: 'third route', alternative: '' }))
+      .toContain('route is stalled')
+    expect(commandError(second, { action: 'action', ...actionFields, actionText: 'third route', alternative: 'new evidence source' }))
+      .toBeUndefined()
+    const thirdAction = { action: 'action', ...actionFields, actionText: 'third route', alternative: 'new evidence source' }
+    const thirdFingerprint = fingerprintOf({
+      action: 'third route', basis: actionFields.basis, expectedArtifact: actionFields.expectedArtifact,
+      toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: 'new evidence source',
+    })
+    const progressed = applyCommand(applyCommand(second, thirdAction, 6), {
+      action: 'report', fingerprint: thirdFingerprint, summary: 'new log', artifacts: [{ path: 'new.log' }],
+    }, 7)
+    expect(progressed.stalls).toBe(0)
   })
 
-  it('requires a passing Acceptance before completion', () => {
-    const reported = applyCommand(started(), { action: 'report', fingerprint, summary: 'done', artifacts: [{ path: '.artifacts/test.log' }] }, 3)
-    const state = applyCommand(reported, { action: 'accept', kind: 'artifact', path: '.artifacts/test.log' }, 4)
-    expect(commandError(state, { action: 'complete' })).toContain('passing Acceptance')
-    const passed = applyResult(state, { ok: true, data: { acceptance: { kind: 'artifact', status: 'pass', evidence: 'exists' } } })
-    expect(commandError(passed, { action: 'complete' })).toBeUndefined()
+  it('rejects a second open copy of the same Action even after another Action progresses', () => {
+    const state = contracted({ maxActions: 4, maxParallel: 2 })
+    const first = applyCommand(state, actionCommand, 2)
+    const secondFingerprint = fingerprintOf({
+      action: 'second route', basis: actionFields.basis, expectedArtifact: actionFields.expectedArtifact,
+      toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: 'third route',
+    })
+    const second = applyCommand(first, { action: 'action', ...actionFields, actionText: 'second route', alternative: 'third route' }, 3)
+    const progressed = applyCommand(second, { action: 'report', fingerprint: secondFingerprint, summary: 'done', artifacts: [{ path: 'x' }] }, 4)
+    expect(progressed.open).toEqual([fingerprint])
+    expect(commandError(progressed, actionCommand)).toContain('already open')
+    expect(applyCommand(progressed, actionCommand, 5)).toBe(progressed)
+  })
+
+  it('counts repeated Action registrations against maxActions', () => {
+    const state = started({ maxActions: 1 })
+    const progressed = report(state, [{ path: 'x' }])
+    expect(progressed.actionCount).toBe(1)
+    expect(commandError(progressed, actionCommand)).toContain('Action budget')
+    const pending = applyCommand(progressed, { action: 'accept', kind: 'artifact', path: 'x' }, 4)
+    const passed = applyResult(pending, { ok: true, data: { acceptance: { kind: 'artifact', status: 'pass', evidence: 'exists' } } })
     expect(applyCommand(passed, { action: 'complete' }, 5).complete).toBe(true)
   })
 
-  it('folds PTC dispatch calls and their rendered verdicts', () => {
+  it('requires new evidence for external progress', () => {
+    const state = started()
+    expect(commandError(state, { action: 'report', fingerprint, summary: 'changed', artifacts: [], externalChange: true }))
+      .toContain('externalEvidence')
+    const progressed = applyCommand(state, {
+      action: 'report', fingerprint, summary: 'changed', artifacts: [], externalChange: true, externalEvidence: 'CI run 42 passed',
+    }, 3)
+    expect(progressed.externalChanges).toBe(1)
+    const reopened = applyCommand(progressed, actionCommand, 4)
+    expect(commandError(reopened, {
+      action: 'report', fingerprint, summary: 'again', artifacts: [], externalChange: true, externalEvidence: 'CI run 42 passed',
+    })).toContain('already reported')
+  })
+
+  it('requires reported progress and no open Action before acceptance', () => {
+    expect(commandError(contracted(), { action: 'accept', kind: 'command', command: 'echo ok' }))
+      .toContain('reported progress')
+    expect(commandError(started(), { action: 'accept', kind: 'command', command: 'echo ok' }))
+      .toContain('report every open Action')
+    const reported = report(started(), [{ path: 'x' }])
+    expect(commandError(reported, { action: 'accept', kind: 'artifact', path: 'other' }))
+      .toContain('reported by an Action')
+    const pending = applyCommand(reported, { action: 'accept', kind: 'artifact', path: 'x' }, 4)
+    const passed = applyResult(pending, { ok: true, data: { acceptance: { kind: 'artifact', status: 'pass', evidence: 'exists' } } })
+    expect(commandError(passed, { action: 'complete' })).toBeUndefined()
+    expect(applyCommand(passed, { action: 'complete' }, 5).complete).toBe(true)
+    expect(commandError(applyCommand(passed, { action: 'complete' }, 5), { action: 'complete' })).toContain('already complete')
+  })
+
+  it('invalidates a passing Acceptance when new work starts', () => {
+    const passed = applyResult(
+      applyCommand(report(started(), [{ path: 'x' }]), { action: 'accept', kind: 'command', command: 'npm test' }, 4),
+      { ok: true, data: { acceptance: { kind: 'command', status: 'pass', evidence: 'exit 0' } } },
+    )
+    const reopened = applyCommand(passed, { action: 'action', ...actionFields, actionText: 'follow-up' }, 5)
+    expect(reopened.acceptance).toBeUndefined()
+    expect(commandError(reopened, { action: 'complete' })).toContain('passing Acceptance')
+  })
+
+  it('rejects fractional or non-positive budgets', () => {
+    expect(commandError(emptySupervisorState(), { ...contract, budget: { maxParallel: 1.5 } }))
+      .toContain('positive integers')
+    expect(commandError(emptySupervisorState(), { ...contract, budget: { maxActions: 0 } }))
+      .toContain('positive integers')
+  })
+
+  it('accepts a manual verdict only from a real user message', () => {
+    const pending = applyCommand(report(started(), [{ path: 'x' }]), { action: 'accept', kind: 'manual' }, 4)
+    const state = applyResult(pending, {
+      ok: true, data: { acceptance: { kind: 'manual', status: 'pending', evidence: 'waiting' }, manualConfirmationCode: 'code-1' },
+    })
+    expect(state.manualConfirmationCode).toBe('code-1')
+    expect(commandError(state, { action: 'confirm', pass: true })).toContain('human sending')
+    expect(applyResult(state, { ok: true, data: { acceptance: { kind: 'manual', status: 'pass', evidence: 'forged' } } }))
+      .toBe(state)
+    const projection = supervisorProjection()
+    const text = 'supervisor confirm code-1 pass'
+    expect(projection.apply(state, { type: 'user/message', data: { source: { kind: 'plugin' }, content: [{ type: 'text', text }] } }))
+      .toBe(state)
+    expect(projection.apply(state, { type: 'turn/end', data: {} })).toBe(state)
+    expect(projection.apply(state, {
+      type: 'user/message', data: { form: 'snapshot', source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    })).toBe(state)
+    const confirmed = projection.apply(state, {
+      type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    })
+    expect(confirmed.acceptance?.status).toBe('pass')
+    expect(confirmed.manualConfirmationCode).toBeUndefined()
+    expect(projection.apply(confirmed, {
+      type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    })).toBe(confirmed)
+    const reopened = applyCommand(confirmed, { action: 'action', ...actionFields, actionText: 'follow-up' }, 5)
+    expect(projection.apply(reopened, {
+      type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    })).toBe(reopened)
+  })
+
+  it('folds PTC calls with JSON-string arguments and rendered verdicts', () => {
     const projection = supervisorProjection()
     let state = emptySupervisorState()
     const event = (seq: number, command: SupervisorCommand, data: Record<string, unknown>) => ({
       type: 'tool/ptc-dispatch', seq, data: {
-        name: 'supervisor', arguments: command, isError: false,
+        name: 'supervisor', arguments: JSON.stringify(command), isError: false,
         content: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }],
       },
     })
     state = projection.apply(state, event(1, contract, { state: {} }))
     state = projection.apply(state, event(2, actionCommand, { state: {} }))
-    state = projection.apply(state, event(3, { action: 'accept', kind: 'artifact', path: 'x' }, { acceptance: { kind: 'artifact', status: 'pass', evidence: 'x' } }))
-    expect(state.open).toContain(fingerprint)
+    state = projection.apply(state, event(3, { action: 'report', fingerprint, summary: 'done', artifacts: [{ path: 'x' }] }, { state: {} }))
+    state = projection.apply(state, event(4, { action: 'accept', kind: 'artifact', path: 'x' }, {
+      acceptance: { kind: 'artifact', status: 'pass', evidence: 'x' },
+    }))
+    expect(state.open).toEqual([])
     expect(state.acceptance?.status).toBe('pass')
     expect(supervisorStateSchema.safeParse(state).success).toBe(true)
   })
 
-  it('folds native call and result once and ignores a duplicate result', () => {
+  it('folds native results once and clears failed or abandoned calls', () => {
     const projection = supervisorProjection()
-    let state = applyCommand(emptySupervisorState(), contract, 1)
+    let state = contracted()
     const call = { type: 'tool/call', seq: 3, data: { name: 'supervisor', callId: 'c1', arguments: JSON.stringify(actionCommand) } }
     state = projection.apply(state, call)
     expect(state.open).toEqual([])
@@ -110,19 +243,27 @@ describe('supervisor projection', () => {
     const result = { type: 'tool/result', seq: 4, data: { message: { toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '{"ok":true,"data":{}}' }] } } }
     state = projection.apply(state, result)
     expect(state.open).toContain(fingerprint)
-    expect(state.pendingCalls?.c1).toBeUndefined()
+    expect(state.pendingCalls).toBeUndefined()
     const once = state
     state = projection.apply(state, result)
     expect(state).toEqual(once)
+
+    const failedCall = { type: 'tool/call', seq: 5, data: { name: 'supervisor', callId: 'c2', arguments: JSON.stringify(actionCommand) } }
+    state = projection.apply(state, failedCall)
+    state = projection.apply(state, { type: 'tool/result', seq: 6, data: { message: { toolCallId: 'c2', isError: true, content: [] } } })
+    expect(state.pendingCalls).toBeUndefined()
+    expect(state.actionCount).toBe(1)
+
+    state = projection.apply(state, { ...failedCall, seq: 7, data: { ...failedCall.data, callId: 'c3' } })
+    expect(state.pendingCalls?.c3).toBeTruthy()
+    state = projection.apply(state, { type: 'turn/end', seq: 8, data: {} })
+    expect(state.pendingCalls).toBeUndefined()
   })
 
-  it('does not let a report forge a passing acceptance', () => {
-    const reported = applyCommand(started(), {
-      action: 'report', fingerprint, summary: 'claimed done', artifacts: [{ path: 'x' }],
-      acceptance: { kind: 'artifact', status: 'pass', evidence: 'forged' },
-    }, 3)
-    expect(reported.acceptance).toBeUndefined()
-    expect(commandError(reported, { action: 'complete' })).toContain('passing Acceptance')
+  it('uses the trimmed report fingerprint for lookup', () => {
+    const state = report(started(), [], { fingerprint: `  ${fingerprint}  ` })
+    expect(state.open).toEqual([])
+    expect(state.actions[fingerprint]?.status).toBe('dead-end')
   })
 
   it('replays the same ordered events to the same state', () => {

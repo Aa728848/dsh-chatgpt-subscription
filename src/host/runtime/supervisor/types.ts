@@ -1,7 +1,7 @@
 /** Side-effect-free contracts for the general Supervisor state. @module */
 
 export const SUPERVISOR_PROJECTION_KEY = 'supervisor' as const
-export const SUPERVISOR_STATE_VERSION = 2
+export const SUPERVISOR_STATE_VERSION = 3
 
 export type SupervisorAcceptanceKind = 'command' | 'artifact' | 'manual'
 export type SupervisorAcceptanceStatus = 'pending' | 'pass' | 'fail'
@@ -51,13 +51,19 @@ export interface SupervisorAcceptance {
 export interface SupervisorState {
   readonly contract?: SupervisorContract
   readonly actions: Readonly<Record<string, SupervisorActionRecord>>
+  /** Every accepted Action registration, including repeated fingerprints. */
+  readonly actionCount: number
   readonly open: readonly string[]
   readonly artifacts: readonly SupervisorArtifact[]
   readonly deadEnds: readonly string[]
   readonly externalChanges: number
+  /** Deduplicated external-state evidence; repeating one string is not progress. */
+  readonly externalEvidence: readonly string[]
   readonly stalls: number
   readonly waiting?: string
   readonly acceptance?: SupervisorAcceptance
+  /** Opaque code the human must echo in a real user message for manual acceptance. */
+  readonly manualConfirmationCode?: string
   readonly complete: boolean
   readonly pendingCalls?: Readonly<Record<string, string>>
 }
@@ -76,6 +82,7 @@ export interface SupervisorReportInput {
   readonly summary: string
   readonly artifacts: readonly { path: string; hash?: string; note?: string }[]
   readonly externalChange?: boolean
+  readonly externalEvidence?: string
 }
 
 export interface SupervisorCommand {
@@ -84,7 +91,17 @@ export interface SupervisorCommand {
 }
 
 export function emptySupervisorState(): SupervisorState {
-  return { actions: {}, open: [], artifacts: [], deadEnds: [], externalChanges: 0, stalls: 0, complete: false }
+  return {
+    actions: {},
+    actionCount: 0,
+    open: [],
+    artifacts: [],
+    deadEnds: [],
+    externalChanges: 0,
+    externalEvidence: [],
+    stalls: 0,
+    complete: false,
+  }
 }
 
 /** Stable input used to deduplicate one bounded Action. */

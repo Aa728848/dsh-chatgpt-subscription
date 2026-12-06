@@ -62,7 +62,7 @@
 
 ## 安装
 
-需要 Node.js ≥ 22.19 与 `@deepseek-ai/dsh` `0.1.2-alpha.5` – `0.2.2-rc.3`。
+需要 Node.js ≥ 22.19 与 `@deepseek-ai/dsh` `0.2.1-alpha.5` – `0.2.3-alpha.4`。
 
 ```sh
 dsh plugin --profile web add @eddyskywalker/dsh-chatgpt-subscription

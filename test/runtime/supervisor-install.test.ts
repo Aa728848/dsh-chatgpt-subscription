@@ -1,16 +1,19 @@
+import { mkdtempSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { installSupervisor } from '../../src/host/runtime/supervisor/index.ts'
-import { supervisorProjection } from '../../src/host/runtime/supervisor/projection.ts'
-import { emptySupervisorState } from '../../src/host/runtime/supervisor/types.ts'
+import { applyCommand, supervisorProjection } from '../../src/host/runtime/supervisor/projection.ts'
+import { emptySupervisorState, type SupervisorState } from '../../src/host/runtime/supervisor/types.ts'
 
-function fakeContext(withProjection = true) {
+function fakeContext(withProjection = true, state: SupervisorState = emptySupervisorState()) {
   const registered: { name?: string }[] = []
   const dispose = vi.fn()
   const ctx = {
     get: (name: string) => {
       if (name === 'tools') return { register: (tool: { name?: string }) => { registered.push(tool); return dispose }, execute: vi.fn() }
       if (name === 'sessionProjections' && withProjection) return {
-        register: vi.fn(async () => ({ stateOf: () => emptySupervisorState(), dispose: vi.fn(async () => undefined) })),
+        register: vi.fn(async () => ({ stateOf: () => state, dispose: vi.fn(async () => undefined) })),
       }
       return undefined
     },
@@ -20,9 +23,10 @@ function fakeContext(withProjection = true) {
 }
 
 describe('supervisor installation', () => {
-  it('registers the tool after the projection handle resolves', async () => {
+  it('registers the tool synchronously and binds the projection handle when it resolves', async () => {
     const fake = fakeContext()
     const release = installSupervisor(fake.ctx as never)
+    expect(fake.registered.map(tool => tool.name)).toEqual(['supervisor'])
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(fake.registered.map(tool => tool.name)).toEqual(['supervisor'])
     release()
@@ -39,7 +43,97 @@ describe('supervisor installation', () => {
   it('defines a host-only projection with a versioned state schema', () => {
     const definition = supervisorProjection()
     expect(definition.key).toBe('supervisor')
-    expect(definition.stateVersion).toBe(2)
+    expect(definition.stateVersion).toBe(3)
     expect(definition.stateSchema.safeParse(emptySupervisorState()).success).toBe(true)
+  })
+
+  it('rejects an Artifact outside the session working directory', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-supervisor-install-'))
+    const contract = { action: 'contract', goal: 'g', deliverable: 'd', acceptance: 'a', constraints: [], budget: {} }
+    const action = {
+      action: 'action', actionText: 'write', basis: 'b', expectedArtifact: 'file', toolRequirements: [], stopWhen: 'once',
+    }
+    const state = applyCommand(applyCommand(emptySupervisorState(), contract, 1), action, 2)
+    const fake = fakeContext(true, state)
+    const release = installSupervisor(fake.ctx as never)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const tool = fake.registered[0] as { execute: (args: unknown, exec: unknown) => Promise<unknown> }
+    const exec = { agent: { session: { id: 's1', header: { cwd: root } } }, signal: new AbortController().signal }
+    await expect(tool.execute({
+      action: 'report', fingerprint: state.open[0], summary: 'outside', artifacts: [{ path: '../outside.txt' }],
+    }, exec)).rejects.toThrow('outside the session working directory')
+    writeFileSync(join(root, 'inside.txt'), 'ok')
+    await expect(tool.execute({
+      action: 'report', fingerprint: state.open[0], summary: 'inside', artifacts: [{ path: 'inside.txt' }],
+    }, exec)).resolves.toMatchObject({ ok: true })
+    release()
+    rmSync(join(root, 'inside.txt'))
+    rmdirSync(root)
+  })
+
+  it('rejects a path whose link target resolves outside the session working directory', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-supervisor-link-'))
+    const outside = mkdtempSync(join(tmpdir(), 'dsh-supervisor-outside-'))
+    const outsideFile = join(outside, 'proof.txt')
+    const link = join(root, 'linked')
+    writeFileSync(outsideFile, 'outside')
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      const contract = { action: 'contract', goal: 'g', deliverable: 'd', acceptance: 'a', constraints: [], budget: {} }
+      const action = {
+        action: 'action', actionText: 'write', basis: 'b', expectedArtifact: 'file', toolRequirements: [], stopWhen: 'once',
+      }
+      const state = applyCommand(applyCommand(emptySupervisorState(), contract, 1), action, 2)
+      const fake = fakeContext(true, state)
+      const release = installSupervisor(fake.ctx as never)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      const tool = fake.registered[0] as { execute: (args: unknown, exec: unknown) => Promise<unknown> }
+      const exec = { agent: { session: { id: 's1', header: { cwd: root } } }, signal: new AbortController().signal }
+      await expect(tool.execute({
+        action: 'report', fingerprint: state.open[0], summary: 'linked', artifacts: [{ path: 'linked/proof.txt' }],
+      }, exec)).rejects.toThrow('resolves outside the session working directory')
+      release()
+    } finally {
+      rmSync(link)
+      rmSync(outsideFile)
+      rmdirSync(outside)
+      rmdirSync(root)
+    }
+  })
+
+  it('publishes a callable tool before the projection handle resolves', async () => {
+    let current = emptySupervisorState()
+    let resolveProjection: ((handle: unknown) => void) | undefined
+    const registered: { name?: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }[] = []
+    const ctx = {
+      get: (name: string) => {
+        if (name === 'tools') return {
+          register: (tool: { name?: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }) => {
+            registered.push(tool)
+            return vi.fn()
+          },
+          execute: vi.fn(),
+        }
+        if (name === 'sessionProjections') return {
+          register: () => new Promise(resolve => { resolveProjection = resolve }),
+        }
+        return undefined
+      },
+      logger: { warn: vi.fn(), info: vi.fn() },
+    }
+    const release = installSupervisor(ctx as never)
+    const tool = registered[0]
+    expect(tool?.name).toBe('supervisor')
+    const exec = { agent: { session: { id: 's1', header: { cwd: process.cwd() } } }, signal: new AbortController().signal }
+    await expect(tool!.execute({ action: 'status' }, exec)).resolves.toMatchObject({ ok: true })
+    resolveProjection?.({ stateOf: () => current, dispose: vi.fn(async () => undefined) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    current = applyCommand(emptySupervisorState(), {
+      action: 'contract', goal: 'bound', deliverable: 'd', acceptance: 'a', constraints: [], budget: {},
+    }, 1)
+    await expect(tool!.execute({ action: 'status' }, exec)).resolves.toMatchObject({
+      data: { state: { contract: { goal: 'bound' } } },
+    })
+    release()
   })
 })

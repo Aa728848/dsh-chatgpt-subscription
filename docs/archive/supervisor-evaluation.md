@@ -2,7 +2,7 @@
 
 ## 总计划
 
-按 docs/supervisor-evaluation.md 完成三阶段 Supervisor；每阶段一个 commit 并经顾问审查，全部完成后统一提交 PR。
+按 docs/archive/supervisor-evaluation.md 完成三阶段 Supervisor；每阶段一个 commit 并经顾问审查，全部完成后统一提交 PR。
 
 所有阶段都在原仓库 D:/sub2api/dsh-chatgpt-subscription 串行执行，不新建 worktree；每阶段只提交一个 commit，顾问审查并复验后进入下一阶段，三阶段全部完成后统一提交一个 PR，不自行合并。
 
