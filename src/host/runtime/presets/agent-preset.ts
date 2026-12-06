@@ -189,7 +189,7 @@ export type PresetInstall = 'registered' | 'legacy'
 export const DISPATCH_PRESET: PresetDefinition = {
   id: DISPATCH_PRESET_ID,
   name: '调度模式',
-  description: '基于 Code Mode 的调度 Agent：按决策状态分诊，明确工程任务快速执行，治理任务先访谈与审批；由主代理选择拓扑、显式路由子代理并统一验收。',
+  description: '面向日常软件开发、缺陷修复与跨模块改动：先判断任务复杂度，简单任务直接完成，复杂任务先澄清和规划，再按需选择模型、委派子代理并统一验收。',
   order: 5,
   plugins: [
     {
@@ -526,7 +526,7 @@ function derivePreset(id: string, name: string, description: string, order: numb
 const exploreBase = derivePreset(
   EXPLORE_PRESET_ID,
   '探索模式',
-  '通用 Supervisor：统一工作契约、事件驱动 Action、按状态增量换路、自适应并行与分级验收。',
+  '面向长链路项目交付、迁移改造与高保证验收：先明确目标、边界和验收标准，再派发有界任务；根据真实产物继续、换路、等待或验收。',
   7,
   EXPLORE_ROW_IDS,
   EXPLORE_PERSONA,
@@ -573,7 +573,7 @@ const REVERSE_ROW_IDS: readonly string[] = [
 export const REVERSE_PRESET: PresetDefinition = {
   id: REVERSE_PRESET_ID,
   name: '逆向模式',
-  description: '图/frontier 驱动的去中心化逆向班组：Goal/Step/Fact 黑板、Cell 自治、Worker 自取 action、证据门与资源租约；只挂载 reverse_board。',
+  description: '面向逆向工程、协议分析、二进制与黑盒行为调查：用假设、证据和分叉路线组织多人探索，逐步缩小未知范围并形成可复核结论。',
   order: 6,
   plugins: [
     ...DISPATCH_PRESET.plugins
@@ -585,7 +585,11 @@ export const REVERSE_PRESET: PresetDefinition = {
         }
         return row
       }),
-    { id: 'reverse-board', name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board' },
+    {
+      id: 'reverse-board',
+      name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
+      config: { stewardWakeSeconds: 90 },
+    },
   ],
 }
 /**

@@ -1,3 +1,3 @@
 name: 逆向模式
-description: 图/frontier 驱动的去中心化逆向班组：Goal/Step/Fact 黑板、Cell 自治、Worker 自取 action、证据门与资源租约；只挂载 reverse_board。
+description: 面向逆向工程、协议分析、二进制与黑盒行为调查：用假设、证据和分叉路线组织多人探索，逐步缩小未知范围并形成可复核结论。
 order: 6

@@ -2,9 +2,27 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { artifactIdFromSha, cellId, findingId, functionId, sha256Hex } from '../../src/host/runtime/reverse/ids.ts'
 import { assertPathScope, assertResourceScope } from '../../src/host/runtime/reverse/policy.ts'
-import { scoreRoute } from '../../src/host/runtime/reverse/route-policy.ts'
+import { emptyRouteStat, normalizeRouteContract, routeForNode, scoreRoute } from '../../src/host/runtime/reverse/route-policy.ts'
 import { computeFrontier } from '../../src/host/runtime/reverse/frontier.ts'
-import { emptyReverseState, type ReverseClaim, type ReverseNode } from '../../src/host/runtime/reverse/types.ts'
+import { foldReverseEvent } from '../../src/host/runtime/reverse/store.ts'
+import { emptyReverseState, type ReverseClaim, type ReverseEvent, type ReverseGoal, type ReverseNode } from '../../src/host/runtime/reverse/types.ts'
+
+const goal: ReverseGoal = {
+  text: 'x',
+  acceptance: 'y',
+  engagement: 'reverse',
+  criteria: [{ id: 'criterion:goal', text: 'y', required: true }],
+}
+
+const route = {
+  surface: 'Java',
+  method: 'Static',
+  toolFamily: 'jadx',
+  expectedArtifact: 'call graph',
+  stopWhen: 'entry point identified',
+  timeboxSeconds: 600,
+  maxAttempts: 3,
+}
 
 describe('reverse policy and routing', () => {
   const scope = { authorization: 'test', roots: [resolve('/work')], resources: ['device:*'], deny: [resolve('/work/private')] }
@@ -29,25 +47,56 @@ describe('reverse policy and routing', () => {
     expect(findingId('apk', 'key-check')).toBe(findingId('apk', 'key-check'))
   })
 
-  it('gives unexplored routes a larger exploration bonus', () => {
-    const node: ReverseNode = { id: 'h', kind: 'Hypothesis', key: 'crypto', label: 'crypto', status: 'queued', attrs: { island: 'crypto' }, evidenceIds: [], revision: 1 }
-    const fresh = scoreRoute(node, undefined, 10)
-    const tried = scoreRoute(node, { attempts: 8, successes: 0 }, 10)
-    expect(fresh.exploration).toBeGreaterThan(tried.exploration)
-    expect(fresh.score).toBeGreaterThan(tried.score)
+  it('canonicalizes explicit route contracts and rejects incomplete or unbounded values', () => {
+    const normalized = normalizeRouteContract(route)
+    expect(normalized).toMatchObject({ surface: 'java', method: 'static', toolFamily: 'jadx', timeboxSeconds: 600, maxAttempts: 3 })
+    expect(normalized.id).toMatch(/^route:[a-f0-9]{16}$/)
+    expect(normalizeRouteContract({ ...route, surface: 'java', method: 'static', toolFamily: 'jadx' }).id).toBe(normalized.id)
+    expect(() => normalizeRouteContract({ ...route, expectedArtifact: '' })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
+    expect(() => normalizeRouteContract({ ...route, timeboxSeconds: 1 })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
+    expect(() => normalizeRouteContract({ ...route, maxAttempts: -1 })).toThrowError(expect.objectContaining({ code: 'INVALID_ROUTE' }))
   })
 
-  it('caps each route island elite pool deterministically', () => {
+  it('prefers a node route, then its Cell route, before the legacy keyword fallback', () => {
+    const cell: ReverseNode = { id: 'cell:apk', kind: 'Cell', key: 'apk', label: 'apk', status: 'open', attrs: { cell: 'apk', route: normalizeRouteContract(route) }, evidenceIds: [], revision: 1 }
+    const inherited: ReverseNode = { id: 'h', kind: 'Hypothesis', key: 'crypto', label: 'crypto', status: 'queued', attrs: { cell: 'apk' }, evidenceIds: [], revision: 1 }
+    const direct: ReverseNode = { ...inherited, attrs: { cell: 'apk', route: normalizeRouteContract({ ...route, surface: 'native', method: 'dynamic', toolFamily: 'frida' }) } }
+    const state = { ...emptyReverseState('routes'), goal, nodes: { [cell.id]: cell, [inherited.id]: inherited, [direct.id]: direct } }
+    expect(routeForNode(inherited, state).surface).toBe('java')
+    expect(routeForNode(direct, state).surface).toBe('native')
+    expect(routeForNode({ ...inherited, attrs: { cell: 'root', island: 'crypto' } }, state).id).toBe('legacy:crypto')
+  })
+
+  it('gives unexplored routes a larger exploration bonus and values evidence-bearing outcomes', () => {
+    const node: ReverseNode = { id: 'h', kind: 'Hypothesis', key: 'crypto', label: 'crypto', status: 'queued', attrs: { island: 'crypto' }, evidenceIds: [], revision: 1 }
+    const fresh = scoreRoute(node, emptyRouteStat(), 10)
+    const tried = scoreRoute(node, { ...emptyRouteStat(), attempts: 8, evidence: 2, refuted: 1 }, 10)
+    expect(fresh.exploration).toBeGreaterThan(tried.exploration)
+    expect(fresh.score).toBeGreaterThan(tried.score)
+    expect(scoreRoute(node, { ...emptyRouteStat(), attempts: 8, evidence: 2, refuted: 1 }, 10).score)
+      .toBeGreaterThan(scoreRoute(node, { ...emptyRouteStat(), attempts: 8 }, 10).score)
+  })
+
+  it('caps each explicit route elite pool deterministically', () => {
     const state = emptyReverseState('routes')
-    const nodes: ReverseNode[] = ['c1', 'c2', 'c3', 'n1'].map((key, index) => ({
+    const java = normalizeRouteContract(route)
+    const native = normalizeRouteContract({ ...route, surface: 'native', method: 'dynamic', toolFamily: 'frida' })
+    const nodes: ReverseNode[] = ['j1', 'j2', 'j3', 'n1'].map((key, index) => ({
       id: key, kind: 'Hypothesis', key, label: key, status: 'queued',
-      attrs: { cell: 'root', island: index < 3 ? 'crypto' : 'native', goalProximity: index * 0.1 }, evidenceIds: [], revision: 1,
+      attrs: { cell: 'root', route: index < 3 ? java : native, goalProximity: index * 0.1 }, evidenceIds: [], revision: 1,
     }))
-    const withGraph = { ...state, goal: { text: 'x', acceptance: 'y', engagement: 'reverse' as const }, nodes: Object.fromEntries(nodes.map(node => [node.id, node])) }
+    const withGraph = { ...state, goal, nodes: Object.fromEntries(nodes.map(node => [node.id, node])) }
     const actions = computeFrontier(withGraph, { eliteCap: 1, limit: 10 })
     expect(actions).toHaveLength(2)
-    expect(new Set(actions.map(action => action.island))).toEqual(new Set(['crypto', 'native']))
+    expect(new Set(actions.map(action => action.routeId))).toEqual(new Set([java.id, native.id]))
     expect(computeFrontier(withGraph, { eliteCap: 1, limit: 10 }).map(action => action.actionId)).toEqual(actions.map(action => action.actionId))
+  })
+
+  it('hides a route after its explicit attempt budget is exhausted', () => {
+    const contract = normalizeRouteContract({ ...route, maxAttempts: 1 })
+    const node: ReverseNode = { id: 'h', kind: 'Hypothesis', key: 'h', label: 'h', status: 'queued', attrs: { cell: 'root', route: contract }, evidenceIds: [], revision: 1 }
+    const state = { ...emptyReverseState('exhausted'), goal, nodes: { h: node }, routes: { [contract.id]: { ...emptyRouteStat(), attempts: 1 } } }
+    expect(computeFrontier(state)).toEqual([])
   })
 
   it('hides live claims without inventing a replacement plan and restores the action after release or expiry', () => {
@@ -55,11 +104,7 @@ describe('reverse policy and routing', () => {
       id: 'cell:root', kind: 'Cell', key: 'root', label: 'root cell', status: 'open',
       attrs: { cell: 'root' }, evidenceIds: [], revision: 1,
     }
-    const state = {
-      ...emptyReverseState('claims'),
-      goal: { text: 'x', acceptance: 'y', engagement: 'reverse' as const },
-      nodes: { [cell.id]: cell },
-    }
+    const state = { ...emptyReverseState('claims'), goal, nodes: { [cell.id]: cell } }
     const now = Date.now()
     const action = computeFrontier(state)[0]!
     const claim: ReverseClaim = {
@@ -75,5 +120,27 @@ describe('reverse policy and routing', () => {
       ...claimed,
       claims: { [action.actionId]: { ...claim, status: 'released' as const } },
     }, { excludeClaimed: true, now })).toHaveLength(1)
+  })
+
+  it('does not replay an old artifact fingerprint as new progress', () => {
+    let state = emptyReverseState('progress-replay')
+    let lastSeq = 0
+    const artifact = (hash: string): ReverseEvent => ({
+      v: 2,
+      seq: ++lastSeq,
+      time: new Date(lastSeq * 1000).toISOString(),
+      runId: state.runId,
+      actor: 'worker',
+      cell: 'root',
+      kind: 'node',
+      payload: { node: { id: 'artifact:target', kind: 'Artifact', key: 'target', label: 'target', status: 'observed', attrs: { cell: 'root', sha256: hash }, evidenceIds: [], revision: lastSeq } },
+      prev: '',
+      hash: `sha256:${hash}`,
+    })
+    for (let index = 0; index < 1100; index += 1) state = foldReverseEvent(state, artifact(index === 0 ? 'first' : `hash-${index}`))
+    const beforeReplay = state.progress.lastSeq
+    state = foldReverseEvent(state, artifact('first'))
+    expect(state.progress.lastSeq).toBe(beforeReplay)
+    expect(Object.keys(state.progress.seen).some(fingerprint => fingerprint.includes('first'))).toBe(true)
   })
 })

@@ -5,10 +5,10 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { openReverseStore, type ReverseStore } from './store.ts'
-import { ReverseError, type ReversePlane } from './types.ts'
+import { ReverseError, type ReversePlane, type ReverseStopReason } from './types.ts'
 
 export const REVERSE_BOARD_TOOL = 'reverse_board'
-export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release, record, evidence, cells, leases, handoff, watchdog, finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
+export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, frontier (hides live claims), claim/next/renew/release, record, generic evidence, explicit route Cells, leases, handoff, watchdog, stop/finish, Markdown/JSON report and audit. Mounted only by the reverse preset.'
 
 interface SessionLike {
   readonly id?: unknown
@@ -20,6 +20,8 @@ interface SessionsLike { get(id: string): SessionLike | undefined }
 export interface ReverseToolDeps {
   readonly sessions?: () => SessionsLike | undefined
   readonly storeFor?: (runId: string) => Promise<ReverseStore>
+  /** Called after a Steward creates a run so the host can start its heartbeat. */
+  readonly onInitialized?: (runId: string, agent: unknown) => void
 }
 
 function asString(value: unknown): string | undefined {
@@ -93,6 +95,7 @@ function stringArray(value: unknown): string[] {
 }
 
 const workerPlanes: readonly ReversePlane[] = ['cell', 'worker', 'subworker']
+const stopReasons: readonly ReverseStopReason[] = ['deadline', 'budget', 'watchdog', 'operator']
 
 export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
   const storeFor = deps.storeFor ?? ((runId: string) => openReverseStore(runId))
@@ -102,11 +105,12 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
     parameters: {
       action: {
         type: 'string', required: true,
-        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'lease', 'handoff', 'watchdog', 'finish', 'report', 'audit'],
+        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit'],
         description: 'Graph operation. Claim supports acquire/next/renew/release through operation.',
       },
       goal: { type: 'string', description: 'init: goal.' },
-      acceptance: { type: 'string', description: 'init: acceptance criteria; Jeopardy gets a flag/reproduction default.' },
+      acceptance: { type: 'string', description: 'init: acceptance summary; Jeopardy gets a flag/reproduction default.' },
+      criteria: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: structured acceptance criteria with id/text/required; omission derives one required criterion.' },
       engagement: { type: 'string', enum: ['reverse', 'jeopardy'], description: 'init: engagement template.' },
       flagFormat: { type: 'string', description: 'init: Jeopardy flag format.' },
       authorization: { type: 'string', description: 'init: required authorization reference.' },
@@ -114,25 +118,28 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       resources: { type: 'array', items: { type: 'string' }, description: 'init: allowed resource keys or prefix* patterns; empty denies all leases.' },
       deny: { type: 'array', items: { type: 'string' }, description: 'init: denied path roots.' },
       artifacts: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'init: artifact descriptors; attrs.path is indexed and scope checked.' },
-      budget: { type: 'object', additionalProperties: true, description: 'init: deadline/maxActions/maxAgents.' },
+      budget: { type: 'object', additionalProperties: true, description: 'init: deadline/maxActions/maxAgents/diversityReserve (0..0.5).' },
       cell: { type: 'string', description: 'Cell id; a Cell binds on first use and workers inherit the parent Cell.' },
       targetCell: { type: 'string', description: 'cell merge: open destination Cell.' },
       brief: { type: 'string', description: 'cell: Markdown brief persisted under briefs/<cell>.md.' },
-      posture: { type: 'string', description: 'frontier: posture filter.' },
-      island: { type: 'string', description: 'frontier: route-island filter.' },
+      route: { type: 'object', additionalProperties: true, description: 'cell open: surface/method/toolFamily/expectedArtifact/stopWhen/timeboxSeconds/maxAttempts contract.' },
+      posture: { type: 'string', description: 'frontier/claim next: posture filter.' },
+      island: { type: 'string', description: 'frontier/claim next: route surface filter.' },
       limit: { type: 'number', description: 'frontier/audit: result cap.' },
       actionId: { type: 'string', description: 'claim/handoff: action id; omit for claim operation next.' },
-      ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400.' },
+      ttlSeconds: { type: 'number', description: 'claim/lease: TTL seconds, 10..86400; route timebox and run deadline still cap it.' },
       operation: { type: 'string', enum: ['acquire', 'next', 'renew', 'release', 'open', 'close', 'merge', 'request', 'complete', 'propose', 'settle'], description: 'claim/lease/cell/handoff/finish operation; claim next atomically selects and claims an unclaimed action.' },
       claimToken: { type: 'string', description: 'record/evidence/claim renew/release/handoff complete token.' },
       token: { type: 'string', description: 'lease renew/release token; claimToken is preferred for claims.' },
-      node: { type: 'object', additionalProperties: true, description: 'record: node; Function/Finding ids are deterministic when omitted.' },
-      edge: { type: 'object', additionalProperties: true, description: 'record: edge; both endpoints must exist.' },
-      findingId: { type: 'string', description: 'evidence: Finding node id.' },
-      evidence: { type: 'object', additionalProperties: true, description: 'evidence: tool/command/inputHash plus outputHash or content; optional reproduction/artifactPath.' },
+      node: { type: 'object', additionalProperties: true, description: 'record: node; Finding needs attrs.criteriaIds and Jeopardy flag Findings need attrs.submission; producer, criteria and submission freeze after evidence.' },
+      edge: { type: 'object', additionalProperties: true, description: 'record: edge; both endpoints must exist in the claiming Cell and an existing edge id is immutable.' },
+      findingId: { type: 'string', description: 'evidence: legacy Finding target alias.' },
+      targetId: { type: 'string', description: 'evidence: node or edge id; preferred over findingId.' },
+      evidence: { type: 'object', additionalProperties: true, description: 'evidence: tool/command/inputHash plus outputHash or content; independent Finding evidence requires that Finding\'s verify claim.' },
       resource: { type: 'string', description: 'lease: resource key, checked against scope.resources.' },
-      findingIds: { type: 'array', items: { type: 'string' }, description: 'finish propose: independently verified finding ids.' },
-      note: { type: 'string', description: 'finish/handoff note.' },
+      findingIds: { type: 'array', items: { type: 'string' }, description: 'finish propose: verified Finding ids covering every required criterion; Jeopardy also needs a matching attrs.submission.' },
+      note: { type: 'string', description: 'finish/stop/handoff note.' },
+      reason: { type: 'string', enum: ['deadline', 'budget', 'watchdog', 'operator'], description: 'stop: terminal reason.' },
       factsWritten: { type: 'array', items: { type: 'string' }, description: 'handoff complete: fact/finding ids written.' },
       leases: { type: 'array', items: { type: 'string' }, description: 'handoff complete: resource leases still held.' },
       nextStep: { type: 'string', description: 'handoff complete: next safe action.' },
@@ -173,15 +180,20 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
             roots: stringArray(args.roots), resources: stringArray(args.resources), deny: stringArray(args.deny),
             artifacts: arrayOfRecords(args.artifacts) as never,
             budget: isRecord(args.budget) ? args.budget as never : undefined,
+            criteria: arrayOfRecords(args.criteria) as never,
           }, actor)
+          deps.onInitialized?.(runId, exec.agent)
           return reply({ runId, seq: state.seq, frontier: store.frontier({ limit: 20 }) })
         }
 
         if (action === 'frontier') {
-          requirePlane(plane, workerPlanes)
-          const member = await bind()
+          let member: Awaited<ReturnType<typeof bind>> | undefined
+          if (plane !== 'steward') {
+            requirePlane(plane, workerPlanes)
+            member = await bind()
+          }
           const view = store.frontierView({
-            cell: member.cell, posture: typeof args.posture === 'string' ? args.posture : undefined,
+            cell: member?.cell ?? requestedCell, posture: typeof args.posture === 'string' ? args.posture : undefined,
             island: typeof args.island === 'string' ? args.island : undefined,
             limit: typeof args.limit === 'number' ? args.limit : undefined,
           })
@@ -198,7 +210,7 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
               : status === 'blocked'
                 ? 'No unclaimed action is available. Do not poll, wait for the TTL, or retry a held claim; stop or hand off until the holder releases it or new actions are recorded.'
                 : 'No action is available yet. Do not poll; report to the Cell/Steward and stop.'
-          return reply({ runId, cell: member.cell, status, actions: view.actions, available: view.available, activeClaims, ...(hint === undefined ? {} : { hint }) })
+          return reply({ runId, cell: member?.cell ?? requestedCell ?? 'all', status, actions: view.actions, available: view.available, activeClaims, ...(hint === undefined ? {} : { hint }) })
         }
 
         if (action === 'claim') {
@@ -233,10 +245,11 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
           requirePlane(plane, workerPlanes)
           await bind()
           const token = String(args.claimToken ?? '')
-          if (!token || !isRecord(args.evidence) || typeof args.findingId !== 'string') throw new ReverseError('INVALID_INPUT', 'evidence needs claimToken, findingId and evidence')
+          const targetId = typeof args.targetId === 'string' ? args.targetId : typeof args.findingId === 'string' ? args.findingId : undefined
+          if (!token || !isRecord(args.evidence) || targetId === undefined) throw new ReverseError('INVALID_INPUT', 'evidence needs claimToken, targetId and evidence')
           const evidence = args.evidence
           const item = await store.evidence(token, actor, {
-            findingId: args.findingId, tool: String(evidence.tool ?? ''), command: String(evidence.command ?? ''),
+            targetId, tool: String(evidence.tool ?? ''), command: String(evidence.command ?? ''),
             toolVersion: String(evidence.toolVersion ?? ''), inputHash: String(evidence.inputHash ?? ''),
             outputHash: typeof evidence.outputHash === 'string' ? evidence.outputHash : undefined,
             offset: typeof evidence.offset === 'string' ? evidence.offset : undefined,
@@ -248,19 +261,19 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
         }
 
         if (action === 'cell') {
-          requirePlane(plane, ['steward', 'cell'])
-          if (plane === 'cell') await bind()
           const operation = String(args.operation ?? '')
+          requirePlane(plane, operation === 'close' ? ['steward', 'cell'] : ['steward'])
+          if (plane === 'cell') await bind()
           if (!['open', 'close', 'merge'].includes(operation) || !requestedCell) throw new ReverseError('INVALID_INPUT', 'cell needs cell and open/close/merge')
           const state = await store.cell(operation as 'open' | 'close' | 'merge', requestedCell, actor,
-            typeof args.targetCell === 'string' ? args.targetCell : undefined, typeof args.brief === 'string' ? args.brief : undefined)
+            typeof args.targetCell === 'string' ? args.targetCell : undefined, typeof args.brief === 'string' ? args.brief : undefined, args.route)
           return reply({ runId, seq: state.seq })
         }
 
         if (action === 'lease') {
           requirePlane(plane, workerPlanes)
-          await bind()
           const operation = String(args.operation ?? '')
+          if (operation !== 'release') await bind()
           const resource = String(args.resource ?? '')
           if (!['acquire', 'renew', 'release'].includes(operation) || !resource) throw new ReverseError('INVALID_INPUT', 'lease needs resource and acquire/renew/release')
           const lease = await store.lease(operation as 'acquire' | 'renew' | 'release', resource, actor,
@@ -303,10 +316,19 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
           return reply({ runId, finish: await store.finish('propose', actor, stringArray(args.findingIds), typeof args.note === 'string' ? args.note : '') })
         }
 
+        if (action === 'stop') {
+          requirePlane(plane, ['steward'])
+          const reason = String(args.reason ?? '') as ReverseStopReason
+          if (!stopReasons.includes(reason)) throw new ReverseError('INVALID_INPUT', 'stop needs reason=deadline|budget|watchdog|operator')
+          return reply({ runId, stop: await store.stop(reason, actor, typeof args.note === 'string' ? args.note : '') })
+        }
+
         if (action === 'report') {
           requirePlane(plane, ['steward'])
           const format = args.format === 'json' ? 'json' : 'markdown'
-          return reply({ runId, format, report: store.report(format) })
+          return format === 'json'
+            ? reply({ runId, format, report: store.report('json') })
+            : reply({ runId, format, report: store.report('markdown') })
         }
 
         if (action === 'audit') {

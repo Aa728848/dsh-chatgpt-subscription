@@ -1,20 +1,26 @@
 import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { installReverseBoard } from '../../src/host/runtime/reverse/index.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installReverseBoard, installStewardHeartbeat } from '../../src/host/runtime/reverse/index.ts'
 import { apply as applyReverseBoardEntry } from '../../src/entries/reverse-board.ts'
 import { createReverseTool } from '../../src/host/runtime/reverse/tool.ts'
-import { clearReverseStoreRegistry, openReverseStore } from '../../src/host/runtime/reverse/store.ts'
+import { clearReverseStoreRegistry, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
 
 interface FrontierReply {
   data: {
+    cell: string
     status: string
     available: number
     actions: Array<{ actionId: string }>
     activeClaims: Array<{ actionId: string; actor: string; heldByYou: boolean }>
     hint?: string
   }
+}
+
+const route = {
+  surface: 'java', method: 'static', toolFamily: 'jadx', expectedArtifact: 'call graph',
+  stopWhen: 'entry point identified', timeboxSeconds: 600, maxAttempts: 3,
 }
 
 describe('reverse_board mounting and planes', () => {
@@ -75,7 +81,10 @@ describe('reverse_board mounting and planes', () => {
     await expect(tool.execute({ action: 'init', goal: 'missing scope' }, { agent: { session: root } } as never))
       .rejects.toMatchObject({ code: 'SCOPE_REQUIRED' })
     await tool.execute({ action: 'init', goal: 'recover the algorithm', authorization: 'test-scope' }, { agent: { session: root } } as never)
-    await expect(tool.execute({ action: 'frontier' }, { agent: { session: root } } as never))
+    const stewardFrontier = await tool.execute({ action: 'frontier' }, { agent: { session: root } } as never) as FrontierReply
+    expect(stewardFrontier.data.cell).toBe('all')
+    expect(stewardFrontier.data.status).toBe('ready')
+    await expect(tool.execute({ action: 'claim', operation: 'next' }, { agent: { session: root } } as never))
       .rejects.toMatchObject({ code: 'PLANE_DENIED' })
     const result = await tool.execute({ action: 'frontier' }, { agent: { session: cell } } as never) as { ok: boolean; data: { actions: unknown[]; cell: string } }
     expect(result.ok).toBe(true)
@@ -116,5 +125,154 @@ describe('reverse_board mounting and planes', () => {
     const reclaimed = (await tool.execute({ action: 'claim', operation: 'next' }, { agent: { session: worker } } as never)) as { data: { claim: { actor: string; actionId: string } } }
     expect(reclaimed.data.claim.actor).toBe('worker-b')
     expect(reclaimed.data.claim.actionId).toBe(actionId)
+  })
+
+  it('opens explicit route Cells, writes generic evidence and stops without acceptance', async () => {
+    const root = { id: 'root', header: { delegationDepth: 0 } }
+    const cell = { id: 'cell-a', header: { parentSession: 'root', delegationDepth: 1 } }
+    const sessions = { get: (id: string) => id === 'root' ? root : undefined }
+    const initialized = vi.fn()
+    const tool = createReverseTool({ sessions: () => sessions, storeFor: runId => openReverseStore(runId, base), onInitialized: initialized })
+    await tool.execute({
+      action: 'init', goal: 'recover the algorithm', authorization: 'test-scope',
+      criteria: [{ id: 'algorithm', text: 'recover it', required: true }],
+      budget: { maxActions: 10 },
+    }, { agent: { session: root } } as never)
+    expect(initialized).toHaveBeenCalledWith('root', expect.anything())
+    await expect(tool.execute({ action: 'cell', operation: 'open', cell: 'java', route }, { agent: { session: cell } } as never))
+      .rejects.toMatchObject({ code: 'PLANE_DENIED' })
+    await tool.execute({ action: 'cell', operation: 'open', cell: 'java', route }, { agent: { session: root } } as never)
+    const frontier = await tool.execute({ action: 'frontier', cell: 'java' }, { agent: { session: cell } } as never) as FrontierReply
+    const claim = (await tool.execute({ action: 'claim', actionId: frontier.data.actions[0]!.actionId }, { agent: { session: cell } } as never)) as { data: { claim: { token: string } } }
+    await tool.execute({ action: 'record', claimToken: claim.data.claim.token, node: { kind: 'Fact', key: 'fact' } }, { agent: { session: cell } } as never)
+    const store = await openReverseStore('root', base)
+    const fact = Object.values(store.state.nodes).find(node => node.kind === 'Fact')!
+    const evidence = await tool.execute({
+      action: 'evidence', claimToken: claim.data.claim.token, targetId: fact.id,
+      evidence: { tool: 'file', command: 'file sample', inputHash: 'sha256:in', content: 'ELF' },
+    }, { agent: { session: cell } } as never) as { data: { evidence: { targetId: string; targetKind: string } } }
+    expect(evidence.data.evidence).toMatchObject({ targetId: fact.id, targetKind: 'Fact' })
+    const stopped = await tool.execute({ action: 'stop', reason: 'budget', note: 'done exploring' }, { agent: { session: root } } as never) as { data: { stop: { reason: string } } }
+    expect(stopped.data.stop.reason).toBe('budget')
+    await expect(tool.execute({ action: 'claim', operation: 'next' }, { agent: { session: cell } } as never))
+      .rejects.toMatchObject({ code: 'RUN_STOPPED' })
+  })
+})
+
+describe('reverse Steward heartbeat', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function fakeAgent(depth: number) {
+    return {
+      session: { id: depth === 0 ? 'root' : 'child', header: { delegationDepth: depth } },
+      ctx: { effect(run: () => (() => void) | undefined) { return run() } },
+      followup: vi.fn(),
+      whenIdle: vi.fn(async () => undefined),
+    }
+  }
+
+  it('wakes only the root Steward, deduplicates active work and disposes cleanly', async () => {
+    vi.useFakeTimers()
+    const listeners = new Map<string, (payload: { agent: unknown }) => void>()
+    const host = {
+      get: () => undefined,
+      on(event: string, listener: (payload: { agent: unknown }) => void) { listeners.set(event, listener); return () => listeners.delete(event) },
+    }
+    const store = { state: {} } as ReverseStore
+    const heartbeat = installStewardHeartbeat(host as never, { intervalMs: 1000, storeFor: async () => store, runExists: async () => true })
+    const root = fakeAgent(0)
+    const child = fakeAgent(1)
+    listeners.get('agent/created')?.({ agent: root })
+    listeners.get('agent/created')?.({ agent: child })
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    expect(child.followup).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(2)
+    heartbeat.dispose()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(root.followup).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not wake a terminal run', async () => {
+    vi.useFakeTimers()
+    const store = { state: { stop: { status: 'stopped' } } } as ReverseStore
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).not.toHaveBeenCalled()
+    heartbeat.dispose()
+  })
+
+  it('does not start after an Agent is disposed while its run probe is pending', async () => {
+    vi.useFakeTimers()
+    let resolveExists: (value: boolean) => void = () => undefined
+    const listeners = new Map<string, (payload: { agent: unknown }) => void>()
+    const host = {
+      get: () => undefined,
+      on(event: string, listener: (payload: { agent: unknown }) => void) { listeners.set(event, listener); return () => listeners.delete(event) },
+    }
+    const heartbeat = installStewardHeartbeat(host as never, {
+      intervalMs: 1000,
+      storeFor: async () => ({ state: {} } as ReverseStore),
+      runExists: () => new Promise<boolean>(resolve => { resolveExists = resolve }),
+    })
+    const root = fakeAgent(0)
+    listeners.get('agent/created')?.({ agent: root })
+    listeners.get('agent/disposed')?.({ agent: root })
+    resolveExists(true)
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).not.toHaveBeenCalled()
+    heartbeat.dispose()
+  })
+
+  it('never lets heartbeat installation failure escape into reverse_board init', () => {
+    const warn = vi.fn()
+    const heartbeat = installStewardHeartbeat({ get: () => undefined, logger: { warn } } as never, {
+      intervalMs: 1000,
+      storeFor: async () => ({ state: {} } as ReverseStore),
+    })
+    const root = fakeAgent(0)
+    root.ctx.effect = () => { throw new Error('effect unavailable') }
+    expect(() => heartbeat.start('root', root)).not.toThrow()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('heartbeat could not start'))
+    heartbeat.dispose()
+  })
+
+  it('does not wake after disposal while the run store is still opening', async () => {
+    vi.useFakeTimers()
+    let resolveStore: (store: ReverseStore) => void = () => undefined
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, {
+      intervalMs: 1000,
+      storeFor: () => new Promise<ReverseStore>(resolve => { resolveStore = resolve }),
+    })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    heartbeat.dispose()
+    resolveStore({ state: {} } as ReverseStore)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(root.followup).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the safe default for a NaN heartbeat interval', async () => {
+    vi.useFakeTimers()
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, {
+      intervalMs: Number.NaN,
+      storeFor: async () => ({ state: {} } as ReverseStore),
+    })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root.followup).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
   })
 })

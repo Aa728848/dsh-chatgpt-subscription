@@ -1,7 +1,7 @@
 /** Pure graph-to-frontier projection with deterministic route scoring. @module */
-import { actionId as makeActionId } from './ids.ts'
-import { scoreRoute } from './route-policy.ts'
-import type { ReverseAction, ReverseNode, ReverseNodeStatus, ReverseState } from './types.ts'
+import { actionId as makeActionId, cellId } from './ids.ts'
+import { routeForNode, scoreRoute } from './route-policy.ts'
+import type { ReverseAction, ReverseNode, ReverseState } from './types.ts'
 
 export interface FrontierOptions {
   readonly cell?: string
@@ -38,26 +38,40 @@ function draftFor(node: ReverseNode): Draft | undefined {
   return undefined
 }
 
+function cellAcceptsWork(state: ReverseState, cell: string): boolean {
+  try {
+    const node = state.nodes[cellId(cell)]
+    return node === undefined || node.status === 'open'
+  } catch {
+    return true
+  }
+}
+
 function project(node: ReverseNode, state: ReverseState): ReverseAction[] {
   const draft = draftFor(node)
   if (draft === undefined) return []
   const cell = String(node.attrs.cell ?? 'root')
-  const params = { nodeId: node.id, ...(draft.params ?? {}) }
+  const route = routeForNode(node, state)
+  const stat = state.routes[route.id]
+  if (route.maxAttempts > 0 && (stat?.attempts ?? 0) >= route.maxAttempts) return []
+  const params = { nodeId: node.id, ...(route.id.startsWith('legacy:') ? {} : { routeId: route.id }), ...(draft.params ?? {}) }
   const id = makeActionId(draft.type, node.id, params)
-  const totalAttempts = Object.values(state.routes).reduce((sum, stat) => sum + stat.attempts, 0)
-  const route = scoreRoute(node, state.routes[id], totalAttempts)
+  const totalAttempts = Object.values(state.routes).reduce((sum, item) => sum + item.attempts, 0)
+  const score = scoreRoute(node, stat, totalAttempts, route)
   return [{
     actionId: id,
     actionType: draft.type,
     cell,
     targetId: node.id,
     posture: draft.posture,
-    island: route.island,
+    island: score.island,
+    routeId: route.id,
+    route,
     priority: draft.priority,
-    score: route.score,
-    exploration: route.exploration,
+    score: score.score,
+    exploration: score.exploration,
     why: draft.why,
-    expectedEvidence: draft.expectedEvidence,
+    expectedEvidence: route.expectedArtifact || draft.expectedEvidence,
     params,
   }]
 }
@@ -66,7 +80,9 @@ export function computeFrontier(state: ReverseState, options: FrontierOptions = 
   if (state.goal === undefined) return []
   let actions: ReverseAction[] = []
   for (const node of Object.values(state.nodes)) {
-    if (options.cell !== undefined && String(node.attrs.cell ?? 'root') !== options.cell) continue
+    const cell = String(node.attrs.cell ?? 'root')
+    if (options.cell !== undefined && cell !== options.cell) continue
+    if (!cellAcceptsWork(state, cell)) continue
     actions.push(...project(node, state))
   }
   if (actions.length === 0) {
@@ -74,12 +90,15 @@ export function computeFrontier(state: ReverseState, options: FrontierOptions = 
       const cell = String(node.attrs.cell ?? 'root')
       if (node.kind !== 'Cell' || node.status !== 'open') continue
       if (options.cell !== undefined && cell !== options.cell) continue
-      const params = { cell }
-      const route = scoreRoute(node, undefined, 0)
+      const route = routeForNode(node, state)
+      const stat = state.routes[route.id]
+      if (route.maxAttempts > 0 && (stat?.attempts ?? 0) >= route.maxAttempts) continue
+      const params = { cell, ...(route.id.startsWith('legacy:') ? {} : { routeId: route.id }) }
+      const score = scoreRoute(node, stat, 0, route)
       actions.push({
         actionId: makeActionId('plan', node.id, params), actionType: 'plan', cell, targetId: node.id,
-        posture: 'weaver', island: route.island, priority: 50, score: route.score, exploration: route.exploration,
-        why: ['no executable action; choose the next exploration'], expectedEvidence: 'a plan or intake note', params,
+        posture: 'weaver', island: score.island, routeId: route.id, route, priority: 50, score: score.score, exploration: score.exploration,
+        why: ['no executable action; choose the next exploration'], expectedEvidence: route.expectedArtifact || 'a plan or intake note', params,
       })
     }
   }
@@ -91,13 +110,13 @@ export function computeFrontier(state: ReverseState, options: FrontierOptions = 
     })
   }
   const eliteCap = Math.max(1, Math.min(20, Math.trunc(options.eliteCap ?? 2)))
-  const byIsland = new Map<string, ReverseAction[]>()
+  const byRoute = new Map<string, ReverseAction[]>()
   for (const action of actions) {
-    const list = byIsland.get(action.island) ?? []
+    const list = byRoute.get(action.routeId) ?? []
     list.push(action)
-    byIsland.set(action.island, list)
+    byRoute.set(action.routeId, list)
   }
-  actions = [...byIsland.values()].flatMap(list => list
+  actions = [...byRoute.values()].flatMap(list => list
     .sort((left, right) => right.score - left.score || right.priority - left.priority || left.actionId.localeCompare(right.actionId))
     .slice(0, eliteCap))
   if (options.posture !== undefined) actions = actions.filter(action => action.posture === options.posture)

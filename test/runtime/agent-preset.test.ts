@@ -121,6 +121,8 @@ describe('the dispatch definition', () => {
     expect(DISPATCH_PRESET.name?.trim().length).toBeGreaterThan(0)
     expect(DISPATCH_PRESET.order).toBe(5)
     expect(DISPATCH_PRESET.description?.trim().length).toBeGreaterThan(0)
+    expect(DISPATCH_PRESET.description).toContain('日常软件开发')
+    expect(DISPATCH_PRESET.description).toContain('跨模块改动')
   })
 
   it('keeps the twenty-two rows of agent.cordis.yml, in order, and omits time-context', () => {
@@ -748,6 +750,8 @@ describe('the reverse definition', () => {
     expect(REVERSE_PRESET.name?.trim().length).toBeGreaterThan(0)
     expect(REVERSE_PRESET.order).toBe(6)
     expect(REVERSE_PRESET.description?.trim().length).toBeGreaterThan(0)
+    expect(REVERSE_PRESET.description).toContain('逆向工程')
+    expect(REVERSE_PRESET.description).toContain('协议分析')
   })
 
   it('mounts the reverse rows and only the reverse-board tool, without time-context', () => {
@@ -775,6 +779,8 @@ describe('the reverse definition', () => {
     expect(ids).not.toContain('time-context')
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.name)
       .toBe('@eddyskywalker/dsh-chatgpt-subscription/reverse-board')
+    expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.config)
+      .toEqual({ stewardWakeSeconds: 90 })
     expect(DISPATCH_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)
     const delegation = REVERSE_PRESET.plugins.find(row => row.id === 'delegation')
     expect((delegation?.config as Array<{ id: string }>).map(row => row.id)).toEqual([
@@ -794,16 +800,16 @@ describe('the reverse definition', () => {
 
   it('uses a standalone reverse persona, not the dispatch pipeline', () => {
     const persona = reversePrefix()
-    for (const section of ['## R-0 · Human Boundary', '## R-1 · Planes', '## R-2 · Graph', '## R-3 · Frontier and Claims', '## R-4 · Route Islands', '## R-5 · Evidence Gate', '## R-6 · Locks, Handoff and Watchdog', '## R-7 · Report']) {
+    for (const section of ['## R-0 · Human Boundary', '## R-1 · Planes', '## R-2 · Graph and Evidence', '## R-3 · Frontier, Claims and Timeboxes', '## R-4 · Explicit Orthogonal Routes', '## R-5 · Acceptance Gate', '## R-6 · Locks, Handoff, Watchdog and Stop', '## R-7 · Report']) {
       expect(persona).toContain(section)
     }
     for (const forbidden of ['## R0 · Complexity Triage', '## R1 · Execution Topology', '## R-T · Blackboard Protocol', '## R9 · Plan Pipeline']) {
       expect(persona).not.toContain(forbidden)
     }
-    for (const marker of ['reverse_board', 'frontier', 'claimToken', 'fencing', 'evidence', 'finish intent', 'Steward', 'Cell', 'Worker', 'Subworker', 'lease']) {
+    for (const marker of ['reverse_board', 'frontier', 'claimToken', 'fencing', 'evidence', 'criteria', 'timebox', 'stop', 'Steward', 'Cell', 'Worker', 'Subworker', 'lease']) {
       expect(persona).toContain(marker)
     }
-    expect(persona).toContain('Do not edit graph.jsonl')
+    expect(persona).toContain('never edit graph.jsonl')
     expect(persona.length).toBeLessThan(12000)
   })
 
@@ -839,6 +845,8 @@ describe('the unified explore definition', () => {
     expect(EXPLORE_PRESET).toMatchObject({ id: 'explore', order: 7 })
     expect(EXPLORE_PRESET.name?.trim().length).toBeGreaterThan(0)
     expect(EXPLORE_PRESET.description?.trim().length).toBeGreaterThan(0)
+    expect(EXPLORE_PRESET.description).toContain('长链路项目交付')
+    expect(EXPLORE_PRESET.description).toContain('高保证验收')
     expect(existsSync(join(bundledPresetsRoot(), EXPLORE_PRESET_ID, 'preset.yml'))).toBe(true)
   })
 

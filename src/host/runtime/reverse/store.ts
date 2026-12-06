@@ -1,5 +1,5 @@
 /** Append-only reverse graph, claims, evidence and recovery protocols. @module */
-import { appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
@@ -7,14 +7,17 @@ import { computeFrontier, type FrontierOptions } from './frontier.ts'
 import { actionId as makeActionId, cellId, findingId, functionId, sha256Hex, shortHash } from './ids.ts'
 import { indexArtifact, type ArtifactIndexInput } from './indexer.ts'
 import { assertPathScope, assertResourceScope, assertSameCell } from './policy.ts'
-import { goalFromTemplate } from './templates.ts'
+import { acceptanceCoverage, missingRequiredCriteria, validateJeopardySubmission } from './acceptance.ts'
+import { advanceProgress } from './progress.ts'
+import { emptyRouteStat, normalizeRouteContract, routeContractsEqual, routeForNode } from './route-policy.ts'
+import { goalFromTemplate, withGoalCriteria } from './templates.ts'
 import {
   emptyReverseState, ReverseError,
-  type ReverseAction, type ReverseBudget, type ReverseClaim, type ReverseEdge, type ReverseEvent,
+  type ReverseAcceptanceCoverage, type ReverseAction, type ReverseBudget, type ReverseBudgetUse, type ReverseClaim, type ReverseEdge, type ReverseEvent,
   type ReverseEventKind, type ReverseEvidence, type ReverseFinish, type ReverseHandoff,
   type ReverseLease, type ReverseMember, type ReverseNode, type ReverseNodeKind,
-  type ReverseNodeStatus, type ReversePlane, type ReverseReport, type ReverseScope,
-  type ReverseState, type ReverseWatchdog,
+  type ReverseMetrics, type ReverseNodeStatus, type ReversePlane, type ReverseReport, type ReverseRouteContract, type ReverseRouteReport,
+  type ReverseRouteStat, type ReverseScope, type ReverseState, type ReverseStop, type ReverseStopReason, type ReverseWatchdog,
 } from './types.ts'
 
 export type ReverseArtifactInput = ArtifactIndexInput
@@ -30,6 +33,7 @@ export interface ReverseInitInput {
   readonly deny?: readonly string[]
   readonly artifacts?: readonly ReverseArtifactInput[]
   readonly budget?: ReverseBudget
+  readonly criteria?: readonly { readonly id?: string, readonly text?: string, readonly required?: boolean }[]
 }
 
 export interface ReverseRecordInput {
@@ -38,7 +42,7 @@ export interface ReverseRecordInput {
 }
 
 export interface ReverseEvidenceInput {
-  readonly findingId: string
+  readonly targetId: string
   readonly tool: string
   readonly command: string
   readonly toolVersion?: string
@@ -48,6 +52,14 @@ export interface ReverseEvidenceInput {
   readonly artifactPath?: string
   readonly content?: string
   readonly reproduction?: readonly string[]
+}
+
+export interface ReverseCellInput {
+  readonly operation: 'open' | 'close' | 'merge'
+  readonly cell: string
+  readonly targetCell?: string
+  readonly brief?: string
+  readonly route?: unknown
 }
 
 export interface ReverseHandoffInput {
@@ -62,6 +74,8 @@ export type ClaimOperation = 'acquire' | 'next' | 'renew' | 'release'
 export type LeaseOperation = 'acquire' | 'renew' | 'release'
 
 const CLAIM_HANDOFF_AFTER_MS = 10 * 60_000
+const DEFAULT_DIVERSITY_RESERVE = 0.2
+const PROGRESS_STALL_AFTER_MS = 3 * 90_000
 
 interface FrontierView {
   readonly actions: ReverseAction[]
@@ -71,6 +85,48 @@ interface FrontierView {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function positiveInteger(value: unknown, key: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new ReverseError('INVALID_BUDGET', `budget.${key} must be a positive integer`)
+  }
+  return value
+}
+
+function normalizeBudget(value: ReverseBudget | undefined): ReverseBudget | undefined {
+  if (value === undefined) return undefined
+  const deadline = typeof value.deadline === 'string' && value.deadline.trim().length > 0 ? value.deadline.trim() : undefined
+  if (deadline !== undefined && !Number.isFinite(Date.parse(deadline))) {
+    throw new ReverseError('INVALID_BUDGET', 'budget.deadline must be an ISO-8601 timestamp')
+  }
+  const reserve = value.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE
+  if (typeof reserve !== 'number' || !Number.isFinite(reserve) || reserve < 0 || reserve > 0.5) {
+    throw new ReverseError('INVALID_BUDGET', 'budget.diversityReserve must be between 0 and 0.5')
+  }
+  const maxActions = positiveInteger(value.maxActions, 'maxActions')
+  const maxAgents = positiveInteger(value.maxAgents, 'maxAgents')
+  return {
+    ...(deadline === undefined ? {} : { deadline }),
+    ...(maxActions === undefined ? {} : { maxActions }),
+    ...(maxAgents === undefined ? {} : { maxAgents }),
+    diversityReserve: reserve,
+  }
+}
+
+function routeStat(state: ReverseState, routeId: string): ReverseRouteStat {
+  const existing = state.routes[routeId]
+  return existing === undefined ? emptyRouteStat() : { ...emptyRouteStat(), ...existing }
+}
+
+function withRouteStat(state: ReverseState, routeId: string, update: (stat: ReverseRouteStat) => ReverseRouteStat): ReverseState {
+  return { ...state, routes: { ...state.routes, [routeId]: update(routeStat(state, routeId)) } }
+}
+
+function sameStringArray(left: unknown, right: unknown): boolean {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+  return left.every((item, index) => item === right[index])
 }
 
 function dshHome(): string {
@@ -122,29 +178,69 @@ async function acquireRunLock(root: string): Promise<void> {
 
 /** Fold one event into state; this pure function is the rebuild contract. */
 export function foldReverseEvent(state: ReverseState, event: ReverseEvent): ReverseState {
+  const progress = advanceProgress(state, event)
   let next: ReverseState = { ...state, seq: event.seq, lastHash: event.hash }
   const payload = event.payload
   if (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence') next = { ...next, lastFactSeq: event.seq }
-  if (event.kind === 'goal' && isRecord(payload.goal)) next = { ...next, goal: payload.goal as unknown as ReverseState['goal'] }
+  if (event.kind === 'goal' && isRecord(payload.goal)) {
+    next = { ...next, goal: withGoalCriteria(payload.goal as unknown as Omit<NonNullable<ReverseState['goal']>, 'criteria'> & { readonly criteria?: NonNullable<ReverseState['goal']>['criteria'] }) }
+  }
   else if (event.kind === 'scope' && isRecord(payload.scope)) next = { ...next, scope: payload.scope as unknown as ReverseScope }
-  else if (event.kind === 'budget' && isRecord(payload.budget)) next = { ...next, budget: payload.budget as unknown as ReverseBudget }
+  else if (event.kind === 'budget' && isRecord(payload.budget)) {
+    const budget = payload.budget as unknown as ReverseBudget
+    next = { ...next, budget: { ...budget, diversityReserve: budget.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE } }
+  }
   else if (event.kind === 'node' && isRecord(payload.node) && typeof payload.node.id === 'string') {
-    const node = payload.node as unknown as ReverseNode
+    let node = payload.node as unknown as ReverseNode
+    // v1 Findings predate structured criteria. A legacy Goal derives exactly one
+    // required criterion, so projection tags those Findings without rewriting
+    // the signed event that created them.
+    const legacyCriteria = next.goal?.criteria ?? []
+    if (node.kind === 'Finding' && !Array.isArray(node.attrs.criteriaIds) && legacyCriteria.length === 1) {
+      node = { ...node, attrs: { ...node.attrs, criteriaIds: [legacyCriteria[0]!.id] } }
+    }
+    const previous = next.nodes[node.id]
     next = { ...next, nodes: { ...next.nodes, [node.id]: node } }
-    if (node.kind === 'Finding' && node.status === 'verified') {
-      const routeId = makeActionId('verify', node.id, { nodeId: node.id })
-      const old = next.routes[routeId] ?? { attempts: 0, successes: 0 }
-      next = { ...next, routes: { ...next.routes, [routeId]: { ...old, successes: old.successes + 1 } } }
+    if (previous?.status !== node.status) {
+      const routeId = typeof node.attrs.routeId === 'string' ? node.attrs.routeId : routeForNode(node, next).id
+      const outcome = node.kind === 'Experiment' && node.status === 'completed' ? node.attrs.outcome : undefined
+      if (node.kind === 'Finding' && node.status === 'verified') next = withRouteStat(next, routeId, stat => ({ ...stat, successes: stat.successes + 1, lastProgressAt: event.time }))
+      if (node.kind === 'Hypothesis' && node.status === 'supported') next = withRouteStat(next, routeId, stat => ({ ...stat, supported: stat.supported + 1, lastProgressAt: event.time }))
+      if (node.kind === 'Hypothesis' && node.status === 'refuted') next = withRouteStat(next, routeId, stat => ({ ...stat, refuted: stat.refuted + 1, lastProgressAt: event.time }))
+      if (node.kind === 'Hypothesis' && node.status === 'inconclusive') next = withRouteStat(next, routeId, stat => ({ ...stat, inconclusive: stat.inconclusive + 1, lastProgressAt: event.time }))
+      if (outcome === 'supported') next = withRouteStat(next, routeId, stat => ({ ...stat, supported: stat.supported + 1, lastProgressAt: event.time }))
+      if (outcome === 'refuted') next = withRouteStat(next, routeId, stat => ({ ...stat, refuted: stat.refuted + 1, lastProgressAt: event.time }))
+      if (outcome === 'inconclusive') next = withRouteStat(next, routeId, stat => ({ ...stat, inconclusive: stat.inconclusive + 1, lastProgressAt: event.time }))
     }
   } else if (event.kind === 'edge' && isRecord(payload.edge) && typeof payload.edge.id === 'string') {
     const edge = payload.edge as unknown as ReverseEdge
     next = { ...next, edges: { ...next.edges, [edge.id]: edge } }
   } else if ((event.kind === 'claim' || event.kind === 'release') && isRecord(payload.claim) && typeof payload.claim.actionId === 'string') {
     const claim = payload.claim as unknown as ReverseClaim
-    next = { ...next, claims: { ...next.claims, [claim.actionId]: claim } }
+    const previousClaim = next.claims[claim.actionId]
+    const projectedAction = event.kind === 'claim' && payload.operation === 'acquire'
+      && (claim.routeId === undefined || claim.actionType === undefined || claim.targetId === undefined)
+      ? computeFrontier(next, { limit: 1000, eliteCap: 1000 }).find(action => action.actionId === claim.actionId)
+      : undefined
+    const routeId = claim.routeId ?? previousClaim?.routeId ?? projectedAction?.routeId ?? `legacy:${claim.actionId}`
+    const normalizedClaim: ReverseClaim = {
+      ...claim,
+      routeId,
+      ...(claim.actionType === undefined && (previousClaim?.actionType ?? projectedAction?.actionType) !== undefined
+        ? { actionType: previousClaim?.actionType ?? projectedAction?.actionType }
+        : {}),
+      ...(claim.targetId === undefined && (previousClaim?.targetId ?? projectedAction?.targetId) !== undefined
+        ? { targetId: previousClaim?.targetId ?? projectedAction?.targetId }
+        : {}),
+    }
+    next = { ...next, claims: { ...next.claims, [claim.actionId]: normalizedClaim } }
     if (event.kind === 'claim' && payload.operation === 'acquire') {
-      const old = next.routes[claim.actionId] ?? { attempts: 0, successes: 0 }
-      next = { ...next, routes: { ...next.routes, [claim.actionId]: { ...old, attempts: old.attempts + 1 } } }
+      next = withRouteStat(next, routeId, stat => ({ ...stat, attempts: stat.attempts + 1, lastAttemptAt: event.time }))
+    }
+    if (event.kind === 'release' && previousClaim?.status !== 'released') {
+      const releasedAt = Date.parse(event.time)
+      const elapsed = Number.isFinite(releasedAt) ? Math.max(0, Math.min(releasedAt, claim.expiresAt) - claim.createdAt) : 0
+      next = withRouteStat(next, routeId, stat => ({ ...stat, elapsedMs: stat.elapsedMs + (Number.isFinite(elapsed) ? elapsed : 0) }))
     }
   } else if (event.kind === 'lease' && isRecord(payload.lease) && typeof payload.lease.resource === 'string') {
     const lease = payload.lease as unknown as ReverseLease
@@ -158,19 +254,38 @@ export function foldReverseEvent(state: ReverseState, event: ReverseEvent): Reve
   } else if (event.kind === 'watchdog' && isRecord(payload.watchdog)) {
     next = { ...next, watchdog: payload.watchdog as unknown as ReverseWatchdog }
   } else if (event.kind === 'evidence' && isRecord(payload.evidence) && typeof payload.evidence.id === 'string') {
-    const item = payload.evidence as unknown as ReverseEvidence
-    const finding = next.nodes[item.findingId]
-    const nodes = finding === undefined ? next.nodes : {
-      ...next.nodes,
-      [item.findingId]: {
-        ...finding,
-        evidenceIds: finding.evidenceIds.includes(item.id) ? finding.evidenceIds : [...finding.evidenceIds, item.id],
-        status: finding.status === 'proposed' || finding.status === 'queued' ? 'observed' : finding.status,
-      },
+    const raw = payload.evidence as unknown as ReverseEvidence & { readonly findingId?: string }
+    const targetId = raw.targetId ?? raw.findingId ?? ''
+    const item: ReverseEvidence = {
+      ...raw,
+      targetId,
+      targetKind: raw.targetKind ?? 'Finding',
+      ...(raw.targetKind === 'Finding' || raw.targetKind === undefined ? { findingId: targetId } : {}),
     }
-    next = { ...next, nodes, evidence: { ...next.evidence, [item.id]: item } }
+    if (next.evidence[item.id] === undefined && targetId.length > 0) {
+      const node = item.targetKind === 'Edge' ? undefined : next.nodes[targetId]
+      const edge = item.targetKind === 'Edge' ? next.edges[targetId] : undefined
+      const nodes = node === undefined ? next.nodes : {
+        ...next.nodes,
+        [targetId]: {
+          ...node,
+          evidenceIds: node.evidenceIds.includes(item.id) ? node.evidenceIds : [...node.evidenceIds, item.id],
+          status: (node.kind === 'Finding' || node.kind === 'Fact') && (node.status === 'proposed' || node.status === 'queued') ? 'observed' : node.status,
+        },
+      }
+      const edges = edge === undefined ? next.edges : {
+        ...next.edges,
+        [targetId]: { ...edge, evidenceIds: edge.evidenceIds.includes(item.id) ? edge.evidenceIds : [...edge.evidenceIds, item.id] },
+      }
+      next = { ...next, nodes, edges, evidence: { ...next.evidence, [item.id]: item } }
+      const routeId = item.routeId ?? (node === undefined ? undefined : routeForNode(node, next).id)
+      if (routeId !== undefined) next = withRouteStat(next, routeId, stat => ({ ...stat, evidence: stat.evidence + 1, lastProgressAt: event.time }))
+    }
   } else if (event.kind === 'finish' && isRecord(payload.finish)) {
     next = { ...next, finish: payload.finish as unknown as ReverseFinish }
+  } else if (event.kind === 'stop' && isRecord(payload.stop)) {
+    next = { ...next, stop: payload.stop as unknown as ReverseStop }
+    if (next.finish?.status === 'proposed') next = { ...next, finish: { ...next.finish, status: 'invalidated' } }
   } else if (event.kind === 'merge') {
     const from = String(payload.from ?? '')
     const to = String(payload.to ?? '')
@@ -184,6 +299,11 @@ export function foldReverseEvent(state: ReverseState, event: ReverseEvent): Reve
   if (next.finish?.status === 'proposed' && event.seq > next.finish.proposedSeq
     && (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence')) {
     next = { ...next, finish: { ...next.finish, status: 'invalidated' } }
+  }
+  if (progress.lastSeq === event.seq) {
+    next = { ...next, progress }
+    const routeId = typeof payload.routeId === 'string' ? payload.routeId : undefined
+    if (routeId !== undefined) next = withRouteStat(next, routeId, stat => ({ ...stat, lastProgressAt: event.time }))
   }
   return next
 }
@@ -220,7 +340,7 @@ export class ReverseStore {
       try { event = JSON.parse(line) as ReverseEvent } catch {
         throw new ReverseError('CORRUPT_GRAPH', 'graph.jsonl contains a non-JSON line')
       }
-      if (event.v !== 1 || typeof event.seq !== 'number' || event.seq !== events.length + 1) {
+      if ((event.v !== 1 && event.v !== 2) || typeof event.seq !== 'number' || event.seq !== events.length + 1) {
         throw new ReverseError('CORRUPT_GRAPH', `invalid event sequence at line ${events.length + 1}`)
       }
       const { hash: _hash, ...unsigned } = event
@@ -265,7 +385,7 @@ export class ReverseStore {
 
   private async appendUnlocked(kind: ReverseEventKind, payload: Record<string, unknown>, actor: string, cell?: string): Promise<ReverseEvent> {
     const base = {
-      v: 1 as const, seq: this.stateValue.seq + 1, time: new Date().toISOString(), runId: this.runId,
+      v: 2 as const, seq: this.stateValue.seq + 1, time: new Date().toISOString(), runId: this.runId,
       ...(cell === undefined ? {} : { cell }), actor, kind, payload, prev: this.stateValue.lastHash,
     }
     const event: ReverseEvent = { ...base, hash: eventHash(base) }
@@ -274,7 +394,7 @@ export class ReverseStore {
     if (cell !== undefined) await appendFile(join(this.root, 'cells', `${safeSegment(cell)}.jsonl`), line, 'utf8')
     if (kind === 'claim' || kind === 'release') await appendFile(join(this.root, 'claims.jsonl'), line, 'utf8')
     if (kind === 'lease') await appendFile(join(this.root, 'leases.jsonl'), line, 'utf8')
-    if (kind === 'denied' || kind === 'handoff' || kind === 'watchdog') await appendFile(join(this.root, 'audit.jsonl'), line, 'utf8')
+    if (kind === 'denied' || kind === 'handoff' || kind === 'watchdog' || kind === 'stop') await appendFile(join(this.root, 'audit.jsonl'), line, 'utf8')
     this.eventsValue.push(event)
     this.stateValue = foldReverseEvent(this.stateValue, event)
     return event
@@ -286,6 +406,7 @@ export class ReverseStore {
       if ((input.goal ?? '').trim().length === 0) throw new ReverseError('INVALID_INPUT', 'goal must not be empty')
       if ((input.authorization ?? '').trim().length === 0) throw new ReverseError('SCOPE_REQUIRED', 'init needs an explicit authorization reference')
       const goal = goalFromTemplate(input)
+      const budget = normalizeBudget(input.budget)
       const scope: ReverseScope = {
         authorization: input.authorization,
         roots: (input.roots ?? []).map(root => resolve(root)),
@@ -299,7 +420,7 @@ export class ReverseStore {
       }
       await this.appendUnlocked('goal', { goal }, actor)
       await this.appendUnlocked('scope', { scope }, actor)
-      if (input.budget !== undefined) await this.appendUnlocked('budget', { budget: input.budget }, actor)
+      if (budget !== undefined) await this.appendUnlocked('budget', { budget }, actor)
       const rootCell: ReverseNode = { id: cellId('root'), kind: 'Cell', key: 'root', label: 'root cell', status: 'open', attrs: { cell: 'root' }, evidenceIds: [], revision: 1 }
       await this.appendUnlocked('node', { node: rootCell }, actor, 'root')
       const steward: ReverseMember = { actor, plane: 'steward', cell: 'root', boundAt: new Date().toISOString() }
@@ -315,6 +436,7 @@ export class ReverseStore {
       if (existing !== undefined) {
         if (existing.plane !== plane) throw new ReverseError('PLANE_CHANGED', `actor is already bound as ${existing.plane}`)
         if (requestedCell !== undefined) assertSameCell(existing.cell, requestedCell)
+        this.assertCellOpen(existing.cell)
         return existing
       }
       let cell = 'root'
@@ -328,14 +450,18 @@ export class ReverseStore {
         const parent = parentActor === undefined ? undefined : this.stateValue.members[parentActor]
         if (parent === undefined) throw new ReverseError('CELL_UNKNOWN', 'parent must bind to a Cell before spawning a worker')
         cell = parent.cell
+        this.assertCellOpen(cell)
       }
       const members = Object.values(this.stateValue.members)
+      const activeMembers = members.filter((item) => {
+        try { return this.stateValue.nodes[cellId(item.cell)]?.status === 'open' } catch { return true }
+      })
       if (plane === 'cell') {
-        const cells = new Set(members.filter(item => item.plane === 'cell').map(item => item.cell))
+        const cells = new Set(activeMembers.filter(item => item.plane === 'cell' && item.cell !== 'root').map(item => item.cell))
         if (!cells.has(cell) && cells.size >= 3) throw new ReverseError('CELL_LIMIT', 'at most three Cells may be active in one run')
       }
       const maxAgents = this.stateValue.budget?.maxAgents
-      if (plane !== 'steward' && maxAgents !== undefined && members.filter(item => item.plane !== 'steward').length >= maxAgents) {
+      if (plane !== 'steward' && maxAgents !== undefined && activeMembers.filter(item => item.plane !== 'steward').length >= maxAgents) {
         throw new ReverseError('AGENT_BUDGET', `maxAgents=${maxAgents} reached; stop or release an agent before binding another`)
       }
       const member: ReverseMember = { actor, plane, cell, ...(parentActor === undefined ? {} : { parentActor }), boundAt: new Date().toISOString() }
@@ -349,18 +475,17 @@ export class ReverseStore {
   frontier(options: FrontierOptions = {}): ReverseAction[] { return computeFrontier(this.stateValue, options) }
 
   frontierView(options: FrontierOptions = {}): FrontierView {
+    if (options.cell !== undefined) this.assertCellOpen(options.cell)
     const now = options.now ?? Date.now()
     const projected = computeFrontier(this.stateValue, { ...options, limit: 1000, eliteCap: 1000, excludeClaimed: false })
     const actionIds = new Set(projected.map(action => action.actionId))
     const activeClaims = Object.values(this.stateValue.claims)
       .filter(claim => actionIds.has(claim.actionId) && claim.status === 'active' && claim.expiresAt > now)
-    const available = projected.filter((action) => {
-      const claim = this.stateValue.claims[action.actionId]
-      return claim === undefined || claim.status !== 'active' || claim.expiresAt <= now
-    })
+    const claimable = this.withDiversityReserve(computeFrontier(this.stateValue, { ...options, limit: 1000, excludeClaimed: true, now }))
+    const limit = Math.max(1, Math.min(1000, Math.trunc(options.limit ?? 20)))
     return {
-      actions: computeFrontier(this.stateValue, { ...options, excludeClaimed: true, now }),
-      available: available.length,
+      actions: claimable.slice(0, limit),
+      available: claimable.length,
       activeClaims,
     }
   }
@@ -374,22 +499,31 @@ export class ReverseStore {
         if (actionId === undefined) throw new ReverseError('INVALID_INPUT', `${operation} needs actionId`)
         const existing = this.stateValue.claims[actionId]
         if (existing === undefined || existing.token !== token || existing.actor !== actor) throw new ReverseError('CLAIM_NOT_HELD', 'claim token does not match this actor/action')
-        if (operation === 'renew' && (existing.status !== 'active' || existing.expiresAt <= now)) throw new ReverseError('CLAIM_EXPIRED', 'expired claims must be reacquired, not renewed')
+        if (operation === 'release' && existing.status === 'released') throw new ReverseError('CLAIM_NOT_HELD', 'claim is already released')
+        if (operation === 'renew') {
+          this.assertNewWork('renew a claim')
+          if (existing.deadlineAt !== undefined && existing.deadlineAt <= now) throw new ReverseError('TIMEBOX_EXPIRED', 'the route timebox expired; release or hand off instead of renewing')
+          if (existing.status !== 'active' || existing.expiresAt <= now) throw new ReverseError('CLAIM_EXPIRED', 'expired claims must be reacquired, not renewed')
+        }
+        const runDeadline = this.runDeadlineAt()
+        const deadlineAt = existing.deadlineAt ?? runDeadline
         const claim: ReverseClaim = operation === 'renew'
-          ? { ...existing, expiresAt: now + this.ttl(ttlSeconds) }
+          ? { ...existing, expiresAt: Math.min(now + this.ttl(ttlSeconds), deadlineAt ?? Number.POSITIVE_INFINITY), ...(deadlineAt === undefined ? {} : { deadlineAt }) }
           : { ...existing, status: 'released' }
         await this.appendUnlocked(operation === 'release' ? 'release' : 'claim', { claim, operation }, actor, cell)
         return claim
       }
+      this.assertCellOpen(cell)
+      this.assertNewWork('claim an action')
       const maxActions = this.stateValue.budget?.maxActions
-      const usedActions = Object.values(this.stateValue.routes).reduce((sum, route) => sum + route.attempts, 0)
+      const usedActions = this.actionsUsed()
       if (maxActions !== undefined && usedActions >= maxActions) throw new ReverseError('BUDGET_EXHAUSTED', `maxActions=${maxActions} reached`)
       let targetId = actionId
       let action: ReverseAction | undefined
       if (operation === 'next') {
-        const candidates = computeFrontier(this.stateValue, {
-          ...filters, cell, limit: 1000, eliteCap: 1000, excludeClaimed: true, now,
-        })
+        const candidates = this.withDiversityReserve(computeFrontier(this.stateValue, {
+          ...filters, cell, limit: 1000, excludeClaimed: true, now,
+        }))
         action = candidates.find((item) => {
           const finding = this.stateValue.nodes[item.targetId]
           return item.actionType !== 'verify' || finding?.attrs.producedBy !== actor
@@ -411,12 +545,27 @@ export class ReverseStore {
       if (existing?.status === 'active' && existing.expiresAt > now) {
         throw new ReverseError('CLAIM_CONFLICT', `held by ${existing.actor} until ${new Date(existing.expiresAt).toISOString()}; do not wait for expiry, refresh frontier and choose an unclaimed action, or stop/handoff`)
       }
-      const fencing = (existing?.fencing ?? 0) + 1
-      const claim: ReverseClaim = {
-        actionId: targetId!, actor, cell, fencing, expiresAt: now + this.ttl(ttlSeconds), createdAt: now,
-        status: 'active', token: `claim:${targetId}:${fencing}:${actor}`,
+      if (operation !== 'next') {
+        const claimable = computeFrontier(this.stateValue, { cell, limit: 1000, excludeClaimed: true, now })
+        const reserved = this.withDiversityReserve(claimable)
+        if (reserved.length < claimable.length && !reserved.some(item => item.actionId === targetId)) {
+          throw new ReverseError('DIVERSITY_RESERVE', 'the remaining action budget is reserved for an unexplored route; claim one of those routes or stop')
+        }
       }
-      await this.appendUnlocked('claim', { claim, operation: operation === 'next' ? 'acquire' : operation }, actor, cell)
+      const fencing = (existing?.fencing ?? 0) + 1
+      const routeDeadline = now + action.route.timeboxSeconds * 1000
+      // The run deadline stops new claims and renewals, but an already-running
+      // attempt may still persist its result until its own route timebox/TTL.
+      const deadlineAt = routeDeadline
+      const claim: ReverseClaim = {
+        actionId: targetId!, actor, cell, fencing, expiresAt: Math.min(now + this.ttl(ttlSeconds), deadlineAt), createdAt: now,
+        status: 'active', token: `claim:${targetId}:${fencing}:${actor}`,
+        routeId: action.routeId,
+        actionType: action.actionType,
+        targetId: action.targetId,
+        deadlineAt,
+      }
+      await this.appendUnlocked('claim', { claim, operation: operation === 'next' ? 'acquire' : operation, routeId: action.routeId }, actor, cell)
       return claim
     })
   }
@@ -427,6 +576,33 @@ export class ReverseStore {
 
   private ttl(seconds: number): number {
     return Math.max(10, Math.min(86_400, Math.trunc(seconds))) * 1000
+  }
+
+  private runDeadlineAt(): number | undefined {
+    const deadline = this.stateValue.budget?.deadline
+    if (deadline === undefined) return undefined
+    const parsed = Date.parse(deadline)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+
+  private actionsUsed(): number {
+    return Object.values(this.stateValue.routes).reduce((sum, route) => sum + route.attempts, 0)
+  }
+
+  private assertNewWork(operation: string): void {
+    if (this.stateValue.stop !== undefined) throw new ReverseError('RUN_STOPPED', `cannot ${operation}: the run is stopped`)
+    const deadline = this.runDeadlineAt()
+    if (deadline !== undefined && Date.now() >= deadline) throw new ReverseError('DEADLINE_EXCEEDED', `cannot ${operation}: the run deadline has passed`)
+  }
+
+  private withDiversityReserve(actions: ReverseAction[]): ReverseAction[] {
+    const budget = this.stateValue.budget
+    if (budget?.maxActions === undefined) return actions
+    const reserve = budget.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE
+    const threshold = budget.maxActions - Math.ceil(budget.maxActions * reserve)
+    if (this.actionsUsed() < threshold) return actions
+    const unexplored = actions.filter(action => (this.stateValue.routes[action.routeId]?.attempts ?? 0) === 0)
+    return unexplored.length > 0 ? unexplored : actions
   }
 
   private activeClaim(token: string, actor: string): ReverseClaim {
@@ -445,7 +621,25 @@ export class ReverseStore {
     return current
   }
 
+  private assertCellOpen(cell: string): void {
+    let node: ReverseNode | undefined
+    try { node = this.stateValue.nodes[cellId(cell)] } catch { return }
+    if (node !== undefined && node.status !== 'open') throw new ReverseError('CELL_CLOSED', `cell ${cell} is ${node.status}; open a route Cell before doing more work`)
+  }
+
+  private assertRouteContractCompatible(contract: ReverseRouteContract): void {
+    for (const node of Object.values(this.stateValue.nodes)) {
+      if (node.attrs.route === undefined) continue
+      let existing: ReverseRouteContract
+      try { existing = normalizeRouteContract(node.attrs.route) } catch { continue }
+      if (existing.id === contract.id && !routeContractsEqual(existing, contract)) {
+        throw new ReverseError('ROUTE_CONTRACT_CONFLICT', `route tuple ${contract.id} already uses a different timebox, attempt budget, artifact or stop condition`)
+      }
+    }
+  }
+
   private findingTransition(node: ReverseNode, existing: ReverseNode | undefined, actor: string): void {
+    this.validateFindingCriteria(node)
     if (existing === undefined) {
       if (node.status !== 'proposed' && node.status !== 'queued') throw new ReverseError('EVIDENCE_REQUIRED', 'a new Finding starts as proposed/queued; use evidence to observe it')
       return
@@ -465,46 +659,169 @@ export class ReverseStore {
         return item?.producer === actor && item.verifier === actor && item.reproduction.length > 0
       })
       if (!independent) throw new ReverseError('VERIFIER_INDEPENDENCE', 'verification needs independent evidence with reproduction steps from this actor')
+      return
     }
+    if (node.status === 'cancelled') {
+      if (existing.status === 'verified') throw new ReverseError('INVALID_TRANSITION', 'a verified Finding cannot be cancelled; supersede it with evidence instead')
+      return
+    }
+    if (node.status === 'superseded') {
+      if (node.evidenceIds.length === 0) throw new ReverseError('EVIDENCE_REQUIRED', 'superseding a Finding requires evidence')
+      return
+    }
+    throw new ReverseError('INVALID_TRANSITION', `Finding cannot move from ${existing.status} to ${node.status}`)
+  }
+
+  private validateFindingCriteria(node: ReverseNode): void {
+    const known = new Set((this.stateValue.goal?.criteria ?? []).map(criterion => criterion.id))
+    const ids = node.attrs.criteriaIds
+    if (!Array.isArray(ids) || ids.length === 0) throw new ReverseError('CRITERIA_REQUIRED', 'a Finding must name at least one Goal criterion in attrs.criteriaIds')
+    for (const id of ids) {
+      if (typeof id !== 'string' || !known.has(id)) throw new ReverseError('CRITERIA_UNKNOWN', `Finding criterion ${String(id)} is not part of the Goal`)
+    }
+  }
+
+  private factTransition(node: ReverseNode, existing: ReverseNode | undefined): void {
+    if (existing === undefined) {
+      if (node.status !== 'proposed' && node.status !== 'queued') throw new ReverseError('EVIDENCE_REQUIRED', 'a new Fact starts as proposed/queued; attach evidence to observe it')
+      return
+    }
+    if (node.status === existing.status) return
+    if (node.status === 'observed') throw new ReverseError('USE_EVIDENCE', 'Fact observed status is written by the evidence action')
+    if (node.status !== 'superseded' && node.status !== 'cancelled') throw new ReverseError('INVALID_TRANSITION', `Fact cannot move from ${existing.status} to ${node.status}`)
+  }
+
+  private hypothesisTransition(node: ReverseNode, existing: ReverseNode | undefined): void {
+    if (existing === undefined) {
+      if (node.status !== 'proposed' && node.status !== 'queued') throw new ReverseError('INVALID_TRANSITION', 'a new Hypothesis starts as proposed/queued')
+      return
+    }
+    if (node.status === existing.status) return
+    if (node.status === 'running') {
+      if (existing.status !== 'proposed' && existing.status !== 'queued') throw new ReverseError('INVALID_TRANSITION', `Hypothesis cannot move from ${existing.status} to running`)
+      return
+    }
+    if (node.status === 'supported' || node.status === 'refuted' || node.status === 'inconclusive') {
+      if (existing.status !== 'running') throw new ReverseError('INVALID_TRANSITION', `Hypothesis outcome requires running status, not ${existing.status}`)
+      if (node.evidenceIds.length === 0) throw new ReverseError('EVIDENCE_REQUIRED', 'a Hypothesis outcome requires evidence attached to that Hypothesis')
+      return
+    }
+    if (node.status === 'exhausted' || node.status === 'cancelled') {
+      if (existing.status === 'supported' || existing.status === 'refuted' || existing.status === 'inconclusive') throw new ReverseError('INVALID_TRANSITION', `a concluded Hypothesis cannot become ${node.status}`)
+      return
+    }
+    throw new ReverseError('INVALID_TRANSITION', `Hypothesis cannot move from ${existing.status} to ${node.status}`)
+  }
+
+  private experimentTransition(node: ReverseNode, existing: ReverseNode | undefined): void {
+    if (existing === undefined) {
+      if (node.status !== 'proposed' && node.status !== 'queued') throw new ReverseError('INVALID_TRANSITION', 'a new Experiment starts as proposed/queued')
+      return
+    }
+    if (node.status === existing.status) return
+    if (node.status === 'running') {
+      if (existing.status !== 'proposed' && existing.status !== 'queued') throw new ReverseError('INVALID_TRANSITION', `Experiment cannot move from ${existing.status} to running`)
+      return
+    }
+    if (node.status === 'completed') {
+      if (existing.status !== 'running') throw new ReverseError('INVALID_TRANSITION', `Experiment completion requires running status, not ${existing.status}`)
+      if (node.evidenceIds.length === 0) throw new ReverseError('EVIDENCE_REQUIRED', 'a completed Experiment requires evidence attached to that Experiment')
+      const outcome = node.attrs.outcome
+      if (outcome !== 'supported' && outcome !== 'refuted' && outcome !== 'inconclusive') {
+        throw new ReverseError('OUTCOME_REQUIRED', 'a completed Experiment needs attrs.outcome=supported|refuted|inconclusive')
+      }
+      return
+    }
+    if (node.status === 'failed' || node.status === 'cancelled') {
+      if (existing.status !== 'running' && existing.status !== 'proposed' && existing.status !== 'queued') throw new ReverseError('INVALID_TRANSITION', `Experiment cannot move from ${existing.status} to ${node.status}`)
+      if (node.status === 'failed' && node.evidenceIds.length === 0) throw new ReverseError('EVIDENCE_REQUIRED', 'a failed Experiment requires its failure output as evidence')
+      return
+    }
+    throw new ReverseError('INVALID_TRANSITION', `Experiment cannot move from ${existing.status} to ${node.status}`)
   }
 
   async record(token: string, actor: string, input: ReverseRecordInput): Promise<ReverseState> {
     return this.withLock(async () => {
       const claim = this.activeClaim(token, actor)
+      this.assertCellOpen(claim.cell)
       const cell = claim.cell
       if (input.node === undefined && input.edge === undefined) throw new ReverseError('INVALID_INPUT', 'record needs a node or edge')
       if (input.node !== undefined) {
         const source = input.node
+        if (source.kind === 'Cell') throw new ReverseError('CELL_MUTATION', 'use the cell action to open, close or merge Cells')
         const key = source.key ?? source.id ?? source.label ?? ''
         const id = source.id ?? (source.kind === 'Function'
           ? functionId(cell, String(source.attrs?.address ?? ''))
           : source.kind === 'Finding' ? findingId(cell, key)
-            : source.kind === 'Cell' ? cellId(key)
-              : `${source.kind.toLowerCase()}:${cell}:${shortHash(key)}`)
+            : `${source.kind.toLowerCase()}:${cell}:${shortHash(key)}`)
         const existing = this.stateValue.nodes[id]
         if (existing !== undefined && existing.kind !== source.kind) throw new ReverseError('NODE_KIND_MISMATCH', `node ${id} is already ${existing.kind}`)
         if (typeof source.attrs?.path === 'string') assertPathScope(this.stateValue.scope, source.attrs.path)
         if (source.attrs?.cell !== undefined) assertSameCell(cell, String(source.attrs.cell))
         if (existing !== undefined && existing.attrs.cell !== undefined) assertSameCell(cell, String(existing.attrs.cell))
         const status = (source.status ?? existing?.status ?? 'proposed') as ReverseNodeStatus
+        if (source.kind === 'Finding' && existing !== undefined) {
+          if (source.attrs?.producedBy !== undefined && source.attrs.producedBy !== existing.attrs.producedBy) {
+            throw new ReverseError('IDENTITY_IMMUTABLE', 'a Finding producer cannot be rewritten')
+          }
+          if (source.attrs?.criteriaIds !== undefined && !sameStringArray(source.attrs.criteriaIds, existing.attrs.criteriaIds)
+            && (existing.evidenceIds.length > 0 || (existing.status !== 'proposed' && existing.status !== 'queued'))) {
+            throw new ReverseError('CRITERIA_IMMUTABLE', 'Finding criteria cannot change after evidence or observation')
+          }
+          const frozen = existing.evidenceIds.length > 0 || (existing.status !== 'proposed' && existing.status !== 'queued')
+          if (frozen && ((source.attrs?.submission !== undefined && source.attrs.submission !== existing.attrs.submission)
+            || (source.attrs?.flag !== undefined && source.attrs.flag !== existing.attrs.flag))) {
+            throw new ReverseError('SUBMISSION_IMMUTABLE', 'a Finding submission cannot change after evidence or observation')
+          }
+        }
         const attrs: Record<string, unknown> = { ...(existing?.attrs ?? {}), ...(source.attrs ?? {}), cell }
+        if (source.attrs?.route !== undefined) {
+          let cellNode: ReverseNode | undefined
+          try { cellNode = this.stateValue.nodes[cellId(cell)] } catch { cellNode = undefined }
+          if (cellNode?.attrs.route !== undefined) throw new ReverseError('ROUTE_OVERRIDE', 'nodes in a route Cell inherit its contract and cannot override the route')
+          const explicit = normalizeRouteContract(source.attrs.route)
+          this.assertRouteContractCompatible(explicit)
+          attrs.route = explicit
+        }
+        if (source.evidenceIds !== undefined && source.evidenceIds.length > 0) throw new ReverseError('USE_EVIDENCE', 'evidenceIds are written only by the evidence action')
         if (source.kind === 'Finding' && existing === undefined) attrs.producedBy = actor
-        const node: ReverseNode = {
+        if (source.kind === 'Finding' && existing !== undefined) attrs.producedBy = existing.attrs.producedBy
+        const provisional: ReverseNode = {
           id, kind: source.kind, key: source.key ?? existing?.key ?? id,
           label: source.label ?? existing?.label ?? source.key ?? id, status, attrs,
-          evidenceIds: source.evidenceIds ?? existing?.evidenceIds ?? [], revision: (existing?.revision ?? 0) + 1,
+          evidenceIds: existing?.evidenceIds ?? [], revision: (existing?.revision ?? 0) + 1,
+        }
+        const route = routeForNode(provisional, this.stateValue)
+        if (existing !== undefined && typeof existing.attrs.routeId === 'string' && existing.attrs.routeId !== route.id) {
+          throw new ReverseError('ROUTE_CHANGED', `node ${id} cannot move from route ${existing.attrs.routeId} to ${route.id}`)
+        }
+        if (!route.id.startsWith('legacy:')) attrs.route = route
+        attrs.routeId = route.id
+        const node: ReverseNode = { ...provisional, attrs }
+        if (source.kind === 'Finding' && status === 'verified' && (claim.actionType !== 'verify' || claim.targetId !== id)) {
+          throw new ReverseError('VERIFY_CLAIM_REQUIRED', 'recording verified requires the active verify action for that Finding')
         }
         if (source.kind === 'Finding') this.findingTransition(node, existing, actor)
-        await this.appendUnlocked('node', { node }, actor, cell)
+        if (source.kind === 'Fact') this.factTransition(node, existing)
+        if (source.kind === 'Hypothesis') this.hypothesisTransition(node, existing)
+        if (source.kind === 'Experiment') this.experimentTransition(node, existing)
+        await this.appendUnlocked('node', { node, routeId: route.id }, actor, cell)
       }
       if (input.edge !== undefined) {
         const edge = input.edge
         if (this.stateValue.nodes[edge.from] === undefined || this.stateValue.nodes[edge.to] === undefined) {
           throw new ReverseError('EDGE_ENDPOINT_MISSING', 'both edge endpoints must already exist')
         }
+        assertSameCell(cell, String(this.stateValue.nodes[edge.from]!.attrs.cell ?? 'root'))
+        assertSameCell(cell, String(this.stateValue.nodes[edge.to]!.attrs.cell ?? 'root'))
+        if (edge.evidenceIds !== undefined && edge.evidenceIds.length > 0) throw new ReverseError('USE_EVIDENCE', 'edge evidenceIds are written only by the evidence action')
+        const existingEdge = this.stateValue.edges[edge.id ?? `edge:${shortHash(`${edge.from}|${edge.kind}|${edge.to}`)}`]
+        if (existingEdge !== undefined && (existingEdge.from !== edge.from || existingEdge.to !== edge.to || existingEdge.kind !== edge.kind)) {
+          throw new ReverseError('EDGE_IMMUTABLE', 'an existing edge id cannot change its endpoints or kind')
+        }
         const record: ReverseEdge = {
           id: edge.id ?? `edge:${shortHash(`${edge.from}|${edge.kind}|${edge.to}`)}`,
-          from: edge.from, to: edge.to, kind: edge.kind, confidence: edge.confidence ?? 0.5, evidenceIds: edge.evidenceIds ?? [],
+          from: edge.from, to: edge.to, kind: edge.kind, confidence: edge.confidence ?? existingEdge?.confidence ?? 0.5, evidenceIds: existingEdge?.evidenceIds ?? [],
         }
         await this.appendUnlocked('edge', { edge: record }, actor, cell)
       }
@@ -515,15 +832,29 @@ export class ReverseStore {
   async evidence(token: string, actor: string, input: ReverseEvidenceInput): Promise<ReverseEvidence> {
     return this.withLock(async () => {
       const claim = this.activeClaim(token, actor)
-      const finding = this.stateValue.nodes[input.findingId]
-      if (finding === undefined || finding.kind !== 'Finding') throw new ReverseError('FINDING_NOT_FOUND', 'evidence must reference an existing Finding')
-      assertSameCell(claim.cell, String(finding.attrs.cell ?? 'root'))
+      this.assertCellOpen(claim.cell)
+      const node = this.stateValue.nodes[input.targetId]
+      const edge = this.stateValue.edges[input.targetId]
+      if (node === undefined && edge === undefined) throw new ReverseError('TARGET_NOT_FOUND', 'evidence must reference an existing node or edge')
+      if (node !== undefined) assertSameCell(claim.cell, String(node.attrs.cell ?? 'root'))
+      if (node?.kind === 'Finding' && String(node.attrs.producedBy ?? '') !== actor
+        && (claim.actionType !== 'verify' || claim.targetId !== node.id)) {
+        throw new ReverseError('VERIFY_CLAIM_REQUIRED', 'independent Finding evidence requires the active verify action for that Finding')
+      }
+      if (edge !== undefined) {
+        const from = this.stateValue.nodes[edge.from]
+        const to = this.stateValue.nodes[edge.to]
+        assertSameCell(claim.cell, String(from?.attrs.cell ?? 'root'))
+        assertSameCell(claim.cell, String(to?.attrs.cell ?? 'root'))
+      }
       if (!input.tool.trim() || !input.command.trim() || !input.inputHash.trim()) throw new ReverseError('INVALID_INPUT', 'evidence needs tool, command and inputHash')
       if (input.content === undefined && !input.outputHash?.trim()) throw new ReverseError('INVALID_INPUT', 'evidence needs outputHash or content')
       if (input.artifactPath !== undefined) assertPathScope(this.stateValue.scope, input.artifactPath)
       const content = input.content
       if (content !== undefined && Buffer.byteLength(content, 'utf8') > 4 * 1024 * 1024) throw new ReverseError('EVIDENCE_TOO_LARGE', 'inline evidence content is capped at 4 MiB')
-      const id = `evidence:${shortHash(JSON.stringify([input.findingId, actor, input.tool, input.command, input.inputHash, input.outputHash, content]))}`
+      const id = `evidence:${shortHash(JSON.stringify([input.targetId, actor, input.tool, input.command, input.inputHash, input.outputHash, content]))}`
+      const duplicate = this.stateValue.evidence[id]
+      if (duplicate !== undefined) return duplicate
       let contentPath: string | undefined
       if (content !== undefined) {
         const filename = `${safeSegment(id)}.txt`
@@ -532,43 +863,76 @@ export class ReverseStore {
         })
         contentPath = `evidence/${filename}`
       }
-      const producer = String(finding.attrs.producedBy ?? '')
+      const targetKind = node?.kind ?? 'Edge'
+      const producer = node?.kind === 'Finding' ? String(node.attrs.producedBy ?? '') : ''
+      // Attribute evidence to the target's route, not the claim that happened to
+      // carry it; a root planning claim may legitimately create several routes.
+      const routeId = node === undefined ? claim.routeId : routeForNode(node, this.stateValue).id
       const item: ReverseEvidence = {
-        id, findingId: input.findingId, tool: input.tool, command: input.command, toolVersion: input.toolVersion ?? '',
+        id, targetId: input.targetId, targetKind, ...(targetKind === 'Finding' ? { findingId: input.targetId } : {}),
+        ...(routeId === undefined ? {} : { routeId }), tool: input.tool, command: input.command, toolVersion: input.toolVersion ?? '',
         inputHash: input.inputHash, outputHash: content === undefined ? input.outputHash! : `sha256:${sha256Hex(content)}`,
         ...(input.offset === undefined ? {} : { offset: input.offset }),
         ...(input.artifactPath === undefined ? {} : { artifactPath: resolve(input.artifactPath) }),
         ...(contentPath === undefined ? {} : { contentPath }),
         sizeBytes: content === undefined ? 0 : Buffer.byteLength(content, 'utf8'), reproduction: input.reproduction ?? [],
-        producer: actor, ...(producer !== actor ? { verifier: actor } : {}), createdAt: new Date().toISOString(),
+        producer: actor, ...(targetKind === 'Finding' && producer !== actor ? { verifier: actor } : {}), createdAt: new Date().toISOString(),
       }
-      await this.appendUnlocked('evidence', { evidence: item }, actor, claim.cell)
+      await this.appendUnlocked('evidence', { evidence: item, routeId }, actor, claim.cell)
       return item
     })
   }
 
-  async cell(operation: 'open' | 'close' | 'merge', cell: string, actor: string, targetCell?: string, brief?: string): Promise<ReverseState> {
+  async cell(operation: 'open' | 'close' | 'merge', cell: string, actor: string, targetCell?: string, brief?: string, routeInput?: unknown): Promise<ReverseState> {
     return this.withLock(async () => {
       const member = this.stateValue.members[actor]
       if (member?.plane === 'cell') assertSameCell(member.cell, cell)
       const id = cellId(cell)
       const existing = this.stateValue.nodes[id]
+      if (operation === 'open') {
+        this.assertNewWork('open a Cell')
+      }
+      const route = operation === 'open' ? normalizeRouteContract(routeInput) : undefined
+      if (operation === 'open') {
+        this.assertRouteContractCompatible(route!)
+        if (existing?.status === 'open') throw new ReverseError('CELL_EXISTS', `cell ${cell} is already open`)
+        const activeRouteCells = Object.values(this.stateValue.nodes).filter(node => node.kind === 'Cell' && node.status === 'open' && node.key !== 'root').length
+        if (activeRouteCells >= 3) throw new ReverseError('CELL_LIMIT', 'at most three route Cells may be active in one run')
+        const duplicate = Object.values(this.stateValue.nodes).find(node => node.kind === 'Cell' && node.status === 'open' && node.id !== id && node.attrs.routeId === route?.id)
+        if (duplicate !== undefined) throw new ReverseError('ROUTE_DUPLICATE', `route ${route?.id} is already active in ${duplicate.key}`)
+      }
       if (operation === 'close') {
         const active = Object.values(this.stateValue.claims).some(claim => claim.cell === cell && claim.status === 'active' && claim.expiresAt > Date.now())
         if (active) throw new ReverseError('CELL_BUSY', 'close requires all active claims to be released or expired')
       }
       if (operation === 'merge') {
+        this.assertNewWork('merge a Cell')
+        const active = Object.values(this.stateValue.claims).some(claim => claim.cell === cell && claim.status === 'active' && claim.expiresAt > Date.now())
+        if (active) throw new ReverseError('CELL_BUSY', 'merge requires all active claims in the source Cell to be released or expired')
         if (targetCell === undefined || this.stateValue.nodes[cellId(targetCell)]?.status !== 'open') throw new ReverseError('CELL_NOT_OPEN', 'merge needs an open targetCell')
         await this.appendUnlocked('merge', { from: cell, to: targetCell }, actor, cell)
       }
       const node: ReverseNode = {
         id, kind: 'Cell', key: cell, label: cell,
         status: operation === 'open' ? 'open' : operation === 'merge' ? 'merged' : 'closed',
-        attrs: { ...(existing?.attrs ?? {}), cell, ...(operation === 'merge' ? { mergedInto: targetCell } : {}) },
+        attrs: { ...(existing?.attrs ?? {}), cell, ...(route === undefined ? {} : { route, routeId: route.id }), ...(operation === 'merge' ? { mergedInto: targetCell } : {}) },
         evidenceIds: existing?.evidenceIds ?? [], revision: (existing?.revision ?? 0) + 1,
       }
       await this.appendUnlocked('node', { node }, actor, cell)
-      const markdown = brief ?? [`# Cell ${cell}`, '', `Goal: ${this.stateValue.goal?.text ?? ''}`, `Status: ${node.status}`, ''].join('\n')
+      const markdown = brief ?? [
+        `# Cell ${cell}`, '', `Goal: ${this.stateValue.goal?.text ?? ''}`, `Status: ${node.status}`,
+        ...(route === undefined ? [] : [
+          `Route: ${route.id}`,
+          `Surface: ${route.surface}`,
+          `Method: ${route.method}`,
+          `Tool family: ${route.toolFamily}`,
+          `Expected artifact: ${route.expectedArtifact}`,
+          `Stop when: ${route.stopWhen}`,
+          `Timebox seconds: ${route.timeboxSeconds}`,
+          `Max attempts: ${route.maxAttempts}`,
+        ]),
+        '',
+      ].join('\n')
       await writeFile(join(this.root, 'briefs', `${safeSegment(cell)}.md`), markdown, 'utf8')
       return this.stateValue
     })
@@ -578,13 +942,15 @@ export class ReverseStore {
     return this.withLock(async () => {
       assertResourceScope(this.stateValue.scope, resource)
       const cell = this.cellFor(actor)
+      if (operation !== 'release') this.assertCellOpen(cell)
       const now = Date.now()
       const existing = this.stateValue.leases[resource]
       if (operation === 'acquire') {
+        this.assertNewWork('acquire a lease')
         if (existing?.status === 'active' && existing.expiresAt > now) throw new ReverseError('LEASE_BUSY', `held by ${existing.actor} until ${new Date(existing.expiresAt).toISOString()}`)
         const fencing = (existing?.fencing ?? 0) + 1
         const lease: ReverseLease = {
-          resource, actor, cell, fencing, expiresAt: now + this.ttl(ttlSeconds), createdAt: now, status: 'active',
+          resource, actor, cell, fencing, expiresAt: Math.min(now + this.ttl(ttlSeconds), this.runDeadlineAt() ?? Number.POSITIVE_INFINITY), createdAt: now, status: 'active',
           token: `lease:${resource}:${fencing}:${actor}`,
         }
         await this.appendUnlocked('lease', { lease, operation }, actor, cell)
@@ -592,8 +958,9 @@ export class ReverseStore {
       }
       if (existing === undefined || existing.token !== token || existing.actor !== actor) throw new ReverseError('LEASE_NOT_HELD', 'resource lease token does not match this actor')
       if (existing.status !== 'active' || existing.expiresAt <= now) throw new ReverseError('LEASE_EXPIRED', 'resource lease expired')
+      if (operation === 'renew') this.assertNewWork('renew a lease')
       const lease: ReverseLease = operation === 'renew'
-        ? { ...existing, expiresAt: now + this.ttl(ttlSeconds) }
+        ? { ...existing, expiresAt: Math.min(now + this.ttl(ttlSeconds), this.runDeadlineAt() ?? Number.POSITIVE_INFINITY) }
         : { ...existing, status: 'released' }
       await this.appendUnlocked('lease', { lease, operation }, actor, cell)
       return lease
@@ -603,27 +970,52 @@ export class ReverseStore {
   async finish(operation: 'propose' | 'settle', actor: string, findingIds: readonly string[] = [], note = ''): Promise<ReverseFinish> {
     return this.withLock(async () => {
       if (operation === 'propose') {
+        if (this.stateValue.stop !== undefined) throw new ReverseError('RUN_STOPPED', 'a stopped run cannot propose finish')
         if (findingIds.length === 0) throw new ReverseError('INVALID_INPUT', 'finish needs at least one finding id')
         for (const id of findingIds) {
           const node = this.stateValue.nodes[id]
           if (node === undefined || node.kind !== 'Finding') throw new ReverseError('FINDING_NOT_FOUND', `no finding ${id}`)
           if (node.status !== 'verified') throw new ReverseError('FINDING_NOT_READY', `finding ${id} is ${node.status}, not verified`)
         }
+        const missing = missingRequiredCriteria(this.stateValue, findingIds)
+        if (missing.length > 0) throw new ReverseError('ACCEPTANCE_INCOMPLETE', `verified Findings do not cover required criteria: ${missing.join(', ')}`)
+        validateJeopardySubmission(this.stateValue, findingIds)
         const finish: ReverseFinish = { status: 'proposed', findingIds, note, proposedSeq: this.stateValue.seq + 1, proposedBy: actor }
         await this.appendUnlocked('finish', { finish }, actor, this.cellFor(actor))
         return finish
       }
+      if (this.stateValue.stop !== undefined) throw new ReverseError('RUN_STOPPED', 'a stopped run cannot be settled')
       const current = this.stateValue.finish
       if (current === undefined || current.status !== 'proposed') throw new ReverseError('FINISH_NOT_PROPOSED', `finish is ${current?.status ?? 'absent'}`)
       if (this.stateValue.lastFactSeq > current.proposedSeq) throw new ReverseError('FINISH_INVALIDATED', 'later facts invalidated finish; propose again')
+      const missing = missingRequiredCriteria(this.stateValue, current.findingIds)
+      if (missing.length > 0) throw new ReverseError('ACCEPTANCE_INCOMPLETE', `verified Findings no longer cover required criteria: ${missing.join(', ')}`)
+      validateJeopardySubmission(this.stateValue, current.findingIds)
       const activeClaims = Object.values(this.stateValue.claims)
         .filter(claim => claim.status === 'active' && claim.expiresAt > Date.now())
       if (activeClaims.length > 0) {
         throw new ReverseError('CLAIMS_ACTIVE', `settle needs active claims released or expired: ${activeClaims.map(claim => claim.actionId).join(', ')}`)
       }
+      const activeLeases = Object.values(this.stateValue.leases)
+        .filter(lease => lease.status === 'active' && lease.expiresAt > Date.now())
+      if (activeLeases.length > 0) {
+        throw new ReverseError('LEASES_ACTIVE', `settle needs active leases released or expired: ${activeLeases.map(lease => lease.resource).join(', ')}`)
+      }
       const finish: ReverseFinish = { ...current, status: 'settled', settledSeq: this.stateValue.seq + 1 }
       await this.appendUnlocked('finish', { finish }, actor)
       return finish
+    })
+  }
+
+  async stop(reason: ReverseStopReason, actor: string, note = ''): Promise<ReverseStop> {
+    return this.withLock(async () => {
+      if (this.stateValue.stop !== undefined) throw new ReverseError('ALREADY_STOPPED', 'the run is already stopped')
+      if (this.stateValue.finish?.status === 'settled') throw new ReverseError('RUN_SETTLED', 'a settled run cannot be stopped')
+      const stop: ReverseStop = {
+        status: 'stopped', reason, note, stoppedSeq: this.stateValue.seq + 1, stoppedBy: actor, stoppedAt: new Date().toISOString(),
+      }
+      await this.appendUnlocked('stop', { stop }, actor)
+      return stop
     })
   }
 
@@ -645,6 +1037,8 @@ export class ReverseStore {
     return this.withLock(async () => {
       const claim = Object.values(this.stateValue.claims).find(item => item.token === token)
       if (claim === undefined || claim.actor !== actor) throw new ReverseError('CLAIM_NOT_HELD', 'only the latest claim holder can complete handoff')
+      if (claim.status !== 'active') throw new ReverseError('CLAIM_NOT_HELD', 'a released claim cannot complete handoff')
+      if (claim.expiresAt <= Date.now()) throw new ReverseError('CLAIM_EXPIRED', 'an expired claim cannot complete handoff; reacquire it first')
       const requested = Object.values(this.stateValue.handoffs).find(item => item.actionId === claim.actionId && item.actor === actor && item.status === 'requested')
       if (requested === undefined) throw new ReverseError('HANDOFF_NOT_REQUESTED', 'completeHandoff needs a pending request')
       const handoff: ReverseHandoff = {
@@ -661,19 +1055,29 @@ export class ReverseStore {
     watchdog: ReverseWatchdog
     requests: ReverseHandoff[]
     claims: Array<{ actionId: string; actor: string; cell: string; ageSeconds: number; expiresAt: string }>
+    stalled: boolean
+    secondsSinceProgress: number
+    deadlineExceeded: boolean
+    budgetExhausted: boolean
   }> {
     return this.withLock(async () => {
       const now = Date.now()
       const previous = this.stateValue.watchdog
-      const noProgress = this.stateValue.lastFactSeq === previous.lastProgressSeq
+      const noProgress = this.stateValue.progress.lastSeq === previous.lastProgressSeq
+      const progressAt = Date.parse(this.stateValue.progress.lastAt)
+      const startedAt = Date.parse(this.eventsValue[0]?.time ?? '')
+      const reference = Number.isFinite(progressAt) ? progressAt : Number.isFinite(startedAt) ? startedAt : now
+      const secondsSinceProgress = Math.max(0, Math.floor((now - reference) / 1000))
+      const stalledByTime = noProgress && now - reference >= PROGRESS_STALL_AFTER_MS
       let rotations = noProgress ? previous.rotationsWithoutProgress + 1 : 0
       let attempts = noProgress ? previous.recoveryAttempts : 0
       const requests: ReverseHandoff[] = []
       const activeClaims = Object.values(this.stateValue.claims)
         .filter(claim => claim.status === 'active' && claim.expiresAt > now)
       const staleClaims = activeClaims.filter(claim => now - claim.createdAt >= CLAIM_HANDOFF_AFTER_MS)
-      if ((rotations >= 3 || staleClaims.length > 0) && attempts < 2) {
-        const targets = rotations >= 3 ? activeClaims : staleClaims
+      const stalled = rotations >= 3 || stalledByTime
+      if ((stalled || staleClaims.length > 0) && attempts < 2) {
+        const targets = stalled ? activeClaims : staleClaims
         for (const claim of targets) {
           if (claim.status !== 'active') continue
           const pending = Object.values(this.stateValue.handoffs).some(item => item.actionId === claim.actionId && item.status === 'requested')
@@ -681,18 +1085,16 @@ export class ReverseStore {
           const handoff: ReverseHandoff = {
             id: `handoff:${shortHash(`${claim.actionId}:${claim.fencing}:${this.stateValue.seq + 1}`)}`,
             actionId: claim.actionId, actor: claim.actor, cell: claim.cell, status: 'requested',
-            note: 'watchdog: three rotations without graph progress; steer or hand off', factsWritten: [], leases: [], nextStep: '', safeToStop: false, requestedAt: new Date().toISOString(),
+            note: 'watchdog: no substantive progress; steer, reroute or hand off', factsWritten: [], leases: [], nextStep: '', safeToStop: false, requestedAt: new Date().toISOString(),
           }
           await this.appendUnlocked('handoff', { handoff }, actor, claim.cell)
           requests.push(handoff)
         }
-        if (requests.length > 0) {
-          attempts += 1
-          rotations = 0
-        }
+        attempts += 1
+        rotations = 0
       }
       const watchdog: ReverseWatchdog = {
-        lastProgressSeq: this.stateValue.lastFactSeq, rotationsWithoutProgress: rotations,
+        lastProgressSeq: this.stateValue.progress.lastSeq, rotationsWithoutProgress: rotations,
         recoveryAttempts: attempts, needsHuman: noProgress && attempts >= 2,
       }
       await this.appendUnlocked('watchdog', { watchdog, requestIds: requests.map(item => item.id) }, actor)
@@ -702,6 +1104,10 @@ export class ReverseStore {
           actionId: claim.actionId, actor: claim.actor, cell: claim.cell,
           ageSeconds: Math.floor((now - claim.createdAt) / 1000), expiresAt: new Date(claim.expiresAt).toISOString(),
         })),
+        stalled,
+        secondsSinceProgress,
+        deadlineExceeded: this.runDeadlineAt() !== undefined && now >= this.runDeadlineAt()!,
+        budgetExhausted: this.stateValue.budget?.maxActions !== undefined && this.actionsUsed() >= this.stateValue.budget.maxActions,
       }
     })
   }
@@ -710,27 +1116,128 @@ export class ReverseStore {
     await this.append('denied', { action, code, message }, actor, this.cellFor(actor))
   }
 
+  /** Route elapsed time and switches from the event log, including expired claims. */
+  private routeAccounting(now: number): { elapsed: Map<string, number>, switches: number } {
+    const elapsed = new Map<string, number>()
+    const current = new Map<string, ReverseClaim>()
+    let replay = emptyReverseState(this.runId)
+    let switches = 0
+    let previousRoute: string | undefined
+    const add = (claim: ReverseClaim, until: number): void => {
+      if (claim.routeId === undefined) return
+      const duration = Math.max(0, until - claim.createdAt)
+      elapsed.set(claim.routeId, (elapsed.get(claim.routeId) ?? 0) + duration)
+    }
+    for (const event of this.eventsValue) {
+      const payloadClaim = event.payload.claim as { actionId?: unknown } | undefined
+      const actionId = typeof payloadClaim?.actionId === 'string' ? payloadClaim.actionId : undefined
+      const eventTime = Date.parse(event.time)
+      const before = actionId === undefined ? undefined : current.get(actionId)
+      if (actionId !== undefined && before !== undefined && Number.isFinite(eventTime)) {
+        if (event.kind === 'release' && before.status === 'active') add(before, Math.min(eventTime, before.expiresAt))
+        if (event.kind === 'claim' && event.payload.operation === 'acquire' && before.status === 'active' && before.expiresAt <= eventTime) add(before, before.expiresAt)
+      }
+      replay = foldReverseEvent(replay, event)
+      if (actionId === undefined) continue
+      const after = replay.claims[actionId]
+      if (after === undefined) continue
+      current.set(actionId, after)
+      if (event.kind === 'claim' && event.payload.operation === 'acquire' && after.routeId !== undefined) {
+        if (previousRoute !== undefined && previousRoute !== after.routeId) switches += 1
+        previousRoute = after.routeId
+      }
+    }
+    for (const claim of current.values()) {
+      if (claim.status === 'active') add(claim, Math.min(now, claim.expiresAt))
+    }
+    return { elapsed, switches }
+  }
+
   reportData(): ReverseReport {
     const state = this.stateValue
     const nodes = Object.values(state.nodes)
     const pendingHandoffs = Object.values(state.handoffs).filter(item => item.status === 'requested')
     const openQuestions = nodes.filter(node => node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled')
+    const hypotheses = nodes.filter(node => node.kind === 'Hypothesis')
+    const experiments = nodes.filter(node => node.kind === 'Experiment')
+    const unobservedFacts = nodes.filter(node => node.kind === 'Fact' && node.status !== 'observed' && node.status !== 'superseded' && node.status !== 'cancelled')
+    const acceptance = acceptanceCoverage(state)
+    const contracts = new Map<string, ReverseRouteContract>()
+    for (const node of nodes) {
+      const route = routeForNode(node, state)
+      contracts.set(route.id, route)
+    }
+    const now = Date.now()
+    const accounting = this.routeAccounting(now)
+    const routeStats: ReverseRouteReport[] = Object.entries(state.routes).map(([routeId, stat]) => ({
+      routeId,
+      ...(contracts.has(routeId) ? { route: contracts.get(routeId) } : {}),
+      stat: { ...stat, elapsedMs: accounting.elapsed.get(routeId) ?? 0 },
+    }))
+    const startedAt = Date.parse(this.eventsValue[0]?.time ?? '')
+    const elapsedSeconds = Number.isFinite(startedAt) ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0
+    const hours = elapsedSeconds > 0 ? elapsedSeconds / 3600 : 0
+    const acquires = this.eventsValue.filter(event => event.kind === 'claim' && event.payload.operation === 'acquire')
+    const uniqueActions = new Set(acquires.map(event => String((event.payload.claim as { actionId?: unknown } | undefined)?.actionId ?? '')))
+    let replay = emptyReverseState(this.runId)
+    let factEvents = 0
+    let progressEvents = 0
+    for (const event of this.eventsValue) {
+      if (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence') factEvents += 1
+      if (advanceProgress(replay, event).lastSeq === event.seq) progressEvents += 1
+      replay = foldReverseEvent(replay, event)
+    }
+    const metrics: ReverseMetrics = {
+      elapsedSeconds,
+      independentHypothesesPerHour: hours === 0 ? 0 : new Set(hypotheses.map(node => node.key)).size / hours,
+      evidencePerHour: hours === 0 ? 0 : Object.keys(state.evidence).length / hours,
+      routeSwitches: accounting.switches,
+      repeatedActionRate: acquires.length === 0 ? 0 : (acquires.length - uniqueActions.size) / acquires.length,
+      nonProgressFactRate: factEvents === 0 ? 0 : Math.max(0, factEvents - progressEvents) / factEvents,
+      evidenceBearingExperiments: experiments.filter(node => node.evidenceIds.length > 0).length,
+      verifiedFindings: nodes.filter(node => node.kind === 'Finding' && node.status === 'verified').length,
+    }
+    const deadline = this.runDeadlineAt()
+    const actionsUsed = this.actionsUsed()
+    const budgetUse: ReverseBudgetUse = {
+      actionsUsed,
+      ...(state.budget?.maxActions === undefined ? {} : { actionsRemaining: Math.max(0, state.budget.maxActions - actionsUsed) }),
+      agents: Object.values(state.members).filter(member => member.plane !== 'steward').length,
+      ...(state.budget?.deadline === undefined ? {} : { deadline: state.budget.deadline }),
+      deadlineExceeded: deadline !== undefined && now >= deadline,
+      diversityReserve: state.budget?.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE,
+    }
     const residualRisk: string[] = []
     if (nodes.filter(node => node.kind === 'Finding' && node.status === 'verified').length === 0) residualRisk.push('no independently verified findings')
+    const missing = acceptance.filter(item => item.criterion.required && !item.covered).map(item => item.criterion.id)
+    if (missing.length > 0) residualRisk.push(`required criteria not covered: ${missing.join(', ')}`)
+    if (unobservedFacts.length > 0) residualRisk.push(`${unobservedFacts.length} Fact node(s) have no evidence`)
     if (pendingHandoffs.length > 0) residualRisk.push(`${pendingHandoffs.length} pending handoff(s)`)
     if (openQuestions.length > 0) residualRisk.push(`${openQuestions.length} open question(s)`)
     const activeClaims = Object.values(state.claims).filter(claim => claim.status === 'active' && claim.expiresAt > Date.now())
     if (activeClaims.length > 0) residualRisk.push(`${activeClaims.length} active claim(s)`)
+    const activeLeases = Object.values(state.leases).filter(lease => lease.status === 'active' && lease.expiresAt > Date.now())
+    if (activeLeases.length > 0) residualRisk.push(`${activeLeases.length} active lease(s)`)
     if (state.watchdog.needsHuman) residualRisk.push('watchdog exhausted two recovery attempts')
+    if (budgetUse.deadlineExceeded) residualRisk.push('run deadline exceeded')
+    if (state.budget?.maxActions !== undefined && actionsUsed >= state.budget.maxActions) residualRisk.push('action budget exhausted')
+    for (const item of routeStats) {
+      if (item.route !== undefined && item.route.maxAttempts > 0 && item.stat.attempts >= item.route.maxAttempts) residualRisk.push(`route ${item.routeId} exhausted its attempt budget`)
+    }
     return {
-      runId: this.runId, goal: state.goal, status: state.finish?.status ?? 'open',
+      runId: this.runId, goal: state.goal, status: state.stop?.status ?? state.finish?.status ?? 'open',
       cells: nodes.filter(node => node.kind === 'Cell'),
       findings: nodes.filter(node => node.kind === 'Finding' && node.status === 'verified'),
       deadEnds: nodes.filter(node => node.kind === 'DeadEnd'), openQuestions,
-      evidence: Object.values(state.evidence), pendingHandoffs, watchdog: state.watchdog, residualRisk,
+      evidence: Object.values(state.evidence), hypotheses, experiments, unobservedFacts, acceptance, routeStats,
+      ...(state.budget === undefined ? {} : { budget: state.budget }), budgetUse, progress: state.progress,
+      ...(state.stop === undefined ? {} : { stop: state.stop }), metrics,
+      pendingHandoffs, watchdog: state.watchdog, residualRisk,
     }
   }
 
+  report(format: 'json'): ReverseReport
+  report(format?: 'markdown'): string
   report(format: 'markdown' | 'json' = 'markdown'): string | ReverseReport {
     const data = this.reportData()
     if (format === 'json') return data
@@ -739,8 +1246,15 @@ export class ReverseStore {
       `Acceptance: ${data.goal?.acceptance ?? ''}`, `Engagement: ${data.goal?.engagement ?? 'reverse'}`,
       ...(data.goal?.flagFormat === undefined ? [] : [`Flag format: ${data.goal.flagFormat}`]),
       `State: ${data.status}`, '', '## Cells', ...(data.cells.length === 0 ? ['- none'] : data.cells.map(node => `- ${node.id}: ${node.status}`)),
+      '', '## Acceptance coverage', ...(data.acceptance.length === 0 ? ['- none'] : data.acceptance.map(item => `- ${item.criterion.id}: ${item.covered ? 'covered' : 'missing'} (${item.criterion.text})`)),
       '', '## Verified findings', ...(data.findings.length === 0 ? ['- none'] : data.findings.map(node => `- ${node.id}: ${node.label}`)),
-      '', '## Evidence', ...(data.evidence.length === 0 ? ['- none'] : data.evidence.map(item => `- ${item.id} -> ${item.findingId}: ${item.outputHash} (${item.contentPath ?? 'external hash'})`)),
+      '', '## Hypotheses', ...(data.hypotheses.length === 0 ? ['- none'] : data.hypotheses.map(node => `- ${node.id}: ${node.status} ${node.label}`)),
+      '', '## Experiments', ...(data.experiments.length === 0 ? ['- none'] : data.experiments.map(node => `- ${node.id}: ${node.status} ${node.label}`)),
+      '', '## Evidence', ...(data.evidence.length === 0 ? ['- none'] : data.evidence.map(item => `- ${item.id} -> ${item.targetId}: ${item.outputHash} (${item.contentPath ?? 'external hash'})`)),
+      '', '## Routes', ...(data.routeStats.length === 0 ? ['- none'] : data.routeStats.map(item => `- ${item.routeId}: attempts=${item.stat.attempts} evidence=${item.stat.evidence} supported=${item.stat.supported} refuted=${item.stat.refuted} inconclusive=${item.stat.inconclusive} verified=${item.stat.successes} elapsedMs=${item.stat.elapsedMs}`)),
+      '', '## Budget', `- actions used: ${data.budgetUse.actionsUsed}`, ...(data.budgetUse.actionsRemaining === undefined ? [] : [`- actions remaining: ${data.budgetUse.actionsRemaining}`]), `- agents: ${data.budgetUse.agents}`, `- deadline exceeded: ${data.budgetUse.deadlineExceeded}`, `- diversity reserve: ${data.budgetUse.diversityReserve}`,
+      '', '## Metrics', `- elapsed seconds: ${data.metrics.elapsedSeconds}`, `- independent hypotheses/hour: ${data.metrics.independentHypothesesPerHour.toFixed(2)}`, `- evidence/hour: ${data.metrics.evidencePerHour.toFixed(2)}`, `- route switches: ${data.metrics.routeSwitches}`, `- repeated action rate: ${data.metrics.repeatedActionRate.toFixed(3)}`, `- non-progress fact rate: ${data.metrics.nonProgressFactRate.toFixed(3)}`, `- evidence-bearing experiments: ${data.metrics.evidenceBearingExperiments}`,
+      ...(data.stop === undefined ? [] : ['', '## Stop', `- reason: ${data.stop.reason}`, `- note: ${data.stop.note}`, `- stopped by: ${data.stop.stoppedBy}`]),
       '', '## Dead ends', ...(data.deadEnds.length === 0 ? ['- none'] : data.deadEnds.map(node => `- ${node.id}: ${node.label}`)),
       '', '## Open questions', ...(data.openQuestions.length === 0 ? ['- none'] : data.openQuestions.map(node => `- ${node.id}: ${node.label}`)),
       '', '## Residual risk', ...(data.residualRisk.length === 0 ? ['- none'] : data.residualRisk.map(item => `- ${item}`)), '',
@@ -764,3 +1278,14 @@ export function openReverseStore(runId: string, baseDir?: string): Promise<Rever
 }
 
 export function clearReverseStoreRegistry(): void { registry.clear() }
+
+/** Whether a persisted run exists, without creating directories or taking its lock. */
+export async function reverseRunExists(runId: string, baseDir?: string): Promise<boolean> {
+  try {
+    await access(join(baseDir ?? join(dshHome(), 'reverse'), safeSegment(runId), 'graph.jsonl'))
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}

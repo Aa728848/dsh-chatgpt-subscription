@@ -1,6 +1,8 @@
 /** Side-effect-free contracts for the reverse graph. @module */
 
-export const REVERSE_EVENT_VERSION = 1
+/** Events written by the expanded protocol; v1 remains readable for existing runs. */
+export const REVERSE_EVENT_VERSION = 2
+export const REVERSE_LEGACY_EVENT_VERSION = 1
 
 export type ReversePlane = 'steward' | 'cell' | 'worker' | 'subworker'
 
@@ -11,7 +13,8 @@ export type ReverseNodeKind =
 
 export type ReverseNodeStatus =
   | 'proposed' | 'queued' | 'claimed' | 'running' | 'observed' | 'reproduced' | 'verified'
-  | 'refuted' | 'exhausted' | 'superseded' | 'cancelled' | 'open' | 'closed' | 'merged'
+  | 'supported' | 'refuted' | 'inconclusive' | 'completed' | 'failed'
+  | 'exhausted' | 'superseded' | 'cancelled' | 'open' | 'closed' | 'merged'
 
 export interface ReverseNode {
   readonly id: string
@@ -42,6 +45,13 @@ export interface ReverseClaim {
   readonly createdAt: number
   readonly status: 'active' | 'released' | 'expired'
   readonly token: string
+  /** Route-level identity used for diversity, yield and timebox accounting. */
+  readonly routeId?: string
+  /** Frontier action kind and target; verification writes require actionType=verify. */
+  readonly actionType?: string
+  readonly targetId?: string
+  /** Hard upper bound for this attempt; renewals never extend past it. */
+  readonly deadlineAt?: number
 }
 
 export interface ReverseLease {
@@ -94,11 +104,35 @@ export interface ReverseFinish {
   readonly settledSeq?: number
 }
 
+/** Why a run stopped without satisfying every required acceptance criterion. */
+export type ReverseStopReason = 'deadline' | 'budget' | 'watchdog' | 'operator'
+
+/** A terminal stop that preserves partial evidence without pretending the Goal was accepted. */
+export interface ReverseStop {
+  readonly status: 'stopped'
+  readonly reason: ReverseStopReason
+  readonly note: string
+  readonly stoppedSeq: number
+  readonly stoppedBy: string
+  readonly stoppedAt: string
+}
+
+/** One independently checkable part of the Goal acceptance contract. */
+export interface ReverseCriterion {
+  readonly id: string
+  readonly text: string
+  readonly required: boolean
+}
+
 export interface ReverseGoal {
   readonly text: string
   readonly acceptance: string
   readonly engagement: 'reverse' | 'jeopardy'
   readonly flagFormat?: string
+  /** Structured acceptance; legacy goals derive one required criterion from `acceptance`. */
+  readonly criteria: readonly ReverseCriterion[]
+  /** True only when criteria were projected from a pre-criteria v1 Goal event. */
+  readonly legacy?: boolean
 }
 
 export interface ReverseScope {
@@ -112,11 +146,30 @@ export interface ReverseBudget {
   readonly deadline?: string
   readonly maxActions?: number
   readonly maxAgents?: number
+  /** Fraction of maxActions reserved for routes with no previous attempt (0..0.5). */
+  readonly diversityReserve?: number
+}
+
+/** Explicit, orthogonal route contract carried by a non-root Cell or route node. */
+export interface ReverseRouteContract {
+  readonly id: string
+  readonly surface: string
+  readonly method: string
+  readonly toolFamily: string
+  readonly expectedArtifact: string
+  readonly stopWhen: string
+  readonly timeboxSeconds: number
+  /** Zero means unlimited attempts. */
+  readonly maxAttempts: number
 }
 
 export interface ReverseEvidence {
   readonly id: string
-  readonly findingId: string
+  readonly targetId: string
+  readonly targetKind: ReverseNodeKind | 'Edge'
+  /** Legacy alias retained only when targetKind is Finding. */
+  readonly findingId?: string
+  readonly routeId?: string
   readonly tool: string
   readonly command: string
   readonly toolVersion: string
@@ -135,6 +188,25 @@ export interface ReverseEvidence {
 export interface ReverseRouteStat {
   readonly attempts: number
   readonly successes: number
+  readonly evidence: number
+  readonly supported: number
+  readonly refuted: number
+  readonly inconclusive: number
+  readonly elapsedMs: number
+  readonly lastAttemptAt?: string
+  readonly lastProgressAt?: string
+}
+
+export type ReverseProgressKind = 'artifact' | 'evidence' | 'experiment' | 'hypothesis' | 'finding'
+
+/** Last substantive increment; ordinary graph churn never updates it. */
+export interface ReverseProgress {
+  readonly lastSeq: number
+  readonly lastAt: string
+  readonly fingerprint: string
+  readonly kind: ReverseProgressKind
+  /** Complete per-run fingerprint set so an evicted old increment cannot replay as progress. */
+  readonly seen: Readonly<Record<string, true>>
 }
 
 export interface ReverseState {
@@ -153,8 +225,10 @@ export interface ReverseState {
   readonly handoffs: Readonly<Record<string, ReverseHandoff>>
   readonly evidence: Readonly<Record<string, ReverseEvidence>>
   readonly routes: Readonly<Record<string, ReverseRouteStat>>
+  readonly progress: ReverseProgress
   readonly watchdog: ReverseWatchdog
   readonly finish?: ReverseFinish
+  readonly stop?: ReverseStop
 }
 
 export interface ReverseAction {
@@ -164,6 +238,8 @@ export interface ReverseAction {
   readonly targetId: string
   readonly posture: string
   readonly island: string
+  readonly routeId: string
+  readonly route: ReverseRouteContract
   readonly priority: number
   readonly score: number
   readonly exploration: number
@@ -174,10 +250,10 @@ export interface ReverseAction {
 
 export type ReverseEventKind =
   | 'goal' | 'scope' | 'budget' | 'node' | 'edge' | 'claim' | 'release' | 'lease'
-  | 'evidence' | 'finish' | 'cell' | 'merge' | 'member' | 'handoff' | 'watchdog' | 'denied'
+  | 'evidence' | 'finish' | 'stop' | 'cell' | 'merge' | 'member' | 'handoff' | 'watchdog' | 'denied'
 
 export interface ReverseEvent {
-  readonly v: 1
+  readonly v: 1 | 2
   readonly seq: number
   readonly time: string
   readonly runId: string
@@ -198,9 +274,55 @@ export interface ReverseReport {
   readonly deadEnds: readonly ReverseNode[]
   readonly openQuestions: readonly ReverseNode[]
   readonly evidence: readonly ReverseEvidence[]
+  readonly hypotheses: readonly ReverseNode[]
+  readonly experiments: readonly ReverseNode[]
+  readonly unobservedFacts: readonly ReverseNode[]
+  readonly acceptance: readonly ReverseAcceptanceCoverage[]
+  readonly routeStats: readonly ReverseRouteReport[]
+  readonly budget?: ReverseBudget
+  readonly budgetUse: ReverseBudgetUse
+  readonly progress: ReverseProgress
+  readonly stop?: ReverseStop
+  readonly metrics: ReverseMetrics
   readonly pendingHandoffs: readonly ReverseHandoff[]
   readonly watchdog: ReverseWatchdog
   readonly residualRisk: readonly string[]
+}
+
+/** Verified Finding coverage for one acceptance criterion. */
+export interface ReverseAcceptanceCoverage {
+  readonly criterion: ReverseCriterion
+  readonly verifiedFindingIds: readonly string[]
+  readonly covered: boolean
+}
+
+/** Route-level yield and cost, derived from the append-only event log. */
+export interface ReverseRouteReport {
+  readonly routeId: string
+  readonly route?: ReverseRouteContract
+  readonly stat: ReverseRouteStat
+}
+
+/** Current budget consumption and hard-stop facts. */
+export interface ReverseBudgetUse {
+  readonly actionsUsed: number
+  readonly actionsRemaining?: number
+  readonly agents: number
+  readonly deadline?: string
+  readonly deadlineExceeded: boolean
+  readonly diversityReserve: number
+}
+
+/** Exploration-quality metrics; evidence-bearing refutations count as useful yield. */
+export interface ReverseMetrics {
+  readonly elapsedSeconds: number
+  readonly independentHypothesesPerHour: number
+  readonly evidencePerHour: number
+  readonly routeSwitches: number
+  readonly repeatedActionRate: number
+  readonly nonProgressFactRate: number
+  readonly evidenceBearingExperiments: number
+  readonly verifiedFindings: number
 }
 
 export const REVERSE_ERROR_PREFIX = 'REVERSE_DENIED'
@@ -228,6 +350,7 @@ export function emptyReverseState(runId: string): ReverseState {
     handoffs: {},
     evidence: {},
     routes: {},
+    progress: { lastSeq: 0, lastAt: '', fingerprint: '', kind: 'artifact', seen: {} },
     watchdog: { lastProgressSeq: 0, rotationsWithoutProgress: 0, recoveryAttempts: 0, needsHuman: false },
   }
 }

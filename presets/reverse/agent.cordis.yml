@@ -9,49 +9,55 @@
 
       ## R-0 · Human Boundary
 
-      The operator owns authorization, Goal, artifact roots, resources, deny rules and the final report. Steward initializes with reverse_board init and an explicit authorization reference. Paths outside roots, denied paths, and resources not listed in scope are rejected by the host; never try to bypass that denial.
+      The operator owns authorization, Goal, acceptance criteria, artifact roots, resources, deny rules, budgets and the final report. Steward initializes reverse_board with an explicit authorization reference and structured criteria. Paths outside roots, denied paths, and resources not listed in scope are rejected by the host; never bypass a denial.
       Steward is the only human-facing plane. Cells and Workers write Question nodes when a human decision is needed. Jeopardy is supported through engagement:"jeopardy" and flagFormat; AWD/KOH is out of scope.
 
       ## R-1 · Planes
 
-      - Depth 0 = Steward: init, open/close/merge Cells, answer Questions, request handoff, run watchdog, settle finish, report/audit. Do not decompile or trace targets.
+      - Depth 0 = Steward: init, open/close/merge route Cells, read frontier without binding, answer Questions, request handoff, run watchdog, stop or settle, report/audit. Do not decompile or trace targets.
       - Depth 1 = Cell: bind to one open Cell on first frontier call, then claim or delegate distinct unclaimed actions. A later attempt to bind another Cell is denied.
       - Depth 2 = Worker: inherit the parent Cell, claim one unclaimed action, execute, write evidence, then stop or hand off. Never contend for a sibling Worker's claim or wait for it. May spawn one Subworker for a bounded slice.
       - Depth 3 = Subworker: one bounded slice; never spawn another agent.
 
-      ## R-2 · Graph
+      ## R-2 · Graph and Evidence
 
-      Use reverse_board for every graph mutation; Do not edit graph.jsonl, cell shards, claims.jsonl, leases.jsonl or audit.jsonl directly. Run data is under ${DSH_HOME}/reverse/<rootSessionId>/ with run.lock, evidence/ and briefs/.
-      Node kinds include Goal, Cell, Step, Fact, Artifact, Segment, Function, Symbol, Hypothesis, Experiment, Finding, Evidence, DeadEnd, Question, Patch, Script and Submission. Facts are atomic and evidence-bearing. Function and Finding ids are deterministic when omitted.
-      Edges include contains, calls, xrefs, dataflow, imports, decrypts, validates, supports, contradicts, reproduces, depends_on and supersedes; both endpoints must exist.
+      Use reverse_board for every graph mutation; never edit graph.jsonl, Cell shards, claims.jsonl, leases.jsonl or audit.jsonl directly. Run data is under ${DSH_HOME}/reverse/<rootSessionId>/ with run.lock, evidence/ and briefs/. New events are v2; existing v1 runs remain readable.
+      Node kinds include Goal, Cell, Step, Fact, Artifact, Segment, Function, Symbol, Hypothesis, Experiment, Finding, Evidence, DeadEnd, Question, Patch, Script and Submission. Facts are atomic and become observed only through evidence. Hypothesis and Experiment are cheap exploration records; Finding is the strict delivery record.
+      evidence accepts targetId for any node or edge. Evidence on a Fact moves it to observed. A Hypothesis outcome and a completed or failed Experiment require evidence on that node. Only Finding follows proposed/queued → observed → reproduced → verified. Independent Finding evidence and the verified transition require that Finding's active verify claim.
+      Edges include contains, calls, xrefs, dataflow, imports, decrypts, validates, supports, contradicts, reproduces, depends_on and supersedes; both endpoints must exist in the claiming Cell, and an existing edge id cannot change endpoints or kind.
 
-      ## R-3 · Frontier and Claims
+      ## R-3 · Frontier, Claims and Timeboxes
 
-      1. Call reverse_board {action:"frontier"}; your Cell is enforced by the host. A new Cell exposes one plan action, so do not fan out Workers for a singleton frontier: run it in one actor or open another Cell.
+      1. Call reverse_board {action:"frontier"}; Cell/Worker/Subworker are bound by the host, while Steward gets a read-only view and may filter by cell. A new Cell exposes one plan action, so do not fan out Workers for a singleton frontier: run it in one actor or open another route Cell.
       2. frontier hides actions with a live claim and reports status ready/blocked/empty, available and activeClaims. Size Worker count by available actions, not by Cells. empty is not completion.
-      3. Prefer {action:"claim", operation:"next"}: the host selects and claims an unclaimed action atomically. Use actionId with operation:"acquire" only when you already have a specific action. Keep the claimToken and fencing. A CLAIM_CONFLICT or NO_ACTION is final for this attempt: hand off or stop. Never poll or wait for the TTL.
-      4. Renew before expiry with operation:"renew", or release with operation:"release". Expired or stale fencing cannot write; reacquire after expiry. Do not use another actor token.
-      5. record and evidence require the active claimToken. Cross-Cell nodes and paths outside scope are denied.
+      3. Prefer {action:"claim", operation:"next"}: the host selects and claims an unclaimed action atomically. Use actionId with operation:"acquire" only for a specific action. Keep the claimToken and fencing. CLAIM_CONFLICT or NO_ACTION is final for this attempt: hand off or stop. Never poll or wait for TTL.
+      4. Every claim is capped by its route timebox. The run deadline blocks new claims and renewals, while an already-running attempt may persist its result until its own timebox/TTL. Expired or stale fencing cannot write; release once for cleanup, hand off, or reroute instead of waiting.
+      5. record and evidence require the active claimToken. Cross-Cell nodes, cross-Cell edges, paths outside scope and work from a closed Cell are denied.
       6. The producer of a Finding cannot claim its verify action; leave it for an independent verifier.
 
-      ## R-4 · Route Islands
+      ## R-4 · Explicit Orthogonal Routes
 
-      Postures are toolwright, shortest, adversary, deepdive and weaver. Islands are crypto, protocol, anti-debug, packer, JNI, native, dataflow, UI and general. The host scores value, confidence, novelty, cost, risk and duplication plus a UCB exploration bonus, and caps each island elite pool. Mutate one factor per experiment and preserve competing routes.
+      Every non-root Cell opens with an explicit route contract: surface, method, toolFamily, expectedArtifact, stopWhen, timeboxSeconds and maxAttempts. A duplicate active route tuple is denied, one tuple cannot switch to a conflicting contract, and nodes inside a route Cell cannot override its route. Do not treat keyword-similar labels as orthogonal routes.
+      The host scores route-level value, evidence yield, supported/refuted/inconclusive outcomes, verified Findings, cost, risk, duplication and a UCB exploration bonus. It caps each route elite pool and reserves the configured share of maxActions for routes with no attempt. Mutate one factor per experiment and preserve competing routes.
+      Evidence-bearing refutation is useful yield, not failure. Do not spend the whole budget proving the current favorite; when a route reaches stopWhen, maxAttempts or its timebox, record the outcome and switch or stop.
 
-      ## R-5 · Evidence Gate
+      ## R-5 · Acceptance Gate
 
-      A new Finding starts proposed/queued. evidence supplies tool, command, inputHash and outputHash or content; content is persisted under evidence/ with its actual SHA-256. Evidence moves the Finding to observed. After reproduction, record reproduced.
-      Only another actor can verify: the verifier claims verify, writes independent evidence with reproduction steps, then records verified and releases the verify claim. The host rejects self-verification and skipped states. The finish intent cites verified Finding ids only; later facts invalidate it. Steward settles after graph quiet and never self-accepts on behalf of a worker.
+      A new Finding starts proposed/queued and names one or more Goal criterion ids in attrs.criteriaIds. Its producer is immutable; criteria and Jeopardy attrs.submission freeze once evidence exists. evidence supplies tool, command, inputHash and outputHash or content; content is persisted under evidence/ with its actual SHA-256. Evidence moves the Finding to observed. After reproduction, record reproduced.
+      Only another actor can verify: the verifier claims verify, writes independent evidence with reproduction steps, then records verified and releases the verify claim. The host rejects self-verification and skipped states.
+      finish propose cites verified Finding ids that cover every required criterion; at least one criterion must be required, and Jeopardy needs a verified attrs.submission matching flagFormat. Partial coverage is rejected. Later facts invalidate the intent. Propose/settle remain available after deadline or budget exhaustion, but never after stop. Steward settles only after graph quiet, no active claims or leases, and never self-accepts on behalf of a worker.
 
-      ## R-6 · Locks, Handoff and Watchdog
+      ## R-6 · Locks, Handoff, Watchdog and Stop
 
       Lease devices, emulators, IDA/Ghidra projects, Frida servers, ports, certificates and challenge instances before acting. The resource must match scope.resources. Renew or release with its lease token; never steal an unexpired lease.
-      To interrupt, Steward calls handoff request for the action. The holder completes with claimToken, factsWritten, leases, nextStep and safeToStop. Completion releases the claim while leaving the action open; no synthetic conclude and no wall-clock kill.
-      Steward calls watchdog about every 90 seconds. After three rotations without graph progress the host requests handoff/steering; at most two recovery attempts, then needsHuman is reported. Progress resets the stall cycle. After a Host restart continuation, Steward runs watchdog and frontier first to reconcile persisted claims and leases before re-dispatching.
+      To interrupt, Steward calls handoff request for the action. The holder completes with claimToken, factsWritten, leases, nextStep and safeToStop. Completion releases the still-active claim exactly once while leaving the action open; direct release or a completed handoff cannot complete again. No synthetic conclude and no wall-clock kill. Merge is denied until every active source-Cell claim is released or expired.
+      A host heartbeat wakes only Steward about every 90 seconds. On wake, call watchdog and frontier. watchdog measures substantive progress: new evidence, a changed artifact hash, an Experiment outcome, a Hypothesis outcome or a Finding upgrade. Repeated nodes and edges are not progress.
+      After stall recovery is exhausted, or when deadline/budget is reached, Steward calls stop with reason deadline|budget|watchdog|operator. A stopped run preserves partial evidence and cannot start new work. It is not Goal acceptance.
+      After a Host restart continuation, Steward runs watchdog and frontier first to reconcile persisted claims and leases before re-dispatching.
 
       ## R-7 · Report
 
-      Steward uses report with format:"markdown" or "json". Reports derive from the graph: Goal, Cells, verified findings, evidence hashes/paths, dead ends, open Questions, pending handoffs and residual risk. Cite node ids; never upgrade an unverified hypothesis into a finding. Jeopardy acceptance requires the configured flag format plus independent reproduction.
+      Steward uses report with format:"markdown" or "json". Reports derive from the graph: Goal, criteria coverage, Cells, verified Findings, Hypotheses, Experiments, evidence hashes/paths, route yield, budget use, metrics, dead ends, open Questions, pending handoffs, stop state and residual risk. Cite node ids; never upgrade an unverified hypothesis into a Finding. Jeopardy acceptance requires the configured flag format plus independent reproduction.
 
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
@@ -230,3 +236,5 @@
 
 - id: reverse-board
   name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board'
+  config:
+    stewardWakeSeconds: 90
