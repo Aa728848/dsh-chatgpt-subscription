@@ -297,7 +297,14 @@ import { promptRefDescriptor } from './host/runtime/dispatch-ledger/policy.ts'
 import type { DispatchLedgerSessions } from './host/runtime/dispatch-ledger/guard.ts'
 import { installBundledPresets } from './host/runtime/presets/preset-sync.ts'
 import { sweepTeamBoards } from './host/runtime/presets/team-board-sweep.ts'
-import { DISPATCH_PRESET, installDispatchPreset, installReversePreset } from './host/runtime/presets/agent-preset.ts'
+import {
+  DISPATCH_PRESET,
+  installDispatchPreset,
+  installExplorePreset,
+  installReversePreset,
+  installVerifierPreset,
+  installWorkerPreset,
+} from './host/runtime/presets/agent-preset.ts'
 import { auditChildRoutes, type AuditedSessions } from './host/runtime/guards/subagent-route-audit.ts'
 import type { PoolStorageMode, SubagentRouteAuditDto } from './shared/contracts.ts'
 import type { ReasoningSeedTarget } from './shared/reasoning-seed-models.ts'
@@ -954,12 +961,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   if (pluginConfig.syncAgentPresets !== false) {
     ctx.effect(
       () => {
-        // Both presets go through the same probe: a generation that cannot take
-        // one declaratively cannot take the other, so 'registered' means both
-        // landed and anything else falls back to the bundled tree copy.
-        const dispatchInstall = installDispatchPreset(ctx)
-        const reverseInstall = installReversePreset(ctx)
-        const install = dispatchInstall === 'registered' && reverseInstall === 'registered' ? 'registered' : 'legacy'
+        // Every preset goes through the same probe. Any legacy result keeps the
+        // bundled tree copy as the fallback; a preset-specific registration
+        // failure is logged by installPreset, and a declaration-capable harness
+        // does not read that copied tree, so the limitation stays visible.
+        const installs = [
+          installDispatchPreset(ctx),
+          installReversePreset(ctx),
+          installExplorePreset(ctx),
+          installWorkerPreset(ctx),
+          installVerifierPreset(ctx),
+        ]
+        const install = installs.every(result => result === 'registered') ? 'registered' : 'legacy'
         return installBundledPresets(ctx, install)
       },
       'dsh-chatgpt-subscription: agent preset sync',

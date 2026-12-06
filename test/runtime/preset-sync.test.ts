@@ -54,6 +54,11 @@ describe('bundled preset location', () => {
     expect(RETIRED_PRESET_IDS).toContain('team')
     expect(existsSync(join(root, 'reverse', 'agent.cordis.yml'))).toBe(true)
     expect(existsSync(join(root, 'reverse', 'preset.yml'))).toBe(true)
+    for (const id of ['explore', 'worker', 'verifier']) {
+      expect(BUNDLED_PRESET_IDS).toContain(id)
+      expect(existsSync(join(root, id, 'agent.cordis.yml'))).toBe(true)
+      expect(existsSync(join(root, id, 'preset.yml'))).toBe(true)
+    }
     expect(existsSync(join(root, 'team'))).toBe(false)
   })
 
@@ -333,6 +338,20 @@ describe('package name reconciliation', () => {
     expect(packageInstalled('@deepseek-ai/dsh-sample-pkg', [root])).toBe(true)
   })
 
+  it('recognizes a subpath covered by a wildcard export that ships its file', () => {
+    const root = tempDir()
+    const pkgDir = join(root, 'node_modules', '@deepseek-ai', 'dsh-sample-pkg')
+    mkdirSync(join(pkgDir, 'src'), { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+      exports: { '.': './lib/index.js', './src/*': './src/*' },
+    }))
+    expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/src/preset-selection.ts', [root])).toBe(false)
+
+    writeFileSync(join(pkgDir, 'src', 'preset-selection.ts'), 'export {}\n')
+    expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/src/preset-selection.ts', [root])).toBe(true)
+    expect(packageInstalled('@deepseek-ai/dsh-sample-pkg/src/absent.ts', [root])).toBe(false)
+  })
+
   it('does not let an older package in another root override the nearest manifest', () => {
     const currentRoot = tempDir()
     const staleRoot = tempDir()
@@ -457,6 +476,17 @@ describe('rows the installation cannot mount', () => {
       expect(reconcilePreset(text, name => name === row.specifier)).toBe(text)
     })
   }
+
+  const SUPERVISOR = '@eddyskywalker/dsh-chatgpt-subscription/supervisor'
+  const SUPERVISOR_ROW = `- id: supervisor\n  name: '${SUPERVISOR}'\n`
+
+  it('disables the bundled supervisor row where the plugin on disk predates its export', () => {
+    expect(reconcilePreset(SUPERVISOR_ROW, () => false)).toBe(`${SUPERVISOR_ROW}  disabled: true\n`)
+  })
+
+  it('leaves the bundled supervisor row enabled where its subpath export resolves', () => {
+    expect(reconcilePreset(SUPERVISOR_ROW, name => name === SUPERVISOR)).toBe(SUPERVISOR_ROW)
+  })
 
   it('disables the pipeline row in the bundled composition without touching the row it follows', () => {
     // The two rows share the `planning` group. Disabling the pipeline must be

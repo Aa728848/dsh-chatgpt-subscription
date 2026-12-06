@@ -1,0 +1,3 @@
+name: Verifier
+description: 独立验收者：按 Acceptance 复现证据并给出通过、失败或不可判定，不修复产物。
+order: 9

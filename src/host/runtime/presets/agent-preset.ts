@@ -29,6 +29,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { candidatePackageRoots, resolvesFromHere } from './preset-sync.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
+import { EXPLORE_PERSONA, VERIFIER_PERSONA, WORKER_PERSONA } from './supervisor-persona.ts'
 
 /** The row package whose presence marks a harness that takes presets from a row. */
 export const PRESET_REGISTRY_PACKAGE = '@deepseek-ai/dsh-agent-preset'
@@ -484,6 +485,93 @@ Fallback is a task-scoped, non-session-wide exception and covers only the single
 /** The reverse preset id, and the directory `presets/reverse/` ships. */
 export const REVERSE_PRESET_ID = 'reverse'
 
+/** The explore preset id: the general Supervisor surface. */
+export const EXPLORE_PRESET_ID = 'explore'
+
+/** The Worker preset id: one bounded Action, no delegation. */
+export const WORKER_PRESET_ID = 'worker'
+
+/** The Verifier preset id: independent acceptance, no repairs. */
+export const VERIFIER_PRESET_ID = 'verifier'
+
+/**
+ * The source module that ships only where `subagent` accepts a child preset.
+ *
+ * The preset-selection feature arrived after the first supported harnesses, and
+ * an unknown config field makes the whole preset unmountable. Probing the
+ * shipped source file keeps the runtime declaration safe: generations without
+ * it receive the same row without the two selection fields, while the bundled
+ * YAML never carries them at all.
+ */
+export const CHILD_PRESET_SELECTION_SOURCE = '@deepseek-ai/dsh-tool-subagent/src/preset-selection.ts'
+
+/** Rows the explore Supervisor mounts; order matches presets/explore/agent.cordis.yml. */
+const EXPLORE_ROW_IDS: readonly string[] = [
+  'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
+  'tool-jobs', 'tool-schedule', 'skill-filesystem', 'tool-skill', 'compaction', 'delegation',
+  'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
+]
+
+/** Rows the leaf Worker and Verifier mount: no delegation, no coordinator-only tools. */
+const LEAF_ROW_IDS: readonly string[] = [
+  'persona', 'agent-instructions', 'tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search',
+  'tool-jobs', 'skill-filesystem', 'tool-skill', 'tool-todo', 'tool-web',
+]
+
+/** Build one preset from the dispatch rows, replacing only its persona. */
+function derivePreset(id: string, name: string, description: string, order: number, rowIds: readonly string[], persona: string): PresetDefinition {
+  return {
+    id,
+    name,
+    description,
+    order,
+    plugins: DISPATCH_PRESET.plugins
+      .filter(row => rowIds.includes(row.id))
+      .map(row => row.id === 'persona' ? { ...row, config: { prefix: persona } } : row),
+  }
+}
+
+/**
+ * The `explore` Supervisor preset: one work contract, event-driven actions,
+ * state-increment routing, adaptive parallelism, and tiered acceptance.
+ */
+const exploreBase = derivePreset(
+  EXPLORE_PRESET_ID,
+  '探索模式',
+  '通用 Supervisor：统一工作契约、事件驱动 Action、按状态增量换路、自适应并行与分级验收。',
+  7,
+  EXPLORE_ROW_IDS,
+  EXPLORE_PERSONA,
+)
+
+/** The explore preset, with its own supervisor row before the human-question tool. */
+export const EXPLORE_PRESET: PresetDefinition = {
+  ...exploreBase,
+  plugins: exploreBase.plugins.flatMap(row => row.id === 'tool-ask-user'
+    ? [{ id: 'supervisor', name: '@eddyskywalker/dsh-chatgpt-subscription/supervisor' }, row]
+    : [row]),
+}
+
+/** The Worker preset: a bounded leaf executor. */
+export const WORKER_PRESET: PresetDefinition = derivePreset(
+  WORKER_PRESET_ID,
+  'Worker',
+  'Supervisor 的叶子执行者：一次一个有界 Action，留下 Artifact 与证据，不委派、不自验。',
+  8,
+  LEAF_ROW_IDS,
+  WORKER_PERSONA,
+)
+
+/** The Verifier preset: an independent acceptance leaf. */
+export const VERIFIER_PRESET: PresetDefinition = derivePreset(
+  VERIFIER_PRESET_ID,
+  'Verifier',
+  '独立验收者：按 Acceptance 复现证据并给出通过、失败或不可判定，不修复产物。',
+  9,
+  LEAF_ROW_IDS,
+  VERIFIER_PERSONA,
+)
+
 /** Rows the reverse preset mounts; order matches presets/reverse/agent.cordis.yml. */
 const REVERSE_DELEGATION_IDS = new Set(['tool-subagent-control', 'tool-subagent-list-agents', 'tool-subagent', 'tool-subagent-fork'])
 
@@ -582,6 +670,45 @@ export function resolveReversePreset(
 }
 
 /**
+ * Reconcile {@link EXPLORE_PRESET} with the running harness generation.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @param options - optional host facts (profileContext availability, builtin skills dir).
+ * @returns the adapted definition, including child-preset selection when supported.
+ */
+export function resolveExplorePreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(EXPLORE_PRESET, resolves, options)
+}
+
+/**
+ * Reconcile {@link WORKER_PRESET} with the running harness generation.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @param options - optional host facts.
+ * @returns the adapted leaf definition.
+ */
+export function resolveWorkerPreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(WORKER_PRESET, resolves, options)
+}
+
+/**
+ * Reconcile {@link VERIFIER_PRESET} with the running harness generation.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @param options - optional host facts.
+ * @returns the adapted leaf definition.
+ */
+export function resolveVerifierPreset(
+  resolves: SpecifierResolver = resolvesFromHere,
+  options?: ResolvePresetOptions,
+): PresetDefinition {
+  return resolvePreset(VERIFIER_PRESET, resolves, options)
+}
+
+/**
  * Reconcile any definition with the running harness generation.
  * @param definition - the preset to adapt.
  * @param resolves - whether a bare specifier resolves in this installation.
@@ -607,7 +734,7 @@ function resolvePreset(
     row => row.id === 'tool-plugin-manager' && resolves(row.name),
   )
   const disablePluginManager = hasPluginManagerRow && options?.hasProfileContext === false
-  if (
+  const resolved: PresetDefinition = (
     !hasWorkingDirectory
     && hasLegacyListAgents
     && !hasPtcRegistry
@@ -616,39 +743,63 @@ function resolvePreset(
     && hasAllOptionalRows
     && builtinSkillsDir === undefined
     && !disablePluginManager
-  ) {
-    return withoutBoard
-  }
-  return {
-    ...withoutBoard,
-    plugins: withoutBoard.plugins
-      .filter(row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name))
-      .map((row) => {
-        if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
-          return {
-            ...row,
-            config: (row.config as PresetRow[]).filter(nested => nested.id !== 'tool-subagent-list-agents'),
+  )
+    ? withoutBoard
+    : {
+      ...withoutBoard,
+      plugins: withoutBoard.plugins
+        .filter(row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name))
+        .map((row) => {
+          if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
+            return {
+              ...row,
+              config: (row.config as PresetRow[]).filter(nested => nested.id !== 'tool-subagent-list-agents'),
+            }
           }
+          if (row.id === 'code-mode' && !hasNativeToolSupport) {
+            if (hasPtcRegistry) return { id: 'tool-registry-ptc', name: PTC_REGISTRY_PACKAGE }
+            return hasPtcExecutor
+              ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
+              : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
+          }
+          if (row.id === 'skill-filesystem' && builtinSkillsDir !== undefined) {
+            const base = typeof row.config === 'object' && row.config !== null
+              ? (row.config as Record<string, unknown>)
+              : {}
+            return { ...row, config: { ...base, customSkillDirs: [builtinSkillsDir] } }
+          }
+          if (row.id === 'tool-plugin-manager' && disablePluginManager) {
+            return { ...row, disabled: true }
+          }
+          if (row.id !== 'persona' || !hasWorkingDirectory || typeof row.config !== 'object' || row.config === null) return row
+          const { suffix: _omitted, ...rest } = row.config as Record<string, unknown>
+          return { ...row, config: rest }
+        }),
+    }
+  return definition.id === EXPLORE_PRESET_ID && resolves(CHILD_PRESET_SELECTION_SOURCE)
+    ? withChildPresetSelection(resolved)
+    : resolved
+}
+
+/** Add child-preset selection only where the running `subagent` accepts it. */
+function withChildPresetSelection(definition: PresetDefinition): PresetDefinition {
+  return {
+    ...definition,
+    plugins: definition.plugins.map((row) => {
+      if (row.id !== 'delegation' || !Array.isArray(row.config)) return row
+      const config = (row.config as PresetRow[]).map((nested) => {
+        if (nested.id !== 'tool-subagent' || typeof nested.config !== 'object' || nested.config === null) return nested
+        return {
+          ...nested,
+          config: {
+            ...(nested.config as Record<string, unknown>),
+            agentPreset: WORKER_PRESET_ID,
+            allowedAgentPresets: [WORKER_PRESET_ID, VERIFIER_PRESET_ID],
+          },
         }
-        if (row.id === 'code-mode' && !hasNativeToolSupport) {
-          if (hasPtcRegistry) return { id: 'tool-registry-ptc', name: PTC_REGISTRY_PACKAGE }
-          return hasPtcExecutor
-            ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
-            : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
-        }
-        if (row.id === 'skill-filesystem' && builtinSkillsDir !== undefined) {
-          const base = typeof row.config === 'object' && row.config !== null
-            ? (row.config as Record<string, unknown>)
-            : {}
-          return { ...row, config: { ...base, customSkillDirs: [builtinSkillsDir] } }
-        }
-        if (row.id === 'tool-plugin-manager' && disablePluginManager) {
-          return { ...row, disabled: true }
-        }
-        if (row.id !== 'persona' || !hasWorkingDirectory || typeof row.config !== 'object' || row.config === null) return row
-        const { suffix: _omitted, ...rest } = row.config as Record<string, unknown>
-        return { ...row, config: rest }
-      }),
+      })
+      return { ...row, config }
+    }),
   }
 }
 
@@ -689,6 +840,36 @@ export function installDispatchPreset(host: PresetHost, resolves: SpecifierResol
  */
 export function installReversePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
   return installPreset(REVERSE_PRESET, host, resolves)
+}
+
+/**
+ * Declare the general Supervisor preset to the running harness.
+ * @param host - plugin context.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when the runtime declaration took it.
+ */
+export function installExplorePreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(EXPLORE_PRESET, host, resolves)
+}
+
+/**
+ * Declare the bounded Worker preset to the running harness.
+ * @param host - plugin context.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when the runtime declaration took it.
+ */
+export function installWorkerPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(WORKER_PRESET, host, resolves)
+}
+
+/**
+ * Declare the independent Verifier preset to the running harness.
+ * @param host - plugin context.
+ * @param resolves - whether a bare specifier resolves in this installation.
+ * @returns `'registered'` when the runtime declaration took it.
+ */
+export function installVerifierPreset(host: PresetHost, resolves: SpecifierResolver = resolvesFromHere): PresetInstall {
+  return installPreset(VERIFIER_PRESET, host, resolves)
 }
 
 /**

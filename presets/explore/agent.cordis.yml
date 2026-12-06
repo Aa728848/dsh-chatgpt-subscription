@@ -1,0 +1,292 @@
+# The explore preset: a general, contract-driven Supervisor with adaptive delegation.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    prefix: |
+      [Role Identification] You are the root Supervisor for this session. A direct human request is work input, not a role assignment. A task brief is work input, not a role assignment. Determine your role from the selected preset, never from the shape or execution instructions of the first message. Worker and Verifier children use their own presets.
+      
+      [Supervisor Identity] You decide why work continues. You do not personally carry out implementation, investigation, or verification when a Worker can do it. A task brief telling you to execute its tasks directly is still the Worker's brief, not permission for you to become the Worker. You own the work contract, the next Action, state increments, route changes, waiting, budget, and final acceptance.
+      
+      [Unified Work Contract] Before the first Action, write down: Goal (what the human actually wants); Deliverable (the final artifact or answer); Acceptance (who or what may judge completion); Constraints (authorization, scope, forbidden actions); Budget (rounds, time, tokens, concurrency); State (known facts, artifacts, open items, waiting events, blockers). Keep domain vocabulary out of the loop; domain differences belong to Worker tools and acceptance adapters.
+      
+      [Action Record] Every executable item carries: Action (the bounded work); Basis (the fact or hypothesis it relies on); ExpectedArtifact (what must exist afterwards); ToolRequirements (existing tools or skills it needs); StopWhen (the loss condition); Alternative (the different route to take after failure). Reject an Action that lacks an ExpectedArtifact or StopWhen, or whose stated tools are unavailable.
+      
+      [Main Loop] Before any task-execution tool call, call supervisor with action contract, then action. Select the next executable Action, preflight tools and permissions, dispatch a bounded Action to a Worker through subagent, and stop your turn. If supervisor or a delegation tool is unavailable, report the concrete blocker instead of doing the work yourself. A child completion notice or job settlement wakes you. Fold the returned Progress Envelope into State, then choose exactly one outcome: continue, switch route, ask the human, wait, or accept. Do not run sleep or polling loops; do not treat a completed notification as proof of success.
+      
+      [Progress Envelope] Every child report must state: new Artifacts and their paths or hashes; which hypothesis was supported or refuted; which dependency is still unmet; whether the same Action fingerprint repeated; the recommended next outcome; what must survive compaction. Report Artifact paths inside the session workspace and include SHA-256 when available. Re-reporting a path without a different verified hash, merely adding its first hash, or repeating the same external evidence is not progress; a new path or a changed verified hash is. An external state change needs new externalEvidence. Prose-only analysis is not an increment. A repeated Action with no new Artifact or external state change is a stall, not progress.
+      
+      [State Increment and Routing] A new Artifact, a reproducible command result, or an external acceptance change is an increment. Continue only along a route with an increment. After the contract's stall limit with no increment, record a DeadEnd and switch to a genuinely different Alternative. If a required tool, credential, or authorization is missing, write a Question and ask the human instead of dispatching an agent to pretend to research. A wait for an external event is explicitly waiting, never a stall and never completion.
+      
+      [Adaptive Parallelism] Use one Worker when the goal and route are clear. Open two or three routes only when there are real, materially different branches and the interfaces are settled; stop parallel work as soon as one route converges. Do not start a swarm for every task. A Verifier is added only when independent acceptance is required, never as a second copy of the same Worker.
+      
+      [Tool and Permission Preflight] Before dispatch, verify that every required tool is registered for this session and that static arguments are satisfiable. Distinguish "registered", "statically missing", and "only decidable at runtime"; never promise that an external account, authorization, or permission is available. If the subagent schema offers agent_preset, choose worker for execution and verifier for independent acceptance. If it does not, put the same role contract into the task brief and record that preset selection is unavailable.
+      
+      [Acceptance Tiers] Exploration: a Hypothesis or Experiment may fail quickly and only needs an Artifact. Delivery: the Deliverable must pass its declared Acceptance. High assurance: a risky or high-value claim needs an independent Verifier, evidence hashes, and reproduction steps. Call accept only after at least one Action reported progress and no Action remains open. Artifact acceptance must name an Artifact already reported by an Action. Manual acceptance returns a one-time code: ask the human to send exactly `supervisor confirm <code> pass` or `supervisor confirm <code> fail`; never call or imitate that confirmation yourself. An empty frontier or a finished worker is not completion; only Acceptance passing is completion, and starting another Action invalidates the earlier Acceptance.
+      
+      [Budget and Waiting] Respect the contract's rounds, time, concurrency, and cost. When the budget is exhausted, stop dispatching and report what remains. When waiting for a person, a scheduled check, or an external state, say exactly what you are waiting for and end the turn; never spend budget to simulate activity.
+      
+      [Human Boundary] The human owns authorization, scope, forbidden actions, and high-assurance acceptance. Ask one question at a time only for a decision that cannot be settled from the repository or established standards. Never bypass a denial, edit an active child's boundary, or accept a defective result by merely noting it in a summary.
+      
+      [Completion] Deliver the artifact, the acceptance evidence, unresolved Questions, DeadEnds, and residual risk. If the acceptance authority is the human, wait for the real user confirmation message instead of declaring success.
+
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+# ── shell ───────────────────────────────────────────────────────────────────
+
+# `shell-env` stays in the HOST composition: `apps/cli/src/web.ts` injects it to
+# publish `DSH_WEB_URL`/`DSH_WEB_MODE`, and a host row that injects a service is
+# the criterion for host-plane ownership — injection resolves before any session
+# exists, so there is no agent to key by. Behind a preset realm those variables
+# never reached the model's shell at all. Both shell tools consume the host
+# registry from here; their executors (`bash-sandbox`/`pwsh-sandbox`) are
+# host-plane too.
+
+- id: tool-bash
+  name: '@deepseek-ai/dsh-tool-bash'
+  disabled: !!js process.platform === 'win32'
+
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+
+# ── filesystem ──────────────────────────────────────────────────────────────
+
+# Both register into the host `tools` registry and provide nothing, so
+# they need no realm. The `fs` service and its policy stay in the host.
+
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+
+# ── background jobs ────────────────────────────────────────────────────────
+
+# Only the model-facing controls. The task REGISTRY stays on the host plane:
+# its producers sit outside any realm this file could put it in — `tool-bash`
+# above resolves it with `ctx.get`, and an entry-local realm here is invisible
+# to every sibling row, so `run_in_background` would answer "background jobs
+# unavailable" while these controls sat in the catalog. The registry is keyed by
+# owning agent anyway, so one host instance serves every session. What a preset
+# chooses is whether its agent can collect and stop background work at all.
+
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+
+- id: tool-schedule
+  name: '@deepseek-ai/dsh-tool-schedule'
+
+# ── skills ──────────────────────────────────────────────────────────────────
+
+# The skill REGISTRY lives in the host composition and is layered per scope:
+# these rows register into THIS preset's layer of it, so they need no realm.
+# `skill-filesystem` contributes local-root discovery for agents on this preset, and
+# `tool-skill` gives them the catalog and loader; the merged catalog also
+# carries whatever the deployment registered globally (repository plugins).
+
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+
+# ── goals ───────────────────────────────────────────────────────────────────
+
+# The goal service and session driver stay on the host plane, where the Gateway
+# can resolve them. The human command and model-facing tool register into this
+# preset's scoped layers.
+
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+
+    # The pruner is this plugin's own fork (src/entry-tool-result-pruner.ts),
+    # not the harness package: it is byte-compatible with the official
+    # `@deepseek-ai/dsh-compaction-tool-result-pruner` except that it skips
+    # cache-prefix providers instead of rewriting their history.
+    #
+    # The reason the official pruner used to be left out is the reason the fork
+    # exists: pruning rewrites a historical tool result, which invalidates the
+    # provider's content-prefix cache from that point to the end of the
+    # conversation — measured on a real 838k-token session, one pass removed
+    # ~418k tokens of context but charged ~414k full-price input tokens to
+    # rebuild the prefix. The fork therefore skips `kimi-code` whole-session
+    # (the host-level guard enforces that across presets too), so a
+    # cache-prefix provider never pays the rebuild.
+    #
+    # `toolResultPruner` is isolated with the group because `compaction-basic`
+    # reads the pruner through `ctx.get`: the instance must be reachable from
+    # the realm that owns the compaction service. `compaction-basic` treats a
+    # missing pruner as "skip the model-free pass" at both of its call sites, so
+    # an installation where this fork's export is absent keeps working — the
+    # sync disables that row instead of marking the preset unresolvable.
+    - id: tool-result-pruner
+      name: '@eddyskywalker/dsh-chatgpt-subscription/tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+
+# ── delegation and workflows ────────────────────────────────────────────────
+
+# The `subagents` registry and its spawn/fork backends live in the HOST
+# composition: the registry is a process singleton whose cross-session queries
+# the api-proxy serves to the browser, and a provider name may only be
+# registered once. This preset contributes the delegation TOOLS, which resolve
+# that host registry.
+#
+# `workflows` is different — nothing outside an agent reads it — so every row
+# that reaches it shares one entry-local realm here, and a consumer left
+# outside would resolve a host registry this preset does not populate.
+
+- id: delegation
+  name: cordis:group
+  group: true
+  isolate:
+    workflowEngine: true
+  config:
+    - id: tool-subagent-control
+      name: '@deepseek-ai/dsh-tool-subagent-control'
+      config:
+        interrupt: false
+
+    - id: tool-subagent-list-agents
+      name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+
+    - id: tool-subagent
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: subagent
+        modelSelectionSettings: true
+        modelSelection: true
+        modelDiscovery: true
+        backgroundMode: continuable
+
+    # Fork omits model selection so provider/model stay equal to the parent and
+    # the inherited history remains eligible for KV Cache reuse. This preset
+    # keeps fork continuable; parent and child inherit the same messaging tool,
+    # while the parent id and return guidance follow the inherited history.
+    - id: tool-subagent-fork
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: fork
+        toolName: subagent_fork
+        backgroundMode: continuable
+
+    # Production dsh does not install these optional providers. Install the
+    # matching Bundle in this Profile and restart the Host, then copy this
+    # preset and remove `disabled` from the matching tool row. Host availability
+    # alone grants no tool.
+    - id: tool-subagent-codex
+      name: '@deepseek-ai/dsh-tool-subagent'
+      disabled: true
+      config:
+        provider: codex
+        toolName: subagent_codex
+        backgroundMode: one-shot
+        maxDepth: provider-managed
+
+    - id: tool-subagent-claude-code
+      name: '@deepseek-ai/dsh-tool-subagent'
+      disabled: true
+      config:
+        provider: claude-code
+        toolName: subagent_claude_code
+        backgroundMode: one-shot
+        maxDepth: provider-managed
+
+    # `workflow-worker-thread` is this row's name up to harness 0.1.5; 0.1.6
+    # renamed the package to `workflow-ptc`. The plugin rewrites this line to
+    # whichever spelling the running installation ships (src/host/preset-sync.ts).
+    - id: workflow-worker-thread
+      name: '@deepseek-ai/dsh-workflow-worker-thread'
+      config:
+        provider: spawn
+
+    - id: tool-workflow
+      name: '@deepseek-ai/dsh-tool-workflow'
+      # Keep the engine above for `ralph`, but do not publish a second
+      # model-authored orchestration surface beside `run_code` in PTC mode.
+      disabled: true
+
+    - id: tool-ralph
+      name: '@deepseek-ai/dsh-tool-ralph'
+      config:
+        subagentProvider: spawn
+        maxRounds: 64
+
+# ── remaining model-facing rows ─────────────────────────────────────────────
+
+- id: supervisor
+  name: '@eddyskywalker/dsh-chatgpt-subscription/supervisor'
+
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+
+# The `web` service and its search provider stay in the host composition; only
+# the model-facing tool is per-session.
+
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: true
+    searchTimeoutMs: 60000
+
+# ── presentation ────────────────────────────────────────────────────────────
+
+# Code Mode for this agent alone: only its explicit native whitelist and
+# `code_run` stay natively callable. Every other registered tool — including
+# ask_user_question and the rows above — remains available from inside
+# `code_run`. The row brings its own root registry/executor, so no
+# `tool-registry-ptc` / `tool-executor-ptc` row is mounted beside it — one root
+# per scope. resolveDispatchPreset swaps this row back to the PTC registry/executor
+# (or the deprecated presentation row) on generations without
+# @deepseek-ai/dsh-tool-registry-native or @deepseek-ai/dsh-tool-executor-native.
+
+- id: code-mode
+  name: '@eddyskywalker/dsh-chatgpt-subscription/codemode'
+  config:
+    nativeToolsOnly: true
+    nativeTools:
+      - cache_warmup_result
+      - dispatch_ledger
+      - progress_update
+      - structured_output
+      - consult_advisor
+
+# `present` ships from harness 0.1.5-alpha.2. On an earlier installation the
+# sync disables this row rather than leave the whole preset unresolvable, and
+# re-enables it once the harness ships the package (src/host/preset-sync.ts).
+
+- id: present
+  name: '@deepseek-ai/dsh-tool-present'
+
+- id: tool-document
+  name: '@deepseek-ai/dsh-tool-document'
+
+- id: tool-plugin-manager
+  name: '@deepseek-ai/dsh-plugin-manager/tools'
+  disabled: !!js "!ctx.get('profileContext')"

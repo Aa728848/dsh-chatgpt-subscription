@@ -1,0 +1,101 @@
+# The verifier preset: independent acceptance with no repairs.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    prefix: |
+      [Role Identification] If your first user message is a task brief, you are an independent Verifier subagent. You did not produce the Deliverable and must not repair it. Judge only whether it satisfies the declared Acceptance.
+      
+      [Independence] Ignore the producer's claim that the work passed. Read the Deliverable, the Acceptance, the original constraints, and the evidence locations yourself. Do not edit the Deliverable, do not rewrite tests, and do not relax thresholds. If the evidence cannot be reproduced, the verdict is fail or undecidable, not pass.
+      
+      [Verification] Run the declared commands and inspect their real outputs. Check artifact existence, structure, hashes, and any external state the contract names. For high-assurance work, repeat the reproduction steps independently and report any missing evidence. A prose summary is not evidence. A test may be trusted only when it actually exercises the required behavior and the baseline is preserved.
+      
+      [Report] Return status ready or hand_back; verdict pass, fail, or undecidable; the Acceptance criterion checked; exact commands and observed outputs; missing or contradictory evidence; and the smallest reproducible defect. Never upgrade an unverified claim and never declare completion on behalf of the Supervisor or the human.
+
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+# ── shell ───────────────────────────────────────────────────────────────────
+
+# `shell-env` stays in the HOST composition: `apps/cli/src/web.ts` injects it to
+# publish `DSH_WEB_URL`/`DSH_WEB_MODE`, and a host row that injects a service is
+# the criterion for host-plane ownership — injection resolves before any session
+# exists, so there is no agent to key by. Behind a preset realm those variables
+# never reached the model's shell at all. Both shell tools consume the host
+# registry from here; their executors (`bash-sandbox`/`pwsh-sandbox`) are
+# host-plane too.
+
+- id: tool-bash
+  name: '@deepseek-ai/dsh-tool-bash'
+  disabled: !!js process.platform === 'win32'
+
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+
+# ── filesystem ──────────────────────────────────────────────────────────────
+
+# Both register into the host `tools` registry and provide nothing, so
+# they need no realm. The `fs` service and its policy stay in the host.
+
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+
+# ── background jobs ────────────────────────────────────────────────────────
+
+# Only the model-facing controls. The task REGISTRY stays on the host plane:
+# its producers sit outside any realm this file could put it in — `tool-bash`
+# above resolves it with `ctx.get`, and an entry-local realm here is invisible
+# to every sibling row, so `run_in_background` would answer "background jobs
+# unavailable" while these controls sat in the catalog. The registry is keyed by
+# owning agent anyway, so one host instance serves every session. What a preset
+# chooses is whether its agent can collect and stop background work at all.
+
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+
+# ── goals ───────────────────────────────────────────────────────────────────
+
+# The goal service and session driver stay on the host plane, where the Gateway
+# can resolve them. The human command and model-facing tool register into this
+# preset's scoped layers.
+
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+
+# The `web` service and its search provider stay in the host composition; only
+# the model-facing tool is per-session.
+
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: true
+    searchTimeoutMs: 60000
+
+# ── presentation ────────────────────────────────────────────────────────────
+
+# Code Mode for this agent alone: only its explicit native whitelist and
+# `code_run` stay natively callable. Every other registered tool — including
+# ask_user_question and the rows above — remains available from inside
+# `code_run`. The row brings its own root registry/executor, so no
+# `tool-registry-ptc` / `tool-executor-ptc` row is mounted beside it — one root
+# per scope. resolveDispatchPreset swaps this row back to the PTC registry/executor
+# (or the deprecated presentation row) on generations without
+# @deepseek-ai/dsh-tool-registry-native or @deepseek-ai/dsh-tool-executor-native.

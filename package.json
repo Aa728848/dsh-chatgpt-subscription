@@ -67,6 +67,10 @@
       "types": "./lib/types/entries/reverse-board.d.ts",
       "default": "./lib/reverse-board.js"
     },
+    "./supervisor": {
+      "types": "./lib/types/entries/supervisor.d.ts",
+      "default": "./lib/supervisor.js"
+    },
     "./codemode": {
       "types": "./lib/types/entries/codemode.d.ts",
       "default": "./lib/codemode.js"
