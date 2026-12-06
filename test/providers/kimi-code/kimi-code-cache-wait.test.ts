@@ -5,10 +5,13 @@ import {
   CACHE_WAIT_WARMUP_ENV,
   KimiCacheWaitController,
   cacheWaitWarmupEnabled,
+  createCacheWaitWorkReader,
   evaluateCacheWait,
+  installKimiCacheWait,
   resolveCacheWaitWarmupEnabled,
   type CacheWaitSession,
   type CacheWaitTimer,
+  type CacheWaitWorkReader,
 } from '../../../src/host/providers/kimi-code/cache-wait.ts'
 import { CACHE_TTL_MS, MIN_TOKENS_TO_HINT } from '../../../src/host/providers/kimi-code/cache-hint.ts'
 
@@ -75,6 +78,8 @@ function harness(options: {
   steerError?: Error
   keepalive?: (sessionId: string, provider: string) => Promise<boolean>
   onWorkSettled?: (sessionId: string) => void
+  authoritativeWork?: CacheWaitWorkReader
+  logger?: { info?: (message: string) => void; warn: (message: string) => void }
 } = {}) {
   const clock = new ManualClock()
   const activity = {
@@ -93,6 +98,8 @@ function harness(options: {
     warmup: options.warmup,
     ...(options.keepalive === undefined ? {} : { keepalive: options.keepalive }),
     ...(options.onWorkSettled === undefined ? {} : { onWorkSettled: options.onWorkSettled }),
+    ...(options.authoritativeWork === undefined ? {} : { authoritativeWork: options.authoritativeWork }),
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
     agents: { get: id => id === PARENT ? agent : undefined },
     activity: () => activity,
     ...(options.enablePolicy === true && options.provider !== undefined
@@ -101,6 +108,14 @@ function harness(options: {
   })
   const parent = session(PARENT, options.provider ?? 'kimi-code')
   return { clock, activity, agent, controller, parent }
+}
+
+function activeChild(): Awaited<ReturnType<CacheWaitWorkReader>> {
+  return { children: { active: [CHILD], inactive: [], unknown: [], complete: true }, jobs: [] }
+}
+
+function noChildren(): Awaited<ReturnType<CacheWaitWorkReader>> {
+  return { children: { active: [], inactive: [CHILD], unknown: [], complete: true }, jobs: [] }
 }
 
 describe('evaluateCacheWait', () => {
@@ -329,6 +344,295 @@ describe('KimiCacheWaitController', () => {
     h.controller.dispose()
     expect(h.clock.pending).toBe(0)
     expect(h.controller.snapshot(PARENT).childCount).toBe(0)
+  })
+})
+
+describe('authoritative pending-work reconciliation (#172)', () => {
+  it('drops a stale child at turn/end and never schedules a warmup', async () => {
+    const onWorkSettled = vi.fn()
+    const h = harness({ authoritativeWork: async () => noChildren(), onWorkSettled })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+
+    await vi.waitFor(() => expect(h.controller.snapshot(PARENT).childCount).toBe(0))
+    expect(h.clock.pending).toBe(0)
+    expect(onWorkSettled).toHaveBeenCalledTimes(1)
+    expect(h.controller.snapshot(PARENT)).toMatchObject({
+      scheduled: false,
+      lastSettledReason: 'reconciled',
+      children: [],
+      jobs: [],
+    })
+    h.clock.advance(2 * CACHE_WAIT_DECISION_MS)
+    expect(h.agent.steer).not.toHaveBeenCalled()
+  })
+
+  it('drops a stale background job at turn/end and never schedules a warmup', async () => {
+    const h = harness({
+      authoritativeWork: async () => ({
+        children: { active: [], inactive: [], unknown: [], complete: true },
+        jobs: [],
+      }),
+    })
+    h.controller.observe(h.parent, {
+      type: 'job/registered',
+      data: { jobId: 'job-stale', owner: PARENT, kind: 'bash', label: 'build', startedAt: 0 },
+    })
+    h.controller.observe(h.parent, turn('turn/end'))
+
+    await vi.waitFor(() => expect(h.controller.snapshot(PARENT).jobCount).toBe(0))
+    expect(h.clock.pending).toBe(0)
+    h.clock.advance(2 * CACHE_WAIT_DECISION_MS)
+    expect(h.agent.steer).not.toHaveBeenCalled()
+  })
+
+  it('re-checks at the timer deadline and warms once while the child is still running', async () => {
+    const authoritativeWork = vi.fn(async () => activeChild())
+    const h = harness({ authoritativeWork })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+
+    await vi.waitFor(() => expect(h.clock.pending).toBe(1))
+    expect(h.clock.nextAt).toBe(CACHE_WAIT_DECISION_MS)
+    h.clock.advance(CACHE_WAIT_DECISION_MS)
+    await vi.waitFor(() => expect(h.agent.steer).toHaveBeenCalledTimes(1))
+    expect(authoritativeWork).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels an armed timer when the deadline read proves the child already settled', async () => {
+    let running = true
+    const h = harness({ authoritativeWork: async () => running ? activeChild() : noChildren() })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+    await vi.waitFor(() => expect(h.clock.pending).toBe(1))
+
+    running = false
+    h.clock.advance(CACHE_WAIT_DECISION_MS)
+    await vi.waitFor(() => expect(h.controller.snapshot(PARENT).childCount).toBe(0))
+    expect(h.clock.pending).toBe(0)
+    expect(h.agent.steer).not.toHaveBeenCalled()
+  })
+
+  it('settles a child even after its reverse parent index was lost', () => {
+    const onWorkSettled = vi.fn()
+    const h = harness({ onWorkSettled })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+    expect(h.clock.pending).toBe(1)
+    ;(h.controller as unknown as { parentByChild: Map<string, string> }).parentByChild.clear()
+
+    h.controller.settleChild({ id: CHILD })
+    h.controller.settleChild({ id: CHILD })
+    expect(h.controller.snapshot(PARENT)).toMatchObject({ childCount: 0, scheduled: false })
+    expect(h.clock.pending).toBe(0)
+    expect(onWorkSettled).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores an authoritative result invalidated by a newer turn', async () => {
+    let finish: ((work: Awaited<ReturnType<CacheWaitWorkReader>>) => void) | undefined
+    const h = harness({ authoritativeWork: () => new Promise(resolve => { finish = resolve }) })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+    h.controller.observe(h.parent, turn('turn/start', 2))
+    finish?.(activeChild())
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(h.clock.pending).toBe(0)
+    expect(h.controller.snapshot(PARENT)).toMatchObject({ waiting: false, authorityPending: false })
+    expect(h.agent.steer).not.toHaveBeenCalled()
+  })
+
+  it('starts one replacement read when one of two jobs settles during a read', async () => {
+    const reads: Array<(work: Awaited<ReturnType<CacheWaitWorkReader>>) => void> = []
+    const authoritativeWork = vi.fn(() => new Promise<Awaited<ReturnType<CacheWaitWorkReader>>>(resolve => { reads.push(resolve) }))
+    const h = harness({ authoritativeWork })
+    h.controller.observe(h.parent, {
+      type: 'job/registered',
+      data: { jobId: 'job-1', owner: PARENT, kind: 'bash', label: 'one', startedAt: 0 },
+    })
+    h.controller.observe(h.parent, {
+      type: 'job/registered',
+      data: { jobId: 'job-2', owner: PARENT, kind: 'bash', label: 'two', startedAt: 0 },
+    })
+    h.controller.observe(h.parent, turn('turn/end'))
+    expect(reads).toHaveLength(1)
+
+    h.controller.observe(h.parent, {
+      type: 'job/settled',
+      data: { jobId: 'job-1', owner: PARENT, kind: 'bash', label: 'one', startedAt: 0 },
+    })
+    expect(reads).toHaveLength(2)
+    reads[0]!({ children: { active: [], inactive: [], unknown: [], complete: true }, jobs: ['job-1', 'job-2'] })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.clock.pending).toBe(0)
+
+    reads[1]!({ children: { active: [], inactive: [], unknown: [], complete: true }, jobs: ['job-2'] })
+    await vi.waitFor(() => expect(h.clock.pending).toBe(1))
+    expect(h.controller.snapshot(PARENT)).toMatchObject({ jobCount: 1, jobs: ['job-2'], scheduled: true })
+    expect(authoritativeWork).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not schedule from an unverified or failed authoritative read', async () => {
+    const unknown = harness({
+      authoritativeWork: async () => ({
+        children: { active: [], inactive: [], unknown: [CHILD], complete: true },
+        jobs: [],
+      }),
+    })
+    unknown.controller.observe(unknown.parent, catalog())
+    unknown.controller.observe(unknown.parent, turn('turn/end'))
+    await vi.waitFor(() => expect(unknown.controller.snapshot(PARENT).unverifiedChildCount).toBe(1))
+    expect(unknown.clock.pending).toBe(0)
+
+    const warn = vi.fn()
+    const failed = harness({ authoritativeWork: async () => { throw new Error('host detail') }, logger: { warn } })
+    failed.controller.observe(failed.parent, catalog())
+    failed.controller.observe(failed.parent, turn('turn/end'))
+    await vi.waitFor(() => expect(failed.controller.snapshot(PARENT).unverifiedChildCount).toBe(1))
+    expect(failed.clock.pending).toBe(0)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Error'))
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('host detail'))
+  })
+
+  it('does not let a verified job authorize an unverified child on a line without waitJobs', async () => {
+    const h = harness({
+      provider: 'step-code',
+      enablePolicy: true,
+      authoritativeWork: async () => ({
+        children: { active: [], inactive: [], unknown: [CHILD], complete: true },
+        jobs: ['job-running'],
+      }),
+    })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, {
+      type: 'job/registered',
+      data: { jobId: 'job-running', owner: PARENT, kind: 'bash', label: 'build', startedAt: 0 },
+    })
+    h.controller.observe(h.parent, turn('turn/end'))
+
+    await vi.waitFor(() => expect(h.controller.snapshot(PARENT).unverifiedChildCount).toBe(1))
+    expect(h.clock.pending).toBe(0)
+    h.clock.advance(10 * 60_000)
+    expect(h.agent.steer).not.toHaveBeenCalled()
+  })
+
+  it('exposes ids and timer evidence without leaking the timer handle', async () => {
+    const info = vi.fn()
+    const h = harness({ authoritativeWork: async () => activeChild(), logger: { info, warn: vi.fn() } })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+    await vi.waitFor(() => expect(h.clock.pending).toBe(1))
+
+    expect(h.controller.snapshot(PARENT)).toMatchObject({
+      sessionId: PARENT,
+      provider: 'kimi-code',
+      children: [CHILD],
+      jobs: [],
+      scheduled: true,
+      lastActiveAt: 0,
+      nextDecisionAt: CACHE_WAIT_DECISION_MS,
+      timerId: 1,
+    })
+    const scheduled = JSON.parse(info.mock.calls.at(-1)![0].replace('kimi-cache-wait: ', ''))
+    expect(scheduled).toMatchObject({ action: 'schedule', sessionId: PARENT, children: [CHILD], timerId: 1 })
+
+    h.clock.advance(CACHE_WAIT_DECISION_MS)
+    await vi.waitFor(() => expect(h.agent.steer).toHaveBeenCalledTimes(1))
+    const warmup = info.mock.calls
+      .map(call => call[0])
+      .filter(message => message.startsWith('kimi-cache-wait: {'))
+      .map(message => JSON.parse(message.replace('kimi-cache-wait: ', '')))
+      .find(record => record.action === 'warmup')
+    expect(warmup).toMatchObject({ action: 'warmup', sessionId: PARENT, children: [CHILD], timerId: null })
+  })
+
+  it('bounds persisted diagnostic ids while keeping their full counts', async () => {
+    const info = vi.fn()
+    const ids = Array.from({ length: 40 }, (_, index) => `${'x'.repeat(200)}${index}`)
+    const h = harness({
+      authoritativeWork: async () => ({
+        children: { active: ids, inactive: [], unknown: [], complete: true },
+        jobs: [],
+      }),
+      logger: { info, warn: vi.fn() },
+    })
+    h.controller.observe(h.parent, catalog())
+    h.controller.observe(h.parent, turn('turn/end'))
+    await vi.waitFor(() => expect(h.clock.pending).toBe(1))
+
+    const scheduled = JSON.parse(info.mock.calls.at(-1)![0].replace('kimi-cache-wait: ', ''))
+    expect(scheduled.childCount).toBe(40)
+    expect(scheduled.children).toHaveLength(32)
+    expect(scheduled.children.every((id: string) => id.length <= 128)).toBe(true)
+  })
+
+  it('builds authoritative rows from host services and keeps unknown sources unknown', async () => {
+    const services: Record<string, unknown> = {
+      agents: {
+        get: (id: unknown) => id === 'child-running' ? { id, status: 'running' }
+          : id === 'child-idle' ? { id, status: 'idle' }
+            : undefined,
+      },
+      subagents: {
+        listDescendants: async () => [
+          { kind: 'child', id: 'child-running', mode: 'continuable' },
+          { kind: 'child', id: 'child-idle', mode: 'one-shot' },
+          { kind: 'child', id: 'child-external', mode: 'external' },
+          { kind: 'diagnostic', id: 'child-corrupt', reason: 'corrupt' },
+        ],
+      },
+      jobs: {
+        list: () => [
+          { id: 'job-running', owner: PARENT, status: 'running' },
+          { id: 'job-stopping', owner: PARENT, status: 'stopping' },
+          { id: 'job-done', owner: PARENT, status: 'completed' },
+          { id: 'job-other', owner: 'other', status: 'running' },
+        ],
+      },
+    }
+    const reader = createCacheWaitWorkReader({ get: name => services[name] })
+    expect(reader).toBeDefined()
+    await expect(reader!(PARENT)).resolves.toEqual({
+      children: {
+        active: ['child-running'],
+        inactive: ['child-idle'],
+        unknown: ['child-external', 'child-corrupt'],
+        complete: false,
+      },
+      jobs: ['job-running', 'job-stopping'],
+    })
+    expect(createCacheWaitWorkReader({})).toBeUndefined()
+  })
+
+  it('never falls back to event-only proof when the installed host exposes no work services', async () => {
+    const clock = new ManualClock()
+    const listeners = new Map<string, (first: any, second?: any) => void>()
+    let controller: KimiCacheWaitController | undefined
+    const dispose = installKimiCacheWait({
+      on: (event, listener) => {
+        listeners.set(event, listener)
+        return () => undefined
+      },
+      get: () => undefined,
+    }, {
+      now: () => clock.now,
+      timer: clock.timer,
+      warmup: true,
+      agents: { get: id => id === PARENT ? { id, steer: vi.fn() } : undefined },
+      activity: () => ({ lastActiveAt: 0, totalTokens: MIN_TOKENS_TO_HINT }),
+      onController: value => { controller = value },
+    })
+    const parent = session(PARENT, 'kimi-code')
+    listeners.get('session/event')!(parent, catalog())
+    listeners.get('session/event')!(parent, turn('turn/end'))
+
+    await vi.waitFor(() => expect(controller?.snapshot(PARENT).unverifiedChildCount).toBe(1))
+    expect(clock.pending).toBe(0)
+    clock.advance(2 * CACHE_WAIT_DECISION_MS)
+    expect(controller?.snapshot(PARENT).scheduled).toBe(false)
+    dispose?.()
   })
 })
 

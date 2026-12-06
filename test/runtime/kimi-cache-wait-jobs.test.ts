@@ -290,7 +290,7 @@ describe('cache wait while background jobs run', () => {
     expect(h.clock.nextAt).toBe(h.clock.now + CLAUDE_DECISION_MS)
   })
 
-  it('ignores job/settled for an unknown id and for an unknown session', () => {
+  it('ignores an unknown job id and removes a settled id even from another session event', () => {
     const h = harness({ provider: 'claude-api', ttlMs: HOUR_MS })
     h.controller.observe(h.parent, jobRegistered('job-1'))
     h.controller.observe(h.parent, turn('turn/end'))
@@ -298,8 +298,7 @@ describe('cache wait while background jobs run', () => {
     expect(h.controller.snapshot(PARENT).jobCount).toBe(1)
     expect(h.clock.pending).toBe(1)
     expect(() => h.controller.observe(session('other-session', 'claude-api'), jobSettled('job-1'))).not.toThrow()
-    expect(h.clock.pending).toBe(1)
-    h.controller.observe(h.parent, jobSettled('job-1'))
+    expect(h.controller.snapshot(PARENT).jobCount).toBe(0)
     expect(h.clock.pending).toBe(0)
   })
 
