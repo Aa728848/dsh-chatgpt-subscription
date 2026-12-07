@@ -134,10 +134,15 @@ describe('reasoning seed gating', () => {
         targets: [{ provider, model }],
       }), `${provider}/${model}`).toBe(false)
     }
-    for (const model of ['minimax-m4', 'glm-5.4', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'minimax-m3.1-flash', 'hy4std']) {
+    for (const model of ['minimax-m4', 'glm-5.4', 'deepseek-v4-pro', 'minimax-m3.1-flash', 'hy4std']) {
       expect(shouldSeedRequest(request({ provider: 'workbuddy-subscription', model }), undefined, {
         targets: [{ provider: 'workbuddy-subscription', model }],
       }), `workbuddy/${model}`).toBe(true)
+    }
+    for (const model of ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-sg']) {
+      expect(shouldSeedRequest(request({ provider: 'workbuddy-subscription', model }), undefined, {
+        targets: [{ provider: 'workbuddy-subscription', model }],
+      }), `workbuddy/${model}`).toBe(false)
     }
     for (const model of [
       'kimi-k3.1-pro', 'step-5', 'qwen4-max', 'default-model', 'kling-video-v3',
@@ -206,7 +211,9 @@ describe('reasoning seed gating', () => {
     }
     expect(reasoningSeedCarriage('workbuddy-subscription')).toBeUndefined()
     expect(reasoningSeedCarriage('workbuddy-subscription', 'minimax-m4')).toBe('chat-reasoning')
-    expect(reasoningSeedCarriage('workbuddy-subscription', 'deepseek-v4.1-flash')).toBe('visible')
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'deepseek-v4.1-flash')).toBeUndefined()
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'deepseek-v4.1-flash-sg')).toBeUndefined()
+    expect(reasoningSeedCarriage('workbuddy-subscription', 'deepseek-v4-pro')).toBe('visible')
     expect(reasoningSeedCarriage('workbuddy-subscription', 'kimi-k3.1-pro')).toBeUndefined()
     expect(reasoningSeedCarriage('workbuddy-subscription', 'gpt-6-astra')).toBeUndefined()
     expect(reasoningSeedCarriage('workbuddy-subscription', 'gemini-3.8-flash')).toBeUndefined()
@@ -505,7 +512,7 @@ describe('reasoning seed on real line serializers', () => {
     expect(assistants.map(message => message.content)).toEqual(REASONING_SEED_EXCHANGES.slice(0, REASONING_SEED_INITIAL_EXCHANGES).map(() => ''))
   })
 
-  it('reaches WorkBuddy with model-specific carriage and keeps its exclusions off', () => {
+  it('reaches WorkBuddy with model-specific carriage and skips DeepSeek V4.1 Flash', () => {
     for (const model of ['minimax-m4', 'glm-5.4', 'minimax-m3.1-flash', 'hy4std']) {
       const body = buildWorkBuddyChatRequest(seededOptions('workbuddy-subscription', model))
       const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
@@ -513,12 +520,14 @@ describe('reasoning seed on real line serializers', () => {
       expect(assistants.map(message => message.content), model).toEqual(SEED_REASONING.map(() => ''))
       expect(assistants.every(message => message.reasoning_content === undefined), model).toBe(true)
     }
-    for (const model of ['deepseek-v4.1-flash', 'deepseek-v4-pro']) {
+    for (const model of ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-sg']) {
       const body = buildWorkBuddyChatRequest(seededOptions('workbuddy-subscription', model))
-      const assistants = (body.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
-      expect(assistants.map(message => message.content), model).toEqual(SEED_REASONING)
-      expect(assistants.every(message => message.reasoning === undefined), model).toBe(true)
+      expect(JSON.stringify(body), model).not.toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
     }
+    const v4ProBody = buildWorkBuddyChatRequest(seededOptions('workbuddy-subscription', 'deepseek-v4-pro'))
+    const v4ProAssistants = (v4ProBody.messages as Record<string, unknown>[]).filter(message => message.role === 'assistant')
+    expect(v4ProAssistants.map(message => message.content)).toEqual(SEED_REASONING)
+    expect(v4ProAssistants.every(message => message.reasoning === undefined)).toBe(true)
     for (const model of [
       'kimi-k3.1-pro', 'step-5', 'qwen4-max', 'default-model', 'kling-video-v3',
       'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',

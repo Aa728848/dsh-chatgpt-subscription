@@ -22,6 +22,15 @@ const WORKBUDDY_DYNAMIC_ROUTES: ReadonlySet<string> = new Set([
   'auto', 'default', 'default-model', 'fast-model', 'balanced-model', 'primary-model',
 ])
 
+/**
+ * DeepSeek V4.1 Flash's visible-content seed did not improve reasoning in use, so both regional ids
+ * stay off. Other WorkBuddy DeepSeek models keep their visible carriage.
+ */
+const WORKBUDDY_SEED_DISABLED_MODELS: ReadonlySet<string> = new Set([
+  'deepseek-v4.1-flash',
+  'deepseek-v4.1-flash-sg',
+])
+
 export function workBuddyReasoningSeedMode(model: unknown): WorkBuddyReasoningSeedMode | undefined {
   if (typeof model !== 'string') return undefined
   const id = model.trim().toLowerCase()
@@ -30,6 +39,7 @@ export function workBuddyReasoningSeedMode(model: unknown): WorkBuddyReasoningSe
   if (leaf.includes('image') || leaf.includes('video')) return undefined
   if (/^(?:kimi|k[23](?:$|[-.])|step|qwen|qwq)/.test(leaf)) return undefined
   if (/^(?:openai|gpt|claude|anthropic|gemini|google|codex|grok|xai)/.test(leaf) || /^o[134](?:$|[-.])/.test(leaf)) return undefined
+  if (WORKBUDDY_SEED_DISABLED_MODELS.has(leaf)) return undefined
   if (leaf.startsWith('deepseek')) return 'visible'
   return 'reasoning'
 }

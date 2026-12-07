@@ -60,6 +60,7 @@ describe('reasoning seed route catalog', () => {
       ],
       'workbuddy-subscription': [
         { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+        { id: 'deepseek-v4.1-flash-sg', name: 'DeepSeek V4.1 Flash' },
         { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
         { id: 'minimax-m4', name: 'MiniMax M4' },
         { id: 'glm-5.4', name: 'GLM 5.4' },
@@ -92,7 +93,6 @@ describe('reasoning seed route catalog', () => {
       { provider: 'tencent-tokenhub', providerName: 'tencent-tokenhub', model: 'MiniMax-M4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'deepseek-v4.1-flash-eco', modelName: 'DeepSeek V4.1 Flash Eco', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'opendesign', providerName: 'opendesign', model: 'GLM-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
-      { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'deepseek-v4.1-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: true },
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'deepseek-v4-pro', modelName: 'DeepSeek V4 Pro', legacyDefault: false },
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'minimax-m4', modelName: 'MiniMax M4', family: 'minimax-m4', legacyDefault: true },
       { provider: 'workbuddy-subscription', providerName: 'workbuddy-subscription', model: 'glm-5.4', modelName: 'GLM 5.4', family: 'glm-5.4', legacyDefault: false },
@@ -107,6 +107,7 @@ describe('reasoning seed route catalog', () => {
     for (const model of [
       'kimi-k3.1-pro', 'step-5', 'qwen4-max', 'default-model', 'kling-video-v3',
       'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',
+      'deepseek-v4.1-flash', 'deepseek-v4.1-flash-sg',
     ]) {
       expect(result.routes.some((route) => route.provider === 'workbuddy-subscription' && route.model === model), model).toBe(false)
     }
