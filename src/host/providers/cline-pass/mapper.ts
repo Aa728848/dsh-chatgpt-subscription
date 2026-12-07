@@ -20,7 +20,7 @@ import {
 import { NO_ANSWER_PHRASE } from '../minimax-code/mapper.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import { errorText, isAuthenticationError, isRecord, unwrapEnvelope } from './protocol.ts'
-import { PROVIDER_NAME } from './types.ts'
+import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import { ReasoningKeyDialect } from '../../common/reasoning-dialect.ts'
 
 const clineReasoningDialect = new ReasoningKeyDialect()
@@ -58,10 +58,31 @@ function flattenText(blocks: readonly CompatContentBlock[] | undefined): string 
   return (blocks ?? []).filter((block) => block.type === 'text').map((block) => block.text).join('')
 }
 
-function serializeAssistant(message: Message): ClinePassWireMessage {
+function reasoningText(message: Message): string {
+  return (message.content ?? []).filter((block) => block.type === 'reasoning').map((block) => block.text).join('')
+}
+
+/**
+ * Reasoning this request may replay. A seed turn is stamped as this line and model, so it
+ * survives. A turn from another route or model is foreign history, not this model's own
+ * thinking; replaying it would teach the target a style it never produced.
+ * A caller without a model keeps the old serialization for hand-built requests and legacy
+ * histories that predate provenance.
+ */
+function replayableReasoning(message: Message, model: string | undefined): string {
+  if (model === undefined) return reasoningText(message)
+  const source = message.source as { kind?: unknown; provider?: unknown; model?: unknown } | undefined
+  if (source === undefined) return reasoningText(message)
+  if (source.kind !== 'model') return ''
+  if (typeof source.provider === 'string' && typeof source.model === 'string'
+    && (source.provider !== PROVIDER_ID || source.model !== model)) return ''
+  return reasoningText(message)
+}
+
+function serializeAssistant(message: Message, model: string | undefined): ClinePassWireMessage {
   const content = message.content ?? []
   const text = flattenText(content)
-  const reasoning = content.filter((block) => block.type === 'reasoning').map((block) => block.text).join('')
+  const reasoning = replayableReasoning(message, model)
   const toolCalls = content.filter((block) => block.type === 'tool-call').map((block) => ({
     id: block.id,
     type: 'function' as const,
@@ -157,7 +178,7 @@ function collectImageParts(blocks: unknown, images: ResolvedRequestImages, targe
  * array; a text-only one keeps the plain-string form. An image nested in a tool result has no
  * OpenAI `tool` wire spelling, so it rides a following user message instead — the same shape
  * the shipped adapters use. */
-export function serializeMessages(messages: readonly Message[], images: ResolvedRequestImages): ClinePassWireMessage[] {
+export function serializeMessages(messages: readonly Message[], images: ResolvedRequestImages, model?: string): ClinePassWireMessage[] {
   const wire: ClinePassWireMessage[] = []
   let pendingToolImages: Array<Record<string, unknown>> = []
   let awaiting: string[] = []
@@ -220,7 +241,7 @@ export function serializeMessages(messages: readonly Message[], images: Resolved
       flushToolImages()
       // A turn boundary.
       flushDeferred()
-      wire.push(serializeAssistant(message))
+      wire.push(serializeAssistant(message, model))
       awaiting = (message.content ?? []).filter((block) => block.type === 'tool-call').map((block) => block.id)
       continue
     }
@@ -261,7 +282,7 @@ export function buildClinePassBody(
 ): ClinePassWireBody {
   const messages: ClinePassWireMessage[] = []
   if (options.system !== undefined && options.system !== '') messages.push({ role: 'system', content: options.system })
-  messages.push(...serializeMessages(options.messages, images))
+  messages.push(...serializeMessages(options.messages, images, options.model))
   const tools = (options.tools ?? []).map((tool) => ({
     type: 'function' as const,
     function: { name: tool.name, description: tool.description, parameters: tool.parameters },

@@ -812,6 +812,27 @@ function reasoningRunsAt(message: Message, blockIndex: number): ReasoningRun[] |
   return runs.length === 0 ? undefined : runs
 }
 
+/** Kept as the Anthropic thinking payload when a turn's reasoning came from another model. */
+const FOREIGN_REASONING_PLACEHOLDER = 'Reasoning from another model was omitted after the model switch.'
+
+/**
+ * Whether one assistant turn's reasoning was produced by the model currently answering.
+ * DSH stamps provider and model on every model message. Replaying another route or model
+ * would make the new model continue a thinking style it never produced, which is what a
+ * DeepSeek -> Kimi switch inherits. Seed turns are not model turns at all and never replay.
+ * A message without provenance stays replayable for pre-provenance histories and hand-built
+ * requests, where there is no evidence of a foreign author.
+ */
+function carriesOwnReasoning(message: Message, provider: string, model: string): boolean {
+  // A hand-built request may omit the route; without both identities there is nothing to compare.
+  if (provider === '' || model === '' || typeof provider !== 'string' || typeof model !== 'string') return true
+  const source = message.source as { kind?: unknown; provider?: unknown; model?: unknown } | undefined
+  if (source === undefined) return true
+  if (source.kind !== 'model') return false
+  if (typeof source.provider !== 'string' || typeof source.model !== 'string') return true
+  return source.provider === provider && source.model === model
+}
+
 /**
  * Split one message's reasoning back onto the shapes it arrived in. Block text stays authoritative:
  * recorded runs say where its slices belong. `fallbackKey` is the learned dialect for reasoning
@@ -1141,6 +1162,8 @@ function openAIAssistantContent(
   message: Message,
   toolCallIds: ToolCallIdNormalizer,
   reasoningKey: string,
+  provider: string,
+  model: string,
 ): { content: string; toolCalls: OpenAIMessage[]; reasoning: ReplayedReasoning } {
   const textParts: string[] = []
   const toolCalls: OpenAIMessage[] = []
@@ -1161,7 +1184,10 @@ function openAIAssistantContent(
       toolCalls.push(call)
     }
   }
-  return { content: textParts.join(''), toolCalls, reasoning: replayedReasoning(message, reasoningKey) }
+  const reasoning = carriesOwnReasoning(message, provider, model)
+    ? replayedReasoning(message, reasoningKey)
+    : NO_REASONING
+  return { content: textParts.join(''), toolCalls, reasoning }
 }
 
 
@@ -1488,7 +1514,7 @@ export function buildOpenAIRequest(
       // reading it per message could change it mid-build if another turn closes
       // a stream concurrently, which would send one request under two spellings.
       const reasoningKey = reasoningDialect.outboundKey()
-      const { content, toolCalls, reasoning } = openAIAssistantContent(message, toolCallIds, reasoningKey)
+      const { content, toolCalls, reasoning } = openAIAssistantContent(message, toolCallIds, reasoningKey, options.provider, options.model)
       // An assistant turn with neither text, nor calls, nor reasoning carries nothing on this wire.
       if (content === '' && toolCalls.length === 0 && reasoning.fields.length === 0 && reasoning.details.length === 0) continue
       settleOpenToolCalls()
@@ -1812,16 +1838,31 @@ function anthropicUserContent(
   return blocks
 }
 
-function anthropicAssistantContent(message: Message, toolCallIds: ToolCallIdNormalizer): AnthropicBlock[] {
+function anthropicAssistantContent(
+  message: Message,
+  toolCallIds: ToolCallIdNormalizer,
+  provider: string,
+  model: string,
+): AnthropicBlock[] {
   const blocks: AnthropicBlock[] = []
+  const ownReasoning = carriesOwnReasoning(message, provider, model)
+  let foreignReasoningMarked = false
   for (const block of message.content) {
     if (!isRecord(block)) continue
     if (block.type === 'text' && typeof block.text === 'string') {
       const text = sanitizeText(block.text)
       if (text !== '') blocks.push({ type: 'text', text })
     } else if (block.type === 'reasoning') {
-      // Replay unsigned thinking on Kimi's Anthropic wire: dropping it makes tool-call turns fail. Preserve
-      // any signature unchanged for Anthropic models that require it.
+      // Replay unsigned thinking on Kimi's Anthropic wire: dropping it makes tool-call turns fail.
+      // A foreign trace is replaced by one marker: the turn stays valid without teaching this
+      // model another model's thinking. A signature travels only with its own reasoning.
+      if (!ownReasoning) {
+        if (!foreignReasoningMarked) {
+          blocks.push({ type: 'thinking', thinking: FOREIGN_REASONING_PLACEHOLDER })
+          foreignReasoningMarked = true
+        }
+        continue
+      }
       const thinkingText = typeof block.text === 'string' ? sanitizeText(block.text) : ''
       const sig = typeof block.signature === 'string' && block.signature.trim() !== '' ? block.signature : undefined
       if (thinkingText !== '' || sig !== undefined) {
@@ -1903,7 +1944,7 @@ export function buildAnthropicRequest(
     entries.push({
       role: message.role === 'assistant' ? 'assistant' : 'user',
       content: message.role === 'assistant'
-        ? anthropicAssistantContent(message, toolCallIds)
+        ? anthropicAssistantContent(message, toolCallIds, options.provider, options.model)
         : anthropicUserContent(message, images, toolCallIds, media),
     })
   }

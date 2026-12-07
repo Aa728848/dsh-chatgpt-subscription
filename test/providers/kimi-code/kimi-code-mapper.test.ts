@@ -183,6 +183,76 @@ describe('buildOpenAIRequest', () => {
     expect(assistant?.content).toBe('answer')
   })
 
+  it('does not replay a seed or another model\'s reasoning after a model switch', () => {
+    const body = buildOpenAIRequest(options({
+      provider: 'kimi-code',
+      model: 'k3.1-pro',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'go' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'model', provider: 'qianwen-token-plan', model: 'deepseek-v4.1-flash-1017' },
+          content: [
+            { type: 'reasoning', text: 'foreign plan' },
+            { type: 'text', text: 'foreign answer' },
+          ],
+        } as Message,
+        { role: 'user', content: [{ type: 'text', text: 'continue' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'reasoning-seed' },
+          content: [
+            { type: 'reasoning', text: 'seed plan' },
+            { type: 'text', text: 'seed answer' },
+          ],
+        } as Message,
+        { role: 'user', content: [{ type: 'text', text: 'and now Kimi' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'model', provider: 'kimi-code', model: 'k3.1-pro' },
+          content: [
+            { type: 'reasoning', text: 'own plan' },
+            { type: 'text', text: 'own answer' },
+          ],
+        } as Message,
+      ],
+    }))
+    const assistants = (body.messages as Array<Record<string, unknown>>).filter((entry) => entry.role === 'assistant')
+    expect(assistants.map((entry) => entry.reasoning_content)).toEqual(['', '', 'own plan'])
+    expect(assistants.map((entry) => entry.content)).toEqual(['foreign answer', 'seed answer', 'own answer'])
+  })
+
+  it('replays Kimi\'s own reasoning on the tool-continuation request but not the foreign trace', () => {
+    const body = buildOpenAIRequest(options({
+      provider: 'kimi-code',
+      model: 'k3.1-pro',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'go' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'model', provider: 'qianwen-token-plan', model: 'deepseek-v4.1-flash-1017' },
+          content: [
+            { type: 'reasoning', text: 'foreign plan' },
+            { type: 'text', text: 'foreign answer' },
+          ],
+        } as Message,
+        { role: 'user', content: [{ type: 'text', text: 'continue' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'model', provider: 'kimi-code', model: 'k3.1-pro' },
+          content: [
+            { type: 'reasoning', text: 'own plan' },
+            { type: 'tool-call', id: 'call_1', name: 'read', arguments: '{"path":"a"}' },
+          ],
+        } as Message,
+        toolResultMessage('call_1', 'file'),
+      ],
+    }))
+    const assistants = (body.messages as Array<Record<string, unknown>>).filter((entry) => entry.role === 'assistant')
+    expect(assistants[0]?.reasoning_content).toBe('')
+    expect(assistants[1]?.reasoning_content).toBe('own plan')
+    expect(Array.isArray(assistants[1]?.tool_calls)).toBe(true)
+  })
   it('carries a stable prompt cache key that identifies the conversation', () => {
     const sessionId = 'sess-stable-key'
     const first = buildOpenAIRequest(options({ sessionId: sessionId as never }))
@@ -431,6 +501,42 @@ describe('buildAnthropicRequest', () => {
     const content = assistant?.content as Array<Record<string, unknown>>
     expect(content[0]).toEqual({ type: 'thinking', thinking: 'I should read the file first.' })
     expect(content[1]?.type).toBe('tool_use')
+  })
+
+  it('marks a foreign thinking block after a model switch instead of replaying it', () => {
+    const body = buildAnthropicRequest(options({
+      provider: 'kimi-code',
+      model: 'k3.1-pro',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'go' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'model', provider: 'qianwen-token-plan', model: 'deepseek-v4.1-flash-1017' },
+          content: [
+            { type: 'reasoning', text: 'foreign plan' },
+            { type: 'tool-call', id: 'call_1', name: 'read', arguments: '{"path":"a"}' },
+          ],
+        } as Message,
+        toolResultMessage('call_1', 'file'),
+        { role: 'user', content: [{ type: 'text', text: 'and now Kimi' }] } as Message,
+        {
+          role: 'assistant',
+          source: { kind: 'model', provider: 'kimi-code', model: 'k3.1-pro' },
+          content: [
+            { type: 'reasoning', text: 'own plan' },
+            { type: 'text', text: 'own answer' },
+          ],
+        } as Message,
+      ],
+    }))
+    const assistants = (body.messages as Array<Record<string, unknown>>).filter((entry) => entry.role === 'assistant')
+    const foreign = assistants[0]?.content as Array<Record<string, unknown>>
+    expect(foreign[0]?.type).toBe('thinking')
+    expect(String(foreign[0]?.thinking)).toContain('omitted')
+    expect(String(foreign[0]?.thinking)).not.toContain('foreign plan')
+    expect(foreign[1]?.type).toBe('tool_use')
+    const own = assistants[1]?.content as Array<Record<string, unknown>>
+    expect(own[0]).toEqual({ type: 'thinking', thinking: 'own plan' })
   })
 
   it('carries a provider signature through when one arrived', () => {

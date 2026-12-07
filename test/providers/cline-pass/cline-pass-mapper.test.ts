@@ -12,6 +12,7 @@ import {
   type ClinePassWireBody,
 } from '../../../src/host/providers/cline-pass/mapper.ts'
 import type { ContentBlock, GenerateOptions, Message } from '../../../src/host/common/llm-compat.ts'
+import { REASONING_SEED_EXCHANGES, insertReasoningSeed, type SeedMessage } from '../../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 
 function messagesOf(...messages: Message[]): GenerateOptions['messages'] {
   return messages
@@ -84,6 +85,58 @@ describe('Cline Pass request serialization', () => {
     ])
   })
 
+  it('replays the seed and its own reasoning, but not a foreign Kimi trace', () => {
+    const history: Message[] = [
+      { role: 'system', content: [{ type: 'text', text: 'system' }] },
+      { role: 'user', content: [{ type: 'text', text: 'go' }] },
+      {
+        role: 'assistant',
+        source: { kind: 'model', provider: 'kimi-code', model: 'k3.1-pro' } as never,
+        content: [
+          { type: 'reasoning', text: 'KIMI_HISTORY_THOUGHT' },
+          { type: 'text', text: 'kimi answer' },
+        ],
+      },
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+      {
+        role: 'assistant',
+        source: { kind: 'model', provider: 'cline-pass', model: 'deepseek-v4.1-flash' } as never,
+        content: [
+          { type: 'reasoning', text: 'own thought' },
+          { type: 'text', text: 'own answer' },
+        ],
+      },
+    ]
+    const seeded = insertReasoningSeed(history as unknown as SeedMessage[], 'cline-pass', 'deepseek-v4.1-flash') as unknown as Message[]
+    const wire = serializeMessages(seeded, new Map(), 'deepseek-v4.1-flash')
+    const reasoning = wire.filter((message) => message.role === 'assistant').map((message) => message.reasoning_content)
+    expect(reasoning).toContain(REASONING_SEED_EXCHANGES[0]!.reasoning)
+    expect(reasoning).toContain('own thought')
+    expect(reasoning).not.toContain('KIMI_HISTORY_THOUGHT')
+  })
+
+  it('keeps a foreign tool-call group valid without replaying its reasoning', () => {
+    const wire = serializeMessages([
+      { role: 'user', content: [{ type: 'text', text: 'go' }] },
+      {
+        role: 'assistant',
+        source: { kind: 'model', provider: 'kimi-code', model: 'k3.1-pro' } as never,
+        content: [
+          { type: 'reasoning', text: 'KIMI_HISTORY_THOUGHT' },
+          { type: 'tool-call', id: ToolCallId('call_1'), name: 'read', arguments: '{"path":"a"}' },
+        ],
+      },
+      {
+        role: 'user',
+        source: { kind: 'tool', callId: 'call_1' },
+        content: [{ type: 'tool-result', toolCallId: 'call_1', content: [{ type: 'text', text: 'file' }] }],
+      },
+    ], new Map(), 'deepseek-v4.1-flash')
+    const assistant = wire.find((message) => message.role === 'assistant')
+    expect(assistant?.reasoning_content).toBeUndefined()
+    expect(assistant?.tool_calls?.[0]?.id).toBe('call_1')
+    expect(wire.find((message) => message.role === 'tool')?.tool_call_id).toBe('call_1')
+  })
   it('builds a streaming body with tools and the configured output budget', () => {
     const options = {
       provider: 'cline-pass',

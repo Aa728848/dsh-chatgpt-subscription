@@ -200,6 +200,7 @@
 - **模型、思考与协议特性**：
   - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
   - 严格遵循 K3 规范：思考档位仅发模型声明集合（`low` / `high` / `max`；`k3.1-pro` 系列强制开启思考），开启思考时历史 assistant 消息必带 `reasoning_content`，不发 `temperature`，`stop` 裁剪至 ≤5 条且每条 ≤32 字节；
+  - **跨模型切换**：从其他线路或模型切到 Kimi 后，历史中不属于当前 Kimi 模型的思考不再作为 Kimi 自己的思考回放；对应 assistant 回合以空思考字段满足 Preserved Thinking 协议，回答正文与工具调用保持不变。
   - 支持 `k3` 消息级动态工具声明（`dynamically_loaded_tools`），并在工具调用批次未闭合前自动缓冲中途插入的系统/用户消息，杜绝工具结果乱序 400；
   - 支持视频输入（`k3`、`kimi-for-coding`、`k3.1-pro` 系列）；输入框直接添加的视频会自动作为视频输入发送，另注册 `kimi_attach_video` 工具用于指定本地路径或 http(s) 链接（视频预算 48 MiB base64）；
   - **粘性双水位内联图片预算**：默认 20 MiB 高水位 / 10 MiB 低水位（`DSH_KIMI_CODE_MAX_IMAGE_BYTES` 可覆盖），只计量实际发送的 base64 字节；OpenAI 协议下成功上传的 `ms://` 图片引用不占该预算，上传失败回退为内联时重新计量。已淘汰旧图持久化记录，避免后续轮次反复重算打断前缀缓存；
@@ -303,6 +304,7 @@
   - 上游渠道完全由 Cline 网关自动选择，不发送 `provider` / `providerOptions` 钉选字段；只从响应 `provider_metadata` 读回真实服务渠道；
   - 对无 ZDR 保障的匿名贡献者路由（`openai-compatible-private`）在 UI 上显式给出 `⚠` 警示；
   - 可选开启 5 个 `cline_pass_*` 管理工具（默认关闭以保持工具列表精简与缓存稳定，开启后重启 DSH 生效）。
+  - **思考回放边界**：只回放本线路、本模型产生的历史思考与精简示范；从 Kimi 等其他线路切来时，不会把外部思考重复带入请求。
 
 ### 宿主路由（`/cline-pass/api`）
 
