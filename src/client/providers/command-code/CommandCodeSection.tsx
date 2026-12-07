@@ -547,7 +547,7 @@ export function CommandCodeSection({ onModelChange, loadModelDirectory }: Props)
             <p className="dsha-muted">{status?.zeroDataRetentionLocked === true ? t.zdrLocked : t.zdrToggleHint}</p>
           </div>
           <input
-            type="checkbox"
+            type="checkbox" role="switch" className="dsha-switch"
             aria-label={t.zdrToggle}
             data-testid="command-code-zdr-toggle"
             checked={status?.zeroDataRetention === true}

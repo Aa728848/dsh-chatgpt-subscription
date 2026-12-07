@@ -46,7 +46,6 @@ export function installClinePassStyles(): void {
 .dshcp-adv-control.dsha-select{max-width:240px;min-width:240px;width:240px}
 .dshcp-adv-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 .dshcp-adv-num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;text-align:right;font-variant-numeric:tabular-nums}
-.dshcp-check{flex:none;width:16px;height:16px;margin:0;cursor:pointer;accent-color:var(--dsw-alias-button-info-fill,#397ee8)}
 @media(max-width:720px){
   .dshcp-history-row{grid-template-columns:110px minmax(90px,1fr) 100px}
   .dshcp-history-row>:nth-child(4){display:none}

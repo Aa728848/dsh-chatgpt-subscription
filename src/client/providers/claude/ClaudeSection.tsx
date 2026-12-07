@@ -345,19 +345,19 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
         </div>
         <div className="dsha-pref-row">
           <div><strong>{t.fastMode}</strong><p className="dsha-muted">{t.fastModeHint}</p></div>
-          <input type="checkbox" aria-label={t.fastMode} checked={status?.fastMode === true} disabled={busy !== null || status === null} onChange={event => { void updateFastMode(event.currentTarget.checked) }} />
+          <input type="checkbox" role="switch" className="dsha-switch" aria-label={t.fastMode} checked={status?.fastMode === true} disabled={busy !== null || status === null} onChange={event => { void updateFastMode(event.currentTarget.checked) }} />
         </div>
         <div className="dsha-pref-row">
           <div><strong>{t.cacheKeepalive}</strong><p className="dsha-muted">{t.cacheKeepaliveHint}</p></div>
-          <input type="checkbox" aria-label={t.cacheKeepalive} checked={status?.cacheKeepalive === true} disabled={busy !== null || status === null} onChange={event => { void updateCacheKeepalive(event.currentTarget.checked) }} />
+          <input type="checkbox" role="switch" className="dsha-switch" aria-label={t.cacheKeepalive} checked={status?.cacheKeepalive === true} disabled={busy !== null || status === null} onChange={event => { void updateCacheKeepalive(event.currentTarget.checked) }} />
         </div>
         <div className="dsha-pref-row">
           <div><strong>{t.autoCompactSubagents}</strong><p className="dsha-muted">{t.autoCompactSubagentsHint}</p></div>
-          <input type="checkbox" aria-label={t.autoCompactSubagents} checked={status?.autoCompactSubagents !== false} disabled={busy !== null || status === null} onChange={event => { void updateAutoCompactSubagents(event.currentTarget.checked) }} />
+          <input type="checkbox" role="switch" className="dsha-switch" aria-label={t.autoCompactSubagents} checked={status?.autoCompactSubagents !== false} disabled={busy !== null || status === null} onChange={event => { void updateAutoCompactSubagents(event.currentTarget.checked) }} />
         </div>
         <div className="dsha-pref-row">
           <div><strong>{t.autoCompactAfterTasks}</strong><p className="dsha-muted">{t.autoCompactAfterTasksHint}</p></div>
-          <input type="checkbox" aria-label={t.autoCompactAfterTasks} checked={status?.autoCompactAfterTasks === true} disabled={busy !== null || status === null} onChange={event => { void updateAutoCompactAfterTasks(event.currentTarget.checked) }} />
+          <input type="checkbox" role="switch" className="dsha-switch" aria-label={t.autoCompactAfterTasks} checked={status?.autoCompactAfterTasks === true} disabled={busy !== null || status === null} onChange={event => { void updateAutoCompactAfterTasks(event.currentTarget.checked) }} />
         </div>
         <p className="dsha-muted" style={{ paddingTop: 10 }}>{t.modelLadders}</p>
         {status?.models.map((model) => (

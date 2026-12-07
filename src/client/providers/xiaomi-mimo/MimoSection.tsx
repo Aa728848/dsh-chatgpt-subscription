@@ -55,7 +55,7 @@ export function XiaomiMimoTokenPlanSection(props: XiaomiMimoSectionProps = {}): 
     <section className="dsha-group dshmimo-cache">
       <div className="dsha-grouphead"><h3>{t.cacheSection}</h3></div>
       <p className="dsha-muted">{t.cacheDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.cacheEnabled}</strong></div><input type="checkbox" aria-label={t.cacheEnabled} checked={status?.cacheEnabled === true} disabled={busy !== null} onChange={event => void view.update({ cacheEnabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
+      <div className="dsha-pref-row"><div><strong>{t.cacheEnabled}</strong></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.cacheEnabled} checked={status?.cacheEnabled === true} disabled={busy !== null} onChange={event => void view.update({ cacheEnabled: event.currentTarget.checked }).catch(() => undefined)} /></div>
       <div className="dsha-pref-row"><div><strong>{t.cacheTtl}</strong></div><select className="dsha-select" aria-label={t.cacheTtl} value={status?.cacheTtl ?? '5m'} disabled={busy !== null || status?.cacheEnabled !== true} onChange={event => { const value = event.currentTarget.value; if (isXiaomiMimoCacheTtl(value)) void view.update({ cacheTtl: value }).catch(() => undefined) }}>
         {XIAOMI_MIMO_CACHE_TTLS.map(ttl => <option key={ttl} value={ttl}>{ttl === '5m' ? t.ttl5m : t.ttl1h}</option>)}
       </select></div>
@@ -68,7 +68,7 @@ export function XiaomiMimoTokenPlanSection(props: XiaomiMimoSectionProps = {}): 
       <div className="dsha-pref-row"><div><strong>{t.defaultEffort}</strong><p className="dsha-muted">{t.effortHint}</p></div><select className="dsha-select" aria-label={t.defaultEffort} value={status?.defaultReasoningEffort ?? ''} disabled={busy !== null} onChange={event => { const value = event.currentTarget.value; void view.setDefaultEffort(isXiaomiMimoReasoningEffort(value) ? value : null).catch(() => undefined) }}>
         <option value="">{t.effortDefault}</option>{XIAOMI_MIMO_REASONING_EFFORTS.map(effort => <option key={effort} value={effort}>{t[EFFORT_KEYS[effort]]}</option>)}
       </select></div>
-      <div className="dsha-pref-row"><div><strong>{t.thinkingSummary}</strong><p className="dsha-muted">{t.thinkingSummaryHint}</p></div><input type="checkbox" aria-label={t.thinkingSummary} checked={status?.thinkingSummary === true} disabled={busy !== null} onChange={event => void view.update({ thinkingSummary: event.currentTarget.checked }).catch(() => undefined)} /></div>
+      <div className="dsha-pref-row"><div><strong>{t.thinkingSummary}</strong><p className="dsha-muted">{t.thinkingSummaryHint}</p></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.thinkingSummary} checked={status?.thinkingSummary === true} disabled={busy !== null} onChange={event => void view.update({ thinkingSummary: event.currentTarget.checked }).catch(() => undefined)} /></div>
     </section>
 
     <section className="dsha-group dshmimo-models">

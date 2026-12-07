@@ -481,7 +481,7 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
           </div>
           <label className="dsha-label">
             <input
-              type="checkbox"
+              type="checkbox" role="switch" className="dsha-switch"
               aria-label={t.cacheRequestParams}
               checked={status?.cacheRequestParams === true}
               disabled={busy !== null}
@@ -729,7 +729,7 @@ export function StepCodeSection({ onModelChange }: StepCodeSectionProps = {}): R
           </div>
           <label className="dsha-label">
             <input
-              type="checkbox"
+              type="checkbox" role="switch" className="dsha-switch"
               aria-label={t.campaignAutoClaim}
               checked={campaign?.enabled === true}
               disabled={busy !== null || campaign === null}

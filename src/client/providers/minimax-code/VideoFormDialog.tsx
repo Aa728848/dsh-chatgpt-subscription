@@ -426,7 +426,7 @@ export function VideoFormDialog({
                 </label>
                 <input
                   id="dshm-video-watermark"
-                  type="checkbox"
+                  type="checkbox" role="switch" className="dsha-switch"
                   checked={watermark}
                   onChange={(event) => { setWatermark(event.currentTarget.checked) }}
                 />

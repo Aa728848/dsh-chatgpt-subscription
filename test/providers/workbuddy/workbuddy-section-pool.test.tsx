@@ -311,7 +311,7 @@ describe('WorkBuddy settings card', () => {
     await act(async () => root.render(createElement(WorkBuddySection, {})))
 
     const toggle = [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
-      .find((input) => input.closest('.dsha-row')?.textContent?.includes(zh.checkinAuto))!
+      .find((input) => input.closest('.dsha-pref-row')?.textContent?.includes(zh.checkinAuto))!
     expect(toggle.checked).toBe(true)
     // A real click: React's input value tracking suppresses onChange when the
     // checked property is assigned directly before dispatching the event.

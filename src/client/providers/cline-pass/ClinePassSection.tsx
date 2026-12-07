@@ -876,8 +876,9 @@ export function ClinePassSection(props: Props): React.ReactElement {
               <p className="dsha-muted" style={{ fontSize: 12, marginTop: 2 }}>{t.exposeToolsHint}</p>
             </div>
             <input
-              className="dshcp-check"
+              className="dsha-switch"
               type="checkbox"
+              role="switch"
               aria-label={t.exposeTools}
               checked={status?.exposeTools === true}
               disabled={busyAny}

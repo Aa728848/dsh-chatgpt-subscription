@@ -450,10 +450,13 @@ export function WorkBuddySection({ onModelChange, loadModelDirectory }: WorkBudd
             <h3>{t.dailyCheckin}</h3>
           </div>
           <p className="dsha-muted">{t.checkinHint}</p>
-          <div className="dsha-row" style={{ marginBottom: 8 }}>
-            <span className="dsha-label" style={{ fontWeight: 600 }}>{t.checkinAuto}</span>
+          <div className="dsha-pref-row">
+            <div><strong>{t.checkinAuto}</strong></div>
             <input
               type="checkbox"
+              role="switch"
+              className="dsha-switch"
+              aria-label={t.checkinAuto}
               checked={status.checkin.enabled}
               disabled={busy !== null}
               onChange={(event) => void updateCheckin({ enabled: event.currentTarget.checked })}

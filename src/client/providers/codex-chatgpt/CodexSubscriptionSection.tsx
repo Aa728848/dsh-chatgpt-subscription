@@ -827,18 +827,18 @@ export function CodexSubscriptionSection({ t }: Props): React.JSX.Element {
           </div>
         </div>
         <label className="dsh-codex-check">
-          <input type="checkbox" checked={preferences?.fastMode === true} disabled={busy !== null} onChange={(event) => updatePreferences({ fastMode: event.currentTarget.checked })} />
           <span>
             <strong>{t('fastMode')}</strong>
             <small>{t('fastModeHint')}</small>
           </span>
+          <input type="checkbox" role="switch" className="dsha-switch" checked={preferences?.fastMode === true} disabled={busy !== null} onChange={(event) => updatePreferences({ fastMode: event.currentTarget.checked })} />
         </label>
         <label className="dsh-codex-check">
-          <input type="checkbox" checked={preferences?.quickQuotaVisible === true} disabled={busy !== null} onChange={(event) => updatePreferences({ quickQuotaVisible: event.currentTarget.checked })} />
           <span>
             <strong>{t('quickQuota')}</strong>
             <small>{t('quickQuotaHint')}</small>
           </span>
+          <input type="checkbox" role="switch" className="dsha-switch" checked={preferences?.quickQuotaVisible === true} disabled={busy !== null} onChange={(event) => updatePreferences({ quickQuotaVisible: event.currentTarget.checked })} />
         </label>
       </Section>
 

@@ -120,7 +120,7 @@ export function AlibabaTokenPlanSection(props: AtpSectionProps = {}): React.JSX.
         <button className="dsha-btn" disabled={busy !== null || status?.cacheStats === undefined} onClick={() => void view.resetCache()}>{t.cacheReset}</button>
       </div></div>
       <p className="dsha-muted">{t.cacheDesc}</p>
-      <div className="dsha-pref-row"><div><strong>{t.explicitCache}</strong><p className="dsha-muted">{t.explicitCacheHint}</p></div><input type="checkbox" aria-label={t.explicitCache} checked={status?.explicitCache === true} disabled={busy !== null} onChange={event => void view.setExplicitCache(event.currentTarget.checked).catch(() => undefined)} /></div>
+      <div className="dsha-pref-row"><div><strong>{t.explicitCache}</strong><p className="dsha-muted">{t.explicitCacheHint}</p></div><input type="checkbox" role="switch" className="dsha-switch" aria-label={t.explicitCache} checked={status?.explicitCache === true} disabled={busy !== null} onChange={event => void view.setExplicitCache(event.currentTarget.checked).catch(() => undefined)} /></div>
       <div className="dsha-row"><span className="dsha-label">{t.cacheHitRatio}</span><span className="dsha-value">{hitRatio === null ? t.cacheNoData : Math.round(hitRatio * 100) + '%'}</span></div>
     </section>
     <LineProxySection line="alibaba-token-plan" />

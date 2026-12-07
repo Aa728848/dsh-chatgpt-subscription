@@ -17,7 +17,7 @@ export function QoderSwitchRow({ title, hint, checked, disabled = false, onChang
       <input
         type="checkbox"
         role="switch"
-        className="dshq-switch"
+        className="dsha-switch"
         checked={checked}
         disabled={disabled}
         onChange={(event) => { onChange(event.target.checked) }}

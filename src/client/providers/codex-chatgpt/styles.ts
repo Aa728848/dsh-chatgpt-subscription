@@ -70,8 +70,7 @@ const CSS = `
 .dsh-codex-context-save:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-codex-context-save:focus-visible{outline:2px solid var(--dsw-alias-button-info-fill,#397ee8);outline-offset:2px}
 .dsh-codex-context-save:disabled{cursor:default;opacity:.45}
-.dsh-codex-check{align-items:flex-start;border-bottom:0.5px solid var(--dsw-alias-border-l2);cursor:pointer;display:flex;gap:10px;padding:12px 0}
-.dsh-codex-check input{flex:none;margin-top:2px}
+.dsh-codex-check{align-items:center;border-bottom:0.5px solid var(--dsw-alias-border-l2);cursor:pointer;display:flex;gap:16px;justify-content:space-between;padding:12px 0}
 .dsh-codex-check small{color:var(--dsw-alias-label-secondary);display:block;font-size:12px;line-height:1.45;margin-top:2px}
 .dsh-codex-quota-card{background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l2);border-radius:8px;margin-top:12px;padding:12px}
 .dsh-codex-quota-title{align-items:center;display:flex;font-size:13px;gap:8px;justify-content:space-between}

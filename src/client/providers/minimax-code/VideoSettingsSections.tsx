@@ -241,7 +241,7 @@ export function VideoDefaultsSection({ t, initial, onSave }: {
         <label className="dsha-label" htmlFor="dshm-video-default-watermark">{t('videoWatermarkLabel')}</label>
         <input
           id="dshm-video-default-watermark"
-          type="checkbox"
+          type="checkbox" role="switch" className="dsha-switch"
           checked={defaults.watermark}
           onChange={(event) => { apply({ ...defaults, watermark: event.currentTarget.checked }) }}
         />

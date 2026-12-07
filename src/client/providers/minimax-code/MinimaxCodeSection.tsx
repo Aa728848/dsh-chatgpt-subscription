@@ -116,10 +116,13 @@ export function MinimaxCodeSection({ onModelChange }: MinimaxCodeSectionProps): 
             <h3>{t('dailyCheckin')}</h3>
           </div>
           <p className="dsha-muted">{t('checkinHint')}</p>
-          <div className="dsha-row" style={{ marginBottom: 8 }}>
-            <span className="dsha-label" style={{ fontWeight: 600 }}>{t('checkinAuto')}</span>
+          <div className="dsha-pref-row">
+            <div><strong>{t('checkinAuto')}</strong></div>
             <input
               type="checkbox"
+              role="switch"
+              className="dsha-switch"
+              aria-label={t('checkinAuto')}
               checked={status.checkin.enabled}
               disabled={busy !== null}
               onChange={(event) => void setCheckinEnabled(event.currentTarget.checked)}

@@ -972,7 +972,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             <p className="dsha-muted">{t.autoCompactAfterTasksHint}</p>
           </div>
           <input
-            type="checkbox"
+            type="checkbox" role="switch" className="dsha-switch"
             aria-label={t.autoCompactAfterTasks}
             checked={status?.autoCompactAfterTasks === true}
             disabled={busy !== null || status === null}
