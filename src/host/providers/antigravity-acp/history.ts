@@ -269,6 +269,19 @@ export function canContinue(
   return fingerprintMessages(messages, 0, covered) === fingerprint
 }
 
+/**
+ * First message a restored ACP session still needs.
+ *
+ * A completed pointer covers the request DSH sent, while the next harness history
+ * also contains the assistant message that ACP produced for it. That answer already
+ * lives in the restored server session, so echoing it would duplicate the turn.
+ */
+export function restoredPromptStart(messages: readonly Message[], covered: number): number {
+  let start = Math.max(0, Math.min(covered, messages.length))
+  while (messages[start]?.role === 'assistant') start += 1
+  return start
+}
+
 /*
  * Replay framing: synthetic user messages follow the human turn, so the request is quoted explicitly.
  * Earlier instructions and tool traffic are retained once; above the budget, older tool traffic becomes
@@ -357,6 +370,22 @@ function lastHumanRequestIndex(messages: readonly Message[]): number | undefined
     return index
   }
   return undefined
+}
+
+/**
+ * Human requests and assistant answers in order, used to prove that a loaded
+ * ACP session replayed the conversation its durable pointer names. Tool-only
+ * messages and synthetic context contribute no comparable text.
+ */
+export function recoveryTextSequence(messages: readonly Message[]): string[] {
+  const texts: string[] = []
+  for (const message of messages) {
+    if (message.role !== 'user' && message.role !== 'assistant') continue
+    if (isSyntheticUserMessage(message)) continue
+    const text = plainTextOf(message)
+    if (text !== '') texts.push(text)
+  }
+  return texts
 }
 
 /** The text one message contributes to a request quote or to the archive. */

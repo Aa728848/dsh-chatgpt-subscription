@@ -76,6 +76,38 @@ export class AcpError extends Error {
   }
 }
 
+/** Session lifecycle methods one initialized ACP connection may use. */
+export interface AcpSessionCapabilities {
+  close: boolean
+  resume: boolean
+  load: boolean
+}
+
+/**
+ * Read the session capabilities from one `initialize` result.
+ *
+ * ACP v1 gates `session/load` on the top-level `loadSession` boolean, while newer
+ * servers may additionally publish `sessionCapabilities.load`. An explicit
+ * top-level `false` wins over that extension; an object capability is required for
+ * resume/close, so `null`, `false` and a missing field all mean unsupported.
+ */
+export function readAcpSessionCapabilities(value: unknown): AcpSessionCapabilities {
+  const root = asRecord(value)
+  const agent = asRecord(root?.agentCapabilities) ?? asRecord(root?.agent_capabilities)
+  const session = asRecord(agent?.sessionCapabilities) ?? asRecord(agent?.session_capabilities)
+  const topLevelLoad = agent?.loadSession ?? agent?.load_session
+  const nestedLoad = isCapabilityObject(session?.load)
+  return {
+    close: isCapabilityObject(session?.close),
+    resume: isCapabilityObject(session?.resume),
+    load: topLevelLoad === true || (topLevelLoad !== false && nestedLoad),
+  }
+}
+
+function isCapabilityObject(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /** PyInstaller onefile needs time to unpack and to remove its own `_MEI` directory after stdin EOF. */
 export const ACP_DISPOSE_EOF_GRACE_MS = 60_000
 
@@ -113,6 +145,8 @@ export class AcpClient {
   private sessionClose = false
   /** Whether the last initialize result advertised `sessionCapabilities.resume`. */
   private sessionResume = false
+  /** Whether the last initialize result advertised `session/load`. */
+  private sessionLoad = false
   private readonly disposeEofGraceMs: number
   private readonly disposeGraceMs: number
   private readonly temp: AcpProcessTemp
@@ -180,12 +214,10 @@ export class AcpClient {
    * alongside the connection rather than letting each turn guess from the server version.
    */
   noteAgentCapabilities(value: unknown): void {
-    const root = value as {
-      agentCapabilities?: { sessionCapabilities?: { close?: unknown; resume?: unknown } }
-    } | undefined
-    const capabilities = root?.agentCapabilities?.sessionCapabilities
-    this.sessionClose = capabilities?.close !== undefined
-    this.sessionResume = capabilities?.resume !== undefined
+    const capabilities = readAcpSessionCapabilities(value)
+    this.sessionClose = capabilities.close
+    this.sessionResume = capabilities.resume
+    this.sessionLoad = capabilities.load
   }
 
   /** Whether this connection may be asked to close a session explicitly. */
@@ -196,6 +228,11 @@ export class AcpClient {
   /** Whether this connection may reconnect to an existing session without replay. */
   get supportsSessionResume(): boolean {
     return this.sessionResume
+  }
+
+  /** Whether this connection may restore a session and replay its history to the client. */
+  get supportsSessionLoad(): boolean {
+    return this.sessionLoad
   }
 
   /**

@@ -69,6 +69,8 @@ export interface AntigravityAcpRouteOptions {
   usage(): AntigravityAcpUsageDto | undefined
   /** Context occupancy of the live turn, when the server reported one. */
   occupancy?(): { used: number; size: number; at: number } | undefined
+  /** Latest durable-session recovery decision, when this process made one. */
+  recovery?(): AntigravityAcpStatusDto['recovery']
   /** Current route conflict, when another adapter owns the id. */
   conflict(): string | null
   /** Run the line's self-check; absent in builds that do not wire it. */
@@ -132,6 +134,7 @@ export async function readStatus(
     catalogSynced: catalog !== undefined && (catalog.fromSnapshot === false || Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS),
     ...(options.usage() === undefined ? {} : { usage: options.usage() }),
     ...(options.occupancy?.() === undefined ? {} : { occupancy: options.occupancy() }),
+    ...(options.recovery?.() === undefined ? {} : { recovery: options.recovery() }),
     ...(conflict === null ? {} : { routeConflict: conflict }),
   }
 }

@@ -119,6 +119,31 @@ describe('AntigravityAcpSection', () => {
     expect(text).toContain('官方服务端不公布剩余额度')
   })
 
+  it('shows a restored load recovery without exposing session or prompt data', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ok: true,
+      value: { ...STATUS, recovery: { source: 'load', outcome: 'restored', at: 1 } },
+    })))
+    await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+    const text = container.textContent ?? ''
+    expect(text).toContain('最近一次会话恢复')
+    expect(text).toContain('原会话已恢复')
+    expect(text).toContain('原 ACP 会话')
+    expect(text).not.toContain('session/load')
+    expect(text).not.toContain('s1')
+  })
+
+  it('warns that an interrupted turn may already have run tool work', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ok: true,
+      value: { ...STATUS, recovery: { source: 'replay', outcome: 'interrupted', at: 1 } },
+    })))
+    await act(async () => root.render(createElement(AntigravityAcpSection, {})))
+    const text = container.textContent ?? ''
+    expect(text).toContain('上一轮中断，已安全重建')
+    expect(text).toContain('请检查可能已经执行的工具操作')
+  })
+
   it('offers a restore-automatic button that clears the configured executable path', async () => {
     // The catalog already ships a "restore automatic resolution" label; the card
     // The user

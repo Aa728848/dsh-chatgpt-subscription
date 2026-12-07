@@ -15,6 +15,8 @@ import {
   canContinue,
   fingerprintMessages,
   fingerprintTools,
+  recoveryTextSequence,
+  restoredPromptStart,
 } from '../../../src/host/providers/antigravity-acp/history.ts'
 import type { Message } from '../../../src/host/common/llm-compat.ts'
 import { NO_RESOLVED_IMAGES } from '../../../src/host/common/request-images.ts'
@@ -84,6 +86,32 @@ describe('buildPrompt', () => {
     expect(text).not.toContain('private trace')
     expect(text).toContain('[tool call] read_file')
     expect(text).toContain('[tool result] bytes')
+  })
+})
+
+describe('restoredPromptStart', () => {
+  it('skips the assistant answer a restored ACP session already owns', () => {
+    expect(restoredPromptStart([USER, ANSWER, { role: 'user', content: [{ type: 'text', text: 'again' }] }], 1)).toBe(2)
+  })
+
+  it('keeps every message when the covered cursor already reaches the new request', () => {
+    expect(restoredPromptStart([USER, ANSWER, { role: 'user', content: [{ type: 'text', text: 'again' }] }], 2)).toBe(2)
+  })
+
+  it('clamps an out-of-range cursor instead of reading past the history', () => {
+    expect(restoredPromptStart([USER], 9)).toBe(1)
+  })
+})
+
+describe('recoveryTextSequence', () => {
+  it('keeps human requests and assistant answers in order', () => {
+    const messages: Message[] = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'human request' }] },
+      { role: 'user', source: { kind: 'plugin-recall' }, content: [{ type: 'text', text: 'synthetic context' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+      { role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'image' } } as never] },
+    ]
+    expect(recoveryTextSequence(messages)).toEqual(['human request', 'answer'])
   })
 })
 

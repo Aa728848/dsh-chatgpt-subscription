@@ -109,6 +109,24 @@ export interface AntigravityAcpUsageDto {
   at: number
 }
 
+/** How the latest conversation recovery obtained its context. */
+export type AntigravityAcpRecoverySource = 'parked' | 'resume' | 'load' | 'replay'
+
+/** What the latest conversation recovery means for the user. */
+export type AntigravityAcpRecoveryOutcome = 'restored' | 'replayed' | 'interrupted'
+
+/**
+ * The latest conversation recovery, reduced to facts that change what the user
+ * should do. Session ids, prompts, tool payloads and raw protocol errors never
+ * cross this boundary.
+ */
+export interface AntigravityAcpRecoveryDto {
+  source: AntigravityAcpRecoverySource
+  outcome: AntigravityAcpRecoveryOutcome
+  /** Unix milliseconds the recovery path was chosen. */
+  at: number
+}
+
 /** Everything the settings card renders for this line. */
 export interface AntigravityAcpStatusDto {
   /** Whether the line serves its route at all; false only because the user switched it off. */
@@ -142,6 +160,8 @@ export interface AntigravityAcpStatusDto {
    * upstream never measured.
    */
   occupancy?: { used: number; size: number; at: number }
+  /** Latest durable-session recovery decision, when this process made one. */
+  recovery?: AntigravityAcpRecoveryDto
   /** Set when another adapter owns the route, with the reason the harness gave. */
   routeConflict?: string
   /** Human-readable paragraph for a state the card must explain; localized per language. */

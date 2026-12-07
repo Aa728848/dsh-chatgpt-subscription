@@ -6,10 +6,10 @@
  * a frame split across chunk boundaries, and a child that dies mid-request.
  */
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, writeFileSync, rmSync, rmdirSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, rmdirSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AcpClient, AcpError } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
+import { AcpClient, AcpError, readAcpSessionCapabilities } from '../../../src/host/providers/antigravity-acp/acp-client.ts'
 
 const READ_LINE_SERVER = `
 let buffer = ''
@@ -72,7 +72,8 @@ describe('AcpClient', () => {
       await expect(client.request('split', {})).resolves.toEqual({ text: 'ABCD' })
     } finally {
       await client.dispose()
-      rmSync(dir, { recursive: true, force: true })
+      unlinkSync(file)
+      rmdirSync(dir)
     }
   })
 
@@ -91,7 +92,8 @@ describe('AcpClient', () => {
       expect(updates).toEqual(['agent_message_chunk'])
     } finally {
       await client.dispose()
-      rmSync(dir, { recursive: true, force: true })
+      unlinkSync(file)
+      rmdirSync(dir)
     }
   })
 
@@ -105,7 +107,8 @@ describe('AcpClient', () => {
       expect(client.alive).toBe(true)
     } finally {
       await client.dispose()
-      rmSync(dir, { recursive: true, force: true })
+      unlinkSync(file)
+      rmdirSync(dir)
     }
   })
 
@@ -120,7 +123,8 @@ describe('AcpClient', () => {
       expect(client.alive).toBe(false)
     } finally {
       await client.dispose()
-      rmSync(dir, { recursive: true, force: true })
+      unlinkSync(file)
+      rmdirSync(dir)
     }
   })
 
@@ -152,5 +156,41 @@ describe('AcpClient', () => {
       unlinkSync(file)
       try { rmdirSync(dir) } catch { /* Preserve a non-empty failed-test directory for diagnosis. */ }
     }
+  })
+})
+
+describe('readAcpSessionCapabilities', () => {
+  it('reads the official v1 load bit and object-gated lifecycle methods', () => {
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { resume: {}, close: {}, load: {} },
+      },
+    })).toEqual({ resume: true, close: true, load: true })
+  })
+
+  it('treats missing, null, false and scalar capabilities as unsupported', () => {
+    expect(readAcpSessionCapabilities({})).toEqual({ resume: false, close: false, load: false })
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { loadSession: false, sessionCapabilities: { resume: null, close: false } },
+    })).toEqual({ resume: false, close: false, load: false })
+  })
+
+  it('accepts the nested load extension only when the v1 bit is not explicitly false', () => {
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { sessionCapabilities: { load: {} } },
+    }).load).toBe(true)
+    expect(readAcpSessionCapabilities({
+      agentCapabilities: { loadSession: false, sessionCapabilities: { load: {} } },
+    }).load).toBe(false)
+  })
+
+  it('reads the snake-case envelope published by the live server', () => {
+    expect(readAcpSessionCapabilities({
+      agent_capabilities: {
+        load_session: true,
+        session_capabilities: { resume: {}, close: {} },
+      },
+    })).toEqual({ resume: true, close: true, load: true })
   })
 })

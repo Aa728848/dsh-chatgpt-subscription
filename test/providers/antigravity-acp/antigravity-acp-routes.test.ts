@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readSettingsUpdate, readStatus, registerAntigravityAcpRoutes, visibleModels } from '../../../src/host/providers/antigravity-acp/routes.ts'
 import { AntigravityAcpSettingsStore, defaultAntigravityAcpSettings } from '../../../src/host/providers/antigravity-acp/settings.ts'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -34,7 +34,14 @@ function options(overrides: Record<string, unknown> = {}) {
     conflict: () => null,
     ...overrides,
   }
-  return { options: base, dispose: () => rmSync(dir, { recursive: true, force: true }) }
+  return {
+    options: base,
+    dispose: () => {
+      // The workspace owns files only. Remove each named entry, never a tree.
+      for (const entry of readdirSync(dir)) unlinkSync(join(dir, entry))
+      rmdirSync(dir)
+    },
+  }
 }
 
 describe('readStatus', () => {
@@ -95,6 +102,18 @@ describe('readStatus', () => {
       expect(status.models).toHaveLength(1)
       expect(status.catalogSynced).toBe(true)
       expect(status.permissionPolicy).toBe('allow')
+    } finally {
+      harness.dispose()
+    }
+  })
+
+  it('reports the latest recovery without exposing its internal session state', async () => {
+    const harness = options({
+      recovery: () => ({ source: 'load', outcome: 'restored', at: 7 }),
+    })
+    try {
+      const status = await readStatus(harness.options as never)
+      expect(status.recovery).toEqual({ source: 'load', outcome: 'restored', at: 7 })
     } finally {
       harness.dispose()
     }

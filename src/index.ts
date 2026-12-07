@@ -1582,6 +1582,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       auth: (options?: { force?: boolean }) => antigravityAcpAuth.read(options),
       usage: () => antigravityAcpAdapter.usage(),
       occupancy: () => antigravityAcpAdapter.occupancy(),
+      recovery: () => antigravityAcpAdapter.recovery(),
       runDoctor: () => runDoctor({
         resolveBinary: async () => {
           const resolved = await antigravityAcpBinary.read({ download: true })

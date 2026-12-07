@@ -7,7 +7,7 @@ const readState = () => {
   try {
     return JSON.parse(readFileSync(statePath, 'utf8'))
   } catch {
-    return { next: 0, sessions: [] }
+    return { next: 0, sessions: [], prompts: 0 }
   }
 }
 
@@ -29,9 +29,16 @@ process.stdin.on('data', (chunk) => {
     appendFileSync(logPath, JSON.stringify({ method: request.method, params: request.params }) + '\n')
 
     if (request.method === 'initialize') {
+      const sessionCapabilities = {}
+      if (process.env.ACP_RESUME !== '0') sessionCapabilities.resume = {}
+      if (process.env.ACP_CLOSE !== '0') sessionCapabilities.close = {}
+      if (process.env.ACP_LOAD === '1') sessionCapabilities.load = {}
       reply(request.id, {
         protocolVersion: 1,
-        agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } },
+        agentCapabilities: {
+          ...(process.env.ACP_LOAD === '1' ? { loadSession: true } : {}),
+          sessionCapabilities,
+        },
         authMethods: [],
       })
       continue
@@ -47,7 +54,9 @@ process.stdin.on('data', (chunk) => {
     }
 
     if (request.method === 'session/resume') {
-      if (state.sessions.includes(request.params.sessionId)) {
+      if (process.env.ACP_RESUME_FAIL === '1') {
+        fail(request.id, 'resume refused')
+      } else if (state.sessions.includes(request.params.sessionId)) {
         reply(request.id, {})
       } else {
         fail(request.id, 'unknown session')
@@ -55,7 +64,35 @@ process.stdin.on('data', (chunk) => {
       continue
     }
 
+    if (request.method === 'session/load') {
+      if (process.env.ACP_LOAD_FAIL === '1' || !state.sessions.includes(request.params.sessionId)) {
+        fail(request.id, 'load refused')
+        continue
+      }
+      if (process.env.ACP_LOAD_EMPTY !== '1') {
+        for (const update of [
+          { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: process.env.ACP_LOAD_REPLAY_TEXT ?? 'first' } },
+          ...(process.env.ACP_LOAD_SKIP_AGENT === '1'
+            ? []
+            : [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } }]),
+        ]) {
+          console.log(JSON.stringify({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: { sessionId: request.params.sessionId, update },
+          }))
+        }
+      }
+      reply(request.id, {})
+      continue
+    }
+
     if (request.method === 'session/prompt') {
+      state.prompts = (state.prompts ?? 0) + 1
+      invalidate()
+      if (process.env.ACP_PROMPT_CRASH_AT === String(state.prompts)) {
+        process.exit(7)
+      }
       console.log(JSON.stringify({
         jsonrpc: '2.0',
         method: 'session/update',

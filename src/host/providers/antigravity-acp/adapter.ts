@@ -3,6 +3,7 @@
  * `agy` process.
  */
 
+import { randomUUID } from 'node:crypto'
 import {
   LlmAdapter,
   LlmError,
@@ -36,6 +37,9 @@ import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import type {
   AntigravityAcpModelDto,
   AntigravityAcpNativeToolPolicy,
+  AntigravityAcpRecoveryDto,
+  AntigravityAcpRecoveryOutcome,
+  AntigravityAcpRecoverySource,
   AntigravityAcpUsageDto,
 } from '../../../shared/antigravity-acp-contracts.ts'
 import { AcpClient, AcpError, type AcpClientHandlers } from './acp-client.ts'
@@ -58,10 +62,12 @@ import {
   canContinue,
   fingerprintMessages,
   fingerprintTools,
+  recoveryTextSequence,
+  restoredPromptStart,
   type AcpPromptBlock,
 } from './history.ts'
 import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './settings.ts'
-import type { AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
+import type { AcpPendingTurnRef, AcpSessionRef, AcpSessionStateStore } from './session-state.ts'
 import type { AcpUpstreamCooldownStore } from './cooldown.ts'
 import {
   AUTH_REQUIRED_MESSAGE,
@@ -179,6 +185,10 @@ interface LiveTurn {
   client: AcpClient
   bridge: McpBridge
   acpSessionId: string
+  /** Identity used by the durable in-flight marker. */
+  turnId: string
+  /** True once the marker was durably written before `session/prompt`. */
+  journaled: boolean
   /** How many leading DSH messages this prompt already covers. */
   covered: number
   /** Digest of that covered range. */
@@ -276,6 +286,15 @@ interface ReleasableTurn {
   sessionsUsed?: number
 }
 
+/** One durable session that became usable again, plus the path that restored it. */
+interface RecoveredTurn {
+  stream: AsyncGenerator<StreamChunk>
+  source: 'resume' | 'load'
+}
+
+/** A load replay larger than this cannot be compared safely in memory. */
+const RECOVERY_REPLAY_MAX_CHARS = 2 * 1024 * 1024
+
 /** A tiny async queue of ACP updates with wake-on-push semantics. */
 class UpdateQueue {
   private readonly items: Record<string, unknown>[] = []
@@ -324,6 +343,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   private readonly idle: Array<{ client: AcpClient; timer: ReturnType<typeof setTimeout>; sessions: number }> = []
   private activeTurns = 0
   private lastUsage: AntigravityAcpUsageDto | undefined
+  /** Latest user-actionable recovery decision, without session or prompt data. */
+  private lastRecovery: AntigravityAcpRecoveryDto | undefined
   /**
    * Context occupancy reported by `usage_update`, when the server sends it.
    *
@@ -362,6 +383,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
   /** Token counts of the last completed turn, for the status card. */
   usage(): AntigravityAcpUsageDto | undefined {
     return this.lastUsage
+  }
+
+  /** Latest durable-session recovery decision, for the settings card. */
+  recovery(): AntigravityAcpRecoveryDto | undefined {
+    return this.lastRecovery
   }
 
   /** Context occupancy of the live turn, when the server reported it. */
@@ -408,6 +434,7 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    * unparked so they cannot write a fresh session pointer after the reset.
    */
   async forgetConversations(): Promise<void> {
+    this.lastRecovery = undefined
     for (const entry of [...this.dormant.values()]) await this.closeDormant(entry)
     for (const turn of this.live.values()) turn.parkable = false
   }
@@ -496,17 +523,44 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         return this.continueTurn(live, options, images, signal, activity)
       }
       if (live !== undefined) await this.closeTurn(live)
+      // A new main turn supersedes the previous recovery result. The replacement is
+      // recorded only after its recovered stream actually produces output.
+      this.lastRecovery = undefined
     }
+    const state = this.options.sessionState
+    const dormant = auxiliary ? undefined : this.dormant.get(dshSessionId)
+    // A prompt that reached ACP without a settled result leaves the server session
+    // in an unknown state. Resuming or loading it could repeat work whose outcome
+    // DSH never observed, so the next turn rebuilds from committed DSH history.
+    let pending: AcpPendingTurnRef | undefined
+    let pendingUnknown = false
+    if (!auxiliary && state !== undefined) {
+      try {
+        pending = await state.readPending(dshSessionId)
+      } catch {
+        // An unreadable marker is as unsafe as a present one: fail closed.
+        pendingUnknown = true
+      }
+    }
+    if (pending !== undefined || pendingUnknown) {
+      if (dormant !== undefined) await this.closeDormant(dormant)
+      await state?.delete(dshSessionId).catch(() => undefined)
+      return this.recoveryStream(
+        await this.startTurn(dshSessionId, options, settings, images, effort, signal, activity, true),
+        'replay',
+        'interrupted',
+      )
+    }
+
     // A session parked by the previous turn is both the cheapest and the most
     // faithful continuation available: the agent already holds this conversation,
     // so only what the harness appended since is sent. It is used only while the
     // two transcripts still agree - see `usableDormant`.
-    const dormant = auxiliary ? undefined : this.dormant.get(dshSessionId)
     let dormantAttemptFailed = false
     if (dormant !== undefined) {
       if (this.usableDormant(dormant, options)) {
         const resumed = await this.resumeDormant(dormant, options, settings, effort, images, signal, activity)
-        if (resumed !== undefined) return resumed
+        if (resumed !== undefined) return this.recoveryStream(resumed, 'parked', 'restored')
         // A session that could not be reconfigured or prompted has already been
         // handed back inside `resumeDormant`; the turn falls through to a cold one.
         dormantAttemptFailed = true
@@ -515,20 +569,22 @@ export class AntigravityAcpAdapter extends LlmAdapter {
       }
     }
     // The process is gone or this DSH session was not parked in this host run.
-    // Ask the durable pointer next; the official server can restore the context
-    // without replaying it, which is much cheaper than rebuilding from history.
-    const persisted = auxiliary || dormantAttemptFailed
+    // Ask the durable pointer next: resume restores context without replay, load
+    // restores it with a replay this client verifies, and only then comes a rebuild.
+    const persisted = auxiliary || dormantAttemptFailed || state === undefined
       ? undefined
-      : await this.options.sessionState?.read(dshSessionId).catch(() => undefined)
+      : await state.read(dshSessionId).catch(() => undefined)
     if (persisted !== undefined) {
       if (this.usablePersisted(persisted, options)) {
-        const resumed = await this.resumePersisted(persisted, dshSessionId, options, settings, effort, images, signal, activity)
-        if (resumed !== undefined) return resumed
+        const recovered = await this.recoverPersisted(persisted, dshSessionId, options, settings, effort, images, signal, activity)
+        if (recovered !== undefined) return this.recoveryStream(recovered.stream, recovered.source, 'restored')
       } else {
-        await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
+        await state?.delete(dshSessionId).catch(() => undefined)
       }
     }
-    return this.startTurn(dshSessionId, options, settings, images, effort, signal, activity, !auxiliary)
+    const stream = await this.startTurn(dshSessionId, options, settings, images, effort, signal, activity, !auxiliary)
+    if (auxiliary || !options.messages.some((message) => message.role === 'assistant')) return stream
+    return this.recoveryStream(stream, 'replay', 'replayed')
   }
 
   /** Start a fresh ACP session for one generation and stream its answer. */
@@ -586,6 +642,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         client,
         bridge,
         acpSessionId: sessionId,
+        turnId: randomUUID(),
+        journaled: false,
         covered: prompt.coveredMessages,
         fingerprint: prompt.fingerprint,
         model: options.model,
@@ -603,11 +661,11 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         parkable,
         closed: false,
       }
+      await this.startPrompt(turn, prompt.blocks)
       // An auxiliary request never owns the session's live entry: registering it
       // would hide the turn the user is actually reading from `run()`, and that
       // turn would then be neither parked nor released when it ended.
       if (parkable) this.live.set(dshSessionId, turn)
-      void this.sendPrompt(turn, prompt.blocks)
       return this.pump(turn, signal, activity)
     } catch (error) {
       this.activeTurns = Math.max(0, this.activeTurns - 1)
@@ -619,17 +677,18 @@ export class AntigravityAcpAdapter extends LlmAdapter {
 
   /** Whether a durable pointer still describes this conversation. */
   private usablePersisted(entry: AcpSessionRef, options: GenerateOptions): boolean {
+    if (entry.unverified === true) return false
     if (entry.cwd !== this.cwd()) return false
     if (entry.tools !== fingerprintTools(options.tools)) return false
     return canContinue(options.messages, entry.covered, entry.fingerprint)
   }
 
   /**
-   * Reconnect through `session/resume`: the server restores the conversation, the new bridge
-   * is attached, and only the delta is sent. Any failure falls back to a cold session and
-   * removes the stale pointer.
+   * Restore one durable session, preferring the no-replay `session/resume` path and falling
+   * back to `session/load`. Each attempt owns a fresh process so a failed or timed-out
+   * recovery can never leak state into the next one.
    */
-  private async resumePersisted(
+  private async recoverPersisted(
     entry: AcpSessionRef,
     dshSessionId: string,
     options: GenerateOptions,
@@ -638,17 +697,65 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     images: ResolvedRequestImages,
     signal: AbortSignal,
     activity: { pulse(): void },
-  ): Promise<AsyncGenerator<StreamChunk> | undefined> {
+  ): Promise<RecoveredTurn | undefined> {
     const limit = this.options.maxActiveTurns ?? DEFAULT_MAX_ACTIVE_TURNS
     if (this.activeTurns >= limit) return undefined
+    // Reserve one slot for the whole resume -> load chain so concurrent
+    // recoveries cannot pass the limit between attempts. A successful attempt
+    // transfers the reservation to its live turn.
     this.activeTurns += 1
+    let transferred = false
+    try {
+      const resumed = await this.tryRecoverPersisted('resume', entry, dshSessionId, options, settings, effort, images, signal, activity)
+      if (resumed !== undefined) {
+        transferred = true
+        return resumed
+      }
+      const loaded = await this.tryRecoverPersisted('load', entry, dshSessionId, options, settings, effort, images, signal, activity)
+      if (loaded !== undefined) {
+        transferred = true
+        return loaded
+      }
+      await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
+      return undefined
+    } finally {
+      if (!transferred) this.activeTurns = Math.max(0, this.activeTurns - 1)
+    }
+  }
+
+  /** Try exactly one official recovery method on a fresh ACP process. */
+  private async tryRecoverPersisted(
+    method: 'resume' | 'load',
+    entry: AcpSessionRef,
+    dshSessionId: string,
+    options: GenerateOptions,
+    settings: AntigravityAcpSettings,
+    effort: string | undefined,
+    images: ResolvedRequestImages,
+    signal: AbortSignal,
+    activity: { pulse(): void },
+  ): Promise<RecoveredTurn | undefined> {
     const queue = new UpdateQueue()
     const bridge = new McpBridge(options.tools ?? [])
     const binding: SessionBinding = {}
     let client: AcpClient | undefined
+    let handedOff = false
+    let replayUpdates = 0
+    const replay = new ReplayTranscript()
     try {
       const launch = await this.options.resolveLaunch()
       client = this.spawn(launch, queue, activity, binding)
+      // Recovery notifications are history, not a live answer. They are counted for
+      // diagnostics and discarded so a load replay can never surface as new output.
+      client.rebind({
+        onSessionUpdate: (_sessionId, update) => {
+          replayUpdates += 1
+          replay.push(update)
+          activity.pulse()
+        },
+        onPermissionRequest: async (_sessionId, params) => this.answerPermission(params),
+        onActivity: () => activity.pulse(),
+      })
       const descriptor = await bridge.start()
       const init = asRecord(await client.request('initialize', {
         protocolVersion: 1,
@@ -656,18 +763,36 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         clientInfo: { name: 'dsh-chatgpt-subscription', version: '1.0.0' },
       }, signal))
       client.noteAgentCapabilities?.(init)
-      if (client.supportsSessionResume !== true) {
-        throw new Error('The Antigravity ACP server does not advertise session resume.')
+      const supported = method === 'resume' ? client.supportsSessionResume : client.supportsSessionLoad
+      if (supported !== true) {
+        throw new Error(`The Antigravity ACP server does not advertise session ${method}.`)
       }
-      const result = asRecord(await client.request('session/resume', {
+      const result = asRecord(await client.request(`session/${method}`, {
         sessionId: entry.acpSessionId,
         cwd: this.cwd(),
         mcpServers: [descriptor],
       }, signal))
+      // A load that restores no history cannot prove that the pointer still names the
+      // conversation DSH recorded. Treat it as a failed recovery, not as an empty one.
+      if (method === 'load' && entry.covered > 0 && replayUpdates === 0) {
+        throw new Error('The Antigravity ACP server loaded the session without replaying its history.')
+      }
+      if (method === 'load') {
+        const coveredEnd = restoredPromptStart(options.messages, entry.covered)
+        const expected = recoveryTextSequence(options.messages.slice(0, coveredEnd))
+        if (replay.overflow || expected.length === 0 || !replay.contains(expected)) {
+          throw new Error('The Antigravity ACP server replayed a different conversation.')
+        }
+        const loadedSessionId = typeof result?.sessionId === 'string' ? result.sessionId : entry.acpSessionId
+        if (loadedSessionId !== entry.acpSessionId) {
+          throw new Error('The Antigravity ACP server returned a different session identity.')
+        }
+      }
       const sessionId = typeof result?.sessionId === 'string' ? result.sessionId : entry.acpSessionId
       binding.acpSessionId = sessionId
+      this.attachHandlers(client, queue, activity, binding)
       await this.applyModelAndEffort(client, sessionId, options.model, effort)
-      const prompt = buildPrompt(options, images, entry.covered)
+      const prompt = buildPrompt(options, images, restoredPromptStart(options.messages, entry.covered))
       if ((options.tools ?? []).length > 0) {
         prompt.blocks.unshift({ type: 'text', text: BRIDGE_ONLY_INSTRUCTION })
       }
@@ -676,6 +801,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         client,
         bridge,
         acpSessionId: sessionId,
+        turnId: randomUUID(),
+        journaled: false,
         covered: prompt.coveredMessages,
         fingerprint: prompt.fingerprint,
         model: options.model,
@@ -693,15 +820,22 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         parkable: true,
         closed: false,
       }
+      await this.startPrompt(turn, prompt.blocks)
       this.live.set(dshSessionId, turn)
-      void this.sendPrompt(turn, prompt.blocks)
-      return this.pump(turn, signal, activity)
+      handedOff = true
+      return {
+        stream: this.pump(turn, signal, activity),
+        source: method,
+      }
     } catch {
-      this.activeTurns = Math.max(0, this.activeTurns - 1)
-      await bridge.close().catch(() => undefined)
-      await client?.dispose().catch(() => undefined)
-      await this.options.sessionState?.delete(dshSessionId).catch(() => undefined)
+      if (signal.aborted) throw abortError()
       return undefined
+    } finally {
+      if (!handedOff) {
+        queue.close()
+        await bridge.close().catch(() => undefined)
+        await client?.dispose().catch(() => undefined)
+      }
     }
   }
 
@@ -1027,6 +1161,72 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     await this.applyConfigQuietly(client, sessionId, 'model', `${model}-${effort}`)
   }
 
+  /**
+   * Journal one prompt before it reaches ACP, then start it.
+   *
+   * The marker contains metadata only. Its purpose is ordering: once the prompt is
+   * on the wire, every crash, cancellation and lost response leaves the old server
+   * session in an unknown state until a later turn rebuilds from DSH history.
+   */
+  private async startPrompt(turn: LiveTurn, blocks: AcpPromptBlock[]): Promise<void> {
+    const state = this.options.sessionState
+    if (turn.parkable && state !== undefined) {
+      await state.begin(turn.dshSessionId, {
+        turnId: turn.turnId,
+        acpSessionId: turn.acpSessionId,
+        cwd: this.cwd(),
+        covered: turn.covered,
+        fingerprint: turn.fingerprint,
+        tools: turn.tools,
+        model: turn.model,
+        ...(turn.effort === undefined ? {} : { effort: turn.effort }),
+      })
+      turn.journaled = true
+    }
+    void this.sendPrompt(turn, blocks)
+  }
+
+  /** Clear one turn's uncertain marker without ever touching a newer turn's marker. */
+  private async settleTurn(turn: LiveTurn): Promise<void> {
+    if (!turn.journaled) return
+    await this.options.sessionState?.settle(turn.dshSessionId, turn.turnId).catch(() => undefined)
+  }
+
+  /** Remember only the user-actionable part of one recovery decision. */
+  private noteRecovery(
+    source: AntigravityAcpRecoverySource,
+    outcome: AntigravityAcpRecoveryOutcome,
+  ): void {
+    this.lastRecovery = {
+      source,
+      outcome,
+      at: this.now(),
+    }
+  }
+
+  /**
+   * Publish one recovery result only after its stream proves usable. A setup or
+   * connection failure must leave the card without a success claim.
+   */
+  private recoveryStream(
+    stream: AsyncGenerator<StreamChunk>,
+    source: AntigravityAcpRecoverySource,
+    outcome: AntigravityAcpRecoveryOutcome,
+  ): AsyncGenerator<StreamChunk> {
+    const note = (): void => this.noteRecovery(source, outcome)
+    return (async function* () {
+      let noted = false
+      for await (const chunk of stream) {
+        if (!noted) {
+          note()
+          noted = true
+        }
+        yield chunk
+      }
+      if (!noted) note()
+    })()
+  }
+
   private async applyConfigQuietly(client: AcpClient, sessionId: string, configId: string, value: string): Promise<void> {
     // A thinking level the account does not publish for this model is dropped
     // rather than failing the turn: the caller's level is a preference, and the
@@ -1152,6 +1352,8 @@ export class AntigravityAcpAdapter extends LlmAdapter {
     this.dormant.delete(entry.dshSessionId)
     if (entry.timer !== undefined) clearTimeout(entry.timer)
     const queue = new UpdateQueue()
+    this.activeTurns += 1
+    let handedOff = false
     try {
       // A model is a config option of the conversation, not a property of the
       // process: switching it here keeps the transcript the agent already has
@@ -1161,12 +1363,14 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         await this.applyModelAndEffort(entry.client, entry.acpSessionId, options.model, effort)
       }
       this.attachHandlers(entry.client, queue, activity, { acpSessionId: entry.acpSessionId })
-      const prompt = buildPrompt(options, images, entry.covered)
+      const prompt = buildPrompt(options, images, restoredPromptStart(options.messages, entry.covered))
       const turn: LiveTurn = {
         dshSessionId: entry.dshSessionId,
         client: entry.client,
         bridge: entry.bridge,
         acpSessionId: entry.acpSessionId,
+        turnId: randomUUID(),
+        journaled: false,
         covered: prompt.coveredMessages,
         fingerprint: prompt.fingerprint,
         model: options.model,
@@ -1184,14 +1388,16 @@ export class AntigravityAcpAdapter extends LlmAdapter {
         parkable: true,
         closed: false,
       }
+      await this.startPrompt(turn, prompt.blocks)
       this.live.set(turn.dshSessionId, turn)
-      this.activeTurns += 1
-      void this.sendPrompt(turn, prompt.blocks)
+      handedOff = true
       return this.pump(turn, signal, activity)
     } catch {
       queue.close()
       await this.release({ client: entry.client, bridge: entry.bridge, sessionsUsed: entry.sessionsUsed })
       return undefined
+    } finally {
+      if (!handedOff) this.activeTurns = Math.max(0, this.activeTurns - 1)
     }
   }
 
@@ -1204,14 +1410,18 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    */
   private async park(turn: LiveTurn): Promise<void> {
     turn.queue.close()
-    await this.rememberSession(turn)
+    // The completed pointer is durable before the uncertain marker is cleared. A
+    // crash between the two leaves the marker in force and therefore fails closed.
+    if (await this.rememberSession(turn)) await this.settleTurn(turn)
     const limit = this.options.dormantSessionLimit ?? DEFAULT_DORMANT_SESSION_LIMIT
     if (limit <= 0 || !turn.client.alive) {
       await this.release(turn)
       return
     }
     const previous = this.dormant.get(turn.dshSessionId)
-    if (previous !== undefined) await this.closeDormant(previous)
+    // The new pointer is already durable. Releasing an older parked process must
+    // never delete it while that process is being retired.
+    if (previous !== undefined) await this.closeDormant(previous, true)
     const entry: DormantTurn = {
       dshSessionId: turn.dshSessionId,
       client: turn.client,
@@ -1249,17 +1459,26 @@ export class AntigravityAcpAdapter extends LlmAdapter {
    * Only a parkable turn is stored: auxiliary title/compaction requests carry a
    * different history and must never replace the user's conversation pointer.
    */
-  private async rememberSession(turn: LiveTurn): Promise<void> {
-    if (!turn.parkable || turn.client.supportsSessionResume !== true) return
-    await this.options.sessionState?.write(turn.dshSessionId, {
-      acpSessionId: turn.acpSessionId,
-      cwd: this.cwd(),
-      covered: turn.covered,
-      fingerprint: turn.fingerprint,
-      tools: turn.tools,
-      model: turn.model,
-      ...(turn.effort === undefined ? {} : { effort: turn.effort }),
-    }).catch(() => undefined)
+  private async rememberSession(turn: LiveTurn): Promise<boolean> {
+    const state = this.options.sessionState
+    if (!turn.parkable || state === undefined) return true
+    if (turn.client.supportsSessionResume !== true && turn.client.supportsSessionLoad !== true) return true
+    try {
+      await state.write(turn.dshSessionId, {
+        acpSessionId: turn.acpSessionId,
+        cwd: this.cwd(),
+        covered: turn.covered,
+        fingerprint: turn.fingerprint,
+        tools: turn.tools,
+        model: turn.model,
+        ...(turn.effort === undefined ? {} : { effort: turn.effort }),
+      })
+      return true
+    } catch {
+      // Keeping the uncertain marker forces one cold replay later instead of
+      // trusting a pointer that was never durably replaced.
+      return false
+    }
   }
 
   /**
@@ -1545,6 +1764,57 @@ function readChunkText(update: Record<string, unknown>): string {
     if (typeof text === 'string') return text
   }
   return ''
+}
+
+/** Ordered user and agent messages reconstructed from one bounded load replay. */
+class ReplayTranscript {
+  private readonly messages: string[] = []
+  private key = ''
+  private text = ''
+  private chars = 0
+  overflow = false
+
+  push(update: Record<string, unknown>): void {
+    const kind = update.sessionUpdate
+    if (kind !== 'user_message_chunk' && kind !== 'agent_message_chunk') {
+      this.flush()
+      this.key = ''
+      return
+    }
+    const text = readChunkText(update)
+    if (text === '') return
+    const rawId = update.messageId ?? update.message_id
+    const key = `${kind}:${typeof rawId === 'string' ? rawId : ''}`
+    if (key !== this.key) {
+      this.flush()
+      this.key = key
+    }
+    this.chars += text.length
+    if (this.chars > RECOVERY_REPLAY_MAX_CHARS) {
+      this.overflow = true
+      this.text = ''
+      return
+    }
+    this.text += text
+  }
+
+  /** Whether every expected text appears in order inside one replayed message. */
+  contains(expected: readonly string[]): boolean {
+    this.flush()
+    let next = 0
+    for (const text of expected) {
+      const index = this.messages.findIndex((message, candidate) => candidate >= next && message.includes(text))
+      if (index < 0) return false
+      next = index + 1
+    }
+    return true
+  }
+
+  private flush(): void {
+    const text = this.text.trim()
+    if (text !== '') this.messages.push(text)
+    this.text = ''
+  }
 }
 
 function readPermissionOptions(params: Record<string, unknown>): Array<{ optionId: string; kind: string }> {

@@ -370,6 +370,37 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         )}
       </div>
 
+      {status?.recovery !== undefined && (
+        <div className="dsha-group">
+          <div className="dsha-grouphead">
+            <h3>{t.recoverySection}</h3>
+          </div>
+          <div className="dsha-row">
+            <span className="dsha-label">{t.recoveryOutcomeLabel}</span>
+            <span className="dsha-value">
+              {status.recovery.outcome === 'restored'
+                ? t.recoveryRestored
+                : status.recovery.outcome === 'interrupted'
+                  ? t.recoveryInterrupted
+                  : t.recoveryReplayed}
+            </span>
+          </div>
+          <div className="dsha-row">
+            <span className="dsha-label">{t.recoverySourceLabel}</span>
+            <span className="dsha-value">
+              {status.recovery.source === 'replay' ? t.recoverySourceHistory : t.recoverySourceSession}
+            </span>
+          </div>
+          <p className="dsha-muted">
+            {status.recovery.outcome === 'restored'
+              ? t.recoveryRestoredHint
+              : status.recovery.outcome === 'interrupted'
+                ? t.recoveryInterruptedHint
+                : t.recoveryReplayedHint}
+          </p>
+        </div>
+      )}
+
       <div className="dsha-group">
         <div className="dsha-grouphead">
           <h3>{t.binarySection}</h3>
