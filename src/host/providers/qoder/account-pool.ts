@@ -367,6 +367,32 @@ export class QoderAccountPool extends AccountPoolCore<
       credentials: await this.getFreshCredential(target.id, fetchFn),
     }
   }
+
+  /**
+   * 自动签到要覆盖整个号池，而不是当前账号。
+   *
+   * 逐账号刷新凭据；某个账号没有刷新令牌或刷新失败时只跳过它，不能让一次失效凭据
+   * 挡住其它账号的签到。顺序执行而不是并发：签到路径本来就只有小池子，串行更容易
+   * 避免同一时刻对上游形成突发请求。
+   */
+  async getCheckinTargets(fetchFn: typeof fetch = fetch): Promise<Array<{
+    accountId: string
+    credentials: QoderCredentials
+  }>> {
+    const data = await this.read()
+    const targets: Array<{ accountId: string; credentials: QoderCredentials }> = []
+    for (const account of data.accounts) {
+      try {
+        targets.push({
+          accountId: account.id,
+          credentials: await this.getFreshCredential(account.id, fetchFn),
+        })
+      } catch {
+        // 单个账号的凭据不可用不等于整池不可用；保留其它账号的领取机会。
+      }
+    }
+    return targets
+  }
 }
 
 export interface QoderPoolStatus {

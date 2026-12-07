@@ -21,11 +21,44 @@ export interface QoderCheckinAutoClaimOptions {
   now?: () => number
   ready?: () => Promise<void>
   settings: () => QoderCheckinAutoClaimSettings | Promise<QoderCheckinAutoClaimSettings>
+  /** 手动领取仍使用当前账号。 */
   target: () => Promise<QoderCheckinTarget>
+  /** 自动领取的目标集合；缺省时退回单个 target，兼容只有主账号的旧调用方。 */
+  targets?: () => Promise<readonly QoderCheckinTarget[]>
   logger?: {
     info(message: string): void
     warn(message: string): void
   }
+}
+
+/** 上游签到窗口按 UTC+8 每天 10:00 翻页。 */
+const QODER_CHECKIN_UTC8_OFFSET_MS = 8 * 60 * 60 * 1000
+const QODER_CHECKIN_WINDOW_START_MS = 10 * 60 * 60 * 1000
+
+/**
+ * 一次领取所属的窗口键。
+ *
+ * 优先用上游活动自己的 `endAt`，它才是窗口真正结束的时刻；没有 `endAt` 时才按
+ * UTC+8 的 10:00 翻页日回退。不能拿本机日期当键：用户不在 UTC+8 时，本机零点会
+ * 让同一轮活动被重复领取，或把新窗口误挡到第二天。
+ */
+export function qoderCheckinWindowKey(
+  campaign: Pick<QoderCampaign, 'endAt'> | undefined,
+  now: number,
+): string {
+  const endAt = campaign?.endAt
+  if (endAt !== undefined) {
+    const text = endAt.trim()
+    // 上游窗口以 UTC+8 为准；若 endAt 没带时区，不能交给 Date.parse 按本机时区解释。
+    const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+    const candidate = !hasZone && /\d{2}:\d{2}/.test(text) ? text + '+08:00' : text
+    const parsed = Date.parse(candidate)
+    if (Number.isFinite(parsed)) return 'end:' + new Date(parsed).toISOString()
+  }
+  const shifted = new Date(now + QODER_CHECKIN_UTC8_OFFSET_MS - QODER_CHECKIN_WINDOW_START_MS)
+  return 'utc8-window:' + shifted.getUTCFullYear()
+    + '-' + String(shifted.getUTCMonth() + 1).padStart(2, '0')
+    + '-' + String(shifted.getUTCDate()).padStart(2, '0')
 }
 
 /** 本进程已经提交过该活动；继续提交可能重复领取。 */
@@ -35,8 +68,8 @@ export class QoderCheckinAlreadyAttemptedError extends Error {}
  * Qoder 自动领取调度器。
  *
  * 自动与手动领取共用一条串行队列，避免两个入口同时提交同一活动。一次领取在提交前按
- * 「账号 + 活动 + 本地日期」记录：同一账号当天只要上游仍说它可领，本进程就不会重发；
- * 上游明确结算、切换账号或进入新一天后才解除。进程在提交后崩溃时无法跨重启保证只发一次，
+ * 「账号 + 活动 + 上游窗口」记录：同一账号在同一窗口内只要上游仍说它可领，本进程就不会
+ * 重发；上游明确结算或进入新窗口后才解除。进程在提交后崩溃时无法跨重启保证只发一次，
  * 这一点不从内存状态里假装做到。
  */
 export class QoderCheckinAutoClaimService {
@@ -104,30 +137,45 @@ export class QoderCheckinAutoClaimService {
   private async executeAuto(): Promise<void> {
     await this.options.ready?.()
     if (this.disposed || !(await this.enabled())) return
-    const target = await this.options.target()
+    const targets = this.options.targets === undefined
+      ? [await this.options.target()]
+      : await this.options.targets()
+    for (const target of targets) {
+      if (this.disposed || !(await this.enabled())) return
+      try {
+        await this.executeTarget(target)
+      } catch (error) {
+        // 一个账号的令牌刷新、列表或网络故障不能带走其它账号的签到。
+        this.options.logger?.warn(
+          `[qoder-checkin] account ${target.accountId} failed: ${this.messageOf(error)}`,
+        )
+      }
+    }
+  }
+
+  private async executeTarget(target: QoderCheckinTarget): Promise<void> {
     const campaigns = await listQoderCampaigns(target.credentials, this.requestOptions())
-    const today = this.today()
-    this.releaseSettled(target.accountId, campaigns, today)
+    this.releaseSettled(target.accountId, campaigns)
     for (const campaign of campaigns) {
       if (this.disposed || !(await this.enabled())) return
       const dto = qoderCheckinCampaignDto(campaign)
       // 自动流程只提交上游明确可领且奖励是 Credits 的活动；其它权益与未知状态留给用户判断。
       if (dto.claimed || dto.claimable !== true) continue
       if (campaign.rewardCredits === undefined || campaign.rewardCredits <= 0) continue
-      if (this.wasAttempted(target.accountId, campaign.id, today)) continue
-      const current = await this.options.target()
-      // 列表属于旧账号时宁可整轮放弃，也不能把旧账号的活动交给新账号领取。
-      if (current.accountId !== target.accountId) return
-      this.markAttempted(current.accountId, campaign.id, today)
+      const windowKey = qoderCheckinWindowKey(campaign, this.now())
+      if (this.wasAttempted(target.accountId, campaign.id, windowKey)) continue
+      this.markAttempted(target.accountId, campaign.id, windowKey)
       try {
-        const claimed = await claimQoderCampaign(current.credentials, campaign.id, this.requestOptions())
+        const claimed = await claimQoderCampaign(target.credentials, campaign.id, this.requestOptions())
         this.options.logger?.info(
-          `[qoder-checkin] auto-claimed ${campaign.id}`
+          `[qoder-checkin] auto-claimed ${target.accountId}/${campaign.id}`
           + (claimed.rewardCredits === undefined ? '' : ` (+${claimed.rewardCredits} Credits)`),
         )
       } catch (error) {
         // 结果不明或被拒绝都不自动重发；上游明确改变状态后才会解除。
-        this.options.logger?.warn(`[qoder-checkin] auto-claim ${campaign.id} failed: ${this.messageOf(error)}`)
+        this.options.logger?.warn(
+          `[qoder-checkin] auto-claim ${target.accountId}/${campaign.id} failed: ${this.messageOf(error)}`,
+        )
       }
     }
   }
@@ -138,13 +186,18 @@ export class QoderCheckinAutoClaimService {
     const settings = await this.options.settings()
     if (!settings.checkinEnabled) throw new Error('Check-in is disabled.')
     const target = await this.options.target()
-    const today = this.today()
-    if (this.wasAttempted(target.accountId, campaignId, today)) {
+    const campaigns = await listQoderCampaigns(target.credentials, this.requestOptions())
+    this.releaseSettled(target.accountId, campaigns)
+    const windowKey = qoderCheckinWindowKey(
+      campaigns.find((campaign) => campaign.id === campaignId),
+      this.now(),
+    )
+    if (this.wasAttempted(target.accountId, campaignId, windowKey)) {
       throw new QoderCheckinAlreadyAttemptedError(
         'This campaign was already submitted by this process; wait for the upstream status to change.',
       )
     }
-    this.markAttempted(target.accountId, campaignId, today)
+    this.markAttempted(target.accountId, campaignId, windowKey)
     return claimQoderCampaign(target.credentials, campaignId, this.requestOptions())
   }
 
@@ -156,9 +209,8 @@ export class QoderCheckinAutoClaimService {
     }
   }
 
-  private today(): string {
-    const date = new Date(this.options.now?.() ?? Date.now())
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  private now(): number {
+    return this.options.now?.() ?? Date.now()
   }
 
   private attemptsOf(accountId: string): Map<string, string> {
@@ -169,25 +221,27 @@ export class QoderCheckinAutoClaimService {
     return created
   }
 
-  private wasAttempted(accountId: string, campaignId: string, today: string): boolean {
-    return this.attemptsOf(accountId).get(campaignId) === today
+  private wasAttempted(accountId: string, campaignId: string, windowKey: string): boolean {
+    return this.attemptsOf(accountId).get(campaignId) === windowKey
   }
 
-  private markAttempted(accountId: string, campaignId: string, today: string): void {
-    this.attemptsOf(accountId).set(campaignId, today)
+  private markAttempted(accountId: string, campaignId: string, windowKey: string): void {
+    this.attemptsOf(accountId).set(campaignId, windowKey)
   }
 
-  private releaseSettled(accountId: string, campaigns: readonly QoderCampaign[], today: string): void {
+  private releaseSettled(accountId: string, campaigns: readonly QoderCampaign[]): void {
     const attempts = this.attemptsOf(accountId)
-    for (const [id, date] of attempts) {
-      if (date !== today) attempts.delete(id)
-    }
     const byId = new Map(campaigns.map((campaign) => [campaign.id, campaign]))
-    for (const id of attempts.keys()) {
+    const now = this.now()
+    for (const [id, windowKey] of attempts) {
       const campaign = byId.get(id)
       if (campaign === undefined) continue
       const dto = qoderCheckinCampaignDto(campaign)
-      if (dto.claimed || dto.claimable === false) attempts.delete(id)
+      if (dto.claimed || dto.claimable === false) {
+        attempts.delete(id)
+      } else if (qoderCheckinWindowKey(campaign, now) !== windowKey) {
+        attempts.delete(id)
+      }
     }
   }
 

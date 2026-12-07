@@ -574,6 +574,8 @@ describe('签到路由：开启后可用', () => {
       expect((claimed.body.value as { grantId?: string }).grantId).toBe('g-1')
       expect(calls).toEqual([
         'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',
+        // 手动领取也先读一次活动，用上游 endAt 计算窗口键，避免和自动领取重复提交。
+        'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',
         'POST https://openapi.qoder.sh/sash/api/v1/me/campaigns/c-1/claim',
       ])
     } finally {
@@ -655,6 +657,41 @@ describe('签到路由：自动领取', () => {
         'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',
         'POST https://openapi.qoder.sh/sash/api/v1/me/campaigns/c-1/claim',
       ])
+    } finally {
+      dispose()
+    }
+  })
+
+  it('自动领取覆盖号池里的所有账号，而不只是当前账号', async () => {
+    const claimedWith: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/campaigns')) {
+        return Response.json({ campaigns: [{ id: 'c-1', claimable: true, credits: 100 }] })
+      }
+      if (url.endsWith('/campaigns/c-1/claim')) {
+        claimedWith.push(new Headers(init?.headers).get('authorization') ?? '')
+        return Response.json({ grantId: 'g-1', credits: 100 })
+      }
+      return Response.json({})
+    }) as unknown as typeof fetch
+    const { pool, call, dispose } = setup({ fetchFn })
+    try {
+      await pool.addAccount(credentials())
+      await pool.addAccount(credentials({
+        uid: 'u-2',
+        accessToken: 'jt-2',
+        email: 'two@qoder.com',
+        accountName: 'Two',
+      }))
+      await call({
+        url: QODER_ROUTE_PREFIX + '/settings', method: 'POST', body: { checkinEnabled: true },
+      })
+      await call({
+        url: QODER_ROUTE_PREFIX + '/settings', method: 'POST', body: { checkinAutoClaim: true },
+      })
+      await waitFor(() => claimedWith.length === 2)
+      expect(new Set(claimedWith)).toEqual(new Set(['Bearer jt-secret', 'Bearer jt-2']))
     } finally {
       dispose()
     }

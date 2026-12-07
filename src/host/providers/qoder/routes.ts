@@ -356,6 +356,7 @@ export function registerQoderRoutes(
         }
       },
       target: () => accountPool.getQuotaReadTarget(fetchFn),
+      targets: () => accountPool.getCheckinTargets(fetchFn),
       ...(ctx.logger === undefined ? {} : { logger: ctx.logger }),
     })
   checkinService?.start()
