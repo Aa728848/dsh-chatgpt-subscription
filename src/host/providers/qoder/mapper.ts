@@ -1119,6 +1119,19 @@ export const QODER_ERROR_QUOTA_EXCEEDED = '112'
 export const QODER_ERROR_DAILY_QUOTA_EXCEEDED = '110'
 
 /**
+ * 上游「每日额度用尽，确认后可用 Credits 付费续用」的业务码。
+ *
+ * 403 + 146 会带 `subCode: MODEL_PAID_CONFIRM_REQUIRED` 与
+ * `confirmationExpiresAt`；后者是确认页的期限，不是额度重置时间。它描述的是
+ * 额度 / 付费确认，不是凭据失效——归 AUTH 会把仍有效的登录态误标成需要重新
+ * 登录，还会让号池走重新授权而不是额度冷却。
+ */
+export const QODER_ERROR_PAID_CONFIRM_REQUIRED = '146'
+
+/** 付费续用确认门的 subCode；专属资源包余额不足的 147 也使用同一枚。 */
+export const QODER_ERROR_SUB_PAID_CONFIRM_REQUIRED = 'MODEL_PAID_CONFIRM_REQUIRED'
+
+/**
  * 一次失败里上游报出来的事实（信封层与 body 层都扫，所以字段在哪一层都不丢）。
  *
  * 这些字段是上游自己的词汇：`queueCount` / `retryAfterSeconds` /
@@ -1442,14 +1455,29 @@ export function qoderQueueExhaustedError(base: LlmError, attempts: number, waite
 /**
  * 上游是不是在说「额度用尽」。
  *
- * 认三种凭据：业务码 112 / 110，以及 403 搭配的额度信号（`isQuotaExceeded` / 购买页）。
+ * 认四种凭据：业务码 112 / 110 / 146、付费续用的 `MODEL_PAID_CONFIRM_REQUIRED`
+ * subCode，以及 403 搭配的额度信号（`isQuotaExceeded` / 购买页）。
  * 额度用尽不是「这个账号坏了」，所以它归 QUOTA 而不是 AUTH——它只能等周期重置或加购。
  */
 function isQoderQuotaExhausted(facts: QoderFailureFacts, status: number | undefined): boolean {
   if (facts.codes.includes(QODER_ERROR_QUOTA_EXCEEDED)) return true
   if (facts.codes.includes(QODER_ERROR_DAILY_QUOTA_EXCEEDED)) return true
+  if (isQoderPaidConfirmRequired(facts)) return true
   if (status !== undefined && status !== 403) return false
   return facts.quotaExceeded === true || facts.pricingUrl !== undefined
+}
+
+/** 上游是否要求先确认改用 Credits 付费续用（146 / 147 共用同一种 subCode）。 */
+function isQoderPaidConfirmRequired(facts: QoderFailureFacts): boolean {
+  if (facts.codes.includes(QODER_ERROR_PAID_CONFIRM_REQUIRED)) return true
+  return facts.subCodes.some((code) => code.toUpperCase() === QODER_ERROR_SUB_PAID_CONFIRM_REQUIRED)
+}
+
+const QODER_PAID_CONFIRM_FAILURE_MARKER = new WeakSet<LlmError>()
+
+/** 这次失败是否在要求用户确认改用 Credits 付费续用。 */
+export function isQoderPaidConfirmFailure(error: unknown): boolean {
+  return error instanceof LlmError && QODER_PAID_CONFIRM_FAILURE_MARKER.has(error)
 }
 
 /** 上游排队 / 资源不足的文案：说清「不是凭据问题」，并带上上游给的排队事实。 */
@@ -1481,11 +1509,17 @@ function qoderModelUnavailableMessage(facts: QoderFailureFacts, status: number |
 /** 上游额度用尽的文案：额度恢复前这一请求不会成功，并给出上游给的购买/升级页。 */
 function qoderQuotaExhaustedMessage(facts: QoderFailureFacts, status: number | undefined): string {
   const details: string[] = []
-  const codes = facts.codes.filter((code) => code !== '' && code !== String(status))
+  const codes = [...facts.subCodes, ...facts.codes]
+    .filter((code, index, all) => code !== '' && code !== String(status) && all.indexOf(code) === index)
   if (codes.length > 0) details.push('code ' + codes.join(' / '))
   const url = facts.pricingUrl ?? facts.upgradeUrl
   if (url !== undefined) details.push(url)
   const tail = details.length === 0 ? '' : '：' + details.join('，')
+  if (isQoderPaidConfirmRequired(facts)) {
+    return PROVIDER_NAME + ' 的可用额度已用尽：上游要求先确认是否使用 Credits 按付费单价继续本次请求。'
+      + '本线路会自动确认使用积分并重试；如果仍看到这条消息，说明自动确认没有成功，请检查账号 Credits 或稍后再试。'
+      + '账号仍是登录状态，不需要重新登录。' + tail
+  }
   return PROVIDER_NAME + ' 额度已用尽，当前请求被上游拒绝' + tail
     + '。额度恢复之前这一请求不会成功；可以等周期重置，或在额度页升级套餐。'
 }
@@ -1532,7 +1566,9 @@ function classifyQoderFailureFacts(
     )
   }
   if (isQoderQuotaExhausted(facts, status)) {
-    return new LlmError(qoderQuotaExhaustedMessage(facts, status) + suffix, 'QUOTA', options)
+    const error = new LlmError(qoderQuotaExhaustedMessage(facts, status) + suffix, 'QUOTA', options)
+    if (isQoderPaidConfirmRequired(facts)) QODER_PAID_CONFIRM_FAILURE_MARKER.add(error)
+    return error
   }
   if (isQoderModelUnavailable(facts, status, detail)) {
     const after = facts.retryAfterSeconds

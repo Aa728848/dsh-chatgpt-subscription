@@ -60,6 +60,7 @@ import {
   createQoderReplayDiagnostics,
   createQoderStreamState,
   type QoderReplayDiagnostics,
+  isQoderPaidConfirmFailure,
   isQoderQueueFailure,
   qoderQueueExhaustedError,
   qoderQueueHintOf,
@@ -717,6 +718,10 @@ export class QoderAdapter extends LlmAdapter {
     // 排队等待的本回合记账：次数与累计毫秒，两者都有上限（见 qoderQueueWaitMs）。
     let queueWaits = 0
     let queueWaitedMs = 0
+    // 付费确认按账号记账：每个账号最多自动确认一次；确认头在发包时消费，后续重试不再带。
+    const paidConfirmAttempted = new Set<string>()
+    const paidConfirmPending = new Set<string>()
+    const accountKey = (): string => picked.accountId ?? picked.credentials.uid ?? picked.credentials.email ?? 'single'
     const queueSleep = this.options.queueSleep ?? sleepAbortable
     let currentRequestSetId: string | undefined
     let currentRequestId: string | undefined
@@ -836,6 +841,15 @@ export class QoderAdapter extends LlmAdapter {
         return false
       }
 
+      if (failure.code === 'QUOTA' && isQoderPaidConfirmFailure(failure)) {
+        const key = accountKey()
+        if (!paidConfirmAttempted.has(key)) {
+          paidConfirmAttempted.add(key)
+          paidConfirmPending.add(key)
+          return true
+        }
+      }
+
       if (picked.accountId !== null && this.accountPool !== null) {
         if (failure.code === 'RATE_LIMIT' || failure.code === 'QUOTA') {
           const after = responseHeaders === undefined ? undefined : retryAfterMs(responseHeaders)
@@ -936,6 +950,9 @@ export class QoderAdapter extends LlmAdapter {
         modelKey: entry.upstreamKey,
         modelSource: entry.source,
       })
+      // 官方客户端在用户点「继续」后带这个头重发。头只发一次：发包即消费，
+      // 断线或排队后的普通重试不能再自动确认一次。
+      if (paidConfirmPending.delete(accountKey())) headers['Cosy-Paid-Confirmed'] = 'true'
       // 压缩发生在 COSY 编码与签名之后：签名覆盖的仍是 encodedBody。
       const wireBody = await qoderWireBody(encodedBody, url)
       if (wireBody.compressed) headers['Content-Encoding'] = 'zstd'

@@ -55,6 +55,19 @@
 - 只实测了 `QUOTA_DETAIL_STATUS_ACTIVE` 与一份 `qbot model series`。其它状态、缺 `expiresAt` 的包以及中国站是否使用同一标题均未实测，因此全部按不可用处理。
 - 上游是否对 Sonus 与 Cantus 都始终优先扣 SOTA 专属积分，只由额度文案说明，未通过真实生成请求验证。
 
+## 每日额度的付费确认门（2026-12）
+
+真机报文（HTTP 403）：
+
+```json
+{"code":"146","message":"Daily allowance exhausted. Confirm to continue at 0.8 times the normal model price using credits.","confirmationExpiresAt":1796745600000,"modelKey":"mmodel_latest","product":"app","subCode":"MODEL_PAID_CONFIRM_REQUIRED"}
+```
+
+- `confirmationExpiresAt` 是确认页的有效期，**不是**额度重置时间；本地不拿它计算冷却或重置。
+- 146 与 147（`Dedicated resource package balance is low`）共用 `MODEL_PAID_CONFIRM_REQUIRED`，都归 `QUOTA`，不能落进 403 的 `AUTH` 兜底。
+- 官方客户端点「继续」后会给用户消息加 `Cosy-Paid-Confirmed: true` 并重发；本线路在收到 146/147 时对同一账号自动补上这个头重试一次，用账号 Credits 继续。
+- 自动确认按账号记账，每个账号每次请求最多一次；带确认头重试后仍被上游拒绝时按 `QUOTA` 冷却，不会无限重试或反复扣费。
+
 ## 未验证
 
 - `waitTime` 与 `retryAfterSeconds` 是否总是同时出现、两者冲突时以谁为准（当前只读 `retryAfterSeconds`）。

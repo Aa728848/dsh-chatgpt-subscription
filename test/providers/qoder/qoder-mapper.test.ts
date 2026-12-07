@@ -6,6 +6,7 @@ import {
   classifyQoderFailure,
   closeQoderStream,
   createQoderStreamState,
+  isQoderPaidConfirmFailure,
   neutralizeQoderIdentityPhrases,
   parseQoderUsage,
   processQoderStreamLine,
@@ -446,6 +447,37 @@ describe('classifyQoderFailure', () => {
     expect(failure.message).toContain('额度已用尽')
     expect(failure.message).toContain('code 110')
     expect(failure.message).not.toContain('重新登录')
+    expect(failure.message).not.toContain('Sign the account in again')
+  })
+
+  it('每日额度用尽并要求使用积分（403 + code 146）归 QUOTA：标记为可自动确认，不提示重新登录', () => {
+    const failure = classifyQoderFailure(403, JSON.stringify({
+      code: 146,
+      message: 'Daily allowance exhausted. Confirm to continue at 0.8 times the normal model price using credits.',
+      confirmationExpiresAt: 1796745600000,
+      modelKey: 'mmodel_latest',
+      product: 'app',
+      subCode: 'MODEL_PAID_CONFIRM_REQUIRED',
+    }))
+    expect(failure.code).toBe('QUOTA')
+    expect(isQoderPaidConfirmFailure(failure)).toBe(true)
+    expect(failure.message).toContain('自动确认使用积分')
+    expect(failure.message).toContain('MODEL_PAID_CONFIRM_REQUIRED')
+    expect(failure.message).toContain('不需要重新登录')
+    expect(failure.message).not.toContain('Sign the account in again')
+  })
+
+  it('同族的 147（专属资源包余额不足）也归 QUOTA，不误判成凭据失效', () => {
+    const failure = classifyQoderFailure(403, JSON.stringify({
+      code: 147,
+      message: 'Dedicated resource package balance is low',
+      modelKey: 'qfmodel',
+      product: 'app',
+      subCode: 'MODEL_PAID_CONFIRM_REQUIRED',
+    }))
+    expect(failure.code).toBe('QUOTA')
+    expect(isQoderPaidConfirmFailure(failure)).toBe(true)
+    expect(failure.message).toContain('MODEL_PAID_CONFIRM_REQUIRED')
     expect(failure.message).not.toContain('Sign the account in again')
   })
 

@@ -530,6 +530,157 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(accounts.some((account) => account.cooldownReason?.includes('额度已用尽'))).toBe(true)
   })
 
+  it('146 要求付费确认时自动带 Cosy-Paid-Confirmed 重试一次，不冷却账号', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-paid-confirm-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    let attempts = 0
+    const requestHeaders: Headers[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      attempts += 1
+      requestHeaders.push(new Headers(init?.headers))
+      if (attempts === 1) {
+        return new Response(JSON.stringify({
+          code: 146,
+          message: 'Daily allowance exhausted. Confirm to continue at 0.8 times the normal model price using credits.',
+          confirmationExpiresAt: 1796745600000,
+          modelKey: 'mmodel_latest',
+          subCode: 'MODEL_PAID_CONFIRM_REQUIRED',
+        }), { status: 403, headers: { 'content-type': 'application/json' } })
+      }
+      return sseResponse(ANSWER_SSE)
+    }) as unknown as typeof fetch
+
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder',
+      model: 'Lite',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+    } as never)) {
+      chunks.push(chunk as Record<string, unknown>)
+    }
+
+    expect(attempts).toBe(2)
+    expect(requestHeaders[0]?.get('cosy-paid-confirmed')).toBeNull()
+    expect(requestHeaders[1]?.get('cosy-paid-confirmed')).toBe('true')
+    const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
+    expect(text).toBe('你好，世界')
+    const [account] = await pool.listAccounts()
+    expect(account?.authStatus).toBeUndefined()
+    expect(account?.cooldownUntil).toBeUndefined()
+  })
+
+  it('付费确认只自动重试一次：第二次仍要求确认时按额度失败结束', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-paid-confirm-fail-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    let attempts = 0
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      attempts += 1
+      return new Response(JSON.stringify({
+        code: 146,
+        message: 'Daily allowance exhausted. Confirm to continue at 0.8 times the normal model price using credits.',
+        confirmationExpiresAt: 1796745600000,
+        modelKey: 'mmodel_latest',
+        subCode: 'MODEL_PAID_CONFIRM_REQUIRED',
+      }), { status: 403, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    let caught: { code?: string; message?: string } | undefined
+    try {
+      for await (const chunk of prepared.stream({
+        provider: 'qoder',
+        model: 'Lite',
+        messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+      } as never)) void chunk
+    } catch (error) {
+      caught = error as { code?: string; message?: string }
+    }
+
+    expect(attempts).toBe(2)
+    expect(caught?.code).toBe('QUOTA')
+    expect(caught?.message).toContain('自动确认使用积分')
+    const [account] = await pool.listAccounts()
+    expect(account?.cooldownUntil).toBeGreaterThan(Date.now())
+  })
+
+  it('确认头只发一次：带确认的请求遇到排队后普通重试不再重复确认', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-paid-confirm-once-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials())
+    let attempts = 0
+    const requestHeaders: Headers[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/business/finish')) return new Response('success')
+      if (!String(input).includes('agent_chat_generation')) return new Response('', { status: 404 })
+      attempts += 1
+      requestHeaders.push(new Headers(init?.headers))
+      if (attempts === 1) {
+        return new Response(JSON.stringify({
+          code: 146,
+          message: 'Daily allowance exhausted. Confirm to continue at 0.8 times the normal model price using credits.',
+          confirmationExpiresAt: 1796745600000,
+          modelKey: 'mmodel_latest',
+          subCode: 'MODEL_PAID_CONFIRM_REQUIRED',
+        }), { status: 403, headers: { 'content-type': 'application/json' } })
+      }
+      if (attempts === 2) {
+        return new Response(JSON.stringify({
+          code: 10605,
+          subCode: 'RESOURCE_LIMIT',
+          queueCount: 0,
+          retryAfterSeconds: 1,
+          serviceAvailable: false,
+        }), { status: 403, headers: { 'content-type': 'application/json' } })
+      }
+      return sseResponse(ANSWER_SSE)
+    }) as unknown as typeof fetch
+
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      new QoderModelSettingsStore(path.join(dir, 'models.json')),
+      undefined,
+      { accountPool: pool, fetchFn, queueSleep: async () => undefined },
+    )
+
+    const prepared = await adapter.prepareCall('qoder', 'Lite')
+    const chunks: Array<Record<string, unknown>> = []
+    for await (const chunk of prepared.stream({
+      provider: 'qoder',
+      model: 'Lite',
+      messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
+    } as never)) {
+      chunks.push(chunk as Record<string, unknown>)
+    }
+
+    expect(attempts).toBe(3)
+    expect(requestHeaders[0]?.get('cosy-paid-confirmed')).toBeNull()
+    expect(requestHeaders[1]?.get('cosy-paid-confirmed')).toBe('true')
+    expect(requestHeaders[2]?.get('cosy-paid-confirmed')).toBeNull()
+    const text = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join('')
+    expect(text).toBe('你好，世界')
+  })
+
   it('只有单个账号时，每日额度用尽也只是冷却，冷却后可继续使用同一账号', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
