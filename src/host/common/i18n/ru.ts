@@ -62,6 +62,7 @@ export const ru: Record<HostLocaleKey, string> = {
   'qo.refreshNoToken': '{provider}: в ответе обновления токена нет токена',
   'qo.quotaHttp': 'Эндпоинт квоты ответил HTTP {status}{detail}',
   'qo.quotaNoBucket': 'В ответе о квоте нет известного этой сборке сегмента (возможно, сервис изменился).',
+  'qo.sotaUnavailable': '{provider}: модели SOTA доступны только аккаунтам с неистёкшими эксклюзивными кредитами SOTA и положительным остатком; сейчас подходящих аккаунтов нет.',
   'qo.poolNotInstalled': 'Пул аккаунтов не установлен.',
   'qo.unknownStrategy': 'Неизвестная стратегия ротации.',
   'qo.unknownAccountAction': 'Неизвестное действие с аккаунтом: {action}',

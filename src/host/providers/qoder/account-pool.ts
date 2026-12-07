@@ -23,7 +23,13 @@ import type {
   QoderRegion,
   QoderStatusDto,
 } from '../../../shared/qoder-contracts.ts'
-import { getCachedQoderQuotaFor, QoderPatExchangeError, qoderPatRejectionStatus } from './client.ts'
+import {
+  getCachedQoderQuotaFor,
+  loadQoderQuota,
+  QoderPatExchangeError,
+  qoderPatRejectionStatus,
+} from './client.ts'
+import { qoderSotaRemaining } from './sota.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 import { refreshQoderCredential } from './oauth.ts'
 import {
@@ -283,6 +289,56 @@ export class QoderAccountPool extends AccountPoolCore<
     const wanted = new Set(regions)
     const data = await this.read()
     return data.accounts.filter((account) => wanted.has(account.region)).map((account) => account.id)
+  }
+
+  /**
+   * 此刻仍有可用 SOTA 专属积分的账号。
+   *
+   * 逐账号读额度而不是只看当前账号：SOTA 请求必须硬过滤整个池。读不到额度、凭据不可用、
+   * 积分不可用、已过期或余额不为正都算「没有」，绝不因为普通 Credits 充足而放行。
+   */
+  async sotaAccountIds(options: {
+    fetchFn?: typeof fetch
+    env?: NodeJS.ProcessEnv
+    force?: boolean
+    now?: number
+    /** 只扫描这些区域的账号；模型目录与账号区域必须一致。 */
+    regions?: readonly QoderRegion[]
+    /** 单账号额度读上限；请求路径用它避免被失效账号逐个拖满发现超时。 */
+    timeoutMs?: number
+  } = {}): Promise<string[]> {
+    const fetchFn = options.fetchFn ?? fetch
+    const now = options.now ?? Date.now()
+    const data = await this.read()
+    const wanted = options.regions === undefined ? null : new Set(options.regions)
+    const accounts = data.accounts.filter((account) => wanted === null || wanted.has(account.region))
+    const signal = options.timeoutMs !== undefined && options.timeoutMs > 0
+      ? AbortSignal.timeout(options.timeoutMs)
+      : undefined
+    const eligible: string[] = []
+    // 小批量并发：全池最多 20 个账号，逐个等待会把一次上游故障放大成数分钟请求停顿。
+    for (let start = 0; start < accounts.length; start += 4) {
+      const batch = await Promise.all(accounts.slice(start, start + 4).map(async (account) => {
+        try {
+          const credentials = await this.getFreshCredential(account.id, fetchFn)
+          const read = await loadQoderQuota(credentials, {
+            fetchFn,
+            cacheKey: account.id,
+            ...(options.env === undefined ? {} : { env: options.env }),
+            ...(options.force === true ? { force: true } : {}),
+            ...(signal === undefined ? {} : { signal }),
+          })
+          return read.ok && qoderSotaRemaining(read.snapshot, now) > 0 ? account.id : null
+        } catch {
+          // 凭据或额度读失败都只能判为「这个账号没有可证明的 SOTA 积分」。
+          return null
+        }
+      }))
+      for (const id of batch) {
+        if (id !== null) eligible.push(id)
+      }
+    }
+    return eligible
   }
 
   /**

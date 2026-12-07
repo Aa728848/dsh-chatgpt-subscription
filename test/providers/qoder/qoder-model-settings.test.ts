@@ -56,6 +56,15 @@ describe('mergeQoderSettings（三态补丁）', () => {
     expect(mergeQoderSettings(settings({ enabledModelIds: null }), { enabled: false }).enabledModelIds)
       .toBeNull()
   })
+
+  it('SOTA 保护默认关闭，只有显式补丁才会改变', () => {
+    expect(defaultQoderModelSettings().sotaModelsRequireCredits).toBe(false)
+    expect(parseQoderModelSettings({}).sotaModelsRequireCredits).toBe(false)
+    expect(parseQoderModelSettings({ sotaModelsRequireCredits: 'true' }).sotaModelsRequireCredits).toBe(false)
+    expect(mergeQoderSettings(settings(), { sotaModelsRequireCredits: true }).sotaModelsRequireCredits).toBe(true)
+    expect(mergeQoderSettings(settings({ sotaModelsRequireCredits: true }), {}).sotaModelsRequireCredits).toBe(true)
+    expect(mergeQoderSettings(settings({ sotaModelsRequireCredits: true }), { enabled: false }).sotaModelsRequireCredits).toBe(true)
+  })
 })
 
 describe('QoderModelSettingsStore（落盘往返）', () => {
@@ -76,6 +85,15 @@ describe('QoderModelSettingsStore（落盘往返）', () => {
     expect(unfiltered.enabledModelIds).toBeNull()
     expect((await store.read()).enabledModelIds).toBeNull()
     expect(JSON.parse(readFileSync(store.path(), 'utf8')).enabledModelIds).toBeNull()
+  })
+
+  it('SOTA 保护在文件后端原样往返', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-settings-sota-'))
+    const store = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    expect((await store.read()).sotaModelsRequireCredits).toBe(false)
+    await store.updateSettings({ sotaModelsRequireCredits: true })
+    expect((await store.read()).sotaModelsRequireCredits).toBe(true)
+    expect(JSON.parse(readFileSync(store.path(), 'utf8')).sotaModelsRequireCredits).toBe(true)
   })
 })
 
@@ -237,6 +255,33 @@ describe('registerQoderPreferenceStore（register 接缝上的三态）', () => 
     await store.update({ enabled: false })
     expect(store.status().checkinEnabled).toBe(true)
   })
+
+  it('自动领取开关也存得下，且不随其它设置补丁丢失', async () => {
+    const { service, written } = memorySettings()
+    const store = registerQoderPreferenceStore(service, new QoderModelSettingsStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'qoder-reg7-')), 'models.json')))
+
+    expect(store.status().checkinAutoClaim).toBe(false)
+
+    await store.update({ checkinAutoClaim: true })
+    expect(written[written.length - 1]?.checkinAutoClaim).toBe(true)
+    expect(store.status().checkinAutoClaim).toBe(true)
+
+    await store.update({ enabled: false })
+    expect(store.status().checkinAutoClaim).toBe(true)
+  })
+
+  it('SOTA 保护在 register 后端存得下，旧文档缺字段时保持关闭', async () => {
+    const { service, written } = memorySettings()
+    const store = registerQoderPreferenceStore(service, new QoderModelSettingsStore(path.join(mkdtempSync(path.join(os.tmpdir(), 'qoder-reg-sota-')), 'models.json')))
+
+    expect(store.status().sotaModelsRequireCredits).toBe(false)
+    await store.update({ sotaModelsRequireCredits: true })
+    expect(written[written.length - 1]?.sotaModelsRequireCredits).toBe(true)
+    expect(store.status().sotaModelsRequireCredits).toBe(true)
+
+    await store.update({ enabled: false })
+    expect(store.status().sotaModelsRequireCredits).toBe(true)
+  })
 })
 
 /**
@@ -248,6 +293,7 @@ describe('registerQoderPreferenceStore（register 接缝上的三态）', () => 
 describe('签到开关', () => {
   it('全新安装默认关闭', () => {
     expect(defaultQoderModelSettings().checkinEnabled).toBe(false)
+    expect(defaultQoderModelSettings().checkinAutoClaim).toBe(false)
   })
 
   it('只有显式 true 才开启，其它值一律关', () => {
@@ -255,11 +301,16 @@ describe('签到开关', () => {
     expect(parseQoderModelSettings({ checkinEnabled: false }).checkinEnabled).toBe(false)
     expect(parseQoderModelSettings({ checkinEnabled: 'yes' }).checkinEnabled).toBe(false)
     expect(parseQoderModelSettings({}).checkinEnabled).toBe(false)
+    expect(parseQoderModelSettings({ checkinAutoClaim: true }).checkinAutoClaim).toBe(true)
+    expect(parseQoderModelSettings({ checkinAutoClaim: 'yes' }).checkinAutoClaim).toBe(false)
+    expect(parseQoderModelSettings({}).checkinAutoClaim).toBe(false)
   })
 
   it('补丁只改自己带的字段：不带 checkinEnabled 时保持原值', () => {
     const current = { ...defaultQoderModelSettings(), checkinEnabled: true }
     expect(mergeQoderSettings(current, { enabled: false }).checkinEnabled).toBe(true)
     expect(mergeQoderSettings(current, { checkinEnabled: false }).checkinEnabled).toBe(false)
+    expect(mergeQoderSettings(current, { enabled: false }).checkinAutoClaim).toBe(false)
+    expect(mergeQoderSettings(current, { checkinAutoClaim: true }).checkinAutoClaim).toBe(true)
   })
 })

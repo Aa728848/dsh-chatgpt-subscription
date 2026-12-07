@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerQoderRoutes, qoderSettingsSource } from '../../../src/host/providers/qoder/routes.ts'
-import { clearCachedQoderModelCatalog } from '../../../src/host/providers/qoder/client.ts'
+import { clearCachedQoderModelCatalog, loadQoderModelCatalog } from '../../../src/host/providers/qoder/client.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
 import { QoderModelSettingsStore, type QoderCredentials } from '../../../src/host/providers/qoder/token-store.ts'
 import { QODER_ROUTE_PREFIX, type QoderStatusDto } from '../../../src/shared/qoder-contracts.ts'
@@ -80,7 +80,7 @@ function credentials(overrides: Partial<QoderCredentials> = {}): QoderCredential
   }
 }
 
-function setup(options: { fetchFn?: typeof fetch } = {}) {
+function setup(options: { fetchFn?: typeof fetch; sotaRefreshIntervalMs?: number } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-routes-'))
   const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
   const modelSettings = new QoderModelSettingsStore(path.join(dir, 'models.json'))
@@ -100,6 +100,9 @@ function setup(options: { fetchFn?: typeof fetch } = {}) {
     serving: () => true,
     conflict: () => null,
     accountPool: pool,
+    ...(options.sotaRefreshIntervalMs === undefined
+      ? {}
+      : { sotaRefreshIntervalMs: options.sotaRefreshIntervalMs }),
   })
   const handler = registrations[0]!.handler
   const call = async (input: { url: string; method?: string; body?: unknown; origin?: string | null }): Promise<Captured> => {
@@ -169,6 +172,105 @@ describe('Qoder 路由', () => {
     // 没有任何凭据片段越过边界。
     expect(captured.raw).not.toContain('jt-secret')
     expect(captured.raw).not.toContain('jrt-1')
+  })
+
+  it('SOTA 保护默认关闭，POST /settings 后状态如实带回', async () => {
+    const { pool, call, dispose } = setup()
+    await pool.addAccount(credentials())
+    const before = await call({ url: QODER_ROUTE_PREFIX + '/status' })
+    expect((before.body.value as QoderStatusDto).sotaModelsRequireCredits).toBe(false)
+
+    const updated = await call({
+      url: QODER_ROUTE_PREFIX + '/settings',
+      method: 'POST',
+      body: { sotaModelsRequireCredits: true },
+    })
+    dispose()
+    expect((updated.body.value as QoderStatusDto).sotaModelsRequireCredits).toBe(true)
+  })
+
+  it('全池 SOTA 可用性只在变化时发 adapters-updated', async () => {
+    let available = true
+    const fetchFn = (async () => Response.json({
+      userQuota: { total: 20_000, used: 0, remaining: 20_000, unit: 'credits' },
+      dedicatedResourcePackages: [{
+        total: 10_000,
+        used: 0,
+        remaining: available ? 10_000 : 0,
+        unit: 'credits',
+        expiresAt: Date.now() + 3_600_000,
+        available: true,
+        status: 'QUOTA_DETAIL_STATUS_ACTIVE',
+        displayLabels: [{ dimension: 'title', value: 'sota model series' }],
+      }],
+    })) as unknown as typeof fetch
+    const { pool, call, ctx, dispose } = setup({ fetchFn, sotaRefreshIntervalMs: 20 })
+    await pool.addAccount(credentials())
+    const events = (): number => (ctx.emit as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .filter(([name]) => name === 'llm/adapters-updated').length
+
+    await call({
+      url: QODER_ROUTE_PREFIX + '/settings',
+      method: 'POST',
+      body: { sotaModelsRequireCredits: true },
+    })
+    await waitFor(() => events() >= 2)
+    const stable = events()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(events()).toBe(stable)
+
+    available = false
+    await waitFor(() => events() === stable + 1)
+    available = true
+    await waitFor(() => events() === stable + 2)
+    dispose()
+  })
+
+  it('开启保护且没有 SOTA 积分时，设置状态隐藏 Sonus / Cantus', async () => {
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/model/list')) {
+        return Response.json({
+          chat: [
+            { key: 'lite', display_name: 'Lite', enable: true },
+            { key: 'smodel', display_name: 'Sonus', enable: true },
+            { key: 'cmodel', display_name: 'Cantus', enable: true },
+          ],
+        })
+      }
+      if (url.includes('/quota/usage')) {
+        return Response.json({
+          userQuota: { total: 20_000, used: 0, remaining: 20_000, unit: 'credits' },
+          dedicatedResourcePackages: [{
+            total: 1_000,
+            used: 0,
+            remaining: 1_000,
+            unit: 'credits',
+            expiresAt: Date.now() + 3_600_000,
+            available: true,
+            status: 'QUOTA_DETAIL_STATUS_ACTIVE',
+            displayLabels: [{ dimension: 'title', value: 'qbot model series' }],
+          }],
+        })
+      }
+      return new Response('', { status: 404 })
+    }) as unknown as typeof fetch
+    await loadQoderModelCatalog(
+      { accessToken: 'jt-secret', region: 'global', uid: 'u-1', email: null, accountName: null },
+      { fetchFn },
+    )
+    const { pool, call, dispose } = setup({ fetchFn })
+    await pool.addAccount(credentials())
+    const captured = await call({
+      url: QODER_ROUTE_PREFIX + '/settings',
+      method: 'POST',
+      body: { sotaModelsRequireCredits: true },
+    })
+    dispose()
+    const models = (captured.body.value as QoderStatusDto).models.map((model) => model.id)
+    expect(models).toContain('Lite')
+    expect(models).not.toContain('Sonus')
+    expect(models).not.toContain('Cantus')
   })
 
   it('POST /settings 是唯一写入点：开启/勾选/档位/覆盖；跨源被拒', async () => {
@@ -515,6 +617,44 @@ describe('签到路由：默认关闭', () => {
       })
       expect(captured.status).toBe(400)
       expect(spy.urls.filter((url) => url.toLowerCase().includes('checkin'))).toEqual([])
+    } finally {
+      dispose()
+    }
+  })
+})
+
+describe('签到路由：自动领取', () => {
+  it('开启自动领取后立即在后台领取明确可领的活动', async () => {
+    const calls: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push((init?.method ?? 'GET') + ' ' + url)
+      if (url.endsWith('/campaigns')) {
+        return Response.json({
+          campaigns: [
+            { id: 'c-1', claimable: true, credits: 100 },
+            { id: 'c-2', claimable: false },
+          ],
+        })
+      }
+      if (url.endsWith('/campaigns/c-1/claim')) return Response.json({ grantId: 'g-1', credits: 100 })
+      return Response.json({})
+    }) as unknown as typeof fetch
+    const { pool, call, dispose } = setup({ fetchFn })
+    try {
+      await pool.addAccount(credentials())
+      await call({
+        url: QODER_ROUTE_PREFIX + '/settings', method: 'POST', body: { checkinEnabled: true },
+      })
+      const enabled = await call({
+        url: QODER_ROUTE_PREFIX + '/settings', method: 'POST', body: { checkinAutoClaim: true },
+      })
+      expect((enabled.body.value as QoderStatusDto).checkinAutoClaim).toBe(true)
+      await waitFor(() => calls.some((call) => call.startsWith('POST ')))
+      expect(calls).toEqual([
+        'GET https://openapi.qoder.sh/sash/api/v1/me/campaigns',
+        'POST https://openapi.qoder.sh/sash/api/v1/me/campaigns/c-1/claim',
+      ])
     } finally {
       dispose()
     }

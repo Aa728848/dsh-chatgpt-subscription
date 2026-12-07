@@ -33,6 +33,28 @@
 - **排队注释与 10605 都会登记 lease**：SSE 里 `: Qoder queued ...` 注释和 10605 失败都会按稳定 requestSetId 查询 `/algo/api/v2/service/ask/queue/status`，并刷新胶囊的排队人数。
 - **finish 是 best-effort**：生成成功、取消、中止或最终失败离开请求时，调用 `/algo/api/v2/service/ask/finish?Encode=1`（编码 body，官方形状），失败只等 3 秒后忽略；服务端 TTL 仍会兜底。没有排队的普通请求不会产生额外调用。
 
+## SOTA 专属积分保护（2026-12-07）
+
+### 已核实的上游事实
+
+- `GET {openapi}/api/v2/quota/usage` 的 `dedicatedResourcePackages[]` 同时包含 SOTA 与其它专属包。SOTA 包用 `displayLabels[]` 中 `dimension === 'title'`、`value === 'sota model series'` 标识；描述里出现 Sonus 或包名里宽泛包含 `sota` 都不作为身份依据。
+- 2026-12-07 的全球区应答里，同一账号同时有两份有效 SOTA 包，二者 `total/remaining` 均为 10000，但 `expiresAt` 不同；另有一份 `qbot model series`。因此额度卡逐包显示，不把多份包揉成一个到期日。
+- 有效包同时给出 `available: true`、`status: QUOTA_DETAIL_STATUS_ACTIVE`、毫秒级 `expiresAt` 与 `remaining`。缺失、未知状态、不可用、过期或余额不为正时，本地一律按「没有」处理。
+- 实时目录给出 `key: smodel / display_name: Sonus` 与 `key: cmodel / display_name: Cantus`，两行均为 `enable: true`；目录行没有 SOTA 标记。身份只认公开 id `Sonus` / `Cantus` 与上游 key `smodel` / `cmodel`，不做大小写、前缀或后缀继承。
+
+### 行为取舍
+
+- 设置 `sotaModelsRequireCredits` 默认关闭；文件与 register 两条设置后端共用同一解析规则，旧文档缺字段时保持原行为。
+- 开启后，模型列表与设置状态在没有合格账号时隐藏 Sonus / Cantus；实际请求先扫描整个号池，再对最终选中的账号强制重读一次额度。读失败、过期或余额不为正时换下一个合格账号，全部不合格则抛明确的 `QUOTA` 错误，不回落到普通 Credits 账号。
+- 后台每 5 分钟强制补检一次，设置页状态轮询则复用额度缓存；只有「至少一个合格账号」这个可用性发生变化时才发 `llm/adapters-updated`。
+- SOTA 仍只来自实时目录，不加入随包兜底表；兜底表继续不声称 Sonus / Cantus 可用。
+
+### 风险与未验证
+
+- 本地额度读取与上游实际扣费之间没有原子预占。发送前强制重读把窗口压到一次请求往返，但并发请求仍可能在重读后耗尽该账号；此时上游如何选择扣普通 Credits 无法由本地保证。
+- 只实测了 `QUOTA_DETAIL_STATUS_ACTIVE` 与一份 `qbot model series`。其它状态、缺 `expiresAt` 的包以及中国站是否使用同一标题均未实测，因此全部按不可用处理。
+- 上游是否对 Sonus 与 Cantus 都始终优先扣 SOTA 专属积分，只由额度文案说明，未通过真实生成请求验证。
+
 ## 未验证
 
 - `waitTime` 与 `retryAfterSeconds` 是否总是同时出现、两者冲突时以谁为准（当前只读 `retryAfterSeconds`）。

@@ -10,13 +10,15 @@ import type { zh } from './locales.ts'
 type Props = {
   enabled: boolean
   onToggle: (enabled: boolean) => void
+  autoClaim: boolean
+  onAutoClaimToggle: (enabled: boolean) => void
   t: typeof zh
 }
 
 /** 结果行：一句话结论 + 上游/主机给的原因（没有就只显示结论）。 */
 type Outcome = { text: string; detail: string | null }
 
-export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element {
+export function QoderCheckin({ enabled, onToggle, autoClaim, onAutoClaimToggle, t }: Props): React.JSX.Element {
   const [campaigns, setCampaigns] = useState<QoderCheckinCampaignDto[]>([])
   const [result, setResult] = useState<Outcome | null>(null)
   const [busy, setBusy] = useState(false)
@@ -81,6 +83,22 @@ export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element
           {t.checkinToggle}
         </label>
       </div>
+      {autoClaimVisible(enabled) && (
+        <div className="dsha-pref-row">
+          <div>
+            <label>
+              <input
+                type="checkbox"
+                checked={autoClaim}
+                onChange={(event) => { onAutoClaimToggle(event.target.checked) }}
+              />
+              {' '}
+              {t.checkinAutoToggle}
+            </label>
+            <p className="dsha-muted">{t.checkinAutoHint}</p>
+          </div>
+        </div>
+      )}
       {enabled && (
         <div className="dshqo-checkin-list">
           {campaigns.map((campaign) => (
@@ -126,5 +144,10 @@ export function QoderCheckin({ enabled, onToggle, t }: Props): React.JSX.Element
  * 它是默认关闭的可见保证：关闭时列表、空态文案、领取按钮一律不出现。
  */
 export function checkinBodyVisible(enabled: boolean): boolean {
+  return enabled
+}
+
+/** 自动领取是签到开启后的二级动作；签到关闭时既不显示也不运行。 */
+export function autoClaimVisible(enabled: boolean): boolean {
   return enabled
 }

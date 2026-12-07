@@ -33,6 +33,7 @@ const DEEPSEEK_MODEL_PRICING_DOC = 'https://api-docs.deepseek.com/quick_start/pr
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
 const AS_OF_DEEPSEEK = '2026-12-05'
+const AS_OF_QODER_SOTA = '2026-12-07'
 
 function relayOneDeepSeekFields(supportsImages: boolean): ModelFactsRecord['fields'] {
   return {
@@ -177,6 +178,29 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
       ),
     },
   }),
+
+  ...(['Sonus', 'Cantus'] as const).map(id =>
+    defineModelFactsRecord({
+      id,
+      provider: 'qoder',
+      wireId: id,
+      // Qoder only publishes product names and gateway keys; neither is a vendor model id.
+      identity: 'stealth',
+      canonicalId: null,
+      resolvedVersion: null,
+      asOf: AS_OF_QODER_SOTA,
+      fields: {
+        contextWindowTokens: confirmedFact(
+          1_000_000,
+          QODER_MODEL_LIST,
+          `The authenticated live row for ${id} reports a 1M context_config option.`,
+        ),
+        reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], QODER_MODEL_LIST),
+        defaultReasoningEffort: confirmedFact('high', QODER_MODEL_LIST),
+        inputModalities: confirmedFact(['text', 'image'], QODER_MODEL_LIST),
+      },
+    }),
+  ),
 
   defineModelFactsRecord({
     id: 'MiniMax-M4',

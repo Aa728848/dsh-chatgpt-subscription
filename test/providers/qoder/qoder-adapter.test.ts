@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QoderAdapter } from '../../../src/host/providers/qoder/adapter.ts'
 import { QoderAccountPool } from '../../../src/host/providers/qoder/account-pool.ts'
-import { clearCachedQoderModelCatalog, loadQoderModelCatalog } from '../../../src/host/providers/qoder/client.ts'
+import {
+  clearCachedQoderModelCatalog,
+  clearCachedQoderQuota,
+  loadQoderModelCatalog,
+} from '../../../src/host/providers/qoder/client.ts'
 import { qoderSessionId } from '../../../src/host/providers/qoder/mapper.ts'
 import { bundledQoderCatalog } from '../../../src/host/providers/qoder/model-catalog.ts'
 import { QoderCredentialStore, QoderModelSettingsStore, type QoderCredentials } from '../../../src/host/providers/qoder/token-store.ts'
@@ -24,7 +28,7 @@ class MemoryBackend<T> {
   async clear(): Promise<void> { this.data = null }
 }
 
-function credentials(): QoderCredentials {
+function credentials(overrides: Partial<QoderCredentials> = {}): QoderCredentials {
   return {
     accessToken: 'jt-test',
     refreshToken: 'jrt-test',
@@ -39,6 +43,7 @@ function credentials(): QoderCredentials {
     organizationTags: [],
     dataPolicyAgreed: false,
     authenticatedAt: Date.now(),
+    ...overrides,
   }
 }
 
@@ -583,6 +588,149 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+function quotaPayload(withSota: boolean): Record<string, unknown> {
+  return {
+    userQuota: { total: 20_000, used: 0, remaining: 20_000, unit: 'credits' },
+    dedicatedResourcePackages: [{
+      total: withSota ? 10_000 : 1_000,
+      used: 0,
+      remaining: withSota ? 10_000 : 1_000,
+      unit: 'credits',
+      expiresAt: Date.now() + 3_600_000,
+      available: true,
+      status: 'QUOTA_DETAIL_STATUS_ACTIVE',
+      displayLabels: [{ dimension: 'title', value: withSota ? 'sota model series' : 'qbot model series' }],
+    }],
+  }
+}
+
+describe('QoderAdapter SOTA 专属积分保护', () => {
+  beforeEach(() => {
+    clearCachedQoderModelCatalog()
+    clearCachedQoderQuota()
+  })
+
+  afterEach(() => {
+    // 实时目录与额度都是进程级缓存；不还原会让后面的目录/图片用例读到本组夹具。
+    clearCachedQoderModelCatalog()
+    clearCachedQoderQuota()
+  })
+
+  async function rig(options: {
+    sotaByUid: Readonly<Record<string, boolean>>
+    enabled: boolean
+    exhaustAfterPrepare?: () => boolean
+  }): Promise<{
+    adapter: QoderAdapter
+    chatCalls: () => number
+    chatUsers: () => string[]
+    quotaCalls: () => number
+  }> {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qoder-adapter-sota-'))
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    await pool.addAccount(credentials({ uid: 'ordinary', accessToken: 'jt-ordinary' }))
+    await pool.addAccount(credentials({ uid: 'sota', accessToken: 'jt-sota' }))
+    const settingsStore = new QoderModelSettingsStore(path.join(dir, 'models.json'))
+    await settingsStore.updateSettings({ sotaModelsRequireCredits: options.enabled })
+
+    let chatCalls = 0
+    let quotaCalls = 0
+    const chatUsers: string[] = []
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/model/list')) {
+        return Response.json({
+          chat: [
+            { key: 'lite', display_name: 'Lite', enable: true },
+            { key: 'smodel', display_name: 'Sonus', enable: true },
+            { key: 'cmodel', display_name: 'Cantus', enable: true },
+          ],
+        })
+      }
+      if (url.includes('/quota/usage')) {
+        quotaCalls += 1
+        const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? ''
+        const uid = token === 'jt-sota' ? 'sota' : 'ordinary'
+        const withSota = options.exhaustAfterPrepare?.() === true ? false : options.sotaByUid[uid] === true
+        return Response.json(quotaPayload(withSota))
+      }
+      if (url.includes('/business/finish')) return new Response('success')
+      if (url.includes('/service/pro/sse/agent_chat_generation')) {
+        chatCalls += 1
+        chatUsers.push(new Headers(init?.headers).get('cosy-user') ?? '')
+        return sseResponse(ANSWER_SSE)
+      }
+      return new Response('', { status: 404 })
+    }) as unknown as typeof fetch
+
+    await loadQoderModelCatalog(
+      { accessToken: 'jt-ordinary', region: 'global', uid: 'ordinary', email: null, accountName: null },
+      { fetchFn },
+    )
+    const adapter = new QoderAdapter(
+      new QoderCredentialStore(path.join(dir, 'credentials.json'), new MemoryBackend() as never),
+      settingsStore,
+      undefined,
+      { accountPool: pool, fetchFn },
+    )
+    return { adapter, chatCalls: () => chatCalls, chatUsers: () => [...chatUsers], quotaCalls: () => quotaCalls }
+  }
+
+  it('混合池只把 Sonus 交给有 SOTA 积分的账号', async () => {
+    const { adapter, chatCalls, chatUsers } = await rig({ sotaByUid: { sota: true }, enabled: true })
+    const prepared = await adapter.prepareCall('qoder', 'Sonus')
+    for await (const _ of prepared.stream({
+      provider: 'qoder', model: 'Sonus', sessionId: 'sota-mixed',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    } as never)) void _
+    expect(chatCalls()).toBe(1)
+    expect(chatUsers()).toEqual(['sota'])
+  })
+
+  it('没有任何账号有 SOTA 积分时，请求在发送前明确失败', async () => {
+    const { adapter, chatCalls } = await rig({ sotaByUid: {}, enabled: true })
+    await expect(adapter.prepareCall('qoder', 'Cantus')).rejects.toThrow(/SOTA/)
+    expect(chatCalls()).toBe(0)
+  })
+
+  it('准备后积分被扣尽时，发送前强制重读并拒绝，不再落到普通 Credits', async () => {
+    let exhausted = false
+    const { adapter, chatCalls } = await rig({
+      sotaByUid: { ordinary: true },
+      enabled: true,
+      exhaustAfterPrepare: () => exhausted,
+    })
+    const prepared = await adapter.prepareCall('qoder', 'Sonus')
+    exhausted = true
+    await expect((async () => {
+      for await (const _ of prepared.stream({
+        provider: 'qoder', model: 'Sonus', sessionId: 'sota-exhausted',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      } as never)) void _
+    })()).rejects.toThrow(/SOTA/)
+    expect(chatCalls()).toBe(0)
+  })
+
+  it('开关关闭时保持现状：不读 SOTA 额度，普通账号照常接请求', async () => {
+    const { adapter, chatCalls, quotaCalls } = await rig({ sotaByUid: {}, enabled: false })
+    const prepared = await adapter.prepareCall('qoder', 'Sonus')
+    for await (const _ of prepared.stream({
+      provider: 'qoder', model: 'Sonus', sessionId: 'sota-off',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    } as never)) void _
+    expect(chatCalls()).toBe(1)
+    expect(quotaCalls()).toBe(0)
+  })
+
+  it('开关开启且无 SOTA 积分时，模型列表隐藏 Sonus / Cantus', async () => {
+    const { adapter } = await rig({ sotaByUid: {}, enabled: true })
+    const listed = await adapter.listModels('qoder')
+    expect(listed.map((model) => model.id)).toContain('Lite')
+    expect(listed.map((model) => model.id)).not.toContain('Sonus')
+    expect(listed.map((model) => model.id)).not.toContain('Cantus')
   })
 })
 

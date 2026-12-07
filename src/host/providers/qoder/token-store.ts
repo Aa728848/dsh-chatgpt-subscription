@@ -310,6 +310,20 @@ export interface QoderModelSettings {
    * 关闭时列表与领取两个动作都不触达上游（路由直接返回未启用，见 routes.ts）。
    */
   checkinEnabled: boolean
+  /**
+   * 是否由后台调度器自动领取。
+   *
+   * 默认 **false**，且只有与 `checkinEnabled` 同时开启才生效：自动领取会真的以用户账号
+   * 提交领取，升级插件不能替用户做这个决定。
+   */
+  checkinAutoClaim: boolean
+  /**
+   * SOTA 模型是否只允许使用仍有有效 SOTA 专属积分的账号。
+   *
+   * 默认 **false**：旧配置与现有行为完全一致；开启后 Sonus/Cantus 不会落到没有可用
+   * SOTA 积分的账号上。
+   */
+  sotaModelsRequireCredits: boolean
     /**
    * 勾选语义的**迁移标记**：`QODER_SELECTION_VERSION` 表示「这份文档由三态代码写过」。
    *
@@ -336,6 +350,8 @@ export interface QoderSettingsPatch {
   defaultReasoningEffort?: QoderReasoningEffort | null
   selectedAccountId?: string | null
   checkinEnabled?: boolean
+  checkinAutoClaim?: boolean
+  sotaModelsRequireCredits?: boolean
 }
 
 /**
@@ -355,6 +371,8 @@ export function defaultQoderModelSettings(): QoderModelSettings {
     defaultReasoningEffort: null,
     selectedAccountId: null,
     checkinEnabled: false,
+    checkinAutoClaim: false,
+    sotaModelsRequireCredits: false,
     selectionVersion: QODER_SELECTION_VERSION,
   }
 }
@@ -404,6 +422,8 @@ export function parseQoderModelSettings(value: unknown): QoderModelSettings {
       : null,
     selectedAccountId: asString(value.selectedAccountId) ?? null,
     checkinEnabled: value.checkinEnabled === true,
+    checkinAutoClaim: value.checkinAutoClaim === true,
+    sotaModelsRequireCredits: value.sotaModelsRequireCredits === true,
     selectionVersion: QODER_SELECTION_VERSION,
   }
 }
@@ -415,6 +435,12 @@ export function mergeQoderSettings(
   return {
     enabled: patch.enabled !== undefined ? patch.enabled : current.enabled !== false,
     checkinEnabled: patch.checkinEnabled !== undefined ? patch.checkinEnabled : current.checkinEnabled === true,
+    checkinAutoClaim: patch.checkinAutoClaim !== undefined
+      ? patch.checkinAutoClaim
+      : current.checkinAutoClaim === true,
+    sotaModelsRequireCredits: patch.sotaModelsRequireCredits !== undefined
+      ? patch.sotaModelsRequireCredits
+      : current.sotaModelsRequireCredits === true,
     // `null` 与 `[]` 都是**真实值**（不过滤 / 全关），不是「这个补丁没带这个字段」；
     // 只有 `undefined` 才是没带。
     enabledModelIds: patch.enabledModelIds !== undefined
@@ -540,6 +566,10 @@ export function registerQoderPreferenceStore(
     selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
     // 签到开关：缺省**必须是 false**——签到会以用户账号真的调上游并领取奖励。
     checkinEnabled: z.boolean().default(false),
+    // 自动领取同样必须显式开启；旧文档缺字段时保持关闭。
+    checkinAutoClaim: z.boolean().default(false),
+    // SOTA 保护同样必须显式开启；旧文档缺字段时保持现有路由行为。
+    sotaModelsRequireCredits: z.boolean().default(false),
     // 缺省**必须是 0 而不是当前版本**：旧代码的 `update()` 写的是
     // `enabledModelIds: normalized.enabledModelIds ?? []`，所以 register 文档里
     // 那些文档会被读成「全关」——升级即坏的同一个坑，只是换了个后端。
@@ -551,6 +581,8 @@ export function registerQoderPreferenceStore(
     defaultReasoningEffort: QoderReasoningEffort | null
     selectedAccountId: string | null
     checkinEnabled?: boolean
+    checkinAutoClaim?: boolean
+    sotaModelsRequireCredits?: boolean
     selectionVersion?: number
   }>
 
@@ -573,6 +605,8 @@ export function registerQoderPreferenceStore(
         selectedAccountId: normalized.selectedAccountId,
         // 签到开关必须跟着写：漏掉它，`scope.update` 之外的一切都白做——用户勾上的
         checkinEnabled: normalized.checkinEnabled,
+        checkinAutoClaim: normalized.checkinAutoClaim,
+        sotaModelsRequireCredits: normalized.sotaModelsRequireCredits,
         selectionVersion: QODER_SELECTION_VERSION,
       })
       // 同时镜像进文件（下一次跑在没有 register 接缝的 harness 上时用户的选择还在）。

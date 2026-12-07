@@ -65,6 +65,7 @@ export const zh = {
   'qo.refreshNoToken': '{provider} 令牌刷新响应里没有 token',
   'qo.quotaHttp': '额度接口返回 HTTP {status}{detail}',
   'qo.quotaNoBucket': '额度响应里没有认识的额度桶（上游可能改版）。',
+  'qo.sotaUnavailable': '{provider}：SOTA 模型仅在账号有未过期且剩余大于 0 的 SOTA 专属积分时启用；当前没有符合条件的账号。',
   'qo.poolNotInstalled': '账号池未安装。',
   'qo.unknownStrategy': '未知的轮转策略。',
   'qo.unknownAccountAction': '未知的账号操作：{action}',

@@ -12,6 +12,7 @@ import {
 } from '../../../src/shared/qoder-contracts.ts'
 import { QoderPromotionBanner, QoderSection, qoderPromotionState } from '../../../src/client/providers/qoder/QoderSection.tsx'
 import { zh } from '../../../src/client/providers/qoder/locales.ts'
+import { formatDate } from '../../../src/client/common/format.ts'
 
 const PREFIX = QODER_ROUTE_PREFIX
 const PROXY_ROUTE = '/api/dsh-chatgpt-subscription/proxy'
@@ -190,6 +191,35 @@ describe('Qoder 设置卡片', () => {
     const link = quotaGroup.querySelector<HTMLAnchorElement>('a[href="https://qoder.com/pricing?client=qoder"]')
     expect(link).not.toBeNull()
     expect(link!.textContent).toBe(zh.quotaUpgradeLink)
+  })
+
+  it('SOTA 专属积分逐包显示余额与到期时间', async () => {
+    const expiresAt = Date.UTC(2026, 11, 7, 12)
+    const payload = status({
+      quota: quota({
+        buckets: [{
+          kind: 'sota', total: 10_000, used: 0, remaining: 10_000, unit: 'credits',
+          expiresAt, available: true,
+        }],
+      }),
+    })
+    const { node } = await mountSection(payload)
+    const quotaGroup = groupOf(node, zh.quotaSection)
+    expect(quotaGroup.textContent).toContain(zh.quotaBucketSota)
+    expect(quotaGroup.textContent).toContain('10,000')
+    expect(quotaGroup.textContent).toContain(zh.quotaBucketExpiresAt.replace('{time}', formatDate(expiresAt)))
+  })
+
+  it('SOTA 保护开关默认关闭，点击后只写自己的设置字段', async () => {
+    const { node, calls } = await mountSection(status())
+    const label = [...node.querySelectorAll('label')]
+      .find((candidate) => candidate.textContent?.includes(zh.sotaModelsRequireCredits))!
+    const checkbox = label.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(checkbox.checked).toBe(false)
+
+    await act(async () => { checkbox.click() })
+    const write = calls.find((call) => call.url.endsWith('/settings') && call.method === 'POST')
+    expect(write?.body).toEqual({ sotaModelsRequireCredits: true })
   })
 
   it('上游没说额度用尽时，额度区不多这句话', async () => {

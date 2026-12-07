@@ -232,6 +232,8 @@ export interface QoderSectionView {
     updateContextDraft(modelId: string, draft: string): void
     setDefaultReasoningEffort(effort: QoderReasoningEffort | null): Promise<void>
     setCheckinEnabled(enabled: boolean): Promise<void>
+    setCheckinAutoClaim(enabled: boolean): Promise<void>
+    setSotaModelsRequireCredits(enabled: boolean): Promise<void>
     refreshQuota(): Promise<void>
     refreshCatalog(): Promise<void>
     testConnection(): Promise<void>
@@ -556,6 +558,31 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
     }
   }
 
+  const setCheckinAutoClaim = async (enabled: boolean): Promise<void> => {
+    try {
+      setBusy('checkin')
+      setError(null)
+      setStatus(await post<QoderStatusDto>('/settings', { checkinAutoClaim: enabled }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const setSotaModelsRequireCredits = async (enabled: boolean): Promise<void> => {
+    try {
+      setBusy('sota')
+      setError(null)
+      setStatus(await post<QoderStatusDto>('/settings', { sotaModelsRequireCredits: enabled }))
+      onModelChange?.()
+    } catch (cause) {
+      setError(messageOf(cause))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const setDefaultReasoningEffort = async (effort: QoderReasoningEffort | null): Promise<void> => {
     try {
       setBusy('effort')
@@ -658,6 +685,8 @@ export function useQoderSection({ onModelChange }: QoderSectionProps = {}): Qode
       },
       setDefaultReasoningEffort,
       setCheckinEnabled,
+      setCheckinAutoClaim,
+      setSotaModelsRequireCredits,
       refreshQuota,
       refreshCatalog,
       testConnection,

@@ -61,6 +61,7 @@ export const en: Record<HostLocaleKey, string> = {
   'qo.refreshNoToken': '{provider} token refresh response carries no token',
   'qo.quotaHttp': 'The quota endpoint answered HTTP {status}{detail}',
   'qo.quotaNoBucket': 'The quota response carried no bucket this build recognises (upstream may have changed).',
+  'qo.sotaUnavailable': '{provider}: SOTA models are only enabled for accounts with unexpired SOTA exclusive credits and a positive balance; no account currently qualifies.',
   'qo.poolNotInstalled': 'The account pool is not installed.',
   'qo.unknownStrategy': 'Unknown rotation strategy.',
   'qo.unknownAccountAction': 'Unknown account action: {action}',

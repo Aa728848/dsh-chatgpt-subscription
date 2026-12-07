@@ -11,6 +11,7 @@ import {
   type QoderCredentials,
 } from '../../../src/host/providers/qoder/token-store.ts'
 import type { QoderQuotaSnapshotDto } from '../../../src/shared/qoder-contracts.ts'
+import { clearCachedQoderQuota } from '../../../src/host/providers/qoder/client.ts'
 
 class MemoryBackend<T> {
   private data: T | null = null
@@ -130,5 +131,52 @@ describe('qoderPoolQuota（账号卡的进度条只装个人桶）', () => {
     expect(qoderPoolQuota(snapshot([{ kind: 'add-on', total: 100, used: 10, remaining: 90, unit: null }]))).toBeUndefined()
     expect(qoderPoolQuota(snapshot([]))).toBeUndefined()
     expect(qoderPoolQuota(null)).toBeUndefined()
+  })
+})
+
+describe('SOTA 账号扫描', () => {
+  it('混合池只返回仍有有效 SOTA 专属积分的账号；读失败与普通 Credits 都不算', async () => {
+    clearCachedQoderQuota()
+    const pool = new QoderAccountPool({ backend: new MemoryBackend() as never })
+    const ordinary = await pool.addAccount(credentials({ uid: 'ordinary', accessToken: 'jt-ordinary' }))
+    const sota = await pool.addAccount(credentials({ uid: 'sota', accessToken: 'jt-sota' }))
+    const broken = await pool.addAccount(credentials({ uid: 'broken', accessToken: 'jt-broken' }))
+    const cnSota = await pool.addAccount(credentials({ uid: 'cn-sota', accessToken: 'jt-cn-sota', region: 'cn' }))
+    const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const authorization = new Headers(init?.headers).get('authorization')
+      if (authorization === 'Bearer jt-broken') return new Response('upstream down', { status: 500 })
+      if (authorization === 'Bearer jt-sota' || authorization === 'Bearer jt-cn-sota') {
+        return Response.json({
+          userQuota: { total: 20_000, used: 0, remaining: 20_000, unit: 'credits' },
+          dedicatedResourcePackages: [{
+            total: 10_000,
+            used: 0,
+            remaining: 10_000,
+            unit: 'credits',
+            expiresAt: Date.now() + 60_000,
+            available: true,
+            status: 'QUOTA_DETAIL_STATUS_ACTIVE',
+            displayLabels: [{ dimension: 'title', value: 'sota model series' }],
+          }],
+        })
+      }
+      return Response.json({
+        userQuota: { total: 20_000, used: 0, remaining: 20_000, unit: 'credits' },
+        dedicatedResourcePackages: [{
+          total: 1_000,
+          used: 0,
+          remaining: 1_000,
+          unit: 'credits',
+          expiresAt: Date.now() + 60_000,
+          available: true,
+          status: 'QUOTA_DETAIL_STATUS_ACTIVE',
+          displayLabels: [{ dimension: 'title', value: 'qbot model series' }],
+        }],
+      })
+    }) as unknown as typeof fetch
+
+    await expect(pool.sotaAccountIds({ fetchFn, force: true })).resolves.toEqual([sota.id, cnSota.id])
+    await expect(pool.sotaAccountIds({ fetchFn, force: true, regions: ['cn'] })).resolves.toEqual([cnSota.id])
+    expect([ordinary.id, broken.id]).not.toContain(sota.id)
   })
 })

@@ -58,8 +58,9 @@ export function isQoderReasoningEffort(value: unknown): value is QoderReasoningE
 /**
  * 一只额度桶的稳定标识。
  * - `personal`：`userQuota`，账号自带的周期额度。
+ * - `sota`：`dedicatedResourcePackages` 里标题为 `sota model series` 的专属积分包。
  */
-export type QoderQuotaBucketKind = 'personal' | 'add-on' | 'org'
+export type QoderQuotaBucketKind = 'personal' | 'add-on' | 'org' | 'sota'
 
 /**
  * 一只额度桶。
@@ -70,6 +71,10 @@ export interface QoderQuotaBucketDto {
   used: number | null
   remaining: number | null
   unit: string | null
+  /** 专属积分包的到期时间；普通桶没有这个字段。 */
+  expiresAt?: number | null
+  /** 上游明确报告该专属包当前可用；缺失时不当作可用。 */
+  available?: boolean
 }
 
 /**
@@ -168,6 +173,10 @@ export interface QoderSettingsUpdateDto {
   defaultReasoningEffort?: QoderReasoningEffort | null
   selectedAccountId?: string | null
   checkinEnabled?: boolean
+  /** 是否由后台调度器自动领取当前账号的可用奖励；缺省关闭。 */
+  checkinAutoClaim?: boolean
+  /** SOTA 模型是否只允许使用仍有有效 SOTA 专属积分的账号；缺省关闭。 */
+  sotaModelsRequireCredits?: boolean
 }
 
 export interface QoderCheckinCampaignDto {
@@ -273,6 +282,10 @@ export interface QoderQueueStatusDto {
 export interface QoderStatusDto extends Partial<AccountPoolStatusDto> {
   enabled?: boolean
   checkinEnabled?: boolean
+  /** 自动领取开关；只有签到与本项都开启时后台才会领取。 */
+  checkinAutoClaim?: boolean
+  /** SOTA 模型仅在账号有有效 SOTA 专属积分时启用。 */
+  sotaModelsRequireCredits?: boolean
   authenticated: boolean
   hasCredentials: boolean
   providerId: typeof QODER_PROVIDER_ID

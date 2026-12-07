@@ -170,6 +170,7 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
     setRegion, login: startLogin, cancelLogin, submitPaste, setPasteValue, togglePaste, adopt,
     clearAdoptResult, accountAction, setStrategy, toggleModel, setAllModels, setModelGroup, saveContextWindow,
     resetContextWindow, resetAllContextWindows, updateContextDraft, setDefaultReasoningEffort,
+    setSotaModelsRequireCredits,
     refreshQuota, refreshCatalog, testConnection,
   } = actions
 
@@ -490,6 +491,21 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
           </button>
         </div>
         <p className="dsha-muted dsha-models-hint">{t.modelsHint}</p>
+        <div className="dsha-pref-row">
+          <div>
+            <label>
+              <input
+                type="checkbox"
+                checked={status?.sotaModelsRequireCredits === true}
+                disabled={busy !== null}
+                onChange={(event) => { void setSotaModelsRequireCredits(event.target.checked) }}
+              />
+              {' '}
+              {t.sotaModelsRequireCredits}
+            </label>
+            <p className="dsha-muted">{t.sotaModelsRequireCreditsHint}</p>
+          </div>
+        </div>
         {hasPricing ? <QoderPromotionBanner t={t} /> : null}
         {models.length === 0 ? (
           <div className="dsha-empty">{t.modelsUnavailable}</div>
@@ -588,7 +604,7 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
         {moreNotes(t.moreNotes, [t.contextWindowHintExtra])}
       </section>
 
-      {/* 额度：三只桶分开渲染，绝不揉成一份「看起来一样」的进度条。 */}
+      {/* 额度：各桶分开渲染，绝不揉成一份「看起来一样」的进度条。 */}
       <section className="dsha-group">
         <div className="dsha-grouphead">
           <h3>{t.quotaSection}</h3>
@@ -649,6 +665,13 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
                         {t.quotaUsed} {percentText(bucket.used / bucket.total)}
                       </span>
                     )}
+                    {bucket.expiresAt !== undefined && (
+                      <span className="dshq-quota-meta">
+                        {bucket.expiresAt !== null
+                          ? t.quotaBucketExpiresAt.replace('{time}', formatDate(bucket.expiresAt))
+                          : t.quotaBucketNoExpiry}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -661,6 +684,8 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
       <QoderCheckin
         enabled={status?.checkinEnabled === true}
         onToggle={(next) => { void actions.setCheckinEnabled(next) }}
+        autoClaim={status?.checkinAutoClaim === true}
+        onAutoClaimToggle={(next) => { void actions.setCheckinAutoClaim(next) }}
         t={t}
       />
       <LineProxySection line="qoder" />

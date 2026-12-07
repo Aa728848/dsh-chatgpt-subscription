@@ -33,11 +33,13 @@ import {
   clearCachedQoderModelCatalog,
   getCachedQoderModelCatalog,
   getQoderCosyVersion,
+  loadQoderQuota,
   qoderCatalogIsLive,
   qoderChatUrl,
   qoderCosyIdentityOf,
   type QoderUpstreamCredential,
 } from './client.ts'
+import { isQoderSotaModel, isQoderSotaModelEntry, qoderSotaRemaining } from './sota.ts'
 import { buildQoderCosyHeaders, encodeQoderGenerationBody } from './cosy.ts'
 import { disableQoderCompression, isQoderCompressionRejection, qoderWireBody } from './request-compression.ts'
 import { QoderBusinessLifecycle } from './business-lifecycle.ts'
@@ -244,6 +246,8 @@ export const QODER_QUEUE_WAIT_CAP_MS = 45_000
  * 更长的等待应当由用户自己决定要不要重试，而不是让一个回合挂在那里）。
  */
 export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
+/** SOTA 保护在请求路径上等待额度确认的上限；超时按「没有可证明的积分」处理。 */
+const QODER_SOTA_QUOTA_TIMEOUT_MS = 5_000
 /**
  * `serviceAvailable=false` + `queueCount=0` 的服务级排队总预算。
  *
@@ -420,8 +424,12 @@ export class QoderAdapter extends LlmAdapter {
     excludeIds?: ReadonlySet<string>,
     sessionId?: string,
     model?: string,
+    settings?: QoderModelSettings,
   ): Promise<QoderPickedCredential> {
     const fetchFn = this.options.fetchFn ?? fetch
+    if (settings?.sotaModelsRequireCredits === true && model !== undefined && isQoderSotaModel(model)) {
+      return this.sotaCredentialFor(excludeIds, sessionId, model)
+    }
     if (this.accountPool !== null) {
       const affinity = this.cacheAffinityEnabled() ? qoderAffinityHint(sessionId) : undefined
       // 模型只在一个区域存在时，先把该区域账号排在前面；两区都有或目录没这个 id
@@ -448,6 +456,92 @@ export class QoderAdapter extends LlmAdapter {
       )
     }
     return { accountId: null, credentials: upstreamCredentialOf(stored) }
+  }
+
+  /** 当前部署是否至少有一个账号能证明仍有可用 SOTA 积分。 */
+  private async hasSotaCredits(region?: QoderRegion): Promise<boolean> {
+    const fetchFn = this.options.fetchFn ?? fetch
+    if (this.accountPool !== null) {
+      return (await this.accountPool.sotaAccountIds({
+        fetchFn,
+        timeoutMs: QODER_SOTA_QUOTA_TIMEOUT_MS,
+        ...(region === undefined ? {} : { regions: [region] }),
+      })).length > 0
+    }
+    const stored = await this.store.read()
+    if (stored === null || (region !== undefined && stored.region !== region)) return false
+    const read = await loadQoderQuota(upstreamCredentialOf(stored), {
+      fetchFn,
+      cacheKey: stored.uid ?? stored.accessToken,
+      signal: AbortSignal.timeout(QODER_SOTA_QUOTA_TIMEOUT_MS),
+    })
+    return read.ok && qoderSotaRemaining(read.snapshot) > 0
+  }
+
+  private sotaUnavailableError(): LlmError {
+    return new LlmError(t('qo.sotaUnavailable', { provider: PROVIDER_NAME }), 'QUOTA')
+  }
+
+  /**
+   * SOTA 请求的硬过滤选号。
+   *
+   * 先用池级扫描缩小候选，再对最终选中的账号强制重读一次额度；读失败、已过期或余额
+   * 不为正都把它移出本轮，绝不回落到普通 Credits 账号。
+   */
+  private async sotaCredentialFor(
+    excludeIds: ReadonlySet<string> | undefined,
+    sessionId: string | undefined,
+    model: string,
+  ): Promise<QoderPickedCredential> {
+    const fetchFn = this.options.fetchFn ?? fetch
+    if (this.accountPool === null) {
+      const stored = await this.store.read()
+      if (stored === null) throw this.sotaUnavailableError()
+      const credentials = upstreamCredentialOf(stored)
+      const read = await loadQoderQuota(credentials, {
+        fetchFn,
+        force: true,
+        cacheKey: stored.uid ?? stored.accessToken,
+        signal: AbortSignal.timeout(QODER_SOTA_QUOTA_TIMEOUT_MS),
+      })
+      if (!read.ok || qoderSotaRemaining(read.snapshot) <= 0) throw this.sotaUnavailableError()
+      return { accountId: null, credentials }
+    }
+
+    const rejected = new Set(excludeIds ?? [])
+    const modelRegions = this.modelRegions(model)
+    for (;;) {
+      const data = await this.accountPool.read()
+      const allowed = new Set(await this.accountPool.sotaAccountIds({
+        fetchFn,
+        timeoutMs: QODER_SOTA_QUOTA_TIMEOUT_MS,
+        ...(modelRegions.length === 0 ? {} : { regions: modelRegions }),
+      }))
+      const candidates = data.accounts.filter((account) => allowed.has(account.id)
+        && !rejected.has(account.id)
+        && (modelRegions.length !== 1 || modelRegions.includes(account.region)))
+      if (candidates.length === 0) throw this.sotaUnavailableError()
+      const candidateIds = new Set(candidates.map((account) => account.id))
+      const blocked = new Set(data.accounts.filter((account) => !candidateIds.has(account.id)).map((account) => account.id))
+      const affinity = this.cacheAffinityEnabled() ? qoderAffinityHint(sessionId) : undefined
+      const preferred = [...new Set([...(affinity?.preferAccountIds ?? []), ...candidateIds])]
+      const effective = await this.accountPool.getEffectiveCredential(
+        new Set([...rejected, ...blocked]),
+        fetchFn,
+        { preferAccountIds: preferred },
+      )
+      const read = await loadQoderQuota(effective.credentials, {
+        fetchFn,
+        force: true,
+        cacheKey: effective.account.id,
+        signal: AbortSignal.timeout(QODER_SOTA_QUOTA_TIMEOUT_MS),
+      })
+      if (read.ok && qoderSotaRemaining(read.snapshot) > 0) {
+        rememberQoderAffinity(sessionId, effective.account.id)
+        return { accountId: effective.account.id, credentials: upstreamCredentialOf(effective.credentials) }
+      }
+      rejected.add(effective.account.id)
+    }
   }
 
     /**
@@ -478,7 +572,10 @@ export class QoderAdapter extends LlmAdapter {
     const credentials = await this.metadataCredential().catch(() => null)
     if (credentials === null) return []
     const region = credentials.region
-    const available = this.catalog(region)
+    let available = this.catalog(region)
+    if (settings.sotaModelsRequireCredits === true && !(await this.hasSotaCredits(region))) {
+      available = available.filter((model) => !isQoderSotaModelEntry(model))
+    }
     const selected = convergeQoderSelection(
       settings.enabledModelIds ?? null,
       qoderCatalogIsLive(region),
@@ -500,6 +597,11 @@ export class QoderAdapter extends LlmAdapter {
     const settings = await this.settings()
     const credentials = await this.metadataCredential().catch(() => null)
     const region = credentials?.region ?? 'global'
+    if (settings.sotaModelsRequireCredits === true
+      && isQoderSotaModel(model)
+      && !(await this.hasSotaCredits(region))) {
+      throw this.sotaUnavailableError()
+    }
     const catalog = this.catalog(region)
     const entry = resolveQoderModel(model, catalog, region)
     const override = settings.contextWindowOverrides[model]
@@ -558,21 +660,23 @@ export class QoderAdapter extends LlmAdapter {
    * 只在实时目录上存在明确多模型时做轮询切换；仅剩兜底表（无实时目录）且没有显式
    * 白名单时不盲切，避免冷启动在未知目录上空转。
    */
-  private nextQueuedFallbackModel(
+  private async nextQueuedFallbackModel(
     currentModel: string,
     triedModels: ReadonlySet<string>,
     region: QoderRegion,
     settings: QoderModelSettings,
-  ): string | undefined {
+  ): Promise<string | undefined> {
     const live = qoderCatalogIsLive(region)
     const available = this.catalog(region)
+    const sotaAvailable = settings.sotaModelsRequireCredits !== true || await this.hasSotaCredits(region)
     if (!live && (settings.enabledModelIds === null || settings.enabledModelIds === undefined)) {
       return undefined
     }
     const selected = convergeQoderSelection(settings.enabledModelIds ?? null, live, available)
     const allow = selected === null ? null : new Set(selected)
     const enabled = available
-      .filter((model) => allow === null || allow.has(model.id))
+      .filter((model) => (allow === null || allow.has(model.id))
+        && (sotaAvailable || !isQoderSotaModelEntry(model)))
       .map((model) => model.id)
     if (enabled.length <= 1) return undefined
 
@@ -609,7 +713,7 @@ export class QoderAdapter extends LlmAdapter {
     const triedAccounts = new Set<string>()
     const triedModels = new Set<string>([options.model])
     let currentModel = options.model
-    let picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
+    let picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
     // 排队等待的本回合记账：次数与累计毫秒，两者都有上限（见 qoderQueueWaitMs）。
     let queueWaits = 0
     let queueWaitedMs = 0
@@ -697,7 +801,7 @@ export class QoderAdapter extends LlmAdapter {
           && (hint.queueCount ?? 0) === 0
         if (qoderQueueMode() === 'fast') throw failure
         if (!serviceOutage) {
-          const nextModel = this.nextQueuedFallbackModel(
+          const nextModel = await this.nextQueuedFallbackModel(
             currentModel,
             triedModels,
             picked.credentials.region,
@@ -710,7 +814,7 @@ export class QoderAdapter extends LlmAdapter {
           }
           if (picked.accountId !== null && this.accountPool !== null) {
             if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-              picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
+              picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
               return true
             }
           }
@@ -742,14 +846,14 @@ export class QoderAdapter extends LlmAdapter {
             .markCooldown(picked.accountId, after ?? QODER_POOL_COOLDOWN_MS, reason)
             .catch(() => undefined)
           if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
+            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
             return true
           }
         } else if (failure.code === 'AUTH') {
           // 凭据被拒是**这个账号**的事：保留它（重新授权才恢复），把它移出本次请求。
           await this.accountPool.markAuthFailed(picked.accountId, failure.message).catch(() => undefined)
           if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel)
+            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
             return true
           }
         }

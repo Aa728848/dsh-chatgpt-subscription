@@ -118,6 +118,21 @@ describe('model fact records', () => {
     expect(fields.structuredOutput?.status).toBe('not-disclosed')
   })
 
+  it('keeps Qoder SOTA product ids route-scoped and refuses suffix inheritance', () => {
+    for (const id of ['Sonus', 'Cantus']) {
+      const record = requireRecord('qoder', id)
+      expect(record.identity).toBe('stealth')
+      expect(record.canonicalId).toBeNull()
+      expect(confirmedValue(record.fields.contextWindowTokens)).toBe(1_000_000)
+      expect(confirmedValue(record.fields.reasoningEfforts)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(confirmedValue(record.fields.defaultReasoningEffort)).toBe('high')
+      expect(confirmedValue(record.fields.inputModalities)).toEqual(['text', 'image'])
+    }
+    expect(resolveModelFacts('qoder', 'Sonus-Pro')).toBeUndefined()
+    expect(resolveModelFacts('qoder', 'CantusX')).toBeUndefined()
+    expect(resolveModelFacts('qoder', 'sonus')).toBeUndefined()
+  })
+
   it('scopes MiniMax-M4 facts to each route that now serves it', () => {
     const qoder = requireRecord('qoder', 'MiniMax-M4').fields
     expect(confirmedValue(qoder.contextWindowTokens)).toBe(1_000_000)
