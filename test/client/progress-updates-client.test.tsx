@@ -17,7 +17,8 @@ import { STYLE_NAME as PROGRESS_STYLE_NAME, installProgressUpdatesStyles } from 
 import { ProgressUpdatesPanel, ProgressUpdatesTab } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSnapshotSource } from '../../src/client/features/progress-updates/updates-panel.tsx'
 import type { ProgressSettingsForm, ProgressUpdatesSettingsValues } from '../../src/client/features/progress-updates/settings-binding.ts'
-import type { ReasoningSeedRouteOption } from '../../src/shared/reasoning-seed-models.ts'
+import type { ReasoningSeedProviderInfo, ReasoningSeedRouteOption } from '../../src/shared/reasoning-seed-models.ts'
+import { REASONING_SEED_NAME_MEMORY_KEY } from '../../src/client/features/progress-updates/reasoning-seed-catalog.ts'
 import { PROGRESS_UPDATES_PATH, createHostProgressSource } from '../../src/client/features/progress-updates/host-source.ts'
 import { PROGRESS_UPDATE_TOOL_NAME } from '../../src/client/features/progress-updates/tool-name.ts'
 import { NS_PROGRESS_UPDATES, en, zh } from '../../src/client/features/progress-updates/locales.ts'
@@ -109,7 +110,17 @@ const SEED_ROUTE_CATALOG: readonly ReasoningSeedRouteOption[] = [
   { provider: 'codearts', providerName: '华为云 CodeArts（码道）', model: 'deepseek-v4.1-flash', modelName: 'DeepSeek V4.1 Flash', family: 'deepseek-v41-flash', legacyDefault: false },
 ]
 
+/** Provider groups start collapsed; expand one synchronously so its rows can be queried. */
+function expandSeedGroup(provider: string): void {
+  const expand = container.querySelector<HTMLButtonElement>(
+    `[data-dsh-part="settings-reasoning-seed-provider-expand"][data-provider="${provider}"]`,
+  )
+  if (expand === null || expand.getAttribute('aria-expanded') === 'true') return
+  act(() => { expand.click() })
+}
+
 function seedRouteButton(provider: string, model: string): HTMLButtonElement {
+  expandSeedGroup(provider)
   const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-route"]'))
     .find((candidate) => candidate.dataset.provider === provider && candidate.dataset.model === model)
   if (button === undefined) throw new Error(`missing seed route ${provider}/${model}`)
@@ -516,6 +527,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     })
 
     const fast = seedRouteButton('qoder', 'MiniMax-M4')
+    expandSeedGroup('deepseek-account')
     const slow = container.querySelector<HTMLButtonElement>(
       '[data-dsh-part="settings-reasoning-seed-route-extra"][data-provider="deepseek-account"]',
     )!
@@ -537,6 +549,144 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
       'reasoningSeedTargets',
       [{ provider: 'deepseek-account', model: 'deepseek-flash' }],
     ])
+  })
+
+  it('已关闭供应商的已保存路线按真实名称归组、标注未启用，并可直接移除', async () => {
+    localStorage.removeItem(REASONING_SEED_NAME_MEMORY_KEY)
+    const form = fakeForm({
+      progressUpdates: true,
+      reasoningSeedTargets: [
+        { provider: 'workbuddy-subscription', model: 'deepseek-v4.1-flash' },
+        { provider: 'qoder', model: 'MiniMax-M4' },
+      ],
+    })
+    const providers: readonly ReasoningSeedProviderInfo[] = [
+      { id: 'qoder', name: 'Qoder', state: 'ready' },
+      { id: 'workbuddy-subscription', name: 'WorkBuddy（CodeBuddy 订阅）', state: 'disabled' },
+    ]
+    const load = vi.fn(async (options?: {
+      readonly onProviders?: (providers: readonly ReasoningSeedProviderInfo[]) => void
+    }) => {
+      options?.onProviders?.(providers)
+      return SEED_ROUTE_CATALOG.filter((route) => route.provider === 'qoder')
+    })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: load,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+
+    const group = container.querySelector('[data-dsh-part="settings-reasoning-seed-provider-workbuddy-subscription"]')!
+    expect(group.getAttribute('data-state')).toBe('disabled')
+    expect(group.querySelector('.dsh-hub-brand-tile svg, .dsh-hub-brand-tile img')).not.toBeNull()
+    expect(group.textContent).toContain('WorkBuddy（CodeBuddy 订阅）')
+    expect(group.querySelector('[data-dsh-part="settings-reasoning-seed-provider-state"]')?.textContent)
+      .toBe(zh.settingsReasoningSeedStateDisabled)
+    expect(container.textContent).not.toContain('?')
+    expandSeedGroup('workbuddy-subscription')
+    const saved = group.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-route-extra"]')!
+    expect(saved.getAttribute('aria-checked')).toBe('true')
+    expect(saved.dataset.model).toBe('deepseek-v4.1-flash')
+
+    await act(async () => { saved.click() })
+    expect(form.writes.at(-1)).toEqual(['reasoningSeedTargets', [{ provider: 'qoder', model: 'MiniMax-M4' }]])
+  })
+
+  it('供应商关闭后仍按浏览器记住的名称显示已保存路线', async () => {
+    localStorage.removeItem(REASONING_SEED_NAME_MEMORY_KEY)
+    const form = fakeForm({
+      progressUpdates: true,
+      reasoningSeedTargets: [{ provider: 'deepseek-account', model: 'deepseek-flash' }],
+    })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      key: 'after-disable',
+      openPanel: vi.fn(),
+      close: vi.fn(),
+      settings: form,
+      loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG.filter((route) => route.provider !== 'deepseek-account'),
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    const group = container.querySelector('[data-dsh-part="settings-reasoning-seed-provider-deepseek-account"]')!
+    expect(group.getAttribute('data-state')).toBe('unlisted')
+    expect(group.querySelector('.dsh-progress-card-name')?.textContent).toBe('DeepSeek')
+    expect(group.querySelector('.dsh-progress-brand-tile svg')).not.toBeNull()
+    expect(group.querySelector('.dsh-progress-seed-provider-mark')).toBeNull()
+    expandSeedGroup('deepseek-account')
+    const saved = group.querySelector('[data-dsh-part="settings-reasoning-seed-route-extra"]')!
+    expect(saved.textContent).toContain('DeepSeek Flash')
+    expect(saved.textContent).toContain('deepseek-flash')
+    localStorage.removeItem(REASONING_SEED_NAME_MEMORY_KEY)
+  })
+
+  it('供应商分组默认收起，点击标题展开或收起模型列表', async () => {
+    const form = fakeForm({ progressUpdates: true, reasoningSeedTargets: [{ provider: 'qoder', model: 'MiniMax-M4' }] })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-route"]')).toBeNull()
+    const group = container.querySelector('[data-dsh-part="settings-reasoning-seed-provider-qoder"]')!
+    // The collapsed header still tells how many routes are on.
+    expect(group.textContent).toContain(zh.settingsReasoningSeedGroupCount.replace('{on}', '1').replace('{total}', '3'))
+    const expand = group.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-provider-expand"]')!
+    expect(expand.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => { expand.click() })
+    expect(expand.getAttribute('aria-expanded')).toBe('true')
+    const routes = group.querySelectorAll('[data-dsh-part="settings-reasoning-seed-route"]')
+    expect(routes).toHaveLength(3)
+    expect(document.getElementById(expand.getAttribute('aria-controls')!)).not.toBeNull()
+    // Other providers stay collapsed.
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-route"][data-provider="minimax-code"]')).toBeNull()
+
+    await act(async () => { expand.click() })
+    expect(expand.getAttribute('aria-expanded')).toBe('false')
+    expect(group.querySelector('[data-dsh-part="settings-reasoning-seed-route"]')).toBeNull()
+  })
+
+  it('按供应商批量开关，并可一键全部关闭', async () => {
+    const form = fakeForm({
+      progressUpdates: true,
+      reasoningSeedTargets: [{ provider: 'qoder', model: 'MiniMax-M4' }],
+    })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form, loadReasoningSeedRoutes: async () => SEED_ROUTE_CATALOG,
+    } as never)))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
+    })
+    const qoderToggle = container.querySelector<HTMLButtonElement>(
+      '[data-dsh-part="settings-reasoning-seed-provider-toggle"][data-provider="qoder"]',
+    )!
+    expect(qoderToggle.textContent).toBe(zh.settingsReasoningSeedGroupEnableAll)
+    await act(async () => { qoderToggle.click() })
+    expect(form.writes.at(-1)).toEqual(['reasoningSeedTargets', [
+      { provider: 'qoder', model: 'DeepSeek-Flash' },
+      { provider: 'qoder', model: 'MiniMax-M4' },
+      { provider: 'qoder', model: 'GLM-5.4' },
+    ]])
+    expect(qoderToggle.textContent).toBe(zh.settingsReasoningSeedGroupDisableAll)
+    // Single-route providers get no group toggle; the row switch is enough.
+    expect(container.querySelector('[data-dsh-part="settings-reasoning-seed-provider-toggle"][data-provider="codearts"]')).toBeNull()
+
+    const summary = container.querySelector('[data-dsh-part="settings-reasoning-seed-summary"]')!
+    expect(summary.textContent).toContain(zh.settingsReasoningSeedSummary.replace('{n}', '3'))
+    const clear = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-clear"]')!
+    await act(async () => { clear.click() })
+    expect(form.writes.at(-1)).toEqual(['reasoningSeedTargets', []])
+    expect(summary.textContent).toContain(zh.settingsReasoningSeedSummaryNone)
+    expect(clear.disabled).toBe(true)
   })
 
   it('新字段缺键时按旧开关回显，首次勾选即由具体路线接管', async () => {
@@ -571,15 +721,15 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     ]])
   })
 
-  it('精简思考示范选中胶囊与返回按钮不把填充底色 token 当文字色，避免暗色皮肤点不亮', () => {
+  it('精简思考示范路线开关与返回按钮不把填充底色 token 当文字色，避免暗色皮肤点不亮', () => {
     installProgressUpdatesStyles()
     const style = document.querySelector<HTMLStyleElement>(`style[data-plugin-css="${PLUGIN_ID}/${PROGRESS_STYLE_NAME}"]`)
     const css = style?.textContent ?? ''
-    const selectedRule = css.match(/\.dsh-progress-seed-choice\[aria-checked=true\]\{[^}]+\}/)?.[0] ?? ''
-    expect(selectedRule).toContain('color:var(--dsw-alias-label-primary')
-    expect(selectedRule).not.toContain('color:var(--dsw-alias-button-info-fill')
-    const dotRule = css.match(/\.dsh-progress-seed-choice\[aria-checked=true\]::before\{[^}]+\}/)?.[0] ?? ''
-    expect(dotRule).toContain('--dsw-alias-state-success-primary')
+    const selectedRule = css.match(/\.dsh-progress-seed-route\[aria-checked=true\] \.dsh-progress-seed-toggle\{[^}]+\}/)?.[0] ?? ''
+    expect(selectedRule).toContain('background:var(--dsw-alias-button-info-fill')
+    expect(selectedRule).not.toMatch(/(^|[{;])color:/)
+    const nameRule = css.match(/\.dsh-progress-seed-route\{[^}]+\}/)?.[0] ?? ''
+    expect(nameRule).toContain('color:var(--dsw-alias-label-primary')
     const backRule = css.match(/\.dsh-progress-detail-back\{[^}]+\}/)?.[0] ?? ''
     expect(backRule).not.toContain('color:var(--dsw-alias-button-info-fill')
     expect(backRule).toContain('color:var(--dsw-alias-label-secondary')
@@ -606,8 +756,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-reasoning-seed-configure"]')!.click()
     })
+    const route = seedRouteButton('deepseek-account', 'deepseek-flash')
     await act(async () => {
-      seedRouteButton('deepseek-account', 'deepseek-flash').click()
+      route.click()
       await Promise.resolve()
     })
     const alert = container.querySelector('[data-dsh-part="settings-reasoning-seed-error"]')

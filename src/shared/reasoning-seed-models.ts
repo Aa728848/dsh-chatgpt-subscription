@@ -57,6 +57,28 @@ export interface ReasoningSeedRouteOption extends ReasoningSeedTarget {
   readonly legacyDefault: boolean
 }
 
+/**
+ * 供应商当前能否提供示范目录：disabled 表示未注册（已关闭或未安装），blocked 表示
+ * 已注册但当前设置下不承载示范。设置页据此给已保存路线显示真实名称与状态。
+ */
+export type ReasoningSeedProviderState = 'ready' | 'pending' | 'failed' | 'blocked' | 'disabled'
+
+export interface ReasoningSeedProviderInfo {
+  readonly id: string
+  readonly name: string
+  readonly state: ReasoningSeedProviderState
+}
+
+const PROVIDER_STATES: readonly string[] = ['ready', 'pending', 'failed', 'blocked', 'disabled']
+
+export function isReasoningSeedProviderInfo(value: unknown): value is ReasoningSeedProviderInfo {
+  if (typeof value !== 'object' || value === null) return false
+  const info = value as { id?: unknown; name?: unknown; state?: unknown }
+  return typeof info.id === 'string' && info.id.trim() !== ''
+    && typeof info.name === 'string'
+    && typeof info.state === 'string' && PROVIDER_STATES.includes(info.state)
+}
+
 export function isReasoningSeedModelId(value: unknown): value is ReasoningSeedModelId {
   return typeof value === 'string' && (REASONING_SEED_MODEL_IDS as readonly string[]).includes(value)
 }

@@ -3,8 +3,10 @@ import {
   cacheReasoningSeedCatalog,
   listReasoningSeedRoutes,
   makeReasoningSeedRoutesRoute,
+  REASONING_SEED_KNOWN_PROVIDER_NAMES,
   type ReasoningSeedCatalogReader,
 } from '../../src/host/runtime/deepseek-v41-flash/routes.ts'
+import { reasoningSeedProviderSupported } from '../../src/host/runtime/deepseek-v41-flash/reasoning-seed.ts'
 
 function reader(
   models: Record<string, readonly { id: string; name?: string }[]>,
@@ -147,6 +149,33 @@ describe('reasoning seed route catalog', () => {
       failures: [],
       pending: ['relayone'],
     })
+    expect(JSON.parse(String(response.end.mock.calls[0]?.[0])).providers).toEqual(expect.arrayContaining([
+      { id: 'qoder', name: 'Qoder', state: 'ready' },
+      { id: 'relayone', name: 'RelayOne', state: 'pending' },
+    ]))
+  })
+
+  it('reports provider states and names turned-off own lines instead of dropping them', async () => {
+    const catalog = reader({ qoder: [{ id: 'MiniMax-M4' }] }, ['qoder', 'relayone', 'command-code', 'kimi-code'])
+    const result = await listReasoningSeedRoutes(catalog, { allowProvider: (provider) => provider !== 'command-code' })
+    const byId = new Map(result.providers.map((provider) => [provider.id, provider]))
+    expect(byId.get('qoder')).toEqual({ id: 'qoder', name: 'Qoder', state: 'ready' })
+    expect(byId.get('relayone')?.state).toBe('failed')
+    expect(byId.get('command-code')?.state).toBe('blocked')
+    expect(byId.get('workbuddy-subscription')).toEqual({
+      id: 'workbuddy-subscription', name: REASONING_SEED_KNOWN_PROVIDER_NAMES['workbuddy-subscription'], state: 'disabled',
+    })
+    expect(byId.get('qianwen-token-plan')?.state).toBe('disabled')
+    // A registered line is listed once with its live state, never also as disabled.
+    expect(result.providers.filter((provider) => provider.id === 'qoder')).toHaveLength(1)
+    expect(byId.has('kimi-code')).toBe(false)
+  })
+
+  it('names only seed-capable providers in the turned-off table', () => {
+    for (const id of Object.keys(REASONING_SEED_KNOWN_PROVIDER_NAMES)) {
+      expect(reasoningSeedProviderSupported(id), id).toBe(true)
+      expect(REASONING_SEED_KNOWN_PROVIDER_NAMES[id]?.trim(), id).not.toBe('')
+    }
   })
 
   it('deduplicates catalog reads and prevents invalidated work from backfilling', async () => {

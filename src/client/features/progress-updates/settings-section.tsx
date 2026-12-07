@@ -6,9 +6,13 @@ import {
   parseReasoningSeedTargets,
   reasoningSeedTargetKey,
   type ReasoningSeedModelId,
+  type ReasoningSeedProviderInfo,
+  type ReasoningSeedProviderState,
   type ReasoningSeedRouteOption,
   type ReasoningSeedTarget,
 } from '../../../shared/reasoning-seed-models.ts'
+import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedNameMemory } from './reasoning-seed-catalog.ts'
+import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import type {
@@ -24,6 +28,7 @@ export interface ProgressUpdatesSettingsInjected {
   settings?: ProgressSettingsForm
   loadReasoningSeedRoutes?: (options?: {
     readonly onRoutes?: (routes: readonly ReasoningSeedRouteOption[]) => void
+    readonly onProviders?: (providers: readonly ReasoningSeedProviderInfo[]) => void
   }) => Promise<readonly ReasoningSeedRouteOption[]>
 }
 
@@ -262,29 +267,77 @@ function AdvisorRetryMark(): ReactNode {
   )
 }
 
-interface ReasoningSeedProviderGroup {
-  readonly provider: string
-  readonly providerName: string
-  readonly routes: readonly ReasoningSeedRouteOption[]
+interface ReasoningSeedRow {
+  readonly target: ReasoningSeedTarget
+  readonly name: string
+  readonly detail?: string
+  /** Absent when the saved route is not in the current directory. */
+  readonly route?: ReasoningSeedRouteOption
 }
 
-function groupReasoningSeedRoutes(
+interface ReasoningSeedGroup {
+  readonly provider: string
+  readonly providerName: string
+  /** 'unlisted' means neither the directory nor the provider list knows this provider. */
+  readonly state: ReasoningSeedProviderState | 'unlisted'
+  readonly rows: ReasoningSeedRow[]
+}
+
+/**
+ * Directory routes first, in directory order; saved routes the directory does not list join their
+ * provider's group, so a turned-off provider keeps its real name instead of a generic bucket.
+ */
+function buildReasoningSeedGroups(
   routes: readonly ReasoningSeedRouteOption[],
-): ReasoningSeedProviderGroup[] {
-  const groups = new Map<string, { providerName: string; routes: ReasoningSeedRouteOption[] }>()
-  for (const route of routes) {
-    const current = groups.get(route.provider)
-    if (current === undefined) {
-      groups.set(route.provider, { providerName: route.providerName, routes: [route] })
-    } else {
-      current.routes.push(route)
+  saved: readonly ReasoningSeedTarget[],
+  providers: readonly ReasoningSeedProviderInfo[],
+  names: ReasoningSeedNameMemory,
+  loading: boolean,
+): ReasoningSeedGroup[] {
+  const providerInfo = new Map(providers.map((info) => [info.id.trim().toLowerCase(), info]))
+  const groups: ReasoningSeedGroup[] = []
+  const byProvider = new Map<string, ReasoningSeedGroup>()
+  const groupFor = (provider: string, fallbackName: string): ReasoningSeedGroup => {
+    const id = provider.trim().toLowerCase()
+    const existing = byProvider.get(id)
+    if (existing !== undefined) return existing
+    const info = providerInfo.get(id)
+    const group: ReasoningSeedGroup = {
+      provider,
+      providerName: info?.name ?? fallbackName,
+      state: info?.state ?? (loading ? 'pending' : 'unlisted'),
+      rows: [],
     }
+    byProvider.set(id, group)
+    groups.push(group)
+    return group
   }
-  return Array.from(groups, ([provider, group]) => ({
-    provider,
-    providerName: group.providerName,
-    routes: group.routes,
-  }))
+  for (const route of routes) {
+    groupFor(route.provider, route.providerName).rows.push({
+      target: { provider: route.provider, model: route.model },
+      name: route.modelName,
+      ...(route.modelName === route.model ? {} : { detail: route.model }),
+      route,
+    })
+  }
+  for (const target of saved) {
+    const remembered = names.models[reasoningSeedTargetKey(target)]
+    groupFor(target.provider, names.providers[target.provider.trim().toLowerCase()] ?? target.provider).rows.push({
+      target,
+      name: remembered ?? target.model,
+      ...(remembered === undefined || remembered === target.model ? {} : { detail: target.model }),
+    })
+  }
+  return groups
+}
+
+const SEED_STATE_KEYS: Record<ReasoningSeedGroup['state'], string> = {
+  ready: 'settingsReasoningSeedStateUnlisted',
+  unlisted: 'settingsReasoningSeedStateUnlisted',
+  pending: 'settingsReasoningSeedStatePending',
+  failed: 'settingsReasoningSeedStateFailed',
+  blocked: 'settingsReasoningSeedStateBlocked',
+  disabled: 'settingsReasoningSeedStateDisabled',
 }
 
 function CardRow(props: {
@@ -340,6 +393,19 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     status: 'idle' | 'loading' | 'ready' | 'error'
     routes: readonly ReasoningSeedRouteOption[]
   }>({ status: 'idle', routes: [] })
+  const [reasoningSeedProviders, setReasoningSeedProviders] = useState<readonly ReasoningSeedProviderInfo[]>([])
+  const [reasoningSeedNames, setReasoningSeedNames] = useState<ReasoningSeedNameMemory>(() => readReasoningSeedNames())
+  // Provider groups start collapsed; the header count still shows how many routes are on.
+  const [expandedSeedGroups, setExpandedSeedGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleSeedGroup = (provider: string): void => {
+    const id = provider.trim().toLowerCase()
+    setExpandedSeedGroups((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const value = snapshot.value ?? {}
   // No form channel, no answer yet, or a non-writable document: read-only.
@@ -471,8 +537,13 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     setReasoningSeedCatalog((current) => ({ status: 'loading', routes: current.routes }))
     try {
       const routes = await loadReasoningSeedRoutes({
-        onRoutes: (available) => { setReasoningSeedCatalog({ status: 'loading', routes: available }) },
+        onRoutes: (available) => {
+          setReasoningSeedNames(rememberReasoningSeedNames(available))
+          setReasoningSeedCatalog({ status: 'loading', routes: available })
+        },
+        onProviders: (providers) => { setReasoningSeedProviders(providers) },
       })
+      setReasoningSeedNames(rememberReasoningSeedNames(routes))
       setReasoningSeedCatalog({ status: 'ready', routes })
     } catch {
       setReasoningSeedCatalog((current) => ({ status: 'error', routes: current.routes }))
@@ -487,7 +558,8 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
 
   const openAdvisorDetail = (): void => { setDetailView('advisor') }
 
-  const toggleReasoningSeedTarget = (target: ReasoningSeedTarget): void => {
+  /** `enable` undefined flips each target; the write keeps directory order, then saved routes the directory lacks. */
+  const applyReasoningSeedTargets = (targets: readonly ReasoningSeedTarget[], enable?: boolean): void => {
     const routes = reasoningSeedCatalog.routes
     const catalogKeys = new Set(routes.map((route) => reasoningSeedTargetKey(route)))
     const legacyTargets = routes
@@ -496,9 +568,11 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     const current = explicitReasoningSeedTargets
       ?? (legacyTargets.length > 0 ? legacyTargets : [...DEFAULT_REASONING_SEED_TARGETS])
     const keys = new Set(current.map((entry) => reasoningSeedTargetKey(entry)))
-    const key = reasoningSeedTargetKey(target)
-    if (keys.has(key)) keys.delete(key)
-    else keys.add(key)
+    for (const target of targets) {
+      const key = reasoningSeedTargetKey(target)
+      if (enable ?? !keys.has(key)) keys.add(key)
+      else keys.delete(key)
+    }
     const catalogTargets = routes.map((route) => ({ provider: route.provider, model: route.model }))
     const extras = (current).filter((entry) => !catalogKeys.has(reasoningSeedTargetKey(entry)))
     write('reasoningSeed', 'reasoningSeedTargets', [
@@ -545,9 +619,6 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     }
   }
 
-  const reasoningSeedGroups = reasoningSeedCatalog.status !== 'idle'
-    ? groupReasoningSeedRoutes(reasoningSeedCatalog.routes)
-    : []
   const catalogTargetKeys = new Set(reasoningSeedCatalog.routes.map((route) => reasoningSeedTargetKey(route)))
   const legacyReasoningSeedTargets = reasoningSeedCatalog.routes
     .filter((route) => route.legacyDefault && route.family !== undefined && legacyReasoningSeedModels.includes(route.family))
@@ -559,6 +630,15 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     : []
   const activeReasoningSeedTargets = explicitReasoningSeedTargets ?? configuredReasoningSeedTargets
   const activeReasoningSeedKeys = new Set(activeReasoningSeedTargets.map((target) => reasoningSeedTargetKey(target)))
+  const reasoningSeedGroups = reasoningSeedCatalog.status !== 'idle'
+    ? buildReasoningSeedGroups(
+      reasoningSeedCatalog.routes,
+      extraReasoningSeedTargets,
+      reasoningSeedProviders,
+      reasoningSeedNames,
+      reasoningSeedCatalog.status === 'loading',
+    )
+    : []
   const unavailable = settings === undefined ? translate('settingsUnavailable') : undefined
   // Keep the main card showing a failed advisor save after the subpage closes.
   const advisorFailure = failure !== undefined && failure.row.startsWith('advisor') ? failure.text : undefined
@@ -1124,89 +1204,126 @@ if (detailView === 'advisor') {
             )}
           </div>
         )}
-        {reasoningSeedCatalog.status === 'ready' && reasoningSeedGroups.length === 0 && extraReasoningSeedTargets.length === 0 && (
+        {reasoningSeedCatalog.status === 'ready' && reasoningSeedGroups.length === 0 && (
           <p className="dsh-progress-seed-status" role="status">{translate('settingsReasoningSeedCatalogEmpty')}</p>
         )}
 
-        {(reasoningSeedGroups.length > 0 || extraReasoningSeedTargets.length > 0) && (
-          <div className="dsh-progress-cards">
+        {reasoningSeedGroups.length > 0 && (
+          <div className="dsh-progress-seed-toolbar" data-dsh-part="settings-reasoning-seed-summary">
+            <span className="dsh-progress-seed-summary" role="status">
+              {activeReasoningSeedTargets.length > 0
+                ? translate('settingsReasoningSeedSummary').replace('{n}', String(activeReasoningSeedTargets.length))
+                : translate('settingsReasoningSeedSummaryNone')}
+            </span>
+            <button
+              type="button"
+              className="dsh-progress-open"
+              data-dsh-part="settings-reasoning-seed-clear"
+              disabled={!writable || activeReasoningSeedTargets.length === 0}
+              onClick={() => { write('reasoningSeed', 'reasoningSeedTargets', []) }}
+            >
+              {translate('settingsReasoningSeedClearAll')}
+            </button>
+          </div>
+        )}
+
+        {reasoningSeedGroups.length > 0 && (
+          <div className="dsh-progress-seed-groups">
             {reasoningSeedGroups.map((group) => {
-              const selected = group.routes.some((route) => activeReasoningSeedKeys.has(reasoningSeedTargetKey(route)))
+              const listed = group.rows.some((row) => row.route !== undefined)
+              const on = group.rows.filter((row) => activeReasoningSeedKeys.has(reasoningSeedTargetKey(row.target))).length
+              const all = on === group.rows.length
+              const expanded = expandedSeedGroups.has(group.provider.trim().toLowerCase())
+              const routesId = `dsh-progress-seed-routes-${group.provider}`
+              const note = listed
+                ? translate('settingsReasoningSeedGroupCount').replace('{on}', String(on)).replace('{total}', String(group.rows.length))
+                : translate(group.state === 'disabled' ? 'settingsReasoningSeedDisabledNote' : 'settingsReasoningSeedUnlistedNote')
               return (
-                <CardRow
+                <section
                   key={group.provider}
-                  part={`settings-reasoning-seed-provider-${group.provider}`}
-                  brand="#7a5cc4"
-                  mark={<span className="dsh-progress-seed-provider-mark">{group.providerName.slice(0, 1).toUpperCase()}</span>}
-                  name={group.providerName}
-                  note={translate('settingsReasoningSeedProviderNote')}
-                  enabled={selected}
+                  className="dsh-progress-seed-group"
+                  data-dsh-part={`settings-reasoning-seed-provider-${group.provider}`}
+                  data-state={listed ? 'listed' : group.state}
+                  data-expanded={expanded ? 'true' : 'false'}
+                  aria-label={group.providerName}
                 >
-                  <span
-                    className="dsh-progress-seed-picker"
-                    role="group"
-                    aria-label={group.providerName}
-                  >
-                    {group.routes.map((route) => {
-                      const active = activeReasoningSeedKeys.has(reasoningSeedTargetKey(route))
-                      return (
-                        <button
-                          key={route.model}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={active}
-                          aria-label={`${group.providerName} · ${route.modelName}`}
-                          className="dsh-progress-seed-choice"
-                          data-dsh-part="settings-reasoning-seed-route"
-                          data-provider={route.provider}
-                          data-model={route.model}
-                          data-legacy-default={route.legacyDefault ? 'true' : 'false'}
-                          disabled={!writable}
-                          onClick={() => { toggleReasoningSeedTarget({ provider: route.provider, model: route.model }) }}
-                        >
-                          {route.modelName}
-                        </button>
-                      )
-                    })}
-                  </span>
-                </CardRow>
+                  <div className="dsh-progress-seed-group-head">
+                    <button
+                      type="button"
+                      className="dsh-progress-seed-group-expand"
+                      data-dsh-part="settings-reasoning-seed-provider-expand"
+                      data-provider={group.provider}
+                      aria-expanded={expanded}
+                      aria-controls={routesId}
+                      onClick={() => { toggleSeedGroup(group.provider) }}
+                    >
+                      <span className="dsh-progress-seed-group-chevron" aria-hidden="true"><Chevron /></span>
+                      <SeedProviderIcon provider={group.provider} name={group.providerName} />
+                      <span className="dsh-progress-card-copy">
+                        <span className="dsh-progress-seed-group-title">
+                          <span className="dsh-progress-card-name">{group.providerName}</span>
+                          {!listed && (
+                            <span
+                              className="dsh-progress-seed-badge"
+                              data-state={group.state}
+                              data-dsh-part="settings-reasoning-seed-provider-state"
+                            >
+                              {translate(SEED_STATE_KEYS[group.state])}
+                            </span>
+                          )}
+                        </span>
+                        <span className="dsh-progress-card-note">{note}</span>
+                      </span>
+                    </button>
+                    {group.rows.length > 1 && (
+                      <button
+                        type="button"
+                        className="dsh-progress-open"
+                        data-dsh-part="settings-reasoning-seed-provider-toggle"
+                        data-provider={group.provider}
+                        aria-label={`${group.providerName} · ${translate(all ? 'settingsReasoningSeedGroupDisableAll' : 'settingsReasoningSeedGroupEnableAll')}`}
+                        disabled={!writable}
+                        onClick={() => { applyReasoningSeedTargets(group.rows.map((row) => row.target), !all) }}
+                      >
+                        {translate(all ? 'settingsReasoningSeedGroupDisableAll' : 'settingsReasoningSeedGroupEnableAll')}
+                      </button>
+                    )}
+                  </div>
+                  {expanded && (
+                    <div className="dsh-progress-seed-routes" id={routesId} role="group" aria-label={group.providerName}>
+                      {group.rows.map((row) => {
+                        const active = activeReasoningSeedKeys.has(reasoningSeedTargetKey(row.target))
+                        const detail = row.route === undefined && listed
+                          ? translate('settingsReasoningSeedRouteUnlisted')
+                          : row.detail
+                        return (
+                          <button
+                            key={reasoningSeedTargetKey(row.target)}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={active}
+                            aria-label={`${group.providerName} · ${row.name}`}
+                            className="dsh-progress-seed-route"
+                            data-dsh-part={row.route === undefined ? 'settings-reasoning-seed-route-extra' : 'settings-reasoning-seed-route'}
+                            data-provider={row.target.provider}
+                            data-model={row.target.model}
+                            {...(row.route === undefined ? {} : { 'data-legacy-default': row.route.legacyDefault ? 'true' : 'false' })}
+                            disabled={!writable}
+                            onClick={() => { applyReasoningSeedTargets([row.target]) }}
+                          >
+                            <span className="dsh-progress-seed-route-copy">
+                              <span className="dsh-progress-seed-route-name">{row.name}</span>
+                              {detail !== undefined && <span className="dsh-progress-seed-route-detail">{detail}</span>}
+                            </span>
+                            <span className="dsh-progress-seed-toggle" aria-hidden="true" />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
               )
             })}
-
-            {extraReasoningSeedTargets.length > 0 && (
-              <CardRow
-                part="settings-reasoning-seed-other"
-                brand="#8f8d84"
-                mark={<span className="dsh-progress-seed-provider-mark">?</span>}
-                name={translate('settingsReasoningSeedOtherName')}
-                note={translate('settingsReasoningSeedOtherNote')}
-                enabled
-              >
-                <span
-                  className="dsh-progress-seed-picker"
-                  role="group"
-                  aria-label={translate('settingsReasoningSeedOtherName')}
-                >
-                  {extraReasoningSeedTargets.map((target) => (
-                    <button
-                      key={reasoningSeedTargetKey(target)}
-                      type="button"
-                      role="checkbox"
-                      aria-checked="true"
-                      aria-label={`${target.provider} · ${target.model}`}
-                      className="dsh-progress-seed-choice"
-                      data-dsh-part="settings-reasoning-seed-route-extra"
-                      data-provider={target.provider}
-                      data-model={target.model}
-                      disabled={!writable}
-                      onClick={() => { toggleReasoningSeedTarget(target) }}
-                    >
-                      {target.provider} · {target.model}
-                    </button>
-                  ))}
-                </span>
-              </CardRow>
-            )}
           </div>
         )}
       </div>

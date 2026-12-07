@@ -1,5 +1,14 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { fetchReasoningSeedRoutes, parseReasoningSeedRoutesResponse } from '../../src/client/features/progress-updates/reasoning-seed-catalog.ts'
+import {
+  REASONING_SEED_NAME_MEMORY_KEY,
+  REASONING_SEED_NAME_MEMORY_LIMIT,
+  fetchReasoningSeedRoutes,
+  parseReasoningSeedProvidersResponse,
+  parseReasoningSeedRoutesResponse,
+  readReasoningSeedNames,
+  rememberReasoningSeedNames,
+} from '../../src/client/features/progress-updates/reasoning-seed-catalog.ts'
 import { REASONING_SEED_ROUTES_RELATIVE_PATH } from '../../src/shared/reasoning-seed-models.ts'
 
 describe('reasoning seed catalog client', () => {
@@ -16,6 +25,50 @@ describe('reasoning seed catalog client', () => {
       ],
     })).toEqual([route])
     expect(parseReasoningSeedRoutesResponse(null)).toEqual([])
+  })
+
+  it('keeps valid provider entries and tolerates hosts that omit the list', () => {
+    expect(parseReasoningSeedProvidersResponse({
+      providers: [
+        { id: 'qoder', name: 'Qoder', state: 'ready' },
+        { id: 'qoder', name: 'Duplicate', state: 'disabled' },
+        { id: 'relayone', name: ' ', state: 'failed' },
+        { id: '', name: 'Bad', state: 'ready' },
+        { id: 'x', name: 'X', state: 'gone' },
+      ],
+    })).toEqual([
+      { id: 'qoder', name: 'Qoder', state: 'ready' },
+      { id: 'relayone', name: 'relayone', state: 'failed' },
+    ])
+    expect(parseReasoningSeedProvidersResponse({ routes: [] })).toEqual([])
+  })
+
+  it('reports provider states on every catalog response', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      routes: [], providers: [{ id: 'qoder', name: 'Qoder', state: 'disabled' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch
+    const onProviders = vi.fn()
+    await fetchReasoningSeedRoutes(fetchMock, { onProviders })
+    expect(onProviders).toHaveBeenCalledWith([{ id: 'qoder', name: 'Qoder', state: 'disabled' }])
+  })
+
+  it('remembers display names, survives malformed storage and stays bounded', () => {
+    localStorage.setItem(REASONING_SEED_NAME_MEMORY_KEY, '{not json')
+    expect(readReasoningSeedNames()).toEqual({ providers: {}, models: {} })
+    const route = {
+      provider: 'Qoder', providerName: 'Qoder（订阅）', model: 'MiniMax-M4', modelName: 'MiniMax M4', legacyDefault: true,
+    }
+    const memory = rememberReasoningSeedNames([route])
+    expect(memory.providers.qoder).toBe('Qoder（订阅）')
+    expect(readReasoningSeedNames().models['qoder\u0000MiniMax-M4']).toBe('MiniMax M4')
+
+    const many = Array.from({ length: REASONING_SEED_NAME_MEMORY_LIMIT + 5 }, (_, index) => ({
+      ...route, model: `m-${index}`, modelName: `M ${index}`,
+    }))
+    const bounded = rememberReasoningSeedNames(many)
+    expect(Object.keys(bounded.models)).toHaveLength(REASONING_SEED_NAME_MEMORY_LIMIT)
+    expect(bounded.models[`qoder\u0000m-${REASONING_SEED_NAME_MEMORY_LIMIT + 4}`]).toBe(`M ${REASONING_SEED_NAME_MEMORY_LIMIT + 4}`)
+    localStorage.removeItem(REASONING_SEED_NAME_MEMORY_KEY)
   })
 
   it('requests the same-origin catalog route and surfaces HTTP failures', async () => {

@@ -4,8 +4,48 @@
  */
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { REASONING_SEED_ROUTES_PATH, type ReasoningSeedRouteOption } from '../../../shared/reasoning-seed-models.ts'
+import {
+  REASONING_SEED_ROUTES_PATH,
+  type ReasoningSeedProviderInfo,
+  type ReasoningSeedProviderState,
+  type ReasoningSeedRouteOption,
+} from '../../../shared/reasoning-seed-models.ts'
+import { ALIBABA_TOKEN_PLAN_PROVIDER_NAME } from '../../../shared/alibaba-token-plan-contracts.ts'
+import { CLINE_PASS_PROVIDER_NAME } from '../../../shared/cline-pass-contracts.ts'
+import { CODEARTS_PROVIDER_NAME } from '../../../shared/codearts-contracts.ts'
+import { OPENCODE_GO_PROVIDER_NAME } from '../../../shared/opencode-go-contracts.ts'
+import { OPENCODE_ZEN_PROVIDER_NAME } from '../../../shared/opencode-zen-contracts.ts'
+import { OPENDESIGN_PROVIDER_NAME } from '../../../shared/opendesign-contracts.ts'
+import { QIANFAN_TOKEN_PLAN_PROVIDER_NAME } from '../../../shared/qianfan-token-plan-contracts.ts'
+import { QIANWEN_TOKEN_PLAN_PROVIDER_NAME } from '../../../shared/qianwen-token-plan-contracts.ts'
+import { QODER_PROVIDER_NAME } from '../../../shared/qoder-contracts.ts'
+import { RELAYONE_PROVIDER_NAME } from '../../../shared/relayone-contracts.ts'
+import { TENCENT_TOKENHUB_PROVIDER_NAME } from '../../../shared/tencent-tokenhub-contracts.ts'
+import { VOLCENGINE_ARK_PROVIDER_NAME } from '../../../shared/volcengine-ark-contracts.ts'
+import { PROVIDER_NAME as COMMAND_CODE_PROVIDER_NAME } from '../../providers/command-code/types.ts'
+import { PROVIDER_NAME as WORKBUDDY_PROVIDER_NAME } from '../../providers/workbuddy/types.ts'
 import { isLegacyReasoningSeedModel, reasoningSeedProviderSupported, reasoningSeedSupport } from './reasoning-seed.ts'
+
+/**
+ * 本插件自有、能承载示范的线路注册名。线路关闭后不再出现在 LLM 注册表里，
+ * 设置页仍需用它显示已保存路线属于哪个供应商。
+ */
+export const REASONING_SEED_KNOWN_PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  'cline-pass': CLINE_PASS_PROVIDER_NAME,
+  opendesign: OPENDESIGN_PROVIDER_NAME,
+  'volcengine-ark': VOLCENGINE_ARK_PROVIDER_NAME,
+  'tencent-tokenhub': TENCENT_TOKENHUB_PROVIDER_NAME,
+  'qianfan-token-plan': QIANFAN_TOKEN_PLAN_PROVIDER_NAME,
+  'alibaba-token-plan': ALIBABA_TOKEN_PLAN_PROVIDER_NAME,
+  'qianwen-token-plan': QIANWEN_TOKEN_PLAN_PROVIDER_NAME,
+  qoder: QODER_PROVIDER_NAME,
+  'opencode-zen': OPENCODE_ZEN_PROVIDER_NAME,
+  'opencode-go': OPENCODE_GO_PROVIDER_NAME,
+  relayone: RELAYONE_PROVIDER_NAME,
+  'command-code': COMMAND_CODE_PROVIDER_NAME,
+  codearts: CODEARTS_PROVIDER_NAME,
+  'workbuddy-subscription': WORKBUDDY_PROVIDER_NAME,
+}
 
 export interface ReasoningSeedCatalogReader {
   listProviders(): readonly { id?: unknown; name?: unknown }[]
@@ -25,6 +65,8 @@ export interface ReasoningSeedCatalogResult {
   readonly failures: readonly string[]
   /** 仍在后台读取、下一次请求可继续等待的供应商。 */
   readonly pending: readonly string[]
+  /** 能承载示范的供应商及其当前状态，包含已关闭的自有线路。 */
+  readonly providers: readonly ReasoningSeedProviderInfo[]
 }
 
 const JSON_HEADERS = {
@@ -82,24 +124,28 @@ export async function listReasoningSeedRoutes(
     routes: ReasoningSeedRouteOption[]
     failure?: string
     pending?: string
+    info?: ReasoningSeedProviderInfo
   }> => {
     const id = typeof provider.id === 'string' ? provider.id.trim() : ''
     if (id === '' || !reasoningSeedProviderSupported(id)) return { routes: [] }
+    const providerName = typeof provider.name === 'string' && provider.name.trim() !== ''
+      ? provider.name.trim()
+      : REASONING_SEED_KNOWN_PROVIDER_NAMES[id] ?? id
+    const info = (state: ReasoningSeedProviderState): ReasoningSeedProviderInfo => ({ id, name: providerName, state })
     try {
-      if (options.allowProvider !== undefined && options.allowProvider(id) !== true) return { routes: [] }
+      if (options.allowProvider !== undefined && options.allowProvider(id) !== true) return { routes: [], info: info('blocked') }
     } catch {
-      return { routes: [] }
+      return { routes: [], info: info('blocked') }
     }
     let models: readonly { id?: unknown; name?: unknown }[]
     try {
       const read = await readCatalogModels(reader, id, options.timeoutMs)
-      if (read.status === 'pending') return { routes: [], pending: id }
+      if (read.status === 'pending') return { routes: [], pending: id, info: info('pending') }
       models = read.models
     } catch {
-      return { routes: [], failure: id }
+      return { routes: [], failure: id, info: info('failed') }
     }
     const refreshing = reader.pending?.(id) === true
-    const providerName = typeof provider.name === 'string' && provider.name.trim() !== '' ? provider.name.trim() : id
     const seen = new Set<string>()
     const routes: ReasoningSeedRouteOption[] = []
     for (const model of models) {
@@ -118,12 +164,20 @@ export async function listReasoningSeedRoutes(
         legacyDefault: support.family !== undefined && isLegacyReasoningSeedModel(support.family),
       })
     }
-    return refreshing ? { routes, pending: id } : { routes }
+    return refreshing
+      ? { routes, pending: id, info: info('pending') }
+      : { routes, info: info('ready') }
   }))
+  const listed = groups.flatMap((group) => group.info === undefined ? [] : [group.info])
+  const registered = new Set(listed.map((info) => info.id))
+  const disabled = Object.entries(REASONING_SEED_KNOWN_PROVIDER_NAMES)
+    .filter(([id]) => !registered.has(id))
+    .map(([id, name]): ReasoningSeedProviderInfo => ({ id, name, state: 'disabled' }))
   return {
     routes: groups.flatMap((group) => group.routes),
     failures: groups.flatMap((group) => group.failure === undefined ? [] : [group.failure]),
     pending: groups.flatMap((group) => group.pending === undefined ? [] : [group.pending]),
+    providers: [...listed, ...disabled],
   }
 }
 
@@ -252,6 +306,7 @@ export function makeReasoningSeedRoutesRoute(
           routes: result.routes,
           failures: result.failures,
           pending: result.pending,
+          providers: result.providers,
         }))
       } catch {
         response.writeHead(503, JSON_HEADERS)
