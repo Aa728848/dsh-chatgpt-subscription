@@ -94,6 +94,7 @@ describe('supervisor tool', () => {
     const manual = await run(tool, state, { action: 'accept', kind: 'manual' })
     expect(manual.value.data.acceptance).toMatchObject({ status: 'pending' })
     expect(manual.value.data.manualConfirmationCode).toBeTruthy()
+    expect(manual.value.data).not.toHaveProperty('state')
     state = manual.next
     expect(state.manualConfirmationCode).toBe(manual.value.data.manualConfirmationCode)
     await expect(tool.execute!({ action: 'confirm', pass: true } as never, exec)).rejects.toThrow('invalid arguments')

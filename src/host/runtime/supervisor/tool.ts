@@ -146,11 +146,12 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
           const manualConfirmationCode = randomUUID()
           return {
             ok: true,
+            // Keep the durable verdict payload small: the dispatch log truncates
+            // oversized results, and the projection must still recover this code.
             data: jsonOf({
               acceptance: acceptanceOf('manual', 'pending', 'awaiting a real user confirmation message'),
               manualConfirmationCode,
               instruction: `Ask the human to send exactly: supervisor confirm ${manualConfirmationCode} pass`,
-              state: summary(applyCommand(state, command, 0)),
             }),
           }
         }
@@ -163,7 +164,7 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
           const matchesHash = isFile && reported?.hash !== undefined ? await sha256(resolved) === reported.hash.toLowerCase() : true
           const status = isFile && matchesHash ? 'pass' : 'fail'
           const evidence = !isFile ? 'artifact is missing or not a file: ' + path : matchesHash ? 'artifact exists with matching hash: ' + path : 'artifact hash changed: ' + path
-          return { ok: true, data: jsonOf({ acceptance: acceptanceOf('artifact', status, evidence), state: summary(applyCommand(state, command, 0)) }) }
+          return { ok: true, data: jsonOf({ acceptance: acceptanceOf('artifact', status, evidence) }) }
         }
         const result = await deps.runCommand({
           command: String(command.command), workdir: typeof command.workdir === 'string' ? command.workdir : undefined,
@@ -171,11 +172,11 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
         })
         const status = result.exitCode === 0 ? 'pass' : 'fail'
         const evidence = 'exit code ' + String(result.exitCode) + '; ' + result.output.slice(-1200)
-        return { ok: true, data: jsonOf({ acceptance: acceptanceOf('command', status, evidence), exitCode: result.exitCode, state: summary(applyCommand(state, command, 0)) }) }
+        return { ok: true, data: jsonOf({ acceptance: acceptanceOf('command', status, evidence), exitCode: result.exitCode }) }
       }
 
       if (command.action === 'complete') {
-        return { ok: true, data: jsonOf({ complete: true, state: summary(applyCommand(state, command, 0)) }) }
+        return { ok: true, data: jsonOf({ complete: true }) }
       }
 
       const applied = applyCommand(state, command, 0)

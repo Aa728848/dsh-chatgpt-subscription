@@ -271,7 +271,7 @@ export function supervisorProjection(): SupervisorProjectionDefinition {
         if (text === '') return state
         const withIntent = applyCommand(state, command, seq)
         return command.action === 'accept'
-          ? applyResult(withIntent, parseJson(text))
+          ? applyResult(withIntent, parseResultText(text))
           : withIntent
       }
       const message = (data as { message?: unknown }).message
@@ -289,7 +289,7 @@ export function supervisorProjection(): SupervisorProjectionDefinition {
       if (command === undefined) return { ...state, pendingCalls: pending }
       const withIntent = applyCommand(state, command, seq)
       const folded = command.action === 'accept'
-        ? applyResult(withIntent, parseJson(contentTextOf(result.content)))
+        ? applyResult(withIntent, parseResultText(contentTextOf(result.content)))
         : withIntent
       return { ...folded, pendingCalls: pending }
     },
@@ -298,6 +298,31 @@ export function supervisorProjection(): SupervisorProjectionDefinition {
 
 function parseJson(text: string): unknown {
   try { return JSON.parse(text) } catch { return undefined }
+}
+
+/**
+ * Recover an acceptance verdict from a dispatch log that truncates a large
+ * rendered result. The verdict fields precede the state blob, so a prefix scan
+ * preserves evidence that would otherwise be lost with the invalid JSON tail.
+ */
+function parseResultText(text: string): unknown {
+  const parsed = parseJson(text)
+  if (parsed !== undefined) return parsed
+  const acceptance = /"acceptance"\s*:\s*\{\s*"kind"\s*:\s*"(command|artifact|manual)"\s*,\s*"status"\s*:\s*"(pending|pass|fail)"/.exec(text)
+  if (acceptance === null) return undefined
+  const evidence = /"evidence"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(text.slice(acceptance.index, acceptance.index + 512))?.[1]
+  const code = /"manualConfirmationCode"\s*:\s*"([^"\\]*)"/.exec(text)?.[1]
+  const decodedEvidence = evidence === undefined ? undefined : parseJson('"' + evidence + '"')
+  return {
+    data: {
+      acceptance: {
+        kind: acceptance[1],
+        status: acceptance[2],
+        evidence: typeof decodedEvidence === 'string' ? decodedEvidence : evidence ?? '',
+      },
+      ...(code === undefined ? {} : { manualConfirmationCode: code }),
+    },
+  }
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {

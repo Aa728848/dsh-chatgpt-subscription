@@ -213,6 +213,49 @@ describe('supervisor projection', () => {
     })).toBe(reopened)
   })
 
+  it('recovers a manual verdict from a dispatch log truncated after the code', () => {
+    const projection = supervisorProjection()
+    let state = applyCommand(report(started(), [{ path: 'x' }]), { action: 'accept', kind: 'manual' }, 4)
+    const payload = JSON.stringify({
+      ok: true,
+      data: {
+        acceptance: { kind: 'manual', status: 'pending', evidence: 'waiting' },
+        manualConfirmationCode: 'code-1',
+        state: { padding: 'x'.repeat(9000) },
+      },
+    })
+    const truncated = payload.slice(0, 700)
+    expect(() => JSON.parse(truncated)).toThrow()
+    state = projection.apply(state, {
+      type: 'tool/ptc-dispatch', seq: 5, data: {
+        name: 'supervisor', arguments: JSON.stringify({ action: 'accept', kind: 'manual' }),
+        isError: false, content: [{ type: 'text', text: truncated }],
+      },
+    })
+    expect(state.manualConfirmationCode).toBe('code-1')
+    state = projection.apply(state, {
+      type: 'user/message', seq: 6,
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'supervisor confirm code-1 pass' }] },
+    })
+    expect(state.acceptance?.status).toBe('pass')
+  })
+
+  it('ignores a failed PTC dispatch even after a passing Acceptance', () => {
+    const projection = supervisorProjection()
+    const passed = applyResult(
+      applyCommand(report(started(), [{ path: 'x' }]), { action: 'accept', kind: 'command', command: 'npm test' }, 4),
+      { ok: true, data: { acceptance: { kind: 'command', status: 'pass', evidence: 'exit 0' } } },
+    )
+    const after = projection.apply(passed, {
+      type: 'tool/ptc-dispatch', seq: 5, data: {
+        name: 'supervisor', arguments: JSON.stringify({ action: 'complete' }), isError: true,
+        content: [{ type: 'text', text: 'Error: SUPERVISOR_REJECTED: completion requires a passing Acceptance' }],
+      },
+    })
+    expect(after).toBe(passed)
+    expect(after.complete).toBe(false)
+  })
+
   it('folds PTC calls with JSON-string arguments and rendered verdicts', () => {
     const projection = supervisorProjection()
     let state = emptySupervisorState()
