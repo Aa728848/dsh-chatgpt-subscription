@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { get, messageOf, post } from './api.ts'
+import { QoderSwitchRow } from './QoderSwitchRow.tsx'
 import type { QoderCheckinCampaignDto, QoderCheckinListDto } from '../../../shared/qoder-contracts.ts'
 import type { zh } from './locales.ts'
 
@@ -71,33 +72,14 @@ export function QoderCheckin({ enabled, onToggle, autoClaim, onAutoClaimToggle, 
       <div className="dsha-grouphead">
         <h3>{t.checkinTitle}</h3>
       </div>
-      <p className="dsha-muted">{t.checkinHint}</p>
-      <div className="dsha-pref-row">
-        <label>
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => { onToggle(event.target.checked) }}
-          />
-          {' '}
-          {t.checkinToggle}
-        </label>
-      </div>
+      <QoderSwitchRow title={t.checkinToggle} hint={t.checkinHint} checked={enabled} onChange={onToggle} />
       {autoClaimVisible(enabled) && (
-        <div className="dsha-pref-row">
-          <div>
-            <label>
-              <input
-                type="checkbox"
-                checked={autoClaim}
-                onChange={(event) => { onAutoClaimToggle(event.target.checked) }}
-              />
-              {' '}
-              {t.checkinAutoToggle}
-            </label>
-            <p className="dsha-muted">{t.checkinAutoHint}</p>
-          </div>
-        </div>
+        <QoderSwitchRow
+          title={t.checkinAutoToggle}
+          hint={t.checkinAutoHint}
+          checked={autoClaim}
+          onChange={onAutoClaimToggle}
+        />
       )}
       {enabled && (
         <div className="dshqo-checkin-list">

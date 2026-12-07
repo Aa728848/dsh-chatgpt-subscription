@@ -20,6 +20,7 @@ import { useQoderSection, type QoderSectionProps } from './useQoderSection.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
 import { QoderCheckin } from './QoderCheckin.tsx'
+import { QoderSwitchRow } from './QoderSwitchRow.tsx'
 
 /** 百分比，最多一位小数；调用方已经排除了非有限值。 */
 function percentText(ratio: number): string {
@@ -491,21 +492,13 @@ export function QoderSection({ onModelChange }: QoderSectionProps = {}): React.J
           </button>
         </div>
         <p className="dsha-muted dsha-models-hint">{t.modelsHint}</p>
-        <div className="dsha-pref-row">
-          <div>
-            <label>
-              <input
-                type="checkbox"
-                checked={status?.sotaModelsRequireCredits === true}
-                disabled={busy !== null}
-                onChange={(event) => { void setSotaModelsRequireCredits(event.target.checked) }}
-              />
-              {' '}
-              {t.sotaModelsRequireCredits}
-            </label>
-            <p className="dsha-muted">{t.sotaModelsRequireCreditsHint}</p>
-          </div>
-        </div>
+        <QoderSwitchRow
+          title={t.sotaModelsRequireCredits}
+          hint={t.sotaModelsRequireCreditsHint}
+          checked={status?.sotaModelsRequireCredits === true}
+          disabled={busy !== null}
+          onChange={(checked) => { void setSotaModelsRequireCredits(checked) }}
+        />
         {hasPricing ? <QoderPromotionBanner t={t} /> : null}
         {models.length === 0 ? (
           <div className="dsha-empty">{t.modelsUnavailable}</div>

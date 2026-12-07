@@ -58,6 +58,19 @@ export function installQoderStyles(): void {
 .dshq-details[open]>summary{color:var(--dsw-alias-label-primary)}
 .dshq-details>p{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.55;margin:9px 0 0}
 
+/* 开关行：沿用 .dsha-pref-row 的标题/说明排版，右侧是开关而不是行首的原生复选框。 */
+.dshq-switch-row{cursor:pointer}
+.dshq-switch-row[data-disabled]{cursor:default}
+.dshq-switch-text{display:flex;flex:1 1 auto;flex-direction:column;gap:3px;min-width:0}
+.dshq-switch-text>.dsha-muted{display:block}
+.dshq-switch{appearance:none;background:var(--dsw-specific-selector,rgba(127,127,127,.28));border:0;border-radius:10px;box-sizing:border-box;cursor:pointer;flex:none;height:20px;margin:0;padding:2px;transition:background-color .15s;width:34px}
+.dshq-switch::before{background:#fff;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.25);content:'';display:block;height:16px;transition:transform .15s;width:16px}
+.dshq-switch:checked{background:var(--dsw-alias-brand-primary,#397ee8)}
+.dshq-switch:checked::before{transform:translateX(14px)}
+.dshq-switch:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#397ee8) 55%,transparent);outline-offset:2px}
+.dshq-switch:disabled{cursor:default;opacity:.5}
+@media(prefers-reduced-motion:reduce){.dshq-switch,.dshq-switch::before{transition:none}}
+
 .dsha-badge.dshq-adopted{background:color-mix(in srgb,var(--dsw-alias-button-info-fill,#397ee8) 16%,var(--dsw-alias-bg-layer-1));border-color:color-mix(in srgb,var(--dsw-alias-button-info-fill,#397ee8) 45%,var(--dsw-alias-border-l2));color:var(--dsw-alias-label-primary)}
 `, STYLE_ID)
 }
