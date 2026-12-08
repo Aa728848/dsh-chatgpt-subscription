@@ -68,7 +68,7 @@ Cell 首次 frontier 绑定一个 open Cell；Worker/Subworker 继承父级 Cell
 
 `reverse-board` 在 `agent/created` 上为已有 run 的 depth 0 Agent 安装可释放定时器；`init` 成功后也会启动。每次检查先等待 Steward 当前回合结束，再从最新状态判断并投递去重 notice；忙碌期间不会注入或累计待发心跳，回合结束后再判断。存储探测期间若 Agent/插件被释放，会在唤醒前再次检查并退出。非有限配置回退到 60 秒默认值并限制在 1 秒到 10 分钟之间。run settled/stopped 后定时器自行释放。
 
-watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入。
+watchdog 使用 `progress.lastSeq/lastAt`，同时返回 `secondsSinceProgress`、`deadlineExceeded`、`budgetExhausted`。活跃 claim 连续两分钟无实质进展（从最近一次进展或该 claim 创建时起算）只把 `stalled` 标记为观察结果；stall 不会请求 handoff、不会催促、不会中断 worker，也不会自动停止 run。只有 claim 过期、待处理 handoff、待结算提案、新验证通过的 Finding、开放 Question、frontier 无活可做、到期/预算告警或 holder 明确报告不可恢复失败才需要 Steward 介入；普通 evidence/artifact 写入不会唤醒。
 
 ## 7. 报告与指标
 

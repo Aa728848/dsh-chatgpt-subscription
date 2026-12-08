@@ -135,7 +135,7 @@ function heartbeatMessage(): unknown {
   return createUserMessage({
     content: [{
       type: 'text',
-      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act only on an expired claim, pending handoff, proposed finish, deadline/budget exhaustion, or an explicit holder failure; do not poll or wait.',
+      text: 'Reverse Steward heartbeat: call reverse_board watchdog, then frontier only for a real action item. A live claim with no new evidence is observation noise: do not hand off, steer, wake, or stop it because watchdog reports stalled or secondsSinceProgress grows. Act only on an expired claim, pending handoff, proposed finish, a newly verified Finding, an open Question, no work left in the frontier, deadline/budget exhaustion, or an explicit holder failure; do not poll or wait.',
     }],
     source: {
       kind: PLUGIN_MESSAGE_SOURCE_KIND,
@@ -176,6 +176,9 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     let pending = false
     let stopped = false
     let lastStaticWakeKey = ''
+    let lastNoWork = false
+    const seenVerified = new Set<string>()
+    const seenQuestions = new Set<string>()
     let disposeEffect: (() => void) | undefined
     let disposeTimer: (() => void) | undefined
     const stopAgent = () => {
@@ -198,10 +201,25 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           active.delete(agent)
           return
         }
+        const view = typeof store.frontierView === 'function' ? store.frontierView({ limit: 1 }) : undefined
+        const freshMilestones: string[] = []
+        for (const node of Object.values(store.state.nodes ?? {})) {
+          if (node.kind === 'Finding' && node.status === 'verified' && !seenVerified.has(node.id)) {
+            seenVerified.add(node.id)
+            freshMilestones.push(`verified:${node.id}`)
+          }
+          if (node.kind === 'Question' && node.status !== 'closed' && node.status !== 'cancelled' && !seenQuestions.has(node.id)) {
+            seenQuestions.add(node.id)
+            freshMilestones.push(`question:${node.id}`)
+          }
+        }
+        const noWork = view !== undefined && view.actions.length === 0 && view.activeClaims.length === 0
+        if (noWork && !lastNoWork) freshMilestones.push('no-work')
+        lastNoWork = noWork
         const decision = evaluateHeartbeatWake(store.state, now())
-        if (!decision.wake) return
-        if (!decision.recurring && decision.key === lastStaticWakeKey) return
-        lastStaticWakeKey = decision.recurring ? '' : decision.key
+        if (!decision.wake && freshMilestones.length === 0) return
+        if (decision.wake && !decision.recurring && decision.key === lastStaticWakeKey && freshMilestones.length === 0) return
+        if (decision.wake) lastStaticWakeKey = decision.recurring ? '' : decision.key
         agent.followup?.(heartbeatMessage())
       } finally {
         pending = false

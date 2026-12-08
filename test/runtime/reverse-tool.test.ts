@@ -295,6 +295,70 @@ describe('reverse Steward heartbeat', () => {
     heartbeat.dispose()
   })
 
+  it('wakes once for a newly verified Finding and not again', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const store = {
+      state: {
+        seq: 10, claims: {}, handoffs: {}, routes: {},
+        nodes: { f1: { id: 'f1', kind: 'Finding', status: 'verified' } },
+      },
+      frontierView: () => ({ actions: [{ actionId: 'a1' }], activeClaims: [] }),
+    } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
+  })
+
+  it('wakes once for a new open Question', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const store = {
+      state: {
+        seq: 11, claims: {}, handoffs: {}, routes: {},
+        nodes: { q1: { id: 'q1', kind: 'Question', status: 'open' } },
+      },
+      frontierView: () => ({ actions: [{ actionId: 'a1' }], activeClaims: [] }),
+    } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
+  })
+
+  it('wakes when the frontier becomes empty again after new work appears', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    let view: { actions: Array<{ actionId: string }>; activeClaims: unknown[] } = { actions: [], activeClaims: [] }
+    const store = {
+      state: { seq: 12, claims: {}, handoffs: {}, routes: {}, nodes: {} },
+      frontierView: () => view,
+    } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    view = { actions: [{ actionId: 'a1' }], activeClaims: [] }
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    view = { actions: [], activeClaims: [] }
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).toHaveBeenCalledTimes(2)
+    heartbeat.dispose()
+  })
+
   it('stays asleep on idle or freshly progressing runs and wakes once per static deadline/budget alert', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
