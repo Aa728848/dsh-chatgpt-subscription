@@ -4,9 +4,8 @@
   "summary": {
     "external-or-superseded": 147,
     "static-invariant": 39,
-    "covered": 200,
-    "static-or-meta": 47,
-    "pending": 4
+    "covered": 204,
+    "static-or-meta": 47
   },
   "entries": [
     {
@@ -890,8 +889,8 @@
       "scope": "chatgpt-api",
       "subject": "fix(chatgpt-api): normalize tool-role results before mapping",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-final-four-adapters.test.ts#chatgpt-api-adapter-tool-role-normalization",
       "srcFiles": [
         "src/host/providers/chatgpt-api/adapter.ts"
       ]
@@ -3440,8 +3439,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): rotate accounts on envelope errors and fallback across enabled models on queue limits",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-final-four-adapters.test.ts#qoder-adapter-envelope-rotation-and-model-fallback",
       "srcFiles": [
         "src/host/qoder/adapter.ts",
         "src/host/qoder/mapper.ts"
@@ -3455,8 +3454,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): harden cache projection and cold-start recovery",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-final-four-adapters.test.ts#kimi-code-cache-projection-and-cold-start-recovery",
       "srcFiles": [
         "src/host/cache-warmup/projection.ts",
         "src/host/kimi-code/adapter.ts",
@@ -4833,8 +4832,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): rotate onto another pool account after a 429 or a spent window",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-final-four-adapters.test.ts#minimax-code-adapter-pool-rotation",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/client.ts"

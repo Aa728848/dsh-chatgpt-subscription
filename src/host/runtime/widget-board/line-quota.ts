@@ -87,11 +87,6 @@ function remainingPercentToUsed(value: unknown): number | null {
   return remaining === null ? null : 100 - remaining
 }
 
-function remainingFractionToUsed(value: unknown): number | null {
-  const remaining = asFractionPercent(value)
-  return remaining === null ? null : 100 - remaining
-}
-
 function standardWindowLabel(minutes: number | null): string | null {
   switch (minutes) {
     case 300: return '5 小时'

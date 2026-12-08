@@ -1,3 +1,13 @@
+import { isRecord } from '../../common/json-utils.ts'
+import {
+  chatURL,
+  firstMessage,
+  openChatStream,
+  sendJSON,
+  trimBase,
+  withTimeout,
+  type KeyPoolHttpResult,
+} from '../_shared/key-pool-client.ts'
 import {
   AMR_API_BASE,
   BILLING_SUMMARY_PATH,
@@ -9,120 +19,13 @@ import {
 } from './types.ts'
 import type { OpenDesignCodingPlanDto, OpenDesignCodingPlanWindowDto } from '../../../shared/opendesign-contracts.ts'
 
-export interface OpenDesignHttpResult {
-  status: number
-  ok: boolean
-  json: unknown
-  text: string
-}
+export interface OpenDesignHttpResult extends KeyPoolHttpResult {}
 
-/** Combine a caller signal with a timeout signal. */
-export function withTimeout(signal: AbortSignal | undefined, timeoutMs: number | undefined): AbortSignal | undefined {
-  const signals: AbortSignal[] = []
-  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) signals.push(AbortSignal.timeout(timeoutMs))
-  if (signal !== undefined && signal !== null) signals.push(signal)
-  if (signals.length === 0) return undefined
-  return signals.length === 1 ? signals[0] : AbortSignal.any(signals)
-}
-
-/** Strip a trailing slash so paths can be appended literally. */
-export function trimBase(baseURL: string): string {
-  return String(baseURL ?? '').trim().replace(/\/+$/, '')
-}
-
-/** The gateway's chat-completions endpoint for one base URL. */
-export function chatURL(baseURL: string): string {
-  return `${trimBase(baseURL)}/chat/completions`
-}
+export { withTimeout, trimBase, chatURL, isRecord, sendJSON, openChatStream, firstMessage }
 
 /** The gateway's catalog endpoint for one base URL. */
 export function modelsURL(baseURL: string): string {
   return `${trimBase(baseURL)}/models`
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** Send one JSON request and decode whatever comes back; never throws for HTTP errors. */
-export async function sendJSON(
-  fetchFn: typeof fetch,
-  url: string,
-  {
-    method = 'GET',
-    apiKey = '',
-    body,
-    signal,
-    timeoutMs = 60_000,
-    headers = {},
-  }: {
-    method?: string
-    apiKey?: string
-    body?: unknown
-    signal?: AbortSignal
-    timeoutMs?: number
-    headers?: Record<string, string>
-  } = {},
-): Promise<OpenDesignHttpResult> {
-  const outgoing: RequestInit = {
-    method,
-    headers: {
-      Accept: 'application/json',
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(apiKey === '' ? {} : { Authorization: `Bearer ${apiKey}` }),
-      ...headers,
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: withTimeout(signal, timeoutMs),
-  }
-  const response = await fetchFn(url, outgoing)
-  const text = await response.text()
-  let json: unknown = null
-  if (text.length > 0) {
-    try {
-      json = JSON.parse(text)
-    } catch {
-      json = null
-    }
-  }
-  return { status: response.status, ok: response.ok, json, text }
-}
-
-export async function openChatStream({
-  fetchFn,
-  baseURL,
-  apiKey,
-  body,
-  signal,
-  headers = {},
-}: {
-  fetchFn: typeof fetch
-  baseURL: string
-  apiKey: string
-  body: unknown
-  signal?: AbortSignal
-  headers?: Record<string, string>
-}): Promise<Response> {
-  return await fetchFn(chatURL(baseURL), {
-    method: 'POST',
-    headers: {
-      Accept: 'text/event-stream',
-      'Content-Type': 'application/json',
-      ...(apiKey === '' ? {} : { Authorization: `Bearer ${apiKey}` }),
-      ...headers,
-    },
-    body: JSON.stringify(body),
-    signal,
-  })
-}
-
-/** The gateway's own one-line explanation, when it sent one. */
-export function firstMessage(envelope: unknown): string {
-  if (!isRecord(envelope)) return ''
-  const message = envelope.error ?? envelope.message
-  if (typeof message === 'string') return message.slice(0, 200)
-  if (isRecord(message) && typeof message.message === 'string') return message.message.slice(0, 200)
-  return ''
 }
 
 /** One catalog entry read defensively. The exact listing shape is unverified (reading it needs
@@ -206,10 +109,47 @@ function catalogEntryOf(raw: unknown): { id: string; meta: OpenDesignDiscoveredM
   return { id: raw.id.trim(), meta }
 }
 
+function catalogRowsOf(json: unknown): unknown[] {
+  return isRecord(json) && Array.isArray(json.data)
+    ? json.data
+    : Array.isArray(json) ? json : []
+}
+
+async function fetchNormalizedCatalog(input: {
+  fetchFn: typeof fetch
+  url: string
+  apiKey: string
+  signal?: AbortSignal
+  timeoutMs: number
+  mapId?: (id: string) => string
+  mergeMeta?: boolean
+}): Promise<{ ids: string[]; catalog: Record<string, OpenDesignDiscoveredModel> } | null> {
+  try {
+    const result = await sendJSON(input.fetchFn, input.url, {
+      apiKey: input.apiKey,
+      signal: input.signal,
+      timeoutMs: input.timeoutMs,
+    })
+    if (!result.ok) return null
+    const ids: string[] = []
+    const catalog: Record<string, OpenDesignDiscoveredModel> = {}
+    for (const row of catalogRowsOf(result.json)) {
+      const entry = catalogEntryOf(row)
+      if (entry === undefined) continue
+      const id = input.mapId ? input.mapId(entry.id) : entry.id
+      if (!ids.includes(id)) ids.push(id)
+      if (Object.keys(entry.meta).length > 0) {
+        catalog[id] = input.mergeMeta ? { ...(catalog[id] ?? {}), ...entry.meta } : entry.meta
+      }
+    }
+    return { ids, catalog }
+  } catch {
+    return null
+  }
+}
+
 /**
- * The live catalog one key may list. Returns ids plus whatever metadata the listing published,
- * or null on any failure — a refused or unreachable gateway is a fact the caller reports, not
- * an exception the route drops.
+ * The live catalog one key may list, or null on refusal/failure so callers report it as data.
  */
 export async function fetchGatewayCatalog({
   fetchFn,
@@ -224,43 +164,16 @@ export async function fetchGatewayCatalog({
   signal?: AbortSignal
   timeoutMs?: number
 }): Promise<{ ids: string[]; catalog: Record<string, OpenDesignDiscoveredModel> } | null> {
-  try {
-    const result = await sendJSON(fetchFn, modelsURL(baseURL), { apiKey, signal, timeoutMs })
-    if (!result.ok) return null
-    const rows = isRecord(result.json) && Array.isArray(result.json.data)
-      ? result.json.data
-      : Array.isArray(result.json) ? result.json : []
-    const ids: string[] = []
-    const catalog: Record<string, OpenDesignDiscoveredModel> = {}
-    for (const row of rows) {
-      const entry = catalogEntryOf(row)
-      if (entry === undefined) continue
-      if (!ids.includes(entry.id)) ids.push(entry.id)
-      if (Object.keys(entry.meta).length > 0) catalog[entry.id] = entry.meta
-    }
-    return { ids, catalog }
-  } catch {
-    return null
-  }
+  return fetchNormalizedCatalog({ fetchFn, url: modelsURL(baseURL), apiKey, signal, timeoutMs })
 }
 
-/** One id compared without its separators. The AMR control-plane catalog spells ids
- * `public_model_deepseek_v4_1_flash` (the open-source daemon normalizes the same spellings at
- * its boundary), while the link gateway and this line's table use `deepseek-v4.1-flash`.
- * Comparing alphanumerics only maps one onto the other without a per-model translation table
- * that would rot the moment a model is added. */
+/** Compare ids without transport prefixes (`vela/`, `public_model_`) or separators. */
 export function canonicalModelKey(id: string): string {
-  // The AMR catalog prefixes its public ids (`public_model_deepseek_v4_1_flash`,
-  // and `vela/` in some listings); the prefix is transport detail, not identity.
   const withoutPrefix = id.trim().replace(/^vela\//i, '').replace(/^public_model_/i, '')
   return withoutPrefix.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-/** The control-plane catalog: the AMR-side listing, which DOES carry metadata. `GET
- * {amr}/models` with a control key (the open-source daemon reads the same catalog through
- * `vela model list --all --format json`, whose items carry `metadata.contextWindowTokens`).
- * Ids are normalized onto the known wire ids with {@link canonicalModelKey}; an id the line
- * does not know is kept as the slug it arrived as, never dropped. */
+/** Fetch the AMR control-plane catalog (`GET {amr}/models`), mapping known wire ids via `canonicalModelKey`. */
 export async function fetchControlPlaneCatalog({
   fetchFn,
   controlKey,
@@ -277,25 +190,15 @@ export async function fetchControlPlaneCatalog({
   timeoutMs?: number
 }): Promise<{ ids: string[]; catalog: Record<string, OpenDesignDiscoveredModel> } | null> {
   const byKey = new Map(knownIds.map((id) => [canonicalModelKey(id), id]))
-  try {
-    const result = await sendJSON(fetchFn, `${trimBase(apiBase)}/models`, { apiKey: controlKey, signal, timeoutMs })
-    if (!result.ok) return null
-    const rows = isRecord(result.json) && Array.isArray(result.json.data)
-      ? result.json.data
-      : Array.isArray(result.json) ? result.json : []
-    const ids: string[] = []
-    const catalog: Record<string, OpenDesignDiscoveredModel> = {}
-    for (const row of rows) {
-      const entry = catalogEntryOf(row)
-      if (entry === undefined) continue
-      const id = byKey.get(canonicalModelKey(entry.id)) ?? entry.id
-      if (!ids.includes(id)) ids.push(id)
-      if (Object.keys(entry.meta).length > 0) catalog[id] = { ...(catalog[id] ?? {}), ...entry.meta }
-    }
-    return { ids, catalog }
-  } catch {
-    return null
-  }
+  return fetchNormalizedCatalog({
+    fetchFn,
+    url: `${trimBase(apiBase)}/models`,
+    apiKey: controlKey,
+    signal,
+    timeoutMs,
+    mapId: (id) => byKey.get(canonicalModelKey(id)) ?? id,
+    mergeMeta: true,
+  })
 }
 
 /**
@@ -321,10 +224,7 @@ export async function testApiKey({
     const result = await sendJSON(fetchFn, modelsURL(baseURL), { apiKey, signal, timeoutMs })
     const ms = Date.now() - startedAt
     if (result.ok) {
-      const rows = isRecord(result.json) && Array.isArray(result.json.data)
-        ? result.json.data
-        : Array.isArray(result.json) ? result.json : []
-      return { authorized: true, ms, error: '', modelCount: rows.length }
+      return { authorized: true, ms, error: '', modelCount: catalogRowsOf(result.json).length }
     }
     const detail = firstMessage(result.json) || result.text.slice(0, 160)
     return {

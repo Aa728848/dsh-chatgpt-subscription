@@ -1,35 +1,29 @@
 /**
  * The plans publish no usable listing: this table is the source of truth, never filtered
- * by a live listing. Ids follow magpie `presets.go`; windows, output caps and image
- * support are conservative local budgets, overridable per model and documented per page.
+ * by a live listing. Windows, output caps and image support are conservative local budgets,
+ * overridable per model.
  */
 import type { AtpModelOption, AtpReasoningEffort } from '../../../shared/alibaba-token-plan-contracts.ts'
 import { ATP_REASONING_EFFORTS } from '../../../shared/alibaba-token-plan-contracts.ts'
+import {
+  CONSERVATIVE_UNKNOWN_MODEL_NOTE,
+  buildAcknowledgedSnapshot,
+  buildCatalogModelOptions,
+  createPlanModelFactory,
+  describePlanModel,
+  mergeCatalogFromSnapshot,
+  parseAcknowledgedSnapshot,
+  resolvePlanModel,
+  serializePlanCatalogSnapshot,
+  type AcknowledgedPlanCatalogSnapshot,
+  type CatalogOptionSettings,
+  type PlanCatalogSnapshotModel,
+  type PlanModelEntry,
+} from '../_openai-chat/catalog.ts'
 
-export interface AtpModelEntry {
-  id: string
-  name: string
-  automaticRouting: boolean
-  defaultContextWindow: number
-  defaultMaxTokens: number
-  maxOutputTokens: number
-  reasoningEfforts: readonly AtpReasoningEffort[]
-  thinkingDisableable: boolean
-  supportsImages: boolean
-  description: string | null
-}
+export interface AtpModelEntry extends PlanModelEntry<AtpReasoningEffort> {}
 
-type Input = Pick<AtpModelEntry, 'id' | 'name' | 'defaultContextWindow' | 'defaultMaxTokens' | 'maxOutputTokens'> & Partial<AtpModelEntry>
-function model(input: Input): AtpModelEntry {
-  return {
-    automaticRouting: false,
-    reasoningEfforts: ATP_REASONING_EFFORTS,
-    thinkingDisableable: true,
-    supportsImages: false,
-    description: null,
-    ...input,
-  }
-}
+const model = createPlanModelFactory(ATP_REASONING_EFFORTS)
 
 const AUTO_BUDGET = { defaultContextWindow: 256_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
 const MAX_BUDGET = { defaultContextWindow: 256_000, defaultMaxTokens: 65_536, maxOutputTokens: 65_536 } as const
@@ -58,121 +52,41 @@ export const ATP_MODEL_CATALOG: readonly AtpModelEntry[] = [
 ]
 
 /** The first-run selection: every plan model. Explicitly [] still means all off. */
-export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = ATP_MODEL_CATALOG.map(item => item.id)
+export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = ATP_MODEL_CATALOG.map((item) => item.id)
 
 export function resolveAtpModel(id: string): AtpModelEntry {
-  const wanted = id.trim()
-  return ATP_MODEL_CATALOG.find(item => item.id === wanted)
-    ?? model({ id: wanted, name: wanted || '未声明模型', ...AUTO_BUDGET, description: '不在随包套餐表中：能力按最保守的纯文本预算处理。' })
+  return resolvePlanModel(ATP_MODEL_CATALOG, id, (wanted) =>
+    model({ id: wanted, name: wanted || '未声明模型', ...AUTO_BUDGET, description: CONSERVATIVE_UNKNOWN_MODEL_NOTE }))
 }
 
-const capacity = (value: number): string => value >= 1_000_000 ? (value / 1_000_000) + 'M' : Math.round(value / 1000) + 'K'
 export function describeAtpModel(item: AtpModelEntry): string {
-  const reasoning = item.automaticRouting ? '动态路由' : item.reasoningEfforts.length > 0 ? '思考开关' : '上游默认思考'
-  const modality = item.supportsImages ? '图像' : '文本'
-  return [reasoning, modality, capacity(item.defaultContextWindow)].filter(Boolean).join('｜')
+  return describePlanModel(item)
 }
 
-export function catalogModelOptions(settings: { enabledModelIds?: readonly string[] | null; contextWindowOverrides?: Readonly<Record<string, number>> } = {}): AtpModelOption[] {
-  const selected = settings.enabledModelIds ?? DEFAULT_VISIBLE_MODEL_IDS
-  return ATP_MODEL_CATALOG.map(item => ({
-    ...item,
-    hint: describeAtpModel(item),
-    enabled: selected.includes(item.id),
-    contextWindow: settings.contextWindowOverrides?.[item.id] ?? item.defaultContextWindow,
-  }))
+export function catalogModelOptions(settings: CatalogOptionSettings = {}): AtpModelOption[] {
+  return buildCatalogModelOptions(ATP_MODEL_CATALOG, describeAtpModel, settings, DEFAULT_VISIBLE_MODEL_IDS)
 }
-
-/* Catalog snapshot: written and read by the pair below, never by hand. */
 
 export const ATP_CATALOG_SNAPSHOT_VERSION = 1
 
-export interface AtpCatalogSnapshotModel {
-  id: string
-  name: string
-  supportsImages: boolean
-  contextWindow: number
-  maxOutputTokens: number
-}
-export interface AtpCatalogSnapshot {
-  version: number
-  capturedAt: number
-  /** Plan models a live listing acknowledged in this capture. */
-  acknowledgedIds: string[]
-  models: AtpCatalogSnapshotModel[]
-}
+export interface AtpCatalogSnapshotModel extends PlanCatalogSnapshotModel {}
+
+export interface AtpCatalogSnapshot extends AcknowledgedPlanCatalogSnapshot {}
 
 export function snapshotFromCatalog(capturedAt: number, acknowledgedIds: readonly string[] = []): AtpCatalogSnapshot {
-  return {
-    version: ATP_CATALOG_SNAPSHOT_VERSION,
-    capturedAt,
-    acknowledgedIds: acknowledgedIds.filter(id => ATP_MODEL_CATALOG.some(item => item.id === id)),
-    models: ATP_MODEL_CATALOG.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.defaultContextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
-  }
+  return buildAcknowledgedSnapshot(ATP_MODEL_CATALOG, ATP_CATALOG_SNAPSHOT_VERSION, capturedAt, acknowledgedIds)
 }
 
 export function serializeAtpCatalogSnapshot(snapshot: AtpCatalogSnapshot): string {
-  return JSON.stringify({
-    version: ATP_CATALOG_SNAPSHOT_VERSION,
-    capturedAt: snapshot.capturedAt,
+  return serializePlanCatalogSnapshot(snapshot, ATP_CATALOG_SNAPSHOT_VERSION, {
     acknowledgedIds: [...snapshot.acknowledgedIds],
-    models: snapshot.models.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
   })
 }
 
-/** The reader half: it accepts exactly what `serializeAtpCatalogSnapshot` emits. */
 export function parseAtpCatalogSnapshot(text: unknown): AtpCatalogSnapshot | null {
-  if (typeof text !== 'string' || text.trim() === '') return null
-  let raw: unknown
-  try { raw = JSON.parse(text) as unknown } catch { return null }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const record = raw as Record<string, unknown>
-  if (record.version !== ATP_CATALOG_SNAPSHOT_VERSION) return null
-  if (typeof record.capturedAt !== 'number' || !Number.isFinite(record.capturedAt)) return null
-  if (!Array.isArray(record.models) || !Array.isArray(record.acknowledgedIds)) return null
-  const models: AtpCatalogSnapshotModel[] = []
-  for (const entry of record.models) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
-    const item = entry as Record<string, unknown>
-    if (typeof item.id !== 'string' || item.id.trim() === '') return null
-    if (typeof item.name !== 'string') return null
-    if (typeof item.supportsImages !== 'boolean') return null
-    if (typeof item.contextWindow !== 'number' || !Number.isSafeInteger(item.contextWindow) || item.contextWindow <= 0) return null
-    if (typeof item.maxOutputTokens !== 'number' || !Number.isSafeInteger(item.maxOutputTokens) || item.maxOutputTokens <= 0) return null
-    models.push({ id: item.id, name: item.name, supportsImages: item.supportsImages, contextWindow: item.contextWindow, maxOutputTokens: item.maxOutputTokens })
-  }
-  const acknowledgedIds = record.acknowledgedIds.filter((id): id is string => typeof id === 'string')
-  if (acknowledgedIds.length !== record.acknowledgedIds.length) return null
-  return { version: ATP_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, acknowledgedIds, models }
+  return parseAcknowledgedSnapshot(text, ATP_CATALOG_SNAPSHOT_VERSION)
 }
 
-/** A snapshot may describe a model absent from the bundled table; it never adds one. */
 export function catalogFromSnapshot(snapshot: AtpCatalogSnapshot | null): AtpModelEntry[] | null {
-  if (snapshot === null) return null
-  const known = new Map(ATP_MODEL_CATALOG.map(item => [item.id, item]))
-  const entries: AtpModelEntry[] = []
-  for (const item of snapshot.models) {
-    const entry = known.get(item.id)
-    if (entry === undefined) continue
-    entries.push({
-      ...entry,
-      supportsImages: item.supportsImages,
-      defaultContextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-      defaultMaxTokens: Math.min(entry.defaultMaxTokens, item.maxOutputTokens),
-    })
-  }
-  return entries.length === 0 ? null : entries
+  return mergeCatalogFromSnapshot(ATP_MODEL_CATALOG, snapshot)
 }

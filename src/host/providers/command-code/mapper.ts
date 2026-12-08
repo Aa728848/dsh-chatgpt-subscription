@@ -352,15 +352,6 @@ function isToolResultMessage(message: Message): boolean {
   return message.source?.kind === 'tool'
 }
 
-function stopSequences(stop: unknown): string[] | undefined {
-  if (Array.isArray(stop)) {
-    const list = stop.filter((s): s is string => typeof s === 'string' && s !== '')
-    return list.length > 0 ? list : undefined
-  }
-  if (typeof stop === 'string' && stop !== '') return [stop]
-  return undefined
-}
-
 function leadingSystemText(options: GenerateOptions): string | undefined {
   const parts: string[] = []
   if (typeof options.system === 'string' && options.system.trim() !== '') parts.push(options.system)

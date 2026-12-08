@@ -391,10 +391,12 @@ export function registerOAuthPoolRoutes<
   readonly onGetStatus?: () => Promise<TStatus>
   readonly onStartLogin: (body: Record<string, unknown>) => Promise<TLoginFlow>
   readonly afterStartLogin?: (flow: TLoginFlow) => void
-  readonly getLoginStatus: () => unknown
+  readonly getLoginStatus: () => unknown | Promise<unknown>
   readonly resetLogin: () => void
+  readonly onCancelLogin?: () => unknown | Promise<unknown>
   readonly onManualLogin: (body: Record<string, unknown>) => Promise<Attempt<void>>
   readonly onAdopt: () => Promise<unknown>
+  readonly parseAdoptBody?: boolean
   readonly onTestConnection: () => Promise<unknown>
   readonly onRefreshQuota: () => Promise<void>
   readonly onRefreshCatalog: () => Promise<void>
@@ -482,13 +484,16 @@ export function registerOAuthPoolRoutes<
 
       if (path === 'login/status') {
         if (method !== 'GET') return sendMethodNotAllowed(response)
-        return sendJson(response, 200, { ok: true, value: config.getLoginStatus() })
+        return sendJson(response, 200, { ok: true, value: await config.getLoginStatus() })
       }
 
       if (path === 'login/cancel') {
         if (!requireSameOriginPost(request, response)) return
+        if (config.onCancelLogin !== undefined) {
+          return sendJson(response, 200, { ok: true, value: await config.onCancelLogin() })
+        }
         config.resetLogin()
-        return sendJson(response, 200, { ok: true, value: config.getLoginStatus() })
+        return sendJson(response, 200, { ok: true, value: await config.getLoginStatus() })
       }
 
       if (path === 'login/manual') {
@@ -500,6 +505,7 @@ export function registerOAuthPoolRoutes<
 
       if (path === 'adopt') {
         if (!requireSameOriginPost(request, response)) return
+        if (config.parseAdoptBody) await readRequestJson(request)
         // Return the bare DTO (no envelope) because non-fatal adopt outcomes guide the card to fall back.
         return sendJson(response, 200, await config.onAdopt())
       }

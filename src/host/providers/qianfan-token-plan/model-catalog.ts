@@ -1,35 +1,28 @@
 /**
- * Neither plan publishes a usable listing (magpie `baidu-qianfan` sets NoList), so this
- * table is the source of truth and is never filtered. Ids are transcribed from magpie;
- * windows and output caps are conservative local budgets, overridable per model.
+ * Neither plan publishes a usable listing, so this table is the source of truth and is
+ * never filtered. Windows and output caps are conservative local budgets, overridable per model.
  */
 import type { QianfanModelOption, QianfanReasoningEffort } from '../../../shared/qianfan-token-plan-contracts.ts'
 import { QIANFAN_REASONING_EFFORTS } from '../../../shared/qianfan-token-plan-contracts.ts'
+import {
+  CONSERVATIVE_UNKNOWN_MODEL_NOTE,
+  buildCatalogModelOptions,
+  createPlanModelFactory,
+  describePlanModel,
+  mergeCatalogFromSnapshot,
+  parsePlanCatalogSnapshotBase,
+  resolvePlanModel,
+  serializePlanCatalogSnapshot,
+  toSnapshotModels,
+  type CatalogOptionSettings,
+  type PlanCatalogSnapshot,
+  type PlanCatalogSnapshotModel,
+  type PlanModelEntry,
+} from '../_openai-chat/catalog.ts'
 
-export interface QianfanModelEntry {
-  id: string
-  name: string
-  automaticRouting: boolean
-  defaultContextWindow: number
-  defaultMaxTokens: number
-  maxOutputTokens: number
-  reasoningEfforts: readonly QianfanReasoningEffort[]
-  thinkingDisableable: boolean
-  supportsImages: boolean
-  description: string | null
-}
+export interface QianfanModelEntry extends PlanModelEntry<QianfanReasoningEffort> {}
 
-type Input = Pick<QianfanModelEntry, 'id' | 'name' | 'defaultContextWindow' | 'defaultMaxTokens' | 'maxOutputTokens'> & Partial<QianfanModelEntry>
-function model(input: Input): QianfanModelEntry {
-  return {
-    automaticRouting: false,
-    reasoningEfforts: QIANFAN_REASONING_EFFORTS,
-    thinkingDisableable: true,
-    supportsImages: false,
-    description: null,
-    ...input,
-  }
-}
+const model = createPlanModelFactory(QIANFAN_REASONING_EFFORTS)
 
 const CODE_BUDGET = { defaultContextWindow: 256_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
 const DEEPSEEK_BUDGET = { defaultContextWindow: 1_000_000, defaultMaxTokens: 65_536, maxOutputTokens: 65_536 } as const
@@ -37,8 +30,7 @@ const GLM_BUDGET = { defaultContextWindow: 200_000, defaultMaxTokens: 65_536, ma
 
 export const QIANFAN_MODEL_CATALOG: readonly QianfanModelEntry[] = [
   model({ id: 'qianfan-code-latest', name: 'Qianfan Code Latest（套餐动态路由）', automaticRouting: true, ...CODE_BUDGET, description: '由千帆在本套餐内挑选编码模型；窗口与输出是本机保守预算，不是固定上游能力。' }),
-  // The plan lists the 1017 snapshot beside the undated id, and both accept images;
-  // the older V4 (pro / flash) entries upstream are text-only.
+  // Both undated and 1017 V4.1 Flash snapshots accept images; older V4 pro/flash are text-only.
   model({ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', ...DEEPSEEK_BUDGET, supportsImages: true }),
   model({ id: 'deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', ...DEEPSEEK_BUDGET, supportsImages: true }),
   model({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', ...DEEPSEEK_BUDGET }),
@@ -54,115 +46,43 @@ export const QIANFAN_MODEL_CATALOG: readonly QianfanModelEntry[] = [
 ]
 
 /** The first-run selection: every plan model. Explicitly [] still means all off. */
-export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = QIANFAN_MODEL_CATALOG.map(item => item.id)
+export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = QIANFAN_MODEL_CATALOG.map((item) => item.id)
 
 export function resolveQianfanModel(id: string): QianfanModelEntry {
-  const wanted = id.trim()
-  return QIANFAN_MODEL_CATALOG.find(item => item.id === wanted)
-    ?? model({ id: wanted, name: wanted || '未声明模型', ...CODE_BUDGET, description: '不在随包套餐表中：能力按最保守的纯文本预算处理。' })
+  return resolvePlanModel(QIANFAN_MODEL_CATALOG, id, (wanted) =>
+    model({ id: wanted, name: wanted || '未声明模型', ...CODE_BUDGET, description: CONSERVATIVE_UNKNOWN_MODEL_NOTE }))
 }
 
-const capacity = (value: number): string => value >= 1_000_000 ? (value / 1_000_000) + 'M' : Math.round(value / 1000) + 'K'
 export function describeQianfanModel(item: QianfanModelEntry): string {
-  const reasoning = item.automaticRouting ? '动态路由' : item.reasoningEfforts.length > 0 ? '思考开关' : '上游默认思考'
-  const modality = item.supportsImages ? '图像' : '文本'
-  return [reasoning, modality, capacity(item.defaultContextWindow)].filter(Boolean).join('｜')
+  return describePlanModel(item)
 }
 
-export function catalogModelOptions(settings: { enabledModelIds?: readonly string[] | null; contextWindowOverrides?: Readonly<Record<string, number>> } = {}): QianfanModelOption[] {
-  const selected = settings.enabledModelIds ?? DEFAULT_VISIBLE_MODEL_IDS
-  return QIANFAN_MODEL_CATALOG.map(item => ({
-    ...item,
-    hint: describeQianfanModel(item),
-    enabled: selected.includes(item.id),
-    contextWindow: settings.contextWindowOverrides?.[item.id] ?? item.defaultContextWindow,
-  }))
+export function catalogModelOptions(settings: CatalogOptionSettings = {}): QianfanModelOption[] {
+  return buildCatalogModelOptions(QIANFAN_MODEL_CATALOG, describeQianfanModel, settings, DEFAULT_VISIBLE_MODEL_IDS)
 }
-
-/* Catalog snapshot: written and read by the pair below, never by hand. */
 
 export const QIANFAN_CATALOG_SNAPSHOT_VERSION = 1
 
-export interface QianfanCatalogSnapshotModel {
-  id: string
-  name: string
-  supportsImages: boolean
-  contextWindow: number
-  maxOutputTokens: number
-}
-export interface QianfanCatalogSnapshot {
-  version: number
-  capturedAt: number
-  models: QianfanCatalogSnapshotModel[]
-}
+export interface QianfanCatalogSnapshotModel extends PlanCatalogSnapshotModel {}
+
+export interface QianfanCatalogSnapshot extends PlanCatalogSnapshot {}
 
 export function snapshotFromCatalog(capturedAt: number): QianfanCatalogSnapshot {
   return {
     version: QIANFAN_CATALOG_SNAPSHOT_VERSION,
     capturedAt,
-    models: QIANFAN_MODEL_CATALOG.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.defaultContextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
+    models: toSnapshotModels(QIANFAN_MODEL_CATALOG),
   }
 }
 
 export function serializeQianfanCatalogSnapshot(snapshot: QianfanCatalogSnapshot): string {
-  return JSON.stringify({
-    version: QIANFAN_CATALOG_SNAPSHOT_VERSION,
-    capturedAt: snapshot.capturedAt,
-    models: snapshot.models.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
-  })
+  return serializePlanCatalogSnapshot(snapshot, QIANFAN_CATALOG_SNAPSHOT_VERSION)
 }
 
-/** The reader half: it accepts exactly what `serializeQianfanCatalogSnapshot` emits. */
 export function parseQianfanCatalogSnapshot(text: unknown): QianfanCatalogSnapshot | null {
-  if (typeof text !== 'string' || text.trim() === '') return null
-  let raw: unknown
-  try { raw = JSON.parse(text) as unknown } catch { return null }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const record = raw as Record<string, unknown>
-  if (record.version !== QIANFAN_CATALOG_SNAPSHOT_VERSION) return null
-  if (typeof record.capturedAt !== 'number' || !Number.isFinite(record.capturedAt)) return null
-  if (!Array.isArray(record.models)) return null
-  const models: QianfanCatalogSnapshotModel[] = []
-  for (const entry of record.models) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
-    const item = entry as Record<string, unknown>
-    if (typeof item.id !== 'string' || item.id.trim() === '') return null
-    if (typeof item.name !== 'string') return null
-    if (typeof item.supportsImages !== 'boolean') return null
-    if (typeof item.contextWindow !== 'number' || !Number.isSafeInteger(item.contextWindow) || item.contextWindow <= 0) return null
-    if (typeof item.maxOutputTokens !== 'number' || !Number.isSafeInteger(item.maxOutputTokens) || item.maxOutputTokens <= 0) return null
-    models.push({ id: item.id, name: item.name, supportsImages: item.supportsImages, contextWindow: item.contextWindow, maxOutputTokens: item.maxOutputTokens })
-  }
-  return { version: QIANFAN_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, models }
+  return parsePlanCatalogSnapshotBase(text, QIANFAN_CATALOG_SNAPSHOT_VERSION)?.snapshot ?? null
 }
 
-/** A snapshot may describe a model absent from the bundled table; it never adds one. */
 export function catalogFromSnapshot(snapshot: QianfanCatalogSnapshot | null): QianfanModelEntry[] | null {
-  if (snapshot === null) return null
-  const known = new Map(QIANFAN_MODEL_CATALOG.map(item => [item.id, item]))
-  const entries: QianfanModelEntry[] = []
-  for (const item of snapshot.models) {
-    const entry = known.get(item.id)
-    if (entry === undefined) continue
-    entries.push({
-      ...entry,
-      supportsImages: item.supportsImages,
-      defaultContextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-      defaultMaxTokens: Math.min(entry.defaultMaxTokens, item.maxOutputTokens),
-    })
-  }
-  return entries.length === 0 ? null : entries
+  return mergeCatalogFromSnapshot(QIANFAN_MODEL_CATALOG, snapshot)
 }

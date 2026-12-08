@@ -1,8 +1,6 @@
-import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
   ReasoningEffortId,
-  resolveRetryPolicy,
   type GenerateOptions,
   type LlmProviderInfo,
   type LlmResolvedModelInfo,
@@ -10,6 +8,8 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
+import { buildResolvedRegionalModelInfo, consumeSseStream } from '../_shared/regional-adapter.ts'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { randomUUID } from 'node:crypto'
@@ -70,10 +70,10 @@ import {
   stripClaudeApiCompactionDirective,
 } from './compaction.ts'
 
-const RETRY_POLICY = resolveRetryPolicy({
-  mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER_ERROR', 'SERVER', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 },
-}, 'dsh-chatgpt-subscription.claude-api.retry')
+const RETRY_POLICY = createPooledKeyRetryPolicy(
+  ['RATE_LIMIT', 'SERVER_ERROR', 'SERVER', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  'dsh-chatgpt-subscription.claude-api.retry',
+)
 
 /** A pair refused server compaction stays refused for this long (spec: server compaction, fallback). */
 const UNSUPPORTED_TTL_MS = 30 * 60_000
@@ -246,23 +246,13 @@ export class ClaudeApiAdapter extends LlmAdapter {
   }
 
   private modelInfo(provider: string, entry: ClaudeApiModelEntry, settings: ClaudeApiSettings, baseUrl: string): LlmResolvedModelInfo {
-    const ladder = effortLadder(entry)
-    const configured = settings.defaultReasoningEffort
-    const defaultEffort = configured !== null && ladder.includes(configured) ? ReasoningEffortId(configured) : undefined
-    return {
-      provider, id: entry.id, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      context: { contextWindow: claudeApiContextWindow(entry, settings) },
-      // A model that keeps system messages in history can take tool changes there too.
-      ...(entry.midConversationSystem && !this.capabilityMemory.get(baseUrl, entry.id).systemRoleUnsupported
-        ? { toolUpdate: 'in-history' as const } : {}),
-      ...(ladder.length === 0 ? {} : {
-        reasoning: {
-          efforts: ladder.map(effort => ({ id: ReasoningEffortId(effort), name: effort })),
-          ...(defaultEffort === undefined ? {} : { defaultEffort }),
-        },
-      }),
-    }
+    const inHistory = entry.midConversationSystem && !this.capabilityMemory.get(baseUrl, entry.id).systemRoleUnsupported
+    return buildResolvedRegionalModelInfo({
+      provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
+      contextWindowOverride: undefined, defaultContextWindow: claudeApiContextWindow(entry, settings),
+      efforts: effortLadder(entry), configuredEffort: settings.defaultReasoningEffort,
+      toolUpdate: inHistory ? 'in-history' : null,
+    })
   }
 
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
@@ -343,14 +333,10 @@ export class ClaudeApiAdapter extends LlmAdapter {
   ): AsyncGenerator<StreamChunk> {
     if (response.body === null) throw new LlmError('Claude API returned no response stream.', 'PROVIDER_ERROR')
     try {
-      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-        for (const chunk of processClaudeApiLine(line, state)) yield chunk
-        if (state.finished) break
-      }
-      if (!state.finished) {
-        assertClaudeApiStreamComplete(state)
-        for (const chunk of closeClaudeApiStream(state)) yield chunk
-      }
+      yield* consumeSseStream({
+        body: response.body, state, activity,
+        processLine: processClaudeApiLine, assertComplete: assertClaudeApiStreamComplete, closeStream: closeClaudeApiStream,
+      })
     } catch (error) {
       if (error instanceof LlmError) throw error
       if (signal.aborted) {

@@ -70,3 +70,48 @@ export function createLineApi(prefix: string, label: string): LineApi {
     post: <T>(path: string, body: object = {}): Promise<T> => request<T>(path, { method: 'POST', body: JSON.stringify(body) }),
   }
 }
+
+/** Strict `{ ok, value, error }` JSON envelope reader that reports `content-type` without echoing raw HTML bodies. */
+export function createStrictEnvelopeApi(prefix: string, label: string): LineApi {
+  const unreadable = (response: Response, cause?: unknown): string => {
+    const kind = response.headers.get('content-type') ?? 'no content-type'
+    return `The ${label} settings API answered with ${response.status} and no JSON body (${kind})`
+      + (cause instanceof Error ? `: ${cause.message}` : '')
+      + '. The Host log holds the underlying error.'
+  }
+
+  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(`${prefix}${path}`, { ...init, credentials: 'same-origin' })
+    let text: string
+    try {
+      text = await response.text()
+    } catch (cause) {
+      throw new Error(unreadable(response, cause))
+    }
+    if (text.trim() === '') throw new Error(unreadable(response))
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new Error(unreadable(response))
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error(unreadable(response))
+    }
+    const envelope = parsed as { ok: boolean; value?: T; error?: unknown }
+    if (!response.ok || !envelope.ok) {
+      throw new Error((typeof envelope.error === 'string' && envelope.error !== '') ? envelope.error : `HTTP ${response.status}`)
+    }
+    return envelope.value as T
+  }
+
+  return {
+    request,
+    get: <T>(path: string): Promise<T> => request<T>(path),
+    post: <T>(path: string, body: object = {}): Promise<T> => request<T>(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  }
+}

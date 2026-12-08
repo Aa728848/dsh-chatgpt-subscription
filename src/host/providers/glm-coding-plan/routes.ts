@@ -1,10 +1,7 @@
-
 import type { Context } from '@deepseek-ai/cordis'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import { t } from '../../common/i18n/index.ts'
-import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { QuotaRefresh } from '../../common/quota-refresh.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
+import { readRouteOption as readOption } from '../../common/route-http.ts'
 import {
   GLM_CODING_PLAN_PROVIDER_ID,
   GLM_CODING_PLAN_ROUTE_PREFIX,
@@ -35,7 +32,7 @@ import {
   fetchGlmQuota,
   loadCatalog,
 } from './client.ts'
-import { verifyCodingPlanKey } from './exchange.ts'
+import { exchangeForCodingPlanKey, verifyCodingPlanKey } from './exchange.ts'
 import { adoptZcodeSignIn } from './adopt.ts'
 import {
   beginWebLogin,
@@ -46,7 +43,6 @@ import {
   type GlmCliCredentials,
   type GlmWebLogin,
 } from './oauth.ts'
-import { exchangeForCodingPlanKey } from './exchange.ts'
 import {
   credentialsFromCliLogin,
   type GlmCodingPlanCredentials,
@@ -55,40 +51,31 @@ import {
   type GlmCodingPlanPreferenceStore,
   type GlmCodingPlanSettingsPatch,
 } from './token-store.ts'
+import {
+  glmCodingPlanPoolStatus,
+  type GlmCodingPlanAccountPool,
+} from './account-pool.ts'
+import {
+  createSettingsSource,
+  messageOf,
+  parseCommonOAuthSettingsPatch,
+  registerOAuthPoolRoutes,
+  routeSubPathOf,
+} from '../_shared/oauth-pool-routes.ts'
 
 /** 设置来源：register 后端优先，没有就落回凭据旁边的 JSON 文件。 */
 export function glmCodingPlanSettingsSource(
   preferences: GlmCodingPlanPreferenceStore | undefined,
   fallback: GlmCodingPlanModelSettingsStore,
 ): GlmCodingPlanSettingsSource {
-  return preferences === undefined ? fileSettingsSource(fallback) : registeredSettingsSource(preferences)
-}
-import {
-  glmCodingPlanPoolStatus,
-  type GlmCodingPlanAccountPool,
-} from './account-pool.ts'
-import { sendJson, sendMethodNotAllowed, rejectCrossOrigin as sendCrossOrigin, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return createSettingsSource(preferences, fallback)
 }
 
 export function glmSubPathOf(requestUrl: string): string {
-  const pathname = new URL(requestUrl || '/', 'http://dsh.local').pathname
-  if (pathname === GLM_CODING_PLAN_ROUTE_PREFIX) return ''
-  if (pathname.startsWith(GLM_CODING_PLAN_ROUTE_PREFIX + '/')) {
-    return pathname.slice(GLM_CODING_PLAN_ROUTE_PREFIX.length + 1)
-  }
-  return pathname.replace(/^\/+/, '')
+  return routeSubPathOf(requestUrl, GLM_CODING_PLAN_ROUTE_PREFIX)
 }
 
-/**
- * 登录状态投影成能下发给浏览器的形状。
- *
- * `GlmWebLogin` 带着 `credentials`（含 access_token 与 Coding Plan Key）和 host 自己的
- * `loginId`。两者都不许过这条边界——冻结契约的 `GlmLoginFlowStatus` 里本来就没有它们，
- * 这里显式挑字段而不是展开整个对象，是为了让「以后有人给 GlmWebLogin 加一个字段」
- */
+/** Pick only browser-safe login fields so host secrets (`credentials`, `loginId`) never cross the wire. */
 function loginStatusOf(login: GlmWebLogin | null): GlmLoginFlowStatus {
   if (login === null) return { status: 'idle' }
   const out: GlmLoginFlowStatus = { status: login.status }
@@ -110,41 +97,16 @@ export interface GlmCodingPlanRouteOptions {
   serving?: boolean | (() => boolean)
   conflict?: string | null | (() => string | null)
   accountPool?: GlmCodingPlanAccountPool
-    /**
-   * 打开授权页的方式；缺省是**什么都不做**。
-   *
-   * 卡片（client/glm-coding-plan/useGlmCodingPlanSection.ts 的 window.open）才是
-   * 唯一开浏览器的地方。host 再开一次就是同一场登录弹出两个一模一样的页面——
-   * 兄弟线路 claude / command-code 早就把这条收敛掉了，这里的缺省跟着它们走。
-   */
+  /** Defaults to no-op because the browser card opens the authorization URL itself. */
   openBrowser?: (url: string) => void
 }
 
-/**
- * 设置来源：register 后端与文件后端形状不同，这里收敛成一个。
- *
- * `status()` 允许是 promise：文件后端要读盘，而卡片每次轮询都会问一次状态。
- * register 后端同步返回，实现方不必知道自己被允许同步。
- */
 export interface GlmCodingPlanSettingsSource {
   status(): GlmCodingPlanModelSettings | Promise<GlmCodingPlanModelSettings>
   update(patch: GlmCodingPlanSettingsPatch): Promise<GlmCodingPlanModelSettings>
 }
 
-function registeredSettingsSource(preferences: GlmCodingPlanPreferenceStore): GlmCodingPlanSettingsSource {
-  return { status: () => preferences.status(), update: (patch) => preferences.update(patch) }
-}
-
-function fileSettingsSource(store: GlmCodingPlanModelSettingsStore): GlmCodingPlanSettingsSource {
-  return { status: () => store.read(), update: (patch) => store.updateSettings(patch) }
-}
-
-/**
- * 这个部署当前的模型目录。
- *
- * 进程内缓存优先、随包目录兜底：**状态轮询不联网**。卡片 60 秒轮询一次，
- * 每次打上游会把设置页变成一条压测。实时目录只由 `/catalog/refresh` 与连接测试拉取。
- */
+/** Prefer in-memory cache over bundled catalog so polled status reads never hit upstream. */
 function catalogFor(region: GlmRegion): readonly typeof GLM_MODEL_CATALOG[number][] {
   const cached = getCachedCatalog(region)
   return cached.length > 0 ? cached : modelsForRegion(region, GLM_MODEL_CATALOG)
@@ -163,24 +125,16 @@ export interface GlmStatusSources {
   account: GlmCodingPlanCredentials | null
 }
 
-/**
- * 组装 `GlmStatusDto`。
- *
- * 号池读不出来不能带倒整张卡：连接那一半仍然值得渲染，只是账号列表是空的。
- */
 export async function getGlmCodingPlanStatus(sources: GlmStatusSources): Promise<GlmStatusDto> {
   const { options, settings } = sources
   const settingsValue = await settings.status()
   const pool = await glmCodingPlanPoolStatus(options.accountPool)
-  const served = readOption(options.serving, true)
-  const conflict = readOption(options.conflict, null)
   const credential = sources.account
   const region: GlmRegion = credential?.codingPlan.region ?? DEFAULT_REGION
   const quota = getCachedQuota()
   return {
     ...pool,
     enabled: settingsValue.enabled !== false,
-    // 「有没有凭据」以号池为准：池是路由与轮转的权威，单凭据文件只是它的镜像。
     authenticated: pool.accounts.length > 0,
     hasCredentials: credential !== null || pool.accounts.length > 0,
     providerId: GLM_CODING_PLAN_PROVIDER_ID,
@@ -195,13 +149,9 @@ export async function getGlmCodingPlanStatus(sources: GlmStatusSources): Promise
       authenticatedAt: credential.authenticatedAt > 0 ? credential.authenticatedAt : null,
     },
     quota,
-    // 额度类型以**落盘时的探活结论**为准（凭据事实），而不是以配额快照为准：
-    // 免费额度账号很可能恰恰读不到配额快照，那时只有这一项能诚实地说「你是免费额度」。
     allowance: credential?.codingPlan.allowance,
     lastFetchedAt: quota === null ? null : quota.fetchedAt,
     quotaRefreshing: sources.quotaRefreshing,
-    // 池里没有账号时不存在「配额读失败」这回事：探活会先报「号池中没有账号」，
-    // 把它当成配额失败会在未登录的卡片上凭空多一句红字。
     quotaError: pool.accounts.length === 0 ? null : (sources.quotaError ?? null),
     models: catalogModelOptions(catalogFor(region) as typeof GLM_MODEL_CATALOG, {
       enabledModelIds: settingsValue.enabledModelIds,
@@ -210,51 +160,26 @@ export async function getGlmCodingPlanStatus(sources: GlmStatusSources): Promise
     contextWindowOverrides: canonicalGlmModelOverrideKeys(settingsValue.contextWindowOverrides),
     defaultReasoningEffort: settingsValue.defaultReasoningEffort,
     login: loginStatusOf(sources.latestLogin),
-    serving: served,
-    conflict,
+    serving: readOption(options.serving, true),
+    conflict: readOption(options.conflict, null),
   }
 }
 
-/** 请求体 → 设置补丁。自由输入的字段逐个校验，认不出的取值直接丢掉而不是猜。 */
 function patchFromBody(body: Record<string, unknown>): GlmCodingPlanSettingsPatch {
-  const patch: GlmCodingPlanSettingsPatch = {}
-  if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
-  if (Array.isArray(body.enabledModelIds)) {
-    patch.enabledModelIds = canonicalGlmModelIds(
-      body.enabledModelIds.filter((id): id is string => typeof id === 'string'),
-    )
+  const base = parseCommonOAuthSettingsPatch(body, isGlmReasoningEffort)
+  return {
+    ...base,
+    ...(base.enabledModelIds === undefined ? {} : { enabledModelIds: canonicalGlmModelIds(base.enabledModelIds) }),
+    ...(base.contextWindowOverrides === undefined
+      ? {}
+      : { contextWindowOverrides: canonicalGlmModelOverrideKeys(base.contextWindowOverrides) }),
   }
-  if (typeof body.contextWindowOverrides === 'object' && body.contextWindowOverrides !== null) {
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [key, raw] of Object.entries(body.contextWindowOverrides as Record<string, unknown>)) {
-      // null 是卡片的「恢复目录默认」，必须活过归一化才能让存储删掉恰好那个键。
-      // 不合法的数字被丢掉而不是纠正：路由无法知道用户想指哪个窗口。
-      if (raw === null) overrides[key] = null
-      else if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) overrides[key] = Math.floor(raw)
-    }
-    patch.contextWindowOverrides = canonicalGlmModelOverrideKeys(overrides)
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    const effort = body.defaultReasoningEffort
-    if (effort === null || isGlmReasoningEffort(effort)) patch.defaultReasoningEffort = effort
-  }
-  if (body.selectedAccountId !== undefined) {
-    patch.selectedAccountId = typeof body.selectedAccountId === 'string' ? body.selectedAccountId : null
-  }
-  return patch
 }
 
-/** 请求体里的 region（认不出时回落默认部署）。 */
 function regionFromBody(body: Record<string, unknown>): GlmRegion {
   return normalizeRegion(body.region) ?? DEFAULT_REGION
 }
 
-/**
- * 注册本线路的路由。
- *
- * `store` 只用来读「当前该显示哪个账号」与存储位置说明；真正的路由与轮转在号池，
- * 真正���落盘在 token-store，两者都不在本文件里做。
- */
 export function registerGlmCodingPlanRoutes(
   ctx: Context,
   settings: GlmCodingPlanSettingsSource,
@@ -263,45 +188,23 @@ export function registerGlmCodingPlanRoutes(
   const fetchFn = options.fetchFn ?? fetch
   const accountPool = options.accountPool
   const quotaRefresh = new QuotaRefresh()
-
-  /** 最近一次开流的会话；卡片轮询 /login/status 时由它推进。 */
   let latestLogin: GlmWebLogin | null = null
+  let quotaError: string | null = null
 
-  /**
-   * 落一次登录成功：兑换 → 落盘 → 进号池。
-   *
-   * 作为 `pollWebLogin` 的 `onAuthenticated` 钩子传入，所以**它抛出的错不吞**：
-   * 吞掉会让卡片显示「登录成功」而凭据根本没落盘（oauth.ts 的注释写明了这条）。
-   */
+  // Do not swallow errors here: pollWebLogin must surface failed persistence instead of reporting success.
   const persistLogin = async (session: GlmCliCredentials): Promise<void> => {
     const plan = await exchangeForCodingPlanKey(session.accessToken, session.region, { fetchFn })
     const credentials = credentialsFromCliLogin(session, plan)
-    if (accountPool !== undefined) {
-      await accountPool.addAccount(credentials)
-    }
-    // 缓存的配额与目录都是**按账号**或按区域记的，换了一把 Key 之后旧的读数作废。
+    if (accountPool !== undefined) await accountPool.addAccount(credentials)
     clearCachedCatalog()
   }
 
-  /**
-   * 上一次配额读失败的原因；读到快照时清空。
-   *
-   * 必须记下来而不是丢掉：fetchGlmQuota 的失败以返回值呈现（不抛），所以
-   * quotaRefresh.lastError() 看不到它。不记的话卡片只能说「暂无配额数据」，
-   * 用户分不清「上游还没给这把 Key 开配额」与「这把 Key 根本读不了配额」。
-   */
-  let quotaError: string | null = null
-
-  /**
-   * 一次配额读：凭据来自号池（与一次模型请求同一个账号），快照记在这一行名下。
-   */
   const refreshQuota = async (force: boolean): Promise<void> => {
     if (accountPool === undefined) return
-    let target: Awaited<ReturnType<GlmCodingPlanAccountPool['getQuotaReadTarget']>> | null = null
+    let target: Awaited<ReturnType<GlmCodingPlanAccountPool['getQuotaReadTarget']>>
     try {
       target = await accountPool.getQuotaReadTarget(fetchFn)
     } catch (error) {
-      // 探活（选账号 + 验活）失败也是这次配额读失败的一部分，原因同样要如实下发。
       quotaError = messageOf(error)
       return
     }
@@ -309,11 +212,7 @@ export function registerGlmCodingPlanRoutes(
       target.credentials.codingPlan.region,
       target.credentials.codingPlan.codingPlanKey,
       { fetchFn, accountId: target.accountId, force },
-    ).catch((error: unknown) => ({
-      snapshot: null,
-      error: messageOf(error),
-      fromCache: false,
-    }))
+    ).catch((error: unknown) => ({ snapshot: null, error: messageOf(error), fromCache: false }))
     quotaError = read.error ?? (read.snapshot === null ? '配额接口没有返回可显示的窗口。' : null)
   }
 
@@ -324,7 +223,7 @@ export function registerGlmCodingPlanRoutes(
         .then((data) => data.accounts.find((entry) => entry.isPrimary)?.credentials
           ?? data.accounts[0]?.credentials ?? null)
         .catch(() => null)
-    return await getGlmCodingPlanStatus({
+    return getGlmCodingPlanStatus({
       options: accountPool === undefined ? { ...options, accountPool: undefined } : options,
       settings,
       latestLogin,
@@ -334,217 +233,93 @@ export function registerGlmCodingPlanRoutes(
     })
   }
 
-  const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const path = glmSubPathOf(request.url ?? '/')
-    const method = request.method ?? 'GET'
-
-    try {
-      if (path === '' || path === 'status') {
-        if (method !== 'GET') return sendMethodNotAllowed(response)
-        // 配额刷新跑在应答**背后**：await 进来会把上游超时放进每一次轮询，
-        // 而这张卡是被轮询的。没有快照可渲染时例外，那一次读必须等。
-        if (options.fetchFn !== undefined && accountPool !== undefined) {
-          if (getCachedQuota() === null) await quotaRefresh.run(() => refreshQuota(false))
-          else quotaRefresh.start(() => refreshQuota(false))
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
+  return registerOAuthPoolRoutes({
+    ctx,
+    routePrefix: GLM_CODING_PLAN_ROUTE_PREFIX,
+    accountPool,
+    accountErrors: {
+      poolNotInstalled: () => t('glm.poolNotInstalled'),
+      unknownStrategy: () => t('glm.unknownStrategy'),
+      unknownAccountAction: (action) => t('glm.unknownAccountAction', { action }),
+    },
+    settings,
+    parseSettingsPatch: patchFromBody,
+    readStatus,
+    onGetStatus: async () => {
+      if (options.fetchFn !== undefined && accountPool !== undefined) {
+        if (getCachedQuota() === null) await quotaRefresh.run(() => refreshQuota(false))
+        else quotaRefresh.start(() => refreshQuota(false))
       }
-
-      if (path === 'settings') {
-        if (method === 'GET') return sendJson(response, 200, { ok: true, value: await readStatus() })
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const patch = patchFromBody(await readRequestJson(request))
-        await settings.update(patch)
-        if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {
-          ctx.emit?.('llm/adapters-updated')
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'accounts') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        if (accountPool === undefined) {
-          return sendJson(response, 400, { ok: false, error: t('glm.poolNotInstalled') })
-        }
-        const body = await readRequestJson(request)
-        const action = typeof body.action === 'string' ? body.action : ''
-        if (action === 'strategy') {
-          const strategy = body.strategy
-          if (strategy !== 'sequential' && strategy !== 'round-robin' && strategy !== 'sticky') {
-            return sendJson(response, 400, { ok: false, error: t('glm.unknownStrategy') })
-          }
-          await accountPool.setStrategy(strategy)
-          return sendJson(response, 200, { ok: true, value: await readStatus() })
-        }
-        const accountId = typeof body.accountId === 'string' ? body.accountId : ''
-        if (accountId === '') return sendJson(response, 400, { ok: false, error: 'accountId is required.' })
-        switch (action) {
-          case 'set-primary':
-            await accountPool.setPrimary(accountId)
-            break
-          case 'clear-cooldown':
-            await accountPool.clearCooldown(accountId)
-            break
-          case 'delete':
-            await accountPool.deleteAccount(accountId)
-            break
-          case 'relogin':
-            // 本线路没有 refresh 接口，所以「重新登录」在 host 这一侧只能做两件事：
-            // 撤掉鉴权失败标记与冷却，让这一行重新参与轮转；真正的登录由卡片重新开一次流程。
-            await accountPool.clearAuthFailed(accountId)
-            await accountPool.clearCooldown(accountId)
-            break
-          default:
-            return sendJson(response, 400, { ok: false, error: t('glm.unknownAccountAction', { action }) })
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'quota') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // 一次失败的配额读不是一次失败的请求：契约让 quota 可空，卡片照旧渲染。
-        await quotaRefresh.run(() => refreshQuota(true))
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'catalog/refresh') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        if (accountPool !== undefined) {
-          const target = await accountPool.getQuotaReadTarget(fetchFn).catch(() => null)
-          if (target !== null) {
-            await loadCatalog(target.credentials.codingPlan.region, target.credentials.codingPlan.codingPlanKey, {
-              fetchFn,
-              force: true,
-            }).catch(() => undefined)
-          }
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'connection/test') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // 这条路由的契约把 DTO 定在**顶层**（信封会把它误判成一次失败），所以直接返回。
-        return sendJson(response, 200, await probeConnection(accountPool, fetchFn))
-      }
-
-      if (path === 'login/start') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const body = await readRequestJson(request)
-        const region = regionFromBody(body)
-        // 浏览器打不开不是致命错误：authorizeUrl 始终在状态里，用户可以自己复制打开。
-        // 卡片自己 window.open 授权页，host 再开一次就是同一场登录弹出两个一样的页面，
-        // 所以这里恒定给 oauth 一个空 opener；只有显式注入了才用注入的那一份。
-        latestLogin = await beginWebLogin({
-          fetchFn,
-          region,
-          openBrowser: () => undefined,
-          ...(options.openBrowser === undefined ? {} : { openBrowser: options.openBrowser }),
-        })
-        return sendJson(response, 200, { ok: true, value: loginStatusOf(latestLogin) })
-      }
-
-      if (path === 'login/status') {
-        if (method !== 'GET') return sendMethodNotAllowed(response)
-        const current = latestLogin ?? getWebLoginStatus()
-        if (current === null) {
-          return sendJson(response, 200, { ok: true, value: { status: 'idle' } as GlmLoginFlowStatus })
-        }
-        // 只有这一条 GET 会**推进**状态机：oauth.ts 刻意不在后台轮询，
-        // 否则用户关掉设置页之后 host 还会继续打上游。
-        if (current.status === 'pending') {
-          latestLogin = await pollWebLogin(current.loginId, { fetchFn, onAuthenticated: persistLogin })
-        }
-        // 终态（complete / error）**留在 latestLogin 里**，不在这里清空。
-        // 清空过会怎样：pollWebLogin 结束时 oauth.ts 已经把会话从它的表里删掉了，
-        // 所以下一拍读到的 current 是 null，卡片于是把「登录完成」显示成
-        // 「尚未开始登录」——用户刚看见账号进池，就被告知他从没登录过。
-        if (latestLogin === null) latestLogin = current
-        const answer = loginStatusOf(latestLogin)
-        return sendJson(response, 200, { ok: true, value: answer })
-      }
-
-      if (path === 'login/cancel') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const current = latestLogin ?? getWebLoginStatus()
-        const cancelled = current === null ? false : cancelWebLogin(current.loginId)
-        const status: GlmLoginFlowStatus = cancelled
-          ? { status: 'idle', ...(current?.region === undefined ? {} : { region: current.region }) }
-          : loginStatusOf(current)
-        latestLogin = null
-        return sendJson(response, 200, { ok: true, value: status })
-      }
-
-      if (path === 'login/manual') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const body = await readRequestJson(request)
-        // 请求体带凭据，刻意不在冻结契约里（冻结契约不含凭据请求体），由 host 自行解析。
-        const raw = typeof body.code === 'string' ? body.code : ''
-        if (raw.trim() === '') return sendJson(response, 400, { ok: false, error: t('glm.pasteCallback') })
-        const current = latestLogin ?? getWebLoginStatus()
-        if (current === null) {
-          return sendJson(response, 400, { ok: false, error: t('glm.noLoginInProgress') })
-        }
-        let submitted: GlmWebLogin
-        try {
-          submitted = submitLoginCode(raw, { loginId: current.loginId })
-        } catch (error) {
-          return sendJson(response, 400, { ok: false, error: messageOf(error) })
-        }
-        if (submitted.status === 'error') {
-          // 失败同样是终态：留住它，卡片才会说「登录失败 + 原因」。
-          // 这条分支原来回的是登录流程状态而不是整份 status，与路由表
-          // （POST /login/manual -> GlmStatusDto）以及客户端的读法都不一致。
-          latestLogin = submitted
-          return sendJson(response, 200, { ok: true, value: await readStatus() })
-        }
-        // code 只是「上游可能已经就绪了，去看一眼」的信号；真正的凭据仍旧来自 poll。
+      return readStatus()
+    },
+    onStartLogin: async (body) => {
+      latestLogin = await beginWebLogin({
+        fetchFn,
+        region: regionFromBody(body),
+        openBrowser: options.openBrowser ?? (() => undefined),
+      })
+      return loginStatusOf(latestLogin)
+    },
+    getLoginStatus: async () => {
+      const current = latestLogin ?? getWebLoginStatus()
+      if (current === null) return { status: 'idle' } as GlmLoginFlowStatus
+      if (current.status === 'pending') {
         latestLogin = await pollWebLogin(current.loginId, { fetchFn, onAuthenticated: persistLogin })
-        // 看到的是「登录完成」而不是「尚未开始登录」（理由同 /login/status）。
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
       }
-
-      if (path === 'adopt') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const body = await readRequestJson(request)
-        // 请求里的 region 只作**提示**：本机凭据文件自带 oauth:active_provider。
-        void regionFromBody(body)
-        const outcome = await adoptZcodeSignIn({ fetchFn })
-        if (outcome.adopted !== null && accountPool !== undefined) {
-          await accountPool.addAdoptedCredential(outcome.adopted)
-          clearCachedCatalog()
-        }
-        // adopt 失败**永不阻断**：每一种失败都是契约里的一个 reason，卡片据此回落浏览器登录。
-        return sendJson(response, 200, outcome.result as GlmAdoptResultDto)
+      // Retain terminal flow states in latestLogin because oauth.ts evicts completed sessions.
+      if (latestLogin === null) latestLogin = current
+      return loginStatusOf(latestLogin)
+    },
+    resetLogin: () => { latestLogin = null },
+    onCancelLogin: () => {
+      const current = latestLogin ?? getWebLoginStatus()
+      const cancelled = current === null ? false : cancelWebLogin(current.loginId)
+      const status: GlmLoginFlowStatus = cancelled
+        ? { status: 'idle', ...(current?.region === undefined ? {} : { region: current.region }) }
+        : loginStatusOf(current)
+      latestLogin = null
+      return status
+    },
+    onManualLogin: async (body) => {
+      const raw = typeof body.code === 'string' ? body.code : ''
+      if (raw.trim() === '') return { ok: false, error: t('glm.pasteCallback') }
+      const current = latestLogin ?? getWebLoginStatus()
+      if (current === null) return { ok: false, error: t('glm.noLoginInProgress') }
+      let submitted: GlmWebLogin
+      try {
+        submitted = submitLoginCode(raw, { loginId: current.loginId })
+      } catch (error) {
+        return { ok: false, error: messageOf(error) }
       }
-
-      return sendJson(response, 404, { ok: false, error: 'Route not found.' })
-    } catch (error) {
-      return sendJson(response, 500, { ok: false, error: messageOf(error) })
-    }
-  }
-
-  const dispose = ctx.webServer.register({ kind: 'prefix', path: GLM_CODING_PLAN_ROUTE_PREFIX, handler })
-  return () => {
-    dispose()
-  }
+      latestLogin = submitted.status === 'error'
+        ? submitted
+        : await pollWebLogin(current.loginId, { fetchFn, onAuthenticated: persistLogin })
+      return { ok: true, value: undefined }
+    },
+    parseAdoptBody: true,
+    onAdopt: async () => {
+      const outcome = await adoptZcodeSignIn({ fetchFn })
+      if (outcome.adopted !== null && accountPool !== undefined) {
+        await accountPool.addAdoptedCredential(outcome.adopted)
+        clearCachedCatalog()
+      }
+      return outcome.result as GlmAdoptResultDto
+    },
+    onTestConnection: () => probeConnection(accountPool, fetchFn),
+    onRefreshQuota: () => quotaRefresh.run(() => refreshQuota(true)),
+    onRefreshCatalog: async () => {
+      if (accountPool === undefined) return
+      const target = await accountPool.getQuotaReadTarget(fetchFn).catch(() => null)
+      if (target === null) return
+      await loadCatalog(target.credentials.codingPlan.region, target.credentials.codingPlan.codingPlanKey, {
+        fetchFn,
+        force: true,
+      }).catch(() => undefined)
+    },
+  })
 }
 
-/**
- * 显式连通性测试。
- *
- * 探针是**验活**而不是发一次生成请求：它便宜、不花额度，而 `verifyCodingPlanKey` 走的
- * 正是兑换链验活时用的那一条（配额接口裸 Key），所以它答「这把 Key 还能不能读配额」，
- * 答不了「这个模型能不能被调用」——后者要花一次真实生成，交给用户发第一条消息。
- */
+/** Cheap liveness probe via quota-key verification instead of spending a generation turn. */
 async function probeConnection(
   accountPool: GlmCodingPlanAccountPool | undefined,
   fetchFn: typeof fetch,

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useState } from 'react'
 import { AccountPoolSection } from '../../common/AccountPoolSection.tsx'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
-import { nextGroupSelection } from '../../common/model-vendors.ts'
+import { formatTokens, PrefSelectRow, useNullableModelPool } from '../../common/SimplePoolSection.tsx'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
 import {
   OLLAMA_REASONING_EFFORTS,
@@ -12,6 +12,8 @@ import { OllamaApi } from './api.ts'
 import { zh, NS_OLLAMA } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
+
+export { formatTokens }
 
 const API = new OllamaApi()
 
@@ -27,17 +29,6 @@ const EFFORT_LABELS: Record<OllamaReasoningEffort, string> = {
   high: 'high（高）',
 }
 
-/** A token count short enough to sit in an account card. A six-figure number with no grouping is
- * unreadable at card width, and these are running totals that only ever grow, so rounding is fine
- * but commas are not optional.
- */
-export function formatTokens(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return '—'
-  if (value < 1_000) return String(Math.floor(value))
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(value < 10_000 ? 1 : 0)}K`
-  return `${(value / 1_000_000).toFixed(1)}M`
-}
-
 interface Props {
   onModelChange?: () => void
   loadModelDirectory?: () => void
@@ -49,42 +40,22 @@ interface Props {
  * the documented service limits - is written here.
  */
 export function OllamaSection(props: Props): React.ReactElement {
-  const [status, setStatus] = useState<OllamaWebStatus | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [key, setKey] = useState('')
   const [alias, setAlias] = useState('')
   const [showKeyForm, setShowKeyForm] = useState(false)
-  /** Ids the user has switched on. Null means 'no filter', i.e. all of them. */
-  const [enabled, setEnabled] = useState<Set<string> | null>(null)
 
-  const reload = useCallback(async () => {
-    try {
-      const next = await API.status()
-      setStatus(next)
-      setEnabled(next.enabledModelIds == null ? null : new Set(next.enabledModelIds))
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    }
-  }, [])
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
-
-  const run = useCallback(async (label: string, action: () => Promise<OllamaWebStatus>) => {
-    setBusy(label)
-    setError(null)
-    try {
-      setStatus(await action())
-      props.onModelChange?.()
-      props.loadModelDirectory?.()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(null)
-    }
-  }, [props])
+  const {
+    status, busy, error, run, isModelEnabled, toggleModel, setAllModels, setModelGroup,
+  } = useNullableModelPool<OllamaWebStatus>({
+    loadStatus: () => API.status(),
+    saveEnabled: async (next, sync) => {
+      const result = await API.setEnabledModels(next)
+      sync(result.enabledModelIds)
+      return API.status()
+    },
+    onModelChange: props.onModelChange,
+    loadModelDirectory: props.loadModelDirectory,
+  })
 
   const addKey = useCallback(() => {
     const trimmed = key.trim()
@@ -110,51 +81,8 @@ export function OllamaSection(props: Props): React.ReactElement {
     })
   }, [run])
 
-  // A null selection means 'everything the catalog returned', which is what the
-  // adapter reads as no filter. Modelling 'all' as null rather than an explicit
-  // all-ids list means a model the service adds later is not silently hidden by
-  // a selection made before it existed. An array is an explicit selection, and
-  // an empty one switches every model off.
-  const isModelEnabled = useCallback((id: string): boolean => {
-    return enabled === null || enabled.has(id)
-  }, [enabled])
-
-  const applyEnabled = useCallback((next: string[] | null) => {
-    void run('models', async () => {
-      const result = await API.setEnabledModels(next)
-      setEnabled(result.enabledModelIds == null ? null : new Set(result.enabledModelIds))
-      return API.status()
-    })
-  }, [run])
-
-  const toggleModel = useCallback((id: string, checked: boolean) => {
-    if (status === null) return
-    const all = status.models ?? []
-    const current = all.filter(model => isModelEnabled(model.id)).map(model => model.id)
-    const next = checked
-      ? [...new Set([...current, id])]
-      : current.filter(entry => entry !== id)
-    // Covering the whole list is stored as null, so 'all' keeps tracking the
-    // catalog instead of freezing at the list that happened to be complete.
-    applyEnabled(next.length === all.length ? null : next)
-  }, [status, isModelEnabled, applyEnabled])
-
-  const setAllModels = useCallback((selectAll: boolean) => {
-    applyEnabled(selectAll ? null : [])
-  }, [applyEnabled])
-
-  const setModelGroup = useCallback((ids: string[], checked: boolean) => {
-    if (status === null || ids.length === 0) return
-    const all = status.models ?? []
-    const current = all.filter(model => isModelEnabled(model.id)).map(model => model.id)
-    const next = nextGroupSelection(current, ids, checked)
-    applyEnabled(next.length === all.length ? null : next)
-  }, [status, isModelEnabled, applyEnabled])
-
   const setEffort = useCallback((value: string) => {
-    // The dropdown's empty option is the card's 'not specified', which is null on
-    // the wire and a real stored value rather than an absent patch: sending
-    // nothing would leave the previous level in place and make it un-undoable.
+    // Empty option sends explicit `null` so a previously stored effort level can be cleared.
     void run('effort', () => API.setDefaultReasoningEffort(value === '' ? null : value))
   }, [run])
 
@@ -298,27 +226,18 @@ export function OllamaSection(props: Props): React.ReactElement {
         <div className="dsha-grouphead">
           <h3>{t.enhanced}</h3>
         </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.defaultReasoningEffort}</strong>
-            <p className="dsha-muted">{t.defaultReasoningEffortHint}</p>
-          </div>
-          {/* Read through the nullish coalesce on purpose: a host that omits this field must not pass `undefined` to a controlled select, which blanks the settings page.
-           * The empty option already means “not specified”, so the host degrades to that state.
-           */}
-          <select
-            className="dsha-select"
-            aria-label={t.defaultReasoningEffort}
-            value={status?.defaultReasoningEffort ?? ''}
-            disabled={busy !== null}
-            onChange={(event) => setEffort(event.currentTarget.value)}
-          >
-            <option value="">{t.defaultEffortAuto}</option>
-            {OLLAMA_REASONING_EFFORTS.map((effort) => (
-              <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>
-            ))}
-          </select>
-        </div>
+        {/* Keep controlled select value as '' when host omits the field. */}
+        <PrefSelectRow
+          label={t.defaultReasoningEffort}
+          hint={t.defaultReasoningEffortHint}
+          value={status?.defaultReasoningEffort ?? ''}
+          disabled={busy !== null}
+          options={[
+            { value: '', label: t.defaultEffortAuto },
+            ...OLLAMA_REASONING_EFFORTS.map((effort) => ({ value: effort, label: EFFORT_LABELS[effort] })),
+          ]}
+          onChange={setEffort}
+        />
       </div>
 
       <div className="dsha-group">

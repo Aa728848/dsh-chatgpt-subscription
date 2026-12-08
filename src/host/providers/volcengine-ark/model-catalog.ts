@@ -1,35 +1,29 @@
 /**
- * The plans publish no usable listing: Coding's /models is Ark's general catalog and
- * Agent's 404s, so this table is the source of truth, never filtered. Ids/image support
- * follow magpie; windows and caps are conservative local budgets, overridable per model.
+ * The plans publish no usable listing (Coding's /models is Ark's general catalog and Agent's 404s),
+ * so this table is the source of truth, never filtered. Windows and caps are conservative local
+ * budgets, overridable per model.
  */
 import type { ArkModelOption, ArkReasoningEffort } from '../../../shared/volcengine-ark-contracts.ts'
 import { ARK_REASONING_EFFORTS } from '../../../shared/volcengine-ark-contracts.ts'
+import {
+  CONSERVATIVE_UNKNOWN_MODEL_NOTE,
+  buildAcknowledgedSnapshot,
+  buildCatalogModelOptions,
+  createPlanModelFactory,
+  describePlanModel,
+  mergeCatalogFromSnapshot,
+  parseAcknowledgedSnapshot,
+  resolvePlanModel,
+  serializePlanCatalogSnapshot,
+  type AcknowledgedPlanCatalogSnapshot,
+  type CatalogOptionSettings,
+  type PlanCatalogSnapshotModel,
+  type PlanModelEntry,
+} from '../_openai-chat/catalog.ts'
 
-export interface ArkModelEntry {
-  id: string
-  name: string
-  automaticRouting: boolean
-  defaultContextWindow: number
-  defaultMaxTokens: number
-  maxOutputTokens: number
-  reasoningEfforts: readonly ArkReasoningEffort[]
-  thinkingDisableable: boolean
-  supportsImages: boolean
-  description: string | null
-}
+export interface ArkModelEntry extends PlanModelEntry<ArkReasoningEffort> {}
 
-type Input = Pick<ArkModelEntry, 'id' | 'name' | 'defaultContextWindow' | 'defaultMaxTokens' | 'maxOutputTokens'> & Partial<ArkModelEntry>
-function model(input: Input): ArkModelEntry {
-  return {
-    automaticRouting: false,
-    reasoningEfforts: ARK_REASONING_EFFORTS,
-    thinkingDisableable: true,
-    supportsImages: false,
-    description: null,
-    ...input,
-  }
-}
+const model = createPlanModelFactory(ARK_REASONING_EFFORTS)
 
 const SEED_BUDGET = { defaultContextWindow: 256_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
 const M1_BUDGET = { defaultContextWindow: 1_000_000, defaultMaxTokens: 393_216, maxOutputTokens: 393_216 } as const
@@ -54,121 +48,41 @@ export const ARK_MODEL_CATALOG: readonly ArkModelEntry[] = [
 ]
 
 /** The first-run selection: every plan model. Explicitly [] still means all off. */
-export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = ARK_MODEL_CATALOG.map(item => item.id)
+export const DEFAULT_VISIBLE_MODEL_IDS: readonly string[] = ARK_MODEL_CATALOG.map((item) => item.id)
 
 export function resolveArkModel(id: string): ArkModelEntry {
-  const wanted = id.trim()
-  return ARK_MODEL_CATALOG.find(item => item.id === wanted)
-    ?? model({ id: wanted, name: wanted || '未声明模型', ...SEED_BUDGET, description: '不在随包套餐表中：能力按最保守的纯文本预算处理。' })
+  return resolvePlanModel(ARK_MODEL_CATALOG, id, (wanted) =>
+    model({ id: wanted, name: wanted || '未声明模型', ...SEED_BUDGET, description: CONSERVATIVE_UNKNOWN_MODEL_NOTE }))
 }
 
-const capacity = (value: number): string => value >= 1_000_000 ? (value / 1_000_000) + 'M' : Math.round(value / 1000) + 'K'
 export function describeArkModel(item: ArkModelEntry): string {
-  const reasoning = item.automaticRouting ? '动态路由' : item.reasoningEfforts.length > 0 ? '思考开关' : '上游默认思考'
-  const modality = item.supportsImages ? '图像' : '文本'
-  return [reasoning, modality, capacity(item.defaultContextWindow)].filter(Boolean).join('｜')
+  return describePlanModel(item)
 }
 
-export function catalogModelOptions(settings: { enabledModelIds?: readonly string[] | null; contextWindowOverrides?: Readonly<Record<string, number>> } = {}): ArkModelOption[] {
-  const selected = settings.enabledModelIds ?? DEFAULT_VISIBLE_MODEL_IDS
-  return ARK_MODEL_CATALOG.map(item => ({
-    ...item,
-    hint: describeArkModel(item),
-    enabled: selected.includes(item.id),
-    contextWindow: settings.contextWindowOverrides?.[item.id] ?? item.defaultContextWindow,
-  }))
+export function catalogModelOptions(settings: CatalogOptionSettings = {}): ArkModelOption[] {
+  return buildCatalogModelOptions(ARK_MODEL_CATALOG, describeArkModel, settings, DEFAULT_VISIBLE_MODEL_IDS)
 }
-
-/* Catalog snapshot: written and read by the pair below, never by hand. */
 
 export const ARK_CATALOG_SNAPSHOT_VERSION = 1
 
-export interface ArkCatalogSnapshotModel {
-  id: string
-  name: string
-  supportsImages: boolean
-  contextWindow: number
-  maxOutputTokens: number
-}
-export interface ArkCatalogSnapshot {
-  version: number
-  capturedAt: number
-  /** Plan models the upstream /models acknowledged in this capture (Coding only). */
-  acknowledgedIds: string[]
-  models: ArkCatalogSnapshotModel[]
-}
+export interface ArkCatalogSnapshotModel extends PlanCatalogSnapshotModel {}
+
+export interface ArkCatalogSnapshot extends AcknowledgedPlanCatalogSnapshot {}
 
 export function snapshotFromCatalog(capturedAt: number, acknowledgedIds: readonly string[] = []): ArkCatalogSnapshot {
-  return {
-    version: ARK_CATALOG_SNAPSHOT_VERSION,
-    capturedAt,
-    acknowledgedIds: acknowledgedIds.filter(id => ARK_MODEL_CATALOG.some(item => item.id === id)),
-    models: ARK_MODEL_CATALOG.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.defaultContextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
-  }
+  return buildAcknowledgedSnapshot(ARK_MODEL_CATALOG, ARK_CATALOG_SNAPSHOT_VERSION, capturedAt, acknowledgedIds)
 }
 
 export function serializeArkCatalogSnapshot(snapshot: ArkCatalogSnapshot): string {
-  return JSON.stringify({
-    version: ARK_CATALOG_SNAPSHOT_VERSION,
-    capturedAt: snapshot.capturedAt,
+  return serializePlanCatalogSnapshot(snapshot, ARK_CATALOG_SNAPSHOT_VERSION, {
     acknowledgedIds: [...snapshot.acknowledgedIds],
-    models: snapshot.models.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
   })
 }
 
-/** The reader half: it accepts exactly what `serializeArkCatalogSnapshot` emits. */
 export function parseArkCatalogSnapshot(text: unknown): ArkCatalogSnapshot | null {
-  if (typeof text !== 'string' || text.trim() === '') return null
-  let raw: unknown
-  try { raw = JSON.parse(text) as unknown } catch { return null }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const record = raw as Record<string, unknown>
-  if (record.version !== ARK_CATALOG_SNAPSHOT_VERSION) return null
-  if (typeof record.capturedAt !== 'number' || !Number.isFinite(record.capturedAt)) return null
-  if (!Array.isArray(record.models) || !Array.isArray(record.acknowledgedIds)) return null
-  const models: ArkCatalogSnapshotModel[] = []
-  for (const entry of record.models) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
-    const item = entry as Record<string, unknown>
-    if (typeof item.id !== 'string' || item.id.trim() === '') return null
-    if (typeof item.name !== 'string') return null
-    if (typeof item.supportsImages !== 'boolean') return null
-    if (typeof item.contextWindow !== 'number' || !Number.isSafeInteger(item.contextWindow) || item.contextWindow <= 0) return null
-    if (typeof item.maxOutputTokens !== 'number' || !Number.isSafeInteger(item.maxOutputTokens) || item.maxOutputTokens <= 0) return null
-    models.push({ id: item.id, name: item.name, supportsImages: item.supportsImages, contextWindow: item.contextWindow, maxOutputTokens: item.maxOutputTokens })
-  }
-  const acknowledgedIds = record.acknowledgedIds.filter((id): id is string => typeof id === 'string')
-  if (acknowledgedIds.length !== record.acknowledgedIds.length) return null
-  return { version: ARK_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, acknowledgedIds, models }
+  return parseAcknowledgedSnapshot(text, ARK_CATALOG_SNAPSHOT_VERSION)
 }
 
-/** A snapshot may describe a model absent from the bundled table; it never adds one. */
 export function catalogFromSnapshot(snapshot: ArkCatalogSnapshot | null): ArkModelEntry[] | null {
-  if (snapshot === null) return null
-  const known = new Map(ARK_MODEL_CATALOG.map(item => [item.id, item]))
-  const entries: ArkModelEntry[] = []
-  for (const item of snapshot.models) {
-    const entry = known.get(item.id)
-    if (entry === undefined) continue
-    entries.push({
-      ...entry,
-      supportsImages: item.supportsImages,
-      defaultContextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-      defaultMaxTokens: Math.min(entry.defaultMaxTokens, item.maxOutputTokens),
-    })
-  }
-  return entries.length === 0 ? null : entries
+  return mergeCatalogFromSnapshot(ARK_MODEL_CATALOG, snapshot)
 }

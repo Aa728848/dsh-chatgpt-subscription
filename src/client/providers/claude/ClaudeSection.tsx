@@ -16,6 +16,7 @@ import { useClaudeSection, type ClaudeSectionProps } from './useClaudeSection.ts
 import { zh, NS_CLAUDE } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
+import { InfoRow, PrefSelectRow } from '../../common/SimplePoolSection.tsx'
 
 /** Display label per thinking level. The locale dictionary only accepts flat string values, so
  * this table lives with the control that renders it — the same arrangement every sibling uses.
@@ -173,10 +174,7 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
               </>
             )}
             {flow?.redirectUri !== undefined && (
-              <div className="dsha-row">
-                <span className="dsha-label">{t.redirectUri}</span>
-                <span className="dsha-value dshcl-mono">{flow.redirectUri}</span>
-              </div>
+              <InfoRow label={t.redirectUri} value={flow.redirectUri} valueClassName="dshcl-mono" />
             )}
             {/* Always rendered while a flow is pending, and never hidden behind a
                 mode test: manual mode has no browser callback at all, so for those
@@ -218,13 +216,10 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
           <h3>{t.connection}</h3>
         </div>
         {status?.account !== null && status?.account !== undefined && (
-          <div className="dsha-row">
-            <span className="dsha-label">{t.account}</span>
-            <span className="dsha-value">
-              {status.account.email ?? t.planUnknown}
-              {status.account.subscriptionType !== null ? ` · ${status.account.subscriptionType}` : ''}
-            </span>
-          </div>
+          <InfoRow
+            label={t.account}
+            value={`${status.account.email ?? t.planUnknown}${status.account.subscriptionType !== null ? ` · ${status.account.subscriptionType}` : ''}`}
+          />
         )}
         <p className="dsha-notice">
           {status?.serving === false && status.conflict
@@ -281,68 +276,41 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
         <div className="dsha-grouphead">
           <h3>{t.enhanced}</h3>
         </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.defaultReasoningEffort}</strong>
-            <p className="dsha-muted">{t.defaultReasoningEffortHint}</p>
-          </div>
-          <select
-            className="dsha-select"
-            aria-label={t.defaultReasoningEffort}
-            value={status?.defaultReasoningEffort ?? ''}
-            disabled={busy !== null}
-            onChange={(event) => {
-              const value = event.currentTarget.value
-              void updateEffort(value === '' ? null : (value as ClaudeReasoningEffort))
-            }}
-          >
-            <option value="">{t.defaultEffortAuto}</option>
-            {/* Exactly what the catalog exposes, 'xhigh' included. */}
-            {CLAUDE_REASONING_EFFORTS.map((effort) => (
-              <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>
-            ))}
-          </select>
-        </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.cacheTtl}</strong>
-            <p className="dsha-muted">{t.cacheTtlHint}</p>
-          </div>
-          <select
-            className="dsha-select"
-            aria-label={t.cacheTtl}
-            value={status?.cacheTtl ?? ''}
-            disabled={busy !== null}
-            onChange={(event) => {
-              const value = event.currentTarget.value
-              void updateCacheTtl(value === '' ? null : (value as ClaudeCacheTtl))
-            }}
-          >
-            <option value="">{t.cacheTtlSubscription}</option>
-            <option value="1h">{t.cacheTtl1h}</option>
-            <option value="5m">{t.cacheTtl5m}</option>
-          </select>
-        </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.subagentCacheTtl}</strong>
-            <p className="dsha-muted">{t.subagentCacheTtlHint}</p>
-          </div>
-          <select
-            className="dsha-select"
-            aria-label={t.subagentCacheTtl}
-            value={status?.subagentCacheTtl ?? ''}
-            disabled={busy !== null}
-            onChange={(event) => {
-              const value = event.currentTarget.value
-              void updateSubagentCacheTtl(value === '' ? null : (value as ClaudeCacheTtl))
-            }}
-          >
-            <option value="">{t.subagentCacheTtlOfficial}</option>
-            <option value="1h">{t.cacheTtl1h}</option>
-            <option value="5m">{t.cacheTtl5m}</option>
-          </select>
-        </div>
+        <PrefSelectRow
+          label={t.defaultReasoningEffort}
+          hint={t.defaultReasoningEffortHint}
+          value={status?.defaultReasoningEffort ?? ''}
+          disabled={busy !== null}
+          options={[
+            { value: '', label: t.defaultEffortAuto },
+            ...CLAUDE_REASONING_EFFORTS.map((effort) => ({ value: effort, label: EFFORT_LABELS[effort] })),
+          ]}
+          onChange={(value) => { void updateEffort(value === '' ? null : (value as ClaudeReasoningEffort)) }}
+        />
+        <PrefSelectRow
+          label={t.cacheTtl}
+          hint={t.cacheTtlHint}
+          value={status?.cacheTtl ?? ''}
+          disabled={busy !== null}
+          options={[
+            { value: '', label: t.cacheTtlSubscription },
+            { value: '1h', label: t.cacheTtl1h },
+            { value: '5m', label: t.cacheTtl5m },
+          ]}
+          onChange={(value) => { void updateCacheTtl(value === '' ? null : (value as ClaudeCacheTtl)) }}
+        />
+        <PrefSelectRow
+          label={t.subagentCacheTtl}
+          hint={t.subagentCacheTtlHint}
+          value={status?.subagentCacheTtl ?? ''}
+          disabled={busy !== null}
+          options={[
+            { value: '', label: t.subagentCacheTtlOfficial },
+            { value: '1h', label: t.cacheTtl1h },
+            { value: '5m', label: t.cacheTtl5m },
+          ]}
+          onChange={(value) => { void updateSubagentCacheTtl(value === '' ? null : (value as ClaudeCacheTtl)) }}
+        />
         <div className="dsha-pref-row">
           <div><strong>{t.fastMode}</strong><p className="dsha-muted">{t.fastModeHint}</p></div>
           <input type="checkbox" role="switch" className="dsha-switch" aria-label={t.fastMode} checked={status?.fastMode === true} disabled={busy !== null || status === null} onChange={event => { void updateFastMode(event.currentTarget.checked) }} />
@@ -361,57 +329,41 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
         </div>
         <p className="dsha-muted" style={{ paddingTop: 10 }}>{t.modelLadders}</p>
         {status?.models.map((model) => (
-          <div key={model.id} className="dsha-row">
-            <span className="dsha-label">{model.name}</span>
-            <span className="dsha-value">
-              {model.reasoningEfforts.length === 0 ? t.modelLadderNone : model.reasoningEfforts.join(' · ')}
-            </span>
-          </div>
+          <InfoRow
+            key={model.id}
+            label={model.name}
+            value={model.reasoningEfforts.length === 0 ? t.modelLadderNone : model.reasoningEfforts.join(' · ')}
+          />
         ))}
       </section>
 
-      <section className="dsha-group">
-        <div className="dsha-grouphead">
-          <h3>{t.contextWindowSection}</h3>
-        </div>
-        <p className="dsha-muted">{t.contextWindowHint}</p>
-        <ContextWindowEditor
-          rows={contextModels.map((model: ClaudeModelOption) => ({
+      {[
+        {
+          key: 'context',
+          title: t.contextWindowSection,
+          hint: t.contextWindowHint,
+          metaClassName: 'dshcl-model-meta',
+          overrideCount,
+          rows: contextModels.map((model: ClaudeModelOption) => ({
             id: model.id,
             name: model.name,
             draft: contextDrafts[model.id] ?? '',
-            meta: model.defaultContextWindow < model.contextWindow
-              ? formatCapacity(model.contextWindow)
-              : undefined,
+            meta: model.defaultContextWindow < model.contextWindow ? formatCapacity(model.contextWindow) : undefined,
             inputLabel: `${model.name} context window`,
             hasOverride: status?.contextWindowOverrides[model.id] !== undefined,
             saving: savingModel === model.id,
-          }))}
-          labels={{
-            tokens: t.tokens,
-            save: t.save,
-            saving: t.saving,
-            reset: t.contextWindowReset,
-            resetAll: t.contextWindowResetAll,
-            empty: t.contextWindowNoneEnabled,
-          }}
-          busy={busy !== null}
-          overrideCount={overrideCount}
-          metaClassName="dshcl-model-meta"
-          onDraftChange={(id, draft) => updateContextDraft(id, draft)}
-          onCommit={(id) => void saveContextWindow(id)}
-          onReset={(id) => void resetContextWindow(id)}
-          onResetAll={() => void resetAllContextWindows()}
-        />
-      </section>
-
-      <section className="dsha-group">
-        <div className="dsha-grouphead">
-          <h3>{t.maxTokensSection}</h3>
-        </div>
-        <p className="dsha-muted">{t.maxTokensHint}</p>
-        <ContextWindowEditor
-          rows={contextModels.map((model: ClaudeModelOption) => ({
+          })),
+          onDraftChange: updateContextDraft,
+          onCommit: saveContextWindow,
+          onReset: resetContextWindow,
+          onResetAll: resetAllContextWindows,
+        },
+        {
+          key: 'max-tokens',
+          title: t.maxTokensSection,
+          hint: t.maxTokensHint,
+          overrideCount: maxTokensOverrideCount,
+          rows: contextModels.map((model: ClaudeModelOption) => ({
             id: model.id,
             name: model.name,
             draft: maxTokensDrafts[model.id] ?? '',
@@ -419,23 +371,32 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
             resetLabel: `${model.name} ${t.maxTokensSection} ${t.contextWindowReset}`,
             hasOverride: status?.maxTokensOverrides?.[model.id] !== undefined,
             saving: savingModel === model.id,
-          }))}
-          labels={{
-            tokens: t.tokens,
-            save: t.save,
-            saving: t.saving,
-            reset: t.contextWindowReset,
-            resetAll: t.contextWindowResetAll,
-            empty: t.contextWindowNoneEnabled,
-          }}
-          busy={busy !== null}
-          overrideCount={maxTokensOverrideCount}
-          onDraftChange={(id, draft) => updateMaxTokensDraft(id, draft)}
-          onCommit={(id) => void saveMaxTokens(id)}
-          onReset={(id) => void resetMaxTokens(id)}
-          onResetAll={() => void resetAllMaxTokens()}
-        />
-      </section>
+          })),
+          onDraftChange: updateMaxTokensDraft,
+          onCommit: saveMaxTokens,
+          onReset: resetMaxTokens,
+          onResetAll: resetAllMaxTokens,
+        },
+      ].map((editor) => (
+        <section key={editor.key} className="dsha-group">
+          <div className="dsha-grouphead"><h3>{editor.title}</h3></div>
+          <p className="dsha-muted">{editor.hint}</p>
+          <ContextWindowEditor
+            rows={editor.rows}
+            labels={{
+              tokens: t.tokens, save: t.save, saving: t.saving,
+              reset: t.contextWindowReset, resetAll: t.contextWindowResetAll, empty: t.contextWindowNoneEnabled,
+            }}
+            busy={busy !== null}
+            overrideCount={editor.overrideCount}
+            {...(editor.metaClassName === undefined ? {} : { metaClassName: editor.metaClassName })}
+            onDraftChange={editor.onDraftChange}
+            onCommit={(id) => void editor.onCommit(id)}
+            onReset={(id) => void editor.onReset(id)}
+            onResetAll={() => void editor.onResetAll()}
+          />
+        </section>
+      ))}
 
       <section className="dsha-group">
         <div className="dsha-grouphead">
@@ -493,18 +454,8 @@ export function ClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSecti
               </div>
             )}
 
-            {quota.status !== null && (
-              <div className="dsha-row">
-                <span className="dsha-label">{t.quotaStatus}</span>
-                <span className="dsha-value">{quota.status}</span>
-              </div>
-            )}
-            {quota.representativeClaim !== null && (
-              <div className="dsha-row">
-                <span className="dsha-label">{t.quotaRepresentative}</span>
-                <span className="dsha-value">{quota.representativeClaim}</span>
-              </div>
-            )}
+            {quota.status !== null && <InfoRow label={t.quotaStatus} value={quota.status} />}
+            {quota.representativeClaim !== null && <InfoRow label={t.quotaRepresentative} value={quota.representativeClaim} />}
 
             {windows.length === 0 && quota.extraUsage === null && (
               <div className="dsha-empty">{t.quotaEmpty}</div>

@@ -1,93 +1,31 @@
 import type { OllamaWebStatus } from '../../../shared/ollama-contracts.ts'
+import { createStrictEnvelopeApi } from '../../common/line-api.ts'
 
-const API = '/ollama/api'
+const api = createStrictEnvelopeApi('/ollama/api', 'Ollama')
 
 export class OllamaApi {
   status(): Promise<OllamaWebStatus> {
-    return request<OllamaWebStatus>(`${API}/status`)
+    return api.get<OllamaWebStatus>('/status')
   }
 
-  /** One pool action, returning the refreshed status. The host answers with the same envelope the
-   * status route uses, so the card never has to guess what the pool looks like after a change.
-   */
   accountAction(
     action: 'add' | 'set-primary' | 'set-alias' | 'delete' | 'clear-cooldown' | 'strategy',
     body: { accountId?: string; alias?: string; strategy?: string; apiKey?: string } = {},
   ): Promise<OllamaWebStatus> {
-    return post<OllamaWebStatus>(`${API}/accounts`, { action, ...body })
+    return api.post<OllamaWebStatus>('/accounts', { action, ...body })
   }
 
   refreshCatalog(): Promise<{ models: unknown[] }> {
-    return post(`${API}/catalog/refresh`, {})
+    return api.post('/catalog/refresh', {})
   }
 
-  /** Store the default thinking level, answering with the refreshed status. null is a real value
-   * ('do not specify'), not an absent one, so it is sent explicitly rather than left out of the
-   * body.
-   */
+  /** `null` is an explicit "do not specify" setting, so it is always serialized. */
   setDefaultReasoningEffort(effort: string | null): Promise<OllamaWebStatus> {
-    return post<unknown>(`${API}/settings`, { defaultReasoningEffort: effort })
+    return api.post<unknown>('/settings', { defaultReasoningEffort: effort })
       .then(() => this.status())
   }
 
-  /** Replace the enabled-model selection. The whole list is sent rather than a single id's new
-   * state, because the card offers bulk select and unselect and would otherwise have to read the
-   * current selection before it could answer 'turn this one off'.
-   */
   setEnabledModels(enabledModelIds: string[] | null): Promise<{ enabledModelIds: string[] | null }> {
-    return post(`${API}/models`, { enabledModelIds })
+    return api.post('/models', { enabledModelIds })
   }
-}
-
-async function post<T>(url: string, body: object): Promise<T> {
-  return request<T>(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, credentials: 'same-origin' })
-  const envelope = await readEnvelope<T>(response)
-  if (!response.ok || !envelope.ok) {
-    throw new Error(envelope.error || `HTTP ${response.status}`)
-  }
-  return envelope.value as T
-}
-
-/** Read the {ok,value,error} envelope, or say why there was not one. The body is never echoed
- * back: it can be an HTML page of arbitrary size, and its content-type alone is what identifies
- * the failure.
- */
-async function readEnvelope<T>(
-  response: Response,
-): Promise<{ ok: boolean; value?: T; error?: string }> {
-  let text: string
-  try {
-    text = await response.text()
-  } catch (cause) {
-    throw new Error(unreadable(response, cause))
-  }
-  if (text.trim() === '') throw new Error(unreadable(response))
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    throw new Error(unreadable(response))
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(unreadable(response))
-  }
-  const envelope = parsed as { ok: boolean; value?: T; error?: string }
-  if (typeof envelope.error !== 'string') delete envelope.error
-  return envelope
-}
-
-/** The one sentence every unreadable answer turns into. */
-function unreadable(response: Response, cause?: unknown): string {
-  const kind = response.headers.get('content-type') ?? 'no content-type'
-  return `The Ollama settings API answered with ${response.status} and no JSON body (${kind})`
-    + (cause instanceof Error ? `: ${cause.message}` : '')
-    + '. The Host log holds the underlying error.'
 }

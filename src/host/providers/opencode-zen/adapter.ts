@@ -1,7 +1,6 @@
 import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
-  ReasoningEffortId,
   resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
@@ -17,7 +16,6 @@ import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetc
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as NormalizedGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
-import { outputReservation } from '../../common/output-reservation.ts'
 import { sharedPrefixGroupKey, withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
 import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { fetchWithPrefixCoordination, PrefixRequestCoordinator } from '../../common/prefix-request-coordinator.ts'
@@ -25,6 +23,7 @@ import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 import { evaluateCacheHint } from '../../common/cache-hint.ts'
 import { requestImageTargetOrOriginal, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
+import { buildResolvedRegionalModelInfo, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import {
   OPENCODE_ZEN_MODEL_CATALOG,
   openCodeZenModelOptions,
@@ -95,41 +94,26 @@ export class OpenCodeZenAdapter extends LlmAdapter {
     // The bundled table is a cold-start placeholder with its own id vocabulary; filtering
     // it through a live-captured whitelist would empty the picker, so only a live catalog is filtered.
     const visible = live ? options.filter(model => model.enabled) : options
-    return visible.map(model => ({
-      provider: provider || PROVIDER_ID,
-      id: model.id,
-      name: model.name,
-      inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
-    }))
+    return visible.map(model => toRegionalModelInfo(provider || PROVIDER_ID, model))
   }
   resolveEntry(model: string): OpenCodeZenModelEntry {
-    this.entries()
-    const entry = this.entries().find(candidate => candidate.id === model)
-    if (entry !== undefined) return entry
-    return resolveOpenCodeZenModel(model)
+    return this.entries().find(candidate => candidate.id === model) ?? resolveOpenCodeZenModel(model)
   }
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    this.entries()
     if (signal?.aborted) throw new LlmError(t('sc.modelResolveAborted', { provider: PROVIDER_NAME }), 'ABORTED')
     const settings = await this.settingsStore.read()
     const entry = this.resolveEntry(model)
-    const contextWindow = settings.contextWindowOverrides[model] ?? entry.contextWindow
-    const configured = settings.defaultReasoningEffort
-    const defaultEffort = configured !== null && entry.reasoningEfforts.includes(configured)
-      ? ReasoningEffortId(configured) : undefined
-    return {
-      provider, id: model, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      toolUpdate: 'in-history',
-      context: { contextWindow },
-      ...outputReservation(contextWindow, entry.maxOutputTokens),
-      ...(entry.reasoningEfforts.length === 0 ? {} : {
-        reasoning: {
-          efforts: entry.reasoningEfforts.map(effort => ({ id: ReasoningEffortId(effort), name: effort })),
-          ...(defaultEffort === undefined ? {} : { defaultEffort }),
-        },
-      }),
-    }
+    return buildResolvedRegionalModelInfo({
+      provider,
+      model,
+      name: entry.name,
+      supportsImages: entry.supportsImages,
+      contextWindowOverride: settings.contextWindowOverrides[model],
+      defaultContextWindow: entry.contextWindow,
+      declaredMaxOutputTokens: entry.maxOutputTokens,
+      efforts: entry.reasoningEfforts,
+      configuredEffort: settings.defaultReasoningEffort,
+    })
   }
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     return { model: await this.resolveModel(provider, model, signal), stream: options => this.stream(options) }
@@ -195,7 +179,6 @@ export class OpenCodeZenAdapter extends LlmAdapter {
       }
       return chunks
     }
-    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
     try {
       if (protocol === 'responses') {
         for await (const chunk of streamOpenCodeZenResponses(response, signal, activity, usage => { if (usage !== null) measured = usage })) {

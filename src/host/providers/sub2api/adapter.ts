@@ -1,7 +1,5 @@
-import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
-  resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
   type LlmProviderInfo,
@@ -15,10 +13,11 @@ import { localizedProviderName, t } from '../../common/i18n/index.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as NormalizedGenerateOptions, type TokenUsage } from '../../common/llm-compat.ts'
-import { outputReservation } from '../../common/output-reservation.ts'
-import { sharedPrefixGroupKey, withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
+import { withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
 import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
-import { fetchWithPrefixCoordination, isAuxiliaryRequest, PrefixRequestCoordinator } from '../../common/prefix-request-coordinator.ts'
+import { isAuxiliaryRequest } from '../../common/prefix-request-coordinator.ts'
+import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
+import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import { requestImageTargetOrOriginal, offloadOldestRequestImages, resolveRequestImages, type AttachmentImageReader } from '../../common/request-images.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { stableSessionId } from '../../infra/network/wire-auth.ts'
@@ -48,12 +47,10 @@ import {
   type Sub2ApiRemoteCompactionCheckpoint,
 } from './remote-compaction.ts'
 
-const RETRY_POLICY = resolveRetryPolicy({
-  mode: 'normal', maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER_ERROR', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 },
-}, 'dsh-chatgpt-subscription.sub2api.retry')
-const prefixRequests = new PrefixRequestCoordinator({ waitMs: 2500 })
+const RETRY_POLICY = createPooledKeyRetryPolicy(
+  ['RATE_LIMIT', 'SERVER_ERROR', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  'dsh-chatgpt-subscription.sub2api.retry',
+)
 
 const PROTOCOL_PATHS: Record<Exclude<Sub2ApiResolvedProtocol, 'gemini'>, string> = {
   responses: '/v1/responses',
@@ -169,14 +166,10 @@ export class Sub2ApiAdapter extends LlmAdapter {
       .catch(() => this.catalog.snapshot().entries)
     const entries = this.catalog.snapshot().entries
     noteSub2ApiModelProtocols(entries.map(entry => entry.id), sub2ApiEffectiveProtocol(stable.credentials))
+    const prov = provider || PROVIDER_ID
     return sub2ApiModelOptions(entries, settings)
       .filter(model => model.enabled)
-      .map(model => ({
-        provider: provider || PROVIDER_ID,
-        id: model.id,
-        name: model.name,
-        inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
-      }))
+      .map(model => toRegionalModelInfo(prov, model))
   }
 
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
@@ -194,14 +187,11 @@ export class Sub2ApiAdapter extends LlmAdapter {
       throw new LlmError('Sub2API model "' + model + '" is not in the current key catalog. Refresh the line settings.', 'NOT_FOUND')
     }
     noteSub2ApiModelProtocols(this.catalog.snapshot().entries.map(item => item.id), sub2ApiEffectiveProtocol(stable.credentials))
-    const contextWindow = settings.contextWindowOverrides[model] ?? entry.contextWindow
-    return {
-      provider, id: entry.id, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      toolUpdate: 'in-history',
-      context: { contextWindow },
-      ...outputReservation(contextWindow, entry.maxOutputTokens),
-    }
+    return buildResolvedRegionalModelInfo({
+      provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
+      contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
+      declaredMaxOutputTokens: entry.maxOutputTokens, efforts: [], configuredEffort: null,
+    })
   }
 
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
@@ -343,23 +333,13 @@ export class Sub2ApiAdapter extends LlmAdapter {
 
   private async *pumpMessages(response: Response, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     if (response.body === null) throw new LlmError('Sub2API returned an empty response body.', 'PROVIDER_ERROR')
-    const state = createSub2ApiAnthropicStreamState()
     let usage: TokenUsage | null = null
     try {
-      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-        for (const chunk of processSub2ApiAnthropicLine(line, state)) {
-          if (chunk.type === 'usage') usage = chunk.usage
-          yield chunk
-        }
-        if (state.finished) break
-      }
-      if (!state.finished) {
-        assertSub2ApiAnthropicStreamComplete(state)
-        for (const chunk of closeSub2ApiAnthropicStream(state)) {
-          if (chunk.type === 'usage') usage = chunk.usage
-          yield chunk
-        }
-      }
+      yield* consumeSseStream({
+        body: response.body, state: createSub2ApiAnthropicStreamState(), activity,
+        onChunk: (chunk) => { if (chunk.type === 'usage') usage = chunk.usage },
+        processLine: processSub2ApiAnthropicLine, assertComplete: assertSub2ApiAnthropicStreamComplete, closeStream: closeSub2ApiAnthropicStream,
+      })
     } finally {
       if (usage !== null) recordSub2ApiUsage(usage)
     }
@@ -381,14 +361,10 @@ export class Sub2ApiAdapter extends LlmAdapter {
     if (response.body === null) throw new LlmError('Sub2API returned an empty response body.', 'PROVIDER_ERROR')
     const state = createSub2ApiChatStreamState()
     try {
-      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-        for (const chunk of processSub2ApiStreamLine(line, state)) yield chunk
-        if (state.finished) return
-      }
-      if (!state.finished) {
-        assertSub2ApiStreamComplete(state)
-        for (const chunk of closeSub2ApiChatStream(state)) yield chunk
-      }
+      yield* consumeSseStream({
+        body: response.body, state, activity,
+        processLine: processSub2ApiStreamLine, assertComplete: assertSub2ApiStreamComplete, closeStream: closeSub2ApiChatStream,
+      })
     } finally {
       if (state.usage !== null) recordSub2ApiUsage(state.usage)
     }

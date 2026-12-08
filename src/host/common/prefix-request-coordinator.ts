@@ -39,7 +39,7 @@ export class PrefixRequestCoordinator {
   constructor(options: PrefixRequestCoordinatorOptions = {}) {
     this.waitMs = options.waitMs ?? 2_500
     this.maxGroups = options.maxGroups ?? 256
-    this.now = options.now ?? Date.now
+    this.now = options.now ?? (() => Date.now())
   }
 
   async acquire(groupKey: string | undefined, signal: AbortSignal, warmTtlMs?: number): Promise<PrefixRequestLease> {

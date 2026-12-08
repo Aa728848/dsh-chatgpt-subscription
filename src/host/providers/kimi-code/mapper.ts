@@ -123,19 +123,6 @@ function sanitizeText(text: string): string {
 }
 
 /**
- * Whether one failure is a cancellation rather than a real read failure. The name check is
- * deliberately structural rather than `instanceof Error`: DSH's own `LlmError` is not an Error
- * subclass, so an `instanceof` test fails on precisely the errors the harness itself throws when a
- * caller cancels.
- */
-function isAbort(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted === true) return true
-  if (typeof error !== 'object' || error === null) return false
-  const name = (error as { name?: unknown }).name
-  return name === 'AbortError'
-}
-
-/**
  * Wire keys an OpenAI-compatible response can carry reasoning under. The Chat Completions ecosystem
  * never standardized one. Kimi answers with `reasoning_content`; newer vLLM builds renamed the field
  * to `reasoning` and accept only that name on the request side, and gateways in between use

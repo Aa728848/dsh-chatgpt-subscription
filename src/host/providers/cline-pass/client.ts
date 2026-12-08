@@ -1,5 +1,14 @@
 import { isRecord } from '../../common/json-utils.ts'
 import {
+  chatURL,
+  firstMessage,
+  openChatStream,
+  sendJSON,
+  trimBase,
+  withTimeout,
+  type KeyPoolHttpResult,
+} from '../_shared/key-pool-client.ts'
+import {
   MODELS_DEV_URL,
   RECOMMENDED_MODELS_URL,
   USAGE_LIMITS_PATH,
@@ -9,75 +18,9 @@ import {
   type ClinePassDiscoveredModel,
 } from './types.ts'
 
-export interface ClinePassHttpResult {
-  status: number
-  ok: boolean
-  json: unknown
-  text: string
-}
+export interface ClinePassHttpResult extends KeyPoolHttpResult {}
 
-/** Combine a caller signal with a timeout signal. */
-export function withTimeout(signal: AbortSignal | undefined, timeoutMs: number | undefined): AbortSignal | undefined {
-  const signals: AbortSignal[] = []
-  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) signals.push(AbortSignal.timeout(timeoutMs))
-  if (signal !== undefined && signal !== null) signals.push(signal)
-  if (signals.length === 0) return undefined
-  return signals.length === 1 ? signals[0] : AbortSignal.any(signals)
-}
-
-/** Strip a trailing slash so paths can be appended literally. */
-export function trimBase(baseURL: string): string {
-  return String(baseURL ?? '').trim().replace(/\/+$/, '')
-}
-
-/** The gateway's own chat-completions endpoint for one base URL. */
-export function chatURL(baseURL: string): string {
-  return `${trimBase(baseURL)}/chat/completions`
-}
-
-/** Send one JSON request and decode whatever comes back; never throws for HTTP errors. */
-export async function sendJSON(
-  fetchFn: typeof fetch,
-  url: string,
-  {
-    method = 'GET',
-    apiKey = '',
-    body,
-    signal,
-    timeoutMs = 60_000,
-    headers = {},
-  }: {
-    method?: string
-    apiKey?: string
-    body?: unknown
-    signal?: AbortSignal
-    timeoutMs?: number
-    headers?: Record<string, string>
-  } = {},
-): Promise<ClinePassHttpResult> {
-  const outgoing: RequestInit = {
-    method,
-    headers: {
-      Accept: 'application/json',
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(apiKey === '' ? {} : { Authorization: `Bearer ${apiKey}` }),
-      ...headers,
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: withTimeout(signal, timeoutMs),
-  }
-  const response = await fetchFn(url, outgoing)
-  const text = await response.text()
-  let json: unknown = null
-  if (text.length > 0) {
-    try {
-      json = JSON.parse(text)
-    } catch {
-      json = null
-    }
-  }
-  return { status: response.status, ok: response.ok, json, text }
-}
+export { withTimeout, trimBase, chatURL, sendJSON, openChatStream }
 
 export async function chatCompletion({
   fetchFn,
@@ -95,34 +38,6 @@ export async function chatCompletion({
   timeoutMs?: number
 }): Promise<ClinePassHttpResult> {
   return await sendJSON(fetchFn, chatURL(baseURL), { method: 'POST', apiKey, body, signal, timeoutMs })
-}
-
-export async function openChatStream({
-  fetchFn,
-  baseURL,
-  apiKey,
-  body,
-  signal,
-  headers = {},
-}: {
-  fetchFn: typeof fetch
-  baseURL: string
-  apiKey: string
-  body: unknown
-  signal?: AbortSignal
-  headers?: Record<string, string>
-}): Promise<Response> {
-  return await fetchFn(chatURL(baseURL), {
-    method: 'POST',
-    headers: {
-      Accept: 'text/event-stream',
-      'Content-Type': 'application/json',
-      ...(apiKey === '' ? {} : { Authorization: `Bearer ${apiKey}` }),
-      ...headers,
-    },
-    body: JSON.stringify(body),
-    signal,
-  })
 }
 
 /** The metadata one catalog source publishes about a model. */
@@ -252,15 +167,6 @@ export async function fetchUsageLimits({
   } catch (error) {
     return { ...refusal, error: error instanceof Error ? error.message : String(error) }
   }
-}
-
-/** The gateway's own one-line explanation, when it sent one. */
-function firstMessage(envelope: unknown): string {
-  if (!isRecord(envelope)) return ''
-  const message = envelope.error ?? envelope.message
-  if (typeof message === 'string') return message.slice(0, 200)
-  if (isRecord(message) && typeof message.message === 'string') return message.message.slice(0, 200)
-  return ''
 }
 
 /**

@@ -1,8 +1,5 @@
-import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
-  ReasoningEffortId,
-  resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
   type LlmProviderInfo,
@@ -11,6 +8,8 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
+import { buildResolvedRegionalModelInfo, consumeSseStream, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
@@ -86,10 +85,10 @@ import {
   type RelayOneRemoteCompactionCheckpoint,
 } from './remote-compaction.ts'
 
-const RETRY_POLICY = resolveRetryPolicy({
-  mode: 'normal', maxRetries: 3, retryableCodes: ['RATE_LIMIT', 'SERVER_ERROR', 'SERVER', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 },
-}, 'dsh-chatgpt-subscription.relayone.retry')
+const RETRY_POLICY = createPooledKeyRetryPolicy(
+  ['RATE_LIMIT', 'SERVER_ERROR', 'SERVER', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  'dsh-chatgpt-subscription.relayone.retry',
+)
 
 export interface RelayOneAdapterOptions {
   fetchFn?: typeof fetch
@@ -186,14 +185,10 @@ export class RelayOneAdapter extends LlmAdapter {
     const configured = await this.hasCredential()
     await this.catalog.warm()
     if (!settings.enabled || !configured) return []
+    const prov = provider || PROVIDER_ID
     return relayOneModelOptions(this.catalog.snapshot().entries, settings)
       .filter(model => model.kind === 'chat' && model.enabled)
-      .map(model => ({
-        provider: provider || PROVIDER_ID,
-        id: model.id,
-        name: model.name,
-        inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
-      }))
+      .map(model => toRegionalModelInfo(prov, model))
   }
 
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
@@ -203,22 +198,12 @@ export class RelayOneAdapter extends LlmAdapter {
     if (entry === undefined || entry.kind !== 'chat') {
       throw new LlmError('MOSBRIDGE model "' + model + '" is not in the current key catalog. Refresh the line settings.', 'NOT_FOUND')
     }
-    const contextWindow = settings.contextWindowOverrides[model] ?? entry.contextWindow
-    const configured = settings.defaultReasoningEffort
-    const defaultEffort = configured !== null && entry.reasoningEfforts.includes(configured)
-      ? ReasoningEffortId(configured) : undefined
-    return {
-      provider, id: entry.id, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      context: { contextWindow },
-      ...outputReservation(contextWindow, entry.maxOutputTokens),
-      ...(entry.reasoningEfforts.length === 0 ? {} : {
-        reasoning: {
-          efforts: entry.reasoningEfforts.map(effort => ({ id: ReasoningEffortId(effort), name: effort })),
-          ...(defaultEffort === undefined ? {} : { defaultEffort }),
-        },
-      }),
-    }
+    return buildResolvedRegionalModelInfo({
+      provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
+      contextWindowOverride: settings.contextWindowOverrides[model], defaultContextWindow: entry.contextWindow,
+      declaredMaxOutputTokens: entry.maxOutputTokens, efforts: entry.reasoningEfforts,
+      configuredEffort: settings.defaultReasoningEffort, toolUpdate: null,
+    })
   }
 
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
@@ -482,22 +467,17 @@ export class RelayOneAdapter extends LlmAdapter {
       return
     }
     if (response.body === null) throw new LlmError('MOSBRIDGE returned no response stream.', 'PROVIDER_ERROR')
-    const state = protocol === 'openai-chat' ? createRelayOneChatStreamState() : createRelayOneAnthropicStreamState()
-    const process = (line: string): StreamChunk[] => protocol === 'openai-chat'
-      ? processRelayOneChatLine(line, state as ReturnType<typeof createRelayOneChatStreamState>)
-      : processRelayOneAnthropicLine(line, state as ReturnType<typeof createRelayOneAnthropicStreamState>)
-    for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-      for (const chunk of process(line)) yield chunk
-      if (state.finished) break
+    if (protocol === 'openai-chat') {
+      yield* consumeSseStream({
+        body: response.body, state: createRelayOneChatStreamState(), activity,
+        processLine: processRelayOneChatLine, assertComplete: assertRelayOneChatStreamComplete, closeStream: closeRelayOneChatStream,
+      })
+      return
     }
-    if (!state.finished) {
-      if (protocol === 'openai-chat') assertRelayOneChatStreamComplete(state as ReturnType<typeof createRelayOneChatStreamState>)
-      else assertRelayOneAnthropicStreamComplete(state as ReturnType<typeof createRelayOneAnthropicStreamState>)
-      const chunks = protocol === 'openai-chat'
-        ? closeRelayOneChatStream(state as ReturnType<typeof createRelayOneChatStreamState>)
-        : closeRelayOneAnthropicStream(state as ReturnType<typeof createRelayOneAnthropicStreamState>)
-      for (const chunk of chunks) yield chunk
-    }
+    yield* consumeSseStream({
+      body: response.body, state: createRelayOneAnthropicStreamState(), activity,
+      processLine: processRelayOneAnthropicLine, assertComplete: assertRelayOneAnthropicStreamComplete, closeStream: closeRelayOneAnthropicStream,
+    })
   }
 
   private async *pumpResponses(

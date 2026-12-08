@@ -785,6 +785,8 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
     let attempt = 0
     while (true) {
       attempt += 1
+      // Snapshot before handlePreContentFailure mutates currentModel during model fallback.
+      const attemptModel = currentModel
       const attemptStartedAt = attempt === 1 ? requestStartedAt : Date.now()
       const timing = this.options.timing
       let beforeFetchAt: number | null = null
@@ -798,7 +800,7 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
         const now = Date.now()
         timing({
           provider: PROVIDER_ID,
-          model: currentModel,
+          model: attemptModel,
           attempt,
           preFetchMs: Math.max(0, (beforeFetchAt ?? now) - attemptStartedAt),
           headersMs: headersAt === null || beforeFetchAt === null ? null : Math.max(0, headersAt - beforeFetchAt),

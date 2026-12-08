@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
   LlmAdapter,
-  ReasoningEffortId,
-  resolveRetryPolicy,
   type GenerateOptions,
   type LlmProviderInfo,
   type LlmResolvedModelInfo,
@@ -14,8 +12,9 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as CommonGenerateOptions } from '../../common/llm-compat.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
-import { isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
+import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
+import { buildResolvedRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import {
   NO_RESOLVED_IMAGES,
   requestImageTargetOrOriginal,
@@ -32,11 +31,7 @@ import {
 import { ChatGptApiAccountPool, type ChatGptApiPoolAccount } from './account-pool.ts'
 import { ChatGptApiCatalogManager } from './catalog-manager.ts'
 import type { ChatGptApiSettings, ChatGptApiSettingsStore } from './token-store.ts'
-import {
-  buildChatGptApiHeaders,
-  classifyChatGptApiResponse,
-  chatGptApiErrorDetail,
-} from './client.ts'
+import { buildChatGptApiHeaders, classifyChatGptApiResponse } from './client.ts'
 import { buildChatGptApiRequest } from './mapper.ts'
 import { ChatGptApiCacheStats } from './cache-stats.ts'
 import { ChatGptApiAffinityStore } from './affinity-store.ts'
@@ -47,11 +42,10 @@ import {
   chatGptApiSafeDetail,
 } from './types.ts'
 
-const RETRY_POLICY = resolveRetryPolicy({
-  mode: 'normal', maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER_ERROR', 'SERVER', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1500, maxDelayMs: 15000, jitterRatio: 0.2 },
-}, 'dsh-chatgpt-subscription.chatgpt-api.retry')
+const RETRY_POLICY = createPooledKeyRetryPolicy(
+  ['RATE_LIMIT', 'SERVER_ERROR', 'SERVER', 'NETWORK', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  'dsh-chatgpt-subscription.chatgpt-api.retry',
+)
 
 const MAX_FAILOVER_ATTEMPTS = 5
 const MAX_COOLDOWN_MS = 60 * 60_000
@@ -74,14 +68,6 @@ interface ClassifiedError extends LlmError {
 }
 
 interface StreamFailure { response: Response; body: string }
-
-function retryAfterMs(value: string | null): number | undefined {
-  if (value === null) return undefined
-  const seconds = Number(value)
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
-  const at = Date.parse(value)
-  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined
-}
 
 function isCompactionUnsupported(body: string): boolean {
   const text = body.toLowerCase()
@@ -169,20 +155,11 @@ export class ChatGptApiAdapter extends LlmAdapter {
   }
 
   private modelInfo(provider: string, entry: ChatGptApiModelEntry, settings: ChatGptApiSettings): LlmResolvedModelInfo {
-    const configured = settings.defaultReasoningEffort
-    const defaultEffort = configured !== null && (entry.reasoningEfforts as readonly string[]).includes(configured)
-      ? ReasoningEffortId(configured) : undefined
-    return {
-      provider, id: entry.id, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      context: { contextWindow: settings.contextWindowOverrides[entry.id] ?? entry.contextWindow },
-      ...(entry.reasoningEfforts.length === 0 ? {} : {
-        reasoning: {
-          efforts: entry.reasoningEfforts.map(effort => ({ id: ReasoningEffortId(effort), name: effort })),
-          ...(defaultEffort === undefined ? {} : { defaultEffort }),
-        },
-      }),
-    }
+    return buildResolvedRegionalModelInfo({
+      provider, model: entry.id, name: entry.name, supportsImages: entry.supportsImages,
+      contextWindowOverride: settings.contextWindowOverrides[entry.id], defaultContextWindow: entry.contextWindow,
+      efforts: entry.reasoningEfforts, configuredEffort: settings.defaultReasoningEffort, toolUpdate: null,
+    })
   }
 
   private async *streamWithEntry(options: GenerateOptions, entry: ChatGptApiModelEntry): AsyncIterable<StreamChunk> {
@@ -278,9 +255,6 @@ export class ChatGptApiAdapter extends LlmAdapter {
     if (!result.response.ok) {
       const error = classifyChatGptApiResponse(result.response, credentials.apiKey, result.body) as ClassifiedError
       error.chatgptApiBody = result.body
-      if (isHttpContextOverflow(result.response.status, chatGptApiErrorDetail(result.response.status, result.body, credentials.apiKey))) {
-        throw error
-      }
       throw error
     }
     return result.response
@@ -293,7 +267,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
 
   private retryAfterOf(error: unknown): number | undefined {
     const candidate = error as { providerRetryAfterMs?: unknown }
-    return typeof candidate.providerRetryAfterMs === 'number' ? candidate.providerRetryAfterMs : retryAfterMs(null)
+    return typeof candidate.providerRetryAfterMs === 'number' ? candidate.providerRetryAfterMs : undefined
   }
 }
 

@@ -1,103 +1,49 @@
-/** Public host/client contract for the Qwen Token Plan line. No API key, encrypted thinking payload, or
- * request body crosses this boundary. Upstream facts are sourced from the official Qianwen
- * documentation recorded in docs/qianwen-token-plan-line-plan.md. */
+/** Public host/client contract for the Qwen Token Plan line. Secrets and encrypted thinking payloads stay host-side. */
+import {
+  FULL_REASONING_EFFORTS,
+  isFullReasoningEffort,
+  isSingleKeyCacheTtl,
+  isSingleKeyImageDetail,
+  SINGLE_KEY_CACHE_TTLS,
+  SINGLE_KEY_IMAGE_DETAILS,
+  type ExtendedCacheStatsDto,
+  type FullReasoningEffort,
+  type RichCacheSettingsUpdateBase,
+  type RichCacheStatusBase,
+  type RichTokenPlanModelOption,
+  type SingleKeyCacheTtl,
+  type SingleKeyConnectionDto,
+  type SingleKeyImageDetail,
+} from './single-key-contracts.ts'
 
 export const QIANWEN_TOKEN_PLAN_PROVIDER_ID = 'qianwen-token-plan'
 export const QIANWEN_TOKEN_PLAN_PROVIDER_NAME = 'Qwen Token Plan（千问）'
 export const QIANWEN_TOKEN_PLAN_ROUTE_PREFIX = '/qianwen-token-plan/api'
 
-export type QianwenReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-export const QIANWEN_REASONING_EFFORTS: readonly QianwenReasoningEffort[] = [
-  'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
-]
-export function isQianwenReasoningEffort(value: unknown): value is QianwenReasoningEffort {
-  return typeof value === 'string' && (QIANWEN_REASONING_EFFORTS as readonly string[]).includes(value)
-}
+export type QianwenReasoningEffort = FullReasoningEffort
+export const QIANWEN_REASONING_EFFORTS: readonly QianwenReasoningEffort[] = FULL_REASONING_EFFORTS
+export const isQianwenReasoningEffort = isFullReasoningEffort
 
-export type QianwenCacheTtl = '5m' | '1h'
-export const QIANWEN_CACHE_TTLS: readonly QianwenCacheTtl[] = ['5m', '1h']
-export function isQianwenCacheTtl(value: unknown): value is QianwenCacheTtl {
-  return value === '5m' || value === '1h'
-}
+export type QianwenCacheTtl = SingleKeyCacheTtl
+export const QIANWEN_CACHE_TTLS: readonly QianwenCacheTtl[] = SINGLE_KEY_CACHE_TTLS
+export const isQianwenCacheTtl = isSingleKeyCacheTtl
 
-export type QianwenImageDetail = 'low' | 'auto' | 'high'
-export const QIANWEN_IMAGE_DETAILS: readonly QianwenImageDetail[] = ['low', 'auto', 'high']
-export function isQianwenImageDetail(value: unknown): value is QianwenImageDetail {
-  return value === 'low' || value === 'auto' || value === 'high'
-}
+export type QianwenImageDetail = SingleKeyImageDetail
+export const QIANWEN_IMAGE_DETAILS: readonly QianwenImageDetail[] = SINGLE_KEY_IMAGE_DETAILS
+export const isQianwenImageDetail = isSingleKeyImageDetail
 
-export interface QianwenModelOption {
-  id: string
-  name: string
+export interface QianwenModelOption extends RichTokenPlanModelOption<QianwenReasoningEffort> {
   availability: 'personal-and-team' | 'team-only'
   automaticRouting: boolean
-  hint: string
-  enabled: boolean
-  defaultContextWindow: number
-  contextWindow: number
-  defaultMaxTokens: number
-  maxOutputTokens: number
-  reasoningEfforts: readonly QianwenReasoningEffort[]
-  thinkingDisableable: boolean
-  supportsImages: boolean
-  supportsVideo: boolean
-  supportsExplicitCache: boolean
-  supportsCoTSummary: boolean
-  description: string | null
 }
 
-export interface QianwenSettingsUpdateDto {
-  enabled?: boolean
-  /** A stored empty array is an explicit all-off selection. */
-  enabledModelIds?: string[]
-  /** Null removes one override and restores the catalog default. */
-  contextWindowOverrides?: Record<string, number | null>
-  /** Null omits the wire field and uses the upstream default. */
-  defaultReasoningEffort?: QianwenReasoningEffort | null
-  cacheEnabled?: boolean
-  cacheTtl?: QianwenCacheTtl
-  thinkingSummary?: boolean
-  imageDetail?: QianwenImageDetail
-  maxPixels?: number | null
-}
+export interface QianwenSettingsUpdateDto extends RichCacheSettingsUpdateBase<QianwenReasoningEffort> {}
+export interface QianwenCacheStatsDto extends ExtendedCacheStatsDto {}
 
-export interface QianwenCacheStatsDto {
-  requests: number
-  missedInputTokens: number
-  cacheReadTokens: number
-  cacheWriteTokens: number
-  cacheWrite5mTokens: number
-  cacheWrite1hTokens: number
-  outputTokens: number
-  reasoningTokens: number
-  encryptedReplays: number
-  missingEncryptedContent: number
-}
+export interface QianwenStatusDto extends RichCacheStatusBase<
+  typeof QIANWEN_TOKEN_PLAN_PROVIDER_ID,
+  QianwenModelOption,
+  QianwenReasoningEffort
+> {}
 
-export interface QianwenStatusDto {
-  providerId: typeof QIANWEN_TOKEN_PLAN_PROVIDER_ID
-  enabled: boolean
-  authenticated: boolean
-  hasCredentials: boolean
-  storagePath: string
-  models: QianwenModelOption[]
-  contextWindowOverrides: Record<string, number>
-  defaultReasoningEffort: QianwenReasoningEffort | null
-  cacheEnabled: boolean
-  cacheTtl: QianwenCacheTtl
-  thinkingSummary: boolean
-  imageDetail: QianwenImageDetail
-  maxPixels: number | null
-  cacheStats?: QianwenCacheStatsDto
-  cacheHint?: { idleMs: number; totalTokens: number }
-  serving: boolean
-  conflict: string | null
-}
-
-export interface QianwenConnectionDto {
-  connected: boolean
-  latencyMs: number
-  model: string | null
-  checkedAt: number
-  error?: string
-}
+export interface QianwenConnectionDto extends SingleKeyConnectionDto {}

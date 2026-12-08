@@ -1,39 +1,37 @@
 /**
- * 套餐没有可用 listing，故以腾讯文档 model 清单为准，且不被实时清单过滤。magpie
- * `tencent-cloud` 预设转录自中国站 product/1823/130060、全球企业版 /130659。窗口与输出
- * 上限、图片能力都不是上游公布值：按保守本地预算处理，可在设置页按模型覆盖。
+ * 套餐没有可用 listing，以腾讯文档 model 清单为准且不被实时清单过滤；
+ * 未公布项按保守本地预算处理，可在设置页按模型覆盖。
  */
 import type { TokenHubDeployment, TokenHubModelOption, TokenHubReasoningEffort } from '../../../shared/tencent-tokenhub-contracts.ts'
 import { TOKENHUB_REASONING_EFFORTS } from '../../../shared/tencent-tokenhub-contracts.ts'
+import {
+  CONSERVATIVE_UNKNOWN_MODEL_NOTE,
+  buildCatalogModelOptions,
+  createPlanModelFactory,
+  describePlanModel,
+  mergeCatalogFromSnapshot,
+  parsePlanCatalogSnapshotBase,
+  resolvePlanModel,
+  serializePlanCatalogSnapshot,
+  toSnapshotModels,
+  type CatalogOptionSettings,
+  type PlanCatalogSnapshot,
+  type PlanCatalogSnapshotModel,
+  type PlanModelEntry,
+  type PlanModelInput,
+} from '../_openai-chat/catalog.ts'
 
-export interface TokenHubModelEntry {
-  id: string
-  name: string
-  automaticRouting: boolean
-  defaultContextWindow: number
-  defaultMaxTokens: number
-  maxOutputTokens: number
-  reasoningEfforts: readonly TokenHubReasoningEffort[]
-  thinkingDisableable: boolean
-  supportsImages: boolean
-  description: string | null
+export interface TokenHubModelEntry extends PlanModelEntry<TokenHubReasoningEffort> {
   /** Which deployments' plan pages list this model. */
   deployments: readonly TokenHubDeployment[]
 }
 
-type Input = Pick<TokenHubModelEntry, 'id' | 'name' | 'defaultContextWindow' | 'defaultMaxTokens' | 'maxOutputTokens'> & Partial<TokenHubModelEntry>
 const BOTH: readonly TokenHubDeployment[] = ['cn', 'intl']
 const CN_ONLY: readonly TokenHubDeployment[] = ['cn']
-function model(input: Input): TokenHubModelEntry {
-  return {
-    automaticRouting: false,
-    reasoningEfforts: TOKENHUB_REASONING_EFFORTS,
-    thinkingDisableable: true,
-    supportsImages: false,
-    description: null,
-    deployments: BOTH,
-    ...input,
-  }
+const baseModel = createPlanModelFactory(TOKENHUB_REASONING_EFFORTS)
+
+function model(input: PlanModelInput<TokenHubModelEntry>): TokenHubModelEntry {
+  return { ...baseModel(input), deployments: input.deployments ?? BOTH }
 }
 
 const ROUTER = { defaultContextWindow: 256_000, defaultMaxTokens: 32_768, maxOutputTokens: 32_768 } as const
@@ -76,53 +74,32 @@ export const TOKENHUB_MODEL_CATALOG: readonly TokenHubModelEntry[] = [
 
 /** 首发默认：所选部署上列出的全部模型。显式 [] 仍然表示全部关闭。 */
 export function defaultVisibleModelIds(deployment: TokenHubDeployment): string[] {
-  return TOKENHUB_MODEL_CATALOG.filter(item => item.deployments.includes(deployment)).map(item => item.id)
+  return TOKENHUB_MODEL_CATALOG.filter((item) => item.deployments.includes(deployment)).map((item) => item.id)
 }
 
 export function resolveTokenHubModel(id: string): TokenHubModelEntry {
-  const wanted = id.trim()
-  return TOKENHUB_MODEL_CATALOG.find(item => item.id === wanted)
-    ?? model({ id: wanted, name: wanted || '未声明模型', ...ROUTER, description: '不在随包套餐表中：能力按最保守的纯文本预算处理。' })
+  return resolvePlanModel(TOKENHUB_MODEL_CATALOG, id, (wanted) =>
+    model({ id: wanted, name: wanted || '未声明模型', ...ROUTER, description: CONSERVATIVE_UNKNOWN_MODEL_NOTE }))
 }
 
-const capacity = (value: number): string => value >= 1_000_000 ? (value / 1_000_000) + 'M' : Math.round(value / 1000) + 'K'
 export function describeTokenHubModel(item: TokenHubModelEntry): string {
-  const reasoning = item.automaticRouting ? '动态路由' : item.reasoningEfforts.length > 0 ? '思考开关' : '上游默认思考'
-  const modality = item.supportsImages ? '图像' : '文本'
-  return [reasoning, modality, capacity(item.defaultContextWindow)].filter(Boolean).join('｜')
+  return describePlanModel(item)
 }
 
 export function catalogModelOptions(
-  settings: { enabledModelIds?: readonly string[] | null; contextWindowOverrides?: Readonly<Record<string, number>>; deployment?: TokenHubDeployment } = {},
+  settings: CatalogOptionSettings & { deployment?: TokenHubDeployment } = {},
 ): TokenHubModelOption[] {
   const deployment = settings.deployment ?? 'cn'
-  const selected = settings.enabledModelIds ?? defaultVisibleModelIds(deployment)
-  return TOKENHUB_MODEL_CATALOG
-    .filter(item => item.deployments.includes(deployment))
-    .map(item => ({
-      ...item,
-      hint: describeTokenHubModel(item),
-      enabled: selected.includes(item.id),
-      contextWindow: settings.contextWindowOverrides?.[item.id] ?? item.defaultContextWindow,
-    }))
+  const visible = TOKENHUB_MODEL_CATALOG.filter((item) => item.deployments.includes(deployment))
+  return buildCatalogModelOptions(visible, describeTokenHubModel, settings)
 }
-
-/* 目录快照：只由下面这一对函数写读，绝不手写。 */
 
 export const TOKENHUB_CATALOG_SNAPSHOT_VERSION = 1
 
-export interface TokenHubCatalogSnapshotModel {
-  id: string
-  name: string
-  supportsImages: boolean
-  contextWindow: number
-  maxOutputTokens: number
-}
-export interface TokenHubCatalogSnapshot {
-  version: number
-  capturedAt: number
+export interface TokenHubCatalogSnapshotModel extends PlanCatalogSnapshotModel {}
+
+export interface TokenHubCatalogSnapshot extends PlanCatalogSnapshot {
   deployment: TokenHubDeployment
-  models: TokenHubCatalogSnapshotModel[]
 }
 
 export function snapshotFromCatalog(capturedAt: number, deployment: TokenHubDeployment = 'cn'): TokenHubCatalogSnapshot {
@@ -130,71 +107,29 @@ export function snapshotFromCatalog(capturedAt: number, deployment: TokenHubDepl
     version: TOKENHUB_CATALOG_SNAPSHOT_VERSION,
     capturedAt,
     deployment,
-    models: TOKENHUB_MODEL_CATALOG.filter(item => item.deployments.includes(deployment)).map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.defaultContextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
+    models: toSnapshotModels(TOKENHUB_MODEL_CATALOG.filter((item) => item.deployments.includes(deployment))),
   }
 }
 
 export function serializeTokenHubCatalogSnapshot(snapshot: TokenHubCatalogSnapshot): string {
-  return JSON.stringify({
-    version: TOKENHUB_CATALOG_SNAPSHOT_VERSION,
-    capturedAt: snapshot.capturedAt,
+  return serializePlanCatalogSnapshot(snapshot, TOKENHUB_CATALOG_SNAPSHOT_VERSION, {
     deployment: snapshot.deployment,
-    models: snapshot.models.map(item => ({
-      id: item.id,
-      name: item.name,
-      supportsImages: item.supportsImages,
-      contextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-    })),
   })
 }
 
-/** 读取半边：只接受 `serializeTokenHubCatalogSnapshot` 写出的形状。 */
 export function parseTokenHubCatalogSnapshot(text: unknown): TokenHubCatalogSnapshot | null {
-  if (typeof text !== 'string' || text.trim() === '') return null
-  let raw: unknown
-  try { raw = JSON.parse(text) as unknown } catch { return null }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
-  const record = raw as Record<string, unknown>
-  if (record.version !== TOKENHUB_CATALOG_SNAPSHOT_VERSION) return null
-  if (typeof record.capturedAt !== 'number' || !Number.isFinite(record.capturedAt)) return null
-  if (record.deployment !== 'cn' && record.deployment !== 'intl') return null
-  if (!Array.isArray(record.models)) return null
-  const models: TokenHubCatalogSnapshotModel[] = []
-  for (const entry of record.models) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
-    const item = entry as Record<string, unknown>
-    if (typeof item.id !== 'string' || item.id.trim() === '') return null
-    if (typeof item.name !== 'string') return null
-    if (typeof item.supportsImages !== 'boolean') return null
-    if (typeof item.contextWindow !== 'number' || !Number.isSafeInteger(item.contextWindow) || item.contextWindow <= 0) return null
-    if (typeof item.maxOutputTokens !== 'number' || !Number.isSafeInteger(item.maxOutputTokens) || item.maxOutputTokens <= 0) return null
-    models.push({ id: item.id, name: item.name, supportsImages: item.supportsImages, contextWindow: item.contextWindow, maxOutputTokens: item.maxOutputTokens })
+  const parsed = parsePlanCatalogSnapshotBase(text, TOKENHUB_CATALOG_SNAPSHOT_VERSION)
+  if (parsed === null) return null
+  const deployment = parsed.record.deployment
+  if (deployment !== 'cn' && deployment !== 'intl') return null
+  return {
+    version: TOKENHUB_CATALOG_SNAPSHOT_VERSION,
+    capturedAt: parsed.snapshot.capturedAt,
+    deployment,
+    models: parsed.snapshot.models,
   }
-  return { version: TOKENHUB_CATALOG_SNAPSHOT_VERSION, capturedAt: record.capturedAt, deployment: record.deployment, models }
 }
 
-/** 快照可以描述一个随包表已经删掉的模型，但永远不能凭空添加一个。 */
 export function catalogFromSnapshot(snapshot: TokenHubCatalogSnapshot | null): TokenHubModelEntry[] | null {
-  if (snapshot === null) return null
-  const known = new Map(TOKENHUB_MODEL_CATALOG.map(item => [item.id, item]))
-  const entries: TokenHubModelEntry[] = []
-  for (const item of snapshot.models) {
-    const entry = known.get(item.id)
-    if (entry === undefined) continue
-    entries.push({
-      ...entry,
-      supportsImages: item.supportsImages,
-      defaultContextWindow: item.contextWindow,
-      maxOutputTokens: item.maxOutputTokens,
-      defaultMaxTokens: Math.min(entry.defaultMaxTokens, item.maxOutputTokens),
-    })
-  }
-  return entries.length === 0 ? null : entries
+  return mergeCatalogFromSnapshot(TOKENHUB_MODEL_CATALOG, snapshot)
 }

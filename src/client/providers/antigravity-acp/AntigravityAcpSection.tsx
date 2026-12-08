@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ModelChecklist } from '../../common/ModelChecklist.tsx'
-import { nextGroupSelection } from '../../common/model-vendors.ts'
+import { OAuthMoreNotes } from '../../common/OAuthPoolLineSection.tsx'
+import { formatTokens, InfoRow, PrefSelectRow, useNullableModelPool } from '../../common/SimplePoolSection.tsx'
 import type {
   AntigravityAcpLoginStartRequestDto,
   AntigravityAcpStatusDto,
@@ -8,6 +9,8 @@ import type {
 import { AntigravityAcpApi } from './api.ts'
 import { zh, NS_ANTIGRAVITY_ACP } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
+
+export { formatTokens }
 
 const API = new AntigravityAcpApi()
 const LOGIN_POLL_INTERVAL_MS = 2_500
@@ -31,14 +34,6 @@ function openExternalUrl(url: string): void {
   }
 }
 
-/** A token count short enough to sit on one line. */
-export function formatTokens(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return '—'
-  if (value < 1_000) return String(Math.floor(value))
-  if (value < 1_000_000) return (value / 1_000).toFixed(value < 10_000 ? 1 : 0) + 'K'
-  return (value / 1_000_000).toFixed(1) + 'M'
-}
-
 interface Props {
   onModelChange?: () => void
   loadModelDirectory?: () => void
@@ -49,10 +44,6 @@ interface Props {
  * manage a sign-in it cannot see.
  */
 export function AntigravityAcpSection(props: Props): React.ReactElement {
-  const [status, setStatus] = useState<AntigravityAcpStatusDto | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [enabled, setEnabled] = useState<Set<string> | null>(null)
   const [binaryPath, setBinaryPath] = useState('')
   const [doctor, setDoctor] = useState<{ ok: boolean; steps: { id: string; ok: boolean; detail: string }[] } | null>(null)
   /** Feedback for the sign-in action, cleared on the next attempt. */
@@ -66,81 +57,30 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
   const autoOpenOnUrlRef = useRef(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const reload = useCallback(async (): Promise<AntigravityAcpStatusDto | null> => {
-    try {
-      const next = await API.status()
-      setStatus(next)
-      setEnabled(next.enabledModelIds == null ? null : new Set(next.enabledModelIds))
-      setBinaryPath(next.binary.path ?? '')
-      return next
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-      return null
-    }
-  }, [])
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
+  const {
+    status, setStatus, busy, setBusy, error, setError, enabled, syncEnabled,
+    reload, run, isModelEnabled, toggleModel, setAllModels, setModelGroup,
+  } = useNullableModelPool<AntigravityAcpStatusDto>({
+    loadStatus: () => API.status(),
+    onLoaded: (next) => setBinaryPath(next.binary.path ?? ''),
+    saveEnabled: async (next, sync) => {
+      const result = await API.update({ enabledModelIds: next })
+      sync(result.enabledModelIds)
+      return result
+    },
+    onModelChange: props.onModelChange,
+    loadModelDirectory: props.loadModelDirectory,
+  })
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
   }, [])
-
-  const run = useCallback(async (label: string, action: () => Promise<AntigravityAcpStatusDto>) => {
-    setBusy(label)
-    setError(null)
-    try {
-      setStatus(await action())
-      props.onModelChange?.()
-      props.loadModelDirectory?.()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(null)
-    }
-  }, [props])
 
   const t = useLineDict(NS_ANTIGRAVITY_ACP, zh)
   const models = status?.models ?? []
   const auth = status?.auth
   const usage = status?.usage
   const tier = auth?.tier
-
-  const isModelEnabled = useCallback((id: string): boolean => {
-    return enabled === null || enabled.has(id)
-  }, [enabled])
-
-  const applyEnabled = useCallback((next: string[] | null) => {
-    void run('models', async () => {
-      const result = await API.update({ enabledModelIds: next })
-      setEnabled(result.enabledModelIds == null ? null : new Set(result.enabledModelIds))
-      return result
-    })
-  }, [run])
-
-  const toggleModel = useCallback((id: string, checked: boolean) => {
-    if (status === null) return
-    const all = status.models ?? []
-    const current = all.filter(model => isModelEnabled(model.id)).map(model => model.id)
-    const next = checked
-      ? [...new Set([...current, id])]
-      : current.filter(entry => entry !== id)
-    // A full-catalogue selection is stored as null, so models the upstream adds later stay enabled.
-    applyEnabled(next.length === all.length ? null : next)
-  }, [status, isModelEnabled, applyEnabled])
-
-  const setAllModels = useCallback((selectAll: boolean) => {
-    applyEnabled(selectAll ? null : [])
-  }, [applyEnabled])
-
-  const setModelGroup = useCallback((ids: string[], checked: boolean) => {
-    if (status === null || ids.length === 0) return
-    const all = status.models ?? []
-    const current = all.filter(model => isModelEnabled(model.id)).map(model => model.id)
-    const next = nextGroupSelection(current, ids, checked)
-    applyEnabled(next.length === all.length ? null : next)
-  }, [status, isModelEnabled, applyEnabled])
 
   const clearLoginFlow = useCallback(() => {
     setLoginPending(false)
@@ -269,7 +209,7 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
       .then((next) => {
         clearLoginFlow()
         setStatus(next)
-        setEnabled(next.enabledModelIds == null ? null : new Set(next.enabledModelIds))
+        syncEnabled(next.enabledModelIds)
         setBinaryPath(next.binary.path ?? '')
         setLoginNotice(t.signInCompleted)
         props.onModelChange?.()
@@ -277,7 +217,7 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setBusy(null))
-  }, [authCode, clearLoginFlow, props, t])
+  }, [authCode, clearLoginFlow, props, setBusy, setError, setStatus, syncEnabled, t])
 
   const cancelSignIn = useCallback(() => {
     clearLoginFlow()
@@ -344,12 +284,8 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         {status !== null && !status.enabled && (
           <p className="dsha-notice">{t.disabledHint}</p>
         )}
-        {/* 条款风险不占卡面正文，避免长段免责声明挤掉操作内容；完整原句放在默认收起的
-            折叠区里，仍留在 DOM 中，需要时可展开。 */}
-        <details className="dshagy-details">
-          <summary>{t.complianceSummary}</summary>
-          <p>{t.complianceNotice}</p>
-        </details>
+        {/* Keep compliance prose collapsed in the DOM so it remains readable without crowding actions. */}
+        <OAuthMoreNotes prefix="dshagy" summary={t.complianceSummary} paragraphs={[t.complianceNotice]} />
         {status?.routeConflict !== undefined && (
           <p className="dsha-notice">{t.routeConflict.replace('{detail}', status.routeConflict)}</p>
         )}
@@ -375,22 +311,16 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
           <div className="dsha-grouphead">
             <h3>{t.recoverySection}</h3>
           </div>
-          <div className="dsha-row">
-            <span className="dsha-label">{t.recoveryOutcomeLabel}</span>
-            <span className="dsha-value">
-              {status.recovery.outcome === 'restored'
-                ? t.recoveryRestored
-                : status.recovery.outcome === 'interrupted'
-                  ? t.recoveryInterrupted
-                  : t.recoveryReplayed}
-            </span>
-          </div>
-          <div className="dsha-row">
-            <span className="dsha-label">{t.recoverySourceLabel}</span>
-            <span className="dsha-value">
-              {status.recovery.source === 'replay' ? t.recoverySourceHistory : t.recoverySourceSession}
-            </span>
-          </div>
+          <InfoRow
+            label={t.recoveryOutcomeLabel}
+            value={status.recovery.outcome === 'restored'
+              ? t.recoveryRestored
+              : status.recovery.outcome === 'interrupted' ? t.recoveryInterrupted : t.recoveryReplayed}
+          />
+          <InfoRow
+            label={t.recoverySourceLabel}
+            value={status.recovery.source === 'replay' ? t.recoverySourceHistory : t.recoverySourceSession}
+          />
           <p className="dsha-muted">
             {status.recovery.outcome === 'restored'
               ? t.recoveryRestoredHint
@@ -406,24 +336,18 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
           <h3>{t.binarySection}</h3>
         </div>
         {status !== null && (
-          <div className="dsha-row">
-            <span className="dsha-label">{t.binarySourceLabel}</span>
-            <span className="dsha-value">
-              {/* A disabled line never resolves the executable, so "not found" would
-                  be a diagnostic it never ran. The switch explains the empty row. */}
-              {status.enabled
-                ? (
-                    <>
-                      {status.binary.kind === 'local-cli' && t.binaryKindLocal}
-                      {status.binary.kind === 'configured' && t.binaryKindConfigured}
-                      {status.binary.kind === 'downloaded' && t.binaryKindDownloaded}
-                      {status.binary.kind === 'missing' && t.binaryKindMissing}
-                      {status.binary.version !== undefined && ' · ' + status.binary.version}
-                    </>
-                  )
-                : t.binaryDisabled}
-            </span>
-          </div>
+          <InfoRow
+            label={t.binarySourceLabel}
+            value={status.enabled ? (
+              <>
+                {status.binary.kind === 'local-cli' && t.binaryKindLocal}
+                {status.binary.kind === 'configured' && t.binaryKindConfigured}
+                {status.binary.kind === 'downloaded' && t.binaryKindDownloaded}
+                {status.binary.kind === 'missing' && t.binaryKindMissing}
+                {status.binary.version !== undefined && ' · ' + status.binary.version}
+              </>
+            ) : t.binaryDisabled}
+          />
         )}
         {status?.binary.error !== undefined && (
           <p className="dsha-notice">{status.binary.error}</p>
@@ -450,10 +374,11 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
             </button>
           </div>
         </div>
-        <details className="dshagy-details">
-          <summary>{t.binaryHintSummary}</summary>
-          <p>{status !== null && !status.enabled ? t.disabledHint : status?.binary.kind === 'missing' ? t.binaryMissingHint : t.binaryPathPlaceholder}</p>
-        </details>
+        <OAuthMoreNotes
+          prefix="dshagy"
+          summary={t.binaryHintSummary}
+          paragraphs={[status !== null && !status.enabled ? t.disabledHint : status?.binary.kind === 'missing' ? t.binaryMissingHint : t.binaryPathPlaceholder]}
+        />
       </div>
 
       <div className="dsha-group">
@@ -481,25 +406,14 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
             </button>
           </div>
         </div>
-        <div className="dsha-row">
-          <span className="dsha-label">{t.statusLabel}</span>
-          <span className="dsha-value">
-            {/* A disabled line answers the status route without probing the official
-                CLI, so "not signed in" would be a claim nobody checked. It says so
-                instead of showing a red badge for a question it did not ask. */}
-            {status !== null && !status.enabled ? (
-              <span className="dsha-badge">{t.authDisabled}</span>
-            ) : (
-              <span className={`dsha-badge ${auth?.authenticated === true ? 'active' : 'danger'}`}>
-                {auth?.authenticated === true ? t.signedIn : t.signedOut}
-              </span>
-            )}
-          </span>
-        </div>
-        <div className="dsha-row">
-          <span className="dsha-label">{t.tierLabel}</span>
-          <span className="dsha-value">{tier === undefined ? t.tierUnknown : tier.name}</span>
-        </div>
+        {/* A disabled line skips CLI auth probing, so show a neutral badge instead of reporting signed-out. */}
+        <InfoRow
+          label={t.statusLabel}
+          value={status !== null && !status.enabled
+            ? <span className="dsha-badge">{t.authDisabled}</span>
+            : <span className={`dsha-badge ${auth?.authenticated === true ? 'active' : 'danger'}`}>{auth?.authenticated === true ? t.signedIn : t.signedOut}</span>}
+        />
+        <InfoRow label={t.tierLabel} value={tier === undefined ? t.tierUnknown : tier.name} />
         {loginNotice !== null && (
           <p className="dsha-notice" style={{ color: 'var(--dsha-success, #10b981)' }}>{loginNotice}</p>
         )}
@@ -587,11 +501,7 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
             )}
           </div>
         )}
-        <details className="dshagy-details">
-          <summary>{t.signInHintSummary}</summary>
-          <p>{t.signInHint}</p>
-          <p>{t.signInHeadless}</p>
-        </details>
+        <OAuthMoreNotes prefix="dshagy" summary={t.signInHintSummary} paragraphs={[t.signInHint, t.signInHeadless]} />
       </div>
 
       <div className="dsha-group">
@@ -643,65 +553,39 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         <div className="dsha-grouphead">
           <h3>{t.enhanced}</h3>
         </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.defaultReasoningEffort}</strong>
-            <p className="dsha-muted">{t.defaultReasoningEffortHint}</p>
-          </div>
-          <select
-            className="dsha-select"
-            aria-label={t.defaultReasoningEffort}
-            value={status?.defaultReasoningEffort ?? ''}
-            disabled={busy !== null}
-            onChange={(event) => {
-              const value = event.currentTarget.value
-              void run('effort', () => API.update({ defaultReasoningEffort: value === '' ? null : value }))
-            }}
-          >
-            <option value="">{t.defaultEffortAuto}</option>
-            {reasoningLevels(models).map((level) => (
-              <option key={level} value={level}>{level}</option>
-            ))}
-          </select>
-        </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.permissionPolicy}</strong>
-            <p className="dsha-muted">{t.permissionPolicyHint}</p>
-          </div>
-          <select
-            className="dsha-select"
-            aria-label={t.permissionPolicy}
-            value={status?.permissionPolicy ?? 'allow'}
-            disabled={busy !== null}
-            onChange={(event) => {
-              const value = event.currentTarget.value === 'allow' ? 'allow' : 'reject'
-              void run('permission', () => API.update({ permissionPolicy: value }))
-            }}
-          >
-            <option value="allow">{t.permissionPolicyAllow}</option>
-            <option value="reject">{t.permissionPolicyReject}</option>
-          </select>
-        </div>
-        <div className="dsha-pref-row">
-          <div>
-            <strong>{t.nativeTools}</strong>
-            <p className="dsha-muted">{t.nativeToolsHint}</p>
-          </div>
-          <select
-            className="dsha-select"
-            aria-label={t.nativeTools}
-            value={status?.nativeToolPolicy ?? 'cancel'}
-            disabled={busy !== null}
-            onChange={(event) => {
-              const value = event.currentTarget.value === 'cancel' ? 'cancel' : 'allow'
-              void run('nativeTools', () => API.update({ nativeToolPolicy: value }))
-            }}
-          >
-            <option value="cancel">{t.nativeToolsCancel}</option>
-            <option value="allow">{t.nativeToolsAllow}</option>
-          </select>
-        </div>
+        <PrefSelectRow
+          label={t.defaultReasoningEffort}
+          hint={t.defaultReasoningEffortHint}
+          value={status?.defaultReasoningEffort ?? ''}
+          disabled={busy !== null}
+          options={[
+            { value: '', label: t.defaultEffortAuto },
+            ...reasoningLevels(models).map((level) => ({ value: level, label: level })),
+          ]}
+          onChange={(value) => { void run('effort', () => API.update({ defaultReasoningEffort: value === '' ? null : value })) }}
+        />
+        <PrefSelectRow
+          label={t.permissionPolicy}
+          hint={t.permissionPolicyHint}
+          value={status?.permissionPolicy ?? 'allow'}
+          disabled={busy !== null}
+          options={[
+            { value: 'allow', label: t.permissionPolicyAllow },
+            { value: 'reject', label: t.permissionPolicyReject },
+          ]}
+          onChange={(value) => { void run('permission', () => API.update({ permissionPolicy: value === 'allow' ? 'allow' : 'reject' })) }}
+        />
+        <PrefSelectRow
+          label={t.nativeTools}
+          hint={t.nativeToolsHint}
+          value={status?.nativeToolPolicy ?? 'cancel'}
+          disabled={busy !== null}
+          options={[
+            { value: 'cancel', label: t.nativeToolsCancel },
+            { value: 'allow', label: t.nativeToolsAllow },
+          ]}
+          onChange={(value) => { void run('nativeTools', () => API.update({ nativeToolPolicy: value === 'cancel' ? 'cancel' : 'allow' })) }}
+        />
       </div>
 
       <div className="dsha-group">
@@ -710,48 +594,24 @@ export function AntigravityAcpSection(props: Props): React.ReactElement {
         </div>
         {usage === undefined
           ? <div className="dsha-empty">{t.usageNone}</div>
-          : <>
-            <div className="dsha-row">
-              <span className="dsha-label">{t.usageInputLabel}</span>
-              <span className="dsha-value">{formatTokens(usage.inputTokens)}</span>
-            </div>
-            <div className="dsha-row">
-              <span className="dsha-label">{t.usageOutputLabel}</span>
-              <span className="dsha-value">{formatTokens(usage.outputTokens)}</span>
-            </div>
-            {usage.cacheReadTokens !== undefined && (
-              <div className="dsha-row">
-                <span className="dsha-label">{t.usageCacheLabel}</span>
-                <span className="dsha-value">{formatTokens(usage.cacheReadTokens)}</span>
-              </div>
-            )}
-            {usage.cacheWriteTokens !== undefined && (
-              <div className="dsha-row">
-                <span className="dsha-label">{t.usageCacheWriteLabel}</span>
-                <span className="dsha-value">{formatTokens(usage.cacheWriteTokens)}</span>
-              </div>
-            )}
-            {usage.durationMs !== undefined && (
-              <div className="dsha-row">
-                <span className="dsha-label">{t.usageDurationLabel}</span>
-                <span className="dsha-value">{(usage.durationMs / 1000).toFixed(1)}s</span>
-              </div>
-            )}
-          </>}
+          : (
+            <>
+              <InfoRow label={t.usageInputLabel} value={formatTokens(usage.inputTokens)} />
+              <InfoRow label={t.usageOutputLabel} value={formatTokens(usage.outputTokens)} />
+              {usage.cacheReadTokens !== undefined && <InfoRow label={t.usageCacheLabel} value={formatTokens(usage.cacheReadTokens)} />}
+              {usage.cacheWriteTokens !== undefined && <InfoRow label={t.usageCacheWriteLabel} value={formatTokens(usage.cacheWriteTokens)} />}
+              {usage.durationMs !== undefined && <InfoRow label={t.usageDurationLabel} value={`${(usage.durationMs / 1000).toFixed(1)}s`} />}
+            </>
+          )}
         {status?.occupancy !== undefined && (
-          <div className="dsha-row">
-            <span className="dsha-label">{t.occupancyLabel}</span>
-            <span className="dsha-value">
-              {t.occupancyDetail
-                .replace('{used}', formatTokens(status.occupancy.used))
-                .replace('{size}', formatTokens(status.occupancy.size))}
-            </span>
-          </div>
+          <InfoRow
+            label={t.occupancyLabel}
+            value={t.occupancyDetail
+              .replace('{used}', formatTokens(status.occupancy.used))
+              .replace('{size}', formatTokens(status.occupancy.size))}
+          />
         )}
-        <details className="dshagy-details">
-          <summary>{t.usageHintSummary}</summary>
-          <p>{t.usageHint}</p>
-        </details>
+        <OAuthMoreNotes prefix="dshagy" summary={t.usageHintSummary} paragraphs={[t.usageHint]} />
       </div>
 
       <div className="dsha-group">

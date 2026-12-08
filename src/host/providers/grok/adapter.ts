@@ -1,12 +1,11 @@
 import { readStreamLines } from '../../common/sse-reader.ts'
-import { LlmAdapter, ReasoningEffortId, resolveRetryPolicy, type GenerateOptions, type LlmModelInfo, type LlmProviderInfo, type LlmResolvedModelInfo, type PreparedAdapterCall, type ResolvedRetryPolicy, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, resolveRetryPolicy, type GenerateOptions, type LlmModelInfo, type LlmProviderInfo, type LlmResolvedModelInfo, type PreparedAdapterCall, type ResolvedRetryPolicy, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as NormalizedGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
-import { outputReservation } from '../../common/output-reservation.ts'
 import { sharedPrefixGroupKey, withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
 import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { fetchWithPrefixCoordination, PrefixRequestCoordinator } from '../../common/prefix-request-coordinator.ts'
@@ -14,8 +13,9 @@ import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 import { evaluateCacheHint } from '../../common/cache-hint.ts'
 import { requestImageTargetOrOriginal, type AttachmentImageReader } from '../../common/request-images.ts'
+import { buildResolvedRegionalModelInfo, toRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import { grokModelOptions, resolveGrokModel, type GrokCatalogManager } from './model-catalog.ts'
-import { GrokCredentialStore, GrokSettingsStore, type GrokCredentials } from './token-store.ts'
+import { GrokCredentialStore, GrokSettingsStore } from './token-store.ts'
 import { PROVIDER_ID, PROVIDER_NAME, grokChatCompletionsUrl, grokHeaders, grokResponsesUrl } from './types.ts'
 import { GrokLoginManager } from './oauth.ts'
 import { GrokAccountPool } from './pool.ts'
@@ -71,29 +71,24 @@ export class GrokAdapter extends LlmAdapter {
     const snapshot = this.catalog.snapshot()
     return grokModelOptions(snapshot.entries, settings, snapshot.source)
       .filter(model => model.enabled)
-      .map(model => ({ provider: provider || PROVIDER_ID, id: model.id, name: model.name, inputModalities: model.supportsImages ? ['text', 'image'] : ['text'] }))
+      .map(model => toRegionalModelInfo(provider || PROVIDER_ID, model))
   }
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     if (signal?.aborted) throw new LlmError(t('sc.modelResolveAborted', { provider: PROVIDER_NAME }), 'ABORTED')
     const settings = await this.settingsStore.read()
     await this.catalog.restore()
     const entry = resolveGrokModel(this.catalog.snapshot().entries, model)
-    const contextWindow = settings.contextWindowOverrides[model] ?? entry.contextWindow
-    const requested = settings.defaultReasoningEffort
-    const defaultEffort = requested !== null && entry.reasoningEfforts.includes(requested) ? ReasoningEffortId(requested) : undefined
-    return {
-      provider, id: model, name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      toolUpdate: 'in-history',
-      context: { contextWindow },
-      ...outputReservation(contextWindow, entry.maxOutputTokens),
-      ...(entry.reasoningEfforts.length === 0 ? {} : {
-        reasoning: {
-          efforts: entry.reasoningEfforts.map(effort => ({ id: ReasoningEffortId(effort), name: effort })),
-          ...(defaultEffort === undefined ? {} : { defaultEffort }),
-        },
-      }),
-    }
+    return buildResolvedRegionalModelInfo({
+      provider,
+      model,
+      name: entry.name,
+      supportsImages: entry.supportsImages,
+      contextWindowOverride: settings.contextWindowOverrides[model],
+      defaultContextWindow: entry.contextWindow,
+      declaredMaxOutputTokens: entry.maxOutputTokens,
+      efforts: entry.reasoningEfforts,
+      configuredEffort: settings.defaultReasoningEffort,
+    })
   }
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     return { model: await this.resolveModel(provider, model, signal), stream: options => this.stream(options) }
@@ -101,6 +96,37 @@ export class GrokAdapter extends LlmAdapter {
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const followed = this.effortMemory.follow(options)
     yield* wrapStreamWithWatchdog((signal, activity) => this.requestStream(followed, signal, activity), options.signal, STREAM_IDLE_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_CODE, PROVIDER_NAME)
+  }
+  private async postStream(
+    options: NormalizedGenerateOptions,
+    url: string,
+    body: unknown,
+    subscription: boolean,
+    token: string,
+    accountId: string,
+    signal: AbortSignal,
+    activity?: StreamActivity,
+  ): Promise<Response> {
+    let response: Response
+    try {
+      const groupKey = sharedPrefixGroupKey(PROVIDER_ID, options, subscription ? 'subscription' : 'api-key', accountId)
+      response = await fetchWithPrefixCoordination(
+        fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
+        prefixRequests, groupKey, undefined, url,
+        {
+          method: 'POST',
+          headers: { ...grokHeaders({ subscription, token, conversationId: options.sessionId, model: options.model }), accept: 'text/event-stream' },
+          body: JSON.stringify(body),
+          signal,
+        },
+      )
+      activity?.pulse()
+    } catch (error) {
+      if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
+      throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
+    }
+    if (!response.ok) throw classifyGrokFailure(response.status, (await response.text().catch(() => '')).slice(0, 600))
+    return response
   }
   private async *requestStream(options: GenerateOptions, signal: AbortSignal, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     const settings = await this.settingsStore.read()
@@ -116,33 +142,21 @@ export class GrokAdapter extends LlmAdapter {
     const entry = resolveGrokModel(entries, normalized.model)
     const startedAt = Date.now()
     if (entry.apiBackend === 'responses') {
-      yield* this.requestResponses(requestOptions, credentials, account.id, images, settings, entries, startedAt, signal, activity)
+      const body = buildGrokResponsesRequest(requestOptions, images, settings, entries)
+      const response = await this.postStream(requestOptions, grokResponsesUrl(sub), body, sub, token, account.id, signal, activity)
+      let usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number } | undefined
+      try {
+        for await (const chunk of parseResponsesStream(response, signal, new Set(), activity)) {
+          if (chunk.type === 'usage') usage = chunk.usage
+          yield chunk
+        }
+      } finally {
+        if (usage !== undefined) recordStreamUsage(options.sessionId, usage, startedAt)
+      }
       return
     }
     const body = buildGrokChatRequest(requestOptions, images, settings, entries)
-    let response: Response
-    try {
-      const groupKey = sharedPrefixGroupKey(PROVIDER_ID, requestOptions, sub ? 'subscription' : 'api-key', account.id)
-      response = await fetchWithPrefixCoordination(
-        fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
-        prefixRequests, groupKey, undefined,
-        grokChatCompletionsUrl(sub),
-        {
-          method: 'POST',
-          headers: {
-            ...grokHeaders({ subscription: sub, token, conversationId: normalized.sessionId, model: normalized.model }),
-            accept: 'text/event-stream',
-          },
-          body: JSON.stringify(body),
-          signal,
-        },
-      )
-      activity?.pulse()
-    } catch (error) {
-      if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
-      throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
-    }
-    if (!response.ok) throw classifyGrokFailure(response.status, (await response.text().catch(() => '')).slice(0, 600))
+    const response = await this.postStream(requestOptions, grokChatCompletionsUrl(sub), body, sub, token, account.id, signal, activity)
     if (response.body === null) throw new LlmError(t('sc.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
     const state = createGrokStreamState({ sessionId: options.sessionId, model: options.model })
     try {
@@ -153,51 +167,6 @@ export class GrokAdapter extends LlmAdapter {
       if (!state.finished) { assertGrokStreamComplete(state); for (const chunk of closeGrokStream(state)) yield chunk }
     } finally {
       const usage = readGrokCacheUsage(state)
-      if (usage !== undefined) recordStreamUsage(options.sessionId, usage, startedAt)
-    }
-  }
-  private async *requestResponses(
-    options: NormalizedGenerateOptions,
-    credentials: GrokCredentials,
-    accountId: string,
-    images: Awaited<ReturnType<typeof resolveRequestImages>>,
-    settings: Awaited<ReturnType<GrokSettingsStore['read']>>,
-    entries: readonly import('./model-catalog.ts').GrokModelEntry[],
-    startedAt: number,
-    signal: AbortSignal,
-    activity?: StreamActivity,
-  ): AsyncGenerator<StreamChunk> {
-    const subscription = credentials.mode === 'subscription'
-    const token = subscription ? credentials.accessToken : credentials.apiKey
-    if (token === null) throw new LlmError(t('sc.apiKeyEmpty', { provider: PROVIDER_NAME }), 'MISSING_CREDENTIAL')
-    const body = buildGrokResponsesRequest(options, images, settings, entries)
-    let response: Response
-    try {
-      const groupKey = sharedPrefixGroupKey(PROVIDER_ID, options, subscription ? 'subscription' : 'api-key', accountId)
-      response = await fetchWithPrefixCoordination(
-        fetchWithContextBudgetRecovery(this.options.fetchFn ?? fetch),
-        prefixRequests, groupKey, undefined,
-        grokResponsesUrl(subscription),
-        {
-          method: 'POST',
-          headers: { ...grokHeaders({ subscription, token, conversationId: options.sessionId, model: options.model }), accept: 'text/event-stream' },
-          body: JSON.stringify(body),
-          signal,
-        },
-      )
-      activity?.pulse()
-    } catch (error) {
-      if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
-      throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
-    }
-    if (!response.ok) throw classifyGrokFailure(response.status, (await response.text().catch(() => '')).slice(0, 600))
-    let usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number } | undefined
-    try {
-      for await (const chunk of parseResponsesStream(response, signal, new Set(), activity)) {
-        if (chunk.type === 'usage') usage = chunk.usage
-        yield chunk
-      }
-    } finally {
       if (usage !== undefined) recordStreamUsage(options.sessionId, usage, startedAt)
     }
   }

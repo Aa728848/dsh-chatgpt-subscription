@@ -101,10 +101,6 @@ export type DispatchLedgerRow = {
   parent_run: string | null
 }
 
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined
-}
-
 function sessionOfAgent(agent: unknown): DispatchLedgerSessionLike | undefined {
   if (!isRecord(agent)) return undefined
   const session = agent['session']

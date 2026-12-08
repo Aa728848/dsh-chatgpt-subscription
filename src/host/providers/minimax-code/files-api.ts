@@ -1,7 +1,6 @@
 
 import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
-import { dshHomeDir } from '../../common/home.ts'
 import {
   HostedMediaUploadCoordinator,
   type HostedMediaCache,
@@ -188,10 +187,6 @@ function uploadCoordinator(options: FilesApiUploadOptions): HostedMediaUploadCoo
     UPLOAD_COORDINATORS.set(key, coordinator)
   }
   return coordinator
-}
-
-function uploadCachePath(): string {
-  return dshHomeDir() + '/storages/minimax-code-files.json'
 }
 
 /** Stable key for one (content, account) pair. */
