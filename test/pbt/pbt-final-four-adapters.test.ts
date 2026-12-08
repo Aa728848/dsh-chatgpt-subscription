@@ -495,7 +495,7 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
       { numRuns: 30, seed: 40003 },
     )
 
-    // Part B: End-to-end KimiCodeAdapter.stream() with fake timers (only setTimeout/clearTimeout/Date, zero real waiting)
+    // Part B: End-to-end KimiCodeAdapter.stream() with fake timers (protocol waits use fake time; bounded real polling only observes task registration)
     await kimiModelRequestHeaders('warmup-tok', 'openai')
     resetColdStartSingleflightForTests()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
@@ -503,6 +503,10 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
       vi.setSystemTime(new Date('2026-12-08T00:00:00Z'))
       const resolvers: Array<() => void> = []
       let fetchCalls = 0
+      let markFirstFetchStarted = (): void => undefined
+      const firstFetchStarted = new Promise<void>((resolve) => { markFirstFetchStarted = resolve })
+      let markSecondFetchStarted = (): void => undefined
+      const secondFetchStarted = new Promise<void>((resolve) => { markSecondFetchStarted = resolve })
       const okSse = (tag: string) => sseResponse([
         `data: ${JSON.stringify({ choices: [{ delta: { content: tag }, finish_reason: 'stop' }], usage: { prompt_tokens: 20, completion_tokens: 2 } })}`,
         'data: [DONE]',
@@ -512,10 +516,12 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
         seenUrls.push(String(url))
         const myCall = ++fetchCalls
         if (myCall === 1) {
+          markFirstFetchStarted()
           // Leader hangs before sending response headers
           await new Promise<void>((resolve) => { resolvers.push(resolve) })
           return okSse('leader-late')
         }
+        if (myCall === 2) markSecondFetchStarted()
         return okSse(`call-${myCall}`)
       }) as typeof fetch
 
@@ -560,9 +566,7 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
 
       let p1Err: unknown
       const p1 = drain(adapter.stream(sharedReq('first', 'kc-cold-a'))).catch((e) => { p1Err = e; return '' })
-      for (let i = 0; i < 40 && fetchCalls === 0 && p1Err === undefined; i += 1) {
-        await new Promise((r) => setImmediate(r))
-      }
+      await Promise.race([firstFetchStarted, p1])
       if (p1Err !== undefined) throw p1Err
       expect(fetchCalls).toBe(1)
 
@@ -571,9 +575,12 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
       let p2Err: unknown
       const p2 = drain(adapter.stream(sharedReq('second', 'kc-cold-b'))).catch((e) => { p2Err = e; return '' })
       // Wait deterministically until follower registers both its watchdog timer and its singleflight wait timer.
-      for (let i = 0; i < 40 && vi.getTimerCount() <= timersWithLeaderOnly + 1 && p2Err === undefined; i += 1) {
-        await new Promise((r) => setImmediate(r))
-      }
+      await Promise.race([
+        vi.waitFor(() => {
+          expect(vi.getTimerCount()).toBeGreaterThanOrEqual(timersWithLeaderOnly + 2)
+        }),
+        p2,
+      ])
       if (p2Err !== undefined) throw p2Err
       expect(vi.getTimerCount()).toBeGreaterThanOrEqual(timersWithLeaderOnly + 2)
       await vi.advanceTimersByTimeAsync(Math.floor(COLD_START_WARMUP_WAIT_MS / 2))
@@ -581,9 +588,7 @@ describe('Final Four Pending Fixes — End-to-End Offline Adapter PBT', () => {
 
       // Advancing past COLD_START_WARMUP_WAIT_MS releases follower without real-time sleep
       await vi.advanceTimersByTimeAsync(COLD_START_WARMUP_WAIT_MS + 100)
-      for (let i = 0; i < 40 && fetchCalls < 2 && p2Err === undefined; i += 1) {
-        await new Promise((r) => setImmediate(r))
-      }
+      await Promise.race([secondFetchStarted, p2])
       if (p2Err !== undefined) throw p2Err
       expect(fetchCalls).toBe(2)
       expect(seenUrls.every((u) => u.includes('/chat/completions'))).toBe(true)
