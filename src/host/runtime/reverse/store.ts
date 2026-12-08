@@ -134,7 +134,9 @@ function dshHome(): string {
 
 function safeSegment(value: string): string {
   const text = value.trim()
-  if (text.length === 0) throw new ReverseError('NO_SESSION', 'id must not be empty')
+  if (text.length === 0 || text === '.' || text === '..') {
+    throw new ReverseError('NO_SESSION', 'id must be a valid path segment')
+  }
   return encodeURIComponent(text)
 }
 
@@ -907,7 +909,9 @@ export class ReverseStore {
         this.assertNewWork('merge a Cell')
         const active = Object.values(this.stateValue.claims).some(claim => claim.cell === cell && claim.status === 'active' && claim.expiresAt > Date.now())
         if (active) throw new ReverseError('CELL_BUSY', 'merge requires all active claims in the source Cell to be released or expired')
-        if (targetCell === undefined || this.stateValue.nodes[cellId(targetCell)]?.status !== 'open') throw new ReverseError('CELL_NOT_OPEN', 'merge needs an open targetCell')
+        if (targetCell === undefined || targetCell === cell || this.stateValue.nodes[cellId(targetCell)]?.status !== 'open') {
+          throw new ReverseError('CELL_NOT_OPEN', 'merge needs a distinct open targetCell')
+        }
         await this.appendUnlocked('merge', { from: cell, to: targetCell }, actor, cell)
       }
       const node: ReverseNode = {

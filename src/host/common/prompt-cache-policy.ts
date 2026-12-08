@@ -229,12 +229,21 @@ function validateResolved(provider: string, value: PromptCachePolicy): PromptCac
   return policy(value)
 }
 
+function ownPolicy(key: string): PromptCachePolicy | undefined {
+  return Object.prototype.hasOwnProperty.call(PROMPT_CACHE_POLICIES, key) ? PROMPT_CACHE_POLICIES[key] : undefined
+}
+
+function ownAlias(key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(POLICY_ID_ALIASES, key) ? POLICY_ID_ALIASES[key] : undefined
+}
+
 export function promptCachePolicyKey(provider: string): string {
-  return PROMPT_CACHE_POLICIES[provider] === undefined ? POLICY_ID_ALIASES[provider] ?? provider : provider
+  return ownPolicy(provider) === undefined ? ownAlias(provider) ?? provider : provider
 }
 
 export function promptCachePolicyOf(provider: string, override?: PromptCacheOverride): PromptCachePolicy {
-  const base = PROMPT_CACHE_POLICIES[provider] ?? PROMPT_CACHE_POLICIES[POLICY_ID_ALIASES[provider] ?? ''] ?? DISABLED
+  const alias = ownAlias(provider)
+  const base = ownPolicy(provider) ?? (alias !== undefined ? ownPolicy(alias) : undefined) ?? DISABLED
   const parsed = override === undefined ? undefined : parsePromptCacheOverride(provider, override)
   const merged = { ...base, ...parsed }
   // A deployment that moves the TTL must not inherit a warmup point measured
@@ -249,7 +258,10 @@ export function resolvePromptCachePolicies(overrides?: unknown): Readonly<Record
   const parsed = parsePromptCacheOverrides(overrides)
   const providers = new Set([...Object.keys(PROMPT_CACHE_POLICIES), ...Object.keys(parsed)])
   const out: Record<string, PromptCachePolicy> = {}
-  for (const provider of providers) out[provider] = promptCachePolicyOf(provider, parsed[provider])
+  for (const provider of providers) {
+    const ownOverride = Object.prototype.hasOwnProperty.call(parsed, provider) ? parsed[provider] : undefined
+    out[provider] = promptCachePolicyOf(provider, ownOverride)
+  }
   return Object.freeze(out)
 }
 

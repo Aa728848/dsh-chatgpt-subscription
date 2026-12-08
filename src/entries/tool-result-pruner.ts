@@ -143,8 +143,33 @@ function deepFreeze<T>(value: T): T {
   return value
 }
 
+/** Zero-allocation Unicode code-point counter matching `Array.from(text).length`. */
 export function codePointLength(text: string): number {
-  return Array.from(text).length
+  let count = 0
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    const c = text.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1
+    }
+    count += 1
+  }
+  return count
+}
+
+/** Convert a code-point offset in `[0, codePointLength(text)]` to a UTF-16 index without array allocation. */
+function utf16OffsetForCodePoint(text: string, targetCp: number): number {
+  if (targetCp <= 0) return 0
+  let cp = 0
+  let i = 0
+  const len = text.length
+  while (i < len && cp < targetCp) {
+    const c = text.charCodeAt(i)
+    i += c >= 0xd800 && c <= 0xdbff && i + 1 < len && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff ? 2 : 1
+    cp += 1
+  }
+  return i
 }
 
 /**
@@ -229,13 +254,13 @@ export function shouldSkipPruningForSession(
 }
 
 function assertPositiveInteger(name: string, value: number): void {
-  if (!Number.isInteger(value) || value <= 0) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`ToolResultPruneConfig: ${name} (${value}) must be a positive integer`)
   }
 }
 
 function assertNonNegativeInteger(name: string, value: number): void {
-  if (!Number.isInteger(value) || value < 0) {
+  if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`ToolResultPruneConfig: ${name} (${value}) must be a non-negative integer`)
   }
 }
@@ -310,38 +335,50 @@ export class ToolResultPruner extends Service {
    * count Unicode code points, so surrogate pairs stay intact even when graphemes split.
    */
   pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
-    const totalChars = this.measureContent(blocks)
+    const blockLengths = new Array<number>(blocks.length)
+    let totalChars = 0
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i]!
+      const len = b.type === 'text' ? codePointLength(b.text) : 0
+      blockLengths[i] = len
+      totalChars += len
+    }
     if (totalChars <= this.config.thresholdChars) return null
 
     const removedStart = this.config.headChars
     const removedEnd = totalChars - this.config.tailChars
+    const markerLen = codePointLength(PRUNE_MARKER)
     const pruned: ContentBlock[] = []
     let consumed = 0
+    let charsAfter = 0
     let markerInserted = false
 
-    for (const block of blocks) {
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i]!
       if (block.type !== 'text') {
         pruned.push(block)
         continue
       }
 
-      const points = Array.from(block.text)
+      const cpLen = blockLengths[i]!
       const blockStart = consumed
-      const blockEnd = blockStart + points.length
-      const headEnd = Math.min(points.length, Math.max(0, removedStart - blockStart))
-      const tailStart = Math.min(points.length, Math.max(0, removedEnd - blockStart))
+      const blockEnd = blockStart + cpLen
+      const headEnd = Math.min(cpLen, Math.max(0, removedStart - blockStart))
+      const tailStart = Math.min(cpLen, Math.max(0, removedEnd - blockStart))
       const intersectsRemoved = blockStart < removedEnd && blockEnd > removedStart
       const marker = intersectsRemoved && !markerInserted ? PRUNE_MARKER : ''
       if (marker.length > 0) markerInserted = true
-      const text = points.slice(0, headEnd).join('')
-        + marker
-        + points.slice(tailStart).join('')
-      if (text.length > 0) pruned.push({ ...block, text })
+      const headText = headEnd === 0 ? '' : headEnd === cpLen ? block.text : block.text.slice(0, utf16OffsetForCodePoint(block.text, headEnd))
+      const tailText = tailStart >= cpLen ? '' : tailStart === 0 ? block.text : block.text.slice(utf16OffsetForCodePoint(block.text, tailStart))
+      const text = headText + marker + tailText
+      if (text.length > 0) {
+        pruned.push({ ...block, text })
+        charsAfter += headEnd + (marker.length > 0 ? markerLen : 0) + (cpLen - tailStart)
+      }
       consumed = blockEnd
     }
 
     if (!markerInserted) throw new Error('tool-result prune: failed to locate the removed text span')
-    const charsAfter = this.measureContent(pruned)
     if (charsAfter > this.config.thresholdChars || charsAfter >= totalChars) {
       throw new Error('tool-result prune: replacement must be smaller and within threshold')
     }

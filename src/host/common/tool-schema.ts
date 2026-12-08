@@ -1,35 +1,31 @@
 /**
  * Provider gateways reject or ignore parts of JSON Schema, so normalize once and
  * send identical bytes from every line: drop `$schema`, inline `$ref`, give
- * enum/const an explicit type, and walk with cycle detection.
+ * enum/const an explicit type, and walk with cycle and expansion bounds.
  */
+
+const MAX_DEREF_NODES = 8192
+const ARRAY_INDEX_RE = /^(0|[1-9]\d*)$/
+const EMPTY_SCHEMA: Record<string, unknown> = Object.freeze({ type: 'object', properties: Object.freeze({}) })
+const SCHEMA_CACHE = new WeakMap<object, Record<string, unknown>>()
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-function cloneJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(cloneJsonValue)
-  if (isRecord(value)) {
-    const res: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) {
-      res[k] = cloneJsonValue(v)
-    }
-    return res
-  }
-  return value
 }
 
 function resolveLocalJsonPointer(root: Record<string, unknown>, ref: string): { found: true; value: unknown } | { found: false } {
   if (ref === '#') return { found: true, value: root }
   let current: unknown = root
-  for (const rawPart of ref.slice(2).split('/')) {
-    const part = rawPart.replaceAll('~1', '/').replaceAll('~0', '~')
+  const parts = ref.slice(2).split('/')
+  for (let i = 0; i < parts.length; i++) {
+    const rawPart = parts[i]!
+    const part = rawPart.includes('~') ? rawPart.replaceAll('~1', '/').replaceAll('~0', '~') : rawPart
     if (isRecord(current)) {
       if (!Object.prototype.hasOwnProperty.call(current, part)) return { found: false }
       current = current[part]
     } else if (Array.isArray(current)) {
       const idx = Number(part)
-      if (!/^(0|[1-9]\d*)$/.test(part) || idx >= current.length) return { found: false }
+      if (!ARRAY_INDEX_RE.test(part) || idx >= current.length) return { found: false }
       current = current[idx]
     } else {
       return { found: false }
@@ -38,49 +34,102 @@ function resolveLocalJsonPointer(root: Record<string, unknown>, ref: string): { 
   return { found: true, value: current }
 }
 
-function derefNode(node: unknown, root: Record<string, unknown>, visited: Set<string>): unknown {
-  if (Array.isArray(node)) return node.map((item) => derefNode(item, root, visited))
-  if (isRecord(node)) {
-    if (typeof node['$ref'] === 'string' && (node['$ref'] === '#' || node['$ref'].startsWith('#/'))) {
-      const ref = node['$ref']
-      if (visited.has(ref)) return node
-      const resolved = resolveLocalJsonPointer(root, ref)
+interface DerefContext {
+  readonly root: Record<string, unknown>
+  readonly visitedRefs: Set<string>
+  readonly activeObjects: WeakSet<object>
+  readonly untouchedOriginals: WeakSet<object>
+  remainingNodes: number
+  budgetExhausted: boolean
+  unresolvedDefs: boolean
+  unresolvedDefinitions: boolean
+}
+
+function noteUnresolvedRef(ctx: DerefContext, ref: string, inDefsBucket: boolean, inDefinitionsBucket: boolean): void {
+  if (!inDefsBucket && ref.startsWith('#/$defs/')) ctx.unresolvedDefs = true
+  if (!inDefinitionsBucket && ref.startsWith('#/definitions/')) ctx.unresolvedDefinitions = true
+}
+
+function cloneAndDeref(
+  node: unknown,
+  ctx: DerefContext,
+  isRoot: boolean,
+  inDefsBucket: boolean,
+  inDefinitionsBucket: boolean,
+): unknown {
+  if (typeof node !== 'object' || node === null) return node
+  if (ctx.activeObjects.has(node)) return {}
+  if (ctx.remainingNodes <= 0) {
+    // Preserve $defs/definitions whenever expansion stops early so nested $refs never dangle,
+    // and mark the returned original reference so normalization never mutates caller input.
+    ctx.budgetExhausted = true
+    ctx.untouchedOriginals.add(node)
+    return node
+  }
+  ctx.remainingNodes -= 1
+
+  if (Array.isArray(node)) {
+    ctx.activeObjects.add(node)
+    const out = new Array<unknown>(node.length)
+    for (let i = 0; i < node.length; i++) {
+      out[i] = cloneAndDeref(node[i], ctx, false, inDefsBucket, inDefinitionsBucket)
+    }
+    ctx.activeObjects.delete(node)
+    return out
+  }
+
+  const rec = node as Record<string, unknown>
+  const ref = rec.$ref
+  if (typeof ref === 'string' && (ref === '#' || ref.startsWith('#/'))) {
+    if (!ctx.visitedRefs.has(ref) && ctx.remainingNodes > 0) {
+      const resolved = resolveLocalJsonPointer(ctx.root, ref)
       if (resolved.found) {
-        visited.add(ref)
-        const inlined = derefNode(resolved.value, root, visited)
-        visited.delete(ref)
+        ctx.visitedRefs.add(ref)
+        const inlined = cloneAndDeref(resolved.value, ctx, false, inDefsBucket, inDefinitionsBucket)
+        ctx.visitedRefs.delete(ref)
         if (isRecord(inlined)) {
           const merged: Record<string, unknown> = { ...inlined }
-          for (const [k, v] of Object.entries(node)) {
-            if (k === '$ref') continue
-            merged[k] = derefNode(v, root, visited)
+          ctx.activeObjects.add(rec)
+          for (const k in rec) {
+            if (!Object.prototype.hasOwnProperty.call(rec, k) || k === '$ref') continue
+            if (isRoot && k === '$schema') continue
+            merged[k] = cloneAndDeref(rec[k], ctx, false, inDefsBucket || k === '$defs', inDefinitionsBucket || k === 'definitions')
           }
+          ctx.activeObjects.delete(rec)
           return merged
         }
         return inlined
       }
-      return node
     }
-    const res: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(node)) {
-      res[k] = derefNode(v, root, visited)
+    noteUnresolvedRef(ctx, ref, inDefsBucket, inDefinitionsBucket)
+    ctx.activeObjects.add(rec)
+    const kept: Record<string, unknown> = {}
+    for (const k in rec) {
+      if (!Object.prototype.hasOwnProperty.call(rec, k)) continue
+      if (isRoot && k === '$schema') continue
+      kept[k] = k === '$ref'
+        ? ref
+        : cloneAndDeref(rec[k], ctx, false, inDefsBucket || k === '$defs', inDefinitionsBucket || k === 'definitions')
     }
-    return res
+    ctx.activeObjects.delete(rec)
+    return kept
   }
-  return node
-}
 
-function hasUnresolvedDefinitionRef(node: unknown, bucketKey: string): boolean {
-  if (Array.isArray(node)) return node.some((child) => hasUnresolvedDefinitionRef(child, bucketKey))
-  if (isRecord(node)) {
-    const ref = node['$ref']
-    if (typeof ref === 'string' && ref.startsWith(`#/${bucketKey}/`)) return true
-    for (const [k, v] of Object.entries(node)) {
-      if (k === bucketKey) continue
-      if (hasUnresolvedDefinitionRef(v, bucketKey)) return true
-    }
+  ctx.activeObjects.add(rec)
+  const res: Record<string, unknown> = {}
+  for (const k in rec) {
+    if (!Object.prototype.hasOwnProperty.call(rec, k)) continue
+    if (isRoot && k === '$schema') continue
+    res[k] = cloneAndDeref(
+      rec[k],
+      ctx,
+      false,
+      inDefsBucket || k === '$defs',
+      inDefinitionsBucket || k === 'definitions',
+    )
   }
-  return false
+  ctx.activeObjects.delete(rec)
+  return res
 }
 
 function inferValueType(val: unknown): string | undefined {
@@ -96,55 +145,76 @@ function inferValueType(val: unknown): string | undefined {
 }
 
 function inferTypeFromValues(values: unknown[]): string | undefined {
-  const types = new Set<string>()
-  for (const v of values) {
-    const t = inferValueType(v)
-    if (t) types.add(t)
-  }
-  if (types.has('number') && types.has('integer')) types.delete('integer')
-  if (types.size === 1) return types.values().next().value
-  return undefined
-}
-
-function normalizeSchemaProperties(node: unknown): void {
-  if (!isRecord(node)) return
-
-  if (isRecord(node.properties)) {
-    for (const propSchema of Object.values(node.properties)) {
-      if (isRecord(propSchema)) {
-        if (!propSchema.type && !propSchema.$ref) {
-          if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0) {
-            propSchema.type = inferTypeFromValues(propSchema.enum) ?? 'string'
-          } else if (propSchema.const !== undefined) {
-            propSchema.type = inferValueType(propSchema.const) ?? 'string'
-          } else if (isRecord(propSchema.properties)) {
-            propSchema.type = 'object'
-          } else if (propSchema.items) {
-            propSchema.type = 'array'
-          }
-        }
-        normalizeSchemaProperties(propSchema)
+  let seen: string | undefined
+  for (let i = 0; i < values.length; i++) {
+    const t = inferValueType(values[i])
+    if (!t) continue
+    if (seen === undefined) {
+      seen = t
+    } else if (seen !== t) {
+      if ((seen === 'integer' && t === 'number') || (seen === 'number' && t === 'integer')) {
+        seen = 'number'
+      } else {
+        return undefined
       }
     }
   }
-  if (isRecord(node.items)) {
-    normalizeSchemaProperties(node.items)
-  } else if (Array.isArray(node.items)) {
-    for (const item of node.items) normalizeSchemaProperties(item)
+  return seen
+}
+
+function normalizeSchemaProperties(node: unknown, seen: WeakSet<object>, untouched: WeakSet<object>): void {
+  if (!isRecord(node) || seen.has(node) || untouched.has(node)) return
+  seen.add(node)
+
+  const props = node.properties
+  if (isRecord(props) && !untouched.has(props)) {
+    for (const key in props) {
+      if (!Object.prototype.hasOwnProperty.call(props, key)) continue
+      const propSchema = props[key]
+      if (!isRecord(propSchema) || untouched.has(propSchema)) continue
+      if (!propSchema.type && !propSchema.$ref) {
+        if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0) {
+          propSchema.type = inferTypeFromValues(propSchema.enum) ?? 'string'
+        } else if (propSchema.const !== undefined) {
+          propSchema.type = inferValueType(propSchema.const) ?? 'string'
+        } else if (isRecord(propSchema.properties)) {
+          propSchema.type = 'object'
+        } else if (propSchema.items) {
+          propSchema.type = 'array'
+        }
+      }
+      normalizeSchemaProperties(propSchema, seen, untouched)
+    }
+  }
+  const items = node.items
+  if (isRecord(items)) {
+    normalizeSchemaProperties(items, seen, untouched)
+  } else if (Array.isArray(items) && !untouched.has(items)) {
+    for (let i = 0; i < items.length; i++) normalizeSchemaProperties(items[i], seen, untouched)
   }
 }
 
 export function normalizeKimiToolSchema(schema: unknown): Record<string, unknown> {
-  if (!isRecord(schema)) return { type: 'object', properties: {} }
-  const cloned = cloneJsonValue(schema) as Record<string, unknown>
-  delete cloned.$schema
+  if (!isRecord(schema)) return { ...EMPTY_SCHEMA, properties: {} }
+  const cached = SCHEMA_CACHE.get(schema)
+  if (cached !== undefined) return cached
 
-  const visited = new Set<string>()
-  const dereffed = derefNode(cloned, cloned, visited) as Record<string, unknown>
-  if (!hasUnresolvedDefinitionRef(dereffed, '$defs')) delete dereffed.$defs
-  if (!hasUnresolvedDefinitionRef(dereffed, 'definitions')) delete dereffed.definitions
+  const ctx: DerefContext = {
+    root: schema,
+    visitedRefs: new Set<string>(),
+    activeObjects: new WeakSet<object>(),
+    untouchedOriginals: new WeakSet<object>(),
+    remainingNodes: MAX_DEREF_NODES,
+    budgetExhausted: false,
+    unresolvedDefs: false,
+    unresolvedDefinitions: false,
+  }
+  const dereffed = cloneAndDeref(schema, ctx, true, false, false) as Record<string, unknown>
+  if ('$defs' in dereffed && !ctx.unresolvedDefs && !ctx.budgetExhausted) delete dereffed.$defs
+  if ('definitions' in dereffed && !ctx.unresolvedDefinitions && !ctx.budgetExhausted) delete dereffed.definitions
 
-  normalizeSchemaProperties(dereffed)
+  normalizeSchemaProperties(dereffed, new WeakSet<object>(), ctx.untouchedOriginals)
+  SCHEMA_CACHE.set(schema, dereffed)
   return dereffed
 }
 

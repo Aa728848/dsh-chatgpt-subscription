@@ -1,9 +1,6 @@
 /**
- * Recovery of tool calls the model PRINTED instead of emitting structurally. Measured upstream behaviour (and the reason workbuddy2api-hub has the same recovery, `wb_proxy.py` "Printed tool
- * calls on the Chat Completions path"): a tools request sometimes answers with the call spelled out inside `content` — either the full-width DSML form <||DSML|| calls><||DSML|| invoke
- * name="run_code"> <||DSML|| parameter name="code">print(1)</||DSML|| parameter> </||DSML|| invoke></||DSML|| calls> or a hybrid the model mixes on its own: a plain opening tag closed by DSML
- * tags, with the first parameter's close tag swallowed. Forwarded verbatim the client sees prose, finds no call, and the turn simply ends — reported by users as "it keeps stopping by itself". A
- * structured `tool_calls` delta always wins; this only runs for text, which is why the recovery is a pure function over the accumulated content.
+ * Recovery of tool calls the model PRINTED instead of emitting structurally.
+ * Supports full-width `<||DSML|| calls>...` and hybrid `<tool><parameter ...>` forms.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -21,23 +18,29 @@ export interface PrintedRecovery {
   clean: string;
 }
 
-const TAG_START = '<[^>]*DSML[^>]*';
-const CALLS_RE = new RegExp(`${TAG_START}calls>(.*?)</[^>]*DSML[^>]*calls>`, 's');
-const INVOKE_RE = new RegExp(`${TAG_START}invoke\\s+name=["']([^"']+)["']>(.*?)</[^>]*invoke>`, 's');
-const DSML_PARAM_RE = new RegExp(`${TAG_START}parameter\\s+name=["']([^"']+)["'][^>]*>(.*?)</[^>]*parameter>`, 's');
+// Disallow '<' inside tag headers so repeated `<DSML` without `>` cannot cause O(N^3) backtracking.
+const TAG_START = '<[^<>]*DSML[^<>]*';
+const CALLS_RE = new RegExp(`${TAG_START}calls>(.*?)</[^<>]*DSML[^<>]*calls>`, 's');
+const INVOKE_RE_G = new RegExp(`${TAG_START}invoke\\s+name=["']([^"']+)["']>(.*?)</[^<>]*invoke>`, 'gs');
+const DSML_PARAM_RE_G = new RegExp(`${TAG_START}parameter\\s+name=["']([^"']+)["'][^<>]*>(.*?)</[^<>]*parameter>`, 'gs');
 
 const PARAM_TAGS = 'parameter|param|arg|argument';
+const PARAM_TAG_SET = new Set(['parameter', 'param', 'arg', 'argument']);
+const LEAK_PARAM_WORD_RE = /param|arg/i;
+const LEAK_PARAM_HINT_RE = /<\s*(?:\|\s*DSML\s*\|\s*)?(?:parameter|param|arg|argument)\b/i;
 const LEAK_PARAM_RE = new RegExp(
-  `<\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(${PARAM_TAGS})\\b([^>]*)>(.*?)</\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(?:parameter|param|arg|argument)\\s*>`,
+  `<\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(${PARAM_TAGS})\\b([^<>]*)>(.*?)</\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(?:parameter|param|arg|argument)\\s*>`,
   'gis',
 );
-const LEAK_TAG_RE = /<\s*\/?\s*(?:\|\s*DSML\s*\|\s*)?([A-Za-z_][A-Za-z0-9_]*)([^>]*)>/g;
+const LEAK_TAG_RE = /<\s*\/?\s*(?:\|\s*DSML\s*\|\s*)?([A-Za-z_][A-Za-z0-9_]*)([^<>]*)>/g;
+const TRAILING_CLOSE_TAG_RE = /<\s*\/\s*(?:\|\s*DSML\s*\|\s*)?[A-Za-z_][A-Za-z0-9_]*[^<>]*>/iy;
 const LEAK_NAME_ATTR_RE = /name\s*=\s*["']([^"']*)["']/;
+const FULLWIDTH_DSML_RE = /\uff5c+\s*DSML\s*\uff5c+/g;
 const WRAPPER_TAGS = new Set(['calls', 'tool_calls', 'function_calls', 'function_call']);
 
 /** Fold the full-width spelling of the DSML token back to ASCII bars. */
 function normalizeDsmlBars(text: string): string {
-  return text.replace(/\uff5c+\s*DSML\s*\uff5c+/g, '|DSML|');
+  return text.includes('\uff5c') ? text.replace(FULLWIDTH_DSML_RE, '|DSML|') : text;
 }
 
 function callId(): string {
@@ -64,14 +67,17 @@ function stripSpans(text: string, spans: readonly (readonly [number, number])[])
 
 /** Recover the full-width `<||DSML|| …>` spelling. */
 export function parseDsmlToolCalls(text: string): PrintedRecovery | null {
-  if (text === '' || !text.includes('DSML')) return null;
+  if (text === '' || !text.includes('calls>') || !text.includes('DSML')) return null;
   const block = CALLS_RE.exec(text);
   if (block === null) return null;
   const callsBlock = block[1] ?? '';
   const calls: PrintedToolCall[] = [];
-  for (const invoke of callsBlock.matchAll(new RegExp(INVOKE_RE.source, 'gs'))) {
+  INVOKE_RE_G.lastIndex = 0;
+  for (let invoke = INVOKE_RE_G.exec(callsBlock); invoke !== null; invoke = INVOKE_RE_G.exec(callsBlock)) {
     const params: Record<string, string> = {};
-    for (const param of (invoke[2] ?? '').matchAll(new RegExp(DSML_PARAM_RE.source, 'gs'))) {
+    const body = invoke[2] ?? '';
+    DSML_PARAM_RE_G.lastIndex = 0;
+    for (let param = DSML_PARAM_RE_G.exec(body); param !== null; param = DSML_PARAM_RE_G.exec(body)) {
       params[param[1] ?? ''] = (param[2] ?? '').trim();
     }
     calls.push({ id: callId(), name: invoke[1] ?? '', arguments: argumentsOf(params) });
@@ -97,24 +103,19 @@ interface TagSite {
   attrs: string;
 }
 
-/**
- * Recover the hybrid spelling, driven by the `<parameter>` elements.
- *
- * Parameter elements are spelled the same way in both shapes and a parameter
- * name is the one thing a call cannot do without, so they are the anchor; the
- * nearest preceding opening tag that is neither a wrapper nor a parameter names
- * the tool.
- */
+/** Recover the hybrid spelling, driven by `<parameter>` elements as anchors. */
 export function parseLeakedToolCalls(text: string): PrintedRecovery | null {
-  if (text === '' || !text.includes('<')) return null;
+  if (text === '' || !text.includes('<') || !LEAK_PARAM_WORD_RE.test(text)) return null;
   const normalized = normalizeDsmlBars(text);
+  if (!LEAK_PARAM_HINT_RE.test(normalized)) return null;
 
   const params: ParamSite[] = [];
-  for (const match of normalized.matchAll(LEAK_PARAM_RE)) {
+  LEAK_PARAM_RE.lastIndex = 0;
+  for (let match = LEAK_PARAM_RE.exec(normalized); match !== null; match = LEAK_PARAM_RE.exec(normalized)) {
     const attrs = match[2] ?? '';
     const attr = LEAK_NAME_ATTR_RE.exec(attrs);
     const name = attr?.[1] ?? '';
-    if (name === '' || match.index === undefined) continue;
+    if (name === '') continue;
     params.push({
       start: match.index,
       name,
@@ -125,37 +126,49 @@ export function parseLeakedToolCalls(text: string): PrintedRecovery | null {
   if (params.length === 0) return null;
 
   const tags: TagSite[] = [];
-  for (const match of normalized.matchAll(LEAK_TAG_RE)) {
-    if (match.index === undefined) continue;
+  LEAK_TAG_RE.lastIndex = 0;
+  for (let match = LEAK_TAG_RE.exec(normalized); match !== null; match = LEAK_TAG_RE.exec(normalized)) {
+    const raw = match[0];
+    let p = 1;
+    while (p < raw.length && raw.charCodeAt(p) <= 32) p++;
     tags.push({
       start: match.index,
-      end: match.index + match[0].length,
+      end: match.index + raw.length,
       name: (match[1] ?? '').toLowerCase(),
-      closing: (match[0].trimStart().startsWith('</')),
+      closing: raw.charCodeAt(p) === 47,
       attrs: match[2] ?? '',
     });
   }
 
-  interface Group { owner: TagSite | null; params: Record<string, string>; spans: [number, number][] }
+  interface Group { owner: TagSite | null; toolName: string; params: Record<string, string>; first: number; last: number }
   const groups: Group[] = [];
+  // Monotonic two-pointer scan over sorted `params` and `tags` keeps attribution O(P + T).
+  let tagIdx = 0;
+  let latestOwner: TagSite | null = null;
   for (const site of params) {
-    let owner: TagSite | null = null;
-    for (const tag of tags) {
-      if (tag.start >= site.start) break;
-      if (tag.closing) continue;
-      if (WRAPPER_TAGS.has(tag.name)) continue;
-      if (new RegExp(`^(${PARAM_TAGS})$`, 'i').test(tag.name)) continue;
-      owner = tag;
+    while (tagIdx < tags.length && tags[tagIdx]!.start < site.start) {
+      const tag = tags[tagIdx++]!;
+      if (!tag.closing && !WRAPPER_TAGS.has(tag.name) && !PARAM_TAG_SET.has(tag.name)) {
+        latestOwner = tag;
+      }
     }
+    const owner = latestOwner;
     const nameAttr = owner === null ? null : LEAK_NAME_ATTR_RE.exec(owner.attrs);
     const toolName = owner === null ? '' : (nameAttr?.[1] ?? owner.name).trim();
     if (toolName === '') continue;
-    const last = groups[groups.length - 1];
-    if (last !== undefined && owner !== null && last.owner !== null && last.owner.start === owner.start) {
-      last.params[site.name] = site.value;
-      last.spans.push([site.start, site.end]);
+    const prev = groups[groups.length - 1];
+    if (prev !== undefined && owner !== null && prev.owner !== null && prev.owner.start === owner.start) {
+      prev.params[site.name] = site.value;
+      if (site.start < prev.first && prev.owner === null) prev.first = site.start;
+      if (site.end > prev.last) prev.last = site.end;
     } else {
-      groups.push({ owner, params: { [site.name]: site.value }, spans: [[site.start, site.end]] });
+      groups.push({
+        owner,
+        toolName,
+        params: { [site.name]: site.value },
+        first: owner?.start ?? site.start,
+        last: site.end,
+      });
     }
   }
   if (groups.length === 0) return null;
@@ -163,20 +176,23 @@ export function parseLeakedToolCalls(text: string): PrintedRecovery | null {
   const regions: [number, number][] = [];
   const calls: PrintedToolCall[] = [];
   for (const group of groups) {
-    const first = group.owner?.start ?? Math.min(...group.spans.map((span) => span[0]));
-    let last = Math.max(...group.spans.map((span) => span[1]));
-    // Swallow the closing tags trailing the final parameter.
+    let last = group.last;
     for (;;) {
       let next = last;
-      while (next < normalized.length && ' \t\r\n'.includes(normalized[next] ?? '')) next += 1;
-      const tag = /^<\s*\/\s*(?:\|\s*DSML\s*\|\s*)?[A-Za-z_][A-Za-z0-9_]*[^>]*>/i.exec(normalized.slice(next));
+      while (next < normalized.length) {
+        const c = normalized.charCodeAt(next);
+        if (c === 32 || c === 9 || c === 13 || c === 10) next += 1;
+        else break;
+      }
+      TRAILING_CLOSE_TAG_RE.lastIndex = next;
+      const tag = TRAILING_CLOSE_TAG_RE.exec(normalized);
       if (tag === null) break;
       last = next + tag[0].length;
     }
-    regions.push([first, last]);
+    regions.push([group.first, last]);
     calls.push({
       id: callId(),
-      name: (group.owner === null ? '' : (LEAK_NAME_ATTR_RE.exec(group.owner.attrs)?.[1] ?? group.owner.name)).trim(),
+      name: group.toolName,
       arguments: argumentsOf(group.params),
     });
   }
@@ -184,8 +200,8 @@ export function parseLeakedToolCalls(text: string): PrintedRecovery | null {
 
   let clean = stripSpans(normalized, regions);
   const leftover: [number, number][] = [];
-  for (const match of clean.matchAll(LEAK_TAG_RE)) {
-    if (match.index === undefined) continue;
+  LEAK_TAG_RE.lastIndex = 0;
+  for (let match = LEAK_TAG_RE.exec(clean); match !== null; match = LEAK_TAG_RE.exec(clean)) {
     const tagText = normalizeDsmlBars(match[0]).toUpperCase();
     const name = (match[1] ?? '').toLowerCase();
     if (tagText.includes('DSML') || WRAPPER_TAGS.has(name)) {
@@ -202,9 +218,9 @@ export function recoverPrintedToolCalls(text: string): PrintedRecovery | null {
 }
 
 const TAG_NAMES = 'run_code|run_shell|invoke|parameter|param|arg|argument|calls|tool_calls|function_calls|function_call';
-const OPENER_RE = new RegExp(`^<\\s*/?\\s*(?:\\|\\s*DSML\\s*\\||(?:${TAG_NAMES})\\b)`, 'i');
+const OPENER_RE_Y = new RegExp(`<\\s*/?\\s*(?:[|\\uff5c]+\\s*DSML\\s*[|\\uff5c]+|(?:${TAG_NAMES})\\b)`, 'iy');
 const CLOSER_RE = new RegExp(
-  `<\\s*/\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(?:${TAG_NAMES})(?:\\s+[^>]*)?>`,
+  `<\\s*/\\s*(?:[|\\uff5c]+\\s*DSML\\s*[|\\uff5c]+\\s*)?(?:${TAG_NAMES})(?:\\s+[^<>]*)?>`,
   'i',
 );
 const OPENERS = [
@@ -215,20 +231,53 @@ const OPENERS = [
   '<|dsml|', '</|dsml|', '<||dsml', '</||dsml',
 ] as const;
 
-/**
- * Index from which a streaming text buffer must be held back.
- *
- * The earliest `<` that either opens a recognisable tag or could still grow
- * into one (a delta may split `<parameter` across frames), or -1 when the
- * whole buffer is safe to emit as prose.
- */
+/** Bitmask of ASCII/fullwidth bytes that can immediately follow `<` or `</` in a printed tool opener. */
+function isOpenerStartByte(c: number): boolean {
+  if (c === 0xff5c) return true;
+  const lo = c >= 65 && c <= 90 ? c + 32 : c;
+  return lo === 124 /* | */ || lo === 114 /* r */ || lo === 105 /* i */ || lo === 112 /* p */
+    || lo === 97 /* a */ || lo === 99 /* c */ || lo === 116 /* t */ || lo === 102 /* f */;
+}
+
+/** Earliest `<` that opens or could grow into a printed tool tag, or -1 if safe to flush. */
 export function printedCallHoldIndex(text: string): number {
+  const len = text.length;
   for (let index = text.indexOf('<'); index !== -1; index = text.indexOf('<', index + 1)) {
-    const rest = text.slice(index);
-    if (OPENER_RE.test(rest)) return index;
-    // A partial spelling: compare the shortest decisive prefix.
-    const head = rest.replace(/\s+/g, '').toLowerCase().slice(0, 18);
-    if (OPENERS.some((opener) => opener.startsWith(head))) return index;
+    let pos = index + 1;
+    while (pos < len) {
+      const c = text.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12 || c === 0xa0) pos++;
+      else break;
+    }
+    if (pos === len) return index;
+    let first = text.charCodeAt(pos);
+    if (first === 47 /* / */) {
+      pos++;
+      while (pos < len) {
+        const c = text.charCodeAt(pos);
+        if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12 || c === 0xa0) pos++;
+        else break;
+      }
+      if (pos === len) return index;
+      first = text.charCodeAt(pos);
+    }
+    if (!isOpenerStartByte(first)) continue;
+    OPENER_RE_Y.lastIndex = index;
+    if (OPENER_RE_Y.test(text)) return index;
+    let head = '<';
+    let scan = index + 1;
+    let closed = false;
+    while (scan < len && head.length < 18) {
+      const c = text.charCodeAt(scan++);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12 || c === 0xa0) continue;
+      if (c === 62) { closed = true; break; }
+      head += c === 0xff5c ? '|' : (c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : text[scan - 1]!);
+    }
+    if (!closed) {
+      for (let i = 0; i < OPENERS.length; i++) {
+        if (OPENERS[i]!.startsWith(head)) return index;
+      }
+    }
   }
   return -1;
 }

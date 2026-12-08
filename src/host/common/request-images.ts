@@ -96,24 +96,49 @@ function base64Length(bytes: number): number {
  * request version, so stored bytes over-count and would drop an image that fits.
  * Without a resolved map, stored size is the fallback.
  */
-function inlinePayloadOf(block: Record<string, unknown>): string | undefined {
+function rawInlineDataOf(block: Record<string, unknown>): string | undefined {
   let data = asString(block.data) || asString(block.base64)
   const source = isRecord(block.source) ? block.source : undefined
   if (!data && source) data = asString(source.data) || asString(source.base64)
-  if (data?.startsWith('data:')) {
-    const matched = data.match(/^data:([^;,]+);base64,(.*)$/s)
-    if (matched) data = matched[2] ?? ''
+  return data
+}
+
+/** Zero-copy start offset of base64 payload in a `data:<mime>;base64,<payload>` URL, or 0 for raw base64. */
+function dataUrlBase64Offset(data: string): number {
+  if (!data.startsWith('data:')) return 0
+  const marker = data.indexOf(';base64,', 5)
+  if (marker <= 5) return 0
+  // Match `^data:([^;,]+);base64,` by ensuring the media type has no `,` or `;`.
+  for (let i = 5; i < marker; i++) {
+    const c = data.charCodeAt(i)
+    if (c === 59 || c === 44) return 0
   }
-  // An empty payload is no payload: the wire will not carry this image.
-  return data === undefined || data === '' ? undefined : data
+  return marker + 8
+}
+
+const INLINE_HASH_CACHE = new WeakMap<object, string>()
+
+function inlinePayloadOf(block: Record<string, unknown>): string | undefined {
+  const data = rawInlineDataOf(block)
+  if (data === undefined || data === '') return undefined
+  const offset = dataUrlBase64Offset(data)
+  if (offset >= data.length) return undefined
+  return offset === 0 ? data : data.slice(offset)
+}
+
+function inlinePayloadLengthOf(block: Record<string, unknown>): number | undefined {
+  const data = rawInlineDataOf(block)
+  if (data === undefined || data === '') return undefined
+  const len = data.length - dataUrlBase64Offset(data)
+  return len === 0 ? undefined : len
 }
 
 function requestImagePayloadLength(
   block: Record<string, unknown>,
   images?: ResolvedRequestImages,
 ): number | undefined {
-  const data = inlinePayloadOf(block)
-  if (data !== undefined) return data.length
+  const inlineLen = inlinePayloadLengthOf(block)
+  if (inlineLen !== undefined) return inlineLen
 
   const attachment = attachmentOf(block)
   if (!attachment) return undefined
@@ -288,9 +313,13 @@ export function requestImageKey(
   if (requestImagePayloadLength(block, images) === undefined) return undefined
   const attachment = attachmentOf(block)
   if (attachment !== undefined) return `attachment:${attachment.attachmentId}`
+  const cached = INLINE_HASH_CACHE.get(block)
+  if (cached !== undefined) return cached
   const data = inlinePayloadOf(block)
   if (data === undefined) return undefined
-  return `inline:${createHash('sha256').update(data).digest('hex')}`
+  const key = `inline:${createHash('sha256').update(data).digest('hex')}`
+  INLINE_HASH_CACHE.set(block, key)
+  return key
 }
 
 interface ImageOccurrence {

@@ -289,51 +289,97 @@ const LATIN_TERMINATORS: ReadonlySet<string> = new Set(['.', '!', '?'])
 const TRAILING_SPACE = /\s/
 const WHITESPACE_RUN = /\s+/g
 
-function sentenceGrams(sentence: string): Set<string> {
-  const grams = new Set<string>()
-  for (let i = 0; i + SEMANTIC_NGRAM_SIZE <= sentence.length; i++) {
-    grams.add(sentence.slice(i, i + SEMANTIC_NGRAM_SIZE))
+/** Pack three UTF-16 code units into an exact 48-bit integer (< 2^53) to avoid substring allocations. */
+function sentencePackedGrams(sentence: string): number[] {
+  const len = sentence.length
+  if (len < SEMANTIC_NGRAM_SIZE) return []
+  const seen = new Set<number>()
+  const out: number[] = []
+  let c0 = sentence.charCodeAt(0)
+  let c1 = sentence.charCodeAt(1)
+  for (let i = 2; i < len; i++) {
+    const c2 = sentence.charCodeAt(i)
+    const packed = c0 * 4294967296 + (((c1 << 16) | c2) >>> 0)
+    if (!seen.has(packed)) {
+      seen.add(packed)
+      out.push(packed)
+    }
+    c0 = c1
+    c1 = c2
   }
-  return grams
-}
-
-function gramJaccard(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0
-  let shared = 0
-  for (const gram of a) {
-    if (b.has(gram)) shared++
-  }
-  return shared / (a.size + b.size - shared)
+  return out
 }
 
 /**
  * Mean best Jaccard match of each sentence against one at least `lag` positions
- * earlier. Character n-grams avoid a tokenizer and survive mixed CJK/Latin text;
- * the lag keeps healthy enumeration, which reuses only adjacent framing, out.
+ * earlier. Uses an incremental 3-gram inverted index so disjoint sentences run
+ * in near-linear time while staying mathematically identical to pairwise Jaccard.
  */
 export function semanticRecurrence(window: string, lag: number): number {
   return sentenceRecurrence(splitSentences(window), lag)
 }
 
 function sentenceRecurrence(sentences: readonly string[], lag: number): number {
-  const grams = sentences.map(sentenceGrams)
-  if (grams.length <= lag) return 0
+  const n = sentences.length
+  if (lag <= 0 || n <= lag) return 0
+  const grams = new Array<number[]>(n)
+  for (let i = 0; i < n; i++) grams[i] = sentencePackedGrams(sentences[i]!)
+
+  const postings = new Map<number, number[]>()
+  const seenExact = new Set<string>()
+  const sharedCounts = new Int32Array(n)
+  const touched: number[] = []
   let total = 0
   let counted = 0
-  for (let i = lag; i < grams.length; i++) {
+
+  for (let i = lag; i < n; i++) {
+    const addIdx = i - lag
+    const addGrams = grams[addIdx]!
+    if (addGrams.length > 0) {
+      seenExact.add(sentences[addIdx]!)
+      for (let g = 0; g < addGrams.length; g++) {
+        const key = addGrams[g]!
+        let list = postings.get(key)
+        if (list === undefined) {
+          list = [addIdx]
+          postings.set(key, list)
+        } else {
+          list.push(addIdx)
+        }
+      }
+    }
+
     const current = grams[i]!
+    const curSize = current.length
+    counted++
+    if (curSize === 0) continue
+    if (seenExact.has(sentences[i]!)) {
+      total += 1
+      continue
+    }
+
+    touched.length = 0
+    for (let g = 0; g < curSize; g++) {
+      const list = postings.get(current[g]!)
+      if (list === undefined) continue
+      for (let k = 0; k < list.length; k++) {
+        const j = list[k]!
+        const prev = sharedCounts[j]!
+        if (prev === 0) touched.push(j)
+        sharedCounts[j] = prev + 1
+      }
+    }
+
     let best = 0
-    for (let j = 0; j <= i - lag; j++) {
-      const earlier = grams[j]!
-      // Jaccard cannot exceed the smaller set over the larger, so a pair that cannot
-      // beat the running best is never intersected.
-      const ceiling = Math.min(current.size, earlier.size) / Math.max(current.size, earlier.size)
-      if (ceiling <= best) continue
-      const similarity = gramJaccard(current, earlier)
-      if (similarity > best) best = similarity
+    for (let t = 0; t < touched.length; t++) {
+      const j = touched[t]!
+      const shared = sharedCounts[j]!
+      sharedCounts[j] = 0
+      const union = curSize + grams[j]!.length - shared
+      const sim = shared / union
+      if (sim > best) best = sim
     }
     total += best
-    counted++
   }
   return counted === 0 ? 0 : total / counted
 }

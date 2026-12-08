@@ -11,6 +11,12 @@ import {
 import { promptCachePolicyOf, type PromptCacheOverride } from './prompt-cache-policy.ts'
 import { isAuxiliaryRequest } from './prefix-request-coordinator.ts'
 
+const TOOLS_HASH_CACHE = new WeakMap<readonly unknown[], string>()
+const SYS_HASH_CACHE = new Map<string, string>()
+const MAX_SYS_HASH_CACHE = 64
+const FNV_OFFSET = 0x811c9dc5
+const FNV_PRIME = 0x01000193
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -18,7 +24,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function firstTextOf(content: unknown): string | undefined {
   if (typeof content === 'string') return content.trim() === '' ? undefined : content
   if (!Array.isArray(content)) return undefined
-  for (const block of content) {
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i]
     if (!isRecord(block)) continue
     if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') return block.text
     if (block.type === 'tool-result') {
@@ -70,11 +77,12 @@ function normalizeAgentInstructionsMessage(message: Message): Message {
   if (firstIdx < 0) return message
   const closeTag = '\n</system-reminder>'
   const closeIdx = raw.lastIndexOf(closeTag)
-  if (closeIdx <= firstIdx) return message
+  if (closeIdx <= firstIdx + marker.length) return message
   const header = raw.slice(0, firstIdx)
-  const body = raw.slice(firstIdx + 2, closeIdx)
+  // Skip the full marker so section[0] matches the same prefix-stripped shape as section[1..n].
+  const body = raw.slice(firstIdx + marker.length, closeIdx)
   const tail = raw.slice(closeIdx)
-  const sections = body.split('\n\nInstructions from: ')
+  const sections = body.split(marker)
   if (sections.length < 2) return message
   const tagged = sections.map((sec, idx) => {
     const firstLineEnd = sec.indexOf('\n')
@@ -84,7 +92,7 @@ function normalizeAgentInstructionsMessage(message: Message): Message {
   })
   if (!tagged.some((item, i) => i > 0 && item.rank < tagged[i - 1]!.rank)) return message
   tagged.sort((a, b) => a.rank - b.rank || a.idx - b.idx)
-  const rebuilt = `${header}\n\nInstructions from: ${tagged.map(item => item.sec).join('\n\nInstructions from: ')}${tail}`
+  const rebuilt = `${header}${marker}${tagged.map(item => item.sec).join(marker)}${tail}`
   return { ...message, content: [{ ...first, text: rebuilt }] as unknown as Message['content'] }
 }
 
@@ -95,53 +103,64 @@ export function orderStaticPrefixMessages(messages: readonly Message[]): Message
     while (leadEnd < messages.length && messages[leadEnd]!.role === 'user' && !isToolResultMessage(messages[leadEnd])) leadEnd += 1
 
     if (leadEnd > 0 && isCompactCheckpointMessage(messages[0])) {
-      const seenInLead = new Set<number>()
+      let seenMask = 0
       for (let i = 0; i < leadEnd; i++) {
         const tier = classifyBootstrapUserMessage(messages[i]!)
-        if (tier !== null) seenInLead.add(tier)
+        if (tier !== null) seenMask |= 1 << tier
       }
-      if (!seenInLead.has(1) && !seenInLead.has(2)) {
-        const hoistedByTier = new Map<1 | 2 | 3, { index: number; message: Message }>()
+      if ((seenMask & 0b0110) === 0) {
+        let h1: { index: number; message: Message } | undefined
+        let h2: { index: number; message: Message } | undefined
+        let h3: { index: number; message: Message } | undefined
         for (let i = leadEnd; i < messages.length; i++) {
           const msg = messages[i]!
           const tier = classifyBootstrapUserMessage(msg)
-          if ((tier === 1 || tier === 2 || tier === 3) && !hoistedByTier.has(tier)) {
-            hoistedByTier.set(tier, { index: i, message: tier === 2 ? normalizeAgentInstructionsMessage(msg) : msg })
-          }
+          if (tier === null || tier === 4 || (seenMask & (1 << tier)) !== 0) continue
+          if (tier === 1 && h1 === undefined) h1 = { index: i, message: msg }
+          else if (tier === 2 && h2 === undefined) h2 = { index: i, message: normalizeAgentInstructionsMessage(msg) }
+          else if (tier === 3 && h3 === undefined) h3 = { index: i, message: msg }
+          if ((h1 !== undefined || (seenMask & 2) !== 0) && (h2 !== undefined || (seenMask & 4) !== 0) && (h3 !== undefined || (seenMask & 8) !== 0)) break
         }
-        if (hoistedByTier.size > 0) {
-          const indices = new Set<number>()
-          const prefix: Message[] = []
-          for (const tier of [1, 2, 3] as const) {
-            const entry = hoistedByTier.get(tier)
-            if (entry !== undefined) {
-              indices.add(entry.index)
-              prefix.push(entry.message)
-            }
+        if (h1 !== undefined || h2 !== undefined || h3 !== undefined) {
+          const out: Message[] = []
+          if (h1 !== undefined) out.push(h1.message)
+          if (h2 !== undefined) out.push(h2.message)
+          if (h3 !== undefined) out.push(h3.message)
+          for (let i = 0; i < messages.length; i++) {
+            if (i === h1?.index || i === h2?.index || i === h3?.index) continue
+            out.push(messages[i]!)
           }
-          return [...prefix, ...messages.filter((_, index) => !indices.has(index))]
+          return out
         }
       }
     }
 
     if (leadEnd <= 1) return [...messages]
-    const seen = new Set<number>()
+    let seenMask = 0
     const tagged: Array<{ message: Message; rank: number; index: number }> = []
     let hasBootstrap = false
+    let needsReorder = false
+    let prevRank = 0
     for (let i = 0; i < leadEnd; i++) {
       const raw = messages[i]!
       const tier = classifyBootstrapUserMessage(raw)
-      if (tier !== null && !seen.has(tier)) {
-        seen.add(tier)
+      let msg = raw
+      let rank = 5
+      if (tier !== null && (seenMask & (1 << tier)) === 0) {
+        seenMask |= 1 << tier
         hasBootstrap = true
-        tagged.push({ message: tier === 2 ? normalizeAgentInstructionsMessage(raw) : raw, rank: tier, index: i })
-      } else tagged.push({ message: raw, rank: 5, index: i })
+        rank = tier
+        if (tier === 2) msg = normalizeAgentInstructionsMessage(raw)
+      }
+      if ((i > 0 && rank < prevRank) || msg !== raw) needsReorder = true
+      prevRank = rank
+      tagged.push({ message: msg, rank, index: i })
     }
-    if (!hasBootstrap) return [...messages]
-    const needsReorder = tagged.some((item, i) => (i > 0 && item.rank < tagged[i - 1]!.rank) || item.message !== messages[i])
-    if (!needsReorder) return [...messages]
+    if (!hasBootstrap || !needsReorder) return [...messages]
     tagged.sort((a, b) => a.rank - b.rank || a.index - b.index)
-    return [...tagged.map(item => item.message), ...messages.slice(leadEnd)]
+    const out = messages.slice()
+    for (let i = 0; i < leadEnd; i++) out[i] = tagged[i]!.message
+    return out
   } catch {
     return [...messages]
   }
@@ -159,24 +178,106 @@ export function withStaticPrefixOrdering<T extends GenerateOptions>(
   return changed ? { ...options, messages } : options
 }
 
-function allTextOf(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content.map(block => {
-    if (!isRecord(block)) return ''
-    if (block.type === 'text' && typeof block.text === 'string') return block.text
-    if (block.type === 'tool-result') return allTextOf(block.content)
-    return ''
-  }).join('')
+function hashTextUpdate(hash: number, text: string): number {
+  let h = hash
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, FNV_PRIME)
+  }
+  return h
+}
+
+function hashContentUpdate(hash: number, content: unknown): number {
+  if (typeof content === 'string') return hashTextUpdate(hash, content)
+  if (!Array.isArray(content)) return hash
+  let h = hash
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i]
+    if (!isRecord(block)) continue
+    if (block.type === 'text' && typeof block.text === 'string') h = hashTextUpdate(h, block.text)
+    else if (block.type === 'tool-result') h = hashContentUpdate(h, block.content)
+  }
+  return h
 }
 
 function prefixFingerprint(text: string): string {
-  let hash = 0x811c9dc5
-  for (let index = 0; index < text.length; index++) {
-    hash ^= text.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
+  return (hashTextUpdate(FNV_OFFSET, text) >>> 0).toString(16)
+}
+
+function hashTools(tools: readonly { name: string; description?: string; parameters?: unknown }[] | undefined): string {
+  if (tools === undefined || tools.length === 0) return 'none'
+  const cached = TOOLS_HASH_CACHE.get(tools)
+  if (cached !== undefined) return cached
+  const computed = prefixFingerprint(JSON.stringify(tools.map(tool => [tool.name, tool.description ?? '', tool.parameters ?? {}])))
+  TOOLS_HASH_CACHE.set(tools, computed)
+  return computed
+}
+
+/** Extract the ordered leading tier 1/2/3 messages without cloning the entire history. */
+function hashStaticBootstrapPrefix(messages: readonly Message[]): string {
+  const len = messages.length
+  if (len === 0) return 'none'
+  let t1: Message | undefined
+  let t2: Message | undefined
+  let t3: Message | undefined
+  let leadEnd = 0
+  while (leadEnd < len && messages[leadEnd]!.role === 'user' && !isToolResultMessage(messages[leadEnd])) leadEnd += 1
+
+  if (leadEnd > 0 && isCompactCheckpointMessage(messages[0])) {
+    let seenMask = 0
+    for (let i = 0; i < leadEnd; i++) {
+      const tier = classifyBootstrapUserMessage(messages[i]!)
+      if (tier !== null) seenMask |= 1 << tier
+    }
+    if ((seenMask & 0b0110) === 0) {
+      for (let i = leadEnd; i < len; i++) {
+        const msg = messages[i]!
+        const tier = classifyBootstrapUserMessage(msg)
+        if (tier === 1 && t1 === undefined) t1 = msg
+        else if (tier === 2 && t2 === undefined) t2 = normalizeAgentInstructionsMessage(msg)
+        else if (tier === 3 && t3 === undefined && (seenMask & 8) === 0) t3 = msg
+        if (t1 && t2 && (t3 || (seenMask & 8) !== 0)) break
+      }
+    }
+    if (!t1 && !t2 && !t3 && leadEnd > 1) {
+      for (let i = 0; i < leadEnd; i++) {
+        const msg = messages[i]!
+        const tier = classifyBootstrapUserMessage(msg)
+        if (tier === 1 && !t1) t1 = msg
+        else if (tier === 2 && !t2) t2 = normalizeAgentInstructionsMessage(msg)
+        else if (tier === 3 && !t3) t3 = msg
+      }
+    }
+  } else if (leadEnd === 1) {
+    const msg = messages[0]!
+    const tier = classifyBootstrapUserMessage(msg)
+    if (tier === 1) t1 = msg
+    else if (tier === 2) t2 = msg
+    else if (tier === 3) t3 = msg
+  } else if (leadEnd > 1) {
+    for (let i = 0; i < leadEnd; i++) {
+      const msg = messages[i]!
+      const tier = classifyBootstrapUserMessage(msg)
+      if (tier === 1 && !t1) t1 = msg
+      else if (tier === 2 && !t2) t2 = normalizeAgentInstructionsMessage(msg)
+      else if (tier === 3 && !t3) t3 = msg
+    }
   }
-  return (hash >>> 0).toString(16)
+
+  let h = FNV_OFFSET
+  let count = 0
+  for (const m of [t1, t2, t3]) {
+    if (m === undefined) continue
+    if (count > 0) h = hashTextUpdate(h, '\n\n')
+    h = hashContentUpdate(h, m.content)
+    count += 1
+  }
+  return count === 0 ? 'none' : (h >>> 0).toString(16)
+}
+
+/** Length-prefixed encoding prevents delimiter injection when fields contain `:`. */
+function encodeKeyPart(value: string): string {
+  return `${value.length}:${value}`
 }
 
 export function sharedPrefixGroupKey(
@@ -186,29 +287,41 @@ export function sharedPrefixGroupKey(
   accountScope: string,
 ): string | undefined {
   if (isAuxiliaryRequest(options)) return undefined
-  const systemParts: string[] = []
-  if (typeof options.system === 'string' && options.system.trim() !== '') systemParts.push(options.system)
-  // Only leading contiguous system messages form the static cold prefix;
-  // mid-conversation system messages stay in place and must not drift the group key.
   const leadingEnd = leadingSystemEndIndex(options.messages)
-  for (let index = 0; index < leadingEnd; index += 1) {
-    const text = extractSystemText(options.messages[index]!.content)
-    if (text !== '') systemParts.push(text)
+  const hasTopSystem = typeof options.system === 'string' && options.system.trim() !== ''
+  let systemHash: string
+  if (leadingEnd === 0) {
+    if (!hasTopSystem) return undefined
+    const sys = options.system as string
+    const cached = SYS_HASH_CACHE.get(sys)
+    if (cached !== undefined) {
+      systemHash = cached
+    } else {
+      systemHash = prefixFingerprint(sys)
+      if (SYS_HASH_CACHE.size >= MAX_SYS_HASH_CACHE) SYS_HASH_CACHE.clear()
+      SYS_HASH_CACHE.set(sys, systemHash)
+    }
+  } else {
+    let sysHash = FNV_OFFSET
+    let sysCount = 0
+    if (hasTopSystem) {
+      sysHash = hashTextUpdate(sysHash, options.system as string)
+      sysCount += 1
+    }
+    for (let index = 0; index < leadingEnd; index += 1) {
+      const text = extractSystemText(options.messages[index]!.content)
+      if (text !== '') {
+        if (sysCount > 0) sysHash = hashTextUpdate(sysHash, '\n\n')
+        sysHash = hashTextUpdate(sysHash, text)
+        sysCount += 1
+      }
+    }
+    if (sysCount === 0) return undefined
+    systemHash = (sysHash >>> 0).toString(16)
   }
-  if (systemParts.length === 0) return undefined
-  const systemHash = prefixFingerprint(systemParts.join('\n\n'))
-  const tools = options.tools ?? []
-  const toolsHash = tools.length === 0
-    ? 'none'
-    : prefixFingerprint(JSON.stringify(tools.map(tool => [tool.name, tool.description ?? '', tool.parameters ?? {}])))
-  const staticParts: string[] = []
-  for (const message of orderStaticPrefixMessages(options.messages)) {
-    const tier = classifyBootstrapUserMessage(message)
-    if (tier !== 1 && tier !== 2 && tier !== 3) break
-    staticParts.push(allTextOf(message.content))
-  }
-  const staticHash = staticParts.length === 0 ? 'none' : prefixFingerprint(staticParts.join('\n\n'))
-  return [provider, namespace, options.model, systemHash, toolsHash, staticHash, accountScope].join(':')
+  const toolsHash = hashTools(options.tools)
+  const staticHash = hashStaticBootstrapPrefix(options.messages)
+  return `${encodeKeyPart(provider)}|${encodeKeyPart(namespace)}|${encodeKeyPart(options.model)}|${systemHash}|${toolsHash}|${staticHash}|${encodeKeyPart(accountScope)}`
 }
 
 export interface SharedPrefixSnapshot {

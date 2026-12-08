@@ -1,9 +1,9 @@
-import { isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { ReverseError, type ReverseScope } from './types.ts'
 
 function contained(root: string, candidate: string): boolean {
   const rel = relative(resolve(root), resolve(candidate))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
 export function assertPathScope(scope: ReverseScope | undefined, candidate: string): void {
