@@ -667,7 +667,7 @@ function leadingSystemText(options: GenerateOptions): string | undefined {
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
 
-function nonSystemMessages(options: GenerateOptions): Message[] {
+function nonSystemMessages(options: GenerateOptions): readonly Message[] {
   const leadingEnd = leadingSystemEndIndex(options.messages)
   const raw: Message[] = []
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
@@ -700,7 +700,7 @@ export function classifyBootstrapUserMessage(message: Message): 1 | 2 | 3 | 4 | 
  * `compact-checkpoint` so the ~21k static prefix stays intact across compaction boundaries and every
  * step after compaction.
  */
-export function orderStaticPrefixMessages(messages: readonly Message[]): Message[] {
+export function orderStaticPrefixMessages(messages: readonly Message[]): readonly Message[] {
   return orderSharedStaticPrefixMessages(messages)
 }
 

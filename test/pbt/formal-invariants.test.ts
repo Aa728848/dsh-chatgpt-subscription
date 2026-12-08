@@ -19,6 +19,7 @@ import { isSameOriginMutation } from '../../src/host/common/same-origin.ts'
 import { isContextOverflow, isHttpContextOverflow } from '../../src/host/common/context-overflow.ts'
 import { stripMetaSchema } from '../../src/host/common/tool-schema.ts'
 import {
+  classifyBootstrapUserMessage,
   orderStaticPrefixMessages,
   sharedPrefixGroupKey,
 } from '../../src/host/common/prefix-stability.ts'
@@ -311,6 +312,70 @@ describe('Formal Proofs & Core Invariants (PBT)', () => {
     const ordered = orderStaticPrefixMessages([cp, t3a, asst, t3b])
     expect(ordered.indexOf(t3a)).toBeLessThan(ordered.indexOf(t3b))
     expect(orderStaticPrefixMessages(ordered)).toEqual(ordered)
+
+    const profiles: readonly { readonly kind: string | undefined; readonly text: string }[] = [
+      { kind: undefined, text: 'task' },
+      { kind: 'progress-updates-language', text: 'Progress update output language override: zh' },
+      { kind: 'agent-instructions', text: '<system-reminder>\nThe following workspace instructions\nA\n</system-reminder>' },
+      { kind: 'agent-instructions', text: '<system-reminder>\nUpdated instructions from: AGENTS.md\nA\n</system-reminder>' },
+      { kind: 'skill-catalog', text: '<system-reminder>\nA skill is a reusable set of task-specific instructions.\nA\n</system-reminder>' },
+      { kind: 'runtime-context', text: 'Current runtime context. This snapshot supersedes' },
+      { kind: 'compact-checkpoint', text: 'This is an automatically generated checkpoint condensing the conversation' },
+      { kind: 'tool', text: 'tool result' },
+    ]
+    const roleArb = arb.constantFrom('user', 'user', 'user', 'system', 'assistant')
+    const profileArb = arb.constantFrom(...profiles)
+    const messageArb = arb.map(arb.tuple(roleArb, profileArb), ([role, profile]) => ({
+      role,
+      content: [{ type: 'text', text: profile.text }],
+      ...(role === 'user' && profile.kind !== undefined ? { source: { kind: profile.kind } } : {}),
+    }) as unknown as Message)
+    const token = (value: string): string => `${value.length}:${value}`
+    const encode = (value: unknown): string => {
+      if (value === undefined) return token('undefined')
+      if (value === null) return token('null')
+      if (typeof value === 'string') return token(`string:${value}`)
+      if (typeof value === 'number') return token(`number:${String(value)}`)
+      if (typeof value === 'boolean') return token(value ? 'boolean:true' : 'boolean:false')
+      if (Array.isArray(value)) return `${token(`array:${value.length}`)}${value.map(encode).join('')}${token('end')}`
+      if (typeof value === 'object') {
+        const record = value as Record<string, unknown>
+        const keys = Object.keys(record)
+        return `${token(`object:${keys.length}`)}${keys.map(key => `${token(`key:${key}`)}${encode(record[key])}`).join('')}${token('end')}`
+      }
+      return token('unsupported')
+    }
+    const fingerprint = (text: string): string => {
+      let hash = 0x811c9dc5
+      for (let index = 0; index < text.length; index += 1) {
+        hash ^= text.charCodeAt(index)
+        hash = Math.imul(hash, 0x01000193)
+      }
+      return (hash >>> 0).toString(16)
+    }
+    const referenceStaticHash = (messages: readonly Message[]): string => {
+      const parts: string[] = []
+      for (const message of orderStaticPrefixMessages(messages)) {
+        const tier = classifyBootstrapUserMessage(message)
+        if (tier !== 1 && tier !== 2 && tier !== 3) break
+        parts.push(fingerprint(encode(message.content)).padStart(8, '0'))
+      }
+      return parts.length === 0 ? 'none' : fingerprint(parts.join(''))
+    }
+    assertProperty(arb.array(messageArb, { maxLength: 12 }), (messages) => {
+      const key = sharedPrefixGroupKey('p', { model: 'm', system: 'sys', messages, tools: [] } as unknown as GenerateOptions, 'ns', 'acct')
+      expect(key?.split('|')[5]).toBe(referenceStaticHash(messages))
+    }, { numRuns: 1000, seed: 403 })
+
+    assertProperty(arb.tuple(arb.string({ maxLength: 24 }), arb.string({ maxLength: 24 })), ([first, second]) => {
+      const tools = [{ name: 'tool', description: first, parameters: { type: 'object' } }]
+      const request = { model: 'm', system: 'sys', messages: [], tools } as unknown as GenerateOptions
+      sharedPrefixGroupKey('p', request, 'ns', 'acct')
+      tools[0]!.description = second
+      const mutated = sharedPrefixGroupKey('p', request, 'ns', 'acct')
+      const fresh = sharedPrefixGroupKey('p', { ...request, tools: tools.map(tool => ({ ...tool })) }, 'ns', 'acct')
+      expect(mutated).toBe(fresh)
+    }, { numRuns: 400, seed: 404 })
   })
 
   it('PROVES zero-copy data URL measurement matches regex reference and offloadOldestRequestImages meets budget', () => {

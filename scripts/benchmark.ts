@@ -56,6 +56,16 @@ function measure(name: string, fn: () => unknown, warmup = 100, minMs = 250): Be
   return { name, iterations: targetIters, totalMs, nsPerOp, opsPerSec }
 }
 
+function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value
+  seen.add(value)
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor !== undefined && 'value' in descriptor) deepFreeze(descriptor.value, seen)
+  }
+  return Object.freeze(value)
+}
+
 // Synthetic realistic fixtures
 const sampleIps = [
   '8.8.8.8',
@@ -152,6 +162,7 @@ const generateOptions = {
   messages: longConversationMessages,
   tools: realisticTools,
 } as unknown as GenerateOptions
+const frozenGenerateOptions = deepFreeze(structuredClone(generateOptions))
 
 const largeBase64Image = 'data:image/png;base64,' + 'A'.repeat(2 * 1024 * 1024)
 const imageOptions = {
@@ -245,6 +256,9 @@ const results: BenchResult[] = [
   }, 20, 250),
   measure('prefix:sharedPrefixGroupKey(48 tools, 203 msgs)', () => {
     return sharedPrefixGroupKey('kimi-code', generateOptions, 'ns', 'acct-1')
+  }, 10, 300),
+  measure('prefix:sharedPrefixGroupKey(48 frozen tools, 203 msgs)', () => {
+    return sharedPrefixGroupKey('kimi-code', frozenGenerateOptions, 'ns', 'acct-1')
   }, 10, 300),
   measure('images:offloadOldestRequestImages(3x 2MB dataURL)', () => {
     return offloadOldestRequestImages(imageOptions, 3 * 1024 * 1024)
