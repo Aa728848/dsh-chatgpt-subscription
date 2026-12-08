@@ -12,7 +12,7 @@
 
 ## 支持线路
 
-在 **设置 → 订阅服务** 中统一管理以下线路的启停、账号池、模型勾选与网络代理：
+在 **设置 → 订阅服务** 中统一管理以下 **30 条**线路的启停、账号池、模型勾选与网络代理：
 
 | 线路 | Provider ID | 登录方式 |
 | --- | --- | --- |
@@ -47,7 +47,7 @@
 | Grok | `grok` | SuperGrok / X Premium+ 订阅 OAuth / 导入 Grok Build / xAI API Key；多账号池、Responses、Imagine 图片/视频 |
 | 华为云 CodeArts（码道） | `codearts` | 浏览器 OAuth（PKCE + DPoP）/ 多账号池；自动续期、积分模型目录与额度 |
 
- ### 华为云 CodeArts（码道）
+### 华为云 CodeArts（码道）
 
 在设置页用华为云账号登录后即可使用 CodeArts 的积分模型。线路使用 OAuth2（PKCE + DPoP）换取临时 STS 凭据，聊天请求在宿主内完成华为云签名；支持多账号轮转、自动续期、实时模型目录、模型勾选、上下文窗口覆盖与按账号的积分额度；该线路默认对 DeepSeek V4.1 Flash 开启「精简思考示范」，其他 CodeArts 模型也可在设置中选中并回放自身历史思考。CodeArts 的 OAuth 与模型网关来自客户端协议，非公开 API 契约，上游变更时可能需要重新登录或等待线路适配。
 
@@ -57,7 +57,7 @@
 
 - **多账号池与独立代理**：支持顺序耗尽、轮流、固定当前三种轮换策略，遇到限流自动冷却切换；每条线路可单独配置系统代理、自定义代理或直连。
 - **跨平台凭据存储**：默认使用系统加密密钥环（Windows DPAPI / macOS Keychain / Linux Secret Service），无桌面环境的服务器可切换为 DSH 凭据库。
-- **扩展工具与界面**：内置生图/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `dispatch` 调度与统一了 Supervisor、Worker、Verifier 角色的 `explore` 探索预设。
+- **扩展工具与界面**：内置生图/音频/视频工具、进展更新面板、Mermaid 图表渲染、额度看板卡片，以及随包提供的 `dispatch` 调度、`explore` 探索（统一 Supervisor / Worker / Verifier 角色）与 `reverse` 逆向（图/前沿驱动）三套预设。
 - **三语支持**：设置页与宿主提示完整支持简体中文、English、Русский。
 
 ## 安装
@@ -90,11 +90,14 @@ dsh plugin --profile web add "link:/absolute/path/to/dsh-chatgpt-subscription"
 
 | 文档 | 说明 |
 | --- | --- |
+| [文档索引](docs/README.md) | 全部核心文档、专项说明与历史归档入口 |
 | [供应线路指南](docs/providers.md) | 各线路登录方式、能力边界、额度机制与合规说明 |
 | [配置与安全参考](docs/configuration.md) | `cordis.patch.yml` 配置项、代理、存储后端与环境变量 |
-| [架构与开发指南](docs/architecture.md) | 目录结构、开发命令、跨版本兼容与发布流程 |
+| [架构与开发指南](docs/architecture.md) | 目录结构、共享抽象层、开发命令、跨版本兼容与发布流程 |
 | [故障排查](docs/troubleshooting.md) | 登录、密钥环、代理、限流与压缩等常见问题 |
 | [调度预设说明](presets/dispatch/README.md) | 内置 `dispatch` 编排预设的使用与规则 |
+| [探索模式预设](docs/supervisor-preset.md) | 内置 `explore` 预设的角色分工与薄运行时验收 |
+| [逆向模式说明](presets/reverse/README.md) | 内置 `reverse` 图/前沿逆向预设的用法与边界 |
 | [更新日志](docs/CHANGELOG.md) | 面向用户的版本变更与影响 |
 
 ## 许可

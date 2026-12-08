@@ -34,7 +34,7 @@
     fetchProvider: auto                   # auto | plugin | dsh
     fetchMaxBodyChars: 100000             # 插件抓取解码后的最大字符数
     fetchMaxResponseBytes: 2097152        # 插件抓取进入解码前的最大字节数（2 MiB）
-    syncAgentPresets: true                # 启动时同步/注册内置 dispatch 预设
+    syncAgentPresets: true                # 启动时同步/注册内置 dispatch / explore / reverse 预设
     subagentModelAuthorization: true      # 强制校验子代理显式/继承模型白名单
     subagentModelTools: []                # 额外需显式路由校验的自定义委派工具名（默认已含 subagent）
     subagentModelInheritTools:            # 继承父会话路由的委派工具校验列表
@@ -66,7 +66,10 @@
     completionQuestionCheck: false        # 可逆范围内的询问式结尾检查（热生效）
     completionBlockerMarkers: false       # DS 机器可读阻塞类别标记（热生效，建议新会话启用）
     compactAfterTurnAbortOnSystemInput: true # 系统通知进入收件箱时也中止自动压缩（热生效）
-    mediaTools: true                      # 注册 14 个图像/音频/视频工具（重载插件或重启后生效）
+    mediaTools: true                      # 注册 16 个图像/音频/视频工具（重载插件或重启后生效）
+    deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
+    openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
+    skipSessionTitle: true                # 跳过本插件线路的自动会话标题请求，改用首条消息（热生效）
     cacheWarmup: true                     # 受控线路的大结果 ref:// 预览（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
     cacheWaitWarmup: true                 # 等待子代理或后台任务期间的续热：Kimi、Claude、Qoder、MiniMax 默认启用（热生效）
@@ -82,7 +85,7 @@
 | `fetchProvider` | `'auto' \| 'plugin' \| 'dsh'` | `'auto'` | 重载插件 | `web_fetch` 抓取后端选择策略 |
 | `fetchMaxBodyChars` | 正安全整数 | `100000` | 重载插件 | 插件抓取解码后交给工具的最大字符数 |
 | `fetchMaxResponseBytes` | 正安全整数 | `2097152` | 重载插件 | 插件抓取解码前截断的响应字节上限 |
-| `syncAgentPresets` | `boolean` | `true` | 重启 / 重载 | 是否自动注册或同步内置 `dispatch` Agent Preset |
+| `syncAgentPresets` | `boolean` | `true` | 重启 / 重载 | 是否自动注册或同步内置 `dispatch`、`explore`、`reverse` Agent Preset |
 | `subagentModelAuthorization` | `boolean` | `true` | 重载插件 | 是否启用子代理路由白名单单调守卫 |
 | `subagentModelTools` | `string[]` | `[]`（内置含 `subagent`） | 重载插件 | 需要强制成对提供 `{ provider, model }` 的额外委派工具 |
 | `subagentModelInheritTools` | `string[]` | `['subagent_fork', 'spawn_teammate']` | 重载插件 | 继承调用者路由的委派工具校验清单；设 `[]` 关闭继承校验 |
@@ -104,7 +107,10 @@
 | `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 可逆范围内提醒直接执行或使用正式提问工具，高风险决定不提醒；开启时请关闭 auto-continue 自治循环 |
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许 DS 输出独立阻塞标记行，展示时移除并阻止主动提醒；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
-| `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频工具、MOSBRIDGE 生图/编辑与视频生成；`false` 时 14 个工具均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
+| `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Grok Imagine 生图与视频共 16 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
+| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化 |
+| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型） |
+| `skipSessionTitle` | `boolean` | `true` | **热生效（volatile）** | 跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |
 | `cacheWarmupRetrieval` | `boolean` | `true` | **热生效（volatile）** | 受控线路明确导航意图下的文件/网页检索结果大纲投影 |
@@ -205,7 +211,7 @@ promptCacheOverrides:
 - **自动绕行规则**：回环地址（`127.0.0.0/8`、`::1`、`localhost`）以及 `NO_PROXY` / `no_proxy` 匹配的主机始终直连。旁路列表**全局共用一份**，每条线路卡片都能查看和编辑：逗号或空格分隔，保存时统一为逗号分隔并去重，存在插件偏好文档里，5 秒内生效；它与进程环境优先、其次 `$DSH_HOME/.env` 的部署级列表**合并生效、互不覆盖**。任一来源读取失败只丢弃该来源，不会把代理从所有线路上摘掉。
 - **不属于任何线路的插件请求**（web 抓取接管、搜索、更新检查、Codex 图片工具）跟随 **ChatGPT 线路**的代理设置；Kimi / MiniMax 的视频工具跟随各自线路。
 - **Antigravity（ACP）不提供代理设置**：该线路的协议与网络由官方 `agy` CLI 自己管理，插件无法为它单独指定代理，卡片上会说明这一点。
-- **从旧版本升级**：原来那份全局代理设置会**一次性复制到全部 14 条线路**，升级后行为不变；此后每条线路各自独立。
+- **从旧版本升级**：原来那份全局代理设置会**一次性复制到 `LINE_PROXY_PROVIDER_IDS` 中的全部线路**（29 条，不含 `aws-quick`），升级后行为不变；此后每条线路各自独立。
 
 ### 搜索后端与 `web_fetch` 抓取接管
 
@@ -232,7 +238,7 @@ promptCacheOverrides:
 $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queueTimeoutMs":120000}'
 ```
 
-- 支持键：`default`、`queueTimeoutMs`，以及任意线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`codearts`。
+- 支持键：`default`、`queueTimeoutMs`，以及全部 30 条受控线路键：`codex-chatgpt`、`claude`、`kimi-code`、`minimax-code`、`command-code`、`ollama`、`glm-coding-plan`、`step-code`、`cline-pass`、`qoder`、`opendesign`、`workbuddy-subscription`、`antigravity-acp`、`qianwen-token-plan`、`relayone`、`claude-api`、`aws-quick`、`opencode-go`、`copilot`、`volcengine-ark`、`qianfan-token-plan`、`longcat`、`xiaomi-mimo`、`tencent-tokenhub`、`alibaba-token-plan`、`opencode-zen`、`grok`、`sub2api`、`chatgpt-api`、`codearts`。
 - `0` 或缺省表示不限制；非法 JSON 或未知字段会在启动时直接报错拒绝（fail-closed）。
 
 ### 脱敏请求诊断日志（`DSH_PROVIDER_DIAGNOSTICS`）
@@ -301,6 +307,7 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 | **WorkBuddy** | `CODEBUDDY_AUTH_DIR` / `WORKBUDDY_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` | 覆盖本机 CodeBuddy / WorkBuddy 桌面端凭据与密钥目录 |
 | **Antigravity (ACP)** | `DSH_ANTIGRAVITY_ACP_BIN` | 显式覆盖官方 `agy` / `agy_acp_server` 可执行文件路径 |
 | **MOSBRIDGE** | `DSH_RELAYONE_REMOTE_COMPACTION` | 默认开启 GPT/OpenAI Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩 |
+| **Grok** | `GROK_AUTH_PATH` | 显式指定本机 Grok Build `auth.json` 路径（默认 `~/.grok/auth.json`；只读） |
 | **Sub2API** | `DSH_SUB2API_REMOTE_COMPACTION` | 默认开启 GPT/Codex Responses remote-v2 原生压缩；设为 `0` 恢复仅使用 DSH 压缩。原生端点不可用时自动回退 Chat |
 | **Claude API** | `DSH_CLAUDE_API_CLI_VERSION` | 两条 Claude 线路共享版本的兼容别名；与订阅变量冲突会报错。仅自动采用已有 cch 种子的 npm 版本，双方均超过各自缓存 TTL 后切换 |
 | | `DSH_CLAUDE_CCH_SEED` | 与未知版本的显式 pin 成对提供 cch 种子（64 位 hex）；没有种子的 pin 不会发出可能错误的签名 |
@@ -310,10 +317,11 @@ $env:DSH_PROVIDER_CONCURRENCY = '{"default":2,"codex-chatgpt":1,"ollama":2,"queu
 ## 6. 安全与隐私不变量
 
 1. **凭据只留宿主（Host-Only）**：所有线路的 `access_token`、`refresh_token`、API Key、PKCE `code_verifier`、设备密钥及业务 JWT 只存在于宿主内存与本地凭据存储中，**绝不下发给 Web 浏览器、绝不写入 `settings.yaml`、绝不打印到日志**。诊断消息提及令牌时只输出不可逆指纹（`sha256:.../len:...`）。
-2. **同源变更校验（Same-Origin POST）**：全部修改状态的宿主 HTTP 路由强制要求同源 JSON `POST` 并联合校验 `Origin` 与 `Host` 请求头，防御跨站请求伪造（CSRF）。
-3. **本机凭据只读隔离**：所有 `adopt`（导入本机 CLI / 桌面端登录态）模块在点击导入前仅做 `stat` 探测，导入后从不创建、修改或删除第三方客户端文件，也不跨进程抢刷单次轮换令牌。
-4. **多模态本地文件获取仅限回环**：工具结果中的本地图片链接（`/describe-image/raw/...`）与工作区视频仅通过受控的回环/宿主附件通道读取，拒绝任意外部私网探测。
-5. **写入后回读校验与原子替换**：凭据与偏好落盘均采用临时文件原子替换或加密后立刻回读校验，校验不通过立即抛错，绝不破坏既有有效凭据。
+2. **同源变更校验（Same-Origin POST）**：全部修改状态的宿主 HTTP 路由强制要求同源 JSON `POST` 并联合校验 `Origin` 与 `Host` 请求头（精确主机匹配，不做默认端口宽容剥离），防御跨站请求伪造（CSRF）；超限请求体中止后会忽略晚到的数据帧。
+3. **本地回环桥与常时校验**：本地 MCP / 工具桥仅接受回环地址与回环来源，Bearer 令牌比对使用常时比较（`timingSafeEqual`）并始终拒绝空预期令牌。
+4. **本机凭据只读隔离**：所有 `adopt`（导入本机 CLI / 桌面端登录态）模块在点击导入前仅做 `stat` 探测，导入后从不创建、修改或删除第三方客户端文件，也不跨进程抢刷单次轮换令牌。
+5. **多模态本地文件获取仅限回环**：工具结果中的本地图片链接（`/describe-image/raw/...`）与工作区视频仅通过受控的回环/宿主附件通道读取，拒绝任意外部私网探测。
+6. **串行读写、写后回读校验与属主权限**：凭据、偏好与本地状态按解析后路径串行化读写，采用临时文件原子替换或加密后立刻回读校验，校验不通过立即抛错，绝不破坏既有有效凭据；Linux 下的凭据、状态与签到文件保持 `0600` 属主权限。
 
 ## MOSBRIDGE
 

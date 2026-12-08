@@ -2,18 +2,18 @@
 
 本表记录新线路接入时的协议与验收证据；既有线路保持原有记录，新增行只追加。
 
-| Provider | 认证 | 目录 | 流式文本 | 推理 | 工具闭环 | 图片 | 额度/会话 | 离线验证 | 实测 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI SSE，文本与 `[DONE]` | `reasoning_content` / `reasoning`、按目录档位 | 流式工具调用与 tool result 续轮 | 按目录声明内联，12 MiB 预算 | rolling / weekly / monthly；稳定 `x-opencode-session` | 26 项专项测试 | `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |
-| `copilot` | GitHub 设备码 OAuth，Host 加密池 | 官方 live catalog + 落盘快照 + 随包兜底 | OpenAI Chat/Responses SSE，文本与图片 | 设备码轮询状态机、会话令牌重换、目录 codec、胶囊评级方向 |
-| `volcengine-ark` | 套餐 Key + 可选 AccessKey（签名仅本机） | 随包套餐目录（两套端点） | OpenAI Chat/Responses + Anthropic SSE | 两套餐端点、窗口解析、AccessKey 缺省时的占位 |
-| `qianfan-token-plan` | 套餐 Key（个人版/团队版） | 随包 13 模型静态表 | OpenAI Chat SSE | 双部署端点、无额度接口的显式态、codec 往返 |
-| `longcat` | 单一 API Key | 实时 listing + 快照 + 随包兜底 | OpenAI Chat SSE | 快照冷启动、缓存命中率分母为 0 的占位 |
-| `xiaomi-mimo` | Token Plan Key | 随包区域表 | OpenAI Chat SSE | 三区域端点、无思考字段的逐字段断言 |
-| `tencent-tokenhub` | 套餐 Key + 可选 SecretId/SecretKey | 随包双站表 | OpenAI Chat SSE | TC3 签名结构、企业版窗口解析、个人版无接口态 |
-| `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 |
-| `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 |
-| `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE; Imagine Images/Videos | 设备码凭据解析、两种 cached_tokens、订阅头与 conv-id、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 |
+| Provider | 认证 | 目录 | 协议与流式 | 推理 / 工具 / 额度与关键机制 | 离线验证与实测边界 |
+| --- | --- | --- | --- | --- | --- |
+| `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI SSE，文本与 `[DONE]` | `reasoning_content` / `reasoning` 按目录档位；流式工具调用与 tool result 续轮；图片按目录声明内联（12 MiB 预算）；rolling / weekly / monthly 额度；稳定 `x-opencode-session` | 26 项专项离线测试；实测 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |
+| `copilot` | GitHub 设备码 OAuth，Host 加密池 | 官方 live catalog + 落盘快照 + 随包兜底 | OpenAI Chat/Responses SSE，文本与图片 | 设备码轮询状态机、会话令牌重换、目录 codec、胶囊评级方向 | 离线覆盖上述协议与状态机 |
+| `volcengine-ark` | 套餐 Key + 可选 AccessKey（签名仅本机） | 随包套餐目录（两套端点） | OpenAI Chat/Responses + Anthropic SSE | 两套餐端点、窗口解析、AccessKey 缺省时的占位 | 离线覆盖两套端点与窗口解析 |
+| `qianfan-token-plan` | 套餐 Key（个人版/团队版） | 随包 13 模型静态表 | OpenAI Chat SSE | 双部署端点、无额度接口的显式态、codec 往返 | 离线覆盖双部署与 codec 往返 |
+| `longcat` | 单一 API Key | 实时 listing + 快照 + 随包兜底 | OpenAI Chat SSE | 快照冷启动、缓存命中率分母为 0 的占位 | 离线覆盖快照冷启动与命中率占位 |
+| `xiaomi-mimo` | Token Plan Key | 随包区域表 | OpenAI Chat SSE | 三区域端点、无思考字段的逐字段断言 | 离线覆盖三区域与无思考字段断言 |
+| `tencent-tokenhub` | 套餐 Key + 可选 SecretId/SecretKey | 随包双站表 | OpenAI Chat SSE | TC3 签名结构、企业版窗口解析、个人版无接口态 | 离线覆盖签名结构与双态展示 |
+| `alibaba-token-plan` | 套餐 Key + 可选 AccessKey | 随包三部署表 | OpenAI Chat SSE | ACS3 签名结构、console token 缓存、Qwen Cloud 无接口态 | 离线覆盖签名结构与三部署表 |
+| `opencode-zen` | 可无凭据 | 实时公开 listing + 快照 | Chat/Responses/Messages 三形状 SSE | 形状选择、被拒回退、回放守卫、用量口径 | 离线覆盖三形状路由与回退 |
+| `grok` | Grok Build 设备码 / API Key | 实时 listing + 快照 + 随包兜底 | Responses / OpenAI Chat SSE；Imagine Images/Videos | 设备码凭据解析、两种 `cached_tokens`、订阅头与 `conv-id`、Responses 工具项映射、gRPC-web 额度、Imagine 工具注册、账户池迁移 | 离线覆盖凭据、映射、额度与账户池迁移；未做真实订阅账号实测 |
 | `sub2api` | 自托管 Base URL + API Key，Host 加密池 | 实时 `/v1/models` 多形状解析 + 账号隔离快照；按账号选原生协议 | Responses / Anthropic Messages / Gemini / Chat SSE；remote-v2 加密压缩 | 缓存读写分计、稳定前缀、账号粘性、401/429 换号、压缩检查点作用域 | 目录三形状、协议检测、四协议 mapper、remote-v2 压缩、回退、账号池与设置卡；未做真实部署调用 |
 | `chatgpt-api` | OpenAI API Key + 独立 Base URL，Host 加密池 | 实时 `/v1/models` + 凭据/端点隔离快照 + 随包兜底 | Responses SSE，加密推理与压缩项回放 | GPT-6.2+ developer 前缀、5.6+ cache TTL、旧模型 24h retention、会话账号粘性（跨重启）、缓存命中率卡片、reasoning summary / verbosity / priority；`context_management` 压缩及 400 降级 | 目录 codec、请求映射、缓存字段分代、压缩回放、压缩拒绝重试、账号粘性/切换、设置页；未做真实 Key 外网调用 |
 | `codearts` | 华为云 OAuth2（PKCE + DPoP）→ 临时 STS AK/SK，Host 加密多账号池 | 实时 `/v1/model/builtin` + agent/福利合并 + 落盘快照 + 随包保守参数表 | OpenAI Chat SSE，含 `reasoning_content`、工具增量与旧版累计帧 | `SDK-HMAC-SHA256` 签名结构、DPoP proof、token 解析与续期、积分未知态、stable chat id、账户池 | 协议/存储/目录/映射/适配器 31 项离线测试；未做真实华为云登录与聊天调用 |

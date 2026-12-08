@@ -34,4 +34,4 @@ The current PTC authorization integration fixture statically imports `@deepseek-
 
 Offline fixtures/mock credentials only. No live subscription traffic, latency/cost A/B, or deployment reload. Codex turn routing remains a conservative no-cross-request-reuse fallback because a reliable host human-turn identity is not available through the consumed GenerateOptions contract. This is partial W1 completion, not equivalent to official turn continuity.
 
-Original work-package completion is tracked in [the plan](<../../../../docs/plan-provider-agent-optimizations.md>).
+Original work-package completion is tracked in [the plan](<../../../../docs/archive/plan-provider-agent-optimizations.md>).

@@ -5,7 +5,7 @@
 > 内核的 `ptc` 呈现方式只把 `run_code` 交给模型、其余名字一律硬拒，`standard` 又完全没有程序
 > 传输；「原生工具 + 程序」这个组合在内核里表达不出来，所以本预设自带一行 `code-mode`
 > （`@eddyskywalker/dsh-chatgpt-subscription/codemode`）。代次上不可用原生 executor 时，
-> `resolveDispatchPreset` 会自动退回 PTC 呈现（见 `src/host/agent-preset.ts`）。
+> `resolveDispatchPreset` 会自动退回 PTC 呈现（见 `src/host/runtime/presets/agent-preset.ts`）。
 
 > `code-mode.config.nativeToolsOnly: true` 是这一白名单模式的开关，默认关闭以保持其他调用方的旧行为；dispatch 另用 `nativeTools` 显式冻结五个辅助工具（含只读顾问 `consult_advisor`，让模型不必先 `code_tools_search` 就能看到并调用它），避免继承通用默认值里的原生 Shell。白名单外的顶层直呼会被拒绝，但带嵌套标记的程序内调用放行。比如 `ask_user_question` 仍由 `tool-ask-user` 注册，主控只是不再直接调用它，而是在一个 `code_run` 程序中执行 `return await tools.ask_user_question({ questions: [...] })`。全局指令点名 `read` / `glob` / `grep` / `edit` / `write` / `bash` / `pwsh` 时，同样指程序内的 `tools.*`，不是顶层工具。
 
@@ -154,7 +154,7 @@ Kimi 线路按请求内容前缀命中缓存：**同一会话内 system 段或�
 | `enter_plan_mode` 的返回文本 | 约 400 字符 | ≤ 1400 字符 | **末尾追加**，不破坏前缀 |
 
 - **section 不再压成一句话**：本插件 fork 了 harness 的 plan-mode 服务，section **不再渲染进
-  `systemPrompt`**，而是作为一条**尾部用户消息**在进入计划模式时投一次（`src/entry-plan-mode.ts`）。
+  `systemPrompt`**，而是作为一条**尾部用户消息**在进入计划模式时投一次（`src/entries/plan-mode.ts`）。
   末尾追加不破坏已发前缀，所以这份完整指引只付一次输入费，之后每一步都还在历史里。
 - **为什么仍然保留完整四段**：它同时是**用户手动 `/plan` 那条路径上唯一的护栏**（那条路没有工具返回
   兜底），所以五条规则原样保留——留在计划模式直到经 `exit_plan_mode` 提交计划；「去实现」

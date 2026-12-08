@@ -14,7 +14,7 @@ another line.
 Three worked examples exist in-tree: `glm-coding-plan` (account OAuth → exchange chain → signed
 requests), `step-code` (cloud-polled sign-in → OpenAI-compatible chat + a non-public quota endpoint)
 and `codearts` (browser OAuth + DPoP → STS → Huawei HMAC signing + credit quota). Their planning
-records are `docs/glm-zcode-line-plan.md`, `docs/step-code-line-plan.md` and
+records are `docs/archive/glm-zcode-line-plan.md`, `docs/archive/step-code-line-plan.md` and
 `docs/codearts-line-plan.md`.
 
 ## 1. Non-negotiables
@@ -105,7 +105,7 @@ Everything else depends on their names. Get the names wrong and every parallel w
 conflict-ridden work.
 
 ```
-Wave 1  src/shared/<line>-contracts.ts + src/host/<line>/{types,model-catalog,token-store}.ts
+Wave 1  src/shared/<line>-contracts.ts + src/host/providers/<line>/{types,model-catalog,token-store}.ts
         -> the ONLY wave that runs alone. Freeze every export name here.
 Wave 2  A: client/oauth/adopt/account-pool   B: mapper/cache-stats   C: client UI (**)
         -> three workers, disjoint file sets, all importing the frozen names.
@@ -142,7 +142,7 @@ Miss one and the feature is silently absent — there is no error, just a line t
 | `src/client/index.tsx` | import, `LocaleNamespaceMap`, `locale.register`, style install, `conversation.input.right` slot | no badge, untyped locale keys |
 | `src/client/locales-ru/<line>.ts` + `locales-ru/index.ts` + `locales-ru/hub.ts` | the Russian dictionary **and both registrations** | the Russian UI falls back to English for this line |
 | `src/host/common/i18n/zh.ts`, `en.ts`, `ru.ts` | host-side user-visible message keys (`zh` is the compile-time source of truth) | host messages stay hard-coded English, outside the type check |
-| existing count assertions | one item in each: `test/client/client-registration.test.ts`, `test/client/russian-locale.test.tsx`, `test/runtime/dsh-023-compat.test.ts`, `test/runtime/timeline-cache-guard.test.ts`, `test/runtime/ptc-sdk-cache-guard.test.ts`, `test/runtime/open-models-optimizations.test.ts`, `test/runtime/tool-result-pruner.test.ts` | the suite stays green while the line is half-registered |
+| existing count assertions | one item in each: `test/client/client-registration.test.ts`, `test/client/russian-locale.test.tsx`, `test/runtime/dsh-023-compat.test.ts`, `test/runtime/timeline-cache-guard.test.ts`, `test/runtime/kimi-cache-guards.test.ts`, `test/runtime/open-models-optimizations.test.ts`, `test/runtime/tool-result-pruner.test.ts` | the suite stays green while the line is half-registered |
 
 Route mounting is **unconditional** even when the line loses the route claim: the card is how a user
 signs in the first time, so gating it on winning the route leaves a contested id unconfigurable.
@@ -161,14 +161,22 @@ command is how the rows above were found; the next line will add rows this table
 
 | Need | Use | Do not |
 |---|---|---|
-| Account pool, rotation, cooldown | `AccountPoolCore` via a thin per-line wrapper | re-implement rotation |
-| Credential storage | the per-platform store (`DPAPI` / Keychain / Secret Service) | write plaintext |
-| Model list UI | `common/ModelChecklist.tsx` | hand-roll rows |
-| Account card + quota bars | `common/AccountPoolSection.tsx` (+ `renderLoginActions`, `renderDetails`, `renderAccountActions`) | fork the card |
-| Composer badge | `common/ComposerQuotaBadge.tsx` + a testable `selectBadgeFacts` | add a bespoke badge |
-| Route reader (client) | `common/line-api.ts` `createLineApi` | hand-roll envelope handling |
-| Directory disk snapshot | `common/catalog-snapshot.ts` | invent a cache file |
-| Context window editor | `common/ContextWindowEditor.tsx` | custom inputs |
+| Account pool, rotation, cooldown | `src/host/common/account-pool.ts` (`AccountPoolCore`) or `src/host/providers/_shared/{regional,cli}-account-pool.ts`, `key-pool*.ts`, `endpoint-key-pool.ts` | re-implement rotation |
+| Credential & settings storage | `src/host/infra/storage/platform-token-store.ts` (`createPlatformCredentialStore`, `VerifiedCredentialStore`, `VerifiedJsonSettingsStore`, `serializePathOperation`, `writeAtomicPrivateFile`) | write plaintext or non-atomic files |
+| Single-key OpenAI-compatible line | `src/host/providers/_openai-chat/{adapter,catalog,client,mapper,routes,token-store}.ts` + `src/shared/single-key-contracts.ts` | copy another line's files |
+| Shared host provider helpers | `src/host/providers/_shared/` (`openai-chat-compat-mapper`, `gateway-chat-mapper`, `opencode-*`, `regional-*`, `cli-*`, `oauth-pool-routes`, `device-oauth-routes`, `pooled-api-routes`, `key-pool-routes`, `scoped-remote-compaction`, `daily-checkin`, `{image,video}-tool-helpers`) | duplicate route or mapper boilerplate |
+| HTTP routes, SSE lines, JSON, cache stats | `src/host/common/{route-http,sse-reader,json-utils,cache-stats-tracker,scoped-catalog-manager}.ts` (`parseCommonSettingsPatch`, `readStreamLines`) | use per-chunk `buffer.split('\n')` or hand-roll JSON/origin guards |
+| Same-origin & loopback guards | `src/host/common/same-origin.ts` (`isSameOriginMutation`, `bearerTokenMatches`, `isLoopbackAuthority`, `isLoopbackOrigin`) | weaken host matching or allow empty bearer tokens |
+| Runtime hooks & cache guards | `src/host/runtime/event-host.ts`, `src/host/runtime/guards/cache-guard-shared.ts` | copy event subscription or method-patch wrappers |
+| Model list UI | `src/client/common/ModelChecklist.tsx` | hand-roll rows |
+| Account card, pool & single-key sections | `src/client/common/` (`AccountPoolSection`, `ApiKeyLineSection` + `useApiKeyLineSection`, `OAuthPoolLineSection` + `useOAuthPoolSection`, `PooledApiLineSection` + `usePooledApiSection`, `useSubscriptionPoolSection`, `DeviceOAuthSectionParts`, `KeyPoolLineSection`, `SimplePoolSection`) | fork the card or repeat form state |
+| Shared base client locales | `src/client/common/base-line-locales.ts` & `src/client/locales-ru/base-line.ts` | re-translate identical strings |
+| Composer badge | `src/client/common/ComposerQuotaBadge.tsx` / `ApiKeyComposerQuota.tsx` + a testable `selectBadgeFacts` | add a bespoke badge |
+| Route reader (client) | `src/client/common/line-api.ts` (`createLineApi` / `createStrictEnvelopeApi`) | hand-roll envelope handling |
+| Directory disk snapshot | `src/host/common/catalog-snapshot.ts` | invent a cache file |
+| Context window editor | `src/client/common/ContextWindowEditor.tsx` | custom inputs |
+
+Note: do not force-merge wire-sensitive Anthropic mappers, heterogeneous quota/signing code, or compact pairs where adding a wrapper increases total lines. Declare class fields explicitly instead of TypeScript constructor parameter properties so native Node `.ts` type-stripping works cleanly.
 
 Client and host each keep a **hand-written route table**, mirrored by comment. They must be checked
 against each other at the end of the integration wave: a mismatch surfaces as a 404 at runtime.
@@ -180,7 +188,7 @@ against each other at the end of the integration wave: a mismatch surfaces as a 
 The settings card calls `window.open` on the authorize URL. If the host also opens it from
 `/login/start`, every sign-in shows two identical pages. **The host must answer the URL and launch
 nothing** (default the route's `openBrowser` to a no-op; keep a named exported opener for
-deployments that want the host to launch). `test/login-opens-browser-once.test.ts` pins this for
+deployments that want the host to launch). `test/infra/login-opens-browser-once.test.ts` pins this for
 Claude, Command Code and GLM — add your line to it rather than repeating the bug.
 
 ### 5.2 "Process has not started a flow" is not "not signed in"
@@ -247,7 +255,7 @@ rehydration path had simply never once succeeded, which made every cold start be
 table.
 
 Write the pair together and test them as a pair. `persistedQoderModelRecord` /
-`parsePersistedQoderModelEntries` in `host/qoder/model-catalog.ts` is the shape to copy.
+`parsePersistedQoderModelEntries` in `src/host/providers/qoder/model-catalog.ts` is the shape to copy.
 
 **Write the test with the production serializer, never with hand-written JSON.** A hand-built fixture
 proves that the fixture round-trips; it cannot prove that what the writer emits is what the reader
@@ -291,7 +299,7 @@ semantics, rewrite once, and write the marker back. Three rules:
 3. **Both backends must share one parser.** Qoder had a file store and a `settings.register` scope
    with separate value-shaping code; fixing one left the other broken.
 
-The decision is worth an explicit note in `CHANGELOG.md`: users need to know their previous selection
+The decision is worth an explicit note in `docs/CHANGELOG.md`: users need to know their previous selection
 was reinterpreted, not lost.
 
 ### 5.12 A refresh that changes the catalog must announce it, and a cold start must not wait
@@ -485,13 +493,15 @@ A flat list is a UI regression even when every model toggles correctly.
 The line is done when all of these pass, and the recorded baseline is unchanged except for your
 line's own additions:
 
-```bash
-npx tsc -b --pretty false                        # host + client
-npx tsc -p test/tsconfig.json --pretty false     # tests
-npx vitest run                                   # full suite
-npm run build && npm pack --dry-run              # the line ships, and its types are in the tarball
+```powershell
+npm run typecheck                                # host + client + test + scripts (use `npx tsc -b --force` after shared type edits)
+npx vitest run --reporter=dot                    # full offline suite (including test/pbt/)
+npm run build
+npm pack --dry-run                               # verify the line and its types ship cleanly
 git diff --numstat src/host/common/ src/client/common/   # must show only append-only hunks
 ```
+
+When touching parsing, budgeting, hashing, prefix-cache, SSRF, or replay hot paths, compare before/after with `node scripts/benchmark.ts --out <file.json>` and `--compare <baseline.json>`. For `fix:` regressions or subtle state-machine invariants, prefer adding a deterministic property test under `test/pbt/` via `test/pbt/fast-pbt.ts` (fixed seed, injected/fake clocks).
 
 Record the **baseline counts** before starting (`test files / tests passed`) and compare after; a
 line that adds features while dropping tests is a regression that looks like progress.
@@ -518,7 +528,7 @@ reintroduce it silently.
   decisions taken, and a **risks / left-unverified** section.
 - `README.md` — a line in the overview table, a section stating what the line can and cannot do,
   and any licensing or non-public-endpoint risk in plain language.
-- `CHANGELOG.md` — one entry under `## Unreleased`.
+- `docs/CHANGELOG.md` — one concise, plain-language, user-facing entry under `## Unreleased` (no internal symbols, file paths, or test counts; keep technical details in `docs/archive/changelog-technical.md`).
 - `docs/provider-protocol-test-matrix.md` — a row for the line.
 - The plan's "left unverified" list is the first thing the next person should read. Keep it honest.
 

@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- **[工程重构 / 性能 / PBT（M1–M4）] 共享层收敛、热路径加速与历史缺陷属性测试清零**：
+  - **代码精简与共享抽象**：新建 48 个共享生产模块（涵盖 `src/host/providers/_openai-chat/`、`src/host/providers/_shared/`、`src/host/common/{route-http,sse-reader,json-utils,cache-stats-tracker,scoped-catalog-manager}.ts`、`src/host/runtime/event-host.ts`、`src/host/runtime/guards/cache-guard-shared.ts`、`src/shared/single-key-contracts.ts` 与 `src/client/common/` 设置卡/hooks/基础语言包），`src/` 物理行数由 `251,004` 降至 `233,179`（`-17,825` 行 / `-7.10%`），`lib/index.js` `-9.66%`、`lib/client.js` `-9.54%`、`lib/` 总计 `-1.12 MB`（`-5.74%`），清理孤儿文件与死私有函数。
+  - **CPU 微基准（`scripts/benchmark.ts`，21 项）**：`dsml:redos` `26,094x`、`normalizeToolErrorFamily(1.6MB)` `21,899x`、Windows DPAPI `clear()` 改直接 `fs.unlink` `>10,000x`、`offloadOldestRequestImages` `4,941x`、`printedCallHoldIndex` `2,670x`、`reverse:replayReverseEvents(1,500 real nodes)` `1,848x`（热态，懒计算 `routeForNode`）、`stripMetaSchema(48 warm)` `1,389x`、`sharedPrefixGroupKey` `88.2x`、`isHttpContextOverflow` `79.2x`、`isPublicIpAddress` `67.1x`（全 IPv4 商空间穷举校验）。
+  - **反例与不变量修复（41+ 项）**：修复 `antigravity-acp/history.ts` `capPromptTextBytes` 死循环、`model-facts.ts` ESM 循环 TDZ、`opendesign` / `cline-pass` 负数 `inputTokens`、`ollama/mapper.ts` `closeStream` 非幂等、`same-origin.ts` `bearerTokenMatches` 拒空令牌、`AccountPoolCore.getEffectiveAccount` 并发删号/失效未 failover、`dispatch-ledger` 终态不可逆与 `settleAttempt('unknown')` 总数守恒、`INLINE_HASH_CACHE` 校验 `cached.raw === raw`、`MAX_TOOL_RESULT_DEPTH = 64` 环防护、`route-http.ts` `readRequestJson` `rejected` 守卫、`qoder/adapter.ts` `emitTiming('error')` 按 `attemptModel` 归因、`prefix-request-coordinator.ts` 惰性时钟兼容等。
+  - **属性测试账本（`test/pbt/`）**：新增零依赖 `fast-pbt.ts`（固定种子 + shrinking）与 `fix-commit-ledger.json`，437 条历史 `fix:` 记录清零 `pending`（`covered: 204`、`static-invariant: 39`、`external-or-superseded: 147`、`static-or-meta: 47`、`pending: 0`；14 文件 · 121 用例 · `2.31s`）；全量离线套件 `594 passed | 3 skipped`（`9,113 passed | 10 skipped`）。
+
 - **[workbuddy] 工具调用编号不再为空**：chat 流的 `applyToolDelta` 改为等上游给出非空 `id` 后才发 `block-start`，用显式 `idSettled` 区分本地占位符与上游 id，空 `id` 既不覆盖真实 id 也不触发并行调用切分，本地生成的 id 会避开本条流里已出现的 id；Messages 流的 `tool_use` 空 id 同样落到占位符。宿主用同一个 `block.id` 写 `tool/call` 与 `tool/result`，空 id 会被会话格式 v4 拒绝（`requires toolCallId matching its tool source`）。
 - **[kimi-code / 缓存投影] OBS 复合程序结果改为成员清单**：`[OBS]` + `util.inspect` 的 `code_run` 结果现在只给顶层成员名、类型、字符数与短头，完整正文继续存入 `ref://`；仅在 spill 全文成功恢复或明确导航任务时启用；单成员、明确编辑/审查/审计/核对/验证、spill 不可恢复时保持原文。
 

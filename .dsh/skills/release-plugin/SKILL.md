@@ -31,7 +31,7 @@ graph TD
 3. **Verification & Clean Build**:
    - Check `git status` to ensure no stray temporary files exist (e.g. `pnpm-lock.yaml` / `pnpm-workspace.yaml` — this repo uses **npm** exclusively).
    - Run `npx tsc -b --force` (after shared type or harness bumps), `npm run typecheck`, and `npm test`.
-   - Wipe `lib/` and rebuild (`rm -rf lib && npm run build`) to ensure no deleted source declarations leak into the bundle.
+   - Wipe `lib/` and rebuild (`Remove-Item -Recurse -Force lib` on Windows PowerShell / `rm -rf lib` on POSIX, then `npm run build`) to ensure no deleted source declarations leak into the bundle.
    - Run `npm pack --dry-run` to preview published files.
 4. **Git Commit & Tag**:
    - Commit changes: `git commit -m "chore(release): bump package version to <version>"`.
@@ -51,8 +51,10 @@ graph TD
 # 1. Find the latest release tag
 git describe --tags --abbrev=0
 
-# 2. View commits since the last release tag
-git log $(git describe --tags --abbrev=0 2>$null || "HEAD~10")..HEAD --oneline
+# 2. View commits since the last release tag (PowerShell 5.1 compatible)
+$lastTag = git describe --tags --abbrev=0 2>$null
+if (-not $lastTag) { $lastTag = "HEAD~10" }
+git log "$lastTag..HEAD" --oneline
 git status
 
 # 3. Choose SemVer increment:

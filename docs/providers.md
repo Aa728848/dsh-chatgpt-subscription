@@ -1,6 +1,6 @@
 # 供应线路完整指南与接口参考
 
-本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **28 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
+本文档详细记录 `@eddyskywalker/dsh-chatgpt-subscription` 接入的全部 **30 条供应线路**（Provider）的鉴权方式、协议细节、模型目录策略、多模态与思考档位映射、验证边界以及宿主 HTTP 路由表。
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
@@ -24,11 +24,11 @@
 14. [Ollama：`ollama`](#14-ollamaollama)
 15. [Antigravity（ACP）：`antigravity-acp`](#15-antigravityacpantigravity-acp)
 16. [Qwen Token Plan（千问）：`qianwen-token-plan`](#16-qwen-token-plan千问qianwen-token-plan)
-17. [MOSBRIDGE：`relayone`](#17-mossbridgerelayone)
+17. [MOSBRIDGE：`relayone`](#17-mosbridgerelayone)
 18. [Claude API：`claude-api`](#18-claude-apiclaude-api)
 19. [AWS Quick：`aws-quick`](#19-aws-quickaws-quick)
 20. [OpenCode Go：`opencode-go`](#20-opencode-goopencode-go)
-21. [GitHub Copilot（订阅）：`copilot`](#21-github-copilotcopilot)
+21. [GitHub Copilot（订阅）：`copilot`](#21-github-copilot订阅copilot)
 22. [火山方舟（Ark 套餐）：`volcengine-ark`](#22-火山方舟ark-套餐volcengine-ark)
 23. [千帆 Token Plan（百度）：`qianfan-token-plan`](#23-千帆-token-plan百度qianfan-token-plan)
 24. [LongCat：`longcat`](#24-longcatlongcat)
@@ -65,6 +65,7 @@
 | `qianwen-token-plan` | Qwen Token Plan（千问） | OpenAI Chat Completions | 单个 Token Plan 专属 API Key，系统加密存储；无账号池 | 官方个人版/团队版 23 个文本与视觉理解模型静态能力表 | `/qianwen-token-plan/api` |
 | `relayone` | MOSBRIDGE | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
 | `claude-api` | Claude API | Anthropic Messages（官方 Claude Code 形态） | 加密账号池；每账号独立 API Key + 端点，主备/轮询/粘性调度 | 主账号 live listing + 随包能力表 + 凭据隔离快照 | `/claude-api/api` |
+| `aws-quick` | AWS Quick | AIDP 双向 WebSocket（官方 `quickwork-agent` outpost） | 复用 Quick Desktop 凭据库（个人 `social` / 企业 `enterprise`，单账号） | 固定三种官方响应模式（Fast / Balanced / Smart） | `/aws-quick/api` |
 | `opencode-go` | OpenCode Go（订阅） | OpenAI Chat Completions（Console gateway 转换） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
 | `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions / Responses | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
 | `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat / Responses + Anthropic Messages | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
@@ -101,6 +102,7 @@
 | `step-code` | `~/.stepcode/auth.json` | **只读导入**，不修改原文件 |
 | `qoder` | `~/.qoder/.auth/user`（AES-128-CBC 信封） | **只读导入**，自动探测全球区/中国站 userinfo 归属 |
 | `workbuddy-subscription` | CodeBuddy 桌面端认证目录（`CODEBUDDY_AUTH_DIR` / `WORKBUDDY_CONFIG_DIR` 可覆盖） | **只读采纳**，桌面账号只能隐藏、绝不删除 |
+| `grok` | `~/.grok/auth.json`（`GROK_AUTH_PATH` 可覆盖） | **只读导入**，刷新后的令牌仅写入插件加密存储，绝不回写或删除官方文件 |
 
 **为什么 Codex CLI 与 Claude Code 的导入快照永不刷新？**
 这两家的 `refresh_token` 采用单次轮换（rotation），官方 CLI 会在原地刷新自己的凭据文件。若插件与官方 CLI 跨进程各自刷新同一枚令牌，后刷新的一方会触发作废，导致用户被踢出官方 CLI。因此：
@@ -142,7 +144,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/status` | 账号（脱敏）、连接状态、额度、抓取后端状态及本机 Codex CLI 文件存在性 |
-| `GET` | `/hub/overview` | 订阅中心首页 16 条线路的聚合只读摘要 |
+| `GET` | `/hub/overview` | 订阅中心首页 30 条线路的聚合只读摘要 |
 | `GET` / `POST` | `/update`（检测 / 应用） | 检查 npm 新版本并在支持的部署上一键升级插件 |
 | `POST` | `/i18n/locale` | 客户端向宿主同步当前界面语言（`zh` / `en` / `ru`） |
 | `POST` | `/login/start` | 启动浏览器回调 OAuth 登录 |
@@ -414,7 +416,7 @@
 - **思考与缓存**：通用条目（含 DeepSeek、GLM、Kimi、MiniMax 与 Qwen3.7/3.6）都带思考档位：可关闭思考的模型七档 `none/minimal/low/medium/high/xhigh/max` 直选，思考恒开的模型六档（不含 `none`），Auto 与目录外 id 不主张档位。所选档位原样透传，绝不自动降档或同时发送 `thinking_budget`；`max_completion_tokens` 限制思考与回答总量。Qwen4-Max 默认启用 CoT 摘要和 encrypted_content 同模型回放，跨模型不复用密文。
 - **显式缓存**：自动断点加最多三个手动 `prompt_cache_breakpoint`，用户选 5m/1h；不混用 `cache_control`。冷启动 singleflight、静态前缀、PTC/Timeline 冻结、历史修剪跳过和动态 TTL 结果投影全部接入。
 - **视觉与统计**：图片 `detail=low/auto/high` 和可选 `max_pixels`；展示本机缓存读、未命中、5m/1h 写、思考 Token 和密文回放诊断。没有公开可验证的剩余 Credits API，所以不显示余额、金额或伪造的 0%。
-- **边界**：主链路不使用 Responses 服务端历史，不挂载上游内置工具、Batch 或 Prime；个人版真实 Key 已完成 28 次生成调用验收：个人版通用模型、5m/1h 缓存、CoT 密文回放、工具、视觉和实际 Adapter 均通过；团队版模型与自然 TTL 到期仍未实测。decision-model-preview 经 HTTP 400 证实不属于通用 Chat Completions，已排除。详见 [实机验收记录](qianwen-token-plan-live-acceptance.md)。
+- **边界**：主链路不使用 Responses 服务端历史，不挂载上游内置工具、Batch 或 Prime；个人版真实 Key 已完成 28 次生成调用验收：个人版通用模型、5m/1h 缓存、CoT 密文回放、工具、视觉和实际 Adapter 均通过；团队版模型与自然 TTL 到期仍未实测。decision-model-preview 经 HTTP 400 证实不属于通用 Chat Completions，已排除。详见 [实机验收记录](archive/qianwen-token-plan-live-acceptance.md)。
 
 ### 宿主路由（`/qianwen-token-plan/api`）
 
@@ -431,7 +433,7 @@
 - **GPT 本地策略**：默认上下文 272K，可覆盖 500K；完整推理档位原值透传，覆盖值作为独立元数据显示，不改变模型名。
 - **媒体**：`relayone_generate_image` 支持生图、参考图编辑与异步任务；`relayone_generate_video` 支持提交、轮询、下载和工作区播放。二者受全局 `mediaTools` 控制。
 - **路由**：`GET status`、`POST accounts`（`add` / `test` / `use` / `set-primary` / `set-alias` / `delete` / `clear-cooldown`）、`PUT/DELETE credentials`、`GET/PATCH settings`、`POST catalog/refresh`、`POST connection/test`；写操作全部同源校验。`add` 与 `test` 都先向 `/v1/models` 验证 Key，验证不过不会入库；号池存在时旧的 `PUT credentials` 等价于 `add`，不会另存一份轮询看不到的副本。
-- **验证边界**：公开契约与离线 mock 已验证；没有真实 Key 时不声称付费生成成功。详见 [线路设计与证据](relayone-line-plan.md)。
+- **验证边界**：公开契约与离线 mock 已验证；没有真实 Key 时不声称付费生成成功。详见 [线路设计与证据](archive/relayone-line-plan.md)。
 
 ## 18. Claude API：`claude-api`
 
@@ -444,7 +446,7 @@
 - **服务端压缩**：默认开、设置页可关；仅当模型支持、本进程内该会话由本线路服务过主轮次、且请求带压缩指令时生效。上游 400 明确指向 compaction 或返回空摘要时，同一次调用内退回原样客户端请求，并把该端点+模型标记为不支持 30 分钟。压缩块以摘要哈希为键持久化（属主可读写、条数与天数有上限），后续主轮次在历史最前整块回放并带 compact beta；陈旧块被 400 拒绝时遗忘并以文本形重试一次。
 - **不做**：额度显示与输入框徽章、每账号独立模型目录、原生 API 形态、阈值压缩、媒体工具、任务预算。
 - **路由**：`GET status`、`POST settings`、`POST accounts`、兼容 `POST key` / `DELETE key`、`POST test`、`POST catalog/refresh`；写操作全部同源校验。
-- **验证边界**：第一方字段和 cch 有抓包/算法及离线最终 body 验证；旧能力曾兼容网关实测。新形态未直连官方端点实测，真实订阅 cache_touch、交互式多轮计数器、部分模型快速模式和 Mythos 可用性未验证。详见 [线路设计与证据](claude-api-line-plan.md)。
+- **验证边界**：第一方字段和 cch 有抓包/算法及离线最终 body 验证；旧能力曾兼容网关实测。新形态未直连官方端点实测，真实订阅 cache_touch、交互式多轮计数器、部分模型快速模式和 Mythos 可用性未验证。详见 [线路设计与证据](archive/claude-api-line-plan.md)。
 
 ---
 
@@ -457,7 +459,7 @@
 - **模型与思考**：Quick 未公开底层模型 ID，因此只列 Fast / Balanced / Smart 三种官方响应模式；Balanced 与 Smart 提供 off / low / medium / high，Fast 固定 off。上下文 131072 是保守的 DSH 调度预算，不是上游公布值。
 - **会话**：正常 DSH 会话按历史前缀续用 Quick `thread_id`；历史编辑、模型/档位变化或辅助标题/压缩请求使用独立会话。支持文本、思考、停止、JWT 刷新与退出。
 - **工具与边界**：DSH 工具 schema 通过稳定 stdio MCP 发布；Quick 的 `tool_call` 进入 DSH 审批与执行，下一趟调用按 `toolCallId` 回写结果；自动 MCP 调用通过随机 Bearer 的 loopback 停放器匹配同一活动调用，共享同一真实结果。带 DSH 工具的轮次通过官方 `custom_prompt` 明确禁止用 Quick 设备 Python 沙盒替代 DSH Shell；实测模型会调用 DSH `win_bash`。首次需在 Quick 连接器页面原生启用一次 DeepSeek Harness；插件不伪造确认 nonce。支持 DSH 图片附件与工具结果中的 MCP 图片；远程图片 URL 和不可读附件明确拒绝。没有可靠剩余配额接口，故无配额 DTO、Composer 徽章或 widget。
-- **风险**：桌面数据面是非公开契约，Quick 升级可能需要同步适配；离线通过不等于真实账号验收。个人 social 账号已于 2026-11-21/22 实测通过 Fast 流式对话、真实 Adapter 分块、取消与回收，以及 Quick 本机工具可见性、Quick 工具调用 → DSH 结果 → 同连接最终文本闭环和真实图片识别（红色 PNG → `Red, square.`）；企业账号、新浏览器登录 UI 和自然到期刷新仍待验。逐常量来源见 [线路实现记录](aws-quick-line-plan.md)。
+- **风险**：桌面数据面是非公开契约，Quick 升级可能需要同步适配；离线通过不等于真实账号验收。个人 social 账号已于 2026-11-21/22 实测通过 Fast 流式对话、真实 Adapter 分块、取消与回收，以及 Quick 本机工具可见性、Quick 工具调用 → DSH 结果 → 同连接最终文本闭环和真实图片识别（红色 PNG → `Red, square.`）；企业账号、新浏览器登录 UI 和自然到期刷新仍待验。逐常量来源见 [线路实现记录](archive/aws-quick-line-plan.md)。
 - **路由**：`GET status|settings|models|login/status` · `POST settings|login/start|login/cancel|logout|refresh|tools/prepare`；所有写操作执行 Origin + Host 同源校验。
 
 ---
@@ -473,17 +475,6 @@
 - **路由**：`GET status|settings|models` · `POST accounts|accounts/action|settings|models/refresh|quota/refresh|connection/test`；所有写操作执行 Origin + Host 同源校验。
 - **验证边界**：真实 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 已验证文本、工具、续轮、会话头和三窗额度；未验证缓存命中率、Go Teams 套餐名和 `dispatch` 行为基准。详见 [线路设计与证据](opencode-go-line-plan.md)。
 
-## 31. ChatGPT API：`chatgpt-api`
-
-- **鉴权与端点**：账号池内每个账号独立保存 OpenAI API Key 与 Base URL；默认 `https://api.openai.com`，请求统一走 `/v1/responses`，只发送 Bearer 鉴权，不携带 ChatGPT 订阅的账号头、beta 头或 turn-state。凭据走 Windows DPAPI / macOS Keychain / Linux Secret Service，支持主备、轮询与粘性轮换；401/403 标记该账号失效，408/429/5xx 冷却后换号，400 不跨账号重试。
-- **模型目录**：当前账号的 `GET /v1/models` 决定可用模型；已知 id 继承随包能力表，未知 id 用保守默认值（128K 上下文、16K 输出），用户可在设置页覆盖上下文窗口。快照按 Key+端点指纹隔离，冷启动先读本地快照，网络刷新在后台进行；随包兜底表不被用户白名单过滤，显式空选仍表示全部关闭。
-- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
-- **缓存对齐**：GPT-6.2+ 的可复用指令放在输入首条 `developer` 消息，避免顶层 `instructions` 按未缓存输入计费；GPT-5.6+ 使用 `prompt_cache_options.ttl`（30 分钟 / 12 小时），文档列出的旧模型可显式使用 `prompt_cache_retention: '24h'`；旧模型才发送 `prompt_cache_key`。同一 DSH 会话优先复用上次账号，映射持久化到本机 `storages/chatgpt-api-affinity.json`（只保存会话哈希与账号 id），只有该账号冷却或鉴权失败才换号。设置页可切换保留策略，并用 Responses `usage` 显示缓存读取、写入、可计量请求与读取命中率；没有缓存明细的请求显示为未计量，不伪造 0%。
-- **服务端压缩**：默认开启。请求带 `context_management: [{ type: 'compaction', compact_threshold: 窗口的 90% }]`，响应中的加密 `compaction` 项随输出项保存并在下一轮历史最前回放；只回放本线路 provider 标记的项。端点以 400 明确拒绝该字段时，同一次调用内去掉字段重试并把拒绝结果记忆到进程结束。
-- **不做**：额度/余额显示、输入框徽章、媒体生成工具、Chat Completions 自动回退、订阅端点。
-- **路由**：`GET status`、`POST settings`、`POST accounts`、`POST test`、`POST catalog/refresh`；写操作全部执行 Origin + Host 同源校验。
-- **验证边界**：离线测试覆盖请求体、压缩项回放、压缩拒绝降级、账号切换、目录 codec 与设置页；当前工作区没有真实 OpenAI API Key，未做外网生成调用，真实服务端压缩、优先服务层额度和各模型实际上限需实机确认。详见 [线路设计与证据](chatgpt-api-line-plan.md)。
-
 ## 21. GitHub Copilot（订阅）：`copilot`
 
 - **登录**：GitHub 设备码流程，OAuth App 与 Copilot 编辑器同款；令牌只存本机加密凭据库，会话令牌按请求换取，过期重换而不是刷新。
@@ -496,6 +487,7 @@
 - **登录**：套餐专属推理 Key（Coding Plan 或 Agent Plan），系统加密存储，无账号池。
 - **协议**：同一把 Key 同时走 OpenAI Chat / Responses 与 Anthropic Messages，两个套餐各自的专属端点。
 - **额度**：套餐的 5 小时 / 周 / 月窗口只对账号 AccessKey 开放；未配置 AccessKey 时明确显示「未配置」而不是 0。签名在本机完成，AccessKey 不出本机。
+- **缓存**：方舟不公布套餐缓存 TTL，本地 5 分钟仅用于预热启发式与输入框提示，不发送给上游。
 
 ## 23. 千帆 Token Plan（百度）：`qianfan-token-plan`
 
@@ -536,8 +528,6 @@
 - **协议**：Chat / Responses / Messages 三种形状，按目录里声明的形状选择，不按模型名猜；形状被拒时回退 chat，上下文超限一类 400 一律上抛。
 - **额度**：没有套餐窗口，输入框胶囊只显示实测缓存命中率，无测量时渲染占位。
 
-- **缓存**：方舟不公布套餐缓存 TTL，本地 5 分钟仅用于预热启发式与输入框提示，不发送给上游。
-
 ## 29. Grok：`grok`
 
 - **两条上游、一个入口**：SuperGrok / X Premium+ 使用官方 Grok Build 订阅代理 `cli-chat-proxy.grok.com/v1`；xAI API Key 使用 `api.x.ai/v1`，两者计费独立。
@@ -559,6 +549,17 @@
 - **缓存**：稳定前缀、账号粘性与会话亲和；Responses 与 OpenAI Chat 发送稳定的 `prompt_cache_key`，Messages 发送 `metadata.user_id` 和 `X-Session-Affinity`。缓存读取、写入分开统计；客户端没有可确认的 TTL 或预热契约，因此不发送伪造字段。
 - **额度**：推理网关没有套餐用量接口，卡片明确说明，不画额度条或伪造百分比。
 - **验证边界**：目录、四种协议 mapper、remote-v2 压缩、协议回退、账号池和设置卡有离线测试；尚未对真实 Sub2API 部署做线上探测，原生入口是否被某部署的转换层完整支持以实际部署为准。详见 [线路设计与证据](sub2api-line-plan.md)。
+
+## 31. ChatGPT API：`chatgpt-api`
+
+- **鉴权与端点**：账号池内每个账号独立保存 OpenAI API Key 与 Base URL；默认 `https://api.openai.com`，请求统一走 `/v1/responses`，只发送 Bearer 鉴权，不携带 ChatGPT 订阅的账号头、beta 头或 turn-state。凭据走 Windows DPAPI / macOS Keychain / Linux Secret Service，支持主备、轮询与粘性轮换；401/403 标记该账号失效，408/429/5xx 冷却后换号，400 不跨账号重试。
+- **模型目录**：当前账号的 `GET /v1/models` 决定可用模型；已知 id 继承随包能力表，未知 id 用保守默认值（128K 上下文、16K 输出），用户可在设置页覆盖上下文窗口。快照按 Key+端点指纹隔离，冷启动先读本地快照，网络刷新在后台进行；随包兜底表不被用户白名单过滤，显式空选仍表示全部关闭。
+- **请求能力**：原生 Responses 请求体支持系统指令、函数工具、并行工具调用、`max_output_tokens`、推理强度（GPT-6.2 支持到 `max`）与摘要、`text.verbosity`、优先服务层 `service_tier=priority` 和 `include: ['reasoning.encrypted_content']`；图片以 data URL 内联。
+- **缓存对齐**：GPT-6.2+ 的可复用指令放在输入首条 `developer` 消息，避免顶层 `instructions` 按未缓存输入计费；GPT-5.6+ 使用 `prompt_cache_options.ttl`（30 分钟 / 12 小时），文档列出的旧模型可显式使用 `prompt_cache_retention: '24h'`；旧模型才发送 `prompt_cache_key`。同一 DSH 会话优先复用上次账号，映射持久化到本机 `storages/chatgpt-api-affinity.json`（只保存会话哈希与账号 id），只有该账号冷却或鉴权失败才换号。设置页可切换保留策略，并用 Responses `usage` 显示缓存读取、写入、可计量请求与读取命中率；没有缓存明细的请求显示为未计量，不伪造 0%。
+- **服务端压缩**：默认开启。请求带 `context_management: [{ type: 'compaction', compact_threshold: 窗口的 90% }]`，响应中的加密 `compaction` 项随输出项保存并在下一轮历史最前回放；只回放本线路 provider 标记的项。端点以 400 明确拒绝该字段时，同一次调用内去掉字段重试并把拒绝结果记忆到进程结束。
+- **不做**：额度/余额显示、输入框徽章、媒体生成工具、Chat Completions 自动回退、订阅端点。
+- **路由**：`GET status`、`POST settings`、`POST accounts`、`POST test`、`POST catalog/refresh`；写操作全部执行 Origin + Host 同源校验。
+- **验证边界**：离线测试覆盖请求体、压缩项回放、压缩拒绝降级、账号切换、目录 codec 与设置页；当前工作区没有真实 OpenAI API Key，未做外网生成调用，真实服务端压缩、优先服务层额度和各模型实际上限需实机确认。详见 [线路设计与证据](chatgpt-api-line-plan.md)。
 
 ## 32. 华为云 CodeArts（码道）：`codearts`
 

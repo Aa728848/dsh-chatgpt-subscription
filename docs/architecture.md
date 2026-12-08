@@ -8,7 +8,7 @@
 
 1. [目录结构与包导出边界](#1-目录结构与包导出边界)
 2. [同包多组件与 `volatile` 配置接线](#2-同包多组件与-volatile-配置接线)
-3. [共享内核（Shared Kernel）](#3-共享内核shared-kernel)
+3. [共享内核与复用层](#3-共享内核与复用层)
 4. [Agent 编排、缓存守卫与流可靠性](#4-agent-编排缓存守卫与流可靠性)
 5. [客户端扩展与三语国际化（i18n）](#5-客户端扩展与三语国际化i18n)
 6. [跨代际 DSH Harness 兼容策略](#6-跨代际-dsh-harness-兼容策略)
@@ -21,61 +21,69 @@
 ```text
 .
 ├── src/
-│   ├── index.ts                     # 核心宿主入口（14 条线路接线、工具注册、全局守卫）
-│   ├── entry-progress-updates.ts    # 子入口：./progress-updates（进展汇报独立组件）
-│   ├── entry-plan-mode-pipeline.ts  # 子入口：./plan-mode-pipeline（enter/leave_plan_mode）
-│   ├── entry-plan-mode.ts           # 子入口：./plan-mode（尾部一次性投递的计划模式服务）
-│   ├── entry-tool-result-pruner.ts  # 子入口：./tool-result-pruner（缓存感知的工具结果修剪器）
-│   ├── entry-codemode.ts            # 子入口：./codemode（Code Mode 原生工具 + code_run 呈现）
-│   ├── compat.ts                    # 跨层常量与插件版本标识
+│   ├── index.ts                     # 核心宿主入口（30 条线路接线、工具注册、全局守卫、Config）
+│   ├── compat.ts                    # 跨层常量与插件版本标识（PLUGIN_VERSION）
+│   ├── entries/                     # 独立构建的子入口（打包为 lib/<name>.js）
+│   │   ├── progress-updates.ts      # ./progress-updates（进展汇报独立组件）
+│   │   ├── plan-mode-pipeline.ts    # ./plan-mode-pipeline（enter/leave_plan_mode）
+│   │   ├── plan-mode.ts             # ./plan-mode（尾部一次性投递的计划模式服务）
+│   │   ├── tool-result-pruner.ts    # ./tool-result-pruner（缓存感知的工具结果修剪器）
+│   │   ├── codemode.ts              # ./codemode（Code Mode 原生工具 + code_run 呈现）
+│   │   ├── reverse-board.ts         # ./reverse-board（reverse 预设独占的图/前沿工具）
+│   │   ├── supervisor.ts            # ./supervisor（explore 预设独占的薄状态工具）
+│   │   └── aws-quick-mcp.ts         # 内部构建产物 lib/aws-quick-mcp.js（Quick stdio MCP 桥）
 │   ├── host/                        # Node.js 宿主侧实现
-│   │   ├── common/                  # 共享内核（号池、存储、快照、代理、超时、i18n 等）
-│   │   ├── antigravity-acp/         # Antigravity（ACP）线路：官方 agy acp 传输、MCP 工具桥、子代理后端
-│   │   ├── claude/                  # Claude 订阅线路
-│   │   ├── cline-pass/              # Cline Pass 线路
-│   │   ├── command-code/            # Command Code 线路
-│   │   ├── glm-coding-plan/         # GLM（ZCode 账号）线路
-│   │   ├── kimi-code/               # Kimi Code 线路
-│   │   ├── minimax-code/            # MiniMax Code 线路（含视频工作流与运行时增强）
-│   │   ├── ollama/                  # Ollama Cloud 线路
-│   │   ├── opendesign/              # OpenDesign 线路
-│   │   ├── qoder/                   # Qoder 线路
-│   │   ├── step-code/               # Step Code 线路
-│   │   ├── workbuddy/               # WorkBuddy 线路
-│   │   ├── qianwen-token-plan/      # Qwen Token Plan：单 Key、Qwen4 显式缓存与密文思考回放
-│   │   ├── relayone/                # RelayOne：动态分组、三协议、Key 号池与媒体任务
-│   │   ├── claude-api/              # Claude API：单 Key、官方 Claude Code 形态、服务端压缩与块存储
-│   │   ├── codearts/                # 华为云 CodeArts：OAuth/DPoP、临时 STS、签名聊天与积分池
-│   │   ├── cache-warmup/            # 受控线路大结果投影与 ref:// 补读子包
-│   │   ├── codemode/                # Code Mode 工具发现、常驻 REPL 传输与恒定说明段
-│   │   ├── dispatch-ledger/         # 调度模式 Mandate v2 账本与血缘守卫
-│   │   ├── progress-updates/        # progress_update 宿主服务与存储
-│   │   ├── compaction-route/        # 上下文压缩独立模型路由
-│   │   ├── no-answer-resume/        # 空轮次自动续跑
-│   │   ├── reasoning-collapse-guard/# 双信号推理塌缩熔断器
-│   │   └── widget-board/            # dsh-widget-board 看板数据源与能力
+│   │   ├── common/                  # 共享内核（号池、HTTP/SSE/JSON、目录快照、模型事实、缓存策略、i18n 等）
+│   │   ├── infra/                   # 共享基础设施
+│   │   │   ├── storage/             # 跨平台凭据与原子 JSON 存储（DPAPI / Keychain / Secret Service）
+│   │   │   ├── network/             # 代理管理、SSRF 地址策略、web_fetch 接管、搜索切换、中继探针
+│   │   │   └── hub/                 # 订阅中心聚合摘要、npm 更新检查、压缩提示词
+│   │   ├── providers/               # 30 条供应线路与共享抽象层
+│   │   │   ├── _claude-shared/      # 两条 Claude 线路共享的第一方签名与版本控制
+│   │   │   ├── _openai-chat/        # 单 Key OpenAI 兼容线路共享层（adapter/catalog/client/mapper/routes/token-store）
+│   │   │   ├── _shared/             # 跨线路共享模块（24 个：区域/CLI/Key 池、OAuth 路由、mapper、签到、媒体辅助等）
+│   │   │   └── <line>/              # 30 条独立供应线路（codex-chatgpt、claude、claude-api、chatgpt-api、kimi-code、grok、sub2api、codearts 等）
+│   │   └── runtime/                 # 宿主运行时子系统与护栏
+│   │       ├── advisor/             # 只读顾问（consult_advisor）与历史投影
+│   │       ├── cache-warmup/        # 受控线路大结果 ref:// 投影与分页补读
+│   │       ├── codemode/            # Code Mode 工具发现、常驻 REPL 传输与恒定说明段
+│   │       ├── compact-after-turn/  # 回合后/全任务后自动压缩协调
+│   │       ├── compaction-route/    # 上下文压缩独立模型路由
+│   │       ├── deepseek-v41-flash/  # DeepSeek V4.1 Flash 专属稳定性与思考示范隔离模块
+│   │       ├── dispatch-ledger/     # 调度模式 Mandate v2 账本与血缘守卫
+│   │       ├── goal-summary/        # 目标摘要与完成条件契约
+│   │       ├── guards/              # 前缀缓存守卫、执行守卫、子代理授权守卫及 cache-guard-shared.ts
+│   │       ├── no-answer-resume/    # 空轮次自动续跑
+│   │       ├── open-models/         # 开源模型分代身份（identity.ts）与可选优化画像
+│   │       ├── presets/             # dispatch / explore / reverse 预设注册、同步与残留清理
+│   │       ├── progress-updates/    # progress_update 宿主服务与存储
+│   │       ├── reasoning-collapse-guard/ # 双信号推理塌缩熔断器
+│   │       ├── reverse/             # reverse 预设的图/前沿事件存储、策略与模板
+│   │       ├── session-title-guard/ # 自动会话标题跳过守卫
+│   │       ├── supervisor/          # explore 预设的薄状态折叠与验收工具
+│   │       ├── turn-settlement/     # 收尾观测、验收证据与完成度检查
+│   │       ├── widget-board/        # dsh-widget-board 看板数据源与能力
+│   │       └── event-host.ts        # 共享事件订阅与尾部系统提示段安装辅助
 │   ├── client/                      # Web 浏览器侧实现（React + CSS-in-TS + Slots）
-│   │   ├── index.tsx                # 浏览器端总入口（打包为 lib/client.js）
-│   │   ├── hub/                     # 订阅服务总览页与一键更新检查
-│   │   ├── common/                  # 共享号池卡片、模型勾选表、语言镜像与样式
-│   │   ├── antigravity-acp/         # Antigravity（ACP）设置卡、API 封装与输入框胶囊
-│   │   ├── qianwen-token-plan/      # Qwen Token Plan 设置卡、TTL/推理/视觉配置与缓存胶囊
-│   │   ├── relayone/                # RelayOne 设置卡、目录徽章与三语
-│   │   ├── claude-api/              # Claude API 设置卡、压缩/缓存/快速模式开关与三语
-│   │   ├── codearts/                # CodeArts 设置卡、账号池、模型选择与配额胶囊
-│   │   ├── codemode/                # code_run 工具调用视图与样式
-│   │   ├── dispatch-ledger/         # Mandate v2 账本工具调用视图
-│   │   ├── subagent/                # 增强版「子智能体」模型白名单设置卡
-│   │   ├── locales-ru/              # 俄语语言包（19 个命名空间）
-│   │   ├── mermaid/                 # 对话流 Mermaid 图表监听与安全渲染
-│   │   └── <line>/                  # 各线路独立设置页、API 封装与输入框额度胶囊
-│   └── shared/                      # Host 与 Client 共享的无副作用纯类型与 DTO 契约
-├── presets/dispatch/                # 随包分发的「调度模式」Agent Preset
+│   │   ├── index.tsx                # 浏览器端总入口（打包为 lib/client.js，37 个强类型 locale 命名空间）
+│   │   ├── hub/                     # 订阅服务总览页、品牌图标与一键更新检查
+│   │   ├── common/                  # 共享号池/单 Key/OAuth 设置卡、hooks、API 客户端、模型勾选表与基础语言包
+│   │   ├── providers/<line>/        # 30 条线路的独立设置页、API 封装与输入框额度胶囊
+│   │   ├── features/                # 跨线路界面特性（advisor、codemode、compact-after-turn、dispatch-ledger、mermaid、progress-updates、session-island、session-quota、subagent 等）
+│   │   └── locales-ru/              # 俄语语言包（39 个文件，含 base-line.ts 与 index.ts）
+│   └── shared/                      # Host 与 Client 共享的无副作用纯类型与 DTO 契约（含 single-key-contracts.ts）
+├── config/                          # 拆分后的 TypeScript 配置（tsconfig.host.json / tsconfig.client.json）
+├── assets/                          # 包内 SVG 图标（icon.svg、progress-updates.svg）
+├── presets/                         # 随包分发的 Agent Preset（dispatch / explore / reverse）
 ├── widgets/line-flip/               # 随包分发的「线路额度」双面翻转看板组件
 ├── locale/progress-updates/         # 进展更新组件元数据多语言包（zh / en / ru）
-├── test/                            # Vitest 单元与集成测试套件（严禁依赖外网或真实凭据）
-└── docs/                            # 参考手册与各模块设计/协议审计档案
+├── scripts/                         # 维护脚本、CPU 微基准（benchmark.ts）与在线探针（probes/）
+├── test/                            # 离线 Vitest 套件（providers / runtime / client / infra / pbt）
+├── docs/                            # 核心参考文档、近期单线接入记录与历史归档（archive/）
+└── .dsh/skills/                     # 仓库维护技能（add-subscription-line / dsh-harness-upgrade / release-plugin，不随 npm 发布）
 ```
+
+> `lib/` 为构建输出目录（已被 git 忽略），每次改动应通过 `npm run build` 刷新，严禁手改。
 
 ### 包导出（`package.json#exports`）
 
@@ -83,12 +91,19 @@
 | --- | --- | --- |
 | `.` | `lib/index.js` | 核心宿主插件入口 |
 | `./client` | `lib/client.js` | Web 界面插件包（通过 `window.__ModuleLoader__` 注入） |
+| `./package.json` | `package.json` | 包元数据导出 |
+| `./presets/*` | `presets/*` | 随包 Agent Preset 静态资源（`dispatch` / `explore` / `reverse`） |
 | `./progress-updates` | `lib/progress-updates.js` | `cordis.patch.yml` 第二加载行（可在插件管理页独立开关） |
+| `./progress-updates/locale/*.json` | `locale/progress-updates/*.json` | 进展更新组件元数据多语言包 |
+| `./progress-updates/icon` | `assets/progress-updates.svg` | 进展更新组件图标 |
 | `./plan-mode-pipeline` | `lib/plan-mode-pipeline.js` | 调度模式 `planning` 组挂载的 `enter_plan_mode` / `leave_plan_mode` |
 | `./plan-mode` | `lib/plan-mode.js` | 保护前缀缓存的计划模式指引尾部投递版 |
 | `./tool-result-pruner` | `lib/tool-result-pruner.js` | 自动跳过前缀缓存计费线路的工具结果修剪器 |
 | `./codemode` | `lib/codemode.js` | 调度模式挂载的「原生工具白名单 + `code_run` 程序传输」预设行 |
-| `./presets/*` | `presets/*` | 随包 Agent Preset 静态资源 |
+| `./reverse-board` | `lib/reverse-board.js` | `reverse` 预设独占挂载的 `reverse_board` 工具入口 |
+| `./supervisor` | `lib/supervisor.js` | `explore` 预设独占挂载的 `supervisor` 薄运行时入口 |
+
+> `src/entries/aws-quick-mcp.ts` 会打包为 `lib/aws-quick-mcp.js`（供 AWS Quick stdio MCP 桥内部拉起），不作为公开 `exports` 子路径暴露。
 
 ---
 
@@ -98,52 +113,64 @@
 
 - DSH Profile 的 `cordis.patch.yml` 按条目 `id` **整行覆盖** `config`；若把既有用户已经写进核心行的字段迁移到子行，旧 patch 会将子行配置抹回默认值，造成「面板显示开启、实际未生效」的配置撕裂。
 - 这些字段在 Schemastery schema 中标记了 `.volatile()`：宿主设置面板保存时直接更新内存中的活引用（`Volatile<T>`），核心入口通过 `attachProgressSettings` / `attachPlanModePipelineSettings` 将读取闭包移交给子入口，**无需重挂任何插件行，下一步模型调用即刻生效**。
-- `mediaTools` 同样留在核心 Config，并标记为 `volatile` 以允许共享设置表单保存；apply 只在注册时读取一次，不订阅活引用：它控制 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频与 RelayOne 图像/视频工具的注册。工具 schema 是 Kimi 前缀缓存的稳定输入，因此只在插件重载或重启时改变工具表，不使用执行期拒绝或动态 `{ when }` 冒充关闭。默认 `true` 保持旧部署的工具表不变；实际切换后，既有 Kimi 会话会有一次可诊断的 `tools` 前缀重建，随后保持稳定。
+- `mediaTools` 同样留在核心 Config，并标记为 `volatile` 以允许共享设置表单保存；`apply` 只在注册时读取一次，不订阅活引用：它控制 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE（`relayone`）图像/视频与 Grok Imagine 图像/视频共 **16 个**媒体工具的注册。工具 schema 是 Kimi 前缀缓存的稳定输入，因此只在插件重载或重启时改变工具表，不使用执行期拒绝或动态 `{ when }` 冒充关闭。默认 `true` 保持旧部署的工具表不变；实际切换后，既有 Kimi 会话会有一次可诊断的 `tools` 前缀重建，随后保持稳定。
 
 ---
 
-## 3. 共享内核（Shared Kernel）
+## 3. 共享内核与复用层
 
-新增或修改供应线路时，应优先复用 `src/host/common/` 与 `src/client/common/` 的共享设施，禁止复制粘贴造轮子：
+新增或修改供应线路时，应优先复用 `src/host/common/`、`src/host/infra/`、`src/host/providers/{_openai-chat,_shared,_claude-shared}/`、`src/shared/` 与 `src/client/common/` 的共享设施，避免复制粘贴；同时遵循「不强行合并协议敏感的 Anthropic mapper、异构签名/额度代码或会净增行数的紧凑对」原则，并保留测试依赖的适配器 spy 接缝（如 `settings()`、`catalog()`、`primaryAccount()`）：
 
-- **统一多账号池（`account-pool.ts` + `pool-storage.ts`）**：提供 `sequential`（顺序耗尽）、`round-robin`（轮询）、`sticky`（粘性固定）三种轮转策略、429 冷却计时、401 失效标记、主账号指定与备注；支持 `keyring` 与 `credentials` 双存储后端。账号主键必须使用**不可变内部 ID / 记录槽标识**，严禁用会轮换的 `refresh_token` 或其哈希做主键。
+### 宿主内核与存储（`src/host/common/` & `src/host/infra/storage/`）
+
+- **统一多账号池（`account-pool.ts` + `pool-storage.ts`）**：提供 `sequential`（顺序耗尽）、`round-robin`（轮询）、`sticky`（粘性固定）三种轮转策略、429 冷却计时、401 失效标记、主账号指定与备注；支持 `keyring` 与 `credentials` 双存储后端。账号主键必须使用**不可变内部 ID / 记录槽标识**，严禁用会轮换的 `refresh_token` 或其哈希做主键。故障切换路径在令牌刷新后再次校验账号可用性，确保并发删号或鉴权失效时平滑轮转。
+- **跨平台凭据与原子存储（`src/host/infra/storage/platform-token-store.ts`）**：提供 `createPlatformCredentialStore`、`VerifiedCredentialStore`、`VerifiedJsonSettingsStore`、`serializePathOperation`（按解析后路径串行化读写）与 `writeAtomicPrivateFile`（临时文件原子替换 + 写后回读校验）。Windows DPAPI 清除直接走 `fs.unlink`，不再拉起 shell 子进程；Linux 凭据、本地状态与签到文件统一保持 `0600` 属主权限。
+- **HTTP 路由、流式 SSE 与 JSON 辅助**：`route-http.ts`（含 `parseCommonSettingsPatch` 与超限请求体中止后的晚到事件忽略守卫）、`sse-reader.ts`（`readStreamLines` 增量流式读行，避免每 chunk `buffer.split('\n')`）、`json-utils.ts`、`cache-stats-tracker.ts`、`scoped-catalog-manager.ts`、`settings-compat.ts`（`createRegisteredPreferenceStore`）与 `same-origin.ts`（`isSameOriginMutation` 精确 `Origin`/`Host` 匹配、`bearerTokenMatches` 拒空令牌 + `timingSafeEqual`、`isLoopbackAuthority` / `isLoopbackOrigin`）。
 - **路由归属声明（`provider-route.ts`）**：通过 `claimProviderRoute` 安全调用 `ctx.llm.registerAdapter`，遇到 `DUPLICATE_ADAPTER`（如与其他插件撞 Provider ID）时平滑降级为卡片冲突提示，并在占用解除后自动接管，绝不导致整个插件挂载崩溃。
 - **目录快照持久化（`catalog-snapshot.ts`）**：将实时拉取的上游模型清单快照落盘到 `<DSH_HOME>/storages/`，重启后零网络等待即可渲染模型选择器。
 - **模型事实证据表（`model-facts.ts` + `model-facts-data.ts`）**：按 `(provider, wireId)` 精确记录上下文、输出、模态、推理、缓存等字段；每个字段独立携带 `confirmed` / `conflicting` / `not-disclosed` / `not-applicable` 与来源。动态路由不绑定固定后端，未披露不等于不支持。
-- **分代运行时身份（`open-models/identity.ts`）**：只用显式型号和 provider 作用域别名选择运行时画像，不以宽泛前缀继承新点版本能力；DeepSeek V4.1 Flash 仍由专属模块隔离处理。
+- **分代运行时身份（`src/host/runtime/open-models/identity.ts`）**：只用显式型号和 provider 作用域别名选择运行时画像，不以宽泛前缀继承新点版本能力；DeepSeek V4.1 Flash 仍由专属模块隔离处理。
 - **双阶段流式空闲看门狗（`idle-watchdog.ts`）**：默认 120 秒阈值，并在**收到响应头时脉冲重置一次**，从而将「慢首包预填充」与「流中途卡死」解耦。Kimi 使用 360 秒首帧预算和 420 秒专用响应头传输兜底，首 chunk 后恢复 120 秒；其看门狗 TIMEOUT 不自动重试，避免重复发送长前缀。是否重试由线路策略决定，不再由看门狗隐式保证。
 - **上下文溢出与输出预留（`context-overflow.ts` + `output-reservation.ts`）**：统一识别各网关的 token 超限报错并转为 `CONTEXT_WINDOW_EXCEEDED` 交由宿主压缩恢复；对「输入能放下但输入 + 输出预留超限」的 HTTP 400/422 自动下调单次输出上限重试一次。
-- **实际载荷图片预算（`request-images.ts`）**：遵循 `normalize → resolveRequestImages → offloadOldestRequestImages` 顺序，按实际上线 base64 体积计量并按最旧优先替换为明确文字占位，但每条线路保留各自经实测验证的字节上限。
-- **缓存策略与请求协调（`prompt-cache-policy.ts` + `prefix-request-coordinator.ts`）**：线路显式声明 TTL、账号作用域与可用机制；冷启动协调支持 in-flight-only，未知 TTL 不得宣称 warm。亲和、续热与提示都受策略门控。
-- **共享运行时护栏（`tool-runaway.ts` + `cache-warmup/`）**：规范工具调用键、分级提醒与 `ref://` 结果预览不再绑死 Kimi；Kimi 强停、MiniMax 官方失控信号与各线路协议文案仍由自己的 profile 保留。对已成功恢复全文的 `[OBS]` + `util.inspect` 复合程序结果，只列成员名、类型、字符数与短头，正文通过 ref 精确补读；未恢复的 spill、单成员、明确编辑/审查/审计/核对/验证的结果保持原文。
+- **实际载荷图片预算（`request-images.ts`）**：遵循 `normalize → resolveRequestImages → offloadOldestRequestImages` 顺序，按实际上线 base64 体积计量（大体积 data URL 采用零拷贝索引扫描）并按最旧优先替换为明确文字占位，每条线路保留各自经实测验证的字节上限；嵌套 `tool-result` 遍历受显式深度上限保护。
+- **缓存策略与请求协调（`prompt-cache-policy.ts` + `prefix-request-coordinator.ts`）**：线路显式声明 TTL、账号作用域与可用机制；冷启动协调支持 in-flight-only，未知 TTL 不得宣称 warm。亲和、续热与提示都受策略门控；单例协调器惰性读取时钟（`options.now ?? (() => Date.now())`）以便测试使用假时钟。
+- **共享运行时护栏（`tool-runaway.ts` + `src/host/runtime/cache-warmup/`）**：规范工具调用键、分级提醒与 `ref://` 结果预览不再绑死 Kimi；Kimi 强停、MiniMax 官方失控信号与各线路协议文案仍由自己的 profile 保留。对已成功恢复全文的 `[OBS]` + `util.inspect` 复合程序结果，只列成员名、类型、字符数与短头，正文通过 ref 精确补读；未恢复的 spill、单成员、明确编辑/审查/审计/核对/验证的结果保持原文。
 - **媒体与诊断复用（`hosted-media.ts` + `session-cache-state.ts`）**：上传缓存/调用方感知单飞、粘性图片身份与活动记录使用共享内核；Kimi/MiniMax 的上传协议、TTL 和持久化格式不互相覆盖。
+
+### Provider 与 Runtime 共享层
+
+- **单 Key OpenAI 兼容线路层（`src/host/providers/_openai-chat/`）**：提供 `adapter`、`catalog`、`client`、`mapper`、`routes`、`token-store` 全套积木，配合 `src/shared/single-key-contracts.ts` 复用无副作用 DTO。
+- **跨线路共享层（`src/host/providers/_shared/`）**：收录 `openai-chat-compat-mapper`、`gateway-chat-mapper`、`opencode-{catalog,chat-mapper,mappers}`、`regional-{adapter,token-store,account-pool}`、`cli-{token-store,account-pool}`、`key-pool*` / `endpoint-key-pool` / `pooled-key-adapter` / `key-token-store`、`{oauth-pool,device-oauth,pooled-api,key-pool}-routes`、`scoped-remote-compaction`、`daily-checkin`、`{image,video}-tool-helpers`。
+- **Claude 共享层（`src/host/providers/_claude-shared/`）**：供 `claude`（订阅）与 `claude-api` 共用第一方版本、cch 种子与请求头构造。
+- **运行时共享辅助**：`src/host/runtime/event-host.ts` 统一事件订阅与尾部系统提示段安装；`src/host/runtime/guards/cache-guard-shared.ts` 共享前缀缓存守卫的方法包装与恢复机制。
 
 ---
 
 ## 4. Agent 编排、缓存守卫与流可靠性
 
-本仓库不仅提供模型接入，还针对长程编码任务与前缀缓存计费模型（尤其是 Kimi Code、MiniMax Code、Claude）构建了完整的运行时护栏：
+本仓库不仅提供模型接入，还针对长程编码任务与前缀缓存计费模型（尤其是 Kimi Code、MiniMax Code、Claude）构建了完整的运行时护栏与三套随包 Agent Preset：
 
-1. **调度模式（`dispatch` Preset + `dispatch_ledger`）**
-   - 详见 [presets/dispatch/README.md](../presets/dispatch/README.md)。
-   - 通过 `R0` 分诊（L0 直做 / L1 轻量 / L2 完整治理）、`R-G` 澄清访谈、`R9` 计划模式管线、`R1` 拓扑选择（`Lead-Core` / `Hybrid` / `Fan-out`）、`R2` 显式子代理模型路由与 `R6` 证据验收组织复杂工程任务。
-   - **呈现方式是 Code Mode**：预设自己注册的工具保持原生可调，预设清单以外的一切（MCP 服务端、profile 级插件工具、按 agent 注册的工具集）不进入模型上下文，只能在 `code_run` 程序里用 `code_tools_list` / `code_tools_search` / `code_tools_describe` 现查现调；模型直呼被遮蔽的名字会在派发前被拒绝并给出发现指引。遮蔽与拒绝发生在 per-scope `ToolExecutor`（`ctx.tools.setExecutor()`，0.2.2+）里，程序内子调用整批委托给内核原生 executor，因此策略、审批与 post-execute 管线一个不少。解析不到 `@deepseek-ai/dsh-tool-executor-native` 的代次自动退回 PTC 呈现。详见 `src/host/codemode/` 与 `src/entry-codemode.ts`。
-   - `dispatch_ledger` 在根工具注册面上静态注册，通过尾部工具返回按需提供 Mandate v2 协议与可复制头部骨架，配合 `ctx.tools.guard()` 防重、验血缘与防越权，**全程零工具声明面变动、零前缀缓存漂移**。
-   - 与 Agent Teams 的关系：现行运行时只追加共享任务板 `team_task_*` 并复用 `list_agents` / `send_message` / `wait_agent`，与调度模式并行运行；旧代运行时（注册 `spawn_teammate` 并顶替协调工具）已在 harness 0.2.1-rc.2 整体移除，因此调度模式以该代为下限，persona 不再按代检测（原 `R0.5` 闸门已删除）。开关打开时分工固定：`dispatch_ledger` 仍是派发权威、R5 任务书仍是任务契约，任务板只公开跨代理依赖与写作用域（一条 brief 一条 task，由子代理 claim/complete，ready 不等于开工，不得用 `reassign` 绕开 R6）。
+1. **三套随包预设（`presets/`）**
+   - **调度模式（`dispatch` + `dispatch_ledger`）**：详见 [presets/dispatch/README.md](../presets/dispatch/README.md)。通过 `R0` 分诊（L0 直做 / L1 轻量 / L2 完整治理）、`R-G` 澄清访谈、`R9` 计划模式管线、`R1` 拓扑选择（`Lead-Core` / `Hybrid` / `Fan-out`）、`R2` 显式子代理模型路由与 `R6` 证据验收组织复杂工程任务。
+     - **呈现方式是 Code Mode**：预设自己注册的工具保持原生可调，预设清单以外的一切（MCP 服务端、profile 级插件工具、按 agent 注册的工具集）不进入模型上下文，只能在 `code_run` 程序里用 `code_tools_list` / `code_tools_search` / `code_tools_describe` 现查现调；模型直呼被遮蔽的名字会在派发前被拒绝并给出发现指引。遮蔽与拒绝发生在 per-scope `ToolExecutor`（`ctx.tools.setExecutor()`，0.2.2+）或可组合根工具注册表（0.2.3-alpha.3+）里，程序内子调用整批委托给内核原生 executor，因此策略、审批与 post-execute 管线一个不少。解析不到 `@deepseek-ai/dsh-tool-executor-native` 的代次自动退回 PTC 呈现。详见 `src/host/runtime/codemode/` 与 `src/entries/codemode.ts`。
+     - `dispatch_ledger` 在根工具注册面上静态注册，通过尾部工具返回按需提供 Mandate v2 协议与可复制头部骨架，配合 `ctx.tools.guard()` 防重、验血缘与防越权，**全程零工具声明面变动、零前缀缓存漂移**。
+     - 与 Agent Teams 的关系：现行运行时只追加共享任务板 `team_task_*` 并复用 `list_agents` / `send_message` / `wait_agent`，与调度模式并行运行；旧代运行时（注册 `spawn_teammate` 并顶替协调工具）已在 harness 0.2.1-rc.2 整体移除，因此调度模式以该代为下限，persona 不再按代检测（原 `R0.5` 闸门已删除）。开关打开时分工固定：`dispatch_ledger` 仍是派发权威、R5 任务书仍是任务契约，任务板只公开跨代理依赖与写作用域（一条 brief 一条 task，由子代理 claim/complete，ready 不等于开工，不得用 `reassign` 绕开 R6）。
+   - **探索模式（`explore` + `supervisor`）**：统一 Supervisor、Worker、Verifier 三种角色于同一预设，由宿主识别根会话身份、由任务书首行角色选择叶子行为；薄状态工具 `supervisor` 仅由该预设挂载（`./supervisor`）。详见 [supervisor-preset.md](supervisor-preset.md) 与 [supervisor-runtime.md](supervisor-runtime.md)。
+   - **逆向模式（`reverse` + `reverse_board`）**：面向逆向工程与 Jeopardy CTF 的图/前沿探索预设；`reverse_board` 仅由 `presets/reverse/agent.cordis.yml` 挂载（`./reverse-board`），核心入口 `src/index.ts` 不导入。详见 [presets/reverse/README.md](../presets/reverse/README.md) 与 [reverse-preset-plan.md](reverse-preset-plan.md)。
 
-2. **子代理模型授权守卫（`subagent-model-authorization.ts` + 客户端增强卡片）**
+2. **子代理模型授权守卫（`src/host/runtime/guards/subagent-model-authorization.ts` + 客户端增强卡片）**
    - 修补 DSH 默认允许省略 `provider`/`model` 静默继承主模型绕过白名单的缺口：记录了白名单的会话调用 `subagent` 时必须成对显式传入合法 `{ provider, model }`（连 PTC `run_code` 内通过 SDK 发起的调用一并拦截）；`subagent_fork` 只由「同源分叉」开关决定：关闭时一律拒绝，开启时仅主代理可调用并继承主模型路由，子代理不能再分叉；`list_subagent_models` 输出末尾写明当前 Agent 能否使用 `subagent_fork`；`spawn_teammate` 等其余继承类工具校验调用者当前实际路由是否在白名单内。
    - 客户端在插件设置页提供支持「全局默认 + 按主代理模型分别绑定白名单与 `subagent_fork` 自继承开关」的增强子代理设置卡，并在运行时重写误导性英文工具描述、在 `list_subagent_models` 输出末尾直接附加拆解好的 `{ provider, model }` 列表。
 
-3. **前缀缓存零漂移守卫群**
-   - `plan-mode-cache-guard.ts`：摘除 `exit_plan_mode` 的动态 `when` 准入并将计划模式提示词改为进入时作为尾部用户消息一次性投递，避免进出计划模式重刷整个系统前缀与工具表。
+3. **前缀缓存零漂移守卫群（`src/host/runtime/guards/`）**
+   - `plan-mode-cache-guard.ts`：摘除 `exit_plan_mode` 的动态 `when` 准入（及 0.2.3+ `tools.include(AgentToolRegistry)` 动态暴露）并将计划模式提示词改为进入时作为尾部用户消息一次性投递，避免进出计划模式重刷整个系统前缀与工具表。
    - `ptc-sdk-cache-guard.ts`：冻结前缀敏感线路在 PTC 模式下的 `tools:sdk` 声明段。
-   - Code Mode 的说明段本身是**恒定文本**（`src/host/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单），所以挂载或卸载 MCP 服务端不会改写系统提示；请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。
-   - `tool-result-pruner-guard.ts` & `entry-tool-result-pruner.ts`：在 `kimi-code` 与 `minimax-code` 上默认跳过历史工具结果中部修剪（改写历史工具结果会导致后续数十万 token 前缀缓存全部失效重建，得不偿失）。
-   - `compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，支持把上下文摘要改派给更轻量/便宜的模型，具备视频安全回退、图片占位替换与完整摘要缓冲保护。
+   - Code Mode 的说明段本身是**恒定文本**（`src/host/runtime/codemode/rules.ts` 的 `buildCodemodeSectionText`：不含遮蔽计数、不含 namespace 清单），所以挂载或卸载 MCP 服务端不会改写系统提示；请求面只剩「本预设工具 + `code_run`」，`toolsHash` 也不再随 MCP 变动。
+   - `tool-result-pruner-guard.ts` & `src/entries/tool-result-pruner.ts`：在受保护的前缀缓存计费线路上默认跳过历史工具结果中部修剪（改写历史工具结果会导致后续数十万 token 前缀缓存全部失效重建，得不偿失）。
+   - `src/host/runtime/compaction-route/`：在 `llm/stream` 瀑布层识别 `purpose: 'compaction'` 请求，支持把上下文摘要改派给更轻量/便宜的模型，具备视频安全回退、图片占位替换与完整摘要缓冲保护。
    - 与内置 Agent Teams 的交叉点：`tools:sdk` 冻结取**未过滤**定义（`when` 门控的工具也在内），故 `team_task_*` 在 Kimi/MiniMax 的 SDK 中常驻可见——可见不等于可调用，判断可调用性要看调用结果；开关切换本身会让 `team:policy` 段从空串变成文本、改写 system prompt 一次，属于计划模式那类重建，但这段文本由 harness 拥有。
    - `team-policy-cache-guard.ts`（默认开启，`teamPolicyCacheGuard`）：把上面那处重建也压平——装配时摘掉 `team:policy` 段并捕获它当时的正文，开关打开后在 `agent/pre-step` 以尾部用户消息投递一次，关闭时补一条撤销通知；投递的是官方当次原文，不落本包副本，harness 改措辞不会过期。
-   - `timeline-cache-guard.ts`（默认开启，`timelineCacheGuard`）：实验性 Timeline 插件把 `language`/`uiLanguage` 拼进 `timeline:planning` 系统段、把 `taskPrompt` 挂在 `timeline_tasks` 的描述 getter 上，两者都是 volatile，而 Kimi/MiniMax 没有 `systemPromptUpdate: 'in-history'`，改一次就是整段重建。守卫按会话冻结首次装配到的正文，变更改为尾部用户消息投递一次，并在 `tools.definitions` 层冻结该工具描述；只对名单内线路生效，未安装 Timeline 时只记一条 warn。
+   - `timeline-cache-guard.ts`（默认开启，`timelineCacheGuard`）：实验性 Timeline 插件把 `language`/`uiLanguage` 拼进 `timeline:planning` 系统段、把 `taskPrompt` 挂在 `timeline_tasks` 的描述 getter 上，两者都是 volatile，而 Kimi/MiniMax 没有 `systemPromptUpdate: 'in-history'`，改一次就是整段重建。守卫按会话冻结首次装配到的正文，变更改为尾部用户消息投递一次，并在工具定义层冻结该工具描述（≥0.2.3-alpha.3 保持原 `ToolDefinition` 对象引用不变）；只对名单内线路生效，未安装 Timeline 时只记一条 warn。
    - Kimi 的辅助请求分两类处理：**标题请求**（无前缀，跳过账号亲和与冷启动闸门）与**带前缀的旁路请求**（Timeline 报告、压缩摘要）。后者沿用主会话的系统提示与历史，因此继续参与 `cacheAffinityHint`，但不写入 `prefixSnapshots`/`driftCauses`——否则它缺省的 `tools` 会被记成一次「工具集变更」，并让下一轮主请求再被误判一次。
 
 ---
@@ -152,27 +179,29 @@
 
 客户端入口 `src/client/index.tsx` 挂载以下界面能力：
 
-- **订阅服务总览中心（`settings.section: subscription-hub`）**：聚合全部 16 条线路的状态开关、账号池管理、模型勾选、上下文窗口覆盖、思考档位、缓存诊断，以及一键 npm 版本检查与升级（自动识别并保护 `link:` 本地开发目录不被覆盖）。
+- **订阅服务总览中心（`settings.section: subscription-hub`）**：聚合全部 **30 条**线路的状态开关、账号池管理、模型勾选、上下文窗口覆盖、思考档位、缓存诊断，以及一键 npm 版本检查与升级（自动识别并保护 `link:` 本地开发目录不被覆盖）。
+- **共享客户端组件与 API 层（`src/client/common/`）**：提供 `createLineApi` / `createStrictEnvelopeApi`（`line-api.ts`）、`base-line-locales.ts`（俄语对应 `src/client/locales-ru/base-line.ts`）、`ApiKeyLineSection` / `useApiKeyLineSection` / `ApiKeyComposerQuota`、`OAuthPoolLineSection` / `useOAuthPoolSection`、`PooledApiLineSection` / `usePooledApiSection`、`useSubscriptionPoolSection`、`DeviceOAuthSectionParts`、`KeyPoolLineSection`、`SimplePoolSection`、`AccountPoolSection`、`ModelChecklist`、`ContextWindowEditor`、`LineProxySection` 与 `ComposerQuotaBadge`。
 - **输入框额度胶囊（`conversation.input.right`）**：按当前会话选中的模型自动展示对应线路的剩余额度、余额或真实缓存指标；无公开数据时保持隐藏，不伪造百分比。
 - **多媒体工具视图与命令**：`codex_image_generate` 生图预览卡，`minimax_generate_video` 视频卡片、右侧栏文档预览器及 `/video` 斜杠命令参数表单。
-- **进展更新面板**与 **Mermaid 图表观察器**（自动将代码块安全渲染为交互图表）。
+- **进展更新面板、顾问弹层与 Mermaid 图表观察器**（自动将代码块安全渲染为交互图表）。
 - **全栈三语国际化（`zh` / `en` / `ru`）**：
-  - 客户端共 17 个强类型 `LocaleNamespaceMap` 命名空间；
-  - 客户端通过 `installHostLocaleMirror` 将当前激活语言同步至宿主 `POST /api/dsh-chatgpt-subscription/i18n/locale`，使宿主侧的 `providerInfo()` 显示名、号池报错、登录引导与限流文案同步支持中文、英文与俄文（`en.ts` 与 `ru.ts` 由 TypeScript 编译期强制对齐 `zh.ts` 的全部键集合）。
+  - 客户端共 **37 个**强类型 `LocaleNamespaceMap` 命名空间（`src/client/locales-ru/` 包含对应词典与 `base-line.ts` / `index.ts`）；
+  - 客户端通过 `installHostLocaleMirror` 将当前激活语言同步至宿主 `POST /api/dsh-chatgpt-subscription/i18n/locale`，使宿主侧的 `providerInfo()` 显示名、号池报错、登录引导与限流文案同步支持中文、英文与俄文（`src/host/common/i18n/{en,ru}.ts` 由 TypeScript 编译期强制对齐 `zh.ts` 的全部键集合）。
 
 ---
 
 ## 6. 跨代际 DSH Harness 兼容策略
 
-**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.2.3-alpha.3` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明，逐包细节见 `peerDependencies`）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
+**单一代码库同时兼容 `@deepseek-ai/dsh*` 从 `0.2.1-alpha.5` 到 `0.2.3-alpha.4` 的全部代际**（整体范围由 `package.json` 的 `engines.dsh` 声明为 `>=0.2.1-alpha.5 <0.2.4-0`，逐包细节见 `peerDependencies`）。`0.1.x` 代际已不再支持：相关 shim 仍留在代码里但走不到，新功能可以直接按 `0.2.1` 的行/探测面来写。核心兼容边界包括：
 
 1. **消息与工具结果模型（0.1.7 分界）**：`<= 0.1.6` 将工具结果放在 user 消息的 `tool-result` 内容块中；`>= 0.1.7` 改为独立 `role: 'tool'` 消息（且 `toolCallId` 可能位于顶层、`source.callId` 或内部块上）。所有适配器统一经 `llm-compat` 归一化，严禁假设单一形态。
-2. **偏好设置持久化（0.1.7 分界）**：`<= 0.1.6` 使用 `settings.register`；`>= 0.1.7` 改用插件自持 `<dshHome>/storages/*` 原子 JSON 存储并在首次启动时无感迁移旧配置。
+2. **偏好设置持久化（0.1.7 分界）**：`<= 0.1.6` 使用 `settings.register`（经 `createRegisteredPreferenceStore` 复用）；`>= 0.1.7` 改用插件自持 `<dshHome>/storages/*` 原子 JSON 存储并在首次启动时无感迁移旧配置。
 3. **Agent Preset 分发（0.1.6 / 0.1.7 分界）**：`>= 0.1.7` 通过 `@deepseek-ai/dsh-agent-preset` 的 `agentPresets.register()` 运行时注册；`<= 0.1.6` 同步至 `<dshHome>/.agent-presets/` 并按运行环境自动探测重写 `@deepseek-ai/dsh-workflow-worker-thread` 与 `@deepseek-ai/dsh-workflow-ptc`。
 4. **子代理配置拆分（0.2.1-rc.1 分界）**：`modelSelectionSettings` 拆分为 `modelSelection` + `modelDiscovery`，预设与守卫运行时动态探测工具参数定义以保持双向兼容；0.2.2 无 Session allowlist 时官方仍可能把显式选择限为父路由，提示词不得再称其为完全不受限。
 5. **客户端远程文件与图片解析**：同时兼容 `uiConversation.imageUrl` / `conversation.resolveImage`，以及 `workspaceFiles.readBytes(id, path, {})` / `workspaceFiles.readAll`。
-6. **PTC executor 拆分与 Code Mode 降级（0.2.2 分界）**：`resolveDispatchPreset` 按内核安装树能否解析到可选 peer `@deepseek-ai/dsh-tool-executor-native` 优先挂载 `./codemode`；解析不到时检测 `@deepseek-ai/dsh-tool-executor-ptc`，更早代次保留 `@deepseek-ai/dsh-agent-tool-presentation` 的 `{ mode: 'ptc' }` 兼容行。
-7. **结构化错误码收窄与 `resolveImageAttachmentAccess` 三参签名（0.2.2-rc.3 分界）**：`src/host/common/llm-compat.ts` 保持原生 `LlmError` 运行时同引用不变，编译期将自定义错误码放宽为 `string`；`src/entry-codemode.ts` 调用 `resolveImageAttachmentAccess(attachments, mapHostPath, ref)` 三参签名并保留单参兼容回退。
+6. **PTC executor 拆分与 Code Mode 降级（0.2.2 / 0.2.3-alpha.3 分界）**：`resolveDispatchPreset` 按内核安装树能否解析到可选 peer `@deepseek-ai/dsh-tool-registry-native` / `@deepseek-ai/dsh-tool-executor-native` 优先挂载 `./codemode`；解析不到时检测对应 PTC 包，更早代次保留 `@deepseek-ai/dsh-agent-tool-presentation` 的 `{ mode: 'ptc' }` 兼容行。
+7. **结构化错误码收窄与 `resolveImageAttachmentAccess` 三参签名（0.2.2-rc.3 分界）**：`src/host/common/llm-compat.ts` 保持原生 `LlmError` 运行时同引用不变，编译期将自定义错误码放宽为 `string`；`src/entries/codemode.ts` 调用 `resolveImageAttachmentAccess(attachments, mapHostPath, ref)` 三参签名并保留单参兼容回退。
+8. **会话存储拆分与实验性 SSH 远端环境（0.2.3-alpha.4 分界）**：通过 `src/host/runtime/session-records.ts` 桥接 `dsh-session` 与 `dsh-session-store`/`dsh-session-data`，按工具声明区分 `environment: 'bound'`（如 `code_run`）与 `environment: 'independent'`（协调、规划、看板与纯云端查询工具）。
 
 > 涉及跨代际兼容接缝的修改前，请先阅读仓库内 `.dsh/skills/dsh-harness-upgrade/SKILL.md`；新增供应线路前，请遵循 `.dsh/skills/add-subscription-line/SKILL.md` 的冻结契约与检查清单。
 
@@ -182,30 +211,38 @@
 
 ### 常用命令
 
-```sh
+```powershell
 # 1. 类型检查（覆盖 host / client / test / scripts）
 npm run typecheck
 
 # 升级 harness 或改动共享类型后，务必使用 --force 绕过增量 tsbuildinfo 缓存做全量重编检查：
-npx tsc -b --force && npx tsc -p test/tsconfig.json --noEmit && npx tsc -p scripts/tsconfig.json --noEmit
+npx tsc -b --force
+npx tsc -p test/tsconfig.json --noEmit
+npx tsc -p scripts/tsconfig.json --noEmit
 
-# 2. 运行全量离线测试套件（Vitest）
+# 2. 运行全量离线测试套件（Vitest；紧凑输出可用 --reporter=dot）
 npm test
 
-# 3. 构建 ESM 宿主产物与浏览器 CJS bundle
+# 3. 构建 TypeScript 声明与 ESM 宿主 / 浏览器 bundle
 npm run build
 
-# 4. 校验 npm 发布包内容清单与体积
+# 4. CPU 微基准（改动解析、预算、哈希、前缀缓存、SSRF 或事件重放热路径前后对比）
+node scripts/benchmark.ts --out baseline.json
+node scripts/benchmark.ts --compare baseline.json
+
+# 5. 校验 npm 发布包内容清单与体积
 npm pack --dry-run
 ```
 
-### 测试与构建注意事项
+### 测试、语法与构建注意事项
 
-- **离线可重复测试**：所有单元测试（`test/*.test.ts`）均基于本地 mock 与脱敏真实 fixture，绝不依赖真实账号凭据或公网连接；浏览器 DOM 测试在文件顶部声明 `// @vitest-environment jsdom`。
-- **并发与超时配置**：`vitest.config.ts` 将 `maxWorkers` 设为 `4`、`testTimeout` 设为 `60s`，因为 Windows DPAPI 存储用例会真实拉起 `powershell.exe` 子进程，盲目调高并发或压低超时会导致跨用例假阳性失败。
-- **严禁 UTF-8 BOM**：`test/package-integrity.test.ts` 会扫描 `package.json`、源码与核心文档，确保不含 UTF-8 BOM 字节头，且校验 `devDependencies` 中的 `@deepseek-ai/*` 版本落在 `peerDependencies` 声明范围内。
+- **离线可重复测试**：测试按 `test/{providers,runtime,client,infra,pbt}/` 分组，全部基于本地 mock 与脱敏真实 fixture，绝不依赖真实账号凭据或公网连接；浏览器 DOM 测试在文件顶部声明 `// @vitest-environment jsdom`。
+- **属性测试与回归账本（`test/pbt/`）**：修复 bug（`fix:`）或不变量边界问题时，优先使用零依赖的 `test/pbt/fast-pbt.ts`（固定种子、开启 shrinking）补充确定性属性测试或有界状态机测试；使用注入时钟或假时钟，避免真实长 `setTimeout`。更新 `test/pbt/fix-commit-ledger.json` 时如实记录覆盖类别（由 `test/pbt/ledger-integrity.test.ts` 校验一致性）。
+- **兼容 Node 原生 type-stripping**：显式声明类字段，不使用 TypeScript 构造函数参数属性（`constructor(private x: T)`），避免模块顶层循环初始化，保证 `scripts/benchmark.ts` 与探针脚本可在 Node 原生 `.ts` 执行下直接运行。
+- **并发与超时配置**：`vitest.config.ts` 将 `maxWorkers` 设为 `4`、`testTimeout` 设为 `60s`，因为 Windows DPAPI 加解密用例会真实拉起 `powershell.exe` 子进程（凭据清除已改为直接 `fs.unlink`），盲目调高并发或压低超时会导致跨用例假阳性失败。
+- **严禁 UTF-8 BOM**：`test/infra/package-integrity.test.ts` 会扫描 `package.json`、配置、源码、测试与核心文档，确保不含 UTF-8 BOM 字节头，且校验 `devDependencies` 中的 `@deepseek-ai/*` 版本落在 `peerDependencies` 声明范围内。
 - **发版前清理陈旧产物**：`tsc -b` 与 `tsdown` 默认增量输出到 `lib/`，已删除源码遗留的 `.d.ts` 可能会残留在 `lib/` 中。正式发布前请遵循 `.dsh/skills/release-plugin/SKILL.md` 执行干净构建核对，严禁对可能含目录联接（junction/symlink）的树执行盲目递归删除。
 
-### RelayOne 动态目录
+### MOSBRIDGE（`relayone`）动态目录
 
-`src/host/relayone/catalog-manager.ts` 将本地快照恢复与网络刷新分离。快照名含 Key 的 SHA-256 指纹；`model-catalog.ts` 合并 live 可用性和公开协议/分组元数据，并把媒体模型从对话目录分离。adapter 在 `prepareCall` 绑定同一次目录解析出的模型与协议，避免选择器和请求使用不同目录。
+`src/host/providers/relayone/catalog-manager.ts` 将本地快照恢复与网络刷新分离。快照名含 Key 的 SHA-256 指纹；`model-catalog.ts` 合并 live 可用性和公开协议/分组元数据，并把媒体模型从对话目录分离。adapter 在 `prepareCall` 绑定同一次目录解析出的模型与协议，避免选择器和请求使用不同目录。

@@ -17,12 +17,13 @@ Source lives in `src/`; generated package output lives in `lib/` (git-ignored) a
 - `assets/`: package SVG icons (`icon.svg`, `progress-updates.svg`).
 - `config/`: split TypeScript configs (`tsconfig.host.json`, `tsconfig.client.json`) referenced by root `tsconfig.json`.
 - `presets/dispatch/`: bundled `dispatch` orchestrator agent preset.
+- `presets/explore/`: bundled `explore` (探索模式) preset unifying Supervisor, Worker, and Verifier roles; `supervisor` is mounted only by this preset.
 - `presets/reverse/`: bundled `reverse` (逆向模式) preset — a graph/frontier-driven reverse crew; `reverse_board` is mounted only by this preset.
 - `widgets/line-flip/`: bundled `dsh-widget-board` quota & account-pool flip card.
 - `test/`: offline Vitest suite grouped into `providers/<line>/`, `runtime/`, `client/`, `infra/`, and `pbt/` (property-based tests & `fix-commit-ledger.json`).
 - `docs/`: core reference docs (`README.md`, `providers.md`, `configuration.md`, `architecture.md`, `troubleshooting.md`, `CHANGELOG.md`) and historical engineering archives (`docs/archive/`).
 - `scripts/`: maintenance utilities, CPU microbenchmarks (`scripts/benchmark.ts`), and live probes (`scripts/probes/`, `scripts/vitest.probe.config.ts`).
-- `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `dsh-harness-upgrade`, `release-plugin`, `diagnose-windows-sandbox-acl`). Not published with the npm package.
+- `.dsh/skills/`: repository maintenance skills (`add-subscription-line`, `dsh-harness-upgrade`, `release-plugin`). Not published with the npm package.
 
 ## Harness Compatibility
 
