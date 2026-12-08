@@ -187,6 +187,10 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
       if (pending || stopped) return
       pending = true
       try {
+        // Never inject a heartbeat into an active round: wait for the Steward to
+        // finish, then judge the fresh state and deliver at a turn boundary.
+        await agent.whenIdle?.()
+        if (stopped || disposed) return
         const store = await storeFor(runId)
         if (stopped || disposed) return
         if (store.state.stop !== undefined || store.state.finish?.status === 'settled') {
@@ -199,7 +203,6 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
         if (!decision.recurring && decision.key === lastStaticWakeKey) return
         lastStaticWakeKey = decision.recurring ? '' : decision.key
         agent.followup?.(heartbeatMessage())
-        await agent.whenIdle?.()
       } finally {
         pending = false
       }

@@ -276,6 +276,25 @@ describe('reverse Steward heartbeat', () => {
     heartbeat.dispose()
   })
 
+  it('waits for the current round to end before delivering a heartbeat', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const store = stalledStore(Date.now(), true)
+    let releaseIdle: () => void = () => undefined
+    const idle = new Promise<undefined>(resolve => { releaseIdle = () => resolve(undefined) })
+    const root = fakeAgent(0)
+    root.whenIdle.mockImplementation(() => idle)
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => store })
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(root.followup).not.toHaveBeenCalled()
+    releaseIdle()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
+  })
+
   it('stays asleep on idle or freshly progressing runs and wakes once per static deadline/budget alert', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
