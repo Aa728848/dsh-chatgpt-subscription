@@ -1,8 +1,10 @@
 /** Russian dictionary for the Cline Pass tab. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { ClinePassLocaleKey } from '../providers/cline-pass/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<ClinePassLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['routeOwned', 'routeConflict', 'keySave', 'keySaving', 'cancel', 'modelsSection', 'modelCount', 'modelChecklistCount', 'selectAll', 'unselectAll', 'tokens', 'saved']),
   ...accountPoolRu,
   // A Cline Pass key never expires and is replaced rather than re-signed-in, so the shared wording would be untrue.
   relogin: 'Войти заново',
@@ -28,8 +30,6 @@ export const dictionary: Record<ClinePassLocaleKey, string> = {
   useApiKey: 'Использовать API-ключ',
   oauthAccount: 'Вход через OAuth',
   apiKeyAccount: 'API-ключ',
-  routeOwned: 'Маршрут моделей обслуживает этот плагин',
-  routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}',
   error: 'Действие не удалось: {detail}',
 
   keySection: 'Добавить API-ключ',
@@ -40,21 +40,13 @@ export const dictionary: Record<ClinePassLocaleKey, string> = {
   keyAliasHint: 'Cline не сообщает данные аккаунта, поэтому несколько ключей различаются по названию.',
   keyBaseUrlLabel: 'Переопределение шлюза (необязательно)',
   keyBaseUrlPlaceholder: 'по умолчанию: https://api.cline.bot/api/v1',
-  keySave: 'Добавить',
-  keySaving: 'Добавление…',
   keyTest: 'Проверить ключ',
-  cancel: 'Отмена',
   keyTesting: 'Проверка…',
   keyTestOk: 'Ключ работает ({ms} мс)',
   keyTestFailed: 'Ключ отклонён: {detail}',
   testSavedKey: 'Проверить',
 
-  modelsSection: 'Модели',
   modelsHint: 'Только встроенные, официальные и добавленные вручную модели; перед первым использованием обновите.',
-  modelCount: 'Моделей: {count}',
-  modelChecklistCount: 'Выбрано {count} из {total}',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   catalogSync: 'Обновить каталог',
   catalogSyncing: 'Обновление…',
   catalogNeverSynced: 'Официальный каталог ещё не синхронизирован. Нажмите «Обновить каталог», чтобы получить модели, которые сейчас отдаёт подписка; до этого показывается только встроенная таблица.',
@@ -75,7 +67,6 @@ export const dictionary: Record<ClinePassLocaleKey, string> = {
 
   contextSection: 'Контекстные окна',
   contextHint: 'Показывается только для отмеченных моделей. Недопустимое значение приводит к ошибке и не сохраняется; «Вернуть по умолчанию» сбрасывает переопределение.',
-  tokens: 'токенов',
   contextSave: 'Сохранить',
   contextOverridden: 'переопределено',
   contextSaving: 'Сохранение',
@@ -128,7 +119,6 @@ export const dictionary: Record<ClinePassLocaleKey, string> = {
   exposeToolsHint: 'Их описания попадают в список инструментов каждого запроса, поэтому по умолчанию выключено. Изменение вступает в силу после перезапуска DSH.',
   saveSettings: 'Сохранить настройки',
   savingSettings: 'Сохранение…',
-  saved: 'Сохранено',
   restartRequired: 'Сохранено; управляющие инструменты заработают после перезапуска DSH.',
 
   limitsSection: 'Примечания',

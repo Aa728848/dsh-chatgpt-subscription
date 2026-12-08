@@ -7,11 +7,9 @@ import type { CommandCodeApiEnv, CommandCodeReasoningEffort } from '../../../sha
 import { COMMAND_CODE_REASONING_EFFORTS } from '../../../shared/command-code-contracts.ts'
 import { FALLBACK_MODELS, PROVIDER_ID, resolveApiEnv } from './types.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
 import { dshHomeDir } from '../../common/home.ts'
 
 export const COMMAND_CODE_PREFERENCES_NAMESPACE = 'dsh-command-code'
@@ -86,50 +84,33 @@ export function registerCommandCodePreferenceStore(
   settings?: unknown,
   fallbackStore = new FileModelSettingsStore(),
 ): CommandCodePreferenceStore {
-  if (!hasRegister(settings)) {
-    // With no settings namespace to persist in, the JSON file beside the
-    // credentials is the store. It is read once here, so a selection saved by an
-    // earlier run is still the selection on the next boot.
-    let snapshot: CommandCodeModelSettings = {
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: COMMAND_CODE_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: () => ({
       enabled: true,
       enabledModelIds: [...DEFAULT_ENABLED_MODEL_IDS],
       catalogModels: [],
       contextWindowOverrides: {},
       defaultReasoningEffort: null,
       zeroDataRetention: true,
-    }
-    void fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(COMMAND_CODE_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z
-      .union([
-        ...COMMAND_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)),
-        z.const(null),
-      ])
-      .default(null),
-    zeroDataRetention: z.boolean().default(true),
-  })) as SettingsScope<{
-    enabled: boolean
-    enabledModelIds: string[]
-    contextWindowOverrides: Record<string, number>
-    defaultReasoningEffort: CommandCodeReasoningEffort | null
-    zeroDataRetention?: boolean
-  }>
-
-  return {
-    status: () => {
-      const value = scope.get()
+    }),
+    schema: z.object({
+      enabled: z.boolean().default(true),
+      enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z.union([...COMMAND_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)]).default(null),
+      zeroDataRetention: z.boolean().default(true),
+    }),
+    readStatus: (raw) => {
+      const value = raw as {
+        enabled: boolean
+        enabledModelIds: string[]
+        contextWindowOverrides: Record<string, number>
+        defaultReasoningEffort: CommandCodeReasoningEffort | null
+        zeroDataRetention?: boolean
+      }
       return {
         enabled: value.enabled !== false,
         enabledModelIds: value.enabledModelIds,
@@ -139,26 +120,18 @@ export function registerCommandCodePreferenceStore(
         zeroDataRetention: value.zeroDataRetention !== false,
       }
     },
-    update: async (patch) => {
-      const current = scope.get()
-      const normalized = {
-        enabled: patch.enabled !== undefined ? patch.enabled : (current.enabled !== false),
-        enabledModelIds: patch.enabledModelIds ?? current.enabledModelIds,
-        contextWindowOverrides: patch.contextWindowOverrides
-          ? mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides)
-          : current.contextWindowOverrides,
-        defaultReasoningEffort: patch.defaultReasoningEffort !== undefined
-          ? patch.defaultReasoningEffort
-          : current.defaultReasoningEffort,
-        zeroDataRetention: patch.zeroDataRetention !== undefined
-          ? patch.zeroDataRetention
-          : current.zeroDataRetention !== false,
-      }
-      await scope.update(normalized)
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return { ...normalized, catalogModels: [] }
-    },
-  }
+    merge: (current, patch) => ({
+      enabled: patch.enabled !== undefined ? patch.enabled : (current.enabled !== false),
+      enabledModelIds: patch.enabledModelIds ?? current.enabledModelIds,
+      catalogModels: [],
+      contextWindowOverrides: patch.contextWindowOverrides
+        ? mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides)
+        : current.contextWindowOverrides,
+      defaultReasoningEffort: patch.defaultReasoningEffort !== undefined ? patch.defaultReasoningEffort : current.defaultReasoningEffort,
+      zeroDataRetention: patch.zeroDataRetention !== undefined ? patch.zeroDataRetention : current.zeroDataRetention !== false,
+    }),
+    toScopeUpdate: ({ catalogModels: _ignored, ...rest }) => rest,
+  })
 }
 
 export function credentialPath(): string {
@@ -212,16 +185,7 @@ function credentialAccount(filePath: string): string {
 }
 
 function createCredentialBackend(filePath: string): CredentialStore<CommandCodeCredentials> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parseCommandCodeCredentials)
-  }
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseCommandCodeCredentials)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseCommandCodeCredentials)
-  }
-  throw new Error('Command Code credential storage requires Windows, macOS, or Linux.')
+  return createPlatformCredentialStore({ filePath, service: PROVIDER_ID, parse: parseCommandCodeCredentials, unsupportedMessage: 'Command Code credential storage requires Windows, macOS, or Linux.' })
 }
 
 // Web login, quota requests, and adapter streams share migration ordering.

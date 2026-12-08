@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -17,9 +18,6 @@ import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
 export { resolveRequestImages }
 export type { AttachmentImageReader, ResolvedRequestImages }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 const clean = (text: string): string => text.replace(/\0/g, '')
 const CONCURRENCY_LIMIT_CODE = 'TM.00001041'
 function isConcurrencyLimit(detail: string): boolean {

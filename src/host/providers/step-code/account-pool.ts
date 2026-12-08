@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import {
@@ -40,10 +41,6 @@ import {
   STEP_CODE_CREDENTIAL_NOT_REFRESHABLE,
   type StepCodeStoredCredential,
 } from './oauth.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /**
  * 号池里存的一份凭据。

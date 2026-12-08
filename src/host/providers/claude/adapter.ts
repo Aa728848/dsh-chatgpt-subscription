@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
@@ -833,43 +834,17 @@ export class ClaudeAdapter extends LlmAdapter {
     }
     if (response.body === null) throw new LlmError('Claude returned an empty response body', 'PROVIDER_ERROR')
 
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     // The SAME tool-name table the body was built with.
     const state = createStreamState(toolNames)
-    let buffer = ''
 
     try {
       try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // Transport received bytes, whether or not a parser turns them into a
-          // visible chunk: a heartbeat frame is proof the connection is alive.
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            // One complete frame arrived. A ': ping' comment yields no chunk at
-            // all and must still re-time the watchdog.
-            if (line.trim() !== '') activity?.pulse()
-            for (const chunk of processStreamLine(line, state)) {
-              outputStarted = true
-              yield chunk
-            }
-            if (state.finished) return
+        for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+          for (const chunk of processStreamLine(line, state)) {
+            outputStarted = true
+            yield chunk
           }
-        }
-
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const line of buffer.split('\n')) {
-            for (const chunk of processStreamLine(line, state)) {
-              outputStarted = true
-              yield chunk
-            }
-          }
+          if (state.finished) return
         }
         if (state.finished) return
 
@@ -927,7 +902,6 @@ export class ClaudeAdapter extends LlmAdapter {
           waitTtlMs,
         )
       }
-      void reader.cancel().catch(() => undefined)
     }
   }
 }

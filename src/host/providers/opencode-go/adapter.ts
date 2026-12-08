@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import { LlmAdapter, ReasoningEffortId, resolveRetryPolicy, type GenerateOptions, type LlmModelInfo, type LlmProviderInfo, type LlmResolvedModelInfo, type PreparedAdapterCall, type ResolvedRetryPolicy, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName } from '../../common/i18n/index.ts'
@@ -193,38 +194,20 @@ export class OpenCodeGoAdapter extends LlmAdapter {
         return
       }
       if (response.body === null) throw new LlmError('OpenCode Go returned an empty response body.', 'PROVIDER_ERROR')
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
       const driver = createOpenCodeGoLineDriver(protocol)
-      let buffer = ''
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            activity?.pulse()
-            for (const chunk of driver.process(line)) { produced = true; yield chunk }
-            if (driver.finished()) {
-              await this.finishAccount(picked.account, entry, driver.billingSource(), driver.allowance())
-              return
-            }
-          }
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of driver.process(line)) { produced = true; yield chunk }
+        if (driver.finished()) {
+          await this.finishAccount(picked.account, entry, driver.billingSource(), driver.allowance())
+          return
         }
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of driver.process(line)) { produced = true; yield chunk }
-        if (!driver.finished()) {
-          driver.assertComplete()
-          for (const chunk of driver.close()) { produced = true; yield chunk }
-        }
-        await this.finishAccount(picked.account, entry, driver.billingSource(), driver.allowance())
-        return
-      } finally {
-        void reader.cancel().catch(() => undefined)
       }
+      if (!driver.finished()) {
+        driver.assertComplete()
+        for (const chunk of driver.close()) { produced = true; yield chunk }
+      }
+      await this.finishAccount(picked.account, entry, driver.billingSource(), driver.allowance())
+      return
     }
   }
 

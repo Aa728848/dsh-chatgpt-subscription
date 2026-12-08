@@ -1,3 +1,4 @@
+import { asString } from './json-utils.ts'
 /**
  * Drop unpaired tool_use/tool_result blocks; one gap is a non-retryable 400.
  * Messages left empty are removed, and refolding stays caller-owned because each
@@ -13,10 +14,6 @@ interface PendingCall {
   messageIndex: number
   blockIndex: number
   id: string
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
 }
 
 /**

@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import {
@@ -466,10 +467,6 @@ const IN_BAND_SERVER: readonly string[] = [
 
 function isAbort(error: unknown, signal?: AbortSignal): boolean {
   return signal?.aborted === true || (error instanceof Error && error.name === 'AbortError')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {

@@ -3,6 +3,7 @@
  * line; providers contribute only omission wording and their byte budget.
  */
 
+import { asString, isRecord } from './json-utils.ts'
 import type { ContentBlock, GenerateOptions } from './llm-compat.ts'
 import {
   base64LengthOf,
@@ -12,13 +13,6 @@ import {
   type VideoOmissionText,
 } from './video.ts'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
 function videoAttachmentOf(block: Record<string, unknown>): VideoAttachmentRef | undefined {
   const attachment = block.attachment
   if (!isRecord(attachment)) return undefined

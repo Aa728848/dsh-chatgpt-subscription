@@ -1,9 +1,6 @@
 /** Substantive-progress projection; ordinary graph churn never resets a stall. */
+import { isRecord } from '../../common/json-utils.ts'
 import type { ReverseEvent, ReverseNode, ReverseProgress, ReverseProgressKind, ReverseState } from './types.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function artifactFingerprint(node: ReverseNode): string | undefined {
   const hash = typeof node.attrs.sha256 === 'string' ? node.attrs.sha256 : undefined
@@ -47,5 +44,23 @@ export function advanceProgress(state: ReverseState, event: ReverseEvent): Rever
     fingerprint: increment.fingerprint,
     kind: increment.kind,
     seen: { ...state.progress.seen, [increment.fingerprint]: true },
+  }
+}
+
+/** In-place variant used exclusively on freshly-owned replay accumulators to keep replay O(E). */
+export function advanceProgressInPlace(
+  state: ReverseState,
+  event: ReverseEvent,
+  seen: Record<string, true>,
+): ReverseProgress | undefined {
+  const increment = progressForEvent(state, event)
+  if (increment === undefined || seen[increment.fingerprint] === true) return undefined
+  seen[increment.fingerprint] = true
+  return {
+    lastSeq: event.seq,
+    lastAt: event.time,
+    fingerprint: increment.fingerprint,
+    kind: increment.kind,
+    seen,
   }
 }

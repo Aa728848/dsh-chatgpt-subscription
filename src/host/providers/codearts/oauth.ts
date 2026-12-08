@@ -1,4 +1,5 @@
 /** CodeArts OAuth2 (PKCE + DPoP), translated from dsh-codearts 1.4.18 / CodeArts2API. */
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -55,10 +56,6 @@ export function buildCodeartsAuthorizeUrl(config: CodeartsLoginConfig, ticketId:
     ticket_id: ticketId, 'plugin-name': CODEARTS_PLUGIN_NAME, 'plugin-version': CODEARTS_PLUGIN_VERSION,
   })
   return config.portal + '/authorize?' + query.toString()
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export class CodeartsOAuthError extends Error {

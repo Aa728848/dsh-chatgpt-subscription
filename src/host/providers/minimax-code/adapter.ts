@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
@@ -926,8 +927,7 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       throw new LlmError(PROVIDER_NAME + ' returned an empty response body', 'PROVIDER_ERROR')
     }
 
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
+
     const state = createStreamState({
       model: options.model,
       authOwner,
@@ -937,7 +937,6 @@ export class MinimaxCodeAdapter extends LlmAdapter {
       // repairing can be repaired against the shape it was promised.
       tools: requestOptions.tools,
     })
-    let buffer = ''
     /**
      * Set once any chunk reaches the caller; a retry must not duplicate anything already emitted.
      */
@@ -962,44 +961,15 @@ export class MinimaxCodeAdapter extends LlmAdapter {
 
     try {
       try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // Bytes on the wire are the liveness signal: a heartbeat or status frame
-          // that produces no displayable chunk still proves the connection is alive,
-          // so the timer is reset at the transport layer, not at the parser.
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            // Each complete frame, including a comment-only keep-alive, is liveness
-            // evidence; parser output is not a reliable liveness signal.
-            activity?.pulse()
-            const chunks = processMinimaxStreamLine(line, state)
-            // Run before yielding `message_start`, so refusal happens before any block reaches the caller.
-            verifyAnsweredModel()
-            for (const chunk of chunks) {
-              outputStarted = true
-              yield chunk
-            }
-            if (state.finished) return
+        for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+          const chunks = processMinimaxStreamLine(line, state)
+          // Run before yielding `message_start`, so refusal happens before any block reaches the caller.
+          verifyAnsweredModel()
+          for (const chunk of chunks) {
+            outputStarted = true
+            yield chunk
           }
-        }
-
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const line of buffer.split('\n')) {
-            const tailChunks = processMinimaxStreamLine(line, state)
-            // The same check as the loop above, for the same reason: the tail holds a
-            // frame the connection closed without a trailing newline, and that frame
-            // is not assumed to be harmless just because it arrived last.
-            verifyAnsweredModel()
-            for (const chunk of tailChunks) {
-              outputStarted = true
-              yield chunk
-            }
-          }
+          if (state.finished) return
         }
         if (state.finished) return
 
@@ -1051,7 +1021,6 @@ export class MinimaxCodeAdapter extends LlmAdapter {
           blockAlignedContinuation: false,
         })
       }
-      void reader.cancel().catch(() => undefined)
     }
   }
 }

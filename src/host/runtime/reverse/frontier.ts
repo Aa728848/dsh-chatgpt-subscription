@@ -45,7 +45,7 @@ function cellAcceptsWork(state: ReverseState, cell: string): boolean {
   }
 }
 
-function project(node: ReverseNode, state: ReverseState): ReverseAction[] {
+function project(node: ReverseNode, state: ReverseState, totalAttempts: number): ReverseAction[] {
   const draft = draftFor(node)
   if (draft === undefined) return []
   const cell = String(node.attrs.cell ?? 'root')
@@ -54,7 +54,6 @@ function project(node: ReverseNode, state: ReverseState): ReverseAction[] {
   if (route.maxAttempts > 0 && (stat?.attempts ?? 0) >= route.maxAttempts) return []
   const params = { nodeId: node.id, ...(route.id.startsWith('legacy:') ? {} : { routeId: route.id }), ...(draft.params ?? {}) }
   const id = makeActionId(draft.type, node.id, params)
-  const totalAttempts = Object.values(state.routes).reduce((sum, item) => sum + item.attempts, 0)
   const score = scoreRoute(node, stat, totalAttempts, route)
   return [{
     actionId: id,
@@ -76,12 +75,20 @@ function project(node: ReverseNode, state: ReverseState): ReverseAction[] {
 
 export function computeFrontier(state: ReverseState, options: FrontierOptions = {}): ReverseAction[] {
   if (state.goal === undefined) return []
+  let totalAttempts = 0
+  for (const route of Object.values(state.routes)) totalAttempts += route.attempts
+  const cellOpenCache = new Map<string, boolean>()
   let actions: ReverseAction[] = []
   for (const node of Object.values(state.nodes)) {
     const cell = String(node.attrs.cell ?? 'root')
     if (options.cell !== undefined && cell !== options.cell) continue
-    if (!cellAcceptsWork(state, cell)) continue
-    actions.push(...project(node, state))
+    let open = cellOpenCache.get(cell)
+    if (open === undefined) {
+      open = cellAcceptsWork(state, cell)
+      cellOpenCache.set(cell, open)
+    }
+    if (!open) continue
+    actions.push(...project(node, state, totalAttempts))
   }
   if (actions.length === 0) {
     for (const node of Object.values(state.nodes)) {

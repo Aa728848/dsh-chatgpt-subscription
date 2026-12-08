@@ -4,6 +4,7 @@
  * every mapper keeps the pre-0.1.7 vocabulary on every supported generation.
  */
 
+import { isRecord } from './json-utils.ts'
 import {
   LlmError as HarnessLlmError,
   type ContentBlock as HarnessContentBlock,
@@ -98,10 +99,6 @@ export type GenerateOptions = Omit<HarnessGenerateOptions, 'messages' | 'tools' 
   tools?: Array<HarnessToolSchema & { deferLoading?: true }>
   toolHistory?: HarnessToolHistory
   purpose?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readBlocks(raw: unknown): ContentBlock[] {

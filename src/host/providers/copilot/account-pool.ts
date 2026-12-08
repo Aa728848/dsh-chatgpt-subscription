@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { dshHomeDir } from '../../common/home.ts'
@@ -34,10 +35,6 @@ export function copilotPoolPath(): string {
  * row, not add a duplicate. */
 export function copilotAccountKey(credentials: CopilotCredentials): string {
   return 'gh:' + credentials.host.toLowerCase() + ':' + credentials.login.toLowerCase()
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function defaultAlias(login: string, position: number): string {

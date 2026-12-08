@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { ContentBlock, GenerateOptions, Message } from '../../common/llm-compat.ts'
 import { extractSystemText, leadingSystemEndIndex } from '../../common/llm-compat.ts'
 import { appendGptEngineeringGuidance } from '../../common/gpt-engineering-guidance.ts'
@@ -18,10 +19,6 @@ export interface ChatGptApiRequestContext {
   entry: ChatGptApiModelEntry
   settings: ChatGptApiSettings
   promptCacheKey?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function cleanText(text: string): string {

@@ -2,6 +2,7 @@
  * Wire mapping for the Anthropic Messages API behind a SUBSCRIPTION credential.
  */
 
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   buildClaudeCodeSystemBlocks,
@@ -47,24 +48,8 @@ import {
  * payloads are external and several harness generations are supported.
  */
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
 }
 
 /**

@@ -3,6 +3,7 @@
  * projection for the admission hook; the file card survives and bytes stay in DSH.
  */
 
+import { isRecord } from './json-utils.ts'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { VideoAttachmentRef } from './video.ts'
 
@@ -23,10 +24,6 @@ export function videoMediaTypeForFileName(name: string): string | undefined {
   const dot = name.lastIndexOf('.')
   if (dot < 0) return undefined
   return VIDEO_EXTENSION_TYPES[name.slice(dot).toLowerCase()]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function fileOf(block: Record<string, unknown>): FileAttachmentRef | undefined {

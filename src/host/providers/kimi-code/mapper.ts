@@ -6,6 +6,7 @@
  * reasoning_content is missing" otherwise. Reasoning blocks are therefore replayed on the OpenAI wire, unlike the sibling routes which drop them. See https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
  */
 
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -116,22 +117,6 @@ import {
   TOOL_ARGUMENT_REPEATED_KEY_CODE,
   type KimiToolGuardViolation,
 } from './tool-argument-guard.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
-}
 
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
@@ -389,7 +374,6 @@ export class ToolCallIdNormalizer {
   }
 }
 
-
 /**
  * Service limits on the request shape, from the official error reference.
  *
@@ -481,8 +465,6 @@ export function thinkingBudgetFor(effort: KimiCodeReasoningEffort | undefined, m
   return budget >= 1024 ? budget : undefined
 }
 
-
-
 /**
  * Media a single request build may carry.
  *
@@ -511,7 +493,6 @@ export interface RequestMediaOptions {
   /** Hosted video references, keyed by attachment id; see imageReferences. */
   videoReferences?: ReadonlyMap<string, string>
 }
-
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -736,7 +717,6 @@ export function orderStaticPrefixMessages(messages: readonly Message[]): Message
   return orderSharedStaticPrefixMessages(messages)
 }
 
-
 /**
  * One `reasoning_details` element, rebuilt from the provenance the stream recorded. Each variant is
  * written back in the shape it arrived in: `text` and `summary` keep the wire `type` they were sent
@@ -912,7 +892,6 @@ function replayedReasoning(message: Message, fallbackKey: string): ReplayedReaso
     joined,
   }
 }
-
 
 /**
  * One complete tool definition, in the shape the function-calling wire wants.
@@ -1094,7 +1073,6 @@ function openAIDynamicTool(tool: DynamicToolDeclaration): OpenAIMessage {
   }
 }
 
-
 type OpenAIMessage = Record<string, unknown>
 
 function openAIUserContent(
@@ -1189,7 +1167,6 @@ function openAIAssistantContent(
     : NO_REASONING
   return { content: textParts.join(''), toolCalls, reasoning }
 }
-
 
 /** Why one declaration could not be put on the wire, as the model sees it. */
 function declarationNotice(
@@ -1596,7 +1573,6 @@ export function buildOpenAIRequest(
   return body
 }
 
-
 /**
  * Provenance kind the harness stamps on the side-channel title request.
  *
@@ -1716,7 +1692,6 @@ export function promptCacheKey(options: GenerateOptions): string | undefined {
   }
   return undefined
 }
-
 
 type AnthropicBlock = Record<string, unknown>
 
@@ -2200,7 +2175,6 @@ function oversizedBodyMessage(
   return `Kimi Code rejected the request before sending: the serialized body is ${bytes} bytes, above the `
     + `${limit}-byte limit this route enforces. Composition: ${composition}. ${remedy}`
 }
-
 
 /** One tool call accumulating across `chat/completions` deltas. */
 interface PendingToolCall {

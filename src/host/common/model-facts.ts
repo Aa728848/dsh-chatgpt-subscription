@@ -60,17 +60,25 @@ export function notApplicableFact<T>(source: string, notes?: string): ModelFact<
   return defineModelFact<T>({ status: 'not-applicable', value: null, source, ...(notes === undefined ? {} : { notes }) })
 }
 
-const FACT_INDEX = new Map<string, ModelFactsRecord>()
-for (const record of MODEL_FACT_RECORDS) {
-  const provider = record.provider.trim().toLowerCase()
-  const key = `${provider}\0${record.wireId}`
-  if (provider.length === 0 || record.wireId.length === 0 || FACT_INDEX.has(key)) {
-    throw new Error(`Invalid or duplicate model fact record: ${record.id}`)
+let cachedFactIndex: Map<string, ModelFactsRecord> | undefined
+
+// Built lazily so importing `model-facts-data.ts` before `model-facts.ts` cannot hit an ESM cycle TDZ.
+function factIndex(): Map<string, ModelFactsRecord> {
+  if (cachedFactIndex !== undefined) return cachedFactIndex
+  const index = new Map<string, ModelFactsRecord>()
+  for (const record of MODEL_FACT_RECORDS) {
+    const provider = record.provider.trim().toLowerCase()
+    const key = `${provider}\0${record.wireId}`
+    if (provider.length === 0 || record.wireId.length === 0 || index.has(key)) {
+      throw new Error(`Invalid or duplicate model fact record: ${record.id}`)
+    }
+    index.set(key, record)
   }
-  FACT_INDEX.set(key, record)
+  cachedFactIndex = index
+  return index
 }
 
 export function resolveModelFacts(provider: unknown, wireId: unknown): ModelFactsRecord | undefined {
   if (typeof provider !== 'string' || typeof wireId !== 'string') return undefined
-  return FACT_INDEX.get(`${provider.trim().toLowerCase()}\0${wireId}`)
+  return factIndex().get(`${provider.trim().toLowerCase()}\0${wireId}`)
 }

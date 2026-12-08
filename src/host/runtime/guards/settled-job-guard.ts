@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 // 只恢复登记在当前 caller 名下的已结算任务，避免重唤醒后重复执行或报假的 unknown job。
 
 export interface SettledJobGuard {
@@ -45,10 +46,6 @@ interface MethodTarget {
   readonly name: string
   readonly original: UnboundMethod
   readonly descriptor: PropertyDescriptor | undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function serviceOf<T>(ctx: unknown, name: string): T | undefined {

@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   CHATGPT_OAUTH_CLIENT_ID,
@@ -928,10 +929,6 @@ function deviceErrorIdentifier(payload: unknown): string | undefined {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 async function oauthErrorIdentifier(response: Response): Promise<string | null> {

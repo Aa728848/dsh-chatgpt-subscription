@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
 import {
@@ -111,10 +112,6 @@ export interface ClaudeAccountSummaryDto extends PoolAccountSummaryDto {
 /** Encrypted pool file this line owns; the credential document stays the mirror. */
 export function claudePoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'claude-pool.json')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

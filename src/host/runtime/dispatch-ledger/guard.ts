@@ -1,5 +1,6 @@
 // 守卫只走 tools.guard 执行期接缝，不改工具声明；无法证明的违规放行并审计，拒绝前缀供账本折叠识别。
 
+import { isRecord } from '../../common/json-utils.ts'
 import {
   MANDATE_KIND_FIELDS,
   mandateNamespaceKey,
@@ -22,6 +23,7 @@ import {
   MAX_BRIEFS_PER_SESSION,
   MAX_RUNS_PER_SESSION,
   type DispatchLedgerEventLike,
+  type DispatchLedgerFoldOptions,
   type DispatchLedgerState,
   type LedgerRun,
 } from './ledger.ts'
@@ -77,10 +79,6 @@ export interface DispatchLedgerGuardOptions {
 
 export const DEFAULT_GUARD_DISPATCH_TOOLS: readonly string[] = ['subagent', 'subagent_fork']
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
@@ -110,10 +108,12 @@ function eventsOfSession(session: DispatchLedgerSessionLike): readonly DispatchL
 
 interface LedgerCacheEntry {
   lastSeq: number
+  firstSeq: number | undefined
+  eventCount: number
   state: DispatchLedgerState
 }
 
-// 折叠缓存按会话分键并校验 seq 水位；不连续时整段重折，容量满时淘汰最早写入的会话。
+// 折叠缓存按会话分键并校验长度与首尾 seq 水位；清空、截断或不连续时整段重折，容量满时淘汰最早写入的会话。
 export interface DispatchLedgerCache {
   fold(session: DispatchLedgerSessionLike): DispatchLedgerState
   forget(sessionId: string): void
@@ -121,7 +121,10 @@ export interface DispatchLedgerCache {
   size(): number
 }
 
-export function createDispatchLedgerCache(limit = 64): DispatchLedgerCache {
+export function createDispatchLedgerCache(
+  limit = 64,
+  foldOptions: DispatchLedgerFoldOptions = {},
+): DispatchLedgerCache {
   const entries = new Map<string, LedgerCacheEntry>()
   const cap = Math.max(1, limit)
   const remember = (id: string, entry: LedgerCacheEntry): void => {
@@ -137,29 +140,40 @@ export function createDispatchLedgerCache(limit = 64): DispatchLedgerCache {
     fold(session: DispatchLedgerSessionLike): DispatchLedgerState {
       const id = sessionIdOf(session) ?? ''
       const events = eventsOfSession(session)
+      const firstSeq = typeof events[0]?.seq === 'number' ? events[0].seq : undefined
       const entry = entries.get(id)
-      if (entry !== undefined) {
-        const tail = events.filter(event => typeof event.seq === 'number' && event.seq > entry.lastSeq)
-        const firstSeq = tail.length === 0 ? entry.lastSeq + 1 : tail[0]?.seq
-        // 水位必须连续：缺口或倒序都说明日志被换过，整段重折。
-        if (firstSeq === entry.lastSeq + 1) {
+      if (entry !== undefined && events.length >= entry.eventCount) {
+        const prefixIntact = entry.eventCount === 0
+          ? entry.lastSeq === -1
+          : firstSeq === entry.firstSeq && events[entry.eventCount - 1]?.seq === entry.lastSeq
+        if (prefixIntact) {
+          let continuous = true
           let state = entry.state
           let lastSeq = entry.lastSeq
-          for (const event of tail) {
-            state = foldDispatchLedger(state, event)
-            if (typeof event.seq === 'number') lastSeq = event.seq
+          for (let index = entry.eventCount; index < events.length; index += 1) {
+            const event = events[index]!
+            if (typeof event.seq === 'number') {
+              if (lastSeq >= 0 && event.seq !== lastSeq + 1) {
+                continuous = false
+                break
+              }
+              lastSeq = event.seq
+            }
+            state = foldDispatchLedger(state, event, foldOptions)
           }
-          remember(id, { lastSeq, state })
-          return state
+          if (continuous) {
+            remember(id, { lastSeq, firstSeq, eventCount: events.length, state })
+            return state
+          }
         }
       }
       let state = initialDispatchLedgerState()
       let lastSeq = -1
       for (const event of events) {
-        state = foldDispatchLedger(state, event)
+        state = foldDispatchLedger(state, event, foldOptions)
         if (typeof event.seq === 'number' && event.seq > lastSeq) lastSeq = event.seq
       }
-      remember(id, { lastSeq, state })
+      remember(id, { lastSeq, firstSeq, eventCount: events.length, state })
       return state
     },
     forget(sessionId: string): void {
@@ -554,7 +568,7 @@ export function createDispatchLedgerGuard(
   options: DispatchLedgerGuardOptions,
 ): (execution: DispatchGuardExecution) => string | undefined {
   const dispatchTools = options.dispatchTools ?? DEFAULT_GUARD_DISPATCH_TOOLS
-  const cache = options.cache ?? createDispatchLedgerCache()
+  const cache = options.cache ?? createDispatchLedgerCache(64, { dispatchTools })
   const enabled = options.enabled ?? (() => true)
   const sessionsOf = options.sessions ?? (() => undefined)
   const now = options.now ?? (() => Date.now())

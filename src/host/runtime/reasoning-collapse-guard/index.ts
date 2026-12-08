@@ -248,7 +248,7 @@ export function resolveGuardOptions(options: GuardOptions = {}): ResolvedGuardOp
  * dilute repetition that occurs inside the trailing text.
  */
 export function collapseScore(window: string, n: number): number {
-  if (window.length < n) return 0
+  if (!Number.isSafeInteger(n) || n <= 0 || window.length < n) return 0
   const grams = new Set<string>()
   let total = 0
   for (let i = 0; i + n <= window.length; i++) {
@@ -714,6 +714,10 @@ export function installReasoningCollapseGuard(
       let window = ''
       let charsSinceScore = 0
       for await (const chunk of next()) {
+        if (state.exhausted) {
+          yield chunk
+          continue
+        }
         // A new content block resets the window, so a retry inside the same turn is
         // scored on its own output.
         if (chunk.type === 'block-start') {

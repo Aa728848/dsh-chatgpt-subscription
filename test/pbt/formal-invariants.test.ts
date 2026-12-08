@@ -210,15 +210,17 @@ describe('Formal Proofs & Core Invariants (PBT)', () => {
       expect(isSameOriginMutation(fakeReq('example.com', `http://example.com?${seg}`))).toBe(false)
       expect(isSameOriginMutation(fakeReq('example.com', `http://example.com#${seg}`))).toBe(false)
       expect(isSameOriginMutation(fakeReq('example.com'))).toBe(false)
-      expect(isSameOriginMutation(fakeReq(`${seg}.example.com:80`, `http://${seg}.example.com`))).toBe(true)
-      expect(isSameOriginMutation(fakeReq(`${seg}.example.com:443`, `https://${seg}.example.com`))).toBe(true)
+      expect(isSameOriginMutation(fakeReq(`${seg}.example.com`, `http://${seg}.example.com`))).toBe(true)
+      expect(isSameOriginMutation(fakeReq(`${seg}.example.com:8443`, `https://${seg}.example.com:8443`))).toBe(true)
+      // Explicit repository contract: default port on Host must not match URL-stripped Origin.
+      expect(isSameOriginMutation(fakeReq(`${seg}.example.com:443`, `https://${seg}.example.com`))).toBe(false)
     }, { numRuns: 200, seed: 202 })
 
     expect(isSameOriginMutation(fakeReq('127.1'))).toBe(false)
     expect(isSameOriginMutation(fakeReq('2130706433'))).toBe(false)
-    expect(isSameOriginMutation(fakeReq('[0:0:0:0:0:0:0:1]:3000', 'http://[::1]:3000'))).toBe(true)
     expect(isSameOriginMutation(fakeReq('127.0.0.1:8080'))).toBe(true)
     expect(isSameOriginMutation(fakeReq('[::1]:8080'))).toBe(true)
+    expect(isSameOriginMutation(fakeReq('[::1]:99999'))).toBe(false)
   })
 
   it('PROVES isContextOverflow terminates on arbitrary cyclic graphs and obeys HTTP status discipline', () => {

@@ -1,23 +1,19 @@
 /** Russian dictionary for the subscription hub overview. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import { accountPoolRu } from './account-pool.ts'
 import type { LocaleKey } from '../providers/codex-chatgpt/locales.ts'
 
 export const dictionary: Record<LocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['account', 'signedOut', 'signedIn', 'plan', 'signInAgain', 'signOut', 'selectAll', 'unselectAll', 'save', 'refreshQuota']),
   // The account-management card is shared with every other provider tab.
   ...accountPoolRu,
   title: 'ChatGPT',
   hubTitle: 'Подписки',
   intro: 'Войдите аккаунтом ChatGPT, чтобы использовать в DSH модели, доступные по подписке.',
-  account: 'Аккаунт',
-  signedOut: 'Вход не выполнен',
-  signedIn: 'Вход выполнен',
-  plan: 'Тариф',
   accountId: 'ID аккаунта',
   expires: 'Токен истекает',
   signIn: 'Войти через ChatGPT',
-  signInAgain: 'Войти заново',
   cancel: 'Отменить вход',
-  signOut: 'Выйти',
   refreshToken: 'Обновить учётные данные',
   pending: 'Завершите вход в браузере.',
   popupBlocked: 'Браузер заблокировал окно входа — продолжите по ссылке ниже.',
@@ -27,8 +23,6 @@ export const dictionary: Record<LocaleKey, string> = {
   testConnection: 'Проверить соединение',
   testing: 'Проверяем…',
   latency: 'Последняя задержка',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   models: 'Доступные модели',
   modelsHint: 'Отмеченные модели появляются в списке выбора модели на странице диалога; если снять все отметки или выключить переключатель выше, провайдер исчезнет из списка.',
   proxySettings: 'Сетевой прокси',
@@ -114,13 +108,11 @@ export const dictionary: Record<LocaleKey, string> = {
   contextWindowResetAllConfirm: 'Сбросить контекстные окна всех изменённых моделей к значениям по умолчанию?',
   contextWindowsNoneEnabled: 'Ни одна модель не отмечена. Отметьте модель в «Доступные модели» выше, и здесь появятся её настройки контекстного окна.',
   saveContextWindow: 'Сохранить контекстное окно',
-  save: 'Сохранить',
   tokens: 'токены',
   quickQuota: 'Показывать быстрый расход у поля ввода',
   quickQuotaHint: 'Показывается, только когда в текущей сессии выбрана модель codex-chatgpt.',
   quota: 'Расход и лимиты',
   quotaIntro: 'Данные из сервиса расхода ChatGPT Codex; на видимой странице обновляются не чаще раза в минуту.',
-  refreshQuota: 'Обновить расход',
   refreshing: 'Обновляем…',
   noQuota: 'Тариф не вернул ни одного окна лимита для показа.',
   quotaSignedOut: 'Войдите, чтобы увидеть лимиты подписки.',

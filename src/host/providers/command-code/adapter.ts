@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
@@ -581,10 +582,7 @@ export class CommandCodeAdapter extends LlmAdapter {
 
     if (response.body === null) throw new LlmError('Command Code returned an empty response body', 'PROVIDER_ERROR')
 
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state = createStreamState(wire)
-    let buffer = ''
     /** Set the moment ANY chunk reaches the caller, and never cleared. Deliberately broader than `a
      * text delta or a tool call`: a retry would repeat a block-start the caller has already seen
      * just as surely, and could re-issue a tool call the agent has already run, so the
@@ -594,35 +592,12 @@ export class CommandCodeAdapter extends LlmAdapter {
 
     try {
       try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // Transport received bytes, whether or not a parser turns them into a
-          // visible chunk: a heartbeat frame is proof the connection is alive.
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            // One complete frame arrived. A ': ping' comment yields no chunk at
-            // all and must still re-time the watchdog.
-            if (line.trim() !== '') activity?.pulse()
-            for (const chunk of processLine(line, state, wire)) {
-              outputStarted = true
-              yield chunk
-            }
-            if (state.finished) return
+        for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+          for (const chunk of processLine(line, state, wire)) {
+            outputStarted = true
+            yield chunk
           }
-        }
-
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const line of buffer.split('\n')) {
-            for (const chunk of processLine(line, state, wire)) {
-              outputStarted = true
-              yield chunk
-            }
-          }
+          if (state.finished) return
         }
         if (state.finished) return
 
@@ -667,7 +642,6 @@ export class CommandCodeAdapter extends LlmAdapter {
         throw streamFailure(error, signal)
       }
     } finally {
-      void reader.cancel().catch(() => undefined)
     }
   }
 }

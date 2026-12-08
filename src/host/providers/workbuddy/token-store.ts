@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -443,10 +444,6 @@ export class WorkBuddyAtRestKeyStore {
     setActiveAtRestKey(null)
     await this.backend.clear().catch(() => undefined)
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readString(record: Record<string, unknown>, key: string): string | undefined {

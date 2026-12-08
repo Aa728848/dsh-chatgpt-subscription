@@ -2,6 +2,7 @@
  * Persisted, non-secret capability conclusions shared by both Claude lines.
  * Scope is endpoint+model for API keys and account+model for subscriptions.
  */
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
@@ -37,9 +38,6 @@ export function claudeCapabilityMemoryPath(line: 'claude' | 'claude-api' = 'clau
 export function claudeApiCapabilityMemoryPath(): string { return claudeCapabilityMemoryPath('claude-api') }
 
 function capabilityKey(scope: string, model: string): string { return scope + '\n' + model }
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function isField<T>(value: unknown, allowed: readonly T[]): value is StoredField<T> {
   return isRecord(value) && allowed.includes(value.value as T)
     && typeof value.expiresAt === 'number' && Number.isFinite(value.expiresAt)

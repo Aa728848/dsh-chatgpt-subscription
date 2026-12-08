@@ -1,11 +1,12 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
+import { isRecord } from '../../common/json-utils.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import {
+  VerifiedCredentialStore,
+  VerifiedJsonSettingsStore,
+  parseNullableModelIdList,
+  parsePositiveContextOverrides,
+} from '../../infra/storage/platform-token-store.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { t } from '../../common/i18n/index.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
@@ -44,14 +45,8 @@ export interface CodeartsSettingsPatch {
   defaultReasoningEffort?: CodeartsReasoningEffort | null
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function nonEmpty(value: unknown): string { return typeof value === 'string' ? value.trim() : '' }
-
-export function credentialsFromOAuth(token: CodeartsOAuthToken): CodeartsCredentials {
-  return { ...token, authenticatedAt: Date.now() }
-}
+export function credentialsFromOAuth(token: CodeartsOAuthToken): CodeartsCredentials { return { ...token, authenticatedAt: Date.now() } }
 
 export function parseCodeartsCredentials(value: unknown): CodeartsCredentials {
   if (!isRecord(value)) throw new Error(t('sc.credentialPayloadInvalid', { provider: '华为云 CodeArts' }))
@@ -76,53 +71,20 @@ export function parseCodeartsCredentials(value: unknown): CodeartsCredentials {
   }
 }
 
-export function codeartsCredentialPath(): string {
-  return path.join(dshHomeDir(), 'storages', 'codearts-credentials.json')
-}
-export function codeartsSettingsPath(): string {
-  return path.join(dshHomeDir(), 'storages', 'codearts-settings.json')
-}
-function credentialAccount(filePath: string): string {
-  return createHash('sha256').update(path.resolve(filePath)).digest('hex')
-}
-function createCredentialBackend(filePath: string): CredentialStore<CodeartsCredentials> {
-  if (process.platform === 'win32') return new WindowsDpapiCredentialStore(filePath + '.dpapi', parseCodeartsCredentials)
-  if (process.platform === 'darwin') return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseCodeartsCredentials)
-  if (process.platform === 'linux') return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseCodeartsCredentials)
-  throw new Error(t('sc.storeUnsupportedPlatform', { label: '华为云 CodeArts' }))
-}
+export function codeartsCredentialPath(): string { return path.join(dshHomeDir(), 'storages', 'codearts-credentials.json') }
+export function codeartsSettingsPath(): string { return path.join(dshHomeDir(), 'storages', 'codearts-settings.json') }
 
-const operations = new Map<string, Promise<void>>()
-function serialize<T>(key: string, operation: () => Promise<T>): Promise<T> {
-  const resolved = path.resolve(key)
-  const result = (operations.get(resolved) ?? Promise.resolve()).then(operation)
-  const settled = result.then(() => undefined, () => undefined)
-  operations.set(resolved, settled)
-  void settled.then(() => { if (operations.get(resolved) === settled) operations.delete(resolved) })
-  return result
-}
-
-export class CodeartsCredentialStore {
-  private readonly filePath: string
-  private readonly backend: CredentialStore<CodeartsCredentials>
+export class CodeartsCredentialStore extends VerifiedCredentialStore<CodeartsCredentials> {
   constructor(filePath: string = codeartsCredentialPath(), backend?: CredentialStore<CodeartsCredentials>) {
-    this.filePath = filePath
-    this.backend = backend ?? createCredentialBackend(filePath)
-  }
-  path(): string {
-    if (process.platform === 'win32') return this.filePath + '.dpapi'
-    return (process.platform === 'darwin' ? 'Keychain: ' : 'Secret Service: ') + PROVIDER_ID + '/' + credentialAccount(this.filePath)
-  }
-  read(): Promise<CodeartsCredentials | null> { return serialize(this.filePath, () => this.backend.load()) }
-  write(credentials: CodeartsCredentials): Promise<void> {
-    return serialize(this.filePath, async () => {
-      const normalized = parseCodeartsCredentials(credentials)
-      await this.backend.save(normalized)
-      const restored = await this.backend.load()
-      if (!isDeepStrictEqual(restored, normalized)) throw new Error(t('sc.encryptedWriteVerifyFailed', { provider: '华为云 CodeArts' }))
+    super({
+      filePath,
+      service: PROVIDER_ID,
+      parse: parseCodeartsCredentials,
+      unsupportedMessage: () => t('sc.storeUnsupportedPlatform', { label: '华为云 CodeArts' }),
+      verifyFailedMessage: () => t('sc.encryptedWriteVerifyFailed', { provider: '华为云 CodeArts' }),
+      backend,
     })
   }
-  delete(): Promise<void> { return serialize(this.filePath, () => this.backend.clear()) }
 }
 
 export const CODEARTS_SELECTION_VERSION = 1
@@ -132,29 +94,20 @@ export function defaultCodeartsSettings(): CodeartsSettings {
 }
 
 export function parseCodeartsSettings(value: unknown): CodeartsSettings {
-  const fallback = defaultCodeartsSettings()
-  if (!isRecord(value)) return fallback
-  const overrides: Record<string, number> = {}
-  if (isRecord(value.contextWindowOverrides)) {
-    for (const [id, raw] of Object.entries(value.contextWindowOverrides)) {
-      if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 && raw <= 10_000_000) overrides[id] = raw
-    }
-  }
-  const enabledModelIds = Array.isArray(value.enabledModelIds)
-    ? [...new Set(value.enabledModelIds.filter((id): id is string => typeof id === 'string' && id.trim() !== '').map(id => id.trim()))]
-    : null
+  if (!isRecord(value)) return defaultCodeartsSettings()
   return {
     enabled: value.enabled !== false,
-    enabledModelIds,
+    enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
     selectionVersion: CODEARTS_SELECTION_VERSION,
-    contextWindowOverrides: overrides,
+    contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides, 10_000_000),
     defaultReasoningEffort: isCodeartsReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
   }
 }
 
 export function mergeCodeartsSettings(current: CodeartsSettings, patch: CodeartsSettingsPatch): CodeartsSettings {
   return parseCodeartsSettings({
-    ...current, ...patch,
+    ...current,
+    ...patch,
     contextWindowOverrides: patch.contextWindowOverrides === undefined
       ? current.contextWindowOverrides
       : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
@@ -164,35 +117,15 @@ export function mergeCodeartsSettings(current: CodeartsSettings, patch: Codearts
   })
 }
 
-let writeSequence = 0
-export class CodeartsSettingsStore {
-  private readonly filePath: string
-  constructor(filePath: string = codeartsSettingsPath()) { this.filePath = filePath }
-  path(): string { return this.filePath }
-  async read(): Promise<CodeartsSettings> {
-    try { return parseCodeartsSettings(JSON.parse(await fs.readFile(this.filePath, 'utf8')) as unknown) }
-    catch { return defaultCodeartsSettings() }
-  }
-  async write(settings: CodeartsSettings): Promise<void> {
-    const normalized = parseCodeartsSettings(settings)
-    await fs.mkdir(path.dirname(this.filePath), { recursive: true })
-    writeSequence += 1
-    const temporary = this.filePath + '.tmp.' + process.pid + '.' + writeSequence
-    try {
-      await fs.writeFile(temporary, JSON.stringify(normalized, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
-      await fs.rename(temporary, this.filePath)
-      const restored = parseCodeartsSettings(JSON.parse(await fs.readFile(this.filePath, 'utf8')) as unknown)
-      if (!isDeepStrictEqual(restored, normalized)) throw new Error(t('sc.modelSettingsWriteFailed', { provider: '华为云 CodeArts' }))
-    } finally {
-      await fs.unlink(temporary).catch(() => undefined)
-    }
-  }
-  updateSettings(patch: CodeartsSettingsPatch): Promise<CodeartsSettings> {
-    return serialize(this.filePath, async () => {
-      const next = mergeCodeartsSettings(await this.read(), patch)
-      await this.write(next)
-      return next
+export class CodeartsSettingsStore extends VerifiedJsonSettingsStore<CodeartsSettings, CodeartsSettingsPatch> {
+  constructor(filePath: string = codeartsSettingsPath()) {
+    super({
+      filePath,
+      defaults: defaultCodeartsSettings,
+      parse: parseCodeartsSettings,
+      merge: mergeCodeartsSettings,
+      verifyFailedMessage: () => t('sc.modelSettingsWriteFailed', { provider: '华为云 CodeArts' }),
     })
   }
+  updateSettings(patch: CodeartsSettingsPatch): Promise<CodeartsSettings> { return this.updateSerialized(patch) }
 }
-

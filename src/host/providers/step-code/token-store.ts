@@ -1,6 +1,7 @@
 
 /** 凭据静态、永不过期、永不刷新；本插件只持有副本。 */
 
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -8,11 +9,9 @@ import { isDeepStrictEqual } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import { t } from '../../common/i18n/index.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
 import { dshHomeDir } from '../../common/home.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import {
   mergeContextWindowOverrides,
   type ContextWindowOverridePatch,
@@ -65,10 +64,6 @@ export interface StepCodeCredentials {
   adopted?: true
   source?: typeof STEPCODE_CREDENTIAL_SOURCE
   sourcePath?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {
@@ -249,16 +244,7 @@ function createCredentialBackend<T>(
   parse: (value: unknown) => T,
   label: string,
 ): CredentialStore<T> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(filePath + '.dpapi', parse)
-  }
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parse)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parse)
-  }
-  throw new Error(t('sc.storeUnsupportedPlatform', { label }))
+  return createPlatformCredentialStore({ filePath, service: PROVIDER_ID, parse: parse, unsupportedMessage: t('sc.storeUnsupportedPlatform', { label }) })
 }
 
 // 登录、配额读与适配器流共享同一条落盘顺序。
@@ -592,85 +578,53 @@ export function registerStepCodePreferenceStore(
   settings?: unknown,
   fallbackStore: StepCodeModelSettingsStore = new StepCodeModelSettingsStore(),
 ): StepCodePreferenceStore {
-  if (!hasRegister(settings)) {
-    // 没有设置命名空间可写时，凭据旁边的 JSON 文件就是 store。它在这里被读一次。
-    let snapshot: StepCodeModelSettings = defaultStepCodeModelSettings()
-    const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      ready: () => warmed,
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(STEP_CODE_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    // 刻意不给 .default()：见本函数上方那段注释（缺省归一化成 []，而 [] 与「不过滤」同义）。
-    enabledModelIds: z.array(z.string()),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z
-      .union([
-        ...STEP_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)),
-        z.const(null),
-      ])
-      .default(null),
-    selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
-    cacheRequestParams: z.boolean().default(STEP_CODE_CACHE_REQUEST_PARAMS_DEFAULT),
-    autoClaimCampaigns: z.boolean().default(STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT),
-  })) as SettingsScope<{
-    enabled?: boolean
-    enabledModelIds?: string[]
-    contextWindowOverrides: Record<string, number>
-    defaultReasoningEffort: StepCodeReasoningEffort | null
-    selectedAccountId: string | null
-    cacheRequestParams?: boolean
-    autoClaimCampaigns?: boolean
-  }>
-
-  const currentValue = (): StepCodeModelSettings => {
-    const value = scope.get()
-    const settings: StepCodeModelSettings = {
-      // 只有显式 false 才是关闭。
-      enabled: value.enabled !== false,
-      contextWindowOverrides: value.contextWindowOverrides,
-      defaultReasoningEffort: isStepCodeReasoningEffort(value.defaultReasoningEffort)
-        ? value.defaultReasoningEffort
-        : null,
-      selectedAccountId: value.selectedAccountId ?? null,
-      cacheRequestParams: value.cacheRequestParams === true,
-      autoClaimCampaigns: value.autoClaimCampaigns === true,
-    }
-    // 空数组与缺省同义（不过滤），所以这里不制造一次「用户选了空集」的假象。
-    if (Array.isArray(value.enabledModelIds) && value.enabledModelIds.length > 0) {
-      settings.enabledModelIds = value.enabledModelIds
-    }
-    return settings
-  }
-
-  return {
-    // register 后端是同步读的，没有要等的；这个接缝存在是为了调用方不必知道自己拿的是哪一个。
-    ready: async () => undefined,
-    status: currentValue,
-    update: async (patch) => {
-      // 拿第二读去合并、第一读去落盘，正是这个 store 要避免的丢失更新。
-      const normalized = mergeStepCodeSettings(currentValue(), patch)
-      await scope.update({
-        enabled: normalized.enabled !== false,
-        enabledModelIds: normalized.enabledModelIds ?? [],
-        contextWindowOverrides: normalized.contextWindowOverrides,
-        defaultReasoningEffort: normalized.defaultReasoningEffort,
-        selectedAccountId: normalized.selectedAccountId,
-        cacheRequestParams: normalized.cacheRequestParams === true,
-        autoClaimCampaigns: normalized.autoClaimCampaigns === true,
-      })
-      // 同时镜像进文件，这样下一次跑在没有 register 接缝的 harness 上时用户的选择还在。
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return normalized
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: STEP_CODE_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: defaultStepCodeModelSettings,
+    schema: z.object({
+      enabled: z.boolean().default(true),
+      // 刻意不给 .default()：缺省归一化成 []，而 [] 与「不过滤」同义。
+      enabledModelIds: z.array(z.string()),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z.union([...STEP_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)]).default(null),
+      selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
+      cacheRequestParams: z.boolean().default(STEP_CODE_CACHE_REQUEST_PARAMS_DEFAULT),
+      autoClaimCampaigns: z.boolean().default(STEP_CODE_AUTO_CLAIM_CAMPAIGNS_DEFAULT),
+    }),
+    readStatus: (raw) => {
+      const value = raw as {
+        enabled?: boolean
+        enabledModelIds?: string[]
+        contextWindowOverrides: Record<string, number>
+        defaultReasoningEffort: StepCodeReasoningEffort | null
+        selectedAccountId: string | null
+        cacheRequestParams?: boolean
+        autoClaimCampaigns?: boolean
+      }
+      const next: StepCodeModelSettings = {
+        enabled: value.enabled !== false,
+        contextWindowOverrides: value.contextWindowOverrides,
+        defaultReasoningEffort: isStepCodeReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
+        selectedAccountId: value.selectedAccountId ?? null,
+        cacheRequestParams: value.cacheRequestParams === true,
+        autoClaimCampaigns: value.autoClaimCampaigns === true,
+      }
+      if (Array.isArray(value.enabledModelIds) && value.enabledModelIds.length > 0) next.enabledModelIds = value.enabledModelIds
+      return next
     },
-  }
+    merge: mergeStepCodeSettings,
+    toScopeUpdate: (normalized) => ({
+      enabled: normalized.enabled !== false,
+      enabledModelIds: normalized.enabledModelIds ?? [],
+      contextWindowOverrides: normalized.contextWindowOverrides,
+      defaultReasoningEffort: normalized.defaultReasoningEffort,
+      selectedAccountId: normalized.selectedAccountId,
+      cacheRequestParams: normalized.cacheRequestParams === true,
+      autoClaimCampaigns: normalized.autoClaimCampaigns === true,
+    }),
+  })
 }
 
 export { listModelIds }

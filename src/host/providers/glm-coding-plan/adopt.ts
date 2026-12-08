@@ -1,6 +1,7 @@
 
 /** 只读导入本机客户端登录态；仅在用户显式 opt in 后调用，永不写入。 */
 
+import { isRecord } from '../../common/json-utils.ts'
 import { createDecipheriv, createHash } from 'node:crypto'
 // 只按名导入 readFile / stat，不要放宽成 fs 命名空间对象或 star-import。
 import { readFile, stat } from 'node:fs/promises'
@@ -87,10 +88,6 @@ export const ADOPT_REASON_HINTS: Readonly<Record<GlmAdoptReason, string>> = {
   'token-expired': 'ZCode 客户端里的这份登录态已经过期。请在 ZCode 客户端重新登录后再试一次，或改用浏览器登录。',
   'exchange-failed': '用这份登录态换取 Coding Plan Key 失败。请改用浏览器登录，以便看到完整原因。',
   'not-a-zcode-login': '凭据文件里没有可用的 ZCode 登录态。请在 ZCode 客户端登录一次，或改用浏览器登录。',
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

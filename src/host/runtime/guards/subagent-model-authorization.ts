@@ -1,5 +1,6 @@
 // Built-in delegation only rejects an explicit bad route; this guard also enforces omitted and half routes against the Session's durable allowlist, before the child starts.
 
+import { asString } from '../../common/json-utils.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { hasRegister } from '../../common/settings-compat.ts'
@@ -84,10 +85,6 @@ export type RouteParameterProbe = (
   agent: AuthorizationAgent | undefined,
   toolName: string,
 ) => boolean | undefined
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

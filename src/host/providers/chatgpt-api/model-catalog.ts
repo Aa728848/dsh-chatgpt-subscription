@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import {
   CHATGPT_API_REASONING_EFFORTS,
   isChatGptApiReasoningEffort,
@@ -29,10 +30,6 @@ const FALLBACK_CONTEXT_WINDOW = 128_000
 const FALLBACK_MAX_OUTPUT_TOKENS = 16_384
 /** Public API advertises 1.05M for the GPT-6 / GPT-5.6 families; Codex subscription rows carry smaller plan windows. */
 const PUBLIC_API_GPT_CONTEXT_WINDOW = 1_050_000
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function hintFor(entry: { supportsImages: boolean; supportsVerbosity: boolean }): string {
   return 'Responses · ' + (entry.supportsImages ? 'text+image' : 'text') + (entry.supportsVerbosity ? ' · verbosity' : '')

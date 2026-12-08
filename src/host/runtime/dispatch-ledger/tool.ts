@@ -1,5 +1,6 @@
 // 只读工具，描述与参数表是编译期常量；self 尾部附协议，ledger 查折叠结果，均不追加会话事件。
 
+import { isRecord } from '../../common/json-utils.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -98,10 +99,6 @@ export type DispatchLedgerRow = {
   childId: string | null
   report: { status: string; seq: number; at: number } | null
   parent_run: string | null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {

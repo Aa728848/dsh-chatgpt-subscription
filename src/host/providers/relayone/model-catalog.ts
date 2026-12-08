@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import { RELAYONE_REASONING_EFFORTS } from '../../../shared/relayone-contracts.ts'
 import type {
@@ -43,9 +44,6 @@ interface PricingCatalog {
   vendors: ReadonlyMap<number, string>
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 const text = (value: unknown): string | null => typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 const strings = (value: unknown): string[] => Array.isArray(value)
   ? [...new Set(value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map(item => item.trim()))]

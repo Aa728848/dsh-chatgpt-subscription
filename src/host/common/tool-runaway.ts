@@ -4,6 +4,8 @@
  * Coordination tools are exempt because they are expected to recur.
  */
 
+import { createHash } from 'node:crypto'
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -14,19 +16,42 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
-function sortJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJsonValue)
+function sortJsonValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (typeof value === 'bigint') return { $bigint: value.toString() }
+  if (typeof value !== 'object' || value === null) return value
+  if (seen.has(value)) return '[Circular]'
+  if (value instanceof RegExp) return { $regexp: value.source, flags: value.flags }
+  if (value instanceof Set) {
+    seen.add(value)
+    const out = { $set: Array.from(value, (v) => sortJsonValue(v, seen)) }
+    seen.delete(value)
+    return out
+  }
+  if (value instanceof Map) {
+    seen.add(value)
+    const out = { $map: Array.from(value.entries(), ([k, v]) => [sortJsonValue(k, seen), sortJsonValue(v, seen)]) }
+    seen.delete(value)
+    return out
+  }
+  if (Array.isArray(value)) {
+    seen.add(value)
+    const out = value.map((v) => sortJsonValue(v, seen))
+    seen.delete(value)
+    return out
+  }
   if (!isPlainRecord(value)) return value
+  seen.add(value)
   const out: Record<string, unknown> = {}
-  for (const key of Object.keys(value).sort()) out[key] = sortJsonValue(value[key])
+  for (const key of Object.keys(value).sort()) out[key] = sortJsonValue(value[key], seen)
+  seen.delete(value)
   return out
 }
 
-/** Stable call identity, independent of object key order. */
+/** Stable call identity, independent of object key order, safe for cycles and BigInt. */
 export function canonicalToolCallKey(toolName: string, args: unknown): string {
   let json: string | undefined
   try {
-    json = JSON.stringify(sortJsonValue(args))
+    json = JSON.stringify(sortJsonValue(args, new WeakSet<object>()))
   } catch {
     json = undefined
   }
@@ -220,11 +245,16 @@ export function renderPollingRepeatReminder(occurrences: number): string {
   ].join('\n')
 }
 
+const DIGITS_RE = /\d+/g
+
 /** Normalize error text by stripping drifting numbers/ids/timestamps to its family. */
 export function normalizeToolErrorFamily(text: string | undefined): string {
   if (text === undefined || text === '') return 'unknown'
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? ''
-  return firstLine.replace(/\d+/g, '#').slice(0, 200)
+  const head = text.length > 2048 ? text.slice(0, 2048) : text
+  const nl = head.indexOf('\n')
+  let lineEnd = nl === -1 ? head.length : nl
+  if (lineEnd > 0 && head.charCodeAt(lineEnd - 1) === 13) lineEnd -= 1
+  return head.slice(0, lineEnd).replace(DIGITS_RE, '#').slice(0, 200)
 }
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -329,7 +359,8 @@ export function createToolRunawayGuard(options: ToolRunawayGuardOptions = {}): T
         if (recentActions.length === 4) {
           const [a, b, c, d] = recentActions
           if (a !== undefined && b !== undefined && a !== b && a === c && b === d) {
-            const episode = `${a}\u0000${b}`
+            // Canonical unordered pair keeps continuous A,B,A,B,A,B folded into one episode.
+            const episode = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`
             if (activeAbabKey !== episode) {
               activeAbabKey = episode
               record('abab_action_cycle', 2, toolName)
@@ -348,13 +379,13 @@ export function createToolRunawayGuard(options: ToolRunawayGuardOptions = {}): T
         errorStreaks.set(key, { toolName, count })
         record('same_error_family', count, toolName)
       } else {
-        for (const [key, entry] of [...errorStreaks]) {
+        for (const [key, entry] of errorStreaks) {
           if (entry.toolName === toolName) errorStreaks.delete(key)
         }
       }
 
       if (isPollingObservation(toolName, observation.arguments)) {
-        const key = `${canonicalToolCallKey(toolName, observation.arguments)}\u0000${observation.resultText ?? ''}`
+        const key = `${actionKey}\u0000${observation.resultText ?? ''}`
         const previous = pollingStreaks.get(toolName)
         const count = previous !== undefined && previous.key === key ? previous.count + 1 : 1
         pollingStreaks.set(toolName, { key, count })
@@ -453,7 +484,9 @@ interface RepeatState {
  */
 export function createExactRepeatBreaker(options: ExactRepeatBreakerOptions): ExactRepeatBreaker {
   const sessions = new Map<string, RepeatState>()
-  const maxSessions = options.maxSessions ?? 256
+  const maxSessions = typeof options.maxSessions === 'number' && Number.isFinite(options.maxSessions)
+    ? Math.max(1, Math.trunc(options.maxSessions))
+    : 256
   const exempt = new Set(options.exemptTools ?? TOOL_RUNAWAY_EXEMPT_TOOLS)
   const errorAndPollingThreshold = options.errorAndPollingThreshold ?? DEFAULT_REMIND_AFTER_OCCURRENCES
   const stateOf = (sessionId: string): RepeatState => {
@@ -488,14 +521,14 @@ export function createExactRepeatBreaker(options: ExactRepeatBreakerOptions): Ex
       state.errorStreaks.set(key, { toolName, count })
       return count
     }
-    for (const [key, entry] of [...state.errorStreaks]) {
+    for (const [key, entry] of state.errorStreaks) {
       if (entry.toolName === toolName) state.errorStreaks.delete(key)
     }
     return 0
   }
   return {
     checkBeforeExecute(sessionId, toolName, args) {
-      if (options.forceStopAt === undefined) return undefined
+      if (options.forceStopAt === undefined || exempt.has(toolName)) return undefined
       const state = stateOf(sessionId)
       if (state.handoffActive) return options.handoffVeto ?? options.handoffReminder
       // Background-output reads stay out of exact-repeat and hard stops; growing output
@@ -521,7 +554,11 @@ export function createExactRepeatBreaker(options: ExactRepeatBreakerOptions): Ex
         const isPolling = isPollingObservation(toolName, args)
         let pollCount = 0
         if (isPolling) {
-          const key = `${canonicalToolCallKey(toolName, args)}\u0000${observation.resultText ?? ''}`
+          const text = observation.resultText ?? ''
+          const digest = text.length > 512
+            ? `${text.length}:${createHash('sha256').update(text).digest('hex')}`
+            : text
+          const key = `${canonicalToolCallKey(toolName, args)}\u0000${digest}`
           const previous = state.pollingStreaks.get(toolName)
           pollCount = previous !== undefined && previous.key === key ? previous.count + 1 : 1
           state.pollingStreaks.set(toolName, { key, count: pollCount })

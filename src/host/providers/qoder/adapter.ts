@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 
 import {
   LlmAdapter,
@@ -1007,45 +1008,20 @@ export class QoderAdapter extends LlmAdapter {
         throw new LlmError(t('qo.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
       }
 
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
       // 上行模型 key 随状态走：终止时写进 replayState，下一轮据此判断能不能回放思考。
       const state = createQoderStreamState(entry.upstreamKey)
-      let buffer = ''
       let yielded = false
 
       try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // 计时判据因此下沉到传输层，而不是解析器是否产出。
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            activity?.pulse()
-            observeQueueComment(line)
-            for (const chunk of processQoderStreamLine(line, state)) {
-              observeTerminal(chunk)
-              if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
-              yielded = true
-              yield chunk
-            }
-            if (state.finished) return
-          }
-        }
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const line of buffer.split('\n')) {
-            observeQueueComment(line)
+        for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+          observeQueueComment(line)
           for (const chunk of processQoderStreamLine(line, state)) {
             observeTerminal(chunk)
             if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
-              yielded = true
-              yield chunk
-            }
+            yielded = true
+            yield chunk
           }
+          if (state.finished) return
         }
         if (state.finished) return
         // 没有终止事件的流是被截断的回复，不是一份完整答案。
@@ -1103,7 +1079,6 @@ export class QoderAdapter extends LlmAdapter {
             cacheWriteTokens: state.cacheWriteTokens,
           })
         }
-        void reader.cancel().catch(() => undefined)
       }
     }
     } catch (error) {

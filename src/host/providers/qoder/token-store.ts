@@ -1,6 +1,7 @@
 
 /** 凭据会过期且可刷新；PAT 本体仅存 host 侧，用于重新兑换 job token。 */
 
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -8,11 +9,9 @@ import { isDeepStrictEqual } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import { t } from '../../common/i18n/index.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
 import { dshHomeDir } from '../../common/home.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import {
   mergeContextWindowOverrides,
   type ContextWindowOverridePatch,
@@ -74,10 +73,6 @@ export interface QoderCredentials {
   adopted?: true
   source?: typeof QODER_CLI_CREDENTIAL_SOURCE
   sourcePath?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {
@@ -218,16 +213,7 @@ function createCredentialBackend<T>(
   parse: (value: unknown) => T,
   label: string,
 ): CredentialStore<T> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(filePath + '.dpapi', parse)
-  }
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parse)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parse)
-  }
-  throw new Error(t('qo.storeUnsupportedPlatform', { label }))
+  return createPlatformCredentialStore({ filePath, service: PROVIDER_ID, parse: parse, unsupportedMessage: t('qo.storeUnsupportedPlatform', { label }) })
 }
 
 // 登录、刷新回写与适配器流共享同一条落盘顺序。
@@ -539,81 +525,37 @@ export function registerQoderPreferenceStore(
   settings?: unknown,
   fallbackStore: QoderModelSettingsStore = new QoderModelSettingsStore(),
 ): QoderPreferenceStore {
-  if (!hasRegister(settings)) {
-    let snapshot: QoderModelSettings = defaultQoderModelSettings()
-    const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      ready: () => warmed,
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(QODER_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    // 三态：null = 不过滤（缺省），[] = 全关，非空 = 白名单。见本函数上方那段注释。
-    enabledModelIds: z.union([z.array(z.string()), z.const(null)]).default(null),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z
-      .union([
-        ...QODER_REASONING_EFFORTS.map((effort) => z.const(effort)),
-        z.const(null),
-      ])
-      .default(null),
-    selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
-    // 签到开关：缺省**必须是 false**——签到会以用户账号真的调上游并领取奖励。
-    checkinEnabled: z.boolean().default(false),
-    // 自动领取同样必须显式开启；旧文档缺字段时保持关闭。
-    checkinAutoClaim: z.boolean().default(false),
-    // SOTA 保护同样必须显式开启；旧文档缺字段时保持现有路由行为。
-    sotaModelsRequireCredits: z.boolean().default(false),
-    // 缺省**必须是 0 而不是当前版本**：旧代码的 `update()` 写的是
-    // `enabledModelIds: normalized.enabledModelIds ?? []`，所以 register 文档里
-    // 那些文档会被读成「全关」——升级即坏的同一个坑，只是换了个后端。
-    selectionVersion: z.number().default(0),
-  })) as SettingsScope<{
-    enabled?: boolean
-    enabledModelIds?: string[] | null
-    contextWindowOverrides: Record<string, number>
-    defaultReasoningEffort: QoderReasoningEffort | null
-    selectedAccountId: string | null
-    checkinEnabled?: boolean
-    checkinAutoClaim?: boolean
-    sotaModelsRequireCredits?: boolean
-    selectionVersion?: number
-  }>
-
-  const currentValue = (): QoderModelSettings => {
-    // 与文件后端走**同一个**解析函数：三态与迁移规则只有一份实现。
-    return parseQoderModelSettings(scope.get())
-  }
-
-  return {
-    ready: async () => undefined,
-    status: currentValue,
-    update: async (patch) => {
-      const normalized = mergeQoderSettings(currentValue(), patch)
-      await scope.update({
-        enabled: normalized.enabled !== false,
-        // 如实写：`null` 就是不过滤，**不要**折成 `[]`（那会被读成「全关」）。
-        enabledModelIds: normalized.enabledModelIds,
-        contextWindowOverrides: normalized.contextWindowOverrides,
-        defaultReasoningEffort: normalized.defaultReasoningEffort,
-        selectedAccountId: normalized.selectedAccountId,
-        // 签到开关必须跟着写：漏掉它，`scope.update` 之外的一切都白做——用户勾上的
-        checkinEnabled: normalized.checkinEnabled,
-        checkinAutoClaim: normalized.checkinAutoClaim,
-        sotaModelsRequireCredits: normalized.sotaModelsRequireCredits,
-        selectionVersion: QODER_SELECTION_VERSION,
-      })
-      // 同时镜像进文件（下一次跑在没有 register 接缝的 harness 上时用户的选择还在）。
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return normalized
-    },
-  }
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: QODER_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: defaultQoderModelSettings,
+    schema: z.object({
+      enabled: z.boolean().default(true),
+      enabledModelIds: z.union([z.array(z.string()), z.const(null)]).default(null),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z.union([...QODER_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)]).default(null),
+      selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
+      // 签到、自动领取、SOTA 保护默认关闭；selectionVersion 默认 0 以兼容旧文档迁移。
+      checkinEnabled: z.boolean().default(false),
+      checkinAutoClaim: z.boolean().default(false),
+      sotaModelsRequireCredits: z.boolean().default(false),
+      selectionVersion: z.number().default(0),
+    }),
+    readStatus: parseQoderModelSettings,
+    merge: mergeQoderSettings,
+    toScopeUpdate: (normalized) => ({
+      enabled: normalized.enabled !== false,
+      enabledModelIds: normalized.enabledModelIds,
+      contextWindowOverrides: normalized.contextWindowOverrides,
+      defaultReasoningEffort: normalized.defaultReasoningEffort,
+      selectedAccountId: normalized.selectedAccountId,
+      checkinEnabled: normalized.checkinEnabled,
+      checkinAutoClaim: normalized.checkinAutoClaim,
+      sotaModelsRequireCredits: normalized.sotaModelsRequireCredits,
+      selectionVersion: QODER_SELECTION_VERSION,
+    }),
+  })
 }
 
 export { listModelIds }

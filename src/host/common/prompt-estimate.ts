@@ -3,11 +3,8 @@
  * the service rejects; the service's own count remains authoritative.
  */
 
+import { isRecord } from './json-utils.ts'
 import type { GenerateOptions } from "./llm-compat.ts"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function toolCallArguments(raw: unknown): string {
   if (typeof raw === 'string') return raw

@@ -1,8 +1,12 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
+import { isRecord } from '../../common/json-utils.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
+import {
+  VerifiedJsonSettingsStore,
+  parseNullableModelIdList,
+  parsePositiveContextOverrides,
+} from '../../infra/storage/platform-token-store.ts'
 import { isOpenCodeGoReasoningEffort, type OpenCodeGoReasoningEffort, type OpenCodeGoSettingsUpdateDto } from '../../../shared/opencode-go-contracts.ts'
 import type { OpenCodeGoCredentials } from './types.ts'
 
@@ -14,9 +18,7 @@ export interface OpenCodeGoSettings {
   selectedAccountId: string | null
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+type OpenCodeGoPatch = OpenCodeGoSettingsUpdateDto & { contextWindowOverrides?: ContextWindowOverridePatch }
 
 export function parseOpenCodeGoCredentials(value: unknown): OpenCodeGoCredentials {
   if (!isRecord(value)) throw new Error('OpenCode Go credential payload is invalid')
@@ -33,30 +35,23 @@ export function defaultOpenCodeGoSettings(): OpenCodeGoSettings {
 }
 
 export function parseOpenCodeGoSettings(value: unknown): OpenCodeGoSettings {
-  const fallback = defaultOpenCodeGoSettings()
-  if (!isRecord(value)) return fallback
-  const overrides: Record<string, number> = {}
-  if (isRecord(value.contextWindowOverrides)) {
-    for (const [id, raw] of Object.entries(value.contextWindowOverrides)) {
-      if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0) overrides[id] = raw
-    }
-  }
+  if (!isRecord(value)) return defaultOpenCodeGoSettings()
   return {
     enabled: value.enabled !== false,
-    enabledModelIds: Array.isArray(value.enabledModelIds)
-      ? [...new Set(value.enabledModelIds.filter((id): id is string => typeof id === 'string' && id.trim() !== '').map(id => id.trim()))]
-      : null,
-    contextWindowOverrides: overrides,
+    enabledModelIds: parseNullableModelIdList(value.enabledModelIds),
+    contextWindowOverrides: parsePositiveContextOverrides(value.contextWindowOverrides),
     defaultReasoningEffort: isOpenCodeGoReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
     selectedAccountId: typeof value.selectedAccountId === 'string' && value.selectedAccountId !== '' ? value.selectedAccountId : null,
   }
 }
 
-export function mergeOpenCodeGoSettings(current: OpenCodeGoSettings, patch: OpenCodeGoSettingsUpdateDto & { contextWindowOverrides?: ContextWindowOverridePatch }): OpenCodeGoSettings {
+export function mergeOpenCodeGoSettings(current: OpenCodeGoSettings, patch: OpenCodeGoPatch): OpenCodeGoSettings {
   return parseOpenCodeGoSettings({
     ...current,
     ...patch,
-    contextWindowOverrides: patch.contextWindowOverrides === undefined ? current.contextWindowOverrides : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
+    contextWindowOverrides: patch.contextWindowOverrides === undefined
+      ? current.contextWindowOverrides
+      : mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides),
     enabledModelIds: patch.enabledModelIds === undefined ? current.enabledModelIds : patch.enabledModelIds,
     defaultReasoningEffort: patch.defaultReasoningEffort === undefined ? current.defaultReasoningEffort : patch.defaultReasoningEffort,
     selectedAccountId: patch.selectedAccountId === undefined ? current.selectedAccountId : patch.selectedAccountId,
@@ -67,31 +62,15 @@ export function openCodeGoSettingsPath(): string {
   return path.join(dshHomeDir(), 'storages', 'opencode-go-settings.json')
 }
 
-export class OpenCodeGoSettingsStore {
-  private sequence = 0
-  private readonly filePath: string
-  constructor(filePath: string = openCodeGoSettingsPath()) { this.filePath = filePath }
-  path(): string { return this.filePath }
-  async read(): Promise<OpenCodeGoSettings> {
-    try { return parseOpenCodeGoSettings(JSON.parse(await fs.readFile(this.filePath, 'utf8')) as unknown) }
-    catch { return defaultOpenCodeGoSettings() }
+export class OpenCodeGoSettingsStore extends VerifiedJsonSettingsStore<OpenCodeGoSettings, OpenCodeGoPatch> {
+  constructor(filePath: string = openCodeGoSettingsPath()) {
+    super({
+      filePath,
+      defaults: defaultOpenCodeGoSettings,
+      parse: parseOpenCodeGoSettings,
+      merge: mergeOpenCodeGoSettings,
+      verifyFailedMessage: () => 'OpenCode Go settings verification failed',
+    })
   }
-  async write(settings: OpenCodeGoSettings): Promise<void> {
-    const normalized = parseOpenCodeGoSettings(settings)
-    await fs.mkdir(path.dirname(this.filePath), { recursive: true })
-    const temporary = this.filePath + '.tmp.' + process.pid + '.' + (++this.sequence)
-    try {
-      await fs.writeFile(temporary, JSON.stringify(normalized, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
-      await fs.rename(temporary, this.filePath)
-      const restored = parseOpenCodeGoSettings(JSON.parse(await fs.readFile(this.filePath, 'utf8')) as unknown)
-      if (!isDeepStrictEqual(restored, normalized)) throw new Error('OpenCode Go settings verification failed')
-    } finally {
-      await fs.unlink(temporary).catch(() => undefined)
-    }
-  }
-  async update(patch: OpenCodeGoSettingsUpdateDto & { contextWindowOverrides?: ContextWindowOverridePatch }): Promise<OpenCodeGoSettings> {
-    const next = mergeOpenCodeGoSettings(await this.read(), patch)
-    await this.write(next)
-    return next
-  }
+  update(patch: OpenCodeGoPatch): Promise<OpenCodeGoSettings> { return this.updateSerialized(patch) }
 }

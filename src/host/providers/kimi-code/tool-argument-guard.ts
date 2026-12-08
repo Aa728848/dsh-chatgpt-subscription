@@ -6,6 +6,7 @@
  * tool call, so deltas may split escape sequences, keys, or UTF-16 surrogates.
  */
 
+import { isRecord } from '../../common/json-utils.ts'
 import type { KimiCodeRequestDiagnostic } from '../../../shared/kimi-code-contracts.ts'
 
 export type KimiToolGuardViolation = NonNullable<KimiCodeRequestDiagnostic['toolGuard']>
@@ -33,10 +34,6 @@ export function toolArgumentLimit(toolName: string): number {
     return LARGE_PROGRAM_ARGUMENT_LIMIT
   }
   return DEFAULT_ARGUMENT_LIMIT
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**

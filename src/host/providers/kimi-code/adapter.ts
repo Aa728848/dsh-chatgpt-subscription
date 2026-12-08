@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import { randomUUID } from 'node:crypto'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
@@ -1882,8 +1883,6 @@ export class KimiCodeAdapter extends LlmAdapter {
 
     if (response.body === null) throw new LlmError('Kimi Code returned an empty response body', 'PROVIDER_ERROR')
 
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     // The session travels with the turn so usage is filed under the right
     // conversation when the stream closes; the account is passed separately
     // below, once rotation has settled on one.
@@ -1898,7 +1897,6 @@ export class KimiCodeAdapter extends LlmAdapter {
     // — the input the cache-expiry hint needs. A side-channel title request is not this conversation, so
     // it must not refresh the session's timestamp.
     if (!titleSideChannel) markSessionActive(requestOptions.sessionId)
-    let buffer = ''
     /**
      * Set the moment ANY chunk reaches the caller, and never cleared.
      *
@@ -1911,36 +1909,12 @@ export class KimiCodeAdapter extends LlmAdapter {
 
     try {
       try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // Bytes on the wire are the liveness signal: a heartbeat or status frame
-          // that produces no displayable chunk still proves the connection is alive,
-          // so the timer is reset at the transport layer, not at the parser.
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            // One pulse per complete frame; a pure comment frame (": ping",
-            // ": keep-alive") is exactly what the display-layer timer misread as silence.
-            activity?.pulse()
-            for (const chunk of processLine(line, state, wire)) {
-              outputStarted = true
-              yield chunk
-            }
-            if (state.finished) return
+        for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+          for (const chunk of processLine(line, state, wire)) {
+            outputStarted = true
+            yield chunk
           }
-        }
-
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const line of buffer.split('\n')) {
-            for (const chunk of processLine(line, state, wire)) {
-              outputStarted = true
-              yield chunk
-            }
-          }
+          if (state.finished) return
         }
         if (state.finished) return
 
@@ -1967,8 +1941,7 @@ export class KimiCodeAdapter extends LlmAdapter {
         throw streamFailure(error, signal)
       }
       } finally {
-        void reader.cancel().catch(() => undefined)
-      }
+        }
     } catch (error) {
       if (error instanceof LlmError && isKimiToolArgumentGuardCode(error.code)) {
         rememberSameAccountRetry(retrySignal, diagnosticState?.accountId)

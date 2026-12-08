@@ -155,7 +155,8 @@ export function capPromptTextBytes(
   let result = next.filter((_, index) => keep[index])
 
   // If a single protected block is still too large, trim the largest text block
-  // first. This is the last-resort path for a huge system prompt or request.
+  // first. Each iteration must strictly shrink `total` or remove a text block so
+  // JSON wrapper/escape overhead can never trap the loop.
   total = promptTextBytes(result)
   while (total > maxBytes) {
     let largestIndex = -1
@@ -172,9 +173,28 @@ export function capPromptTextBytes(
     if (largestIndex < 0) break
     const block = result[largestIndex]
     if (block?.type !== 'text') break
-    const target = Math.max(0, largestBytes - (total - maxBytes))
-    block.text = truncateUtf8(block.text, target)
-    total = promptTextBytes(result)
+    if (block.text === '') {
+      result.splice(largestIndex, 1)
+      total -= largestBytes
+      continue
+    }
+    const rawBytes = Buffer.byteLength(block.text, 'utf8')
+    const jsonOverhead = largestBytes - rawBytes
+    const target = Math.max(0, largestBytes - (total - maxBytes) - jsonOverhead)
+    const shortened = truncateUtf8(block.text, target)
+    if (shortened === '' || shortened === block.text) {
+      result.splice(largestIndex, 1)
+      total -= largestBytes
+      continue
+    }
+    block.text = shortened
+    const updatedBytes = promptBlockBytes(block)
+    if (updatedBytes >= largestBytes) {
+      result.splice(largestIndex, 1)
+      total -= largestBytes
+      continue
+    }
+    total -= largestBytes - updatedBytes
   }
   result = result.filter((block) => block.type !== 'text' || block.text !== '')
   return result

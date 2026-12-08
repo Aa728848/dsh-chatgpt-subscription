@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 /**
  * Claude Code first-party request attestation.
  *
@@ -105,10 +106,6 @@ export function claudeCodeCchToken(body: string, seed = CLAUDE_CODE_CCH_SEED): s
 }
 
 const CCH_PLACEHOLDER = 'cch=00000;'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /**
  * The billing block's text when it still carries the placeholder. Only

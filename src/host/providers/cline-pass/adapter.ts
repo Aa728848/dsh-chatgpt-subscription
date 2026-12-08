@@ -1,22 +1,24 @@
 import {
   EMPTY_RESPONSE_CODE,
-  LlmAdapter,
-  ReasoningEffortId,
-  resolveRetryPolicy,
   type GenerateOptions as HarnessGenerateOptions,
-  type LlmModelInfo,
-  type LlmProviderInfo,
-  type LlmResolvedModelInfo,
-  type PreparedAdapterCall,
-  type ResolvedRetryPolicy,
   type StreamChunk,
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
-import { localizedProviderName } from '../../common/i18n/index.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
-import { LlmError, normalizeGenerateOptions, type GenerateOptions } from '../../common/llm-compat.ts'
-import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
+import { LlmError } from '../../common/llm-compat.ts'
+import type { StreamActivity } from '../../common/idle-watchdog.ts'
+import type { AttachmentImageReader } from '../../common/request-images.ts'
+import {
+  PooledKeyAdapterBase,
+  createPooledKeyRetryPolicy,
+  errorChain,
+  isPreConnectionFailure,
+  normalizeStreamError,
+  openStreamWithPreConnectionRetry,
+  readHttpErrorDetail,
+  standDownPooledAccount,
+  tapChunks,
+} from '../_shared/pooled-key-adapter.ts'
 import {
   DEFAULT_MODELS,
   POOL_COOLDOWN_MS,
@@ -37,47 +39,14 @@ import type { ClinePassEngine } from './engine.ts'
 import type { ClinePassStore } from './store.ts'
 import { listedClinePassCatalogModels, type ClinePassModelSettings, type ClinePassModelSettingsStore } from './token-store.ts'
 import type { ClinePassAccountPool } from './account-pool.ts'
-import { outputReservation } from '../../common/output-reservation.ts'
-import {
-  STREAM_IDLE_TIMEOUT_CODE,
-  wrapStreamWithWatchdog,
-  type StreamActivity,
-} from '../../common/idle-watchdog.ts'
-import { ConcurrencyGate } from '../../common/concurrency-gate.ts'
-import {
-  offloadOldestRequestImages,
-  resolveRequestImages,
-  NO_RESOLVED_IMAGES,
-  type AttachmentImageReader,
-} from '../../common/request-images.ts'
 
-/** Retry policy for the `cline-pass` route. A 5xx from the gateway says nothing about this key,
- * so it is classified as `SERVER` and given the same bounded backoff the other lines use.
- * Deliberately outside the set: `AUTH` and `QUOTA` (the pool rotates past those) and
- * `ABORTED`. */
-const RETRY_POLICY = resolveRetryPolicy({
-  mode: 'normal',
-  maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
-}, 'dsh-chatgpt-subscription.cline-pass.retry')
+/** AUTH/QUOTA rotate inside the account pool and ABORTED is terminal, so all three stay outside retryableCodes. */
+const RETRY_POLICY = createPooledKeyRetryPolicy(
+  ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
+  'dsh-chatgpt-subscription.cline-pass.retry',
+)
 
-/** How long one attempt may wait for response headers before it is abandoned. */
-const ATTEMPT_TIMEOUT_MS = 180_000
-
-/** Retries for a failure that happened BEFORE the request was sent. A TLS handshake to the
- * gateway can fail intermittently on a network path where curl succeeds (the gateway is never
- * contacted: the request has not left the host). Retrying is safe because no HTTP request
- * reached the server, and it turns a one-in-two TLS failure into a rare one. Errors after
- * headers, or ambiguously mid-request, are never retried here. */
-const TRANSPORT_RETRIES = 2
-const TRANSPORT_RETRY_BASE_MS = 400
-
-/** The empty-reply rule. A turn that ends with no content at all and no tool call is a gateway
- * fluke, not an answer: the gateway accepted the request and completed the turn without saying
- * anything. Such a turn is REPLAYED — at most three attempts for the round — and NOTHING of a
- * failed attempt reaches the caller. Two replays plus the first attempt are the three attempts
- * the round gets; a fourth empty answer is reported as the empty response it is. */
+/** Replay a normal-stop turn with zero content or tool calls up to twice (three total attempts). */
 const EMPTY_REPLY_REPLAYS = 2
 const EMPTY_REPLY_DELAY_MS = 250
 
@@ -88,10 +57,10 @@ export interface ClinePassAdapterOptions {
   headerTimeoutMs?: number
 }
 
-export class ClinePassAdapter extends LlmAdapter {
-  private readonly gate = new ConcurrencyGate()
-  /** An auxiliary request names no effort; this lets it reuse the session's level so the prefix cache still hits. */
-  private readonly effortMemory = new SessionEffortMemory()
+export class ClinePassAdapter extends PooledKeyAdapterBase<ClinePassModelSettings> {
+  protected readonly providerId = PROVIDER_ID
+  protected readonly providerName = PROVIDER_NAME
+  protected readonly retryPolicy = RETRY_POLICY
 
   constructor(
     private readonly engine: ClinePassEngine,
@@ -103,28 +72,11 @@ export class ClinePassAdapter extends LlmAdapter {
     super()
   }
 
-  providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: localizedProviderName(provider, PROVIDER_NAME) }
-  }
-
-  providerRetryPolicy(): ResolvedRetryPolicy {
-    return RETRY_POLICY
-  }
-
-  imageRequestPricing(): undefined {
-    return undefined
-  }
-
-  private settings(): Promise<ClinePassModelSettings> {
+  protected readSettings(): Promise<ClinePassModelSettings> {
     return this.modelSettings.read()
   }
 
-  /**
-   * The ids the route advertises: the shipped table, models a live scan adopted,
-   * and (when asked) the gateway's own catalog — narrowed by the user's selection
-   * and hidden list.
-   */
-  private async availableModelIds(settings: ClinePassModelSettings): Promise<string[]> {
+  protected visibleModelIds(settings: ClinePassModelSettings): string[] {
     const ids = new Set<string>(DEFAULT_MODELS)
     for (const model of listedClinePassCatalogModels(settings)) ids.add(model.id)
     const hidden = new Set(settings.hiddenModels)
@@ -132,9 +84,8 @@ export class ClinePassAdapter extends LlmAdapter {
     return [...ids].filter((id) => !hidden.has(id) && (enabled === null || enabled.has(id)))
   }
 
-  /** One model's resolved descriptor, from the shipped catalog plus live data. */
-  private async modelInfo(modelId: string): Promise<ReturnType<typeof resolveModelInfo>> {
-    const settings = await this.settings()
+  protected async resolveDescriptor(modelId: string): Promise<ReturnType<typeof resolveModelInfo>> {
+    const settings = await this.readSettings()
     const catalogModels = this.store.catalog().models
     const raw = isRecord(catalogModels[modelId]) ? catalogModels[modelId] : undefined
     const discovered: ClinePassDiscoveredModel | undefined = raw === undefined
@@ -158,95 +109,14 @@ export class ClinePassAdapter extends LlmAdapter {
     })
   }
 
-  async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
-    const prov = provider || PROVIDER_ID
-    const settings = await this.settings()
-    if (settings.enabled === false) return []
-    const ids = await this.availableModelIds(settings)
-    return await Promise.all(ids.map(async (id) => {
-      const info = await this.modelInfo(id)
-      return {
-        provider: prov,
-        id,
-        name: info.displayName,
-        inputModalities: info.input as LlmModelInfo['inputModalities'],
-      }
-    }))
-  }
-
-  async resolveModel(provider: string, modelId: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    if (signal?.aborted) throw new LlmError('Cline Pass model resolution aborted', 'ABORTED')
-    const info = await this.modelInfo(modelId)
-    return {
-      provider,
-      id: modelId,
-      name: info.displayName,
-      inputModalities: info.input as LlmResolvedModelInfo['inputModalities'],
-      // Mid-conversation tool changes travel in the history instead of a rewritten declaration
-      // list. 'in-history' rather than 'addition-only' because only that mode can express a
-      // REMOVAL without shrinking tools: under addition-only the revoked tool is deleted from
-      // the list, which rewrites the cached prefix and pays for the whole prompt again.
-      systemPromptUpdate: 'in-history',
-      toolUpdate: 'in-history',
-      context: { contextWindow: info.contextWindow },
-      ...outputReservation(info.contextWindow, info.maxTokens),
-      ...(info.reasoning
-        ? {
-            reasoning: {
-              efforts: info.efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: effort })),
-            },
-          }
-        : {}),
-    }
-  }
-
-  async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
-    return {
-      model: await this.resolveModel(provider, model, signal),
-      stream: (options) => this.stream(options),
-    }
-  }
-
-  async *stream(options: HarnessGenerateOptions): AsyncIterable<StreamChunk> {
-    const settings = await this.settings()
-    yield* wrapStreamWithWatchdog(
-      (watchdogSignal, activity) => this.requestStream(options, settings, watchdogSignal, activity),
-      options.signal,
-      settings.streamIdleTimeoutMs,
-      STREAM_IDLE_TIMEOUT_CODE,
-      PROVIDER_NAME,
-    )
-  }
-
-  private async *requestStream(
+  protected async *requestStream(
     rawOptions: HarnessGenerateOptions,
     settings: ClinePassModelSettings,
     signal: AbortSignal,
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
-    if (settings.enabled === false) {
-      throw new LlmError(`${PROVIDER_NAME} is disabled in Settings > Subscription. Enable the line there, then retry.`, 'INVALID_REQUEST')
-    }
-    // One follow() at the entry, before the body is built: an auxiliary request without
-    // a named effort inherits the session's, so the cache prefix still matches.
-    const normalized = normalizeGenerateOptions(this.effortMemory.follow(rawOptions))
-    // RESOLVE FIRST, THEN MEASURE, THEN TRIM. The order is a correctness condition, not a
-    // preference: the budget counts base64 PAYLOAD, and for a durable image that payload is
-    // the downscaled request version the store derives — a 2 MB screenshot travels as a ~256
-    // KiB version.
-    const images = await resolveRequestImages(
-      normalized,
-      this.options.attachments as AttachmentImageReader | undefined,
-      signal,
-    ).catch((error) => {
-      if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: error })
-      return NO_RESOLVED_IMAGES
-    })
-    // The oldest inline images become a visible placeholder once one request would carry more
-    // than the SHARED image budget (1.5 MiB). The budget stays shared on purpose: two lines
-    // that budget differently send different bytes for the same picture — so the second
-    // argument stays undefined and the shared default applies.
-    const options: GenerateOptions = offloadOldestRequestImages(normalized, undefined, images)
+    this.assertLineEnabled(settings)
+    const { options, images } = await this.prepareRequestOptions(rawOptions, this.options.attachments, signal)
     const connection: ClinePassConnection = {
       baseURL: settings.baseURL,
       displayName: PROVIDER_NAME,
@@ -265,14 +135,11 @@ export class ClinePassAdapter extends LlmAdapter {
     let delivered = false
     let lastError: LlmError | null = null
     let attemptIndex = 0
-    // The usage of EVERY attempt of the round, aggregated: a replayed turn still
-    // cost tokens, and the caller is billed for what the request really cost.
+    // Aggregate usage across empty-reply replays because every attempt consumes billable tokens.
     let usage: TokenUsage | undefined
-    // How many times an empty turn has been replayed so far.
     let emptyReplays = 0
 
-    // One automatically routed request per usable account. Authentication and
-    // quota refusals reset this counter below so the next account gets its turn.
+    // One automatically routed request per usable account; AUTH/QUOTA resets attemptIndex for the next account.
     while (attemptIndex < 1) {
       attemptIndex += 1
       let account: Awaited<ReturnType<ClinePassEngine['resolveAccount']>>
@@ -283,73 +150,35 @@ export class ClinePassAdapter extends LlmAdapter {
       }
       const consumer = new AbortController()
       const upstream = AbortSignal.any([signal, consumer.signal])
-      let release: () => void = () => undefined
-      try {
-        release = await this.gate.acquire(account.id, upstream)
-      } catch (error) {
-        if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: error })
-        throw error
-      }
-      const attemptStarted = Date.now()
+      const release = await this.acquireAccountSlot(account.id, upstream, signal)
       const attemptLabel = '(auto)'
       try {
-        let response: Response | undefined
-        let transportError: unknown
-        for (let transportTry = 0; transportTry <= TRANSPORT_RETRIES; transportTry += 1) {
-          const headerDeadline = withAttemptTimeout(upstream, this.options.headerTimeoutMs)
-          try {
-            response = await this.engine.openStream(account, body as unknown as Record<string, unknown>, headerDeadline.signal)
-            // The 180 s budget belongs to the response-header wait only. Once the
-            // gateway has answered, the stream's own idle watchdog takes over;
-            // leaving this timer armed would kill a healthy long reasoning pass.
-            headerDeadline.clear()
-            // Headers are transport activity: the stream's idle budget starts at
-            // this hand-off, so a slow prefill is not spent from it.
-            activity?.pulse()
-            break
-          } catch (error) {
-            headerDeadline.clear()
-            if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: error })
-            transportError = error
-            // Only a failure that happened before the request was sent is safe
-            // to replay. A mid-request reset might already have been served.
-            if (transportTry < TRANSPORT_RETRIES && isPreConnectionFailure(error)) {
-              try {
-                await sleep(TRANSPORT_RETRY_BASE_MS * (transportTry + 1), undefined, { signal: upstream })
-              } catch (waitError) {
-                if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: waitError })
-                throw waitError
-              }
-              continue
-            }
-            break
-          }
-        }
-        if (response === undefined) {
-          const note = errorChain(transportError)
-          const hint = isPreConnectionFailure(transportError)
+        const opened = await openStreamWithPreConnectionRetry({
+          providerName: PROVIDER_NAME,
+          signal,
+          upstream,
+          headerTimeoutMs: this.options.headerTimeoutMs,
+          activity,
+          open: (headerSignal) => this.engine.openStream(account, body as unknown as Record<string, unknown>, headerSignal),
+        })
+        if (!opened.ok) {
+          const note = errorChain(opened.error)
+          const hint = isPreConnectionFailure(opened.error)
             ? ` The request never reached the gateway: ${account.baseURL} failed during TLS/connect. Check the network, proxy or TUN, or set a custom proxy in the plugin.`
             : ''
           trace.push(attemptLabel)
-          lastError = new LlmError(note + hint, 'TRANSPORT', { cause: transportError })
+          lastError = new LlmError(note + hint, 'TRANSPORT', { cause: opened.error })
           continue
         }
+        const { response } = opened
         if (!response.ok) {
-          const raw = await response.text().catch(() => '')
-          let detail = raw.slice(0, 400)
-          try {
-            const parsed = unwrapEnvelope(JSON.parse(raw))
-            detail = errorMessage(parsed) || detail
-          } catch {}
+          const { detail } = await readHttpErrorDetail(response, (parsed) => errorMessage(unwrapEnvelope(parsed)))
           trace.push(attemptLabel)
           const code = streamErrorCode(detail, response.status)
           lastError = new LlmError(`${detail || `HTTP ${response.status}`} [model=${options.model}]`, code, { status: response.status })
-          // An account-level refusal is worth another ACCOUNT: that is the
-          // point of a pool. With one account, the next lookup raises unchanged.
           if (code === 'AUTH' || code === 'QUOTA') {
             refused.add(account.id)
             await this.standDown(account.id, code, detail)
-            // Give the next account the same automatically routed request.
             attemptIndex = 0
             this.store.record({
               model: options.model,
@@ -368,7 +197,7 @@ export class ClinePassAdapter extends LlmAdapter {
           lastError = new LlmError('gateway returned no response body', 'EMPTY_RESPONSE', { status: response.status })
           continue
         }
-        const observed: { provider: string | null; canonical: string | null; pipeline: ClinePipeline | null; fingerprint: string | null; anonymous: boolean } = { provider: null, canonical: null, pipeline: null, fingerprint: null, anonymous: false }
+        const observed: ObservedRouting = { provider: null, canonical: null, pipeline: null, fingerprint: null, anonymous: false }
         const responseBody = tapChunks(response.body, () => {
           activity?.pulse()
           if (firstByteMs === 0) firstByteMs = Date.now() - startedAt
@@ -377,10 +206,7 @@ export class ClinePassAdapter extends LlmAdapter {
         let yielded = false
         let finishFailure: { message: string; code: string } | null = null
         let finishChunk: Extract<StreamChunk, { type: 'finish' }> | undefined
-        // The chunks are HELD until the answer proves itself. A turn that proves
-        // nothing is replayed, and a replay must neither leak an empty block nor
-        // repeat text the caller already has — so nothing of a turn that proves
-        // nothing is ever handed to the caller.
+        // Buffer non-content chunks until real content arrives so an empty-reply replay leaks nothing.
         const held: StreamChunk[] = []
         let contentSeen = false
         try {
@@ -399,7 +225,6 @@ export class ClinePassAdapter extends LlmAdapter {
               continue
             }
             if (!contentSeen && isContentChunk(chunk)) {
-              // The answer proved itself: everything held so far is real.
               contentSeen = true
               for (const buffered of held) {
                 yielded = true
@@ -415,14 +240,10 @@ export class ClinePassAdapter extends LlmAdapter {
             yield chunk
           }
         } catch (error) {
-          if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: error })
-          const note = error instanceof LlmError ? error.message : errorChain(error)
-          const code = error instanceof LlmError ? error.code : 'TRANSPORT'
+          if (signal.aborted) throw this.callerAbortedError(error)
+          const { llmError, note, code } = normalizeStreamError(error)
           trace.push(attemptLabel)
-          // Content already reached the caller: this is the answer's failure, and
-          // no retry can un-deliver it. Before any content, an account-level
-          // refusal moves to the next account.
-          if (yielded) {
+          const recordStreamFailure = () => {
             this.store.record({
               model: options.model,
               provider: observed.provider ?? '',
@@ -436,53 +257,38 @@ export class ClinePassAdapter extends LlmAdapter {
               code,
               account: account.name,
             })
-            throw error instanceof LlmError ? error : new LlmError(note, 'TRANSPORT', { cause: error })
+          }
+          // Once content reaches the caller, retrying would duplicate output; surface the error.
+          if (yielded) {
+            recordStreamFailure()
+            throw llmError
           }
           if (code === 'AUTH' || code === 'QUOTA') {
             refused.add(account.id)
             await this.standDown(account.id, code, note)
             attemptIndex = 0
-            this.store.record({
-              model: options.model,
-              provider: observed.provider ?? '',
-              canonical: observed.canonical ?? '',
-              attempts: trace.map(String),
-              ms: Date.now() - startedAt,
-              ttfb: firstByteMs,
-              ttft: firstChunkMs,
-              stream: true,
-              error: note.slice(0, 200),
-              code,
-              account: account.name,
-            })
+            recordStreamFailure()
           }
-          lastError = error instanceof LlmError ? error : new LlmError(note, 'TRANSPORT', { cause: error })
+          lastError = llmError
           continue
         } finally {
           consumer.abort('Cline Pass stream consumer stopped')
           void iterator.return?.(undefined).catch(() => undefined)
         }
-        // A turn that proved nothing at all — no content, no tool call, and a normal stop — is a
-        // gateway fluke, not an answer. It is replayed: at most three attempts for the round, 250
-        // ms apart, and NOTHING of the failed attempt reached the caller. A tool call, a non-empty
-        // answer, a length or error finish and a cancelled request are NOT replays: each of them
-        // is an answer, a verdict or a decision.
         if (!contentSeen && isEmptyReply(finishChunk) && emptyReplays < EMPTY_REPLY_REPLAYS) {
           emptyReplays += 1
           trace.push(attemptLabel)
           try {
             await sleep(EMPTY_REPLY_DELAY_MS, undefined, { signal })
           } catch (waitError) {
-            if (signal.aborted) throw new LlmError('Cline Pass request aborted by caller', 'ABORTED', { cause: waitError })
+            if (signal.aborted) throw this.callerAbortedError(waitError)
             throw waitError
           }
           // Replay on the same account: the turn was empty, not refused.
           attemptIndex -= 1
           continue
         }
-        // The terminal chunks: the aggregated usage of every attempt, then the
-        // single finish. They are emitted here so the usage of a replayed turn
-        // is counted once and in the order the caller expects.
+        // Emit aggregated usage once before the single terminal finish chunk.
         if (usage !== undefined) {
           yielded = true
           yield { type: 'usage', usage }
@@ -515,8 +321,7 @@ export class ClinePassAdapter extends LlmAdapter {
           ...(usage === undefined ? {} : { usage }),
           effort: options.reasoningEffort === undefined ? '' : String(options.reasoningEffort),
         })
-        // The fingerprint is the only proof of a first-party DeepSeek answer;
-        // keep the freshest reading on the model so the card can show it.
+        // Persist the latest fingerprint/provider proof for the model card.
         if (observed.fingerprint !== null || observed.provider !== null) {
           this.store.learn(options.model, {
             ...(observed.provider === null ? {} : { lastProvider: observed.provider }),
@@ -546,51 +351,35 @@ export class ClinePassAdapter extends LlmAdapter {
     }
   }
 
-  /** Park an account that refused a request, for the reason it refused. */
-  private async standDown(accountId: string, code: string, detail: string): Promise<void> {
-    if (code === 'AUTH') {
-      await this.accountPool.markAuthFailed(accountId, `${PROVIDER_NAME} rejected this API key. Replace it from the account card. ${detail.slice(0, 160)}`, 'invalid').catch(() => undefined)
-      return
-    }
-    await this.accountPool.markCooldown(accountId, POOL_COOLDOWN_MS, `${PROVIDER_NAME} quota exhausted`).catch(() => undefined)
+  private standDown(accountId: string, code: string, detail: string): Promise<void> {
+    return standDownPooledAccount(this.accountPool, accountId, code, detail, {
+      providerName: PROVIDER_NAME,
+      cooldownMs: POOL_COOLDOWN_MS,
+      quotaReason: `${PROVIDER_NAME} quota exhausted`,
+    })
   }
 }
 
-/** A caller signal combined with a clearable response-header deadline. */
-function withAttemptTimeout(signal: AbortSignal, timeoutMs = ATTEMPT_TIMEOUT_MS): { signal: AbortSignal; clear: () => void } {
-  const deadline = new AbortController()
-  const timer = setTimeout(() => {
-    deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
-  }, timeoutMs)
-  return {
-    signal: AbortSignal.any([signal, deadline.signal]),
-    clear: () => clearTimeout(timer),
-  }
+interface ObservedRouting {
+  provider: string | null
+  canonical: string | null
+  pipeline: ClinePipeline | null
+  fingerprint: string | null
+  anonymous: boolean
 }
 
-/**
- * Whether one chunk carries answer content. Text, reasoning and tool-call deltas are the
- * answer; a block marker alone is not, and neither is usage or the finish.
- */
 function isContentChunk(chunk: StreamChunk): boolean {
   return chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta'
 }
 
-/** Whether one finish says the turn proved nothing at all. The mapper answers a completed turn
- * that opened no block with the empty response code — that is, no content, no reasoning and no
- * tool call — and only after a NORMAL stop. A length or error finish carries its own verdict
- * and is never an empty reply. */
+/** Mapper emits EMPTY_RESPONSE_CODE only after a normal stop that opened no content/tool block. */
 function isEmptyReply(finish: Extract<StreamChunk, { type: 'finish' }> | undefined): boolean {
   return finish !== undefined
     && finish.reason.kind === 'error'
     && finish.reason.failure.code === EMPTY_RESPONSE_CODE
 }
 
-/**
- * The usage of two attempts of the same round, added up. A replayed turn still spent tokens,
- * and the caller is billed for what the request really cost. The first attempt is returned
- * unchanged, so a round that never replayed reports exactly the usage it always reported.
- */
+/** Sum token usage across replayed attempts; returns the first attempt unchanged when un-replayed. */
 export function mergeTokenUsage(current: TokenUsage | undefined, next: TokenUsage): TokenUsage {
   if (current === undefined) return next
   const totalTokens = current.totalTokens !== undefined && next.totalTokens !== undefined
@@ -609,26 +398,6 @@ export function mergeTokenUsage(current: TokenUsage | undefined, next: TokenUsag
   }
 }
 
-/**
- * Whether a transport failure happened before any request was sent. Deliberately narrow:
- * `other side closed`/`ECONNRESET` can happen after the body was accepted, and replaying those
- * is not safe. These are the handshake and connect failures only.
- */
-function isPreConnectionFailure(error: unknown): boolean {
-  const text = errorChain(error)
-  return /Client network socket disconnected before secure TLS connection|Connect Timeout Error|UND_ERR_CONNECT_TIMEOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)
-}
-
-/** Password-style redaction is not needed here; the chain is transport-only. */
-function errorChain(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = (error as { cause?: unknown }).cause
-    return cause === undefined ? error.message : `${error.message}: ${errorChain(cause)}`
-  }
-  return String(error)
-}
-
-/** The gateway's own one-line explanation, when it sent one. */
 function errorMessage(payload: Record<string, unknown>): string {
   const value = payload.error ?? payload.message
   if (typeof value === 'string') return value
@@ -636,27 +405,10 @@ function errorMessage(payload: Record<string, unknown>): string {
   return ''
 }
 
-/**
- * Report transport activity and the first byte without disturbing the stream. A keep-alive
- * comment or an early frame reaches this before it reaches the SSE parser, so the recorded
- * moment is the gateway's first sign of life rather than the caller's first content.
- */
-function tapChunks(body: ReadableStream<Uint8Array>, onChunk: () => void): ReadableStream<Uint8Array> {
-  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      onChunk()
-      controller.enqueue(chunk)
-    },
-  }))
-}
-
-/** Watch a payload stream for routing metadata without disturbing it. The gateway attaches
- * `provider_metadata.gateway.routing` to the message of a non-streaming answer; in a stream it
- * appears on whichever frame carries it, so every frame is inspected and the last non-null
- * reading wins. */
+/** Inspect every SSE frame for routing metadata and fingerprint without altering the stream; last reading wins. */
 async function* tapRouting(
   payloads: AsyncIterable<unknown | '[DONE]'>,
-  observed: { provider: string | null; canonical: string | null; pipeline: ClinePipeline | null; fingerprint: string | null; anonymous: boolean },
+  observed: ObservedRouting,
 ): AsyncGenerator<unknown | '[DONE]'> {
   for await (const payload of payloads) {
     if (payload !== '[DONE]') {
@@ -667,8 +419,6 @@ async function* tapRouting(
         observed.anonymous = routing.anonymous
         if (routing.canonicalSlug !== null) observed.canonical = routing.canonicalSlug
       }
-      // A frame can carry the first-party fingerprint without repeating the
-      // routing block; whichever frame carries it, the last reading wins.
       if (routing.fingerprint !== null) observed.fingerprint = routing.fingerprint
     }
     yield payload

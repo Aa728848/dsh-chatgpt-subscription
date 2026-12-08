@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { GenerateOptions, Message, OutboundContentBlock, StreamChunk, TokenUsage } from '../../common/llm-compat.ts'
 import { LlmError, extractSystemText, formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
@@ -10,9 +11,6 @@ import {
 } from '../../common/request-images.ts'
 import type { Sub2ApiModelEntry } from './model-catalog.ts'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }

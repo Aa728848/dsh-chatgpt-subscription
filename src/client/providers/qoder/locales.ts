@@ -1,3 +1,4 @@
+import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 import type {
   QoderAdoptResultDto,
@@ -11,6 +12,7 @@ import type {
 export const NS_QODER = 'dsh-qoder'
 
 export const zh = {
+  ...pickLocale(BASE_LINE_ZH, ['loading', 'moreNotes', 'region', 'authorizing', 'loginIdle', 'loginHaveAccounts', 'loginComplete', 'loginCompletedAt', 'loginCompleteNoAccount', 'loginError', 'authorizeUrl', 'openAuthorizeUrl', 'pollEvery', 'loginExpiresAt', 'progress', 'cancelLogin', 'dismiss', 'connection', 'testConnection', 'modelsSection', 'selectAll', 'unselectAll', 'defaultEffort', 'contextWindowReset', 'contextWindowResetAll', 'tokens', 'save', 'quotaReadAt', 'cacheHitRatio']),
   // 模型行的一句话能力（与 OpenDesign 卡同一习惯：数据，不是散文）。
   modelRowEfforts: '档位 {list}',
   modelRowNoEfforts: '无档位',
@@ -24,34 +26,18 @@ export const zh = {
   ...accountPoolZh,
   title: 'Qoder（订阅）',
   pageDesc: '用 Qoder 订阅接入，管理账号池、额度、缓存与模型。',
-  loading: '加载中...',
   /** 折叠区的标题：标题下只留一句，其余原句收在这里（折叠不是删除）。 */
-  moreNotes: '更多说明',
 
-  region: '区域',
   regionGlobal: '全球区（qoder.com）',
   regionCn: '中国站（qoder.com.cn）',
   regionHint: '区域由凭据唯一决定，本页只决定「下一次登录」落在哪一区；两区端点互不通用。',
   regionHintExtra: '全球区支持浏览器设备流登录与 PAT；中国站没有设备流，只支持 PAT 粘贴或导入本机 qodercli 登录态。粘贴 PAT 时不用纠结区域：一个区拒了，插件会自动改试另一个区，落盘的是真正认这把 PAT 的那一区。',
 
-  authorizing: '授权中…',
 
-  loginIdle: '尚未开始登录。',
   /** idle 不是「你没登录」：host 的流程状态是进程内变量，重启后回到 idle 而号池里的账号还在。 */
-  loginHaveAccounts: '号池里已有 {count} 个账号可用。要再加一个就点上面的「添加账号」。',
   loginPending: '请在浏览器里人工确认授权，然后本卡片会自动继续。设备流登录不开本地回调端口，流程跑在 host 上。',
-  loginComplete: '登录完成，账号已加入号池。',
-  loginCompletedAt: '完成时间：{time}',
-  loginCompleteNoAccount: '这次登录完成了，但号池里已经没有这个账号（可能已被删除）。',
-  loginError: '登录失败。',
   loginRetryable: '这是可重试的失败（传输错误或超时），可以直接重新发起一次登录。',
   loginNotRetryable: '这次失败不会自己好（协议不合法或被拒绝），请检查网络与所选区域后重新发起。',
-  authorizeUrl: '授权页面',
-  openAuthorizeUrl: '打开授权页面',
-  pollEvery: '每 {seconds} 秒查询一次登录结果。',
-  loginExpiresAt: '本次授权最长可用到 {time}，过期后需要重新发起。',
-  progress: '进度',
-  cancelLogin: '取消登录',
   cancelLoginBusy: '正在取消…',
 
   adopt: '导入本机 qodercli 登录态',
@@ -64,7 +50,6 @@ export const zh = {
   adoptUnsupportedShape: '这份登录态的字段组合不认识（上游可能改版）。',
   adoptNotAQoderLogin: '这个文件里没有可用的 Qoder 登录态（没有 access_token）。',
   adoptRegionUnresolved: '登录态解密成功，但两个区域的 userinfo 都不认这把 token（可能已过期）。',
-  dismiss: '知道了',
 
   manualPasteSection: '手动粘贴 PAT',
   manualPasteHint: '在 Qoder 的 Integrations 页面生成 Personal Access Token（pt-...）并粘贴到此处，凭据仅保存在本机加密存储中。',
@@ -73,16 +58,13 @@ export const zh = {
   manualPasteSubmitting: '兑换中…',
   manualPasteEmpty: '请先粘贴一个 PAT。',
 
-  connection: '连接',
   routeOwned: '本插件正在服务该 Provider 路由。',
   routeConflict: '该 Provider 路由被别的适配器占用：{detail}',
-  testConnection: '测试连接',
   testingConnection: '测试中…',
   testSuccess: '连接成功',
   testLatency: '耗时 {ms} ms',
   testFailedDetail: '连接失败：{detail}',
 
-  modelsSection: '模型',
   modelsHint: '登录后自动同步可用模型；未登录时展示内置目录。',
   modelsHintExtra: '模型窗口、视觉支持与思考档位均以上游目录为准。',
   sotaModelsRequireCredits: 'SOTA 模型仅在有 SOTA 积分时启用',
@@ -90,12 +72,9 @@ export const zh = {
   modelsUnavailable: '暂无模型目录。登录后点右上角「刷新目录」。',
   refreshCatalog: '刷新目录',
   refreshingCatalog: '刷新中…',
-  selectAll: '全选',
-  unselectAll: '全不选',
   modelChecklistCount: '已选 {count} / {total}',
   enabledModelIdsSemantics: '勾选全清 = 全部模型都不可用（不是「不过滤」）；要恢复全部请点「全选」。',
 
-  defaultEffort: '默认思考档位',
   defaultEffortHint: '会话未指定档位时使用；自动匹配各模型实际支持的档位。',
   defaultEffortHintExtra: '不支持的档位会自动回退到模型允许的最近档位。',
   defaultEffortModel: '跟随各模型默认',
@@ -109,11 +88,7 @@ export const zh = {
   contextWindowSection: '上下文窗口',
   contextWindowHint: '默认值来自目录（context_config 的最大档）；这里给单个模型设置覆盖值。',
   contextWindowHintExtra: '覆盖值只影响本地规划（何时压缩会话），不改变上游模型的真实窗口。',
-  contextWindowReset: '恢复默认',
-  contextWindowResetAll: '全部恢复默认',
   contextWindowNoneEnabled: '没有已勾选的模型。',
-  tokens: 'tokens',
-  save: '保存',
   saving: '保存中…',
   invalidCapacity: '无效的容量：{value}',
 
@@ -144,7 +119,6 @@ export const zh = {
   quotaUsed: '已用',
   quotaTotal: '总额',
   quotaExpiresAt: '周期截止',
-  quotaReadAt: '读取时间',
   quotaRegion: '区域',
   quotaRefresh: '刷新额度',
   quotaRefreshing: '刷新中…',
@@ -162,7 +136,6 @@ export const zh = {
   cacheStatScope: '本进程启动以来的本地 token 统计，仅供参考。',
   cacheDesc: '服务端自动执行前缀缓存；本页按 token 数量展示缓存命中情况。',
   cacheEmpty: '还没有样本。发一条消息后这里会出现统计。',
-  cacheHitRatio: '缓存命中率',
   cacheHitRatioUnavailable: '—',
   cacheReadTokens: '缓存读入',
   cacheMissedTokens: '未命中输入',
@@ -179,6 +152,7 @@ export const zh = {
 export type QoderLocaleKey = keyof typeof zh
 
 export const en: Record<QoderLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_EN, ['loading', 'region', 'authorizing', 'loginError', 'authorizeUrl', 'progress', 'cancelLogin', 'cancelLoginBusy', 'dismiss', 'connection', 'testConnection', 'modelsSection', 'refreshCatalog', 'tokens', 'save', 'invalidCapacity', 'quotaReadAt', 'quotaErrorLabel']),
   modelRowEfforts: 'efforts {list}',
   modelRowNoEfforts: 'no efforts',
   modelRowOutput: 'out {cap}',
@@ -190,16 +164,13 @@ export const en: Record<QoderLocaleKey, string> = {
   ...accountPoolEn,
   title: 'Qoder (Subscription)',
   pageDesc: 'Connect a Qoder subscription and manage accounts, quota, cache, and models.',
-  loading: 'Loading...',
   moreNotes: 'More notes',
 
-  region: 'Region',
   regionGlobal: 'Global (qoder.com)',
   regionCn: 'China (qoder.com.cn)',
   regionHint: 'Region is a property of the credential; this picker only decides where the NEXT sign-in lands.',
   regionHintExtra: 'Global supports browser device sign-in and PAT; the China site has no device flow — paste a PAT or import the local qodercli session. When pasting a PAT you need not get the region right: if one region rejects it, the plugin retries the other and stores whichever region actually accepts it.',
 
-  authorizing: 'Authorizing…',
 
   loginIdle: 'No sign-in has been started yet.',
   loginHaveAccounts: 'The pool already holds {count} account(s). Add another with the button above.',
@@ -207,16 +178,11 @@ export const en: Record<QoderLocaleKey, string> = {
   loginComplete: 'Sign-in complete; the account joined the pool.',
   loginCompletedAt: 'Completed at {time}',
   loginCompleteNoAccount: 'The sign-in completed, but the account is no longer in the pool (it may have been deleted).',
-  loginError: 'Sign-in failed.',
   loginRetryable: 'This failure is retryable (transport error or timeout); you can simply start the sign-in again.',
   loginNotRetryable: 'This failure will not fix itself (protocol violation or rejection); check the network and the chosen region, then try again.',
-  authorizeUrl: 'Authorization page',
   openAuthorizeUrl: 'Open authorization page',
   pollEvery: 'Polling the sign-in result every {seconds} s.',
   loginExpiresAt: 'This authorization stays valid until {time}; start over after it expires.',
-  progress: 'Progress',
-  cancelLogin: 'Cancel sign-in',
-  cancelLoginBusy: 'Cancelling…',
 
   adopt: 'Import local qodercli session',
   adopting: 'Importing…',
@@ -228,7 +194,6 @@ export const en: Record<QoderLocaleKey, string> = {
   adoptUnsupportedShape: 'The session decrypted but its field set is not recognized (the upstream may have changed).',
   adoptNotAQoderLogin: 'This file holds no usable Qoder session (no access_token).',
   adoptRegionUnresolved: 'The session decrypted, but neither region\'s userinfo accepts the token (it may be expired).',
-  dismiss: 'Dismiss',
 
   manualPasteSection: 'Paste a PAT',
   manualPasteHint: 'Create a Personal Access Token (pt-...) on your Qoder account\'s Integrations page and paste it here. It is exchanged for a short-lived job token; the PAT itself stays in the host\'s encrypted store and is re-exchanged on expiry.',
@@ -237,22 +202,18 @@ export const en: Record<QoderLocaleKey, string> = {
   manualPasteSubmitting: 'Exchanging…',
   manualPasteEmpty: 'Paste a PAT first.',
 
-  connection: 'Connection',
   routeOwned: 'This plugin is serving the provider route.',
   routeConflict: 'The provider route is claimed by another adapter: {detail}',
-  testConnection: 'Test connection',
   testingConnection: 'Testing…',
   testSuccess: 'Connected',
   testLatency: '{ms} ms',
   testFailedDetail: 'Connection failed: {detail}',
 
-  modelsSection: 'Models',
   modelsHint: 'The catalog is discovered live after sign-in; before that the bundled capability fallback table is shown.',
   modelsHintExtra: 'Capabilities (context window / image input / thinking efforts) come from catalog fields only, never from the model name; the catalog\'s max_input_tokens is a stale floor value upstream and is NOT trusted — the window is the largest context_config option.',
   sotaModelsRequireCredits: 'Enable SOTA models only with SOTA credits',
   sotaModelsRequireCreditsHint: 'When enabled, Sonus and Cantus only use accounts with unexpired SOTA exclusive credits. With no qualifying account, both models are hidden and requests fail explicitly.',
   modelsUnavailable: 'No model catalog yet. Sign in, then use "Refresh catalog" above.',
-  refreshCatalog: 'Refresh catalog',
   refreshingCatalog: 'Refreshing…',
   selectAll: 'All',
   unselectAll: 'None',
@@ -276,10 +237,7 @@ export const en: Record<QoderLocaleKey, string> = {
   contextWindowReset: 'Reset',
   contextWindowResetAll: 'Reset all',
   contextWindowNoneEnabled: 'No models are enabled.',
-  tokens: 'tokens',
-  save: 'Save',
   saving: 'Saving…',
-  invalidCapacity: 'Invalid capacity: {value}',
 
   quotaSection: 'Quota',
   quotaDesc: 'Quota comes from the Qoder account endpoint: personal allowance, credits, org packs, and SOTA exclusive credits.',
@@ -307,14 +265,12 @@ export const en: Record<QoderLocaleKey, string> = {
   quotaUsed: 'used',
   quotaTotal: 'total',
   quotaExpiresAt: 'Period ends',
-  quotaReadAt: 'Read at',
   quotaRegion: 'Region',
   quotaRefresh: 'Refresh quota',
   quotaRefreshing: 'Refreshing…',
   quotaRefreshingNote: 'Refreshing quota in the background…',
   quotaEmpty: 'No quota has been read yet.',
   quotaSignedOut: 'Sign in to see the account\'s quota here.',
-  quotaErrorLabel: 'Quota read failed',
   quotaNoUnit: '',
   quotaExceeded: 'Quota exhausted',
   quotaExceededHint: 'This account is out of quota; wait for the reset or upgrade the plan.',

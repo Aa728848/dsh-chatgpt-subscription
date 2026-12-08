@@ -1,6 +1,7 @@
 
 /** 只读导入本机客户端登录态；仅在用户显式 opt in 后调用，永不写入。 */
 
+import { isRecord } from '../../common/json-utils.ts'
 import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -39,10 +40,6 @@ export function qoderCliMachineIdFilePath(env: NodeJS.ProcessEnv = process.env):
   const explicit = (env[QODER_MACHINE_ID_PATH_ENV] ?? '').trim()
   if (explicit !== '') return explicit
   return path.join(qoderCliHomeDir(env), QODER_CONFIG_DIR, '.auth', QODER_MACHINE_ID_FILE)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import {
   AccountPoolCore,
@@ -32,10 +33,6 @@ import type {
   PoolAccountQuotaDto,
   PoolAccountQuotaWindowDto,
 } from '../../../shared/account-pool-contracts.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** 一个池内账号行。凭据整个随行存放；其余是卡片渲染用的非机密事实。 */
 export interface GlmCodingPlanPoolAccount extends PoolAccountShape<GlmCodingPlanCredentials> {

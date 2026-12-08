@@ -269,7 +269,6 @@ import {
   type SessionsResolver,
 } from './host/runtime/guards/subagent-model-authorization.ts'
 import { installCompactionPrompt, type PromptContext as CompactionPromptContext } from './host/infra/hub/compaction-prompt.ts'
-import { hasRegister } from './host/common/settings-compat.ts'
 import { installTurnSettlement } from './host/runtime/turn-settlement/index.ts'
 import { installToolResultPrunerGuard } from './host/runtime/guards/tool-result-pruner-guard.ts'
 import { installPlanModeCacheGuard } from './host/runtime/guards/plan-mode-cache-guard.ts'
@@ -2069,37 +2068,52 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       await copilotCatalog.refresh(false)
     })().catch(() => undefined)
 
-    // Ark: Coding/Agent Plan on one encrypted inference key. Quota windows come from the
-    // AccessKey pair, never the inference key; a missing pair shows no card instead of a guess.
-    const arkStore = new ArkCredentialStore()
-    const arkSettings = new ArkSettingsStore()
-    const arkAdapter = new VolcengineArkAdapter(arkStore, arkSettings, {
-      fetchFn: modelFetch[VOLCENGINE_ARK_PROVIDER_ID],
-      attachments: ctx.attachments,
-      promptCache: promptCacheOverrides[VOLCENGINE_ARK_PROVIDER_ID],
-    })
-    const arkClaim = claimProviderRoute(ctx, {
-      providerId: VOLCENGINE_ARK_PROVIDER_ID, label: VOLCENGINE_ARK_PROVIDER_NAME, adapter: arkAdapter,
-    })
-    const disposeArkRoutes = registerVolcengineArkRoutes(ctx, arkStore, arkSettings, {
-      fetchFn: proxyFetchFor(VOLCENGINE_ARK_PROVIDER_ID), serving: () => arkClaim.serving(), conflict: () => arkClaim.conflict(),
-    })
+    const mountSingleKeyLine = <
+      TId extends keyof typeof modelFetch & keyof typeof promptCacheOverrides,
+      TStore,
+      TSettings,
+      TAdapter extends Parameters<typeof claimProviderRoute>[1]['adapter'],
+    >(
+      providerId: TId,
+      label: string,
+      Store: new () => TStore,
+      Settings: new () => TSettings,
+      Adapter: new (store: TStore, settings: TSettings, options: {
+        fetchFn: (typeof modelFetch)[TId]
+        attachments: typeof ctx.attachments
+        promptCache: (typeof promptCacheOverrides)[TId]
+      }) => TAdapter,
+      registerRoutes: (ctx: Context, store: TStore, settings: TSettings, options: {
+        fetchFn: typeof fetch
+        serving: () => boolean
+        conflict: () => string | null
+      }) => () => void,
+    ) => {
+      const store = new Store()
+      const settings = new Settings()
+      const adapter = new Adapter(store, settings, {
+        fetchFn: modelFetch[providerId],
+        attachments: ctx.attachments,
+        promptCache: promptCacheOverrides[providerId],
+      })
+      const claim = claimProviderRoute(ctx, { providerId, label, adapter })
+      const disposeRoutes = registerRoutes(ctx, store, settings, {
+        fetchFn: proxyFetchFor(providerId),
+        serving: () => claim.serving(),
+        conflict: () => claim.conflict(),
+      })
+      return { store, settings, claim, disposeRoutes }
+    }
 
-    // Qianfan: one encrypted key, two deployments. Quota lives in Baidu Cloud's console
-    // session, unreachable from a key, so the card says so.
-    const qianfanStore = new QianfanCredentialStore()
-    const qianfanSettings = new QianfanSettingsStore()
-    const qianfanAdapter = new QianfanTokenPlanAdapter(qianfanStore, qianfanSettings, {
-      fetchFn: modelFetch[QIANFAN_TOKEN_PLAN_PROVIDER_ID],
-      attachments: ctx.attachments,
-      promptCache: promptCacheOverrides[QIANFAN_TOKEN_PLAN_PROVIDER_ID],
-    })
-    const qianfanClaim = claimProviderRoute(ctx, {
-      providerId: QIANFAN_TOKEN_PLAN_PROVIDER_ID, label: QIANFAN_TOKEN_PLAN_PROVIDER_NAME, adapter: qianfanAdapter,
-    })
-    const disposeQianfanRoutes = registerQianfanTokenPlanRoutes(ctx, qianfanStore, qianfanSettings, {
-      fetchFn: proxyFetchFor(QIANFAN_TOKEN_PLAN_PROVIDER_ID), serving: () => qianfanClaim.serving(), conflict: () => qianfanClaim.conflict(),
-    })
+    // Ark: Coding/Agent Plan on one encrypted inference key; quota comes from optional AccessKey pair.
+    const { store: arkStore, settings: arkSettings, claim: arkClaim, disposeRoutes: disposeArkRoutes } = mountSingleKeyLine(
+      VOLCENGINE_ARK_PROVIDER_ID, VOLCENGINE_ARK_PROVIDER_NAME, ArkCredentialStore, ArkSettingsStore, VolcengineArkAdapter, registerVolcengineArkRoutes,
+    )
+
+    // Qianfan: one encrypted key, two deployments; quota lives in Baidu Cloud's console session.
+    const { store: qianfanStore, settings: qianfanSettings, claim: qianfanClaim, disposeRoutes: disposeQianfanRoutes } = mountSingleKeyLine(
+      QIANFAN_TOKEN_PLAN_PROVIDER_ID, QIANFAN_TOKEN_PLAN_PROVIDER_NAME, QianfanCredentialStore, QianfanSettingsStore, QianfanTokenPlanAdapter, registerQianfanTokenPlanRoutes,
+    )
 
     // LongCat: single key and a catalog manager; cold start reads the persisted snapshot.
     const longcatStore = new LongcatCredentialStore()
@@ -2119,19 +2133,9 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     void longcatCatalog.restore().catch(() => undefined)
 
     // Xiaomi MiMo: one key, three regional sites chosen in settings.
-    const xiaomiMimoStore = new XiaomiMimoCredentialStore()
-    const xiaomiMimoSettings = new XiaomiMimoSettingsStore()
-    const xiaomiMimoAdapter = new XiaomiMimoTokenPlanAdapter(xiaomiMimoStore, xiaomiMimoSettings, {
-      fetchFn: modelFetch[XIAOMI_MIMO_PROVIDER_ID],
-      attachments: ctx.attachments,
-      promptCache: promptCacheOverrides[XIAOMI_MIMO_PROVIDER_ID],
-    })
-    const xiaomiMimoClaim = claimProviderRoute(ctx, {
-      providerId: XIAOMI_MIMO_PROVIDER_ID, label: XIAOMI_MIMO_PROVIDER_NAME, adapter: xiaomiMimoAdapter,
-    })
-    const disposeXiaomiMimoRoutes = registerXiaomiMimoTokenPlanRoutes(ctx, xiaomiMimoStore, xiaomiMimoSettings, {
-      fetchFn: proxyFetchFor(XIAOMI_MIMO_PROVIDER_ID), serving: () => xiaomiMimoClaim.serving(), conflict: () => xiaomiMimoClaim.conflict(),
-    })
+    const { store: xiaomiMimoStore, settings: xiaomiMimoSettings, claim: xiaomiMimoClaim, disposeRoutes: disposeXiaomiMimoRoutes } = mountSingleKeyLine(
+      XIAOMI_MIMO_PROVIDER_ID, XIAOMI_MIMO_PROVIDER_NAME, XiaomiMimoCredentialStore, XiaomiMimoSettingsStore, XiaomiMimoTokenPlanAdapter, registerXiaomiMimoTokenPlanRoutes,
+    )
 
     // Grok: official Grok Build OAuth or an xAI API key.
     const grokStore = new GrokCredentialStore()
@@ -2154,36 +2158,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     })
     void grokCatalog.restore().catch(() => undefined)
 
-    // Tencent TokenHub: plan key for inference, optional SecretId/SecretKey for enterprise
-    // quota; the pair never enters a DTO.
-    const tokenHubStore = new TokenHubCredentialStore()
-    const tokenHubSettings = new TokenHubSettingsStore()
-    const tokenHubAdapter = new TencentTokenHubAdapter(tokenHubStore, tokenHubSettings, {
-      fetchFn: modelFetch[TENCENT_TOKENHUB_PROVIDER_ID],
-      attachments: ctx.attachments,
-      promptCache: promptCacheOverrides[TENCENT_TOKENHUB_PROVIDER_ID],
-    })
-    const tokenHubClaim = claimProviderRoute(ctx, {
-      providerId: TENCENT_TOKENHUB_PROVIDER_ID, label: TENCENT_TOKENHUB_PROVIDER_NAME, adapter: tokenHubAdapter,
-    })
-    const disposeTokenHubRoutes = registerTencentTokenHubRoutes(ctx, tokenHubStore, tokenHubSettings, {
-      fetchFn: proxyFetchFor(TENCENT_TOKENHUB_PROVIDER_ID), serving: () => tokenHubClaim.serving(), conflict: () => tokenHubClaim.conflict(),
-    })
+    // Tencent TokenHub: plan key for inference, optional SecretId/SecretKey for enterprise quota.
+    const { store: tokenHubStore, settings: tokenHubSettings, claim: tokenHubClaim, disposeRoutes: disposeTokenHubRoutes } = mountSingleKeyLine(
+      TENCENT_TOKENHUB_PROVIDER_ID, TENCENT_TOKENHUB_PROVIDER_NAME, TokenHubCredentialStore, TokenHubSettingsStore, TencentTokenHubAdapter, registerTencentTokenHubRoutes,
+    )
 
     // Alibaba Token Plan: one line over Bailian, Alibaba Cloud and Qwen Cloud.
-    const atpStore = new AtpCredentialStore()
-    const atpSettings = new AtpSettingsStore()
-    const atpAdapter = new AlibabaTokenPlanAdapter(atpStore, atpSettings, {
-      fetchFn: modelFetch[ALIBABA_TOKEN_PLAN_PROVIDER_ID],
-      attachments: ctx.attachments,
-      promptCache: promptCacheOverrides[ALIBABA_TOKEN_PLAN_PROVIDER_ID],
-    })
-    const atpClaim = claimProviderRoute(ctx, {
-      providerId: ALIBABA_TOKEN_PLAN_PROVIDER_ID, label: ALIBABA_TOKEN_PLAN_PROVIDER_NAME, adapter: atpAdapter,
-    })
-    const disposeAtpRoutes = registerAlibabaTokenPlanRoutes(ctx, atpStore, atpSettings, {
-      fetchFn: proxyFetchFor(ALIBABA_TOKEN_PLAN_PROVIDER_ID), serving: () => atpClaim.serving(), conflict: () => atpClaim.conflict(),
-    })
+    const { store: atpStore, settings: atpSettings, claim: atpClaim, disposeRoutes: disposeAtpRoutes } = mountSingleKeyLine(
+      ALIBABA_TOKEN_PLAN_PROVIDER_ID, ALIBABA_TOKEN_PLAN_PROVIDER_NAME, AtpCredentialStore, AtpSettingsStore, AlibabaTokenPlanAdapter, registerAlibabaTokenPlanRoutes,
+    )
 
     // OpenCode Zen works with no credential; the public catalog's cache scope names the tier.
     const zenStore = new OpenCodeZenCredentialStore()
@@ -2392,6 +2375,49 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         ...(enabledModels.length > 0 ? { modelIds: enabledModels.map((model) => model.id) } : {}),
       }
     }
+    const poolLineSource = (
+      id: string,
+      providerId: string,
+      readPrefs: () => { enabled?: boolean; enabledModelIds?: string[] },
+      pool: { listAccounts(): Promise<readonly { authStatus?: string; isPrimary?: boolean; alias?: string; email?: string; planType?: string; nickname?: string }[]> },
+      totalCount: () => number | Promise<number>,
+    ): HubSummarySource => ({
+      id,
+      providerId,
+      canToggle: true,
+      read: async () => {
+        const current = readPrefs()
+        const accounts = await pool.listAccounts().catch(() => [])
+        const total = catalogTotal(await totalCount())
+        const accountHint = accountHintOf(accounts)
+        return {
+          enabled: current.enabled !== false,
+          accountCount: accounts.length,
+          authenticated: routable(accounts),
+          enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
+          totalModelCount: total,
+          ...(accountHint ? { accountHint } : {}),
+          ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
+        }
+      },
+    })
+    const planLineSource = <TSettings extends { enabled: boolean }>(
+      id: string,
+      providerId: string,
+      settingsStore: { read(): Promise<TSettings> },
+      credStore: { read(): Promise<unknown> },
+      optionsOf: (settings: TSettings) => readonly { id: string; enabled: boolean }[],
+      totalModelCount: number,
+      extra?: { authenticated?: boolean },
+    ): HubSummarySource => ({
+      id,
+      providerId,
+      canToggle: true,
+      read: async () => {
+        const [current, credentials] = await Promise.all([settingsStore.read(), credStore.read()])
+        return { ...planLineSummary(current, credentials, optionsOf(current), totalModelCount), ...extra }
+      },
+    })
     const hubSources: HubSummarySource[] = [
       {
         id: 'chatgpt',
@@ -2412,86 +2438,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      {
-        id: 'command-code',
-        providerId: COMMAND_CODE_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = commandCodePreferences.status()
-          const accounts = await commandCodeAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal((await commandCodeModelSettings.read()).catalogModels.length)
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
-      {
-        id: 'kimi-code',
-        providerId: KIMI_CODE_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = kimiCodePreferences.status()
-          const accounts = await kimiCodeAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal((await kimiCodeModelSettings.read()).catalogModels.length)
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
-      {
-        id: 'minimax-code',
-        providerId: MINIMAX_CODE_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = minimaxCodePreferences.status()
-          const accounts = await minimaxCodeAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal(minimaxCodeCatalogSize())
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
-      {
-        id: 'claude',
-        providerId: CLAUDE_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = claudePreferences.status()
-          const accounts = await claudeAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal(getCachedClaudeCatalog().length)
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
+      poolLineSource('command-code', COMMAND_CODE_PROVIDER_ID, () => commandCodePreferences.status(), commandCodeAccountPool, async () => (await commandCodeModelSettings.read()).catalogModels.length),
+      poolLineSource('kimi-code', KIMI_CODE_PROVIDER_ID, () => kimiCodePreferences.status(), kimiCodeAccountPool, async () => (await kimiCodeModelSettings.read()).catalogModels.length),
+      poolLineSource('minimax-code', MINIMAX_CODE_PROVIDER_ID, () => minimaxCodePreferences.status(), minimaxCodeAccountPool, minimaxCodeCatalogSize),
+      poolLineSource('claude', CLAUDE_PROVIDER_ID, () => claudePreferences.status(), claudeAccountPool, () => getCachedClaudeCatalog().length),
       {
         id: 'claude-api', providerId: CLAUDE_API_PROVIDER_ID, canToggle: true,
         read: async () => {
@@ -2524,26 +2474,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      {
-        id: 'glm-coding-plan',
-        providerId: GLM_CODING_PLAN_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = glmCodingPlanPreferences.status()
-          const accounts = await glmCodingPlanAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal(glmCodingPlanCatalogSize())
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
+      poolLineSource('glm-coding-plan', GLM_CODING_PLAN_PROVIDER_ID, () => glmCodingPlanPreferences.status(), glmCodingPlanAccountPool, glmCodingPlanCatalogSize),
       {
         id: 'ollama',
         providerId: OLLAMA_PROVIDER_ID,
@@ -2607,26 +2538,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      {
-        id: 'step-code',
-        providerId: STEP_CODE_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = stepCodePreferences.status()
-          const accounts = await stepCodeAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal(stepCodeCatalogSize())
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
+      poolLineSource('step-code', STEP_CODE_PROVIDER_ID, () => stepCodePreferences.status(), stepCodeAccountPool, stepCodeCatalogSize),
       // Cline Pass is appended last so no existing card position moves.
       clinePassLine.hubSource,
       // Qoder appends after, keeping existing card order.
@@ -2666,26 +2578,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       },
       // OpenDesign appends after, keeping existing card order.
       openDesignLine.hubSource,
-      {
-        id: 'workbuddy',
-        providerId: WORKBUDDY_PROVIDER_ID,
-        canToggle: true,
-        read: async () => {
-          const current = workBuddyPreferences.status()
-          const accounts = await workBuddyAccountPool.listAccounts().catch(() => [])
-          const total = catalogTotal(getCachedWorkBuddyCatalog().length)
-          const accountHint = accountHintOf(accounts)
-          return {
-            enabled: current.enabled !== false,
-            accountCount: accounts.length,
-            authenticated: routable(accounts),
-            enabledModelCount: total === null ? null : Math.min(current.enabledModelIds?.length ?? 0, total),
-            totalModelCount: total,
-            ...(accountHint ? { accountHint } : {}),
-            ...(current.enabledModelIds?.length ? { modelIds: current.enabledModelIds } : {}),
-          }
-        },
-      },
+      poolLineSource('workbuddy', WORKBUDDY_PROVIDER_ID, () => workBuddyPreferences.status(), workBuddyAccountPool, () => getCachedWorkBuddyCatalog().length),
       {
         id: 'codearts', providerId: CODEARTS_PROVIDER_ID, canToggle: true,
         read: async () => {
@@ -2704,21 +2597,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      {
-        id: 'qianwen-token-plan', providerId: QIANWEN_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([qianwenSettings.read(), qianwenStore.read()])
-          const enabledModels = qianwenCatalogModelOptions(current).filter(model => model.enabled)
-          return {
-            enabled: current.enabled,
-            accountCount: credentials === null ? 0 : 1,
-            authenticated: credentials !== null,
-            enabledModelCount: enabledModels.length,
-            totalModelCount: QIANWEN_MODEL_CATALOG.length,
-            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
-          }
-        },
-      },
+      planLineSource('qianwen-token-plan', QIANWEN_PROVIDER_ID, qianwenSettings, qianwenStore, qianwenCatalogModelOptions, QIANWEN_MODEL_CATALOG.length),
       {
         id: 'relayone', providerId: RELAYONE_PROVIDER_ID, canToggle: true,
         read: async () => {
@@ -2818,73 +2697,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
           }
         },
       },
-      {
-        id: 'volcengine-ark', providerId: VOLCENGINE_ARK_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([arkSettings.read(), arkStore.read()])
-          const enabledModels = arkCatalogModelOptions(current).filter(model => model.enabled)
-          return {
-            enabled: current.enabled,
-            accountCount: credentials === null ? 0 : 1,
-            authenticated: credentials !== null,
-            enabledModelCount: enabledModels.length,
-            totalModelCount: ARK_MODEL_CATALOG.length,
-            ...(enabledModels.length > 0 ? { modelIds: enabledModels.map(model => model.id) } : {}),
-          }
-        },
-      },
-      {
-        id: 'qianfan-token-plan', providerId: QIANFAN_TOKEN_PLAN_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([qianfanSettings.read(), qianfanStore.read()])
-          return planLineSummary(current, credentials, qianfanCatalogModelOptions(current), QIANFAN_MODEL_CATALOG.length)
-        },
-      },
-      {
-        id: 'longcat', providerId: LONGCAT_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([longcatSettings.read(), longcatStore.read()])
-          const snapshot = longcatCatalog.snapshot()
-          return planLineSummary(current, credentials, longcatModelOptions(snapshot.entries, current, snapshot.source), LONGCAT_MODEL_CATALOG.length)
-        },
-      },
-      {
-        id: 'xiaomi-mimo', providerId: XIAOMI_MIMO_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([xiaomiMimoSettings.read(), xiaomiMimoStore.read()])
-          return planLineSummary(current, credentials, xiaomiMimoCatalogModelOptions(current), XIAOMI_MIMO_MODEL_CATALOG.length)
-        },
-      },
-      {
-        id: 'grok', providerId: GROK_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([grokSettings.read(), grokStore.read()])
-          const snapshot = grokCatalog.snapshot()
-          return planLineSummary(current, credentials, grokModelOptions(snapshot.entries, current, snapshot.source), GROK_MODEL_CATALOG.length)
-        },
-      },
-      {
-        id: 'tencent-tokenhub', providerId: TENCENT_TOKENHUB_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([tokenHubSettings.read(), tokenHubStore.read()])
-          return planLineSummary(current, credentials, tokenHubCatalogModelOptions(current), TOKENHUB_MODEL_CATALOG.length)
-        },
-      },
-      {
-        id: 'alibaba-token-plan', providerId: ALIBABA_TOKEN_PLAN_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([atpSettings.read(), atpStore.read()])
-          return planLineSummary(current, credentials, atpCatalogModelOptions(current), ATP_MODEL_CATALOG.length)
-        },
-      },
-      {
-        id: 'opencode-zen', providerId: OPENCODE_ZEN_PROVIDER_ID, canToggle: true,
-        read: async () => {
-          const [current, credentials] = await Promise.all([zenSettings.read(), zenStore.read()])
-          // Keyless is usable, not unauthenticated: free models need no key.
-          return { ...planLineSummary(current, credentials, openCodeZenModelOptions(zenCatalog.entriesNow(), current), OPENCODE_ZEN_MODEL_CATALOG.length), authenticated: true }
-        },
-      },
+      planLineSource('volcengine-ark', VOLCENGINE_ARK_PROVIDER_ID, arkSettings, arkStore, arkCatalogModelOptions, ARK_MODEL_CATALOG.length),
+      planLineSource('qianfan-token-plan', QIANFAN_TOKEN_PLAN_PROVIDER_ID, qianfanSettings, qianfanStore, qianfanCatalogModelOptions, QIANFAN_MODEL_CATALOG.length),
+      planLineSource('longcat', LONGCAT_PROVIDER_ID, longcatSettings, longcatStore, current => { const s = longcatCatalog.snapshot(); return longcatModelOptions(s.entries, current, s.source) }, LONGCAT_MODEL_CATALOG.length),
+      planLineSource('xiaomi-mimo', XIAOMI_MIMO_PROVIDER_ID, xiaomiMimoSettings, xiaomiMimoStore, xiaomiMimoCatalogModelOptions, XIAOMI_MIMO_MODEL_CATALOG.length),
+      planLineSource('grok', GROK_PROVIDER_ID, grokSettings, grokStore, current => { const s = grokCatalog.snapshot(); return grokModelOptions(s.entries, current, s.source) }, GROK_MODEL_CATALOG.length),
+      planLineSource('tencent-tokenhub', TENCENT_TOKENHUB_PROVIDER_ID, tokenHubSettings, tokenHubStore, tokenHubCatalogModelOptions, TOKENHUB_MODEL_CATALOG.length),
+      planLineSource('alibaba-token-plan', ALIBABA_TOKEN_PLAN_PROVIDER_ID, atpSettings, atpStore, atpCatalogModelOptions, ATP_MODEL_CATALOG.length),
+      // Keyless is usable, not unauthenticated: free models need no key.
+      planLineSource('opencode-zen', OPENCODE_ZEN_PROVIDER_ID, zenSettings, zenStore, current => openCodeZenModelOptions(zenCatalog.entriesNow(), current), OPENCODE_ZEN_MODEL_CATALOG.length, { authenticated: true }),
       {
         id: 'chatgpt-api', providerId: CHATGPT_API_PROVIDER_ID, canToggle: true,
         read: async () => {

@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import type {
   QoderModelOption,
   QoderReasoningEffort,
@@ -77,10 +78,6 @@ export interface QoderUpstreamModelRecord {
   original_price_factor?: unknown
   before_promotion_price_factor?: unknown
   promotion?: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

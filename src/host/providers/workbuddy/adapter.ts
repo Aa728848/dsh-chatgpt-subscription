@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
@@ -880,39 +881,13 @@ export class WorkBuddyAdapter extends LlmAdapter {
     isFinished: (state: State) => boolean,
     activity: StreamActivity | undefined,
   ): AsyncGenerator<StreamChunk> {
-    const reader = body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of parse(line, state)) yield chunk
-          if (isFinished(state)) return
-        }
-      }
-
-      buffer += decoder.decode()
-      if (buffer.trim() !== '') {
-        for (const line of buffer.split('\n')) {
-          for (const chunk of parse(line, state)) yield chunk
-        }
-      }
+    for await (const line of readStreamLines(body, { activity, cancelOnEarlyReturn: true })) {
+      for (const chunk of parse(line, state)) yield chunk
       if (isFinished(state)) return
-
-      // A connection that ends without a terminal event is a truncated stream,
-      // not a completed answer; the watchdog turns a stalled one into an abort.
-      assertComplete(state)
-      for (const chunk of close(state)) yield chunk
-    } finally {
-      void reader.cancel().catch(() => undefined)
     }
+    if (isFinished(state)) return
+    assertComplete(state)
+    for (const chunk of close(state)) yield chunk
   }
 
 }

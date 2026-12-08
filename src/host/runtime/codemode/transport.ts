@@ -1,5 +1,6 @@
 // code_run 按运行时语言与沙箱动态投影参数，但部署内静态恒定；子调用按提交顺序落副作用，日志异步排空。
 
+import { isRecord } from '../../common/json-utils.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
@@ -1430,10 +1431,6 @@ interface OmissionState {
   count: number
   calls: number
   recent: number[]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function tryJson(text: string): unknown {

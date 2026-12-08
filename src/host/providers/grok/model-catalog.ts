@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { catalogSnapshotName, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import {
   GROK_REASONING_EFFORTS,
@@ -60,9 +61,6 @@ export function resolveGrokModel(entries: readonly GrokModelEntry[], id: string)
     ?? entry({ id: wanted, name: wanted || 'Unknown model', description: 'Not in the live or bundled catalog; conservative text-only limits are used.' })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function positiveInt(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : fallback
 }

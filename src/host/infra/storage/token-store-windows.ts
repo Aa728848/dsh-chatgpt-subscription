@@ -1,3 +1,4 @@
+import { unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -43,12 +44,6 @@ $bytes = [Security.Cryptography.ProtectedData]::Unprotect($cipher, $null, [Secur
 [Console]::Out.Write([Text.Encoding]::UTF8.GetString($bytes))
 `
 
-const CLEAR_SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$path = $env:DSH_CODEX_TOKEN_PATH
-if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
-`
-
 export function defaultDpapiCredentialPath(): string {
   const dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
   return join(dshHome, 'storages', 'dsh-chatgpt-subscription', 'oauth.dpapi')
@@ -88,8 +83,13 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
   }
 
   async clear(): Promise<void> {
-    const result = await runPowerShell(CLEAR_SCRIPT, this.path, '')
-    if (result.code !== 0) throw new Error('DPAPI credential deletion failed')
+    try {
+      await unlink(this.path)
+    } catch (error) {
+      if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) {
+        throw new Error('DPAPI credential deletion failed', { cause: error })
+      }
+    }
     this.cache.invalidate()
   }
 }

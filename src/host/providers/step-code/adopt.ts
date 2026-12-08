@@ -1,6 +1,7 @@
 
 /** 只读导入本机客户端登录态；仅在用户显式 opt in 后调用，永不写入。 */
 
+import { isRecord } from '../../common/json-utils.ts'
 import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -75,10 +76,6 @@ export function stepCodeAdoptPaths(env: NodeJS.ProcessEnv = process.env): readon
     path.join(retiredRoot, 'agent', STEPCODE_AUTH_FILE),
     path.join(retiredRoot, STEPCODE_AUTH_FILE),
   ]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

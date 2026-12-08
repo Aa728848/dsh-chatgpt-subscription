@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { QoderModelEntry } from './model-catalog.ts'
 import type { QoderQuotaBucketDto, QoderQuotaSnapshotDto } from '../../../shared/qoder-contracts.ts'
 
@@ -8,10 +9,6 @@ export const QODER_SOTA_UPSTREAM_KEYS: readonly string[] = ['smodel', 'cmodel']
 /** 上游专属积分包内部标题；本地化文案只用于展示，不作为协议身份。 */
 export const QODER_SOTA_PACKAGE_TITLE = 'sota model series'
 const QODER_SOTA_PACKAGE_STATUS_ACTIVE = 'QUOTA_DETAIL_STATUS_ACTIVE'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 export function isQoderSotaModel(model: string): boolean {
   return QODER_SOTA_MODEL_IDS.includes(model) || QODER_SOTA_UPSTREAM_KEYS.includes(model)

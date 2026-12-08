@@ -1,8 +1,10 @@
 /** Russian dictionary for OpenDesign; only keys this line overrides are repeated. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { OpenDesignLocaleKey } from '../providers/opendesign/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<OpenDesignLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['routeOwned', 'routeConflict', 'saved', 'keySave', 'keySaving', 'cancel', 'modelsSection', 'modelChecklistCount', 'selectAll', 'unselectAll']),
   ...accountPoolRu,
   relogin: 'Добавить заново',
   needsRelogin: 'API-ключ недействителен',
@@ -28,10 +30,7 @@ export const dictionary: Record<OpenDesignLocaleKey, string> = {
   oauthAccount: 'Вход через браузер',
   apiKeyAccount: 'API-ключ',
 
-  routeOwned: 'Маршрут моделей обслуживает этот плагин',
-  routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}',
   error: 'Действие не выполнено: {detail}',
-  saved: 'Сохранено',
 
   keySection: 'Добавить API-ключ',
   keyHint: 'Создайте ключ в консоли OpenDesign Cloud (рабочее пространство → API Keys) и вставьте его сюда.',
@@ -42,20 +41,13 @@ export const dictionary: Record<OpenDesignLocaleKey, string> = {
   keyAliasHint: 'Шлюз не сообщает, какому аккаунту принадлежит ключ, поэтому ключи различают по метке.',
   keyBaseUrlLabel: 'Свой адрес шлюза (необязательно)',
   keyBaseUrlPlaceholder: 'по умолчанию: https://amr-link.open-design.ai/v1',
-  keySave: 'Добавить',
-  keySaving: 'Добавление…',
   keyTest: 'Проверить ключ',
-  cancel: 'Отмена',
   keyTesting: 'Проверка…',
   keyTestOk: 'Ключ работает ({ms} мс, моделей доступно: {count})',
   keyTestFailed: 'Ключ отклонён: {detail}',
   testSavedKey: 'Проверить',
 
-  modelsSection: 'Модели',
   modelsHint: 'Каталог встроен; после добавления ключа он синхронизируется, в выборе только отмеченные модели.',
-  modelChecklistCount: 'Выбрано {count} из {total}',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   catalogSync: 'Обновить каталог',
   catalogSyncing: 'Обновление…',
   catalogNeverSynced: 'Живой каталог ещё не синхронизирован, показана встроенная таблица. Добавление ключа синхронизирует его один раз автоматически; кнопка обновления — ещё раз.',

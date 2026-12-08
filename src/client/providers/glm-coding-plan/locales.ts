@@ -1,3 +1,4 @@
+import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 import type { GlmAdoptResultDto, GlmAllowanceKind, GlmQuotaWindowKey } from '../../../shared/glm-coding-plan-contracts.ts'
 
@@ -7,6 +8,7 @@ import type { GlmAdoptResultDto, GlmAllowanceKind, GlmQuotaWindowKey } from '../
 export const NS_GLM_CODING_PLAN = 'dsh-glm-coding-plan'
 
 export const zh = {
+  ...pickLocale(BASE_LINE_ZH, ['loading', 'region', 'authorizing', 'loginIdle', 'loginHaveAccounts', 'loginComplete', 'loginCompletedAt', 'loginCompleteNoAccount', 'loginError', 'authorizeUrl', 'openAuthorizeUrl', 'pollEvery', 'loginExpiresAt', 'progress', 'cancelLogin', 'cancelLoginBusy', 'connection', 'testConnection', 'testingConnection', 'modelsSection', 'modelsUnavailable', 'refreshCatalog', 'refreshingCatalog', 'dismiss', 'selectAll', 'unselectAll', 'modelChecklistCount', 'contextWindowSection', 'contextWindowNoneEnabled', 'contextWindowReset', 'contextWindowResetAll', 'tokens', 'save', 'saving', 'saved', 'invalidCapacity', 'quotaSection', 'quotaRefresh', 'quotaRefreshing', 'quotaEmpty', 'quotaReadAt']),
   // 账号池卡片与其配额条是共享组件，文案统一由 account-pool-labels 提供。
   // 其中 quotaWindow / quotaExhausted / quotaResets（窗口名兜底 / 已用尽 / 重置）
   // 也来自共享标签：窗口名**不在本文件硬编码**，共享配额条按 windowDurationMins
@@ -14,38 +16,22 @@ export const zh = {
   ...accountPoolZh,
   title: 'GLM（ZCode 账号）',
   pageDesc: 'ZCode 授权接入 GLM Coding Plan，管理账号池、额度与模型。',
-  loading: '加载中...',
 
-  region: '区域',
   regionCn: '国区（bigmodel.cn）',
   regionIntl: '国际区（z.ai）',
   regionHint: '登录与凭据都按所选区域处理，两区账号不能混用。',
 
-  authorizing: '授权中…',
 
-  loginIdle: '尚未开始登录。',
   // idle 是一个状态，不是「你没登录」：host 的 flow 是进程内变量，重启后回到 idle，而号池里
   // 的账号还在。这句与 Step Code 那张卡同名同文，两张卡因此说同一句话。
-  loginHaveAccounts: '号池里已有 {count} 个账号可用。要再加一个就点上面的「添加账号」。',
   loginPending: '等待浏览器完成登录与授权，然后本卡片会自动继续。',
-  loginComplete: '登录完成，账号已加入号池。',
   // 完成时刻是「成功」这件事唯一的时间证据：账号池那几行会被下一次开流刷新，
   // 而卡片要能说出这次成功是什么时候发生的。
-  loginCompletedAt: '完成时间：{time}',
   // host 保留终态直到下一次开流，所以这条成功横幅会一直在。账号若在之后被删掉，
   // 继续说「账号已加入号池」就是谎报——因此把这种情况单独说一句。
-  loginCompleteNoAccount: '这次登录完成了，但号池里已经没有这个账号（可能已被删除）。',
-  loginError: '登录失败。',
   loginRetryable: '这是可重试的失败，可以直接重新发起一次登录。',
   loginNotRetryable: '这次失败不会自己好：请检查区域是否选对、网络是否可达，然后重新发起登录。',
-  authorizeUrl: '授权页面',
-  openAuthorizeUrl: '打开授权页面',
-  pollEvery: '每 {seconds} 秒查询一次登录结果。',
-  loginExpiresAt: '本次授权最长可用到 {time}，过期后需要重新发起。',
-  progress: '进度',
   restartLogin: '重新发起登录',
-  cancelLogin: '取消登录',
-  cancelLoginBusy: '取消中…',
 
   manualPasteSection: '手工粘贴授权码',
   manualPasteHint: '浏览器回调失败时，可将回调地址或授权码粘贴到此处完成登录。',
@@ -67,9 +53,6 @@ export const zh = {
   adoptFallback: '导入只是省一次登录的快捷路径，失败不影响使用——请改用浏览器登录或手工粘贴授权码。',
   adoptedBadge: '导入的登录态',
 
-  connection: '连接',
-  testConnection: '测试连接',
-  testingConnection: '测试中...',
   testSuccess: '连通正常',
   testSuccessAccount: '连通正常（账号 {account}）',
   testSuccessModel: '连通正常（{model}）',
@@ -79,37 +62,15 @@ export const zh = {
   routeOwned: '本插件正在服务该模型路由。',
   routeConflict: '模型路由已被其他 Provider 占用：{detail}。请在 DSH 设置中移除重复的 Provider 配置后重新加载。',
 
-  modelsSection: '模型',
   modelsHint: '勾选后模型会出现在对话页的模型选择器中；模型列表按账号所在区域过滤。',
-  modelsUnavailable: '暂无可显示的模型。',
-  refreshCatalog: '刷新模型目录',
-  refreshingCatalog: '刷新中...',
-  dismiss: '知道了',
-  selectAll: '全选',
-  unselectAll: '全不选',
-  modelChecklistCount: '{count}/{total}',
 
-  contextWindowSection: '模型上下文窗口',
   contextWindowHint: '默认取随包目录上限；可覆盖 DSH 用于压缩和溢出的容量。',
-  contextWindowNoneEnabled: '还没有勾选任何模型。在上方勾选后，这里会出现该模型的上下文窗口设置。',
-  contextWindowReset: '恢复默认',
-  contextWindowResetAll: '全部恢复默认',
-  tokens: 'tokens',
-  save: '保存',
-  saving: '保存中...',
-  saved: '已保存',
-  invalidCapacity: '容量格式无效：{value}',
 
-  quotaSection: '用量与配额',
   quotaDesc: '数据来自 Coding Plan 的配额接口，页面可见时最多每 60 秒刷新一次。',
-  quotaRefresh: '刷新用量',
-  quotaRefreshing: '刷新中...',
   quotaSignedOut: '未登录，先在上方完成登录授权。',
-  quotaEmpty: '暂无配额数据，点击「刷新用量」重试。',
   quotaPlan: '套餐',
   quotaPlanLevel: '档位',
   quotaRenews: '续费时间',
-  quotaReadAt: '读取时间',
   quotaSources: '数据源',
   quotaRefreshingNote: '正在后台刷新配额，下方是上一次读到的数字。',
   quotaErrorLabel: '配额读取失败',
@@ -123,39 +84,26 @@ export const zh = {
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
+  ...pickLocale(BASE_LINE_EN, ['loading', 'region', 'authorizing', 'loginIdle', 'loginComplete', 'loginCompletedAt', 'loginCompleteNoAccount', 'loginError', 'authorizeUrl', 'openAuthorizeUrl', 'loginExpiresAt', 'progress', 'cancelLogin', 'cancelLoginBusy', 'connection', 'testConnection', 'testingConnection', 'testSuccess', 'testSuccessModel', 'routeOwned', 'routeConflict', 'modelsSection', 'modelsUnavailable', 'refreshCatalog', 'refreshingCatalog', 'dismiss', 'selectAll', 'unselectAll', 'modelChecklistCount', 'contextWindowSection', 'contextWindowNoneEnabled', 'contextWindowReset', 'contextWindowResetAll', 'tokens', 'save', 'saving', 'saved', 'invalidCapacity', 'quotaSection', 'quotaRefresh', 'quotaRefreshing', 'quotaPlan', 'quotaReadAt', 'quotaErrorLabel']),
   ...accountPoolEn,
   title: 'GLM (ZCode account)',
   pageDesc: 'Sign in with ZCode for GLM Coding Plan, with account pool, quota, and models.',
-  loading: 'Loading...',
 
-  region: 'Region',
   regionCn: 'China (bigmodel.cn)',
   regionIntl: 'International (z.ai)',
   regionHint: 'Sign-in and credentials follow the selected region; the two regions never mix.',
 
-  authorizing: 'Authorizing…',
 
-  loginIdle: 'No sign-in started yet.',
   loginHaveAccounts: 'The pool already holds {count} account(s), ready to use. To add another, choose “Add Account” above.',
   loginPending: 'Finish sign-in and authorization in the browser; this card then continues on its own.',
-  loginComplete: 'Signed in — the account joined the pool.',
   // The completion instant is the only time evidence of that success: the pool rows
   // get replaced by the next sign-in, so the card has to be able to say when it happened.
-  loginCompletedAt: 'Signed in at {time}',
   // The host keeps the terminal state until the next sign-in, so this banner stays.
   // If the account is deleted afterwards, still saying "joined the pool" would be a lie.
-  loginCompleteNoAccount: 'That sign-in completed, but the account is no longer in the pool (it may have been deleted).',
-  loginError: 'Sign-in failed.',
   loginRetryable: 'This failure is retryable: start a fresh sign-in.',
   loginNotRetryable: 'This failure will not resolve itself: check that the region is right and the network is reachable, then start again.',
-  authorizeUrl: 'Authorization page',
-  openAuthorizeUrl: 'Open the authorization page',
   pollEvery: 'Polling for the result every {seconds}s.',
-  loginExpiresAt: 'This authorization is valid until {time}; after that a new one must be started.',
-  progress: 'Progress',
   restartLogin: 'Start again',
-  cancelLogin: 'Cancel sign-in',
-  cancelLoginBusy: 'Cancelling…',
 
   manualPasteSection: 'Paste the code by hand',
   manualPasteHint: 'When the browser callback is blocked or the page never yields a code, paste the authorization code from the ZCode callback below and the exchange finishes — this fallback is the only way a blocked sign-in can still finish, so it is always here: collapsed while no flow is running, expanded on its own once one starts (pending or failed).',
@@ -177,52 +125,22 @@ export const en: Record<keyof typeof zh, string> = {
   adoptFallback: 'Importing only saves you one sign-in; a failure never blocks the line — use the browser sign-in or the manual code paste instead.',
   adoptedBadge: 'Imported sign-in',
 
-  connection: 'Connection',
-  testConnection: 'Test connection',
-  testingConnection: 'Testing...',
-  testSuccess: 'Connection OK',
   testSuccessAccount: 'Connection OK (account {account})',
-  testSuccessModel: 'Connection OK ({model})',
   testFailed: 'Connection test failed',
   testFailedDetail: 'Connection test failed: {detail}',
   testLatency: '{ms} ms round trip',
-  routeOwned: 'This plugin serves the model route.',
-  routeConflict: 'Another provider already owns the model route: {detail}. Remove the duplicate provider configuration in DSH settings and reload.',
 
-  modelsSection: 'Models',
   modelsHint: 'Only checked models appear in the conversation model picker. The catalog and every capability sentence come from this line\'s bundled directory and are never inferred from a model name (GLM-5.3 and GLM-5.3-Flash differ in image input, GLM-5.2 and GLM-5.3 in thinking levels). The catalog is filtered by the account\'s region; the upstream rejects a model asked of the wrong region.',
-  modelsUnavailable: 'No model to show yet.',
-  refreshCatalog: 'Refresh catalog',
-  refreshingCatalog: 'Refreshing...',
-  dismiss: 'Dismiss',
-  selectAll: 'Select all',
-  unselectAll: 'Deselect all',
-  modelChecklistCount: '{count}/{total}',
 
-  contextWindowSection: 'Model context windows',
   contextWindowHint: 'Uses the bundled catalog limit; override the capacity DSH uses for compaction and overflow.',
-  contextWindowNoneEnabled: 'No model is checked yet. Check one above and its context window setting appears here.',
-  contextWindowReset: 'Restore default',
-  contextWindowResetAll: 'Restore all defaults',
-  tokens: 'tokens',
-  save: 'Save',
-  saving: 'Saving...',
-  saved: 'Saved',
-  invalidCapacity: 'Invalid capacity: {value}',
 
-  quotaSection: 'Usage & quota',
   quotaDesc: 'Read from the Coding Plan quota endpoint; refreshes at most once every 60 seconds while visible.',
-  quotaRefresh: 'Refresh usage',
-  quotaRefreshing: 'Refreshing...',
   quotaSignedOut: 'Not signed in — finish the sign-in above first.',
   quotaEmpty: 'No quota data yet — use “Refresh usage” to retry.',
-  quotaPlan: 'Plan',
   quotaPlanLevel: 'Tier',
   quotaRenews: 'Renews',
-  quotaReadAt: 'Read at',
   quotaSources: 'Sources',
   quotaRefreshingNote: 'Quota is refreshing in the background; the figures below are the last read.',
-  quotaErrorLabel: 'Quota read failed',
   // Honesty rule: a free trial is never rendered as a paid plan. Official docs describe
   // the trial as 8M tokens/day for 5 days from first use, granted automatically to new users.
   quotaAllowance: 'Allowance',

@@ -1,3 +1,4 @@
+import { asRecord, isRecord } from '../../common/json-utils.ts'
 import {
   CATALOG_CACHE_TTL_MS,
   DEFAULT_CONTEXT_WINDOW,
@@ -40,14 +41,6 @@ export const ME_PATH = '/me'
 
 /** The service reports money in fixed-point units of 1e-6 cents. */
 const FIXED_POINT_CENTS = 1_000_000
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return isRecord(value) ? value : undefined
-}
 
 function asString(value: unknown): string | undefined {
   if (typeof value === 'string' && value.trim() !== '') return value
@@ -174,7 +167,6 @@ export function requestUrl(wire: KimiCodeWire, region: KimiCodeRegion): string {
     ? anthropicUrl('/v1/messages?beta=true', region)
     : openAIUrl('/chat/completions', region)
 }
-
 
 interface CatalogCache {
   fetchedAt: number
@@ -760,7 +752,6 @@ export function buildModelOptions(
   })
 }
 
-
 /**
  * How many accounts' snapshots are remembered.
  *
@@ -1292,7 +1283,6 @@ export async function fetchAccountQuota(
   }
 
   const payload: unknown = await response.json().catch(() => undefined)
-
 
   // `/usages` does not name the plan, so `/me` supplies it; both are folded in and whatever is
   // learned is written back for the status fallback to read.

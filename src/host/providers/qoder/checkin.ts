@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -23,10 +24,6 @@ export interface QoderClaimResult {
   campaignId: string
   grantId?: string
   rewardCredits?: number
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** 官方桌面端 UMID 缓存里的三个机器身份字段；没有就不发。 */

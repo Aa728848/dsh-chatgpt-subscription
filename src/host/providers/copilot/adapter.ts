@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
   ReasoningEffortId,
@@ -195,32 +196,13 @@ export class CopilotAdapter extends LlmAdapter {
       throw classifyCopilotFailure(response.status, body)
     }
     if (response.body === null) throw new LlmError(PROVIDER_NAME + ' answered with an empty body.', 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state = createCopilotStreamState()
-    let buffer = ''
     try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processCopilotStreamLine(line, state)) yield chunk
-          if (state.finished) break
-        }
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of processCopilotStreamLine(line, state)) yield chunk
         if (state.finished) break
       }
-      if (!state.finished) {
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const chunk of processCopilotStreamLine(buffer, state)) yield chunk
-        }
-        assertCopilotStreamComplete(state)
-      }
+      if (!state.finished) assertCopilotStreamComplete(state)
     } finally {
       const usage = state.usage ?? copilotUsage(undefined)
       if (usage !== null) {
@@ -232,7 +214,6 @@ export class CopilotAdapter extends LlmAdapter {
           at: startedAt,
         })
       }
-      void reader.cancel().catch(() => undefined)
     }
   }
 }

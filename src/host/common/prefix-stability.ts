@@ -2,6 +2,7 @@
  * Stable bootstrap-prefix ordering. Only the initial harness bootstrap moves
  * ahead of the user task; dynamic updates keep their history position.
  */
+import { isRecord } from './json-utils.ts'
 import {
   extractSystemText,
   leadingSystemEndIndex,
@@ -16,10 +17,6 @@ const SYS_HASH_CACHE = new Map<string, string>()
 const MAX_SYS_HASH_CACHE = 64
 const FNV_OFFSET = 0x811c9dc5
 const FNV_PRIME = 0x01000193
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function firstTextOf(content: unknown): string | undefined {
   if (typeof content === 'string') return content.trim() === '' ? undefined : content

@@ -4,6 +4,7 @@
  * ./types.ts and ./model-catalog.ts. See docs/claude-api-line-plan.md.
  */
 
+import { asString, isRecord } from '../../common/json-utils.ts'
 import {
   extractSystemText,
   leadingSystemEndIndex,
@@ -59,12 +60,6 @@ export interface ClaudeApiRequestContext {
 type Block = Record<string, unknown>
 interface WireEntry { role: 'user' | 'assistant' | 'system'; content: Block[]; clear_at?: string }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
 function safeJson(text: string): unknown {
   try { return JSON.parse(text) as unknown } catch { return undefined }
 }

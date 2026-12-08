@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { CodeartsModelOption, CodeartsReasoningEffort } from '../../../shared/codearts-contracts.ts'
 import { isCodeartsReasoningEffort } from '../../../shared/codearts-contracts.ts'
 import { readCatalogSnapshot, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
@@ -47,9 +48,6 @@ function entry(id: string, name: string, contextWindow: number, maxOutputTokens:
 }
 
 const FALLBACK_BY_ID = new Map(CODEARTS_FALLBACK_MODELS.map(model => [model.id.toLowerCase(), model]))
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function asArray(value: unknown): unknown[] { return Array.isArray(value) ? value : [] }
 function asRecord(value: unknown): Record<string, unknown> { return isRecord(value) ? value : {} }
 function firstString(...values: unknown[]): string {

@@ -1,8 +1,10 @@
 /** Russian dictionary for Ollama; only keys this line overrides are repeated. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { OllamaLocaleKey } from '../providers/ollama/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<OllamaLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['routeOwned', 'routeConflict', 'keySave', 'keySaving', 'modelsSection', 'modelCount', 'selectAll', 'unselectAll', 'defaultReasoningEffort']),
   ...accountPoolRu,
   relogin: 'Заменить ключ',
   needsRelogin: 'Ключ отклонён',
@@ -11,8 +13,6 @@ export const dictionary: Record<OllamaLocaleKey, string> = {
 
   title: 'Ollama',
   pageDesc: 'Подключите Ollama Cloud с несколькими API-ключами в пуле для ротации и переключения при сбоях.',
-  routeOwned: 'Маршрут моделей обслуживает этот плагин',
-  routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}',
 
   keySection: 'Добавить API-ключ',
   keyHint: 'Создайте ключ на https://ollama.com/settings/keys и вставьте его сюда. Ключи не истекают, отозвать их можно на той же странице.',
@@ -20,10 +20,7 @@ export const dictionary: Record<OllamaLocaleKey, string> = {
   keyAliasLabel: 'Метка (необязательно)',
   keyAliasPlaceholder: 'например, основной, резервный',
   keyAliasHint: 'Ollama не сообщает, какому аккаунту принадлежит ключ, поэтому ключи различают по метке.',
-  keySave: 'Добавить',
-  keySaving: 'Добавление…',
 
-  modelsSection: 'Модели',
   modelsHint: 'Список приходит из Ollama «/api/tags» и следует за сервисом — вести его вручную не нужно.',
   catalogSync: 'Синхронизировать список моделей',
   catalogSyncing: 'Синхронизация…',
@@ -31,14 +28,10 @@ export const dictionary: Record<OllamaLocaleKey, string> = {
   catalogEmpty: 'Ollama не вернула ни одной модели.',
   catalogNeedKey: 'Сначала добавьте API-ключ, потом синхронизируйте список моделей.',
   catalogFailed: 'Не удалось прочитать список моделей из Ollama.',
-  modelCount: 'Моделей: {count}',
   noModels: 'Доступных моделей нет.',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   noneSelected: 'Модели не выбраны, поэтому эта линия не появится в выборе моделей.',
 
   enhanced: 'Дополнительные возможности',
-  defaultReasoningEffort: 'Уровень рассуждений по умолчанию',
   defaultReasoningEffortHint: 'Действует только на модели, которые принимают управление уровнем рассуждений. Допустимые уровни задаёт сама модель: семейство gpt-oss принимает low / medium / high, семейство deepseek-r1 — только включено или выключено, остальные управления не принимают, а Host сужает сохранённый уровень до допустимого для целевой модели. Выберите «Не задавать», чтобы каждая модель осталась на своём значении по умолчанию.',
   defaultEffortAuto: 'Не задавать',
 

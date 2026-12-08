@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { ClaudeApiModelDto, ClaudeApiReasoningEffort } from '../../../shared/claude-api-contracts.ts'
 import type { ClaudeApiSettings } from './token-store.ts'
 
@@ -117,9 +118,6 @@ export function claudeApiFallbackEntries(): ClaudeApiModelEntry[] {
   return CLAUDE_API_MODELS.map(entry => ({ ...entry }))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function entryFor(id: string, displayName: string | undefined): ClaudeApiModelEntry {
   const known = knownModelEntry(id)
   if (known !== undefined) return { ...known }

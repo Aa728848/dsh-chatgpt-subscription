@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { crc32, inflateRawSync } from 'node:zlib'
 import type { StoredOAuthCredentials } from '../../infra/storage/token-store.ts'
 import { extractIdentity, parseJwtClaims } from './codex-identity.ts'
@@ -19,10 +20,6 @@ export class CodexCredentialImportError extends Error {
     super(message)
     this.name = 'CodexCredentialImportError'
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function text(value: unknown): string | undefined {

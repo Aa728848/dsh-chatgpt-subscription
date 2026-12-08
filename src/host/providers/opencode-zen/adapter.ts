@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
   ReasoningEffortId,
@@ -203,32 +204,17 @@ export class OpenCodeZenAdapter extends LlmAdapter {
         return
       }
       if (response.body === null) throw new LlmError(t('sc.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
-      reader = response.body.getReader()
-      const decoder = new TextDecoder()
       const driver = createOpenCodeZenLineDriver(protocol)
-      let buffer = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of measure(driver.process(line))) yield chunk
-          if (driver.finished()) return
-        }
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of measure(driver.process(line))) yield chunk
+        if (driver.finished()) return
       }
-      buffer += decoder.decode()
-      if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of measure(driver.process(line))) yield chunk
       if (!driver.finished()) {
         driver.assertComplete()
         for (const chunk of measure(driver.close())) yield chunk
       }
       return
     } finally {
-      void reader?.cancel().catch(() => undefined)
       const usage = measured as OpenCodeZenUsageMetadata | null
       if (usage !== null) {
         recordOpenCodeZenCacheUsage(usage)

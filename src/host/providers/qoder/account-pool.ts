@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import {
@@ -40,10 +41,6 @@ import {
   type QoderCredentials,
   type QoderCredentialOrigin,
 } from './token-store.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** 一个池内账号行。凭据整个随行存放；其余是卡片渲染用的非机密事实。 */
 export interface QoderPoolAccount extends PoolAccountShape<QoderCredentials> {

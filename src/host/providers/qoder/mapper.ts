@@ -6,6 +6,7 @@ const QODER_V41_FLASH_REPLAY_NAMES: ReadonlySet<string> = new Set(['DeepSeek-Fla
  * \`RemoteChatAsk\` 信封，过一道自定义 body codec，再用 COSY 头签名（cosy.ts）。
  */
 
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { randomUUID, createHash } from 'node:crypto'
 import type { QoderModelEntry } from './model-catalog.ts'
 import { PROVIDER_ID, PROVIDER_NAME, QODER_MAX_OUTPUT_TOKENS, convergeQoderEffort } from './types.ts'
@@ -44,22 +45,6 @@ const qoderReasoningDialect = new ReasoningKeyDialect()
 
 export { resolveRequestImages }
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
-}
 
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')

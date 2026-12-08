@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -53,10 +54,6 @@ export interface MinimaxVideoHistoryRecord {
 /** Path of the history file. Mirrors {@link fileHistoryPath} in the sibling stores. */
 export function videoHistoryPath(): string {
   return path.join(dshHomeDir(), 'storages', 'minimax-code-video-history.json')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asNonEmptyString(value: unknown): string | undefined {

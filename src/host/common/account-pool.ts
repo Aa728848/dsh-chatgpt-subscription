@@ -26,6 +26,8 @@ export const POOL_REFRESH_MARGIN_MS = 60_000
 
 /** Minimum 429 cooldown; smaller requests are clamped. */
 const MIN_COOLDOWN_MS = 10_000
+/** Maximum 429 cooldown (30 days); prevents Infinity or malformed Retry-After from locking an account forever. */
+const MAX_COOLDOWN_MS = 30 * 24 * 60 * 60_000
 
 /** Maximum accounts one pool may hold. */
 export const DEFAULT_MAX_POOL_ACCOUNTS = 20
@@ -444,10 +446,17 @@ export class AccountPoolCore<
   /** Checks run against the live document so concurrent sign-ins cannot both pass. */
   protected addAccountToPool(data: PoolData<TAccount>, credentials: TCredentials, alias?: string): TAccount {
     const key = this.hooks.dedupeKey?.(credentials)
-    const existingIndex = key === undefined
+    const explicitId = this.hooks.accountId?.(credentials)
+    let existingIndex = key === undefined
       ? -1
       : data.accounts.findIndex((account) => this.hooks.dedupeKey?.(account.credentials) === key)
-    const maxAccounts = this.hooks.maxAccounts ?? DEFAULT_MAX_POOL_ACCOUNTS
+    if (existingIndex < 0 && explicitId !== undefined) {
+      existingIndex = data.accounts.findIndex((account) => account.id === explicitId)
+    }
+    const rawMax = this.hooks.maxAccounts
+    const maxAccounts = typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax >= 1
+      ? Math.floor(rawMax)
+      : DEFAULT_MAX_POOL_ACCOUNTS
     if (existingIndex < 0 && data.accounts.length >= maxAccounts) {
       throw new AccountPoolCapacityError(t('pool.maxAccounts', { provider: this.hooks.displayName, max: maxAccounts }))
     }
@@ -481,11 +490,11 @@ export class AccountPoolCore<
 
   setPrimary(accountId: string): Promise<void> {
     return this.updatePool((data) => {
+      if (!data.accounts.some((account) => account.id === accountId)) return
       for (const account of data.accounts) {
         account.isPrimary = account.id === accountId
       }
-      const primary = data.accounts.find((account) => account.isPrimary)
-      if (primary) data.activeAccountId = primary.id
+      data.activeAccountId = accountId
     })
   }
 
@@ -534,7 +543,10 @@ export class AccountPoolCore<
     return this.updatePool((data) => {
       const target = data.accounts.find((account) => account.id === accountId)
       if (target) {
-        target.cooldownUntil = Date.now() + Math.max(MIN_COOLDOWN_MS, durationMs)
+        const clamped = Number.isNaN(durationMs)
+          ? MIN_COOLDOWN_MS
+          : Math.min(MAX_COOLDOWN_MS, Math.max(MIN_COOLDOWN_MS, durationMs))
+        target.cooldownUntil = Date.now() + clamped
         target.cooldownReason = reason
       }
     })
@@ -551,7 +563,14 @@ export class AccountPoolCore<
   markAuthFailed(accountId: string, reason: string, status: AccountAuthStatus = 'expired'): Promise<void> {
     return this.updatePool((data) => {
       const target = data.accounts.find((account) => account.id === accountId)
-      if (target) { target.authStatus = status; target.authFailedReason = reason }
+      if (!target) return
+      if (status === 'ok') {
+        target.authStatus = undefined
+        target.authFailedReason = undefined
+      } else {
+        target.authStatus = status
+        target.authFailedReason = reason
+      }
     })
   }
 
@@ -589,7 +608,6 @@ export class AccountPoolCore<
       throw new Error(this.hooks.emptyMessage ?? t('pool.notSignedIn', { provider: this.hooks.displayName }))
     }
 
-    const now = Date.now()
     const usable = data.accounts.filter((account) => this.isCredentialUsable(account))
     if (usable.length === 0) {
       throw new LlmError(
@@ -801,8 +819,15 @@ export class AccountPoolCore<
       }
     }
     if (data.rotationStrategy === 'round-robin') {
-      // Least recently used first, spreading a burst over the pool.
-      return [...eligible].sort((a, b) => (a.lastUsedAt || 0) - (b.lastUsedAt || 0))[0]!
+      // Least recently used first in a single O(M) pass without sorting copies.
+      let best = eligible[0]!
+      let bestUsed = best.lastUsedAt || 0
+      for (let i = 1; i < eligible.length; i++) {
+        const cand = eligible[i]!
+        const used = cand.lastUsedAt || 0
+        if (used < bestUsed) { best = cand; bestUsed = used }
+      }
+      return best
     }
     if (data.rotationStrategy === 'sticky') {
       // Keep the previous account while eligible, protecting its upstream prefix cache.
@@ -821,16 +846,14 @@ export class AccountPoolCore<
    */
   private allUnavailableError(data: PoolData<TAccount>, now: number): LlmError {
     let shortest = Infinity
+    let credentialUsable = false
     for (const account of data.accounts) {
+      if (!this.isCredentialUsable(account)) continue
+      credentialUsable = true
       if (account.cooldownUntil !== undefined && account.cooldownUntil > now) {
         shortest = Math.min(shortest, account.cooldownUntil - now)
       }
     }
-
-    // Use the same predicate as `isEligible`, so provider-side `authRejectedReason`
-    // counts as rejected. This means "no usable credential anywhere", not merely
-    // "nothing cooling down": a spent tried set still has valid credentials.
-    const credentialUsable = data.accounts.some((account) => this.isCredentialUsable(account))
     if (!credentialUsable) {
       return new LlmError(
         this.hooks.allAuthFailedMessage?.(data.accounts.length)

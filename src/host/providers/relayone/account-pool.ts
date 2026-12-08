@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { dshHomeDir } from '../../common/home.ts'
@@ -35,10 +36,6 @@ export function relayOnePoolPath(): string {
  * document and to scope the catalog snapshot per account. */
 export function relayOneAccountKey(credentials: RelayOneCredentials): string {
   return relayOneCredentialFingerprint(credentials)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function optionalString(record: Record<string, unknown>, key: string): string | undefined {

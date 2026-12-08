@@ -1,3 +1,4 @@
+import { isRecord } from './json-utils.ts'
 /**
  * Provider gateways reject or ignore parts of JSON Schema, so normalize once and
  * send identical bytes from every line: drop `$schema`, inline `$ref`, give
@@ -8,10 +9,6 @@ const MAX_DEREF_NODES = 8192
 const ARRAY_INDEX_RE = /^(0|[1-9]\d*)$/
 const EMPTY_SCHEMA: Record<string, unknown> = Object.freeze({ type: 'object', properties: Object.freeze({}) })
 const SCHEMA_CACHE = new WeakMap<object, Record<string, unknown>>()
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function resolveLocalJsonPointer(root: Record<string, unknown>, ref: string): { found: true; value: unknown } | { found: false } {
   if (ref === '#') return { found: true, value: root }

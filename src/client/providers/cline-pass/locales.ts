@@ -1,8 +1,10 @@
+import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 
 export const NS_CLINE_PASS = 'dsh-cline-pass'
 
 export const zh = {
+  ...pickLocale(BASE_LINE_ZH, ['loginIdle', 'routeOwned', 'routeConflict', 'error', 'keyAliasLabel', 'keyAliasPlaceholder', 'keySave', 'keySaving', 'cancel', 'modelsSection', 'modelCount', 'selectAll', 'unselectAll', 'noModels', 'contextSection', 'tokens', 'saved']),
   ...accountPoolZh,
   // Two overrides, both factual: a Cline Pass key never expires and is replaced
   // rather than re-signed-in, so the shared wording would state something untrue.
@@ -21,7 +23,6 @@ export const zh = {
   loginOpen: '打开登录页',
   loginWaiting: '等待浏览器确认…',
   loginCancel: '取消登录',
-  loginIdle: '尚未开始登录。',
   loginHaveAccounts: '号池已有 {count} 个账号可用。',
   loginComplete: '已登录：{account}',
   loginCompleteNoAccount: '上次登录已完成，但当前号池中没有可用账号。',
@@ -29,38 +30,25 @@ export const zh = {
   useApiKey: '使用 API Key',
   oauthAccount: 'OAuth 登录',
   apiKeyAccount: 'API Key',
-  routeOwned: '模型路由由本插件提供',
-  routeConflict: '模型路由已被其他 Provider 占用：{detail}。请在 DSH 设置中移除重复的 Provider 配置后重试。',
-  error: '操作失败：{detail}',
 
   keySection: '添加 API Key',
   keyHint: '在 Cline 账号页面创建 API Key 后粘贴到此处。Key 不会过期，可随时在账号页吊销。',
   keyPlaceholder: '粘贴 Cline Pass API Key',
-  keyAliasLabel: '备注名（可选）',
-  keyAliasPlaceholder: '例如：主号、备用号',
   keyAliasHint: 'Cline 不返回账号信息，多个 Key 靠备注名区分。',
   keyBaseUrlLabel: '网关地址覆盖（可选）',
   keyBaseUrlPlaceholder: '默认 https://api.cline.bot/api/v1',
-  keySave: '添加',
-  keySaving: '添加中...',
   keyTest: '测试 Key',
-  cancel: '取消',
   keyTesting: '测试中...',
   keyTestOk: 'Key 可用（{ms}ms）',
   keyTestFailed: 'Key 不可用：{detail}',
   testSavedKey: '测试',
 
-  modelsSection: '模型',
   modelsHint: '仅内置、官方目录和手动添加的模型；首次使用前先刷新。',
-  modelCount: '{count} 个模型',
   modelChecklistCount: '已选 {count} / 共 {total} 个模型',
-  selectAll: '全选',
-  unselectAll: '全不选',
   catalogSync: '刷新模型目录',
   catalogSyncing: '刷新中...',
   catalogNeverSynced: '尚未同步官方模型目录。点右上角「刷新模型目录」获取当前订阅的模型；在此之前只显示随包内置的模型。',
   catalogEmpty: '官方目录没有返回任何模型。',
-  noModels: '暂无可用模型。',
   catalogSources: '目录来源：{sources}',
   catalogSearch: '搜索',
   catalogSearching: '搜索中…',
@@ -74,9 +62,7 @@ export const zh = {
   catalogCreditsWarning: 'marketplace 模型，按 Cline Credits 计费，不占用 Cline Pass 订阅额度；余额不足会返回 402。',
   catalogAddCredits: '确认按 credits 添加',
 
-  contextSection: '上下文窗口',
   contextHint: '只对勾选的模型显示。留空或保存无效值会提示错误；恢复默认会清掉覆盖值。',
-  tokens: 'tokens',
   contextSave: '保存',
   contextOverridden: '已覆盖',
   contextSaving: '保存中',
@@ -129,7 +115,6 @@ export const zh = {
   exposeToolsHint: '工具定义会出现在每次请求的工具列表里，默认关闭。改动需重启 DSH 生效。',
   saveSettings: '保存设置',
   savingSettings: '保存中...',
-  saved: '已保存',
   restartRequired: '已保存；管理工具需重启 DSH 后生效。',
 
   limitsSection: '说明',
@@ -140,6 +125,7 @@ export const zh = {
 } as const
 
 export const en = {
+  ...pickLocale(BASE_LINE_EN, ['error', 'keyAliasLabel', 'keyAliasPlaceholder', 'keySave', 'keySaving', 'cancel', 'modelsSection', 'modelCount', 'selectAll', 'noModels', 'tokens', 'saved']),
   ...accountPoolEn,
   relogin: 'Sign in again',
   needsRelogin: 'Sign-in expired',
@@ -166,36 +152,26 @@ export const en = {
   apiKeyAccount: 'API key',
   routeOwned: 'Model route served by this plugin',
   routeConflict: 'The model route is already owned by another provider: {detail}',
-  error: 'Action failed: {detail}',
 
   keySection: 'Add an API key',
   keyHint: 'Create an API key in the Cline account page and paste it here. Keys do not expire and can be revoked there.',
   keyPlaceholder: 'Paste a Cline Pass API key',
-  keyAliasLabel: 'Label (optional)',
-  keyAliasPlaceholder: 'e.g. primary, backup',
   keyAliasHint: 'Cline reports no account identity, so labels tell several keys apart.',
   keyBaseUrlLabel: 'Gateway override (optional)',
   keyBaseUrlPlaceholder: 'default: https://api.cline.bot/api/v1',
-  keySave: 'Add',
-  keySaving: 'Adding...',
   keyTest: 'Test key',
-  cancel: 'Cancel',
   keyTesting: 'Testing...',
   keyTestOk: 'Key works ({ms}ms)',
   keyTestFailed: 'Key rejected: {detail}',
   testSavedKey: 'Test',
 
-  modelsSection: 'Models',
   modelsHint: 'Only bundled, official-catalog, and manually added models; refresh once before first use.',
-  modelCount: '{count} model(s)',
   modelChecklistCount: '{count} of {total} selected',
-  selectAll: 'Select all',
   unselectAll: 'Clear all',
   catalogSync: 'Refresh catalog',
   catalogSyncing: 'Refreshing...',
   catalogNeverSynced: 'The official catalog has not been synced yet. Use "Refresh catalog" to fetch the models this subscription currently serves; until then only the bundled table is listed.',
   catalogEmpty: 'The official catalog returned no models.',
-  noModels: 'No models available.',
   catalogSources: 'Catalog sources: {sources}',
   catalogSearch: 'Search',
   catalogSearching: 'Searching…',
@@ -211,7 +187,6 @@ export const en = {
 
   contextSection: 'Context windows',
   contextHint: 'Shown for checked models only. An invalid value is reported rather than saved; restoring clears the override.',
-  tokens: 'tokens',
   contextSave: 'Save',
   contextOverridden: 'overridden',
   contextSaving: 'Saving',
@@ -264,7 +239,6 @@ export const en = {
   exposeToolsHint: 'Their definitions ride in every request tool list, so this is off by default. Takes effect after a DSH restart.',
   saveSettings: 'Save settings',
   savingSettings: 'Saving...',
-  saved: 'Saved',
   restartRequired: 'Saved; the management tools take effect after a DSH restart.',
 
   limitsSection: 'Notes',

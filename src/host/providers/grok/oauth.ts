@@ -1,4 +1,5 @@
 /** Official xAI OAuth 2.0 device flow and refresh, as used by Grok Build. */
+import { isRecord } from '../../common/json-utils.ts'
 import type { GrokLoginDto } from '../../../shared/grok-contracts.ts'
 import { GROK_BUILD_CLIENT_VERSION, GROK_OAUTH_CLIENT_ID, GROK_OAUTH_ISSUER, GROK_OAUTH_REFERRER, GROK_OAUTH_SCOPES } from './types.ts'
 import { parseGrokCredentials, type GrokCredentialStore, type GrokCredentials } from './token-store.ts'
@@ -17,9 +18,6 @@ interface PendingLogin {
   nextPollAt: number
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 }

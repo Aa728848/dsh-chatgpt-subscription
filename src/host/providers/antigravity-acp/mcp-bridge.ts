@@ -11,6 +11,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
+import { bearerTokenMatches, isLoopbackAuthority } from '../../common/same-origin.ts'
 
 /** One tool call the agent asked the bridge to perform, parked until DSH answers. */
 export interface ParkedToolCall {
@@ -326,20 +327,12 @@ export class McpBridge {
 
   private authorized(request: IncomingMessage): boolean {
     const host = request.headers.host
-    if (typeof host !== 'string') return false
-    let hostname: string
-    try {
-      hostname = new URL(`http://${host}`).hostname.toLowerCase()
-    } catch {
-      return false
-    }
-    if (hostname !== '127.0.0.1' && hostname !== 'localhost' && hostname !== '[::1]' && hostname !== '::1') return false
+    if (typeof host !== 'string' || !isLoopbackAuthority(host)) return false
     const origin = request.headers.origin
     // A browser always states Origin; the agent's MCP client does not. Refusing a
     // stated origin is what keeps a web page from driving this port.
     if (typeof origin === 'string' && origin !== '') return false
-    const authorization = request.headers.authorization
-    return typeof authorization === 'string' && authorization === `Bearer ${this.token}`
+    return bearerTokenMatches(request.headers.authorization, this.token)
   }
 }
 

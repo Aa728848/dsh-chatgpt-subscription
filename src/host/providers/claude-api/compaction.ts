@@ -3,18 +3,12 @@
  * main turn; remove client-only fields and add `compaction` with >=8192 output tokens.
  */
 
+import { asString, isRecord } from '../../common/json-utils.ts'
 import type { GenerateOptions } from '../../common/llm-compat.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { COMPACTION_INSTRUCTION, SHIPPED_INSTRUCTION_OPENING } from '../../infra/hub/compaction-prompt.ts'
 import { buildClaudeApiRequest, type ClaudeApiRequestContext } from './mapper.ts'
 import { CLAUDE_API_BETA_COMPACT } from './types.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
 
 /** The compaction engine's auxiliary call is the one with purpose 'compaction'. */
 export function isClaudeApiCompactionRequest(options: GenerateOptions): boolean {

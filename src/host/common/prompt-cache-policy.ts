@@ -1,3 +1,4 @@
+import { isRecord } from './json-utils.ts'
 /**
  * Explicit prompt-cache facts per provider. A cache-read counter does not prove
  * cache keys, affinity or keepalive support; missing evidence disables that
@@ -171,10 +172,6 @@ const OVERRIDE_KEYS = new Set([
   'waitJobs',
 ])
 const BOOLEAN_KEYS = ['staticPrefix', 'stickyImages', 'affinity', 'waitWarmup', 'hint', 'waitJobs'] as const
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** Reject unknown keys instead of silently dropping an override. */
 export function parsePromptCacheOverride(provider: string, value: unknown): PromptCacheOverride {

@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { access, appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -7,7 +8,7 @@ import { actionId as makeActionId, cellId, findingId, functionId, sha256Hex, sho
 import { indexArtifact, type ArtifactIndexInput } from './indexer.ts'
 import { assertPathScope, assertResourceScope, assertSameCell } from './policy.ts'
 import { acceptanceCoverage, missingRequiredCriteria, validateJeopardySubmission } from './acceptance.ts'
-import { advanceProgress } from './progress.ts'
+import { advanceProgress, advanceProgressInPlace } from './progress.ts'
 import { emptyRouteStat, normalizeRouteContract, routeContractsEqual, routeForNode } from './route-policy.ts'
 import { goalFromTemplate, withGoalCriteria } from './templates.ts'
 import {
@@ -82,10 +83,6 @@ interface FrontierView {
   readonly activeClaims: ReverseClaim[]
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function positiveInteger(value: unknown, key: string): number | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
@@ -119,8 +116,31 @@ function routeStat(state: ReverseState, routeId: string): ReverseRouteStat {
   return existing === undefined ? emptyRouteStat() : { ...emptyRouteStat(), ...existing }
 }
 
-function withRouteStat(state: ReverseState, routeId: string, update: (stat: ReverseRouteStat) => ReverseRouteStat): ReverseState {
-  return { ...state, routes: { ...state.routes, [routeId]: update(routeStat(state, routeId)) } }
+function setEntry<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+  value: T,
+  mutate: boolean,
+): Record<string, T> {
+  if (mutate) {
+    (record as Record<string, T>)[key] = value
+    return record as Record<string, T>
+  }
+  return { ...record, [key]: value }
+}
+
+function withRouteStat(
+  state: ReverseState,
+  routeId: string,
+  update: (stat: ReverseRouteStat) => ReverseRouteStat,
+  mutate = false,
+): ReverseState {
+  const routes = setEntry(state.routes, routeId, update(routeStat(state, routeId)), mutate)
+  if (mutate) {
+    (state as { routes: Record<string, ReverseRouteStat> }).routes = routes
+    return state
+  }
+  return { ...state, routes }
 }
 
 function sameStringArray(left: unknown, right: unknown): boolean {
@@ -177,44 +197,47 @@ async function acquireRunLock(root: string): Promise<void> {
   await writeFile(path, body, { encoding: 'utf8', flag: 'wx' })
 }
 
-export function foldReverseEvent(state: ReverseState, event: ReverseEvent): ReverseState {
-  const progress = advanceProgress(state, event)
-  let next: ReverseState = { ...state, seq: event.seq, lastHash: event.hash }
+function foldReverseEventCore(state: ReverseState, event: ReverseEvent, mutate: boolean): ReverseState {
+  const progress = mutate
+    ? (advanceProgressInPlace(state, event, state.progress.seen as Record<string, true>) ?? state.progress)
+    : advanceProgress(state, event)
+  type MutableState = { -readonly [K in keyof ReverseState]: ReverseState[K] }
+  let next: MutableState = mutate
+    ? Object.assign(state as MutableState, { seq: event.seq, lastHash: event.hash })
+    : { ...state, seq: event.seq, lastHash: event.hash }
   const payload = event.payload
-  if (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence') next = { ...next, lastFactSeq: event.seq }
+  if (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence') next.lastFactSeq = event.seq
   if (event.kind === 'goal' && isRecord(payload.goal)) {
-    next = { ...next, goal: withGoalCriteria(payload.goal as unknown as Omit<NonNullable<ReverseState['goal']>, 'criteria'> & { readonly criteria?: NonNullable<ReverseState['goal']>['criteria'] }) }
+    next.goal = withGoalCriteria(payload.goal as unknown as Omit<NonNullable<ReverseState['goal']>, 'criteria'> & { readonly criteria?: NonNullable<ReverseState['goal']>['criteria'] })
   }
-  else if (event.kind === 'scope' && isRecord(payload.scope)) next = { ...next, scope: payload.scope as unknown as ReverseScope }
+  else if (event.kind === 'scope' && isRecord(payload.scope)) next.scope = payload.scope as unknown as ReverseScope
   else if (event.kind === 'budget' && isRecord(payload.budget)) {
     const budget = payload.budget as unknown as ReverseBudget
-    next = { ...next, budget: { ...budget, diversityReserve: budget.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE } }
+    next.budget = { ...budget, diversityReserve: budget.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE }
   }
   else if (event.kind === 'node' && isRecord(payload.node) && typeof payload.node.id === 'string') {
     let node = payload.node as unknown as ReverseNode
-    // v1 Findings predate structured criteria. A legacy Goal derives exactly one
-    // required criterion, so projection tags those Findings without rewriting the
-    // signed event that created them.
     const legacyCriteria = next.goal?.criteria ?? []
     if (node.kind === 'Finding' && !Array.isArray(node.attrs.criteriaIds) && legacyCriteria.length === 1) {
       node = { ...node, attrs: { ...node.attrs, criteriaIds: [legacyCriteria[0]!.id] } }
     }
     const previous = next.nodes[node.id]
-    next = { ...next, nodes: { ...next.nodes, [node.id]: node } }
+    next.nodes = setEntry(next.nodes, node.id, node, mutate)
     if (previous?.status !== node.status) {
-      const routeId = typeof node.attrs.routeId === 'string' ? node.attrs.routeId : routeForNode(node, next).id
-      const outcome = node.kind === 'Experiment' && node.status === 'completed' ? node.attrs.outcome : undefined
-      if (node.kind === 'Finding' && node.status === 'verified') next = withRouteStat(next, routeId, stat => ({ ...stat, successes: stat.successes + 1, lastProgressAt: event.time }))
-      if (node.kind === 'Hypothesis' && node.status === 'supported') next = withRouteStat(next, routeId, stat => ({ ...stat, supported: stat.supported + 1, lastProgressAt: event.time }))
-      if (node.kind === 'Hypothesis' && node.status === 'refuted') next = withRouteStat(next, routeId, stat => ({ ...stat, refuted: stat.refuted + 1, lastProgressAt: event.time }))
-      if (node.kind === 'Hypothesis' && node.status === 'inconclusive') next = withRouteStat(next, routeId, stat => ({ ...stat, inconclusive: stat.inconclusive + 1, lastProgressAt: event.time }))
-      if (outcome === 'supported') next = withRouteStat(next, routeId, stat => ({ ...stat, supported: stat.supported + 1, lastProgressAt: event.time }))
-      if (outcome === 'refuted') next = withRouteStat(next, routeId, stat => ({ ...stat, refuted: stat.refuted + 1, lastProgressAt: event.time }))
-      if (outcome === 'inconclusive') next = withRouteStat(next, routeId, stat => ({ ...stat, inconclusive: stat.inconclusive + 1, lastProgressAt: event.time }))
+      const statField =
+        node.kind === 'Finding' && node.status === 'verified' ? 'successes'
+        : node.kind === 'Hypothesis' && (node.status === 'supported' || node.status === 'refuted' || node.status === 'inconclusive') ? node.status
+        : node.kind === 'Experiment' && node.status === 'completed'
+          && (node.attrs.outcome === 'supported' || node.attrs.outcome === 'refuted' || node.attrs.outcome === 'inconclusive') ? node.attrs.outcome
+        : undefined
+      if (statField !== undefined) {
+        const routeId = typeof node.attrs.routeId === 'string' ? node.attrs.routeId : routeForNode(node, next).id
+        next = withRouteStat(next, routeId, stat => ({ ...stat, [statField]: stat[statField] + 1, lastProgressAt: event.time }), mutate) as MutableState
+      }
     }
   } else if (event.kind === 'edge' && isRecord(payload.edge) && typeof payload.edge.id === 'string') {
     const edge = payload.edge as unknown as ReverseEdge
-    next = { ...next, edges: { ...next.edges, [edge.id]: edge } }
+    next.edges = setEntry(next.edges, edge.id, edge, mutate)
   } else if ((event.kind === 'claim' || event.kind === 'release') && isRecord(payload.claim) && typeof payload.claim.actionId === 'string') {
     const claim = payload.claim as unknown as ReverseClaim
     const previousClaim = next.claims[claim.actionId]
@@ -233,26 +256,26 @@ export function foldReverseEvent(state: ReverseState, event: ReverseEvent): Reve
         ? { targetId: previousClaim?.targetId ?? projectedAction?.targetId }
         : {}),
     }
-    next = { ...next, claims: { ...next.claims, [claim.actionId]: normalizedClaim } }
+    next.claims = setEntry(next.claims, claim.actionId, normalizedClaim, mutate)
     if (event.kind === 'claim' && payload.operation === 'acquire') {
-      next = withRouteStat(next, routeId, stat => ({ ...stat, attempts: stat.attempts + 1, lastAttemptAt: event.time }))
+      next = withRouteStat(next, routeId, stat => ({ ...stat, attempts: stat.attempts + 1, lastAttemptAt: event.time }), mutate) as MutableState
     }
     if (event.kind === 'release' && previousClaim?.status !== 'released') {
       const releasedAt = Date.parse(event.time)
       const elapsed = Number.isFinite(releasedAt) ? Math.max(0, Math.min(releasedAt, claim.expiresAt) - claim.createdAt) : 0
-      next = withRouteStat(next, routeId, stat => ({ ...stat, elapsedMs: stat.elapsedMs + (Number.isFinite(elapsed) ? elapsed : 0) }))
+      next = withRouteStat(next, routeId, stat => ({ ...stat, elapsedMs: stat.elapsedMs + (Number.isFinite(elapsed) ? elapsed : 0) }), mutate) as MutableState
     }
   } else if (event.kind === 'lease' && isRecord(payload.lease) && typeof payload.lease.resource === 'string') {
     const lease = payload.lease as unknown as ReverseLease
-    next = { ...next, leases: { ...next.leases, [lease.resource]: lease } }
+    next.leases = setEntry(next.leases, lease.resource, lease, mutate)
   } else if (event.kind === 'member' && isRecord(payload.member) && typeof payload.member.actor === 'string') {
     const member = payload.member as unknown as ReverseMember
-    next = { ...next, members: { ...next.members, [member.actor]: member } }
+    next.members = setEntry(next.members, member.actor, member, mutate)
   } else if (event.kind === 'handoff' && isRecord(payload.handoff) && typeof payload.handoff.id === 'string') {
     const handoff = payload.handoff as unknown as ReverseHandoff
-    next = { ...next, handoffs: { ...next.handoffs, [handoff.id]: handoff } }
+    next.handoffs = setEntry(next.handoffs, handoff.id, handoff, mutate)
   } else if (event.kind === 'watchdog' && isRecord(payload.watchdog)) {
-    next = { ...next, watchdog: payload.watchdog as unknown as ReverseWatchdog }
+    next.watchdog = payload.watchdog as unknown as ReverseWatchdog
   } else if (event.kind === 'evidence' && isRecord(payload.evidence) && typeof payload.evidence.id === 'string') {
     const raw = payload.evidence as unknown as ReverseEvidence & { readonly findingId?: string }
     const targetId = raw.targetId ?? raw.findingId ?? ''
@@ -265,47 +288,70 @@ export function foldReverseEvent(state: ReverseState, event: ReverseEvent): Reve
     if (next.evidence[item.id] === undefined && targetId.length > 0) {
       const node = item.targetKind === 'Edge' ? undefined : next.nodes[targetId]
       const edge = item.targetKind === 'Edge' ? next.edges[targetId] : undefined
-      const nodes = node === undefined ? next.nodes : {
-        ...next.nodes,
-        [targetId]: {
+      if (node !== undefined) {
+        next.nodes = setEntry(next.nodes, targetId, {
           ...node,
           evidenceIds: node.evidenceIds.includes(item.id) ? node.evidenceIds : [...node.evidenceIds, item.id],
           status: (node.kind === 'Finding' || node.kind === 'Fact') && (node.status === 'proposed' || node.status === 'queued') ? 'observed' : node.status,
-        },
+        }, mutate)
       }
-      const edges = edge === undefined ? next.edges : {
-        ...next.edges,
-        [targetId]: { ...edge, evidenceIds: edge.evidenceIds.includes(item.id) ? edge.evidenceIds : [...edge.evidenceIds, item.id] },
+      if (edge !== undefined) {
+        next.edges = setEntry(next.edges, targetId, {
+          ...edge,
+          evidenceIds: edge.evidenceIds.includes(item.id) ? edge.evidenceIds : [...edge.evidenceIds, item.id],
+        }, mutate)
       }
-      next = { ...next, nodes, edges, evidence: { ...next.evidence, [item.id]: item } }
+      next.evidence = setEntry(next.evidence, item.id, item, mutate)
       const routeId = item.routeId ?? (node === undefined ? undefined : routeForNode(node, next).id)
-      if (routeId !== undefined) next = withRouteStat(next, routeId, stat => ({ ...stat, evidence: stat.evidence + 1, lastProgressAt: event.time }))
+      if (routeId !== undefined) next = withRouteStat(next, routeId, stat => ({ ...stat, evidence: stat.evidence + 1, lastProgressAt: event.time }), mutate) as MutableState
     }
   } else if (event.kind === 'finish' && isRecord(payload.finish)) {
-    next = { ...next, finish: payload.finish as unknown as ReverseFinish }
+    next.finish = payload.finish as unknown as ReverseFinish
   } else if (event.kind === 'stop' && isRecord(payload.stop)) {
-    next = { ...next, stop: payload.stop as unknown as ReverseStop }
-    if (next.finish?.status === 'proposed') next = { ...next, finish: { ...next.finish, status: 'invalidated' } }
+    next.stop = payload.stop as unknown as ReverseStop
+    if (next.finish?.status === 'proposed') next.finish = { ...next.finish, status: 'invalidated' }
   } else if (event.kind === 'merge') {
     const from = String(payload.from ?? '')
     const to = String(payload.to ?? '')
     if (from && to) {
-      const nodes = Object.fromEntries(Object.entries(next.nodes).map(([id, node]) => [id, String(node.attrs.cell ?? 'root') === from
-        ? { ...node, attrs: { ...node.attrs, cell: to }, revision: node.revision + 1 }
-        : node]))
-      next = { ...next, nodes }
+      if (mutate) {
+        const map = next.nodes as Record<string, ReverseNode>
+        for (const id of Object.keys(map)) {
+          const node = map[id]!
+          if (String(node.attrs.cell ?? 'root') === from) {
+            map[id] = { ...node, attrs: { ...node.attrs, cell: to }, revision: node.revision + 1 }
+          }
+        }
+      } else {
+        next.nodes = Object.fromEntries(Object.entries(next.nodes).map(([id, node]) => [id, String(node.attrs.cell ?? 'root') === from
+          ? { ...node, attrs: { ...node.attrs, cell: to }, revision: node.revision + 1 }
+          : node]))
+      }
     }
   }
   if (next.finish?.status === 'proposed' && event.seq > next.finish.proposedSeq
     && (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence')) {
-    next = { ...next, finish: { ...next.finish, status: 'invalidated' } }
+    next.finish = { ...next.finish, status: 'invalidated' }
   }
   if (progress.lastSeq === event.seq) {
-    next = { ...next, progress }
+    next.progress = progress
     const routeId = typeof payload.routeId === 'string' ? payload.routeId : undefined
-    if (routeId !== undefined) next = withRouteStat(next, routeId, stat => ({ ...stat, lastProgressAt: event.time }))
+    if (routeId !== undefined) next = withRouteStat(next, routeId, stat => ({ ...stat, lastProgressAt: event.time }), mutate) as MutableState
   }
   return next
+}
+
+export function foldReverseEvent(state: ReverseState, event: ReverseEvent): ReverseState {
+  return foldReverseEventCore(state, event, false)
+}
+
+/** O(E) batch event replay into a freshly allocated `ReverseState` without per-event object copies. */
+export function replayReverseEvents(runId: string, events: readonly ReverseEvent[]): ReverseState {
+  let state = emptyReverseState(runId)
+  for (let i = 0; i < events.length; i++) {
+    state = foldReverseEventCore(state, events[i]!, true)
+  }
+  return state
 }
 
 export class ReverseStore {
@@ -347,7 +393,7 @@ export class ReverseStore {
       if (event.hash !== eventHash(unsigned) || event.prev !== state.lastHash) {
         throw new ReverseError('CORRUPT_GRAPH', `hash-chain mismatch at event ${event.seq}`)
       }
-      state = foldReverseEvent(state, event)
+      state = foldReverseEventCore(state, event, true)
       events.push(event)
     }
     const evidenceRoot = resolve(root, 'evidence') + sep
@@ -575,7 +621,8 @@ export class ReverseStore {
   }
 
   private ttl(seconds: number): number {
-    return Math.max(10, Math.min(86_400, Math.trunc(seconds))) * 1000
+    const safe = Number.isFinite(seconds) ? Math.trunc(seconds) : 900
+    return Math.max(10, Math.min(86_400, safe)) * 1000
   }
 
   private runDeadlineAt(): number | undefined {
@@ -1185,8 +1232,8 @@ export class ReverseStore {
     let progressEvents = 0
     for (const event of this.eventsValue) {
       if (event.kind === 'node' || event.kind === 'edge' || event.kind === 'evidence') factEvents += 1
-      if (advanceProgress(replay, event).lastSeq === event.seq) progressEvents += 1
-      replay = foldReverseEvent(replay, event)
+      replay = foldReverseEventCore(replay, event, true)
+      if (replay.progress.lastSeq === event.seq) progressEvents += 1
     }
     const metrics: ReverseMetrics = {
       elapsedSeconds,

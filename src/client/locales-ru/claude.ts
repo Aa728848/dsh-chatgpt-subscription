@@ -1,19 +1,16 @@
 /** Russian dictionary for the Claude subscription tab. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import { accountPoolRu } from './account-pool.ts'
 import type { ClaudeLocaleKey } from '../providers/claude/locales.ts'
 
 export const dictionary: Record<ClaudeLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['account', 'signedIn', 'signedOut', 'plan', 'planUnknown', 'signInAgain', 'openAuthorizeUrl', 'routeOwned', 'modelsSection', 'selectAll', 'unselectAll', 'defaultReasoningEffort', 'contextWindowSection', 'save', 'quotaSection', 'refreshQuota', 'quotaEmpty', 'updatedAt', 'loading', 'copied']),
   // The account-management card is shared with every other provider tab.
   ...accountPoolRu,
   title: 'Claude (подписка)',
   pageDesc: 'Войдите в подписку Claude Pro/Max и управляйте моделями, уровнями рассуждений, контекстными окнами и квотой.',
 
-  account: 'Аккаунт',
-  signedIn: 'Вход выполнен',
-  signedOut: 'Вход не выполнен',
   email: 'Почта',
-  plan: 'Тариф',
-  planUnknown: '—',
   subscriptionType: 'Тип подписки',
   source: 'Источник',
   sourceManaged: 'Вход в этом плагине',
@@ -22,10 +19,8 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
 
   signIn: 'Войти в Claude',
   signInSection: 'Вход',
-  signInAgain: 'Войти заново',
   signingIn: 'Запускаем вход…',
   cancelSignIn: 'Отменить вход',
-  openAuthorizeUrl: 'Открыть страницу авторизации',
   authorizeUrl: 'Ссылка авторизации',
   redirectUri: 'Адрес возврата',
   loginModeManual: 'Ручной режим: браузерного возврата нет, поэтому вставьте код со страницы после авторизации в поле ниже.',
@@ -53,15 +48,11 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   testFailed: 'Соединение не удалось: {detail}',
   testRetryable: 'можно повторить',
   testNotRetryable: 'повтор невозможен',
-  routeOwned: 'Маршрут моделей обслуживает этот плагин',
   routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}. Удалите дублирующего провайдера в настройках DSH и повторите.',
 
-  modelsSection: 'Модели',
   modelsHint: 'Модель попадает в список выбора модели на странице диалога, только если она отмечена.',
   refreshCatalog: 'Обновить каталог моделей',
   refreshingCatalog: 'Обновляем…',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   capImage: 'Изображения',
   capNoImage: 'Только текст',
   capThinkingOff: 'Рассуждения можно отключить',
@@ -71,7 +62,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   thinkingModeNone: 'Без рассуждений',
 
   enhanced: 'Рассуждения',
-  defaultReasoningEffort: 'Уровень рассуждений по умолчанию',
   defaultReasoningEffortHint: 'Показаны все уровни каталога; отправляется только поддерживаемый моделью.',
   defaultEffortAuto: 'Значение модели по умолчанию',
   cacheTtl: 'Время жизни кеша промпта для основного диалога',
@@ -98,7 +88,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   modelLadders: 'Уровни по моделям',
   modelLadderNone: 'Эта модель не принимает уровень рассуждений',
 
-  contextWindowSection: 'Контекстное окно модели',
   contextWindowHint: 'Берётся значение каталога; сброс удаляет локальное переопределение.',
   contextWindowReset: 'Сбросить к умолчанию',
   contextWindowResetAll: 'Сбросить все',
@@ -109,16 +98,12 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   maxTokensResetAllConfirm: "Вернуть все изменённые пределы вывода к значениям по умолчанию?",
   contextWindowNoneEnabled: 'Ни одна модель не отмечена. Отметьте модель выше, и здесь появятся её настройки контекстного окна.',
   contextWindowInvalid: 'Недопустимый размер контекста: {value}',
-  save: 'Сохранить',
   saving: 'Сохраняем…',
   tokens: 'токены',
 
-  quotaSection: 'Расход и квота',
   quotaDesc: 'Данные из эндпоинта расхода Claude; обновление не чаще раза в 60 секунд.',
-  refreshQuota: 'Обновить расход',
   refreshingQuota: 'Обновляем…',
   quotaRefreshing: 'Host обновляет квоту в фоне, цифры скоро появятся.',
-  quotaEmpty: 'Данных о квоте пока нет — нажмите «Обновить расход», чтобы повторить.',
   quotaSignedOut: 'Вход не выполнен, расход прочитать нельзя.',
   quotaUnknown: '—',
   quotaUnknownHint: 'Host не назвал число для этого окна, поэтому здесь пусто, а не ноль.',
@@ -127,7 +112,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   left: 'доступно',
   resetAt: 'Сброс: {time}',
   resetUnknown: 'время сброса неизвестно',
-  updatedAt: 'Обновлено: {time}',
   observedAt: 'Последнее наблюдение: {time}',
   quotaError: 'Не удалось прочитать квоту',
   extraUsage: 'Дополнительный расход',
@@ -139,8 +123,6 @@ export const dictionary: Record<ClaudeLocaleKey, string> = {
   quotaStatus: 'Статус ограничений',
   quotaRepresentative: 'Показательное окно',
 
-  loading: 'Загрузка…',
   now: 'сейчас',
   copy: 'Копировать',
-  copied: 'Скопировано',
 }

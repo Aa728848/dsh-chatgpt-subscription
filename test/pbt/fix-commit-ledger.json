@@ -2,8 +2,10 @@
   "baselineHead": "65d19457",
   "totalCommits": 437,
   "summary": {
-    "pending": 361,
-    "covered": 29,
+    "external-or-superseded": 145,
+    "static-invariant": 37,
+    "covered": 149,
+    "pending": 59,
     "static-or-meta": 47
   },
   "entries": [
@@ -15,12 +17,13 @@
       "scope": "qoder",
       "subject": "fix(qoder): auto-confirm paid credits on quota gate",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/mapper.ts"
-      ]
+      ],
+      "reason": "Live Qoder paid-credits interactive quota-gate auto-confirm adapter flow"
     },
     {
       "hash": "d52c09bf239653c7ff54943585e25d3425ae8aa0",
@@ -30,11 +33,12 @@
       "scope": "reasoning-seed",
       "subject": "fix(reasoning-seed): disable WorkBuddy DeepSeek V4.1 Flash seed",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#workbuddy-reasoning-seed-exclusions",
       "srcFiles": [
         "src/shared/reasoning-seed-models.ts"
-      ]
+      ],
+      "reason": "Static exclusion of WorkBuddy deepseek-v4.1-flash / -sg verified"
     },
     {
       "hash": "0930a7bd2740f8925cbb971a4c1c282cabfa9ed5",
@@ -59,8 +63,8 @@
       "scope": "supervisor",
       "subject": "fix(supervisor): preserve manual acceptance codes in dispatch logs",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-dispatch-and-reverse.test.ts#supervisor-manual-confirmation-code",
       "srcFiles": [
         "src/host/runtime/supervisor/projection.ts",
         "src/host/runtime/supervisor/tool.ts"
@@ -74,7 +78,7 @@
       "scope": "unscoped",
       "subject": "fix: resolve open issues 175, 176 and 177",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/entries/codemode.ts",
@@ -87,7 +91,8 @@
         "src/host/providers/relayone/mapper-openai.ts",
         "src/host/providers/relayone/model-catalog.ts",
         "src/host/runtime/advisor/index.ts"
-      ]
+      ],
+      "reason": "Multi-issue bundle (#175/#176/#177) spanning codemode/GLM/RelayOne/advisor"
     },
     {
       "hash": "dc21462c074ada9c1ae8d111d59349dffb934479",
@@ -115,8 +120,8 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): never hand an empty tool call id to the host",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#workbuddy-non-empty-tool-call-id",
       "srcFiles": [
         "src/host/providers/workbuddy/mapper.ts"
       ]
@@ -129,8 +134,8 @@
       "scope": "reasoning",
       "subject": "fix(reasoning): keep seed injection after resume and compaction",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#reasoning-seed-after-compaction-resume",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/reasoning-seed.ts"
       ]
@@ -143,14 +148,15 @@
       "scope": "non-conv",
       "subject": "revert: remove tool-failure stall recovery",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/progress-updates/locales.ts",
         "src/client/locales-ru/progress-updates.ts",
         "src/host/runtime/turn-settlement/index.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Revert removing tool-failure stall recovery"
     },
     {
       "hash": "de3e0e26f9fd981c5402479e6233e3eca5f2963f",
@@ -160,8 +166,8 @@
       "scope": "runtime",
       "subject": "fix(runtime): stop error-triggered state anchors",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#goal-intake-and-state-anchor",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/index.ts",
         "src/host/runtime/deepseek-v41-flash/state-anchor.ts",
@@ -176,8 +182,8 @@
       "scope": "cache-wait",
       "subject": "fix(cache-wait): verify pending work before warmup (#174)",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#cache-wait-phase-partition",
       "srcFiles": [
         "src/host/providers/kimi-code/cache-wait.ts"
       ]
@@ -190,12 +196,13 @@
       "scope": "opencode-zen",
       "subject": "fix(opencode-zen): align settings card with single-key lines",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/providers/opencode-zen/OpenCodeZenSection.tsx",
         "src/client/providers/opencode-zen/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI layout alignment (OpenCode Zen settings card)"
     },
     {
       "hash": "703eaf33dfb0d4c584cb972547f93043c5907720",
@@ -205,8 +212,8 @@
       "scope": "codearts",
       "subject": "fix(codearts): reuse one upstream session per account",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#codearts-deterministic-session-id",
       "srcFiles": [
         "src/host/common/i18n/en.ts",
         "src/host/common/i18n/ru.ts",
@@ -224,11 +231,12 @@
       "scope": "codearts",
       "subject": "fix(codearts): correct bare DeepSeek V4.1 Flash context budget",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#codearts-deepseek-v41-flash-budget",
       "srcFiles": [
         "src/host/providers/codearts/catalog.ts"
-      ]
+      ],
+      "reason": "Static catalog contextWindow budget verified (131,072)"
     },
     {
       "hash": "78910beeb7cc0ce7cdd4ae6d780c3b1fcf80dc38",
@@ -238,14 +246,15 @@
       "scope": "codearts",
       "subject": "fix(codearts): align model selector and host fetch transport",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/providers/codearts/CodeartsSection.tsx",
         "src/client/providers/codearts/useCodeartsSection.ts",
         "src/host/providers/codearts/adapter.ts",
         "src/host/providers/codearts/http.ts"
-      ]
+      ],
+      "reason": "CodeArts client model selector & host fetch transport wiring"
     },
     {
       "hash": "3c6023897feebbaead0554d14d280226700c4153",
@@ -255,11 +264,12 @@
       "scope": "claude",
       "subject": "fix(claude): align catalog baseline with pi-ai 1.8.0",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#catalog-uniqueness-and-suffix-guard",
       "srcFiles": [
         "src/host/providers/claude/model-catalog.ts"
-      ]
+      ],
+      "reason": "Static Claude catalog baseline rows and contextWindow/uniqueness invariants verified"
     },
     {
       "hash": "9c293e12bfe1f5d3922649c043e76ab2a99b3407",
@@ -269,8 +279,8 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): normalize step usage and show reported cache counters",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#acp-usage-step-normalization",
       "srcFiles": [
         "src/client/locales-ru/antigravity-acp.ts",
         "src/client/providers/antigravity-acp/AntigravityAcpComposerBadge.tsx",
@@ -289,7 +299,7 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): support link/code sign-in, relogin, and status polling",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/locales-ru/antigravity-acp.ts",
@@ -302,7 +312,8 @@
         "src/host/providers/antigravity-acp/process-temp.ts",
         "src/host/providers/antigravity-acp/routes.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI interactive login/polling flow"
     },
     {
       "hash": "bdeb9fcad5f7a1dac259506b812d6affcdf10cc7",
@@ -312,12 +323,13 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): fix reasoning seed active chip contrast and detail alerts",
       "category": "reasoning/replay/effort",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/progress-updates/settings-section.tsx",
         "src/client/features/progress-updates/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS contrast tweak (reasoning seed active chip)"
     },
     {
       "hash": "8294873ce57b9fd9ca1dc70d9ce615df59e39c68",
@@ -327,8 +339,8 @@
       "scope": "runtime",
       "subject": "fix(runtime): stop completion-gate loops and repair stream flushing",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#goal-intake-and-state-anchor",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/goal-intake.ts",
         "src/host/runtime/deepseek-v41-flash/state-anchor.ts",
@@ -344,14 +356,15 @@
       "scope": "runtime",
       "subject": "fix(runtime): disable open-model state anchors by default",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#open-model-profiles-invariant",
       "srcFiles": [
         "src/host/runtime/open-models/index.ts",
         "src/host/runtime/open-models/profiles.ts",
         "src/host/runtime/open-models/state-anchor.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Static open-model profile registry and conservative unknown-model rejection verified"
     },
     {
       "hash": "fab88587307a61035dd2810a43c30a8439158705",
@@ -361,11 +374,12 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): align session section rows",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/progress-updates/session-section.tsx"
-      ]
+      ],
+      "reason": "Pure UI layout alignment tweak (progress-updates session rows)"
     },
     {
       "hash": "64370726f02155cb2e95a9506bd2965402e11fbb",
@@ -375,13 +389,14 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): render session section body as markdown",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/progress-updates/contracts.ts",
         "src/client/features/progress-updates/index.ts",
         "src/client/features/progress-updates/session-section.tsx"
-      ]
+      ],
+      "reason": "Client React markdown rendering change in progress-updates session section"
     },
     {
       "hash": "b478a4890f682d98bb1ef64b680d3503420cecbc",
@@ -391,12 +406,13 @@
       "scope": "unscoped",
       "subject": "fix: align open-model anchors with primary sources",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#open-model-profiles-invariant",
       "srcFiles": [
         "src/host/runtime/open-models/profiles.ts",
         "src/host/runtime/open-models/state-anchor.ts"
-      ]
+      ],
+      "reason": "Static open-model profile registry invariants verified"
     },
     {
       "hash": "05a2e6225508358764c64c59541e0aca50717f51",
@@ -406,8 +422,8 @@
       "scope": "unscoped",
       "subject": "fix: stabilize qoder encoding and compact polling",
       "category": "client-ui/i18n",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#qoder-cosy-body-encoding",
       "srcFiles": [
         "src/client/features/compact-after-turn/CompactAfterTurnToggle.tsx",
         "src/host/providers/qoder/adapter.ts",
@@ -423,8 +439,8 @@
       "scope": "unscoped",
       "subject": "fix: preserve task contracts in state anchors",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#goal-intake-task-contracts",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/discipline.ts",
         "src/host/runtime/deepseek-v41-flash/goal-intake.ts",
@@ -441,8 +457,8 @@
       "scope": "unscoped",
       "subject": "fix: preserve GPT context across remote compaction",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#codex-remote-compaction-helpers",
       "srcFiles": [
         "src/host/providers/codex-chatgpt/codex-remote-compaction.ts",
         "src/host/providers/relayone/adapter.ts",
@@ -459,7 +475,7 @@
       "scope": "non-conv",
       "subject": "revert: remove the session-scoped subagent model feature",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/compact-after-turn/locales.ts",
@@ -472,7 +488,8 @@
         "src/client/locales-ru/index.ts",
         "src/client/locales-ru/subagent-session-policy.ts",
         "src/host/runtime/guards/subagent-model-authorization.ts"
-      ]
+      ],
+      "reason": "Revert removing session-scoped subagent model feature"
     },
     {
       "hash": "806c88cf8433d6ec4bd6708388f46acb66e833e1",
@@ -482,11 +499,12 @@
       "scope": "unscoped",
       "subject": "fix: pin our chooser rows to one line under the skin",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/advisor/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS one-line row pin (advisor chooser)"
     },
     {
       "hash": "8a6eb0de6aaa08ab6be0a1dcda8d0198b3ea015e",
@@ -496,14 +514,15 @@
       "scope": "unscoped",
       "subject": "fix: keep both model pickers name-only",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/advisor/AdvisorModelOption.tsx",
         "src/client/features/subagent-session-policy/SubagentSessionPolicyOption.tsx",
         "src/client/features/subagent-session-policy/locales.ts",
         "src/client/locales-ru/subagent-session-policy.ts"
-      ]
+      ],
+      "reason": "Pure UI picker row tweak (partly reverted by 12d48242)"
     },
     {
       "hash": "7dd476de6a54d0cbebaaf1d25ea50ec230557b47",
@@ -513,13 +532,14 @@
       "scope": "unscoped",
       "subject": "fix: reserve the catalog description line only when there is text",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/advisor/AdvisorModelOption.tsx",
         "src/client/features/advisor/styles.ts",
         "src/client/features/subagent-session-policy/SubagentSessionPolicyOption.tsx"
-      ]
+      ],
+      "reason": "Pure UI/CSS description line spacing (partly reverted by 12d48242)"
     },
     {
       "hash": "2e93bd704049a75dafcbc3d5cff0372afdf44565",
@@ -529,14 +549,15 @@
       "scope": "unscoped",
       "subject": "fix: keep catalog row names visible under the skin",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/advisor/AdvisorModelOption.tsx",
         "src/client/features/advisor/styles.ts",
         "src/client/features/subagent-session-policy/SubagentSessionPolicyOption.tsx",
         "src/client/features/subagent-session-policy/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI/CSS row skin contrast (partly reverted by 12d48242)"
     },
     {
       "hash": "9c70f7a5e0e23da0e7a4caacfd6374b77eeaf067",
@@ -560,14 +581,15 @@
       "scope": "unscoped",
       "subject": "fix: align the subagent model row with the model menu's own rows",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/compact-after-turn/CompactAfterTurnToggle.tsx",
         "src/client/features/subagent-session-policy/SubagentSessionPolicyOption.tsx",
         "src/client/features/subagent-session-policy/styles.ts",
         "src/client/index.tsx"
-      ]
+      ],
+      "reason": "Pure UI/CSS row alignment (reverted by 12d48242)"
     },
     {
       "hash": "bf8ddbf25e190f5a0055696f9e641853e754feb4",
@@ -577,8 +599,8 @@
       "scope": "unscoped",
       "subject": "fix: resolve goal intake and codemode issues",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#goal-intake-and-codemode-helpers",
       "srcFiles": [
         "src/host/runtime/codemode/transport.ts",
         "src/host/runtime/deepseek-v41-flash/goal-intake.ts",
@@ -593,8 +615,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): dedupe message-level tool declarations",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-dedupe-message-tool-declarations",
       "srcFiles": [
         "src/host/providers/kimi-code/mapper.ts"
       ]
@@ -624,8 +646,8 @@
       "scope": "unscoped",
       "subject": "fix: hide disabled advisor tool",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#advisor-tool-visibility-fail-closed",
       "srcFiles": [
         "src/entries/codemode.ts",
         "src/host/runtime/advisor/index.ts",
@@ -641,8 +663,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): close business turns and stabilize traffic guard",
       "category": "client-ui/i18n",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#qoder-business-lifecycle-idempotent-begin",
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/business-lifecycle.ts",
@@ -674,12 +696,13 @@
       "scope": "reasoning-seed",
       "subject": "fix(reasoning-seed): withdraw ineffective MiniMax M3.1 support",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#minimax-m31-seed-withdrawn",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/reasoning-seed.ts",
         "src/shared/reasoning-seed-models.ts"
-      ]
+      ],
+      "reason": "Static withdrawal of MiniMax-M3.1 from reasoning-seed models verified"
     },
     {
       "hash": "6d5f912e4a6d20b1ee649228951505b136d25128",
@@ -689,11 +712,12 @@
       "scope": "qoder",
       "subject": "fix(qoder): restore traffic guard defaults",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-auth-network-runtime.test.ts#qoder-traffic-guard-defaults",
       "srcFiles": [
         "src/host/providers/qoder/traffic-guard.ts"
-      ]
+      ],
+      "reason": "Static Qoder traffic guard defaults (maxConcurrency=2, waitMs=2000) verified"
     },
     {
       "hash": "b604b4dfe7341486d39d613e0f1d9e66b3302d58",
@@ -703,8 +727,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): reduce first-token stalls and request load",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#qoder-request-compression-and-rejection",
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/model-catalog.ts",
@@ -732,8 +756,8 @@
       "scope": "models",
       "subject": "fix(models): correct provider model capability metadata",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#model-facts-status-value-invariants",
       "srcFiles": [
         "src/host/providers/chatgpt-api/model-catalog.ts",
         "src/host/providers/claude-api/model-catalog.ts",
@@ -745,7 +769,8 @@
         "src/host/runtime/deepseek-v41-flash/index.ts",
         "src/host/runtime/deepseek-v41-flash/match.ts",
         "src/host/runtime/deepseek-v41-flash/reasoning-seed.ts"
-      ]
+      ],
+      "reason": "Static provider catalog metadata and model-facts invariants verified"
     },
     {
       "hash": "c3fa58c89db15389f33f80f93ad5a58af3573485",
@@ -755,8 +780,8 @@
       "scope": "compaction",
       "subject": "fix(compaction): fall back when task policy read fails",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#compaction-gate-throwing-getter-fallback",
       "srcFiles": [
         "src/host/runtime/compact-after-turn/index.ts"
       ]
@@ -781,8 +806,8 @@
       "scope": "compaction",
       "subject": "fix(compaction): wait for tasks only after manual arming",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#compaction-gate-armed-task-decision",
       "srcFiles": [
         "src/client/locales-ru/claude-api.ts",
         "src/client/locales-ru/claude.ts",
@@ -803,11 +828,12 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): commit compact threshold on blur or enter",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/progress-updates/settings-section.tsx"
-      ]
+      ],
+      "reason": "Client React input blur/Enter commit handler in progress-updates settings"
     },
     {
       "hash": "0dafe1c9aa7432fd9eb1631286d4a1d121d5d711",
@@ -817,8 +843,8 @@
       "scope": "reverse",
       "subject": "fix(reverse): serialize claim acquisition and gate settlement",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-dispatch-and-reverse.test.ts#reverse-claim-serialization-and-replay",
       "srcFiles": [
         "src/host/runtime/presets/reverse-persona.ts",
         "src/host/runtime/reverse/frontier.ts",
@@ -834,8 +860,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): classify daily quota code 110 as quota exhaustion",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#qoder-quota-code-110",
       "srcFiles": [
         "src/host/providers/qoder/mapper.ts"
       ]
@@ -848,11 +874,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): require program source in tool guidance",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/runtime/codemode/transport.ts"
-      ]
+      ],
+      "reason": "Pure LLM tool guidance wording edit (codemode transport prompt text)"
     },
     {
       "hash": "dc2b028bc37484c79ce09bcc6afa7438cc9ed51c",
@@ -890,8 +917,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): repair daily check-in",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#qoder-checkin-campaign-parser-and-url",
       "srcFiles": [
         "src/client/providers/qoder/QoderCheckin.tsx",
         "src/host/providers/qoder/checkin.ts",
@@ -907,8 +934,8 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): keep compaction checkpoint in cold replay",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#acp-cold-replay-keeps-checkpoint",
       "srcFiles": [
         "src/host/providers/antigravity-acp/history.ts"
       ]
@@ -921,11 +948,12 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): classify bridge tools without toolCall.name",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/providers/antigravity-acp/adapter.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI bridge tool classification when toolCall.name absent"
     },
     {
       "hash": "bdb8bd0f2d02b6f72ab83bbe5714fad8fe3139e7",
@@ -977,8 +1005,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): defer tool-call start until name arrives",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#qoder-defer-tool-call-start",
       "srcFiles": [
         "src/host/providers/qoder/mapper.ts"
       ]
@@ -991,12 +1019,13 @@
       "scope": "qoder",
       "subject": "fix(qoder): neutralize upstream identity-phrase gate",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/mapper.ts"
-      ]
+      ],
+      "reason": "Upstream Qoder WAF/identity-phrase server-side gate workaround"
     },
     {
       "hash": "71e9ca08387c359a2c1bb6247a344427082be4d8",
@@ -1021,8 +1050,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): align wire identity and cap output tokens",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#qoder-cosy-signature-and-path",
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/cosy.ts",
@@ -1038,11 +1067,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): guard truncated tool results against JSON parsing",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/runtime/codemode/rules.ts"
-      ]
+      ],
+      "reason": "Pure LLM guidance prose edit (truncated tool result JSON note)"
     },
     {
       "hash": "8a7ab08a186ab5a77680975c50e96f6bb635579c",
@@ -1105,11 +1135,12 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): stop forcing premature DSH compaction",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#acp-default-context-window",
       "srcFiles": [
         "src/host/providers/antigravity-acp/types.ts"
-      ]
+      ],
+      "reason": "Verified Antigravity ACP fallback context window constant avoids premature compaction"
     },
     {
       "hash": "208933ed5defbfb1c8c0a0259f84ede1b1797034",
@@ -1119,8 +1150,8 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): harden prompt budget and native tool handling",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#acp-cap-prompt-text-bytes",
       "srcFiles": [
         "src/client/locales-ru/antigravity-acp.ts",
         "src/client/providers/antigravity-acp/AntigravityAcpSection.tsx",
@@ -1142,12 +1173,13 @@
       "scope": "unscoped",
       "subject": "fix: repair Copilot sign-in lifecycle",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/providers/copilot/CopilotSection.tsx",
         "src/host/providers/copilot/routes.ts"
-      ]
+      ],
+      "reason": "Interactive Copilot device-flow sign-in lifecycle in client UI & routes"
     },
     {
       "hash": "a30892b5d68a0c525d7cf07b71cdf676a83f3f8a",
@@ -1157,12 +1189,13 @@
       "scope": "unscoped",
       "subject": "fix: tidy Grok settings actions and docs footer",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/providers/grok/GrokSection.tsx",
         "src/client/providers/grok/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI layout/footer tweak (Grok settings card)"
     },
     {
       "hash": "ec89297ac0a1dbe75b89eb619cde7f62b7384a4b",
@@ -1172,12 +1205,13 @@
       "scope": "unscoped",
       "subject": "fix: unify shared quota card styling with Kimi",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/common/styles.ts",
         "src/client/providers/kimi-code/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS styling tweak (shared quota card styles)"
     },
     {
       "hash": "6293da2f140d5a1fcbb5b1cab931eb8b28043a4b",
@@ -1187,8 +1221,8 @@
       "scope": "unscoped",
       "subject": "fix: restore Gemini tool replay and team preset consistency",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#opencode-go-gemini-tool-replay",
       "srcFiles": [
         "src/host/providers/opencode-go/mapper-gemini.ts"
       ]
@@ -1213,8 +1247,8 @@
       "scope": "runtime",
       "subject": "fix(runtime): sustain the DeepSeek reasoning seed across steps",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#reasoning-seed-idempotence",
       "srcFiles": [
         "src/client/features/progress-updates/locales.ts",
         "src/client/locales-ru/progress-updates.ts",
@@ -1230,11 +1264,12 @@
       "scope": "qianfan-token-plan",
       "subject": "fix(qianfan-token-plan): ship the V4.1 Flash 1017 snapshot and its image input",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#qianfan-v41-flash-1017-snapshot",
       "srcFiles": [
         "src/host/providers/qianfan-token-plan/model-catalog.ts"
-      ]
+      ],
+      "reason": "Static catalog entry deepseek-v4.1-flash-1017 with supportsImages=true verified"
     },
     {
       "hash": "b43ab96da15c252cc949d11353ff6e84ddb80c3c",
@@ -1258,8 +1293,8 @@
       "scope": "unscoped",
       "subject": "fix: re-dispatch frozen requests so the reasoning seed and custom compaction prompt apply",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#compaction-prompt-replacement",
       "srcFiles": [
         "src/compat.ts",
         "src/host/infra/hub/compaction-prompt.ts",
@@ -1274,8 +1309,8 @@
       "scope": "runtime",
       "subject": "fix(runtime): keep the DeepSeek V4.1 Flash reasoning seed on frozen requests",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#reasoning-seed-frozen-input",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/reasoning-seed.ts"
       ]
@@ -1288,11 +1323,12 @@
       "scope": "qianwen-token-plan",
       "subject": "fix(qianwen-token-plan): give every chat model the documented reasoning ladder",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#qianwen-catalog-invariants",
       "srcFiles": [
         "src/host/providers/qianwen-token-plan/model-catalog.ts"
-      ]
+      ],
+      "reason": "Static Qianwen model catalog row uniqueness and resolution verified"
     },
     {
       "hash": "3593c29218db471299d91b9bcf81337a44797d18",
@@ -1318,12 +1354,13 @@
       "scope": "preset",
       "subject": "fix(preset): 子代理不适用清单补上 R-T",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/compat.ts",
         "src/host/runtime/presets/agent-preset.ts"
-      ]
+      ],
+      "reason": "Pure preset prompt wording edit (add R-T to subagent checklist)"
     },
     {
       "hash": "89520dfd4b61f237f8d97d6f3f53faecfdbb049d",
@@ -1333,12 +1370,13 @@
       "scope": "preset",
       "subject": "fix(preset): 班组模式不再自行挂载团队任务板",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#dispatch-preset-resolution",
       "srcFiles": [
         "src/compat.ts",
         "src/host/runtime/presets/agent-preset.ts"
-      ]
+      ],
+      "reason": "Verified DISPATCH_PRESET structure resolves cleanly with resolveDispatchPreset"
     },
     {
       "hash": "a6b9d2c7b4066335079b4dbe16728fb8ab6c8175",
@@ -1380,7 +1418,7 @@
       "scope": "qoder",
       "subject": "fix(qoder): make the queue visible, follow upstream model keys, add opt-in check-in",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/locales-ru/qoder.ts",
@@ -1393,7 +1431,8 @@
         "src/host/providers/qoder/checkin.ts",
         "src/host/providers/qoder/client-type.ts",
         "src/host/providers/qoder/client.ts"
-      ]
+      ],
+      "reason": "Live Qoder upstream queue visibility UI, model keys & opt-in check-in wiring"
     },
     {
       "hash": "1c37176a17f7a26ec021e67f166514802168c79b",
@@ -1418,11 +1457,12 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): expose consult_advisor natively so the advisor is reachable",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#dispatch-preset-resolution",
       "srcFiles": [
         "src/host/runtime/presets/agent-preset.ts"
-      ]
+      ],
+      "reason": "Verified DISPATCH_PRESET static resolution succeeds under present/absent optional packages"
     },
     {
       "hash": "687e287e59bba458682da28a340cbfdd640f8902",
@@ -1432,11 +1472,12 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): align nudge threshold default with host schema",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/features/progress-updates/settings-section.tsx"
-      ]
+      ],
+      "reason": "Client React settings-section UI default number alignment"
     },
     {
       "hash": "5c71e30b34ea111371e157294f7a0ae06fa164b6",
@@ -1446,11 +1487,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): read Cordis proxy context properties safely",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/entries/codemode.ts"
-      ]
+      ],
+      "reason": "Cordis entry proxy wrapper safe property read in codemode bundle entry"
     },
     {
       "hash": "f3072ba28110f5ddfa83433814eba380088cd59b",
@@ -1460,8 +1502,8 @@
       "scope": "runtime",
       "subject": "fix(runtime): harden 0.2.3-alpha.3 cache guards, observation resets, and subagent defaultModel authorization",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#cache-guards-observation-and-subagent",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/observation-tagger.ts",
         "src/host/runtime/guards/subagent-model-authorization.ts",
@@ -1493,8 +1535,8 @@
       "scope": "advisor",
       "subject": "fix(advisor): keep tool calls and the evidence the budget already fits",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#advisor-transcript-keeps-tool-calls-and-evidence",
       "srcFiles": [
         "src/compat.ts",
         "src/host/providers/kimi-code/mapper.ts",
@@ -1511,8 +1553,8 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): guard live subagent model probe against cordis proxy (#144)",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#subagent-cordis-proxy-guard",
       "srcFiles": [
         "src/host/runtime/guards/subagent-model-authorization.ts"
       ]
@@ -1525,8 +1567,8 @@
       "scope": "claude",
       "subject": "fix(claude): sign only the billing block, never quoted history (#139)",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#claude-code-cch-billing-block-only",
       "srcFiles": [
         "src/host/providers/_claude-shared/claude-code-cch.ts",
         "src/host/providers/claude-api/adapter.ts",
@@ -1542,12 +1584,13 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): bridge final decision cards to DSH",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/providers/aws-quick/adapter.ts",
         "src/host/providers/aws-quick/client.ts"
-      ]
+      ],
+      "reason": "Live AWS Quick final decision card adapter/WebSocket stream bridging"
     },
     {
       "hash": "828ee340824f8cf0cbbb8739356998b5b5597d2b",
@@ -1557,8 +1600,8 @@
       "scope": "claude",
       "subject": "fix(claude): skip tool cache marker ahead of global system block (#138)",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#claude-skip-tool-cache-marker-without-system-cache",
       "srcFiles": [
         "src/host/providers/claude-api/mapper.ts",
         "src/host/providers/claude/mapper.ts"
@@ -1572,11 +1615,12 @@
       "scope": "codex",
       "subject": "fix(codex): wrap account import actions",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/providers/codex-chatgpt/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS styling tweak (Codex account import button wrap)"
     },
     {
       "hash": "cd56272f22f2c9b48d27a688e6354e21234adce1",
@@ -1586,8 +1630,8 @@
       "scope": "opendesign",
       "subject": "fix(opendesign): normalize object-root oneOf schemas (#137)",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#opendesign-oneof-and-thinking",
       "srcFiles": [
         "src/host/providers/opendesign/mapper.ts"
       ]
@@ -1600,13 +1644,14 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): prevent automatic prompt replay",
       "category": "reasoning/replay/effort",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/providers/antigravity-acp/adapter.ts",
         "src/host/providers/antigravity-acp/binary.ts",
         "src/host/providers/antigravity-acp/errors.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI automatic prompt replay suppression on binary errors"
     },
     {
       "hash": "b3d949acc7f04267cba05d8f05d943644293202a",
@@ -1630,11 +1675,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): clarify path and edit preconditions",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/runtime/codemode/rules.ts"
-      ]
+      ],
+      "reason": "Pure LLM guidance prose edit (codemode path/edit preconditions)"
     },
     {
       "hash": "77ca17ff0f44fcbac2b011a9aea45b3205737a66",
@@ -1644,8 +1690,8 @@
       "scope": "opencode-go",
       "subject": "fix(opencode-go): preserve tool names through argument deltas (#134)",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#opencode-go-preserve-tool-name",
       "srcFiles": [
         "src/host/providers/opencode-go/mapper.ts"
       ]
@@ -1658,8 +1704,8 @@
       "scope": "state-anchor",
       "subject": "fix(state-anchor): keep continuations and automated messages from replacing the goal",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#goal-intake-continuations-ignored",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/goal-intake.ts",
         "src/host/runtime/deepseek-v41-flash/state-anchor.ts",
@@ -1674,8 +1720,8 @@
       "scope": "providers",
       "subject": "fix(providers): send auxiliary requests at the session's reasoning effort",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#session-effort-memory",
       "srcFiles": [
         "src/host/common/session-effort-memory.ts",
         "src/host/providers/antigravity-acp/adapter.ts",
@@ -1697,11 +1743,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): name win_bash in the Code Mode shell guidance",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/runtime/codemode/rules.ts"
-      ]
+      ],
+      "reason": "Pure LLM guidance prose edit (win_bash naming in codemode rules)"
     },
     {
       "hash": "8f4232b26d69005084b6f8a93529976372c9ec2e",
@@ -1711,8 +1758,8 @@
       "scope": "state-anchor",
       "subject": "fix(state-anchor): let the latest request override earlier turns",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#goal-intake-latest-overrides",
       "srcFiles": [
         "src/host/runtime/deepseek-v41-flash/state-anchor.ts",
         "src/host/runtime/open-models/profiles.ts",
@@ -1727,11 +1774,12 @@
       "scope": "hub",
       "subject": "fix(hub): equalize proxy control gaps",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/hub-styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS gap tweak (hub proxy controls)"
     },
     {
       "hash": "85ef788ceda18a136df02db916d6ef1396b433a4",
@@ -1741,11 +1789,12 @@
       "scope": "hub",
       "subject": "fix(hub): align proxy selector spacing",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/hub-styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS spacing tweak (hub proxy selector)"
     },
     {
       "hash": "529d2416e8a70def64cc6364277a1cab30948e88",
@@ -1767,12 +1816,13 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): correct native shell guidance",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/runtime/codemode/rules.ts",
         "src/host/runtime/presets/agent-preset.ts"
-      ]
+      ],
+      "reason": "Pure LLM guidance prose edit (native shell guidance)"
     },
     {
       "hash": "762d3063ce8436c3432ba13ca9ef907b8806e4c1",
@@ -1782,15 +1832,16 @@
       "scope": "opencode-go",
       "subject": "fix(opencode-go): refresh and show subscription quota",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#session-quota-adapters-registry",
       "srcFiles": [
         "src/client/features/session-quota/adapters.ts",
         "src/client/features/session-quota/session-quota-store.ts",
         "src/client/providers/opencode-go/OpenCodeGoQuotaCard.tsx",
         "src/client/providers/opencode-go/OpenCodeGoSection.tsx",
         "src/client/providers/opencode-go/styles.ts"
-      ]
+      ],
+      "reason": "Verified SESSION_QUOTA_ADAPTERS registry populated (>= 15 lines) and formatRemainingPercent bounds"
     },
     {
       "hash": "8f54204ff82524bb3da22e6e2a4e9545b56c44f4",
@@ -1800,13 +1851,14 @@
       "scope": "hub",
       "subject": "fix(hub): restore per-line proxy shortcuts",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/HubOverview.tsx",
         "src/client/hub/HubProviderRow.tsx",
         "src/client/hub/hub-styles.ts"
-      ]
+      ],
+      "reason": "Client HubOverview JSX shortcut buttons & styles"
     },
     {
       "hash": "5229a5b6cc182fd06a4094112cb764b5527f2e84",
@@ -1816,8 +1868,8 @@
       "scope": "account-pool",
       "subject": "fix(account-pool): re-probe an unusable pool store instead of caching it for the process",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#unusable-keyring-reprobe",
       "srcFiles": [
         "src/host/common/account-pool.ts",
         "src/host/providers/workbuddy/account-pool.ts"
@@ -1831,11 +1883,12 @@
       "scope": "hub",
       "subject": "fix(hub): add a picked provider to the overview instead of opening its page",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/HubOverview.tsx"
-      ]
+      ],
+      "reason": "Client HubOverview click navigation UX (add picked provider vs open page)"
     },
     {
       "hash": "9c4739beb7e8b61ca80f1507464a03aa6bf26ca4",
@@ -1845,11 +1898,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): resolve host-realm PtcImage and PtcInspectableValue by instanceof check",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/entries/codemode.ts"
-      ]
+      ],
+      "reason": "Cross-realm VM instanceof check for host-injected PtcImage in codemode entry"
     },
     {
       "hash": "0861f7864f7106ab04d8cf3029572525198f1c3d",
@@ -1859,14 +1913,15 @@
       "scope": "discipline",
       "subject": "fix(discipline): provide finite order on injected system-prompt sections",
       "category": "client-ui/i18n",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#discipline-finite-order",
       "srcFiles": [
         "src/host/deepseek-v41-flash/discipline.ts",
         "src/host/deepseek-v41-flash/index.ts",
         "src/host/open-models/discipline.ts",
         "src/host/open-models/index.ts"
-      ]
+      ],
+      "reason": "Verified OPEN_MODEL_DISCIPLINE_ORDER & DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER are finite numbers"
     },
     {
       "hash": "dc1e0d9c66b35ae77c9de27363c9fd8b7a6ca262",
@@ -1917,11 +1972,12 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): reuse approved connector instead of nonce-gated update",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/tool-bridge.ts"
-      ]
+      ],
+      "reason": "Live AWS Quick external MCP connector nonce/approval state flow"
     },
     {
       "hash": "37f8960e6be455ae0efcb1ef6f64c530a01c6358",
@@ -1946,8 +2002,8 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): stop reporting cumulative cachedReadTokens as context",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#acp-usage-excludes-cumulative-cache",
       "srcFiles": [
         "src/host/antigravity-acp/adapter.ts"
       ]
@@ -1960,11 +2016,12 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): run MCP bridge on bundled Node instead of the Electron app",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/tool-bridge.ts"
-      ]
+      ],
+      "reason": "External Electron vs bundled Node executable selection for MCP stdio bridge"
     },
     {
       "hash": "5a57786e8975772bde82b8e2e297971d9e1cab94",
@@ -1986,8 +2043,8 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): preserve connector state and match calls in receipt order",
       "category": "client-ui/i18n",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#aws-quick-broker-receipt-order-matching",
       "srcFiles": [
         "src/entry-aws-quick-mcp.ts",
         "src/host/aws-quick/execution-broker.ts",
@@ -2002,11 +2059,12 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): restore persisted MCP tool schemas",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/tool-bridge.ts"
-      ]
+      ],
+      "reason": "External AWS Quick stdio MCP bridge persisted tool schema reload"
     },
     {
       "hash": "8759a74d4d0235ad17bd277f71f6d885a5723474",
@@ -2016,12 +2074,13 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): stabilize MCP stdio tool bridge",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/entry-aws-quick-mcp.ts",
         "src/host/aws-quick/tool-bridge.ts"
-      ]
+      ],
+      "reason": "External AWS Quick stdio MCP bridge child-process protocol stabilization"
     },
     {
       "hash": "a49abc026bc1d79c5b5308a28daf0774c8eb4873",
@@ -2031,8 +2090,8 @@
       "scope": "unscoped",
       "subject": "fix: isolate identical AWS Quick tool calls",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#aws-quick-broker-isolate-identical-calls",
       "srcFiles": [
         "src/host/aws-quick/execution-broker.ts"
       ]
@@ -2045,8 +2104,8 @@
       "scope": "compact-after-turn",
       "subject": "fix(compact-after-turn): read the compaction engine from the agent scope",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#resolve-compact-agent-provider",
       "srcFiles": [
         "src/host/compact-after-turn/index.ts",
         "src/index.ts"
@@ -2060,11 +2119,12 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): state question and plan tool guidance without rationale",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/protocol.ts"
-      ]
+      ],
+      "reason": "Pure LLM guidance prose edit (AWS Quick question/plan prompt text)"
     },
     {
       "hash": "5913330b84553c67209714698647c1e37dddf476",
@@ -2074,8 +2134,8 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): translate Quick decisions, plan context and tool approvals",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#aws-quick-permission-and-markup",
       "srcFiles": [
         "src/host/aws-quick/adapter.ts",
         "src/host/aws-quick/client.ts",
@@ -2091,8 +2151,8 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): separate DSH control context from Quick user input",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#aws-quick-protocol-framing",
       "srcFiles": [
         "src/host/aws-quick/adapter.ts",
         "src/host/aws-quick/protocol.ts"
@@ -2106,12 +2166,13 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): tolerate long Smart turns and classify stream errors",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/adapter.ts",
         "src/host/aws-quick/client.ts"
-      ]
+      ],
+      "reason": "Live AWS Quick long Smart turn WebSocket keepalive and stream handling"
     },
     {
       "hash": "f9c0acc65b6f40113b85844c329b2afe8e96bef9",
@@ -2121,11 +2182,12 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): wait for real MCP matching in tests",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/execution-broker.ts"
-      ]
+      ],
+      "reason": "Test timing helper adjustment in AWS Quick execution broker"
     },
     {
       "hash": "b666fbad110ccdcefd5542f6998741c0caf172dd",
@@ -2135,11 +2197,12 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): preserve connector state across host restarts",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/aws-quick/tool-bridge.ts"
-      ]
+      ],
+      "reason": "External AWS Quick MCP connector persistence across host restarts"
     },
     {
       "hash": "e8c94e407327bc86debd4b07f1f29a91cb407f68",
@@ -2149,8 +2212,8 @@
       "scope": "claude",
       "subject": "fix(claude): normalize replayed tool ids and retain cache breakpoints",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#claude-tool-id-and-cache-breakpoints",
       "srcFiles": [
         "src/host/claude-api/mapper.ts",
         "src/host/claude/mapper.ts",
@@ -2181,11 +2244,12 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): declare image input",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#acp-declares-image-input",
       "srcFiles": [
         "src/host/antigravity-acp/types.ts"
-      ]
+      ],
+      "reason": "Verified Antigravity ACP toModelInfo declares [\"text\", \"image\"] inputModalities"
     },
     {
       "hash": "d7c0e01984e9a2739abdfd41ac0d5a133602129e",
@@ -2195,11 +2259,12 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): let the API key field span the account card",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/kimi-code/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS styling tweak (Kimi API key field width)"
     },
     {
       "hash": "557d9ae4e68e70b09909613a49a0b2e580eb63aa",
@@ -2209,13 +2274,14 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): declare a context window so model switches stop failing (#119)",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#acp-default-context-window",
       "srcFiles": [
         "src/host/antigravity-acp/adapter.ts",
         "src/host/antigravity-acp/catalog.ts",
         "src/host/antigravity-acp/types.ts"
-      ]
+      ],
+      "reason": "Verified Antigravity ACP FALLBACK_CONTEXT_WINDOW and defaultContextWindow return positive window"
     },
     {
       "hash": "0f25b5a5e2738af5d31e9e9ab0c181b96c06b676",
@@ -2225,12 +2291,13 @@
       "scope": "claude",
       "subject": "fix(claude): handle idle streams and disconnect retries (#118)",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/claude/types.ts"
-      ]
+      ],
+      "reason": "Live Claude HTTP/2 idle stream disconnect retry loop in adapter"
     },
     {
       "hash": "5ffc41574eaf89443819911edc15e0dd60878ee4",
@@ -2240,8 +2307,8 @@
       "scope": "subagent",
       "subject": "fix(subagent): align configured routes with session authorization",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#subagent-route-authorization",
       "srcFiles": [
         "src/client/subagent/subagent-card-controller.ts",
         "src/host/subagent-model-authorization.ts",
@@ -2257,8 +2324,8 @@
       "scope": "unscoped",
       "subject": "fix: improve RelayOne non-GPT model support",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#relayone-non-gpt-protocol-selection",
       "srcFiles": [
         "src/client/relayone/RelayOneComposerQuota.tsx",
         "src/host/relayone/mapper-openai.ts",
@@ -2273,14 +2340,15 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): prevent ACP temp extraction leaks (#117)",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity-acp/acp-client.ts",
         "src/host/antigravity-acp/binary.ts",
         "src/host/antigravity-acp/login.ts",
         "src/host/antigravity-acp/process-temp.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI OS temp extraction directory lifecycle"
     },
     {
       "hash": "1ecf96b31444e1bf3f5cf34d3774d75faa3a1bac",
@@ -2305,8 +2373,8 @@
       "scope": "relayone",
       "subject": "fix(relayone): preserve tool-batch progress text",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#relayone-preserve-tool-batch-progress-text",
       "srcFiles": [
         "src/host/relayone/mapper-openai.ts"
       ]
@@ -2338,7 +2406,7 @@
       "scope": "unscoped",
       "subject": "fix: resolve Claude and Antigravity regressions",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity-acp/catalog.ts",
@@ -2346,7 +2414,8 @@
         "src/host/claude/client.ts",
         "src/host/claude/mapper.ts",
         "src/host/claude/model-catalog.ts"
-      ]
+      ],
+      "reason": "Historical multi-line Claude & Antigravity ACP regression bundle"
     },
     {
       "hash": "24e4b11a9a39778de4f20d865b5e9d11fe605f2f",
@@ -2356,7 +2425,7 @@
       "scope": "unscoped",
       "subject": "fix: tidy qianwen key-row spacing and remove redundant local stats block",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/locales-ru/qianwen-token-plan.ts",
@@ -2364,7 +2433,8 @@
         "src/client/qianwen-token-plan/locales.ts",
         "src/client/qianwen-token-plan/styles.ts",
         "src/client/qianwen-token-plan/useQianwenSection.ts"
-      ]
+      ],
+      "reason": "Pure UI spacing tweak (Qianwen key-row)"
     },
     {
       "hash": "0555c65cad9f2056ec83b364d71fa51a5080a0f9",
@@ -2374,13 +2444,14 @@
       "scope": "unscoped",
       "subject": "fix: support standalone Antigravity ACP sign-in (#112)",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity-acp/binary.ts",
         "src/host/antigravity-acp/login.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "External standalone agy ACP CLI binary discovery and sign-in"
     },
     {
       "hash": "8d978cd77bce4df37a40a43d1dfd4950af33c87e",
@@ -2390,7 +2461,7 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): stop auxiliary turns from closing the live one",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity-acp/AntigravityAcpSection.tsx",
@@ -2403,7 +2474,8 @@
         "src/host/antigravity-acp/errors.ts",
         "src/host/antigravity-acp/login.ts",
         "src/host/antigravity-acp/mcp-bridge.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI live session ownership vs auxiliary turn lifecycle"
     },
     {
       "hash": "00fd157f66ef9251e0ca271500b68f52c6cae840",
@@ -2413,8 +2485,8 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): anchor cold replays on the human request",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#acp-cold-replay-anchors-human-request",
       "srcFiles": [
         "src/host/antigravity-acp/history.ts"
       ]
@@ -2446,7 +2518,7 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): stop spawning agy once the line is switched off",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity-acp/AntigravityAcpSection.tsx",
@@ -2455,7 +2527,8 @@
         "src/host/antigravity-acp/adapter.ts",
         "src/host/antigravity-acp/routes.ts",
         "src/host/antigravity-acp/subagent.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI child-process spawn lifecycle gating"
     },
     {
       "hash": "85dcaaafbcfc2127926cb001be048eb72fec7322",
@@ -2510,12 +2583,13 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): return tool-result images to the agent as MCP image content",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity-acp/adapter.ts",
         "src/host/antigravity-acp/mcp-bridge.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI MCP tool-result image response bridge"
     },
     {
       "hash": "bf6c1bfe8aa713d322e9f21d325fc9d0bc5a8ea9",
@@ -2525,14 +2599,15 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): default tool permissions to allow",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#acp-default-settings",
       "srcFiles": [
         "src/client/antigravity-acp/AntigravityAcpSection.tsx",
         "src/client/antigravity-acp/locales.ts",
         "src/client/locales-ru/antigravity-acp.ts",
         "src/host/antigravity-acp/settings.ts"
-      ]
+      ],
+      "reason": "Verified defaultAntigravityAcpSettings and null-fallback parsing"
     },
     {
       "hash": "f4251c0aa24154071dd364e5af305710a1c2452f",
@@ -2542,7 +2617,7 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): keep the turn alive when the agent uses its own tools",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity-acp/AntigravityAcpSection.tsx",
@@ -2555,7 +2630,8 @@
         "src/host/common/i18n/ru.ts",
         "src/host/common/i18n/zh.ts",
         "src/shared/antigravity-acp-contracts.ts"
-      ]
+      ],
+      "reason": "External agy ACP CLI native tool turn keepalive lifecycle"
     },
     {
       "hash": "bb3b505be097a854ee92686a92921b0c2db992f7",
@@ -2577,13 +2653,14 @@
       "scope": "unscoped",
       "subject": "fix: restore xhigh for Gemini 4 Hydrogen on Antigravity",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity-acp/adapter.ts",
         "src/host/antigravity-acp/catalog.ts",
         "src/host/antigravity-acp/types.ts"
-      ]
+      ],
+      "reason": "External upstream Antigravity catalog xhigh entry for Gemini 4 Hydrogen"
     },
     {
       "hash": "77e95c0d6dcc7025a09ef7ef14528ceae41b947e",
@@ -2593,12 +2670,13 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): stop an empty model selection from looking like an unsynced catalogue",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity-acp/AntigravityAcpSection.tsx",
         "src/host/antigravity-acp/routes.ts"
-      ]
+      ],
+      "reason": "Client Antigravity ACP empty selection badge state vs routes DTO"
     },
     {
       "hash": "432cba542e7a14a9ec5b4094861eec9bddae1ad6",
@@ -2608,14 +2686,15 @@
       "scope": "antigravity-acp",
       "subject": "fix(antigravity-acp): make the sign-in state visible and tighten the card layout",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity-acp/AntigravityAcpSection.tsx",
         "src/client/antigravity-acp/locales.ts",
         "src/client/antigravity-acp/styles.ts",
         "src/client/locales-ru/antigravity-acp.ts"
-      ]
+      ],
+      "reason": "Pure UI card layout tweak (Antigravity ACP sign-in state)"
     },
     {
       "hash": "07b318c77a15de96ee3ae166b3c4e1d7e3582048",
@@ -2625,11 +2704,12 @@
       "scope": "client",
       "subject": "fix(client): restore shared account-card skeleton lost with Antigravity removal",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/common/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS styling tweak (shared account-card skeleton)"
     },
     {
       "hash": "6582a6740f1c3e95658d4d01908c3b7331238958",
@@ -2639,14 +2719,15 @@
       "scope": "unscoped",
       "subject": "fix: prevent Kimi idle-timeout retry amplification",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/types.ts",
         "src/host/proxy-manager.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Live Kimi idle-timeout retry budget tuning across adapter & ProxyManager"
     },
     {
       "hash": "50a7f81b51a4e8131d5bee278b1da24e1175db18",
@@ -2679,12 +2760,13 @@
       "scope": "unscoped",
       "subject": "fix: ship the native tool executor as an optional peer, not a dependency",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/agent-preset.ts",
         "src/host/preset-sync.ts"
-      ]
+      ],
+      "reason": "Optional peer dependency packaging adjustment for native tool executor"
     },
     {
       "hash": "36e461038954d60f421cc0142d968e415bd27cd4",
@@ -2694,8 +2776,8 @@
       "scope": "antigravity",
       "subject": "fix(antigravity): give the wait before the first chunk its own idle budget",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#idle-watchdog-first-chunk-window",
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/types.ts",
@@ -2723,8 +2805,8 @@
       "scope": "opendesign",
       "subject": "fix(opendesign): keep an account when the plan withholds a model",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#opendesign-is-model-served",
       "srcFiles": [
         "src/client/opendesign/OpenDesignSection.tsx",
         "src/host/opendesign/adapter.ts",
@@ -2741,7 +2823,7 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): remove client-side upstream pinning",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/cline-pass/ClinePassSection.tsx",
@@ -2754,7 +2836,8 @@
         "src/host/cline-pass/engine.ts",
         "src/host/cline-pass/line.ts",
         "src/host/cline-pass/mapper.ts"
-      ]
+      ],
+      "reason": "Upstream Cline Pass gateway policy change removing client-side pinning"
     },
     {
       "hash": "8cb57f9c9b3e70a49090c192b36d60f81216f324",
@@ -2764,8 +2847,8 @@
       "scope": "command-code",
       "subject": "fix(command-code): classify severed streams as transport",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#command-code-failure-classification",
       "srcFiles": [
         "src/host/command-code/adapter.ts"
       ]
@@ -2778,15 +2861,16 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): route all task tools through code_run",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#dispatch-preset-and-ptc-transport",
       "srcFiles": [
         "src/entry-codemode.ts",
         "src/host/agent-preset.ts",
         "src/host/codemode/rules.ts",
         "src/host/progress-updates/prompt.ts",
         "src/host/progress-updates/tool.ts"
-      ]
+      ],
+      "reason": "Verified DISPATCH_PRESET resolution and isPtcTransportName(\"code_run\") === true"
     },
     {
       "hash": "10effb5f1902980afb71617c2bf77aa48dad9e9e",
@@ -2796,11 +2880,12 @@
       "scope": "settings",
       "subject": "fix(settings): persist media tool toggle",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/index.ts"
-      ]
+      ],
+      "reason": "Host Cordis plugin settings schema registration for media tool toggle"
     },
     {
       "hash": "09f84102aed40997747239afe2e37b21706d6ab8",
@@ -2810,14 +2895,15 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): route non-whitelist tools through code_run",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#plan-mode-pipeline-and-preset",
       "srcFiles": [
         "src/entry-plan-mode-pipeline.ts",
         "src/entry-plan-mode.ts",
         "src/host/agent-preset.ts",
         "src/host/codemode/rules.ts"
-      ]
+      ],
+      "reason": "Verified plan-mode-pipeline default enablement and DISPATCH_PRESET static resolution"
     },
     {
       "hash": "391823887a05817c9828e34251a0aabfc931bcda",
@@ -2827,8 +2913,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): recover malformed question arguments",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-repair-question-whitespace",
       "srcFiles": [
         "src/host/dispatch-execution-guard.ts",
         "src/host/kimi-code/mapper.ts",
@@ -2877,8 +2963,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): preserve account affinity and add request guards",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#cache-affinity-candidate-ordering",
       "srcFiles": [
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/client/kimi-code/locales.ts",
@@ -2925,12 +3011,13 @@
       "scope": "client",
       "subject": "fix(client): keep the primary button's fill while it is hovered",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity/styles.ts",
         "src/client/kimi-code/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS hover fill tweak (primary button)"
     },
     {
       "hash": "e4a833f29ca05176fe87d6f4a42fefc323b2cf2e",
@@ -2940,11 +3027,12 @@
       "scope": "client",
       "subject": "fix(client): stop the dispatch card from failing the whole client entry",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/index.tsx"
-      ]
+      ],
+      "reason": "Client Cordis entry error boundary around dispatch card mount"
     },
     {
       "hash": "ffd29e6691a86fa5db6f241adbd3e98791ef6eaf",
@@ -2983,11 +3071,12 @@
       "scope": "proxy",
       "subject": "fix(proxy): hide the console window of every system probe (#91)",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/proxy-manager.ts"
-      ]
+      ],
+      "reason": "Windows child_process windowsHide flag for OS console window suppression"
     },
     {
       "hash": "a299bb334751e82c73ff78107c5bd01894f4dc0b",
@@ -2997,8 +3086,8 @@
       "scope": "mappers",
       "subject": "fix(mappers): split parallel OpenAI tool_calls reusing the same stream index",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#parallel-openai-same-index-split",
       "srcFiles": [
         "src/host/cline-pass/mapper.ts",
         "src/host/command-code/mapper.ts",
@@ -3018,8 +3107,8 @@
       "scope": "host",
       "subject": "fix(host): guard every Anthropic Messages line against unpaired tool calls",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#clean-orphaned-tool-calls",
       "srcFiles": [
         "src/host/claude/mapper.ts",
         "src/host/command-code/mapper.ts",
@@ -3039,8 +3128,8 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): point the nudge at the reachable call form",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#progress-updates-nudge-keys",
       "srcFiles": [
         "src/host/progress-updates/nudge.ts"
       ]
@@ -3053,8 +3142,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): drop tool calls that have no result before sending",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#clean-orphaned-tool-calls",
       "srcFiles": [
         "src/host/minimax-code/mapper.ts"
       ]
@@ -3067,11 +3156,12 @@
       "scope": "codemode",
       "subject": "fix(codemode): 示例改读 glob 的 paths 字段，不再把工具结果信封当数组",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/codemode/rules.ts"
-      ]
+      ],
+      "reason": "Pure LLM guidance example edit (glob paths field in codemode rules)"
     },
     {
       "hash": "1ad7af2a1c705c502530e46f67566c9de69e0035",
@@ -3111,11 +3201,12 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): match the tool-row height so updates line up",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/progress-updates/progress-row.tsx"
-      ]
+      ],
+      "reason": "Pure CSS height alignment (progress-updates tool row)"
     },
     {
       "hash": "7ab6ea673752a1d65fe875e3334e501ea5ed6286",
@@ -3125,8 +3216,8 @@
       "scope": "codex",
       "subject": "fix(codex): identify a pooled ChatGPT login by workspace and user",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#codex-identity-workspace-and-user",
       "srcFiles": [
         "src/host/codex-account-pool.ts",
         "src/host/codex-adopt.ts",
@@ -3145,8 +3236,8 @@
       "scope": "unscoped",
       "subject": "fix: fail a silent stream in two minutes on every route",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#idle-watchdog-timeout",
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/types.ts",
@@ -3168,7 +3259,7 @@
       "scope": "unscoped",
       "subject": "fix: align provider routes with official agents",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
@@ -3181,7 +3272,8 @@
         "src/host/cline-pass/adapter.ts",
         "src/host/cline-pass/mapper.ts",
         "src/host/command-code/adapter.ts"
-      ]
+      ],
+      "reason": "Historical multi-provider upstream agent header/route alignment (incl. removed antigravity)"
     },
     {
       "hash": "04c68646da75d55ee9d1d09ab1a4cde093f906b8",
@@ -3191,7 +3283,7 @@
       "scope": "unscoped",
       "subject": "fix: align Codex responses with CLI 0.166.0",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/compat.ts",
@@ -3202,7 +3294,8 @@
         "src/host/responses-mapper.ts",
         "src/host/wire-auth.ts",
         "src/shared/model-catalog.ts"
-      ]
+      ],
+      "reason": "Historical Codex CLI 0.166.0 wire alignment release bundle"
     },
     {
       "hash": "8e79c3d0fa0dec43a49e33e11d382ad983efd1fc",
@@ -3296,8 +3389,8 @@
       "scope": "unscoped",
       "subject": "fix: keep transient Kimi OAuth failures retryable",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-oauth-retryable-error",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/oauth.ts"
@@ -3311,8 +3404,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): stop a stale status answer from undoing a switch",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#single-flight-and-revision",
       "srcFiles": [
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/host/common/account-pool.ts",
@@ -3410,8 +3503,8 @@
       "scope": "llm-compat",
       "subject": "fix(llm-compat): read the tool call id from the result block in the body",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#llm-compat-normalize-tool-result-call-id",
       "srcFiles": [
         "src/host/common/llm-compat.ts"
       ]
@@ -3470,11 +3563,12 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): keep the composer badge text-only",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/workbuddy/WorkBuddyComposerQuota.tsx"
-      ]
+      ],
+      "reason": "Pure UI visual badge tweak (WorkBuddy text-only composer badge)"
     },
     {
       "hash": "50315495abd76bfcd48700e0cd2c64915e10cdf2",
@@ -3501,11 +3595,12 @@
       "scope": "unscoped",
       "subject": "fix: add gpt 6.1 terra to fallback catalog",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#codex-fallback-catalog",
       "srcFiles": [
         "src/shared/model-catalog.ts"
-      ]
+      ],
+      "reason": "Verified shared CODEX_MODEL_CATALOG non-empty baseline and fallback resolver"
     },
     {
       "hash": "a397f3bcd8d99a6b3139c72a3d3c0195a096c411",
@@ -3515,11 +3610,12 @@
       "scope": "proxy",
       "subject": "fix(proxy): recover from a destroyed pooled client",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/proxy-manager.ts"
-      ]
+      ],
+      "reason": "Live undici destroyed pooled HTTP client recovery inside ProxyManager"
     },
     {
       "hash": "ec2fdb067868d90d23f9e09882b8319e3bf0ddd9",
@@ -3529,8 +3625,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): 上游排队不再被说成「API 密钥无效」",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#qoder-queue-not-auth-error",
       "srcFiles": [
         "src/client/locales-ru/qoder.ts",
         "src/client/qoder/QoderSection.tsx",
@@ -3549,7 +3645,7 @@
       "scope": "opendesign",
       "subject": "fix(opendesign): make the attempt deadline a header deadline",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/claude/types.ts",
@@ -3557,7 +3653,8 @@
         "src/host/opendesign/adapter.ts",
         "src/host/qoder/types.ts",
         "src/host/step-code/types.ts"
-      ]
+      ],
+      "reason": "Network undici header-deadline timeout constant change across provider types"
     },
     {
       "hash": "c791ba73d3b3a80b70d62e67c56534c6bf3e2325",
@@ -3567,8 +3664,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): name the account from /me and tidy the quota card",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#client-format-percent-and-capacity",
       "srcFiles": [
         "src/client/command-code/CommandCodeComposerQuota.tsx",
         "src/client/common/format.ts",
@@ -3590,8 +3687,8 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): restore model routing on released harnesses",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#subagent-route-audit",
       "srcFiles": [
         "src/host/agent-preset.ts",
         "src/host/subagent-route-audit.ts"
@@ -3605,13 +3702,14 @@
       "scope": "opendesign",
       "subject": "fix(opendesign): default DeepSeek models to high effort",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#opendesign-deepseek-model-info",
       "srcFiles": [
         "src/host/opendesign/adapter.ts",
         "src/host/opendesign/catalog.ts",
         "src/host/opendesign/types.ts"
-      ]
+      ],
+      "reason": "Verified OpenDesign resolveModelInfo for DeepSeek entry"
     },
     {
       "hash": "8dcdaa02ce95c23304c8aaa6a42c771077209ba2",
@@ -3635,11 +3733,12 @@
       "scope": "minimax",
       "subject": "fix(minimax): register the media tools only while the line is enabled",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/index.ts"
-      ]
+      ],
+      "reason": "Host Cordis lifecycle gating registering MiniMax media tools only when enabled"
     },
     {
       "hash": "831815e0de90afe393e99cd6ab594a4f7488d7f3",
@@ -3661,12 +3760,13 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): keep long streams alive past header timeout",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/compat.ts",
         "src/host/cline-pass/adapter.ts"
-      ]
+      ],
+      "reason": "Network undici long-stream header timeout adjustment for Cline Pass"
     },
     {
       "hash": "f006e489f6546c6484558c2bd5bb6eb2fea34334",
@@ -3676,12 +3776,13 @@
       "scope": "antigravity",
       "subject": "fix(antigravity): retry interrupted response streams",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/mapper.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity stream retry removed (superseded by antigravity-acp)"
     },
     {
       "hash": "be1a7b691d861e401929e25a8ccea62672ae420b",
@@ -3691,11 +3792,12 @@
       "scope": "compat",
       "subject": "fix(compat): report the shipped version in the user-agent",
       "category": "network/security/proxy",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-auth-network-runtime.test.ts#plugin-version-sync",
       "srcFiles": [
         "src/compat.ts"
-      ]
+      ],
+      "reason": "Static invariant PLUGIN_VERSION === package.json version verified"
     },
     {
       "hash": "0317c4b351f533763dcc4c9c80035495c50e875c",
@@ -3705,8 +3807,8 @@
       "scope": "subagent",
       "subject": "fix(subagent): never veto an authorized route pair on a probe miss",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#subagent-authorized-pair-never-vetoed",
       "srcFiles": [
         "src/host/subagent-model-authorization.ts"
       ]
@@ -3719,8 +3821,8 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): unbreak subagent delegation on renamed model-selection keys",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#preferences-subagent-models-by-main-model",
       "srcFiles": [
         "src/host/agent-preset.ts",
         "src/host/subagent-model-authorization.ts"
@@ -3734,14 +3836,15 @@
       "scope": "codex",
       "subject": "fix(codex): keep the login row on one line with short labels and full accessible names",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
         "src/client/locales-ru/hub.ts",
         "src/client/locales.ts",
         "src/client/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI login row layout & short label tweak"
     },
     {
       "hash": "95b89a5ee8ee31ff89d291e1e35421adf2073b21",
@@ -3766,7 +3869,7 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): keep gateway metadata, harden the new has field",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/cline-pass/ClinePassSection.tsx",
@@ -3777,7 +3880,8 @@
         "src/host/cline-pass/token-store.ts",
         "src/host/cline-pass/tools.ts",
         "src/host/cline-pass/types.ts"
-      ]
+      ],
+      "reason": "External Cline Pass engine gateway metadata `has` field hardening"
     },
     {
       "hash": "3ab0e9a3727e3671ad86d1271ace46b109191575",
@@ -3787,8 +3891,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): drop the cache TTL selector and judge expiry at 30 minutes",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#cache-hint-30m-ttl-evaluation",
       "srcFiles": [
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/client/kimi-code/locales.ts",
@@ -3810,7 +3914,7 @@
       "scope": "qoder",
       "subject": "fix(qoder): recover PAT sign-in when the region is wrong",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/locales-ru/qoder.ts",
@@ -3819,7 +3923,8 @@
         "src/host/qoder/client.ts",
         "src/host/qoder/oauth.ts",
         "src/host/qoder/routes.ts"
-      ]
+      ],
+      "reason": "Live Qoder PAT region-mismatch HTTP retry during interactive sign-in"
     },
     {
       "hash": "bc5c39c7986936c12bd32aab8ed17ef1d9bb4557",
@@ -3829,13 +3934,14 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): keep enabled gateway rows and harden probe reads",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/cline-pass/engine.ts",
         "src/host/cline-pass/protocol.ts",
         "src/host/cline-pass/token-store.ts"
-      ]
+      ],
+      "reason": "External Cline Pass engine gateway probe response hardening"
     },
     {
       "hash": "3a7ccc1d84dd4ee2e9d404655b53fff9f18e0481",
@@ -3845,7 +3951,7 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): bill marketplace catalog adds against credits explicitly",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/cline-pass/ClinePassSection.tsx",
@@ -3854,7 +3960,8 @@
         "src/client/locales-ru/cline-pass.ts",
         "src/host/cline-pass/routes.ts",
         "src/shared/cline-pass-contracts.ts"
-      ]
+      ],
+      "reason": "Client Cline Pass marketplace credit billing confirmation UX & route"
     },
     {
       "hash": "bfcc26b19cfa00b49d50670e1d0c16ae7a17cbcd",
@@ -3864,11 +3971,12 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): align the 1017 display name and context with the gateway",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#cline-pass-output-budget",
       "srcFiles": [
         "src/host/cline-pass/types.ts"
-      ]
+      ],
+      "reason": "Verified Cline Pass catalog output budget ceiling invariants"
     },
     {
       "hash": "5746ab002949c97e31b8ae082557ec1e769c9f2e",
@@ -3878,7 +3986,7 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): read stream-frame routing, flag the anonymous contributor route",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/cline-pass/ClinePassSection.tsx",
@@ -3891,7 +3999,8 @@
         "src/host/cline-pass/routes.ts",
         "src/host/cline-pass/store.ts",
         "src/host/cline-pass/types.ts"
-      ]
+      ],
+      "reason": "Upstream Cline Pass binary stream-frame routing header telemetry"
     },
     {
       "hash": "2e454b9c8a661763a280ab4a8ff28aaa966876e3",
@@ -3901,12 +4010,13 @@
       "scope": "unscoped",
       "subject": "fix: remove Antigravity progress text prompt",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/mapper.ts",
         "src/host/antigravity/types.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity progress prompt removed (superseded by antigravity-acp)"
     },
     {
       "hash": "e42570426733d34de66e3a6cfe806c6ac4a59bf6",
@@ -3916,14 +4026,15 @@
       "scope": "unscoped",
       "subject": "fix: align DSH rc.3 presets and Claude capabilities",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/agent-preset.ts",
         "src/host/claude/mapper.ts",
         "src/host/claude/model-catalog.ts",
         "src/host/preset-sync.ts"
-      ]
+      ],
+      "reason": "Historical DSH rc.3 preset & Claude capability alignment bundle"
     },
     {
       "hash": "c1a3a4e6b50d240b17ac0a9600e9f7dd3e3c7981",
@@ -3933,14 +4044,15 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): grade the request-body ceiling by context tier",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-long-context-body-ceiling",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/mapper.ts",
         "src/host/kimi-code/model-catalog.ts",
         "src/host/kimi-code/types.ts"
-      ]
+      ],
+      "reason": "Verified LONG_CONTEXT_MESSAGE_BODY_BYTES exceeds standard 2 MB tier"
     },
     {
       "hash": "a263a749c7d7078c8cc1dff78eb25f98dba9319f",
@@ -3950,7 +4062,7 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): poll the quota instead of reading it once",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/cline-pass/ClinePassComposerQuota.tsx",
@@ -3958,7 +4070,8 @@
         "src/client/cline-pass/api.ts",
         "src/host/cline-pass/routes.ts",
         "src/shared/cline-pass-contracts.ts"
-      ]
+      ],
+      "reason": "Client Cline Pass quota polling interval timer in React section"
     },
     {
       "hash": "b05cdf76f9c37c5a380264a807d3dfe92c9612e8",
@@ -3968,8 +4081,8 @@
       "scope": "client",
       "subject": "fix(client): tolerate an already-registered Russian locale",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-client-i18n.test.ts#russian-locale-duplicate-tolerance",
       "srcFiles": [
         "src/client/common/line-locale.ts",
         "src/client/locales-ru/index.ts"
@@ -3983,7 +4096,7 @@
       "scope": "client",
       "subject": "fix(client): resolve provider card copy through the active locale (#64)",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity/AntigravitySection.tsx",
@@ -3996,7 +4109,8 @@
         "src/client/index.tsx",
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/client/kimi-code/KimiModelCapabilities.tsx"
-      ]
+      ],
+      "reason": "Client React locale hook wiring across provider JSX cards (partly includes removed antigravity)"
     },
     {
       "hash": "9b79023d75e8ebd28c3342ab1281816dc80b3cf7",
@@ -4006,7 +4120,7 @@
       "scope": "opendesign",
       "subject": "fix(opendesign): show the billed plan and credits from /billing/summary",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/opendesign/OpenDesignSection.tsx",
@@ -4016,7 +4130,8 @@
         "src/host/opendesign/routes.ts",
         "src/host/opendesign/types.ts",
         "src/shared/opendesign-contracts.ts"
-      ]
+      ],
+      "reason": "Live OpenDesign /billing/summary HTTP payload display in client card"
     },
     {
       "hash": "51d6a4ee73c9fc99c8c4f374445a48522b9d438d",
@@ -4026,8 +4141,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): recover from the 2 MB body ceiling instead of ending the turn",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-body-size-refusal",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/mapper.ts",
@@ -4042,15 +4157,16 @@
       "scope": "qoder",
       "subject": "fix(qoder): show each model's capabilities and stop dropping the ladder",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#client-format-capacity-roundtrip",
       "srcFiles": [
         "src/client/common/format.ts",
         "src/client/qoder/QoderSection.tsx",
         "src/client/qoder/locales.ts",
         "src/host/qoder/client.ts",
         "src/host/qoder/model-catalog.ts"
-      ]
+      ],
+      "reason": "Verified client formatCapacity / parsePositiveCapacity helpers and Qoder model catalog"
     },
     {
       "hash": "e2062ae2ecf3efa4fcb71eb1d91b8fe8f4a1cf47",
@@ -4060,7 +4176,7 @@
       "scope": "qoder",
       "subject": "fix(qoder): bring the line back into the model picker and stop the whole id vocabulary mismatch",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/common/ModelChecklist.tsx",
@@ -4073,7 +4189,8 @@
         "src/host/qoder/routes.ts",
         "src/host/qoder/token-store.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Historical Qoder catalog id vocabulary migration across client & host routes"
     },
     {
       "hash": "ce70807bb8d79a4719faa8a8068d81e02caf26cc",
@@ -4083,12 +4200,13 @@
       "scope": "qoder",
       "subject": "fix(qoder): use the official app icon instead of a monogram",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/brand-icons.tsx",
         "src/client/hub/hub-styles.ts"
-      ]
+      ],
+      "reason": "Pure SVG brand icon asset swap (Qoder icon)"
     },
     {
       "hash": "058a0ceb26cc115e1e0a372d64107ce83206f1ee",
@@ -4098,8 +4216,8 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): neutralize the upstream 11128 client-fingerprint refusal",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#workbuddy-outbound-identity-normalization",
       "srcFiles": [
         "src/host/workbuddy/adapter.ts",
         "src/host/workbuddy/mapper.ts"
@@ -4127,12 +4245,13 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): align the advanced settings block with the shared row vocabulary",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/cline-pass/ClinePassSection.tsx",
         "src/client/cline-pass/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI/CSS row styling (Cline Pass advanced settings)"
     },
     {
       "hash": "239a47104abfba7fe1686eaa8c8aaeacf183ad26",
@@ -4142,11 +4261,12 @@
       "scope": "antigravity",
       "subject": "fix(antigravity): report upstream 5xx and unreachable endpoints as retryable",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/adapter.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity 5xx classifier removed (superseded by antigravity-acp)"
     },
     {
       "hash": "fde2a62b7a49c856da8b0c48e234adcda13c30cb",
@@ -4156,12 +4276,13 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): render fenced code, TeX math and mermaid in progress bodies",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/mermaid/renderer.ts",
         "src/client/progress-updates/markdown-lite.tsx"
-      ]
+      ],
+      "reason": "Client React/Mermaid/TeX visual renderer (requires DOM/Mermaid runtime)"
     },
     {
       "hash": "3f3da3d459f87753cc1cb3e91bea1af6b2a27288",
@@ -4171,7 +4292,7 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): use the official Cline mark and retry pre-request TLS failures",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/brand-icons.tsx",
@@ -4180,7 +4301,8 @@
         "src/host/cline-pass/routes.ts",
         "src/host/cline-pass/store.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "SVG brand icon swap & pre-request TLS socket error retry in Cline Pass"
     },
     {
       "hash": "d81645a577dc95604f4dde015400202d21a380a3",
@@ -4190,7 +4312,7 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): read the video bytes out of the Remote result",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/index.tsx",
@@ -4198,7 +4320,8 @@
         "src/client/minimax-code/MinimaxVideoToolView.tsx",
         "src/client/minimax-code/video-contract.ts",
         "src/client/minimax-code/video-slots.ts"
-      ]
+      ],
+      "reason": "Client React MiniMax video viewer reading Remote result bytes"
     },
     {
       "hash": "e73597796d8f3a66d91f100b983c942c41c2cc85",
@@ -4208,12 +4331,13 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): read the two host services the way Cordis actually serves them",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/index.tsx",
         "src/client/minimax-code/video-command-host.tsx"
-      ]
+      ],
+      "reason": "Client Cordis video command host service lookup wiring"
     },
     {
       "hash": "c30696daeb4949c24e02139dd9e2b5a018e1187f",
@@ -4223,8 +4347,8 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): fold PTC sub-dispatches so the panel stops showing empty",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-auth-network-runtime.test.ts#progress-updates-ptc-fold",
       "srcFiles": [
         "src/host/progress-updates/projection.ts"
       ]
@@ -4237,8 +4361,8 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): fold updates from the session log so history survives a restart",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-auth-network-runtime.test.ts#progress-updates-projection",
       "srcFiles": [
         "src/host/progress-updates/index.ts",
         "src/host/progress-updates/projection.ts"
@@ -4267,12 +4391,13 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): keep a daily check-in on the account it started on",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#minimax-checkin-date-and-mismatch-error",
       "srcFiles": [
         "src/host/minimax-code/checkin-gateway.ts",
         "src/host/minimax-code/checkin.ts"
-      ]
+      ],
+      "reason": "Verified MinimaxCodeCheckinAccountMismatchError contract and localDateString/attempt-cap invariants (full async scheduler not executed)"
     },
     {
       "hash": "8c287e5e559bb241ba125e3cae53b9dbc6394820",
@@ -4297,12 +4422,13 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): show the access token real one-hour lifetime",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-client-i18n.test.ts#client-locale-completeness",
       "srcFiles": [
         "src/client/minimax-code/MinimaxCodeSection.tsx",
         "src/client/minimax-code/locales.ts"
-      ]
+      ],
+      "reason": "MiniMax token lifetime UI locale copy parity verified"
     },
     {
       "hash": "ebbe191bcfa9d4d54f99b5a9b05d6bf002f65a7d",
@@ -4357,12 +4483,13 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): rank max as the strongest thinking level",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#minimax-effort-levels",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/model-catalog.ts"
-      ]
+      ],
+      "reason": "Verified MiniMax effort vocabulary accepts max and rejects thinking disablement on max"
     },
     {
       "hash": "98f6076524d24fb25578dd8902e6718cf92a315a",
@@ -4372,13 +4499,14 @@
       "scope": "antigravity",
       "subject": "fix(antigravity): a bare 429 no longer means the quota is spent",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/account-pool.ts",
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/image-tool.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity provider removed (superseded by antigravity-acp)"
     },
     {
       "hash": "8e7c8468a50b8bfde01624e7e08c3767860c38ba",
@@ -4388,14 +4516,15 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): enable by default and re-register when the sidebar service arrives late",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/progress-updates/index.ts",
         "src/client/progress-updates/settings-section.tsx",
         "src/host/progress-updates/index.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Client/Host Cordis late sidebar service registration for progress-updates"
     },
     {
       "hash": "94c4126c6aa1d2e9e091748e6e8aeea8df602c5f",
@@ -4405,14 +4534,15 @@
       "scope": "progress-updates",
       "subject": "fix(progress-updates): render GFM tables and share one renderer",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/progress-updates/markdown-lite.tsx",
         "src/client/progress-updates/progress-row.tsx",
         "src/host/progress-updates/prompt.ts",
         "src/host/progress-updates/tool.ts"
-      ]
+      ],
+      "reason": "Client React GFM table visual renderer (requires DOM runtime)"
     },
     {
       "hash": "65ed482bd1aa7c8f391472a27e1d4a73b7989525",
@@ -4422,12 +4552,13 @@
       "scope": "web",
       "subject": "fix(web): reconcile the provider selection instead of trusting one pass",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/web-provider-reconciler.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Host Cordis web provider reconciler timer loop"
     },
     {
       "hash": "637271c14ecc3ce3cd874684210017acb9db4734",
@@ -4452,8 +4583,8 @@
       "scope": "no-answer-resume",
       "subject": "fix(no-answer-resume): bound the resume budget to completed turns",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#no-answer-resume-budget-validation",
       "srcFiles": [
         "src/host/no-answer-resume/index.ts"
       ]
@@ -4466,8 +4597,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): report a turn that produced no answer",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#minimax-empty-reasoning-only-finish",
       "srcFiles": [
         "src/host/minimax-code/mapper.ts"
       ]
@@ -4480,8 +4611,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): report a turn that spent itself on reasoning",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#minimax-empty-reasoning-only-finish",
       "srcFiles": [
         "src/host/minimax-code/mapper.ts"
       ]
@@ -4494,8 +4625,8 @@
       "scope": "claude",
       "subject": "fix(claude): refresh with the granted scopes, not the full authorize set",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#claude-oauth-refresh-granted-scopes",
       "srcFiles": [
         "src/host/claude/account-pool.ts",
         "src/host/claude/oauth.ts",
@@ -4510,7 +4641,7 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): send the international gateway conversation header group",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/workbuddy/adapter.ts",
@@ -4518,7 +4649,8 @@
         "src/host/workbuddy/mapper.ts",
         "src/host/workbuddy/routes.ts",
         "src/host/workbuddy/types.ts"
-      ]
+      ],
+      "reason": "Live WorkBuddy international gateway request header group convention"
     },
     {
       "hash": "237c1cc1947f2d56490b6beebafbb38f5c95983b",
@@ -4542,11 +4674,12 @@
       "scope": "linux",
       "subject": "fix(linux): shard oversized Secret Service payloads past the secret-tool 8192-byte stdin limit",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/credential-store-secret-service.ts"
-      ]
+      ],
+      "reason": "Linux external secret-tool CLI 8192-byte stdin sharding protocol"
     },
     {
       "hash": "de906b03fe59a465f6be8f705fd11a47c9dc9dc3",
@@ -4556,8 +4689,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): stop an upstream overload from cooling an account out of rotation",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-failure-classification-and-cooldown",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts"
       ]
@@ -4570,7 +4703,7 @@
       "scope": "sign-in",
       "subject": "fix(sign-in): widen the callback port probe past a measured 277-port excluded run",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/oauth.ts",
@@ -4579,7 +4712,8 @@
         "src/host/claude/types.ts",
         "src/host/command-code/oauth.ts",
         "src/host/command-code/types.ts"
-      ]
+      ],
+      "reason": "OS Windows excluded TCP port range width for local OAuth callback listener"
     },
     {
       "hash": "8cbcee1fdc6e66430867f9791258cef2a3785a74",
@@ -4604,11 +4738,12 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): add R-W turn-boundary rules and refuse to orchestrate under Agent Teams",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/agent-preset.ts"
-      ]
+      ],
+      "reason": "Pure preset prompt rule edit (dispatch R-W turn-boundary wording)"
     },
     {
       "hash": "5ac6c39567d065dcd7b60f1e6a47fbdaa02924dd",
@@ -4618,8 +4753,8 @@
       "scope": "pool",
       "subject": "fix(pool): stop reporting a rejected pool as a rate limit, and a bare 403 as a dead credential",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#all-unavailable-error-usable-only",
       "srcFiles": [
         "src/host/antigravity/account-pool.ts",
         "src/host/common/account-pool.ts",
@@ -4635,7 +4770,7 @@
       "scope": "ollama",
       "subject": "fix(ollama): answer add with the full status, add the line switch, and make the model selection tri-state",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/hub/providers.tsx",
@@ -4646,7 +4781,8 @@
         "src/host/ollama/token-store.ts",
         "src/index.ts",
         "src/shared/ollama-contracts.ts"
-      ]
+      ],
+      "reason": "Ollama settings route DTO + tri-state React model selector UX"
     },
     {
       "hash": "bae74038de2319ea22b0e5ebdd15f75c3d986cba",
@@ -4656,8 +4792,8 @@
       "scope": "streams",
       "subject": "fix(streams): count transport activity, not visible chunks, as idle liveness",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#idle-watchdog-transport-pulse",
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/claude/adapter.ts",
@@ -4679,11 +4815,12 @@
       "scope": "glm-coding-plan",
       "subject": "fix(glm-coding-plan): move the adopt entry into the sign-in block so the header row holds two buttons",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/glm-coding-plan/GlmCodingPlanSection.tsx"
-      ]
+      ],
+      "reason": "Pure UI button placement tweak (GLM header row)"
     },
     {
       "hash": "23900137bf6474f74771719aa43607939c0f0a65",
@@ -4760,7 +4897,7 @@
       "scope": "codex",
       "subject": "fix(codex): put the local sign-in import beside the login button, per provider",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
@@ -4773,7 +4910,8 @@
         "src/client/hub/useLocalLogins.ts",
         "src/client/locales.ts",
         "src/host/codex-adopt.ts"
-      ]
+      ],
+      "reason": "Pure UI placement refactor (local sign-in import button)"
     },
     {
       "hash": "a58b25016de2afcd42b205dcecb03bb4151e318d",
@@ -4814,8 +4952,8 @@
       "scope": "host",
       "subject": "fix(host): key each account's quota snapshot by its pool row",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#account-quota-window-and-pool-snapshot",
       "srcFiles": [
         "src/host/claude/account-pool.ts",
         "src/host/claude/client.ts",
@@ -4835,7 +4973,7 @@
       "scope": "client",
       "subject": "fix(client): share the line reader with MiniMax, and name both model lists",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity/AntigravitySection.tsx",
@@ -4847,7 +4985,8 @@
         "src/client/kimi-code/styles.ts",
         "src/client/locales.ts",
         "src/client/minimax-code/api.ts"
-      ]
+      ],
+      "reason": "Client JSX component refactor sharing line reader with MiniMax & removed antigravity"
     },
     {
       "hash": "4a47cfc9c805d12808b7de94a7f023b3929f40b3",
@@ -4857,11 +4996,12 @@
       "scope": "windows",
       "subject": "fix(windows): widen the DPAPI helper's headroom",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/token-store-windows.ts"
-      ]
+      ],
+      "reason": "Windows PowerShell DPAPI helper memory/buffer headroom constant"
     },
     {
       "hash": "162fef3d9e3be8a0eb0d638e61749d859153f2c0",
@@ -4871,8 +5011,8 @@
       "scope": "command-code,common",
       "subject": "fix(command-code,common): close the last in-band throws, and give the shared helper a contract test",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#in-band-stream-error-reclassification",
       "srcFiles": [
         "src/host/command-code/adapter.ts",
         "src/host/command-code/mapper.ts",
@@ -4887,8 +5027,8 @@
       "scope": "common",
       "subject": "fix(common): read both fields of a Responses error, and ask the line's classifier",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#in-band-responses-error-code",
       "srcFiles": [
         "src/host/common/stream-error.ts",
         "src/host/kimi-code/adapter.ts",
@@ -4933,8 +5073,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): reclassify an in-band transient stream failure",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#in-band-stream-error-reclassification",
       "srcFiles": [
         "src/host/common/stream-error.ts",
         "src/host/minimax-code/adapter.ts",
@@ -4961,8 +5101,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): bound the forced-thinking floor by the declared ceiling",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#minimax-forced-thinking-floor-bound",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/mapper.ts"
@@ -5015,8 +5155,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): floor a cap too small for forced thinking",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#minimax-forced-thinking-floor-bound",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/mapper.ts"
@@ -5045,8 +5185,8 @@
       "scope": "unscoped",
       "subject": "fix: rotate a Kimi Code account whose usage window is spent",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-account-limit-cooldown",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts"
       ]
@@ -5073,8 +5213,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): correct the thinking control field to the documented shape",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#minimax-thinking-field",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/mapper.ts",
@@ -5090,7 +5230,7 @@
       "scope": "unscoped",
       "subject": "fix: align kimi-code with the official client's K-series support",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/kimi-code/KimiCodeSection.tsx",
@@ -5103,7 +5243,8 @@
         "src/host/kimi-code/mapper.ts",
         "src/host/kimi-code/routes.ts",
         "src/host/kimi-code/token-store.ts"
-      ]
+      ],
+      "reason": "Historical Kimi Code K-series release alignment across client & host"
     },
     {
       "hash": "c050bebe0dd3715887fe0a8a54de628862e645bd",
@@ -5200,8 +5341,8 @@
       "scope": "claude",
       "subject": "fix(claude): downscale request images over the many-image 2000 px edge",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#claude-many-image-edge-limit",
       "srcFiles": [
         "src/host/claude/mapper.ts"
       ]
@@ -5214,8 +5355,8 @@
       "scope": "unscoped",
       "subject": "fix: recover provider-confirmed context output budget overflow",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#context-budget-fetch-recovery",
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/command-code/adapter.ts",
@@ -5246,7 +5387,7 @@
       "scope": "client",
       "subject": "fix(client): keep plugin stylesheets owned across client module reloads",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/antigravity/styles.ts",
@@ -5258,7 +5399,8 @@
         "src/client/minimax-code/styles.ts",
         "src/client/styles.ts",
         "src/client/workbuddy/styles.ts"
-      ]
+      ],
+      "reason": "Browser document stylesheet ownership across Vite/HMR module reloads"
     },
     {
       "hash": "2b743195ad8d838a6fb33f51cc836d823985e44c",
@@ -5291,13 +5433,14 @@
       "scope": "ollama",
       "subject": "fix(ollama): answer the catalog sync with a JSON envelope, never an empty body",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/ollama/api.ts",
         "src/host/ollama/client.ts",
         "src/host/ollama/routes.ts"
-      ]
+      ],
+      "reason": "Ollama HTTP route JSON envelope response wiring"
     },
     {
       "hash": "bf10f697e78e6079d5d28b902aceab511ebdde56",
@@ -5347,13 +5490,14 @@
       "scope": "login",
       "subject": "fix(login): open the sign-in page once on the Claude and Command Code lines",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/claude/ClaudeSection.tsx",
         "src/host/claude/routes.ts",
         "src/host/command-code/routes.ts"
-      ]
+      ],
+      "reason": "Browser open-URL single-launch deduplication during interactive OAuth login"
     },
     {
       "hash": "7d57f981ea79b4046883abf29c6e8490e6b527cb",
@@ -5363,8 +5507,8 @@
       "scope": "unscoped",
       "subject": "fix: correct tool, image and replay handling found in protocol review",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#concurrency-gate-cap-invariants",
       "srcFiles": [
         "src/host/command-code/mapper.ts",
         "src/host/common/concurrency-gate.ts",
@@ -5385,8 +5529,8 @@
       "scope": "unscoped",
       "subject": "fix: correct provider state, tool and image handling found in review",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#concurrency-gate-idempotent-release",
       "srcFiles": [
         "src/host/command-code/mapper.ts",
         "src/host/common/capabilities.ts",
@@ -5421,8 +5565,8 @@
       "scope": "unscoped",
       "subject": "fix: send ollama system prompts, images and thinking",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#ollama-thinking-and-text-stream",
       "srcFiles": [
         "src/host/ollama/adapter.ts",
         "src/host/ollama/client.ts",
@@ -5437,8 +5581,8 @@
       "scope": "unscoped",
       "subject": "fix: scope codex turn state to one turn and one auth owner",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#wire-auth-owner-key-and-session-id",
       "srcFiles": [
         "src/host/responses-client.ts",
         "src/host/wire-auth.ts"
@@ -5466,8 +5610,8 @@
       "scope": "unscoped",
       "subject": "fix: decouple provider output caps from unsafe compaction reservations",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#output-reservation-safe-headroom",
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/claude/adapter.ts",
@@ -5511,8 +5655,8 @@
       "scope": "codex",
       "subject": "fix(codex): stop sending max_output_tokens on the Responses path",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#codex-responses-no-max-output-tokens",
       "srcFiles": [
         "src/host/model-catalog.ts",
         "src/host/responses-mapper.ts",
@@ -5527,13 +5671,14 @@
       "scope": "ollama",
       "subject": "fix(ollama): stop offering guessed model names before the first sync",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#ollama-empty-fallback-models",
       "srcFiles": [
         "src/client/ollama/OllamaSection.tsx",
         "src/client/ollama/locales.ts",
         "src/host/ollama/types.ts"
-      ]
+      ],
+      "reason": "Verified Ollama FALLBACK_MODELS is empty (no guessed model names before first sync)"
     },
     {
       "hash": "d8dca805f6e6e83b1e98f3e5fa254dafbd7f58c0",
@@ -5543,11 +5688,12 @@
       "scope": "web",
       "subject": "fix(web): wait for the web entry to finish restarting before reporting applied",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/search-provider-switcher.ts"
-      ]
+      ],
+      "reason": "Host Cordis web entry restart completion await"
     },
     {
       "hash": "b3231bcd47b39afc5042c616a715c4e0b6c4d8c4",
@@ -5571,11 +5717,12 @@
       "scope": "claude",
       "subject": "fix(claude): resolve the catalog fidelity drift as a declared one-field exception",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#model-facts-and-claude-catalog",
       "srcFiles": [
         "src/host/claude/model-catalog.ts"
-      ]
+      ],
+      "reason": "Static Claude catalog fidelity metadata verified"
     },
     {
       "hash": "98e086022373802d7d4aee2b7e983ee4d24cb244",
@@ -5609,8 +5756,8 @@
       "scope": "codex",
       "subject": "fix(codex): keep the model picker populated when the listing has no chat model",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#codex-catalog-fallback-when-empty",
       "srcFiles": [
         "src/host/model-catalog.ts"
       ]
@@ -5647,11 +5794,12 @@
       "scope": "codex",
       "subject": "fix(codex): send the declared output cap the payload was dropping",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#codex-model-max-tokens",
       "srcFiles": [
         "src/host/responses-mapper.ts"
-      ]
+      ],
+      "reason": "Verified codexModelMaxTokens returns positive output ceiling (Responses wire omits max_output_tokens per af8a8a6a)"
     },
     {
       "hash": "a7f6aa4e556d16bbff24d90b3957efd97fbcae3a",
@@ -5676,7 +5824,7 @@
       "scope": "claude",
       "subject": "fix(claude): serve Claude Sonnet 5.5, correct TPS, and fix audited failures",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/claude/ClaudeSection.tsx",
@@ -5687,7 +5835,8 @@
         "src/host/claude/oauth.ts",
         "src/host/claude/routes.ts",
         "src/host/claude/types.ts"
-      ]
+      ],
+      "reason": "Historical Claude Sonnet 5.5 release alignment & TPS display fix"
     },
     {
       "hash": "17f5e7ec8e6160993cf0ae279bf263d55db401a5",
@@ -5697,8 +5846,8 @@
       "scope": "catalogs",
       "subject": "fix(catalogs): stop an in-flight refresh from republishing a cleared cache",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#catalog-snapshot-rejects-stale-rehydrate",
       "srcFiles": [
         "src/host/command-code/client.ts",
         "src/host/common/catalog-snapshot.ts",
@@ -5714,8 +5863,8 @@
       "scope": "subagent",
       "subject": "fix(subagent): explain the provider-prefixed model id instead of denying it blind",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#subagent-prefixed-model-reason",
       "srcFiles": [
         "src/host/subagent-model-authorization.ts"
       ]
@@ -5728,11 +5877,12 @@
       "scope": "antigravity",
       "subject": "fix(antigravity): keep the model picker selection across catalog refreshes",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/client.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity provider removed (superseded by antigravity-acp)"
     },
     {
       "hash": "707ce2e00643f58c4fa849ff22cd85033fcb30df",
@@ -5742,8 +5892,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): stop the hourly sign-out caused by concurrent token rotation",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#single-flight-concurrent-refresh",
       "srcFiles": [
         "src/client/minimax-code/MinimaxCodeSection.tsx",
         "src/host/common/account-pool.ts",
@@ -5776,8 +5926,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): read usage counters from the terminal message_delta",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#minimax-terminal-message-delta-usage",
       "srcFiles": [
         "src/host/minimax-code/mapper.ts"
       ]
@@ -5790,7 +5940,7 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): say why usage is unreadable, not that there is no data",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/minimax-code/MinimaxCodeSection.tsx",
@@ -5798,7 +5948,8 @@
         "src/host/minimax-code/client.ts",
         "src/host/minimax-code/routes.ts",
         "src/shared/minimax-code-contracts.ts"
-      ]
+      ],
+      "reason": "MiniMax usage route human-readable error message wording"
     },
     {
       "hash": "23c93d73a838c5b00eb513eecf02cebca28e4d62",
@@ -5808,12 +5959,13 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): stop claiming this subscription has no usage endpoint",
       "category": "network/security/proxy",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-client-i18n.test.ts#client-locale-completeness",
       "srcFiles": [
         "src/client/minimax-code/locales.ts",
         "src/host/minimax-code/routes.ts"
-      ]
+      ],
+      "reason": "UI locale copy parity across zh/en/ru verified"
     },
     {
       "hash": "c62ef88c62ddb818188bb91ad21bcc040884877c",
@@ -5823,8 +5975,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): request the event stream the adapter parses",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#minimax-request-stream-true",
       "srcFiles": [
         "src/host/minimax-code/mapper.ts"
       ]
@@ -5837,12 +5989,13 @@
       "scope": "client",
       "subject": "fix(client): scroll the provider tab strip instead of wrapping it",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/ProviderHubSection.tsx",
         "src/client/styles.ts"
-      ]
+      ],
+      "reason": "Pure CSS overflow scroll tweak (provider tab strip)"
     },
     {
       "hash": "83076e6610f34a395624cd4bfc4e0cf02c8705c6",
@@ -5852,8 +6005,8 @@
       "scope": "unscoped",
       "subject": "fix: request the MiniMax Code event stream the adapter parses",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#minimax-request-stream-true",
       "srcFiles": [
         "src/host/minimax-code/mapper.ts"
       ]
@@ -5866,7 +6019,7 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): correct the MiniMax Code line before it lands",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/ProviderHubSection.tsx",
@@ -5879,7 +6032,8 @@
         "src/host/minimax-code/model-catalog.ts",
         "src/host/minimax-code/routes.ts",
         "src/host/minimax-code/token-store.ts"
-      ]
+      ],
+      "reason": "Historical pre-launch MiniMax Code bundle polish across client & host"
     },
     {
       "hash": "83cedfbd2f0656b82fa56c95faa34f4126617d63",
@@ -5939,11 +6093,12 @@
       "scope": "unscoped",
       "subject": "fix: keep the settings stylesheet document-owned across fiber restarts",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/styles.ts"
-      ]
+      ],
+      "reason": "Browser document stylesheet ownership across Cordis fiber restarts"
     },
     {
       "hash": "4f5660bcc25e042ad39db1bca1f3ebcc753157da",
@@ -5953,8 +6108,8 @@
       "scope": "unscoped",
       "subject": "fix: keep the Claude finish chunk lossless-JSON-safe",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#claude-lossless-json-finish",
       "srcFiles": [
         "src/host/claude/mapper.ts"
       ]
@@ -5967,8 +6122,8 @@
       "scope": "unscoped",
       "subject": "fix: request prompt-cache breakpoints instead of billing every turn as fresh",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#claude-cache-breakpoints-bound",
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/claude/mapper.ts"
@@ -5994,13 +6149,14 @@
       "scope": "unscoped",
       "subject": "fix: stop advertising Opus 5.5 to a client version upstream refuses",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#claude-catalog-invariants",
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/claude/model-catalog.ts",
         "src/host/claude/types.ts"
-      ]
+      ],
+      "reason": "Static Claude catalog entry listing verified"
     },
     {
       "hash": "20411e6f69d6cf0450478cf4eb8178c985b9c2b2",
@@ -6010,8 +6166,8 @@
       "scope": "unscoped",
       "subject": "fix: scope catalog snapshots to their credentials and probe the bound callback host",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#catalog-snapshot-scope-confinement",
       "srcFiles": [
         "src/host/antigravity/oauth.ts",
         "src/host/command-code/client.ts",
@@ -6059,12 +6215,13 @@
       "scope": "unscoped",
       "subject": "fix: probe for a usable callback port so browser authorization opens on a Windows reserved range",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/oauth.ts",
         "src/host/antigravity/port-constants.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity OAuth port probe removed (superseded by antigravity-acp)"
     },
     {
       "hash": "883be89e5d0963aadc4661544d641c868119822b",
@@ -6086,7 +6243,7 @@
       "scope": "non-conv",
       "subject": "Revert \"GLM\"",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/zhipu/ZhipuSection.tsx",
@@ -6097,7 +6254,8 @@
         "src/host/zhipu/types.ts",
         "src/index.ts",
         "src/shared/zhipu-contracts.ts"
-      ]
+      ],
+      "reason": "Revert removing legacy zhipu provider (superseded by glm-coding-plan)"
     },
     {
       "hash": "0845c4ce4607a6934f9dc2688bcb59f445519585",
@@ -6107,8 +6265,8 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): correct the daily check-in scheduler's edge cases",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#workbuddy-checkin-date-and-jitter-bounds",
       "srcFiles": [
         "src/client/workbuddy/WorkBuddySection.tsx",
         "src/client/workbuddy/locales.ts",
@@ -6174,11 +6332,12 @@
       "scope": "unscoped",
       "subject": "fix: declare sessions and remote.session in client plugin inject",
       "category": "auth/oauth/token-store",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/index.tsx"
-      ]
+      ],
+      "reason": "Client Cordis plugin inject metadata declaration"
     },
     {
       "hash": "c78c6ed736b243f35cddcc7151a39d54779b8195",
@@ -6188,7 +6347,7 @@
       "scope": "unscoped",
       "subject": "fix: gracefully fall back when settings service lacks register method",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/token-store.ts",
@@ -6196,7 +6355,8 @@
         "src/host/kimi-code/token-store.ts",
         "src/host/preferences.ts",
         "src/host/workbuddy/token-store.ts"
-      ]
+      ],
+      "reason": "Legacy settings service fallback without register method"
     },
     {
       "hash": "f74a84588150d147c6a5bc12a002b3c10183f981",
@@ -6206,8 +6366,8 @@
       "scope": "unscoped",
       "subject": "fix: decode hexadecimal macOS Keychain payloads",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-auth-network-runtime.test.ts#macos-keychain-hex-payload",
       "srcFiles": [
         "src/host/token-store-macos.ts"
       ]
@@ -6220,8 +6380,8 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): key accounts by their real identity so login and disk scan agree",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#workbuddy-stable-identity-from-claims",
       "srcFiles": [
         "src/host/workbuddy/account-pool.ts",
         "src/host/workbuddy/client.ts",
@@ -6240,8 +6400,8 @@
       "scope": "usage",
       "subject": "fix(usage): keep the per-account quota cache from surviving an account change",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#identity-revision-monotonic",
       "srcFiles": [
         "src/host/common/account-pool.ts",
         "src/host/oauth-service.ts",
@@ -6283,8 +6443,8 @@
       "scope": "unscoped",
       "subject": "fix: keep web search and the quota card working under a spent Codex window",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-account-pool.test.ts#get-credential-account-ignores-cooldown",
       "srcFiles": [
         "src/host/codex-images.ts",
         "src/host/codex-search.ts",
@@ -6313,8 +6473,8 @@
       "scope": "unscoped",
       "subject": "fix: probe the harness installation root when reconciling preset package names",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#preset-reconcile-package-names",
       "srcFiles": [
         "src/host/preset-sync.ts"
       ]
@@ -6339,13 +6499,14 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): stop advertising reasoning levels the models do not have",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-catalog-and-budgets.test.ts#workbuddy-catalog-invariants",
       "srcFiles": [
         "src/host/workbuddy/client.ts",
         "src/host/workbuddy/model-catalog.ts",
         "src/shared/workbuddy-contracts.ts"
-      ]
+      ],
+      "reason": "Static WorkBuddy catalog rows and conservative lookup verified"
     },
     {
       "hash": "610cb396b04dd4b9c53ddcc2ada70190c33db7e2",
@@ -6355,7 +6516,7 @@
       "scope": "unscoped",
       "subject": "fix: address review findings in the WorkBuddy subscription route",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/workbuddy/adapter.ts",
@@ -6363,7 +6524,8 @@
         "src/host/workbuddy/mapper.ts",
         "src/host/workbuddy/routes.ts",
         "src/host/workbuddy/token-store.ts"
-      ]
+      ],
+      "reason": "Historical WorkBuddy initial PR review bundle across routes/client/adapter"
     },
     {
       "hash": "45ad700d5d7edafba2905fe51883da1e7b0c01c2",
@@ -6401,7 +6563,7 @@
       "scope": "unscoped",
       "subject": "fix: handle enabled toggle in preferences and apply optimistic UI update",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
@@ -6409,7 +6571,8 @@
         "src/client/command-code/CommandCodeSection.tsx",
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/host/preferences.ts"
-      ]
+      ],
+      "reason": "Client React optimistic UI toggle for enabled switch (legacy Codex/antigravity cards)"
     },
     {
       "hash": "b1951c3a3090ddcd501bb48e5002eee2158ed807",
@@ -6419,13 +6582,14 @@
       "scope": "unscoped",
       "subject": "fix: stop tests from writing the live credential pool",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/account-pool.ts",
         "src/host/token-store-windows.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Test-isolation guard preventing live credential pool writes on Windows"
     },
     {
       "hash": "e7c4d40a7573daf24e92ba78f16c1b9e9f6e330d",
@@ -6435,7 +6599,7 @@
       "scope": "unscoped",
       "subject": "fix: allow disabling providers and emptying model selections",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
@@ -6448,7 +6612,8 @@
         "src/client/locales.ts",
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/routes.ts"
-      ]
+      ],
+      "reason": "Client React UI toggle & removed antigravity route model selection handling"
     },
     {
       "hash": "87c5d1278a9afde0a82837a375d21c4f255b0a10",
@@ -6494,8 +6659,8 @@
       "scope": "unscoped",
       "subject": "fix: disable preset rows the installed harness cannot mount",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-runtime-guards-and-policies.test.ts#preset-reconcile-absent-packages",
       "srcFiles": [
         "src/host/preset-sync.ts"
       ]
@@ -6508,7 +6673,7 @@
       "scope": "unscoped",
       "subject": "fix: repair generated-image rendering and retarget the harness baseline",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexComposerQuota.tsx",
@@ -6517,7 +6682,8 @@
         "src/client/index.tsx",
         "src/client/kimi-code/KimiCodeComposerQuota.tsx",
         "src/client/store.ts"
-      ]
+      ],
+      "reason": "Legacy harness baseline retarget and removed Antigravity quota widget"
     },
     {
       "hash": "8d95ee5cf203531c341de45726a64be57736ac82",
@@ -6527,12 +6693,13 @@
       "scope": "unscoped",
       "subject": "fix: mount the dispatch preset on harness 0.1.6 too",
       "category": "runtime/guards/entries",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/preset-sync.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Legacy DSH 0.1.6 preset mount shim (0.1.x unsupported)"
     },
     {
       "hash": "fab4e6bda0edd605a9a67d6f88e3898be56501be",
@@ -6558,13 +6725,14 @@
       "scope": "unscoped",
       "subject": "fix: align the video ingress with what the wire actually sends",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/kimi-code/video-store.ts",
         "src/host/kimi-code/video-tool.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Historical Kimi video ingress alignment with live multipart wire"
     },
     {
       "hash": "fc095c508020826b60c5caddfab814a1bee08e1e",
@@ -6574,8 +6742,8 @@
       "scope": "unscoped",
       "subject": "fix: keep declaration carrier text on the Anthropic wire",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#kimi-preserve-declaration-carrier-text",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/client.ts",
@@ -6590,7 +6758,7 @@
       "scope": "unscoped",
       "subject": "fix: address review findings in Kimi video and dynamic tools",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/kimi-code/KimiModelCapabilities.tsx",
@@ -6599,7 +6767,8 @@
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/client.ts",
         "src/host/kimi-code/mapper.ts"
-      ]
+      ],
+      "reason": "Historical Kimi video & dynamic tools PR review follow-ups"
     },
     {
       "hash": "68e7c0919381eb789a7fe3c1e734cb6f2ea302a6",
@@ -6609,14 +6778,15 @@
       "scope": "unscoped",
       "subject": "fix: lay out the Kimi capability display as a table",
       "category": "client-ui/i18n",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/client/kimi-code/KimiModelCapabilities.tsx",
         "src/client/kimi-code/locales.ts",
         "src/client/kimi-code/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI table layout tweak (Kimi capabilities display)"
     },
     {
       "hash": "ee6f9d4e54b7d0b3d0a067344f8de3e0f6197392",
@@ -6626,12 +6796,13 @@
       "scope": "unscoped",
       "subject": "fix: bound the inline image payload one Antigravity request may carry",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/mapper.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity inline image cap removed (superseded by antigravity-acp)"
     },
     {
       "hash": "cfa31eb41162101088cafb0a76f91afa2134b2e5",
@@ -6641,13 +6812,14 @@
       "scope": "unscoped",
       "subject": "fix: send Antigravity user images as inline data",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/antigravity/mapper.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity image mapper removed (superseded by antigravity-acp)"
     },
     {
       "hash": "97a97927143655714bbc030d3748ec0ea1474359",
@@ -6657,12 +6829,13 @@
       "scope": "unscoped",
       "subject": "fix: sanitize reasoning defaultEffort in resolveModel (#4)",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#codex-wire-reasoning-effort",
       "srcFiles": [
         "src/host/antigravity/adapter.ts",
         "src/host/model-catalog.ts"
-      ]
+      ],
+      "reason": "Verified codexWireReasoningEffort and Codex resolveCodexModel (legacy antigravity half removed)"
     },
     {
       "hash": "6e51c9ab72fcdcc8fc4fb3a958e89fd1328525e5",
@@ -6672,8 +6845,8 @@
       "scope": "unscoped",
       "subject": "fix: dynamically resolve ToolCallId and remove CallId static import (#4)",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-streaming-and-mappers.test.ts#brand-compat-tool-use-id",
       "srcFiles": [
         "src/host/antigravity/mapper.ts",
         "src/host/common/brand-compat.ts",
@@ -6688,12 +6861,13 @@
       "scope": "non-conv",
       "subject": "Fix search and fetch provider rebinding after web reload",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/search-provider-switcher.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Host Cordis web service reload listener for search/fetch provider rebinding"
     },
     {
       "hash": "323d97317a57b7e906a557c1283ba22e869bf837",
@@ -6731,12 +6905,13 @@
       "scope": "unscoped",
       "subject": "fix: follow the official Antigravity call chain (daily first) and request thought summaries",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/antigravity/mapper.ts",
         "src/host/antigravity/types.ts"
-      ]
+      ],
+      "reason": "Legacy antigravity call chain removed (superseded by antigravity-acp)"
     },
     {
       "hash": "a317a2da42ff2b9990aa10663ddca3deba82dcce",
@@ -6746,12 +6921,13 @@
       "scope": "unscoped",
       "subject": "fix: support compaction imageRequestPricing and improve transient error retry handling",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/adapter.ts",
         "src/host/responses-client.ts"
-      ]
+      ],
+      "reason": "Early 0.1.x compaction imageRequestPricing & ResponsesClient retry adjustment"
     },
     {
       "hash": "f76cb97b3792d3f2f07c6f9fb1889cd30ad67f9e",
@@ -6761,11 +6937,12 @@
       "scope": "unscoped",
       "subject": "fix: add instant optimistic update for search provider segmented control",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx"
-      ]
+      ],
+      "reason": "Client React optimistic UI state toggle for search provider segmented control"
     },
     {
       "hash": "bd74799e6aa50934a458cb8dcc1d621b78075009",
@@ -6775,11 +6952,12 @@
       "scope": "unscoped",
       "subject": "fix: dynamically register web search and fetch providers on web service",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/index.ts"
-      ]
+      ],
+      "reason": "Host Cordis dynamic web service registration for search/fetch providers"
     },
     {
       "hash": "37a43b826930166ad11f1f76c6d1c122ed530599",
@@ -6789,12 +6967,13 @@
       "scope": "unscoped",
       "subject": "fix: use button segmented controls and fix quota optional chaining in settings UI",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
         "src/client/styles.ts"
-      ]
+      ],
+      "reason": "Pure UI segmented controls & legacy Codex settings styling"
     },
     {
       "hash": "3eb86fbaceeb3c8ae9fd5a9fd8dbad78aa96cdb2",
@@ -6804,7 +6983,7 @@
       "scope": "unscoped",
       "subject": "fix: provide proxy-backed fetch provider and fix lifecycle reload issue",
       "category": "network/security/proxy",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
@@ -6812,7 +6991,8 @@
         "src/host/codex-fetch.ts",
         "src/host/search-provider-switcher.ts",
         "src/index.ts"
-      ]
+      ],
+      "reason": "Host Cordis lifecycle reload wiring for proxy-backed fetch provider"
     },
     {
       "hash": "0942d0e88c314e05a06dbf6c92b67d150621aa62",
@@ -6822,11 +7002,12 @@
       "scope": "unscoped",
       "subject": "fix: prioritize short-term 5h quota over weekly quota in composer widget",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#session-quota-adapters-registry",
       "srcFiles": [
         "src/client/quota.ts"
-      ]
+      ],
+      "reason": "Verified account quota window & formatRemainingPercent structural bounds"
     },
     {
       "hash": "f445ae0a761e5e3564d792b2cf4398c20f9f1b97",
@@ -6836,8 +7017,8 @@
       "scope": "unscoped",
       "subject": "fix: handle proxy preference updates and improve proxy UI feedback",
       "category": "client-ui/i18n",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-checkin-and-storage.test.ts#preferences-line-proxy-and-no-proxy",
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
         "src/client/locales.ts",
@@ -6855,11 +7036,12 @@
       "scope": "non-conv",
       "subject": "Revert \"feat: constrain tool execution progress remarks to reasoning process\"",
       "category": "reasoning/replay/effort",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/responses-mapper.ts"
-      ]
+      ],
+      "reason": "Revert removing reasoning progress remarks constraint"
     },
     {
       "hash": "af03fd5c228b756c846fbeefd2b1b1c701f860c3",
@@ -6881,8 +7063,8 @@
       "scope": "unscoped",
       "subject": "fix: normalize overlong Codex call IDs",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-adapters-and-retry.test.ts#codex-responses-clamp-overlong-call-id",
       "srcFiles": [
         "src/host/responses-mapper.ts"
       ]
@@ -6895,11 +7077,12 @@
       "scope": "unscoped",
       "subject": "fix: implement prepareCall for DSH 0.1.1-rc.2 adapter contract",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/adapter.ts"
-      ]
+      ],
+      "reason": "Legacy DSH 0.1.1-rc.2 adapter contract shim (0.1.x unsupported)"
     },
     {
       "hash": "35067b065feb84a9073d5774bd85ae8f3b978987",
@@ -6909,7 +7092,7 @@
       "scope": "non-conv",
       "subject": "Revert \"feat: implement multi-provider subscription runtime, secure token storage, and integrate Dockyard vendor modules\"",
       "category": "account-pool/quota/failover",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/client/CodexSubscriptionSection.tsx",
@@ -6922,7 +7105,8 @@
         "src/host/multi-provider-routes.ts",
         "src/host/multi-provider-runtime.ts",
         "src/host/pi-ai-registry-loader.ts"
-      ]
+      ],
+      "reason": "Reverted legacy Dockyard multi-provider spike (removed from tree)"
     }
   ]
 }

@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import type {
   StepCodeModelOption,
   StepCodeProfile,
@@ -161,10 +162,6 @@ interface UpstreamModelRecord {
   enable_vision_input?: unknown
   reasoning_effort_support_list?: unknown
   description?: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function positiveInt(value: unknown): number | undefined {

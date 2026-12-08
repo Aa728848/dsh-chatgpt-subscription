@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
   resolveRetryPolicy,
@@ -342,34 +343,15 @@ export class Sub2ApiAdapter extends LlmAdapter {
 
   private async *pumpMessages(response: Response, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     if (response.body === null) throw new LlmError('Sub2API returned an empty response body.', 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state = createSub2ApiAnthropicStreamState()
     let usage: TokenUsage | null = null
-    let buffer = ''
     try {
-      while (!state.finished) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processSub2ApiAnthropicLine(line, state)) {
-            if (chunk.type === 'usage') usage = chunk.usage
-            yield chunk
-          }
-          if (state.finished) break
-        }
-      }
-      if (!state.finished) {
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processSub2ApiAnthropicLine(line, state)) {
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of processSub2ApiAnthropicLine(line, state)) {
           if (chunk.type === 'usage') usage = chunk.usage
           yield chunk
         }
+        if (state.finished) break
       }
       if (!state.finished) {
         assertSub2ApiAnthropicStreamComplete(state)
@@ -380,7 +362,6 @@ export class Sub2ApiAdapter extends LlmAdapter {
       }
     } finally {
       if (usage !== null) recordSub2ApiUsage(usage)
-      void reader.cancel().catch(() => undefined)
     }
   }
 
@@ -398,33 +379,18 @@ export class Sub2ApiAdapter extends LlmAdapter {
 
   private async *pumpChat(response: Response, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     if (response.body === null) throw new LlmError('Sub2API returned an empty response body.', 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state = createSub2ApiChatStreamState()
-    let buffer = ''
     try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processSub2ApiStreamLine(line, state)) yield chunk
-          if (state.finished) return
-        }
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of processSub2ApiStreamLine(line, state)) yield chunk
+        if (state.finished) return
       }
-      buffer += decoder.decode()
-      if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processSub2ApiStreamLine(line, state)) yield chunk
       if (!state.finished) {
         assertSub2ApiStreamComplete(state)
         for (const chunk of closeSub2ApiChatStream(state)) yield chunk
       }
     } finally {
       if (state.usage !== null) recordSub2ApiUsage(state.usage)
-      void reader.cancel().catch(() => undefined)
     }
   }
 

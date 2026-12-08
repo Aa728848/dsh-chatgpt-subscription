@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import {
   COPILOT_CLIENT_ID,
   GITHUB_DEVICE_CODE_URL,
@@ -35,10 +36,6 @@ export interface CopilotDeviceAuthorization {
   verificationUri: string
   expiresAt: number
   intervalMs: number
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function formFetch(fetchFn: typeof fetch, url: string, form: Record<string, string>): Promise<Response> {

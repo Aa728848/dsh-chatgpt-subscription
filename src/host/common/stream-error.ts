@@ -1,3 +1,4 @@
+import { asString, isRecord } from './json-utils.ts'
 import { LlmError } from './llm-compat.ts'
 
 /**
@@ -74,11 +75,3 @@ function readErrorType(error: unknown): string | null {
   return typeof error.type === 'string' ? error.type : null
 }
 
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

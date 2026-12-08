@@ -1,3 +1,4 @@
+import { isRecord } from './json-utils.ts'
 /**
  * DeepSeek and MiniMax keep historical reasoning when tools are present, so a
  * line that drops it forces the model to re-derive its plan. Replay only the same
@@ -5,10 +6,6 @@
  */
 
 export const REASONING_SEED_SOURCE_KIND = 'reasoning-seed'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** Seed reasoning text of one assistant message, or null for other messages. */
 export function reasoningSeedReplayText(message: unknown): string | null {

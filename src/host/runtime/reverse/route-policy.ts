@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { cellId, shortHash } from './ids.ts'
 import { ReverseError, type ReverseNode, type ReverseRouteContract, type ReverseRouteStat, type ReverseState } from './types.ts'
 
@@ -8,10 +9,6 @@ export interface RouteScore {
 }
 
 const LEGACY_TIMEBOX_SECONDS = 900
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function requiredText(value: unknown, key: string): string {
   const text = typeof value === 'string' ? value.trim() : ''

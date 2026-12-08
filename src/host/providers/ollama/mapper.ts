@@ -16,14 +16,17 @@ export interface OllamaStreamState {
   toolCalls: Map<string, { call: OllamaToolCall; blockIndex: number }>
   /** True once any content has been produced. */
   hasContent: boolean
+  /** True after `closeStream` emits the terminal finish chunk. */
+  finished?: boolean
 }
 
 export function createStreamState(): OllamaStreamState {
-  return { nextBlockIndex: 0, textBlock: null, thinkingBlock: null, toolCalls: new Map(), hasContent: false }
+  return { nextBlockIndex: 0, textBlock: null, thinkingBlock: null, toolCalls: new Map(), hasContent: false, finished: false }
 }
 
 /** Fold one event into chunks, opening and closing blocks as the stream needs. */
 export function applyEvent(state: OllamaStreamState, event: OllamaStreamEvent): StreamChunk[] {
+  if (state.finished) return []
   if (event.type === 'text') return applyText(state, event.text)
   if (event.type === 'thinking') return applyThinking(state, event.text)
   if (event.type === 'tool_call') return applyToolCall(state, event.call)
@@ -131,6 +134,8 @@ function closeToolCalls(state: OllamaStreamState): StreamChunk[] {
  * dropped, and the text the user sees is the text that streamed.
  */
 export function closeStream(state: OllamaStreamState): StreamChunk[] {
+  if (state.finished) return []
+  state.finished = true
   // Read this BEFORE closeToolCalls, which empties the map.
   const sawToolCall = state.toolCalls.size > 0
   const out: StreamChunk[] = [...closeThinking(state), ...closeText(state), ...closeToolCalls(state)]

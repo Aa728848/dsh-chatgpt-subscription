@@ -4,17 +4,12 @@
  * usage sums `iterations` when present; a stream without message_stop is an error.
  */
 
+import { asString, isRecord } from '../../common/json-utils.ts'
 import { LlmError, type OutboundContentBlock, type StreamChunk, type TokenUsage } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
 
 type Block = Record<string, unknown>
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
 function asCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }

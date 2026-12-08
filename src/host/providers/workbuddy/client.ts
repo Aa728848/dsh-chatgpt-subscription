@@ -1,3 +1,4 @@
+import { asRecord, isRecord } from '../../common/json-utils.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { LlmError } from '../../common/llm-compat.ts'
@@ -57,14 +58,6 @@ export interface WorkBuddyRequestOptions {
 
 function timeoutSignal(signal: AbortSignal | undefined, ms: number): AbortSignal {
   return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return isRecord(value) ? value : undefined
 }
 
 function asString(value: unknown): string | undefined {
@@ -341,7 +334,6 @@ export function accountFromCredentials(credentials: WorkBuddyCredentials): WorkB
   }
 }
 
-
 /**
  * Read the signed-in account for a credential. The browser-authorization token response states the access token and the refresh token but **not** which
  * account they belong to, so a login that relied on it alone could only key the account by the display name it also did not have — which is where the
@@ -378,7 +370,6 @@ export async function fetchAccountIdentity(
     return null
   }
 }
-
 
 /**
  * Parse one `/v3/config` payload's model list. Each entry carries the facts this route needs directly,
@@ -615,7 +606,6 @@ function refreshConfigCatalog(
     }
   })
 }
-
 
 function formatAmount(value: number | undefined): string | null {
   if (value === undefined || !Number.isFinite(value)) return null

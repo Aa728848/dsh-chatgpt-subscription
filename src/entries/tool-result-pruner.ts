@@ -335,6 +335,12 @@ export class ToolResultPruner extends Service {
    * count Unicode code points, so surrogate pairs stay intact even when graphemes split.
    */
   pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
+    return this.pruneContentWithCounts(blocks)?.content ?? null
+  }
+
+  private pruneContentWithCounts(
+    blocks: readonly ContentBlock[],
+  ): { content: ContentBlock[]; charsBefore: number; charsAfter: number } | null {
     const blockLengths = new Array<number>(blocks.length)
     let totalChars = 0
     for (let i = 0; i < blocks.length; i++) {
@@ -382,7 +388,7 @@ export class ToolResultPruner extends Service {
     if (charsAfter > this.config.thresholdChars || charsAfter >= totalChars) {
       throw new Error('tool-result prune: replacement must be smaller and within threshold')
     }
-    return pruned
+    return { content: pruned, charsBefore: totalChars, charsAfter }
   }
 
   /**
@@ -405,10 +411,9 @@ export class ToolResultPruner extends Service {
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
       const original = session.deriveEventMessage(event) as ToolResultMessageLike
-      const content = this.pruneContent(original.content ?? [])
-      if (content === null) continue
-      const charsBefore = this.measureContent(original.content ?? [])
-      const charsAfter = this.measureContent(content)
+      const result = this.pruneContentWithCounts(original.content ?? [])
+      if (result === null) continue
+      const { content, charsBefore, charsAfter } = result
       const message: ToolResultMessageLike = Object.freeze({
         ...original,
         content: Object.freeze([...content]),

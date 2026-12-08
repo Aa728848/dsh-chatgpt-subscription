@@ -3,6 +3,7 @@
  * LongCat-2.5 declares video input but this line maps image only, so it advertises
  * text+image until video is verified; other windows stay conservative and overridable.
  */
+import { isRecord } from '../../common/json-utils.ts'
 import { catalogSnapshotName, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import {
   LONGCAT_REASONING_EFFORTS,
@@ -56,9 +57,6 @@ export function resolveLongcatModel(entries: readonly LongcatModelEntry[], id: s
     ?? entry({ id: wanted, name: wanted || '未声明模型', description: '不在实时目录与随包表中：能力按最保守的纯文本预算处理。' })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function positiveInt(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : fallback
 }

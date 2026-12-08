@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
   ReasoningEffortId,
@@ -341,26 +342,10 @@ export class ClaudeApiAdapter extends LlmAdapter {
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     if (response.body === null) throw new LlmError('Claude API returned no response stream.', 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
     try {
-      while (!state.finished) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processClaudeApiLine(line, state)) yield chunk
-          if (state.finished) break
-        }
-      }
-      if (!state.finished) {
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processClaudeApiLine(line, state)) yield chunk
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of processClaudeApiLine(line, state)) yield chunk
+        if (state.finished) break
       }
       if (!state.finished) {
         assertClaudeApiStreamComplete(state)
@@ -375,8 +360,6 @@ export class ClaudeApiAdapter extends LlmAdapter {
         throw new LlmError('Claude API request was aborted.', 'ABORTED', { cause: error })
       }
       throw new LlmError('Claude API response stream failed.', 'TRANSPORT', { cause: error })
-    } finally {
-      await reader.cancel().catch(() => undefined)
     }
   }
 

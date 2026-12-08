@@ -4,6 +4,7 @@
  * The user's file card stays in the transcript; the model receives the clip.
  */
 
+import { isRecord } from './json-utils.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { collectNativeVideoBlocks, videoMediaTypeForFileName } from './native-video.ts'
@@ -22,10 +23,6 @@ export type ResolveModelModalities = (
 
 /** Provider id to the largest native file that route reads. */
 export type NativeVideoLimits = Readonly<Record<string, number>>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function messageHasVideoFile(messages: readonly unknown[], maxBytes: number): boolean {
   for (const message of messages) {

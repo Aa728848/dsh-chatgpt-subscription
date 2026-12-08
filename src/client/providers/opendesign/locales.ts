@@ -1,8 +1,10 @@
+import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 
 export const NS_OPENDESIGN = 'dsh-opendesign'
 
 export const zh = {
+  ...pickLocale(BASE_LINE_ZH, ['loginIdle', 'routeOwned', 'routeConflict', 'error', 'saved', 'keyAliasLabel', 'keyAliasPlaceholder', 'keySave', 'keySaving', 'cancel', 'modelsSection', 'selectAll', 'unselectAll', 'noModels', 'contextSection', 'tokens']),
   ...accountPoolZh,
   // A key is replaced, not re-signed-in, so the shared wording would state
   // something untrue for this line.
@@ -21,7 +23,6 @@ export const zh = {
   loginOpen: '打开激活页',
   loginWaiting: '等待浏览器确认…',
   loginCancel: '取消登录',
-  loginIdle: '尚未开始登录。',
   loginHaveAccounts: '号池已有 {count} 个账号可用。',
   loginComplete: '已登录：{account}',
   loginCompleteNoAccount: '上次登录已完成，但当前号池中没有可用账号。',
@@ -29,48 +30,33 @@ export const zh = {
   useApiKey: '添加 API Key',
   oauthAccount: '浏览器授权',
   apiKeyAccount: 'API Key',
-  routeOwned: '模型路由由本插件提供',
-  routeConflict: '模型路由已被其他 Provider 占用：{detail}。请在 DSH 设置中移除重复的 Provider 配置后重试。',
-  error: '操作失败：{detail}',
-  saved: '已保存',
 
   keySection: '添加 API Key',
   keyHint: '在 OpenDesign Cloud 控制台的工作区（API Keys）创建 Key 后粘贴到此处。',
   keyConsoleLink: '打开 OpenDesign Cloud 控制台',
   keyPlaceholder: '粘贴 OpenDesign API Key',
-  keyAliasLabel: '备注名（可选）',
-  keyAliasPlaceholder: '例如：主号、备用号',
   keyAliasHint: '网关不返回账号信息，多个 Key 靠备注名区分。',
   keyBaseUrlLabel: '网关地址覆盖（可选）',
   keyBaseUrlPlaceholder: '默认 https://amr-link.open-design.ai/v1',
-  keySave: '添加',
-  keySaving: '添加中...',
   keyTest: '测试 Key',
-  cancel: '取消',
   keyTesting: '测试中...',
   keyTestOk: 'Key 可用（{ms}ms，可见 {count} 个模型）',
   keyTestFailed: 'Key 不可用：{detail}',
   testSavedKey: '测试',
 
-  modelsSection: '模型',
   modelsHint: '目录随包内置；添加 Key 后自动同步，仅勾选模型进入选择器。',
   modelChecklistCount: '已选 {count} / 共 {total} 个模型',
-  selectAll: '全选',
-  unselectAll: '全不选',
   catalogSync: '刷新模型目录',
   catalogSyncing: '刷新中...',
   catalogNeverSynced: '尚未同步实时目录：当前显示的是随包内置列表。添加 Key 后会自动同步一次，或点右上角「刷新模型目录」。',
   catalogSyncedNote: '实时目录已同步 {count} 个模型。',
-  noModels: '暂无可用模型。',
   pricingNote: '价格为官方公开价目（美元 / 每百万 token，输入 / 输出）。',
   // Rows the current plan withholds stay listed: hidden by default, force-shown
   // once checked, and labelled so the exception is visible before it is made.
   unservedBadge: '套餐不支持',
   unservedHint: '当前套餐不提供的模型默认隐藏，勾选后会强制显示。',
 
-  contextSection: '上下文窗口',
   contextHint: '官方未公布窗口，默认按 128K；可逐模型覆盖或恢复默认。',
-  tokens: 'tokens',
   contextSave: '保存',
   contextOverridden: '已覆盖',
   contextSaving: '保存中',
@@ -124,6 +110,7 @@ export const zh = {
 } as const
 
 export const en = {
+  ...pickLocale(BASE_LINE_EN, ['error', 'saved', 'keyAliasLabel', 'keyAliasPlaceholder', 'keySave', 'keySaving', 'cancel', 'modelsSection', 'selectAll', 'noModels', 'tokens']),
   ...accountPoolEn,
   relogin: 'Add again',
   needsRelogin: 'Key invalid',
@@ -150,44 +137,33 @@ export const en = {
 
   routeOwned: 'Model route served by this plugin',
   routeConflict: 'The model route is already owned by another provider: {detail}',
-  error: 'Action failed: {detail}',
-  saved: 'Saved',
 
   keySection: 'Add an API key',
   keyHint: 'Create a key in the OpenDesign Cloud console (workspace → API Keys) and paste it here.',
   keyConsoleLink: 'Open the OpenDesign Cloud console',
   keyPlaceholder: 'Paste an OpenDesign API key',
-  keyAliasLabel: 'Label (optional)',
-  keyAliasPlaceholder: 'e.g. primary, backup',
   keyAliasHint: 'The gateway reports no account identity, so labels tell several keys apart.',
   keyBaseUrlLabel: 'Gateway override (optional)',
   keyBaseUrlPlaceholder: 'default: https://amr-link.open-design.ai/v1',
-  keySave: 'Add',
-  keySaving: 'Adding...',
   keyTest: 'Test key',
-  cancel: 'Cancel',
   keyTesting: 'Testing...',
   keyTestOk: 'Key works ({ms}ms, {count} models visible)',
   keyTestFailed: 'Key rejected: {detail}',
   testSavedKey: 'Test',
 
-  modelsSection: 'Models',
   modelsHint: 'The catalog is bundled; adding a key syncs it, and only checked models reach the picker.',
   modelChecklistCount: '{count} of {total} selected',
-  selectAll: 'Select all',
   unselectAll: 'Clear all',
   catalogSync: 'Refresh catalog',
   catalogSyncing: 'Refreshing...',
   catalogNeverSynced: 'The live catalog has not been synced yet, so the bundled table is listed. Adding a key syncs it once automatically; the refresh button syncs it again.',
   catalogSyncedNote: 'Live catalog synced: {count} model(s).',
-  noModels: 'No models available.',
   pricingNote: 'Prices are the official public list (USD per 1M tokens, input / output).',
   unservedBadge: 'Not in plan',
   unservedHint: 'Models the current plan does not serve stay hidden by default; checking one here forces it to show.',
 
   contextSection: 'Context windows',
   contextHint: 'Upstream publishes no windows, so the default is 128K; override or restore per model.',
-  tokens: 'tokens',
   contextSave: 'Save',
   contextOverridden: 'overridden',
   contextSaving: 'Saving',

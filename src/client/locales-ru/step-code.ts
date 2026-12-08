@@ -1,13 +1,13 @@
 /** Russian dictionary for Step Code; placeholders stay verbatim. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { StepCodeLocaleKey } from '../providers/step-code/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<StepCodeLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['loading', 'moreNotes', 'region', 'authorizing', 'loginComplete', 'authorizeUrl', 'openAuthorizeUrl', 'progress', 'cancelLogin', 'cancelLoginBusy', 'adopting', 'connection', 'testConnection', 'testingConnection', 'testSuccess', 'modelsSection', 'refreshCatalog', 'refreshingCatalog', 'dismiss', 'selectAll', 'unselectAll', 'save', 'saving', 'saved', 'invalidCapacity', 'quotaSection', 'quotaRefresh', 'quotaRefreshing', 'quotaEmpty', 'quotaReadAt', 'quotaErrorLabel']),
   ...accountPoolRu,
   title: 'Step Code (подписка Step Plan)',
   pageDesc: 'Подключение к StepFun по подписке Step Plan (Китай api.stepfun.com / международный api.stepfun.ai) или по API-ключу открытой платформы: пул аккаунтов, квота тарифа, расход кеша и выбор моделей. Регион — свойство учётных данных, и два региона несовместимы, поэтому в пуле могут быть аккаунты из обоих.',
-  loading: 'Загрузка…',
-  moreNotes: 'Подробнее',
 
   profile: 'Тип учётных данных',
   profileStepPlan: 'Step Plan, Китай (подписка, авторизация в браузере)',
@@ -17,30 +17,22 @@ export const dictionary: Record<StepCodeLocaleKey, string> = {
   profileHint: 'Профиль сразу определяет три вещи: источник учётных данных, базовый домен моделей и регион, из которого читается центр разработчика.',
   profileHintExtra: 'Четыре значения совпадают с официальными дословно, поэтому свободного ввода здесь нет; учётные данные не из своего региона апстрим отклоняет сразу.',
 
-  region: 'Регион',
   regionCn: 'Китай (stepfun.com)',
   regionIntl: 'Международный (stepfun.ai)',
   regionHint: 'Регион однозначно задаётся профилем в учётных данных; страница лишь показывает, к какому региону относится текущий выбор, отдельно его не изменить.',
 
-  authorizing: 'Авторизация…',
 
   loginIdle: 'Вход ещё не начат.',
   loginHaveAccounts: 'В пуле уже есть готовых аккаунтов: {count}. Чтобы добавить ещё один, нажмите «Добавить аккаунт» выше.',
   loginPending: 'Подтвердите авторизацию в браузере — карточка продолжит сама. Вход с облачным опросом не открывает локальный порт обратного вызова: процесс идёт на host.',
-  loginComplete: 'Вход выполнен, аккаунт добавлен в пул.',
   loginCompletedAt: 'Вход выполнен: {time}',
   loginCompleteNoAccount: 'Вход завершился, но этого аккаунта в пуле уже нет (возможно, его удалили).',
   loginError: 'Вход не удался.',
   loginRetryable: 'Этот сбой можно повторить (ошибка транспорта или 408/429/5xx) — просто начните вход заново.',
   loginNotRetryable: 'Этот сбой сам не пройдёт (нарушение протокола или отказ пользователя); проверьте сеть и выбранный тип учётных данных и начните заново.',
-  authorizeUrl: 'Страница авторизации',
-  openAuthorizeUrl: 'Открыть страницу авторизации',
   pollEvery: 'Результат входа запрашивается каждые {seconds} с.',
   loginExpiresAt: 'Эта авторизация действует до {time}; после этого нужно начинать новую.',
-  progress: 'Прогресс',
   restartLogin: 'Начать заново',
-  cancelLogin: 'Отменить вход',
-  cancelLoginBusy: 'Отмена…',
 
   manualPasteSection: 'Вставить API-ключ платформы вручную',
   manualPasteHint: 'Если браузера нет или через него не хочется — вставьте ниже API-ключ открытой платформы Step (это два типа учётных данных platform_*, оплата по токенам). Резервный путь просто свёрнут: это второй способ сделать то же самое, открывается по требованию.',
@@ -50,7 +42,6 @@ export const dictionary: Record<StepCodeLocaleKey, string> = {
   manualPasteEmpty: 'Сначала вставьте API-ключ.',
 
   adopt: 'Импортировать локальный вход stepcode',
-  adopting: 'Импорт…',
   adoptAdopted: 'Локальный вход stepcode импортирован ({profile}); заново входить не нужно.',
   adoptNoAttempt: 'Локального входа stepcode для импорта нет.',
   adoptNoCredentialsFile: 'Файл учётных данных stepcode не найден (~/.stepcode/auth.json). Он появляется, когда клиент stepcode установлен и вход в него выполнен хотя бы раз.',
@@ -60,10 +51,6 @@ export const dictionary: Record<StepCodeLocaleKey, string> = {
   adoptFallback: 'Импорт лишь экономит один вход; его сбой линию не блокирует.',
   adoptedBadge: 'Импортированный вход',
 
-  connection: 'Подключение',
-  testConnection: 'Проверить подключение',
-  testingConnection: 'Проверка…',
-  testSuccess: 'Подключение в порядке',
   testSuccessAccount: 'Подключение в порядке (аккаунт {account})',
   testSuccessModel: 'Подключение в порядке ({model})',
   testFailed: 'Проверка подключения не удалась',
@@ -72,15 +59,9 @@ export const dictionary: Record<StepCodeLocaleKey, string> = {
   routeOwned: 'Этот плагин обслуживает маршрут модели.',
   routeConflict: 'Маршрут модели уже занят другим провайдером: {detail}. Удалите дублирующую конфигурацию провайдера в настройках DSH и перезагрузите.',
 
-  modelsSection: 'Модели',
   modelsHint: 'В выборе участвуют только отмеченные модели; возможности берутся из каталога, не из имени.',
   modelsHintExtra: 'Поле без подтверждения показывает объявленное значение по умолчанию, а не догадку; каталог фильтруется по региону учётных данных, а модель, запрошенную не в своём регионе, апстрим отклоняет.',
   modelsUnavailable: 'Пока нет моделей для показа (каталог обнаруживается по требованию — войдите или нажмите «Обновить каталог»).',
-  refreshCatalog: 'Обновить каталог',
-  refreshingCatalog: 'Обновление…',
-  dismiss: 'Понятно',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   modelChecklistCount: '{count}/{total}',
   enabledModelIdsSemantics: 'Снять все отметки — значит не фильтровать; чтобы ограничить набор, отметьте нужные.',
 
@@ -102,25 +83,15 @@ export const dictionary: Record<StepCodeLocaleKey, string> = {
   contextWindowReset: 'Вернуть по умолчанию',
   contextWindowResetAll: 'Вернуть все по умолчанию',
   tokens: 'токены',
-  save: 'Сохранить',
-  saving: 'Сохранение…',
-  saved: 'Сохранено',
-  invalidCapacity: 'Неверный формат ёмкости: {value}',
 
-  quotaSection: 'Расход и квота',
   quotaDesc: 'Данные из центра разработчика Step; ошибка чтения не влияет на запросы.',
-  quotaRefresh: 'Обновить расход',
-  quotaRefreshing: 'Обновление…',
   quotaSignedOut: 'Вход не выполнен — сначала войдите выше.',
-  quotaEmpty: 'Данных о квоте пока нет — нажмите «Обновить расход», чтобы повторить.',
   quotaPlan: 'Тариф',
   quotaPlanFamily: 'plan_family',
   quotaRenews: 'Продление',
-  quotaReadAt: 'Прочитано',
   quotaSources: 'Источники',
   quotaRegion: 'Регион чтения',
   quotaRefreshingNote: 'Квота обновляется в фоне; ниже цифры последнего чтения.',
-  quotaErrorLabel: 'Не удалось прочитать квоту',
   quotaWindowNames: 'Названия окон локализуются по длине окна (5 часов / 1 неделя / 1 месяц) и здесь не зашиты; прогресс каждого аккаунта рисуется в его карточке.',
   quotaUsed: 'израсходовано',
   quotaResets: 'Сброс',

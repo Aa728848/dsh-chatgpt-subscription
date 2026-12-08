@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import {
   catalogSnapshotName,
   rehydrateCatalogCache,
@@ -63,10 +64,6 @@ export interface QoderRequestOptions {
 
 function timeoutSignal(signal: AbortSignal | undefined, ms: number): AbortSignal {
   return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asText(value: unknown): string | undefined {

@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,7 +13,7 @@ import {
   PRE_EXPIRY_REFRESH_MS,
   REFRESH_MARGIN_MS,
 } from './types.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { MINIMAX_CODE_REASONING_EFFORTS } from '../../../shared/minimax-code-contracts.ts'
 import type { MinimaxCodeReasoningEffort, MinimaxCodeRegion } from '../../../shared/minimax-code-contracts.ts'
@@ -80,10 +81,6 @@ export function authStateJsonPath(region: MinimaxCodeRegion, buildEnv: string = 
 /** Path of the plugin's own credential file, used when no native file exists. */
 export function pluginCredentialPath(): string {
   return path.join(dshHomeDir(), 'storages', 'minimax-code-credentials.json')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {
@@ -194,7 +191,6 @@ function serialize<T>(key: string, operation: () => Promise<T>): Promise<T> {
   })
   return result
 }
-
 
 /**
  * In-process rotation registry keyed by credential identity, not file path, so stores sharing a file cannot race.
@@ -659,7 +655,6 @@ export class MinimaxCodeCredentialStore {
   }
 }
 
-
 /** Namespace the model selection is registered under on a register-capable harness. */
 export const MINIMAX_CODE_PREFERENCES_NAMESPACE = 'dsh-minimax-code'
 
@@ -844,76 +839,50 @@ export function registerMinimaxCodePreferenceStore(
   settings?: unknown,
   fallbackStore: MinimaxCodeModelSettingsStore = new MinimaxCodeModelSettingsStore(),
 ): MinimaxCodePreferenceStore {
-  if (!hasRegister(settings)) {
-    // Load the fallback file asynchronously; status answers from shipped defaults until it lands.
-    let snapshot: MinimaxCodeModelSettings = defaultMinimaxCodeSettings()
-    // The warmup promise is kept so a startup caller can await it instead of
-    // racing it; `status()` still answers immediately from the defaults.
-    const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      ready: () => warmed,
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(MINIMAX_CODE_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z
-      .union([
-        ...MINIMAX_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)),
-        z.const(null),
-      ])
-      .default(null),
-    checkin: z.object({
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: MINIMAX_CODE_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: defaultMinimaxCodeSettings,
+    schema: z.object({
       enabled: z.boolean().default(true),
-    }).default({ enabled: true }),
-  })) as SettingsScope<{
-    enabled: boolean
-    enabledModelIds: string[]
-    contextWindowOverrides: Record<string, number>
-    defaultReasoningEffort: MinimaxCodeReasoningEffort | null
-    checkin: { enabled: boolean }
-  }>
-
-  return {
-    // The register-backed scope reads synchronously, so there is nothing to
-    // wait for; the seam exists so callers need not know which store they hold.
-    ready: async () => undefined,
-    status: () => {
-      const value = scope.get()
+      enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z.union([...MINIMAX_CODE_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)]).default(null),
+      checkin: z.object({ enabled: z.boolean().default(true) }).default({ enabled: true }),
+    }),
+    readStatus: (raw) => {
+      const value = raw as {
+        enabled: boolean
+        enabledModelIds: string[]
+        contextWindowOverrides: Record<string, number>
+        defaultReasoningEffort: MinimaxCodeReasoningEffort | null
+        checkin?: { enabled: boolean }
+      }
       return {
         enabled: value.enabled !== false,
         enabledModelIds: value.enabledModelIds,
         contextWindowOverrides: value.contextWindowOverrides,
-        // Normalize legacy values from older builds as they leave the store.
-        defaultReasoningEffort: isReasoningEffort(value.defaultReasoningEffort)
-          ? value.defaultReasoningEffort
-          : null,
+        defaultReasoningEffort: isReasoningEffort(value.defaultReasoningEffort) ? value.defaultReasoningEffort : null,
         checkin: { enabled: value.checkin?.enabled !== false },
       }
     },
-    update: async (patch) => {
-      // Read once: two reads of a live scope could straddle a write from another
-      // subscriber, and merging against the second while persisting the first is
-      // exactly the lost update this store exists to avoid.
-      const value = scope.get()
-      const normalized = mergeMinimaxCodeSettings({
+    parseCurrent: (raw) => {
+      const value = raw as {
+        enabled: boolean
+        enabledModelIds: string[]
+        contextWindowOverrides: Record<string, number>
+        defaultReasoningEffort: MinimaxCodeReasoningEffort | null
+        checkin?: { enabled: boolean }
+      }
+      return {
         enabled: value.enabled !== false,
         enabledModelIds: value.enabledModelIds,
         contextWindowOverrides: value.contextWindowOverrides,
         defaultReasoningEffort: value.defaultReasoningEffort,
         checkin: { enabled: value.checkin?.enabled !== false },
-      }, patch)
-      await scope.update(normalized)
-      // Mirror changes to the fallback file so a harness without the register seam sees the selection.
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return normalized
+      }
     },
-  }
+    merge: mergeMinimaxCodeSettings,
+  })
 }

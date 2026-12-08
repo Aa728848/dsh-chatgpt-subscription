@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { catalogSnapshotName, catalogSnapshotPath, rehydrateCatalogCache, writeCatalogSnapshot } from '../../common/catalog-snapshot.ts'
 import type { Sub2ApiCatalogDto, Sub2ApiModelDto } from '../../../shared/sub2api-contracts.ts'
 import type { Sub2ApiSettings } from './token-store.ts'
@@ -15,9 +16,6 @@ export interface Sub2ApiModelEntry {
 const DEFAULT_CONTEXT_WINDOW = 128_000
 const DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
 }

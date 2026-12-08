@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -70,10 +71,6 @@ interface CampaignRequestOptions {
   readonly fetchFn?: typeof fetch
   readonly signal?: AbortSignal
   readonly env?: NodeJS.ProcessEnv
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function text(value: unknown): string | undefined {
@@ -396,7 +393,6 @@ export class StepCodeCampaignService {
     this.now = options.now ?? (() => Date.now())
   }
 
-
   dispose(): void {
     this.disposed = true
     this.controller.abort()
@@ -468,7 +464,6 @@ export class StepCodeCampaignService {
       ...(entry.error === null ? {} : { error: entry.error }),
     }
   }
-
 
   run(mode: 'auto' | 'check'): Promise<void> {
     if (this.current !== null) return this.current

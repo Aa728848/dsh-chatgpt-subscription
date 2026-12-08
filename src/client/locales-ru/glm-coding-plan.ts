@@ -1,37 +1,30 @@
 /** Russian dictionary for GLM Coding Plan. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { GlmCodingPlanLocaleKey } from '../providers/glm-coding-plan/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<GlmCodingPlanLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['loading', 'region', 'authorizing', 'loginComplete', 'authorizeUrl', 'openAuthorizeUrl', 'progress', 'cancelLogin', 'cancelLoginBusy', 'adopting', 'connection', 'testConnection', 'testingConnection', 'modelsSection', 'modelsUnavailable', 'refreshingCatalog', 'dismiss', 'selectAll', 'unselectAll', 'contextWindowReset', 'contextWindowResetAll', 'save', 'saving', 'saved', 'invalidCapacity', 'quotaSection', 'quotaRefresh', 'quotaRefreshing', 'quotaEmpty', 'quotaReadAt', 'quotaErrorLabel']),
   ...accountPoolRu,
   title: 'GLM (аккаунт ZCode)',
   pageDesc: 'Вход через ZCode в GLM Coding Plan: пул аккаунтов, квота и модели.',
-  loading: 'Загрузка…',
 
-  region: 'Регион',
   regionCn: 'Китай (bigmodel.cn)',
   regionIntl: 'Международный (z.ai)',
   regionHint: 'Вход и учётные данные привязаны к выбранному региону; регионы не смешиваются.',
 
-  authorizing: 'Авторизация…',
 
   loginIdle: 'Вход ещё не начат.',
   loginHaveAccounts: 'В пуле уже {count} аккаунтов, они готовы к работе. Чтобы добавить ещё, нажмите «Добавить аккаунт» выше.',
   loginPending: 'Завершите вход и авторизацию в браузере — карточка продолжит сама.',
-  loginComplete: 'Вход выполнен, аккаунт добавлен в пул.',
   loginCompletedAt: 'Вход завершён в {time}',
   loginCompleteNoAccount: 'Этот вход завершился, но аккаунта в пуле больше нет (возможно, он удалён).',
   loginError: 'Вход не выполнен.',
   loginRetryable: 'Сбой можно повторить: запустите вход заново.',
   loginNotRetryable: 'Сам этот сбой не пройдёт: проверьте, верно ли выбран регион и доступна ли сеть, затем запустите вход заново.',
-  authorizeUrl: 'Страница авторизации',
-  openAuthorizeUrl: 'Открыть страницу авторизации',
   pollEvery: 'Результат опрашивается каждые {seconds} с.',
   loginExpiresAt: 'Эта авторизация действует до {time}, после чего её нужно начать заново.',
-  progress: 'Прогресс',
   restartLogin: 'Начать вход заново',
-  cancelLogin: 'Отменить вход',
-  cancelLoginBusy: 'Отмена…',
 
   manualPasteSection: 'Вставить код вручную',
   manualPasteHint: 'Если браузерный колбэк перехвачен или страница не отдаёт код, вставьте ниже код авторизации из колбэка ZCode, и обмен завершится. Этот путь — единственный способ довести вход до конца при недоступном колбэке, поэтому он есть всегда: свёрнут, пока вход не идёт, и сам раскрывается, как только тот начался (в процессе или с ошибкой).',
@@ -41,7 +34,6 @@ export const dictionary: Record<GlmCodingPlanLocaleKey, string> = {
   manualPasteEmpty: 'Сначала вставьте код.',
 
   adopt: 'Импортировать локальный вход ZCode',
-  adopting: 'Импорт…',
   adoptAdopted: 'Локальный вход ZCode импортирован ({region}), повторный вход не нужен.',
   adoptNoAttempt: 'На этой машине нет входа ZCode, который можно импортировать.',
   adoptNoCredentialsFile: 'Файл учётных данных ZCode не найден (по умолчанию ~/.zcode/v2/credentials.json). Он появляется после установки клиента ZCode и одного входа в нём.',
@@ -53,9 +45,6 @@ export const dictionary: Record<GlmCodingPlanLocaleKey, string> = {
   adoptFallback: 'Импорт лишь избавляет от одного входа; сбой ничего не блокирует — воспользуйтесь входом в браузере или ручной вставкой кода.',
   adoptedBadge: 'Импортированный вход',
 
-  connection: 'Подключение',
-  testConnection: 'Проверить подключение',
-  testingConnection: 'Проверка…',
   testSuccess: 'Подключение работает',
   testSuccessAccount: 'Подключение работает (аккаунт {account})',
   testSuccessModel: 'Подключение работает ({model})',
@@ -65,40 +54,22 @@ export const dictionary: Record<GlmCodingPlanLocaleKey, string> = {
   routeOwned: 'Маршрут моделей обслуживает этот плагин.',
   routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}. Удалите дублирующую конфигурацию провайдера в настройках DSH и перезагрузите.',
 
-  modelsSection: 'Модели',
   modelsHint: 'В выборе моделей диалога видны только отмеченные модели. Каталог и все сведения о возможностях берутся из встроенного каталога этой линии и никогда не выводятся из имени модели (GLM-5.3 и GLM-5.3-Flash различаются приёмом изображений, GLM-5.2 и GLM-5.3 — уровнями рассуждений). Каталог фильтруется по региону аккаунта; модель, запрошенная не из того региона, отклоняется на стороне провайдера.',
-  modelsUnavailable: 'Пока нет моделей для показа.',
   refreshCatalog: 'Обновить каталог моделей',
-  refreshingCatalog: 'Обновление…',
-  dismiss: 'Понятно',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   modelChecklistCount: '{count}/{total}',
 
   contextWindowSection: 'Контекстное окно моделей',
   contextWindowHint: 'Берётся предел из встроенного каталога; можно задать ёмкость для сжатия и переполнения DSH.',
   contextWindowNoneEnabled: 'Ни одна модель не отмечена. Отметьте её выше — и здесь появятся настройки её контекстного окна.',
-  contextWindowReset: 'Вернуть значение по умолчанию',
-  contextWindowResetAll: 'Вернуть все значения',
   tokens: 'токены',
-  save: 'Сохранить',
-  saving: 'Сохранение…',
-  saved: 'Сохранено',
-  invalidCapacity: 'Неверный формат ёмкости: {value}',
 
-  quotaSection: 'Расход и квота',
   quotaDesc: 'Данные из эндпоинта квоты Coding Plan; обновляются не чаще раза в 60 секунд, пока страница открыта.',
-  quotaRefresh: 'Обновить расход',
-  quotaRefreshing: 'Обновление…',
   quotaSignedOut: 'Вход не выполнен — сначала завершите его выше.',
-  quotaEmpty: 'Данных о квоте пока нет — нажмите «Обновить расход», чтобы повторить.',
   quotaPlan: 'Тариф',
   quotaPlanLevel: 'Уровень',
   quotaRenews: 'Продление',
-  quotaReadAt: 'Прочитано',
   quotaSources: 'Источники',
   quotaRefreshingNote: 'Квота обновляется в фоне; ниже — цифры последнего чтения.',
-  quotaErrorLabel: 'Не удалось прочитать квоту',
   quotaAllowance: 'Тип лимита',
   quotaAllowancePlan: 'Платный тариф',
   quotaAllowanceFreeTrial: 'Бесплатный пробный лимит',

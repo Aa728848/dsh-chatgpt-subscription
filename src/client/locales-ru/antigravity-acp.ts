@@ -1,11 +1,11 @@
 /** Russian dictionary for Antigravity (ACP); it owns no account pool. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { AntigravityAcpLocaleKey } from '../providers/antigravity-acp/locales.ts'
 
 export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['routeOwned', 'routeConflict', 'signedOut', 'modelsSection', 'modelCount', 'selectAll', 'unselectAll']),
   title: 'Antigravity (ACP)',
   pageDesc: 'Подключение через официальный Antigravity CLI от Google по Agent Client Protocol (ACP): модель, инструменты и сессии приходят от официального процесса, и он же хранит состояние входа.',
-  routeOwned: 'Маршрут моделей обслуживает этот плагин',
-  routeConflict: 'Маршрут моделей уже занят другим провайдером: {detail}',
 
   binarySection: 'Среда выполнения',
   binarySourceLabel: 'Используется',
@@ -25,7 +25,6 @@ export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   authSection: 'Вход',
   statusLabel: 'Состояние',
   signedIn: 'Выполнен вход',
-  signedOut: 'Вход не выполнен',
   signIn: 'Войти через Google',
   signInAgain: 'Войти снова',
   signInWithLink: 'Войти по ссылке',
@@ -57,17 +56,13 @@ export const dictionary: Record<AntigravityAcpLocaleKey, string> = {
   doctorRunning: 'Проверка…',
   doctorTitle: 'Результат самопроверки',
 
-  modelsSection: 'Модели',
   modelsHint: 'Список моделей приходит из живой ACP-сессии и зависит от аккаунта и тарифа; он не поставляется с плагином. Уровни размышления публикует каждая модель сама.',
   catalogNeverSynced: 'Список моделей ещё не синхронизирован. Нажмите «Синхронизировать модели» выше, чтобы получить доступные этому аккаунту модели.',
   catalogStale: 'Показан кэшированный список с прошлой синхронизации.',
   catalogSync: 'Синхронизировать модели',
   catalogSyncing: 'Синхронизация…',
   catalogFailed: 'Не удалось прочитать список моделей: {detail}',
-  modelCount: 'Моделей: {count}',
   noModels: 'Официальный процесс не вернул ни одной модели.',
-  selectAll: 'Выбрать все',
-  unselectAll: 'Снять все',
   noneSelected: 'Ни одна модель не выбрана, поэтому линия не появится в выборе моделей.',
   effortLabels: 'Уровни размышления: {levels}',
 

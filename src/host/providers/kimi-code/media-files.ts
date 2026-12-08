@@ -2,6 +2,7 @@
  * Kimi Code hosted-file (media upload) client.
  */
 
+import { isRecord } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import { kimiIdentityHeaders } from './oauth.ts'
 import { HostedMediaUploadCoordinator } from '../../common/hosted-media.ts'
@@ -127,7 +128,6 @@ interface ResolvedUpload {
   readonly key: string
 }
 
-
 /**
  * The upload URL for one coding base. The base this line resolves normally carries neither a version
  * nor a trailing slash (`https://api.kimi.com/coding`), so the measured route is built by appending
@@ -145,7 +145,6 @@ export function filesUploadUrl(baseUrl: string): string {
   }
   return base + FILES_UPLOAD_PATH
 }
-
 
 /** The upload purpose one media type maps to, or undefined when unsupported. */
 export function mediaKindFor(mediaType: string): KimiMediaKind | undefined {
@@ -187,7 +186,6 @@ function filenameFor(kind: KimiMediaKind, mediaType: string, provided?: string):
   const safe = leaf.replace(/[\u0000-\u001f\u007f"]/g, '').trim()
   return safe === '' ? fallback : safe
 }
-
 
 /**
  * Remove anything token-shaped from a string that may reach a log or an error. The result is
@@ -241,7 +239,6 @@ function bodyDigest(raw: string, token: string): string {
   return redact(text, token)
 }
 
-
 /** Keys the id was measured to hide behind, besides a top-level one. */
 const NESTED_ID_KEYS = ['data', 'file', 'result'] as const
 
@@ -287,7 +284,6 @@ export function fileReference(id: string): string {
   return FILE_REF_SCHEME + id
 }
 
-
 /** Hex SHA-256 of the bytes; the content half of the key. */
 function contentSha256(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
@@ -316,11 +312,6 @@ export function mediaFileCacheKey(input: {
     input.mediaType.trim().toLowerCase(),
     contentSha256(input.data),
   ].join('|')
-}
-
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function firstString(value: unknown): string | undefined {

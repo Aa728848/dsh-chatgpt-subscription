@@ -1,4 +1,5 @@
 
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -79,24 +80,8 @@ export type { AttachmentImageReader, ResolvedRequestImages }
 /** Anthropic content blocks are plain JSON objects on the wire. */
 type AnthropicBlock = Record<string, unknown>
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
 }
 
 function sanitizeText(text: string): string {
@@ -180,7 +165,6 @@ function imageBlockToAnthropic(
   if (!SUPPORTED_IMAGE_MEDIA_TYPES.has(resolved.mediaType)) return undefined
   return { type: 'image', source: { type: 'base64', media_type: resolved.mediaType, data: resolved.data } }
 }
-
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -708,7 +692,6 @@ export function countMinimaxCacheBreakpoints(body: unknown): number {
   return count
 }
 
-
 /** Options for one built request that are not part of the conversation itself. */
 export interface MinimaxRequestOptions {
   /**
@@ -825,7 +808,6 @@ export function assertRequestBodyFits(
     'PROVIDER_ERROR',
   )
 }
-
 
 /** One tool call accumulating across content-block deltas. */
 interface PendingToolCall {

@@ -1,13 +1,10 @@
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { dshHomeDir } from '../../common/home.ts'
 
 const MAX_ENTRIES = 500
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function chatGptApiAffinityPath(): string {
   return path.join(dshHomeDir(), 'storages', 'chatgpt-api-affinity.json')

@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import { LlmAdapter, ReasoningEffortId, resolveRetryPolicy, type GenerateOptions, type LlmModelInfo, type LlmProviderInfo, type LlmResolvedModelInfo, type PreparedAdapterCall, type ResolvedRetryPolicy, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
@@ -143,31 +144,16 @@ export class GrokAdapter extends LlmAdapter {
     }
     if (!response.ok) throw classifyGrokFailure(response.status, (await response.text().catch(() => '')).slice(0, 600))
     if (response.body === null) throw new LlmError(t('sc.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state = createGrokStreamState({ sessionId: options.sessionId, model: options.model })
-    let buffer = ''
     try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processGrokStreamLine(line, state)) yield chunk
-          if (state.finished) return
-        }
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of processGrokStreamLine(line, state)) yield chunk
+        if (state.finished) return
       }
-      buffer += decoder.decode()
-      if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processGrokStreamLine(line, state)) yield chunk
       if (!state.finished) { assertGrokStreamComplete(state); for (const chunk of closeGrokStream(state)) yield chunk }
     } finally {
       const usage = readGrokCacheUsage(state)
       if (usage !== undefined) recordStreamUsage(options.sessionId, usage, startedAt)
-      void reader.cancel().catch(() => undefined)
     }
   }
   private async *requestResponses(

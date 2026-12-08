@@ -6,6 +6,7 @@
  * attribution survive a restart. It is a diagnostic: nothing here changes a request.
  */
 
+import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import { dshHomeDir } from '../../common/home.ts'
 import { CommonSessionCacheStateStore } from '../../common/session-cache-state.ts'
@@ -383,10 +384,6 @@ export function resolveSessionCacheView(
 
 /** The process-wide store the adapter writes and the routes read. */
 export const sessionCacheState = new SessionCacheStateStore()
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined

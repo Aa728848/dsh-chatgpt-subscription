@@ -3,6 +3,7 @@
  * tool never appears in another preset's catalog.
  */
 
+import { isRecord } from '../../common/json-utils.ts'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { openReverseStore, reverseRunExists, type ReverseStore } from './store.ts'
@@ -46,10 +47,6 @@ export interface StewardHeartbeat {
 const HEARTBEAT_MIN_MS = 1_000
 const HEARTBEAT_MAX_MS = 600_000
 const HEARTBEAT_DEFAULT_MS = 90_000
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function asAgent(value: unknown): AgentLike | undefined {
   return isRecord(value) ? value as AgentLike : undefined

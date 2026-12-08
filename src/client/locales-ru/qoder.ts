@@ -1,8 +1,10 @@
 /** Russian dictionary for the Qoder subscription tab. */
+import { pickLocale, BASE_LINE_RU } from './base-line.ts'
 import type { QoderLocaleKey } from '../providers/qoder/locales.ts'
 import { accountPoolRu } from './account-pool.ts'
 
 export const dictionary: Record<QoderLocaleKey, string> = {
+  ...pickLocale(BASE_LINE_RU, ['loading', 'moreNotes', 'region', 'authorizing', 'loginComplete', 'authorizeUrl', 'openAuthorizeUrl', 'progress', 'cancelLogin', 'cancelLoginBusy', 'adopting', 'dismiss', 'connection', 'testConnection', 'testingConnection', 'testSuccess', 'modelsSection', 'refreshCatalog', 'refreshingCatalog', 'modelChecklistCount', 'tokens', 'save', 'saving', 'quotaReadAt', 'quotaRefreshing', 'quotaErrorLabel']),
   // One capability line per model row (data, not prose).
   modelRowEfforts: 'уровни {list}',
   modelRowNoEfforts: 'без уровней',
@@ -16,36 +18,25 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   ...accountPoolRu,
   title: 'Qoder (подписка)',
   pageDesc: 'Подключение подписки Qoder: аккаунты, квота, кеш и модели.',
-  loading: 'Загрузка…',
-  moreNotes: 'Подробнее',
 
-  region: 'Регион',
   regionGlobal: 'Глобальная зона (qoder.com)',
   regionCn: 'Китайский сайт (qoder.com.cn)',
   regionHint: 'Регион определяется только учётными данными; этот выбор задаёт лишь то, куда попадёт следующий вход. Эндпоинты двух регионов не взаимозаменяемы.',
   regionHintExtra: 'В глобальной зоне есть вход по коду устройства в браузере и PAT; на китайском сайте потока устройства нет — только вставка PAT или импорт локальной сессии qodercli. При вставке PAT регион угадывать не нужно: если один регион токен отклонит, плагин попробует другой и сохранит тот, который его действительно принял.',
 
-  authorizing: 'Авторизация…',
 
   loginIdle: 'Вход ещё не начинался.',
   loginHaveAccounts: 'В пуле уже {count} аккаунтов. Чтобы добавить ещё один, нажмите «Добавить аккаунт» выше.',
   loginPending: 'Подтвердите авторизацию в браузере вручную — дальше карточка продолжит сама. Поток устройства не открывает локальный порт обратного вызова, процесс идёт на хосте.',
-  loginComplete: 'Вход выполнен, аккаунт добавлен в пул.',
   loginCompletedAt: 'Завершено: {time}',
   loginCompleteNoAccount: 'Вход завершился, но этого аккаунта в пуле уже нет (возможно, он удалён).',
   loginError: 'Вход не выполнен.',
   loginRetryable: 'Сбой можно повторить (ошибка транспорта или таймаут) — просто начните вход заново.',
   loginNotRetryable: 'Сам этот сбой не пройдёт (нарушение протокола или отказ); проверьте сеть и выбранный регион, затем начните заново.',
-  authorizeUrl: 'Страница авторизации',
-  openAuthorizeUrl: 'Открыть страницу авторизации',
   pollEvery: 'Статус входа опрашивается каждые {seconds} с.',
   loginExpiresAt: 'Эта авторизация действует до {time}; после истечения вход нужно начать заново.',
-  progress: 'Прогресс',
-  cancelLogin: 'Отменить вход',
-  cancelLoginBusy: 'Отмена…',
 
   adopt: 'Импортировать локальную сессию qodercli',
-  adopting: 'Импорт…',
   adoptAdopted: 'Локальная сессия qodercli импортирована (регион: {region}).',
   adoptNoAttempt: 'Импорт не выполнялся.',
   adoptFallback: 'Вместо этого можно войти через браузер (глобальная зона) или вставить PAT.',
@@ -54,7 +45,6 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   adoptUnsupportedShape: 'Сохранённая сессия расшифровалась, но набор полей незнаком (апстрим мог измениться).',
   adoptNotAQoderLogin: 'В этом файле нет рабочей сессии Qoder (нет access_token).',
   adoptRegionUnresolved: 'Сессия расшифровалась, но userinfo ни одного региона не принимает этот токен (возможно, он истёк).',
-  dismiss: 'Понятно',
 
   manualPasteSection: 'Вставить PAT вручную',
   manualPasteHint: 'Создайте Personal Access Token (pt-…) на странице Integrations в аккаунте Qoder и вставьте его здесь. Он обменивается на короткоживущий job token; сам PAT хранится только в зашифрованном хранилище хоста и нужен для повторного обмена после истечения.',
@@ -63,26 +53,18 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   manualPasteSubmitting: 'Обмен…',
   manualPasteEmpty: 'Сначала вставьте PAT.',
 
-  connection: 'Подключение',
   routeOwned: 'Маршрут провайдера обслуживает этот плагин.',
   routeConflict: 'Маршрут провайдера занят другим адаптером: {detail}',
-  testConnection: 'Проверить подключение',
-  testingConnection: 'Проверка…',
-  testSuccess: 'Подключение в порядке',
   testLatency: '{ms} мс',
   testFailedDetail: 'Подключение не удалось: {detail}',
 
-  modelsSection: 'Модели',
   modelsHint: 'Каталог обнаруживается с апстрима сразу после входа; до входа показывается встроенная таблица возможностей.',
   modelsHintExtra: 'Возможности (контекстное окно / ввод изображений / уровни рассуждений) берутся только из полей каталога, а не из имени модели; поле max_input_tokens в каталоге — устаревшее нижнее значение апстрима, и эта линия ему не верит: окно берётся из максимального варианта context_config.',
   sotaModelsRequireCredits: 'Включать модели SOTA только при наличии кредитов SOTA',
   sotaModelsRequireCreditsHint: 'При включении Sonus и Cantus используют только аккаунты с неистёкшими эксклюзивными кредитами SOTA. Если подходящих аккаунтов нет, обе модели скрываются, а запросы завершаются явной ошибкой.',
   modelsUnavailable: 'Каталога моделей пока нет. Войдите и нажмите «Обновить каталог» выше.',
-  refreshCatalog: 'Обновить каталог',
-  refreshingCatalog: 'Обновление…',
   selectAll: 'Все',
   unselectAll: 'Ничего',
-  modelChecklistCount: 'Выбрано {count} из {total}',
   enabledModelIdsSemantics: 'Если снять все отметки, все модели станут недоступны (это не «без фильтра»); чтобы вернуть все, нажмите «Все».',
 
   defaultEffort: 'Уровень рассуждений по умолчанию',
@@ -102,9 +84,6 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   contextWindowReset: 'Вернуть по умолчанию',
   contextWindowResetAll: 'Вернуть все по умолчанию',
   contextWindowNoneEnabled: 'Отмеченных моделей нет.',
-  tokens: 'токенов',
-  save: 'Сохранить',
-  saving: 'Сохранение…',
   invalidCapacity: 'Недопустимая ёмкость: {value}',
 
   quotaSection: 'Квота',
@@ -133,14 +112,11 @@ export const dictionary: Record<QoderLocaleKey, string> = {
   quotaUsed: 'использовано',
   quotaTotal: 'всего',
   quotaExpiresAt: 'Конец периода',
-  quotaReadAt: 'Прочитано',
   quotaRegion: 'Регион',
   quotaRefresh: 'Обновить квоту',
-  quotaRefreshing: 'Обновление…',
   quotaRefreshingNote: 'Обновляем квоту в фоне…',
   quotaEmpty: 'Квота ещё не прочитана.',
   quotaSignedOut: 'Войдите, чтобы увидеть здесь квоту аккаунта.',
-  quotaErrorLabel: 'Не удалось прочитать квоту',
   quotaNoUnit: '',
   quotaExceeded: 'Квота исчерпана',
   quotaExceededHint: 'Лимит аккаунта исчерпан; дождитесь сброса или смените тариф.',

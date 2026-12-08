@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 
 import {
   LlmAdapter,
@@ -541,76 +542,28 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
     if (response === undefined) throw new LlmError(t('glm.noResponse', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
     if (response.body === null) throw new LlmError(t('glm.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
 
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-
     if (settled.wire === 'anthropic') {
-      const state = createGlmAnthropicStreamState({
-        provider: PROVIDER_ID,
-        route: PROVIDER_ID,
-        model: options.model,
-      })
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // 计时判据因此下沉到传输层，而不是解析器是否产出。
-          if (value !== undefined && value.byteLength > 0) activity?.pulse()
-          buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
-          for (const line of lines) {
-            activity?.pulse()
-            for (const chunk of processGlmAnthropicStreamLine(line, state)) yield chunk
-            if (state.finished) return
-          }
-        }
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') {
-          for (const line of buffer.split('\n')) {
-            for (const chunk of processGlmAnthropicStreamLine(line, state)) yield chunk
-          }
-        }
+      const state = createGlmAnthropicStreamState({ provider: PROVIDER_ID, route: PROVIDER_ID, model: options.model })
+      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+        for (const chunk of processGlmAnthropicStreamLine(line, state)) yield chunk
         if (state.finished) return
-        // 没有终止事件就结束的流是被截断的回复，不是一份完整答案。
-        if (!glmStreamHasContent(state)) {
-          throw new LlmError(t('glm.anthropicEmpty', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
-        }
-        assertGlmStreamComplete(state)
-        for (const chunk of closeGlmAnthropicStream(state)) yield chunk
-      } finally {
-        void reader.cancel().catch(() => undefined)
       }
+      if (state.finished) return
+      if (!glmStreamHasContent(state)) {
+        throw new LlmError(t('glm.anthropicEmpty', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+      }
+      assertGlmStreamComplete(state)
+      for (const chunk of closeGlmAnthropicStream(state)) yield chunk
       return
     }
 
     const state = createStreamState()
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processStreamLine(line, state)) yield chunk
-          if (state.finished) return
-        }
-      }
-      buffer += decoder.decode()
-      if (buffer.trim() !== '') {
-        for (const line of buffer.split('\n')) {
-          for (const chunk of processStreamLine(line, state)) yield chunk
-        }
-      }
+    for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+      for (const chunk of processStreamLine(line, state)) yield chunk
       if (state.finished) return
-      assertStreamComplete(state)
-      for (const chunk of closeStream(state)) yield chunk
-    } finally {
-      void reader.cancel().catch(() => undefined)
     }
+    if (state.finished) return
+    assertStreamComplete(state)
+    for (const chunk of closeStream(state)) yield chunk
   }
 }

@@ -1,8 +1,10 @@
+import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 import { accountPoolEn, accountPoolZh } from '../../common/account-pool-labels.ts'
 
 export const NS_OLLAMA = 'dsh-ollama'
 
 export const zh = {
+  ...pickLocale(BASE_LINE_ZH, ['routeOwned', 'routeConflict', 'keyAliasLabel', 'keyAliasPlaceholder', 'keySave', 'keySaving', 'modelsSection', 'modelCount', 'noModels', 'selectAll', 'unselectAll', 'enhanced', 'defaultReasoningEffort', 'error']),
   // The account-management card is shared with every other provider tab, so its
   // labels come from one place instead of drifting per provider. Only the two
   // entries that are wrong for a pasted key are overridden below.
@@ -17,21 +19,14 @@ export const zh = {
 
   title: 'Ollama',
   pageDesc: '接入 Ollama Cloud，用多个 API Key 组成号池，自动轮换与故障转移。',
-  routeOwned: '模型路由由本插件提供',
-  routeConflict: '模型路由已被其他 Provider 占用：{detail}。请在 DSH 设置中移除重复的 Provider 配置后重试。',
 
   // Sign-in is a paste, not a flow: the service issues a static key and there
   // is nothing to authorize.
   keySection: '添加 API Key',
   keyHint: '在 https://ollama.com/settings/keys 创建 API Key 后粘贴到此处。Key 不会过期，可随时在设置页吊销。',
   keyPlaceholder: '粘贴 Ollama API Key',
-  keyAliasLabel: '备注名（可选）',
-  keyAliasPlaceholder: '例如：主号、备用号',
   keyAliasHint: 'Ollama 不返回账号信息，多个 Key 靠备注名区分。',
-  keySave: '添加',
-  keySaving: '添加中...',
 
-  modelsSection: '模型',
   modelsHint: '模型列表来自 Ollama 的 /api/tags，随服务更新，无需手动维护。',
   catalogSync: '同步模型列表',
   catalogSyncing: '同步中...',
@@ -39,17 +34,11 @@ export const zh = {
   catalogEmpty: 'Ollama 未返回任何模型。',
   catalogNeedKey: '请先添加一个 API Key，再同步模型列表。',
   catalogFailed: '无法从 Ollama 读取模型列表。',
-  modelCount: '{count} 个模型',
-  noModels: '暂无可用模型。',
-  selectAll: '全选',
-  unselectAll: '全不选',
   noneSelected: '未选择任何模型，该线路不会出现在模型选择器中。',
 
   // The thinking level, stated in the words the service actually uses: this
   // line's models do not share one ladder, so a promise that every model takes
   // every level would be the one thing this card must not say.
-  enhanced: '增强功能',
-  defaultReasoningEffort: '默认思考档位',
   defaultReasoningEffortHint: '仅对支持思考控制的模型生效，会自动匹配模型支持的档位；选「不指定」则使用模型默认值。',
   defaultEffortAuto: '不指定',
 
@@ -65,7 +54,6 @@ export const zh = {
 
   lastModel: '最近模型',
   keyCreated: '添加于',
-  error: '操作失败：{detail}',
   usageTitle: '累计消耗',
   usageInput: '输入 {tokens}',
   usageOutput: '输出 {tokens}',
@@ -75,6 +63,7 @@ export const zh = {
 } as const
 
 export const en = {
+  ...pickLocale(BASE_LINE_EN, ['keyAliasLabel', 'keyAliasPlaceholder', 'keySave', 'keySaving', 'modelsSection', 'modelCount', 'noModels', 'selectAll', 'enhanced', 'error']),
   ...accountPoolEn,
   relogin: 'Replace Key',
   needsRelogin: 'Key rejected',
@@ -89,13 +78,8 @@ export const en = {
   keySection: 'Add an API key',
   keyHint: 'Create a key at https://ollama.com/settings/keys and paste it here. Keys do not expire and can be revoked from that page.',
   keyPlaceholder: 'Paste an Ollama API key',
-  keyAliasLabel: 'Label (optional)',
-  keyAliasPlaceholder: 'e.g. primary, backup',
   keyAliasHint: 'Ollama reports no account identity, so labels are what tell several keys apart.',
-  keySave: 'Add',
-  keySaving: 'Adding...',
 
-  modelsSection: 'Models',
   modelsHint: 'The list comes from Ollama \'/api/tags\' and tracks the service, so there is nothing to maintain by hand.',
   catalogSync: 'Sync model list',
   catalogSyncing: 'Syncing...',
@@ -103,13 +87,9 @@ export const en = {
   catalogEmpty: 'Ollama returned no models.',
   catalogNeedKey: 'Add an API key before syncing the model list.',
   catalogFailed: 'Could not read the model list from Ollama.',
-  modelCount: '{count} model(s)',
-  noModels: 'No models available.',
-  selectAll: 'Select all',
   unselectAll: 'Clear all',
   noneSelected: 'No models are selected, so this line will not appear in the model picker.',
 
-  enhanced: 'Enhanced',
   defaultReasoningEffort: 'Default thinking level',
   defaultReasoningEffortHint: 'Applies only to models that accept thinking control. The levels a model can take are its own: the gpt-oss family takes low / medium / high, the deepseek-r1 family takes only on or off, and the rest take no thinking control at all — the Host narrows the stored level to what the target model accepts. Choose "Do not specify" to leave each model on its own default.',
   defaultEffortAuto: 'Do not specify',
@@ -124,7 +104,6 @@ export const en = {
 
   lastModel: 'Last model',
   keyCreated: 'Added',
-  error: 'Action failed: {detail}',
   usageTitle: 'Consumed so far',
   usageInput: 'in {tokens}',
   usageOutput: 'out {tokens}',

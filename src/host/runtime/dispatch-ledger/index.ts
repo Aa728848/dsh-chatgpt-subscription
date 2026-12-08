@@ -1,5 +1,6 @@
 // 一次性注册只读工具并装执行期守卫；工具声明面与会话设置中途不变，避免破坏前缀缓存。
 
+import { isRecord } from '../../common/json-utils.ts'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import {
   createDispatchLedgerCache,
@@ -31,10 +32,6 @@ export function canonicalPromptSourceText(value: unknown): string {
   return '{'
     + keys.map(key => JSON.stringify(key) + ':' + canonicalPromptSourceText(record[key])).join(',')
     + '}'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function toolsOf(ctx: unknown): {

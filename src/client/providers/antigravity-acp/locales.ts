@@ -1,10 +1,10 @@
+import { pickLocale, BASE_LINE_EN, BASE_LINE_ZH } from '../../common/base-line-locales.ts'
 export const NS_ANTIGRAVITY_ACP = 'dsh-antigravity-acp'
 
 export const zh = {
+  ...pickLocale(BASE_LINE_ZH, ['routeOwned', 'routeConflict', 'signedIn', 'signedOut', 'signInAgain', 'modelsSection', 'modelCount', 'selectAll', 'unselectAll', 'enhanced', 'defaultReasoningEffort', 'error']),
   title: 'Antigravity（ACP）',
   pageDesc: '通过 Google 官方 Antigravity CLI 的 Agent Client Protocol（ACP）接入：模型、工具与会话全部由官方进程驱动，登录态由官方进程自己保管。',
-  routeOwned: '模型路由由本插件提供',
-  routeConflict: '模型路由已被其他 Provider 占用：{detail}。请在 DSH 设置中移除重复的 Provider 配置后重试。',
 
   binarySection: '运行环境',
   binarySourceLabel: '当前使用',
@@ -23,10 +23,7 @@ export const zh = {
 
   authSection: '登录',
   statusLabel: '状态',
-  signedIn: '已登录',
-  signedOut: '未登录',
   signIn: '登录 Google 账号',
-  signInAgain: '重新登录',
   signInWithLink: '用链接登录',
   signInFallbackLink: '浏览器未弹出？获取登录链接',
   signInStarting: '正在启动…',
@@ -56,22 +53,16 @@ export const zh = {
   doctorRunning: '自检中…',
   doctorTitle: '自检结果',
 
-  modelsSection: '模型',
   modelsHint: '模型列表来自官方 ACP 会话，随账号与套餐变化，不随插件打包。思考档位由每个模型自己公布。',
   catalogNeverSynced: '尚未同步模型列表。点右上角「同步模型」获取当前账号可用的模型。',
   catalogStale: '当前显示的是上次同步的缓存列表。',
   catalogSync: '同步模型',
   catalogSyncing: '同步中…',
   catalogFailed: '无法读取模型列表：{detail}',
-  modelCount: '{count} 个模型',
   noModels: '官方进程未返回任何模型。',
-  selectAll: '全选',
-  unselectAll: '全不选',
   noneSelected: '未选择任何模型，该线路不会出现在模型选择器中。',
   effortLabels: '可选思考档位：{levels}',
 
-  enhanced: '增强功能',
-  defaultReasoningEffort: '默认思考档位',
   defaultReasoningEffortHint: '新会话的默认档位；模型不支持的档位会被丢弃。',
   defaultEffortAuto: '不指定（用官方默认）',
   permissionPolicy: '工具权限',
@@ -122,7 +113,6 @@ export const zh = {
   scopeQuota: '官方服务端不公布剩余额度，因此本卡片不显示任何百分比或余额。',
   scopeNetwork: '本线路的网络请求由官方 CLI（agy）自己管理，插件无法为它单独指定代理；这里的代理设置也不会作用于它。',
 
-  error: '操作失败：{detail}',
 
   // 条款风险：这张卡必须在自己身上说清楚，而不是只写在文档里——但一句摘要放在
   // 折叠标题上，完整段落展开可见，避免整屏被免责声明占满。
@@ -135,6 +125,7 @@ export const zh = {
 } as const
 
 export const en = {
+  ...pickLocale(BASE_LINE_EN, ['signedIn', 'signedOut', 'signInAgain', 'signOut', 'modelsSection', 'modelCount', 'selectAll', 'enhanced', 'error']),
   title: 'Antigravity (ACP)',
   pageDesc: "Connect through Google's official Antigravity CLI over the Agent Client Protocol (ACP): the model, its tools and its sessions all come from the official process, which also keeps its own sign-in state.",
   routeOwned: 'Model route served by this plugin',
@@ -157,10 +148,7 @@ export const en = {
 
   authSection: 'Sign-in',
   statusLabel: 'Status',
-  signedIn: 'Signed in',
-  signedOut: 'Not signed in',
   signIn: 'Sign in with Google',
-  signInAgain: 'Sign in again',
   signInWithLink: 'Sign in with link',
   signInFallbackLink: 'Browser did not open? Get sign-in link',
   signInStarting: 'Starting...',
@@ -179,7 +167,6 @@ export const en = {
   signInHintSummary: 'How does sign-in work?',
   signInHint: 'Antigravity CLI handles sign-in; this plugin never reads Google credentials.',
   signInHeadless: 'On a headless host run agy acp --login in a terminal, then refresh here.',
-  signOut: 'Sign out',
   signOutRunning: 'Signing out...',
   signOutConfirm: 'Sign out of Antigravity? This clears the sign-in shared by the official CLI on this machine.',
   authDisabled: 'Line is off - sign-in was not checked',
@@ -190,21 +177,17 @@ export const en = {
   doctorRunning: 'Checking...',
   doctorTitle: 'Self-check result',
 
-  modelsSection: 'Models',
   modelsHint: 'The model list comes from a live ACP session and follows your account and plan; it is not shipped with the plugin. Each model publishes its own thinking levels.',
   catalogNeverSynced: 'The model list has not been synced yet. Use "Sync models" above to fetch what this account can use.',
   catalogStale: 'Showing the cached listing from the last sync.',
   catalogSync: 'Sync models',
   catalogSyncing: 'Syncing...',
   catalogFailed: 'Could not read the model list: {detail}',
-  modelCount: '{count} model(s)',
   noModels: 'The official process returned no models.',
-  selectAll: 'Select all',
   unselectAll: 'Clear all',
   noneSelected: 'No models are selected, so this line will not appear in the model picker.',
   effortLabels: 'Thinking levels: {levels}',
 
-  enhanced: 'Enhanced',
   defaultReasoningEffort: 'Default thinking level',
   defaultReasoningEffortHint: 'Default level for new sessions; unsupported levels are dropped.',
   defaultEffortAuto: 'Do not specify (official default)',
@@ -256,7 +239,6 @@ export const en = {
   scopeQuota: 'The official server publishes no remaining quota, so this card shows no percentage and no balance.',
   scopeNetwork: 'This line\'s network requests are managed by the official CLI (agy) itself; the plugin cannot give it a separate proxy, and the proxy settings elsewhere do not apply to it.',
 
-  error: 'Action failed: {detail}',
 
   complianceSummary: 'Terms and boundaries (click to read)',
   complianceNotice:

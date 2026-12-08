@@ -29,18 +29,18 @@ const PARAM_TAG_SET = new Set(['parameter', 'param', 'arg', 'argument']);
 const LEAK_PARAM_WORD_RE = /param|arg/i;
 const LEAK_PARAM_HINT_RE = /<\s*(?:\|\s*DSML\s*\|\s*)?(?:parameter|param|arg|argument)\b/i;
 const LEAK_PARAM_RE = new RegExp(
-  `<\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(${PARAM_TAGS})\\b([^<>]*)>(.*?)</\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(?:parameter|param|arg|argument)\\s*>`,
+  `<\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?(${PARAM_TAGS})\\b([^<>]*)>(.*?)</\\s*(?:\\|\\s*DSML\\s*\\|\\s*)?\\1\\s*>`,
   'gis',
 );
 const LEAK_TAG_RE = /<\s*\/?\s*(?:\|\s*DSML\s*\|\s*)?([A-Za-z_][A-Za-z0-9_]*)([^<>]*)>/g;
 const TRAILING_CLOSE_TAG_RE = /<\s*\/\s*(?:\|\s*DSML\s*\|\s*)?[A-Za-z_][A-Za-z0-9_]*[^<>]*>/iy;
 const LEAK_NAME_ATTR_RE = /name\s*=\s*["']([^"']*)["']/;
-const FULLWIDTH_DSML_RE = /\uff5c+\s*DSML\s*\uff5c+/g;
+const MIXED_DSML_BARS_RE = /[|\uff5c]+\s*DSML\s*[|\uff5c]+/g;
 const WRAPPER_TAGS = new Set(['calls', 'tool_calls', 'function_calls', 'function_call']);
 
-/** Fold the full-width spelling of the DSML token back to ASCII bars. */
+/** Fold full-width, doubled, or mixed-bar spellings of the DSML token to `|DSML|`. */
 function normalizeDsmlBars(text: string): string {
-  return text.includes('\uff5c') ? text.replace(FULLWIDTH_DSML_RE, '|DSML|') : text;
+  return text.includes('\uff5c') || text.includes('||') ? text.replace(MIXED_DSML_BARS_RE, '|DSML|') : text;
 }
 
 function callId(): string {
@@ -57,7 +57,10 @@ function stripSpans(text: string, spans: readonly (readonly [number, number])[])
   const kept: string[] = [];
   let last = 0;
   for (const [start, end] of sorted) {
-    if (start < last) continue;
+    if (start < last) {
+      if (end > last) last = end;
+      continue;
+    }
     kept.push(text.slice(last, start));
     last = end;
   }
@@ -74,7 +77,7 @@ export function parseDsmlToolCalls(text: string): PrintedRecovery | null {
   const calls: PrintedToolCall[] = [];
   INVOKE_RE_G.lastIndex = 0;
   for (let invoke = INVOKE_RE_G.exec(callsBlock); invoke !== null; invoke = INVOKE_RE_G.exec(callsBlock)) {
-    const params: Record<string, string> = {};
+    const params = Object.create(null) as Record<string, string>;
     const body = invoke[2] ?? '';
     DSML_PARAM_RE_G.lastIndex = 0;
     for (let param = DSML_PARAM_RE_G.exec(body); param !== null; param = DSML_PARAM_RE_G.exec(body)) {
@@ -162,10 +165,12 @@ export function parseLeakedToolCalls(text: string): PrintedRecovery | null {
       if (site.start < prev.first && prev.owner === null) prev.first = site.start;
       if (site.end > prev.last) prev.last = site.end;
     } else {
+      const nextParams = Object.create(null) as Record<string, string>;
+      nextParams[site.name] = site.value;
       groups.push({
         owner,
         toolName,
-        params: { [site.name]: site.value },
+        params: nextParams,
         first: owner?.start ?? site.start,
         last: site.end,
       });

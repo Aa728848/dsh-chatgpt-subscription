@@ -1,13 +1,8 @@
-
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
-import { spawn } from 'node:child_process'
 import { t } from '../../common/i18n/index.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { QuotaRefresh } from '../../common/quota-refresh.ts'
-import { isSameOriginMutation } from '../../common/same-origin.ts'
-import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
+import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import {
   STEP_CODE_PROVIDER_ID,
   STEP_CODE_ROUTE_PREFIX,
@@ -17,23 +12,39 @@ import {
   type StepCodeCacheStatsDto,
   type StepCodeCampaignStatusDto,
   type StepCodeConnectionDto,
-  type StepCodeLoginFlowStatus,
   type StepCodeProfile,
   type StepCodeQuotaCredentialStatusDto,
   type StepCodeQuotaSnapshotDto,
   type StepCodeStatusDto,
 } from '../../../shared/step-code-contracts.ts'
 import {
+  attempt,
+  buildCommonOAuthStatus,
+  createOAuthQuotaState,
+  createSettingsSource,
+  openPlatformBrowser,
+  parseCommonOAuthSettingsPatch,
+  pickPoolAccount,
+  probeCatalogConnection,
+  readRequestJson,
+  registerOAuthPoolRoutes,
+  requireSameOriginPost,
+  routeSubPathOf,
+  sendJson,
+  startUnrefInterval,
+  toPoolSlice,
+  type OAuthBaseRouteOptions,
+  type OAuthBaseStatusSources,
+  type OAuthPoolSlice,
+  type RouteSettingsSource,
+} from '../_shared/oauth-pool-routes.ts'
+import {
   cachedStepCodeModelCatalog,
   readStepCodeCacheHint,
   readStepCodeCacheStats,
 } from './adapter.ts'
-import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { adoptStepCodeSignIn, type StepCodeAdoptedCredential } from './adopt.ts'
-import {
-  stepCodePoolStatus,
-  type StepCodeAccountPool,
-} from './account-pool.ts'
+import { stepCodePoolStatus, type StepCodeAccountPool } from './account-pool.ts'
 import {
   OASIS_MANUAL_PASTE_HINT,
   loadStepModelCatalog,
@@ -76,135 +87,25 @@ import {
   normalizeProfile,
 } from './types.ts'
 
-const MAX_BODY_BYTES = 64 * 1024
-
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-function sendMethodNotAllowed(response: ServerResponse): void {
-  sendJson(response, 405, { ok: false, error: 'Method Not Allowed' })
-}
-
-function sendCrossOrigin(response: ServerResponse): void {
-  sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/** 一次尝试的结果；失败以值返回而不是抛出，好让路由把它答成 400 而不是 500。 */
-type Attempt<T> = { ok: true; value: T } | { ok: false; error: string }
-
-async function attempt<T>(run: () => T | Promise<T>): Promise<Attempt<T>> {
-  try {
-    return { ok: true, value: await run() }
-  } catch (error) {
-    return { ok: false, error: messageOf(error) }
-  }
-}
-
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'))
-        request.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try {
-        resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error('Malformed JSON request'))
-      }
-    })
-    request.on('error', reject)
-  })
-}
+export { openPlatformBrowser }
 
 export function stepCodeSubPathOf(requestUrl: string): string {
-  const pathname = new URL(requestUrl || '/', 'http://dsh.local').pathname
-  if (pathname === STEP_CODE_ROUTE_PREFIX) return ''
-  if (pathname.startsWith(STEP_CODE_ROUTE_PREFIX + '/')) {
-    return pathname.slice(STEP_CODE_ROUTE_PREFIX.length + 1)
-  }
-  return pathname.replace(/^\/+/, '')
+  return routeSubPathOf(requestUrl, STEP_CODE_ROUTE_PREFIX)
 }
 
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
-}
+export interface StepCodeSettingsSource extends RouteSettingsSource<StepCodeModelSettings, StepCodeSettingsPatch> {}
 
-/**
- * 设置来源：register 后端与文件后端形状不同，这里收敛成一个。
- *
- * `status()` 允许是 promise：文件后端要读盘，而卡片每 60 秒轮询一次状态。
- * register 后端同步返回，实现方不必知道自己被允许同步。
- */
-export interface StepCodeSettingsSource {
-  status(): StepCodeModelSettings | Promise<StepCodeModelSettings>
-  update(patch: StepCodeSettingsPatch): Promise<StepCodeModelSettings>
-  ready?(): Promise<void>
-}
-
-function registeredSettingsSource(preferences: StepCodePreferenceStore): StepCodeSettingsSource {
-  return {
-    status: () => preferences.status(),
-    update: (patch) => preferences.update(patch),
-    ready: () => preferences.ready(),
-  }
-}
-
-function fileSettingsSource(store: StepCodeModelSettingsStore): StepCodeSettingsSource {
-  return { status: () => store.read(), update: (patch) => store.updateSettings(patch) }
-}
-
-/** 设置来源：register 后端优先，没有就落回凭据旁边的 JSON 文件。 */
+/** Prefer registered preference backend; fall back to the JSON file beside credentials. */
 export function stepCodeSettingsSource(
   preferences: StepCodePreferenceStore | undefined,
   fallback: StepCodeModelSettingsStore,
 ): StepCodeSettingsSource {
-  return preferences === undefined ? fileSettingsSource(fallback) : registeredSettingsSource(preferences)
+  return createSettingsSource(preferences, fallback)
 }
 
 /**
- * 用系统默认程序打开一个 URL。
- *
- * 它**不是**默认行为（见下面 `registerStepCodeRoutes` 里那句「缺省不开浏览器」）：
- * 授权页由设置卡片自己打开，host 只在显式注入 `openBrowser` 时才代劳——需要这种行为的
- * 部署可以直接把这个函数作为注入口传进去，而不是让每条线路各自复制一份 spawn 逻辑。
- */
-export function openPlatformBrowser(url: string): void {
-  try {
-    if (process.platform === 'darwin') {
-      spawn('open', [url], { stdio: 'ignore', detached: true }).on('error', () => undefined).unref()
-    } else if (process.platform === 'win32') {
-      spawn('cmd', ['/c', 'start', '""', '"' + url + '"'], {
-        stdio: 'ignore',
-        detached: true,
-        windowsVerbatimArguments: true,
-      }).on('error', () => undefined).unref()
-    } else {
-      spawn('xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => undefined).unref()
-    }
-  } catch {
-  }
-}
-
-/**
- * 开流请求里的客户端版本（上游只拿它做审计，从不参与鉴权）。
- *
- * 如实读本包自己的 `package.json`；读不到时留 undefined，让 oauth.ts 上报
- * `0.0.0-unknown`——编一个像真的版本号只会在排障时误导人。
+ * Audit-only client version reported when starting the OAuth flow.
+ * Leave undefined on read failure so `oauth.ts` falls back to `0.0.0-unknown`.
  */
 let pluginVersion: string | undefined | null = null
 function clientVersion(): string | undefined {
@@ -219,23 +120,12 @@ function clientVersion(): string | undefined {
   return pluginVersion ?? undefined
 }
 
-export interface StepCodeRouteOptions {
-  fetchFn?: typeof fetch
-  serving?: boolean | (() => boolean)
-  conflict?: string | null | (() => string | null)
-  accountPool?: StepCodeAccountPool
+export interface StepCodeRouteOptions extends OAuthBaseRouteOptions<StepCodeAccountPool> {
   quotaCredentialStore?: StepCodeQuotaCredentialStore
-  /**
-   * 打开授权页的方式；缺省用平台默认浏览器。
-   *
-   * 显式传入一个空函数就把这条外部副作用整个摘掉（测试的用法，与 GLM 的注入口同形）。
-   * 卡片自己也会 `window.open` 同一个链接，所以注入空函数就能只留一处开浏览器的地方。
-   */
+  /** Optional browser opener; omitted by default because the settings card opens the URL itself. */
   openBrowser?: (url: string) => void
-  /** 环境变量读取处；缺省 process.env，且**调用时**读取。 */
-  env?: NodeJS.ProcessEnv
   promptCache?: PromptCacheOverride
-  /** 活动调度测试缝；生产缺省启用 5 分钟自动检查。 */
+  /** Campaign scheduler overrides; defaults to 5-minute auto checks in production. */
   campaign?: {
     enabled?: boolean
     tickMs?: number
@@ -244,7 +134,6 @@ export interface StepCodeRouteOptions {
   }
 }
 
-/** 号池凭据 → 上游面认得的三件事（client.ts 的结构化超集）。 */
 function upstreamCredentialOf(credentials: { access: string; profile: StepCodeProfile; uid?: string }): StepCodeUpstreamCredential {
   return {
     apiKey: credentials.access,
@@ -253,7 +142,6 @@ function upstreamCredentialOf(credentials: { access: string; profile: StepCodePr
   }
 }
 
-/** 落盘的额度凭据 → 上游读额度要的那一份（account 缺失时不构造这个键）。 */
 function quotaReadCredentialOf(stored: StoredQuotaCredential): StepCodeQuotaReadCredential {
   return {
     token: stored.token,
@@ -264,7 +152,7 @@ function quotaReadCredentialOf(stored: StoredQuotaCredential): StepCodeQuotaRead
   }
 }
 
-/** 额度凭据的**状态**（不是凭据本身）；凭据永远不过这条边界。 */
+/** Public status projection of the quota credential; secret token never crosses the route boundary. */
 function quotaCredentialStatusOf(
   stored: StoredQuotaCredential | null,
   error: string | null,
@@ -281,112 +169,56 @@ function quotaCredentialStatusOf(
   }
 }
 
-export interface StepCodePoolSlice {
-  accounts: StepCodeAccountSummaryDto[]
-  rotationStrategy: AccountRotationStrategy
-  activeAccountId?: string
-}
+export interface StepCodePoolSlice extends OAuthPoolSlice<StepCodeAccountSummaryDto> {}
 
-export interface StepCodeStatusSources {
-  options: StepCodeRouteOptions
-  settings: StepCodeSettingsSource
-  /** 下一次登录要用的 profile（区域由它唯一决定）。 */
+export interface StepCodeStatusSources extends OAuthBaseStatusSources<
+  StepCodeRouteOptions,
+  StepCodeSettingsSource,
+  StepCodeAccountSummaryDto,
+  StepCodeModelEntry,
+  StepCodeQuotaSnapshotDto,
+  StepCodeCacheStatsDto
+> {
+  /** Profile used for the next login (uniquely determines region). */
   profile: StepCodeProfile
-  /** 号池切片：唯一装配它的地方是 account-pool 的 stepCodePoolStatusSlice（这里只收紧形状）。 */
-  pool: StepCodePoolSlice
-  account: StepCodeAccountSummaryDto | null
-  catalog: readonly StepCodeModelEntry[]
-  quota: StepCodeQuotaSnapshotDto | null
   quotaCredential: StepCodeQuotaCredentialStatusDto
-  quotaRefreshing: boolean
-  quotaError: string | null
-  cacheStats: StepCodeCacheStatsDto | undefined
   campaign: StepCodeCampaignStatusDto
 }
 
-/**
- * 组装 `StepCodeStatusDto`。
- *
- * 号池读不出来不能带倒整张卡：连接那一半仍然值得渲染，只是账号列表是空的。
- */
 export async function getStepCodeStatus(sources: StepCodeStatusSources): Promise<StepCodeStatusDto> {
-  const { options, settings } = sources
-  const settingsValue = await settings.status()
-  const quota = sources.quota
-  const cacheStats = sources.cacheStats
+  const settingsValue = await sources.settings.status()
   const cacheHint = readStepCodeCacheHint(undefined, sources.options.promptCache)
-  const accountCount = sources.pool.accounts.length
   return {
-    ...sources.pool,
-    enabled: settingsValue.enabled !== false,
-    // 「有没有凭据」以号池为准：池是路由与轮转的权威。
-    authenticated: accountCount > 0,
-    hasCredentials: sources.account !== null || accountCount > 0,
-    providerId: STEP_CODE_PROVIDER_ID,
-    storagePath: options.accountPool?.path() ?? '',
+    ...buildCommonOAuthStatus(STEP_CODE_PROVIDER_ID, sources, settingsValue, getStepCodeLoginStatus()),
     profile: sources.profile,
-    account: sources.account,
-    quota,
-    lastFetchedAt: quota === null ? null : quota.fetchedAt,
-    quotaRefreshing: sources.quotaRefreshing,
-    quotaError: sources.quotaError,
     models: catalogModelOptions(sources.catalog, {
       enabledModelIds: settingsValue.enabledModelIds,
       contextWindowOverrides: settingsValue.contextWindowOverrides,
     }),
-    contextWindowOverrides: settingsValue.contextWindowOverrides,
-    defaultReasoningEffort: settingsValue.defaultReasoningEffort,
-    // 登录流程的公开状态（凭据不出这一层）。
-    login: getStepCodeLoginStatus(),
     quotaCredential: sources.quotaCredential,
     cacheRequestParams: settingsValue.cacheRequestParams === true,
     campaign: sources.campaign,
-    // 「还没有样本」与「样本全是 0」必须能被区分，所以缺失就是缺失。
-    ...(cacheStats === undefined ? {} : { cacheStats }),
     ...(cacheHint === null ? {} : { cacheHint }),
-    serving: readOption(options.serving, true),
-    conflict: readOption(options.conflict, null),
   }
 }
 
-/** 请求体 → 设置补丁。自由输入的字段逐个校验，认不出的取值直接丢掉而不是猜。 */
 function patchFromBody(body: Record<string, unknown>): StepCodeSettingsPatch {
-  const patch: StepCodeSettingsPatch = {}
-  if (typeof body.enabled === 'boolean') patch.enabled = body.enabled
-  if (Array.isArray(body.enabledModelIds)) {
-    patch.enabledModelIds = body.enabledModelIds.filter((id): id is string => typeof id === 'string')
-  }
-  if (typeof body.contextWindowOverrides === 'object' && body.contextWindowOverrides !== null) {
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [key, raw] of Object.entries(body.contextWindowOverrides as Record<string, unknown>)) {
-      // null 是卡片的「恢复目录默认」，必须活过归一化才能让存储删掉恰好那个键。
-      if (raw === null) overrides[key] = null
-      else if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) overrides[key] = Math.floor(raw)
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    const effort = body.defaultReasoningEffort
-    if (effort === null || isStepCodeReasoningEffort(effort)) patch.defaultReasoningEffort = effort
-  }
-  if (body.selectedAccountId !== undefined) {
-    patch.selectedAccountId = typeof body.selectedAccountId === 'string' ? body.selectedAccountId : null
-  }
+  const patch: StepCodeSettingsPatch = parseCommonOAuthSettingsPatch(body, isStepCodeReasoningEffort)
   if (typeof body.cacheRequestParams === 'boolean') patch.cacheRequestParams = body.cacheRequestParams
   if (typeof body.autoClaimCampaigns === 'boolean') patch.autoClaimCampaigns = body.autoClaimCampaigns
   return patch
 }
 
-/** 请求体里的 profile（认不出时回落默认部署）。 */
 function profileFromBody(body: Record<string, unknown>): StepCodeProfile {
   return normalizeProfile(body.profile) ?? DEFAULT_PROFILE
 }
 
 /**
- * 注册本线路的路由。
+ * Register Step Code HTTP routes.
  *
- * 本文件不持有凭据：账号的落盘与轮转在号池，额度凭据在它自己那份加密存储里，
- * 而线路凭据由号池镜像。设置的唯一写入点是 `POST /settings`。
+ * Credentials stay in the account pool and encrypted quota store; `POST /settings`
+ * is the sole settings write path. Step Code credentials do not expire or refresh,
+ * so account `relogin` only clears local auth-failed/cooldown markers.
  */
 export function registerStepCodeRoutes(
   ctx: Context,
@@ -395,22 +227,13 @@ export function registerStepCodeRoutes(
 ): () => void {
   const fetchFn = options.fetchFn ?? fetch
   const accountPool = options.accountPool
-  const quotaRefresh = new QuotaRefresh()
+  const envOpt = options.env === undefined ? {} : { env: options.env }
+  const fetchOpt = options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }
   const quotaStore = options.quotaCredentialStore ?? new StepCodeQuotaCredentialStore()
   const open = options.openBrowser ?? (() => undefined)
 
-  /** 上一次成功读到、属于当前账号的额度快照（纯内存）。 */
-  let quotaSnapshot: StepCodeQuotaSnapshotDto | null = null
-  /**
-   * 上一次额度读失败的原因；读到快照时清空。
-   *
-   * 必须记下来而不是丢掉：额度面是**非公开接口**，`loadStepQuota` 的失败以返回值呈现
-   * （不抛），所以 `quotaRefresh.lastError()` 看不到它。
-   */
-  let quotaError: string | null = null
-  /** 额度凭据的缓存：undefined = 还没读过一次（读盘 + 解密，不必每次轮询都做一遍）。 */
+  // undefined = not read yet; cache decrypted credential across status polls.
   let quotaCredential: StoredQuotaCredential | null | undefined
-
   const readQuotaCredential = async (): Promise<StoredQuotaCredential | null> => {
     if (quotaCredential === undefined) {
       quotaCredential = await quotaStore.read().catch(() => null)
@@ -418,24 +241,27 @@ export function registerStepCodeRoutes(
     return quotaCredential
   }
 
-  /**
-   * 没有号池时使用的那份单凭据存储（无头 host 与测试的形态）。
-   *
-   * 生产路径上它**不写**：号池才是路由与轮转的权威，settings.update 之外没有任何理由
-   * 去动这份镜像。
-   */
+  const saveQuotaCredential = async (
+    credential: StepCodeQuotaReadCredential,
+    fallbackAccount: string | null,
+  ): Promise<void> => {
+    const stored: StoredQuotaCredential = {
+      token: credential.token,
+      deviceId: credential.deviceId,
+      account: credential.account ?? fallbackAccount,
+      source: credential.source,
+      expiresAt: credential.expiresAt ?? null,
+    }
+    await quotaStore.write(stored)
+    quotaCredential = stored
+  }
+
+  // Used only when no account pool is mounted (headless host / tests).
   const singleCredentialStore = new StepCodeCredentialStore()
 
-    /**
-     * 三种凭据来源各自落库：有池时进池，没有池时落到单凭据存储（无头 host 与测试的形态）。
-     * 两条路径的凭据形状不同（号池存 oauth 形状，单凭据存储存本线路自己的落盘形状），
-     * 所以各自用 `account-pool` / `token-store` 自己的装配函数，绝不互相代写。
-     */
+  // Keep the three credential sources separate: pool entries and single-file records differ in shape.
   const saveLoginCredential = async (credentials: StepCodeStoredCredential): Promise<void> => {
-    if (accountPool !== undefined) {
-      await accountPool.addAccount(credentials)
-      return
-    }
+    if (accountPool !== undefined) return void await accountPool.addAccount(credentials)
     await singleCredentialStore.write(credentialsFromLogin({
       apiKey: credentials.access,
       profile: credentials.profile,
@@ -444,10 +270,7 @@ export function registerStepCodeRoutes(
   }
 
   const savePastedCredential = async (credentials: StepCodeStoredCredential): Promise<void> => {
-    if (accountPool !== undefined) {
-      await accountPool.addApiKeyCredential(credentials)
-      return
-    }
+    if (accountPool !== undefined) return void await accountPool.addApiKeyCredential(credentials)
     await singleCredentialStore.write(credentialsFromApiKey({
       apiKey: credentials.access,
       profile: credentials.profile,
@@ -455,10 +278,7 @@ export function registerStepCodeRoutes(
   }
 
   const saveAdoptedCredential = async (adopted: StepCodeAdoptedCredential): Promise<void> => {
-    if (accountPool !== undefined) {
-      await accountPool.addAdoptedCredential(adopted)
-      return
-    }
+    if (accountPool !== undefined) return void await accountPool.addAdoptedCredential(adopted)
     await singleCredentialStore.write(credentialsFromAdopt({
       apiKey: adopted.credentials.access,
       profile: adopted.credentials.profile,
@@ -467,53 +287,35 @@ export function registerStepCodeRoutes(
     }))
   }
 
-  /**
-   * 一次额度读：账号来自号池（与一次模型请求同一个账号），开发者中心凭据来自它自己的存储。
-   */
-  const refreshQuota = async (force: boolean): Promise<void> => {
-    quotaError = null
-    if (accountPool === undefined) return
-    let target: Awaited<ReturnType<StepCodeAccountPool['getQuotaReadTarget']>> | null = null
-    try {
-      target = await accountPool.getQuotaReadTarget(fetchFn)
-    } catch (error) {
-      quotaError = messageOf(error)
-      return
-    }
-    const stored = await readQuotaCredential()
-    if (stored === null) {
-      quotaError = PROVIDER_NAME + ' 还没有开发者中心凭据，额度读不了。' + OASIS_MANUAL_PASTE_HINT
-      return
-    }
-    const read = await loadStepQuota(quotaReadCredentialOf(stored), target.profile, {
-      fetchFn,
-      force,
-      // 快照记在**号池账号**名下：额度跟着账号走，账号卡才能画出自己那一行的进度。
-      cacheKey: target.accountId,
-      ...(options.env === undefined ? {} : { env: options.env }),
-    })
-    if (read.ok) {
-      // 只有读到新的快照才替换：一次失败的读**不**抹掉上一次成功读到的数字。
-      // 契约让 quota 与 quotaError 并列给出而不是互相取代，原因就在这里——
-      // 「额度读失败」与「没有额度数据」对用户是两件事。
-      quotaSnapshot = read.snapshot
-    } else {
-      quotaError = read.error
-    }
-  }
+  const quota = createOAuthQuotaState({
+    accountPool,
+    fetchFn,
+    autoRefresh: options.fetchFn !== undefined && accountPool !== undefined,
+    loadQuota: async (target, force) => {
+      const stored = await readQuotaCredential()
+      if (stored === null) {
+        return {
+          ok: false,
+          error: PROVIDER_NAME + ' 还没有开发者中心凭据，额度读不了。' + OASIS_MANUAL_PASTE_HINT,
+        }
+      }
+      return loadStepQuota(quotaReadCredentialOf(stored), target.profile, {
+        fetchFn,
+        force,
+        cacheKey: target.accountId,
+        ...envOpt,
+      })
+    },
+  })
 
-  /**
-   * 活动调度器只服务开发者中心额度凭据，不遍历号池。
-   *
-   * 没有号池时无法可靠确定额度凭据属于哪个区域，因此保持 unavailable，不猜 profile。
-   */
+  // Without an account pool we cannot determine the quota credential's region reliably.
   const campaignPool = accountPool
   const campaignService = campaignPool !== undefined
     && options.fetchFn !== undefined
     && options.campaign?.enabled !== false
     ? new StepCodeCampaignService({
-      ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
-      ...(options.env === undefined ? {} : { env: options.env }),
+      ...fetchOpt,
+      ...envOpt,
       ...(options.campaign?.statePath === undefined ? {} : { statePath: options.campaign.statePath }),
       ...(options.campaign?.now === undefined ? {} : { now: options.campaign.now }),
       settings: async () => ({ autoClaimCampaigns: (await settings.status()).autoClaimCampaigns === true }),
@@ -522,47 +324,22 @@ export function registerStepCodeRoutes(
         return stored === null ? null : quotaReadCredentialOf(stored)
       },
       profile: async () => (await campaignPool.getQuotaReadTarget(fetchFn)).profile,
-      onSettled: () => refreshQuota(true),
+      onSettled: () => quota.refresh(true),
     })
     : null
 
-  /** 一次目录读：凭据来自号池，目录按 profile 缓存（client.ts 的注释即此意）。 */
   const refreshCatalog = async (force: boolean): Promise<void> => {
     if (accountPool === undefined) return
     const target = await accountPool.getQuotaReadTarget(fetchFn).catch(() => null)
     if (target === null) return
-    await loadStepModelCatalog(upstreamCredentialOf(target.credentials), {
-      fetchFn,
-      force,
-      ...(options.env === undefined ? {} : { env: options.env }),
-    }).catch(() => undefined)
+    await loadStepModelCatalog(upstreamCredentialOf(target.credentials), { fetchFn, force, ...envOpt }).catch(() => undefined)
   }
 
-  const pickAccount = (pool: StepCodePoolSlice): StepCodeAccountSummaryDto | null => {
-    const accounts = pool.accounts
-    const id = pool.activeAccountId
-      ?? accounts.find((account) => account.isPrimary)?.id
-      ?? accounts[0]?.id
-    return accounts.find((account) => account.id === id) ?? null
-  }
-
-    /**
-     * 号池切片。
-     * 读的是 `stepCodePoolStatus`：它与 `stepCodePoolStatusSlice` 是同一次读
-     * （后者就是前者取三个键），但返回类型没有被冻结契约的 `Partial<AccountPoolStatusDto>`
-     */
-  const poolSlice = async (): Promise<StepCodePoolSlice> => {
-    const status = await stepCodePoolStatus(accountPool)
-    return {
-      accounts: status.accounts,
-      rotationStrategy: status.rotationStrategy,
-      ...(status.activeAccountId === undefined ? {} : { activeAccountId: status.activeAccountId }),
-    }
-  }
+  const poolSlice = async (): Promise<StepCodePoolSlice> => toPoolSlice(await stepCodePoolStatus(accountPool))
 
   const readStatus = async (): Promise<StepCodeStatusDto> => {
     const pool = await poolSlice()
-    const account = pickAccount(pool)
+    const account = pickPoolAccount(pool)
     const profile = account?.profile ?? DEFAULT_PROFILE
     const stored = await readQuotaCredential()
     const campaign: StepCodeCampaignStatusDto = campaignService === null
@@ -576,270 +353,145 @@ export function registerStepCodeRoutes(
         error: '需要 Step Code 号池才能确定活动区域。',
       }
       : await campaignService.status()
-    return await getStepCodeStatus({
+    const rawQuotaError = quota.error()
+    return getStepCodeStatus({
       options: accountPool === undefined ? { ...options, accountPool: undefined } : options,
       settings,
       profile,
       pool,
       account,
       catalog: cachedStepCodeModelCatalog(profile),
-      quota: quotaSnapshot,
-      quotaCredential: quotaCredentialStatusOf(stored, quotaError),
-      quotaRefreshing: quotaRefresh.refreshing,
-      // 池里没有账号时不存在「额度读失败」这回事：探活会先报「号池中没有账号」，
-      // 把它当成额度失败会在未登录的卡片上凭空多一句红字。
-      quotaError: pool.accounts.length === 0 ? null : quotaError,
+      quota: quota.snapshot(),
+      quotaCredential: quotaCredentialStatusOf(stored, rawQuotaError),
+      quotaRefreshing: quota.refreshing(),
+      // Suppress empty-pool target lookup errors on signed-out cards.
+      quotaError: pool.accounts.length === 0 ? null : rawQuotaError,
       cacheStats: readStepCodeCacheStats(),
       campaign,
     })
   }
 
-  /**
-   * 登录完成后把凭据收进池，并顺手同步一次目录。
-   *
-   * 目录刷新是尽力而为：模型目录拿不到时选择器变宽而不是消失，所以它没有资格
-   * 把一次成功的登录变成一次失败的登录。
-   */
-  const onLoginComplete = async (credentials: StepCodeStoredCredential): Promise<void> => {
-    await saveLoginCredential(credentials)
-    await refreshCatalog(true)
-  }
-
-  const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const path = stepCodeSubPathOf(request.url ?? '/')
-    const method = request.method ?? 'GET'
-
-    try {
-      if (path === '' || path === 'status') {
-        if (method !== 'GET') return sendMethodNotAllowed(response)
-        // 配额刷新跑在应答**背后**：await 进来会把上游超时放进每一次轮询，
-        // 而这张卡是被轮询的。没有快照可渲染时例外，那一次读必须等。
-        if (options.fetchFn !== undefined && accountPool !== undefined) {
-          if (quotaSnapshot === null) await quotaRefresh.run(() => refreshQuota(false))
-          else quotaRefresh.start(() => refreshQuota(false))
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'settings') {
-        if (method === 'GET') return sendJson(response, 200, { ok: true, value: await readStatus() })
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const patch = patchFromBody(await readRequestJson(request))
-        // **本线路设置的唯一写入点**。先落盘再发事件：适配器读的就是这份设置。
-        await settings.update(patch)
-        if (patch.enabled !== undefined || patch.enabledModelIds !== undefined) {
-          ctx.emit?.('llm/adapters-updated')
-        }
-        if (patch.autoClaimCampaigns === true) {
-          void campaignService?.run('auto').catch(() => undefined)
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'accounts') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        if (accountPool === undefined) {
-          return sendJson(response, 400, { ok: false, error: t('sc.poolNotInstalled') })
-        }
-        const body = await readRequestJson(request)
-        const action = typeof body.action === 'string' ? body.action : ''
-        if (action === 'strategy') {
-          const strategy = body.strategy
-          if (strategy !== 'sequential' && strategy !== 'round-robin' && strategy !== 'sticky') {
-            return sendJson(response, 400, { ok: false, error: t('sc.unknownStrategy') })
-          }
-          await accountPool.setStrategy(strategy)
-          return sendJson(response, 200, { ok: true, value: await readStatus() })
-        }
-        const accountId = typeof body.accountId === 'string' ? body.accountId : ''
-        if (accountId === '') return sendJson(response, 400, { ok: false, error: 'accountId is required.' })
-        switch (action) {
-          case 'set-primary':
-            await accountPool.setPrimary(accountId)
-            break
-          case 'clear-cooldown':
-            await accountPool.clearCooldown(accountId)
-            break
-          case 'delete':
-            // 本插件只读 ~/.stepcode/auth.json，从不写它：删掉池里的一行只是删掉本插件
-            await accountPool.deleteAccount(accountId)
-            break
-          case 'relogin':
-            // 本线路没有刷新接口，所以「重新登录」在 host 这一侧只能撤掉鉴权失败标记与冷却。
-            await accountPool.clearAuthFailed(accountId)
-            await accountPool.clearCooldown(accountId)
-            break
-          default:
-            return sendJson(response, 400, { ok: false, error: t('sc.unknownAccountAction', { action }) })
-        }
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'login/start') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const profile = profileFromBody(await readRequestJson(request))
-        const flow = await beginStepCodeLogin(profile, {
-          ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
-          ...(options.env === undefined ? {} : { env: options.env }),
-          ...(clientVersion() === undefined ? {} : { version: clientVersion() }),
-          onSave: onLoginComplete,
-        })
-        sendJson(response, 200, { ok: true, value: flow })
-        // URL 先下发、再尝试打开浏览器：打开失败时用户仍有可点的链接。
-        if (flow.status === 'pending' && typeof flow.authorizeUrl === 'string' && flow.authorizeUrl !== '') {
-          open(flow.authorizeUrl)
-        }
-        return
-      }
-
-      if (path === 'login/status') {
-        if (method !== 'GET') return sendMethodNotAllowed(response)
-        // 这条 GET 只读状态：oauth.ts 自己在后台轮询（且不擅自轮询——用户关掉设置页之后
-        // host 就该停下），所以这里不需要像某些兄弟线路那样顺带推进状态机。
-        return sendJson(response, 200, { ok: true, value: getStepCodeLoginStatus() })
-      }
-
-      if (path === 'login/cancel') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        resetStepCodeLogin()
-        return sendJson(response, 200, { ok: true, value: getStepCodeLoginStatus() })
-      }
-
-      if (path === 'login/manual') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const body = await readRequestJson(request)
-        // 请求体带凭据，刻意不在冻结契约里（冻结契约不含凭据请求体），由 host 自行解析。
-        const apiKey = typeof body.apiKey === 'string' ? body.apiKey : ''
-        if (apiKey.trim() === '') {
-          return sendJson(response, 400, { ok: false, error: t('sc.pastePlatformKey') })
-        }
-        const profile = profileFromBody(body)
-        const credentials = stepCodeCredentialFromApiKey(profile, apiKey)
-        await savePastedCredential(credentials)
-        await refreshCatalog(true)
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'adopt') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // adopt 永不抛（adopt.ts 的契约）：每一种失败都是 reason，卡片据此回落浏览器登录。
-        const outcome = await adoptStepCodeSignIn(
-          options.env === undefined ? {} : { env: options.env },
-        )
-        if (outcome.adopted !== undefined) {
-          await saveAdoptedCredential(outcome.adopted)
-          await refreshCatalog(true)
-        }
-        // adopt 失败**永不阻断**，所以这一条直接返回裸 DTO（信封会把它误判成一次失败）。
-        return sendJson(response, 200, outcome.result as StepCodeAdoptResultDto)
-      }
-
-      if (path === 'connection/test') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // 探针是**验活**而不是发一次生成请求：它便宜、不花额度。
-        return sendJson(response, 200, await probeConnection(accountPool, fetchFn, options.env))
-      }
-
-      if (path === 'quota') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // 一次失败的额度读不是一次失败的请求：契约让 quota 可空，卡片照旧渲染。
-        await quotaRefresh.run(() => refreshQuota(true))
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'campaign/check') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        // 检查只读活动与发放记录；即使自动领取已开启，这个入口也绝不提交。
-        await campaignService?.run('check')
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'catalog/refresh') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        await refreshCatalog(true)
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      if (path === 'quota/credential') {
-        if (method !== 'POST') return sendMethodNotAllowed(response)
-        if (!isSameOriginMutation(request)) return sendCrossOrigin(response)
-        const body = await readRequestJson(request)
-        const mode = typeof body.mode === 'string' ? body.mode : ''
-        const pool = await poolSlice()
-        const profile = pickAccount(pool)?.profile ?? DEFAULT_PROFILE
-        if (mode === 'clear') {
-          await quotaStore.delete()
-          quotaCredential = null
-        } else if (mode === 'password') {
-          const account = typeof body.account === 'string' ? body.account.trim() : ''
-          // 密码只在这一行活着：它进 signIn 的入参，不进任何 DTO、不进日志、不落盘。
-          const password = typeof body.password === 'string' ? body.password : ''
-          if (account === '') return sendJson(response, 400, { ok: false, error: t('sc.missingAccount') })
-          if (password === '') return sendJson(response, 400, { ok: false, error: t('sc.missingPassword') })
-          // 上游登录失败是**用户可见的一句话**（OasisSignInError 还带着手动粘贴兜底的提示），
-          // 所以它是 400 而不是 500：卡片要显示的就是这句话。
-          const signed = await attempt(() => signInOasisQuotaCredential({
-            profile,
-            account,
-            password,
-            fetchFn,
-            ...(options.env === undefined ? {} : { env: options.env }),
-          }))
-          if (!signed.ok) return sendJson(response, 400, { ok: false, error: signed.error })
-          const credential = signed.value
-          const stored: StoredQuotaCredential = {
-            token: credential.token,
-            deviceId: credential.deviceId,
-            account: credential.account ?? account,
-            source: credential.source,
-            expiresAt: credential.expiresAt ?? null,
-          }
-          await quotaStore.write(stored)
-          quotaCredential = stored
-        } else if (mode === 'manual') {
-          const token = typeof body.token === 'string' ? body.token : ''
-          const account = typeof body.account === 'string' ? body.account.trim() : ''
-          const pasted = await attempt(() => manualStepCodeQuotaCredential(token, account === '' ? {} : { account }))
-          if (!pasted.ok) return sendJson(response, 400, { ok: false, error: pasted.error })
-          const credential = pasted.value
-          const stored: StoredQuotaCredential = {
-            token: credential.token,
-            deviceId: credential.deviceId,
-            account: credential.account ?? null,
-            source: credential.source,
-            expiresAt: credential.expiresAt ?? null,
-          }
-          await quotaStore.write(stored)
-          quotaCredential = stored
-        } else {
-          return sendJson(response, 400, { ok: false, error: t('sc.unknownQuotaCredentialMode', { mode }) })
-        }
-        // 刚换了一把凭据就立刻读一次，卡片因此在本次应答里就能看到窗口，而不是空卡片。
-        await quotaRefresh.run(() => refreshQuota(true))
-        return sendJson(response, 200, { ok: true, value: await readStatus() })
-      }
-
-      return sendJson(response, 404, { ok: false, error: 'Route not found.' })
-    } catch (error) {
-      return sendJson(response, 500, { ok: false, error: messageOf(error) })
+  const handleQuotaCredential = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    if (!requireSameOriginPost(request, response)) return
+    const body = await readRequestJson(request)
+    const mode = typeof body.mode === 'string' ? body.mode : ''
+    const profile = pickPoolAccount(await poolSlice())?.profile ?? DEFAULT_PROFILE
+    if (mode === 'clear') {
+      await quotaStore.delete()
+      quotaCredential = null
+    } else if (mode === 'password') {
+      const account = typeof body.account === 'string' ? body.account.trim() : ''
+      // Password stays local to the sign-in call: never persisted, logged, or returned in DTOs.
+      const password = typeof body.password === 'string' ? body.password : ''
+      if (account === '') return sendJson(response, 400, { ok: false, error: t('sc.missingAccount') })
+      if (password === '') return sendJson(response, 400, { ok: false, error: t('sc.missingPassword') })
+      const signed = await attempt(() => signInOasisQuotaCredential({ profile, account, password, fetchFn, ...envOpt }))
+      if (!signed.ok) return sendJson(response, 400, { ok: false, error: signed.error })
+      await saveQuotaCredential(signed.value, account)
+    } else if (mode === 'manual') {
+      const token = typeof body.token === 'string' ? body.token : ''
+      const account = typeof body.account === 'string' ? body.account.trim() : ''
+      const pasted = await attempt(() => manualStepCodeQuotaCredential(token, account === '' ? {} : { account }))
+      if (!pasted.ok) return sendJson(response, 400, { ok: false, error: pasted.error })
+      await saveQuotaCredential(pasted.value, null)
+    } else {
+      return sendJson(response, 400, { ok: false, error: t('sc.unknownQuotaCredentialMode', { mode }) })
     }
+    await quota.forceRefresh()
+    return sendJson(response, 200, { ok: true, value: await readStatus() })
   }
 
-  const campaignTickMs = options.campaign?.tickMs ?? CAMPAIGN_TICK_MS
-  const campaignTimer = campaignService === null ? undefined : setInterval(() => {
-    void campaignService.run('auto').catch(() => undefined)
-  }, campaignTickMs)
-  campaignTimer?.unref?.()
+  const dispose = registerOAuthPoolRoutes({
+    ctx,
+    routePrefix: STEP_CODE_ROUTE_PREFIX,
+    accountPool,
+    accountErrors: {
+      poolNotInstalled: () => t('sc.poolNotInstalled'),
+      unknownStrategy: () => t('sc.unknownStrategy'),
+      unknownAccountAction: (action) => t('sc.unknownAccountAction', { action }),
+    },
+    settings,
+    parseSettingsPatch: patchFromBody,
+    afterSettingsUpdate: (patch) => {
+      if (patch.autoClaimCampaigns === true) {
+        void campaignService?.run('auto').catch(() => undefined)
+      }
+    },
+    readStatus,
+    onGetStatus: async () => {
+      await quota.triggerOnStatus()
+      return readStatus()
+    },
+    onStartLogin: (body) => beginStepCodeLogin(profileFromBody(body), {
+      ...fetchOpt,
+      ...envOpt,
+      ...(clientVersion() === undefined ? {} : { version: clientVersion() }),
+      onSave: async (credentials) => {
+        await saveLoginCredential(credentials)
+        await refreshCatalog(true)
+      },
+    }),
+    afterStartLogin: (flow) => {
+      if (flow.status === 'pending' && typeof flow.authorizeUrl === 'string' && flow.authorizeUrl !== '') {
+        open(flow.authorizeUrl)
+      }
+    },
+    getLoginStatus: getStepCodeLoginStatus,
+    resetLogin: resetStepCodeLogin,
+    onManualLogin: async (body) => {
+      const apiKey = typeof body.apiKey === 'string' ? body.apiKey : ''
+      if (apiKey.trim() === '') return { ok: false, error: t('sc.pastePlatformKey') }
+      await savePastedCredential(stepCodeCredentialFromApiKey(profileFromBody(body), apiKey))
+      await refreshCatalog(true)
+      return { ok: true, value: undefined }
+    },
+    onAdopt: async (): Promise<StepCodeAdoptResultDto> => {
+      const outcome = await adoptStepCodeSignIn(envOpt)
+      if (outcome.adopted !== undefined) {
+        await saveAdoptedCredential(outcome.adopted)
+        await refreshCatalog(true)
+      }
+      return outcome.result
+    },
+    onTestConnection: (): Promise<StepCodeConnectionDto> => probeCatalogConnection({
+      accountPool,
+      fetchFn,
+      timeoutMs: DISCOVERY_TIMEOUT_MS,
+      notSignedInError: t('sc.notSignedIn', { provider: PROVIDER_NAME }),
+      buildRequest: (raw) => {
+        const credentials = upstreamCredentialOf(raw)
+        return {
+          url: stepModelCatalogUrl(credentials.profile, options.env ?? process.env),
+          headers: stepCodeModelHeaders(credentials),
+        }
+      },
+      httpError: (status, detail) =>
+        t('sc.catalogHttp', { status }) + (detail === '' ? '' : '：' + stepCodeErrorDetail(detail, 160)),
+      parseModels: (payload) => parseStepModelCatalog(payload),
+    }),
+    onRefreshQuota: () => quota.forceRefresh(),
+    onRefreshCatalog: () => refreshCatalog(true),
+    onCustomRoute: async (path, _method, request, response) => {
+      if (path === 'campaign/check') {
+        if (!requireSameOriginPost(request, response)) return true
+        // Read-only campaign inspection; never submits claims even when auto-claim is enabled.
+        await campaignService?.run('check')
+        sendJson(response, 200, { ok: true, value: await readStatus() })
+        return true
+      }
+      if (path === 'quota/credential') {
+        await handleQuotaCredential(request, response)
+        return true
+      }
+      return false
+    },
+  })
+
+  const stopCampaignTimer = campaignService === null
+    ? undefined
+    : startUnrefInterval(() => {
+      void campaignService.run('auto').catch(() => undefined)
+    }, options.campaign?.tickMs ?? CAMPAIGN_TICK_MS)
   if (campaignService !== null) {
     void Promise.resolve(settings.ready?.())
       .catch(() => undefined)
@@ -847,76 +499,9 @@ export function registerStepCodeRoutes(
       .catch(() => undefined)
   }
 
-  const dispose = ctx.webServer.register({ kind: 'prefix', path: STEP_CODE_ROUTE_PREFIX, handler })
   return () => {
-    if (campaignTimer !== undefined) clearInterval(campaignTimer)
+    stopCampaignTimer?.()
     campaignService?.dispose()
     dispose()
-  }
-}
-
-/**
- * 显式连通性测试。
- *
- * 探针是**验活**而不是发一次生成请求：对目录端点做一次带凭据的 GET 并计时，
- * 便宜且不花额度。它答「这把凭据还能不能读这个 profile 的目录」，
- * 答不了「这个模型能不能被调用」——后者要花一次真实生成，交给用户发第一条消息。
- */
-async function probeConnection(
-  accountPool: StepCodeAccountPool | undefined,
-  fetchFn: typeof fetch,
-  env: NodeJS.ProcessEnv | undefined,
-): Promise<StepCodeConnectionDto> {
-  const checkedAt = Date.now()
-  const target = accountPool === undefined ? null : await accountPool.getQuotaReadTarget(fetchFn).catch(() => null)
-  if (target === null) {
-    return {
-      connected: false,
-      latencyMs: 0,
-      account: null,
-      model: null,
-      checkedAt,
-      error: t('sc.notSignedIn', { provider: PROVIDER_NAME }),
-    }
-  }
-  const credentials = upstreamCredentialOf(target.credentials)
-  const started = Date.now()
-  try {
-    const response = await fetchFn(stepModelCatalogUrl(credentials.profile, env ?? process.env), {
-      method: 'GET',
-      headers: stepCodeModelHeaders(credentials),
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '')
-      return {
-        connected: false,
-        latencyMs: Date.now() - started,
-        account: null,
-        model: null,
-        checkedAt,
-        error: t('sc.catalogHttp', { status: response.status })
-          + (detail === '' ? '' : '：' + stepCodeErrorDetail(detail, 160)),
-      }
-    }
-    // 只解析、不发布：探针的结果不进目录缓存（缓存由 refreshCatalog 负责写盘与去重）。
-    const entries = parseStepModelCatalog(await response.json().catch(() => undefined) as unknown)
-    const accounts = await accountPool!.listAccounts().catch(() => [])
-    return {
-      connected: true,
-      latencyMs: Date.now() - started,
-      account: accounts.find((entry) => entry.id === target.accountId) ?? null,
-      model: entries[0]?.id ?? null,
-      checkedAt,
-    }
-  } catch (error) {
-    return {
-      connected: false,
-      latencyMs: Date.now() - started,
-      account: null,
-      model: null,
-      checkedAt,
-      error: messageOf(error),
-    }
   }
 }

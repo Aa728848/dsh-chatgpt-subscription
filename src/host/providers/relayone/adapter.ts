@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter,
   ReasoningEffortId,
@@ -481,42 +482,21 @@ export class RelayOneAdapter extends LlmAdapter {
       return
     }
     if (response.body === null) throw new LlmError('MOSBRIDGE returned no response stream.', 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state = protocol === 'openai-chat' ? createRelayOneChatStreamState() : createRelayOneAnthropicStreamState()
-    let buffer = ''
     const process = (line: string): StreamChunk[] => protocol === 'openai-chat'
       ? processRelayOneChatLine(line, state as ReturnType<typeof createRelayOneChatStreamState>)
       : processRelayOneAnthropicLine(line, state as ReturnType<typeof createRelayOneAnthropicStreamState>)
-    const finished = (): boolean => state.finished
-    try {
-      while (!finished()) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of process(line)) yield chunk
-          if (finished()) break
-        }
-      }
-      if (!finished()) {
-        buffer += decoder.decode()
-        if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of process(line)) yield chunk
-      }
-      if (!finished()) {
-        if (protocol === 'openai-chat') assertRelayOneChatStreamComplete(state as ReturnType<typeof createRelayOneChatStreamState>)
-        else assertRelayOneAnthropicStreamComplete(state as ReturnType<typeof createRelayOneAnthropicStreamState>)
-        const chunks = protocol === 'openai-chat'
-          ? closeRelayOneChatStream(state as ReturnType<typeof createRelayOneChatStreamState>)
-          : closeRelayOneAnthropicStream(state as ReturnType<typeof createRelayOneAnthropicStreamState>)
-        for (const chunk of chunks) yield chunk
-      }
-    } finally {
-      await reader.cancel().catch(() => undefined)
+    for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+      for (const chunk of process(line)) yield chunk
+      if (state.finished) break
+    }
+    if (!state.finished) {
+      if (protocol === 'openai-chat') assertRelayOneChatStreamComplete(state as ReturnType<typeof createRelayOneChatStreamState>)
+      else assertRelayOneAnthropicStreamComplete(state as ReturnType<typeof createRelayOneAnthropicStreamState>)
+      const chunks = protocol === 'openai-chat'
+        ? closeRelayOneChatStream(state as ReturnType<typeof createRelayOneChatStreamState>)
+        : closeRelayOneAnthropicStream(state as ReturnType<typeof createRelayOneAnthropicStreamState>)
+      for (const chunk of chunks) yield chunk
     }
   }
 

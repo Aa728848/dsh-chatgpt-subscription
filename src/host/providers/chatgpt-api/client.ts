@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { LlmError } from '../../common/llm-compat.ts'
 import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import {
@@ -15,10 +16,6 @@ export interface ChatGptApiRequestOptions {
   apiKey: string
   fetchFn?: typeof fetch
   signal?: AbortSignal
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function buildChatGptApiHeaders(apiKey: string, stream = false): Record<string, string> {

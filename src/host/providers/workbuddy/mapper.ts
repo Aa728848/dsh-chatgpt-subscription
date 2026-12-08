@@ -5,6 +5,7 @@
  * therefore always sends `stream: true`, and there is no non-streaming code path to keep in sync.
  */
 
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -46,26 +47,10 @@ import {
   type PrintedToolCall,
 } from './dsml.ts'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-/** The tool call id one wire frame carries; an empty string is no id at all. */
+/** The tool call id one wire frame carries; an empty or whitespace-only string is no id at all. */
 function wireToolCallId(value: unknown): string | undefined {
   const id = asString(value)
-  return id === undefined || id === '' ? undefined : id
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
+  return id === undefined || id.trim() === '' ? undefined : id
 }
 
 function stripNulls(text: string): string {
@@ -127,7 +112,6 @@ export function sanitizeText(text: string): string {
  */
 const IMPLICIT_SYSTEM_PROMPT = 'You are a helpful assistant.'
 
-
 /**
  * The image seam is the SHARED kernel's, not this route's own. {@link MAX_REQUEST_IMAGE_BYTES} (1.5 MB), and the adapter answered no
  * `imageRequestTarget` at all — so the harness downscaled for a ceiling this mapper never applied, and the body could still exceed the
@@ -148,7 +132,6 @@ export {
   stripMetaSchema,
 }
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages }
-
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return sanitizeText(content)
@@ -240,7 +223,6 @@ function leadingSystemText(options: GenerateOptions): string | undefined {
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
 
-
 type OpenAIMessage = Record<string, unknown>
 
 function openAIUserContent(message: Message, images: ResolvedRequestImages): string | OpenAIMessage[] {
@@ -295,7 +277,6 @@ function openAIAssistantContent(
     ...(seedMode === 'reasoning' && seedReasoning !== null ? { reasoning: sanitizeText(seedReasoning) } : {}),
   }
 }
-
 
 /** Whether one wire message is an assistant turn. */
 function isAssistantTurn(message: OpenAIMessage): boolean {
@@ -504,7 +485,6 @@ export function buildChatRequest(
   }
   return body
 }
-
 
 interface PendingToolCall {
   blockIndex: number
@@ -943,8 +923,6 @@ export function assertStreamComplete(state: WorkBuddyStreamState): void {
   }
 }
 
-
-
 /**
  * The neutral system prompt left in the leading position after a move. Both builds require a system
  * message to be FIRST (a history that opens with a user turn answers 11128 "first message is not
@@ -1082,7 +1060,6 @@ export function userTurnKey(options: GenerateOptions): string {
   }
   return ''
 }
-
 
 /**
  * `anthropic-version` the Messages surface requires.
@@ -1310,7 +1287,6 @@ function leadingSystemTextRaw(options: GenerateOptions): string | undefined {
   }
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
-
 
 interface MessagesTextBlock {
   index: number

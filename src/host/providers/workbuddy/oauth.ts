@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import {
   CLIENT_PRODUCT,
   CLIENT_USER_AGENT,
@@ -45,10 +46,6 @@ export function resetWebLogin(): void {
   controller?.abort('login reset')
   controller = null
   flow = { status: 'idle' }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function stringOf(record: Record<string, unknown>, key: string): string | undefined {

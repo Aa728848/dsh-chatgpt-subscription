@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isDeepStrictEqual } from 'node:util'
@@ -66,10 +67,6 @@ export interface MinimaxCodeAccountSummaryDto extends PoolAccountSummaryDto {
  */
 export function minimaxCodePoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'minimax-code-pool.json')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function optionalString(record: Record<string, unknown>, key: string): string | undefined {
@@ -556,8 +553,6 @@ export async function minimaxCodePoolStatus(
     poolInstalled: true,
   }
 }
-
-
 
 const MAX_BODY_BYTES = 64 * 1024
 

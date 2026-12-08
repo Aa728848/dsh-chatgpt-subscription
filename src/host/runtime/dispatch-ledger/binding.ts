@@ -1,5 +1,6 @@
 // 头部可能位于首条用户消息、收件方 spliced 的第二块或 tool arguments；解析必须扫描全部文本块。
 
+import { isRecord } from '../../common/json-utils.ts'
 import {
   mandateNamespaceKey,
   parseMandateHeader,
@@ -22,10 +23,6 @@ export interface SessionLike {
   }
   readonly events?: readonly SessionEventLike[]
   snapshotEvents?(): readonly SessionEventLike[]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {

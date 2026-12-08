@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { t } from '../../common/i18n/index.ts'
 import type { QoderLoginFlowStatus, QoderRegion } from '../../../shared/qoder-contracts.ts'
@@ -68,10 +69,6 @@ export type QoderDevicePoll =
   | { readonly state: 'pending' }
   | { readonly state: 'ready'; readonly token: string; readonly userId: string | null; readonly refreshToken: string | null; readonly expiresAt: number }
   | { readonly state: 'failed'; readonly reason: string }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function asText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined

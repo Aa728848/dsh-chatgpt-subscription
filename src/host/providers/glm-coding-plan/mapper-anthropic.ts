@@ -1,3 +1,4 @@
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { createHash } from 'node:crypto'
 import {
   LlmError,
@@ -53,24 +54,8 @@ export const UNSUPPORTED_OPTION_CODE = 'UNSUPPORTED_OPTION'
 
 export type AnthropicBlock = Record<string, unknown>
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
 }
 
 function sanitizeText(text: string): string {

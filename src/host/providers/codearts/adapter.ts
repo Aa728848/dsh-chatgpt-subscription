@@ -1,3 +1,4 @@
+import { readStreamLines } from '../../common/sse-reader.ts'
 import {
   LlmAdapter, ReasoningEffortId, resolveRetryPolicy, type GenerateOptions, type LlmModelInfo, type LlmProviderInfo,
   type LlmResolvedModelInfo, type PreparedAdapterCall, type ResolvedRetryPolicy, type StreamChunk,
@@ -157,32 +158,14 @@ export class CodeartsAdapter extends LlmAdapter {
     }
     if (response === null || !response.ok) throw new LlmError(PROVIDER_NAME + ': no usable account', 'RATE_LIMIT')
     if (response.body === null) throw new LlmError(t('sc.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
     const state: CodeartsStreamState = createCodeartsStreamState(options.model)
-    let buffer = ''
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value !== undefined && value.byteLength > 0) activity?.pulse()
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          activity?.pulse()
-          for (const chunk of processCodeartsStreamLine(line, state)) yield chunk
-          if (state.finished) return
-        }
-      }
-      buffer += decoder.decode()
-      if (buffer.trim() !== '') for (const line of buffer.split('\n')) for (const chunk of processCodeartsStreamLine(line, state)) yield chunk
-      if (!state.finished) {
-        assertCodeartsStreamComplete(state)
-        for (const chunk of closeCodeartsStream(state)) yield chunk
-      }
-    } finally {
-      void reader.cancel().catch(() => undefined)
+    for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
+      for (const chunk of processCodeartsStreamLine(line, state)) yield chunk
+      if (state.finished) return
+    }
+    if (!state.finished) {
+      assertCodeartsStreamComplete(state)
+      for (const chunk of closeCodeartsStream(state)) yield chunk
     }
   }
 }

@@ -1,5 +1,6 @@
 /** Opt-in adoption of an existing Claude Code sign-in; this module never writes its files. */
 // Keep the named-only import: tests assert `readFile` and `stat` are the only filesystem calls here.
+import { isRecord } from '../../common/json-utils.ts'
 import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -43,10 +44,6 @@ export interface ClaudeCodeCredentialPresence {
   path: string | null
   /** Every candidate consulted, in precedence order, so the card can show the exact search. */
   searched: string[]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

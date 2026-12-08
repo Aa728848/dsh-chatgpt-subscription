@@ -6,6 +6,7 @@
  * domestic and international token), so the identity is read from there and the file's or response's own fields are used only for what the token cannot supply.
  */
 
+import { isRecord } from '../../common/json-utils.ts'
 import type { WorkBuddyCredentials } from './token-store.ts'
 
 /** Identity facts a token or a login response can state about one account. */
@@ -14,10 +15,6 @@ export interface WorkBuddyTokenIdentity {
   nickname?: string
   uin?: string
   enterpriseId?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** A trimmed, non-empty string from an untrusted record. */

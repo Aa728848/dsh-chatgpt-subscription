@@ -1,5 +1,6 @@
 // 账本是持久日志的纯折叠：不淘汰幂等事实，容量由守卫在派发前拒绝，不靠丢历史腾空间。
 
+import { isRecord } from '../../common/json-utils.ts'
 import { z } from 'zod'
 import {
   mandateNamespaceKey,
@@ -242,10 +243,6 @@ export const dispatchLedgerStateSchema = z.strictObject({
   counters: COUNTERS_SCHEMA,
 })
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
@@ -326,18 +323,17 @@ export function classifyToolOutcome(
   return { outcome: 'tool_error' }
 }
 
+const GUARD_DENIAL_RE = new RegExp('^(?:Error:\\s*)?' + DISPATCH_GUARD_DENIAL_PREFIX + ':([A-Z_]+)')
+const SUBAGENT_SELECTION_DENIAL_RE = new RegExp('^(?:Error:\\s*)?' + SUBAGENT_SELECTION_DENIAL_PREFIX)
+
 export function detectGuardDenialCode(content: unknown): string | undefined {
   const texts = textBlocksOf(content)
   if (texts.length === 0) return undefined
   const joined = texts.join('\n').trim()
-  const match = new RegExp('^(?:Error:\\s*)?' + DISPATCH_GUARD_DENIAL_PREFIX + ':([A-Z_]+)').exec(joined)
+  const match = GUARD_DENIAL_RE.exec(joined)
   if (match?.[1] !== undefined) return match[1]
-  // 本插件另一族「派发前就拒」的守卫：模型选择。它的每一条理由都以
-  // `subagent model selection:` 开头，宿主把它包成 `Error: <reason>`。
-  // 认不出它，这类拒绝会被记成 `tool_error`、运行变 `released`，命名空间
-  // 于是被永久占住——修正后的重试只能拿到 `MANDATE_DUPLICATE`。
-  const selection = new RegExp('^(?:Error:\\s*)?' + SUBAGENT_SELECTION_DENIAL_PREFIX)
-  return selection.test(joined) ? SUBAGENT_SELECTION_DENIAL_CODE : undefined
+  // Recognize model-selection guard denials so corrected retries are not rejected as MANDATE_DUPLICATE.
+  return SUBAGENT_SELECTION_DENIAL_RE.test(joined) ? SUBAGENT_SELECTION_DENIAL_CODE : undefined
 }
 
 // 报告是终态；已落地的 released/completed/blocked 不被后续 attempt 改写，denied 则允许按新尝试重算。
@@ -457,9 +453,15 @@ function recordAttempt(
     return refreshLedger({ ...state, runs, pending: boundedPending, counters })
   }
   // 复用一个 denied 运行：它此前的身体一次都没落地，所以账本以**这次**尝试为准——
-  // 正文哈希与工具名都换成新的，attempts 历史仍然保留。
+  // 正文哈希、工具名与 header 版本/prompt_ref 都换成新的，attempts 历史仍然保留。
   const base = existing.state === 'denied'
-    ? { ...existing, body_sha256: sha256Hex(body), tool }
+    ? {
+      ...existing,
+      mandate_version: header.mandate_version,
+      prompt_ref: header.prompt_ref,
+      body_sha256: sha256Hex(body),
+      tool,
+    }
     : existing
   const run = applyAttemptToRun(base, attempt)
   const runs = { ...state.runs, [ns]: run }
@@ -511,7 +513,7 @@ function settleAttempt(
 export function rebuildBriefs(runs: Readonly<Record<string, LedgerRun>>): Record<string, BriefState> {
   const briefs: Record<string, BriefState> = {}
   for (const run of Object.values(runs)) {
-    const existing = briefs[run.brief_id]
+    const existing = Object.prototype.hasOwnProperty.call(briefs, run.brief_id) ? briefs[run.brief_id] : undefined
     if (existing === undefined) {
       briefs[run.brief_id] = { brief_id: run.brief_id, state: 'free', latestRun: run.ns, latestSeq: run.seq }
       continue
@@ -521,7 +523,7 @@ export function rebuildBriefs(runs: Readonly<Record<string, LedgerRun>>): Record
     }
   }
   for (const run of Object.values(runs)) {
-    const brief = briefs[run.brief_id]
+    const brief = Object.prototype.hasOwnProperty.call(briefs, run.brief_id) ? briefs[run.brief_id] : undefined
     if (brief === undefined) continue
     if (run.state === 'booked' || run.state === 'blocked') {
       briefs[run.brief_id] = { ...brief, state: 'occupied' }
@@ -608,7 +610,7 @@ export function isNamespaceClaimedByAnother(
 }
 
 export function runOf(state: DispatchLedgerState, ns: string): LedgerRun | undefined {
-  return state.runs[ns]
+  return lookupRun(state.runs, ns)
 }
 
 function foldNativeCall(
@@ -753,6 +755,10 @@ function foldInboxSplice(
     const run = lookupRun(next.runs, ns)
     if (run === undefined) {
       next = withCounter(next, 'orphanReports')
+      continue
+    }
+    if (run.report !== undefined || run.state === 'denied') {
+      next = withCounter(next, 'malformed')
       continue
     }
     if (header.mandate_version !== run.mandate_version || header.prompt_ref !== run.prompt_ref) {

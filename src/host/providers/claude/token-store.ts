@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
@@ -7,11 +8,9 @@ import z from '@deepseek-ai/schemastery'
 import { PROVIDER_ID, isClaudeCacheTtl, type ClaudeCacheTtl } from './types.ts'
 import { DEFAULT_VISIBLE_MODEL_IDS } from './model-catalog.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
 import { dshHomeDir } from '../../common/home.ts'
 
 /** Namespace the model settings live in when the harness still registers one. */
@@ -157,10 +156,6 @@ export function defaultClaudeSettings(): ClaudeModelSettings {
     subagentCacheTtl: null,
     selectedAccountId: null,
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Trimmed non-empty string; trimming tokens prevents a pasted newline changing the seed. */
@@ -443,16 +438,7 @@ function credentialAccount(filePath: string): string {
  * there is deliberately no plaintext fallback for bearer tokens.
  */
 function createCredentialBackend(filePath: string): CredentialStore<ClaudeCredentialDocument> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(filePath + '.dpapi', parseClaudeCredentialDocument)
-  }
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseClaudeCredentialDocument)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseClaudeCredentialDocument)
-  }
-  throw new Error('Claude subscription credential storage requires Windows, macOS, or Linux.')
+  return createPlatformCredentialStore({ filePath, service: PROVIDER_ID, parse: parseClaudeCredentialDocument, unsupportedMessage: 'Claude subscription credential storage requires Windows, macOS, or Linux.' })
 }
 
 // Refresh, re-login and settings reads share migration ordering per path.
@@ -694,55 +680,42 @@ export function registerClaudePreferenceStore(
   settings?: unknown,
   fallbackStore = new FileModelSettingsStore(),
 ): ClaudePreferenceStore {
-  if (!hasRegister(settings)) {
-    /**
-     * Without a settings namespace, use the JSON file beside the credentials. Read
-     * once so a selection from the previous run survives the next boot.
-     */
-    let snapshot: ClaudeModelSettings = defaultClaudeSettings()
-    void fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(CLAUDE_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    maxTokensOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z.union([z.string(), z.const(null)]).default(null),
-    fastMode: z.boolean().default(false),
-    cacheKeepalive: z.boolean().default(false),
-    autoCompactSubagents: z.boolean().default(true),
-    autoCompactAfterTasks: z.boolean().default(false),
-    deviceId: z.string().default(''),
-    cacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
-    subagentCacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
-    selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
-  })) as SettingsScope<{
-    enabled: boolean
-    enabledModelIds: string[]
-    contextWindowOverrides: Record<string, number>
-    maxTokensOverrides: Record<string, number>
-    defaultReasoningEffort: string | null
-    fastMode: boolean
-    cacheKeepalive: boolean
-    autoCompactSubagents: boolean
-    autoCompactAfterTasks: boolean
-    deviceId: string
-    cacheTtl: ClaudeCacheTtl | null
-    subagentCacheTtl: ClaudeCacheTtl | null
-    selectedAccountId: string | null
-  }>
-
-  return {
-    status: () => {
-      const value = scope.get()
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: CLAUDE_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: defaultClaudeSettings,
+    schema: z.object({
+      enabled: z.boolean().default(true),
+      enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      maxTokensOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z.union([z.string(), z.const(null)]).default(null),
+      fastMode: z.boolean().default(false),
+      cacheKeepalive: z.boolean().default(false),
+      autoCompactSubagents: z.boolean().default(true),
+      autoCompactAfterTasks: z.boolean().default(false),
+      deviceId: z.string().default(''),
+      cacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
+      subagentCacheTtl: z.union([z.const('5m'), z.const('1h'), z.const(null)]).default(null),
+      selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
+    }),
+    readStatus: (raw) => {
+      const value = raw as {
+        enabled: boolean
+        enabledModelIds: string[]
+        contextWindowOverrides: Record<string, number>
+        maxTokensOverrides?: Record<string, number>
+        defaultReasoningEffort: string | null
+        fastMode: boolean
+        cacheKeepalive: boolean
+        autoCompactSubagents: boolean
+        autoCompactAfterTasks: boolean
+        deviceId: string
+        cacheTtl: ClaudeCacheTtl | null
+        subagentCacheTtl: ClaudeCacheTtl | null
+        selectedAccountId: string | null
+      }
       return {
         enabled: value.enabled !== false,
         enabledModelIds: value.enabledModelIds,
@@ -759,14 +732,7 @@ export function registerClaudePreferenceStore(
         selectedAccountId: value.selectedAccountId ?? null,
       }
     },
-    update: async (patch) => {
-      /** Read once; a second read could straddle another writer and lose an update. */
-      const current = parseClaudeModelSettings(scope.get())
-      const normalized = mergeClaudeSettings(current, patch)
-      await scope.update(normalized)
-      /** Mirror into the file so a later harness without the register seam keeps the selection. */
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return normalized
-    },
-  }
+    parseCurrent: parseClaudeModelSettings,
+    merge: mergeClaudeSettings,
+  })
 }

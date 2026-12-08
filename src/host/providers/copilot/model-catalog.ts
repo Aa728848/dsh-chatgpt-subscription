@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { CopilotReasoningEffort } from '../../../shared/copilot-contracts.ts'
 
 /** One model's capabilities, as the host resolved them for the picker and the adapter. */
@@ -18,10 +19,6 @@ export type CopilotCatalogSource = 'live' | 'snapshot' | 'fallback'
 const CONSERVATIVE_CONTEXT_WINDOW = 128_000
 const CONSERVATIVE_MAX_OUTPUT = 16_384
 const ALL_EFFORTS: readonly CopilotReasoningEffort[] = Object.freeze(['low', 'medium', 'high'])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function positive(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null

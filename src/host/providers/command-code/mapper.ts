@@ -1,4 +1,5 @@
 
+import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
@@ -19,22 +20,6 @@ import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { chatReasoningReplayText } from '../../common/reasoning-seed-replay.ts'
 import { anthropicThinkingBudget, declaredMaxOutputTokens, wireReasoningEffort } from './types.ts'
 import type { CommandCodeWire } from '../../../shared/command-code-contracts.ts'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
-}
-
-function safeJsonParse(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
-}
 
 function sanitizeText(text: string): string {
   return text.replace(/\0/g, '')
@@ -1468,7 +1453,6 @@ function startResponsesToolCall(
 }
 
 const responsesItemIndex = new WeakMap<CommandCodeStreamState, Map<string, PendingToolCall>>()
-
 
 function responsesItemIndexOf(state: CommandCodeStreamState): Map<string, PendingToolCall> {
   let index = responsesItemIndex.get(state)

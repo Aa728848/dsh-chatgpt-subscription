@@ -1,11 +1,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { PROVIDER_ID } from './types.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import type { OllamaCatalogModel } from './types.ts'
 
@@ -53,9 +50,6 @@ export function modelSettingsPath(): string {
 }
 
 /** Stable keyring account name for one credential file. */
-function credentialAccount(filePath: string): string {
-  return createHash('sha256').update(path.resolve(filePath)).digest('hex')
-}
 
 function optionalString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key]
@@ -87,16 +81,7 @@ export function parseOllamaCredentials(value: unknown): OllamaCredentials {
  * source only, never the live store.
  */
 function createCredentialBackend(filePath: string): CredentialStore<OllamaCredentials> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parseOllamaCredentials)
-  }
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseOllamaCredentials)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseOllamaCredentials)
-  }
-  throw new Error('Ollama credential storage requires Windows, macOS, or Linux.')
+  return createPlatformCredentialStore({ filePath, service: PROVIDER_ID, parse: parseOllamaCredentials, unsupportedMessage: 'Ollama credential storage requires Windows, macOS, or Linux.' })
 }
 
 /** Encrypted credential store for the single-key (no pool) configuration. */

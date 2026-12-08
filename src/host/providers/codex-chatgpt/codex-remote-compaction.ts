@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { Message } from '../../common/llm-compat.ts'
 
 /** Model/catalog facts that govern Codex Responses remote compaction v2. */
@@ -180,6 +181,3 @@ function record(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? value : null
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}

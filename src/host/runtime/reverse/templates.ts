@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import { shortHash } from './ids.ts'
 import { ReverseError, type ReverseCriterion, type ReverseGoal } from './types.ts'
 
@@ -7,10 +8,6 @@ export interface GoalTemplateInput {
   readonly engagement?: 'reverse' | 'jeopardy'
   readonly flagFormat?: string
   readonly criteria?: readonly { readonly id?: string, readonly text?: string, readonly required?: boolean }[]
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function criterionId(text: string, index: number): string {

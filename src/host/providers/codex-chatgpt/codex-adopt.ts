@@ -4,6 +4,7 @@
 // no-write rule of the module comment mechanically visible. readFile and stat
 // are the only filesystem calls this module makes, and the test suite asserts
 // both halves of that sentence against this file's own source text.
+import { isRecord } from '../../common/json-utils.ts'
 import { readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -55,10 +56,6 @@ export interface CodexCliAdoptedCredential {
   /** The exact file it was read from, so the card can name it. */
   readonly sourcePath: string
   readonly credentials: StoredOAuthCredentials
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function nonEmptyString(value: unknown): string | undefined {

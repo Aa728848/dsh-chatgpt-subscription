@@ -14,7 +14,13 @@ import {
 } from '../src/host/common/prefix-stability.ts'
 import { offloadOldestRequestImages } from '../src/host/common/request-images.ts'
 import { stripMetaSchema } from '../src/host/common/tool-schema.ts'
+import { normalizeToolErrorFamily } from '../src/host/common/tool-runaway.ts'
+import { codePointLength } from '../src/entries/tool-result-pruner.ts'
 import { parseDsmlToolCalls, parseLeakedToolCalls, printedCallHoldIndex } from '../src/host/providers/workbuddy/dsml.ts'
+import { createDispatchLedgerCache } from '../src/host/runtime/dispatch-ledger/guard.ts'
+import { semanticRecurrence } from '../src/host/runtime/reasoning-collapse-guard/index.ts'
+import { replayReverseEvents } from '../src/host/runtime/reverse/store.ts'
+import type { ReverseEvent } from '../src/host/runtime/reverse/types.ts'
 import type { GenerateOptions, Message } from '../src/host/common/llm-compat.ts'
 
 interface BenchResult {
@@ -160,9 +166,36 @@ const imageOptions = {
 } as unknown as GenerateOptions
 
 const dsmlAdversarialText = '<div class="DSML-note">'.repeat(400) + 'plain response without tool call'
+const dsmlRedosText = '<DSML '.repeat(600) + 'calls></DSML calls>'
 const htmlCodeOutput = '```tsx\n' + '<Component<string, number> prop="value"><span>hello world</span></Component>\n'.repeat(200) + '```'
 const html55kStream = '<div class="row"><span>cell value</span></div>\n'.repeat(1200)
 const dsmlValidText = 'Let me run that.\n<|DSML|calls><|DSML|invoke name="run_code"><|DSML|parameter name="code">print(42)</|DSML|parameter><|DSML|parameter name="lang">py</|DSML|parameter></|DSML|invoke></|DSML|calls>'
+const shortSentences400 = Array.from({ length: 400 }, (_, i) => `step ${i} checks module alpha${i % 40} against rule beta${i % 29}.`).join(' ')
+const mixedEmoji1Mb = 'hello世界🚀test𝄞code\n'.repeat(52_000)
+const longErrorLine = 'ERR_TIMEOUT at offset 12345 in file /tmp/work_99999.ts: ' + 'x'.repeat(1_600_000)
+const reverseEvents1500: ReverseEvent[] = [
+  { v: 2, seq: 1, time: '2026-01-01T00:00:00.000Z', runId: 'bench', actor: 'bench', kind: 'goal', prev: '0', hash: 'h1', payload: { goal: { text: 'bench', acceptance: 'done', criteria: [] } } },
+  ...Array.from({ length: 1500 }, (_, i): ReverseEvent => ({
+    v: 2,
+    seq: i + 2,
+    time: '2026-01-01T00:00:01.000Z',
+    runId: 'bench',
+    actor: 'bench',
+    kind: 'node',
+    prev: `h${i + 1}`,
+    hash: `h${i + 2}`,
+    payload: {
+      node: {
+        id: `fn_${i}`,
+        kind: 'Function',
+        title: `func_${i}`,
+        status: 'queued',
+        attrs: { cell: 'root', addr: `0x${i.toString(16)}` },
+      },
+    },
+  })),
+]
+const ledgerEvents500 = Array.from({ length: 500 }, (_, i) => ({ seq: i, type: 'message/note', at: 1000 + i }))
 const makeFreshSchema = () => ({
   $schema: 'http://json-schema.org/draft-07/schema#',
   type: 'object',
@@ -231,6 +264,31 @@ const results: BenchResult[] = [
   measure('modelFacts:resolveModelFacts(hit+miss)', () => {
     return resolveModelFacts('grok', 'grok-4.7') ?? resolveModelFacts('unknown', 'x')
   }),
+  measure('dsml:redos(600x <DSML + calls>)', () => {
+    return parseDsmlToolCalls(dsmlRedosText)
+  }, 5, 250),
+  measure('collapse:semanticRecurrence(400 short sents)', () => {
+    return semanticRecurrence(shortSentences400, 6)
+  }, 2, 250),
+  measure('pruner:codePointLength(1MB mixed emoji)', () => {
+    return codePointLength(mixedEmoji1Mb)
+  }, 2, 250),
+  measure('reverse:replayReverseEvents(1500 nodes)', () => {
+    return replayReverseEvents('bench', reverseEvents1500)
+  }, 3, 250),
+  measure('runaway:normalizeToolErrorFamily(1.6MB line)', () => {
+    return normalizeToolErrorFamily(longErrorLine)
+  }, 5, 250),
+  measure('ledger:cacheFold(500 incremental appends)', () => {
+    const cache = createDispatchLedgerCache()
+    const stream: typeof ledgerEvents500 = []
+    let last
+    for (const ev of ledgerEvents500) {
+      stream.push(ev)
+      last = cache.fold({ id: 'bench', events: stream })
+    }
+    return last
+  }, 2, 250),
 ]
 
 const outArgIdx = process.argv.indexOf('--out')

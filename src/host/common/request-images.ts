@@ -88,6 +88,7 @@ function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef
 }
 
 function base64Length(bytes: number): number {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 0
   return Math.ceil(bytes / 3) * 4
 }
 
@@ -103,17 +104,16 @@ function rawInlineDataOf(block: Record<string, unknown>): string | undefined {
   return data
 }
 
-/** Zero-copy start offset of base64 payload in a `data:<mime>;base64,<payload>` URL, or 0 for raw base64. */
+/** Zero-copy start offset of base64 payload in a `data:<mime>[;param]*;base64,<payload>` URL, or 0 for raw base64. */
 function dataUrlBase64Offset(data: string): number {
   if (!data.startsWith('data:')) return 0
-  const marker = data.indexOf(';base64,', 5)
-  if (marker <= 5) return 0
-  // Match `^data:([^;,]+);base64,` by ensuring the media type has no `,` or `;`.
-  for (let i = 5; i < marker; i++) {
-    const c = data.charCodeAt(i)
-    if (c === 59 || c === 44) return 0
-  }
-  return marker + 8
+  const comma = data.indexOf(',', 5)
+  if (comma < 13) return 0
+  const header = data.slice(5, comma)
+  const lower = header.toLowerCase()
+  if (!lower.endsWith(';base64')) return 0
+  const mimeEnd = lower.indexOf(';')
+  return mimeEnd > 0 ? comma + 1 : 0
 }
 
 const INLINE_HASH_CACHE = new WeakMap<object, string>()
@@ -435,12 +435,13 @@ export interface StickyImageOffloadResult {
 export function offloadRequestImagesWithStickyBudget(
   options: GenerateOptions,
   maxBytes: number = MAX_REQUEST_IMAGE_BYTES,
-  lowBytes: number = Math.max(1, Math.floor(maxBytes / 2)),
+  lowBytes: number = Math.min(maxBytes, Math.max(0, Math.floor(maxBytes / 2))),
   images?: ResolvedRequestImages,
   priorDroppedKeys?: ReadonlySet<string>,
   inlineExcludedKeys?: ReadonlySet<string>,
   maxImageBytes = Number.POSITIVE_INFINITY,
 ): StickyImageOffloadResult {
+  const effectiveLow = Math.min(maxBytes, lowBytes)
   const allDroppedKeys = new Set<string>(priorDroppedKeys ?? [])
   // Earlier drops carry no bytes; hosted refs stay as zero-byte entries to
   // preserve the order of surrounding inline images.
@@ -457,7 +458,7 @@ export function offloadRequestImagesWithStickyBudget(
   if (total > maxBytes) {
     // Oldest first, only as many as the low mark asks for; the gap keeps retention stable.
     for (const [key, bytes] of pending) {
-      if (total <= lowBytes) break
+      if (total <= effectiveLow) break
       if (bytes === 0) continue
       allDroppedKeys.add(key)
       newlyDroppedKeys.push(key)

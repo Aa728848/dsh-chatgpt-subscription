@@ -1,4 +1,5 @@
 
+import { isRecord } from '../../common/json-utils.ts'
 import { randomBytes } from 'node:crypto'
 import { t } from '../../common/i18n/index.ts'
 import type { StepCodeLoginFlowStatus, StepCodeProfile } from '../../../shared/step-code-contracts.ts'
@@ -108,10 +109,6 @@ function envelopeDetail(payload: unknown): string {
   const desc = readString(payload as Record<string, unknown>, 'desc')
   if (desc === undefined) return ''
   return ': ' + desc.replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, MAX_ERROR_DETAIL_LENGTH)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readString(source: Record<string, unknown>, key: string): string | undefined {

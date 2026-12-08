@@ -2,6 +2,7 @@ import http from 'node:http'
 import type {AddressInfo} from 'node:net'
 import type {IncomingMessage,ServerResponse} from 'node:http'
 import {randomBytes} from 'node:crypto'
+import {bearerTokenMatches,isLoopbackAuthority,isLoopbackOrigin} from '../../common/same-origin.ts'
 import type {QuickResultContent} from './images.ts'
 
 interface Call{id:string;name:string;argumentsText:string}
@@ -37,10 +38,11 @@ export class QuickExecutionBroker{
   const server=this.server;this.server=undefined;this.endpoint=undefined;if(server){const closed=new Promise<void>((resolve)=>server.close(()=>resolve()));server.closeAllConnections();await closed}
  }
  private authorized(request:IncomingMessage):boolean{
-  if(request.headers.authorization!=='Bearer '+this.token)return false
-  const host=request.headers.host;if(typeof host!=='string')return false
-  try{const hostname=new URL('http://'+host).hostname.toLowerCase();if(!['127.0.0.1','localhost','::1','[::1]'].includes(hostname))return false}catch{return false}
-  const origin=request.headers.origin;if(typeof origin==='string'&&origin){try{const hostname=new URL(origin).hostname.toLowerCase();if(!['127.0.0.1','localhost','::1','[::1]'].includes(hostname))return false}catch{return false}}
+  if(!bearerTokenMatches(request.headers.authorization,this.token))return false
+  const host=request.headers.host
+  if(typeof host!=='string'||!isLoopbackAuthority(host))return false
+  const origin=request.headers.origin
+  if(typeof origin==='string'&&origin!==''&&!isLoopbackOrigin(origin))return false
   return true
  }
  private async handle(request:IncomingMessage,response:http.ServerResponse):Promise<void>{

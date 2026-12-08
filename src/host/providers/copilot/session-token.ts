@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { CopilotAccountFacts, CopilotCredentials, CopilotQuotaSnapshotDto, CopilotQuotaSnapshotWire } from './types.ts'
 import {
   COPILOT_INTERNAL_USER_URL,
@@ -46,10 +47,6 @@ export function copilotPlanLabel(plan: string, accessTypeSku: string): string {
   const trimmed = plan.trim()
   if (trimmed === '') return ''
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 async function getJson(url: string, token: string, fetchFn: typeof fetch, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {

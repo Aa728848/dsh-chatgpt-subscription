@@ -1,17 +1,16 @@
 
 /** 本线路自持凭据；adopt 账号不可刷新，浏览器账号可重跑兑换链。 */
 
+import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import { createPlatformCredentialStore } from '../../infra/storage/platform-token-store.ts'
 import { dshHomeDir } from '../../common/home.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import type { GlmReasoningEffort, GlmRegion } from '../../../shared/glm-coding-plan-contracts.ts'
 import { GLM_REASONING_EFFORTS, isGlmAllowanceKind } from '../../../shared/glm-coding-plan-contracts.ts'
@@ -59,10 +58,6 @@ export interface GlmCodingPlanCredentials {
   adopted?: true
   source?: typeof ZCODE_CREDENTIAL_SOURCE
   sourcePath?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | undefined {
@@ -203,16 +198,7 @@ function credentialAccount(filePath: string): string {
 }
 
 function createCredentialBackend(filePath: string): CredentialStore<GlmCodingPlanCredentials> {
-  if (process.platform === 'win32') {
-    return new WindowsDpapiCredentialStore(filePath + '.dpapi', parseGlmCodingPlanCredentials)
-  }
-  if (process.platform === 'darwin') {
-    return new MacKeychainCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseGlmCodingPlanCredentials)
-  }
-  if (process.platform === 'linux') {
-    return new SecretServiceCredentialStore(PROVIDER_ID, credentialAccount(filePath), parseGlmCodingPlanCredentials)
-  }
-  throw new Error('GLM（ZCode 账号）凭据存储只支持 Windows、macOS 或 Linux。')
+  return createPlatformCredentialStore({ filePath, service: PROVIDER_ID, parse: parseGlmCodingPlanCredentials, unsupportedMessage: 'GLM（ZCode 账号）凭据存储只支持 Windows、macOS 或 Linux。' })
 }
 
 // 登录、配额读与适配器流共享同一条落盘顺序。
@@ -497,56 +483,21 @@ export function registerGlmCodingPlanPreferenceStore(
   settings?: unknown,
   fallbackStore: GlmCodingPlanModelSettingsStore = new GlmCodingPlanModelSettingsStore(),
 ): GlmCodingPlanPreferenceStore {
-  if (!hasRegister(settings)) {
-    // 没有设置命名空间可写时，凭据旁边的 JSON 文件就是 store。它在这里被读一次。
-    let snapshot: GlmCodingPlanModelSettings = defaultGlmCodingPlanSettings()
-    const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      ready: () => warmed,
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(GLM_CODING_PLAN_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z
-      .union([
-        ...GLM_REASONING_EFFORTS.map((effort) => z.const(effort)),
-        z.const(null),
-      ])
-      .default(null),
-    selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
-  })) as SettingsScope<{
-    enabled: boolean
-    enabledModelIds: string[]
-    contextWindowOverrides: Record<string, number>
-    defaultReasoningEffort: GlmReasoningEffort | null
-    selectedAccountId: string | null
-  }>
-
-  const currentValue = (): GlmCodingPlanModelSettings => {
-    return parseGlmCodingPlanModelSettings(scope.get())
-  }
-
-  return {
-    // register 后端是同步读的，没有要等的；这个接缝存在是为了调用方不必知道自己拿的是哪一个。
-    ready: async () => undefined,
-    status: currentValue,
-    update: async (patch) => {
-      // 拿第二读去合并、第一读去落盘，正是这个 store 要避免的丢失更新。
-      const normalized = mergeGlmCodingPlanSettings(currentValue(), patch)
-      await scope.update(normalized)
-      // 同时镜像进文件，这样下一次跑在没有 register 接缝的 harness 上时用户的选择还在。
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return normalized
-    },
-  }
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: GLM_CODING_PLAN_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: defaultGlmCodingPlanSettings,
+    schema: z.object({
+      enabled: z.boolean().default(true),
+      enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z.union([...GLM_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)]).default(null),
+      selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
+    }),
+    readStatus: parseGlmCodingPlanModelSettings,
+    merge: mergeGlmCodingPlanSettings,
+  })
 }
 
 export { listModelIds }

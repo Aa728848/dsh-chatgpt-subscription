@@ -1,3 +1,4 @@
+import { isRecord } from '../../common/json-utils.ts'
 import type { PoolAccountQuotaDto } from '../../../shared/account-pool-contracts.ts'
 import type { CodeartsCredentials } from './token-store.ts'
 import { fetchSignedCodeartsJson } from './http.ts'
@@ -13,9 +14,6 @@ export interface CodeartsCreditSnapshot {
   fetchedAt: number
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function asString(value: unknown): string { return typeof value === 'string' ? value : '' }
 function nonNegative(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
