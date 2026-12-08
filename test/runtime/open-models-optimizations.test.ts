@@ -36,7 +36,9 @@ import {
   isOpenModelPrefixCacheProtected,
   matchOpenModelProfile,
   renderOpenModelStateAnchorText,
+  resolveEffectiveOpenModelAnchorMode,
   resolveOpenModelsOptimizationEnabled,
+  resolveOpenModelsStateAnchorMode,
   stripEscAnsiSequences,
 } from '../../src/host/runtime/open-models/index.ts'
 import {
@@ -177,9 +179,16 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('MiniMax-M4.1', 'minimax-code')).toBeUndefined()
 
     expect(matchOpenModelProfile('qwen4-max', 'qianwen-token-plan')?.family).toBe('qwen-open')
+    expect(matchOpenModelProfile('Qwen/Qwen4-35B-A3B', 'command-code')?.family).toBe('qwen-open')
+    expect(matchOpenModelProfile('Qwen/Qwen4-35B-A3B-FP8', 'ollama')?.family).toBe('qwen-open')
     expect(matchOpenModelProfile('Qwen/Qwen3.8-27B', 'command-code')?.family).toBe('qwen-open')
+    expect(matchOpenModelProfile('Qwen3.7Plus', 'qoder')?.family).toBe('qwen-open')
+    expect(matchOpenModelProfile('qwen-3.8-flash', 'relayone')?.family).toBe('qwen-open')
     expect(matchOpenModelProfile('qwen3:32b', 'ollama')?.family).toBe('qwen-dense')
+    expect(matchOpenModelProfile('Qwen3-VL-235B', 'codearts')?.family).toBe('qwen-dense')
+    expect(matchOpenModelProfile('Qwen/Qwen3-VL-235B-A22B-Instruct', 'ollama')?.family).toBe('qwen-dense')
     expect(matchOpenModelProfile('qwq:32b', 'ollama')?.family).toBe('qwen-dense')
+    expect(matchOpenModelProfile('MiniMax-M3.1-Flash-Preview', 'minimax-code')?.family).toBe('minimax-m3')
 
     expect(matchOpenModelProfile('stepfun/Step-5-Preview', 'command-code')?.family).toBe('step-5')
     expect(matchOpenModelProfile('step-5', 'step-code')?.family).toBe('step-5')
@@ -188,12 +197,35 @@ describe('开源模型精准识别与隔离矩阵', () => {
 
     expect(matchOpenModelProfile('xiaomi/mimo-v2.6-pro', 'command-code')?.family).toBe('mimo-open')
     expect(matchOpenModelProfile('inclusionai/ling-3.1-flash-1019', 'command-code')?.family).toBe('ling-open')
+    expect(matchOpenModelProfile('inclusionAI/Ling-3.2-air', 'command-code')?.family).toBe('ling-open')
+    expect(matchOpenModelProfile('inclusionai/ling-3.2-air:free', 'command-code')?.family).toBe('ling-open')
     expect(matchOpenModelProfile('tencent/hy4-preview', 'command-code')?.family).toBe('hunyuan-hy4')
     expect(matchOpenModelProfile('hy4-flash', 'tencent-tokenhub')?.family).toBe('hunyuan-hy4')
     expect(matchOpenModelProfile('tencent/Hy3', 'command-code')?.family).toBe('hunyuan-hy3')
     expect(matchOpenModelProfile('meituan/LongCat-2.0', 'command-code')?.family).toBe('longcat-open')
     expect(matchOpenModelProfile('deepseek-r1:70b', 'ollama')?.family).toBe('deepseek-r1')
     expect(matchOpenModelProfile('gpt-oss:120b', 'ollama')?.family).toBe('gpt-oss')
+
+    expect(matchOpenModelProfile('mistral/mistral-large-4', 'command-code')).toMatchObject({ family: 'mistral-large-4', camp: 'block-sparse', anchorTier: 'long-context', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('mistralai/Mistral-Large-4-1T-A52B', 'ollama')?.family).toBe('mistral-large-4')
+    expect(matchOpenModelProfile('nvidia/nemotron-3-ultra-550b-a55b', 'command-code')).toMatchObject({ family: 'nemotron-open', camp: 'hybrid-linear-sparse', anchorTier: 'long-context', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('nvidia/nemotron-3.5-super-vl', 'command-code')?.family).toBe('nemotron-open')
+    expect(matchOpenModelProfile('meta/muse-spark-open', 'command-code')).toMatchObject({ family: 'muse-spark-open', camp: 'swa-deep', anchorTier: 'swa-deep', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('OpenPangu-2.0-Pro', 'codearts')).toMatchObject({ family: 'openpangu-2', camp: 'swa-deep', anchorTier: 'swa-deep', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('OpenPangu-2.0-Flash', 'codearts')?.family).toBe('openpangu-2')
+    expect(matchOpenModelProfile('ornith/ornith-1.5-122b', 'command-code')).toMatchObject({ family: 'ornith-open', camp: 'hybrid-linear-sparse', anchorTier: 'long-context', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('ornith/ornith-1.5-122b:free', 'command-code')?.family).toBe('ornith-open')
+    expect(matchOpenModelProfile('reflection/beam:free', 'command-code')).toMatchObject({ family: 'beam-open', camp: 'swa-deep', anchorTier: 'swa-deep', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('reflection/Beam-1.0-501B-A23B', 'ollama')?.family).toBe('beam-open')
+    expect(matchOpenModelProfile('thinkingmachines/inkling', 'command-code')).toMatchObject({ family: 'inkling-open', camp: 'swa-deep', anchorTier: 'swa-deep', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('thinkingmachines/inkling-small', 'command-code')?.family).toBe('inkling-open')
+    expect(matchOpenModelProfile('poolside/laguna-s-2.1-free', 'command-code')).toMatchObject({ family: 'laguna-open', camp: 'swa-deep', anchorTier: 'swa-deep', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('gemma4:31b', 'ollama')).toMatchObject({ family: 'gemma-4', camp: 'swa-deep', anchorTier: 'swa-deep', stateAnchor: true, stateAnchorMode: 'full' })
+    expect(matchOpenModelProfile('gemma4:26b', 'ollama')?.family).toBe('gemma-4')
+    expect(matchOpenModelProfile('gemma4:e4b', 'ollama')?.family).toBe('gemma-4')
+    expect(matchOpenModelProfile('gemma4:e2b', 'ollama')?.family).toBe('gemma-4')
+    expect(matchOpenModelProfile('google/gemma-4-31b-it', 'ollama')?.family).toBe('gemma-4')
+    expect(matchOpenModelProfile('google/gemma-4-26b-a4b-it', 'ollama')?.family).toBe('gemma-4')
   })
 
   it('未知点版本、伪装后缀和未确认别名不继承画像', () => {
@@ -211,7 +243,20 @@ describe('开源模型精准识别与隔离矩阵', () => {
       ['hy4flash-free', 'workbuddy-subscription'],
       ['hunyuan-chat', 'workbuddy-subscription'],
       ['k3', 'command-code'],
+      ['Qwen3.7Plus', 'command-code'],
+      ['qwen-3.8-flash', 'command-code'],
+      ['beam:free', 'opendesign'],
+      ['inkling', 'opendesign'],
+      ['MiniMax-M3.1-Flash-Preview', 'command-code'],
       ['step-next-custom', 'step-code'],
+      ['mistral-large-4.1', 'command-code'],
+      ['nemotron-4', 'command-code'],
+      ['openpangu-2.1-pro', 'codearts'],
+      ['ornith-1.5-122b-fast', 'command-code'],
+      ['gemma4:e8b', 'ollama'],
+      ['gemma-4-evil', 'ollama'],
+      ['qwen4', 'ollama'],
+      ['sakana/fugu-ultra', 'command-code'],
     ] as const) {
       expect(matchOpenModelProfile(model, provider)).toBeUndefined()
     }
@@ -221,6 +266,10 @@ describe('开源模型精准识别与隔离矩阵', () => {
     expect(matchOpenModelProfile('deepseek-v4.1-flash', 'opendesign')).toBeUndefined()
     expect(matchOpenModelProfile('deepseek/deepseek-v4.1-flash-1017', 'command-code')).toBeUndefined()
     expect(matchOpenModelProfile('deepseek-flash', 'deepseek-official')).toBeUndefined()
+    expect(matchOpenModelProfile('deepseek-flash', 'relayone')).toBeUndefined()
+    expect(matchOpenModelProfile('deepseek-v4-flash', 'relayone')).toBeUndefined()
+    expect(matchOpenModelProfile('deepseek-v4-flash-vision-exp', 'relayone')).toBeUndefined()
+    expect(matchOpenModelProfile('deepseek-v4-flash', 'opendesign')?.family).toBe('deepseek-v4')
 
     for (const closed of [
       ['claude-opus-5-5', 'claude'],
@@ -230,24 +279,32 @@ describe('开源模型精准识别与隔离矩阵', () => {
       ['o3', 'opendesign'],
       ['google/gemini-4-argon', 'antigravity-acp'],
       ['xai/grok-4.7', 'command-code'],
+      ['meta/muse-spark-1.1', 'command-code'],
+      ['meta/muse-spark-1.3', 'command-code'],
+      ['meta/muse-wonder-1.0', 'command-code'],
+      ['doubao-seed-2.1-pro', 'volcengine-ark'],
       ['k3', 'claude'],
     ] as const) {
       expect(matchOpenModelProfile(closed[0], closed[1])).toBeUndefined()
     }
   })
 
-  it('MiniMax M4 按技术报告使用 MSA2 块稀疏画像', () => {
+  it('MiniMax M4 按技术报告使用 MSA2 块稀疏画像并套用 long-context 基线', () => {
     const profile = matchOpenModelProfile('MiniMax-M4', 'minimax-code')
     expect(profile).toMatchObject({
       family: 'minimax-m4',
       label: 'MiniMax-M4',
       camp: 'block-sparse',
+      anchorTier: 'long-context',
+      anchorReferenceWindow: 1_000_000,
       prefixCacheGuard: true,
       cacheWarmup: true,
       observationHeader: true,
-      stateAnchor: false,
-      anchorStepInterval: 18,
-      anchorMinPeriodicTokens: 96_000,
+      stateAnchor: true,
+      stateAnchorMode: 'full',
+      anchorStepInterval: 20,
+      anchorMinPeriodicTokens: 180_000,
+      anchorWatermarks: [320_000, 600_000, 820_000],
       collapseGuard: true,
     })
     expect(profile?.disciplineSectionName).toBe('plugin:open-model-discipline:minimax-m4')
@@ -334,12 +391,11 @@ describe('静态尾部纪律注入（零破缓存、末尾追加、差异化规�
   })
 })
 
-describe('实验状态锚（生产默认关闭）', () => {
-  it('显式启用后 Step / MiMo 短窗按 8 步周期触发，GLM-5 按水位触发且不干扰导航意图判定', async () => {
+describe('分层状态锚（默认按窗口比例与三档基线开启）', () => {
+  it('MiMo 极短滑窗按 12 步 + 非零静默门槛触发，GLM-5 按参考/实际窗口比例水位触发且不干扰导航意图判定', async () => {
     const host = createFakeHost()
-    let currentTokens = 20_000
+    let currentTokens = 130_000
     const dispose = installOpenModelStateAnchor(host.ctx, {
-      stateAnchorEnabledOverride: true,
       estimateContextTokens: () => currentTokens,
     })
 
@@ -356,13 +412,13 @@ describe('实验状态锚（生产默认关闭）', () => {
     )
 
     let anchored: { messages?: Array<{ source?: { kind?: string }; content?: Array<{ text?: string }> }> } | undefined
-    for (let step = 1; step <= 8; step += 1) {
+    for (let step = 1; step <= 12; step += 1) {
       const res = await host.runWaterfall(
         'agent/pre-step',
         [{ agent: mimoAgent, messages: [] }],
         () => ({ kind: 'enter', messages: [] }),
       ) as { messages?: Array<{ source?: { kind?: string }; content?: Array<{ text?: string }> }> }
-      if (step < 8) {
+      if (step < 12) {
         expect(res.messages).toHaveLength(0)
       } else {
         anchored = res
@@ -371,7 +427,7 @@ describe('实验状态锚（生产默认关闭）', () => {
     expect(anchored?.messages).toHaveLength(1)
     expect(anchored?.messages?.[0]?.source?.kind).toBe(OPEN_MODEL_ANCHOR_SOURCE_KIND)
     const anchorText = anchored?.messages?.[0]?.content?.[0]?.text ?? ''
-    expect(anchorText).toContain(`${OPEN_MODEL_ANCHOR_PREFIX} | model=MiMo | step=8`)
+    expect(anchorText).toContain(`${OPEN_MODEL_ANCHOR_PREFIX} | model=MiMo | step=12`)
     expect(anchorText).toContain('GOAL: Fix parser edge case in auth.ts')
     expect(anchorText).toContain('FILES: src/auth.ts')
 
@@ -381,7 +437,8 @@ describe('实验状态锚（生产默认关闭）', () => {
       [{ agent: glmAgent, messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }],
       () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }] }),
     )
-    currentTokens = 79_000
+    // GLM-5 参考窗口 200K，long-context 首水位 32% = 64K
+    currentTokens = 63_000
     const belowWatermarkRes = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: glmAgent, messages: [] }],
@@ -389,7 +446,7 @@ describe('实验状态锚（生产默认关闭）', () => {
     ) as { messages?: Array<{ content?: Array<{ text?: string }> }> }
     expect(belowWatermarkRes.messages).toHaveLength(0)
 
-    currentTokens = 90_000
+    currentTokens = 65_000
     const watermarkRes = await host.runWaterfall(
       'agent/pre-step',
       [{ agent: glmAgent, messages: [] }],
@@ -414,11 +471,133 @@ describe('实验状态锚（生产默认关闭）', () => {
     dispose()
   })
 
+  it('开源模型支持压缩恢复补发与按当前线路真实窗口动态缩放水位', async () => {
+    const host = createFakeHost()
+    let resolvedWin = 128_000
+    let tokens = 42_000
+    const dispose = installOpenModelStateAnchor(host.ctx, {
+      resolveContextWindow: () => resolvedWin,
+      estimateContextTokens: () => tokens,
+    })
+
+    // GLM-5.3 参考窗口 1M，但托管在 128K 线路时首水位自动缩放到 32% = 41K
+    const glmAgent = createFakeAgent({ provider: 'codearts', model: 'GLM-5.2', sessionId: 'glm-scaled' })
+    await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: glmAgent, messages: [{ role: 'user', content: [{ type: 'text', text: 'Audit fallback catalog' }] }] }],
+      () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'Audit fallback catalog' }] }] }),
+    )
+    const wmRes = await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: glmAgent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] }),
+    ) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(wmRes.messages).toHaveLength(1)
+    expect(wmRes.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+
+    // 触发压缩后重置水位并立即补发 trigger=compaction，随后再次跨越 41K 仍可重新触发水位
+    tokens = 12_000
+    for (const listener of host.listeners.get('session/event') ?? []) {
+      listener({ id: 'glm-scaled' }, { type: 'compaction/end' })
+    }
+    const compactRes = await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: glmAgent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] }),
+    ) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(compactRes.messages).toHaveLength(1)
+    expect(compactRes.messages[0]!.content[0]!.text).toContain('trigger=compaction')
+    expect(compactRes.messages[0]!.content[0]!.text).toContain('GOAL: Audit fallback catalog')
+
+    tokens = 45_000
+    const wmAgain = await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: glmAgent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] }),
+    ) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(wmAgain.messages).toHaveLength(1)
+    expect(wmAgain.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+
+    // 切到 1M 线路（如 Qwen4-Max）后，首水位扩展到 320K，96K 不再过早触发
+    resolvedWin = 1_000_000
+    tokens = 150_000
+    const qwenAgent = createFakeAgent({ provider: 'qianwen-token-plan', model: 'qwen4-max', sessionId: 'qwen-1m' })
+    await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: qwenAgent, messages: [{ role: 'user', content: [{ type: 'text', text: 'Verify 1M scaling' }] }] }],
+      () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: 'Verify 1M scaling' }] }] }),
+    )
+    const below1m = await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: qwenAgent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] }),
+    ) as { messages: unknown[] }
+    expect(below1m.messages).toHaveLength(0)
+
+    tokens = 330_000
+    const above1m = await host.runWaterfall(
+      'agent/pre-step',
+      [{ agent: qwenAgent, messages: [] }],
+      () => ({ kind: 'enter', messages: [] }),
+    ) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(above1m.messages).toHaveLength(1)
+    expect(above1m.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+
+    dispose()
+  })
+
+  it('Kimi K3/K3.1 默认 recovery 模式仅触发压缩恢复与跨水位，不发周期锚；可通过热配置切换', async () => {
+    let mode: 'auto' | 'recovery' | 'full' | 'off' = 'auto'
+    let tokens = 10_000
+    const host = createFakeHost()
+    const dispose = installOpenModelStateAnchor(host.ctx, {
+      stateAnchorMode: () => mode,
+      stepIntervalOverride: 2,
+      minPeriodicTokensOverride: 0,
+      resolveContextWindow: () => 256_000,
+      estimateContextTokens: () => tokens,
+    })
+
+    const kimi = createFakeAgent({ provider: 'kimi-code', model: 'k3.1-pro', sessionId: 'kimi-mode' })
+    const userMsg = { role: 'user', content: [{ type: 'text', text: 'Refactor router' }] }
+    await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
+    for (let s = 0; s < 5; s += 1) {
+      const res = await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+      expect(res.messages).toHaveLength(0)
+    }
+
+    // 256K * 0.32 = 82K 水位仍正常触发
+    tokens = 90_000
+    const wm = await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(wm.messages).toHaveLength(1)
+    expect(wm.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+
+    // 热切为 full 后周期锚立即生效
+    mode = 'full'
+    await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    const periodic = await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(periodic.messages).toHaveLength(1)
+    expect(periodic.messages[0]!.content[0]!.text).toContain('trigger=periodic')
+
+    // 热切为 off 后完全静默
+    mode = 'off'
+    tokens = 240_000
+    const silenced = await host.runWaterfall('agent/pre-step', [{ agent: kimi, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(silenced.messages).toHaveLength(0)
+
+    expect(resolveOpenModelsStateAnchorMode(undefined)).toBe('auto')
+    expect(resolveOpenModelsStateAnchorMode({ openModelsStateAnchor: 'recovery' })).toBe('recovery')
+    expect(resolveOpenModelsStateAnchorMode({ openModelsStateAnchor: { get: () => 'off' } })).toBe('off')
+    expect(resolveEffectiveOpenModelAnchorMode(OPEN_MODEL_PROFILES['kimi-k31'], 'auto')).toBe('recovery')
+    expect(resolveEffectiveOpenModelAnchorMode(OPEN_MODEL_PROFILES['minimax-m4'], 'auto')).toBe('full')
+    dispose()
+  })
+
   it('同回合插话保留原目标与最新补充，新回合则开启独立目标', async () => {
     const host = createFakeHost()
     const dispose = installOpenModelStateAnchor(host.ctx, {
-      stateAnchorEnabledOverride: true,
       stepIntervalOverride: 1,
+      minPeriodicTokensOverride: 0,
       estimateContextTokens: () => 0,
     })
     const agent = createFakeAgent({ provider: 'command-code', model: 'xiaomi/mimo-v2.6-pro', sessionId: 'mimo-steering' })
@@ -680,9 +859,13 @@ describe('MiniMax 跨线路参数修复泛化', () => {
     const dispose = installMinimaxRuntimeEnhancements(host.ctx as never)
 
     const crossMinimax = createFakeAgent({ provider: 'command-code', model: 'MiniMaxAI/MiniMax-M3' })
+    const crossMinimaxM4 = createFakeAgent({ provider: 'command-code', model: 'minimax/minimax-m4' })
+    const qoderMinimaxM4 = createFakeAgent({ provider: 'qoder', model: 'MiniMax-M4' })
     const crossClaude = createFakeAgent({ provider: 'command-code', model: 'claude-sonnet-5-5' })
     expect(isMinimaxSession(crossMinimax)).toBe(false)
     expect(isMinimaxArgumentRepairSession(crossMinimax)).toBe(true)
+    expect(isMinimaxArgumentRepairSession(crossMinimaxM4)).toBe(true)
+    expect(isMinimaxArgumentRepairSession(qoderMinimaxM4)).toBe(true)
     expect(isMinimaxArgumentRepairSession(crossClaude)).toBe(false)
 
     const execMinimax = {
@@ -791,21 +974,19 @@ describe('GLM Anthropic 兼容面安全签名思考回放（Provenance-Verified 
 })
 
 describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
-  it('总成默认不安装开源状态锚，只有显式实验开关才启用', async () => {
+  it('总成默认挂载分层开源状态锚，显式关闭时不挂载监听器', async () => {
     const run = async (host: ReturnType<typeof createFakeHost>, mode: 'default' | 'off' | 'on') => {
       const agent = createFakeAgent({ provider: 'opendesign', model: 'glm-5', sessionId: `glm-anchor-${mode}` })
       const userMsg = { role: 'user', content: [{ type: 'text', text: 'Implement cache guard' }] }
       const handle = installOpenModelsOptimizations(host.ctx, {
         skipCollapseGuard: true,
         estimateContextTokens: () => 0,
-        ...(mode === 'default' ? {} : {
-          stateAnchorOptions: {
-            stateAnchorEnabledOverride: mode === 'on',
-            stepIntervalOverride: 1,
-            minPeriodicTokensOverride: 0,
-            contextWatermarksOverride: [],
-          },
-        }),
+        stateAnchorOptions: {
+          ...(mode === 'default' ? {} : { stateAnchorEnabledOverride: mode === 'on' }),
+          stepIntervalOverride: 1,
+          minPeriodicTokensOverride: 0,
+          contextWatermarksOverride: [],
+        },
       })
       await host.runWaterfall('agent/pre-step', [{ agent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
       const result = await host.runWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
@@ -816,14 +997,13 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     }
 
     const explicitlyOff = await run(createFakeHost(), 'off')
-    const disabled = await run(createFakeHost(), 'default')
-    expect(disabled.messages).toHaveLength(0)
-    expect(disabled.preStepListeners).toBe(explicitlyOff.preStepListeners)
-    expect(disabled.disposedListeners).toBe(explicitlyOff.disposedListeners)
-    const experimental = await run(createFakeHost(), 'on')
-    expect(experimental.messages).toHaveLength(1)
-    expect(experimental.preStepListeners).toBe(explicitlyOff.preStepListeners + 1)
-    expect(experimental.disposedListeners).toBe(explicitlyOff.disposedListeners + 1)
+    const byDefault = await run(createFakeHost(), 'default')
+    const explicitlyOn = await run(createFakeHost(), 'on')
+    expect(explicitlyOff.messages).toHaveLength(0)
+    expect(byDefault.messages).toHaveLength(1)
+    expect(byDefault.preStepListeners).toBe(explicitlyOff.preStepListeners + 1)
+    expect(byDefault.disposedListeners).toBe(explicitlyOff.disposedListeners + 1)
+    expect(explicitlyOn.messages).toHaveLength(1)
   })
 
   it('openModelsOptimization 活引用开关即时生效，且推理坍塌守卫仅看开源模型不误伤闭源模型', async () => {
@@ -933,35 +1113,30 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     dispose()
   })
 
-  it('按公开模型卡/官方文档记录架构分档；触发参数是待验证启发式，所有开源模型默认不注入状态锚', async () => {
-    expect(OPEN_MODEL_PROFILES['mimo-open'].anchorStepInterval).toBe(8)
-    expect(OPEN_MODEL_PROFILES['mimo-open'].anchorMinPeriodicTokens).toBe(0)
-    expect(OPEN_MODEL_PROFILES['step-3'].anchorStepInterval).toBe(12)
-    expect(OPEN_MODEL_PROFILES['ling-open'].anchorStepInterval).toBe(16)
-    expect(OPEN_MODEL_PROFILES['glm-5'].anchorStepInterval).toBe(18)
-    expect(OPEN_MODEL_PROFILES['glm-54'].anchorStepInterval).toBe(20)
-    expect(OPEN_MODEL_PROFILES['glm-54'].anchorMinPeriodicTokens).toBe(128_000)
-    expect(OPEN_MODEL_PROFILES['glm-54'].anchorWatermarks[0]).toBe(240_000)
-    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorStepInterval).toBe(18)
-    expect(OPEN_MODEL_PROFILES['qwen-open'].anchorStepInterval).toBe(18)
+  it('全部开源模型收拢为三档统一基线且无参数倒挂；Kimi K3 系列默认 recovery，其余默认 full', () => {
+    expect(OPEN_MODEL_PROFILES['mimo-open']).toMatchObject({ anchorTier: 'swa-short', anchorStepInterval: 12, stateAnchor: true, stateAnchorMode: 'full' })
+    expect(OPEN_MODEL_PROFILES['mimo-open'].anchorMinPeriodicTokens).toBeGreaterThan(0)
+    expect(OPEN_MODEL_PROFILES['gpt-oss']).toMatchObject({ anchorTier: 'swa-short', anchorStepInterval: 12 })
+    expect(OPEN_MODEL_PROFILES['step-3']).toMatchObject({ anchorTier: 'swa-deep', anchorStepInterval: 16 })
+    expect(OPEN_MODEL_PROFILES['step-5']).toMatchObject({ anchorTier: 'swa-deep', anchorStepInterval: 16 })
+    expect(OPEN_MODEL_PROFILES['ling-open']).toMatchObject({ anchorTier: 'long-context', anchorStepInterval: 20 })
+    expect(OPEN_MODEL_PROFILES['glm-5']).toMatchObject({ anchorTier: 'long-context', anchorStepInterval: 20 })
+    expect(OPEN_MODEL_PROFILES['glm-54']).toMatchObject({ anchorTier: 'long-context', anchorStepInterval: 20, anchorMinPeriodicTokens: 180_000 })
+    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorStepInterval).toBe(20)
+    expect(OPEN_MODEL_PROFILES['qwen-open'].anchorStepInterval).toBe(20)
     expect(OPEN_MODEL_PROFILES['deepseek-v4'].anchorStepInterval).toBe(20)
-    expect(OPEN_MODEL_PROFILES['kimi-k3'].stateAnchor).toBe(false)
-    expect(OPEN_MODEL_PROFILES['kimi-k31'].stateAnchor).toBe(false)
-    expect(Object.values(OPEN_MODEL_PROFILES).every(profile => profile.stateAnchor === false)).toBe(true)
+    expect(OPEN_MODEL_PROFILES['kimi-k3']).toMatchObject({ stateAnchor: true, stateAnchorMode: 'recovery' })
+    expect(OPEN_MODEL_PROFILES['kimi-k31']).toMatchObject({ stateAnchor: true, stateAnchorMode: 'recovery' })
 
-    const host = createFakeHost()
-    const dispose = installOpenModelStateAnchor(host.ctx, {
-      contextWatermarksOverride: [0],
-      estimateContextTokens: () => 300_000,
-    })
-    for (const [provider, model] of [['opendesign', 'glm-5'], ['minimax-code', 'minimax-m4'], ['kimi-code', 'k3.1-pro']] as const) {
-      const agent = createFakeAgent({ provider, model, sessionId: `${provider}-quiet` })
-      const userMsg = { role: 'user', content: [{ type: 'text', text: 'Refactor router carefully' }] }
-      await host.runWaterfall('agent/pre-step', [{ agent, messages: [userMsg] }], () => ({ kind: 'enter', messages: [userMsg] }))
-      const res = await host.runWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
-      expect(res.messages).toHaveLength(0)
+    for (const profile of Object.values(OPEN_MODEL_PROFILES)) {
+      expect(profile.stateAnchor, profile.family).toBe(true)
+      expect(profile.anchorMinPeriodicTokens, profile.family).toBeGreaterThan(0)
+      expect(profile.anchorMinPeriodicTokens, profile.family).toBeLessThan(profile.anchorWatermarks[0]!)
+      for (let i = 1; i < profile.anchorWatermarks.length; i += 1) {
+        expect(profile.anchorWatermarks[i]!, profile.family).toBeGreaterThan(profile.anchorWatermarks[i - 1]!)
+      }
+      expect(profile.anchorWatermarks.at(-1)!, profile.family).toBeLessThan(profile.anchorReferenceWindow)
     }
-    dispose()
   })
 
   it('anchor 文案不把注意力架构直接写成已验证的行为收益', () => {
@@ -977,26 +1152,40 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(OPEN_MODEL_PROFILES['kimi-k31'].label).toBe('Kimi-K3.1 Pro')
   })
 
-  it('状态锚关闭时系统指引不再引用 [Open-Model State Anchor]，开启时自动附带', async () => {
+  it('状态锚开启时系统指引自动附带 [Open-Model State Anchor]，热关闭时自动隐藏', async () => {
     const { resolveOpenModelDisciplineText, OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE } = await import('../../src/host/runtime/open-models/discipline.ts')
     for (const profile of Object.values(OPEN_MODEL_PROFILES)) {
-      if (!profile.stateAnchor && profile.disciplineText !== undefined) {
+      if (profile.disciplineText !== undefined) {
         expect(profile.disciplineText, profile.family).not.toContain('[Open-Model State Anchor]')
-        expect(resolveOpenModelDisciplineText(profile), profile.family).not.toContain('[Open-Model State Anchor]')
+        expect(resolveOpenModelDisciplineText(profile, 'auto'), profile.family).toContain(OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE)
+        expect(resolveOpenModelDisciplineText(profile, 'off'), profile.family).not.toContain('[Open-Model State Anchor]')
+        expect(resolveOpenModelDisciplineText(profile, 'auto', false), profile.family).not.toContain('[Open-Model State Anchor]')
       }
     }
-    const enabledProfile = { ...OPEN_MODEL_PROFILES['minimax-m4'], stateAnchor: true }
-    expect(resolveOpenModelDisciplineText(enabledProfile)).toContain(OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE)
-    expect(resolveOpenModelDisciplineText({ ...OPEN_MODEL_PROFILES['minimax-m2'], stateAnchor: true })).toBeUndefined()
+    expect(resolveOpenModelDisciplineText(OPEN_MODEL_PROFILES['minimax-m2'], 'full')).toBeUndefined()
   })
 
-  it('anchor 水位线按家族保持显式基线', () => {    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
-    expect(OPEN_MODEL_PROFILES['minimax-m4'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
-    expect(OPEN_MODEL_PROFILES['step-5'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
-    expect(OPEN_MODEL_PROFILES['ling-open'].anchorWatermarks).toEqual([96_000, 180_000, 230_000])
-    expect(OPEN_MODEL_PROFILES['hunyuan-hy4'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
-    expect(OPEN_MODEL_PROFILES['longcat-open'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
-    expect(OPEN_MODEL_PROFILES['gpt-oss'].anchorWatermarks).toEqual([48_000, 88_000, 112_000])
+  it('anchor 水位线按三档比例与参考窗口严格派生，且新增家族不注入未实测纪律段', () => {
+    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorWatermarks).toEqual([320_000, 600_000, 820_000])
+    expect(OPEN_MODEL_PROFILES['minimax-m4'].anchorWatermarks).toEqual([320_000, 600_000, 820_000])
+    expect(OPEN_MODEL_PROFILES['step-5'].anchorWatermarks).toEqual([300_000, 580_000, 800_000])
+    expect(OPEN_MODEL_PROFILES['ling-open'].anchorWatermarks).toEqual([82_000, 154_000, 210_000])
+    expect(OPEN_MODEL_PROFILES['glm-4'].anchorWatermarks).toEqual([41_000, 77_000, 105_000])
+    expect(OPEN_MODEL_PROFILES['deepseek-v3'].anchorMinPeriodicTokens).toBe(23_000)
+    expect(OPEN_MODEL_PROFILES['hunyuan-hy4'].anchorWatermarks).toEqual([320_000, 600_000, 820_000])
+    expect(OPEN_MODEL_PROFILES['longcat-open'].anchorWatermarks).toEqual([320_000, 600_000, 820_000])
+    expect(OPEN_MODEL_PROFILES['gpt-oss'].anchorWatermarks).toEqual([32_000, 67_000, 100_000])
+    expect(OPEN_MODEL_PROFILES['mistral-large-4'].anchorWatermarks).toEqual([164_000, 307_000, 420_000])
+    expect(OPEN_MODEL_PROFILES['nemotron-open'].anchorWatermarks).toEqual([82_000, 154_000, 210_000])
+    expect(OPEN_MODEL_PROFILES['muse-spark-open'].anchorWatermarks).toEqual([300_000, 580_000, 800_000])
+    expect(OPEN_MODEL_PROFILES['openpangu-2'].anchorWatermarks).toEqual([154_000, 297_000, 410_000])
+    expect(OPEN_MODEL_PROFILES['gemma-4'].anchorWatermarks).toEqual([38_000, 74_000, 102_000])
+    for (const family of [
+      'mistral-large-4', 'nemotron-open', 'muse-spark-open', 'openpangu-2',
+      'ornith-open', 'beam-open', 'inkling-open', 'laguna-open', 'gemma-4',
+    ] as const) {
+      expect(OPEN_MODEL_PROFILES[family].disciplineText).toBeUndefined()
+    }
   })
 
   it('短窗/SWA 模型 tail-pack 契约，其余架构保持契约靠前且规则中性', () => {

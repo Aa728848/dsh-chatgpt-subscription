@@ -30,6 +30,12 @@ export interface ProgressUpdatesSettingsValues {
   compactAfterTasksThreshold?: number
   /** Missing key reads as on, matching the host; rotation then prefers warm-cache accounts above 20% quota. */
   cacheAffinity?: boolean
+  /** Missing key reads as on, matching the host default. */
+  deepseekV41FlashOptimization?: boolean
+  /** Missing key reads as on, matching the host default. */
+  openModelsOptimization?: boolean
+  /** The four literals are repeated here because the browser bundle must not import host types. */
+  openModelsStateAnchor?: 'auto' | 'recovery' | 'full' | 'off'
   planModePipeline?: boolean
   dispatchExecutionGuard?: boolean
   /** Non-Kimi lines only warn; Kimi's existing hard-stop configuration stays unchanged. */
@@ -60,6 +66,9 @@ export interface ProgressUpdatesSettingsValues {
 /** The three output-language values, repeated locally for typing. */
 export type ProgressUpdatesLanguage = NonNullable<ProgressUpdatesSettingsValues['progressUpdatesLanguage']>
 
+/** The four open-model state-anchor values, repeated locally for typing. */
+export type OpenModelsStateAnchorOption = NonNullable<ProgressUpdatesSettingsValues['openModelsStateAnchor']>
+
 export type ProgressUpdatesField =
   | 'progressUpdates'
   | 'progressUpdatesNudgeThreshold'
@@ -69,6 +78,9 @@ export type ProgressUpdatesField =
   | 'cacheWaitWarmup'
   | 'compactAfterTasksThreshold'
   | 'cacheAffinity'
+  | 'deepseekV41FlashOptimization'
+  | 'openModelsOptimization'
+  | 'openModelsStateAnchor'
   | 'planModePipeline'
   | 'dispatchExecutionGuard'
   | 'toolRunawayGuard'

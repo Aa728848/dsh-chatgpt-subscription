@@ -27,6 +27,15 @@ export type OpenModelFamily =
   | 'hunyuan-hy4'
   | 'longcat-open'
   | 'gpt-oss'
+  | 'mistral-large-4'
+  | 'nemotron-open'
+  | 'muse-spark-open'
+  | 'openpangu-2'
+  | 'ornith-open'
+  | 'beam-open'
+  | 'inkling-open'
+  | 'laguna-open'
+  | 'gemma-4'
 
 /**
  * Exact model-family identity for runtime tactics. This is not a wire alias resolver:
@@ -93,6 +102,9 @@ const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze(
   'qwen2.5-32b-instruct': 'qwen-dense',
   'qwen3': 'qwen-dense',
   'qwen3-32b': 'qwen-dense',
+  'qwen3-vl-235b': 'qwen-dense',
+  'qwen3-vl-235b-a22b-instruct': 'qwen-dense',
+  'qwen3-vl-235b-a22b-thinking': 'qwen-dense',
   'qwq': 'qwen-dense',
   'qwq-32b': 'qwen-dense',
   'qwen3.5': 'qwen-open',
@@ -115,6 +127,8 @@ const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze(
   'qwen4-max': 'qwen-open',
   'qwen4-max-preview': 'qwen-open',
   'qwen4.0-max-preview': 'qwen-open',
+  'qwen4-35b-a3b': 'qwen-open',
+  'qwen4-35b-a3b-fp8': 'qwen-open',
   'step-3.5-flash': 'step-3',
   'step-3.7-flash': 'step-3',
   'step-5': 'step-5',
@@ -132,6 +146,8 @@ const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze(
   'ling-3.1-flash:free': 'ling-open',
   'ling-3.1-flash-1019': 'ling-open',
   'ling-3.1-flash-1019:free': 'ling-open',
+  'ling-3.2-air': 'ling-open',
+  'ling-3.2-air:free': 'ling-open',
   'hy3': 'hunyuan-hy3',
   'hy3-paid': 'hunyuan-hy3',
   'hy4': 'hunyuan-hy4',
@@ -143,15 +159,63 @@ const EXACT_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze(
   'gpt-oss': 'gpt-oss',
   'gpt-oss-20b': 'gpt-oss',
   'gpt-oss-120b': 'gpt-oss',
+  'mistral-large-4': 'mistral-large-4',
+  'mistral-large-4-1t-a52b': 'mistral-large-4',
+  'mistral-large-4-1t-a52b-nvfp4': 'mistral-large-4',
+  'nemotron-3-ultra-550b-a55b': 'nemotron-open',
+  'nvidia-nemotron-3-ultra-550b-a55b-bf16': 'nemotron-open',
+  'nvidia-nemotron-3-ultra-550b-a55b-nvfp4': 'nemotron-open',
+  'nemotron-3.5-super-vl': 'nemotron-open',
+  'nvidia-nemotron-3.5-super-vl-120b-a12b-bf16': 'nemotron-open',
+  'nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4': 'nemotron-open',
+  // Only the open-weight Muse Spark release belongs here; Muse Spark 1.x and Muse Wonder are closed API models.
+  'muse-spark-open': 'muse-spark-open',
+  'muse-spark-open-816b-a42b': 'muse-spark-open',
+  'openpangu-2.0-pro': 'openpangu-2',
+  'openpangu-2.0-flash': 'openpangu-2',
+  'ornith-1.5-122b': 'ornith-open',
+  'ornith-1.5-122b:free': 'ornith-open',
+  'beam-1.0': 'beam-open',
+  'beam-1.0-501b-a23b': 'beam-open',
+  'inkling-small': 'inkling-open',
+  'laguna-s-2.1': 'laguna-open',
+  'laguna-s-2.1-free': 'laguna-open',
+  'gemma4': 'gemma-4',
+  'gemma4:e2b': 'gemma-4',
+  'gemma4:e4b': 'gemma-4',
+  'gemma-4-31b': 'gemma-4',
+  'gemma-4-31b-it': 'gemma-4',
+  'gemma-4-26b-a4b': 'gemma-4',
+  'gemma-4-26b-a4b-it': 'gemma-4',
+  'gemma-4-e4b': 'gemma-4',
+  'gemma-4-e4b-it': 'gemma-4',
+  'gemma-4-e2b': 'gemma-4',
+  'gemma-4-e2b-it': 'gemma-4',
 })
 
-const KIMI_CODE_FAMILIES: Readonly<Record<string, OpenModelFamily>> = Object.freeze({
-  'k3': 'kimi-k3',
-  'k3-256k': 'kimi-k3',
-  'k3.1-pro': 'kimi-k31',
-  'k3.1-pro-highspeed': 'kimi-k31',
-  'kimi-for-coding': 'kimi-k28',
-  'kimi-for-coding-highspeed': 'kimi-k2',
+/** Provider-scoped aliases kept out of `EXACT_FAMILIES` so short or gateway-specific names cannot leak across lines. */
+const PROVIDER_SCOPED_FAMILIES: Readonly<Record<string, Readonly<Record<string, OpenModelFamily>>>> = Object.freeze({
+  'kimi-code': Object.freeze({
+    'k3': 'kimi-k3',
+    'k3-256k': 'kimi-k3',
+    'k3.1-pro': 'kimi-k31',
+    'k3.1-pro-highspeed': 'kimi-k31',
+    'kimi-for-coding': 'kimi-k28',
+    'kimi-for-coding-highspeed': 'kimi-k2',
+  }),
+  'qoder': Object.freeze({
+    'qwen3.7plus': 'qwen-open',
+  }),
+  'relayone': Object.freeze({
+    'qwen-3.8-flash': 'qwen-open',
+  }),
+  'command-code': Object.freeze({
+    'beam:free': 'beam-open',
+    'inkling': 'inkling-open',
+  }),
+  'minimax-code': Object.freeze({
+    'minimax-m3.1-flash-preview': 'minimax-m3',
+  }),
 })
 
 function normalizedModelName(model: string): string {
@@ -173,8 +237,9 @@ export function matchOpenModelFamily(model: unknown, provider?: unknown): OpenMo
   const name = normalizedModelName(model)
   if (name.length === 0) return undefined
   const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : ''
-  if (providerId === 'kimi-code') {
-    const aliasFamily = KIMI_CODE_FAMILIES[name]
+  const scopedFamilies = providerId.length > 0 ? PROVIDER_SCOPED_FAMILIES[providerId] : undefined
+  if (scopedFamilies !== undefined) {
+    const aliasFamily = scopedFamilies[name]
     if (aliasFamily !== undefined) return aliasFamily
   }
   return EXACT_FAMILIES[name]

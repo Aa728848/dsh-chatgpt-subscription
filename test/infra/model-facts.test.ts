@@ -236,4 +236,32 @@ describe('model fact records', () => {
     }
     expect(requireRecord('workbuddy-subscription', 'hunyuan-chat').fields.architecture?.status).toBe('conflicting')
   })
+
+  it('records open-weight route facts for command-code and codearts models and keeps fugu-ultra dynamic', () => {
+    const mistral = requireRecord('command-code', 'mistral/mistral-large-4').fields
+    expect(confirmedValue(mistral.openWeights)).toBe(true)
+    expect(confirmedValue(mistral.contextWindowTokens)).toBe(524_288)
+    expect(confirmedValue(mistral.architecture)).toContain('DSA')
+
+    expect(confirmedValue(requireRecord('command-code', 'nvidia/nemotron-3-ultra-550b-a55b').fields.architecture)).toContain('Mamba-2')
+    expect(confirmedValue(requireRecord('command-code', 'nvidia/nemotron-3.5-super-vl').fields.contextWindowTokens)).toBe(262_144)
+    expect(confirmedValue(requireRecord('command-code', 'meta/muse-spark-open').fields.openWeights)).toBe(true)
+    expect(resolveModelFacts('command-code', 'meta/muse-spark-1.3')).toBeUndefined()
+    expect(confirmedValue(requireRecord('command-code', 'ornith/ornith-1.5-122b').fields.openWeights)).toBe(true)
+    expect(confirmedValue(requireRecord('command-code', 'ornith/ornith-1.5-122b:free').fields.openWeights)).toBe(true)
+    expect(requireRecord('command-code', 'reflection/beam:free').identity).toBe('provider-alias')
+    expect(requireRecord('command-code', 'thinkingmachines/inkling').identity).toBe('provider-alias')
+    expect(confirmedValue(requireRecord('command-code', 'thinkingmachines/inkling-small').fields.contextWindowTokens)).toBe(1_000_000)
+    expect(confirmedValue(requireRecord('command-code', 'poolside/laguna-s-2.1-free').fields.contextWindowTokens)).toBe(256_000)
+
+    const fugu = requireRecord('command-code', 'sakana/fugu-ultra')
+    expect(fugu.identity).toBe('dynamic-route')
+    expect(fugu.canonicalId).toBeNull()
+    expect(confirmedValue(fugu.fields.openWeights)).toBe(false)
+
+    expect(confirmedValue(requireRecord('codearts', 'OpenPangu-2.0-Pro').fields.architecture)).toContain('1:2 DSA/SWA')
+    expect(confirmedValue(requireRecord('codearts', 'OpenPangu-2.0-Flash').fields.contextWindowTokens)).toBe(524_288)
+    expect(confirmedValue(requireRecord('codearts', 'Qwen3-VL-235B').fields.architecture)).toContain('GQA')
+    expect(resolveModelFacts('opendesign', 'mistral/mistral-large-4')).toBeUndefined()
+  })
 })

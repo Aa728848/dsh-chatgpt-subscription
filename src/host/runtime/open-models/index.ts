@@ -23,6 +23,7 @@ import {
 } from './observation-guard.ts'
 import {
   OPEN_MODEL_PROFILES,
+  anchorTierOfCamp,
   bareOpenModelId,
   isDeepSeekV4NonV41Model,
   isGlm54OpenModel,
@@ -31,6 +32,7 @@ import {
   isKimiOpenModel,
   isLongSparseOpenModel,
   isMimoOpenModel,
+  isMinimaxM4OpenModel,
   isMinimaxOpenModel,
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
@@ -41,9 +43,13 @@ import {
   matchOpenModelFamily,
   matchOpenModelScope,
   matchOpenModelSession,
+  resolveEffectiveOpenModelAnchorMode,
   type AttentionArchitectureCamp,
+  type OpenModelAnchorTier,
   type OpenModelFamily,
   type OpenModelProfile,
+  type OpenModelsStateAnchorSetting,
+  type StateAnchorMode,
 } from './profiles.ts'
 import {
   OPEN_MODEL_ANCHOR_PREFIX,
@@ -62,6 +68,7 @@ export {
   OPEN_MODEL_GUARD_NOTICE_SOURCE_KIND,
   OPEN_MODEL_PROFILES,
   READ_ONLY_SPIN_HIGH_CONTEXT_TOKENS,
+  anchorTierOfCamp,
   bareOpenModelId,
   installOpenModelDiscipline,
   installOpenModelObservationGuard,
@@ -73,6 +80,7 @@ export {
   isKimiOpenModel,
   isLongSparseOpenModel,
   isMimoOpenModel,
+  isMinimaxM4OpenModel,
   isMinimaxOpenModel,
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
@@ -84,19 +92,24 @@ export {
   matchOpenModelScope,
   matchOpenModelSession,
   renderOpenModelStateAnchorText,
+  resolveEffectiveOpenModelAnchorMode,
   stripEscAnsiSequences,
 }
 export type {
   AttentionArchitectureCamp,
+  OpenModelAnchorTier,
   OpenModelDisciplineOptions,
   OpenModelFamily,
   OpenModelObservationGuardOptions,
   OpenModelProfile,
   OpenModelStateAnchorOptions,
+  OpenModelsStateAnchorSetting,
+  StateAnchorMode,
 }
 
 export interface OpenModelsOptimizationConfigFields {
   readonly openModelsOptimization?: boolean | { get(): boolean | undefined } | undefined
+  readonly openModelsStateAnchor?: OpenModelsStateAnchorSetting | { get(): OpenModelsStateAnchorSetting | undefined } | undefined
 }
 
 export function resolveOpenModelsOptimizationEnabled(
@@ -111,6 +124,21 @@ export function resolveOpenModelsOptimizationEnabled(
     }
   }
   return field !== false
+}
+
+export function resolveOpenModelsStateAnchorMode(
+  config?: OpenModelsOptimizationConfigFields,
+): OpenModelsStateAnchorSetting {
+  const field = config?.openModelsStateAnchor
+  let raw: unknown = field
+  if (field !== null && typeof field === 'object') {
+    try {
+      raw = field.get()
+    } catch {
+      return 'auto'
+    }
+  }
+  return raw === 'off' || raw === 'recovery' || raw === 'full' || raw === 'auto' ? raw : 'auto'
 }
 
 export interface OpenModelsOptimizationOptions {
@@ -164,10 +192,25 @@ export function installOpenModelsOptimizations(
 
   const disposers: Array<() => void> = []
 
-  disposers.push(installOpenModelDiscipline(ctx, { enabled }))
-  const stateAnchorEnabled = options.stateAnchorOptions?.stateAnchorEnabledOverride
-    ?? Object.values(OPEN_MODEL_PROFILES).some(profile => profile.stateAnchor)
-  if (stateAnchorEnabled) {
+  disposers.push(installOpenModelDiscipline(ctx, {
+    enabled,
+    ...(options.stateAnchorOptions?.stateAnchorMode === undefined
+      ? {}
+      : { stateAnchorMode: options.stateAnchorOptions.stateAnchorMode }),
+    ...(options.stateAnchorOptions?.stateAnchorEnabledOverride === undefined
+      ? {}
+      : { stateAnchorEnabledOverride: options.stateAnchorOptions.stateAnchorEnabledOverride }),
+  }))
+  const mountStateAnchor = options.stateAnchorOptions?.stateAnchorEnabledOverride !== false
+    && (options.stateAnchorOptions?.stateAnchorMode !== 'off')
+    && (
+      options.stateAnchorOptions?.stateAnchorEnabledOverride === true
+      || typeof options.stateAnchorOptions?.stateAnchorMode === 'function'
+      || options.stateAnchorOptions?.stateAnchorMode === 'recovery'
+      || options.stateAnchorOptions?.stateAnchorMode === 'full'
+      || Object.values(OPEN_MODEL_PROFILES).some(profile => profile.stateAnchor)
+    )
+  if (mountStateAnchor) {
     disposers.push(installOpenModelStateAnchor(ctx, {
       ...options.stateAnchorOptions,
       ...(options.estimateContextTokens === undefined ? {} : { estimateContextTokens: options.estimateContextTokens }),

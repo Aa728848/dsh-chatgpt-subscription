@@ -69,6 +69,7 @@
     mediaTools: true                      # 注册 16 个图像/音频/视频工具（重载插件或重启后生效）
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
     openModelsOptimization: true          # 开源模型家族运行时稳定性与前缀缓存保护（热生效）
+    openModelsStateAnchor: auto           # 开源模型尾部状态锚模式：auto | recovery | full | off（热生效）
     skipSessionTitle: true                # 跳过本插件线路的自动会话标题请求，改用首条消息（热生效）
     cacheWarmup: true                     # 受控线路的大结果 ref:// 预览（热生效）
     cacheWarmupRetrieval: true            # 受控线路的导航检索大纲投影（热生效）
@@ -108,8 +109,9 @@
 | `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Grok Imagine 生图与视频共 16 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
-| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化 |
-| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型） |
+| `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化（亦可在 Web UI「进展更新 → 缓存与上下文」中切换） |
+| `openModelsOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型；亦可在「进展更新 → 缓存与上下文」中切换） |
+| `openModelsStateAnchor` | `'auto' \| 'recovery' \| 'full' \| 'off'` | `'auto'` | **热生效（volatile）** | 开源模型长任务尾部状态锚模式（亦可在「进展更新 → 缓存与上下文」中切换）：`auto` 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒与退避）；`recovery` 仅压缩恢复与跨水位；`full` 全部含周期提醒；`off` 关闭并自动隐藏系统指引中的相关提示 |
 | `skipSessionTitle` | `boolean` | `true` | **热生效（volatile）** | 跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题 |
 | `cacheWarmup` | `boolean` | `true` | **热生效（volatile）** | 受控线路的命令/日志大结果 `ref://` 预览与 `cache_warmup_result` 补读 |
 | `cacheWarmupProviders` | `string[]` | 全部 controlled providers | **热生效（volatile）** | 允许产生新预览的线路；`[]` 关闭所有新投影，已有 ref 不受影响 |

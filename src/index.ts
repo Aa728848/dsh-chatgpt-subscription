@@ -318,6 +318,7 @@ import {
   type ReasoningCollapseContext,
 } from './host/runtime/reasoning-collapse-guard/index.ts'
 import {
+  createStateAnchorSessionStore,
   installDeepSeekV41FlashOptimizations,
   isDeepSeekV41Flash,
   isDeepSeekV41FlashScope,
@@ -338,6 +339,8 @@ import {
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
   resolveOpenModelsOptimizationEnabled,
+  resolveOpenModelsStateAnchorMode,
+  type OpenModelsStateAnchorSetting,
 } from './host/runtime/open-models/index.ts'
 import { installGoalSummary } from './host/runtime/goal-summary/index.ts'
 import {
@@ -514,6 +517,8 @@ export interface Config {
   minimaxM4ReasoningSeed?: Volatile<boolean>
   /** 各主力开源模型家族的运行时专项优化总开关，按模型隔离，不影响闭源模型。 */
   openModelsOptimization?: Volatile<boolean>
+  /** 开源模型尾部状态锚模式，默认按模型特性分层启用（热生效）。 */
+  openModelsStateAnchor?: Volatile<OpenModelsStateAnchorSetting>
   /**
    * 结果预览总开关，默认开启。超大工具结果换成 ref:// 预览，原文由 cache_warmup_result
    * 补读；只影响之后产生的新结果。线路范围由 cacheWarmupProviders 控制。
@@ -617,6 +622,7 @@ export interface ConfigInput {
   deepseekV41FlashReasoningSeed?: boolean
   minimaxM4ReasoningSeed?: boolean
   openModelsOptimization?: boolean
+  openModelsStateAnchor?: OpenModelsStateAnchorSetting
   cacheWarmup?: boolean
   cacheWarmupProviders?: string[]
   cacheWarmupRetrieval?: boolean
@@ -711,6 +717,13 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('兼容旧配置：仅在 reasoningSeedTargets 未设置时生效。'),
   openModelsOptimization: z.boolean().default(true).volatile()
     .description('启用开源模型家族的运行时稳定性与前缀缓存保护（不影响闭源模型）。'),
+  openModelsStateAnchor: z.union([
+    z.const('auto'),
+    z.const('recovery'),
+    z.const('full'),
+    z.const('off'),
+  ]).default('auto').volatile()
+    .description('开源模型长任务尾部状态锚模式：auto 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒）；recovery 仅压缩与跨水位；full 全部含周期；off 关闭。'),
   cacheWarmup: z.boolean().default(true).volatile()
     .description(CACHE_WARMUP_SETTING_DESCRIPTION),
   cacheWarmupProviders: z.array(z.string()).default(CONTROLLED_PROVIDERS as unknown as string[]).volatile()
@@ -916,6 +929,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     return () => guard.dispose()
   }, 'dsh-chatgpt-subscription: timeline cache guard')
 
+  // V4.1 Flash 与开源模型共用一份会话状态账本，跨模型切换时无缝继承目标、文件与待办老化。
+  const stateAnchorStore = createStateAnchorSessionStore()
+  ctx.effect(() => () => stateAnchorStore.clear(), 'dsh-chatgpt-subscription: state anchor store')
+
   // V4.1 Flash 状态锚用主对话同路由异步压缩 GOAL；摘要未就绪或校验失败时用确定性结果。
   const goalSummary = installGoalSummary(ctx)
   ctx.effect(() => () => goalSummary.dispose(), 'dsh-chatgpt-subscription: goal summary')
@@ -927,7 +944,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       enabled: deepSeekV41FlashEnabled,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
-      stateAnchorOptions: { goalSummary },
+      stateAnchorOptions: { goalSummary, sessionStore: stateAnchorStore },
     })
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: DeepSeek V4.1 Flash optimizations')
@@ -957,12 +974,18 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   }, 'dsh-chatgpt-subscription: reasoning seed model catalog')
 
   // 其余主力开源模型（Kimi、GLM、DeepSeek V4、MiniMax、Qwen、Step、MiMo、Ling、
-  // Hunyuan、LongCat、Ollama）的优化总成；严格按模型门控，排除 V4.1 Flash 与闭源模型。
+  // Hunyuan、LongCat、Mistral、Nemotron、Muse Spark Open、openPangu、Ornith、Beam、
+  // Inkling、Laguna、Gemma 4、Ollama）的优化总成；严格按模型门控，排除 V4.1 Flash 与闭源模型。
+  // 不默认接入后台 goalSummary，避免在本地 Ollama、限流免费或按次计费线路产生额外请求。
   ctx.effect(() => {
     const handle = installOpenModelsOptimizations(ctx, {
       enabled: openModelsEnabled,
       runawayEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
       skipCollapseGuard: pluginConfig.reasoningCollapseGuard !== false,
+      stateAnchorOptions: {
+        sessionStore: stateAnchorStore,
+        stateAnchorMode: () => resolveOpenModelsStateAnchorMode(pluginConfig),
+      },
     })
     return () => handle.dispose()
   }, 'dsh-chatgpt-subscription: open-models runtime optimizations')
@@ -2960,7 +2983,9 @@ export {
   ANCHOR_CONSECUTIVE_ERROR_THRESHOLD,
   ANCHOR_CONTEXT_WATERMARKS,
   ANCHOR_MIN_PERIODIC_TOKENS,
+  ANCHOR_REFERENCE_WINDOW,
   ANCHOR_STEP_INTERVAL,
+  ANCHOR_TIER_SPECS,
   DEEPSEEK_OFFICIAL_PROVIDERS,
   DEEPSEEK_V41_FLASH_ANCHOR_PREFIX,
   DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
@@ -2973,6 +2998,9 @@ export {
   OBSERVATION_TAG_TOOLS,
   buildObservationHeader,
   compactGoalSummary,
+  createStateAnchorSessionStore,
+  deriveAnchorSchedule,
+  effectivePeriodicInterval,
   installDeepSeekV41FlashDiscipline,
   installDeepSeekV41FlashObservationTagger,
   installDeepSeekV41FlashOptimizations,
@@ -2986,11 +3014,16 @@ export {
   resolveDeepSeekV41FlashOptimizationEnabled,
 } from './host/runtime/deepseek-v41-flash/index.ts'
 export type {
+  AnchorScheduleSpec,
+  AnchorTier,
   DeepSeekV41FlashConfigFields,
   DeepSeekV41FlashOptimizationHandle,
   DeepSeekV41FlashOptimizationOptions,
+  DerivedAnchorSchedule,
   DetectedRoute,
+  StateAnchorMode,
   StateAnchorOptions,
+  StateAnchorSessionStore,
 } from './host/runtime/deepseek-v41-flash/index.ts'
 export {
   OPEN_MODEL_ANCHOR_PREFIX,
@@ -2999,6 +3032,7 @@ export {
   OPEN_MODEL_GUARD_NOTICE_SOURCE_KIND,
   OPEN_MODEL_PROFILES,
   READ_ONLY_SPIN_HIGH_CONTEXT_TOKENS,
+  anchorTierOfCamp,
   bareOpenModelId,
   installOpenModelDiscipline,
   installOpenModelObservationGuard,
@@ -3011,6 +3045,7 @@ export {
   isKimiOpenModel,
   isLongSparseOpenModel,
   isMimoOpenModel,
+  isMinimaxM4OpenModel,
   isMinimaxOpenModel,
   isOpenModelCacheWarmupProtected,
   isOpenModelPrefixCacheProtected,
@@ -3021,11 +3056,14 @@ export {
   matchOpenModelScope,
   matchOpenModelSession,
   renderOpenModelStateAnchorText,
+  resolveEffectiveOpenModelAnchorMode,
   resolveOpenModelsOptimizationEnabled,
+  resolveOpenModelsStateAnchorMode,
   stripEscAnsiSequences,
 } from './host/runtime/open-models/index.ts'
 export type {
   AttentionArchitectureCamp,
+  OpenModelAnchorTier,
   OpenModelDisciplineOptions,
   OpenModelFamily,
   OpenModelObservationGuardOptions,
@@ -3034,6 +3072,7 @@ export type {
   OpenModelsOptimizationConfigFields,
   OpenModelsOptimizationHandle,
   OpenModelsOptimizationOptions,
+  OpenModelsStateAnchorSetting,
 } from './host/runtime/open-models/index.ts'
 export type {
   GuardAgentLike,

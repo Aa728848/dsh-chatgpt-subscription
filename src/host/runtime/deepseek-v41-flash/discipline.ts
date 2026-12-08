@@ -24,7 +24,7 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
   '',
   'Before a change that other code or data may rely on (deleting, renaming, overwriting, or altering a signature, schema, or configuration), use tools to find what depends on the target and confirm those dependents still work afterward. Read-only checks are cheap here, so do not ration them. Runtime notices, guards, and failing tests arrive only after an action has happened; they are not a reason to skip a check before it.',
   '',
-  'Tool use is free or cheap in this session, and the budget is ample. Do not conserve reads, searches, tool calls, or verification to protect a budget; use as much support as the task needs, including parallel reads and repeated checks.',
+  'Tool use is free or cheap in this session, and the budget is ample. Do not conserve reads, searches, tool calls, or verification to protect a budget; use as much support as the task needs, including parallel reads and re-checks after changes (no need to re-run an identical check that already passed on unchanged state).',
   '',
   'Before a state-changing action—delete, rename, publish, submit, overwrite, or change a shared contract—name the immediate state it changes and one downstream effect it can trigger. If that effect is not written in the rules or visible in a tool result, run one minimal check instead of assuming it away.',
   '',

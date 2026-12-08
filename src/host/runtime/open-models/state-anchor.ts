@@ -1,12 +1,26 @@
 /**
- * 开源模型共享的 Append-Only 尾部状态锚。触发步数、门槛与水位是产品启发式，按家族
- * 画像分档；追加发生在请求尾部，不改写既有前缀，因此缓存仍可命中。
+ * 开源模型共享的 Append-Only 尾部状态锚。按三档基线与当前线路实际上下文窗口比例
+ * 动态派生静默门槛与水位线，支持压缩恢复补发与共享跨模型会话账本；追加发生在尾部，
+ * 不改写既有前缀，因此缓存仍可命中。
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
-import { installStateAnchorCore, renderStateAnchorText } from '../deepseek-v41-flash/state-anchor.ts'
+import type { DetectedRoute } from '../deepseek-v41-flash/match.ts'
+import {
+  ANCHOR_TIER_SPECS,
+  deriveAnchorSchedule,
+  installStateAnchorCore,
+  renderStateAnchorText,
+  type StateAnchorSessionStore,
+  type StateAnchorTrigger,
+} from '../deepseek-v41-flash/state-anchor.ts'
 import { earlierGoals } from '../deepseek-v41-flash/goal-intake.ts'
 import type { GoalSummaryLookup } from '../goal-summary/index.ts'
-import { matchOpenModelScope, type OpenModelProfile } from './profiles.ts'
+import {
+  matchOpenModelScope,
+  resolveEffectiveOpenModelAnchorMode,
+  type OpenModelProfile,
+  type OpenModelsStateAnchorSetting,
+} from './profiles.ts'
 
 export const OPEN_MODEL_ANCHOR_SOURCE_KIND = 'open-model-state-anchor'
 
@@ -37,21 +51,39 @@ function tailPackAnchor(profile: Pick<OpenModelProfile, 'camp'>): boolean {
   return profile.camp === 'swa-short' || profile.camp === 'swa-deep'
 }
 
+function readAnchorSetting(
+  option: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting) | undefined,
+): OpenModelsStateAnchorSetting {
+  if (option === undefined) return 'auto'
+  if (typeof option === 'function') {
+    try {
+      const value = option()
+      return value === 'auto' || value === 'off' || value === 'recovery' || value === 'full' ? value : 'auto'
+    } catch {
+      return 'auto'
+    }
+  }
+  return option
+}
+
 export interface OpenModelStateAnchorOptions {
   readonly enabled?: () => boolean
   readonly stateAnchorEnabledOverride?: boolean
+  readonly stateAnchorMode?: OpenModelsStateAnchorSetting | (() => OpenModelsStateAnchorSetting)
   readonly stepIntervalOverride?: number
   readonly minPeriodicTokensOverride?: number
   readonly contextWatermarksOverride?: readonly number[]
   readonly consecutiveErrorThreshold?: number
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
+  readonly resolveContextWindow?: (agent: unknown, route: DetectedRoute) => number | undefined
+  readonly sessionStore?: StateAnchorSessionStore
   readonly goalSummary?: GoalSummaryLookup
 }
 
 export function renderOpenModelStateAnchorText(input: {
   readonly profile: Pick<OpenModelProfile, 'label' | 'anchorRuleLine' | 'camp'>
   readonly step: number
-  readonly reason: 'periodic' | 'watermark' | 'consecutive-errors'
+  readonly reason: StateAnchorTrigger
   readonly goal: string
   readonly doneWhen?: readonly string[] | undefined
   readonly goalMerged?: boolean | undefined
@@ -94,7 +126,7 @@ function createAnchorMessage(text: string, label: string): unknown {
   })
 }
 
-/** 安装面向开源模型的尾部状态锚。 */
+/** 安装面向开源模型的尾部状态锚（含压缩恢复补发与按窗口比例动态水位）。 */
 export function installOpenModelStateAnchor(
   ctx: unknown,
   options: OpenModelStateAnchorOptions = {},
@@ -102,17 +134,27 @@ export function installOpenModelStateAnchor(
   return installStateAnchorCore<OpenModelProfile>(ctx, {
     enabled: options.enabled,
     estimateContextTokens: options.estimateContextTokens,
+    resolveContextWindow: options.resolveContextWindow,
+    sessionStore: options.sessionStore,
     goalSummary: options.goalSummary,
     sourceKind: OPEN_MODEL_ANCHOR_SOURCE_KIND,
-    matchScope: (agent, modelSelection) => {
+    subscribeCompaction: true,
+    matchScope: (agent, modelSelection, contextWindow) => {
       const matched = matchOpenModelScope(agent, modelSelection)
-      if (matched === undefined || !(options.stateAnchorEnabledOverride ?? matched.profile.stateAnchor)) return undefined
+      if (matched === undefined) return undefined
       const { route, profile } = matched
+      const setting = readAnchorSetting(options.stateAnchorMode)
+      const mode = resolveEffectiveOpenModelAnchorMode(profile, setting, options.stateAnchorEnabledOverride)
+      if (mode === 'off') return undefined
+      const schedule = contextWindow !== undefined
+        ? deriveAnchorSchedule(contextWindow, ANCHOR_TIER_SPECS[profile.anchorTier])
+        : undefined
       return {
         route,
-        stepInterval: Math.max(1, options.stepIntervalOverride ?? profile.anchorStepInterval),
-        minPeriodicTokens: Math.max(0, options.minPeriodicTokensOverride ?? profile.anchorMinPeriodicTokens),
-        watermarks: options.contextWatermarksOverride ?? profile.anchorWatermarks,
+        mode,
+        stepInterval: Math.max(1, options.stepIntervalOverride ?? schedule?.stepInterval ?? profile.anchorStepInterval),
+        minPeriodicTokens: Math.max(0, options.minPeriodicTokensOverride ?? schedule?.minPeriodicTokens ?? profile.anchorMinPeriodicTokens),
+        watermarks: options.contextWatermarksOverride ?? schedule?.watermarks ?? profile.anchorWatermarks,
         data: profile,
       }
     },
@@ -121,7 +163,7 @@ export function installOpenModelStateAnchor(
       renderOpenModelStateAnchorText({
         profile,
         step: state.stepsInTurn,
-        reason: trigger === 'watermark' ? 'watermark' : 'periodic',
+        reason: trigger,
         goal,
         doneWhen,
         goalMerged: state.goals.turns[state.goals.turns.length - 1]?.merged === true,

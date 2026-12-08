@@ -1,12 +1,17 @@
 /**
  * 开放权重与显式登记托管模型的精确身份及运行时画像。身份只来自精确型号和 provider
- * 作用域别名；架构是事实元数据，不是启用某项策略的充分证据。
+ * 作用域别名；架构是事实元数据，状态锚触发参数统一收拢为三档比例基线并由运行时窗口派生。
  */
 import {
   readScopeRoute,
   readSessionRoute,
   type DetectedRoute,
 } from '../deepseek-v41-flash/match.ts'
+import {
+  ANCHOR_TIER_SPECS,
+  deriveAnchorSchedule,
+  type StateAnchorMode,
+} from '../deepseek-v41-flash/state-anchor.ts'
 import {
   bareOpenModelId,
   isAnyOpenModelFamily,
@@ -17,6 +22,7 @@ import {
 
 export { bareOpenModelId, matchOpenModelFamily } from './identity.ts'
 export type { OpenModelFamily } from './identity.ts'
+export type { StateAnchorMode } from '../deepseek-v41-flash/state-anchor.ts'
 
 export type AttentionArchitectureCamp =
   | 'hybrid-linear-sparse'
@@ -27,22 +33,29 @@ export type AttentionArchitectureCamp =
   | 'dense-local'
   | 'unknown'
 
+export type OpenModelAnchorTier = 'swa-short' | 'swa-deep' | 'long-context'
+
+export type OpenModelsStateAnchorSetting = 'auto' | StateAnchorMode
+
 export interface OpenModelProfile {
   readonly family: OpenModelFamily
   readonly label: string
   readonly camp: AttentionArchitectureCamp
+  readonly anchorTier: OpenModelAnchorTier
+  /** 宿主未暴露实时窗口时的参考上下文上限；运行时拿到真实窗口后会按比例重算。 */
+  readonly anchorReferenceWindow: number
   readonly prefixCacheGuard: boolean
   readonly cacheWarmup: boolean
   readonly observationHeader: boolean
+  /** 兼容布尔标记：等价于 `stateAnchorMode !== 'off'`。 */
   readonly stateAnchor: boolean
-  /** 状态锚周期步数；待 A/B 的产品启发式，不能由注意力架构直接推出。 */
+  /** 默认状态锚分层模式：`recovery` 仅压缩恢复与跨水位，`full` 含保守周期锚。 */
+  readonly stateAnchorMode: StateAnchorMode
+  /** 三档基线派生的周期步数；超长会话会温和退避以减少旧便签堆积。 */
   readonly anchorStepInterval: number
-  /**
-   * 低上下文静默门槛：上下文低于该值且无未完成待办时跳过周期锚；达到两倍步数仍作
-   * 长链路兜底。各模型阈值都是产品启发式，不等于官方评测边界。
-   */
+  /** 按参考窗口派生的低上下文静默门槛，始终严格低于首道水位线。 */
   readonly anchorMinPeriodicTokens: number
-  /** 状态锚触发的上下文 token 水位线；由真实任务退化数据校准，不由最大上下文推导。 */
+  /** 按参考窗口派生的兜底水位线；运行时优先按当前线路实际窗口比例动态派生。 */
   readonly anchorWatermarks: readonly number[]
   readonly anchorRuleLine: string
   readonly collapseGuard: boolean
@@ -55,6 +68,28 @@ export interface OpenModelProfile {
   readonly disciplineText?: string
 }
 
+export function anchorTierOfCamp(camp: AttentionArchitectureCamp): OpenModelAnchorTier {
+  if (camp === 'swa-short') return 'swa-short'
+  if (camp === 'swa-deep') return 'swa-deep'
+  return 'long-context'
+}
+
+/** 根据全局热配置与家族默认档位计算最终生效的状态锚模式。 */
+export function resolveEffectiveOpenModelAnchorMode(
+  profile: Pick<OpenModelProfile, 'stateAnchor' | 'stateAnchorMode'>,
+  setting: OpenModelsStateAnchorSetting = 'auto',
+  enabledOverride?: boolean,
+): StateAnchorMode {
+  if (enabledOverride === false) return 'off'
+  if (enabledOverride === true) {
+    if (setting === 'recovery' || setting === 'full') return setting
+    return profile.stateAnchorMode === 'off' ? 'full' : profile.stateAnchorMode
+  }
+  if (setting !== 'auto') return setting
+  if (!profile.stateAnchor) return 'off'
+  return profile.stateAnchorMode
+}
+
 export function isKimiK31OpenModel(model: unknown, provider?: unknown): boolean {
   return isOpenModelFamily(model, 'kimi-k31', provider)
 }
@@ -64,7 +99,7 @@ export function isKimiOpenModel(model: unknown, provider?: unknown): boolean {
 }
 
 export function isMinimaxOpenModel(model: unknown): boolean {
-  return isAnyOpenModelFamily(model, ['minimax-m2', 'minimax-m3'])
+  return isAnyOpenModelFamily(model, ['minimax-m2', 'minimax-m3', 'minimax-m4'])
 }
 
 export function isMinimaxM4OpenModel(model: unknown): boolean {
@@ -101,7 +136,6 @@ export function isLongSparseOpenModel(model: unknown): boolean {
   ])
 }
 
-
 const KIMI_SHARED_DISCIPLINE_PARAGRAPHS = [
   'When writing `run_code` or `code_run` programs in JavaScript, emit plain valid JavaScript without TypeScript type annotations (no `let x: Type`), and write Windows paths with forward slashes or `String.raw` to avoid invalid escape sequences.',
   '',
@@ -110,44 +144,44 @@ const KIMI_SHARED_DISCIPLINE_PARAGRAPHS = [
   'Transition promptly from inspection to action: once you have located the target lines and verified the contract, execute the edit or deliver the final answer instead of issuing repeated read-only calls. Never emit stray terminal ANSI escape codes (`[0m`, `[1m`) in responses or tool arguments.',
 ] as const
 
-const KIMI_BASE_PROFILE_FIELDS = {
-  camp: 'hybrid-linear-sparse' as const,
-  prefixCacheGuard: true,
-  cacheWarmup: true,
-  observationHeader: true,
-  // Kimi 已有自己的上下文与缓存机制，不再注入共享尾部状态锚。
-  stateAnchor: false,
-  anchorStepInterval: 18,
-  anchorMinPeriodicTokens: 96_000,
-  anchorWatermarks: Object.freeze([200_000, 400_000, 650_000]),
-  anchorRuleLine: 'RULE: Reference exact file paths/symbols; once evidence is sufficient, execute the edit/write or deliver instead of continuing read-only loops.',
-  collapseGuard: true,
+const KIMI_RULE_LINE = 'RULE: Reference exact file paths/symbols; once evidence is sufficient, execute the edit/write or deliver instead of continuing read-only loops.'
+
+const KIMI_GUARD_OVERRIDES = {
+  // Kimi K3 系列自带长上下文与缓存机制，默认仅在压缩恢复与跨水位时轻量提醒，避免高频周期锚。
+  stateAnchorMode: 'recovery' as const,
+  anchorRuleLine: KIMI_RULE_LINE,
   readOnlySpinGuard: true,
   readOnlySpinThreshold: 8,
   readOnlySpinHighContextThreshold: 6,
   sanitizeEscAnsi: true,
-  unmanagedRunawayGuard: false,
 } as const
+
+type ProfileOverrides = Partial<Omit<OpenModelProfile, 'family' | 'label' | 'camp' | 'anchorTier' | 'anchorReferenceWindow' | 'stateAnchor'>>
 
 function defineProfile(
   family: OpenModelFamily,
   label: string,
   camp: AttentionArchitectureCamp,
-  anchorWatermarks: readonly number[],
-  overrides: Partial<OpenModelProfile> = {},
+  referenceWindow: number,
+  overrides: ProfileOverrides = {},
 ): OpenModelProfile {
+  const anchorTier = anchorTierOfCamp(camp)
+  const schedule = deriveAnchorSchedule(referenceWindow, ANCHOR_TIER_SPECS[anchorTier])
+  const stateAnchorMode: StateAnchorMode = overrides.stateAnchorMode ?? 'full'
   return Object.freeze({
     family,
     label,
     camp,
+    anchorTier,
+    anchorReferenceWindow: referenceWindow,
     prefixCacheGuard: true,
     cacheWarmup: true,
     observationHeader: true,
-    // 状态锚默认关闭；保留步数、门槛与水位字段作为显式实验基线。
-    stateAnchor: false,
-    anchorStepInterval: 16,
-    anchorMinPeriodicTokens: 64_000,
-    anchorWatermarks: Object.freeze([...anchorWatermarks]),
+    stateAnchor: stateAnchorMode !== 'off',
+    stateAnchorMode,
+    anchorStepInterval: schedule.stepInterval,
+    anchorMinPeriodicTokens: schedule.minPeriodicTokens,
+    anchorWatermarks: schedule.watermarks,
     anchorRuleLine: 'RULE: Keep GOAL and exact file paths anchored; verify via tools and converge once acceptance checks pass.',
     collapseGuard: true,
     readOnlySpinGuard: false,
@@ -158,20 +192,10 @@ function defineProfile(
 }
 
 export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProfile>> = Object.freeze({
-  'kimi-k2': defineProfile('kimi-k2', 'Kimi-K2', 'dense-full', [96_000, 180_000, 230_000], {
-    stateAnchor: false,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-  }),
-  'kimi-k28': defineProfile('kimi-k28', 'Kimi-K2.8', 'unknown', [200_000, 400_000, 650_000], {
-    stateAnchor: false,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-  }),
-  'kimi-k3': Object.freeze({
-    ...KIMI_BASE_PROFILE_FIELDS,
-    family: 'kimi-k3',
-    label: 'Kimi-K3',
+  'kimi-k2': defineProfile('kimi-k2', 'Kimi-K2', 'dense-full', 256_000),
+  'kimi-k28': defineProfile('kimi-k28', 'Kimi-K2.8', 'unknown', 1_000_000),
+  'kimi-k3': defineProfile('kimi-k3', 'Kimi-K3', 'hybrid-linear-sparse', 1_000_000, {
+    ...KIMI_GUARD_OVERRIDES,
     disciplineSectionName: 'plugin:open-model-discipline:kimi-k3',
     disciplineText: [
       '## Kimi K3 Execution Guidance',
@@ -179,14 +203,8 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       ...KIMI_SHARED_DISCIPLINE_PARAGRAPHS,
     ].join('\n'),
   }),
-
-  'kimi-k31': Object.freeze({
-    ...KIMI_BASE_PROFILE_FIELDS,
-    family: 'kimi-k31',
-    label: 'Kimi-K3.1 Pro',
-    anchorStepInterval: 24,
-    anchorMinPeriodicTokens: 128_000,
-    anchorWatermarks: Object.freeze([256_000, 480_000, 720_000]),
+  'kimi-k31': defineProfile('kimi-k31', 'Kimi-K3.1 Pro', 'hybrid-linear-sparse', 1_000_000, {
+    ...KIMI_GUARD_OVERRIDES,
     disciplineSectionName: 'plugin:open-model-discipline:kimi-k31',
     disciplineText: [
       '## Kimi K3.1 Pro Execution Guidance',
@@ -197,23 +215,10 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  // GLM-5/5.1 为 200K 级，只有 5.2/5.3 标准版进入 solid 1M，不能共用高水位。
-  'glm-5': Object.freeze({
-    family: 'glm-5',
-    label: 'GLM-5',
-    camp: 'block-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 48_000,
-    anchorWatermarks: Object.freeze([80_000, 140_000, 180_000]),
+  'glm-4': defineProfile('glm-4', 'GLM-4', 'dense-full', 128_000),
+  // GLM-5/5.1 为 200K 级，与 1M 级 5.2/5.3/5.4 保持独立参考窗口。
+  'glm-5': defineProfile('glm-5', 'GLM-5', 'block-sparse', 200_000, {
     anchorRuleLine: 'RULE: Follow GOAL, the latest request, with explicit file paths; do not restate settled reasoning across long turns; finish once acceptance criteria pass.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:glm-5',
     disciplineText: [
       '## GLM-5 Execution Guidance',
@@ -223,36 +228,10 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       'Build incrementally on prior conclusions instead of re-deriving or repeating already-settled reasoning across turns. If two consecutive attempts hit the same blocker, change approach or inspect the root definition directly to converge cleanly.',
     ].join('\n'),
   }),
-
-  'glm-4': defineProfile('glm-4', 'GLM-4', 'dense-full', [48_000, 88_000, 160_000], {
-    stateAnchor: false,
-  }),
-  'glm-52': defineProfile('glm-52', 'GLM-5.2/5.3', 'block-sparse', [220_000, 450_000, 700_000], {
-    anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 96_000,
-  }),
-  'glm-53-flash': defineProfile('glm-53-flash', 'GLM-5.3-Flash', 'hybrid-linear-sparse', [200_000, 400_000, 650_000], {
-    anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 96_000,
-  }),
-
-  // 官方称 loop 提升推理与长上下文收益，但 20 步 / 128K / 240K 仍是未验证的产品启发式。
-  'glm-54': Object.freeze({
-    family: 'glm-54',
-    label: 'GLM-5.4',
-    camp: 'block-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 20,
-    anchorMinPeriodicTokens: 128_000,
-    anchorWatermarks: Object.freeze([240_000, 480_000, 720_000]),
+  'glm-52': defineProfile('glm-52', 'GLM-5.2/5.3', 'block-sparse', 1_000_000),
+  'glm-53-flash': defineProfile('glm-53-flash', 'GLM-5.3-Flash', 'hybrid-linear-sparse', 1_000_000),
+  'glm-54': defineProfile('glm-54', 'GLM-5.4', 'block-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: Follow GOAL, the latest request, with exact file paths; rely on preserved reasoning instead of restarting marathon analysis; verify and converge once criteria pass.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:glm-54',
     disciplineText: [
       '## GLM-5.4 Execution Guidance',
@@ -263,21 +242,11 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  'deepseek-v4': Object.freeze({
-    family: 'deepseek-v4',
-    label: 'DeepSeek-V4',
-    camp: 'block-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 20,
-    anchorMinPeriodicTokens: 128_000,
-    anchorWatermarks: Object.freeze([240_000, 480_000, 720_000]),
+  'deepseek-v3': defineProfile('deepseek-v3', 'DeepSeek-V3', 'dense-full', 128_000),
+  'deepseek-r1': defineProfile('deepseek-r1', 'DeepSeek-R1', 'dense-full', 128_000),
+  'deepseek-v32': defineProfile('deepseek-v32', 'DeepSeek-V3.2', 'block-sparse', 128_000),
+  'deepseek-v4': defineProfile('deepseek-v4', 'DeepSeek-V4', 'block-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: Follow GOAL, the latest request; verify facts via tools instead of prolonged speculation; switch route after consecutive failures.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
     unmanagedRunawayGuard: true,
     disciplineSectionName: 'plugin:open-model-discipline:deepseek-v4',
     disciplineText: [
@@ -289,32 +258,9 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  'deepseek-v3': defineProfile('deepseek-v3', 'DeepSeek-V3', 'dense-full', [48_000, 88_000, 112_000], {
-    stateAnchor: false,
-  }),
-  'deepseek-r1': defineProfile('deepseek-r1', 'DeepSeek-R1', 'dense-full', [48_000, 88_000, 112_000], {
-    stateAnchor: false,
-  }),
-  'deepseek-v32': defineProfile('deepseek-v32', 'DeepSeek-V3.2', 'block-sparse', [48_000, 88_000, 112_000], {
-    stateAnchor: false,
-  }),
-
-  'minimax-m3': Object.freeze({
-    family: 'minimax-m3',
-    label: 'MiniMax-M3',
-    camp: 'block-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 96_000,
-    anchorWatermarks: Object.freeze([200_000, 420_000, 680_000]),
+  'minimax-m2': defineProfile('minimax-m2', 'MiniMax-M2', 'dense-full', 200_000),
+  'minimax-m3': defineProfile('minimax-m3', 'MiniMax-M3', 'block-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: Keep exact paths, symbols, and active edits explicit; verify key facts and converge once verified.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:minimax-m3',
     disciplineText: [
       '## MiniMax M3 Execution Guidance',
@@ -324,29 +270,9 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans).',
     ].join('\n'),
   }),
-
-  'minimax-m2': defineProfile('minimax-m2', 'MiniMax-M2', 'dense-full', [80_000, 140_000, 180_000], {
-    anchorStepInterval: 14,
-    anchorMinPeriodicTokens: 48_000,
-  }),
-
   // MFlashKV 的 SSD KV 卸载属于推理系统，不与 DSH prompt-cache 契约混用。
-  'minimax-m4': Object.freeze({
-    family: 'minimax-m4',
-    label: 'MiniMax-M4',
-    camp: 'block-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 96_000,
-    anchorWatermarks: Object.freeze([200_000, 420_000, 680_000]),
+  'minimax-m4': defineProfile('minimax-m4', 'MiniMax-M4', 'block-sparse', 1_000_000, {
     anchorRuleLine: 'RULE: Keep exact paths, symbols, and active edits explicit; verify key facts and converge once verified.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:minimax-m4',
     disciplineText: [
       '## MiniMax M4 Execution Guidance',
@@ -357,22 +283,10 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  'qwen-open': Object.freeze({
-    family: 'qwen-open',
-    label: 'Qwen',
-    camp: 'hybrid-linear-sparse',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 18,
-    anchorMinPeriodicTokens: 96_000,
-    anchorWatermarks: Object.freeze([96_000, 180_000, 240_000]),
+  'qwen-dense': defineProfile('qwen-dense', 'Qwen-Dense', 'dense-full', 128_000),
+  // 参考窗口取 256K 兼容开源权重；1M 托管线路（如 Qwen4-Max）运行时按实际窗口自动上调。
+  'qwen-open': defineProfile('qwen-open', 'Qwen', 'hybrid-linear-sparse', 256_000, {
     anchorRuleLine: 'RULE: Act on verified facts instead of re-enumerating already-inspected directories; reference exact symbols and converge once verified.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:qwen-open',
     disciplineText: [
       '## Qwen Agent Execution Guidance',
@@ -383,27 +297,8 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  'qwen-dense': defineProfile('qwen-dense', 'Qwen-Dense', 'dense-full', [24_000, 48_000, 96_000], {
-    anchorStepInterval: 12,
-    anchorMinPeriodicTokens: 16_000,
-  }),
-
-  'step-3': Object.freeze({
-    family: 'step-3',
-    label: 'Step-3',
-    camp: 'swa-deep',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 12,
-    anchorMinPeriodicTokens: 48_000,
-    anchorWatermarks: Object.freeze([96_000, 180_000, 230_000]),
+  'step-3': defineProfile('step-3', 'Step-3', 'swa-deep', 256_000, {
     anchorRuleLine: 'RULE: Follow GOAL, the latest request, and keep FILES in recent context; batch reads cleanly and deliver once acceptance checks pass.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:step-3',
     disciplineText: [
       '## Step Execution Guidance',
@@ -411,29 +306,13 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       'Prefer compact, structured tool outputs over raw log dumps to keep the primary goal and active file paths fresh across multi-step workflows.',
     ].join('\n'),
   }),
-  'step-5': defineProfile('step-5', 'Step-5', 'swa-deep', [200_000, 400_000, 650_000], {
-    anchorStepInterval: 16,
-    anchorMinPeriodicTokens: 96_000,
+  'step-5': defineProfile('step-5', 'Step-5', 'swa-deep', 1_000_000, {
     disciplineSectionName: 'plugin:open-model-discipline:step-5',
     disciplineText: '## Step 5 Execution Guidance\n\nPrefer compact, structured tool outputs over raw log dumps to keep the primary goal and active file paths fresh across multi-step workflows.',
   }),
 
-  'mimo-open': Object.freeze({
-    family: 'mimo-open',
-    label: 'MiMo',
-    camp: 'swa-short',
-    prefixCacheGuard: true,
-    cacheWarmup: true,
-    observationHeader: true,
-    stateAnchor: false,
-    anchorStepInterval: 8,
-    anchorMinPeriodicTokens: 0,
-    anchorWatermarks: Object.freeze([160_000, 340_000, 600_000]),
+  'mimo-open': defineProfile('mimo-open', 'MiMo', 'swa-short', 1_000_000, {
     anchorRuleLine: 'RULE: Keep GOAL and active FILES explicit near the tail; verify via tools and converge once criteria pass.',
-    collapseGuard: true,
-    readOnlySpinGuard: false,
-    sanitizeEscAnsi: false,
-    unmanagedRunawayGuard: false,
     disciplineSectionName: 'plugin:open-model-discipline:mimo-open',
     disciplineText: [
       '## MiMo Execution Guidance',
@@ -442,15 +321,28 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     ].join('\n'),
   }),
 
-  'ling-open': defineProfile('ling-open', 'Ling', 'hybrid-linear-sparse', [96_000, 180_000, 230_000]),
-  'hunyuan-hy3': defineProfile('hunyuan-hy3', 'Hunyuan-Hy3', 'dense-full', [96_000, 180_000, 230_000]),
-  'hunyuan-hy4': defineProfile('hunyuan-hy4', 'Hunyuan-Hy4', 'block-sparse', [200_000, 400_000, 650_000]),
-  'longcat-open': defineProfile('longcat-open', 'LongCat', 'block-sparse', [200_000, 400_000, 650_000]),
-  'gpt-oss': defineProfile('gpt-oss', 'gpt-oss', 'swa-short', [48_000, 88_000, 112_000], {
+  'ling-open': defineProfile('ling-open', 'Ling', 'hybrid-linear-sparse', 256_000),
+  'hunyuan-hy3': defineProfile('hunyuan-hy3', 'Hunyuan-Hy3', 'dense-full', 256_000),
+  'hunyuan-hy4': defineProfile('hunyuan-hy4', 'Hunyuan-Hy4', 'block-sparse', 1_000_000),
+  'longcat-open': defineProfile('longcat-open', 'LongCat', 'block-sparse', 1_000_000),
+  'gpt-oss': defineProfile('gpt-oss', 'gpt-oss', 'swa-short', 128_000, {
     prefixCacheGuard: false,
-    anchorStepInterval: 10,
-    anchorMinPeriodicTokens: 32_000,
   }),
+  // 原生 1M（MLA + DSA），部分托管目录以 512K 暴露；运行时按实际窗口自动重算。
+  'mistral-large-4': defineProfile('mistral-large-4', 'Mistral-Large-4', 'block-sparse', 512_000),
+  // Hybrid Mamba-2 + Attention MoE；兜底取 256K 兼容 VL 托管行，1M Ultra 运行时自动重算。
+  'nemotron-open': defineProfile('nemotron-open', 'Nemotron', 'hybrid-linear-sparse', 256_000),
+  'muse-spark-open': defineProfile('muse-spark-open', 'Muse-Spark-Open', 'swa-deep', 1_000_000),
+  // MLA + 1:2 DSA/SWA 混合，原生 512K。
+  'openpangu-2': defineProfile('openpangu-2', 'openPangu-2.0', 'swa-deep', 512_000),
+  'ornith-open': defineProfile('ornith-open', 'Ornith-1.5', 'hybrid-linear-sparse', 256_000),
+  'beam-open': defineProfile('beam-open', 'Beam-1.0', 'swa-deep', 1_000_000),
+  // 5:1 SWA + Global GQA；兜底取 256K，1M 托管行运行时自动重算。
+  'inkling-open': defineProfile('inkling-open', 'Inkling', 'swa-deep', 256_000),
+  // 3:1 SWA + Global GQA；兜底取 256K，1M 托管行运行时自动重算。
+  'laguna-open': defineProfile('laguna-open', 'Laguna-S-2.1', 'swa-deep', 256_000),
+  // 5:1/4:1 SWA + Global Attention；兜底取 128K（edge），256K 变体运行时自动重算。
+  'gemma-4': defineProfile('gemma-4', 'Gemma-4', 'swa-deep', 128_000),
 })
 
 /**

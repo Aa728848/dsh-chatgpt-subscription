@@ -320,7 +320,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector('[data-dsh-part="settings-row-panel"]')).not.toBeNull()
     for (const moved of [
       'settings-row-cache-warmup', 'settings-row-retrieval', 'settings-row-cache-wait-warmup',
-      'settings-row-compact-threshold', 'settings-row-cache-affinity', 'settings-row-plan-mode-pipeline',
+      'settings-row-compact-threshold', 'settings-row-cache-affinity',
+      'settings-row-deepseek-v41-flash-optimization', 'settings-row-open-models-optimization',
+      'settings-row-open-models-state-anchor', 'settings-row-plan-mode-pipeline',
       'settings-row-dispatch-execution-guard', 'settings-row-tool-runaway-guard',
       'settings-row-team-policy-cache-guard', 'settings-row-media-tools',
     ]) expect(container.querySelector(`[data-dsh-part="${moved}"]`)).toBeNull()
@@ -344,9 +346,12 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
 
     await openSettingsGroup('cache')
     expect(container.querySelector('[data-dsh-part="settings-cache-detail"]')).not.toBeNull()
-    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(5)
+    expect(container.querySelectorAll('.dsh-progress-card')).toHaveLength(8)
     expect(container.textContent).toContain(zh.settingsCacheGroupNote)
     expect(container.querySelector('[data-dsh-part="settings-row-cache-warmup"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-deepseek-v41-flash-optimization"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-open-models-optimization"]')).not.toBeNull()
+    expect(container.querySelector('[data-dsh-part="settings-row-open-models-state-anchor"]')).not.toBeNull()
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-back"]')!.click() })
     expect(container.querySelector('[data-dsh-part="settings-row-cache-group"]')).not.toBeNull()
 
@@ -1101,6 +1106,52 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(form.writes).toEqual([['progressUpdatesLanguage', 'en']])
   })
 
+  it('缓存与上下文中的模型优化开关和开源模型状态锚默认启用，可热写入并反映弱化态', async () => {
+    const form = fakeForm({ progressUpdates: true })
+    await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
+      openPanel: vi.fn(), close: vi.fn(), settings: form,
+    } as never)))
+    await openSettingsGroup('cache')
+
+    const v41Switch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-deepseek-v41-flash-optimization-switch"]')!
+    const openSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-open-models-optimization-switch"]')!
+    const anchorRow = container.querySelector('[data-dsh-part="settings-row-open-models-state-anchor"]')!
+    const anchorSelect = container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-open-models-state-anchor"]')!
+
+    expect(v41Switch.getAttribute('aria-checked')).toBe('true')
+    expect(openSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(anchorSelect.value).toBe('auto')
+    expect(Array.from(anchorSelect.options).map((option) => option.value)).toEqual(['auto', 'recovery', 'full', 'off'])
+    expect(anchorRow.getAttribute('data-enabled')).toBe('true')
+
+    await act(async () => { v41Switch.click() })
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(anchorSelect, 'recovery')
+      anchorSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(form.writes).toEqual([
+      ['deepseekV41FlashOptimization', false],
+      ['openModelsStateAnchor', 'recovery'],
+    ])
+    expect(anchorRow.getAttribute('data-enabled')).toBe('true')
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(anchorSelect, 'off')
+      anchorSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(anchorRow.getAttribute('data-enabled')).toBe('false')
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(anchorSelect, 'full')
+      anchorSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(anchorRow.getAttribute('data-enabled')).toBe('true')
+
+    await act(async () => { openSwitch.click() })
+    expect(form.writes.at(-1)).toEqual(['openModelsOptimization', false])
+    expect(anchorRow.getAttribute('data-enabled')).toBe('false')
+  })
+
   it('没有设置服务时控件只读，说明行写明原因', async () => {
     // A deployment without configForms renders the switches and inputs disabled.
     await act(async () => root.render(createElement(ProgressUpdatesSettingsSection, {
@@ -1114,6 +1165,9 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-warmup-switch"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-retrieval-switch"]')?.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-wait-warmup-switch"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-deepseek-v41-flash-optimization-switch"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-open-models-optimization-switch"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLSelectElement>('[data-dsh-part="settings-open-models-state-anchor"]')?.disabled).toBe(true)
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-cache-back"]')!.click() })
 
     await openSettingsGroup('execution')

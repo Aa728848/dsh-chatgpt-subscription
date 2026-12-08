@@ -3,6 +3,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import {
   ANCHOR_TASK_STALE_STEP_THRESHOLD,
+  ANCHOR_TIER_SPECS,
   DEEPSEEK_V41_FLASH_ANCHOR_PREFIX,
   DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
   DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
@@ -10,6 +11,10 @@ import {
   DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
   DEEPSEEK_V41_FLASH_RUNAWAY_SOURCE_KIND,
   OBSERVATION_HEADER_PREFIX,
+  createStateAnchorSessionStore,
+  defaultEstimateContextTokens,
+  deriveAnchorSchedule,
+  effectivePeriodicInterval,
   installDeepSeekV41FlashDiscipline,
   installDeepSeekV41FlashObservationTagger,
   installDeepSeekV41FlashOptimizations,
@@ -18,6 +23,7 @@ import {
   renderStateAnchorText,
   resolveDeepSeekV41FlashOptimizationEnabled,
 } from '../../src/host/runtime/deepseek-v41-flash/index.ts'
+import { installOpenModelStateAnchor } from '../../src/host/runtime/open-models/index.ts'
 import { shouldSkipPruningForSession } from '../../src/entries/tool-result-pruner.ts'
 import { installToolResultPrunerGuard } from '../../src/host/runtime/guards/tool-result-pruner-guard.ts'
 import { installPtcSdkCacheGuard, PTC_SDK_SECTION_NAME } from '../../src/host/runtime/guards/ptc-sdk-cache-guard.ts'
@@ -124,6 +130,9 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
       ['DeepSeek-Flash', 'qoder'],
       ['DeepSeek-V4-Flash', 'qoder'],
       ['dfmodel', 'qoder'],
+      ['deepseek-flash', 'relayone'],
+      ['deepseek-v4-flash', 'relayone'],
+      ['deepseek-v4-flash-vision-exp', 'relayone'],
     ]
     for (const [model, provider] of positive) {
       expect(isDeepSeekV41Flash(model, provider), `${provider ?? '*'}:${model}`).toBe(true)
@@ -132,6 +141,9 @@ describe('DeepSeek V4.1 Flash exact model matching & isolation', () => {
     const negative: Array<[string, string | undefined]> = [
       ['deepseek-v4-pro', 'deepseek-official'],
       ['deepseek-v4-pro', 'deepseek-account'],
+      ['deepseek-v4-pro', 'relayone'],
+      ['deepseek-v4-flash-0731', 'relayone'],
+      ['deepseek-flash-evil', 'relayone'],
       ['deepseek-v4-flash', 'opendesign'],
       ['deepseek-v4-flash-vision-exp', 'opendesign'],
       ['deepseek-v4.1-flash-evil', 'opendesign'],
@@ -1045,6 +1057,187 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     }
     const highCtx = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
     expect(highCtx.messages).toHaveLength(1)
+    dispose()
+  })
+
+  it('scales watermarks to the active route window, prefers real stream usage, and resets cleanly after compaction', async () => {
+    const { ctx, listeners, emitWaterfall } = createEventHost()
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      resolveContextWindow: () => 131_072,
+    })
+    const events: Array<{ type: string; data: unknown }> = [
+      { type: 'user/message', data: { content: 'x'.repeat(200_000) } },
+      { type: 'compaction/end', data: { summary: 'short summary' } },
+      { type: 'user/message', data: { content: 'after compaction' } },
+    ]
+    const postCompactEst = defaultEstimateContextTokens({ session: { events } }, 0)
+    expect(postCompactEst).toBeLessThan(100)
+
+    const agent = makeAgent('codearts', 'deepseek-v4.1-flash', 'sess-v41-usage', 'high')
+    const goal = { role: 'user', content: [{ type: 'text', text: 'Audit route budgets' }] }
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+
+    // 辅助请求（带 purpose）绝不污染主会话真实 token 计数
+    const streamChain = listeners.get('llm/stream') ?? []
+    const runStream = async (req: unknown, chunks: unknown[]) => {
+      let idx = 0
+      const dispatch = (): AsyncIterable<unknown> => idx >= streamChain.length
+        ? (async function* () { for (const c of chunks) yield c })()
+        : streamChain[idx++]!(req, dispatch) as AsyncIterable<unknown>
+      for await (const _ of dispatch()) { /* drain */ }
+    }
+    await runStream({ sessionId: 'sess-v41-usage', purpose: 'goal-summary' }, [
+      { type: 'usage', usage: { inputTokens: 120_000, outputTokens: 20 } },
+    ])
+    const afterAux = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: unknown[] }
+    expect(afterAux.messages).toHaveLength(0)
+
+    // 131,072 * 0.28 = 37,000 首水位；主请求上报 inputTokens + cacheReadTokens = 38,000 立即触发
+    await runStream({ sessionId: 'sess-v41-usage' }, [
+      { type: 'usage', usage: { inputTokens: 8_000, cacheReadTokens: 30_000, outputTokens: 50 } },
+    ])
+    const wm = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(wm.messages).toHaveLength(1)
+    expect(wm.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+
+    // 压缩后重置用量与已跨水位：先补发 compaction，再涨到 39K 时重新触发 watermark
+    for (const listener of listeners.get('session/event') ?? []) {
+      listener({ id: 'sess-v41-usage' }, { type: 'compaction/end' })
+    }
+    const compacted = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(compacted.messages).toHaveLength(1)
+    expect(compacted.messages[0]!.content[0]!.text).toContain('trigger=compaction')
+
+    await runStream({ sessionId: 'sess-v41-usage' }, [
+      { type: 'usage', usage: { inputTokens: 39_000, outputTokens: 10 } },
+    ])
+    const wmAfterCompact = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(wmAfterCompact.messages).toHaveLength(1)
+    expect(wmAfterCompact.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+    dispose()
+  })
+
+  it('shares session ledger across open-models and V4.1 Flash so mid-session switching preserves tasks, files, and HANDOFF', async () => {
+    const { ctx, emitWaterfall } = createEventHost()
+    const store = createStateAnchorSessionStore()
+    let activeWin = 1_000_000
+    let approx = 120_000
+    const disposeFlash = installDeepSeekV41FlashStateAnchor(ctx, {
+      sessionStore: store,
+      stepInterval: 20,
+      resolveContextWindow: () => activeWin,
+      estimateContextTokens: () => approx,
+    })
+    const disposeOpen = installOpenModelStateAnchor(ctx, {
+      sessionStore: store,
+      stepIntervalOverride: 20,
+      resolveContextWindow: () => activeWin,
+      estimateContextTokens: () => approx,
+    })
+
+    const glm = makeAgent('glm-coding-plan', 'GLM-5.4', 'sess-shared-handoff', 'high')
+    const flash = makeAgent('codearts', 'deepseek-v4.1-flash', 'sess-shared-handoff', 'high')
+    const goal = { role: 'user', content: [{ type: 'text', text: 'Unify state anchor ledger' }] }
+    await emitWaterfall('agent/pre-step', [{ agent: glm, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+    await emitWaterfall(
+      'tools/post-execute',
+      [{ name: 'todo_write', agent: glm, arguments: { todos: [{ content: 'Finish migration', status: 'in_progress' }] } }, { isError: false, content: [] }],
+      () => ({ kind: 'accept' }),
+    )
+    await emitWaterfall(
+      'tools/post-execute',
+      [{ name: 'read', agent: glm, arguments: { path: 'src/shared-ledger.ts' } }, { isError: false, content: [] }],
+      () => ({ kind: 'accept' }),
+    )
+    for (let i = 0; i < ANCHOR_TASK_STALE_STEP_THRESHOLD; i += 1) {
+      await emitWaterfall('agent/pre-step', [{ agent: glm, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    }
+
+    // 从 1M 的 GLM-5.4 切到 256K 的 V4.1 Flash：当前 120K 立即跨过新窗口首水位（72K）并触发 HANDOFF
+    activeWin = 256_000
+    const switchNotice = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Model switched from GLM-5.4 to deepseek-v4.1-flash' }],
+      source: { kind: 'model-selection', form: 'notice' },
+    }
+    const switched = await emitWaterfall('agent/pre-step', [{ agent: flash, messages: [switchNotice] }], () => ({ kind: 'enter', messages: [switchNotice] })) as {
+      messages: Array<{ content: Array<{ text: string }> }>
+    }
+    const anchor = switched.messages.at(-1)?.content[0]?.text ?? ''
+    expect(anchor).toContain(DEEPSEEK_V41_FLASH_ANCHOR_PREFIX)
+    expect(anchor).toContain('trigger=watermark')
+    expect(anchor).toContain('GOAL: Unify state anchor ledger')
+    expect(anchor).toContain('HANDOFF: verify/update TASKS once after model change')
+    expect(anchor).toContain('FILES: src/shared-ledger.ts')
+
+    disposeOpen()
+    disposeFlash()
+    store.clear()
+  })
+
+  it('preserves TASKS, HANDOFF, and recent FILES when rendering a long numbered GOAL, and backs off periodic anchors over long runs', async () => {
+    const longGoal = Array.from({ length: 20 }, (_, i) => `${i + 1}. Complete step ${i + 1} carefully`).join(' ')
+    expect(longGoal.length).toBeGreaterThan(500)
+    const rendered = renderStateAnchorText({
+      step: 14,
+      reason: 'periodic',
+      goal: longGoal,
+      tasks: '2/5 done | NOW: Update dispatcher | NEXT: Run suite',
+      taskStaleSteps: ANCHOR_TASK_STALE_STEP_THRESHOLD,
+      taskHandoff: true,
+      activeFiles: ['src/first.ts', 'src/second.ts'],
+      consecutiveErrors: 0,
+    })
+    expect(rendered).toContain('1. Complete step 1')
+    expect(rendered).toContain('20. Complete step 20')
+    expect(rendered).toContain('HANDOFF: verify/update TASKS once after model change')
+    expect(rendered).toContain('FILES:')
+    expect(rendered).toContain('src/second.ts')
+    expect(rendered).toContain('RULE:')
+
+    expect(deriveAnchorSchedule(131_072, ANCHOR_TIER_SPECS['v41-flash'])).toEqual({
+      stepInterval: 14,
+      minPeriodicTokens: 18_000,
+      watermarks: [37_000, 73_000, 105_000],
+    })
+    expect(effectivePeriodicInterval(14, 0, false)).toBe(14)
+    expect(effectivePeriodicInterval(14, 2, true)).toBe(21)
+    expect(effectivePeriodicInterval(14, 3, false)).toBe(21)
+    expect(effectivePeriodicInterval(14, 5, false)).toBe(28)
+    expect(effectivePeriodicInterval(14, 5, true)).toBe(35)
+    expect(DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT).not.toContain('and repeated checks.')
+  })
+
+  it('populates context window non-blockingly from llm.resolveModelInfo and invalidates on llm/adapters-updated', async () => {
+    const { ctx, listeners, emitWaterfall } = createEventHost()
+    let advertised = 131_072
+    const resolveModelInfo = vi.fn(async () => ({ contextWindow: advertised }))
+    const baseGet = ctx.get
+    ;(ctx as Record<string, unknown>)['get'] = (name: string) =>
+      name === 'llm' ? { resolveModelInfo } : baseGet(name)
+
+    const dispose = installDeepSeekV41FlashStateAnchor(ctx, {
+      estimateContextTokens: () => 40_000,
+    })
+    const agent = makeAgent('codearts', 'deepseek-v4.1-flash', 'sess-llm-win', 'high')
+    const goal = { role: 'user', content: [{ type: 'text', text: 'Check dynamic window cache' }] }
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [goal] }], () => ({ kind: 'enter', messages: [goal] }))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(resolveModelInfo).toHaveBeenCalledTimes(1)
+
+    // 131K * 0.28 = 37K < 40K → 立即触发水位
+    const wm = await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] })) as { messages: Array<{ content: Array<{ text: string }> }> }
+    expect(wm.messages).toHaveLength(1)
+    expect(wm.messages[0]!.content[0]!.text).toContain('trigger=watermark')
+    expect(resolveModelInfo).toHaveBeenCalledTimes(1)
+
+    // 目录更新后清空缓存，下次重新查询
+    advertised = 1_000_000
+    for (const listener of listeners.get('llm/adapters-updated') ?? []) listener()
+    await emitWaterfall('agent/pre-step', [{ agent, messages: [] }], () => ({ kind: 'enter', messages: [] }))
+    await Promise.resolve()
+    expect(resolveModelInfo).toHaveBeenCalledTimes(2)
     dispose()
   })
 })

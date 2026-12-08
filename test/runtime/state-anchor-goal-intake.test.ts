@@ -332,7 +332,7 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
     expect(anchored.anchor).not.toMatch(/deliver|finish/i)
   })
 
-  it('开源模型默认关闭状态锚；显式实验启用时保留 GOAL 修复与 EARLIER 规则', async () => {
+  it('开源模型默认分层开启状态锚，并保留 GOAL 修复与 EARLIER 规则', async () => {
     const routes = [
       ['opendesign', 'glm-5'],
       ['glm-coding-plan', 'GLM-5.2'],
@@ -353,10 +353,10 @@ describe('状态锚目标采集：只有真人指令能改写 GOAL', () => {
       ['longcat', 'longcat-2.0'],
       ['ollama', 'gpt-oss'],
     ] as const
-    expect(Object.values(OPEN_MODEL_PROFILES).every(profile => profile.stateAnchor === false)).toBe(true)
+    expect(Object.values(OPEN_MODEL_PROFILES).every(profile => profile.stateAnchor === true)).toBe(true)
     expect(routes.every(([provider, model]) => matchOpenModelProfile(model, provider) !== undefined)).toBe(true)
     const host = createHost()
-    installOpenModelStateAnchor(host.ctx, { stateAnchorEnabledOverride: true, stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
+    installOpenModelStateAnchor(host.ctx, { stepIntervalOverride: 1, minPeriodicTokensOverride: 0, estimateContextTokens: () => 0 })
 
     for (const [provider, model] of routes) {
       const agent = agentOf(provider, model, `open-${provider}-${model}`, [

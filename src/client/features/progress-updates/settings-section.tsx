@@ -18,6 +18,7 @@ import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
 import type {
   ConfigFormSnapshot,
+  OpenModelsStateAnchorOption,
   ProgressSettingsForm,
   ProgressUpdatesField,
   ProgressUpdatesLanguage,
@@ -152,6 +153,34 @@ function CacheAffinityMark(): ReactNode {
       <rect x="3.5" y="3.8" width="13" height="5" rx="1.6" />
       <rect x="3.5" y="11.2" width="13" height="5" rx="1.6" />
       <path d="m6.2 6.3 1.2 1.2 2.1-2.3" />
+    </svg>
+  )
+}
+
+function DeepSeekFlashMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 2.8 5 11h4.6L8.8 17.2 15 9h-4.6L11 2.8Z" />
+    </svg>
+  )
+}
+
+function OpenModelsMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m10 3.2 6 3.3-6 3.3-6-3.3 6-3.3Z" />
+      <path d="m4 10 6 3.3 6-3.3" />
+      <path d="m4 13.5 6 3.3 6-3.3" />
+    </svg>
+  )
+}
+
+function StateAnchorMark(): ReactNode {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="10" cy="5.2" r="1.8" />
+      <path d="M10 7v9.4M7 9.6h6" />
+      <path d="M5 12.2a5 5 0 0 0 10 0" />
     </svg>
   )
 }
@@ -387,7 +416,36 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     settings?.getSnapshot ?? NO_SETTINGS_READ,
   )
 
-  const [failure, setFailure] = useState<{ row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', text: string } | undefined>(undefined)
+  type SettingsFailureRow =
+    | 'enabled'
+    | 'threshold'
+    | 'language'
+    | 'cacheWarmup'
+    | 'retrieval'
+    | 'cacheWaitWarmup'
+    | 'compactThreshold'
+    | 'cacheAffinity'
+    | 'deepseekV41FlashOptimization'
+    | 'openModelsOptimization'
+    | 'openModelsStateAnchor'
+    | 'planModePipeline'
+    | 'dispatchExecutionGuard'
+    | 'toolRunawayGuard'
+    | 'completionObservation'
+    | 'completionCheck'
+    | 'completionQuestionCheck'
+    | 'completionBlockerMarkers'
+    | 'compactAfterTurnAbortOnSystemInput'
+    | 'reasoningSeed'
+    | 'mediaTools'
+    | 'teamPolicyCacheGuard'
+    | 'advisor'
+    | 'advisorBudget'
+    | 'advisorOutput'
+    | 'advisorContext'
+    | 'advisorTimeout'
+    | 'advisorRetry'
+  const [failure, setFailure] = useState<{ row: SettingsFailureRow, text: string } | undefined>(undefined)
   // Only one subpage at a time; both open from the main list and return there.
   const [detailView, setDetailView] = useState<'advisor' | 'reasoningSeed' | 'cache' | 'execution' | 'tools' | null>(null)
   const [reasoningSeedCatalog, setReasoningSeedCatalog] = useState<{
@@ -417,6 +475,14 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
   const cacheWaitWarmup = value.cacheWaitWarmup !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while affinity still runs.
   const cacheAffinity = value.cacheAffinity !== false
+  // Missing keys = host defaults (both optimizations on, state anchor auto).
+  const deepseekV41FlashOptimization = value.deepseekV41FlashOptimization !== false
+  const openModelsOptimization = value.openModelsOptimization !== false
+  const openModelsStateAnchor: OpenModelsStateAnchorOption = value.openModelsStateAnchor === 'recovery'
+    || value.openModelsStateAnchor === 'full'
+    || value.openModelsStateAnchor === 'off'
+    ? value.openModelsStateAnchor
+    : 'auto'
   // Missing key = on, matching the host default; otherwise the UI would show off while plan mode still runs.
   const planModePipeline = value.planModePipeline !== false
   // Missing key = on, matching the host default; otherwise the UI would show off while the guard still runs.
@@ -503,7 +569,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     write(row, field, parsed)
   }
 
-  const write = (row: 'enabled' | 'threshold' | 'language' | 'cacheWarmup' | 'retrieval' | 'cacheWaitWarmup' | 'compactThreshold' | 'cacheAffinity' | 'planModePipeline' | 'dispatchExecutionGuard' | 'toolRunawayGuard' | 'completionObservation' | 'completionCheck' | 'completionQuestionCheck' | 'completionBlockerMarkers' | 'compactAfterTurnAbortOnSystemInput' | 'reasoningSeed' | 'mediaTools' | 'teamPolicyCacheGuard' | 'advisor' | 'advisorBudget' | 'advisorOutput' | 'advisorContext' | 'advisorTimeout' | 'advisorRetry', field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
+  const write = (row: SettingsFailureRow, field: ProgressUpdatesField, next: boolean | number | string | readonly string[] | readonly ReasoningSeedTarget[]): void => {
     setFailure(undefined)
     if (settings === undefined) {
       setFailure({ row, text: translate('settingsUnavailable') })
@@ -647,6 +713,7 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
     failure !== undefined && rows.includes(failure.row) ? failure.text : undefined
   const cacheFailure = failureIn([
     'cacheWarmup', 'retrieval', 'cacheWaitWarmup', 'compactThreshold', 'cacheAffinity',
+    'deepseekV41FlashOptimization', 'openModelsOptimization', 'openModelsStateAnchor',
   ])
   const executionFailure = failureIn([
     'planModePipeline', 'dispatchExecutionGuard', 'toolRunawayGuard', 'completionObservation',
@@ -765,6 +832,78 @@ export function ProgressUpdatesSettingsSection(props: ProgressUpdatesSettingsPro
           disabled={!writable}
           onClick={() => { write('cacheAffinity', 'cacheAffinity', !cacheAffinity) }}
         />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-deepseek-v41-flash-optimization"
+        brand="#4d6bfe"
+        mark={<DeepSeekFlashMark />}
+        name={translate('settingsDeepSeekV41FlashOptimizationName')}
+        note={failure?.row === 'deepseekV41FlashOptimization'
+          ? failure.text
+          : translate('settingsDeepSeekV41FlashOptimizationNote')}
+        danger={failure?.row === 'deepseekV41FlashOptimization'}
+        enabled={deepseekV41FlashOptimization}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={deepseekV41FlashOptimization}
+          aria-label={translate('settingsDeepSeekV41FlashOptimizationName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-deepseek-v41-flash-optimization-switch"
+          disabled={!writable}
+          onClick={() => { write('deepseekV41FlashOptimization', 'deepseekV41FlashOptimization', !deepseekV41FlashOptimization) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-open-models-optimization"
+        brand="#6c5ce7"
+        mark={<OpenModelsMark />}
+        name={translate('settingsOpenModelsOptimizationName')}
+        note={failure?.row === 'openModelsOptimization'
+          ? failure.text
+          : translate('settingsOpenModelsOptimizationNote')}
+        danger={failure?.row === 'openModelsOptimization'}
+        enabled={openModelsOptimization}
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={openModelsOptimization}
+          aria-label={translate('settingsOpenModelsOptimizationName')}
+          className="dsh-progress-switch"
+          data-dsh-part="settings-open-models-optimization-switch"
+          disabled={!writable}
+          onClick={() => { write('openModelsOptimization', 'openModelsOptimization', !openModelsOptimization) }}
+        />
+      </CardRow>
+
+      <CardRow
+        part="settings-row-open-models-state-anchor"
+        brand="#2b7a9b"
+        mark={<StateAnchorMark />}
+        name={translate('settingsOpenModelsStateAnchorName')}
+        note={failure?.row === 'openModelsStateAnchor'
+          ? failure.text
+          : translate('settingsOpenModelsStateAnchorNote')}
+        danger={failure?.row === 'openModelsStateAnchor'}
+        enabled={openModelsOptimization && openModelsStateAnchor !== 'off'}
+      >
+        <select
+          className="dsh-progress-select"
+          data-dsh-part="settings-open-models-state-anchor"
+          aria-label={translate('settingsOpenModelsStateAnchorName')}
+          value={openModelsStateAnchor}
+          disabled={!writable}
+          onChange={(event) => { write('openModelsStateAnchor', 'openModelsStateAnchor', event.target.value) }}
+        >
+          <option value="auto">{translate('settingsOpenModelsStateAnchorAuto')}</option>
+          <option value="recovery">{translate('settingsOpenModelsStateAnchorRecovery')}</option>
+          <option value="full">{translate('settingsOpenModelsStateAnchorFull')}</option>
+          <option value="off">{translate('settingsOpenModelsStateAnchorOff')}</option>
+        </select>
       </CardRow>
     </>
   )

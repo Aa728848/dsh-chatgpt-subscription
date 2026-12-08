@@ -16,6 +16,7 @@ import {
   matchOpenModelFamily,
 } from '../../src/host/runtime/open-models/identity.ts'
 import { OPEN_MODEL_DISCIPLINE_ORDER } from '../../src/host/runtime/open-models/discipline.ts'
+import { OPEN_MODEL_PROFILES } from '../../src/host/runtime/open-models/profiles.ts'
 import { classifyTrailingQuestion } from '../../src/host/runtime/turn-settlement/index.ts'
 import { buildChatRequest as buildWorkBuddyChatRequest } from '../../src/host/providers/workbuddy/mapper.ts'
 import { QODER_QUEUE_WAIT_CAP_MS, QODER_QUEUE_WAIT_TOTAL_CAP_MS, qoderQueueWaitMs } from '../../src/host/providers/qoder/adapter.ts'
@@ -33,6 +34,10 @@ import {
   isContinuationOnly,
 } from '../../src/host/runtime/deepseek-v41-flash/goal-intake.ts'
 import {
+  ANCHOR_TASK_STALE_STEP_THRESHOLD,
+  ANCHOR_TIER_SPECS,
+  deriveAnchorSchedule,
+  effectivePeriodicInterval,
   hasOpenTaskLine,
   renderStateAnchorText,
   summarizeTodoItems,
@@ -112,6 +117,64 @@ describe('Runtime Guards & Policies (PBT)', () => {
     // DeepSeek V4.1 Flash is explicitly excluded from open-models generic families
     expect(matchOpenModelFamily('deepseek-v4.1-flash')).toBeUndefined()
     expect(matchOpenModelFamily('deepseek-v4.1-flash-1017')).toBeUndefined()
+
+    // State anchor schedules never invert minPeriodicTokens >= watermarks[0] or exceed contextWindow
+    const tierArb = arb.constantFrom(...Object.values(ANCHOR_TIER_SPECS))
+    assertProperty(
+      arb.tuple(arb.integer({ min: 16, max: 10_000_000 }), tierArb),
+      ([win, spec]) => {
+        const schedule = deriveAnchorSchedule(win, spec)
+        expect(schedule.watermarks.length).toBeGreaterThanOrEqual(1)
+        expect(schedule.minPeriodicTokens).toBeGreaterThan(0)
+        expect(schedule.minPeriodicTokens).toBeLessThan(schedule.watermarks[0]!)
+        for (let i = 1; i < schedule.watermarks.length; i += 1) {
+          expect(schedule.watermarks[i]!).toBeGreaterThan(schedule.watermarks[i - 1]!)
+        }
+        expect(schedule.watermarks.at(-1)!).toBeLessThan(win)
+      },
+      { numRuns: 120, seed: 7003 },
+    )
+    for (const profile of Object.values(OPEN_MODEL_PROFILES)) {
+      expect(profile.anchorMinPeriodicTokens).toBeGreaterThan(0)
+      expect(profile.anchorMinPeriodicTokens).toBeLessThan(profile.anchorWatermarks[0]!)
+      expect(profile.anchorWatermarks.at(-1)!).toBeLessThan(profile.anchorReferenceWindow)
+    }
+
+    // Periodic anchor backoff is monotone in emitted count and bounded by 2.5x
+    assertProperty(
+      arb.tuple(arb.integer({ min: 2, max: 60 }), arb.integer({ min: 0, max: 20 }), arb.boolean()),
+      ([base, count, unchanged]) => {
+        const cur = effectivePeriodicInterval(base, count, unchanged)
+        const next = effectivePeriodicInterval(base, count + 1, unchanged)
+        expect(cur).toBeGreaterThanOrEqual(base)
+        expect(next).toBeGreaterThanOrEqual(cur)
+        expect(cur).toBeLessThanOrEqual(Math.ceil(base * 2.5))
+      },
+      { numRuns: 100, seed: 7004 },
+    )
+
+    // Long goals never starve HANDOFF tasks, recent files, or RULE, and never split surrogate pairs
+    assertProperty(
+      arb.integer({ min: 170, max: 2_800 }),
+      (len) => {
+        const goal = 'a'.repeat(len) + '😀'
+        const text = renderStateAnchorText({
+          step: 12,
+          reason: 'periodic',
+          goal,
+          tasks: '1/3 done | NOW: Fix router',
+          taskStaleSteps: ANCHOR_TASK_STALE_STEP_THRESHOLD,
+          taskHandoff: true,
+          activeFiles: ['src/router.ts'],
+          consecutiveErrors: 0,
+        })
+        expect(text).toContain('HANDOFF: verify/update TASKS once after model change')
+        expect(text).toContain('FILES: src/router.ts')
+        expect(text).toContain('RULE:')
+        expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text)).toBe(false)
+      },
+      { numRuns: 40, seed: 7005 },
+    )
 
     // Unknown / dynamic route IDs must never match a family
     assertProperty(

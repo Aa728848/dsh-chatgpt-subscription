@@ -45,25 +45,37 @@ import {
   ANCHOR_CONSECUTIVE_ERROR_THRESHOLD,
   ANCHOR_CONTEXT_WATERMARKS,
   ANCHOR_MIN_PERIODIC_TOKENS,
+  ANCHOR_REFERENCE_WINDOW,
   ANCHOR_STEP_INTERVAL,
   ANCHOR_TASK_STALE_STEP_THRESHOLD,
+  ANCHOR_TIER_SPECS,
   DEEPSEEK_V41_FLASH_ANCHOR_PREFIX,
   DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
   EFFORT_DRIFT_WARN_MIN_TOKENS,
   compactGoalSummary,
+  createStateAnchorSessionStore,
   defaultEstimateContextTokens,
+  deriveAnchorSchedule,
+  effectivePeriodicInterval,
   installDeepSeekV41FlashStateAnchor,
   renderStateAnchorText,
   summarizeTodos,
+  type AnchorScheduleSpec,
+  type AnchorTier,
+  type DerivedAnchorSchedule,
+  type StateAnchorMode,
   type StateAnchorOptions,
+  type StateAnchorSessionStore,
 } from './state-anchor.ts'
 
 export {
   ANCHOR_CONSECUTIVE_ERROR_THRESHOLD,
   ANCHOR_CONTEXT_WATERMARKS,
   ANCHOR_MIN_PERIODIC_TOKENS,
+  ANCHOR_REFERENCE_WINDOW,
   ANCHOR_STEP_INTERVAL,
   ANCHOR_TASK_STALE_STEP_THRESHOLD,
+  ANCHOR_TIER_SPECS,
   DEEPSEEK_OFFICIAL_PROVIDERS,
   DEEPSEEK_V41_FLASH_ANCHOR_PREFIX,
   DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
@@ -78,7 +90,10 @@ export {
   OBSERVATION_TAG_TOOLS,
   buildObservationHeader,
   compactGoalSummary,
+  createStateAnchorSessionStore,
   defaultEstimateContextTokens,
+  deriveAnchorSchedule,
+  effectivePeriodicInterval,
   installDeepSeekV41FlashDiscipline,
   installDeepSeekV41FlashObservationTagger,
   installDeepSeekV41FlashProgressGovernor,
@@ -96,7 +111,16 @@ export {
   summarizeTodos,
   summarizeToolTarget,
 }
-export type { DetectedRoute, ProgressGovernorOptions, StateAnchorOptions }
+export type {
+  AnchorScheduleSpec,
+  AnchorTier,
+  DerivedAnchorSchedule,
+  DetectedRoute,
+  ProgressGovernorOptions,
+  StateAnchorMode,
+  StateAnchorOptions,
+  StateAnchorSessionStore,
+}
 
 export interface DeepSeekV41FlashConfigFields {
   readonly deepseekV41FlashOptimization?: boolean | { get(): boolean | undefined } | undefined

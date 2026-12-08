@@ -28,6 +28,12 @@ const OFFICIAL_FLASH_ALIAS_PATTERN = /^deepseek[-_.]?flash(?:[-_.]1017)?$/i
  */
 const QODER_V41_FLASH_ALIAS_PATTERN = /^(?:deepseek[-_.]?flash|deepseek[-_.]?v4[-_.]?flash|dfmodel)$/i
 
+/**
+ * RelayOne 将当前 id 与旧名均直通到 DeepSeek-V4.1-Flash-1017；仅限 RelayOne，
+ * 避免影响仍把 `deepseek-v4-flash` 指向 V4 Flash 的线路。
+ */
+const RELAYONE_V41_FLASH_ALIAS_PATTERN = /^deepseek-(?:flash|v4-flash(?:-vision-exp)?)$/i
+
 function bareModelId(model: string): string {
   const trimmed = model.trim()
   const slash = trimmed.lastIndexOf('/')
@@ -35,8 +41,8 @@ function bareModelId(model: string): string {
 }
 
 /**
- * 判断请求或会话是否运行在 V4.1 Flash 上：显式型号任意线路命中；Qoder 别名只在
- * Qoder 命中；裸 `deepseek-flash` 只在官方第一方线路命中，避免误伤第三方同名模型。
+ * 判断请求或会话是否运行在 V4.1 Flash 上：显式型号任意线路命中；Qoder 与 RelayOne
+ * 别名只在各自线路命中；裸 `deepseek-flash` 只在官方第一方线路命中，避免误伤第三方同名模型。
  */
 export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean {
   if (typeof model !== 'string') return false
@@ -46,6 +52,7 @@ export function isDeepSeekV41Flash(model: unknown, provider?: unknown): boolean 
   if (explicit !== null && EXPLICIT_V41_FLASH_SUFFIXES.has((explicit[1] ?? '').toLowerCase())) return true
   const providerId = typeof provider === 'string' ? provider.trim().toLowerCase() : undefined
   if (providerId === 'qoder' && QODER_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
+  if (providerId === 'relayone' && RELAYONE_V41_FLASH_ALIAS_PATTERN.test(bare)) return true
   if (providerId !== undefined && DEEPSEEK_OFFICIAL_PROVIDERS.has(providerId)) {
     return OFFICIAL_FLASH_ALIAS_PATTERN.test(bare)
   }

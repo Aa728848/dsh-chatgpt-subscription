@@ -37,22 +37,158 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-export const ANCHOR_STEP_INTERVAL = 14
+export type StateAnchorMode = 'off' | 'recovery' | 'full'
 
-export const ANCHOR_MIN_PERIODIC_TOKENS = 64_000
+export type AnchorTier = 'swa-short' | 'swa-deep' | 'long-context' | 'v41-flash'
 
-export const ANCHOR_CONTEXT_WATERMARKS: readonly number[] = Object.freeze([
-  200_000,
-  400_000,
-  650_000,
-])
+export interface AnchorScheduleSpec {
+  readonly tier: AnchorTier
+  readonly stepInterval: number
+  readonly minPeriodicRatio: number
+  readonly minPeriodicFloorTokens: number
+  readonly watermarkRatios: readonly number[]
+}
+
+export interface DerivedAnchorSchedule {
+  readonly stepInterval: number
+  readonly minPeriodicTokens: number
+  readonly watermarks: readonly number[]
+}
+
+/** 统一的分档比例基线：开源模型收拢为三档，V4.1 Flash 保留专属档。 */
+export const ANCHOR_TIER_SPECS: Readonly<Record<AnchorTier, AnchorScheduleSpec>> = Object.freeze({
+  'swa-short': Object.freeze({
+    tier: 'swa-short',
+    stepInterval: 12,
+    minPeriodicRatio: 0.12,
+    minPeriodicFloorTokens: 12_000,
+    watermarkRatios: Object.freeze([0.25, 0.52, 0.78]),
+  }),
+  'swa-deep': Object.freeze({
+    tier: 'swa-deep',
+    stepInterval: 16,
+    minPeriodicRatio: 0.16,
+    minPeriodicFloorTokens: 16_000,
+    watermarkRatios: Object.freeze([0.30, 0.58, 0.80]),
+  }),
+  'long-context': Object.freeze({
+    tier: 'long-context',
+    stepInterval: 20,
+    minPeriodicRatio: 0.18,
+    minPeriodicFloorTokens: 16_000,
+    watermarkRatios: Object.freeze([0.32, 0.60, 0.82]),
+  }),
+  'v41-flash': Object.freeze({
+    tier: 'v41-flash',
+    stepInterval: 14,
+    minPeriodicRatio: 0.14,
+    minPeriodicFloorTokens: 16_000,
+    watermarkRatios: Object.freeze([0.28, 0.56, 0.80]),
+  }),
+})
+
+const COMPACT_WATERMARK_RATIOS: readonly number[] = Object.freeze([0.45, 0.78])
+const DEFAULT_FALLBACK_WINDOW = 128_000
+export const ANCHOR_REFERENCE_WINDOW = 1_000_000
+
+function roundToQuantum(value: number, quantum: number): number {
+  if (quantum <= 1) return Math.round(value)
+  return Math.round(value / quantum) * quantum
+}
+
+/**
+ * 按当前线路有效上下文窗口派生步数、静默门槛与水位线。
+ * 保证 `0 < minPeriodicTokens < watermarks[0] < ... < contextWindow`，杜绝参数倒挂与超窗。
+ */
+export function deriveAnchorSchedule(
+  contextWindow: number,
+  spec: AnchorScheduleSpec,
+): DerivedAnchorSchedule {
+  const safeWindow = Number.isFinite(contextWindow) && contextWindow > 0
+    ? Math.floor(contextWindow)
+    : DEFAULT_FALLBACK_WINDOW
+  const stepInterval = Number.isFinite(spec.stepInterval) && spec.stepInterval >= 1
+    ? Math.floor(spec.stepInterval)
+    : 16
+  if (safeWindow < 8) {
+    return Object.freeze({
+      stepInterval,
+      minPeriodicTokens: 0,
+      watermarks: Object.freeze([]),
+    })
+  }
+  const ratios = safeWindow < 64_000 ? COMPACT_WATERMARK_RATIOS : spec.watermarkRatios
+  const quantum = safeWindow >= 64_000 ? 1_000 : safeWindow >= 4_000 ? 100 : 1
+  const watermarks: number[] = []
+  const count = ratios.length
+  for (let i = 0; i < count; i += 1) {
+    const ratio = ratios[i]!
+    const prev = watermarks.length > 0 ? watermarks[watermarks.length - 1]! : 1
+    const maxForSlot = safeWindow - (count - i)
+    if (prev >= maxForSlot) break
+    const raw = roundToQuantum(safeWindow * ratio, quantum)
+    const clamped = Math.min(maxForSlot, Math.max(prev + 1, raw))
+    watermarks.push(clamped)
+  }
+  if (watermarks.length === 0) {
+    return Object.freeze({
+      stepInterval,
+      minPeriodicTokens: 0,
+      watermarks: Object.freeze([]),
+    })
+  }
+  const firstWatermark = watermarks[0]!
+  const scaledMin = roundToQuantum(safeWindow * spec.minPeriodicRatio, quantum)
+  const wantedMin = Math.max(scaledMin, spec.minPeriodicFloorTokens)
+  const cap = firstWatermark - quantum >= 1 ? firstWatermark - quantum : firstWatermark - 1
+  const minPeriodicTokens = cap >= 1
+    ? Math.max(1, Math.min(cap, wantedMin))
+    : 0
+  return Object.freeze({
+    stepInterval,
+    minPeriodicTokens,
+    watermarks: Object.freeze(watermarks),
+  })
+}
+
+/** 周期锚温和退避：抑制超长 Append-Only 会话里的旧便签堆积，压缩或新回合后清零。 */
+export function effectivePeriodicInterval(
+  baseInterval: number,
+  periodicAnchorsInEpoch: number,
+  unchanged: boolean,
+): number {
+  const safeBase = Number.isFinite(baseInterval) && baseInterval >= 1 ? Math.floor(baseInterval) : 1
+  if (safeBase <= 1) return 1
+  const count = Number.isFinite(periodicAnchorsInEpoch) && periodicAnchorsInEpoch > 0
+    ? Math.floor(periodicAnchorsInEpoch)
+    : 0
+  let factor = count >= 5 ? 2 : count >= 3 ? 1.5 : 1
+  if (unchanged && count >= 2) factor = Math.min(2.5, factor + 0.5)
+  return Math.max(safeBase, Math.ceil(safeBase * factor))
+}
+
+const DEFAULT_V41_SCHEDULE = deriveAnchorSchedule(ANCHOR_REFERENCE_WINDOW, ANCHOR_TIER_SPECS['v41-flash'])
+
+export const ANCHOR_STEP_INTERVAL = DEFAULT_V41_SCHEDULE.stepInterval
+
+export const ANCHOR_MIN_PERIODIC_TOKENS = DEFAULT_V41_SCHEDULE.minPeriodicTokens
+
+export const ANCHOR_CONTEXT_WATERMARKS: readonly number[] = DEFAULT_V41_SCHEDULE.watermarks
 
 export const ANCHOR_CONSECUTIVE_ERROR_THRESHOLD = 2
 
 export const EFFORT_DRIFT_WARN_MIN_TOKENS = 32_000
 
 const MAX_ANCHOR_CHARS = 640
+const LONG_GOAL_THRESHOLD = 160
+const MAX_GOAL_RENDER_CHARS = 2_400
+const MIN_TASKS_BUDGET = 160
+const MIN_EARLIER_BUDGET = 80
+const MIN_FILES_BUDGET = 80
 const MAX_DONE_WHEN_CHARS = 600
+const MAX_TRACKED_SESSIONS = 1_024
+const MAX_PENDING_COMPACTIONS = 512
+const MAX_CACHED_MODEL_WINDOWS = 256
 export const ANCHOR_TASK_STALE_STEP_THRESHOLD = 8
 const MAX_TASK_ITEM_CHARS = 48
 const MAX_ACTIVE_FILES = 4
@@ -103,6 +239,10 @@ export interface AnchorSessionState {
   stepsInTurn: number
   lastAnchoredStep: number
   crossedWatermarkIndex: number
+  lastCrossedWatermarkTokens: number
+  lastWatermarksKey: string
+  periodicAnchorsInEpoch: number
+  lastAnchorFingerprint: string | undefined
   activeFiles: string[]
   taskLine: string
   taskLineAgeSteps: number
@@ -112,20 +252,88 @@ export interface AnchorSessionState {
   lastEffort: string | undefined
   lastEffortWarnedTransition: string | undefined
   observedChars: number
+  lastReportedPromptTokens: number | undefined
+  observedCharsAtReport: number
+}
+
+/** 跨 V4.1 Flash 与开源模型共享的会话状态账本，确保中途换模型时不丢失待办老化与交接状态。 */
+export interface StateAnchorSessionStore {
+  readonly states: WeakMap<object, AnchorSessionState>
+  readonly statesBySessionId: Map<string, AnchorSessionState>
+  readonly pendingCompactions: Set<string>
+  readonly modelWindowCache: Map<string, number>
+  readonly modelWindowInFlight: Set<string>
+  readonly observedStreams: WeakSet<object>
+  readonly compactionEvents: WeakSet<object>
+  clear(): void
+}
+
+export function createStateAnchorSessionStore(): StateAnchorSessionStore {
+  const statesBySessionId = new Map<string, AnchorSessionState>()
+  const pendingCompactions = new Set<string>()
+  const modelWindowCache = new Map<string, number>()
+  const modelWindowInFlight = new Set<string>()
+  return {
+    states: new WeakMap<object, AnchorSessionState>(),
+    statesBySessionId,
+    pendingCompactions,
+    modelWindowCache,
+    modelWindowInFlight,
+    observedStreams: new WeakSet<object>(),
+    compactionEvents: new WeakSet<object>(),
+    clear(): void {
+      statesBySessionId.clear()
+      pendingCompactions.clear()
+      modelWindowCache.clear()
+      modelWindowInFlight.clear()
+    },
+  }
 }
 
 export interface StateAnchorOptions {
   readonly enabled?: () => boolean
+  readonly mode?: StateAnchorMode | (() => StateAnchorMode)
   readonly stepInterval?: number
   readonly minPeriodicTokens?: number
   readonly contextWatermarks?: readonly number[]
   readonly consecutiveErrorThreshold?: number
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
+  readonly resolveContextWindow?: (agent: unknown, route: ScopeRoute) => number | undefined
+  readonly sessionStore?: StateAnchorSessionStore
   readonly goalSummary?: GoalSummaryLookup
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+function positiveInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : undefined
+}
+
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : undefined
+}
+
+function sanitizeWatermarks(values: readonly number[]): readonly number[] {
+  const out: number[] = []
+  for (const value of values) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) continue
+    const rounded = Math.floor(value)
+    if (out.length === 0 || rounded > out[out.length - 1]!) out.push(rounded)
+  }
+  return out
+}
+
+function truncateUtf16Safe(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  let end = Math.max(0, maxChars - 3)
+  while (end > 0 && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1
+  return text.slice(0, end).trimEnd() + '...'
 }
 
 function createSessionState(): AnchorSessionState {
@@ -134,6 +342,10 @@ function createSessionState(): AnchorSessionState {
     stepsInTurn: 0,
     lastAnchoredStep: 0,
     crossedWatermarkIndex: -1,
+    lastCrossedWatermarkTokens: 0,
+    lastWatermarksKey: '',
+    periodicAnchorsInEpoch: 0,
+    lastAnchorFingerprint: undefined,
     activeFiles: [],
     taskLine: '',
     taskLineAgeSteps: 0,
@@ -143,7 +355,117 @@ function createSessionState(): AnchorSessionState {
     lastEffort: undefined,
     lastEffortWarnedTransition: undefined,
     observedChars: 0,
+    lastReportedPromptTokens: undefined,
+    observedCharsAtReport: 0,
   }
+}
+
+function resetStateAfterCompaction(state: AnchorSessionState): void {
+  state.compactionAnchorPending = true
+  state.observedChars = 0
+  state.lastReportedPromptTokens = undefined
+  state.observedCharsAtReport = 0
+  state.crossedWatermarkIndex = -1
+  state.lastCrossedWatermarkTokens = 0
+  state.periodicAnchorsInEpoch = 0
+  state.lastAnchorFingerprint = undefined
+}
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > maxSize) {
+    const oldest = map.keys().next()
+    if (oldest.done === true) break
+    map.delete(oldest.value)
+  }
+}
+
+function addBoundedSet<T>(set: Set<T>, value: T, maxSize: number): void {
+  set.delete(value)
+  set.add(value)
+  while (set.size > maxSize) {
+    const oldest = set.values().next()
+    if (oldest.done === true) break
+    set.delete(oldest.value)
+  }
+}
+
+function readInlineContextWindow(agent: unknown, modelSelection?: unknown): number | undefined {
+  const pick = (candidate: unknown): number | undefined =>
+    isRecord(candidate) ? positiveInt(candidate['contextWindow']) : undefined
+  const direct = pick(modelSelection)
+  if (direct !== undefined) return direct
+  if (!isRecord(agent)) return undefined
+  const modelService = agent['model']
+  if (isRecord(modelService) && typeof modelService['current'] === 'function') {
+    try {
+      const fromCurrent = pick((modelService['current'] as () => unknown).call(modelService))
+      if (fromCurrent !== undefined) return fromCurrent
+    } catch {
+    }
+  }
+  const session = agent['session']
+  if (isRecord(session)) {
+    const requestHeader = session['requestHeader']
+    if (typeof requestHeader === 'function') {
+      try {
+        const header = (requestHeader as () => unknown).call(session)
+        if (isRecord(header)) {
+          const fromHeader = pick(header['config'])
+          if (fromHeader !== undefined) return fromHeader
+        }
+      } catch {
+      }
+    }
+    const fromSession = pick(session)
+    if (fromSession !== undefined) return fromSession
+  }
+  return pick(agent['options']) ?? pick(agent['config']) ?? pick(agent)
+}
+
+function resolveCachedModelWindow(
+  host: RuntimeEventHost | undefined,
+  store: StateAnchorSessionStore,
+  route: ScopeRoute,
+): number | undefined {
+  if (route.provider === undefined || route.model === undefined) return undefined
+  const key = `${route.provider.trim().toLowerCase()}\0${route.model.trim()}`
+  const cached = store.modelWindowCache.get(key)
+  if (cached !== undefined) return cached
+  if (store.modelWindowInFlight.has(key) || typeof host?.get !== 'function') return undefined
+  let llm: unknown
+  try {
+    llm = host.get('llm')
+  } catch {
+    return undefined
+  }
+  if (!isRecord(llm) || typeof llm['resolveModelInfo'] !== 'function') return undefined
+  store.modelWindowInFlight.add(key)
+  try {
+    const pending = (llm['resolveModelInfo'] as (provider: string, model: string) => unknown)(route.provider, route.model)
+    void Promise.resolve(pending)
+      .then((info) => {
+        const win = isRecord(info) ? positiveInt(info['contextWindow']) : undefined
+        if (win !== undefined) setBoundedMap(store.modelWindowCache, key, win, MAX_CACHED_MODEL_WINDOWS)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        store.modelWindowInFlight.delete(key)
+      })
+  } catch {
+    store.modelWindowInFlight.delete(key)
+  }
+  return undefined
+}
+
+function promptTokensFromUsage(usage: unknown): number | undefined {
+  if (!isRecord(usage)) return undefined
+  const input = nonNegativeInt(usage['inputTokens']) ?? 0
+  const cacheRead = nonNegativeInt(usage['cacheReadTokens']) ?? 0
+  const cacheWrite = nonNegativeInt(usage['cacheWriteTokens']) ?? 0
+  const total = input + cacheRead + cacheWrite
+  return total > 0 ? total : undefined
 }
 
 /** 把 `TodoItem[]` 归纳成完成数、进行中与下一项的紧凑行。 */
@@ -285,10 +607,23 @@ export function defaultEstimateContextTokens(agent: unknown, observedChars: numb
       }
     }
     if (events !== undefined && events.length > 0) {
+      // 压缩前的旧事件已被摘要替换，仅从最近一次 compaction/end 开始估算当前上下文。
+      let startIndex = 0
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        if (events[i]?.type === 'compaction/end') {
+          startIndex = i
+          break
+        }
+      }
       let eventChars = 0
-      for (const event of events) {
+      for (let i = startIndex; i < events.length; i += 1) {
+        const event = events[i]
         const data = event?.data
         if (!isRecord(data)) continue
+        if (event?.type === 'compaction/end') {
+          if (typeof data['summary'] === 'string') eventChars += data['summary'].length
+          continue
+        }
         const msg = isRecord(data['message']) ? data['message'] : data
         const content = msg['content']
         if (typeof content === 'string') {
@@ -363,7 +698,11 @@ export function renderStateAnchorText(input: {
 }): string {
   // 水位 token 只用于内部触发；渲染给模型会被误读成剩余预算或上下文上限。
   const header = `${input.prefix ?? DEEPSEEK_V41_FLASH_ANCHOR_PREFIX}${input.modelLabel === undefined ? '' : ` | model=${input.modelLabel}`} | step=${input.step} | trigger=${input.reason}]`
-  const goalLine = input.goal.length > 0 ? `${input.goalMerged === true ? 'GOAL (later parts override earlier)' : 'GOAL'}: ${input.goal}` : undefined
+  const isLongGoal = input.goal.length > LONG_GOAL_THRESHOLD
+  const renderedGoal = isLongGoal ? truncateUtf16Safe(input.goal, MAX_GOAL_RENDER_CHARS) : input.goal
+  const goalLine = renderedGoal.length > 0
+    ? `${input.goalMerged === true ? 'GOAL (later parts override earlier)' : 'GOAL'}: ${renderedGoal}`
+    : undefined
   const toolLabel = input.lastErrorTool ? ` (${input.lastErrorTool})` : ''
   const alertLine = input.reason === 'consecutive-errors'
     ? `ALERT: ${input.consecutiveErrors} consecutive tool failures${toolLabel}. Do NOT retry the same approach; switch to minimal verification or inspect the root definition.`
@@ -380,10 +719,17 @@ export function renderStateAnchorText(input: {
       : input.ruleLine
 
   const fixed = [header, goalLine, alertLine, ruleLine].filter((line): line is string => line !== undefined)
-  let remaining = MAX_ANCHOR_CHARS - fixed.reduce((sum, line) => sum + line.length + 1, 0)
+  const baseRemaining = MAX_ANCHOR_CHARS - fixed.reduce((sum, line) => sum + line.length + 1, 0)
+  // 普通短目标维持 640 总上限；长编号目标独立承载并为待办/交接与活动文件保留保底空间。
+  const reservedFiles = isLongGoal && input.activeFiles.length > 0 ? MIN_FILES_BUDGET : 0
+  const longGoalFloor = (hasTasks ? MIN_TASKS_BUDGET : 0)
+    + (earlier.length > 0 ? MIN_EARLIER_BUDGET : 0)
+    + reservedFiles
+  let remaining = isLongGoal ? Math.max(baseRemaining, longGoalFloor) : baseRemaining
 
   let tasksLine: string | undefined
   if (input.tasks !== undefined && input.tasks.length > 0) {
+    const taskBudget = isLongGoal ? Math.max(0, remaining - reservedFiles) : remaining
     const handoff = input.taskHandoff === true && hasOpenTaskLine(input.tasks)
       ? 'HANDOFF: verify/update TASKS once after model change'
       : ''
@@ -395,25 +741,26 @@ export function renderStateAnchorText(input: {
     const rest = [stale, input.tasks].filter(part => part.length > 0).join(' | ')
     const details = [handoff, rest].filter(part => part.length > 0).join(' | ')
     const full = `TASKS: ${details}`
-    if (full.length + 1 <= remaining) tasksLine = full
-    else if (handoff.length > 0 && `TASKS: ${handoff}`.length + 1 <= remaining) {
+    if (full.length + 1 <= taskBudget) tasksLine = full
+    else if (handoff.length > 0 && `TASKS: ${handoff}`.length + 1 <= taskBudget) {
       // 交接指令不可截断；空间不足时只压缩后续 STALE 与进度详情。
       const required = `TASKS: ${handoff}`
-      const detailBudget = remaining - 1 - required.length - 3 - 3
+      const detailBudget = taskBudget - 1 - required.length - 3 - 3
       tasksLine = detailBudget >= 8
-        ? `${required} | ${rest.slice(0, detailBudget).trimEnd()}...`
+        ? `${required} | ${truncateUtf16Safe(rest, detailBudget + 3)}`
         : required
     }
-    else if (remaining - 1 >= 'TASKS: '.length + 8) tasksLine = full.slice(0, remaining - 4).trimEnd() + '...'
+    else if (taskBudget - 1 >= 'TASKS: '.length + 8) tasksLine = truncateUtf16Safe(full, taskBudget - 1)
     if (tasksLine !== undefined) remaining -= tasksLine.length + 1
   }
 
   let earlierLine: string | undefined
   if (earlier.length > 0) {
+    const earlierBudget = isLongGoal ? Math.max(0, remaining - reservedFiles) : remaining
     const prefix = 'EARLIER (context only): '
     const full = `${prefix}${earlier}`
-    if (full.length + 1 <= remaining) earlierLine = full
-    else if (remaining - 1 >= prefix.length + 8) earlierLine = full.slice(0, remaining - 4).trimEnd() + '...'
+    if (full.length + 1 <= earlierBudget) earlierLine = full
+    else if (earlierBudget - 1 >= prefix.length + 8) earlierLine = truncateUtf16Safe(full, earlierBudget - 1)
     if (earlierLine !== undefined) remaining -= earlierLine.length + 1
   }
 
@@ -451,6 +798,7 @@ function createAnchorMessage(text: string): unknown {
 
 export interface StateAnchorScopeMatch<TData> {
   readonly route: ScopeRoute
+  readonly mode?: Exclude<StateAnchorMode, 'off'>
   readonly stepInterval: number
   readonly minPeriodicTokens: number
   readonly watermarks: readonly number[]
@@ -460,10 +808,16 @@ export interface StateAnchorScopeMatch<TData> {
 export interface StateAnchorCoreConfig<TData> {
   readonly enabled?: () => boolean
   readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
+  readonly resolveContextWindow?: (agent: unknown, route: ScopeRoute) => number | undefined
+  readonly sessionStore?: StateAnchorSessionStore
   readonly goalSummary?: GoalSummaryLookup
   readonly sourceKind: string
   readonly subscribeCompaction?: boolean
-  readonly matchScope: (agent: unknown, modelSelection?: unknown) => StateAnchorScopeMatch<TData> | undefined
+  readonly matchScope: (
+    agent: unknown,
+    modelSelection: unknown,
+    contextWindow: number | undefined,
+  ) => StateAnchorScopeMatch<TData> | undefined
   readonly sessionIdOnDispose?: (agent: unknown) => string | undefined
   readonly onObservedTokens?: (state: AnchorSessionState, route: ScopeRoute, approxTokens: number, host: RuntimeEventHost | undefined) => void
   readonly renderAnchor: (input: {
@@ -484,28 +838,48 @@ export function installStateAnchorCore<TData>(
   config: StateAnchorCoreConfig<TData>,
 ): () => void {
   const host = asRuntimeEventHost(ctx)
-  const estimateTokens = config.estimateContextTokens ?? defaultEstimateContextTokens
-  const states = new WeakMap<object, AnchorSessionState>()
-  const statesBySessionId = new Map<string, AnchorSessionState>()
+  const customEstimator = config.estimateContextTokens
+  const ownsStore = config.sessionStore === undefined
+  const store = config.sessionStore ?? createStateAnchorSessionStore()
   let disposed = false
 
   const stateFor = (agent: unknown, sessionId?: string): AnchorSessionState | undefined => {
     if (sessionId !== undefined) {
-      let existing = statesBySessionId.get(sessionId)
+      let existing = store.statesBySessionId.get(sessionId)
       if (existing === undefined) {
         existing = createSessionState()
-        statesBySessionId.set(sessionId, existing)
+        if (store.pendingCompactions.delete(sessionId)) existing.compactionAnchorPending = true
+        setBoundedMap(store.statesBySessionId, sessionId, existing, MAX_TRACKED_SESSIONS)
       }
-      if (typeof agent === 'object' && agent !== null) states.set(agent, existing)
+      if (typeof agent === 'object' && agent !== null) store.states.set(agent, existing)
       return existing
     }
     if (typeof agent !== 'object' || agent === null) return undefined
-    let existing = states.get(agent)
+    let existing = store.states.get(agent)
     if (existing === undefined) {
       existing = createSessionState()
-      states.set(agent, existing)
+      store.states.set(agent, existing)
     }
     return existing
+  }
+
+  const contextWindowFor = (agent: unknown, modelSelection: unknown): number | undefined => {
+    const route = readScopeRoute(agent, modelSelection)
+    const fromOverride = config.resolveContextWindow !== undefined
+      ? positiveInt(config.resolveContextWindow(agent, route))
+      : undefined
+    return fromOverride
+      ?? readInlineContextWindow(agent, modelSelection)
+      ?? resolveCachedModelWindow(host, store, route)
+  }
+
+  const approxTokensFor = (agent: unknown, state: AnchorSessionState): number => {
+    if (customEstimator !== undefined) return Math.max(0, customEstimator(agent, state.observedChars))
+    if (state.lastReportedPromptTokens !== undefined) {
+      const deltaChars = Math.max(0, state.observedChars - state.observedCharsAtReport)
+      return state.lastReportedPromptTokens + Math.floor(deltaChars / 3.5)
+    }
+    return defaultEstimateContextTokens(agent, state.observedChars)
   }
 
   const onPreStep = async (
@@ -516,10 +890,15 @@ export function installStateAnchorCore<TData>(
     if (disposed || decision === undefined || decision.kind === 'reject') return decision
     if (payload?.signal?.aborted === true || !isRuntimeHookEnabled(config.enabled)) return decision
 
-    const matched = config.matchScope(payload?.agent, payload?.modelSelection)
+    const effectiveWindow = contextWindowFor(payload?.agent, payload?.modelSelection)
+    const matched = config.matchScope(payload?.agent, payload?.modelSelection, effectiveWindow)
     if (matched === undefined) return decision
 
-    const { route, stepInterval, minPeriodicTokens, watermarks, data } = matched
+    const { route, stepInterval, minPeriodicTokens, watermarks: rawWatermarks, data } = matched
+    const mode = matched.mode ?? 'full'
+    const safeStepInterval = positiveInt(stepInterval) ?? 1
+    const safeMinPeriodicTokens = nonNegativeInt(minPeriodicTokens) ?? 0
+    const watermarks = sanitizeWatermarks(rawWatermarks)
     const state = stateFor(payload?.agent, route.sessionId)
     if (state === undefined) return decision
 
@@ -538,7 +917,7 @@ export function installStateAnchorCore<TData>(
       }
     }
 
-    const approxTokens = estimateTokens(payload?.agent, state.observedChars)
+    const approxTokens = approxTokensFor(payload?.agent, state)
     config.onObservedTokens?.(state, route, approxTokens, host)
 
     // 只有真人或上级代理消息能改写目标；“继续”这类短句保留原目标但开启新回合。
@@ -547,6 +926,8 @@ export function installStateAnchorCore<TData>(
       config.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       state.stepsInTurn = 0
       state.lastAnchoredStep = 0
+      state.periodicAnchorsInEpoch = 0
+      state.lastAnchorFingerprint = undefined
       return decision
     }
 
@@ -577,37 +958,65 @@ export function installStateAnchorCore<TData>(
     }
     const hasOpenTasks = hasOpenTaskLine(state.taskLine)
 
-    // 触发优先级：压缩恢复 > 水位首次跨越 > 步数周期。
+    // 窗口变化（换模型或目录窗口就绪）时按已跨过的最高水位 token 重新对齐序号。
+    const watermarksKey = watermarks.join(',')
+    if (watermarksKey !== state.lastWatermarksKey) {
+      state.lastWatermarksKey = watermarksKey
+      let aligned = -1
+      for (let i = 0; i < watermarks.length; i += 1) {
+        if (watermarks[i]! <= state.lastCrossedWatermarkTokens) aligned = i
+      }
+      state.crossedWatermarkIndex = aligned
+    }
+
+    const goalSource = currentGoalSource(state.goals)
+    const goal = config.goalSummary?.lookup(goalSource, route) ?? currentGoal(state.goals)
+    const doneWhen = currentDoneWhen(state.goals)
+    const fingerprint = `${goal}\0${doneWhen.join('\x01')}\0${state.taskLine}\0${state.activeFiles.join('\x01')}`
+    const taskHandoffDue = state.modelHandoffPending
+      && hasOpenTasks
+      && state.taskLineAgeSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
+
+    // 触发优先级：压缩恢复 > 水位首次跨越 > 步数周期（recovery 模式跳过周期锚）。
     let trigger: StateAnchorTrigger | undefined
     let nextWatermarkIndex = state.crossedWatermarkIndex
     for (let i = state.crossedWatermarkIndex + 1; i < watermarks.length; i += 1) {
       if (approxTokens >= watermarks[i]!) nextWatermarkIndex = i
     }
 
+    const activeStepInterval = taskHandoffDue
+      ? safeStepInterval
+      : effectivePeriodicInterval(
+        safeStepInterval,
+        state.periodicAnchorsInEpoch,
+        state.lastAnchorFingerprint === fingerprint,
+      )
     const stepsSinceAnchor = state.stepsInTurn - state.lastAnchoredStep
-    const periodicEligible = approxTokens >= minPeriodicTokens
+    const periodicEligible = approxTokens >= safeMinPeriodicTokens
       || hasOpenTasks
-      || stepsSinceAnchor >= stepInterval * 2
+      || stepsSinceAnchor >= activeStepInterval * 2
 
     if (config.subscribeCompaction && state.compactionAnchorPending) {
       trigger = 'compaction'
       state.compactionAnchorPending = false
-      if (nextWatermarkIndex > state.crossedWatermarkIndex) state.crossedWatermarkIndex = nextWatermarkIndex
+      if (nextWatermarkIndex > state.crossedWatermarkIndex) {
+        state.crossedWatermarkIndex = nextWatermarkIndex
+        state.lastCrossedWatermarkTokens = Math.max(state.lastCrossedWatermarkTokens, watermarks[nextWatermarkIndex]!)
+      }
     } else if (nextWatermarkIndex > state.crossedWatermarkIndex) {
       trigger = 'watermark'
       state.crossedWatermarkIndex = nextWatermarkIndex
+      state.lastCrossedWatermarkTokens = Math.max(state.lastCrossedWatermarkTokens, watermarks[nextWatermarkIndex]!)
     } else if (
-      state.stepsInTurn >= stepInterval
-      && stepsSinceAnchor >= stepInterval
+      mode === 'full'
+      && state.stepsInTurn >= activeStepInterval
+      && stepsSinceAnchor >= activeStepInterval
       && periodicEligible
     ) {
       trigger = 'periodic'
     }
 
     if (trigger === undefined) return decision
-    const goalSource = currentGoalSource(state.goals)
-    const goal = config.goalSummary?.lookup(goalSource, route) ?? currentGoal(state.goals)
-    const doneWhen = currentDoneWhen(state.goals)
     // 周期锚只是重申；既无目标也无任务时没有可重申的内容。
     if (trigger === 'periodic' && goal.length === 0 && doneWhen.length === 0 && state.taskLine.length === 0) return decision
 
@@ -616,16 +1025,15 @@ export function installStateAnchorCore<TData>(
     }
 
     state.lastAnchoredStep = state.stepsInTurn
-    const taskHandoff = state.modelHandoffPending
-      && hasOpenTasks
-      && state.taskLineAgeSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
+    state.lastAnchorFingerprint = fingerprint
+    if (trigger === 'periodic') state.periodicAnchorsInEpoch += 1
     const text = config.renderAnchor({
       state,
       trigger,
       goal,
       doneWhen,
       taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
-      taskHandoff,
+      taskHandoff: taskHandoffDue,
       data,
     })
     // 交接提示只属于换模型后的首个锚点；重复 notice 不会再次触发。
@@ -644,7 +1052,7 @@ export function installStateAnchorCore<TData>(
   ): Promise<unknown> => {
     const decision = await next()
     if (disposed || !isRuntimeHookEnabled(config.enabled)) return decision
-    const matched = config.matchScope(exec?.agent)
+    const matched = config.matchScope(exec?.agent, undefined, undefined)
     if (matched === undefined) return decision
 
     const state = stateFor(exec?.agent, matched.route.sessionId)
@@ -666,26 +1074,72 @@ export function installStateAnchorCore<TData>(
     return decision
   }
 
+  // 轻量旁路主对话流的真实 prompt token 用量；忽略带 purpose 的辅助请求。
+  const onStream = (
+    request: { readonly sessionId?: unknown; readonly purpose?: unknown } | undefined,
+    next: () => AsyncIterable<{ readonly type?: unknown; readonly usage?: unknown }>,
+  ): AsyncIterable<{ readonly type?: unknown; readonly usage?: unknown }> => {
+    const stream = next()
+    if (disposed || !isRuntimeHookEnabled(config.enabled) || !isRecord(request)) return stream
+    if (request.purpose !== undefined) return stream
+    const sessionId = typeof request.sessionId === 'string' && request.sessionId.length > 0
+      ? request.sessionId
+      : undefined
+    if (sessionId === undefined || store.observedStreams.has(request)) return stream
+    store.observedStreams.add(request)
+
+    async function* observed(): AsyncIterable<{ readonly type?: unknown; readonly usage?: unknown }> {
+      for await (const chunk of stream) {
+        if (!disposed && isRecord(chunk) && chunk.type === 'usage') {
+          const promptTokens = promptTokensFromUsage(chunk.usage)
+          if (promptTokens !== undefined) {
+            const state = store.statesBySessionId.get(sessionId!)
+            if (state !== undefined) {
+              state.lastReportedPromptTokens = promptTokens
+              state.observedCharsAtReport = state.observedChars
+            }
+          }
+        }
+        yield chunk
+      }
+    }
+    return observed()
+  }
+
+  const onAdaptersUpdated = (): void => {
+    if (!disposed) store.modelWindowCache.clear()
+  }
+
   const onDisposed = (payload: { readonly agent?: unknown } | undefined): void => {
     const sessionId = config.sessionIdOnDispose
       ? config.sessionIdOnDispose(payload?.agent)
-      : config.matchScope(payload?.agent)?.route.sessionId
-    if (sessionId !== undefined) statesBySessionId.delete(sessionId)
+      : config.matchScope(payload?.agent, undefined, undefined)?.route.sessionId
+    if (sessionId !== undefined) {
+      store.statesBySessionId.delete(sessionId)
+      store.pendingCompactions.delete(sessionId)
+    }
   }
 
   const offs: (((() => void) | undefined))[] = [
     subscribeRuntimeEvent(host, 'agent/pre-step', onPreStep as never),
     subscribeRuntimeEvent(host, 'tools/post-execute', onPostExecute as never),
+    subscribeRuntimeEvent(host, 'llm/stream', onStream as never),
+    subscribeRuntimeEvent(host, 'llm/adapters-updated', onAdaptersUpdated as never),
     subscribeRuntimeEvent(host, 'agent/disposed', onDisposed as never),
   ]
   if (config.subscribeCompaction) {
-    // 压缩后历史被摘要替换，下一步立即重申目标与任务状态。
+    // 压缩后历史被摘要替换：重置上下文计数与水位，并在下一步立即重申目标与任务状态。
     const onSessionEvent = (session: { readonly id?: unknown } | undefined, event: { readonly type?: unknown } | undefined): void => {
       if (disposed || event?.type !== 'compaction/end') return
+      if (isRecord(event)) {
+        if (store.compactionEvents.has(event)) return
+        store.compactionEvents.add(event)
+      }
       const id = session?.id
-      if (typeof id !== 'string') return
-      const state = statesBySessionId.get(id)
-      if (state !== undefined) state.compactionAnchorPending = true
+      if (typeof id !== 'string' || id.length === 0) return
+      const state = store.statesBySessionId.get(id)
+      if (state !== undefined) resetStateAfterCompaction(state)
+      else addBoundedSet(store.pendingCompactions, id, MAX_PENDING_COMPACTIONS)
     }
     offs.push(subscribeRuntimeEvent(host, 'session/event', onSessionEvent as never))
   }
@@ -694,8 +1148,21 @@ export function installStateAnchorCore<TData>(
     if (disposed) return
     disposed = true
     disposeRuntimeSubscriptions(offs)
-    statesBySessionId.clear()
+    if (ownsStore) store.clear()
   }
+}
+
+function resolveAnchorModeOption(mode: StateAnchorOptions['mode']): StateAnchorMode {
+  if (mode === undefined) return 'full'
+  if (typeof mode === 'function') {
+    try {
+      const value = mode()
+      return value === 'off' || value === 'recovery' || value === 'full' ? value : 'full'
+    } catch {
+      return 'full'
+    }
+  }
+  return mode
 }
 
 /** 安装仅对 V4.1 Flash 生效的状态锚与 Effort 缓存诊断器。 */
@@ -703,20 +1170,33 @@ export function installDeepSeekV41FlashStateAnchor(
   ctx: unknown,
   options: StateAnchorOptions = {},
 ): () => void {
-  const stepInterval = Math.max(1, options.stepInterval ?? ANCHOR_STEP_INTERVAL)
-  const minPeriodicTokens = Math.max(0, options.minPeriodicTokens ?? ANCHOR_MIN_PERIODIC_TOKENS)
-  const watermarks = options.contextWatermarks ?? ANCHOR_CONTEXT_WATERMARKS
+  const stepOverride = positiveInt(options.stepInterval)
+  const minTokensOverride = nonNegativeInt(options.minPeriodicTokens)
+  const watermarksOverride = options.contextWatermarks
   return installStateAnchorCore<undefined>(ctx, {
     enabled: options.enabled,
     estimateContextTokens: options.estimateContextTokens,
+    resolveContextWindow: options.resolveContextWindow,
+    sessionStore: options.sessionStore,
     goalSummary: options.goalSummary,
     sourceKind: DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
     subscribeCompaction: true,
-    matchScope: (agent, modelSelection) => {
+    matchScope: (agent, modelSelection, contextWindow) => {
       const route = readScopeRoute(agent, modelSelection)
-      return isDeepSeekV41Flash(route.model, route.provider)
-        ? { route, stepInterval, minPeriodicTokens, watermarks, data: undefined }
-        : undefined
+      if (!isDeepSeekV41Flash(route.model, route.provider)) return undefined
+      const mode = resolveAnchorModeOption(options.mode)
+      if (mode === 'off') return undefined
+      const schedule = contextWindow !== undefined
+        ? deriveAnchorSchedule(contextWindow, ANCHOR_TIER_SPECS['v41-flash'])
+        : DEFAULT_V41_SCHEDULE
+      return {
+        route,
+        mode,
+        stepInterval: stepOverride ?? schedule.stepInterval,
+        minPeriodicTokens: minTokensOverride ?? schedule.minPeriodicTokens,
+        watermarks: watermarksOverride ?? schedule.watermarks,
+        data: undefined,
+      }
     },
     sessionIdOnDispose: (agent) => readScopeRoute(agent).sessionId,
     onObservedTokens: (state, route, approxTokens, host) => {

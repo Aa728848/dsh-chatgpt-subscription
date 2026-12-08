@@ -29,11 +29,25 @@ const GLM_54_DOC = 'https://docs.z.ai/guides/llm/glm-5.4'
 const WORKBUDDY_GATEWAY_CONFIG = 'https://www.workbuddy.cn/docs/models'
 const DEEPSEEK_CHAT_COMPLETION_DOC = 'https://api-docs.deepseek.com/api/create-chat-completion'
 const DEEPSEEK_MODEL_PRICING_DOC = 'https://api-docs.deepseek.com/quick_start/pricing'
+const MISTRAL_LARGE_4_HF = 'https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B'
+const NEMOTRON_3_ULTRA_HF = 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16'
+const NEMOTRON_35_SUPER_VL_HF = 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16'
+const MUSE_SPARK_OPEN_HF = 'https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B'
+const OPENPANGU_2_PRO_HF = 'https://huggingface.co/openpangu/openPangu-2.0-Pro'
+const OPENPANGU_2_FLASH_HF = 'https://huggingface.co/openpangu/openPangu-2.0-Flash'
+const ORNITH_15_122B_HF = 'https://huggingface.co/ornith-ai/Ornith-1.5-122B'
+const BEAM_10_HF = 'https://huggingface.co/reflection/Beam-1.0-501B-A23B'
+const INKLING_HF = 'https://huggingface.co/thinkingmachines/Inkling'
+const INKLING_SMALL_HF = 'https://huggingface.co/thinkingmachines/Inkling-Small'
+const LAGUNA_S_21_HF = 'https://huggingface.co/poolside/Laguna-S-2.1'
+const QWEN3_VL_235B_HF = 'https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Instruct'
+const SAKANA_FUGU_DOC = 'https://sakana.ai'
 
 const AS_OF = '2026-11-30'
 const AS_OF_M4 = '2026-12-03'
 const AS_OF_DEEPSEEK = '2026-12-05'
 const AS_OF_QODER_SOTA = '2026-12-07'
+const AS_OF_OPEN_MODELS = '2026-12-08'
 
 function relayOneDeepSeekFields(supportsImages: boolean): ModelFactsRecord['fields'] {
   return {
@@ -534,6 +548,280 @@ export const MODEL_FACT_RECORDS: readonly ModelFactsRecord[] = [
     id: 'deepseek-v4-pro', provider: 'relayone', wireId: 'deepseek-v4-pro',
     identity: 'exact', canonicalId: 'deepseek-v4-pro', resolvedVersion: 'DeepSeek-V4-Pro-0813',
     asOf: AS_OF_DEEPSEEK, fields: relayOneDeepSeekFields(false),
+  }),
+
+  defineModelFactsRecord({
+    id: 'mistral/mistral-large-4',
+    provider: 'command-code',
+    wireId: 'mistral/mistral-large-4',
+    identity: 'exact',
+    canonicalId: 'Mistral-Large-4-1T-A52B',
+    resolvedVersion: 'Mistral Large 4',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (1T total, ~52B active) with MLA + DSA top-2048 indexer across 72 layers',
+        MISTRAL_LARGE_4_HF,
+      ),
+      contextWindowTokens: confirmedFact(
+        524_288,
+        COMMAND_CODE_MODEL_REGISTRY,
+        'Open weights support 1M natively; the Command Code route registers 524288.',
+      ),
+      maxOutputTokens: confirmedFact(262_144, COMMAND_CODE_MODEL_REGISTRY),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high'], COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text', 'image'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, MISTRAL_LARGE_4_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'nvidia/nemotron-3-ultra-550b-a55b',
+    provider: 'command-code',
+    wireId: 'nvidia/nemotron-3-ultra-550b-a55b',
+    identity: 'exact',
+    canonicalId: 'NVIDIA-Nemotron-3-Ultra-550B-A55B',
+    resolvedVersion: 'Nemotron 3 Ultra',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'Hybrid Mamba-2 + Attention LatentMoE (550B total, 55B active)',
+        NEMOTRON_3_ULTRA_HF,
+      ),
+      contextWindowTokens: confirmedFact(1_000_000, COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, NEMOTRON_3_ULTRA_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'nvidia/nemotron-3.5-super-vl',
+    provider: 'command-code',
+    wireId: 'nvidia/nemotron-3.5-super-vl',
+    identity: 'exact',
+    canonicalId: 'NVIDIA-Nemotron-3.5-Super-VL-120B-A12B',
+    resolvedVersion: 'Nemotron 3.5 Super VL',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'Hybrid Mamba-2 + Attention MoE (120B total, 12B active, 88 layers)',
+        NEMOTRON_35_SUPER_VL_HF,
+      ),
+      contextWindowTokens: confirmedFact(
+        262_144,
+        COMMAND_CODE_MODEL_REGISTRY,
+        'Open weights support up to 1M natively; the Command Code route registers 262144.',
+      ),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high'], COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text', 'image'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, NEMOTRON_35_SUPER_VL_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'meta/muse-spark-open',
+    provider: 'command-code',
+    wireId: 'meta/muse-spark-open',
+    identity: 'exact',
+    canonicalId: 'Muse-Spark-Open-816B-A42B',
+    resolvedVersion: 'Muse Spark Open',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (816B total, ~42B active, 62 layers) with 46 SWA (W=2048) + 16 global GQA layers',
+        MUSE_SPARK_OPEN_HF,
+      ),
+      contextWindowTokens: confirmedFact(1_048_576, COMMAND_CODE_MODEL_REGISTRY),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high'], COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text', 'image'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, MUSE_SPARK_OPEN_HF, 'Distinct from closed Muse Spark 1.x and Muse Wonder API models.'),
+    },
+  }),
+
+  ...(['ornith/ornith-1.5-122b', 'ornith/ornith-1.5-122b:free'] as const).map(id =>
+    defineModelFactsRecord({
+      id,
+      provider: 'command-code',
+      wireId: id,
+      identity: 'exact',
+      canonicalId: 'Ornith-1.5-122B',
+      resolvedVersion: 'Ornith 1.5 122B',
+      asOf: AS_OF_OPEN_MODELS,
+      fields: {
+        architecture: confirmedFact(
+          'Qwen3.5-MoE derivative (48 layers: 36 Gated DeltaNet + 12 global GQA, 3:1 ratio)',
+          ORNITH_15_122B_HF,
+        ),
+        contextWindowTokens: confirmedFact(262_144, COMMAND_CODE_MODEL_REGISTRY),
+        inputModalities: confirmedFact(['text', 'image'], COMMAND_CODE_MODEL_REGISTRY),
+        openWeights: confirmedFact(true, ORNITH_15_122B_HF),
+      },
+    }),
+  ),
+
+  defineModelFactsRecord({
+    id: 'reflection/beam:free',
+    provider: 'command-code',
+    wireId: 'reflection/beam:free',
+    identity: 'provider-alias',
+    canonicalId: 'Beam-1.0-501B-A23B',
+    resolvedVersion: 'Beam 1.0',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (501B total, 23B active) with gated GQA, SWA (W=512) + global NoPE attention',
+        BEAM_10_HF,
+      ),
+      contextWindowTokens: confirmedFact(1_048_576, COMMAND_CODE_MODEL_REGISTRY),
+      maxOutputTokens: confirmedFact(131_072, COMMAND_CODE_MODEL_REGISTRY),
+      reasoningEfforts: confirmedFact(['low', 'medium', 'high', 'xhigh', 'max'], COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, BEAM_10_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'thinkingmachines/inkling',
+    provider: 'command-code',
+    wireId: 'thinkingmachines/inkling',
+    identity: 'provider-alias',
+    canonicalId: 'Inkling',
+    resolvedVersion: 'Inkling',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (975B total, 41B active, 66 layers) with 5:1 SWA (W=512) + global GQA, relative attention and SConv',
+        INKLING_HF,
+      ),
+      contextWindowTokens: confirmedFact(
+        256_000,
+        COMMAND_CODE_MODEL_REGISTRY,
+        'Open weights support 1M natively; the Command Code route registers 256000.',
+      ),
+      inputModalities: confirmedFact(['text', 'image'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, INKLING_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'thinkingmachines/inkling-small',
+    provider: 'command-code',
+    wireId: 'thinkingmachines/inkling-small',
+    identity: 'exact',
+    canonicalId: 'Inkling-Small',
+    resolvedVersion: 'Inkling Small',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (276B total, 12B active) with SWA + global hybrid relative attention and SConv',
+        INKLING_SMALL_HF,
+      ),
+      contextWindowTokens: confirmedFact(1_000_000, COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text', 'image'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, INKLING_SMALL_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'poolside/laguna-s-2.1-free',
+    provider: 'command-code',
+    wireId: 'poolside/laguna-s-2.1-free',
+    identity: 'exact',
+    canonicalId: 'Laguna-S-2.1',
+    resolvedVersion: 'Laguna S 2.1',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (118B total, 8B active, 48 layers) with 3:1 SWA (W=512) + global GQA',
+        LAGUNA_S_21_HF,
+      ),
+      contextWindowTokens: confirmedFact(
+        256_000,
+        COMMAND_CODE_MODEL_REGISTRY,
+        'Open weights support 1M natively; the Command Code free route registers 256000.',
+      ),
+      maxOutputTokens: confirmedFact(32_768, COMMAND_CODE_MODEL_REGISTRY),
+      inputModalities: confirmedFact(['text'], COMMAND_CODE_MODEL_REGISTRY),
+      openWeights: confirmedFact(true, LAGUNA_S_21_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'sakana/fugu-ultra',
+    provider: 'command-code',
+    wireId: 'sakana/fugu-ultra',
+    identity: 'dynamic-route',
+    canonicalId: null,
+    resolvedVersion: null,
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      openWeights: confirmedFact(
+        false,
+        SAKANA_FUGU_DOC,
+        'Multi-agent orchestration endpoint routing across frontier backend models rather than a single open-weight model.',
+      ),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'OpenPangu-2.0-Pro',
+    provider: 'codearts',
+    wireId: 'OpenPangu-2.0-Pro',
+    identity: 'exact',
+    canonicalId: 'openPangu-2.0-Pro',
+    resolvedVersion: 'openPangu 2.0 Pro',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (505B total, 18B active) with MLA and 1:2 DSA/SWA layered hybrid attention',
+        OPENPANGU_2_PRO_HF,
+      ),
+      contextWindowTokens: confirmedFact(
+        524_288,
+        OPENPANGU_2_PRO_HF,
+        'Native open-weight context length; CodeArts cold-start fallback keeps a conservative local budget until live discovery.',
+      ),
+      openWeights: confirmedFact(true, OPENPANGU_2_PRO_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'OpenPangu-2.0-Flash',
+    provider: 'codearts',
+    wireId: 'OpenPangu-2.0-Flash',
+    identity: 'exact',
+    canonicalId: 'openPangu-2.0-Flash',
+    resolvedVersion: 'openPangu 2.0 Flash',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (92B total, 6B active) with MLA and 1:2 DSA/SWA layered hybrid attention',
+        OPENPANGU_2_FLASH_HF,
+      ),
+      contextWindowTokens: confirmedFact(
+        524_288,
+        OPENPANGU_2_FLASH_HF,
+        'Native open-weight context length; CodeArts cold-start fallback keeps a conservative local budget until live discovery.',
+      ),
+      openWeights: confirmedFact(true, OPENPANGU_2_FLASH_HF),
+    },
+  }),
+
+  defineModelFactsRecord({
+    id: 'Qwen3-VL-235B',
+    provider: 'codearts',
+    wireId: 'Qwen3-VL-235B',
+    identity: 'exact',
+    canonicalId: 'Qwen3-VL-235B-A22B',
+    resolvedVersion: 'Qwen3 VL 235B',
+    asOf: AS_OF_OPEN_MODELS,
+    fields: {
+      architecture: confirmedFact(
+        'MoE (235B total, 22B active, 94 layers) with dense GQA full attention (64 Q / 4 KV heads)',
+        QWEN3_VL_235B_HF,
+      ),
+      openWeights: confirmedFact(true, QWEN3_VL_235B_HF),
+    },
   }),
 ]
 
