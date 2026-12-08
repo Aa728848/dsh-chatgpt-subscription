@@ -14,6 +14,14 @@ import { MacKeychainCredentialStore } from '../../infra/storage/token-store-maco
 import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
 import { dshHomeDir } from '../../common/home.ts'
 import { t } from '../../common/i18n/index.ts'
+import { credentialsRecordKey, type CredentialsRecordSeam } from '../../common/credentials-compat.ts'
+import {
+  CredentialsRecordStore,
+  poolStorageCredentials,
+  poolStorageMode,
+  poolStorageReady,
+  poolStorageRevision,
+} from '../../common/pool-storage.ts'
 import { isRecord, optionalString } from '../../common/json-utils.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 
@@ -98,6 +106,33 @@ function credentialAccount(filePath: string): string {
   return createHash('sha256').update(path.resolve(filePath)).digest('hex')
 }
 
+const CREDENTIAL_RECORD_SCOPE = 'dsh-chatgpt-subscription'
+
+function credentialRecordKey(filePath: string): string {
+  return credentialsRecordKey(CREDENTIAL_RECORD_SCOPE, `single-key-${credentialAccount(filePath)}`)
+}
+
+/** Every operation fails with the selected backend's reason; keyring is never substituted. */
+class UnavailableCredentialStore<TCreds> implements CredentialStore<TCreds> {
+  private readonly message: string
+
+  constructor(message: string) {
+    this.message = message
+  }
+
+  async load(): Promise<TCreds | null> {
+    throw new Error(this.message)
+  }
+
+  async save(): Promise<void> {
+    throw new Error(this.message)
+  }
+
+  async clear(): Promise<void> {
+    throw new Error(this.message)
+  }
+}
+
 function createCredentialBackend<TCreds>(
   config: SingleKeyCredentialStoreConfig<TCreds>,
   filePath: string,
@@ -124,7 +159,13 @@ function serialize<T>(key: string, operation: () => Promise<T>): Promise<T> {
 export class SingleKeyCredentialStore<TCreds> {
   private readonly config: SingleKeyCredentialStoreConfig<TCreds>
   private readonly filePath: string
-  private readonly backend: CredentialStore<TCreds>
+  private readonly explicitBackend: CredentialStore<TCreds> | undefined
+  private resolved: {
+    mode: 'keyring' | 'credentials'
+    revision: number
+    seam?: CredentialsRecordSeam
+    backend: CredentialStore<TCreds>
+  } | undefined
 
   constructor(
     config: SingleKeyCredentialStoreConfig<TCreds>,
@@ -133,24 +174,60 @@ export class SingleKeyCredentialStore<TCreds> {
   ) {
     this.config = config
     this.filePath = filePath
-    this.backend = backend ?? createCredentialBackend(config, filePath)
+    this.explicitBackend = backend
   }
 
   path(): string {
+    if (this.explicitBackend === undefined && poolStorageMode() === 'credentials') {
+      return `credentials://${credentialRecordKey(this.filePath)}`
+    }
     if (process.platform === 'win32') return this.filePath + '.dpapi'
     return (process.platform === 'darwin' ? 'Keychain: ' : 'Secret Service: ')
       + this.config.providerId + '/' + credentialAccount(this.filePath)
   }
 
+  /**
+   * Resolution happens inside the path's operation queue, so a mode switch cannot
+   * interleave with a write's save-and-verify pair. Keyring caches by choice and
+   * revision; credentials also binds the live seam identity because the service can
+   * mount or be replaced without a settings revision change.
+   */
+  private async backend(): Promise<CredentialStore<TCreds>> {
+    if (this.explicitBackend !== undefined) return this.explicitBackend
+    await poolStorageReady()
+    const mode = poolStorageMode()
+    const revision = poolStorageRevision()
+    if (mode === 'credentials') {
+      const seam = poolStorageCredentials()
+      // Never cache absence: a service that mounts later must work on the next call.
+      if (seam === undefined) return new UnavailableCredentialStore<TCreds>(t('sc.credentialsServiceUnavailable'))
+      if (this.resolved?.mode === mode && this.resolved.revision === revision && this.resolved.seam === seam) {
+        return this.resolved.backend
+      }
+      const backend = new CredentialsRecordStore(seam, credentialRecordKey(this.filePath), this.config.parse, {
+        invalidRecord: () => t('sc.credentialRecordInvalid'),
+        invalidPayload: () => t('sc.credentialRecordPayloadInvalid'),
+      })
+      this.resolved = { mode, revision, seam, backend }
+      return backend
+    }
+
+    if (this.resolved?.mode === mode && this.resolved.revision === revision) return this.resolved.backend
+    const backend = createCredentialBackend(this.config, this.filePath)
+    this.resolved = { mode, revision, backend }
+    return backend
+  }
+
   read(): Promise<TCreds | null> {
-    return serialize(this.filePath, () => this.backend.load())
+    return serialize(this.filePath, async () => (await this.backend()).load())
   }
 
   write(credentials: TCreds): Promise<void> {
     return serialize(this.filePath, async () => {
+      const backend = await this.backend()
       const normalized = this.config.parse(credentials)
-      await this.backend.save(normalized)
-      const restored = await this.backend.load()
+      await backend.save(normalized)
+      const restored = await backend.load()
       if (!isDeepStrictEqual(restored, normalized)) {
         throw new Error(t('sc.encryptedWriteVerifyFailed', { provider: this.config.providerLabel }))
       }
@@ -158,7 +235,7 @@ export class SingleKeyCredentialStore<TCreds> {
   }
 
   delete(): Promise<void> {
-    return serialize(this.filePath, () => this.backend.clear())
+    return serialize(this.filePath, async () => (await this.backend()).clear())
   }
 }
 

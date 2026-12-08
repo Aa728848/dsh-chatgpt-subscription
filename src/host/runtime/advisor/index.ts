@@ -5,22 +5,25 @@ import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
+import { t } from '../../common/i18n/index.ts'
 import {
   CONSULT_ADVISOR_TOOL_NAME, ADVISOR_STATE_PATH, ADVISOR_TOOL_TIMEOUT_MS,
+  ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET,
   type AdvisorResult, type AdvisorRoute, type AdvisorStateDto, type AdvisorUsage,
 } from '../../../shared/advisor-contracts.ts'
 import {
   ADVISOR_EVIDENCE_MAX_TOKENS, ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
-  advisorLanguageDirective, estimateAdvisorTokens, formatAdvisorEvidence,
+  advisorFocusDirective, advisorFocusOf, advisorLanguageDirective, estimateAdvisorTokens, formatAdvisorEvidence,
 } from './prompt.ts'
 import { PROGRESS_UPDATE_LANGUAGES, type ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
 import { firstAvailableAdvisorRoute } from './catalog-route.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults, type AdvisorSessionHeader } from './selection-store.ts'
-import { advisorSourceSystem, projectAdvisorTranscript } from './transcript.ts'
-import { requestAdvisor, type AdvisorLlm } from './request.ts'
+import { advisorSourceSystem, estimateAdvisorTranscript, projectAdvisorTranscript, type AdvisorTranscriptProjection } from './transcript.ts'
+import { requestAdvisor, type AdvisorAttemptAccounting, type AdvisorLlm } from './request.ts'
+import { AdvisorUsageLedger } from './usage-ledger.ts'
 import { removeToolVisibility, setToolVisibility } from './tool-visibility.ts'
 
-function describeResult(result: AdvisorResult): string {
+export function describeAdvisorResult(result: AdvisorResult): string {
   const route = result.advisor === undefined ? '' : `\nAdvisor: ${result.advisor.provider}/${result.advisor.model}`
   if (result.status === 'disabled' || result.status === 'unconfigured' || result.status === 'unavailable'
     || result.status === 'cancelled' || result.status === 'budget-exhausted') {
@@ -29,19 +32,20 @@ function describeResult(result: AdvisorResult): string {
   const usage = result.usage === undefined
     ? ''
     : `\nUsage: ${result.usage.inputTokens ?? 0} input, ${result.usage.outputTokens ?? 0} output tokens.`
-  // A declined or truncated consultation still spent tokens; show them so an output
+  // A consultation without advice can still spend tokens; show them so an output
   // limit, not the model's judgment, is visible.
-  if (result.status === 'declined') return `Advisor declined to advise on this request.${result.detail === undefined ? '' : `\n${result.detail}`}${route}${usage}`
+  if (result.status === 'declined' || result.status === 'empty-output') return `${result.detail ?? `Advisor ${result.status}`}${route}${usage}`
   const silent = result.advice.trim() === ''
   const truncated = result.status === 'truncated' && !silent ? '\n[Advisor output was truncated at its token limit.]' : ''
-  return `${silent ? result.detail ?? 'The advisor returned no advice.' : result.advice}${truncated}${route}${usage}`
+  const detail = result.detail === undefined ? '' : `\n${result.detail}`
+  return `${silent ? result.detail ?? 'The advisor returned no advice.' : result.advice}${truncated}${detail}${route}${usage}`
 }
 
 const ADVISOR_OUTPUT = {
   schema: { type: 'json' },
   render: (_args: unknown, value: JsonValue): ContentBlock[] => {
     const result = value as unknown as AdvisorResult
-    return [{ type: 'text', text: describeResult(result) }]
+    return [{ type: 'text', text: describeAdvisorResult(result) }]
   },
 } as const
 
@@ -184,12 +188,256 @@ function spentTokens(usage: AdvisorUsage): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
 }
 
+interface UsageOutcome {
+  settled: boolean
+  total?: AdvisorUsage
+}
+
+interface PreparedConsultation {
+  state: AdvisorStateDto
+  route: AdvisorRoute
+  transcript: AdvisorTranscriptProjection
+  question: string
+  maxTokens: number
+  retryMaxTokens: number
+  retryTokenBudget?: number
+  timeoutMs: number
+  maxRetries: number
+  language: ProgressUpdateLanguage
+  focusKind: ReturnType<typeof advisorFocusOf>
+  budgetSessionId: string
+  chargeId: string
+  reservedUsage: AdvisorUsage
+  attemptInputTokens: number
+}
+
+type Preparation = { result: AdvisorResult } | { prepared: PreparedConsultation }
+
+function capped(value: number): number {
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, value))
+}
+
+function addUsage(left: AdvisorUsage, right: AdvisorUsage): AdvisorUsage {
+  return {
+    inputTokens: capped(left.inputTokens + right.inputTokens),
+    outputTokens: capped(left.outputTokens + right.outputTokens),
+    cacheReadTokens: capped(left.cacheReadTokens + right.cacheReadTokens),
+    cacheWriteTokens: capped(left.cacheWriteTokens + right.cacheWriteTokens),
+    calls: capped(left.calls + right.calls),
+  }
+}
+
 export class AdvisorService {
+  readonly selections: AdvisorSelectionStore
+  private readonly llm: AdvisorLlm
+  private readonly languageOf: () => ProgressUpdateLanguage
+  private readonly ledger: AdvisorUsageLedger
+
   constructor(
-    readonly selections: AdvisorSelectionStore,
-    private readonly llm: AdvisorLlm,
-    private readonly languageOf: () => ProgressUpdateLanguage = () => 'auto',
-  ) {}
+    selections: AdvisorSelectionStore,
+    llm: AdvisorLlm,
+    languageOf: () => ProgressUpdateLanguage = () => 'auto',
+  ) {
+    this.selections = selections
+    this.llm = llm
+    this.languageOf = languageOf
+    this.ledger = new AdvisorUsageLedger(`${selections.filePath}.ledger`)
+  }
+
+  /** Replay durable charges before any model call; one failure keeps consultations blocked. */
+  private async settleUsage(): Promise<boolean> {
+    let entries
+    try {
+      entries = await this.ledger.entries()
+    } catch {
+      return false
+    }
+    for (const entry of entries) {
+      // A live consultation owns its reservation; only ended or crashed attempts replay.
+      if (this.ledger.isActive(entry.id)) continue
+      try {
+        await this.selections.addUsage(entry.sessionId, entry.usage, undefined, entry.id)
+        await this.ledger.remove(entry.id)
+      } catch {
+        return false
+      }
+    }
+    let remaining
+    try {
+      remaining = await this.ledger.entries()
+    } catch {
+      return false
+    }
+    // Stale idempotency keys are harmless, so cleanup never reopens the budget gate.
+    await this.selections.pruneCharges(new Set(remaining.map((entry) => entry.id))).catch(() => undefined)
+    return true
+  }
+
+  private async activeUsage(sessionId: string): Promise<AdvisorUsage> {
+    const entries = await this.ledger.entries()
+    let total: AdvisorUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
+    for (const entry of entries) {
+      if (entry.sessionId === sessionId && this.ledger.isActive(entry.id)) total = addUsage(total, entry.usage)
+    }
+    return total
+  }
+
+  private chargeFor(
+    usage: AdvisorUsage | undefined,
+    accounting: AdvisorAttemptAccounting,
+    attemptInputTokens: number,
+    reserved: AdvisorUsage,
+  ): AdvisorUsage | undefined {
+    if (accounting.started === 0) return usage
+    if (usage === undefined && accounting.missingMaxTokens.length === 0) return reserved
+    const known = usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
+    const missing = accounting.missingMaxTokens
+    return {
+      inputTokens: capped(known.inputTokens + attemptInputTokens * missing.length),
+      outputTokens: capped(known.outputTokens + missing.reduce((sum, value) => sum + value, 0)),
+      // Cache counters are budgeted separately, so an unreported attempt reserves the
+      // same input bound for both directions instead of assuming zero.
+      cacheReadTokens: capped(known.cacheReadTokens + attemptInputTokens * missing.length),
+      cacheWriteTokens: capped(known.cacheWriteTokens + attemptInputTokens * missing.length),
+      calls: 1,
+    }
+  }
+
+  private async finishUsage(
+    id: string,
+    sessionId: string,
+    reserved: AdvisorUsage,
+    charge: AdvisorUsage | undefined,
+  ): Promise<UsageOutcome> {
+    this.ledger.release(id)
+    if (charge === undefined) {
+      try {
+        await this.ledger.remove(id)
+        return { settled: true }
+      } catch {
+        return { settled: false }
+      }
+    }
+    let amount = charge
+    try {
+      await this.ledger.replace(id, charge)
+    } catch {
+      // The pre-call reservation remains durable and is charged conservatively.
+      amount = reserved
+    }
+    try {
+      const total = await this.selections.addUsage(sessionId, amount, undefined, id)
+      await this.ledger.remove(id)
+      return { settled: true, total }
+    } catch {
+      return { settled: false }
+    }
+  }
+
+  private async prepare(
+    args: { question: string; focus?: string; evidence?: string },
+    session: NonNullable<AdvisorAgent['session']>,
+    sessionId: string,
+    header: AdvisorSessionHeader | undefined,
+    signal: AbortSignal,
+  ): Promise<Preparation> {
+    if (!(await this.settleUsage())) {
+      return { result: { status: 'unavailable', advice: '', detail: t('advisor.usageAccountingBlocked') } }
+    }
+    const state = await this.selections.state(sessionId, header)
+    if (!state.enabled) return { result: { status: 'disabled', advice: '', detail: 'Advisor is disabled for this conversation.' } }
+    if (state.selection === null) return { result: { status: 'unconfigured', advice: '', detail: 'Choose an advisor model in the conversation model menu first.' } }
+    const selection = state.selection
+    const budgetSessionId = this.selections.budgetSessionId(sessionId, header)
+    let active: AdvisorUsage
+    try {
+      active = await this.activeUsage(budgetSessionId)
+    } catch {
+      return { result: { status: 'unavailable', advice: '', detail: t('advisor.usageAccountingBlocked') } }
+    }
+    const committed = addUsage(state.usage, active)
+    if (state.limits.sessionTokenBudget > 0 && spentTokens(committed) >= state.limits.sessionTokenBudget) {
+      return {
+        result: {
+          status: 'budget-exhausted', advice: '', advisor: state.selection,
+          detail: `This conversation has spent ${spentTokens(committed)} of its ${state.limits.sessionTokenBudget} advisor tokens. Raise the budget or start a new conversation to consult again.`,
+        },
+      }
+    }
+    const info = await this.llm.resolveModelInfo?.(selection.provider, selection.model, signal).catch(() => undefined)
+    // The provider reports its own output ceiling, the only trustworthy cap when
+    // reasoning shares max_tokens: an answer budget smaller than thinking needs buys a
+    // silent empty answer. The projection still reserves only the answer budget.
+    const answerBudget = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
+    const maxTokens = info?.maxTokens ?? state.limits.maxTokens
+    const retryMaxTokens = info?.maxTokens ?? Math.min(state.limits.maxTokens * 2, 32_768)
+    // An unknown model window must reserve the larger retry ceiling up front, or the
+    // second request can exceed the conservative window the first one was projected for.
+    const projectionMaxTokens = info?.maxTokens === undefined ? Math.max(answerBudget, retryMaxTokens) : answerBudget
+    // An unknown window is treated as the smaller one: an oversized request is lost to
+    // an upstream context error before the consultation can say anything.
+    const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
+    const messages = session.deriveMessages!()
+    const sourceSystem = advisorSourceSystem(messages)
+    const language = this.languageOf()
+    const directive = advisorLanguageDirective(language)
+    const focusKind = advisorFocusOf(args.focus)
+    const focusDirective = advisorFocusDirective(focusKind)
+    const focus = `Review focus: ${focusKind}\nQuestion: ${args.question}`
+    // Reserve the evidence before the transcript takes its share; the cap prevents a
+    // huge argument from consuming the window without crowding out prior steps.
+    const fixedSystemTokens = estimateAdvisorTokens(
+      [ADVISOR_SYSTEM_PROMPT, directive, focusDirective, focus, ADVISOR_EVIDENCE_PREAMBLE, '<<<ADVISOR_EVIDENCE', 'ADVISOR_EVIDENCE>>>'].join('\n'),
+    ) + 512
+    const evidenceTokens = Math.min(
+      ADVISOR_EVIDENCE_MAX_TOKENS,
+      Math.max(0, contextTokenBudget - projectionMaxTokens - estimateAdvisorTokens(sourceSystem) - fixedSystemTokens - 1_000),
+    )
+    const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
+    const question = evidence === null ? focus : `${focus}\n\n${evidence}`
+    const reservedTokens = estimateAdvisorTokens([ADVISOR_SYSTEM_PROMPT, directive, focusDirective, question].join('\n')) + 512
+    const transcript = projectAdvisorTranscript(messages, {
+      contextTokenBudget, maxTokens: projectionMaxTokens, includeImages: info?.inputModalities?.includes('image') ?? true,
+      reservedTokens,
+    })
+    // Persist a conservative reservation before spending. A crash can then only
+    // over-charge the conversation, never reopen a budget whose spend was lost.
+    const attempts = 2 + state.limits.maxRetries
+    const attemptInputTokens = capped(reservedTokens + estimateAdvisorTokens(sourceSystem) + estimateAdvisorTranscript(transcript.messages))
+    const reservedInputTokens = capped(attemptInputTokens * attempts)
+    const reservedUsage: AdvisorUsage = {
+      inputTokens: reservedInputTokens,
+      outputTokens: capped(maxTokens * (1 + state.limits.maxRetries) + retryMaxTokens),
+      cacheReadTokens: reservedInputTokens,
+      cacheWriteTokens: reservedInputTokens,
+      calls: 1,
+    }
+    if (state.limits.sessionTokenBudget > 0
+      && spentTokens(committed) + spentTokens(reservedUsage) > state.limits.sessionTokenBudget) {
+      return {
+        result: {
+          status: 'budget-exhausted', advice: '', advisor: selection,
+          detail: `This consultation needs a ${spentTokens(reservedUsage)}-token safety reservation, but only ${Math.max(0, state.limits.sessionTokenBudget - spentTokens(committed))} advisor tokens remain. Raise the budget or start a new conversation to consult again.`,
+        },
+      }
+    }
+    let chargeId: string
+    try {
+      chargeId = await this.ledger.begin(budgetSessionId, reservedUsage)
+    } catch {
+      return { result: { status: 'unavailable', advice: '', detail: t('advisor.usageLedgerUnavailable') } }
+    }
+    return {
+      prepared: {
+        state, route: selection, transcript, question, maxTokens, retryMaxTokens,
+        retryTokenBudget: state.limits.sessionTokenBudget > 0
+          ? Math.max(0, state.limits.sessionTokenBudget - spentTokens(committed))
+          : undefined,
+        timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
+        language, focusKind, budgetSessionId, chargeId, reservedUsage, attemptInputTokens,
+      },
+    }
+  }
 
   async consult(args: { question: string; focus?: string; evidence?: string }, agentInput: unknown, signal: AbortSignal): Promise<AdvisorResult> {
     const agent = agentInput as AdvisorAgent | undefined
@@ -197,63 +445,42 @@ export class AdvisorService {
     if (sessionId === '' || typeof agent?.session?.deriveMessages !== 'function') {
       return { status: 'unavailable', advice: '', detail: 'Advisor requires an active agent session.' }
     }
-    const header = agent?.session?.header
-    const state = await this.selections.state(sessionId, header)
-    if (!state.enabled) return { status: 'disabled', advice: '', detail: 'Advisor is disabled for this conversation.' }
-    if (state.selection === null) return { status: 'unconfigured', advice: '', detail: 'Choose an advisor model in the conversation model menu first.' }
-    if (state.limits.sessionTokenBudget > 0 && spentTokens(state.usage) >= state.limits.sessionTokenBudget) {
-      return {
-        status: 'budget-exhausted', advice: '', advisor: state.selection,
-        detail: `This conversation has spent ${spentTokens(state.usage)} of its ${state.limits.sessionTokenBudget} advisor tokens. Raise the budget or start a new conversation to consult again.`,
-      }
+    const session = agent.session
+    const header = session.header
+    const preparation = await this.ledger.runExclusive(() => this.prepare(args, session, sessionId, header, signal))
+    if ('result' in preparation) return preparation.result
+    const { state, route, transcript, question, maxTokens, retryMaxTokens, retryTokenBudget, timeoutMs, maxRetries, language, focusKind, budgetSessionId, chargeId, reservedUsage, attemptInputTokens } = preparation.prepared
+    let accounting: AdvisorAttemptAccounting | undefined
+    let result: AdvisorResult
+    try {
+      result = await requestAdvisor({
+        llm: this.llm, route, transcript, question,
+        maxTokens, retryMaxTokens, retryTokenBudget,
+        timeoutMs, maxRetries,
+        sessionId: sessionId as GenerateOptions['sessionId'], signal, language,
+        focus: focusKind,
+        onAccounting: (value) => { accounting = value },
+      })
+    } catch (error) {
+      await this.ledger.runExclusive(() => this.finishUsage(chargeId, budgetSessionId, reservedUsage, reservedUsage))
+      throw error
     }
-    const info = await this.llm.resolveModelInfo?.(state.selection.provider, state.selection.model, signal).catch(() => undefined)
-    // The provider reports its own output ceiling, the only trustworthy cap when
-    // reasoning shares max_tokens: an answer budget smaller than thinking needs buys a
-    // silent empty answer. The projection still reserves only the answer budget.
-    const answerBudget = info?.maxTokens === undefined ? state.limits.maxTokens : Math.min(state.limits.maxTokens, info.maxTokens)
-    const maxTokens = info?.maxTokens ?? state.limits.maxTokens
-    // An unknown window is treated as the smaller one: an oversized request is lost to
-    // an upstream context error before the consultation can say anything.
-    const contextTokenBudget = Math.min(state.limits.contextTokenBudget, info?.contextWindow ?? UNKNOWN_CONTEXT_WINDOW)
-    const messages = agent.session.deriveMessages()
-    const sourceSystem = advisorSourceSystem(messages)
-    const language = this.languageOf()
-    const directive = advisorLanguageDirective(language)
-    const focus = `Review focus: ${args.focus ?? 'other'}\nQuestion: ${args.question}`
-    // Reserve the evidence before the transcript takes its share; the cap prevents a
-    // huge argument from consuming the window without crowding out prior steps.
-    const fixedSystemTokens = estimateAdvisorTokens(
-      [ADVISOR_SYSTEM_PROMPT, directive, focus, ADVISOR_EVIDENCE_PREAMBLE, '<<<ADVISOR_EVIDENCE', 'ADVISOR_EVIDENCE>>>'].join('\n'),
-    ) + 512
-    const evidenceTokens = Math.min(
-      ADVISOR_EVIDENCE_MAX_TOKENS,
-      Math.max(0, contextTokenBudget - answerBudget - estimateAdvisorTokens(sourceSystem) - fixedSystemTokens - 1_000),
-    )
-    const evidence = formatAdvisorEvidence(args.evidence, evidenceTokens)
-    const question = evidence === null ? focus : `${focus}\n\n${evidence}`
-    const reservedTokens = estimateAdvisorTokens([ADVISOR_SYSTEM_PROMPT, directive, question].join('\n')) + 512
-    const transcript = projectAdvisorTranscript(messages, {
-      contextTokenBudget, maxTokens: answerBudget, includeImages: info?.inputModalities?.includes('image') ?? true,
-      reservedTokens,
-    })
-    const result = await requestAdvisor({
-      llm: this.llm, route: state.selection, transcript, question,
-      maxTokens, timeoutMs: state.limits.timeoutMs, maxRetries: state.limits.maxRetries,
-      sessionId: sessionId as GenerateOptions['sessionId'], signal, language,
-    })
-    // Only an answered consultation spends budget; failed or cancelled attempts are free.
-    if (result.status === 'ok' || result.status === 'truncated' || result.status === 'declined') {
-      const usage = await this.selections.addUsage(sessionId, {
-        inputTokens: result.usage?.inputTokens ?? 0,
-        outputTokens: result.usage?.outputTokens ?? 0,
-        cacheReadTokens: result.usage?.cacheReadTokens ?? 0,
-        cacheWriteTokens: result.usage?.cacheWriteTokens ?? 0,
-        calls: 1,
-      }, header).catch(() => undefined)
-      if (usage !== undefined && state.limits.sessionTokenBudget > 0 && spentTokens(usage) > state.limits.sessionTokenBudget) {
-        return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}This consultation exhausted the conversation's advisor token budget.` }
-      }
+    // Known usage replaces the reservation only when every started attempt reported it;
+    // an unreported attempt keeps its conservative input, output, and cache reservation.
+    const reported = result.usage === undefined ? undefined : {
+      inputTokens: result.usage.inputTokens ?? 0,
+      outputTokens: result.usage.outputTokens ?? 0,
+      cacheReadTokens: result.usage.cacheReadTokens ?? 0,
+      cacheWriteTokens: result.usage.cacheWriteTokens ?? 0,
+      calls: 1,
+    }
+    const charge = accounting === undefined ? reservedUsage : this.chargeFor(reported, accounting, attemptInputTokens, reservedUsage)
+    const outcome = await this.ledger.runExclusive(() => this.finishUsage(chargeId, budgetSessionId, reservedUsage, charge))
+    if (!outcome.settled) {
+      return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}${t('advisor.usageAccountingFailed')}` }
+    }
+    if (outcome.total !== undefined && state.limits.sessionTokenBudget > 0 && spentTokens(outcome.total) > state.limits.sessionTokenBudget) {
+      return { ...result, detail: `${result.detail === undefined ? '' : `${result.detail}\n`}This consultation exhausted the conversation's advisor token budget.` }
     }
     const main = mainRouteOf(agent)
     if (main !== null && result.advisor !== undefined && main.provider === result.advisor.provider && main.model === result.advisor.model) {
@@ -269,7 +496,7 @@ export function installAdvisor(ctx: Context, config: AdvisorHostConfig, statePat
     enabled: value(config.advisorEnabled, false), selection: routeOf(config),
     maxTokens: value(config.advisorMaxTokens, 4096), timeoutMs: value(config.advisorTimeoutMs, 540000),
     maxRetries: value(config.advisorMaxRetries, 1), contextTokenBudget: value(config.advisorContextTokenBudget, 100000),
-    sessionTokenBudget: value(config.advisorSessionTokenBudget, 200000),
+    sessionTokenBudget: value(config.advisorSessionTokenBudget, ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET),
   }), statePath, (sessionId) => sessionHeaderOf(ctx, sessionId), () => firstAvailableAdvisorRoute(ctx.llm))
   const service = new AdvisorService(store, ctx.llm, () => progressLanguageOf(config))
   const visibility = createAdvisorVisibility(store)

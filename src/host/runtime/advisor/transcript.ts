@@ -1,4 +1,5 @@
 import { createToolResultMessage, type ContentBlock, type Message } from '@deepseek-ai/dsh-llm'
+import { estimateAdvisorTokens } from './prompt.ts'
 
 export interface AdvisorTranscriptProjection {
   messages: Message[]
@@ -23,7 +24,13 @@ function textOf(message: Message): string {
 }
 
 function estimate(message: Message): number {
-  return Math.max(8, Math.ceil(textOf(message).length / 4) + message.content.reduce((sum, block) => sum + (block.type === 'image' ? 1024 : 0), 0))
+  return Math.max(8, Math.ceil(estimateAdvisorTokens(textOf(message)) * 1.25) + 64
+    + message.content.reduce((sum, block) => sum + (block.type === 'image' ? 1024 : 0), 0))
+}
+
+/** Conservative input estimate for the projected messages the advisor will receive. */
+export function estimateAdvisorTranscript(messages: readonly Message[]): number {
+  return messages.reduce((sum, message) => sum + estimate(message), 0)
 }
 
 function withoutImages(messages: readonly Message[]): Message[] {

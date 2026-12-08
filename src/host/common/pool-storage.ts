@@ -8,6 +8,7 @@ import { SecretServiceCredentialStore } from '../infra/storage/credential-store-
 import { WindowsDpapiCredentialStore } from '../infra/storage/token-store-windows.ts'
 import { CorruptStoredDocumentError, type CredentialStore } from '../infra/storage/token-store.ts'
 import { credentialsRecordKey, type CredentialsRecordSeam } from './credentials-compat.ts'
+import { t } from './i18n/index.ts'
 import type {
   PoolStorageBackend,
   PoolStorageDto,
@@ -69,6 +70,19 @@ export function poolStorageMode(): PoolStorageMode {
   return defaults.mode?.() ?? DEFAULT_POOL_STORAGE_MODE
 }
 
+/** Single-key stores await settings hydration before choosing their backend. */
+export function poolStorageReady(): Promise<void> {
+  return defaults.ready?.() ?? Promise.resolve()
+}
+
+/**
+ * Read the record seam without capturing it: availability is runtime state, and
+ * callers must resolve it again after the storage choice changes.
+ */
+export function poolStorageCredentials(): CredentialsRecordSeam | undefined {
+  return defaults.credentials?.()
+}
+
 export function resetPoolStorage(): void {
   defaults = { mode: () => DEFAULT_POOL_STORAGE_MODE }
   revision += 1
@@ -116,17 +130,37 @@ export function poolStorageEncrypted(backend: PoolStorageBackend): boolean {
   return backend === 'keyring' || backend === 'dpapi' || backend === 'keychain'
 }
 
+export interface CredentialsRecordMessages {
+  invalidRecord: string | (() => string)
+  invalidPayload: string | (() => string)
+}
+
+function messageOf(message: string | (() => string)): string {
+  return typeof message === 'function' ? message() : message
+}
+
 /**
  * Stored through the seam's record half: the payload is this plugin's own format.
  * Writes are last-writer-wins because a whole document is saved from one copy;
  * the lock makes the write atomic, not a cross-process transaction.
  */
 export class CredentialsRecordStore<T> implements CredentialStore<T> {
+  private readonly seam: CredentialsRecordSeam
+  private readonly key: string
+  private readonly parse: (value: unknown) => T
+  private readonly messages?: CredentialsRecordMessages
+
   constructor(
-    private readonly seam: CredentialsRecordSeam,
-    private readonly key: string,
-    private readonly parse: (value: unknown) => T,
-  ) {}
+    seam: CredentialsRecordSeam,
+    key: string,
+    parse: (value: unknown) => T,
+    messages?: CredentialsRecordMessages,
+  ) {
+    this.seam = seam
+    this.key = key
+    this.parse = parse
+    this.messages = messages
+  }
 
   recordKey(): string {
     return this.key
@@ -135,13 +169,17 @@ export class CredentialsRecordStore<T> implements CredentialStore<T> {
   async load(): Promise<T | null> {
     const record = await this.seam.readRecord(this.key)
     if (record === undefined) return null
-    if (record.kind !== 'grant') throw new CorruptStoredDocumentError('pool record is not a grant')
+    const messages = this.messages ?? {
+      invalidRecord: t('pool.recordInvalid'),
+      invalidPayload: t('pool.recordPayloadInvalid'),
+    }
+    if (record.kind !== 'grant') throw new CorruptStoredDocumentError(messageOf(messages.invalidRecord))
     try {
       return this.parse(record.payload)
     } catch (error) {
       // Corrupt, not unavailable: the next write repairs corruption, while an
       // unresponsive seam must not be read as an empty pool.
-      throw new CorruptStoredDocumentError('DSH credential store pool payload is invalid', { cause: error })
+      throw new CorruptStoredDocumentError(messageOf(messages.invalidPayload), { cause: error })
     }
   }
 
@@ -165,7 +203,11 @@ export class CredentialsRecordStore<T> implements CredentialStore<T> {
  * not choose. Every operation fails with the card's own sentence.
  */
 class UnusablePoolStore<T> implements CredentialStore<T> {
-  constructor(private readonly message: string) {}
+  private readonly message: string
+
+  constructor(message: string) {
+    this.message = message
+  }
 
   async load(): Promise<T | null> {
     throw new Error(this.message)
@@ -180,14 +222,6 @@ class UnusablePoolStore<T> implements CredentialStore<T> {
   }
 }
 
-const KEYRING_UNREACHABLE = 'poolStorage is "keyring", but this host has no reachable desktop keyring: '
-  + 'the Secret Service does not answer (no secret-tool, no session bus, or a locked keyring). '
-  + 'Switch "Account storage" to the DSH credential store, or set poolStorage: "credentials".'
-
-const NO_CREDENTIALS_SERVICE = 'poolStorage is "credentials", but this harness has no ctx.credentials service, '
-  + 'so there is no DSH credential store to write into. Switch "Account storage" to the desktop keyring, '
-  + 'or set poolStorage: "keyring".'
-
 /** Async because credentials availability is runtime state and the choice may still be loading. */
 export async function resolvePoolStorage<T>(request: PoolStorageRequest<T>): Promise<PoolStorageResolution<T>> {
   const platform = request.platform ?? process.platform
@@ -198,8 +232,9 @@ export async function resolvePoolStorage<T>(request: PoolStorageRequest<T>): Pro
 
   if (mode === 'credentials') {
     if (seam === undefined) {
-      logger.warn(`[dsh-chatgpt-subscription] ${NO_CREDENTIALS_SERVICE}`)
-      return unusable<T>(mode, 'credentials', 'no-credentials-service', NO_CREDENTIALS_SERVICE)
+      const reason = t('pool.credentialsUnavailable')
+      logger.warn(`[dsh-chatgpt-subscription] ${reason}`)
+      return unusable<T>(mode, 'credentials', 'no-credentials-service', reason)
     }
     const store = new CredentialsRecordStore(
       seam,
@@ -220,7 +255,7 @@ export async function resolvePoolStorage<T>(request: PoolStorageRequest<T>): Pro
     return resolved(store, mode, backend)
   }
   if (platform !== 'linux') {
-    throw new Error(`${request.displayName} pool storage requires Windows, macOS, or Linux.`)
+    throw new Error(t('pool.unsupportedPlatform', { provider: request.displayName }))
   }
 
   const keyring = request.keyring
@@ -229,9 +264,8 @@ export async function resolvePoolStorage<T>(request: PoolStorageRequest<T>): Pro
   if (!availability.available) {
     // No silent fallback: a save must fail with the sentence naming the fix, not
     // succeed invisibly in a store the user did not choose.
-    const reason = availability.reason === undefined
-      ? KEYRING_UNREACHABLE
-      : `${KEYRING_UNREACHABLE} (${availability.reason})`
+    const message = t('pool.keyringUnavailable')
+    const reason = availability.reason === undefined ? message : `${message} (${availability.reason})`
     logger.warn(`[dsh-chatgpt-subscription] ${reason}`)
     return unusable<T>(mode, 'keyring', 'keyring-unreachable', reason)
   }
@@ -264,7 +298,7 @@ function unusable<T>(
   message: string,
 ): PoolStorageResolution<T> {
   return {
-    store: new UnusablePoolStore<T>(`ChatGPT account pool storage is unavailable: ${message}`),
+    store: new UnusablePoolStore<T>(message),
     storage: { mode, backend, encrypted: poolStorageEncrypted(backend), unavailable },
   }
 }

@@ -6,7 +6,7 @@ export const zh = {
   ...pickLocale(BASE_LINE_ZH, ['loading', 'moreNotes', 'keySection', 'saveKey', 'savingKey', 'testConnection', 'testingConnection', 'connectionOk', 'connectionFailed', 'catalogSection', 'catalogLive', 'catalogFetchedAt', 'catalogCount', 'catalogRefresh', 'catalogRefreshing', 'modelsSection', 'modelsHint', 'selectAll', 'thinkingSection', 'defaultEffort', 'effortNone', 'contextSection', 'tokens', 'save', 'saving', 'reset', 'resetAll', 'cacheSection', 'cacheHitRatio', 'cacheNoData', 'cacheReset']),
   title: 'LongCat',
   pageDesc: '用开放平台 API Key 调用 LongCat 模型。',
-  keyConfigured: '已保存 API Key，只存在于宿主加密存储。',
+  keyConfigured: '已保存 API Key，只存在于主机凭据存储。',
   keyMissing: '还没有 API Key。可以在 LongCat 开放平台创建一个。',
   keyPlaceholder: '粘贴 LongCat API Key',
   removeKey: '移除 Key',
@@ -47,7 +47,7 @@ export const en: Record<LongcatLocaleKey, string> = {
   title: 'LongCat',
   pageDesc: 'Use a LongCat platform API key for LongCat models.',
   keySection: 'API key',
-  keyConfigured: 'An API key is configured and stored only in host encrypted storage.',
+  keyConfigured: 'An API key is configured and stored only in the host credential store.',
   keyMissing: 'No API key yet. Create one in the LongCat console.',
   keyPlaceholder: 'Paste the LongCat API key',
   storagePath: 'Stored at',
@@ -82,4 +82,3 @@ export const dictionaries = { zh, en }
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap { 'dsh-longcat': LongcatLocaleKey }
 }
-

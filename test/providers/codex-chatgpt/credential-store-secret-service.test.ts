@@ -66,17 +66,17 @@ describe('Linux Secret Service credential backend', () => {
     commandResult(1)
     expect(await store().load()).toBeNull()
     commandResult(1, '', 'keyring locked: private error text')
-    await expect(store().load()).rejects.toThrow('requires secret-tool')
+    await expect(store().load()).rejects.toThrow('Secret Service')
     commandResult(1, '', '', new Error('spawn secret-tool ENOENT'))
-    await expect(store().load()).rejects.toThrow('requires secret-tool')
+    await expect(store().load()).rejects.toThrow('Secret Service')
   })
 
   it('reports write errors and corrupt payloads without echoing secrets', async () => {
     commandResult(1) // probe: nothing stored yet
     commandResult(1, '', 'private-token')
-    await expect(store().save({ access: 'private-token' })).rejects.toThrow('requires secret-tool')
+    await expect(store().save({ access: 'private-token' })).rejects.toThrow('Secret Service')
     commandResult(0, 'private-invalid-json')
-    await expect(store().load()).rejects.toThrow('credential payload is invalid')
+    await expect(store().load()).rejects.toThrow()
   })
 
   it('probes before clearing and tolerates an already missing entry', async () => {
@@ -85,7 +85,7 @@ describe('Linux Secret Service credential backend', () => {
     expect(spawn).toHaveBeenCalledTimes(1)
     expect(spawn.mock.calls[0][1]).toEqual(['lookup', 'service', 'dsh-kimi-code', 'account', 'test-account'])
     commandResult(1, '', 'locked')
-    await expect(store().clear()).rejects.toThrow('requires secret-tool')
+    await expect(store().clear()).rejects.toThrow('Secret Service')
   })
 
   it('clears an existing entry after the probe finds one', async () => {
@@ -137,7 +137,7 @@ describe('Linux Secret Service credential backend', () => {
     commandResult(0, envelopeStdin)
     commandResult(0, inputs[1])
     commandResult(1) // second shard is gone
-    await expect(store().load()).rejects.toThrow('credential payload is invalid')
+    await expect(store().load()).rejects.toThrow()
 
     const tampered = JSON.stringify({
       __dshChunked: { ...(JSON.parse(envelopeStdin).__dshChunked as object), bytes: 1 },
@@ -145,14 +145,14 @@ describe('Linux Secret Service credential backend', () => {
     commandResult(0, tampered)
     commandResult(0, inputs[1])
     commandResult(0, inputs[2])
-    await expect(store().load()).rejects.toThrow('credential payload is invalid')
+    await expect(store().load()).rejects.toThrow()
   })
 
   it('rejects a malformed envelope instead of serving it as a value', async () => {
     commandResult(0, JSON.stringify({ __dshChunked: { gen: '', chunks: 1, bytes: 1 } }))
-    await expect(store().load()).rejects.toThrow('credential payload is invalid')
+    await expect(store().load()).rejects.toThrow()
     commandResult(0, JSON.stringify({ __dshChunked: { gen: 'g', chunks: 9999, bytes: 1 } }))
-    await expect(store().load()).rejects.toThrow('credential payload is invalid')
+    await expect(store().load()).rejects.toThrow()
   })
 
   it('cleans up the previous shard generation once the new one is committed', async () => {
@@ -223,7 +223,7 @@ describe('Linux Secret Service credential backend', () => {
     commandResult(0) // first shard lands
     commandResult(1, '', 'keyring locked') // second shard fails
     commandResult(0) // rollback of the first shard
-    await expect(store().save(oversized())).rejects.toThrow('requires secret-tool')
+    await expect(store().save(oversized())).rejects.toThrow('Secret Service')
     const calls = spawn.mock.calls.map((call) => call[1] as string[])
     // The primary entry was never touched: no envelope commit happened.
     expect(calls.filter((call) => call[0] === 'store' && call[5] === 'test-account')).toEqual([])

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { CredentialReadCache, keyringCredentialIdentity } from '../../common/credential-read-cache.ts'
 import type { CredentialStore, TokenStore, StoredOAuthCredentials } from './token-store.ts'
 import { CorruptStoredDocumentError, parseStoredCredentials } from './token-store.ts'
+import { t } from '../../common/i18n/index.ts'
 
 const DEFAULT_SERVICE = 'dsh-chatgpt-subscription'
 const DEFAULT_ACCOUNT = 'oauth'
@@ -23,11 +24,14 @@ export class MacKeychainCredentialStore<T> implements CredentialStore<T> {
     () => keyringCredentialIdentity(KEYRING_READ_CACHE_TTL_MS),
   )
 
-  constructor(
-    private readonly service: string,
-    private readonly account: string,
-    private readonly parse: (value: unknown) => T,
-  ) {
+  private readonly service: string
+  private readonly account: string
+  private readonly parse: (value: unknown) => T
+
+  constructor(service: string, account: string, parse: (value: unknown) => T) {
+    this.service = service
+    this.account = account
+    this.parse = parse
     if (process.platform !== 'darwin') throw new Error('macOS Keychain storage requires macOS')
   }
 
@@ -39,7 +43,7 @@ export class MacKeychainCredentialStore<T> implements CredentialStore<T> {
       try {
         return this.parse(parseSecurityPayload(result.stdout))
       } catch {
-        throw new CorruptStoredDocumentError('Keychain credential payload is invalid')
+        throw new CorruptStoredDocumentError(t('storage.keychainPayloadInvalid'))
       }
     })
   }

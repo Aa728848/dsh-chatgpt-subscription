@@ -409,7 +409,7 @@ describe('Remaining Historical Fixes & Hardened Invariants (Wave-3 PBT)', () => 
     expect(paramHit.tools[0]?.name).toBe('mcp__billing__invoice')
   })
 
-  it('PROVES AdvisorSelectionStore exposes cached catalog fallback and requestAdvisor separates truncated/declined while emitting lossless JSON', async () => {
+  it('PROVES AdvisorSelectionStore exposes cached catalog fallback and requestAdvisor bounds empty retries while emitting lossless JSON', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-pbt-advisor-'))
     try {
       let calls = 0
@@ -462,6 +462,7 @@ describe('Remaining Historical Fixes & Hardened Invariants (Wave-3 PBT)', () => 
         arb.option(arb.integer({ min: 0, max: 10_000 })),
       ),
       async ([hasText, finishKind, inputTokens, outputTokens, cacheRead, cacheWrite]) => {
+        let calls = 0
         const usage: Record<string, number | undefined> = {
           inputTokens,
           outputTokens,
@@ -471,6 +472,7 @@ describe('Remaining Historical Fixes & Hardened Invariants (Wave-3 PBT)', () => 
         const res = await requestAdvisor({
           llm: {
             stream: () => (async function* () {
+              calls += 1
               if (hasText) yield { type: 'text-delta' as const, text: 'Ship after guarding nulls.' }
               yield { type: 'usage' as const, usage: usage as never }
               yield { type: 'finish' as const, reason: { kind: finishKind } as never }
@@ -479,6 +481,7 @@ describe('Remaining Historical Fixes & Hardened Invariants (Wave-3 PBT)', () => 
           route,
           transcript,
           maxTokens: 4096,
+          retryMaxTokens: 8192,
           timeoutMs: 5_000,
           maxRetries: 0,
           sessionId: 's-adv' as never,
@@ -486,18 +489,21 @@ describe('Remaining Historical Fixes & Hardened Invariants (Wave-3 PBT)', () => 
           signal: new AbortController().signal,
         })
 
-        if (!hasText && finishKind === 'max-tokens') {
+        if (!hasText) {
+          expect(res.status).toBe('empty-output')
+          expect(calls).toBe(2)
+        } else if (finishKind === 'max-tokens') {
           expect(res.status).toBe('truncated')
-        } else if (!hasText && finishKind === 'stop') {
-          expect(res.status).toBe('declined')
-        } else if (hasText && finishKind === 'max-tokens') {
-          expect(res.status).toBe('truncated')
+          expect(calls).toBe(1)
         } else {
           expect(res.status).toBe('ok')
+          expect(calls).toBe(1)
         }
 
         // Lossless JSON invariant: zero own keys with value `undefined`
         expect(res.usage).toBeDefined()
+        expect(res.usage?.inputTokens).toBe(inputTokens * calls)
+        expect(res.usage?.outputTokens).toBe(outputTokens * calls)
         for (const [k, v] of Object.entries(res.usage!)) {
           expect(v, `usage.${k} must not be undefined`).not.toBeUndefined()
         }

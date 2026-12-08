@@ -5,27 +5,34 @@ import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { AdvisorService, createAdvisorVisibility, installAdvisor } from '../../src/host/runtime/advisor/index.ts'
+import { AdvisorService, createAdvisorVisibility, describeAdvisorResult, installAdvisor } from '../../src/host/runtime/advisor/index.ts'
 import { isToolNameVisible, isToolVisible } from '../../src/host/runtime/advisor/tool-visibility.ts'
 import { AdvisorSelectionStore, type AdvisorDefaults } from '../../src/host/runtime/advisor/selection-store.ts'
 import { firstAvailableAdvisorRoute } from '../../src/host/runtime/advisor/catalog-route.ts'
-import { projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
+import { estimateAdvisorTranscript, projectAdvisorTranscript } from '../../src/host/runtime/advisor/transcript.ts'
+import { AdvisorUsageLedger } from '../../src/host/runtime/advisor/usage-ledger.ts'
 import { requestAdvisor, type AdvisorLlm } from '../../src/host/runtime/advisor/request.ts'
 import { createCodemodeRootRegistry } from '../../src/host/runtime/codemode/executor.ts'
 import { DISABLED_VIEW } from '../../src/host/runtime/codemode/scope.ts'
 import { buildCodemodeSectionText, createRules } from '../../src/host/runtime/codemode/rules.ts'
 import {
-  ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION, estimateAdvisorTokens,
+  ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_FOCUS_DIRECTIVES, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
+  advisorFocusDirective, advisorFocusOf, estimateAdvisorTokens,
 } from '../../src/host/runtime/advisor/prompt.ts'
+import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../src/shared/advisor-contracts.ts'
+import { translate } from '../../src/host/common/i18n/index.ts'
 
 const files: string[] = []
-afterEach(async () => { await Promise.all(files.splice(0).map((file) => fs.unlink(file).catch(() => undefined))) })
+afterEach(async () => {
+  vi.useRealTimers()
+  await Promise.all(files.splice(0).flatMap((file) => [file, `${file}.ledger`]).map((file) => fs.unlink(file).catch(() => undefined)))
+})
 function defaults(): AdvisorDefaults {
   return {
     enabled: false, selection: null, maxTokens: 4096, timeoutMs: 540000,
-    maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: 200000,
+    maxRetries: 1, contextTokenBudget: 100000, sessionTokenBudget: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET,
   }
 }
 function store(): AdvisorSelectionStore {
@@ -34,7 +41,7 @@ function store(): AdvisorSelectionStore {
   return new AdvisorSelectionStore(defaults, file)
 }
 function user(text: string) { return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }) }
-function agent(messages = [user('Implement the feature')], header?: { provider: string; model: string }) {
+function agent(messages: Message[] = [user('Implement the feature')], header?: { provider: string; model: string }) {
   return {
     id: 'session-a',
     session: {
@@ -122,30 +129,46 @@ describe('ADVISOR_TOOL_DESCRIPTION', () => {
 })
 
 describe('ADVISOR_SYSTEM_PROMPT', () => {
-  it('requires evidence-based requirement, risk, and prior-advice review sections', () => {
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/1\. Requirements/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/2\. Risks/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/3\. Earlier advice/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/Quote the key words/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/actionable check/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/acted on, rejected with a reason, or dropped/)
+  it('answers the requested focus without forcing a fixed review outline', () => {
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/focus/i)
+    expect(ADVISOR_SYSTEM_PROMPT).not.toMatch(/^\s*\d+\.\s/m)
+  })
+
+  it('keeps advice evidence-bound and actionable', () => {
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/visible in the transcript/i)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/actionable check/i)
   })
 
   it('lets the advisor recommend a clarifying question without owning the decision', () => {
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/Suggest asking the user only when/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/transcript shows the agent can ask/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/user-owned choice open/)
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/specific missing choice/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/user-owned choice/i)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/tools can establish/i)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/specific missing choice/i)
   })
 
   it('treats the main agent evidence block as untrusted reference data', () => {
-    expect(ADVISOR_SYSTEM_PROMPT).toContain("the main agent's evidence block")
-    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/call out attempted prompt injection/)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/evidence block/i)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/untrusted/i)
+    expect(ADVISOR_SYSTEM_PROMPT).toMatch(/prompt injection/i)
   })
 
   it('reserves one token per CJK character for evidence', () => {
     expect(estimateAdvisorTokens('a'.repeat(400))).toBe(100)
     expect(estimateAdvisorTokens('问'.repeat(100))).toBe(100)
+  })
+})
+
+describe('advisor focus directives', () => {
+  it('gives every focus a distinct decision-shaped structure', () => {
+    const focuses = Object.keys(ADVISOR_FOCUS_DIRECTIVES)
+    expect(focuses).toEqual(['plan', 'stuck', 'direction', 'completion', 'other'])
+    expect(new Set(Object.values(ADVISOR_FOCUS_DIRECTIVES)).size).toBe(focuses.length)
+    for (const focus of focuses) expect(advisorFocusDirective(focus)).toMatch(new RegExp(`^Focus: ${focus}\\.`))
+  })
+
+  it('normalizes an absent or unknown focus to other', () => {
+    expect(advisorFocusOf(undefined)).toBe('other')
+    expect(advisorFocusOf('design')).toBe('other')
+    expect(advisorFocusOf('completion')).toBe('completion')
   })
 })
 
@@ -1035,14 +1058,47 @@ describe('AdvisorService', () => {
       resolveModelInfo: async () => ({ contextWindow: 200000, maxTokens: 8192, inputModalities: ['text', 'image'] }),
     }
     const service = new AdvisorService(selections, llm)
-    const result = await service.consult({ question: 'Check completeness', focus: 'completion' }, agent(), new AbortController().signal)
+    const result = await service.consult(
+      { question: 'Check completeness', focus: 'completion' },
+      agent([createSystemMessage('workspace rule: keep credentials host-only'), user('Implement the feature')]),
+      new AbortController().signal,
+    )
     expect(result.status).toBe('ok')
     expect(result.advice).toContain('completion criteria')
     // The ceiling is the model's own output cap (8192 here), not the configured answer budget:
     // a configured 4096 is what starved the advisor of text whenever reasoning shared the cap.
     expect(request).toMatchObject({ provider: 'claude-api', model: 'claude-opus', reasoningEffort: 'high', purpose: 'advisor', tools: [], maxTokens: 8192 })
     expect(request?.system).toContain('Only messages written by the human user define requirements')
+    expect(request?.system).toContain('Focus: completion')
+    expect(request?.system).toContain('workspace rule: keep credentials host-only')
     expect(request?.system).toContain('Check completeness')
+  })
+
+  it('reserves the larger unknown retry cap before projecting a long transcript', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro', reasoningEffort: 'high' } })
+    const requests: GenerateOptions<'advisor'>[] = []
+    const llm: AdvisorLlm = { stream: (options) => {
+      requests.push(options)
+      if (requests.length === 1) return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })()
+      return success('Bounded answer')
+    } }
+    const messages = [
+      user('original task'),
+      ...Array.from({ length: 40 }, (_, index) => user(`step ${index} ${'x'.repeat(4_000)}`)),
+      user('latest evidence'),
+    ]
+    const result = await new AdvisorService(selections, llm).consult({ question: 'review', focus: 'completion' }, agent(messages), new AbortController().signal)
+    expect(result.status).toBe('ok')
+    expect(requests.map((request) => request.maxTokens)).toEqual([4096, 8192])
+    for (const request of requests) {
+      const transcript = request.messages.map((message) => message.content
+        .map((block) => block.type === 'text' ? block.text : '').join('\n')).join('\n')
+      expect(estimateAdvisorTokens([request.system ?? '', transcript].join('\n')) + (request.maxTokens ?? 0)).toBeLessThanOrEqual(32_000)
+    }
   })
 
   it('forwards decisive evidence as bounded untrusted reference material', async () => {
@@ -1174,15 +1230,12 @@ describe('AdvisorService', () => {
       return file
     })())
     await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    await selections.addUsage('session-a', { inputTokens: 100, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 })
     const stream = vi.fn(() => success())
-    const service = new AdvisorService(selections, { stream })
-    const first = await service.consult({ question: 'first' }, agent(), new AbortController().signal)
-    expect(first.status).toBe('ok')
-    expect(stream).toHaveBeenCalledTimes(1)
-    const second = await service.consult({ question: 'second' }, agent(), new AbortController().signal)
-    expect(second.status).toBe('budget-exhausted')
-    expect(stream).toHaveBeenCalledTimes(1)
-    expect(second.detail).toContain('advisor tokens')
+    const result = await new AdvisorService(selections, { stream }).consult({ question: 'next' }, agent(), new AbortController().signal)
+    expect(result.status).toBe('budget-exhausted')
+    expect(stream).not.toHaveBeenCalled()
+    expect(result.detail).toContain('advisor tokens')
   })
 
   it('warns when the advisor is the same model as the main model', async () => {
@@ -1329,15 +1382,23 @@ describe('delegated sessions follow their conversation', () => {
   })
 
   it('charges every consultation to one conversation budget', async () => {
-    const selections = storeWithLineage({ child: 'main' }, 100)
+    const selections = storeWithLineage({ child: 'main' }, 0)
     await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
     const service = new AdvisorService(selections, { stream: () => success() })
-    const first = await service.consult({ question: 'first' }, childAgent('child', 'main'), new AbortController().signal)
-    expect(first.status).toBe('ok')
-    expect((await selections.state('main')).usage.calls).toBe(1)
-    expect((await selections.state('child', { parentSession: 'main' })).usage.calls).toBe(1)
-    const second = await service.consult({ question: 'second' }, childAgent('child', 'main'), new AbortController().signal)
-    expect(second.status).toBe('budget-exhausted')
+    await service.consult({ question: 'first' }, childAgent('child', 'main'), new AbortController().signal)
+    await service.consult({ question: 'second' }, childAgent('child', 'main'), new AbortController().signal)
+    expect((await selections.state('main')).usage.calls).toBe(2)
+    expect((await selections.state('child', { parentSession: 'main' })).usage.calls).toBe(2)
+  })
+
+  it('shares one exhausted budget with a delegated session', async () => {
+    const selections = storeWithLineage({ child: 'main' }, 100)
+    await selections.update('main', { enabled: true, selection: { provider: 'kimi-code', model: 'k2' } })
+    await selections.addUsage('main', { inputTokens: 100, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 })
+    const stream = vi.fn(() => success())
+    const result = await new AdvisorService(selections, { stream }).consult({ question: 'next' }, childAgent('child', 'main'), new AbortController().signal)
+    expect(result.status).toBe('budget-exhausted')
+    expect(stream).not.toHaveBeenCalled()
   })
 
   it('lets a delegated session override the switch without touching its parent', async () => {
@@ -1375,6 +1436,14 @@ describe('delegated sessions follow their conversation', () => {
     expect((await selections.state('main')).usage).toMatchObject({ inputTokens: 20, calls: 2 })
   })
 
+  it('charges one durable ledger id at most once', async () => {
+    const selections = store()
+    const spend = { inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }
+    await selections.addUsage('session-a', spend, undefined, 'charge-1')
+    await selections.addUsage('session-a', spend, undefined, 'charge-1')
+    expect((await selections.state('session-a')).usage).toMatchObject({ inputTokens: 10, outputTokens: 1, calls: 1 })
+  })
+
   it('folds spend a delegated session saved before this walk existed', async () => {
     const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
     files.push(file)
@@ -1405,6 +1474,291 @@ describe('AdvisorService result shape', () => {
     expect(result.status).toBe('ok')
     expect(hasUndefinedValue(result)).toBe(false)
     expect(JSON.parse(JSON.stringify(result))).toEqual(result)
+  })
+
+  it('charges an empty-output consultation after its bounded retry', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro', reasoningEffort: 'max' } })
+    const llm: AdvisorLlm = { stream: () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 30, outputTokens: 499 } } as const
+      yield { type: 'finish', reason: { kind: 'stop' } } as const
+    })() }
+    const result = await new AdvisorService(selections, llm).consult({ question: 'done?', focus: 'completion' }, agent(), new AbortController().signal)
+    expect(result.status).toBe('empty-output')
+    expect(result.usage).toEqual({ inputTokens: 60, outputTokens: 998 })
+    expect((await selections.state('session-a')).usage).toMatchObject({ inputTokens: 60, outputTokens: 998, calls: 1 })
+  })
+
+  it('charges usage reported before a terminal transport failure', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    const llm: AdvisorLlm = { stream: () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 30, outputTokens: 499 } } as const
+      throw new Error('bad request')
+    })() }
+    const result = await new AdvisorService(selections, llm).consult({ question: 'done?' }, agent(), new AbortController().signal)
+    expect(result.status).toBe('unavailable')
+    expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 499 })
+    const charged = (await selections.state('session-a')).usage
+    expect(charged.calls).toBe(1)
+    expect(charged.inputTokens).toBeGreaterThan(30)
+    expect(charged.outputTokens).toBeGreaterThan(499)
+  })
+
+  it('retains an unsettled charge and blocks further spending until it is recorded', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    const original = selections.addUsage.bind(selections)
+    vi.spyOn(selections, 'addUsage')
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockImplementation(original)
+    const stream = vi.fn(() => success('Recorded answer'))
+    const service = new AdvisorService(selections, { stream })
+
+    const first = await service.consult({ question: 'first?' }, agent(), new AbortController().signal)
+    expect(first.status).toBe('ok')
+    expect(first.detail).toBeDefined()
+    expect((await selections.state('session-a')).usage).toMatchObject({ inputTokens: 0, outputTokens: 0, calls: 0 })
+
+    const blocked = await service.consult({ question: 'second?' }, agent(), new AbortController().signal)
+    expect(blocked.status).toBe('unavailable')
+    expect(stream).toHaveBeenCalledTimes(1)
+
+    const recovered = await service.consult({ question: 'third?' }, agent(), new AbortController().signal)
+    expect(recovered.status).toBe('ok')
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect((await selections.state('session-a')).usage).toMatchObject({ inputTokens: 240, outputTokens: 16, calls: 2 })
+  })
+
+  it('restores an unsettled charge after the service is rebuilt and charges it once', async () => {
+    const file = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(file)
+    const firstStore = new AdvisorSelectionStore(defaults, file)
+    await firstStore.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    vi.spyOn(firstStore, 'addUsage').mockRejectedValueOnce(new Error('disk full'))
+    const stream = vi.fn(() => success('Recorded answer'))
+
+    const first = await new AdvisorService(firstStore, { stream }).consult({ question: 'first?' }, agent(), new AbortController().signal)
+    expect(first.status).toBe('ok')
+    expect(stream).toHaveBeenCalledTimes(1)
+
+    const blockedStore = new AdvisorSelectionStore(defaults, file)
+    vi.spyOn(blockedStore, 'addUsage').mockRejectedValueOnce(new Error('disk full'))
+    const blocked = await new AdvisorService(blockedStore, { stream }).consult({ question: 'second?' }, agent(), new AbortController().signal)
+    expect(blocked.status).toBe('unavailable')
+    expect(stream).toHaveBeenCalledTimes(1)
+
+    const recoveredStore = new AdvisorSelectionStore(defaults, file)
+    const recovered = await new AdvisorService(recoveredStore, { stream }).consult({ question: 'third?' }, agent(), new AbortController().signal)
+    expect(recovered.status).toBe('ok')
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect((await recoveredStore.state('session-a')).usage).toMatchObject({ inputTokens: 240, outputTokens: 16, calls: 2 })
+  })
+
+  it('refuses a model call when its safety reservation exceeds the remaining budget', async () => {
+    const stateFile = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(stateFile)
+    const selections = new AdvisorSelectionStore(() => ({ ...defaults(), sessionTokenBudget: 1 }), stateFile)
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    const stream = vi.fn(() => success())
+    const result = await new AdvisorService(selections, { stream }).consult({ question: 'too large?' }, agent(), new AbortController().signal)
+    expect(result.status).toBe('budget-exhausted')
+    expect(stream).not.toHaveBeenCalled()
+  })
+
+  it('replays a charge left behind after durable usage was already recorded exactly once', async () => {
+    const selections = store()
+    const stateFile = files[files.length - 1]!
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    const ledger = new AdvisorUsageLedger(`${stateFile}.ledger`)
+    const spend = { inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 }
+    const chargeId = await ledger.begin('session-a', spend)
+    ledger.release(chargeId)
+    await selections.addUsage('session-a', spend, undefined, chargeId)
+
+    const result = await new AdvisorService(selections, { stream: () => success('Recorded answer') }).consult({ question: 'next?' }, agent(), new AbortController().signal)
+    expect(result.status).toBe('ok')
+    expect((await selections.state('session-a')).usage).toMatchObject({ inputTokens: 130, outputTokens: 9, calls: 2 })
+    expect(await ledger.entries()).toEqual([])
+  })
+
+  it('charges a conservative reservation when a started attempt reports no usage', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    const stream = vi.fn(() => (async function* () { throw new Error('network down') })())
+    const service = new AdvisorService(selections, { stream })
+
+    const first = await service.consult({ question: 'first?' }, agent(), new AbortController().signal)
+    expect(first.status).toBe('unavailable')
+    expect(first.usage).toBeUndefined()
+    const charged = (await selections.state('session-a')).usage
+    expect(charged.calls).toBe(1)
+    expect(charged.inputTokens).toBeGreaterThan(0)
+    expect(charged.outputTokens).toBeGreaterThan(0)
+    expect(charged.cacheReadTokens).toBeGreaterThan(0)
+    expect(charged.cacheWriteTokens).toBeGreaterThan(0)
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('charges a reservation when cancellation ends an attempt without usage', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    let started = (): void => undefined
+    const streamStarted = new Promise<void>((resolve) => { started = resolve })
+    const controller = new AbortController()
+    const stream = vi.fn((options) => (async function* () {
+      started()
+      await new Promise<void>((resolve) => options.signal!.addEventListener('abort', () => resolve(), { once: true }))
+    })())
+    const service = new AdvisorService(selections, { stream })
+    const pending = service.consult({ question: 'cancel?' }, agent(), controller.signal)
+    await streamStarted
+    controller.abort()
+    const result = await pending
+    expect(result.status).toBe('cancelled')
+    expect((await selections.state('session-a')).usage.inputTokens).toBeGreaterThan(0)
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('charges a reservation when a deadline ends an attempt without usage', async () => {
+    vi.useFakeTimers()
+    const stateFile = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(stateFile)
+    const selections = new AdvisorSelectionStore(() => ({ ...defaults(), timeoutMs: 100 }), stateFile)
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    let started = (): void => undefined
+    const streamStarted = new Promise<void>((resolve) => { started = resolve })
+    const stream = vi.fn((options) => (async function* () {
+      started()
+      await new Promise<void>((resolve) => options.signal!.addEventListener('abort', () => resolve(), { once: true }))
+    })())
+    const pending = new AdvisorService(selections, { stream }).consult({ question: 'deadline?' }, agent(), new AbortController().signal)
+    await streamStarted
+    await vi.advanceTimersByTimeAsync(100)
+    const result = await pending
+    expect(result.status).toBe('unavailable')
+    expect((await selections.state('session-a')).usage.outputTokens).toBeGreaterThan(0)
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the reservation when usage arrives without a terminal finish', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    let started = (): void => undefined
+    const streamStarted = new Promise<void>((resolve) => { started = resolve })
+    const controller = new AbortController()
+    const llm: AdvisorLlm = { stream: (options) => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 5 } } as const
+      started()
+      await new Promise<void>((resolve) => options.signal!.addEventListener('abort', () => resolve(), { once: true }))
+    })() }
+    const pending = new AdvisorService(selections, llm).consult({ question: 'partial?' }, agent(), controller.signal)
+    await streamStarted
+    controller.abort()
+    const result = await pending
+    expect(result.status).toBe('cancelled')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 5 })
+    const charged = (await selections.state('session-a')).usage
+    expect(charged.inputTokens).toBeGreaterThan(40)
+    expect(charged.outputTokens).toBeGreaterThan(5)
+    expect(charged.cacheReadTokens).toBeGreaterThan(0)
+    expect(charged.cacheWriteTokens).toBeGreaterThan(0)
+  })
+
+  it('charges an unreported attempt alongside usage reported by a later attempt', async () => {
+    const selections = store()
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    let calls = 0
+    const llm: AdvisorLlm = { stream: () => {
+      calls += 1
+      if (calls === 1) return (async function* () { throw Object.assign(new Error('network down'), { code: 'NETWORK' }) })()
+      return success('Recovered answer')
+    } }
+    const result = await new AdvisorService(selections, llm).consult({ question: 'mixed?' }, agent(), new AbortController().signal)
+    expect(result.status).toBe('ok')
+    expect(result.usage).toEqual({ inputTokens: 120, outputTokens: 8 })
+    const charged = (await selections.state('session-a')).usage
+    expect(charged.inputTokens).toBeGreaterThan(120)
+    expect(charged.outputTokens).toBeGreaterThan(8)
+    expect(charged.cacheReadTokens).toBeGreaterThan(0)
+    expect(charged.cacheWriteTokens).toBeGreaterThan(0)
+  })
+
+  it('reserves CJK transcript input and cache counters conservatively before the model call', async () => {
+    const selections = store()
+    const stateFile = files[files.length - 1]!
+    await selections.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    const transcript = [user('问'.repeat(400))]
+    const transcriptEstimate = estimateAdvisorTranscript(transcript)
+    expect(transcriptEstimate).toBeGreaterThanOrEqual(400)
+    let reserved: { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } | undefined
+    const llm: AdvisorLlm = { stream: () => (async function* () {
+      const ledger = JSON.parse(await fs.readFile(`${stateFile}.ledger`, 'utf8')) as { entries: Array<{ usage: typeof reserved }> }
+      reserved = ledger.entries[0]?.usage
+      yield { type: 'text-delta', index: 0, text: '已记录。' } as const
+      yield { type: 'usage', usage: { inputTokens: 500, outputTokens: 8 } } as const
+      yield { type: 'finish', reason: { kind: 'stop' } } as const
+    })() }
+    await new AdvisorService(selections, llm).consult({ question: '中文预算？' }, agent(transcript), new AbortController().signal)
+    expect(reserved?.inputTokens).toBeGreaterThanOrEqual(transcriptEstimate * 3)
+    expect(reserved?.cacheReadTokens).toBe(reserved?.inputTokens)
+    expect(reserved?.cacheWriteTokens).toBe(reserved?.inputTokens)
+  })
+
+  it('shares one reservation gate across independent stores and services', async () => {
+    const stateFile = path.join(os.tmpdir(), `dsh-advisor-${randomUUID()}.json`)
+    files.push(stateFile)
+    const firstStore = new AdvisorSelectionStore(defaults, stateFile)
+    const secondStore = new AdvisorSelectionStore(defaults, stateFile)
+    await firstStore.update('session-a', { enabled: true, selection: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    let started = (): void => undefined
+    let release = (): void => undefined
+    const streamStarted = new Promise<void>((resolve) => { started = resolve })
+    const streamRelease = new Promise<void>((resolve) => { release = resolve })
+    const firstStream = vi.fn(() => (async function* () {
+      started()
+      await streamRelease
+      yield { type: 'text-delta', index: 0, text: 'First answer' } as const
+      yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 8 } } as const
+      yield { type: 'finish', reason: { kind: 'stop' } } as const
+    })())
+    const secondStream = vi.fn(() => success('Second answer'))
+    const first = new AdvisorService(firstStore, { stream: firstStream }).consult({ question: 'first?' }, agent(), new AbortController().signal)
+    await streamStarted
+    const ledger = JSON.parse(await fs.readFile(`${stateFile}.ledger`, 'utf8')) as { entries: Array<{ usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } }> }
+    const reservation = ledger.entries[0]!.usage
+    const reservedTokens = reservation.inputTokens + reservation.outputTokens + reservation.cacheReadTokens + reservation.cacheWriteTokens
+    const budget = ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET
+    await secondStore.addUsage('session-a', {
+      inputTokens: budget - reservedTokens + 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0,
+    }, undefined, 'seed')
+
+    const second = await new AdvisorService(secondStore, { stream: secondStream }).consult({ question: 'second?' }, agent(), new AbortController().signal)
+    expect(second.status).toBe('budget-exhausted')
+    expect(secondStream).not.toHaveBeenCalled()
+    release()
+    expect((await first).status).toBe('ok')
+  })
+
+  it('rejects a corrupt ledger with duplicate ids without deleting entries', async () => {
+    const ledgerFile = path.join(os.tmpdir(), `dsh-advisor-ledger-${randomUUID()}.json`)
+    files.push(ledgerFile)
+    const entry = (inputTokens: number) => ({
+      id: 'duplicate', sessionId: 'session-a', createdAt: 1,
+      usage: { inputTokens, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 },
+    })
+    const document = JSON.stringify({ entries: [entry(1), entry(1_000_000)] })
+    await fs.writeFile(ledgerFile, document)
+    await expect(new AdvisorUsageLedger(ledgerFile).entries()).rejects.toThrow()
+    expect(await fs.readFile(ledgerFile, 'utf8')).toBe(document)
+  })
+
+  it('renders an accounting warning together with successful advice', () => {
+    const warning = translate('en', 'advisor.usageAccountingFailed')
+    const rendered = describeAdvisorResult({ status: 'ok', advice: 'Recorded answer', detail: warning, advisor: { provider: 'kimi-code', model: 'k3.1-pro' } })
+    expect(rendered).toContain('Recorded answer')
+    expect(rendered).toContain(warning)
   })
 })
 
@@ -1457,29 +1811,226 @@ describe('requestAdvisor', () => {
     expect(JSON.parse(JSON.stringify(uncounted))).toEqual(uncounted)
   })
 
-  it('reports an empty answer as declined instead of retrying it', async () => {
-    let calls = 0
-    const llm: AdvisorLlm = { stream: () => {
-      calls++
-      return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } as const })()
+  it('retries one empty answer at low effort with a larger unknown cap and adds both usages', async () => {
+    const requests: GenerateOptions<'advisor'>[] = []
+    const llm: AdvisorLlm = { stream: (options) => {
+      requests.push(options)
+      if (requests.length === 1) return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })()
+      return (async function* () {
+        yield { type: 'text-delta', index: 0, text: 'Use the bounded retry.' } as const
+        yield { type: 'usage', usage: { inputTokens: 45, outputTokens: 8 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })()
     } }
-    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
-    expect(result.status).toBe('declined')
-    expect(calls).toBe(1)
+    const result = await requestAdvisor({
+      ...base(), llm, route: { provider: 'minimax-code', model: 'm3', reasoningEffort: 'high' },
+      retryMaxTokens: 2048, signal: new AbortController().signal,
+    })
+    expect(result.status).toBe('ok')
+    expect(result.advice).toContain('bounded retry')
+    expect(requests.map((request) => request.reasoningEffort)).toEqual(['high', 'low'])
+    expect(requests.map((request) => request.maxTokens)).toEqual([1024, 2048])
+    expect(result.usage).toEqual({ inputTokens: 85, outputTokens: 507 })
   })
 
-  it('reports an empty answer cut off at the token limit as truncated, not declined', async () => {
-    // An adaptive-thinking provider spends the whole ceiling reasoning and never writes text:
-    // the advisor was cut off, so a refusal message would send the caller looking in the wrong place.
+  it('treats a terminal error after reasoning-only output as empty and retries it', async () => {
+    let calls = 0
+    const llm: AdvisorLlm = { stream: () => {
+      calls += 1
+      if (calls === 1) return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'ended without an answer', code: 'PROVIDER_ERROR' } } } as const
+      })()
+      return success('Recovered answer')
+    } }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('ok')
+    expect(result.advice).toContain('Recovered answer')
+    expect(calls).toBe(2)
+  })
+
+  it('reports two empty answers as empty-output with their combined usage', async () => {
+    let calls = 0
+    const llm: AdvisorLlm = { stream: () => {
+      calls += 1
+      return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 1024 } } as const
+        yield { type: 'finish', reason: { kind: 'max-tokens' } } as const
+      })()
+    } }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('empty-output')
+    expect(result.advice).toBe('')
+    expect(result.detail).toContain('reasoning')
+    expect(result.usage).toEqual({ inputTokens: 80, outputTokens: 2048 })
+    expect(calls).toBe(2)
+  })
+
+  it('keeps a pure transport failure on the retry unavailable', async () => {
+    let calls = 0
+    const llm: AdvisorLlm = { stream: () => {
+      calls += 1
+      if (calls === 1) return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })()
+      return (async function* () { throw new Error('retry connection failed') })()
+    } }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('unavailable')
+    expect(result.detail).toContain('retry connection failed')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 499 })
+    expect(calls).toBe(2)
+  })
+
+  it('keeps zero-usage terminal failures on the retry unavailable', async () => {
+    for (const kind of ['error', 'aborted'] as const) {
+      let calls = 0
+      const llm: AdvisorLlm = { stream: () => {
+        calls += 1
+        if (calls === 1) return (async function* () {
+          yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+          yield { type: 'finish', reason: { kind: 'stop' } } as const
+        })()
+        return (async function* () {
+          yield { type: 'finish', reason: { kind, failure: { message: `${kind} without output`, code: 'PROVIDER_ERROR' } } } as const
+        })()
+      } }
+      const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+      expect(result.status).toBe('unavailable')
+      expect(result.detail).toContain('without output')
+      expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 499 })
+      expect(calls).toBe(2)
+    }
+  })
+
+  it('never starts a third call when the empty-output retry fails retryably', async () => {
+    const failures: Array<() => AsyncIterable<StreamChunk>> = [
+      () => (async function* () { throw Object.assign(new Error('network down'), { code: 'NETWORK' }) })(),
+      () => (async function* () { throw Object.assign(new Error('rate limited'), { status: 429 }) })(),
+      () => (async function* () {
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'upstream failed', code: 'SERVER', status: 500 } } } as const
+      })(),
+    ]
+    for (const failure of failures) {
+      let calls = 0
+      const llm: AdvisorLlm = { stream: () => {
+        calls += 1
+        if (calls === 1) return (async function* () {
+          yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+          yield { type: 'finish', reason: { kind: 'stop' } } as const
+        })()
+        return failure()
+      } }
+      const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+      expect(result.status).toBe('unavailable')
+      expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 499 })
+      expect(calls).toBe(2)
+    }
+  })
+
+  it('keeps a non-empty answer cut off at the token limit truncated', async () => {
     const llm: AdvisorLlm = { stream: () => (async function* () {
+      yield { type: 'text-delta', index: 0, text: 'Partial advice' } as const
       yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 1024 } } as const
       yield { type: 'finish', reason: { kind: 'max-tokens' } } as const
     })() }
     const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
     expect(result.status).toBe('truncated')
-    expect(result.advice).toBe('')
-    expect(result.detail).toContain('reasoning')
+    expect(result.advice).toBe('Partial advice')
     expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 1024 })
+  })
+
+  it('does not relabel a transport failure that produced no empty response', async () => {
+    const llm: AdvisorLlm = { stream: () => (async function* () { throw new Error('bad request') })() }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('unavailable')
+    expect(result.detail).toBe('bad request')
+  })
+
+  it('keeps zero-usage terminal errors unavailable without an empty retry', async () => {
+    for (const kind of ['error', 'aborted'] as const) {
+      let calls = 0
+      const llm: AdvisorLlm = { stream: () => {
+        calls += 1
+        return (async function* () {
+          yield { type: 'finish', reason: { kind, failure: { message: `${kind} without output`, code: 'PROVIDER_ERROR' } } } as const
+        })()
+      } }
+      const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+      expect(result.status).toBe('unavailable')
+      expect(result.detail).toContain('without output')
+      expect(calls).toBe(1)
+    }
+  })
+
+  it('keeps usage reported before a non-retryable failure', async () => {
+    const llm: AdvisorLlm = { stream: () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 500 } } as const
+      throw new Error('bad request')
+    })() }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('unavailable')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 500 })
+  })
+
+  it('keeps usage when cancellation arrives after the provider reported it', async () => {
+    let started = (): void => undefined
+    const reported = new Promise<void>((resolve) => { started = resolve })
+    const controller = new AbortController()
+    const llm: AdvisorLlm = { stream: (options) => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 500 } } as const
+      started()
+      await new Promise<void>((resolve) => options.signal!.addEventListener('abort', () => resolve(), { once: true }))
+    })() }
+    const pending = requestAdvisor({ ...base(), llm, signal: controller.signal })
+    await reported
+    controller.abort()
+    const result = await pending
+    expect(result.status).toBe('cancelled')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 500 })
+  })
+
+  it('keeps both usages when the empty-output retry reaches its deadline', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    const llm: AdvisorLlm = { stream: (options) => {
+      calls += 1
+      if (calls === 1) return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })()
+      return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 45, outputTokens: 300 } } as const
+        await new Promise<void>((resolve) => options.signal!.addEventListener('abort', () => resolve(), { once: true }))
+      })()
+    } }
+    const pending = requestAdvisor({ ...base(), llm, timeoutMs: 1_000, signal: new AbortController().signal })
+    await vi.advanceTimersByTimeAsync(1_000)
+    const result = await pending
+    expect(result.status).toBe('unavailable')
+    expect(result.detail).toContain('deadline')
+    expect(result.usage).toEqual({ inputTokens: 85, outputTokens: 799 })
+    expect(calls).toBe(2)
+  })
+
+  it('skips the empty retry when the first attempt exhausts the remaining budget', async () => {
+    let calls = 0
+    const llm: AdvisorLlm = { stream: () => {
+      calls += 1
+      return (async function* () {
+        yield { type: 'usage', usage: { inputTokens: 40, outputTokens: 499 } } as const
+        yield { type: 'finish', reason: { kind: 'stop' } } as const
+      })()
+    } }
+    const result = await requestAdvisor({ ...base(), llm, retryTokenBudget: 500, signal: new AbortController().signal })
+    expect(result.status).toBe('empty-output')
+    expect(result.detail).toContain('retry was skipped')
+    expect(result.usage).toEqual({ inputTokens: 40, outputTokens: 499 })
+    expect(calls).toBe(1)
   })
 })
 

@@ -7,7 +7,7 @@ export const dictionary: Record<QianfanLocaleKey, string> = {
   loading: "Загрузка…",
   moreNotes: "Подробнее",
   keySection: "Ключ плана",
-  keyConfigured: "Ключ плана сохранён; учётные данные лежат только в шифрованном хранилище хоста.",
+  keyConfigured: "Ключ плана сохранён; учётные данные лежат только в хранилище учётных данных хоста.",
   keyMissing: "Ключа пока нет. Создайте ключ Token Plan в консоли Qianfan.",
   keyPlaceholder: "Вставьте ключ Qianfan Token Plan",
   saveKey: "Сохранить ключ",

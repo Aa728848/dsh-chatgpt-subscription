@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { CredentialReadCache, fileCredentialIdentity } from '../../common/credential-read-cache.ts'
 import type { CredentialStore, TokenStore, StoredOAuthCredentials } from './token-store.ts'
 import { CorruptStoredDocumentError, parseStoredCredentials } from './token-store.ts'
+import { t } from '../../common/i18n/index.ts'
 
 const PROTECT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -57,7 +58,12 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
    */
   private readonly cache = new CredentialReadCache<T>(() => fileCredentialIdentity(this.path))
 
-  constructor(private readonly path: string, private readonly parse: (value: unknown) => T) {
+  private readonly path: string
+  private readonly parse: (value: unknown) => T
+
+  constructor(path: string, parse: (value: unknown) => T) {
+    this.path = path
+    this.parse = parse
     if (process.platform !== 'win32') throw new Error('Windows DPAPI storage requires Windows')
     if (dirname(path) === path) throw new Error('invalid DPAPI credential path')
   }
@@ -70,7 +76,7 @@ export class WindowsDpapiCredentialStore<T> implements CredentialStore<T> {
       try {
         return this.parse(JSON.parse(result.stdout) as unknown)
       } catch {
-        throw new CorruptStoredDocumentError('DPAPI credential payload is invalid')
+        throw new CorruptStoredDocumentError(t('storage.dpapiPayloadInvalid'))
       }
     })
   }

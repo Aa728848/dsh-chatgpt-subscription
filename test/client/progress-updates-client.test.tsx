@@ -803,7 +803,7 @@ describe('B. 设置页：独立一格，全部设置卡片与按钮交互', () =
       container.querySelector<HTMLButtonElement>('[data-dsh-part="settings-advisor-configure"]')!.click()
     })
     const budget = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-advisor-budget"]')!
-    expect(budget.value).toBe('200000')
+    expect(budget.value).toBe('1000000')
     const retries = container.querySelector<HTMLInputElement>('[data-dsh-part="settings-advisor-retry"]')!
     expect(retries.value).toBe('1')
     await act(async () => {

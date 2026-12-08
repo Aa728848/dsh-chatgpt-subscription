@@ -7,7 +7,7 @@ export const dictionary: Record<AtpLocaleKey, string> = {
   title: 'Alibaba Bailian (Token Plan)',
   pageDesc: 'Ключ тарифа для моделей Bailian, Alibaba Cloud и Qwen Cloud.',
   loading: 'Загрузка...',
-  keyConfigured: 'Ключ тарифа сохранён; учётные данные остаются в зашифрованном хранилище хоста.',
+  keyConfigured: 'Ключ тарифа сохранён; учётные данные остаются в хранилище учётных данных хоста.',
   keyMissing: 'Ключа нет. Создайте ключ тарифа (sk-sp-…) в консоли на странице Token Plan.',
   keyPlaceholder: 'Вставьте ключ Token Plan',
   testConnection: 'Проверить связь',

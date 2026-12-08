@@ -45,24 +45,23 @@ export const zh = {
   proxyDetectedEffective: '（已自动生效）',
   proxyNoneDetected: '未检测到系统代理，将使用直连',
   proxyDirectHint: '本插件的全部请求将直接连接，不经过任何代理服务器。',
-  // Where the account pool is stored: the selection control and everything that explains it. The card names the
-  // store this host actually resolved — `keyring` is three different stores depending on the platform — because
-  // an account that cannot be saved is the failure this whole control exists to fix. A change made here takes
-  // effect at once; a `poolStorage` written into the profile only takes effect on the next plugin apply.
-  poolStorageTitle: '账号存储位置',
+  // This one choice covers account pools and the seven single-key lines. The card names
+  // the store this host actually resolved because a credential that cannot be saved is
+  // the failure the control exists to fix.
+  poolStorageTitle: '凭据存储位置',
   poolStorageKeyring: '桌面密钥环',
   poolStorageCredentials: 'DSH 凭据库',
-  poolStorageKeyringHint: '桌面端推荐，使用系统加密密钥环；无桌面环境的服务器请改选「DSH 凭据库」。',
-  poolStorageCredentialsHint: '保存在 DSH 凭据文件中，适合无桌面环境的服务器（不额外加密，依赖文件权限保护）。',
+  poolStorageKeyringHint: '同时保存多账号池和七条单 Key 线路的 API Key；桌面端推荐，使用系统加密密钥环。',
+  poolStorageCredentialsHint: '同时保存多账号池和七条单 Key 线路的 API Key；适合无桌面环境的服务器，不额外加密，依赖文件权限保护。',
   poolStorageEffective: '当前实际使用：{storage}',
   poolStorageBackendKeyring: '桌面密钥环（Secret Service），静态加密',
   poolStorageBackendDpapi: 'Windows DPAPI，静态加密',
   poolStorageBackendKeychain: 'macOS 钥匙串，静态加密',
   poolStorageBackendCredentials: 'DSH 凭据库（.credentials.yaml），由文件权限保护',
-  poolStorageSwitchWarning: '已保存在另一个存储里的账号会留在原处，切回去之前不会显示。不会做迁移。',
-  poolStorageUnavailableKeyring: '这台主机上没有可用的桌面密钥环，因此号池无法读写。请把「账号存储位置」改成 DSH 凭据库。',
-  poolStorageUnavailableCredentials: '这个 harness 没有凭据库（ctx.credentials），因此号池无法读写。请把「账号存储位置」改成桌面密钥环。',
-  poolStorageUnavailableStore: '号池存储这次没有应答，所以这里没有列出账号——账号并没有被删除，存储恢复后重新打开本页即可。',
+  poolStorageSwitchWarning: '已保存在另一个存储里的账号和 API Key 会留在原处，切回去之前不会显示。不会迁移、复制或自动回退；当前存储里没有的 API Key 需要重新保存。',
+  poolStorageUnavailableKeyring: '这台主机没有可用的桌面密钥环，因此多账号池和单 Key 凭据无法读写。请把「凭据存储位置」改成 DSH 凭据库。',
+  poolStorageUnavailableCredentials: '这台主机没有可用的 DSH 凭据库，因此多账号池和单 Key 凭据无法读写。请把「凭据存储位置」改成桌面密钥环。',
+  poolStorageUnavailableStore: '凭据存储这次没有应答，所以这里没有列出账号——账号和 API Key 并没有被删除，存储恢复后重新打开本页即可。',
   enhancements: '增强功能',
   fastMode: '快速模式（1.5x 速度）',
   fastModeHint: '提升 Token 生成速度至约 1.5 倍；将以约 2x–2.5x 速度消耗 Codex 订阅额度。',
@@ -355,24 +354,23 @@ export const en: Record<keyof typeof zh, string> = {
   proxyDetectedEffective: ' (active)',
   proxyNoneDetected: 'No system proxy detected; connecting directly',
   proxyDirectHint: 'Every request from this plugin connects directly without using any proxy server.',
-  // Where the account pool lives: the selector and every sentence that explains
-  // it. The card names the store this host actually resolved — `keyring` is three
-  // different stores depending on the platform — because an account that cannot be
-  // saved is the failure this control exists to fix.
-  poolStorageTitle: 'Account storage',
+  // This one choice covers account pools and the seven single-key lines. The card
+  // names the store this host actually resolved because a credential that cannot
+  // be saved is the failure the control exists to fix.
+  poolStorageTitle: 'Credential storage',
   poolStorageKeyring: 'Desktop keyring',
   poolStorageCredentials: 'DSH credential store',
-  poolStorageKeyringHint: 'Desktop installs only: uses the OS keyring (DPAPI / Keychain / Secret Service). On a server or a headless Linux host the keyring is usually unavailable and sign-in will fail — pick the DSH credential store instead.',
-  poolStorageCredentialsHint: 'The standard DSH secret store ($DSH_HOME/.credentials.yaml). POSIX: 0600 enforced, owner-only; Windows: profile ACL, no mode enforcement. Use this on servers and any host without a desktop keyring. Stored unencrypted at rest, protected by the host.',
+  poolStorageKeyringHint: 'Stores account pools and API keys for the seven single-key lines in the OS keyring (DPAPI / Keychain / Secret Service). Recommended for desktop installs.',
+  poolStorageCredentialsHint: 'Stores account pools and API keys for the seven single-key lines in the DSH credential file. Use this on servers and hosts without a desktop keyring; it is not encrypted at rest and relies on file permissions.',
   poolStorageEffective: 'In use now: {storage}',
   poolStorageBackendKeyring: 'desktop keyring (Secret Service), encrypted at rest',
   poolStorageBackendDpapi: 'Windows DPAPI, encrypted at rest',
   poolStorageBackendKeychain: 'macOS Keychain, encrypted at rest',
   poolStorageBackendCredentials: 'DSH credential store (.credentials.yaml), protected by file permissions',
-  poolStorageSwitchWarning: 'Accounts saved in the other store stay there and are not shown until you switch back. There is no migration.',
-  poolStorageUnavailableKeyring: 'This host has no usable desktop keyring, so the account pool cannot be read or written. Switch Account storage to the DSH credential store.',
-  poolStorageUnavailableCredentials: 'This harness has no credential store (ctx.credentials), so the account pool cannot be read or written. Switch Account storage to the desktop keyring.',
-  poolStorageUnavailableStore: 'The pool store did not answer this time, so no accounts are listed here — none were deleted; reopen this page once the store answers again.',
+  poolStorageSwitchWarning: 'Accounts and API keys saved in the other store stay there and are not shown until you switch back. Nothing is migrated, copied, or silently rolled back; API keys missing from the current store must be saved again.',
+  poolStorageUnavailableKeyring: 'This host has no usable desktop keyring, so account pools and single-key credentials cannot be read or written. Switch Credential storage to the DSH credential store.',
+  poolStorageUnavailableCredentials: 'This host has no usable DSH credential store, so account pools and single-key credentials cannot be read or written. Switch Credential storage to the desktop keyring.',
+  poolStorageUnavailableStore: 'The credential store did not answer this time, so no accounts are listed here — accounts and API keys were not deleted; reopen this page once the store answers again.',
   enhancements: 'Enhancements',
   fastMode: 'Fast mode (1.5x speed)',
   fastModeHint: 'Generates tokens ~1.5x faster; consumes Codex subscription quota at ~2x–2.5x the normal rate.',

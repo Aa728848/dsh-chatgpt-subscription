@@ -32,6 +32,8 @@ const DOCUMENT_SCHEMA = zod.object({
     recentRoute: ROUTE_SCHEMA.optional(),
   }).default({}),
   sessions: zod.record(zod.string(), SESSION_SCHEMA).default({}),
+  // Idempotency keys for ledger charges; pruned after their ledger entry is gone.
+  charges: zod.record(zod.string(), zod.number()).default({}),
 })
 const validateDocument = ((input: unknown) => DOCUMENT_SCHEMA.parse(input) as AdvisorDocument) as z<AdvisorDocument>
 
@@ -44,6 +46,7 @@ interface SessionDocument {
 interface AdvisorDocument {
   defaults: { enabled?: boolean; route?: AdvisorRoute; recentRoute?: AdvisorRoute }
   sessions: Record<string, SessionDocument>
+  charges: Record<string, number>
 }
 
 export interface AdvisorDefaults extends AdvisorLimits {
@@ -80,13 +83,22 @@ export class AdvisorSelectionStore {
   private pendingUsage: Promise<unknown> = Promise.resolve()
   /** A catalog fallback is a seed, not a user choice: resolve it once per process. */
   private catalogRoute: AdvisorRoute | null | undefined
+  readonly filePath: string
+  private readonly defaults: () => AdvisorDefaults
+  private readonly lineage?: AdvisorLineage
+  private readonly firstRoute?: () => Promise<AdvisorRoute | null>
+
   constructor(
-    private readonly defaults: () => AdvisorDefaults,
+    defaults: () => AdvisorDefaults,
     filePath?: string,
-    private readonly lineage?: AdvisorLineage,
-    private readonly firstRoute?: () => Promise<AdvisorRoute | null>,
+    lineage?: AdvisorLineage,
+    firstRoute?: () => Promise<AdvisorRoute | null>,
   ) {
-    this.store = new FilePreferencesStore(validateDocument, filePath ?? path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-advisor.json'))
+    this.filePath = filePath ?? path.join(dshHomeDir(), 'storages', 'dsh-chatgpt-subscription-advisor.json')
+    this.defaults = defaults
+    this.lineage = lineage
+    this.firstRoute = firstRoute
+    this.store = new FilePreferencesStore(validateDocument, this.filePath)
   }
 
   private base(fallback: AdvisorDefaults): { enabled: boolean; route: AdvisorRoute | null; recentRoute: AdvisorRoute | null } {
@@ -200,16 +212,24 @@ export class AdvisorSelectionStore {
    * Add one consultation's spend and return the conversation's total. Spend lands on
    * the lineage root whichever member consulted.
    */
-  async addUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader): Promise<AdvisorUsage> {
+  budgetSessionId(sessionId: string, header?: AdvisorSessionHeader): string {
+    const chain = this.chain(sessionId, header)
+    return chain[chain.length - 1]!
+  }
+
+  async addUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader, chargeId?: string): Promise<AdvisorUsage> {
     // Siblings can consult concurrently and the shared total is a read-modify-write;
     // queue it so one consultation cannot overwrite another.
-    const operation = this.pendingUsage.then(() => this.recordUsage(sessionId, usage, header))
+    const operation = this.pendingUsage.then(() => this.recordUsage(sessionId, usage, header, chargeId))
     this.pendingUsage = operation.then(() => undefined, () => undefined)
     return operation
   }
 
-  private async recordUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader): Promise<AdvisorUsage> {
+  private async recordUsage(sessionId: string, usage: AdvisorUsage, header?: AdvisorSessionHeader, chargeId?: string): Promise<AdvisorUsage> {
     const state = await this.state(sessionId, header)
+    const charges = { ...this.store.get().charges }
+    // A ledger replay after a crash must not charge the same consultation twice.
+    if (chargeId !== undefined && charges[chargeId] !== undefined) return state.usage
     const chain = this.chain(sessionId, header)
     const budgetSessionId = chain[chain.length - 1]!
     const sessions = { ...this.store.get().sessions }
@@ -229,8 +249,24 @@ export class AdvisorSelectionStore {
     }
     const previous: SessionDocument = sessions[budgetSessionId] ?? { usage: { ...ZERO_USAGE }, updatedAt: 0 }
     sessions[budgetSessionId] = { ...previous, usage: merged, updatedAt: Date.now() }
-    await this.commit(sessions)
+    if (chargeId !== undefined) charges[chargeId] = Date.now()
+    await this.commit(sessions, undefined, charges)
     return merged
+  }
+
+  /** Drop old idempotency keys while retaining every ledger entry and recent charge. */
+  async pruneCharges(active: ReadonlySet<string>): Promise<void> {
+    const operation = this.pendingUsage.then(async () => {
+      await this.store.hydrate()
+      const current = this.store.get().charges
+      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1_000
+      const next = Object.fromEntries(Object.entries(current).filter(([id, recordedAt]) => active.has(id) || recordedAt >= cutoff))
+      const changed = Object.keys(next).length !== Object.keys(current).length
+        || Object.keys(next).some((id) => current[id] === undefined)
+      if (changed) await this.store.update({ charges: next })
+    })
+    this.pendingUsage = operation.then(() => undefined, () => undefined)
+    await operation
   }
 
   /**
@@ -260,10 +296,15 @@ export class AdvisorSelectionStore {
     }
   }
 
-  private async commit(sessions: Record<string, SessionDocument>, defaults?: AdvisorDocument['defaults']): Promise<void> {
+  private async commit(
+    sessions: Record<string, SessionDocument>,
+    defaults?: AdvisorDocument['defaults'],
+    charges?: AdvisorDocument['charges'],
+  ): Promise<void> {
     const retained = Object.entries(sessions).sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 512)
-    await this.store.update(defaults === undefined
-      ? { sessions: Object.fromEntries(retained) }
-      : { sessions: Object.fromEntries(retained), defaults })
+    const patch: Partial<AdvisorDocument> = { sessions: Object.fromEntries(retained) }
+    if (defaults !== undefined) patch.defaults = defaults
+    if (charges !== undefined) patch.charges = charges
+    await this.store.update(patch)
   }
 }

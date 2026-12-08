@@ -123,7 +123,7 @@
 
 ### 宿主内核与存储（`src/host/common/` & `src/host/infra/storage/`）
 
-- **统一多账号池（`account-pool.ts` + `pool-storage.ts`）**：提供 `sequential`（顺序耗尽）、`round-robin`（轮询）、`sticky`（粘性固定）三种轮转策略、429 冷却计时、401 失效标记、主账号指定与备注；支持 `keyring` 与 `credentials` 双存储后端。账号主键必须使用**不可变内部 ID / 记录槽标识**，严禁用会轮换的 `refresh_token` 或其哈希做主键。故障切换路径在令牌刷新后再次校验账号可用性，确保并发删号或鉴权失效时平滑轮转。
+- **统一多账号池（`account-pool.ts` + `pool-storage.ts`）**：提供 `sequential`（顺序耗尽）、`round-robin`（轮询）、`sticky`（粘性固定）三种轮转策略、429 冷却计时、401 失效标记、主账号指定与备注；支持 `keyring` 与 `credentials` 双存储后端。`pool-storage.ts` 暴露设置水合与凭据 record seam 的只读入口，供单 Key 存储按显式模式解析；选择不可用时明确失败，不替换后端。账号主键必须使用**不可变内部 ID / 记录槽标识**，严禁用会轮换的 `refresh_token` 或其哈希做主键。故障切换路径在令牌刷新后再次校验账号可用性，确保并发删号或鉴权失效时平滑轮转。
 - **跨平台凭据与原子存储（`src/host/infra/storage/platform-token-store.ts`）**：提供 `createPlatformCredentialStore`、`VerifiedCredentialStore`、`VerifiedJsonSettingsStore`、`serializePathOperation`（按解析后路径串行化读写）与 `writeAtomicPrivateFile`（临时文件原子替换 + 写后回读校验）。Windows DPAPI 清除直接走 `fs.unlink`，不再拉起 shell 子进程；Linux 凭据、本地状态与签到文件统一保持 `0600` 属主权限。
 - **HTTP 路由、流式 SSE 与 JSON 辅助**：`route-http.ts`（含 `parseCommonSettingsPatch` 与超限请求体中止后的晚到事件忽略守卫）、`sse-reader.ts`（`readStreamLines` 增量流式读行，避免每 chunk `buffer.split('\n')`）、`json-utils.ts`、`cache-stats-tracker.ts`、`scoped-catalog-manager.ts`、`settings-compat.ts`（`createRegisteredPreferenceStore`）与 `same-origin.ts`（`isSameOriginMutation` 精确 `Origin`/`Host` 匹配、`bearerTokenMatches` 拒空令牌 + `timingSafeEqual`、`isLoopbackAuthority` / `isLoopbackOrigin`）。
 - **路由归属声明（`provider-route.ts`）**：通过 `claimProviderRoute` 安全调用 `ctx.llm.registerAdapter`，遇到 `DUPLICATE_ADAPTER`（如与其他插件撞 Provider ID）时平滑降级为卡片冲突提示，并在占用解除后自动接管，绝不导致整个插件挂载崩溃。
@@ -139,7 +139,7 @@
 
 ### Provider 与 Runtime 共享层
 
-- **单 Key OpenAI 兼容线路层（`src/host/providers/_openai-chat/`）**：提供 `adapter`、`catalog`、`client`、`mapper`、`routes`、`token-store` 全套积木，配合 `src/shared/single-key-contracts.ts` 复用无副作用 DTO。
+- **单 Key OpenAI 兼容线路层（`src/host/providers/_openai-chat/`）**：提供 `adapter`、`catalog`、`client`、`mapper`、`routes`、`token-store` 全套积木，配合 `src/shared/single-key-contracts.ts` 复用无副作用 DTO。共享 `token-store` 在每次操作前等待设置水合，并按 `poolStorage` 模式与 revision 解析后端；同一解析路径上的读写保持串行。`credentials` 使用 `dsh-chatgpt-subscription/single-key-<sha256(解析路径)>` record，`keyring` 保持各平台现有位置；模式切换不迁移、不复制、不回退。
 - **跨线路共享层（`src/host/providers/_shared/`）**：收录 `openai-chat-compat-mapper`、`gateway-chat-mapper`、`opencode-{catalog,chat-mapper,mappers}`、`regional-{adapter,token-store,account-pool}`、`cli-{token-store,account-pool}`、`key-pool*` / `endpoint-key-pool` / `pooled-key-adapter` / `key-token-store`、`{oauth-pool,device-oauth,pooled-api,key-pool}-routes`、`scoped-remote-compaction`、`daily-checkin`、`{image,video}-tool-helpers`。
 - **Claude 共享层（`src/host/providers/_claude-shared/`）**：供 `claude`（订阅）与 `claude-api` 共用第一方版本、cch 种子与请求头构造。
 - **运行时共享辅助**：`src/host/runtime/event-host.ts` 统一事件订阅与尾部系统提示段安装；`src/host/runtime/guards/cache-guard-shared.ts` 共享前缀缓存守卫的方法包装与恢复机制。

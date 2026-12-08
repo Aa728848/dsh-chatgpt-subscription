@@ -8,7 +8,7 @@ export const ADVISOR_DEFAULT_TIMEOUT_MS = 540_000
 export const ADVISOR_TOOL_TIMEOUT_MS = 600_000
 export const ADVISOR_DEFAULT_MAX_TOKENS = 4_096
 export const ADVISOR_DEFAULT_CONTEXT_TOKENS = 100_000
-export const ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET = 200_000
+export const ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET = 1_000_000
 
 export type AdvisorFocus = 'plan' | 'stuck' | 'direction' | 'completion' | 'other'
 export interface AdvisorRoute {
@@ -41,7 +41,7 @@ export interface AdvisorStateDto {
   limits: AdvisorLimits
   usage: AdvisorUsage
 }
-export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'budget-exhausted'
+export type AdvisorResultStatus = 'ok' | 'truncated' | 'declined' | 'empty-output' | 'disabled' | 'unconfigured' | 'unavailable' | 'cancelled' | 'budget-exhausted'
 export interface AdvisorTokenUsage {
   inputTokens?: number
   outputTokens?: number

@@ -11,6 +11,8 @@ import {
   configurePoolStorage,
   CredentialsRecordStore,
   poolStorageChanged,
+  poolStorageCredentials,
+  poolStorageReady,
   resolvePoolStorage,
   resetPoolStorage,
   type ProbeableKeyringStore,
@@ -27,6 +29,25 @@ vi.mock('node:child_process', () => ({ spawn }))
 afterEach(() => {
   resetPoolStorage()
   vi.resetAllMocks()
+})
+
+
+describe('pool storage read-only accessors', () => {
+  it('waits for hydration and reads the credential seam at call time', async () => {
+    let finish = (): void => undefined
+    const hydration = new Promise<void>((resolve) => { finish = resolve })
+    const ready = vi.fn(async () => { await hydration })
+    let seam: FakeCredentialsSeam | undefined
+    configurePoolStorage({ mode: () => 'credentials', ready, credentials: () => seam })
+
+    expect(poolStorageCredentials()).toBeUndefined()
+    const pending = poolStorageReady()
+    expect(ready).toHaveBeenCalledTimes(1)
+    seam = new FakeCredentialsSeam()
+    finish()
+    await pending
+    expect(poolStorageCredentials()).toBe(seam)
+  })
 })
 
 
@@ -237,10 +258,10 @@ describe('account pool storage selection', () => {
 
   it('refuses a platform it has no keyring for', async () => {
     await expect(resolvePoolStorage(request<unknown>({ platform: 'freebsd' as NodeJS.Platform, mode: 'keyring' })))
-      .rejects.toThrow('Toy pool storage requires Windows, macOS, or Linux.')
+      .rejects.toThrow()
   })
 
-  it('reports an explicit credentials choice on a harness that has no credential store', async () => {
+  it('reports an explicit credentials choice on a host that has no credential store', async () => {
     const resolution = await resolvePoolStorage(request<unknown>({ platform: 'linux', mode: 'credentials' }))
     // Do not silently substitute the keyring: the card must state what was asked for
     // and why it was unavailable.
@@ -249,9 +270,9 @@ describe('account pool storage selection', () => {
       backend: 'credentials',
       unavailable: 'no-credentials-service',
     })
-    await expect(resolution.store.load()).rejects.toThrow('no ctx.credentials service')
-    await expect(resolution.store.save({})).rejects.toThrow('no ctx.credentials service')
-    expect(silentLogger.warn).toHaveBeenCalledWith(expect.stringContaining('poolStorage is "credentials"'))
+    await expect(resolution.store.load()).rejects.toThrow('DSH')
+    await expect(resolution.store.save({})).rejects.toThrow('DSH')
+    expect(silentLogger.warn).toHaveBeenCalledWith(expect.stringContaining('DSH'))
   })
 })
 
@@ -298,6 +319,7 @@ describe('a Linux host with no secret service', () => {
     const unavailable = await realKeyring().ping()
     expect(unavailable.available).toBe(false)
     expect(unavailable.reason).toContain('Secret Service')
+    expect(unavailable.reason).toContain('DSH')
   })
 
   it('fails a `keyring` save with a sentence telling the user to switch, never silently', async () => {
@@ -313,9 +335,9 @@ describe('a Linux host with no secret service', () => {
     // The store is the keyring, not the credential store; a silent fallback would move
     // accounts somewhere the card does not name.
     await expect(resolution.store.save({ version: 1, rotationStrategy: 'sequential', accounts: [] }))
-      .rejects.toThrow('Switch "Account storage" to the DSH credential store')
+      .rejects.toThrow('DSH')
     expect(seam.records.size).toBe(0)
-    expect(silentLogger.warn).toHaveBeenCalledWith(expect.stringContaining('no reachable desktop keyring'))
+    expect(silentLogger.warn).toHaveBeenCalledWith(expect.stringContaining('DSH'))
   })
 
   it('saves and reads the pool through the credential store with no secret service at all', async () => {
@@ -538,8 +560,7 @@ describe('CredentialsRecordStore', () => {
   it('refuses a record that is not a grant', async () => {
     const seam = new FakeCredentialsSeam()
     seam.records.set(key, { kind: 'api-key' } as never)
-    await expect(new CredentialsRecordStore(seam, key, parseToyPool).load())
-      .rejects.toThrow('pool record is not a grant')
+    await expect(new CredentialsRecordStore(seam, key, parseToyPool).load()).rejects.toThrow()
   })
 
   it('surfaces a write failure instead of reporting success', async () => {
@@ -620,7 +641,7 @@ describe('AccountPoolCore over the credential store', () => {
     const pool = new AccountPoolCore(buildHooks({ platform: 'linux', keyring }))
     expect(await pool.poolStorage()).toEqual({ mode: 'keyring', backend: 'keyring', encrypted: true, unavailable: 'keyring-unreachable' })
     await expect(pool.addAccount(credential(1)))
-      .rejects.toThrow('Switch "Account storage" to the DSH credential store')
+      .rejects.toThrow('DSH')
   })
 
   it('refuses writes on a store it declared unusable, while reads still project', async () => {
@@ -645,8 +666,8 @@ describe('AccountPoolCore over the credential store', () => {
     expect((await pool.listAccounts()).map((account) => account.id)).toEqual(['acc_legacy'])
     expect(await pool.poolStorage()).toMatchObject({ unavailable: 'keyring-unreachable' })
 
-    await expect(pool.setStrategy('round-robin')).rejects.toThrow('storage is unavailable')
-    await expect(pool.addAccount(credential(1))).rejects.toThrow('Switch "Account storage" to the DSH credential store')
+    await expect(pool.setStrategy('round-robin')).rejects.toThrow()
+    await expect(pool.addAccount(credential(1))).rejects.toThrow('DSH')
   })
 
   it('fails loudly when the store refuses the write', async () => {

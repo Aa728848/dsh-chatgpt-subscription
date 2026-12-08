@@ -15,6 +15,7 @@ import { readReasoningSeedNames, rememberReasoningSeedNames, type ReasoningSeedN
 import { SeedProviderIcon } from './seed-provider-icon.tsx'
 import { fallbackTranslate, type CopySeat } from './updates-panel.tsx'
 import { formatCapacity, parseCapacityOrZero } from '../../common/format.ts'
+import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../../shared/advisor-contracts.ts'
 import type {
   ConfigFormSnapshot,
   ProgressSettingsForm,
@@ -48,7 +49,7 @@ export const COMPACT_THRESHOLD_DEFAULT = 0
 
 /** Advisor numeric ranges and defaults, copied from the host `Config` schema. */
 export const ADVISOR_LIMITS = {
-  budget: { min: 0, max: 10_000_000, step: 1, fallback: 200_000 },
+  budget: { min: 0, max: 10_000_000, step: 1, fallback: ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET },
   output: { min: 256, max: 32_768, step: 1, fallback: 4_096 },
   context: { min: 8_000, max: 1_000_000, step: 1, fallback: 100_000 },
   timeout: { min: 1_000, max: 540_000, step: 1, fallback: 540_000 },
@@ -1049,7 +1050,7 @@ if (detailView === 'advisor') {
               className="dsh-progress-number dsh-progress-number-wide"
               data-dsh-part="settings-advisor-budget"
               aria-label={translate('settingsAdvisorSessionBudgetName')}
-              value={advisorDrafts['advisorBudget'] ?? '200000'}
+              value={advisorDrafts['advisorBudget'] ?? String(ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET)}
               disabled={!writable}
               onChange={(event) => { editAdvisorNumber('advisorBudget', 'advisorSessionTokenBudget', event.target.value, ADVISOR_LIMITS.budget) }}
               onBlur={() => { setAdvisorDrafts((prev) => ({ ...prev, advisorBudget: String(advisorBudget) })) }}

@@ -3,9 +3,15 @@ import { spawn } from 'node:child_process'
 import { CorruptStoredDocumentError } from './token-store.ts'
 import { CredentialReadCache, keyringCredentialIdentity } from '../../common/credential-read-cache.ts'
 import type { CredentialStore } from './token-store.ts'
+import { t } from '../../common/i18n/index.ts'
 
-const UNAVAILABLE = 'Linux encrypted credential storage requires secret-tool (libsecret) and an unlocked Secret Service keyring.'
-const INVALID = 'Secret Service credential payload is invalid'
+function unavailable(): string {
+  return t('storage.secretServiceUnavailable')
+}
+
+function invalid(): string {
+  return t('storage.secretServiceInvalid')
+}
 
 export interface SecretServiceAvailability {
   available: boolean
@@ -50,12 +56,12 @@ function envelopeFrom(parsed: unknown): ChunkEnvelope | null {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
   const marker = (parsed as Record<string, unknown>)[ENVELOPE_KEY]
   if (marker === undefined) return null
-  if (typeof marker !== 'object' || marker === null) throw new CorruptStoredDocumentError(INVALID)
+  if (typeof marker !== 'object' || marker === null) throw new CorruptStoredDocumentError(invalid())
   const { gen, chunks, bytes } = marker as Record<string, unknown>
   if (typeof gen !== 'string' || gen === ''
     || typeof chunks !== 'number' || !Number.isInteger(chunks) || chunks < 1 || chunks > MAX_SHARDS
     || typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 0) {
-    throw new CorruptStoredDocumentError(INVALID)
+    throw new CorruptStoredDocumentError(invalid())
   }
   return { gen, chunks, bytes }
 }
@@ -66,11 +72,15 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
     () => keyringCredentialIdentity(KEYRING_READ_CACHE_TTL_MS),
   )
 
-  constructor(
-    private readonly service: string,
-    private readonly account: string,
-    private readonly parse: (value: unknown) => T,
-  ) {}
+  private readonly service: string
+  private readonly account: string
+  private readonly parse: (value: unknown) => T
+
+  constructor(service: string, account: string, parse: (value: unknown) => T) {
+    this.service = service
+    this.account = account
+    this.parse = parse
+  }
 
   /**
    * The keyring manager label comes from the entry's own service attribute, so
@@ -98,7 +108,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
     try {
       const result = await runSecretTool(['lookup', ...this.attributes()])
       if (result.code === 0 || (result.code === 1 && !result.hasStderr)) return { available: true }
-      return { available: false, reason: UNAVAILABLE }
+      return { available: false, reason: unavailable() }
     } catch (error) {
       return { available: false, reason: error instanceof Error ? error.message : String(error) }
     }
@@ -108,25 +118,25 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
     return this.cache.load(async () => {
       const result = await runSecretTool(['lookup', ...this.attributes()])
       if (result.code === 1 && !result.hasStderr && result.stdout === '') return null
-      if (result.code !== 0) throw new Error(UNAVAILABLE)
+      if (result.code !== 0) throw new Error(unavailable())
       let parsed: unknown
       try {
         parsed = JSON.parse(result.stdout) as unknown
       } catch {
-        throw new CorruptStoredDocumentError(INVALID)
+        throw new CorruptStoredDocumentError(invalid())
       }
       const envelope = envelopeFrom(parsed)
       if (envelope === null) {
         try {
           return this.parse(parsed)
         } catch {
-          throw new CorruptStoredDocumentError(INVALID)
+          throw new CorruptStoredDocumentError(invalid())
         }
       }
       const pieces: string[] = []
       for (let index = 0; index < envelope.chunks; index += 1) {
         const shard = await runSecretTool(['lookup', ...this.shardAttributes(envelope.gen, index)])
-        if (shard.code !== 0) throw new CorruptStoredDocumentError(INVALID)
+        if (shard.code !== 0) throw new CorruptStoredDocumentError(invalid())
         pieces.push(shard.stdout)
       }
       try {
@@ -135,7 +145,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
         if (decoded.length !== envelope.bytes) throw new Error('shard byte count mismatch')
         return this.parse(JSON.parse(decoded.toString('utf8')) as unknown)
       } catch {
-        throw new CorruptStoredDocumentError(INVALID)
+        throw new CorruptStoredDocumentError(invalid())
       }
     })
   }
@@ -147,7 +157,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
     const stale = await this.storedEnvelope()
     if (bytes < SECRET_TOOL_STDIN_LIMIT) {
       const result = await runSecretTool(['store', '--label=' + this.label, ...this.attributes()], payload)
-      if (result.code !== 0) throw new Error(UNAVAILABLE)
+      if (result.code !== 0) throw new Error(unavailable())
     } else {
       await this.saveChunked(payload, bytes)
     }
@@ -162,7 +172,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
   private async saveChunked(payload: string, bytes: number): Promise<void> {
     const encoded = Buffer.from(payload, 'utf8').toString('base64')
     const chunks = Math.ceil(encoded.length / SHARD_PAYLOAD_SIZE)
-    if (chunks > MAX_SHARDS) throw new Error('Secret Service credential payload is too large')
+    if (chunks > MAX_SHARDS) throw new Error(t('storage.secretServiceTooLarge'))
     const gen = randomBytes(6).toString('hex')
     for (let index = 0; index < chunks; index += 1) {
       const piece = encoded.slice(index * SHARD_PAYLOAD_SIZE, (index + 1) * SHARD_PAYLOAD_SIZE)
@@ -172,7 +182,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
       )
       if (shard.code !== 0) {
         await this.clearShards(gen, index)
-        throw new Error(UNAVAILABLE)
+        throw new Error(unavailable())
       }
     }
     const envelope: ChunkEnvelope = { gen, chunks, bytes }
@@ -182,7 +192,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
     )
     if (commit.code !== 0) {
       await this.clearShards(gen, chunks)
-      throw new Error(UNAVAILABLE)
+      throw new Error(unavailable())
     }
   }
 
@@ -218,7 +228,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
     // Probe first: the envelope names the shard generation, and a missing entry needs
     // no clear (also avoiding the secret-tool segfault noted above).
     const probe = await runSecretTool(['lookup', ...this.attributes()])
-    if (probe.code !== 0 && !(probe.code === 1 && !probe.hasStderr)) throw new Error(UNAVAILABLE)
+    if (probe.code !== 0 && !(probe.code === 1 && !probe.hasStderr)) throw new Error(unavailable())
     if (probe.code === 0) {
       let envelope: ChunkEnvelope | null = null
       try {
@@ -228,7 +238,7 @@ export class SecretServiceCredentialStore<T> implements CredentialStore<T> {
       }
       if (envelope !== null) await this.clearShards(envelope.gen, envelope.chunks)
       const result = await runSecretTool(['clear', ...this.attributes()])
-      if (result.code !== 0 && !(result.code === 1 && !result.hasStderr)) throw new Error(UNAVAILABLE)
+      if (result.code !== 0 && !(result.code === 1 && !result.hasStderr)) throw new Error(unavailable())
     }
     this.cache.invalidate()
   }
@@ -245,7 +255,7 @@ function runSecretTool(args: string[], stdin = ''): Promise<{ code: number; stdo
       settled = true
       clearTimeout(timer)
       child.kill()
-      reject(new Error(UNAVAILABLE))
+      reject(new Error(unavailable()))
     }
     const timer = setTimeout(fail, 10_000)
     child.stdout.setEncoding('utf8')

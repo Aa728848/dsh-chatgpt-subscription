@@ -52,6 +52,7 @@ import {
   type CompactAfterTurnHost,
 } from './host/runtime/compact-after-turn/index.ts'
 import { installAdvisor } from './host/runtime/advisor/index.ts'
+import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from './shared/advisor-contracts.ts'
 import { CODEX_MODEL_CATALOG } from './shared/model-catalog.ts'
 import { createPlatformTokenStore } from './host/infra/storage/platform-token-store.ts'
 import { SearchProviderSwitcher } from './host/infra/network/search-provider-switcher.ts'
@@ -461,7 +462,7 @@ export interface Config {
   advisorTimeoutMs?: Volatile<number>
   advisorMaxRetries?: Volatile<number>
   advisorContextTokenBudget?: Volatile<number>
-  /** 单对话累计顾问 token 上限；0 不限，默认 200000。 */
+  /** 单对话累计顾问 token 上限；0 不限，默认 1000000。 */
   advisorSessionTokenBudget?: Volatile<number>
   /**
    * 计划模式管线总开关，默认开启。volatile 保存后下一步生效。
@@ -670,7 +671,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('顾问遇到临时错误时的最大追加重试次数。'),
   advisorContextTokenBudget: z.number().min(8000).max(1000000).step(1).default(100000).volatile()
     .description('转发给顾问的对话上下文预算。'),
-  advisorSessionTokenBudget: z.number().min(0).max(10000000).step(1).default(200000).volatile()
+  advisorSessionTokenBudget: z.number().min(0).max(10000000).step(1).default(ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET).volatile()
     .description('单个对话累计可消耗的顾问 token 上限；0 表示不限制。'),
   planModePipeline: z.boolean().default(true).volatile()
     .description('允许调度模式按需进入或退出计划模式。'),
@@ -730,7 +731,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   codexStreamIdleTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS)
     .description('Codex 流式请求空闲超时毫秒数。'),
   poolStorage: z.union([z.const('keyring'), z.const('credentials')]).default('keyring')
-    .description('账号池存储后端：keyring 使用系统密钥环，credentials 使用 DSH 凭据库（无桌面服务器推荐）。'),
+    .description('多账号池与单 Key 线路的凭据后端：keyring 使用系统密钥环，credentials 使用 DSH 凭据库（无桌面服务器推荐）。'),
 })
 
 export const inject = ['webServer', 'llm', 'attachments', 'tools', 'settings', 'loader']

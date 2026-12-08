@@ -8,7 +8,7 @@ export const dictionary: Record<LongcatLocaleKey, string> = {
   pageDesc: 'API-ключ платформы LongCat для моделей LongCat.',
   loading: 'Загрузка...',
   keySection: 'Ключ API',
-  keyConfigured: 'Ключ сохранён и хранится только в зашифрованном хранилище хоста.',
+  keyConfigured: 'Ключ сохранён и хранится только в хранилище учётных данных хоста.',
   keyMissing: 'Ключа пока нет. Создайте его в консоли LongCat.',
   keyPlaceholder: 'Вставьте ключ API LongCat',
   storagePath: 'Хранится в',

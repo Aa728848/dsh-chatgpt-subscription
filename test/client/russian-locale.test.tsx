@@ -151,6 +151,19 @@ describe('Russian language pack', () => {
     expect(untouched).toBeLessThan(Object.keys(zh).length)
   })
 
+  it('describes credential storage for account pools and single-key lines without internal terms', () => {
+    const storageKeys = [
+      'poolStorageKeyringHint', 'poolStorageCredentialsHint', 'poolStorageSwitchWarning',
+      'poolStorageUnavailableKeyring', 'poolStorageUnavailableCredentials', 'poolStorageUnavailableStore',
+    ] as const
+    for (const dictionary of [hubDicts.zh, hubDicts.en, hubRu]) {
+      for (const key of storageKeys) expect(dictionary[key]).not.toMatch(/poolStorage|ctx\.credentials|harness|grant/)
+      expect(dictionary.poolStorageKeyringHint).toMatch(/seven|семи|七/)
+      expect(dictionary.poolStorageCredentialsHint).toMatch(/seven|семи|七/)
+      expect(dictionary.poolStorageSwitchWarning).toMatch(/API/)
+    }
+  })
+
   it('registers the language once and one dictionary per namespace', () => {
     const languages: Array<Record<string, unknown>> = []
     const dictionaries: Array<[string, string, Record<string, string>]> = []

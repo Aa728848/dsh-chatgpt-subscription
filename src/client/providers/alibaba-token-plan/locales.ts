@@ -61,7 +61,7 @@ export const en: Record<AtpLocaleKey, string> = {
   title: 'Alibaba Bailian (Token Plan)',
   pageDesc: 'Use a plan key for Bailian, Alibaba Cloud, and Qwen Cloud plan models.',
   moreNotes: 'More notes',
-  keyConfigured: 'A plan key is stored; the credential never leaves the host encrypted store.',
+  keyConfigured: 'A plan key is stored; the credential never leaves the host credential store.',
   keyMissing: 'No API key yet. Create a plan key (sk-sp-…) on the console Token Plan page.',
   keyPlaceholder: 'Paste the Token Plan API key',
   connectionOk: 'Connected',

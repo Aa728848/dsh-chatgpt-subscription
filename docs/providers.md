@@ -4,6 +4,8 @@
 
 > 跨线路共用的号池调度、存储后端（`poolStorage`）、统一网络代理与环境变量详见 [部署配置与安全参考](configuration.md)。
 
+> `poolStorage` 同时决定多账号池与单 Key 线路的凭据后端。`keyring` 使用 Windows DPAPI、macOS Keychain 或 Linux Secret Service；显式选择 `credentials` 后，千问、千帆、火山方舟、LongCat、小米 MiMo、腾讯 TokenHub 与阿里云百炼的 API Key 写入 DSH 凭据库。两种后端之间不会自动迁移、复制或回退，切换后只读取新选择；Linux 无 Secret Service 时应显式选择 `credentials`。
+
 ---
 
 ## 目录

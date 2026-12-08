@@ -1,6 +1,6 @@
 import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import { ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective } from './prompt.ts'
-import type { AdvisorResult, AdvisorRoute, AdvisorTokenUsage } from '../../../shared/advisor-contracts.ts'
+import { ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
+import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorTokenUsage } from '../../../shared/advisor-contracts.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
 import type { ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
 
@@ -17,6 +17,13 @@ export interface AdvisorLlm {
   }>
 }
 
+export interface AdvisorAttemptAccounting {
+  /** Model streams whose request may already have reached the provider. */
+  started: number
+  /** Output ceilings for started attempts that never reported usage. */
+  missingMaxTokens: number[]
+}
+
 /**
  * The advisor's own usage, with absent counters omitted rather than set to
  * `undefined`: an undefined member would overwrite a real cache figure downstream.
@@ -27,6 +34,33 @@ function usageOf(usage: TokenUsage | undefined): AdvisorTokenUsage | undefined {
   if (usage.cacheReadTokens !== undefined) counted.cacheReadTokens = usage.cacheReadTokens
   if (usage.cacheWriteTokens !== undefined) counted.cacheWriteTokens = usage.cacheWriteTokens
   return counted
+}
+
+/** Retry spend is part of the same consultation, so every reported counter is additive. */
+function addUsage(total: TokenUsage | undefined, next: TokenUsage | undefined): TokenUsage | undefined {
+  if (next === undefined) return total
+  if (total === undefined) return next
+  const cacheReadTokens = total.cacheReadTokens === undefined && next.cacheReadTokens === undefined
+    ? undefined
+    : (total.cacheReadTokens ?? 0) + (next.cacheReadTokens ?? 0)
+  const cacheWriteTokens = total.cacheWriteTokens === undefined && next.cacheWriteTokens === undefined
+    ? undefined
+    : (total.cacheWriteTokens ?? 0) + (next.cacheWriteTokens ?? 0)
+  return {
+    inputTokens: total.inputTokens + next.inputTokens,
+    outputTokens: total.outputTokens + next.outputTokens,
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+  }
+}
+
+function spentTokens(usage: TokenUsage | undefined): number {
+  if (usage === undefined) return 0
+  return usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+}
+
+function retryBudgetExhausted(usage: TokenUsage | undefined, budget: number | undefined): boolean {
+  return budget !== undefined && usage !== undefined && spentTokens(usage) >= budget
 }
 
 function retryable(error: unknown): boolean {
@@ -45,36 +79,58 @@ export async function requestAdvisor(options: {
   route: AdvisorRoute
   transcript: AdvisorTranscriptProjection
   maxTokens: number
+  retryMaxTokens?: number
+  /** Remaining conversation budget; an empty first attempt never retries past it. */
+  retryTokenBudget?: number
   timeoutMs: number
   maxRetries: number
   sessionId: GenerateOptions['sessionId']
   question: string
+  focus?: AdvisorFocus
   signal: AbortSignal
   language?: ProgressUpdateLanguage
+  onAccounting?: (accounting: AdvisorAttemptAccounting) => void
 }): Promise<AdvisorResult> {
-  if (options.signal.aborted) return { status: 'cancelled', advice: '', advisor: options.route, detail: 'Advisor consultation was cancelled.' }
+  const accounting: AdvisorAttemptAccounting = { started: 0, missingMaxTokens: [] }
+  const report = () => options.onAccounting?.({ started: accounting.started, missingMaxTokens: [...accounting.missingMaxTokens] })
+  if (options.signal.aborted) {
+    report()
+    return { status: 'cancelled', advice: '', advisor: options.route, detail: 'Advisor consultation was cancelled.' }
+  }
   const controller = new AbortController()
   let timedOut = false
   const abort = () => controller.abort(options.signal.reason)
   options.signal.addEventListener('abort', abort, { once: true })
   const timer = setTimeout(() => { timedOut = true; controller.abort(new Error('Advisor deadline exceeded')) }, options.timeoutMs)
-  let usage: TokenUsage | undefined
+  let totalUsage: TokenUsage | undefined
+  let transportFailures = 0
+  let emptyRetryUsed = false
+  const emptyFailures: string[] = []
   try {
-    for (let attempt = 0; attempt <= options.maxRetries; attempt++) {
+    while (true) {
       const deltas: string[] = []
       const blocks: string[] = []
       let finishKind: string | undefined
+      let usage: TokenUsage | undefined
       try {
         const gaps = [
           options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} middle messages were omitted to fit the advisor context window.` : '',
           options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.` : '',
         ].filter(Boolean)
-        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps]
+        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps]
           .filter(Boolean).join('\n\n')
+        const retryingEmpty = emptyRetryUsed
+        const attemptMaxTokens = retryingEmpty ? options.retryMaxTokens ?? options.maxTokens : options.maxTokens
+        accounting.started += 1
+        accounting.missingMaxTokens.push(attemptMaxTokens)
+        let usageReported = false
         const stream = options.llm.stream({
           provider: options.route.provider, model: options.route.model,
-          reasoningEffort: options.route.reasoningEffort as GenerateOptions['reasoningEffort'],
-          system, messages: options.transcript.messages, tools: [], maxTokens: options.maxTokens,
+          reasoningEffort: (retryingEmpty && options.route.reasoningEffort !== undefined
+            ? 'low'
+            : options.route.reasoningEffort) as GenerateOptions['reasoningEffort'],
+          system, messages: options.transcript.messages, tools: [],
+          maxTokens: attemptMaxTokens,
           signal: controller.signal, sessionId: options.sessionId, purpose: 'advisor',
         })
         for await (const chunk of stream) {
@@ -82,46 +138,117 @@ export async function requestAdvisor(options: {
           else if (chunk.type === 'block-end' && chunk.block.type === 'text') blocks.push(chunk.block.text)
           else if (chunk.type === 'usage') usage = chunk.usage
           else if (chunk.type === 'finish') {
+            // Usage is trusted only at a terminal finish; a stream cut after a
+            // partial counter keeps its conservative reservation.
+            if (!usageReported) {
+              usageReported = true
+              accounting.missingMaxTokens.pop()
+            }
             finishKind = chunk.reason.kind
             if (chunk.reason.kind === 'error') throw Object.assign(new Error(chunk.reason.failure.message), chunk.reason.failure)
             if (chunk.reason.kind === 'aborted') throw Object.assign(new Error(chunk.reason.failure.message), chunk.reason.failure)
           }
         }
+        if (controller.signal.aborted) {
+          totalUsage = addUsage(totalUsage, usage)
+          break
+        }
         const advice = (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).trim()
-        const spent = usageOf(usage)
-        // Reasoning shares the provider's output ceiling, so an empty answer stopped at
-        // max-tokens was cut off mid-thought, not refused. Name the cause so the caller
-        // raises the limit or lowers effort instead of believing the model declined.
-        if (advice === '' && finishKind === 'max-tokens') {
+        totalUsage = addUsage(totalUsage, usage)
+        const spent = usageOf(totalUsage)
+        if (advice === '') {
+          if (!emptyRetryUsed) {
+            if (retryBudgetExhausted(totalUsage, options.retryTokenBudget)) {
+              return {
+                status: 'empty-output', advice, advisor: options.route,
+                detail: emptyOutputDetail(emptyFailures, true),
+                ...(spent === undefined ? {} : { usage: spent }),
+                omittedMessages: options.transcript.omittedMessages,
+              }
+            }
+            emptyRetryUsed = true
+            continue
+          }
           return {
-            status: 'truncated', advice, advisor: options.route,
-            detail: 'The advisor spent its whole output limit on reasoning and produced no answer. Raise the advisor output limit or lower its reasoning effort.',
+            status: 'empty-output', advice, advisor: options.route,
+            detail: emptyOutputDetail(emptyFailures),
             ...(spent === undefined ? {} : { usage: spent }),
             omittedMessages: options.transcript.omittedMessages,
           }
         }
-        // An empty answer is a real outcome, not a transport failure: report it as a
-        // declined review so the main agent keeps its judgment instead of retrying.
         return {
-          status: advice === '' ? 'declined' : finishKind === 'max-tokens' ? 'truncated' : 'ok',
+          status: finishKind === 'max-tokens' ? 'truncated' : 'ok',
           advice,
           advisor: options.route,
           ...(spent === undefined ? {} : { usage: spent }),
           omittedMessages: options.transcript.omittedMessages,
         }
       } catch (error) {
-        if (controller.signal.aborted) break
-        if (attempt >= options.maxRetries || !retryable(error)) {
-          return { status: 'unavailable', advice: '', advisor: options.route, detail: detailOf(error) }
+        totalUsage = addUsage(totalUsage, usage)
+        const advice = (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).trim()
+        const empty = advice === '' && finishKind !== undefined && (usage?.outputTokens ?? 0) > 0
+        if (controller.signal.aborted) {
+          break
         }
+        if (empty && !emptyRetryUsed) {
+          const spent = usageOf(totalUsage)
+          if (retryBudgetExhausted(totalUsage, options.retryTokenBudget)) {
+            return {
+              status: 'empty-output', advice: '', advisor: options.route,
+              detail: emptyOutputDetail(emptyFailures, true),
+              ...(spent === undefined ? {} : { usage: spent }),
+              omittedMessages: options.transcript.omittedMessages,
+            }
+          }
+          emptyRetryUsed = true
+          emptyFailures.push(detailOf(error))
+          continue
+        }
+        if (empty) {
+          emptyFailures.push(detailOf(error))
+          const spent = usageOf(totalUsage)
+          return {
+            status: 'empty-output', advice: '', advisor: options.route,
+            detail: emptyOutputDetail(emptyFailures),
+            ...(spent === undefined ? {} : { usage: spent }),
+            omittedMessages: options.transcript.omittedMessages,
+          }
+        }
+        // The one empty-output retry is the consultation's final billable attempt.
+        if (emptyRetryUsed) {
+          const spent = usageOf(totalUsage)
+          return {
+            status: 'unavailable', advice: '', advisor: options.route, detail: detailOf(error),
+            ...(spent === undefined ? {} : { usage: spent }),
+          }
+        }
+        if (transportFailures >= options.maxRetries || !retryable(error)) {
+          const spent = usageOf(totalUsage)
+          return {
+            status: 'unavailable', advice: '', advisor: options.route, detail: detailOf(error),
+            ...(spent === undefined ? {} : { usage: spent }),
+          }
+        }
+        transportFailures += 1
       }
     }
+    const spent = usageOf(totalUsage)
     return {
       status: options.signal.aborted ? 'cancelled' : 'unavailable', advice: '', advisor: options.route,
       detail: options.signal.aborted ? 'Advisor consultation was cancelled.' : timedOut ? 'Advisor consultation exceeded its deadline.' : 'Advisor consultation was cancelled.',
+      ...(spent === undefined ? {} : { usage: spent }),
     }
   } finally {
     clearTimeout(timer)
     options.signal.removeEventListener('abort', abort)
+    report()
   }
+}
+
+function emptyOutputDetail(failures: readonly string[], retrySkipped = false): string {
+  const attempts = failures.length === 0 ? '' : ` Attempt failures: ${failures.join(' | ')}`
+  const retry = retrySkipped
+    ? 'The retry was skipped because the first attempt exhausted the remaining conversation advisor budget.'
+    : 'The advisor returned no visible answer after one retry; its output may have been consumed by reasoning.'
+  return `${retry}${attempts} Raise the advisor output limit or choose a model or reasoning effort that leaves room for the answer.`
 }
