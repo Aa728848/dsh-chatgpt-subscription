@@ -1,5 +1,5 @@
 import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import { ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
+import { ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, advisorFocusDirective, advisorLanguageDirective } from './prompt.ts'
 import type { AdvisorFocus, AdvisorResult, AdvisorRoute, AdvisorTokenUsage } from '../../../shared/advisor-contracts.ts'
 import type { AdvisorTranscriptProjection } from './transcript.ts'
 import type { ProgressUpdateLanguage } from '../progress-updates/prompt.ts'
@@ -74,6 +74,17 @@ function detailOf(error: unknown): string {
   return message.slice(0, 300)
 }
 
+/**
+ * Some models finish an otherwise complete answer with a standalone tool-decision
+ * self-check. The main agent must receive advice, not that control note, so strip a
+ * terminal parenthesis only when the whole clause is tool-decision vocabulary.
+ */
+const ADVISOR_PROCESS_NOTE = /[\s*_~]*[（(]\s*(?:(?:no[,，;；]?\s*)?(?:need(?:ed)?|us(?:e|ing)|require(?:d)?)(?:\s+for)?\s+(?:any\s+)?(?:tools?|tool calls?)(?:\s+(?:needed|required))?|(?:no|none)\s+(?:tools?|tool calls?)(?:\s+(?:needed|required))?|(?:无需|不需要|不必)(?:调用|使用)?工具)\s*[.。!]?\s*[)）]\s*(?:\*\*|__)?\s*$/iu
+
+function adviceOf(deltas: readonly string[], blocks: readonly string[]): string {
+  return (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).replace(ADVISOR_PROCESS_NOTE, '').trim()
+}
+
 export async function requestAdvisor(options: {
   llm: AdvisorLlm
   route: AdvisorRoute
@@ -117,7 +128,7 @@ export async function requestAdvisor(options: {
           options.transcript.omittedMessages > 0 ? `${options.transcript.omittedMessages} middle messages were omitted to fit the advisor context window.` : '',
           options.transcript.orphanedToolCalls > 0 ? `${options.transcript.orphanedToolCalls} tool results fell outside that window; their calls carry an explicit placeholder.` : '',
         ].filter(Boolean)
-        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps]
+        const system = [ADVISOR_SYSTEM_PROMPT, advisorLanguageDirective(options.language ?? 'auto'), advisorFocusDirective(options.focus), `The main agent requests this review focus:\n${options.question}`, options.transcript.sourceSystem, ...gaps, ADVISOR_OUTPUT_CONTRACT]
           .filter(Boolean).join('\n\n')
         const retryingEmpty = emptyRetryUsed
         const attemptMaxTokens = retryingEmpty ? options.retryMaxTokens ?? options.maxTokens : options.maxTokens
@@ -153,7 +164,7 @@ export async function requestAdvisor(options: {
           totalUsage = addUsage(totalUsage, usage)
           break
         }
-        const advice = (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).trim()
+        const advice = adviceOf(deltas, blocks)
         totalUsage = addUsage(totalUsage, usage)
         const spent = usageOf(totalUsage)
         if (advice === '') {
@@ -185,7 +196,7 @@ export async function requestAdvisor(options: {
         }
       } catch (error) {
         totalUsage = addUsage(totalUsage, usage)
-        const advice = (deltas.length > 0 ? deltas.join('') : blocks.join('\n')).trim()
+        const advice = adviceOf(deltas, blocks)
         const empty = advice === '' && finishKind !== undefined && (usage?.outputTokens ?? 0) > 0
         if (controller.signal.aborted) {
           break

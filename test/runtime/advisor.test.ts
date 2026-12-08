@@ -18,7 +18,7 @@ import { createCodemodeRootRegistry } from '../../src/host/runtime/codemode/exec
 import { DISABLED_VIEW } from '../../src/host/runtime/codemode/scope.ts'
 import { buildCodemodeSectionText, createRules } from '../../src/host/runtime/codemode/rules.ts'
 import {
-  ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_FOCUS_DIRECTIVES, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
+  ADVISOR_EVIDENCE_PREAMBLE, ADVISOR_FOCUS_DIRECTIVES, ADVISOR_OUTPUT_CONTRACT, ADVISOR_SYSTEM_PROMPT, ADVISOR_TOOL_DESCRIPTION,
   advisorFocusDirective, advisorFocusOf, estimateAdvisorTokens,
 } from '../../src/host/runtime/advisor/prompt.ts'
 import { ADVISOR_DEFAULT_SESSION_TOKEN_BUDGET } from '../../src/shared/advisor-contracts.ts'
@@ -154,6 +154,14 @@ describe('ADVISOR_SYSTEM_PROMPT', () => {
   it('reserves one token per CJK character for evidence', () => {
     expect(estimateAdvisorTokens('a'.repeat(400))).toBe(100)
     expect(estimateAdvisorTokens('问'.repeat(100))).toBe(100)
+  })
+})
+
+describe('ADVISOR_OUTPUT_CONTRACT', () => {
+  it('asks for advice only, without process narration or tool-decision notes', () => {
+    expect(ADVISOR_OUTPUT_CONTRACT).toMatch(/only the advice/i)
+    expect(ADVISOR_OUTPUT_CONTRACT).toMatch(/narrate your own process/i)
+    expect(ADVISOR_OUTPUT_CONTRACT).toMatch(/tool decisions/i)
   })
 })
 
@@ -1779,6 +1787,32 @@ describe('requestAdvisor', () => {
     const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
     expect(calls).toBe(2)
     expect(result.status).toBe('ok')
+  })
+
+  it('ends the system prompt with the output contract', async () => {
+    const requests: GenerateOptions<'advisor'>[] = []
+    const llm: AdvisorLlm = { stream: (options) => { requests.push(options); return success() } }
+    await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(requests[0]?.system?.endsWith(ADVISOR_OUTPUT_CONTRACT)).toBe(true)
+  })
+
+  it('removes a trailing tool-decision note without touching ordinary parentheses', async () => {
+    const llm: AdvisorLlm = { stream: () => success('Use the direct check. (no, need tools)') }
+    const cleaned = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(cleaned.advice).toBe('Use the direct check.')
+
+    const ordinary: AdvisorLlm = { stream: () => success('Keep the current approach (reversible).') }
+    const kept = await requestAdvisor({ ...base(), llm: ordinary, signal: new AbortController().signal })
+    expect(kept.advice).toBe('Keep the current approach (reversible).')
+  })
+
+  it('treats a response made only of a tool-decision note as empty and retries', async () => {
+    let calls = 0
+    const llm: AdvisorLlm = { stream: () => { calls += 1; return success(calls === 1 ? '(no, need tools)' : 'Use the direct check.') } }
+    const result = await requestAdvisor({ ...base(), llm, signal: new AbortController().signal })
+    expect(result.status).toBe('ok')
+    expect(result.advice).toBe('Use the direct check.')
+    expect(calls).toBe(2)
   })
 
   it('honors cancellation before any request', async () => {

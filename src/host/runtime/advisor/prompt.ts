@@ -14,6 +14,13 @@ Rules:
 - Do not demand commits, branches, extra documentation, or other process the user did not request.
 - If the agent is on track, say so after the review in one sentence. Keep the advice under 300 words unless the situation genuinely needs more.`
 
+/**
+ * Appended after the projected transcript so the last instruction the advisor reads
+ * defines the reply shape. Some models otherwise continue the main agent's progress
+ * narration or append tool-decision self-checks to an otherwise complete answer.
+ */
+export const ADVISOR_OUTPUT_CONTRACT = 'Output contract: return only the advice the main agent should use. Do not narrate your own process, speak as the executing agent, restate the task, mention tool availability or tool decisions, or append self-checks, status lines, route names, or token usage. The tool displays its own metadata separately.'
+
 /** Each focus asks for a different decision, so a shared outline would bury the answer. */
 export const ADVISOR_FOCUS_DIRECTIVES: Readonly<Record<AdvisorFocus, string>> = {
   plan: 'Focus: plan. Compare the viable approaches, call out the decisive tradeoffs and assumptions, recommend one, and name the first checks that would falsify it.',
