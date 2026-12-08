@@ -539,9 +539,19 @@ describe('the dispatch workflow disciplines', () => {
     expect(text).toContain('implementation/debugging defects to the assigned child')
   })
 
-  it('pins one diff for separate Standards and Spec evidence without delegating acceptance', () => {
+  it('defaults to no reviewers and reserves two axes for explicit high risk', () => {
     const text = section('## R6 · Lead Acceptance', '## R-W · Turn Boundary')
-    for (const token of ['[Review Base]', 'For delegated code changes and every two-axis review', 'commit/merge-base', 'untracked files', 'unexpectedly empty diff', 'one immutable snapshot including untracked files', 'identical snapshot, not a moving worktree diff', '[Two-Axis Review]', 'fresh read-only reviewers', 'same pinned diff', 'Standards', 'Spec', 'reports separate', 'neither reviewer approves, even when both report no findings', 'Lead handles every finding and owns the verdict', 'no spec available']) {
+    for (const token of [
+      '[Review Base]', 'When a reviewer is dispatched', 'commit/merge-base', 'untracked files',
+      'unexpectedly empty diff', 'same immutable snapshot', 'never a moving worktree diff',
+      '[Review Dispatch Gate]', 'Default to zero reviewers', 'Delegation/L2 alone is not a trigger',
+      'L0/L1, docs/copy, mechanical/test-only', 'one fresh read-only reviewer only for a named risk',
+      'two axes only for high-risk L2', 'external contract, security/credentials, irreversible data, or major blast radius',
+      'Explicit user request overrides', '[Two-Axis Review]', 'same pinned diff', 'Standards', 'Spec',
+      'Keep reports separate', 'neither reviewer approves', 'Lead handles every finding and owns the verdict',
+      'no spec available', '[Review Re-run]', 're-run only when',
+      'Never re-review an unchanged low-risk diff',
+    ]) {
       expect(text).toContain(token)
     }
   })
