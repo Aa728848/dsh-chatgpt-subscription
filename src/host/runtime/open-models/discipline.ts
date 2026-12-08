@@ -2,11 +2,21 @@
  * 开源模型家族静态尾部纪律注入器。仅在画像命中并声明了 `disciplineText` 时注入；
  * DeepSeek V4.1 Flash 与闭源模型保持原引用，零字节改动。正文逐字节恒定。
  */
-import { matchOpenModelScope } from './profiles.ts'
+import { matchOpenModelScope, type OpenModelProfile } from './profiles.ts'
 import { installSystemPromptTailSection } from '../event-host.ts'
 
 /** 恒定排序值，高于所有内置分节，保证纪律段落于系统提示词末尾且跨步不触发增量更新。 */
 export const OPEN_MODEL_DISCIPLINE_ORDER = 20_000
+
+/** 仅当画像启用状态锚时追加的指引句，避免在默认关闭时引用不存在的尾部提醒。 */
+export const OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE =
+  'Follow `[Open-Model State Anchor]` notices on long tasks to stay aligned on the primary goal and active file paths.'
+
+export function resolveOpenModelDisciplineText(profile: OpenModelProfile): string | undefined {
+  if (profile.disciplineText === undefined) return undefined
+  if (!profile.stateAnchor) return profile.disciplineText
+  return `${profile.disciplineText}\n\n${OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE}`
+}
 
 export interface OpenModelDisciplineOptions {
   readonly enabled?: () => boolean
@@ -22,12 +32,13 @@ export function installOpenModelDiscipline(
     resolveSection: (scope, modelSelection) => {
       const matched = matchOpenModelScope(scope, modelSelection)
       if (matched === undefined) return undefined
-      const { disciplineSectionName, disciplineText } = matched.profile
-      if (disciplineSectionName === undefined || disciplineText === undefined) return undefined
+      const { disciplineSectionName } = matched.profile
+      const text = resolveOpenModelDisciplineText(matched.profile)
+      if (disciplineSectionName === undefined || text === undefined) return undefined
       return {
         name: disciplineSectionName,
         order: OPEN_MODEL_DISCIPLINE_ORDER,
-        text: disciplineText,
+        text,
         interpolate: false,
       }
     },

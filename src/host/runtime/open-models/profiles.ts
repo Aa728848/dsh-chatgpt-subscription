@@ -220,7 +220,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Preserve high signal in long contexts by batching related reads/searches and returning concise structured findings rather than raw logs. Reference exact file paths and symbols so active code remains easy to locate across long histories.',
       '',
-      'Build incrementally on prior conclusions instead of re-deriving or repeating already-settled reasoning across turns. If two consecutive attempts hit the same blocker, change approach or inspect the root definition directly, and follow `[Open-Model State Anchor]` notices to converge cleanly.',
+      'Build incrementally on prior conclusions instead of re-deriving or repeating already-settled reasoning across turns. If two consecutive attempts hit the same blocker, change approach or inspect the root definition directly to converge cleanly.',
     ].join('\n'),
   }),
 
@@ -259,7 +259,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Preserve high signal in long contexts by batching related reads/searches and returning concise structured findings rather than raw logs. Cite exact file paths and symbol names so active code remains easy to locate across looped turns.',
       '',
-      'Match explicit reasoning length to task complexity: rely on your internal depth and preserved reasoning chain to advance incrementally instead of entering prolonged self-correction loops on straightforward steps. Once verification passes or two attempts hit the same blocker, converge or inspect the root definition directly, and follow `[Open-Model State Anchor]` notices on long tasks.',
+      'Match explicit reasoning length to task complexity: rely on your internal depth and preserved reasoning chain to advance incrementally instead of entering prolonged self-correction loops on straightforward steps. Once verification passes or two attempts hit the same blocker, converge or inspect the root definition directly.',
     ].join('\n'),
   }),
 
@@ -285,7 +285,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Match deliberation depth to task complexity: answer straightforward, deterministic requests concisely without unnecessary multi-pass speculation, while keeping full reasoning depth for architecture trade-offs, debugging, and edge cases.',
       '',
-      'Verify locally checkable facts through tools, batch multi-file reads into concise structured outputs so key facts remain easy to locate, and follow `[Open-Model State Anchor]` notices to stay on the primary goal.',
+      'Verify locally checkable facts through tools, and batch multi-file reads into concise structured outputs so key facts remain easy to locate.',
     ].join('\n'),
   }),
 
@@ -321,7 +321,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so key facts remain easy to locate across long histories.',
       '',
-      'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans) and follow `[Open-Model State Anchor]` notices to stay aligned on the primary goal.',
+      'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans).',
     ].join('\n'),
   }),
 
@@ -353,7 +353,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Keep tool outputs and summaries compact and structured with explicit file paths and symbol names so key facts remain easy to locate across long histories.',
       '',
-      'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans) and follow `[Open-Model State Anchor]` notices to stay aligned on the primary goal.',
+      'Use explicit schema types in tool arguments (arrays as arrays, numbers as numbers, booleans as booleans).',
     ].join('\n'),
   }),
 
@@ -379,7 +379,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
       '',
       'Keep internal deliberation focused on the active decision rather than re-listing already-inspected directory trees or restating unchanged file contents. Once the next concrete verification or edit is clear, issue the tool call promptly without reducing depth on genuinely hard reasoning.',
       '',
-      'Cite exact file paths and symbol names when referring to earlier context so active code remains easy to locate across long histories, and follow `[Open-Model State Anchor]` notices on long tasks.',
+      'Cite exact file paths and symbol names when referring to earlier context so active code remains easy to locate across long histories.',
     ].join('\n'),
   }),
 
@@ -408,14 +408,14 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## Step Execution Guidance',
       '',
-      'Prefer compact, structured tool outputs over raw log dumps and use `[Open-Model State Anchor]` notices to keep the primary goal and active file paths fresh across multi-step workflows.',
+      'Prefer compact, structured tool outputs over raw log dumps to keep the primary goal and active file paths fresh across multi-step workflows.',
     ].join('\n'),
   }),
   'step-5': defineProfile('step-5', 'Step-5', 'swa-deep', [200_000, 400_000, 650_000], {
     anchorStepInterval: 16,
     anchorMinPeriodicTokens: 96_000,
     disciplineSectionName: 'plugin:open-model-discipline:step-5',
-    disciplineText: '## Step 5 Execution Guidance\n\nPrefer compact, structured tool outputs over raw log dumps and use `[Open-Model State Anchor]` notices to keep the primary goal and active file paths fresh across multi-step workflows.',
+    disciplineText: '## Step 5 Execution Guidance\n\nPrefer compact, structured tool outputs over raw log dumps to keep the primary goal and active file paths fresh across multi-step workflows.',
   }),
 
   'mimo-open': Object.freeze({
@@ -438,7 +438,7 @@ export const OPEN_MODEL_PROFILES: Readonly<Record<OpenModelFamily, OpenModelProf
     disciplineText: [
       '## MiMo Execution Guidance',
       '',
-      'Prefer concise structured tool results over large raw dumps so high-value code and error lines remain easy to locate across long histories, and follow `[Open-Model State Anchor]` notices to stay on target.',
+      'Prefer concise structured tool results over large raw dumps so high-value code and error lines remain easy to locate across long histories.',
     ].join('\n'),
   }),
 

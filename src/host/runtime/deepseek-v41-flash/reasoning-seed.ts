@@ -114,9 +114,9 @@ export const REASONING_SEED_EXCHANGES: readonly ReasoningSeedExchange[] = Object
 /**
  * 线路如何承载示范思考：`native` 原样回放历史 reasoning；`envelope` 只回放同线路同模型
  * 的思考并附回放信封；`marker` 由 Chat 映射器补发 `reasoning_content`；`chat-reasoning` 发送
- * assistant `reasoning`；`visible` 把示范作为可见历史内容。
+ * assistant `reasoning`。
  */
-export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'chat-reasoning' | 'visible'
+export type ReasoningSeedCarriage = 'native' | 'envelope' | 'marker' | 'chat-reasoning'
 
 const NATIVE_PROVIDERS: ReadonlySet<string> = new Set([
   'deepseek-official', 'deepseek-account', 'deepseek', 'cline-pass', 'opendesign',
@@ -135,8 +135,7 @@ export function reasoningSeedCarriage(provider: unknown, model?: unknown): Reaso
   if (ENVELOPE_PROVIDERS.has(id)) return 'envelope'
   if (MARKER_PROVIDERS.has(id)) return 'marker'
   if (id === WORKBUDDY_PROVIDER) {
-    const mode = workBuddyReasoningSeedMode(model)
-    return mode === 'reasoning' ? 'chat-reasoning' : mode === 'visible' ? 'visible' : undefined
+    return workBuddyReasoningSeedMode(model) === 'reasoning' ? 'chat-reasoning' : undefined
   }
   return undefined
 }
@@ -179,7 +178,7 @@ export function buildReasoningSeedMessages(provider: string, model: string): See
         // 官方线路不带信封：它校验自有回放格式，未知信封只会触发降级诊断。
         ...carriage === 'envelope'
           ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND, provider, model, form: 'full' }, blocks: [{ type: 'reasoning' }] } }
-          : carriage === 'marker' || carriage === 'chat-reasoning' || carriage === 'visible'
+          : carriage === 'marker' || carriage === 'chat-reasoning'
             ? { replayState: { response: { kind: REASONING_SEED_SOURCE_KIND } } }
             : {},
       },

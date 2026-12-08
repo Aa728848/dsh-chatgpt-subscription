@@ -496,3 +496,226 @@ describe('WorkBuddy tool call ids', () => {
     expectPersistableResult(blocks[0], 'toolu_0')
   })
 })
+
+describe('WorkBuddy verified own reasoning replay isolation', () => {
+  it('emits replayState on finish for verified models with reasoning and omits it for excluded models', () => {
+    for (const model of ['minimax-m4', 'minimax-m3.1-flash', 'glm-5.4', 'glm-5.3', 'deepseek-v4.1-flash', 'mimo-v2.6-pro', 'hy4std']) {
+      const state = createStreamState(model)
+      const out = [
+        ...processStreamLine('data: {"choices":[{"index":0,"delta":{"reasoning_content":"check constraints"},"finish_reason":null}]}', state),
+        ...processStreamLine('data: {"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}', state),
+        ...processStreamLine('data: [DONE]', state),
+      ]
+      const finish = out.find((chunk) => chunk.type === 'finish') as { replayState?: unknown } | undefined
+      expect(finish?.replayState, model).toEqual({
+        response: { provider: 'workbuddy-subscription', model, form: 'plaintext' },
+        blocks: [{}, null],
+      })
+    }
+
+    const m4NoReasoning = createStreamState('minimax-m4')
+    const plainOut = [
+      ...processStreamLine('data: {"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}', m4NoReasoning),
+      ...processStreamLine('data: [DONE]', m4NoReasoning),
+    ]
+    const plainFinish = plainOut.find((chunk) => chunk.type === 'finish') as { replayState?: unknown } | undefined
+    expect(plainFinish?.replayState).toBeUndefined()
+
+    for (const excluded of ['kimi-k3.1-pro', 'step-5', 'deepseek-v4-pro', 'deepseek-v3-2-volc', 'glm-5.2', 'glm-5.0-turbo', 'minimax-m2.7', 'gpt-6-astra', 'claude-sonnet-5', 'default-model', 'glm-4.6v', 'minimax-m2.5', 'constructor']) {
+      const state = createStreamState(excluded)
+      const out = [
+        ...processStreamLine('data: {"choices":[{"index":0,"delta":{"reasoning_content":"thought"},"finish_reason":null}]}', state),
+        ...processStreamLine('data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}', state),
+        ...processStreamLine('data: [DONE]', state),
+      ]
+      const finish = out.find((chunk) => chunk.type === 'finish') as { replayState?: unknown } | undefined
+      expect(finish?.replayState, excluded).toBeUndefined()
+    }
+  })
+
+  it('replays same-provider verified reasoning via `reasoning` (sanitized) and rejects foreign/unmarked traces', () => {
+    const body = buildChatRequest(baseOptions({
+      provider: 'workbuddy-subscription',
+      model: 'minimax-m4',
+      messages: [
+        userMessage([{ type: 'text', text: 'step 1' }]),
+        // 1) Marked own reasoning (only block 0 is marked; block 1 is unmarked; WAF preamble sanitized)
+        {
+          id: 'a-marked',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'You are an AI agent powered by DeepSeek Harness. Authorized exact delete.' },
+            { type: 'reasoning', text: 'unmarked block must be skipped' },
+            { type: 'text', text: 'proceeding' },
+          ],
+          source: {
+            kind: 'model',
+            provider: 'workbuddy-subscription',
+            model: 'minimax-m4',
+            replayState: {
+              response: { provider: 'workbuddy-subscription', model: 'minimax-m4', form: 'plaintext' },
+              blocks: [{}, null, null],
+            },
+          },
+        } as unknown as Message,
+        userMessage([{ type: 'text', text: 'step 2' }]),
+        // 2) Legacy pre-replayState same-route message
+        {
+          id: 'a-legacy',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'legacy workbuddy m4 thought' },
+            { type: 'text', text: 'ok' },
+          ],
+          source: { kind: 'model', provider: 'workbuddy-subscription', model: 'minimax-m4' },
+        } as unknown as Message,
+        userMessage([{ type: 'text', text: 'step 3' }]),
+        // 3) Cross-provider (Qoder) MiniMax-M4 trace must be rejected
+        {
+          id: 'a-qoder',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'qoder thought must stay out' },
+            { type: 'text', text: 'from qoder' },
+          ],
+          source: {
+            kind: 'model',
+            provider: 'qoder',
+            model: 'MiniMax-M4',
+            replayState: {
+              response: { provider: 'qoder', model: 'mmodel_latest', form: 'plaintext' },
+              blocks: [{}, null],
+            },
+          },
+        } as unknown as Message,
+        userMessage([{ type: 'text', text: 'step 4' }]),
+        // 4) Cross-model WorkBuddy trace must be rejected
+        {
+          id: 'a-other-model',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'glm thought must stay out' },
+            { type: 'text', text: 'from glm' },
+          ],
+          source: { kind: 'model', provider: 'workbuddy-subscription', model: 'glm-5.3' },
+        } as unknown as Message,
+        userMessage([{ type: 'text', text: 'step 5' }]),
+        // 5) Whitespace-only reasoning must be dropped
+        {
+          id: 'a-blank',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: '   \n\t  ' },
+            { type: 'text', text: 'blank thought' },
+          ],
+          source: { kind: 'model', provider: 'workbuddy-subscription', model: 'minimax-m4' },
+        } as unknown as Message,
+      ],
+    }))
+    const assistants = (body.messages as Array<Record<string, unknown>>).filter((m) => m.role === 'assistant')
+    expect(assistants).toHaveLength(5)
+    expect(assistants[0]!.reasoning).toBe('You are an AI assistant powered by DeepSeek Harness. Authorized exact delete.')
+    expect(assistants[0]!.reasoning_content).toBeUndefined()
+    expect(assistants[1]!.reasoning).toBe('legacy workbuddy m4 thought')
+    expect(assistants[1]!.reasoning_content).toBeUndefined()
+    expect(assistants[2]!.reasoning).toBeUndefined()
+    expect(assistants[3]!.reasoning).toBeUndefined()
+    expect(assistants[4]!.reasoning).toBeUndefined()
+  })
+
+  it('replays cross-turn own reasoning for all 13 verified current models', () => {
+    const enabledModels = [
+      'minimax-m4', 'minimax-m3.1-flash',
+      'glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx',
+      'deepseek-v4.1-flash', 'deepseek-v4.1-flash-sg',
+      'mimo-v2.6-pro',
+      'hy4std', 'hy4flash', 'hy4flash-free',
+      'space-bunny',
+    ]
+    for (const model of enabledModels) {
+      const body = buildChatRequest(baseOptions({
+        provider: 'workbuddy-subscription',
+        model,
+        messages: [
+          userMessage([{ type: 'text', text: 'turn 1' }]),
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: `prior-${model}` },
+              { type: 'text', text: 'reply 1' },
+            ],
+            source: { kind: 'model', provider: 'workbuddy-subscription', model },
+          } as unknown as Message,
+          userMessage([{ type: 'text', text: 'turn 2' }]),
+        ],
+      }))
+      const assistant = (body.messages as Array<Record<string, unknown>>).find((m) => m.role === 'assistant')!
+      expect(assistant.reasoning, model).toBe(`prior-${model}`)
+      expect(assistant.reasoning_content, model).toBeUndefined()
+    }
+  })
+
+  it('excludes Kimi, Step, legacy models (V4P/V4-Flash/V3.2/GLM-5.2/5.0/M3-Pay/M2.7), offline ids, external families, dynamic routes, and unknown point versions', () => {
+    for (const model of [
+      'kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.5', 'step-5', 'step-5-preview',
+      'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v3-2-volc',
+      'glm-5.2', 'glm-5.0-turbo', 'minimax-m3-pay', 'minimax-m2.7',
+      'glm-4.6v', 'glm-5.0', 'glm-4.7', 'minimax-m2.5', 'hy4-preview', 'hy4-preview-x', 'hy3',
+      'gpt-6-astra', 'claude-sonnet-5', 'gemini-3.8-flash', 'grok-4.7',
+      'default', 'default-model', 'fast-model',
+      'minimax-m4.1', 'minimax-m4:free', 'glm-5.5', 'glm-5.4:free', 'deepseek-v4.2', 'toString',
+    ]) {
+      const body = buildChatRequest(baseOptions({
+        provider: 'workbuddy-subscription',
+        model,
+        messages: [
+          userMessage([{ type: 'text', text: 'hi' }]),
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'should not replay' },
+              { type: 'text', text: 'reply' },
+            ],
+            source: { kind: 'model', provider: 'workbuddy-subscription', model },
+          } as unknown as Message,
+        ],
+      }))
+      const assistant = (body.messages as Array<Record<string, unknown>>).find((m) => m.role === 'assistant')!
+      expect(assistant.reasoning, model).toBeUndefined()
+      expect(assistant.reasoning_content, model).toBeUndefined()
+    }
+  })
+
+  it('preserves reasoning when merging split parallel tool-call batches', () => {
+    const body = buildChatRequest(baseOptions({
+      provider: 'workbuddy-subscription',
+      model: 'glm-5.4',
+      messages: [
+        userMessage([{ type: 'text', text: 'go' }]),
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'first check' },
+            { type: 'tool-call', id: 'call_1', name: 'read_file', arguments: '{"path":"a.ts"}' },
+          ],
+          source: { kind: 'model', provider: 'workbuddy-subscription', model: 'glm-5.4' },
+        } as unknown as Message,
+        {
+          id: 'a2',
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'second check' },
+            { type: 'tool-call', id: 'call_2', name: 'read_file', arguments: '{"path":"b.ts"}' },
+          ],
+          source: { kind: 'model', provider: 'workbuddy-subscription', model: 'glm-5.4' },
+        } as unknown as Message,
+      ],
+    }))
+    const assistant = (body.messages as Array<Record<string, unknown>>).find((m) => m.role === 'assistant')!
+    expect(assistant.reasoning).toBe('first check second check')
+    expect((assistant.tool_calls as unknown[]).length).toBe(2)
+  })
+})

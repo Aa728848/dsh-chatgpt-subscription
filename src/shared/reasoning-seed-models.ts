@@ -11,24 +11,16 @@ export const REASONING_SEED_MODEL_IDS = [
 
 export type ReasoningSeedModelId = (typeof REASONING_SEED_MODEL_IDS)[number]
 
-export type WorkBuddyReasoningSeedMode = 'reasoning' | 'visible'
+export type WorkBuddyReasoningSeedMode = 'reasoning'
 
 /**
- * WorkBuddy carries the seed on every concrete Chat model except the product exclusions. DeepSeek
- * ignores both reasoning fields, so its rows use visible assistant content. Signed/encrypted families
- * stay off entirely, and dynamic routes stay off because their target is unknown.
+ * WorkBuddy carries the seed via `assistant.reasoning` on every concrete Chat model except the
+ * product exclusions (including DeepSeek models, verified to forward `reasoning` when
+ * `reasoning_effort` is sent). Signed/encrypted families stay off, and dynamic routes stay off
+ * because their target is unknown.
  */
 const WORKBUDDY_DYNAMIC_ROUTES: ReadonlySet<string> = new Set([
   'auto', 'default', 'default-model', 'fast-model', 'balanced-model', 'primary-model',
-])
-
-/**
- * DeepSeek V4.1 Flash's visible-content seed did not improve reasoning in use, so both regional ids
- * stay off. Other WorkBuddy DeepSeek models keep their visible carriage.
- */
-const WORKBUDDY_SEED_DISABLED_MODELS: ReadonlySet<string> = new Set([
-  'deepseek-v4.1-flash',
-  'deepseek-v4.1-flash-sg',
 ])
 
 export function workBuddyReasoningSeedMode(model: unknown): WorkBuddyReasoningSeedMode | undefined {
@@ -39,8 +31,6 @@ export function workBuddyReasoningSeedMode(model: unknown): WorkBuddyReasoningSe
   if (leaf.includes('image') || leaf.includes('video')) return undefined
   if (/^(?:kimi|k[23](?:$|[-.])|step|qwen|qwq)/.test(leaf)) return undefined
   if (/^(?:openai|gpt|claude|anthropic|gemini|google|codex|grok|xai)/.test(leaf) || /^o[134](?:$|[-.])/.test(leaf)) return undefined
-  if (WORKBUDDY_SEED_DISABLED_MODELS.has(leaf)) return undefined
-  if (leaf.startsWith('deepseek')) return 'visible'
   return 'reasoning'
 }
 

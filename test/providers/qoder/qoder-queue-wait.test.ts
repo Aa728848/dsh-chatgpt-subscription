@@ -148,14 +148,14 @@ describe('上游排队的等待策略', () => {
     expect(h.requestedModels[1]).not.toBe(h.requestedModels[0])
   })
 
-  it('上游建议超过上限时等待被截断到 45 秒', async () => {
+  it('上游建议超过上限时等待被截断到 90 秒', async () => {
     const h = await harness({
       respond: (attempt) => attempt === 0
         ? queueSse({ queueCount: 0, serviceAvailable: false, retryAfterSeconds: 300 })
         : ANSWER_SSE,
     })
     await h.run()
-    expect(h.sleeps).toEqual([45_000])
+    expect(h.sleeps).toEqual([90_000])
   })
 
   it('等待期间被取消：抛 ABORTED，且不再发第二次请求', async () => {
@@ -170,15 +170,15 @@ describe('上游排队的等待策略', () => {
     expect(h.requestedModels).toHaveLength(1)
   })
 
-  it('服务持续无容量：同账号等到 90 秒预算耗尽后才终态失败', async () => {
+  it('服务持续无容量：同账号等到 180 秒预算耗尽后才终态失败', async () => {
     const h = await harness({
       respond: () => queueSse({ queueCount: 0, serviceAvailable: false, retryAfterSeconds: 30 }),
     })
     const result = await h.run()
     expect(result.error?.code).toBe('PROVIDER_ERROR')
     expect(result.error?.message).toContain('已按上游建议等待')
-    expect(h.sleeps).toEqual(Array(3).fill(30_000))
-    expect(h.requestedModels).toHaveLength(4)
+    expect(h.sleeps).toEqual(Array(6).fill(30_000))
+    expect(h.requestedModels).toHaveLength(7)
   })
 
   it('真实队列等满三次仍无容量：文案说明已经等过，且不再让 harness 按同样提示重等一遍', async () => {
@@ -193,13 +193,41 @@ describe('上游排队的等待策略', () => {
     expect(h.requestedModels).toHaveLength(4)
   })
 
-  it('累计等待到 90 秒就停：上游建议 40 秒时三次也只等到上限', async () => {
+  it('上游建议 60 秒时普通排队可完整等满三次（180 秒）', async () => {
     const h = await harness({
       enabledModelIds: [],
-      respond: () => queueSse({ queueCount: 0, serviceAvailable: true, retryAfterSeconds: 40 }),
+      respond: () => queueSse({ queueCount: 1, serviceAvailable: true, retryAfterSeconds: 60 }),
     })
     const result = await h.run()
     expect(result.error?.code).toBe('PROVIDER_ERROR')
-    expect(h.sleeps).toEqual([40_000, 40_000, 10_000])
+    expect(h.sleeps).toEqual([60_000, 60_000, 60_000])
+    expect(h.requestedModels).toHaveLength(4)
+  })
+
+  it('累计等待到 180 秒就停：上游建议 70 秒时三次也只等到上限', async () => {
+    const h = await harness({
+      enabledModelIds: [],
+      respond: () => queueSse({ queueCount: 0, serviceAvailable: true, retryAfterSeconds: 70 }),
+    })
+    const result = await h.run()
+    expect(result.error?.code).toBe('PROVIDER_ERROR')
+    expect(h.sleeps).toEqual([70_000, 70_000, 40_000])
+  })
+
+  it('DSH_QODER_QUEUE_BUDGET_MS 同时覆盖普通排队并放宽等待次数', async () => {
+    const previous = process.env.DSH_QODER_QUEUE_BUDGET_MS
+    process.env.DSH_QODER_QUEUE_BUDGET_MS = '240000'
+    try {
+      const h = await harness({
+        enabledModelIds: [],
+        respond: () => queueSse({ queueCount: 1, serviceAvailable: true, retryAfterSeconds: 60 }),
+      })
+      const result = await h.run()
+      expect(result.error?.code).toBe('PROVIDER_ERROR')
+      expect(h.sleeps).toEqual([60_000, 60_000, 60_000, 60_000])
+    } finally {
+      if (previous === undefined) delete process.env.DSH_QODER_QUEUE_BUDGET_MS
+      else process.env.DSH_QODER_QUEUE_BUDGET_MS = previous
+    }
   })
 })

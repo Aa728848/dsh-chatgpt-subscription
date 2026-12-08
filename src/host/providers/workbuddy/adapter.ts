@@ -797,7 +797,7 @@ export class WorkBuddyAdapter extends LlmAdapter {
           recorded,
         )
       } else {
-        const state = createStreamState()
+        const state = createStreamState(options.model)
         yield* this.countedChunks(
           this.drainStream(
             response.body,

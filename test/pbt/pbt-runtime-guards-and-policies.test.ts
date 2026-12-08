@@ -16,6 +16,9 @@ import {
   matchOpenModelFamily,
 } from '../../src/host/runtime/open-models/identity.ts'
 import { OPEN_MODEL_DISCIPLINE_ORDER } from '../../src/host/runtime/open-models/discipline.ts'
+import { classifyTrailingQuestion } from '../../src/host/runtime/turn-settlement/index.ts'
+import { buildChatRequest as buildWorkBuddyChatRequest } from '../../src/host/providers/workbuddy/mapper.ts'
+import { QODER_QUEUE_WAIT_CAP_MS, QODER_QUEUE_WAIT_TOTAL_CAP_MS, qoderQueueWaitMs } from '../../src/host/providers/qoder/adapter.ts'
 import { stripEscAnsiSequences } from '../../src/host/runtime/open-models/observation-guard.ts'
 import {
   DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
@@ -507,5 +510,150 @@ describe('Runtime Guards & Policies (PBT)', () => {
       }
     }, { numRuns: 80, seed: 7013 })
     expect(Object.keys(LINE_QUOTA_NORMALIZERS).length).toBeGreaterThanOrEqual(10)
+  })
+
+  it('PROVES trailing-question risk classification, WorkBuddy minimax-m4 replay isolation, and Qoder queue env budget bounds', () => {
+    const riskWords = ['删除', '重启', '发布', '授权', 'delete', 'restart', 'publish', 'production', 'approval', 'authorize'] as const
+    const tailQuestions = ['要我继续吗？', '你希望我按哪种方式继续？', 'Shall I continue?', 'Would you like me to proceed?'] as const
+
+    assertProperty(
+      arb.tuple(
+        arb.oneOf(...riskWords.map(w => arb.constant(w))),
+        arb.oneOf(...tailQuestions.map(q => arb.constant(q))),
+        arb.string({ minLength: 0, maxLength: 60 }),
+      ),
+      ([risk, question, filler]) => {
+        const cleanFiller = filler.replace(/```|~~~/g, ' ')
+        const text = `${cleanFiller} ${risk} ${cleanFiller}\n\n${question}`
+        expect(classifyTrailingQuestion(text)).not.toBe('low-risk')
+        const longText = `${'ok '.repeat(180)}\n\n${question}`
+        expect(classifyTrailingQuestion(longText)).not.toBe('low-risk')
+        expect(classifyTrailingQuestion(`code:\n\`\`\`\n${question}\n\`\`\``)).toBeUndefined()
+      },
+      { numRuns: 100, seed: 7021 },
+    )
+
+    const workbuddyEnabled = new Set([
+      'minimax-m4', 'minimax-m3.1-flash', 'glm-5.4', 'glm-5.3', 'deepseek-v4.1-flash', 'mimo-v2.6-pro', 'hy4std',
+    ])
+    assertProperty(
+      arb.tuple(
+        arb.oneOf(
+          arb.constant('minimax-m4'),
+          arb.constant('minimax-m3.1-flash'),
+          arb.constant('glm-5.4'),
+          arb.constant('glm-5.3'),
+          arb.constant('glm-5.2'),
+          arb.constant('glm-5.0-turbo'),
+          arb.constant('deepseek-v4.1-flash'),
+          arb.constant('deepseek-v4-pro'),
+          arb.constant('deepseek-v3-2-volc'),
+          arb.constant('mimo-v2.6-pro'),
+          arb.constant('hy4std'),
+          arb.constant('kimi-k3.1-pro'),
+          arb.constant('step-5'),
+        ),
+        arb.oneOf(
+          arb.constant('qoder'),
+          arb.constant('minimax-code'),
+          arb.constant('opendesign'),
+          arb.constant('workbuddy-subscription'),
+        ),
+        arb.oneOf(
+          arb.constant('MiniMax-M4'),
+          arb.constant('minimax-m4'),
+          arb.constant('glm-5.4'),
+          arb.constant('glm-5.3'),
+          arb.constant('deepseek-v4.1-flash'),
+          arb.constant('deepseek-v4-pro'),
+          arb.constant('deepseek-v3-2-volc'),
+          arb.constant('mimo-v2.6-pro'),
+          arb.constant('hy4std'),
+          arb.constant('kimi-k3.1-pro'),
+          arb.constant('step-5'),
+        ),
+        arb.boolean(),
+        arb.string({ minLength: 1, maxLength: 32 }),
+      ),
+      ([targetModel, srcProvider, srcModel, trailingUser, thought]) => {
+        const expectReplay = workbuddyEnabled.has(targetModel)
+          && srcProvider === 'workbuddy-subscription'
+          && srcModel === targetModel
+        const messages: unknown[] = [
+          { role: 'user', content: [{ type: 'text', text: 'u1' }], source: { kind: 'user' } },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: `trace-${thought}` },
+              { type: 'text', text: 'a1' },
+            ],
+            source: {
+              kind: 'model',
+              provider: srcProvider,
+              model: srcModel,
+              replayState: {
+                response: { provider: srcProvider, model: srcModel, form: 'plaintext' },
+                blocks: [{}, null],
+              },
+            },
+          },
+        ]
+        if (trailingUser) {
+          messages.push({ role: 'user', content: [{ type: 'text', text: 'u2' }], source: { kind: 'user' } })
+        }
+        const body = buildWorkBuddyChatRequest({
+          provider: 'workbuddy-subscription',
+          model: targetModel,
+          messages,
+        } as never)
+        const assistant = (body.messages as Array<Record<string, unknown>>).find(m => m.role === 'assistant')!
+        expect(assistant.reasoning_content).toBeUndefined()
+        if (expectReplay) expect(typeof assistant.reasoning).toBe('string')
+        else expect(assistant.reasoning).toBeUndefined()
+      },
+      { numRuns: 160, seed: 7022 },
+    )
+
+    const prevBudget = process.env.DSH_QODER_QUEUE_BUDGET_MS
+    try {
+      assertProperty(
+        arb.tuple(
+          arb.oneOf(
+            arb.constant(''),
+            arb.constant('NaN'),
+            arb.constant('-100'),
+            arb.constant('1000'),
+            arb.constant('240000'),
+            arb.constant('9999999'),
+          ),
+          arb.boolean(),
+          arb.integer({ min: 0, max: 3 }),
+          arb.integer({ min: 1, max: 300 }),
+        ),
+        ([rawEnv, serviceAvailable, queueCount, retryAfterSeconds]) => {
+          if (rawEnv === '') delete process.env.DSH_QODER_QUEUE_BUDGET_MS
+          else process.env.DSH_QODER_QUEUE_BUDGET_MS = rawEnv
+          const parsed = Number(rawEnv)
+          const expectedCap = !Number.isFinite(parsed) || parsed <= 0
+            ? QODER_QUEUE_WAIT_TOTAL_CAP_MS
+            : Math.min(600_000, Math.max(30_000, Math.floor(parsed)))
+          let waits = 0
+          let waited = 0
+          while (waits < 30) {
+            const step = qoderQueueWaitMs({ isQueued: true, serviceAvailable, queueCount, retryAfterSeconds }, waits, waited)
+            expect(step).toBeGreaterThanOrEqual(0)
+            expect(step).toBeLessThanOrEqual(QODER_QUEUE_WAIT_CAP_MS)
+            if (step === 0) break
+            waits += 1
+            waited += step
+          }
+          expect(waited).toBeLessThanOrEqual(expectedCap)
+        },
+        { numRuns: 120, seed: 7023 },
+      )
+    } finally {
+      if (prevBudget === undefined) delete process.env.DSH_QODER_QUEUE_BUDGET_MS
+      else process.env.DSH_QODER_QUEUE_BUDGET_MS = prevBudget
+    }
   })
 })

@@ -478,11 +478,11 @@ export interface Config {
   toolRunawayGuard?: Volatile<boolean>
   /** 记录 waiting/open-todos/asked/done 收尾原因与统计，默认开启。 */
   completionObservation?: Volatile<boolean>
-  /** DS V4.1 Flash 有未完成待办时做完成度检查，默认关闭。 */
+  /** 有未完成待办或显式交付条件时做完成度检查，默认关闭。 */
   completionCheck?: Volatile<boolean>
-  /** 可逆范围内的询问式结尾检查，默认关闭。 */
+  /** 询问式结尾检查（低风险可逆操作提醒直接执行，高风险或长汇报提醒使用正式提问工具），默认关闭。 */
   completionQuestionCheck?: Volatile<boolean>
-  /** 允许 DS 使用机器可读阻塞类别并从展示文本移除标记，默认关闭。 */
+  /** 允许使用机器可读阻塞类别并从展示文本移除标记，默认关闭。 */
   completionBlockerMarkers?: Volatile<boolean>
   /** 系统通知进入收件箱时也中止自动压缩，默认开启。 */
   compactAfterTurnAbortOnSystemInput?: Volatile<boolean>
@@ -682,11 +682,11 @@ export const Config: z<ConfigInput, Config> = z.object({
   completionObservation: z.boolean().default(true).volatile()
     .description('记录等待、未完成任务、用户提问或正常完成的收尾原因与提醒统计。'),
   completionCheck: z.boolean().default(false).volatile()
-    .description('DeepSeek V4.1 Flash 在有未完成待办时提醒继续或说明阻塞；开启时建议关闭 auto-continue 自治循环。'),
+    .description('有未完成待办或显式交付条件时提醒继续或说明阻塞（对所有模型生效）；开启时建议关闭 auto-continue 自治循环。'),
   completionQuestionCheck: z.boolean().default(false).volatile()
-    .description('可逆范围内的询问式结尾提醒直接执行或使用正式提问工具；开启时建议关闭 auto-continue 自治循环。'),
+    .description('以文字反问收尾时进行提醒：低风险可逆工作提醒直接执行，高风险或长汇报仅提醒改用正式提问工具（对所有模型生效）；开启时建议关闭 auto-continue 自治循环。'),
   completionBlockerMarkers: z.boolean().default(false).volatile()
-    .description('允许 DeepSeek 用独立行声明阻塞类别，展示时移除标记并用于阻止完成度提醒。'),
+    .description('允许模型用独立行声明阻塞类别，展示时移除标记并阻止完成度提醒（对所有模型生效）。'),
   compactAfterTurnAbortOnSystemInput: z.boolean().default(true).volatile()
     .description('后台作业或子代理通知进入收件箱时也中止自动压缩，并在安全空闲时重试。'),
   mediaTools: z.boolean().default(true).volatile()

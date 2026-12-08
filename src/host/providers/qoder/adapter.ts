@@ -220,51 +220,41 @@ export interface QoderPickedCredential {
 }
 
 /**
- * 排队等待的上限。
+ * 单次排队等待的上限。
  *
- * 上游建议 30 秒，而本线路交给 harness 的三次重试（1.5s/3s/6s，合计约 10 秒）在远早于
- * 建议时间就打完了，用户因此看到一条「终态失败」——真机上同一账号用官方 CLI 立刻能跑通。
- * 所以等待必须由本线路自己做过，且必须有界。
+ * 上游高峰期实测建议 `retryAfterSeconds: 30` 或 `60`；90 秒能完整等满常见建议值，
+ * 同时保持严格低于 `STREAM_IDLE_TIMEOUT_MS`（120 秒），避免单次 sleep 触发空闲看门狗。
  */
-export const QODER_QUEUE_WAIT_CAP_MS = 45_000
+export const QODER_QUEUE_WAIT_CAP_MS = 90_000
 /**
- * 一个回合内因排队累计等待的上限。
+ * 一个回合内因排队累计等待的默认上限。
  *
- * 90 秒的由来：上游真机给的是 `retryAfterSeconds: 30`，而 `QODER_QUEUE_WAITS_MAX` 是 3 次——
- * 三次各自按 30 秒等正好用满 90 秒，超过这个数就不再等（一次拥塞窗口通常就是这个量级；
- * 更长的等待应当由用户自己决定要不要重试，而不是让一个回合挂在那里）。
+ * 180 秒对应 `retryAfterSeconds: 60` × 3 次；上游建议 30 秒时仍受 `QODER_QUEUE_WAITS_MAX`
+ * 约束在 90 秒内，超过预算后由用户决定是否继续，避免单回合无限挂起。
  */
-export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 90_000
+export const QODER_QUEUE_WAIT_TOTAL_CAP_MS = 180_000
 /** SOTA 保护在请求路径上等待额度确认的上限；超时按「没有可证明的积分」处理。 */
 const QODER_SOTA_QUOTA_TIMEOUT_MS = 5_000
 /**
- * `serviceAvailable=false` + `queueCount=0` 的服务级排队总预算。
- *
- * 这组字段说明当前模型没有分到容量，换模型只会制造更多排队条目；参考实现
- * （qoder2api / Liki4）都是同账号继续等。这里取 90 秒：足够跨过一次瞬时拥塞，
- * 又不会让用户在没有反馈的情况下被挂几分钟。
+ * `serviceAvailable=false` + `queueCount=0` 的服务级排队默认总预算（与普通排队对齐，
+ * 两者均可通过 `DSH_QODER_QUEUE_BUDGET_MS` 调整到 30 秒–10 分钟）。
  */
-export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 90_000
-export const QODER_OUTAGE_WAITS_MAX = 3
+export const QODER_OUTAGE_WAIT_TOTAL_CAP_MS = 180_000
+export const QODER_OUTAGE_WAITS_MAX = 6
 
 /** 环境开关：fast = 不等待，立即把排队错误交给宿主；wait = 按预算等待。 */
 function qoderQueueMode(): 'fast' | 'wait' {
   return process.env.DSH_QODER_QUEUE_MODE === 'fast' ? 'fast' : 'wait'
 }
 
-/** 服务级排队预算（默认 90 秒；环境可调到 10 分钟，PTC/宿主的上限之外不无限延长）。 */
+/** 排队累计等待预算（默认 180 秒；环境变量可调至 30 秒–10 分钟，同时覆盖普通与服务级排队）。 */
 function qoderQueueBudgetMs(): number {
   const raw = Number(process.env.DSH_QODER_QUEUE_BUDGET_MS)
   if (!Number.isFinite(raw) || raw <= 0) return QODER_QUEUE_WAIT_TOTAL_CAP_MS
   return Math.min(600_000, Math.max(30_000, Math.floor(raw)))
 }
-/**
- * 一个回合内最多等几次。
- *
- * 保持 2：单次上限 45 秒 × 2 已经吃掉 60 秒累计上限，再放宽次数只会被累计上限直接
- * 折成 0（实测把 3 打开后，第 3 次仍然会等满 30 秒，说明累计记账与次数上限没有对齐——
- * 那是一次未完成的改动，不放进来）。真要放宽次数，先把累计记账改成"每次按剩余额度分配"。
- */
+
+/** 默认预算下普通排队单回合最多等待次数；每次等待同时受剩余累计预算钳制。 */
 export const QODER_QUEUE_WAITS_MAX = 3
 
 /**
@@ -277,13 +267,14 @@ export function qoderQueueWaitMs(
   waitsSoFar: number,
   waitedSoFar: number,
 ): number {
-  // serviceAvailable=false 且队列为空：当前模型没有分到容量，但换模型只会把账号
-  // 推进更长的队列。按上游建议持续等同一模型，预算由 QODER_OUTAGE_WAIT_TOTAL_CAP_MS 封顶。
   const serviceUnavailable = hint?.serviceAvailable === false && (hint.queueCount ?? 0) === 0
-  const totalCap = serviceUnavailable ? qoderQueueBudgetMs() : QODER_QUEUE_WAIT_TOTAL_CAP_MS
+  const totalCap = qoderQueueBudgetMs()
+  // 显式通过环境变量放宽总预算时同步放宽次数上限，避免 30s 建议在 90s 就提前停等。
   const maxWaits = serviceUnavailable
     ? Math.max(1, Math.ceil(totalCap / 30_000))
-    : QODER_QUEUE_WAITS_MAX
+    : totalCap > QODER_QUEUE_WAIT_TOTAL_CAP_MS
+      ? Math.max(QODER_QUEUE_WAITS_MAX, Math.ceil(totalCap / 30_000))
+      : QODER_QUEUE_WAITS_MAX
   if (waitsSoFar >= maxWaits) return 0
   const seconds = hint?.retryAfterSeconds
   if (seconds === undefined || !(seconds > 0)) return 0

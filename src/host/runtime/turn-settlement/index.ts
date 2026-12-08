@@ -3,9 +3,8 @@ import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { appendSessionRecord } from '../session-records.ts'
 import { asRuntimeEventHost, subscribeRuntimeEvent } from '../event-host.ts'
 import { readSessionTaskLine, renderDoneWhenBlock } from '../deepseek-v41-flash/state-anchor.ts'
-import { isDeepSeekV41Flash, readScopeRoute } from '../deepseek-v41-flash/match.ts'
+import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentContractKey, currentDoneWhen, type GoalIntake, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
-import { matchOpenModelProfile } from '../open-models/profiles.ts'
 import { PLUGIN_VERSION } from '../../../compat.ts'
 import {
   businessAcceptanceStatus,
@@ -24,7 +23,14 @@ export const TURN_REMINDER_RECORD = 'plugin:dsh-chatgpt-subscription/turn-remind
 const ASK_TOOLS = new Set(['ask_user_question', 'ask_user', 'request_user_input', 'enter_plan_mode', 'exit_plan_mode', 'leave_plan_mode'])
 const BLOCKERS = new Set(['credential', 'user-decision', 'destructive-confirm', 'safety', 'external-env', 'tool-failure'])
 const HANDOFF_STATUS = /(?:^|\n)\s*(?:status|状态)\s*[:：]\s*(?:hand_back|blocked|failed|dropped)\b|hand_back_reason/i
-const HIGH_RISK = /重启|合并|删除|发布|推送|提交|凭据|权限|安全|人机|验证|restart|merge|delete|publish|push|credential|permission|safety|destructive|production|confirm|approval/i
+const HIGH_RISK = /重启|合并|删除|发布|推送|提交|凭据|权限|授权|安全|人机|验证|restart|merge|delete|publish|push|credential|permission|authorize|safety|destructive|production|confirm|approval/i
+const LOW_RISK_QUESTION_MAX_CHARS = 500
+const TRAILING_QUESTION_WINDOW_CHARS = 400
+const TRAILING_QUESTION_AFTER_MAX_CHARS = 100
+const TRAILING_ZH_QUESTION = /(?:要我|需要我|是否要我|是否需要我|我可以|你希望我|你想让我|请问(?:要|是否|按哪种|如何)|按哪种方式|接下来(?:要|是否|怎么)|是否继续)[^？?\n]{0,120}(?:[？?]|吗$)/g
+const TRAILING_EN_QUESTION = /\b(?:shall I|should I|would you like me to|do you want me to|how would you like (?:me )?to|which option (?:would you|do you) prefer)\b[^?\n]{0,120}\?/gi
+
+export type TrailingQuestionKind = 'low-risk' | 'high-risk'
 
 export type TurnSettlementCategory = 'waiting' | 'open-todos' | 'asked' | 'done'
 export type { TurnBlocker }
@@ -165,11 +171,56 @@ export function classifyTurnSettlement(input: { waiting: boolean; openTodos: boo
   return 'done'
 }
 
-export function isLowRiskQuestion(text: string): boolean {
+function endsInCodeFence(text: string): boolean {
+  if (!text.includes('```') && !text.includes('~~~')) return false
+  let inFence = false
+  let lastLineWasFence = false
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.length === 0) continue
+    if (line.startsWith('```') || line.startsWith('~~~')) {
+      inFence = !inFence
+      lastLineWasFence = true
+    } else {
+      lastLineWasFence = false
+    }
+  }
+  return inFence || lastLineWasFence
+}
+
+function hasTrailingQuestion(paragraph: string): boolean {
+  for (const pattern of [TRAILING_ZH_QUESTION, TRAILING_EN_QUESTION]) {
+    pattern.lastIndex = 0
+    let lastEnd = -1
+    for (let match = pattern.exec(paragraph); match !== null; match = pattern.exec(paragraph)) {
+      lastEnd = match.index + match[0].length
+    }
+    if (lastEnd === -1) continue
+    const after = paragraph.slice(lastEnd).trim()
+    if (!after.includes('\n') && after.length <= TRAILING_QUESTION_AFTER_MAX_CHARS) return true
+  }
+  return false
+}
+
+/**
+ * 识别末尾段落中的反问并按全篇风险分流：含高风险词或超过 500 字的长汇报归 `high-risk`，
+ * 只提醒改用 `ask_user_question`，绝不催促直接执行破坏性操作。
+ */
+export function classifyTrailingQuestion(text: string): TrailingQuestionKind | undefined {
   const trimmed = text.trim()
-  if (trimmed.length === 0 || trimmed.length > 500 || HIGH_RISK.test(trimmed)) return false
-  return /(?:要我|需要我|是否要我|我可以).*(?:吗|？)$/.test(trimmed)
-    || /\b(?:shall I|would you like me to|do you want me to)\b[^?\n]*\?\s*$/i.test(trimmed)
+  if (trimmed.length === 0 || endsInCodeFence(trimmed)) return undefined
+  const tail = trimmed.length > TRAILING_QUESTION_WINDOW_CHARS
+    ? trimmed.slice(trimmed.length - TRAILING_QUESTION_WINDOW_CHARS)
+    : trimmed
+  const parts = tail.split(/\r?\n\s*\r?\n/)
+  const lastParagraph = (parts[parts.length - 1] ?? '').trim()
+  if (lastParagraph.length === 0 || !hasTrailingQuestion(lastParagraph)) return undefined
+  if (trimmed.length > LOW_RISK_QUESTION_MAX_CHARS || HIGH_RISK.test(trimmed)) return 'high-risk'
+  return 'low-risk'
+}
+
+export function isLowRiskQuestion(text: string): boolean {
+  return classifyTrailingQuestion(text) === 'low-risk'
 }
 
 const subscribe = (host: unknown, event: string, listener: (...args: never[]) => unknown) =>
@@ -240,16 +291,18 @@ function requestDiagnostics(events: readonly EventLike[], turn: number): TurnReq
   }
 }
 
-function turnNotice(taskLine: string, question: boolean, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean): unknown {
+function turnNotice(taskLine: string, questionKind: TrailingQuestionKind | undefined, conditions: readonly string[], deliveryGate: boolean, markersEnabled: boolean): unknown {
   const contract = renderDoneWhenBlock(conditions).join('\n')
   const blockerHint = markersEnabled
     ? 'state the blocking category using a standalone [DSH-BLOCK: <category>] line.'
     : 'explain the concrete blocker in your final message.'
-  const text = question
+  const text = questionKind === 'low-risk'
     ? '[Turn Completion Check] If this only asks for permission to do reversible in-scope work, do it now. Otherwise call ask_user_question for a genuine decision.'
-    : deliveryGate
-      ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf an equivalent check already passed, do not rerun it; if any remains unmet, continue; if concretely blocked, ${blockerHint}`
-      : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or ${blockerHint}`
+    : questionKind === 'high-risk'
+      ? '[Turn Completion Check] Your final message asks the user a question in plain text. Do NOT bypass authorization or perform destructive/high-risk actions on your own; call ask_user_question for any genuine decision or approval. Complete any independent, non-destructive in-scope steps first if appropriate.'
+      : deliveryGate
+        ? `[Turn Delivery Gate] Before finalizing, verify every task-stated completion condition with tool evidence.\n${contract}\nIf an equivalent check already passed, do not rerun it; if any remains unmet, continue; if concretely blocked, ${blockerHint}`
+        : `[Turn Completion Check] Unfinished todos: ${taskLine}.${contract.length > 0 ? `\n${contract}` : ''} Continue with them, or ${blockerHint}`
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: PLUGIN_MESSAGE_SOURCE_KIND, form: 'notice', summary: boundContextSummary('Turn completion check') },
@@ -285,9 +338,23 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     return undefined
   }
 
+  // `dsh-session-store` sets `entry.appending = true` while notifying `session/event`
+  // observers and rejects reentrant appends until `commit()` returns.
+  const scheduleRecord = (
+    session: SessionLike,
+    type: typeof TURN_SETTLEMENT_RECORD | typeof TURN_WAIT_LINK_RECORD,
+    record: TurnSettlementRecordData | TurnWaitLinkRecordData,
+    warnMessage: string,
+  ): void => {
+    queueMicrotask(() => {
+      if (disposed) return
+      if (!appendSessionRecord(session, type, record)) options.logger?.warn(warnMessage)
+    })
+  }
+
   const appendWaitLink = (session: SessionLike, record: TurnWaitLinkRecordData): void => {
     if (!enabled(options.enabled, true)) return
-    if (!appendSessionRecord(session, TURN_WAIT_LINK_RECORD, record)) options.logger?.warn('turn-settlement: could not append wait link')
+    scheduleRecord(session, TURN_WAIT_LINK_RECORD, record, 'turn-settlement: could not append wait link')
   }
 
   const observeWake = (session: SessionLike, state: SettlementState, data: Record<string, unknown>, intakeKind: GoalIntake['kind']): void => {
@@ -431,7 +498,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
         openTodoSettlements: state.openTodoSettlements, reminders: state.reminders, remindersWithTools: state.remindersWithTools,
         acceptanceStatus, acceptanceItems, waitingOn, diagnostics: requestDiagnostics(events, turn),
       }
-      if (!appendSessionRecord(session, TURN_SETTLEMENT_RECORD, record)) options.logger?.warn(`turn-settlement: could not append session record for ${id}`)
+      scheduleRecord(session, TURN_SETTLEMENT_RECORD, record, `turn-settlement: could not append session record for ${id}`)
       options.logger?.info?.(`turn-settlement: session ${id} turn ${turn} ${category}${blocker === undefined ? '' : ` blocker=${blocker}`}`)
     }
 
@@ -440,7 +507,8 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     // 子代理的一轮结束就是向主代理交付；hand_back/blocked 等报告本身就是退出信号。
     if (delegatedSession || handedBack) return
     const conditions = currentDoneWhen(state.goals)
-    const question = enabled(options.questionCheck, false) && isLowRiskQuestion(facts.text)
+    const questionKind = enabled(options.questionCheck, false) ? classifyTrailingQuestion(facts.text) : undefined
+    const question = questionKind !== undefined
     const incomplete = enabled(options.completionCheck, false) && category === 'open-todos'
     const deliveryGate = enabled(options.completionCheck, false) && category === 'done' && conditions.length > 0 && acceptanceStatus !== 'verified'
     if (state.remindersForGoal >= 3 || waiting || facts.asked || blocker !== undefined) return
@@ -448,9 +516,6 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     if (facts.hasTools && !deliveryGate) return
     if (!question && !incomplete && !deliveryGate) return
     const agent = agentFor(id)
-    const route = readScopeRoute(agent)
-    const openProfile = matchOpenModelProfile(route.model, route.provider)
-    if (!isDeepSeekV41Flash(route.model, route.provider) && openProfile?.stateAnchor !== true) return
     if (!isRecord(agent) || typeof agent['steer'] !== 'function') return
     if (deliveryGate) {
       if (state.deliveryGateKeys.has(contractKey)) return
@@ -462,7 +527,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     state.remindersForGoal += 1
     state.reminders += 1
     state.pendingReminderTurn = turn
-    const notice = turnNotice(taskLine, question, conditions, deliveryGate, enabled(options.markersEnabled, false))
+    const notice = turnNotice(taskLine, questionKind, conditions, deliveryGate, enabled(options.markersEnabled, false))
     const noticeMessageId = isRecord(notice) && typeof notice['id'] === 'string' ? notice['id'] : ''
     const kind: TurnReminderRecordData['kind'] = question ? 'question' : deliveryGate ? 'delivery-gate' : 'open-todos'
     const recordReminder = (status: TurnReminderRecordData['status']): void => {
@@ -486,9 +551,7 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
 
   const onStream = (request: { sessionId?: string; purpose?: string }, next: () => AsyncIterable<{ type: string; text?: string; index?: number; block?: unknown }>): AsyncIterable<{ type: string; text?: string; index?: number; block?: unknown }> => (async function* () {
     const id = request.sessionId
-    const markerRoute = id === undefined ? {} : readScopeRoute(agentFor(id))
-    if (id === undefined || request.purpose !== undefined || !enabled(options.markersEnabled, false)
-      || !isDeepSeekV41Flash(markerRoute.model, markerRoute.provider)) {
+    if (id === undefined || request.purpose !== undefined || !enabled(options.markersEnabled, false)) {
       for await (const chunk of next()) yield chunk
       return
     }
@@ -582,11 +645,9 @@ export function installTurnSettlement(ctx: unknown, options: TurnSettlementOptio
     const route = readScopeRoute(payload?.agent)
     if (route.sessionId !== undefined) { states.delete(route.sessionId); agents.delete(route.sessionId) }
   }) as never)
-  const offAssemble = subscribe(ctx, 'system-prompt/assemble', (async (assembly: { sections?: unknown[] }, context: { agent?: unknown; scope?: unknown }, next: () => Promise<{ sections?: unknown[] }>) => {
+  const offAssemble = subscribe(ctx, 'system-prompt/assemble', (async (assembly: { sections?: unknown[] }, _context: { agent?: unknown; scope?: unknown }, next: () => Promise<{ sections?: unknown[] }>) => {
     const result = await next()
     if (!enabled(options.markersEnabled, false)) return result
-    const route = readScopeRoute(context.agent ?? context.scope)
-    if (!isDeepSeekV41Flash(route.model, route.provider)) return result
     const sections = Array.isArray(result.sections) ? [...result.sections] : []
     if (!sections.some(section => isRecord(section) && section['name'] === 'plugin:turn-blocker-guidance')) {
       sections.push({ name: 'plugin:turn-blocker-guidance', order: 20010, text: TURN_BLOCKER_GUIDANCE, interpolate: false })

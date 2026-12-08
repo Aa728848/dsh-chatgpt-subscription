@@ -975,8 +975,22 @@ describe('开源模型总成开关与推理坍塌守卫按模型隔离', () => {
     expect(OPEN_MODEL_PROFILES['glm-5'].disciplineText).not.toContain('shared-index sparse retrieval')
     expect(OPEN_MODEL_PROFILES['glm-54'].disciplineText).not.toContain('indices stay locked')
     expect(OPEN_MODEL_PROFILES['kimi-k31'].label).toBe('Kimi-K3.1 Pro')
+  })
 
-    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
+  it('状态锚关闭时系统指引不再引用 [Open-Model State Anchor]，开启时自动附带', async () => {
+    const { resolveOpenModelDisciplineText, OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE } = await import('../../src/host/runtime/open-models/discipline.ts')
+    for (const profile of Object.values(OPEN_MODEL_PROFILES)) {
+      if (!profile.stateAnchor && profile.disciplineText !== undefined) {
+        expect(profile.disciplineText, profile.family).not.toContain('[Open-Model State Anchor]')
+        expect(resolveOpenModelDisciplineText(profile), profile.family).not.toContain('[Open-Model State Anchor]')
+      }
+    }
+    const enabledProfile = { ...OPEN_MODEL_PROFILES['minimax-m4'], stateAnchor: true }
+    expect(resolveOpenModelDisciplineText(enabledProfile)).toContain(OPEN_MODEL_STATE_ANCHOR_DISCIPLINE_LINE)
+    expect(resolveOpenModelDisciplineText({ ...OPEN_MODEL_PROFILES['minimax-m2'], stateAnchor: true })).toBeUndefined()
+  })
+
+  it('anchor 水位线按家族保持显式基线', () => {    expect(OPEN_MODEL_PROFILES['minimax-m3'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
     expect(OPEN_MODEL_PROFILES['minimax-m4'].anchorWatermarks).toEqual([200_000, 420_000, 680_000])
     expect(OPEN_MODEL_PROFILES['step-5'].anchorWatermarks).toEqual([200_000, 400_000, 650_000])
     expect(OPEN_MODEL_PROFILES['ling-open'].anchorWatermarks).toEqual([96_000, 180_000, 230_000])

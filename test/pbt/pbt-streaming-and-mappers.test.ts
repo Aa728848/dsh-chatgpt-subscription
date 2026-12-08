@@ -755,14 +755,14 @@ describe('Streaming, Mappers, Tool Calls & Reasoning Replay (PBT)', () => {
     expect(classifyOpenAiChatFailure('P', 429, 'slow', true).code).toBe('RATE_LIMIT')
     expect(classifyOpenAiChatFailure('P', 503, 'down', true).code).toBe('SERVER')
 
-    // WorkBuddy reasoning-seed exclusions: DeepSeek V4.1 Flash disabled, dynamic routes disabled
-    expect(workBuddyReasoningSeedMode('deepseek-v4.1-flash')).toBeUndefined()
-    expect(workBuddyReasoningSeedMode('deepseek-v4.1-flash-sg')).toBeUndefined()
+    // WorkBuddy reasoning-seed modes: DeepSeek uses `reasoning`, dynamic routes stay disabled
+    expect(workBuddyReasoningSeedMode('deepseek-v4.1-flash')).toBe('reasoning')
+    expect(workBuddyReasoningSeedMode('deepseek-v4.1-flash-sg')).toBe('reasoning')
     expect(workBuddyReasoningSeedMode('auto')).toBeUndefined()
-    expect(workBuddyReasoningSeedMode('deepseek-r1')).toBe('visible')
+    expect(workBuddyReasoningSeedMode('deepseek-v4-pro')).toBe('reasoning')
     // MiniMax M3.1 withdrawn from reasoning-seed support
     expect(reasoningSeedModelOf('MiniMax-M3.1')).toBeUndefined()
-    expect(reasoningSeedSupport('workbuddy-subscription', 'deepseek-v4.1-flash')).toBeUndefined()
+    expect(reasoningSeedSupport('workbuddy-subscription', 'deepseek-v4.1-flash')).toEqual({ family: 'deepseek-v41-flash' })
   })
 
   it('PROVES insertReasoningSeed is idempotent, skips empty/non-user starts, preserves original messages in order, and supports resume/compaction', () => {

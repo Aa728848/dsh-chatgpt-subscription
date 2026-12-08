@@ -1,8 +1,10 @@
 /**
- * Does WorkBuddy feed historical `reasoning_content` to DeepSeek V4.1 Flash? `usage.prompt_tokens`
- * is the oracle: the same tool-loop history is sent without reasoning, with a ~3 KB field, and
- * with the text in `content` as control. Dry run unless `PROBE_REASONING_REPLAY=1`; one account
- * per region, three requests per region, capped by `PROBE_MAX_TOKENS`; prints no token/uid/path.
+ * Does WorkBuddy feed historical `reasoning_content` or `reasoning` to a Chat model?
+ * `usage.prompt_tokens` is the oracle: the same tool-loop history is sent without reasoning,
+ * with `reasoning_content`, with `reasoning`, and with the text in `content` as control.
+ * Dry run unless `PROBE_REASONING_REPLAY=1`. Override model/region/effort via
+ * `PROBE_MODEL` (default `deepseek-v4.1-flash`), `PROBE_REGION` (`cn` | `intl`), and
+ * `PROBE_EFFORT` (e.g. `high`). Prints no token/uid/path.
  */
 import { randomUUID } from 'node:crypto'
 import { test } from 'vitest'
@@ -12,7 +14,11 @@ import { workBuddyHeaders } from '../../src/host/providers/workbuddy/client.ts'
 import { CHAT_PATH } from '../../src/host/providers/workbuddy/types.ts'
 import type { WorkBuddyCredentials } from '../../src/host/providers/workbuddy/token-store.ts'
 
-const PROBE_MODEL = 'deepseek-v4.1-flash'
+const PROBE_MODEL = (process.env.PROBE_MODEL || 'deepseek-v4.1-flash').trim()
+const PROBE_REGION = (process.env.PROBE_REGION || '').trim().toLowerCase()
+const PROBE_EFFORT = (process.env.PROBE_EFFORT || '').trim()
+/** `cross-turn` adds a trailing user turn (tests preserved thinking); `same-turn` ends on the tool result (tests interleaved tool-loop thinking). */
+const PROBE_SHAPE = (process.env.PROBE_SHAPE || 'cross-turn').trim().toLowerCase()
 const PROBE_MAX_TOKENS = 16
 const REQUEST_TIMEOUT_MS = 90_000
 
@@ -71,7 +77,7 @@ const TOOLS = [{
 
 type Variant = 'none' | 'reasoning_content' | 'reasoning' | 'content'
 
-function history(variant: Variant): Record<string, unknown>[] {
+function history(variant: Variant, shape: 'cross-turn' | 'same-turn'): Record<string, unknown>[] {
   const assistant: Record<string, unknown> = {
     role: 'assistant',
     content: variant === 'content' ? REASONING : '',
@@ -80,13 +86,16 @@ function history(variant: Variant): Record<string, unknown>[] {
   if (variant === 'reasoning_content') assistant.reasoning_content = REASONING
   // vLLM renamed the request field; some gateways only accept the new name.
   if (variant === 'reasoning') assistant.reasoning = REASONING
-  return [
+  const messages: Record<string, unknown>[] = [
     { role: 'system', content: 'You are a helpful assistant.' },
-    { role: 'user', content: `What is 2 plus 2? Use the add tool. (${randomUUID()})` },
+    { role: 'user', content: `What is 2 plus 2? Use the add tool, then answer with the number only. (${randomUUID()})` },
     assistant,
     { role: 'tool', tool_call_id: 'call_probe_1', content: '{"sum":4}' },
-    { role: 'user', content: 'Answer with the number only.' },
   ]
+  if (shape === 'cross-turn') {
+    messages.push({ role: 'user', content: 'Answer with the number only.' })
+  }
+  return messages
 }
 
 function line(label: string, outcome: Outcome, base: number | null): string {
@@ -95,49 +104,71 @@ function line(label: string, outcome: Outcome, base: number | null): string {
     + ` cached=${outcome.cachedTokens ?? '-'} delta=${delta ?? '-'}` + (outcome.error === null ? '' : ` error=${outcome.error}`)
 }
 
-test('measure whether WorkBuddy forwards historical reasoning_content for V4.1 Flash', async () => {
+test('measure whether WorkBuddy forwards historical reasoning fields for PROBE_MODEL', async () => {
   const live = process.env.PROBE_REASONING_REPLAY === '1'
   const proxy = new ProxyManager({ getPreferences: () => ({ proxyMode: 'auto', customProxyUrl: null }) })
   try {
     const pool = new WorkBuddyAccountPool()
     const data = await pool.read()
     console.log('===== workbuddy reasoning replay probe =====')
-    console.log(`model: ${PROBE_MODEL}  max_tokens: ${PROBE_MAX_TOKENS}  reasoning chars: ${REASONING.length}`)
+    console.log(`model: ${PROBE_MODEL}  effort: ${PROBE_EFFORT || '(unset)'}  shape: ${PROBE_SHAPE}  max_tokens: ${PROBE_MAX_TOKENS}  reasoning chars: ${REASONING.length}`)
     if (!live) {
-      console.log('DRY RUN — set PROBE_REASONING_REPLAY=1 to send three short requests per region.')
+      console.log('DRY RUN — set PROBE_REASONING_REPLAY=1 (optional PROBE_MODEL=minimax-m4 PROBE_REGION=cn PROBE_EFFORT=high PROBE_SHAPE=cross-turn|same-turn|both).')
       return
     }
     const fetchFn = proxy.createFetch()
-    for (const region of ['intl', 'cn'] as const) {
+    const shapes: readonly ('cross-turn' | 'same-turn')[] = PROBE_SHAPE === 'both'
+      ? ['same-turn', 'cross-turn']
+      : PROBE_SHAPE === 'same-turn'
+        ? ['same-turn']
+        : ['cross-turn']
+    const regions = PROBE_REGION === 'cn' || PROBE_REGION === 'intl'
+      ? ([PROBE_REGION] as const)
+      : (['intl', 'cn'] as const)
+    for (const region of regions) {
       const accounts = data.accounts.filter((entry) => entry.credentials.region === region)
       if (accounts.length === 0) { console.log(`[${region}] no account stored; skipped`); continue }
-      const base = { model: PROBE_MODEL, stream: true, stream_options: { include_usage: true }, max_tokens: PROBE_MAX_TOKENS, tools: TOOLS }
+      const base: Record<string, unknown> = {
+        model: PROBE_MODEL,
+        stream: true,
+        stream_options: { include_usage: true },
+        max_tokens: PROBE_MAX_TOKENS,
+        tools: TOOLS,
+        ...(PROBE_EFFORT === '' ? {} : { reasoning_effort: PROBE_EFFORT }),
+      }
       // Credits are per account: walk the region's accounts until one answers the baseline.
       let credentials: WorkBuddyCredentials | undefined
-      let none: Outcome | undefined
+      let firstNone: Outcome | undefined
       for (const account of accounts) {
         const candidate = await pool.getFreshCredential(account.id, fetchFn)
-        const outcome = await send(fetchFn, candidate, { ...base, messages: history('none') })
-        if (outcome.status === 200 && outcome.promptTokens !== null) { credentials = candidate; none = outcome; break }
+        const outcome = await send(fetchFn, candidate, { ...base, messages: history('none', shapes[0]!) })
+        if (outcome.status === 200 && outcome.promptTokens !== null) { credentials = candidate; firstNone = outcome; break }
       }
-      if (credentials === undefined || none === undefined) { console.log(`[${region}] no account answered (${accounts.length} tried)`); continue }
-      const field = await send(fetchFn, credentials, { ...base, messages: history('reasoning_content') })
-      const renamed = await send(fetchFn, credentials, { ...base, messages: history('reasoning') })
-      const control = await send(fetchFn, credentials, { ...base, messages: history('content') })
-      console.log(`[${region}]`)
-      console.log(line('no reasoning', none, none.promptTokens))
-      console.log(line('reasoning_content', field, none.promptTokens))
-      console.log(line('reasoning (vLLM)', renamed, none.promptTokens))
-      console.log(line('same text in content', control, none.promptTokens))
-      const fieldDelta = field.promptTokens !== null && none.promptTokens !== null ? field.promptTokens - none.promptTokens : null
-      const controlDelta = control.promptTokens !== null && none.promptTokens !== null ? control.promptTokens - none.promptTokens : null
-      console.log(fieldDelta === null || controlDelta === null
-        ? '  VERDICT: inconclusive (missing usage)'
-        : fieldDelta >= controlDelta * 0.6
-          ? '  VERDICT: forwarded — reasoning_content reaches the model input'
-          : fieldDelta <= controlDelta * 0.1
-            ? '  VERDICT: dropped — reasoning_content adds (almost) nothing'
-            : '  VERDICT: partial — see deltas')
+      if (credentials === undefined || firstNone === undefined) { console.log(`[${region}] no account answered (${accounts.length} tried)`); continue }
+      for (const shape of shapes) {
+        const none = shape === shapes[0] ? firstNone : await send(fetchFn, credentials, { ...base, messages: history('none', shape) })
+        const field = await send(fetchFn, credentials, { ...base, messages: history('reasoning_content', shape) })
+        const renamed = await send(fetchFn, credentials, { ...base, messages: history('reasoning', shape) })
+        const control = await send(fetchFn, credentials, { ...base, messages: history('content', shape) })
+        console.log(`[${region} | ${shape}]`)
+        console.log(line('no reasoning', none, none.promptTokens))
+        console.log(line('reasoning_content', field, none.promptTokens))
+        console.log(line('reasoning (vLLM)', renamed, none.promptTokens))
+        console.log(line('same text in content', control, none.promptTokens))
+        const fieldDelta = field.promptTokens !== null && none.promptTokens !== null ? field.promptTokens - none.promptTokens : null
+        const renamedDelta = renamed.promptTokens !== null && none.promptTokens !== null ? renamed.promptTokens - none.promptTokens : null
+        const controlDelta = control.promptTokens !== null && none.promptTokens !== null ? control.promptTokens - none.promptTokens : null
+        const verdict = (label: string, delta: number | null): string =>
+          delta === null || controlDelta === null
+            ? `  VERDICT (${label}): inconclusive (missing usage)`
+            : delta >= controlDelta * 0.6
+              ? `  VERDICT (${label}): forwarded — reaches the model input`
+              : delta <= controlDelta * 0.1
+                ? `  VERDICT (${label}): dropped — adds (almost) nothing`
+                : `  VERDICT (${label}): partial — see deltas`
+        console.log(verdict('reasoning_content', fieldDelta))
+        console.log(verdict('reasoning', renamedDelta))
+      }
     }
   } finally {
     proxy.dispose()

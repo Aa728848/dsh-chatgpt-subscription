@@ -62,9 +62,9 @@
     timelineCacheGuard: true              # 冻结 Timeline 规划段与任务工具描述，变更改为尾部投递（热生效）
     toolRunawayGuard: true                # 工具重复调用/同族报错/无变化轮询分级提醒；Kimi 保留强停（热生效）
     completionObservation: true           # 收尾原因与统计观测（热生效）
-    completionCheck: false                # DS 有未完成待办时提醒继续或说明阻塞（热生效）
-    completionQuestionCheck: false        # 可逆范围内的询问式结尾检查（热生效）
-    completionBlockerMarkers: false       # DS 机器可读阻塞类别标记（热生效，建议新会话启用）
+    completionCheck: false                # 有未完成待办时提醒继续或说明阻塞，全模型生效（热生效）
+    completionQuestionCheck: false        # 询问式结尾检查，按风险分流，全模型生效（热生效）
+    completionBlockerMarkers: false       # 机器可读阻塞类别标记，全模型生效（热生效，建议新会话启用）
     compactAfterTurnAbortOnSystemInput: true # 系统通知进入收件箱时也中止自动压缩（热生效）
     mediaTools: true                      # 注册 16 个图像/音频/视频工具（重载插件或重启后生效）
     deepseekV41FlashOptimization: true    # DeepSeek V4.1 Flash 上下文稳定性与推理防坍塌优化（热生效）
@@ -103,9 +103,9 @@
 | `timelineCacheGuard` | `boolean` | `true` | **热生效（volatile）** | 冻结实验性 Timeline 插件的 `timeline:planning` 系统段与 `timeline_tasks` 工具描述，变更改为尾部用户消息投递一次；避免中途改显示语言/写作提示词时刷掉 Kimi/MiniMax 的整段前缀缓存。未安装 Timeline 时静默 |
 | `toolRunawayGuard` | `boolean` | `true` | **热生效（volatile）** | 各线路重复工具调用分级提醒；只有 Kimi 保留第 12 次强停，MiniMax 保留自己的官方失控规则 |
 | `completionObservation` | `boolean` | `true` | **热生效（volatile）** | 以 ignorable 插件记录保存 waiting/open-todos/asked/done、逐项验收状态、等待唤醒关联、请求诊断与提醒统计，不进入模型历史 |
-| `completionCheck` | `boolean` | `false` | **热生效（volatile）** | DS V4.1 Flash 有未完成待办时提醒继续或说明阻塞；普通提醒每回合同 GOAL 最多三次，DONE-WHEN 交付门禁每个契约只提醒一次；子代理会话和 `hand_back` 等交回报告不再拉起；开启时请关闭 auto-continue 自治循环 |
-| `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 可逆范围内提醒直接执行或使用正式提问工具，高风险决定不提醒；开启时请关闭 auto-continue 自治循环 |
-| `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许 DS 输出独立阻塞标记行，展示时移除并阻止主动提醒；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
+| `completionCheck` | `boolean` | `false` | **热生效（volatile）** | 有未完成待办时提醒继续或说明阻塞（对所有模型生效）；普通提醒每回合同 GOAL 最多三次，DONE-WHEN 交付门禁每个契约只提醒一次；子代理会话和 `hand_back` 等交回报告不再拉起；开启时请关闭 auto-continue 自治循环 |
+| `completionQuestionCheck` | `boolean` | `false` | **热生效（volatile）** | 检测末尾段落的文字反问并按全篇风险分流（对所有模型生效）：低风险短问句提醒直接执行或改用正式提问工具，含高风险词或超过 500 字的长汇报绝不催促直接执行，仅提醒改用正式提问工具并可先完成无须授权的独立步骤；开启时请关闭 auto-continue 自治循环 |
+| `completionBlockerMarkers` | `boolean` | `false` | **热生效（volatile）** | 允许模型输出独立阻塞标记行，展示时移除并阻止主动提醒（对所有模型生效）；关闭时完成度提醒改为要求直接说明阻塞；建议新会话启用 |
 | `compactAfterTurnAbortOnSystemInput` | `boolean` | `true` | **热生效（volatile）** | 用户或系统输入进入收件箱时中止自动压缩，清空后在安全空闲重试 |
 | `mediaTools` | `boolean` | `true` | **重载插件 / 重启** | 统一注册 Codex 生图、Kimi 视频挂载、MiniMax 图像/音频/视频、MOSBRIDGE 生图/编辑与视频生成、Grok Imagine 生图与视频共 16 个工具；`false` 时均不进入 schema，MiniMax 仍叠加自己的线路开关；Kimi 既有会话在工具表变化后重建一次前缀缓存 |
 | `deepseekV41FlashOptimization` | `boolean` | `true` | **热生效（volatile）** | 启用 DeepSeek V4.1 Flash 的上下文稳定性与推理防坍塌优化 |

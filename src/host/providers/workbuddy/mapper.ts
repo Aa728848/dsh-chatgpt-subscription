@@ -40,6 +40,7 @@ import {
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { workBuddyReasoningSeedMode } from '../../../shared/reasoning-seed-models.ts'
 import { maxOutputTokensFor } from './model-catalog.ts'
+import { PROVIDER_ID } from './types.ts'
 import {
   printedCallHoldIndex,
   printedCallLooksComplete,
@@ -250,13 +251,92 @@ function openAIUserContent(message: Message, images: ResolvedRequestImages): str
   return parts
 }
 
+/**
+ * Current WorkBuddy chat models live-verified (2026-12-08) to forward historical
+ * `assistant.reasoning` on both same-turn tool loops and cross-turn history
+ * (`reasoning_content` is dropped gateway-wide).
+ *
+ * Exact wire ids only — Kimi, Step, legacy lines (V4-Pro/V4-Flash/V3.2, GLM-5.2/5.0,
+ * MiniMax M3-Pay/M2.7), dynamic routes, offline (`11102`) ids, signed/encrypted
+ * external families, and unknown point versions stay excluded.
+ */
+const WORKBUDDY_OWN_REASONING_REPLAY_MODELS: ReadonlySet<string> = new Set([
+  // MiniMax (cn / intl)
+  'minimax-m4',
+  'minimax-m3.1-flash',
+  // GLM (cn / intl)
+  'glm-5.4',
+  'glm-5.3',
+  'glm-5.3-flash',
+  'glm-5.3-flashx',
+  // DeepSeek (cn / intl)
+  'deepseek-v4.1-flash',
+  'deepseek-v4.1-flash-sg',
+  // MiMo (cn)
+  'mimo-v2.6-pro',
+  // Hunyuan Hy4 (cn)
+  'hy4std',
+  'hy4flash',
+  'hy4flash-free',
+  // Independent gateway id (cn; no canonical model assignment)
+  'space-bunny',
+])
+
+export function workBuddySupportsOwnReasoningReplay(model: unknown): boolean {
+  return typeof model === 'string' && WORKBUDDY_OWN_REASONING_REPLAY_MODELS.has(model.trim().toLowerCase())
+}
+
+/**
+ * Extract historical reasoning produced by this WorkBuddy model itself.
+ *
+ * When `replayState` is present, require exact provider/model match and per-block markers.
+ * When absent (messages written before `replayState` tagging), fall back to exact `source`
+ * identity (`kind === 'model'`, `provider === PROVIDER_ID`, `model === model`) so existing
+ * sessions keep continuity while cross-provider and cross-model traces stay rejected.
+ */
+function extractOwnReasoning(message: Message, model: string): string | null {
+  if (!workBuddySupportsOwnReasoningReplay(model)) return null
+  const source = isRecord(message.source) ? message.source : undefined
+  if (source === undefined) return null
+  const replayState = isRecord(source.replayState) ? source.replayState : undefined
+  const parts: string[] = []
+  if (replayState !== undefined) {
+    const response = isRecord(replayState.response) ? replayState.response : undefined
+    if (response?.provider !== PROVIDER_ID || response.model !== model || !Array.isArray(replayState.blocks)) {
+      return null
+    }
+    const markers = replayState.blocks as unknown[]
+    for (const [index, block] of message.content.entries()) {
+      if (!isRecord(block) || block.type !== 'reasoning') continue
+      if (markers[index] === undefined || markers[index] === null) continue
+      if (typeof block.text !== 'string') continue
+      const sanitized = sanitizeText(block.text)
+      if (sanitized.trim() !== '') parts.push(sanitized)
+    }
+  } else {
+    if (source.kind !== 'model' || source.provider !== PROVIDER_ID || source.model !== model) {
+      return null
+    }
+    for (const block of message.content) {
+      if (!isRecord(block) || block.type !== 'reasoning') continue
+      if (typeof block.text !== 'string') continue
+      const sanitized = sanitizeText(block.text)
+      if (sanitized.trim() !== '') parts.push(sanitized)
+    }
+  }
+  const joined = parts.join('')
+  return joined === '' ? null : joined
+}
+
 function openAIAssistantContent(
   message: Message,
+  model: string,
   seedMode: ReturnType<typeof workBuddyReasoningSeedMode>,
 ): { content: string; toolCalls: OpenAIMessage[]; reasoning?: string } {
   const textParts: string[] = []
   const toolCalls: OpenAIMessage[] = []
   const seedReasoning = seedMode === undefined ? null : reasoningSeedReplayText(message)
+  const ownReasoning = seedReasoning === null ? extractOwnReasoning(message, model) : null
   for (const block of message.content) {
     if (!isRecord(block)) continue
     if (block.type === 'text' && typeof block.text === 'string') textParts.push(sanitizeText(block.text))
@@ -267,14 +347,13 @@ function openAIAssistantContent(
         function: { name: block.name, arguments: toolCallArguments(block.arguments) },
       })
     }
-    // Model reasoning stays out of history. Only the explicit seed marker is
-    // projected, using the carriage selected for this WorkBuddy model.
   }
-  if (seedMode === 'visible' && seedReasoning !== null) textParts.push(sanitizeText(seedReasoning))
+  const seedText = seedMode === 'reasoning' && seedReasoning !== null ? sanitizeText(seedReasoning) : undefined
+  const reasoning = seedText !== undefined && seedText !== '' ? seedText : ownReasoning ?? undefined
   return {
     content: textParts.join(''),
     toolCalls,
-    ...(seedMode === 'reasoning' && seedReasoning !== null ? { reasoning: sanitizeText(seedReasoning) } : {}),
+    ...(reasoning === undefined ? {} : { reasoning }),
   }
 }
 
@@ -334,10 +413,16 @@ function mergeSplitToolCallBatches(messages: readonly OpenAIMessage[]): OpenAIMe
     ) {
       // The guard above already proved at least one of the two turns carries
       // calls, so the merged turn always declares them.
+      const prevReasoning = typeof previous.reasoning === 'string' ? previous.reasoning : undefined
+      const nextReasoning = typeof message.reasoning === 'string' ? message.reasoning : undefined
+      const mergedReasoning = prevReasoning !== undefined && nextReasoning !== undefined
+        ? appendAssistantText(prevReasoning, nextReasoning)
+        : prevReasoning ?? nextReasoning
       repaired[repaired.length - 1] = {
         ...previous,
         content: appendAssistantText(previousText, text),
         tool_calls: [...toolCallsOf(previous), ...calls],
+        ...(mergedReasoning === undefined ? {} : { reasoning: mergedReasoning }),
       }
       continue
     }
@@ -440,7 +525,7 @@ export function buildChatRequest(
       continue
     }
     if (message.role === 'assistant') {
-      const { content, toolCalls, reasoning } = openAIAssistantContent(message, seedMode)
+      const { content, toolCalls, reasoning } = openAIAssistantContent(message, options.model, seedMode)
       const entry: OpenAIMessage = { role: 'assistant', content }
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
       if (reasoning !== undefined) entry.reasoning = reasoning
@@ -498,6 +583,8 @@ interface PendingToolCall {
 
 export interface WorkBuddyStreamState {
   blocks: OutboundContentBlock[]
+  /** Model id for `finish.replayState` isolation on lines opted into own-reasoning replay. */
+  replayModel: string | null
   current: { index: number; type: 'text' | 'reasoning'; text: string } | null
   /** wire tool index -> accumulating call. */
   toolCalls: Map<number, PendingToolCall>
@@ -524,9 +611,10 @@ export interface WorkBuddyStreamState {
   printed: { pending: string; holding: boolean }
 }
 
-export function createStreamState(): WorkBuddyStreamState {
+export function createStreamState(model?: string): WorkBuddyStreamState {
   return {
     blocks: [],
+    replayModel: model ?? null,
     current: null,
     toolCalls: new Map(),
     hasContent: false,
@@ -900,13 +988,27 @@ function finishReasonFor(state: WorkBuddyStreamState): FinishReason {
   return { kind: 'stop' }
 }
 
+function chatReplayState(state: WorkBuddyStreamState): { response: unknown; blocks: unknown[] } | undefined {
+  if (state.replayModel === null || !workBuddySupportsOwnReasoningReplay(state.replayModel)) return undefined
+  if (!state.blocks.some((block) => block.type === 'reasoning')) return undefined
+  return {
+    response: { provider: PROVIDER_ID, model: state.replayModel, form: 'plaintext' },
+    blocks: state.blocks.map((block) => (block.type === 'reasoning' ? {} : null)),
+  }
+}
+
 /** Flush every open block, then emit usage and the terminal finish. */
 export function closeStream(state: WorkBuddyStreamState): StreamChunk[] {
   if (state.finished) return []
   state.finished = true
   const out = [...drainPrinted(state, true), ...closeCurrent(state), ...closeToolCalls(state)]
   if (state.sawUsage) out.push({ type: 'usage', usage: tokenUsage(state) })
-  out.push({ type: 'finish', reason: finishReasonFor(state) })
+  const replayState = chatReplayState(state)
+  out.push({
+    type: 'finish',
+    reason: finishReasonFor(state),
+    ...(replayState === undefined ? {} : { replayState }),
+  })
   return out
 }
 
