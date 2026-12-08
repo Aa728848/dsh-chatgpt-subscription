@@ -10,21 +10,8 @@ import type { AccountRotationStrategy } from '../../../shared/account-pool-contr
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { QuotaRefresh } from '../../common/quota-refresh.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-
-const MAX_BODY_BYTES = 64 * 1024
-
-export function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-function sendMethodNotAllowed(response: ServerResponse): void {
-  sendJson(response, 405, { ok: false, error: 'Method Not Allowed' })
-}
-
-function sendCrossOrigin(response: ServerResponse): void {
-  sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
-}
+import { sendJson, sendMethodNotAllowed, rejectCrossOrigin as sendCrossOrigin, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
+export { sendJson, readRequestJson }
 
 /** Reject non-POST or cross-origin mutations before reading request bodies or mutating state. */
 export function requireSameOriginPost(request: IncomingMessage, response: ServerResponse): boolean {
@@ -54,31 +41,6 @@ export async function attempt<T>(run: () => T | Promise<T>): Promise<Attempt<T>>
   }
 }
 
-export async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'))
-        request.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try {
-        resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error('Malformed JSON request'))
-      }
-    })
-    request.on('error', reject)
-  })
-}
-
 export function routeSubPathOf(requestUrl: string, prefix: string): string {
   const pathname = new URL(requestUrl || '/', 'http://dsh.local').pathname
   if (pathname === prefix) return ''
@@ -86,10 +48,6 @@ export function routeSubPathOf(requestUrl: string, prefix: string): string {
     return pathname.slice(prefix.length + 1)
   }
   return pathname.replace(/^\/+/, '')
-}
-
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
 }
 
 /**

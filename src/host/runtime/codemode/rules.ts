@@ -1,3 +1,4 @@
+import { optionalString as nonEmptyString } from '../../common/json-utils.ts'
 // 系统段只依赖部署级常量，必须逐字节恒定；工具数量、namespace 分布与会话信息不得进入提示词。
 
 export const DEFAULT_RUN_TOOL_NAME = 'code_run'
@@ -256,10 +257,6 @@ export function buildCodemodeSectionText(input: SectionInput): string {
     'If a hidden tool name is called directly instead of from a program, the call is refused and the refusal names the discovery call to make.',
   ]
   return lines.join('\n')
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
 }
 
 function stringList(value: unknown, fallback: readonly string[]): string[] {

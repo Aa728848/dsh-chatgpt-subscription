@@ -5,16 +5,11 @@
  */
 
 import { createHash } from 'node:crypto'
+import { asString, isRecord } from './json-utils.ts'
 import type { ContentBlock, GenerateOptions } from "./llm-compat.ts"
 import type { AttachmentStore, ImageAttachmentRef } from "@deepseek-ai/dsh-attachment"
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined
-}
+const MAX_TOOL_RESULT_DEPTH = 64
 
 /** Structural, not instanceof: DSH's LlmError is not an Error subclass. */
 function isAbort(error: unknown, signal?: AbortSignal): boolean {
@@ -72,8 +67,8 @@ export function attachmentLabel(block: Record<string, unknown>): string | undefi
   return asString(attachment?.name) || asString(attachment?.attachmentId)
 }
 
-function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef>): void {
-  if (!Array.isArray(content)) return
+function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef>, depth = 0): void {
+  if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return
   for (const block of content) {
     if (!isRecord(block)) continue
     if (block.type === 'image') {
@@ -83,7 +78,7 @@ function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef
     }
     // Tool results nest content; stopping at the top made tool-produced images
     // unresolvable before they reached the wire.
-    if (block.type === 'tool-result') collectImageRefs(block.content, refs)
+    if (block.type === 'tool-result') collectImageRefs(block.content, refs, depth + 1)
   }
 }
 
@@ -116,15 +111,7 @@ function dataUrlBase64Offset(data: string): number {
   return mimeEnd > 0 ? comma + 1 : 0
 }
 
-const INLINE_HASH_CACHE = new WeakMap<object, string>()
-
-function inlinePayloadOf(block: Record<string, unknown>): string | undefined {
-  const data = rawInlineDataOf(block)
-  if (data === undefined || data === '') return undefined
-  const offset = dataUrlBase64Offset(data)
-  if (offset >= data.length) return undefined
-  return offset === 0 ? data : data.slice(offset)
-}
+const INLINE_HASH_CACHE = new WeakMap<object, { readonly raw: string; readonly key: string }>()
 
 function inlinePayloadLengthOf(block: Record<string, unknown>): number | undefined {
   const data = rawInlineDataOf(block)
@@ -153,8 +140,9 @@ function collectRequestImagePayloads(
   content: unknown,
   images: ResolvedRequestImages | undefined,
   lengths: number[],
+  depth = 0,
 ): void {
-  if (!Array.isArray(content)) return
+  if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return
   for (const block of content) {
     if (!isRecord(block)) continue
     if (block.type === 'image') {
@@ -162,7 +150,7 @@ function collectRequestImagePayloads(
       if (bytes !== undefined) lengths.push(bytes)
       continue
     }
-    if (block.type === 'tool-result') collectRequestImagePayloads(block.content, images, lengths)
+    if (block.type === 'tool-result') collectRequestImagePayloads(block.content, images, lengths, depth + 1)
   }
 }
 
@@ -201,8 +189,8 @@ export function replaceOldestRequestImages(
 ): GenerateOptions {
   if (count <= 0) return options
   const remaining = { count }
-  const replaceIn = (content: unknown): { content: unknown; replaced: boolean } => {
-    if (!Array.isArray(content) || remaining.count === 0) return { content, replaced: false }
+  const replaceIn = (content: unknown, depth = 0): { content: unknown; replaced: boolean } => {
+    if (!Array.isArray(content) || remaining.count === 0 || depth >= MAX_TOOL_RESULT_DEPTH) return { content, replaced: false }
     let replaced = false
     const next = content.map((block) => {
       if (remaining.count === 0 || !isRecord(block)) return block
@@ -213,7 +201,7 @@ export function replaceOldestRequestImages(
         return { type: 'text', text: OMITTED_IMAGE_TEXT } as ContentBlock
       }
       if (block.type === 'tool-result' && Array.isArray(block.content)) {
-        const inner = replaceIn(block.content)
+        const inner = replaceIn(block.content, depth + 1)
         if (!inner.replaced) return block
         replaced = true
         return { ...block, content: inner.content }
@@ -262,16 +250,18 @@ export function requestImageTarget(
 ): (CompatImageRequestTarget & { maxPixels: number }) | undefined {
   const { width, height } = ref
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return undefined
-  if (Math.max(width, height) <= edge) return undefined
-  const maxPixels = Math.max(1, Math.floor(edge * edge * (Math.min(width, height) / Math.max(width, height))))
+  if (!Number.isFinite(edge) || edge < 1) return undefined
+  const safeEdge = Math.floor(edge)
+  if (Math.max(width, height) <= safeEdge) return undefined
+  const maxPixels = Math.max(1, Math.floor(safeEdge * safeEdge * (Math.min(width, height) / Math.max(width, height))))
   const byteLimits = {
     maxBytes: REQUEST_IMAGE_VERSION_MAX_BYTES,
     maxImageBytes: REQUEST_IMAGE_VERSION_MAX_BYTES,
     imageTargetBytes: REQUEST_IMAGE_VERSION_MAX_BYTES,
   }
   return width >= height
-    ? { width: edge, height: Math.max(1, Math.round(edge * height / width)), maxPixels, ...byteLimits }
-    : { width: Math.max(1, Math.round(edge * width / height)), height: edge, maxPixels, ...byteLimits }
+    ? { width: safeEdge, height: Math.max(1, Math.round(safeEdge * height / width)), maxPixels, ...byteLimits }
+    : { width: Math.max(1, Math.round(safeEdge * width / height)), height: safeEdge, maxPixels, ...byteLimits }
 }
 
 export function requestImageTargetOrOriginal(
@@ -313,12 +303,15 @@ export function requestImageKey(
   if (requestImagePayloadLength(block, images) === undefined) return undefined
   const attachment = attachmentOf(block)
   if (attachment !== undefined) return `attachment:${attachment.attachmentId}`
+  const raw = rawInlineDataOf(block)
+  if (raw === undefined || raw === '') return undefined
   const cached = INLINE_HASH_CACHE.get(block)
-  if (cached !== undefined) return cached
-  const data = inlinePayloadOf(block)
-  if (data === undefined) return undefined
+  if (cached !== undefined && cached.raw === raw) return cached.key
+  const offset = dataUrlBase64Offset(raw)
+  if (offset >= raw.length) return undefined
+  const data = offset === 0 ? raw : raw.slice(offset)
   const key = `inline:${createHash('sha256').update(data).digest('hex')}`
-  INLINE_HASH_CACHE.set(block, key)
+  INLINE_HASH_CACHE.set(block, { raw, key })
   return key
 }
 
@@ -334,8 +327,8 @@ function collectImageOccurrences(
   maxImageBytes = Number.POSITIVE_INFINITY,
 ): ImageOccurrence[] {
   const occurrences: ImageOccurrence[] = []
-  const walk = (content: unknown): void => {
-    if (!Array.isArray(content)) return
+  const walk = (content: unknown, depth = 0): void => {
+    if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return
     for (const block of content) {
       if (!isRecord(block)) continue
       if (block.type === 'image') {
@@ -345,7 +338,7 @@ function collectImageOccurrences(
         if (key !== undefined) occurrences.push({ key, bytes })
         continue
       }
-      if (block.type === 'tool-result') walk(block.content)
+      if (block.type === 'tool-result') walk(block.content, depth + 1)
     }
   }
   for (const message of options.messages) walk(message.content)
@@ -389,8 +382,8 @@ function replaceDroppedRequestImages(
 ): { options: GenerateOptions; count: number } {
   if (droppedKeys.size === 0) return { options, count: 0 }
   let count = 0
-  const replaceIn = (content: unknown): { content: unknown; replaced: boolean } => {
-    if (!Array.isArray(content)) return { content, replaced: false }
+  const replaceIn = (content: unknown, depth = 0): { content: unknown; replaced: boolean } => {
+    if (!Array.isArray(content) || depth >= MAX_TOOL_RESULT_DEPTH) return { content, replaced: false }
     let replaced = false
     const next = content.map((block) => {
       if (!isRecord(block)) return block
@@ -402,7 +395,7 @@ function replaceDroppedRequestImages(
         return { type: 'text', text: STICKY_OMITTED_IMAGE_TEXT } as ContentBlock
       }
       if (block.type === 'tool-result' && Array.isArray(block.content)) {
-        const inner = replaceIn(block.content)
+        const inner = replaceIn(block.content, depth + 1)
         if (!inner.replaced) return block
         replaced = true
         return { ...block, content: inner.content }
@@ -508,7 +501,7 @@ export async function resolveRequestImages(
         const version = await attachments.readImageRequest(ref, target, signal)
         // Validate against the same effective ceiling used for the target; over it means
         // the store ignored the request.
-        resolved.set(attachmentId, Math.max(version.width, version.height) > edge
+        resolved.set(attachmentId, Math.max(version.width, version.height) > Math.max(target.width, target.height)
           ? { kind: 'unavailable' }
           : { kind: 'inline', mediaType: version.mediaType, data: Buffer.from(version.data).toString('base64') })
         return
@@ -548,11 +541,13 @@ export function imageBlockToInline(block: Record<string, unknown>, images: Resol
     || (source ? asString(source.mimeType) || asString(source.mediaType) : undefined)
     || 'image/png'
 
-  if (data?.startsWith('data:')) {
-    const matched = data.match(/^data:([^;,]+);base64,(.*)$/s)
-    if (matched) {
-      mediaType = matched[1] || mediaType
-      data = matched[2] || ''
+  if (data !== undefined) {
+    const offset = dataUrlBase64Offset(data)
+    if (offset > 0) {
+      const mimeEnd = data.indexOf(';', 5)
+      const parsedMime = mimeEnd > 5 && mimeEnd < offset ? data.slice(5, mimeEnd) : ''
+      if (parsedMime !== '') mediaType = parsedMime
+      data = data.slice(offset)
     }
   }
   if (data) return { mediaType, data }

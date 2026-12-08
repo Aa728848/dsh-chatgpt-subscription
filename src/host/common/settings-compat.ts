@@ -51,6 +51,7 @@ export interface RegisteredPreferenceStoreConfig<TState, TPatch> {
   readonly parseCurrent?: (raw: unknown) => TState
   readonly merge: (current: TState, patch: TPatch) => TState
   readonly toScopeUpdate?: (normalized: TState) => object
+  readonly onReady?: (scope: SettingsScope<unknown>) => Promise<void>
 }
 
 export interface RegisteredPreferenceStore<TState, TPatch> {
@@ -78,7 +79,7 @@ export function createRegisteredPreferenceStore<TState extends object, TPatch>(
   const scope = config.settings.register(resolveSettingsNamespace(config.namespace), config.schema)
   const parseCurrent = config.parseCurrent ?? config.readStatus
   return {
-    ready: async () => undefined,
+    ready: config.onReady ? () => config.onReady!(scope).catch(() => undefined) : async () => undefined,
     status: () => config.readStatus(scope.get()),
     update: async (patch) => {
       const normalized = config.merge(parseCurrent(scope.get()), patch)

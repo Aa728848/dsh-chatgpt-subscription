@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/minimax-code-contracts.ts'
 import type { MinimaxCodeCredentials } from './token-store.ts'
 import { USER_AGENT, quotaHostCandidates } from './types.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Path of the available-cards read. */
 export const RESET_CARD_LIST_PATH = '/backend/account/reset_card/list'
@@ -61,12 +62,6 @@ export function resetCardHttpStatus(error: unknown): number {
   if (error.statusCode === RESET_CARD_UNAUTHORIZED) return 401
   if (error.statusCode === RESET_CARD_INVALID_PARAMS) return 404
   return error.httpStatus !== null && error.httpStatus >= 400 ? 502 : 502
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 /** A finite number, or undefined. The service's epoch fields are milliseconds. */

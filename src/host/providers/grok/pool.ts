@@ -7,6 +7,7 @@ import type { GrokAccountSummaryDto } from '../../../shared/grok-contracts.ts'
 import { GrokCredentialStore, parseGrokCredentials, type GrokCredentials } from './token-store.ts'
 import { refreshGrokCredentials } from './oauth.ts'
 import { PROVIDER_ID, PROVIDER_NAME } from './types.ts'
+import { isRecord } from '../../common/json-utils.ts'
 
 export interface GrokPoolAccount extends PoolAccountShape<GrokCredentials> {
   email?: string
@@ -16,8 +17,6 @@ export interface GrokPoolAccount extends PoolAccountShape<GrokCredentials> {
 export function grokPoolPath(): string {
   return path.join(dshHomeDir(), 'storages', 'grok-pool.json')
 }
-
-function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 
 export function grokAccountKey(credentials: GrokCredentials): string {
   if (credentials.mode === 'api-key') return 'key:' + createHash('sha256').update(credentials.apiKey ?? '').digest('hex')

@@ -2,11 +2,13 @@
 import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { dshHomeDir } from '../../common/home.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
+import {
+  createPlatformCredentialStore,
+  describePlatformCredentialPath,
+  serializePathOperation,
+  writeAtomicPrivateFile,
+} from '../../infra/storage/platform-token-store.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
 
 /** Provider id the platform backends are keyed under, matching the sibling lines. */
@@ -125,17 +127,10 @@ export function appendHistoryEntry(
   return { version: 1, entries: [entry, ...kept].slice(0, MAX_VIDEO_HISTORY_ENTRIES) }
 }
 
-/**
- * Write through a same-directory temporary file and rename, preserving the previous history on crash.
- */
 async function writeFileAtomic(filePath: string, contents: string): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true })
-  const temporary = filePath + '.dsh-tmp-' + process.pid + '-' + Date.now()
   try {
-    await fs.writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600 })
-    await fs.rename(temporary, filePath)
+    await writeAtomicPrivateFile(filePath, contents)
   } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined)
     throw new Error(
       'MiniMax Code video history write failed; the previous file was left untouched ('
       + (error instanceof Error ? error.message : String(error)) + ')',
@@ -143,34 +138,20 @@ async function writeFileAtomic(filePath: string, contents: string): Promise<void
   }
 }
 
-/** Account name the macOS/Linux backends key this store under. */
-function historyAccount(filePath: string): string {
-  return createHash('sha256').update(path.resolve(filePath)).digest('hex')
-}
-
-/**
- * Create the platform credential backend when available; unsupported hosts fall back to plaintext.
- */
+/** Create the platform credential backend when available; unsupported hosts fall back to plaintext. */
 function createHistoryBackend(
   filePath: string,
 ): CredentialStore<MinimaxVideoHistoryDocument> | undefined {
-  // Use the platform backend for everything under `storages/`, matching the sibling stores.
   try {
-    if (process.platform === 'win32') {
-      return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parseHistoryDocument)
-    }
-    if (process.platform === 'darwin') {
-      return new MacKeychainCredentialStore(PROVIDER_ID, historyAccount(filePath), parseHistoryDocument)
-    }
-    if (process.platform === 'linux') {
-      return new SecretServiceCredentialStore(PROVIDER_ID, historyAccount(filePath), parseHistoryDocument)
-    }
+    return createPlatformCredentialStore({
+      filePath,
+      service: PROVIDER_ID,
+      parse: parseHistoryDocument,
+      unsupportedMessage: 'Unsupported platform',
+    })
   } catch {
-    // A backend that cannot even construct (no helper binary or keyring) degrades to the
-    // plaintext file rather than taking the video tools down with it; a store that only
-    // fails when first used is tolerated by read/write below.
+    return undefined
   }
-  return undefined
 }
 
 /**
@@ -197,10 +178,9 @@ export class MinimaxVideoHistoryStore {
 
   /** Where this store writes. Reported by the card so the path is never a mystery. */
   path(): string {
-    if (process.platform === 'win32' && this.backend !== undefined) return `${this.filePath}.dpapi`
-    if (this.backend !== undefined && process.platform === 'darwin') return 'Keychain: ' + PROVIDER_ID + '/' + historyAccount(this.filePath)
-    if (this.backend !== undefined && process.platform === 'linux') return 'Secret Service: ' + PROVIDER_ID + '/' + historyAccount(this.filePath)
-    return this.filePath
+    return this.backend !== undefined && (process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux')
+      ? describePlatformCredentialPath(this.filePath, PROVIDER_ID)
+      : this.filePath
   }
 
   /** Whether the stored document is encrypted at rest by a platform backend. */
@@ -256,18 +236,8 @@ export class MinimaxVideoHistoryStore {
     await writeFileAtomic(this.filePath, serialized)
   }
 
-  /**
-   * Run an operation after all work already queued for this file.
-   */
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const key = path.resolve(this.filePath)
-    const result = (this.queue.get(key) ?? Promise.resolve()).then(operation)
-    const settled = result.then(() => undefined, () => undefined)
-    this.queue.set(key, settled)
-    void settled.then(() => {
-      if (this.queue.get(key) === settled) this.queue.delete(key)
-    })
-    return result
+    return serializePathOperation(this.filePath, operation, this.queue)
   }
 }
 

@@ -13,6 +13,7 @@ import { AcpClient, type AcpClientHandlers } from './acp-client.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { acpError } from './errors.ts'
 import type { AntigravityAcpSettingsStore } from './settings.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Provider name this line registers under. */
 export const SUBAGENT_PROVIDER_NAME = 'antigravity-acp'
@@ -332,8 +333,3 @@ function withTimeout<T>(promise: Promise<T>, budgetMs: number): Promise<T> {
   })
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}

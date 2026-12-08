@@ -11,6 +11,7 @@ import {
   businessHost,
   keyName,
 } from './types.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /**
  * 国区兑换链的未验证声明。
@@ -76,12 +77,6 @@ export interface GlmExchangeOptions {
   signal?: AbortSignal
   env?: NodeJS.ProcessEnv
   timeoutMs?: number
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function asString(value: unknown): string | undefined {

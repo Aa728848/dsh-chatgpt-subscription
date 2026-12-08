@@ -486,13 +486,15 @@ function settleAttempt(
   outcome: AttemptOutcome,
   denialCode: string | undefined,
 ): DispatchLedgerState {
+  // Settling into 'unknown' is a no-op; decrementing unknown without incrementing a terminal bucket breaks total conservation.
+  if (outcome === 'unknown') return state
   const ns = lookupPending(state.pending, callId)
   if (ns === undefined) return state
-  const run = lookupRun(state.runs, ns)
-  if (run === undefined) return state
   const pending = { ...state.pending }
   delete pending[callId]
-  const index = run.attempts.findIndex(attempt => attempt.callId === callId)
+  const run = lookupRun(state.runs, ns)
+  if (run === undefined) return { ...state, pending }
+  const index = run.attempts.findIndex(attempt => attempt.callId === callId && attempt.outcome === 'unknown')
   const attempts = index >= 0
     ? run.attempts.map((attempt, position) => position === index
       ? { ...attempt, outcome, ...(denialCode === undefined ? {} : { denialCode }) }
@@ -672,9 +674,7 @@ function foldPtcSettle(
     return settleAttempt(state, callId, classified.outcome, classified.denialCode)
   }
   const existing = Object.values(state.runs).find(run => run.createdByCallId === callId)
-  if (existing !== undefined) {
-    return settleAttempt(state, callId, classified.outcome, classified.denialCode)
-  }
+  if (existing !== undefined) return state
   const argumentsValue = data['arguments']
   if (!isRecord(argumentsValue)) return state
   const prompt = asString(argumentsValue['prompt'])

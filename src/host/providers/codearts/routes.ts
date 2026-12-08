@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import {
   CODEARTS_PROVIDER_ID, CODEARTS_ROUTE_PREFIX, isCodeartsReasoningEffort,
   type CodeartsStatusDto,
@@ -14,42 +13,14 @@ import type { CodeartsLoginManager } from './login.ts'
 import { CodeartsSettingsStore, type CodeartsSettingsPatch } from './token-store.ts'
 import { testCodeartsConnection } from './client.ts'
 import { PROVIDER_ID } from './types.ts'
+import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
-const MAX_BODY_BYTES = 64 * 1024
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-function methodNotAllowed(response: ServerResponse): void { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }) }
-function crossOrigin(response: ServerResponse): void { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }) }
 function messageOf(error: unknown): string { return error instanceof Error ? error.message : String(error) }
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) { reject(new Error('Request body too large')); request.destroy(); return }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try { resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>) }
-      catch { reject(new Error('Malformed JSON request')) }
-    })
-    request.on('error', reject)
-  })
-}
-
 export interface CodeartsRouteOptions {
   fetchFn?: typeof fetch
   serving?: boolean | (() => boolean)
   conflict?: string | null | (() => string | null)
 }
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
-}
-
 export interface CodeartsRouteDeps {
   pool: CodeartsAccountPool
   settings: CodeartsSettingsStore
@@ -89,39 +60,11 @@ export async function getCodeartsWebStatus(deps: Omit<CodeartsRouteDeps, 'login'
 }
 
 function parseSettingsPatch(body: Record<string, unknown>, modelIds: ReadonlySet<string>): CodeartsSettingsPatch {
-  const patch: CodeartsSettingsPatch = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean')
-    patch.enabled = body.enabled
-  }
-  if (body.enabledModelIds !== undefined) {
-    if (body.enabledModelIds !== null && (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string'))) {
-      throw new Error('enabledModelIds must be a string array or null')
-    }
-    if (body.enabledModelIds !== null) {
-      const ids = [...new Set(body.enabledModelIds as string[])]
-      if (ids.some(id => !modelIds.has(id))) throw new Error('enabledModelIds contains an unknown model')
-      patch.enabledModelIds = ids
-    } else patch.enabledModelIds = null
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (typeof body.contextWindowOverrides !== 'object' || body.contextWindowOverrides === null || Array.isArray(body.contextWindowOverrides)) {
-      throw new Error('contextWindowOverrides must be an object')
-    }
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (!modelIds.has(id)) throw new Error('contextWindowOverrides contains an unknown model')
-      if (value === null) overrides[id] = null
-      else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000) overrides[id] = value
-      else throw new Error('context window override must be null or a positive safe integer')
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !isCodeartsReasoningEffort(body.defaultReasoningEffort)) throw new Error('invalid reasoning effort')
-    patch.defaultReasoningEffort = body.defaultReasoningEffort
-  }
-  return patch
+  return parseCommonSettingsPatch(body, {
+    knownModelIds: () => modelIds,
+    allowNullModelIds: true,
+    isReasoningEffort: isCodeartsReasoningEffort,
+  }) as CodeartsSettingsPatch
 }
 
 export function registerCodeartsRoutes(ctx: Context, deps: CodeartsRouteDeps): () => void {

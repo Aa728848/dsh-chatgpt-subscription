@@ -29,6 +29,7 @@ import {
   type MinimaxCodeCredentialStore,
   type MinimaxCodeCredentials,
 } from './token-store.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Raised when the stored credential was rejected and a new sign-in is required. */
 export class MinimaxCodeUnauthorizedError extends Error {
@@ -64,12 +65,6 @@ const OAUTH_HEADERS: Record<string, string> = {
 function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function asString(value: unknown): string | undefined {

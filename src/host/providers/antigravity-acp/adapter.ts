@@ -79,6 +79,7 @@ import {
   toModelInfo,
   toResolvedModelInfo,
 } from './types.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Retry policy: transport faults are worth another attempt; a refusal or an auth wall is not. */
 const RETRY_POLICY = resolveRetryPolicy({
@@ -1941,12 +1942,6 @@ function delay(ms: number): Promise<void> {
     const timer = setTimeout(resolve, ms)
     timer.unref?.()
   })
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 /**

@@ -39,6 +39,7 @@ import {
   type KimiCodeCredentials,
 } from './token-store.ts'
 import type { KimiCodeLoginFlowStatus, KimiCodeRegion } from '../../../shared/kimi-code-contracts.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Request timeout for every OAuth call, mirroring the official client. */
 const OAUTH_TIMEOUT_MS = 30_000
@@ -250,12 +251,6 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
 
 function oauthEndpoint(host: string, endpoint: string): string {
   return `${host.replace(/\/+$/, '')}${endpoint}`
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 /**

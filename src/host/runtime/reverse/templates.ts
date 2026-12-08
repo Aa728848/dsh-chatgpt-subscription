@@ -46,12 +46,15 @@ export function goalFromTemplate(input: GoalTemplateInput): ReverseGoal {
 
 /** Add the structured acceptance contract to a legacy persisted Goal. */
 export function withGoalCriteria(goal: Omit<ReverseGoal, 'criteria'> & { readonly criteria?: readonly ReverseCriterion[] }): ReverseGoal {
-  const acceptance = goal.acceptance.trim() || goal.text.trim()
+  const rawAcceptance = typeof goal.acceptance === 'string' ? goal.acceptance.trim() : ''
+  const rawText = typeof goal.text === 'string' ? goal.text.trim() : ''
+  const acceptance = rawAcceptance || rawText
+  const text = typeof goal.text === 'string' ? goal.text : rawAcceptance
   const legacy = goal.criteria === undefined || goal.criteria.length === 0
   const criteria = !legacy
     ? goal.criteria!
     : goal.engagement === 'jeopardy'
       ? [{ id: 'flag', text: acceptance, required: true }]
       : [{ id: criterionId(acceptance, 0), text: acceptance, required: true }]
-  return { ...goal, acceptance, criteria, ...(legacy ? { legacy: true } : {}) }
+  return { ...goal, text, acceptance, criteria, ...(legacy ? { legacy: true } : {}) }
 }

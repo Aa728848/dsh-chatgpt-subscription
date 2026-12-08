@@ -2,13 +2,12 @@ import { isRecord } from '../../common/json-utils.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import z from '@deepseek-ai/schemastery'
 import type { WorkBuddyCheckinSettings, WorkBuddyReasoningEffort, WorkBuddyRegion } from '../../../shared/workbuddy-contracts.ts'
 import { WORKBUDDY_REASONING_EFFORTS } from '../../../shared/workbuddy-contracts.ts'
 import { dshHomeDir } from '../../common/home.ts'
-import { hasRegister, resolveSettingsNamespace, type SettingsScope } from '../../common/settings-compat.ts'
+import { createRegisteredPreferenceStore } from '../../common/settings-compat.ts'
 import { mergeContextWindowOverrides, type ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { DEFAULT_VISIBLE_MODEL_IDS } from './model-catalog.ts'
 import { withResolvedIdentity } from './identity.ts'
@@ -36,9 +35,11 @@ import {
   verifyKeyAgainstKeyBlob,
 } from './atrest.ts'
 import type { CredentialStore } from '../../infra/storage/token-store.ts'
-import { WindowsDpapiCredentialStore } from '../../infra/storage/token-store-windows.ts'
-import { MacKeychainCredentialStore } from '../../infra/storage/token-store-macos.ts'
-import { SecretServiceCredentialStore } from '../../infra/storage/credential-store-secret-service.ts'
+import {
+  createPlatformCredentialStore,
+  describePlatformCredentialPath,
+  serializePathOperation,
+} from '../../infra/storage/platform-token-store.ts'
 import {
   DEFAULT_DOMAIN,
   backendForDomain,
@@ -184,11 +185,31 @@ export function registerWorkBuddyPreferenceStore(
   settings?: unknown,
   fallbackStore = new FileModelSettingsStore(),
 ): WorkBuddyPreferenceStore {
-  if (!hasRegister(settings)) {
-    // With no settings namespace to persist in, the JSON file beside the
-    // credentials is the store. It is read once here, so a selection saved by an
-    // earlier run — a pinned or hidden account among them — survives a restart.
-    let snapshot: WorkBuddyModelSettings = {
+  type RawScopeValue = WorkBuddyModelSettings & { enabled: boolean }
+  const readStatus = (raw: unknown): WorkBuddyModelSettings => {
+    const value = raw as RawScopeValue
+    const outbound = migrateOutboundSettingDocument({
+      outboundIdentity: value.outboundIdentity,
+      outboundIdentityVersion: value.outboundIdentityVersion,
+    })
+    return {
+      enabled: value.enabled !== false,
+      enabledModelIds: value.enabledModelIds,
+      contextWindowOverrides: value.contextWindowOverrides,
+      defaultReasoningEffort: value.defaultReasoningEffort,
+      selectedAccountId: value.selectedAccountId,
+      hiddenAccountIds: value.hiddenAccountIds,
+      checkin: normalizeCheckinSettings(value.checkin),
+      outboundIdentity: outbound.outboundIdentity,
+      outboundIdentityVersion: outbound.outboundIdentityVersion,
+      guardrails: normalizeGuardrails(value.guardrails),
+    }
+  }
+  return createRegisteredPreferenceStore({
+    settings,
+    namespace: WORKBUDDY_PREFERENCES_NAMESPACE,
+    fallbackStore,
+    initialFallback: () => ({
       enabled: true,
       enabledModelIds: [...DEFAULT_ENABLED_MODEL_IDS],
       contextWindowOverrides: {},
@@ -199,139 +220,68 @@ export function registerWorkBuddyPreferenceStore(
       outboundIdentity: DEFAULT_OUTBOUND_SETTING,
       outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,
       guardrails: { ...DEFAULT_GUARDRAILS },
-    }
-    // The warmup promise is kept so a startup caller can await it instead of
-    // racing it; `status()` still answers immediately from the defaults.
-    const warmed = fallbackStore.read().then((stored) => { snapshot = stored }).catch(() => undefined)
-    return {
-      ready: () => warmed,
-      status: () => snapshot,
-      update: async (patch) => {
-        snapshot = await fallbackStore.updateSettings(patch)
-        return snapshot
-      },
-    }
-  }
-
-  const scope = settings.register(resolveSettingsNamespace(WORKBUDDY_PREFERENCES_NAMESPACE), z.object({
-    enabled: z.boolean().default(true),
-    enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
-    contextWindowOverrides: z.dict(z.number()).default({}),
-    defaultReasoningEffort: z
-      .union([
-        ...WORKBUDDY_REASONING_EFFORTS.map((effort) => z.const(effort)),
-        z.const(null),
-      ])
-      .default(null),
-    selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
-    hiddenAccountIds: z.array(z.string()).default([]),
-    checkin: z.object({
+    }),
+    schema: z.object({
       enabled: z.boolean().default(true),
-    }).default({ enabled: true }),
-    outboundIdentity: z
-      .union([z.const('auto'), z.const('cli'), z.const('workbuddy'), z.const('vscode')])
-      .default(DEFAULT_OUTBOUND_SETTING),
-
-    // marker must be read as pre-migration. Defaulting it to the current version
-    // would declare every stale document already migrated.
-    outboundIdentityVersion: z.number().default(LEGACY_OUTBOUND_IDENTITY_VERSION),
-    guardrails: z.object({
-      reserveCredits: z.number().min(0).default(0),
-      dailyTokens: z.number().min(0).default(0),
-      modelDailyTokens: z.number().min(0).default(0),
-    }).default({ ...DEFAULT_GUARDRAILS }),
-  })) as SettingsScope<{
-    enabled: boolean
-    enabledModelIds: string[]
-    contextWindowOverrides: Record<string, number>
-    defaultReasoningEffort: WorkBuddyReasoningEffort | null
-    selectedAccountId: string | null
-    hiddenAccountIds: string[]
-    checkin: WorkBuddyCheckinSettings
-    outboundIdentity: WorkBuddyOutboundSetting
-    outboundIdentityVersion: number
-    guardrails: WorkBuddyGuardrails
-  }>
-
-  // It reads synchronously, so this is the only place a migration can be
-  // written back without racing a caller that never awaits `ready()`.
-  const migrateStoredDocument = async (): Promise<void> => {
-    const value = scope.get()
-    const migrated = migrateOutboundSettingDocument({
-      outboundIdentity: value.outboundIdentity,
-      outboundIdentityVersion: value.outboundIdentityVersion,
-    })
-    if (!migrated.migrated) return
-    await scope.update({
-      ...value,
-      outboundIdentity: migrated.outboundIdentity,
-      outboundIdentityVersion: migrated.outboundIdentityVersion,
-    })
-  }
-
-  return {
-    // The register-backed scope reads synchronously, so nothing has to arrive.
-    // this seam exists so callers need not know which store they hold, and it is
-    // where the one-time document migration is flushed.
-    ready: () => migrateStoredDocument().catch(() => undefined),
-    status: () => {
-      const value = scope.get()
-      const outbound = migrateOutboundSettingDocument({
+      enabledModelIds: z.array(z.string()).default([...DEFAULT_ENABLED_MODEL_IDS]),
+      contextWindowOverrides: z.dict(z.number()).default({}),
+      defaultReasoningEffort: z
+        .union([...WORKBUDDY_REASONING_EFFORTS.map((effort) => z.const(effort)), z.const(null)])
+        .default(null),
+      selectedAccountId: z.union([z.string(), z.const(null)]).default(null),
+      hiddenAccountIds: z.array(z.string()).default([]),
+      checkin: z.object({ enabled: z.boolean().default(true) }).default({ enabled: true }),
+      outboundIdentity: z
+        .union([z.const('auto'), z.const('cli'), z.const('workbuddy'), z.const('vscode')])
+        .default(DEFAULT_OUTBOUND_SETTING),
+      // Missing marker must read as pre-migration so stale documents migrate once.
+      outboundIdentityVersion: z.number().default(LEGACY_OUTBOUND_IDENTITY_VERSION),
+      guardrails: z.object({
+        reserveCredits: z.number().min(0).default(0),
+        dailyTokens: z.number().min(0).default(0),
+        modelDailyTokens: z.number().min(0).default(0),
+      }).default({ ...DEFAULT_GUARDRAILS }),
+    }),
+    onReady: async (scope) => {
+      const value = scope.get() as RawScopeValue
+      const migrated = migrateOutboundSettingDocument({
         outboundIdentity: value.outboundIdentity,
         outboundIdentityVersion: value.outboundIdentityVersion,
       })
-      return {
-        enabled: value.enabled !== false,
-        enabledModelIds: value.enabledModelIds,
-        contextWindowOverrides: value.contextWindowOverrides,
-        defaultReasoningEffort: value.defaultReasoningEffort,
-        selectedAccountId: value.selectedAccountId,
-        hiddenAccountIds: value.hiddenAccountIds,
-        checkin: normalizeCheckinSettings(value.checkin),
-        outboundIdentity: outbound.outboundIdentity,
-        outboundIdentityVersion: outbound.outboundIdentityVersion,
-        guardrails: normalizeGuardrails(value.guardrails),
-      }
-    },
-    update: async (patch) => {
-      const current = scope.get()
-      // A pre-marker document is carried across on the first write too, so a
-      // user who only changes a model list never leaves a legacy value behind.
-      const currentOutbound = migrateOutboundSettingDocument({
-        outboundIdentity: current.outboundIdentity,
-        outboundIdentityVersion: current.outboundIdentityVersion,
+      if (!migrated.migrated) return
+      await scope.update({
+        ...value,
+        outboundIdentity: migrated.outboundIdentity,
+        outboundIdentityVersion: migrated.outboundIdentityVersion,
       })
-      const normalized = {
-        enabled: patch.enabled !== undefined ? patch.enabled : (current.enabled !== false),
-        enabledModelIds: patch.enabledModelIds ?? current.enabledModelIds,
-        contextWindowOverrides: patch.contextWindowOverrides
-          ? mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides)
-          : current.contextWindowOverrides,
-        defaultReasoningEffort: patch.defaultReasoningEffort !== undefined
-          ? patch.defaultReasoningEffort
-          : current.defaultReasoningEffort,
-        selectedAccountId: patch.selectedAccountId !== undefined
-          ? patch.selectedAccountId
-          : current.selectedAccountId,
-        hiddenAccountIds: patch.hiddenAccountIds ?? current.hiddenAccountIds,
-        checkin: patch.checkin !== undefined
-          ? normalizeCheckinSettings({ ...normalizeCheckinSettings(current.checkin), ...patch.checkin })
-          : normalizeCheckinSettings(current.checkin),
-        outboundIdentity: patch.outboundIdentity !== undefined
-          ? normalizeOutboundSetting(patch.outboundIdentity)
-          : currentOutbound.outboundIdentity,
-        // Every write stamps the current marker, so a value chosen now — `cli`
-        // among them — is never read as the legacy default again.
-        outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,
-        guardrails: patch.guardrails !== undefined
-          ? normalizeGuardrails({ ...normalizeGuardrails(current.guardrails), ...patch.guardrails })
-          : normalizeGuardrails(current.guardrails),
-      }
-      await scope.update(normalized)
-      void fallbackStore.updateSettings(patch).catch(() => undefined)
-      return normalized
     },
-  }
+    readStatus,
+    merge: (current, patch) => ({
+      enabled: patch.enabled !== undefined ? patch.enabled : (current.enabled !== false),
+      enabledModelIds: patch.enabledModelIds ?? current.enabledModelIds,
+      contextWindowOverrides: patch.contextWindowOverrides
+        ? mergeContextWindowOverrides(current.contextWindowOverrides, patch.contextWindowOverrides)
+        : current.contextWindowOverrides,
+      defaultReasoningEffort: patch.defaultReasoningEffort !== undefined
+        ? patch.defaultReasoningEffort
+        : current.defaultReasoningEffort,
+      selectedAccountId: patch.selectedAccountId !== undefined
+        ? patch.selectedAccountId
+        : current.selectedAccountId,
+      hiddenAccountIds: patch.hiddenAccountIds ?? current.hiddenAccountIds,
+      checkin: patch.checkin !== undefined
+        ? normalizeCheckinSettings({ ...current.checkin, ...patch.checkin })
+        : current.checkin,
+      outboundIdentity: patch.outboundIdentity !== undefined
+        ? normalizeOutboundSetting(patch.outboundIdentity)
+        : current.outboundIdentity,
+      // Stamp current marker on every write so an explicit choice is never re-migrated.
+      outboundIdentityVersion: OUTBOUND_IDENTITY_VERSION,
+      guardrails: patch.guardrails !== undefined
+        ? normalizeGuardrails({ ...current.guardrails, ...patch.guardrails })
+        : current.guardrails,
+    }),
+  })
 }
 
 /**
@@ -372,14 +322,15 @@ export function atRestKeyPath(): string {
 }
 
 function createAtRestKeyBackend(filePath: string): CredentialStore<{ version: 1; keyHex: string }> {
-  const parse = (value: unknown) => {
-    const record = isRecord(value) ? value : {}
-    return { version: 1 as const, keyHex: typeof record.keyHex === 'string' ? record.keyHex : '' }
-  }
-  if (process.platform === 'win32') return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parse)
-  if (process.platform === 'darwin') return new MacKeychainCredentialStore('dsh-workbuddy-atrest', managedCredentialAccount(filePath), parse)
-  if (process.platform === 'linux') return new SecretServiceCredentialStore('dsh-workbuddy-atrest', managedCredentialAccount(filePath), parse)
-  throw new Error('WorkBuddy encrypted key storage requires Windows, macOS, or Linux.')
+  return createPlatformCredentialStore({
+    filePath,
+    service: 'dsh-workbuddy-atrest',
+    parse: (value: unknown) => {
+      const record = isRecord(value) ? value : {}
+      return { version: 1 as const, keyHex: typeof record.keyHex === 'string' ? record.keyHex : '' }
+    },
+    unsupportedMessage: 'WorkBuddy encrypted key storage requires Windows, macOS, or Linux.',
+  })
 }
 
 /**
@@ -398,9 +349,7 @@ export class WorkBuddyAtRestKeyStore {
 
   /** Human-readable storage description, mirroring the managed pool's. */
   path(): string {
-    if (process.platform === 'win32') return `${this.filePath}.dpapi`
-    const kind = process.platform === 'darwin' ? 'Keychain' : 'Secret Service'
-    return `${kind}: dsh-workbuddy-atrest/${managedCredentialAccount(this.filePath)}`
+    return describePlatformCredentialPath(this.filePath, 'dsh-workbuddy-atrest')
   }
 
   /**
@@ -702,16 +651,13 @@ export async function scanCredentials(dir = codeBuddyAuthDir()): Promise<WorkBud
   })
 }
 
-function managedCredentialAccount(filePath: string): string {
-  return createHash('sha256').update(path.resolve(filePath)).digest('hex')
-}
-
 function createManagedCredentialBackend(filePath: string): CredentialStore<{ version: 1; accounts: WorkBuddyCredentials[] }> {
-  const parse = (value: unknown) => ({ version: 1 as const, accounts: parseManagedCredentials(value) })
-  if (process.platform === 'win32') return new WindowsDpapiCredentialStore(`${filePath}.dpapi`, parse)
-  if (process.platform === 'darwin') return new MacKeychainCredentialStore('dsh-workbuddy-accounts', managedCredentialAccount(filePath), parse)
-  if (process.platform === 'linux') return new SecretServiceCredentialStore('dsh-workbuddy-accounts', managedCredentialAccount(filePath), parse)
-  throw new Error('WorkBuddy encrypted account storage requires Windows, macOS, or Linux.')
+  return createPlatformCredentialStore({
+    filePath,
+    service: 'dsh-workbuddy-accounts',
+    parse: (value: unknown) => ({ version: 1 as const, accounts: parseManagedCredentials(value) }),
+    unsupportedMessage: 'WorkBuddy encrypted account storage requires Windows, macOS, or Linux.',
+  })
 }
 
 const managedOperations = new Map<string, Promise<void>>()
@@ -724,20 +670,11 @@ export class ManagedCredentialStore {
   ) {}
 
   path(): string {
-    if (process.platform === 'win32') return `${this.filePath}.dpapi`
-    const kind = process.platform === 'darwin' ? 'Keychain' : 'Secret Service'
-    return `${kind}: dsh-workbuddy-accounts/${managedCredentialAccount(this.filePath)}`
+    return describePlatformCredentialPath(this.filePath, 'dsh-workbuddy-accounts')
   }
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const key = path.resolve(this.filePath)
-    const result = (managedOperations.get(key) || Promise.resolve()).then(operation)
-    const settled = result.then(() => undefined, () => undefined)
-    managedOperations.set(key, settled)
-    void settled.then(() => {
-      if (managedOperations.get(key) === settled) managedOperations.delete(key)
-    })
-    return result
+    return serializePathOperation(this.filePath, operation, managedOperations)
   }
 
   async list(): Promise<WorkBuddyCredentials[]> {

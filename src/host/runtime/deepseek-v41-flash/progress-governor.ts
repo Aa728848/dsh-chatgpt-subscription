@@ -11,6 +11,7 @@ import {
 } from '../reasoning-collapse-guard/index.ts'
 import { isDeepSeekV41Flash, readScopeRoute } from './match.ts'
 import { isRealUserMessage } from './state-anchor.ts'
+import { subscribeRuntimeEvent as subscribe } from '../event-host.ts'
 
 export const DEEPSEEK_V41_FLASH_PROGRESS_PREFIX = '[V4.1-Flash Progress Check'
 
@@ -205,25 +206,6 @@ function createNotice(text: string): unknown {
       summary: boundContextSummary('DeepSeek V4.1 Flash progress check'),
     },
   })
-}
-
-function subscribe(host: HostLike, event: string, listener: (...args: never[]) => unknown, global: boolean): (() => void) | undefined {
-  if (typeof host.on !== 'function') return undefined
-  const on = host.on as (name: string, fn: (...args: never[]) => unknown, options?: unknown) => unknown
-  const attempts: readonly unknown[] = global ? [{ global: true }, undefined] : [undefined]
-  for (const options of attempts) {
-    try {
-      const handle = options === undefined ? on.call(host, event, listener) : on.call(host, event, listener, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (isRecord(handle) && typeof handle['dispose'] === 'function') return () => { (handle as { dispose(): void }).dispose() }
-      return () => {
-        try { host.off?.(event, listener) } catch {  }
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
 }
 
 /** 安装 V4.1 Flash 进展治理器；非法阈值立即抛错。 */

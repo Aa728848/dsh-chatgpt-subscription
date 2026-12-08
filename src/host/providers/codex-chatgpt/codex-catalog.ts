@@ -4,6 +4,7 @@ import { CODEX_MODEL_CATALOG } from '../../../shared/model-catalog.ts'
 import { codexAccountIdentity } from './codex-identity.ts'
 import type { StoredOAuthCredentials } from '../../infra/storage/token-store.ts'
 import { codexHeaders } from '../../infra/network/wire-auth.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 type FetchLike = typeof fetch
 
@@ -289,12 +290,6 @@ function parseEfforts(value: unknown): string[] | null {
  * one member's picker answer with models the other member's plan does not serve. */
 function accountKeyFor(credentials: StoredOAuthCredentials): string {
   return codexAccountIdentity(credentials) ?? 'default'
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function asString(value: unknown): string | undefined {

@@ -1,28 +1,31 @@
 import {
+  DEFAULT_DEVICE_EXPIRES_SECONDS,
+  DEFAULT_OAUTH_HTTP_TIMEOUT_MS,
+  DeviceLoginManager,
+  OAuthHttpError,
+  asJsonRecord,
+  nonEmptyString as nonEmpty,
+  positiveIntSeconds as seconds,
+  type DeviceLoginFlow,
+  type DeviceLoginStatus,
+} from '../_shared/key-pool-oauth.ts'
+import { sendJSON, trimBase } from './client.ts'
+import type { OpenDesignOAuthCredentials } from './token-store.ts'
+import {
   AMR_API_BASE,
   DEVICE_AUTHORIZATIONS_PATH,
   DEVICE_CLIENT_NAME,
   DEVICE_CLIENT_PROFILE,
 } from './types.ts'
-import { sendJSON, trimBase } from './client.ts'
-import type { OpenDesignOAuthCredentials } from './token-store.ts'
 
-const DEFAULT_HTTP_TIMEOUT_MS = 30_000
 /** Poll cadence floor when the service states none (its create answer says 2). */
 const DEFAULT_POLL_INTERVAL_SECONDS = 2
-/** Device authorization lifetime floor when the service states none. */
-const DEFAULT_DEVICE_EXPIRES_SECONDS = 300
 
 /** An auth failure with the HTTP facts a caller can judge. */
-export class OpenDesignOAuthError extends Error {
-  readonly status?: number
-  readonly code?: string
-
+export class OpenDesignOAuthError extends OAuthHttpError {
   constructor(message: string, options: { status?: number; code?: string; cause?: unknown } = {}) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause })
+    super(message, options)
     this.name = 'OpenDesignOAuthError'
-    this.status = options.status
-    this.code = options.code
   }
 }
 
@@ -36,23 +39,13 @@ export interface OpenDesignDeviceAuthorization {
   pollIntervalSeconds: number
 }
 
-function nonEmpty(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
-}
-
-function seconds(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
-}
-
 function errorMessageOf(json: unknown, text: string): string {
-  if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
-    const record = json as Record<string, unknown>
-    const error = record.error ?? record.message
-    if (typeof error === 'string' && error !== '') return error.slice(0, 200)
-    if (typeof error === 'object' && error !== null) {
-      const nested = (error as Record<string, unknown>).message
-      if (typeof nested === 'string' && nested !== '') return nested.slice(0, 200)
-    }
+  const record = asJsonRecord(json)
+  const error = record.error ?? record.message
+  if (typeof error === 'string' && error !== '') return error.slice(0, 200)
+  if (typeof error === 'object' && error !== null) {
+    const nested = (error as Record<string, unknown>).message
+    if (typeof nested === 'string' && nested !== '') return nested.slice(0, 200)
   }
   return text.slice(0, 200)
 }
@@ -64,7 +57,7 @@ export async function startOpenDesignDeviceAuth(
     apiBase = AMR_API_BASE,
     host,
     signal,
-    timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+    timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS,
   }: { apiBase?: string; host: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<OpenDesignDeviceAuthorization> {
   const result = await sendJSON(fetchFn, `${trimBase(apiBase)}${DEVICE_AUTHORIZATIONS_PATH}`, {
@@ -74,19 +67,18 @@ export async function startOpenDesignDeviceAuth(
     timeoutMs,
   })
   if (!result.ok) {
+    const detail = errorMessageOf(result.json, result.text)
     throw new OpenDesignOAuthError(
-      `Device authorization failed: HTTP ${result.status}${errorMessageOf(result.json, result.text) === '' ? '' : ` - ${errorMessageOf(result.json, result.text)}`}`,
+      `Device authorization failed: HTTP ${result.status}${detail === '' ? '' : ` - ${detail}`}`,
       { status: result.status },
     )
   }
-  const payload = typeof result.json === 'object' && result.json !== null && !Array.isArray(result.json)
-    ? result.json as Record<string, unknown>
-    : {}
+  const payload = asJsonRecord(result.json)
   const deviceId = nonEmpty(payload.deviceId)
   const userCode = nonEmpty(payload.userCode)
   const activationUrl = nonEmpty(payload.activationUrl)
   const deviceSecret = nonEmpty(payload.deviceSecret)
-  // Shape, not status (the 201 answer is only as good as the fields it carries).
+  // Validate payload shape rather than trusting HTTP 201 alone.
   if (deviceId === undefined || userCode === undefined || activationUrl === undefined || deviceSecret === undefined) {
     throw new OpenDesignOAuthError('The service returned an incomplete device authorization', { status: result.status })
   }
@@ -108,9 +100,8 @@ export type OpenDesignDevicePoll =
   | { pending: false; credentials: OpenDesignOAuthCredentials }
 
 /**
- * Step 3: one poll of the device grant. Completion is read from the payload's SHAPE:
- * `runtimeKey`/`controlKey` present means approved, whatever `status` says; a non-pending
- * status with no keys is a refusal (denied or expired), reported with the service's own words.
+ * Step 3: one poll of the device grant. Presence of `runtimeKey` and `controlKey`
+ * indicates approval regardless of `status`; any non-pending status without keys is terminal.
  */
 export async function pollOpenDesignDevice(
   fetchFn: typeof fetch,
@@ -118,7 +109,7 @@ export async function pollOpenDesignDevice(
   {
     apiBase = AMR_API_BASE,
     signal,
-    timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+    timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS,
   }: { apiBase?: string; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<OpenDesignDevicePoll> {
   const result = await sendJSON(
@@ -126,9 +117,7 @@ export async function pollOpenDesignDevice(
     `${trimBase(apiBase)}${DEVICE_AUTHORIZATIONS_PATH}/${encodeURIComponent(authorization.deviceId)}/token`,
     { method: 'POST', body: { deviceSecret: authorization.deviceSecret }, signal, timeoutMs },
   )
-  const payload = typeof result.json === 'object' && result.json !== null && !Array.isArray(result.json)
-    ? result.json as Record<string, unknown>
-    : {}
+  const payload = asJsonRecord(result.json)
   if (result.ok) {
     const runtimeKey = nonEmpty(payload.runtimeKey)
     const controlKey = nonEmpty(payload.controlKey)
@@ -136,6 +125,10 @@ export async function pollOpenDesignDevice(
       const user = typeof payload.user === 'object' && payload.user !== null && !Array.isArray(payload.user)
         ? payload.user as Record<string, unknown>
         : undefined
+      const userId = nonEmpty(user?.id)
+      const userEmail = nonEmpty(user?.email)
+      const userName = nonEmpty(user?.name)
+      const userPlan = nonEmpty(user?.plan)
       return {
         pending: false,
         credentials: {
@@ -145,10 +138,10 @@ export async function pollOpenDesignDevice(
           addedAt: Date.now(),
           ...(user === undefined ? {} : {
             user: {
-              ...(nonEmpty(user.id) === undefined ? {} : { id: nonEmpty(user.id) }),
-              ...(nonEmpty(user.email) === undefined ? {} : { email: nonEmpty(user.email) }),
-              ...(nonEmpty(user.name) === undefined ? {} : { name: nonEmpty(user.name) }),
-              ...(nonEmpty(user.plan) === undefined ? {} : { plan: nonEmpty(user.plan) }),
+              ...(userId === undefined ? {} : { id: userId }),
+              ...(userEmail === undefined ? {} : { email: userEmail }),
+              ...(userName === undefined ? {} : { name: userName }),
+              ...(userPlan === undefined ? {} : { plan: userPlan }),
             },
           }),
         },
@@ -165,27 +158,9 @@ export async function pollOpenDesignDevice(
   )
 }
 
-/** One login flow, as the settings card renders it. */
-export type OpenDesignLoginStatus = 'idle' | 'pending' | 'complete' | 'failed' | 'cancelled'
+export type OpenDesignLoginStatus = DeviceLoginStatus
 
-export interface OpenDesignLoginFlow {
-  id: string
-  status: OpenDesignLoginStatus
-  userCode: string
-  verificationUri: string
-  expiresAt: number
-  intervalSeconds: number
-  error: string
-  accountAlias: string
-}
-
-interface InternalFlow {
-  dto: OpenDesignLoginFlow
-  deviceId: string
-  deviceSecret: string
-  nextPollAt: number
-  polling: boolean
-}
+export interface OpenDesignLoginFlow extends DeviceLoginFlow {}
 
 export interface OpenDesignLoginOptions {
   fetchFn: typeof fetch
@@ -198,126 +173,42 @@ export interface OpenDesignLoginOptions {
   logger?: { warn(message: string, ...args: unknown[]): void }
 }
 
-/** One device-authorization sign-in at a time. Polling is driven by the card (`GET
- * /login/status`): each request makes at most one AMR call, and only after the advertised
- * interval has elapsed. A host restart therefore loses the pending flow rather than keeping a
- * poll loop alive with no reader — the same contract the sibling lines use. */
-export class OpenDesignLoginManager {
-  private flow: InternalFlow | null = null
-  private sequence = 0
-
-  constructor(private readonly options: OpenDesignLoginOptions) {}
-
-  /** Start a new flow, cancelling any previous one. */
-  async begin({ signal }: { signal?: AbortSignal } = {}): Promise<OpenDesignLoginFlow> {
-    if (this.flow !== null && this.flow.dto.status === 'pending') this.flow.dto.status = 'cancelled'
-    const device = await startOpenDesignDeviceAuth(this.options.fetchFn, {
-      ...(this.options.apiBase === undefined ? {} : { apiBase: this.options.apiBase }),
-      host: this.options.host(),
-      ...(signal === undefined ? {} : { signal }),
-    })
-    const id = `opendesign-${Date.now().toString(36)}-${(this.sequence += 1)}`
-    const now = Date.now()
-    const flow: InternalFlow = {
-      dto: {
-        id,
-        status: 'pending',
-        userCode: device.userCode,
-        verificationUri: device.activationUrl,
-        expiresAt: device.expiresAt,
-        intervalSeconds: device.pollIntervalSeconds,
-        error: '',
-        accountAlias: '',
-      },
-      deviceId: device.deviceId,
-      deviceSecret: device.deviceSecret,
-      nextPollAt: now + device.pollIntervalSeconds * 1000,
-      polling: false,
-    }
-    this.flow = flow
-    return { ...flow.dto }
-  }
-
-  /** The latest flow, or null when this process never started one. */
-  current(): OpenDesignLoginFlow | null {
-    return this.flow === null ? null : { ...this.flow.dto }
-  }
-
-  /**
-   * Advance one flow and return its state. A flow the caller does not name is not advanced: two
-   * cards (or a stale one) cannot spend each other's polls.
-   */
-  async status(id: string, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<OpenDesignLoginFlow> {
-    const flow = this.flow
-    if (flow === null || flow.dto.id !== id) {
-      throw new OpenDesignOAuthError('This sign-in flow is no longer active', { code: 'login_not_found' })
-    }
-    if (flow.dto.status !== 'pending') return { ...flow.dto }
-    if (Date.now() >= flow.dto.expiresAt) {
-      flow.dto.status = 'failed'
-      flow.dto.error = 'The device authorization expired. Start sign-in again.'
-      return { ...flow.dto }
-    }
-    if (flow.polling || Date.now() < flow.nextPollAt) return { ...flow.dto }
-    flow.polling = true
-    try {
-      let result: OpenDesignDevicePoll
-      try {
-        result = await pollOpenDesignDevice(this.options.fetchFn, flow, {
-          ...(this.options.apiBase === undefined ? {} : { apiBase: this.options.apiBase }),
+/** Card-driven AMR device-authorization sign-in manager. */
+export class OpenDesignLoginManager extends DeviceLoginManager<
+  { deviceId: string; deviceSecret: string },
+  { credentials: OpenDesignOAuthCredentials },
+  OpenDesignOAuthCredentials
+> {
+  constructor(options: OpenDesignLoginOptions) {
+    const apiBaseOpt = options.apiBase === undefined ? {} : { apiBase: options.apiBase }
+    super({
+      idPrefix: 'opendesign',
+      logTag: 'opendesign',
+      expiredMessage: 'The device authorization expired. Start sign-in again.',
+      logger: options.logger,
+      notFoundError: (message) => new OpenDesignOAuthError(message, { code: 'login_not_found' }),
+      start: async (signal) => {
+        const device = await startOpenDesignDeviceAuth(options.fetchFn, {
+          ...apiBaseOpt,
+          host: options.host(),
           ...(signal === undefined ? {} : { signal }),
-          ...(timeoutMs === undefined ? {} : { timeoutMs }),
         })
-      } catch (error) {
-        // A refusal with a status word (denied/expired) or a 404/410 (the
-        // authorization is gone) is terminal. Anything else — a transport blip
-        // or a server 5xx — is not a verdict on the user's browser
-        // confirmation: keep polling until the authorization itself expires.
-        const terminal = error instanceof OpenDesignOAuthError
-          && (error.code !== undefined || error.status === 404 || error.status === 410)
-        if (terminal) {
-          flow.dto.status = 'failed'
-          flow.dto.error = error instanceof Error ? error.message : String(error)
-          return { ...flow.dto }
+        return {
+          userCode: device.userCode,
+          verificationUri: device.activationUrl,
+          expiresAt: device.expiresAt,
+          intervalSeconds: device.pollIntervalSeconds,
+          state: { deviceId: device.deviceId, deviceSecret: device.deviceSecret },
         }
-        flow.nextPollAt = Date.now() + flow.dto.intervalSeconds * 1000
-        flow.dto.error = error instanceof Error ? error.message : String(error)
-        return { ...flow.dto }
-      }
-      if (result.pending) {
-        flow.nextPollAt = Date.now() + flow.dto.intervalSeconds * 1000
-        return { ...flow.dto }
-      }
-      // Cancellation (or a newer sign-in) can land while the poll is in flight;
-      // a late success must not resurrect an abandoned flow.
-      if (this.flow !== flow || flow.dto.status !== 'pending') return { ...flow.dto }
-      await this.options.onLogin(result.credentials)
-      flow.dto.status = 'complete'
-      flow.dto.accountAlias = result.credentials.user?.name ?? result.credentials.user?.email ?? 'OpenDesign'
-      return { ...flow.dto }
-    } catch (error) {
-      flow.dto.status = 'failed'
-      flow.dto.error = error instanceof Error ? error.message : String(error)
-      this.options.logger?.warn('[opendesign] sign-in failed: %s', flow.dto.error)
-      return { ...flow.dto }
-    } finally {
-      flow.polling = false
-    }
-  }
-
-  /** Abandon one flow; a late browser confirmation is then ignored. */
-  cancel(id: string): boolean {
-    const flow = this.flow
-    if (flow === null || flow.dto.id !== id || flow.dto.status !== 'pending') return false
-    flow.dto.status = 'cancelled'
-    flow.dto.error = ''
-    return true
-  }
-
-  /** Mark every flow cancelled for teardown. */
-  dispose(): void {
-    if (this.flow !== null && this.flow.dto.status === 'pending') {
-      this.flow.dto.status = 'cancelled'
-    }
+      },
+      poll: (state, pollOptions) => pollOpenDesignDevice(options.fetchFn, state, { ...apiBaseOpt, ...pollOptions }),
+      // A status word (denied/expired) or 404/410 is terminal; transport errors and 5xx keep polling.
+      isTerminalPollError: (error) =>
+        error instanceof OpenDesignOAuthError
+        && (error.code !== undefined || error.status === 404 || error.status === 410),
+      finalize: (_state, ready) => ready.credentials,
+      onLogin: (credentials) => options.onLogin(credentials),
+      aliasOf: (credentials) => credentials.user?.name ?? credentials.user?.email ?? 'OpenDesign',
+    })
   }
 }

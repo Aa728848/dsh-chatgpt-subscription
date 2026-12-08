@@ -1,6 +1,7 @@
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { appendSessionRecord } from '../session-records.ts'
+import { asRuntimeEventHost, subscribeRuntimeEvent } from '../event-host.ts'
 import { readSessionTaskLine, renderDoneWhenBlock } from '../deepseek-v41-flash/state-anchor.ts'
 import { isDeepSeekV41Flash, readScopeRoute } from '../deepseek-v41-flash/match.ts'
 import { absorbGoalMessages, classifyGoalIntake, createGoalLedger, currentContractKey, currentDoneWhen, type GoalIntake, type GoalLedger } from '../deepseek-v41-flash/goal-intake.ts'
@@ -171,19 +172,8 @@ export function isLowRiskQuestion(text: string): boolean {
     || /\b(?:shall I|would you like me to|do you want me to)\b[^?\n]*\?\s*$/i.test(trimmed)
 }
 
-function subscribe(host: unknown, event: string, listener: (...args: never[]) => unknown): (() => void) | undefined {
-  if (!isRecord(host) || typeof host['on'] !== 'function') return undefined
-  const on = host['on'] as (name: string, fn: (...args: never[]) => unknown, options?: unknown) => unknown
-  for (const options of [{ global: true }, undefined]) {
-    try {
-      const handle = options === undefined ? on(event, listener) : on(event, listener, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (isRecord(handle) && typeof handle['dispose'] === 'function') return () => { (handle['dispose'] as () => void)() }
-      return () => { try { (host['off'] as ((name: string, fn: unknown) => unknown) | undefined)?.(event, listener) } catch {  } }
-    } catch {  }
-  }
-  return undefined
-}
+const subscribe = (host: unknown, event: string, listener: (...args: never[]) => unknown) =>
+  subscribeRuntimeEvent(asRuntimeEventHost(host), event, listener)
 
 function finalFacts(events: readonly EventLike[], turn: number): { step: number; hasTools: boolean; asked: boolean; text: string; openJobIds: string[] } {
   let step = 0

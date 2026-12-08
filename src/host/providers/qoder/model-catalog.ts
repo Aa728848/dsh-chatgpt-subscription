@@ -1,5 +1,5 @@
 
-import { isRecord } from '../../common/json-utils.ts'
+import { isRecord, optionalString as nonEmptyString } from '../../common/json-utils.ts'
 import type {
   QoderModelOption,
   QoderReasoningEffort,
@@ -78,10 +78,6 @@ export interface QoderUpstreamModelRecord {
   original_price_factor?: unknown
   before_promotion_price_factor?: unknown
   promotion?: unknown
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
 function nonNegativeNumber(value: unknown): number | undefined {

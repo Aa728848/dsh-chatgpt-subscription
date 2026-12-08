@@ -17,6 +17,7 @@ import {
   cliInitUrl,
   cliPollUrl,
 } from './types.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /**
  * 致命的登录失败：重试同一个流程不会改变结果。
@@ -31,12 +32,6 @@ export class GlmLoginFatalError extends Error {
 function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function asString(value: unknown): string | undefined {

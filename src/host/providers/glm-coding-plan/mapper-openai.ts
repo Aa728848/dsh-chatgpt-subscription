@@ -1,5 +1,4 @@
-
-import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
+import { asString, isRecord, nonNegativeNumber } from '../../common/json-utils.ts'
 import {
   CONTEXT_OVERFLOW_CODE,
   isContextOverflow,
@@ -7,21 +6,31 @@ import {
 } from '../../common/context-overflow.ts'
 import {
   LlmError,
-  extractSystemText,
-  leadingSystemEndIndex,
-  midConversationUpdateToUserMessage,
-  type ContentBlock,
-  type FinishReason,
   type GenerateOptions,
-  type Message,
-  type OutboundContentBlock,
   type StreamChunk,
-  type TokenUsage,
 } from '../../common/llm-compat.ts'
+import {
+  NO_RESOLVED_IMAGES,
+  offloadOldestRequestImages as offloadOldestImagesWithinBudget,
+  resolveRequestImages,
+  unavailableImageText,
+  type AttachmentImageReader,
+  type ResolvedRequestImage,
+  type ResolvedRequestImages,
+} from '../../common/request-images.ts'
 import type { GlmRegion } from '../../../shared/glm-coding-plan-contracts.ts'
-import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { toToolCallId } from '../../common/brand-compat.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
+import {
+  assertOpenAiCompatStreamComplete,
+  buildOpenAiCompatMessages,
+  closeOpenAiCompatStream,
+  createOpenAiCompatStreamBase,
+  feedOpenAiCompatChunk,
+  formatCompatTokenUsage,
+  mapOpenAiCompatTools,
+  processOpenAiCompatSseLine,
+  type OpenAiCompatStreamStateBase,
+} from '../_shared/openai-chat-compat-mapper.ts'
 import {
   CHAT_PATH_OPENAI,
   DEFAULT_MAX_TOKENS,
@@ -32,17 +41,13 @@ import {
   convergeGlmEffort,
 } from './types.ts'
 
-/**
- * 本文件自己用的失败码：调用方要求了一件这个面做不到的事。
- *
- * 与上游那张业务码表不是一回事——`ERROR_CODE` 说的是上游说了什么，
- * 这一个说的是本线路在发请求之前就知道做不到。处置因此不同：后者不该重试，
- * 也不该让用户以为「上游出问题了」，而是换模型或换调用方式。
- */
+export { resolveRequestImages }
+export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages }
+
+/** 本线路在发请求前即可判定的不支持选项错误码（区别于上游业务码 `ERROR_CODE`，不可重试）。 */
 export const UNSUPPORTED_OPTION_CODE = 'UNSUPPORTED_OPTION'
 
 export const CHAT_COMPLETIONS_SEGMENT = '/chat/completions'
-
 export const MODELS_SEGMENT = '/models'
 
 export function chatCompletionsUrl(region: GlmRegion, env: NodeJS.ProcessEnv = process.env): string {
@@ -53,9 +58,7 @@ export function modelsUrl(region: GlmRegion, env: NodeJS.ProcessEnv = process.en
   return apiBaseForRegion(region, env) + CHAT_PATH_OPENAI + MODELS_SEGMENT
 }
 
-/**
- * OpenAI 兼容面的请求头。
- */
+/** OpenAI 兼容面的请求头（仅 Bearer 认证，不发 Anthropic 面的 `x-api-key`）。 */
 export function glmOpenAiHeaders(
   credential: string,
   extra: Record<string, string> = {},
@@ -69,334 +72,27 @@ export function glmOpenAiHeaders(
   }
 }
 
-function sanitizeText(text: string): string {
-  return text.replace(/\0/g, '')
-}
-
-/**
- * 调用方（适配器）交给本映射的**逐模型**能力声明。
- */
+/** 调用方交给本映射的逐模型能力声明。 */
 export interface GlmOpenAiModelRoute {
-  /**
-   * 该模型真实接受的思考档位梯子（目录逐行给出）。
-   *
-   * 空数组表示它不接受 `reasoning_effort`，此时本文件**不发**该字段：
-   * `convergeGlmEffort` 对空梯子返回 null，调用方据此不发，而不是发一个模型不认的值。
-   */
+  /** 模型真实接受的思考档位梯子；空数组表示不发 `reasoning_effort`。 */
   readonly reasoningEfforts: readonly string[]
-
   readonly supportsImages: boolean
-  /**
-   * 调用方未给 `maxTokens` 时本线路请求的输出上限。
-   *
-   * 缺省取 `DEFAULT_MAX_TOKENS`，它不是任何 GLM-5.x 模型的官方上限，只是保守兜底值。
-   */
+  /** 未传 `maxTokens` 时的请求输出上限，缺省回退 `DEFAULT_MAX_TOKENS`。 */
   readonly defaultMaxTokens?: number
 }
 
-/**
- * 目录尚未落地时使用的保守声明。
- *
- * 两项都取「什么都不发」的一侧：梯子为空 → 不发 `reasoning_effort`（让上游用自己的默认），
- * 不认图 → 请求里的图片按「读不出来」明说，而不是发一个上游会拒的 `image_url`。
- * 这不是对能力的判断，是「没有声明就不主张」。
- */
+/** 目录尚未落地时的保守声明：不发 `reasoning_effort`，不主张识图能力。 */
 export const UNDECLARED_MODEL_ROUTE: GlmOpenAiModelRoute = {
   reasoningEfforts: [],
   supportsImages: false,
 }
 
-export type AttachmentImageReader = Pick<AttachmentStore, 'readImage'>
-
-export type ResolvedRequestImage =
-  | { readonly kind: 'inline'; readonly mediaType: string; readonly data: string }
-  | { readonly kind: 'unavailable' }
-
-export type ResolvedRequestImages = ReadonlyMap<string, ResolvedRequestImage>
-
-const NO_RESOLVED_IMAGES: ResolvedRequestImages = new Map()
-
-/**
- * 一次请求允许携带的 base64 图片上限：12 MB。
- *
- * 取本仓库其余 OpenAI 形状线路的同一个值（`zhipu` 的同名常量），
- * 理由是让图文与工具 schema 留在同一个 body 里。
- */
+/** 单次请求允许携带的 base64 图片上限：12 MB。 */
 export const MAX_REQUEST_IMAGE_BYTES = 12 * 1024 * 1024
 
-const OMITTED_IMAGE_TEXT =
-  '[image omitted to keep the request within its image limit; older images are omitted first. '
-  + 'If this image is still needed, read its file again when a path is available; otherwise ask the user to attach it again.]'
-
-const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
-
-function attachmentOf(block: Record<string, unknown>): ImageAttachmentRef | undefined {
-  const attachment = block.attachment
-  if (!isRecord(attachment)) return undefined
-  return typeof attachment.attachmentId === 'string' ? attachment as unknown as ImageAttachmentRef : undefined
-}
-
-function attachmentLabel(block: Record<string, unknown>): string | undefined {
-  const attachment = isRecord(block.attachment) ? block.attachment : undefined
-  return asString(attachment?.name) || asString(attachment?.attachmentId)
-}
-
-function collectImageRefs(content: unknown, refs: Map<string, ImageAttachmentRef>): void {
-  if (!Array.isArray(content)) return
-  for (const block of content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'image') {
-      const attachment = attachmentOf(block)
-      if (attachment) refs.set(attachment.attachmentId, attachment)
-      continue
-    }
-    // 工具结果里嵌着自己的内容，那里面的截图同样要字节，所以继续往里走。
-    if (block.type === 'tool-result') collectImageRefs(block.content, refs)
-  }
-}
-
-function base64Length(bytes: number): number {
-  return Math.ceil(bytes / 3) * 4
-}
-
-function requestImageBytes(block: Record<string, unknown>): number | undefined {
-  const attachment = attachmentOf(block)
-  if (attachment) return base64Length(attachment.bytes)
-  const inline = asString(block.data) || asString(block.base64)
-  return inline ? inline.length : undefined
-}
-
-function collectRequestImageBytes(content: unknown, lengths: number[]): void {
-  if (!Array.isArray(content)) return
-  for (const block of content) {
-    if (!isRecord(block)) continue
-    // 工具结果嵌着自己的内容，而工具产出的截图/读图结果就带在里面。
-    // 只在顶层统计会让每张工具产出的图片绕过预算，而构建器照样把它们发了出去。
-    if (block.type === 'tool-result') {
-      collectRequestImageBytes(block.content, lengths)
-      continue
-    }
-    if (block.type !== 'image') continue
-    const bytes = requestImageBytes(block)
-    if (bytes !== undefined) lengths.push(bytes)
-  }
-}
-
-/**
- * 一次请求的图片字节超出 {@link MAX_REQUEST_IMAGE_BYTES} 时，把最老的内联图片换成占位文本。
- *
- * 已存消息不动，只改即将发出的那一份请求。
- */
+/** 超出 {@link MAX_REQUEST_IMAGE_BYTES} 时将最老的内联图片替换为占位文本，不改写持久化历史。 */
 export function offloadOldestRequestImages(options: GenerateOptions): GenerateOptions {
-  const lengths: number[] = []
-  for (const message of options.messages) collectRequestImageBytes(message.content, lengths)
-  const excess = lengths.reduce((sum, bytes) => sum + bytes, 0) - MAX_REQUEST_IMAGE_BYTES
-  if (excess <= 0) return options
-
-  let omitted = 0
-  let freed = 0
-  for (const bytes of lengths) {
-    if (freed >= excess) break
-    freed += bytes
-    omitted += 1
-  }
-
-  const remaining = { count: omitted }
-  // 按与上面测量完全相同的形状、同样的顺序遍历：第 N 个必须对应被测量的第 N 个，
-  // 否则这个计数会花在不相关的图片上，额度用在了错误的替换上。
-  const replaceIn = (content: unknown): { content: unknown; replaced: boolean } => {
-    if (!Array.isArray(content) || remaining.count === 0) return { content, replaced: false }
-    let replaced = false
-    const next = content.map((block) => {
-      if (remaining.count === 0 || !isRecord(block)) return block
-      if (block.type === 'image') {
-        if (requestImageBytes(block) === undefined) return block
-        remaining.count -= 1
-        replaced = true
-        return { type: 'text', text: OMITTED_IMAGE_TEXT } as ContentBlock
-      }
-      if (block.type === 'tool-result' && Array.isArray(block.content)) {
-        const inner = replaceIn(block.content)
-        if (!inner.replaced) return block
-        replaced = true
-        return { ...block, content: inner.content }
-      }
-      return block
-    })
-    return { content: next, replaced }
-  }
-  const messages = options.messages.map((message) => {
-    const result = replaceIn(message.content)
-    if (!result.replaced) return message
-    return { ...message, content: result.content } as typeof message
-  })
-  return { ...options, messages }
-}
-
-/**
- * 读出一次请求携带的每一个 `{ type: 'image', attachment }` 块。
- *
- * 读不出来的图片解析成 `unavailable` 而不是凭空消失，这样模型被明确告知图没了，
- * 而不是对着空白作答。
- */
-export async function resolveRequestImages(
-  options: GenerateOptions,
-  attachments: AttachmentImageReader | undefined,
-  signal?: AbortSignal,
-): Promise<ResolvedRequestImages> {
-  const refs = new Map<string, ImageAttachmentRef>()
-  for (const message of options.messages) collectImageRefs(message.content, refs)
-  if (refs.size === 0) return NO_RESOLVED_IMAGES
-
-  const resolved = new Map<string, ResolvedRequestImage>()
-  await Promise.all([...refs].map(async ([attachmentId, ref]) => {
-    if (!attachments) {
-      resolved.set(attachmentId, { kind: 'unavailable' })
-      return
-    }
-    try {
-      const stored = await attachments.readImage(ref, signal)
-      resolved.set(attachmentId, {
-        kind: 'inline',
-        mediaType: stored.ref.mediaType,
-        data: Buffer.from(stored.data).toString('base64'),
-      })
-    } catch (error) {
-      if (signal?.aborted === true || (error instanceof Error && error.name === 'AbortError')) throw error
-      resolved.set(attachmentId, { kind: 'unavailable' })
-    }
-  }))
-  return resolved
-}
-
-function unavailableImageText(block: Record<string, unknown>): string {
-  const label = attachmentLabel(block)
-  const subject = label ? `${label} could not be read` : 'the image could not be read'
-  return `[image unavailable: ${subject}; ask the user to attach it again if the image is needed]`
-}
-
-interface InlineImage {
-  mediaType: string
-  data: string
-}
-
-function imageBlockToInline(block: Record<string, unknown>, images: ResolvedRequestImages): InlineImage | undefined {
-  let data = asString(block.data) || asString(block.base64)
-  const source = isRecord(block.source) ? block.source : undefined
-  if (!data && source) data = asString(source.data) || asString(source.base64)
-  let mediaType =
-    asString(block.mimeType)
-    || asString(block.mediaType)
-    || (source ? asString(source.mimeType) || asString(source.mediaType) : undefined)
-    || 'image/png'
-
-  if (data?.startsWith('data:')) {
-    const matched = data.match(/^data:([^;,]+);base64,(.*)$/s)
-    if (matched) {
-      mediaType = matched[1] || mediaType
-      data = matched[2] || ''
-    }
-  }
-  if (data) return { mediaType, data }
-
-  const attachment = attachmentOf(block)
-  const resolved = attachment ? images.get(attachment.attachmentId) : undefined
-  // 媒体类型取自已验证的引用，不是块上写的那个。
-  return resolved?.kind === 'inline' ? { mediaType: resolved.mediaType, data: resolved.data } : undefined
-}
-
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return sanitizeText(content)
-  if (!Array.isArray(content)) return ''
-  const parts: string[] = []
-  for (const block of content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'text' && typeof block.text === 'string') parts.push(sanitizeText(block.text))
-    else if (block.type === 'tool-result') parts.push(textOf(block.content))
-  }
-  return parts.join('')
-}
-
-function toolResultText(blocks: unknown): string {
-  if (!Array.isArray(blocks)) return ''
-  return blocks
-    .map((block) => {
-      if (!isRecord(block)) return ''
-      if (block.type === 'text' && typeof block.text === 'string') return sanitizeText(block.text)
-      if (block.type === 'tool-result') return toolResultText(block.content)
-      // 工具结果里的图只能被点名，不能内联：`role: "tool"` 那条消息只能带文本，
-      // 所以它的像素另起一条 user 消息。
-      if (block.type === 'image') return `[image: ${attachmentLabel(block) ?? 'attached image'}]`
-      return ''
-    })
-    .join('')
-}
-
-function toolResultImageBlocks(blocks: unknown, images: ResolvedRequestImages): OpenAIMessage[] {
-  if (!Array.isArray(blocks)) return []
-  const out: OpenAIMessage[] = []
-  for (const block of blocks) {
-    if (!isRecord(block)) continue
-    if (block.type === 'image') {
-      const inline = imageBlockToInline(block, images)
-      if (inline && SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) {
-        out.push({ type: 'image_url', image_url: { url: `data:${inline.mediaType};base64,${inline.data}` } })
-      } else {
-        out.push({ type: 'text', text: unavailableImageText(block) })
-      }
-      continue
-    }
-    if (block.type === 'tool-result') out.push(...toolResultImageBlocks(block.content, images))
-  }
-  return out
-}
-
-/**
- * 工具实参，保持上游给的**原始 JSON 字符串**。
- *
- * 刻意不解析再序列化：参数里的大数、Unicode 转义、键序都是模型生成的证据，
- * 往返一次会悄悄改写它们，而执行侧是按字符串比对参数的。
- */
-function toolCallArguments(raw: unknown): string {
-  if (typeof raw === 'string') return raw
-  if (raw === undefined || raw === null) return '{}'
-  try {
-    return JSON.stringify(raw)
-  } catch {
-    return '{}'
-  }
-}
-
-function isToolResultMessage(message: Message): boolean {
-  // 手搭的一次性请求可能不带出处的消息；只有真的工具结果消息才有。
-  return message.source?.kind === 'tool'
-}
-
-function nonSystemMessages(options: GenerateOptions): Message[] {
-  const leadingEnd = leadingSystemEndIndex(options.messages)
-  const out: Message[] = []
-  for (let index = leadingEnd; index < options.messages.length; index += 1) {
-    const message = options.messages[index]!
-    if (message.role !== 'system' && message.role !== 'developer') {
-      out.push(message)
-      continue
-    }
-    const reminder = midConversationUpdateToUserMessage(message, sanitizeText)
-    if (reminder !== undefined) out.push(reminder)
-  }
-  return out
-}
-
-/** 把前导连续系统贡献收成开头那一条 system 消息；中置增量系统消息留在原位置保缓存。 */
-function leadingSystemText(options: GenerateOptions): string | undefined {
-  const parts: string[] = []
-  if (typeof options.system === 'string' && options.system.trim() !== '') parts.push(options.system)
-  const leadingEnd = leadingSystemEndIndex(options.messages)
-  for (let index = 0; index < leadingEnd; index += 1) {
-    const text = extractSystemText(options.messages[index]!.content, sanitizeText)
-    if (text !== '') parts.push(text)
-  }
-  return parts.length === 0 ? undefined : parts.join('\n\n')
+  return offloadOldestImagesWithinBudget(options, MAX_REQUEST_IMAGE_BYTES)
 }
 
 export function stripMetaSchema(schema: unknown): Record<string, unknown> {
@@ -406,123 +102,34 @@ export function stripMetaSchema(schema: unknown): Record<string, unknown> {
   return copy
 }
 
-type OpenAIMessage = Record<string, unknown>
-
-function openAIUserContent(
-  message: Message,
-  images: ResolvedRequestImages,
-  supportsImages: boolean,
-): string | OpenAIMessage[] {
-  if (!Array.isArray(message.content)) return ''
-  const parts: OpenAIMessage[] = []
-  let hasImage = false
-  for (const block of message.content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'text' && typeof block.text === 'string') {
-      const text = sanitizeText(block.text)
-      if (text !== '') parts.push({ type: 'text', text })
-    } else if (block.type === 'image') {
-      const inline = supportsImages ? imageBlockToInline(block, images) : undefined
-      if (inline && SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) {
-        hasImage = true
-        parts.push({ type: 'image_url', image_url: { url: `data:${inline.mediaType};base64,${inline.data}` } })
-      } else {
-        // 模型不收图（目录声明过）或图读不出来：两种情况都明说，绝不静默丢像素。
-        parts.push({ type: 'text', text: unavailableImageText(block) })
-      }
-    }
-  }
-  // 没有图时线上偏好纯字符串形式；块数组形式只在出现了非文本内容时才需要。
-  if (!hasImage) return parts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('')
-  return parts
-}
-
-function openAIAssistantContent(message: Message): { content: string; toolCalls: OpenAIMessage[] } {
-  const textParts: string[] = []
-  const toolCalls: OpenAIMessage[] = []
-  for (const block of message.content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'text' && typeof block.text === 'string') textParts.push(sanitizeText(block.text))
-    else if (block.type === 'tool-call' && typeof block.name === 'string') {
-      toolCalls.push({
-        id: typeof block.id === 'string' && block.id !== '' ? block.id : `call_${toolCalls.length}`,
-        type: 'function',
-        function: { name: block.name, arguments: toolCallArguments(block.arguments) },
-      })
-    }
-    // 这个端点不收没有签名的思考块，所以本线路的请求体永远不带思考。
-  }
-  return { content: textParts.join(''), toolCalls }
-}
-
 /**
- * 构造一份 `/api/coding/paas/v4/chat/completions` 的 body。
- *
- * `reasoning_effort` 先经 `convergeGlmEffort()` 收敛到目录声明的梯子上：
- * DSH 的词汇比上游宽，而上游收到不认识的档位会直接报 1214。
- * 梯子为空时**不发**该字段，而不是发一个模型不认的值。
+ * 构造 `/api/coding/paas/v4/chat/completions` 请求体。
+ * 不发 `stream_options` 与 `thinking` 字段；`reasoning_effort` 先经 `convergeGlmEffort` 收敛以免触发 1214。
  */
 export function buildChatRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages = NO_RESOLVED_IMAGES,
   route: GlmOpenAiModelRoute = UNDECLARED_MODEL_ROUTE,
 ): Record<string, unknown> {
-  const messages: OpenAIMessage[] = []
-  const system = leadingSystemText(options)
-  // 这个端点上 system 轮是可选的，所以没有提示词就省略，而不是塞一句中性的。
-  if (system !== undefined) messages.push({ role: 'system', content: system })
-
-  const conversation = nonSystemMessages(options)
-  for (let index = 0; index < conversation.length; index++) {
-    const message = conversation[index]!
-    if (isToolResultMessage(message)) {
-      // 并行工具调用会连着发好几条 tool 消息，中间楔一条 user 会打断这一串。
-      // 所以整串一起扫，图收集齐了，在后面补一条 user 消息。
-      const imageBlocks: OpenAIMessage[] = []
-      while (index < conversation.length && isToolResultMessage(conversation[index]!)) {
-        const current = conversation[index]!
-        const block = current.content[0]
-        const callId = isRecord(block) && typeof block.toolCallId === 'string' ? block.toolCallId : ''
-        messages.push({ role: 'tool', tool_call_id: callId, content: toolResultText(current.content) })
-        imageBlocks.push(...toolResultImageBlocks(current.content, images))
-        index += 1
-      }
-      index -= 1
-      if (imageBlocks.length > 0) messages.push({ role: 'user', content: imageBlocks })
-      continue
-    }
-    if (message.role === 'assistant') {
-      const { content, toolCalls } = openAIAssistantContent(message)
-      const entry: OpenAIMessage = { role: 'assistant', content }
-      if (toolCalls.length > 0) entry.tool_calls = toolCalls
-
-      if (content !== '' || toolCalls.length > 0) messages.push(entry)
-      continue
-    }
-    const content = openAIUserContent(message, images, route.supportsImages)
-    if (typeof content === 'string' && content === '') continue
-    messages.push({ role: 'user', content })
-  }
-
+  const messages = buildOpenAiCompatMessages(options, images, {
+    supportsImages: route.supportsImages,
+    imageFallbackText: (block) => unavailableImageText(block),
+    toolResultImages: 'always-inline',
+    fallbackEmptyToolCallId: true,
+  })
   const requested = options.reasoningEffort === undefined ? '' : String(options.reasoningEffort).trim()
   const effort = requested === '' ? null : convergeGlmEffort(requested, route.reasoningEfforts)
 
   return {
     model: options.model,
     messages,
-
     stream: true,
     max_tokens: options.maxTokens ?? route.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
     ...(options.stop && options.stop.length > 0 ? { stop: options.stop } : {}),
     ...(options.tools && options.tools.length > 0
       ? {
-          tools: options.tools.map((tool) => ({
-            // `toolUpdate: 'in-history'` 下的延迟声明在此剥离 `deferLoading`（OpenAI 兼容面不认该字段），
-            // 工具增删变化由消息序列中的 `<system-reminder>` 原位传达，移除工具时不改写声明前缀。
-            type: 'function',
-            function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
-          })),
+          tools: mapOpenAiCompatTools(options.tools, stripMetaSchema),
           tool_choice: 'auto',
         }
       : {}),
@@ -530,12 +137,7 @@ export function buildChatRequest(
   }
 }
 
-/**
- * 从一份响应正文里读出平台自己的数字业务码。
- *
- * 分类**不能停在状态行**：同一个 429 覆盖了已用尽的窗口、失效的套餐和
- * 单模型授权缺口（见 `./types.ts` 的 `ERROR_CODE` 表注释），它们要不同的处置。
- */
+/** 从响应正文中提取平台数字业务码（同一 HTTP 429 覆盖多种不同处置语义）。 */
 export function readGlmErrorCode(detail: string): number | null {
   const matched = /"code"\s*:\s*(\d+)/.exec(detail)
   if (matched === null) return null
@@ -543,36 +145,18 @@ export function readGlmErrorCode(detail: string): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-/**
- * `ERROR_CODE` 表里三个鉴权码。
- *
- * 单独列出来是为了下面那个「业务码优先于状态行」的判断：只有这三个码说的话
- * 与 401/403 的含义一致。
- */
 const AUTH_BUSINESS_CODES = new Set<number>([
   ERROR_CODE.AUTH_MISSING,
   ERROR_CODE.AUTH_INVALID,
   ERROR_CODE.AUTH_EXPIRED,
 ])
 
-/**
- * `ERROR_CODE` 表里除三个鉴权码以外的全部业务码——它们各自映射到**非鉴权**的结论。
- *
- * 这张集合的用处是让状态行不再压过业务码：`NO_PERMISSION`(1220) 的文档状态**就是 403**，
- * 可它说的不是「凭据坏了」，是「套餐没开这个 API」。按状态行读会把一个套餐权限问题
- * 报成鉴权失败，装配层随后把这个账号踢去重新登录，而重新登录根本解决不了套餐问题。
- */
+/** 除鉴权码外的全部已知业务码，避免 403+1220 等套餐权限错误被状态行误判为 AUTH。 */
 const NON_AUTH_BUSINESS_CODES = new Set<number>(
   Object.values(ERROR_CODE).filter((value) => !AUTH_BUSINESS_CODES.has(value)),
 )
 
-/**
- * 把一次失败的 HTTP 响应映射成一个 DSH 失败。
- *
- * 「可重试」一列照 `./types.ts` 的 `ERROR_CODE` 表读：只有 `RATE_LIMITED` 与
- * `OVERLOADED` 值得退避重试；`USAGE_LIMIT` / `PLAN_LIMIT` 带着重置时刻，
- * 立即重试只会在已用尽的窗口上继续失败。
- */
+/** 将非 2xx HTTP 响应按业务码优先于状态行的顺序映射为 DSH 错误。 */
 export function classifyGlmOpenAiFailure(
   status: number,
   detail: string,
@@ -581,11 +165,6 @@ export function classifyGlmOpenAiFailure(
   const code = readGlmErrorCode(detail)
   const suffix = detail ? ` ${detail}` : ''
 
-  // 鉴权失败报 `AUTH`：共享号池的鉴权出口用的就是它，装配层靠这一个键判断
-  // 「这个账号要重新登录」，换成一个同义但不同的码会让号池认不出来。
-  // 判据是「业务码说了算，状态行只在业务码不认识时兜底」：带着 1220（套餐没开这个 API）
-  // 的 403 不是凭据问题，若按状态行读就会把它报成 AUTH，然后号池把这个账号送去重登，
-  // 而重登解决不了套餐问题——用户看到的会是「明明套餐在，却一直要重新登录」。
   const isAuthCode = code !== null && AUTH_BUSINESS_CODES.has(code)
   const statusSaysAuth = (status === 401 || status === 403)
     && (code === null || !NON_AUTH_BUSINESS_CODES.has(code))
@@ -597,8 +176,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 单模型授权缺口在这个平台上是 429，但不是瞬时的：套餐就是不含这个模型，
-  // 重试没有用，唯一的办法是换一个模型。
   if (code === ERROR_CODE.MODEL_NOT_IN_PLAN) {
     return new LlmError(
       `${PROVIDER_NAME} 当前套餐不包含这个模型。请在设置里换一个模型。${suffix}`,
@@ -607,7 +184,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 套餐失效同样不是瞬时的：要的是续费。
   if (code === ERROR_CODE.PLAN_EXPIRED) {
     return new LlmError(
       `${PROVIDER_NAME} 套餐已失效，暂不可用。续费后恢复。${suffix}`,
@@ -616,8 +192,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 未知模型 id 报 `NOT_FOUND`：它就是「这个资源不存在」，与其余线路的 404 同一个说法。
-  // 本地目录不该发出这种 id（出现即目录错了），所以提示是刷新目录。
   if (code === ERROR_CODE.UNKNOWN_MODEL) {
     return new LlmError(
       `${PROVIDER_NAME} 不提供这个模型 id。刷新目录后重新选一个。${suffix}`,
@@ -626,8 +200,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 「该模型不提供这个调用方式」不同：模型是在的，缺的是这个入口——正是逐模型声明
-  // 协议的用处，所以提示指向目录里的协议声明而不是「找不到」。
   if (code === ERROR_CODE.WRONG_METHOD) {
     return new LlmError(
       `${PROVIDER_NAME} 不为这个模型提供这个调用方式。检查目录里该模型声明的协议面。${suffix}`,
@@ -644,8 +216,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 参数被拒报 `INVALID_ARGS`：这是本地的请求构造有问题（不支持的思考档位、缺必填项），
-  // 不是 provider 故障。报成通用错误会让装配层以为该找上游，而它该找的是本地构造。
   if (code === ERROR_CODE.INVALID_PARAM || code === ERROR_CODE.MISSING_PARAM) {
     return new LlmError(
       `${PROVIDER_NAME} 拒绝了请求参数（${code}）。可能是不支持的思考档位。${suffix}`,
@@ -654,7 +224,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 账号权限不足与内容过滤：都是账号/输入侧的条件，重试无用，保持通用错误码。
   if (code === ERROR_CODE.NO_PERMISSION || code === ERROR_CODE.CONTENT_FILTERED) {
     return new LlmError(
       `${PROVIDER_NAME} 拒绝了这次请求（${code}）。账号权限不足，或输入被上游内容过滤拒绝。${suffix}`,
@@ -663,25 +232,15 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 窗口用尽、套餐额度用尽、余额为空：正文都带着重置时刻，正确处置是等重置或提示用户。
-  //
-  // 这一段**必须排在下面那个 429 分支之前**：这三个码上游都用 429 报，
-  // 一旦让状态行先命中，已用尽的窗口就会被判成可重试，然后在一个不会再成功的窗口上
-  // 反复退避重试——正是 ERROR_CODE 表注释里点名的那一类错误。
+  // 必须排在 429 状态行分支之前：这三个码上游以 429 返回，但属于不可重试的额度耗尽。
   if (code === ERROR_CODE.USAGE_LIMIT || code === ERROR_CODE.PLAN_LIMIT || code === ERROR_CODE.NO_BALANCE) {
     return new LlmError(
       `${PROVIDER_NAME} 的用量窗口或套餐额度已用尽，请等窗口重置。${suffix}`,
-      // `QUOTA` 是 harness 导出的规范码，语义就是「账号额度或余额已耗尽」；
-      // 它不在任何线路的 retryableCodes 里，所以「额度类不可重试」这条冻结表要求
-      // 由这个码自动成立，不靠额外判断。
       'QUOTA',
       { status },
     )
   }
 
-  // 瞬时过载报 `SERVER`：上游过载是服务端状况，不是限流。码要说清真实原因——
-  // 两边都可重试，但把过载混进 RATE_LIMIT 会让号池按限流去冷却账号，而过载根本不是
-  // 某个账号的错。可重试性由 `SERVER` 在 retryableCodes 里自动成立。
   if (code === ERROR_CODE.OVERLOADED) {
     const after = headers ? retryAfterMs(headers) : undefined
     return new LlmError(
@@ -691,7 +250,6 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 频率限制（1302）：唯一一种「退避后可能成功」的限流，**需要正文里的业务码才这么判**。
   if (code === ERROR_CODE.RATE_LIMITED) {
     const after = headers ? retryAfterMs(headers) : undefined
     return new LlmError(
@@ -704,11 +262,7 @@ export function classifyGlmOpenAiFailure(
     )
   }
 
-  // 裸 429（正文没给业务码）判**不可重试**。
-  // 先验：这一族里**可重试的只有限流与过载那几条**（`RATE_LIMITED` / `OVERLOADED`，
-  // 以及后补的 `RATE_LIMIT_TRANSIENT` / `OVERLOADED_BUSINESS`），其余全是额度类
-  // 或终局的限流类（`NO_BALANCE` / `USAGE_LIMIT` / `PLAN_EXPIRED` / `PLAN_LIMIT` /
-  // `MODEL_NOT_IN_PLAN` / `RATE_LIMIT_BLOCKED` / `FAIR_USE_LIMITED` / `USAGE_LIMIT_5H` …）。
+  // 裸 429（无业务码）保守判不可重试，避免在已用尽窗口上反复退避。
   if (status === 429) {
     const after = headers ? retryAfterMs(headers) : undefined
     return new LlmError(
@@ -726,282 +280,67 @@ export function classifyGlmOpenAiFailure(
   return new LlmError(`${PROVIDER_NAME} 接口错误（${status}）:${suffix || '无响应正文'}`, 'PROVIDER_ERROR', { status })
 }
 
-interface PendingToolCall {
-  blockIndex: number
-  id: string
-  name: string
-  arguments: string
-  started: boolean
-}
-
-export interface GlmOpenAiStreamState {
-  blocks: OutboundContentBlock[]
-  current: { index: number; type: 'text' | 'reasoning'; text: string } | null
-
-  toolCalls: Map<number, PendingToolCall>
+export interface GlmOpenAiStreamState extends OpenAiCompatStreamStateBase {
   hasContent: boolean
-  hasToolCall: boolean
-  finishReason: string | null
-
-  done: boolean
-
-  finished: boolean
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
   reasoningTokens: number
-  sawUsage: boolean
 }
 
 export function createStreamState(): GlmOpenAiStreamState {
   return {
-    blocks: [],
-    current: null,
-    toolCalls: new Map(),
+    ...createOpenAiCompatStreamBase(),
     hasContent: false,
-    hasToolCall: false,
-    finishReason: null,
-    done: false,
-    finished: false,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
     reasoningTokens: 0,
-    sawUsage: false,
   }
 }
 
-function closeCurrent(state: GlmOpenAiStreamState): StreamChunk[] {
-  if (state.current === null) return []
-  const { index, type, text } = state.current
-  const block: OutboundContentBlock = { type, text }
-  state.blocks[index] = block
-  state.current = null
-  return [{ type: 'block-end', index, block }]
-}
-
-function closeToolCalls(state: GlmOpenAiStreamState): StreamChunk[] {
-  const out: StreamChunk[] = []
-  for (const [wireIndex, call] of [...state.toolCalls.entries()].sort((a, b) => a[0] - b[0])) {
-    const block: OutboundContentBlock = {
-      type: 'tool-call',
-      id: toToolCallId(call.id),
-      name: call.name,
-      arguments: call.arguments === '' ? '{}' : call.arguments,
-    }
-    state.blocks[call.blockIndex] = block
-    out.push({ type: 'block-end', index: call.blockIndex, block })
-    state.toolCalls.delete(wireIndex)
+function recordGlmUsage(rawUsage: unknown, state: GlmOpenAiStreamState): void {
+  if (!isRecord(rawUsage)) return
+  state.sawUsage = true
+  const prompt = nonNegativeNumber(rawUsage.prompt_tokens, 0)
+  const details = isRecord(rawUsage.prompt_tokens_details) ? rawUsage.prompt_tokens_details : undefined
+  const cached = details ? nonNegativeNumber(details.cached_tokens, 0) : 0
+  state.inputTokens = Math.max(0, prompt - cached)
+  state.cacheReadTokens = cached
+  state.outputTokens = nonNegativeNumber(rawUsage.completion_tokens, state.outputTokens)
+  if (isRecord(rawUsage.completion_tokens_details)) {
+    state.reasoningTokens = nonNegativeNumber(rawUsage.completion_tokens_details.reasoning_tokens, state.reasoningTokens)
   }
-  return out
-}
-
-function openTextBlock(state: GlmOpenAiStreamState, type: 'text' | 'reasoning'): StreamChunk[] {
-  const out = closeCurrent(state)
-  const index = state.blocks.length
-  state.current = { index, type, text: '' }
-  state.blocks.push({ type, text: '' })
-  out.push({ type: 'block-start', index, blockType: type })
-  return out
-}
-
-function numberOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
 export function processStreamLine(line: string, state: GlmOpenAiStreamState): StreamChunk[] {
-  const trimmed = line.trim()
-  if (state.finished || !trimmed.startsWith('data:')) return []
-  const payload = trimmed.slice(5).trim()
-  if (payload === '[DONE]') {
-    state.done = true
-    return closeStream(state)
-  }
-  if (payload === '') return []
-
-  const chunk = safeJsonParse(payload)
-  if (!isRecord(chunk)) return []
-  const out: StreamChunk[] = []
-
-  // 失败也可能以 SSE 帧而不是 HTTP 状态到达；不接住它，被切断的回复会被当成干净收尾冲出去。
-  // 平台的业务码与消息并排写在帧里，所以有码就带上。
-  const errorPayload = isRecord(chunk.error) ? chunk.error : undefined
-  if (errorPayload !== undefined) {
-    const message = asString(errorPayload.message) ?? 'unknown error'
-    const code = readGlmErrorCode(JSON.stringify(errorPayload))
-    throw new LlmError(
-      `${PROVIDER_NAME} 流内错误${code === null ? '' : `（业务码 ${code}）`}: ${message}`,
-      isContextOverflow(errorPayload) ? CONTEXT_OVERFLOW_CODE : 'PROVIDER_ERROR',
-    )
-  }
-
-  // usage 先落账再处理 delta：上游把 usage 放在末帧上，而那一帧可能同时带着
-  // finish_reason，读取顺序必须让 usage 不被后面任何分支跳过。
-  const usage = isRecord(chunk.usage) ? chunk.usage : undefined
-  if (usage) {
-    state.sawUsage = true
-    const prompt = numberOr(usage.prompt_tokens, 0)
-    const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : undefined
-    const cached = details ? numberOr(details.cached_tokens, 0) : 0
-    // DSH 的计数是互斥的：缓存输入单独报，所以要从上游那个聚合的 prompt 数里减掉。
-    state.inputTokens = Math.max(0, prompt - cached)
-    state.cacheReadTokens = cached
-    state.outputTokens = numberOr(usage.completion_tokens, state.outputTokens)
-    if (isRecord(usage.completion_tokens_details)) {
-      state.reasoningTokens = numberOr(usage.completion_tokens_details.reasoning_tokens, state.reasoningTokens)
+  return processOpenAiCompatSseLine(line, state, closeStream, (currentState, payload) => {
+    if (!isRecord(payload)) return []
+    const errorPayload = isRecord(payload.error) ? payload.error : undefined
+    if (errorPayload !== undefined) {
+      const message = asString(errorPayload.message) ?? 'unknown error'
+      const code = readGlmErrorCode(JSON.stringify(errorPayload))
+      throw new LlmError(
+        `${PROVIDER_NAME} 流内错误${code === null ? '' : `（业务码 ${code}）`}: ${message}`,
+        isContextOverflow(errorPayload) ? CONTEXT_OVERFLOW_CODE : 'PROVIDER_ERROR',
+      )
     }
-  }
-
-  const choices = Array.isArray(chunk.choices) ? chunk.choices : []
-  const choice = isRecord(choices[0]) ? choices[0] : undefined
-  const delta = choice && isRecord(choice.delta) ? choice.delta as Record<string, unknown> : undefined
-
-  if (delta) {
-    // GLM 的思考在 reasoning_content 上，不是 OpenAI 的 reasoning_summary。
-    const reasoning = asString(delta.reasoning_content) ?? asString(delta.reasoning)
-    if (reasoning !== undefined && reasoning !== '') {
-      out.push(...closeToolCalls(state))
-      if (state.current === null || state.current.type !== 'reasoning') out.push(...openTextBlock(state, 'reasoning'))
-      state.current!.text += sanitizeText(reasoning)
-      state.hasContent = true
-      out.push({ type: 'reasoning-delta', index: state.current!.index, text: sanitizeText(reasoning) })
-    }
-
-    const content = asString(delta.content)
-    if (content !== undefined && content !== '') {
-      out.push(...closeToolCalls(state))
-      if (state.current === null || state.current.type !== 'text') out.push(...openTextBlock(state, 'text'))
-      state.current!.text += sanitizeText(content)
-      state.hasContent = true
-      out.push({ type: 'text-delta', index: state.current!.index, text: sanitizeText(content) })
-    }
-
-    const toolDeltas = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
-    for (const entry of toolDeltas) {
-      if (!isRecord(entry)) continue
-      out.push(...applyToolDelta(entry, state))
-    }
-  }
-
-  const finish = asString(choice?.finish_reason)
-  if (finish !== undefined && finish !== '') {
-    state.finishReason = finish
-    // 这里只封块，不发 usage 也不发 finish：终局块一律由 closeStream 在 [DONE] 时统一发，
-    // 这样 usage 必然排在 finish 之前。
-    out.push(...closeCurrent(state))
-    out.push(...closeToolCalls(state))
-  }
-
-  return out
-}
-
-function applyToolDelta(entry: Record<string, unknown>, state: GlmOpenAiStreamState): StreamChunk[] {
-  const wireIndex = typeof entry.index === 'number' ? entry.index : 0
-  const fn = isRecord(entry.function) ? entry.function : {}
-  const out: StreamChunk[] = []
-
-  let call = state.toolCalls.get(wireIndex)
-  const incomingId = asString(entry.id)
-  // 网关在流第二个并行调用时省略 `index`（或重复 `0`）会把两次调用并进同一个块：
-  // 后到的 id/name 覆盖先前的，两段参数碎片还会拼成 `{...}{...}` —— 那不是 JSON。
-  // 已经定下的 id 之后又来了不同的非空 id，就是一次新调用：这里先把被顶掉的那次
-  // 结清（与 closeToolCalls 同一套 id 归一化），新调用再另开自己的块。
-  if (call !== undefined && incomingId !== undefined && call.id !== `call_${wireIndex}` && incomingId !== call.id) {
-    const closedBlock: OutboundContentBlock = {
-      type: 'tool-call',
-      id: toToolCallId(call.id),
-      name: call.name,
-      arguments: call.arguments === '' ? '{}' : call.arguments,
-    }
-    state.blocks[call.blockIndex] = closedBlock
-    out.push({ type: 'block-end', index: call.blockIndex, block: closedBlock })
-    state.toolCalls.delete(wireIndex)
-    call = undefined
-  }
-  if (call === undefined) {
-    out.push(...closeCurrent(state))
-    const blockIndex = state.blocks.length
-    call = {
-      blockIndex,
-      id: asString(entry.id) ?? `call_${wireIndex}`,
-      name: asString(fn.name) ?? '',
-      arguments: '',
-      started: false,
-    }
-    state.blocks.push({ type: 'tool-call', id: toToolCallId(call.id), name: call.name, arguments: '' })
-    state.toolCalls.set(wireIndex, call)
-  } else {
-    if (call.id === `call_${wireIndex}`) {
-      const id = asString(entry.id)
-      if (id !== undefined) call.id = id
-    }
-    const name = asString(fn.name)
-    if (name !== undefined && name !== '') call.name = name
-  }
-
-  const argsDelta = asString(fn.arguments) ?? ''
-  if (argsDelta !== '') call.arguments += argsDelta
-
-  // 这一轮是工具调用，从调用**开始**那一刻就是了，不是等参数到了才算：
-  // 一个无参工具否则会让 hasToolCall 停在 false，最后按普通收尾结算，
-  // 于是执行器永远看不到它。名字和 id 也必须在开场那一帧就送到。
-  if (!call.started) {
-    call.started = true
-    state.hasToolCall = true
-    state.hasContent = true
-    out.push({ type: 'block-start', index: call.blockIndex, blockType: 'tool-call' })
-  }
-  if (argsDelta !== '' || out.length > 0) {
-    out.push({
-      type: 'tool-call-delta',
-      index: call.blockIndex,
-      id: toToolCallId(call.id),
-      ...(call.name === '' ? {} : { name: call.name }),
-      argumentsDelta: argsDelta,
+    return feedOpenAiCompatChunk(currentState, payload, {
+      onUsage: recordGlmUsage,
+      splitToolCallOnDifferentId: true,
     })
-  }
-  return out
+  })
 }
 
-function tokenUsage(state: GlmOpenAiStreamState): TokenUsage {
-  return {
-    inputTokens: state.inputTokens,
-    outputTokens: state.outputTokens,
-    ...(state.cacheReadTokens > 0 ? { cacheReadTokens: state.cacheReadTokens } : {}),
-    ...(state.reasoningTokens > 0 ? { reasoningTokens: state.reasoningTokens } : {}),
-  }
-}
-
-function finishReasonFor(state: GlmOpenAiStreamState): FinishReason {
-  const reason = state.finishReason ?? ''
-  if (reason === 'length' || reason === 'max_tokens') return { kind: 'max-tokens' }
-  if (state.hasToolCall || reason === 'tool_calls') return { kind: 'tool-calls' }
-  if (reason === 'sensitive' || reason === 'content_filter') return { kind: 'stop' }
-  return { kind: 'stop' }
-}
-
-/**
- * 冲掉所有打开的块，然后**先发 usage、再发 finish**。
- *
- * 顺序是硬要求：DSH 的执行器按 finish 结算一次调用，usage 排在它后面就来不及入账。
- */
+/** 冲掉所有打开的块，然后先发 `usage`、再发 `finish`（幂等）。 */
 export function closeStream(state: GlmOpenAiStreamState): StreamChunk[] {
-  if (state.finished) return []
-  state.finished = true
-  const out = [...closeCurrent(state), ...closeToolCalls(state)]
-  if (state.sawUsage) out.push({ type: 'usage', usage: tokenUsage(state) })
-  out.push({ type: 'finish', reason: finishReasonFor(state) })
-  return out
+  return closeOpenAiCompatStream(state, {
+    tokenUsage: (currentState) => formatCompatTokenUsage(currentState),
+    includeFunctionCall: false,
+  })
 }
 
-/**
- * 一条流在没有终局事件的情况下结束，那是**被截断**，不是答完了。
- *
- * 这个端点总是以 `finish_reason` 或 `[DONE]` 收尾，所以两者都没有意味着
- * 连接在答案中途断了，半截文本不能当成完成的回复呈现。
- */
+/** 流在 `finish_reason` 与 `[DONE]` 之前断开即视为截断错误。 */
 export function assertStreamComplete(state: GlmOpenAiStreamState): void {
-  if (!state.done && state.finishReason === null) {
-    throw new LlmError(`${PROVIDER_NAME} 的流在终局事件之前就结束了`, 'PROVIDER_ERROR')
-  }
+  assertOpenAiCompatStreamComplete(state, `${PROVIDER_NAME} 的流在终局事件之前就结束了`, 'PROVIDER_ERROR')
 }

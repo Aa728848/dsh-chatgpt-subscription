@@ -899,23 +899,25 @@ export class AccountPoolCore<
 
     const selected = this.selectAccount(eligible, data, selection)
 
-    let refreshed: TAccount
-    try {
-      refreshed = await this.freshAccount(selected, fetchFn, forceRefresh, options)
-    } catch (error) {
+    const failoverOrThrow = async (error: unknown): Promise<{ account: TAccount; credentials: TCredentials }> => {
       if (this.hooks.refreshFailureStatus?.(error) === undefined
         && !(error instanceof PoolAccountUnavailableError)) {
         throw error
       }
       const nextExclude = new Set(excludeIds ?? [])
       nextExclude.add(selected.id)
-      // A final refresh failure or a row deleted mid-request still lets another account
-      // serve the request.
+      // A final refresh failure or a row deleted/invalidated mid-request still lets another account serve.
       if (await this.hasAnotherAvailableAccount(nextExclude)) {
-        // Carry the warm preference into the retry.
         return this.getEffectiveAccount(nextExclude, fetchFn, forceRefresh, options, selection)
       }
       throw error
+    }
+
+    let refreshed: TAccount
+    try {
+      refreshed = await this.freshAccount(selected, fetchFn, forceRefresh, options)
+    } catch (error) {
+      return failoverOrThrow(error)
     }
 
     // Bookkeeping only, on the LATEST document, and best-effort: writing the earlier
@@ -929,7 +931,11 @@ export class AccountPoolCore<
       if (current.activeAccountId === data.activeAccountId) current.activeAccountId = latest.id
       return latest
     }).catch(() => refreshed)
-    this.assertUsableAccount(account)
+    try {
+      this.assertUsableAccount(account)
+    } catch (error) {
+      return failoverOrThrow(error)
+    }
     return { account, credentials: account.credentials }
   }
 }

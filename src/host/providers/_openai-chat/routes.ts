@@ -5,9 +5,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
-import { isRecord } from '../../common/json-utils.ts'
 import {
+  parseCommonSettingsPatch,
   readRequestJson,
   requireSameOrigin,
   routeSubpath,
@@ -35,38 +34,11 @@ export function parseBaseSettingsPatch<TEffort extends string, TImageDetail exte
   body: Record<string, unknown>,
   spec: BaseSettingsPatchSpec<TEffort, TImageDetail>,
 ): BaseSingleKeySettingsPatch<TEffort, TImageDetail> {
-  const patch: BaseSingleKeySettingsPatch<TEffort, TImageDetail> = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean')
-    patch.enabled = body.enabled
-  }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string')) {
-      throw new Error('enabledModelIds must be a string array')
-    }
-    const known = spec.knownModelIds()
-    const ids = body.enabledModelIds as string[]
-    if (ids.some(id => !known.has(id))) throw new Error('enabledModelIds contains an unknown model')
-    patch.enabledModelIds = [...new Set(ids)]
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (!isRecord(body.contextWindowOverrides)) throw new Error('contextWindowOverrides must be an object')
-    const known = spec.knownModelIds()
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (!known.has(id)) throw new Error('contextWindowOverrides contains an unknown model')
-      if (value === null) overrides[id] = null
-      else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000) overrides[id] = value
-      else throw new Error('context window override must be null or a positive safe integer')
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !spec.isReasoningEffort(body.defaultReasoningEffort)) {
-      throw new Error(spec.invalidReasoningError)
-    }
-    patch.defaultReasoningEffort = body.defaultReasoningEffort
-  }
+  const patch = parseCommonSettingsPatch<TEffort>(body, {
+    knownModelIds: spec.knownModelIds,
+    isReasoningEffort: spec.isReasoningEffort,
+    invalidReasoningError: spec.invalidReasoningError,
+  }) as BaseSingleKeySettingsPatch<TEffort, TImageDetail>
   if (body.imageDetail !== undefined) {
     if (!spec.isImageDetail(body.imageDetail)) throw new Error('invalid image detail')
     patch.imageDetail = body.imageDetail

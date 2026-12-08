@@ -33,6 +33,7 @@ import {
   undeclaredGlmModelEntry,
   type GlmModelEntry,
 } from './model-catalog.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 export { listModelIds, catalogSize, modelsForRegion, isGlmModelId, verifyCodingPlanKey }
 export type { GlmPlanProbe } from './exchange.ts'
@@ -43,12 +44,6 @@ export interface GlmRequestOptions {
   signal?: AbortSignal
   env?: NodeJS.ProcessEnv
   timeoutMs?: number
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 /**

@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import {
   OPENCODE_ZEN_PROVIDER_ID,
   OPENCODE_ZEN_ROUTE_PREFIX,
@@ -13,35 +12,7 @@ import { OpenCodeZenCredentialStore, OpenCodeZenSettingsStore, type OpenCodeZenS
 import { readOpenCodeZenCacheStats, resetOpenCodeZenCacheStats } from './cache-stats.ts'
 import { readOpenCodeZenCacheHint } from './adapter.ts'
 import { testOpenCodeZenConnection } from './client.ts'
-
-const MAX_BODY_BYTES = 64 * 1024
-
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-function methodNotAllowed(response: ServerResponse): void { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }) }
-function crossOrigin(response: ServerResponse): void { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }) }
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) { reject(new Error('Request body too large')); request.destroy(); return }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try { resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>) }
-      catch { reject(new Error('Malformed JSON request')) }
-    })
-    request.on('error', reject)
-  })
-}
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
-}
+import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 export interface OpenCodeZenRouteOptions {
   fetchFn?: typeof fetch
@@ -79,31 +50,12 @@ export async function getOpenCodeZenWebStatus(
 }
 
 function parseSettingsPatch(body: Record<string, unknown>): OpenCodeZenSettingsPatch {
-  const patch: OpenCodeZenSettingsPatch = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean')
-    patch.enabled = body.enabled
-  }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string')) throw new Error('enabledModelIds must be a string array')
-    patch.enabledModelIds = [...new Set(body.enabledModelIds as string[])]
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (typeof body.contextWindowOverrides !== 'object' || body.contextWindowOverrides === null || Array.isArray(body.contextWindowOverrides)) throw new Error('contextWindowOverrides must be an object')
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (value === null) { overrides[id] = null; continue }
-      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new Error('contextWindowOverrides values must be positive integers or null')
-      overrides[id] = value
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort === null) patch.defaultReasoningEffort = null
-    else if (isOpenCodeZenReasoningEffort(body.defaultReasoningEffort)) patch.defaultReasoningEffort = body.defaultReasoningEffort
-    else throw new Error('defaultReasoningEffort is not a known effort')
-  }
-  return patch
+  return parseCommonSettingsPatch(body, {
+    maxContextWindow: null,
+    invalidOverrideError: 'contextWindowOverrides values must be positive integers or null',
+    isReasoningEffort: isOpenCodeZenReasoningEffort,
+    invalidReasoningError: 'defaultReasoningEffort is not a known effort',
+  }) as OpenCodeZenSettingsPatch
 }
 
 /**

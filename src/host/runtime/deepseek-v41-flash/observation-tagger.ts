@@ -13,6 +13,12 @@ import {
 } from '../../common/tool-runaway.ts'
 import { DEEPSEEK_OFFICIAL_PROVIDERS, isDeepSeekV41Flash, readScopeRoute } from './match.ts'
 import { isRealUserMessage } from './goal-intake.ts'
+import {
+  asRuntimeEventHost,
+  disposeRuntimeSubscriptions,
+  isRuntimeHookEnabled,
+  subscribeRuntimeEvent,
+} from '../event-host.ts'
 
 export const OBSERVATION_HEADER_PREFIX = '[OBS | '
 
@@ -44,11 +50,6 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-interface EventHostLike {
-  on?(name: string, listener: (...args: never[]) => unknown, options?: unknown): unknown
-  off?(name: string, listener: (...args: never[]) => unknown): unknown
-}
-
 export interface ObservationTaggerOptions {
   readonly enabled?: () => boolean
   readonly runawayEnabled?: () => boolean
@@ -57,15 +58,6 @@ export interface ObservationTaggerOptions {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
-}
-
-function isEnabled(read: (() => boolean) | undefined): boolean {
-  if (read === undefined) return true
-  try {
-    return read() !== false
-  } catch {
-    return false
-  }
 }
 
 function compactSingleLine(value: string, maxChars: number): string {
@@ -116,6 +108,35 @@ function prependHeaderToBlocks(blocks: readonly ContentBlock[], header: string):
   return next
 }
 
+/** Appends a single-line `[OBS | ...]` header when an accepted root tool output exceeds `minChars`. */
+export function applyObservationHeader(
+  decision: Extract<PostToolDecision, { kind: 'accept' }>,
+  exec: ToolExecution,
+  result: Readonly<ToolExecutionResult>,
+  minChars: number,
+): PostToolDecision {
+  if (!OBSERVATION_TAG_TOOLS.has(exec.name) || (decision as { value?: unknown }).value !== undefined) {
+    return decision
+  }
+  const blocks = decision.content ?? result.content
+  if (!Array.isArray(blocks) || blocks.length === 0 || totalTextChars(blocks) < minChars) return decision
+  const header = buildObservationHeader(exec.name, exec.arguments, result.isError === true)
+  const tagged = prependHeaderToBlocks(blocks, header)
+  if (tagged === undefined) return decision
+  return {
+    kind: 'accept',
+    content: tagged,
+    ...(decision.additionalContexts === undefined ? {} : { additionalContexts: decision.additionalContexts }),
+  }
+}
+
+export function appendAdditionalContext(decision: PostToolDecision, notice: UserMessage): PostToolDecision {
+  const additionalContexts = decision.additionalContexts === undefined
+    ? [notice]
+    : [...decision.additionalContexts, notice]
+  return { ...decision, additionalContexts } as PostToolDecision
+}
+
 function createRunawayReminderMessage(reminder: ToolRunawayReminder): UserMessage {
   return createUserMessage({
     content: [{ type: 'text', text: reminder.text }],
@@ -127,41 +148,12 @@ function createRunawayReminderMessage(reminder: ToolRunawayReminder): UserMessag
   })
 }
 
-function subscribe(
-  host: EventHostLike | undefined,
-  event: string,
-  listener: (...args: never[]) => unknown,
-): (() => void) | undefined {
-  if (typeof host?.on !== 'function') return undefined
-  const attempts: readonly unknown[] = [{ global: true }, undefined]
-  for (const options of attempts) {
-    try {
-      const handle = options === undefined
-        ? host.on(event, listener)
-        : host.on(event, listener, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (handle !== null && typeof handle === 'object' && typeof (handle as { dispose?: unknown }).dispose === 'function') {
-        return () => { (handle as { dispose(): void }).dispose() }
-      }
-      return () => {
-        try {
-          host.off?.(event, listener)
-        } catch {
-        }
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
-}
-
 /** 安装仅对 V4.1 Flash 生效的观测头与官方线路失控提醒。 */
 export function installDeepSeekV41FlashObservationTagger(
   ctx: unknown,
   options: ObservationTaggerOptions = {},
 ): () => void {
-  const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
+  const host = asRuntimeEventHost(ctx)
   const minChars = Math.max(1, options.minChars ?? OBSERVATION_TAG_MIN_CHARS)
   const runawayGuards = new Map<string, ToolRunawayGuard>()
   let disposed = false
@@ -181,7 +173,7 @@ export function installDeepSeekV41FlashObservationTagger(
     next: () => Promise<PostToolDecision>,
   ): Promise<PostToolDecision> => {
     const decision = await next()
-    if (disposed || !isEnabled(options.enabled)) return decision
+    if (disposed || !isRuntimeHookEnabled(options.enabled)) return decision
     if (decision.kind !== 'accept') return decision
 
     // 嵌套在 PTC / Code Mode 脚本里的子调用不改写，保证脚本拿到原始结构化值。
@@ -190,44 +182,17 @@ export function installDeepSeekV41FlashObservationTagger(
     const route = readScopeRoute(exec.agent)
     if (!isDeepSeekV41Flash(route.model, route.provider)) return decision
 
-    let nextDecision: PostToolDecision = decision
+    let nextDecision: PostToolDecision = applyObservationHeader(decision, exec, result, minChars)
 
     if (
-      OBSERVATION_TAG_TOOLS.has(exec.name)
-      && (decision as { value?: unknown }).value === undefined
-    ) {
-      const blocks = decision.content ?? result.content
-      if (Array.isArray(blocks) && blocks.length > 0 && totalTextChars(blocks) >= minChars) {
-        const header = buildObservationHeader(exec.name, exec.arguments, result.isError === true)
-        const tagged = prependHeaderToBlocks(blocks, header)
-        if (tagged !== undefined) {
-          nextDecision = {
-            kind: 'accept',
-            content: tagged,
-            ...(decision.additionalContexts === undefined ? {} : { additionalContexts: decision.additionalContexts }),
-          }
-        }
-      }
-    }
-
-    if (
-      isEnabled(options.runawayEnabled)
+      isRuntimeHookEnabled(options.runawayEnabled)
       && route.provider !== undefined
       && DEEPSEEK_OFFICIAL_PROVIDERS.has(route.provider.trim().toLowerCase())
       && route.sessionId !== undefined
     ) {
-      const guard = guardFor(route.sessionId)
-      const observation = observationFromToolExecution(exec.name, exec.arguments, result)
-      const reminder = guard.observe(observation)
+      const reminder = guardFor(route.sessionId).observe(observationFromToolExecution(exec.name, exec.arguments, result))
       if (reminder !== undefined) {
-        const notice = createRunawayReminderMessage(reminder)
-        const additionalContexts = nextDecision.additionalContexts === undefined
-          ? [notice]
-          : [...nextDecision.additionalContexts, notice]
-        nextDecision = {
-          ...nextDecision,
-          additionalContexts,
-        } as PostToolDecision
+        nextDecision = appendAdditionalContext(nextDecision, createRunawayReminderMessage(reminder))
       }
     }
 
@@ -262,19 +227,16 @@ export function installDeepSeekV41FlashObservationTagger(
     if (route.sessionId !== undefined) runawayGuards.delete(route.sessionId)
   }
 
-  const offPost = subscribe(host, 'tools/post-execute', onPostExecute as never)
-  const offPreStep = subscribe(host, 'agent/pre-step', onPreStep as never)
-  const offDisposed = subscribe(host, 'agent/disposed', onDisposed as never)
+  const offs = [
+    subscribeRuntimeEvent(host, 'tools/post-execute', onPostExecute as never),
+    subscribeRuntimeEvent(host, 'agent/pre-step', onPreStep as never),
+    subscribeRuntimeEvent(host, 'agent/disposed', onDisposed as never),
+  ]
 
   return () => {
     if (disposed) return
     disposed = true
-    for (const off of [offPost, offPreStep, offDisposed]) {
-      try {
-        off?.()
-      } catch {
-      }
-    }
+    disposeRuntimeSubscriptions(offs)
     runawayGuards.clear()
   }
 }

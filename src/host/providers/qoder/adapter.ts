@@ -1,35 +1,31 @@
-import { readStreamLines } from '../../common/sse-reader.ts'
-
 import {
-  LlmAdapter,
-  ReasoningEffortId,
   resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
-  type LlmProviderInfo,
   type LlmResolvedModelInfo,
-  type PreparedAdapterCall,
-  type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { localizedProviderName, t } from '../../common/i18n/index.ts'
+import { t } from '../../common/i18n/index.ts'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
   STREAM_IDLE_TIMEOUT_CODE,
   STREAM_IDLE_TIMEOUT_MS,
-  wrapStreamWithWatchdog,
   type StreamActivity,
 } from '../../common/idle-watchdog.ts'
-import {
-  LlmError,
-  normalizeGenerateOptions,
-  type GenerateOptions as NormalizedGenerateOptions,
-} from '../../common/llm-compat.ts'
-import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
-import { outputReservation } from '../../common/output-reservation.ts'
+import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { requestImageTargetOrOriginal, type AttachmentImageReader } from '../../common/request-images.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import type { StreamTimingOutcome, StreamTimingRecord } from '../../common/stream-timing.ts'
+import {
+  DEFAULT_REGIONAL_POOL_COOLDOWN_MS,
+  RegionalSubscriptionAdapterBase,
+  buildResolvedRegionalModelInfo,
+  consumeSseStream,
+  createRegionalRetryPolicyConfig,
+  rotatePooledAccount,
+  toRegionalModelInfo,
+  type RotationOutcome,
+} from '../_shared/regional-adapter.ts'
 import {
   clearCachedQoderModelCatalog,
   getCachedQoderModelCatalog,
@@ -48,7 +44,6 @@ import {
   bundledQoderCatalog,
   catalogSize,
   convergeQoderEnabledModelIds,
-  defaultContextWindowFor,
   maxOutputTokensFor,
   resolveQoderModel,
   type QoderModelEntry,
@@ -92,21 +87,13 @@ import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
 
-/**
- * 刻意不在集合里：AUTH（被拒的 token 每次都一样，而它只能重新授权）、
- * PROVIDER_ERROR（400 或套餐拒绝）、ABORTED（调用方自己取消）。
- */
+/** 刻意排除 AUTH、PROVIDER_ERROR 与 ABORTED（不可重试或需重新授权）。 */
 export const QODER_RETRY_POLICY_CONFIG: {
   mode: 'normal'
   maxRetries: number
   retryableCodes: string[]
   backoff: { initialDelayMs: number; maxDelayMs: number; jitterRatio: number }
-} = {
-  mode: 'normal',
-  maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
-}
+} = createRegionalRetryPolicyConfig()
 
 const RETRY_POLICY = resolveRetryPolicy(
   QODER_RETRY_POLICY_CONFIG,
@@ -114,7 +101,7 @@ const RETRY_POLICY = resolveRetryPolicy(
 )
 
 /** 上游没有给 Retry-After 时，一次 429 按 5 分钟冷却。 */
-export const QODER_POOL_COOLDOWN_MS = 5 * 60 * 1000
+export const QODER_POOL_COOLDOWN_MS = DEFAULT_REGIONAL_POOL_COOLDOWN_MS
 
 /**
  * 这个部署能调的模型：**进程内缓存优先、随包目录兜底，请求路径上绝不联网**。
@@ -347,22 +334,17 @@ function upstreamCredentialOf(credentials: QoderCredentials): QoderUpstreamCrede
   }
 }
 
-/**
- * Qoder（订阅）线路的 LlmAdapter 实现。
- *
- * 请求面只有一个：COSY 签名的 SSE 对话端点（两区同一协议面，区域由凭据决定），
- * 所以本文件里**没有**协议面判定——URL 由 client.ts 从凭据的区域得出。
- */
-export class QoderAdapter extends LlmAdapter {
-  // 显式声明而不是构造函数参数属性：Node 的类型擦除加载器不接受参数属性。
+/** Qoder（订阅）线路的 `LlmAdapter` 实现（COSY 签名 SSE 端点，区域由凭据决定）。 */
+export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSettings> {
+  // 显式声明字段以兼容 Node 类型擦除加载器。
   private readonly store: QoderCredentialStore
-  private readonly modelSettings: QoderModelSettingsStore
-  private readonly preferences: QoderPreferenceStore | undefined
   private readonly accountPool: QoderAccountPool | null
   private readonly options: QoderAdapterOptions
-  /** 把主回合的 effort 带给压缩/时间线/评审等辅助请求（否则前缀缓存整段失效）。 */
-  private readonly effortMemory = new SessionEffortMemory()
   private readonly business = new QoderBusinessLifecycle()
+  protected readonly providerName = PROVIDER_NAME
+  protected readonly retryPolicy = RETRY_POLICY
+  protected readonly streamIdleTimeoutMs = STREAM_IDLE_TIMEOUT_MS
+  protected readonly streamIdleTimeoutCode = STREAM_IDLE_TIMEOUT_CODE
 
   constructor(
     store: QoderCredentialStore = new QoderCredentialStore(),
@@ -370,39 +352,31 @@ export class QoderAdapter extends LlmAdapter {
     preferences?: QoderPreferenceStore,
     options: QoderAdapterOptions = {},
   ) {
-    super()
+    super(modelSettings, preferences)
     this.store = store
-    this.modelSettings = modelSettings
-    this.preferences = preferences
     this.options = options
     this.accountPool = options.accountPool ?? null
-  }
-
-  providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: localizedProviderName(provider, PROVIDER_NAME) }
-  }
-
-  providerRetryPolicy(): ResolvedRetryPolicy {
-    return RETRY_POLICY
-  }
-
-  imageRequestPricing(): undefined {
-    return undefined
   }
 
   imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef) {
     return requestImageTargetOrOriginal(image)
   }
 
-  private settings(): Promise<QoderModelSettings> {
-    return this.preferences === undefined
-      ? this.modelSettings.read()
-      : Promise.resolve(this.preferences.status())
-  }
-
   /** 这个部署的目录行（缓存优先，请求路径不联网）。 */
   private catalog(region: QoderRegion): readonly QoderModelEntry[] {
     return cachedQoderModelCatalog(region)
+  }
+
+  private async readStoredUpstreamCredential(): Promise<QoderUpstreamCredential> {
+    const stored = await this.store.read()
+    if (stored === null) {
+      throw new LlmError(
+        '还没有登录 ' + PROVIDER_NAME
+        + ' 账号。请在设置页点击登录（全球区）、粘贴 PAT，或在本机 qodercli 登录后使用导入。',
+        'MISSING_CREDENTIAL',
+      )
+    }
+    return upstreamCredentialOf(stored)
   }
 
   /**
@@ -449,15 +423,7 @@ export class QoderAdapter extends LlmAdapter {
         credentials: upstreamCredentialOf(effective.credentials),
       }
     }
-    const stored = await this.store.read()
-    if (stored === null) {
-      throw new LlmError(
-        '还没有登录 ' + PROVIDER_NAME
-        + ' 账号。请在设置页点击登录（全球区）、粘贴 PAT，或在本机 qodercli 登录后使用导入。',
-        'MISSING_CREDENTIAL',
-      )
-    }
-    return { accountId: null, credentials: upstreamCredentialOf(stored) }
+    return { accountId: null, credentials: await this.readStoredUpstreamCredential() }
   }
 
   /** 当前部署是否至少有一个账号能证明仍有可用 SOTA 积分。 */
@@ -546,30 +512,18 @@ export class QoderAdapter extends LlmAdapter {
     }
   }
 
-    /**
-   * 元数据读取用的凭据：只回答区域，不参与轮转记账。
-   *
-   * `listModels` / `resolveModel` 会被 DSH 的目录构建对每个模型调用一次。
-   */
+  /** 元数据读取用的凭据：只回答区域，不参与轮转记账。 */
   private async metadataCredential(): Promise<QoderUpstreamCredential> {
     if (this.accountPool !== null) {
       const effective = await this.accountPool.getCredentialAccount(this.options.fetchFn ?? fetch)
       return upstreamCredentialOf(effective.credentials)
     }
-    const stored = await this.store.read()
-    if (stored === null) {
-      throw new LlmError(
-        '还没有登录 ' + PROVIDER_NAME
-        + ' 账号。请在设置页点击登录（全球区）、粘贴 PAT，或在本机 qodercli 登录后使用导入。',
-        'MISSING_CREDENTIAL',
-      )
-    }
-    return upstreamCredentialOf(stored)
+    return this.readStoredUpstreamCredential()
   }
 
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const prov = provider || PROVIDER_ID
-    const settings = await this.settings()
+    const settings = await this.readSettings()
     if (settings.enabled === false) return []
     const credentials = await this.metadataCredential().catch(() => null)
     if (credentials === null) return []
@@ -586,17 +540,12 @@ export class QoderAdapter extends LlmAdapter {
     const allow = selected === null ? null : new Set(selected)
     return available
       .filter((model) => allow === null || allow.has(model.id))
-      .map((model) => ({
-        provider: prov,
-        id: model.id,
-        name: model.name,
-        inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
-      }))
+      .map((model) => toRegionalModelInfo(prov, model))
   }
 
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     if (signal?.aborted) throw new LlmError(t('qo.modelResolveAborted', { provider: PROVIDER_NAME }), 'ABORTED')
-    const settings = await this.settings()
+    const settings = await this.readSettings()
     const credentials = await this.metadataCredential().catch(() => null)
     const region = credentials?.region ?? 'global'
     if (settings.sotaModelsRequireCredits === true
@@ -606,54 +555,18 @@ export class QoderAdapter extends LlmAdapter {
     }
     const catalog = this.catalog(region)
     const entry = resolveQoderModel(model, catalog, region)
-    const override = settings.contextWindowOverrides[model]
-    const contextWindow = typeof override === 'number' && Number.isFinite(override) && override > 0
-      ? override
-      : entry.defaultContextWindow
-    const efforts = entry.reasoningEfforts
-    const configured = settings.defaultReasoningEffort
-    const defaultEffortId = configured !== null && configured !== undefined && efforts.includes(configured)
-      ? ReasoningEffortId(configured)
-      : undefined
-    return {
+    return buildResolvedRegionalModelInfo({
       provider,
-      id: model,
+      model,
       name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      context: { contextWindow: contextWindow > 0 ? contextWindow : entry.defaultContextWindow },
-      ...outputReservation(
-        contextWindow > 0 ? contextWindow : entry.defaultContextWindow,
-        maxOutputTokensFor(model, catalog),
-      ),
-      // 空梯子 = 该模型不接受 reasoning_effort，这时**不**声明 reasoning 段。
-      ...(efforts.length === 0
-        ? {}
-        : {
-            reasoning: {
-              efforts: efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: effort })),
-              ...(defaultEffortId === undefined ? {} : { defaultEffort: defaultEffortId }),
-            },
-          }),
-    }
-  }
-
-  async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
-    return {
-      model: await this.resolveModel(provider, model, signal),
-      stream: (options: GenerateOptions) => this.stream(options),
-    }
-  }
-
-  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    // 辅助请求（compaction 等）不自带 effort，先在解析任何默认值之前对齐主回合的档位。
-    const followed = this.effortMemory.follow(options)
-    yield* wrapStreamWithWatchdog(
-      (watchdogSignal, activity) => this.requestStream(followed, watchdogSignal, activity),
-      options.signal,
-      STREAM_IDLE_TIMEOUT_MS,
-      STREAM_IDLE_TIMEOUT_CODE,
-      PROVIDER_NAME,
-    )
+      supportsImages: entry.supportsImages,
+      contextWindowOverride: settings.contextWindowOverrides[model],
+      defaultContextWindow: entry.defaultContextWindow,
+      declaredMaxOutputTokens: maxOutputTokensFor(model, catalog),
+      efforts: entry.reasoningEfforts,
+      configuredEffort: settings.defaultReasoningEffort,
+      toolUpdate: null,
+    })
   }
 
   /**
@@ -698,14 +611,14 @@ export class QoderAdapter extends LlmAdapter {
     /**
      * 一次请求的完整往返：选账号 → 定目录行 → 编码+签名 → 发 → 解析信封流。
      */
-  private async *requestStream(
+  protected async *requestStream(
     options: GenerateOptions,
     signal: AbortSignal,
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
     const requestStartedAt = Date.now()
-    const settings = await this.settings()
+    const settings = await this.readSettings()
     const normalized = normalizeGenerateOptions(options)
     // 顺序反了，预算量的是**存储字节**：一张 5 MB 的截图会被算成 ~6.7 MB 的 base64，
     // 于是「缩放后其实只有 ~350 KB、装得下」的图被当成超限而丢掉。
@@ -851,27 +764,20 @@ export class QoderAdapter extends LlmAdapter {
         }
       }
 
-      if (picked.accountId !== null && this.accountPool !== null) {
-        if (failure.code === 'RATE_LIMIT' || failure.code === 'QUOTA') {
-          const after = responseHeaders === undefined ? undefined : retryAfterMs(responseHeaders)
-          const reason = failure.code === 'QUOTA'
-            ? PROVIDER_NAME + '：当前账号额度已用尽'
-            : PROVIDER_NAME + ' 429：上游限流或额度用尽'
-          await this.accountPool
-            .markCooldown(picked.accountId, after ?? QODER_POOL_COOLDOWN_MS, reason)
-            .catch(() => undefined)
-          if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
-            return true
+      const rotation: RotationOutcome = failure.code === 'RATE_LIMIT' || failure.code === 'QUOTA'
+        ? {
+            kind: 'cooldown',
+            durationMs: (responseHeaders === undefined ? undefined : retryAfterMs(responseHeaders)) ?? QODER_POOL_COOLDOWN_MS,
+            reason: failure.code === 'QUOTA'
+              ? PROVIDER_NAME + '：当前账号额度已用尽'
+              : PROVIDER_NAME + ' 429：上游限流或额度用尽',
           }
-        } else if (failure.code === 'AUTH') {
-          // 凭据被拒是**这个账号**的事：保留它（重新授权才恢复），把它移出本次请求。
-          await this.accountPool.markAuthFailed(picked.accountId, failure.message).catch(() => undefined)
-          if (await this.accountPool.hasAnotherAvailableAccount(triedAccounts)) {
-            picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
-            return true
-          }
-        }
+        : failure.code === 'AUTH'
+          ? { kind: 'auth', reason: failure.message }
+          : { kind: 'none' }
+      if (await rotatePooledAccount(this.accountPool, picked.accountId, triedAccounts, rotation)) {
+        picked = await this.credentialFor(triedAccounts, options.sessionId, currentModel, settings)
+        return true
       }
       return false
     }
@@ -1013,25 +919,20 @@ export class QoderAdapter extends LlmAdapter {
       let yielded = false
 
       try {
-        for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-          observeQueueComment(line)
-          for (const chunk of processQoderStreamLine(line, state)) {
+        yield* consumeSseStream({
+          body: response.body,
+          state,
+          activity,
+          onLine: observeQueueComment,
+          onChunk: (chunk) => {
             observeTerminal(chunk)
             if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
             yielded = true
-            yield chunk
-          }
-          if (state.finished) return
-        }
-        if (state.finished) return
-        // 没有终止事件的流是被截断的回复，不是一份完整答案。
-        assertQoderStreamComplete(state)
-        for (const chunk of closeQoderStream(state)) {
-          observeTerminal(chunk)
-          if (firstContentAt === null && chunk.type.endsWith('-delta')) firstContentAt = Date.now()
-          yielded = true
-          yield chunk
-        }
+          },
+          processLine: processQoderStreamLine,
+          assertComplete: assertQoderStreamComplete,
+          closeStream: closeQoderStream,
+        })
         return
       } catch (error) {
         timingOutcome = signal.aborted ? 'aborted' : 'error'

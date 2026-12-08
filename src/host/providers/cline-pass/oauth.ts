@@ -1,7 +1,15 @@
 import {
-  type ClinePassOAuthCredentials,
-  jwtExpiryMs,
-} from './token-store.ts'
+  DEFAULT_DEVICE_EXPIRES_SECONDS,
+  DEFAULT_OAUTH_HTTP_TIMEOUT_MS,
+  DeviceLoginManager,
+  OAuthHttpError,
+  asJsonRecord,
+  nonEmptyString as nonEmpty,
+  positiveIntSeconds as seconds,
+  type DeviceLoginFlow,
+  type DeviceLoginStatus,
+} from '../_shared/key-pool-oauth.ts'
+import { type ClinePassOAuthCredentials, jwtExpiryMs } from './token-store.ts'
 import { DEFAULT_BASE_URL } from './types.ts'
 
 export const CLINE_WORKOS_CLIENT_ID = 'client_01K3A541FN8TA3EPPHTD2325AR'
@@ -9,8 +17,6 @@ export const CLINE_WORKOS_API_BASE = 'https://api.workos.com'
 export const CLINE_WORKOS_DEVICE_PATH = '/user_management/authorize/device'
 export const CLINE_WORKOS_AUTHENTICATE_PATH = '/user_management/authenticate'
 
-const DEFAULT_HTTP_TIMEOUT_MS = 30_000
-const DEFAULT_DEVICE_EXPIRES_SECONDS = 300
 const DEFAULT_DEVICE_INTERVAL_SECONDS = 5
 const REFRESH_MARGIN_MS = 5 * 60_000
 
@@ -25,15 +31,10 @@ export interface ClinePassDeviceAuthorization {
 }
 
 /** A token/refresh failure with the HTTP facts a caller can judge. */
-export class ClinePassOAuthError extends Error {
-  readonly status?: number
-  readonly code?: string
-
+export class ClinePassOAuthError extends OAuthHttpError {
   constructor(message: string, options: { status?: number; code?: string; cause?: unknown } = {}) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause })
+    super(message, options)
     this.name = 'ClinePassOAuthError'
-    this.status = options.status
-    this.code = options.code
   }
 }
 
@@ -59,37 +60,26 @@ export function clineAuthURL(chatBaseURL: string, path: string): string {
   return `${clineAuthBaseURL(chatBaseURL)}${path.startsWith('/') ? path : `/${path}`}`
 }
 
-function combineSignal(signal: AbortSignal | undefined, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS): AbortSignal {
+function combineSignal(signal: AbortSignal | undefined, timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs)
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout])
 }
 
-function seconds(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
-}
-
-function nonEmpty(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
-}
-
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
-    const parsed: unknown = await response.json()
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+    return asJsonRecord(await response.json())
   } catch {
     return {}
   }
 }
 
 function errorDetails(payload: Record<string, unknown>): { code?: string; message?: string } {
-  const error = payload.error
+  const { error, data } = payload
   if (typeof error === 'string') return { code: error, message: nonEmpty(payload.error_description) }
-  const nested = payload.error
-  if (typeof nested === 'object' && nested !== null) {
-    const record = nested as Record<string, unknown>
+  if (typeof error === 'object' && error !== null) {
+    const record = error as Record<string, unknown>
     return { code: nonEmpty(record.code) ?? nonEmpty(record.type), message: nonEmpty(record.message) ?? nonEmpty(payload.message) }
   }
-  const data = payload.data
   if (typeof data === 'object' && data !== null) {
     const record = data as Record<string, unknown>
     return { code: nonEmpty(record.code), message: nonEmpty(record.message) }
@@ -99,7 +89,7 @@ function errorDetails(payload: Record<string, unknown>): { code?: string; messag
 
 export async function startClinePassDeviceAuth(
   fetchFn: typeof fetch,
-  { signal, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
+  { signal, timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<ClinePassDeviceAuthorization> {
   const response = await fetchFn(`${CLINE_WORKOS_API_BASE}${CLINE_WORKOS_DEVICE_PATH}`, {
     method: 'POST',
@@ -110,10 +100,10 @@ export async function startClinePassDeviceAuth(
   const payload = await readJson(response)
   if (!response.ok) {
     const details = errorDetails(payload)
-    throw new ClinePassOAuthError(`Device authorization failed: HTTP ${response.status}${details.message === undefined ? '' : ` - ${details.message}`}`, {
-      status: response.status,
-      code: details.code,
-    })
+    throw new ClinePassOAuthError(
+      `Device authorization failed: HTTP ${response.status}${details.message === undefined ? '' : ` - ${details.message}`}`,
+      { status: response.status, code: details.code },
+    )
   }
   const deviceCode = nonEmpty(payload.device_code)
   const userCode = nonEmpty(payload.user_code)
@@ -121,11 +111,12 @@ export async function startClinePassDeviceAuth(
   if (deviceCode === undefined || userCode === undefined || verificationUri === undefined) {
     throw new ClinePassOAuthError('WorkOS returned an invalid device authorization')
   }
+  const verificationUriComplete = nonEmpty(payload.verification_uri_complete)
   return {
     deviceCode,
     userCode,
     verificationUri,
-    ...(nonEmpty(payload.verification_uri_complete) === undefined ? {} : { verificationUriComplete: nonEmpty(payload.verification_uri_complete) }),
+    ...(verificationUriComplete === undefined ? {} : { verificationUriComplete }),
     expiresInSeconds: seconds(payload.expires_in, DEFAULT_DEVICE_EXPIRES_SECONDS),
     pollIntervalSeconds: seconds(payload.interval, DEFAULT_DEVICE_INTERVAL_SECONDS),
   }
@@ -134,7 +125,7 @@ export async function startClinePassDeviceAuth(
 async function pollWorkOSDevice(
   fetchFn: typeof fetch,
   deviceCode: string,
-  { signal, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
+  { signal, timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<{ pending: true; slowDown: boolean } | { pending: false; accessToken: string; refreshToken: string }> {
   const response = await fetchFn(`${CLINE_WORKOS_API_BASE}${CLINE_WORKOS_AUTHENTICATE_PATH}`, {
     method: 'POST',
@@ -192,11 +183,14 @@ function readAuthData(payload: Record<string, unknown>, what: string, status: nu
   if (accessToken === undefined) {
     throw new ClinePassOAuthError(`${what} returned no access token`, { status })
   }
+  const refreshToken = nonEmpty(record.refreshToken)
+  const tokenType = nonEmpty(record.tokenType)
+  const expiresAt = nonEmpty(record.expiresAt)
   return {
     accessToken,
-    ...(nonEmpty(record.refreshToken) === undefined ? {} : { refreshToken: nonEmpty(record.refreshToken) }),
-    ...(nonEmpty(record.tokenType) === undefined ? {} : { tokenType: nonEmpty(record.tokenType) }),
-    ...(nonEmpty(record.expiresAt) === undefined ? {} : { expiresAt: nonEmpty(record.expiresAt) }),
+    ...(refreshToken === undefined ? {} : { refreshToken }),
+    ...(tokenType === undefined ? {} : { tokenType }),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
     ...(typeof record.userInfo === 'object' && record.userInfo !== null && !Array.isArray(record.userInfo)
       ? { userInfo: record.userInfo as ClineAuthUserInfo }
       : {}),
@@ -233,7 +227,9 @@ function toOAuthCredentials(
     ...(base.alias === undefined ? {} : { alias: base.alias }),
     ...(base.addedAt === undefined ? {} : { addedAt: base.addedAt }),
     ...(base.baseURL === undefined ? {} : { baseURL: base.baseURL }),
-    ...(base.metadata === undefined ? {} : { metadata: { ...base.metadata, ...(data.tokenType === undefined ? {} : { tokenType: data.tokenType }) } }),
+    ...(base.metadata === undefined ? {} : {
+      metadata: { ...base.metadata, ...(data.tokenType === undefined ? {} : { tokenType: data.tokenType }) },
+    }),
   }
 }
 
@@ -244,7 +240,7 @@ export async function registerClinePassTokens(
     accessToken,
     refreshToken,
     signal,
-    timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+    timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS,
     base = {},
   }: {
     baseURL: string
@@ -273,7 +269,7 @@ export async function refreshClinePassCredentials(
   {
     baseURL,
     signal,
-    timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+    timeoutMs = DEFAULT_OAUTH_HTTP_TIMEOUT_MS,
   }: { baseURL: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<ClinePassOAuthCredentials> {
   const response = await fetchFn(clineAuthURL(baseURL, '/auth/refresh'), {
@@ -300,27 +296,9 @@ export function clinePassNeedsRefresh(credentials: ClinePassOAuthCredentials, no
   return credentials.expires <= 0 || credentials.expires - now <= REFRESH_MARGIN_MS
 }
 
-/** One login flow, as the settings card renders it. */
-export type ClinePassLoginStatus = 'idle' | 'pending' | 'complete' | 'failed' | 'cancelled'
+export type ClinePassLoginStatus = DeviceLoginStatus
 
-export interface ClinePassLoginFlow {
-  id: string
-  status: ClinePassLoginStatus
-  userCode: string
-  verificationUri: string
-  expiresAt: number
-  intervalSeconds: number
-  error: string
-  accountAlias: string
-}
-
-interface InternalFlow {
-  dto: ClinePassLoginFlow
-  deviceCode: string
-  authBaseURL: string
-  nextPollAt: number
-  polling: boolean
-}
+export interface ClinePassLoginFlow extends DeviceLoginFlow {}
 
 export interface ClinePassLoginOptions {
   fetchFn: typeof fetch
@@ -330,123 +308,39 @@ export interface ClinePassLoginOptions {
   logger?: { warn(message: string, ...args: unknown[]): void }
 }
 
-/** One device-code sign-in at a time. Polling is driven by the card (`GET /login/status`): each
- * request makes at most one WorkOS call, and only after the advertised interval has elapsed. A
- * host restart therefore loses the pending flow rather than keeping a poll loop alive with no
- * reader — the same contract the Step Code line uses. */
-export class ClinePassLoginManager {
-  private flow: InternalFlow | null = null
-  private sequence = 0
-
-  constructor(private readonly options: ClinePassLoginOptions) {}
-
-  /** Start a new flow, cancelling any previous one. */
-  async begin({ signal }: { signal?: AbortSignal } = {}): Promise<ClinePassLoginFlow> {
-    if (this.flow !== null && this.flow.dto.status === 'pending') this.flow.dto.status = 'cancelled'
-    const device = await startClinePassDeviceAuth(this.options.fetchFn, { signal })
-    const id = `cline-${Date.now().toString(36)}-${(this.sequence += 1)}`
-    const now = Date.now()
-    const flow: InternalFlow = {
-      dto: {
-        id,
-        status: 'pending',
-        userCode: device.userCode,
-        verificationUri: device.verificationUriComplete ?? device.verificationUri,
-        expiresAt: now + device.expiresInSeconds * 1000,
-        intervalSeconds: device.pollIntervalSeconds,
-        error: '',
-        accountAlias: '',
-      },
-      deviceCode: device.deviceCode,
-      authBaseURL: this.options.baseURL(),
-      nextPollAt: now + device.pollIntervalSeconds * 1000,
-      polling: false,
-    }
-    this.flow = flow
-    return { ...flow.dto }
-  }
-
-  /** The latest flow, or null when this process never started one. */
-  current(): ClinePassLoginFlow | null {
-    return this.flow === null ? null : { ...this.flow.dto }
-  }
-
-  /**
-   * Advance one flow and return its state. A flow the caller does not name is not advanced: two
-   * cards (or a stale one) cannot spend each other's polls.
-   */
-  async status(id: string, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<ClinePassLoginFlow> {
-    const flow = this.flow
-    if (flow === null || flow.dto.id !== id) {
-      throw new ClinePassOAuthError('This sign-in flow is no longer active', { code: 'login_not_found' })
-    }
-    if (flow.dto.status !== 'pending') return { ...flow.dto }
-    if (Date.now() >= flow.dto.expiresAt) {
-      flow.dto.status = 'failed'
-      flow.dto.error = 'The device code expired. Start sign-in again.'
-      return { ...flow.dto }
-    }
-    if (flow.polling || Date.now() < flow.nextPollAt) return { ...flow.dto }
-    flow.polling = true
-    try {
-      let result: Awaited<ReturnType<typeof pollWorkOSDevice>>
-      try {
-        result = await pollWorkOSDevice(this.options.fetchFn, flow.deviceCode, { ...(signal === undefined ? {} : { signal }), ...(timeoutMs === undefined ? {} : { timeoutMs }) })
-      } catch (error) {
-        if (error instanceof ClinePassOAuthError) {
-          flow.dto.status = 'failed'
-          flow.dto.error = error.message
-          return { ...flow.dto }
+/** Card-driven WorkOS device-code sign-in manager. */
+export class ClinePassLoginManager extends DeviceLoginManager<
+  { deviceCode: string; authBaseURL: string },
+  { accessToken: string; refreshToken: string },
+  ClinePassOAuthCredentials
+> {
+  constructor(options: ClinePassLoginOptions) {
+    super({
+      idPrefix: 'cline',
+      logTag: 'cline-pass',
+      expiredMessage: 'The device code expired. Start sign-in again.',
+      logger: options.logger,
+      notFoundError: (message) => new ClinePassOAuthError(message, { code: 'login_not_found' }),
+      start: async (signal) => {
+        const device = await startClinePassDeviceAuth(options.fetchFn, { signal })
+        return {
+          userCode: device.userCode,
+          verificationUri: device.verificationUriComplete ?? device.verificationUri,
+          expiresAt: Date.now() + device.expiresInSeconds * 1000,
+          intervalSeconds: device.pollIntervalSeconds,
+          state: { deviceCode: device.deviceCode, authBaseURL: options.baseURL() },
         }
-        // A transport blip is not a verdict on the user's browser confirmation:
-        // keep polling until the device code itself expires.
-        flow.nextPollAt = Date.now() + flow.dto.intervalSeconds * 1000
-        flow.dto.error = error instanceof Error ? error.message : String(error)
-        return { ...flow.dto }
-      }
-      if (result.pending) {
-        if (result.slowDown) flow.dto.intervalSeconds += 1
-        flow.nextPollAt = Date.now() + flow.dto.intervalSeconds * 1000
-        return { ...flow.dto }
-      }
-      // Cancellation (or a newer sign-in) can land while the WorkOS poll is in
-      // flight; a late success must not resurrect an abandoned flow.
-      if (this.flow !== flow || flow.dto.status !== 'pending') return { ...flow.dto }
-      const credentials = await registerClinePassTokens(this.options.fetchFn, {
-        baseURL: flow.authBaseURL,
-        accessToken: result.accessToken,
-        refreshToken: result.refreshToken,
-        ...(signal === undefined ? {} : { signal }),
-        ...(timeoutMs === undefined ? {} : { timeoutMs }),
-      })
-      if (this.flow !== flow || flow.dto.status !== 'pending') return { ...flow.dto }
-      await this.options.onLogin(credentials)
-      flow.dto.status = 'complete'
-      flow.dto.accountAlias = credentials.email ?? credentials.name ?? credentials.accountId ?? 'Cline Pass'
-      return { ...flow.dto }
-    } catch (error) {
-      flow.dto.status = 'failed'
-      flow.dto.error = error instanceof Error ? error.message : String(error)
-      this.options.logger?.warn('[cline-pass] sign-in failed: %s', flow.dto.error)
-      return { ...flow.dto }
-    } finally {
-      flow.polling = false
-    }
-  }
-
-  /** Abandon one flow; a late browser confirmation is then ignored. */
-  cancel(id: string): boolean {
-    const flow = this.flow
-    if (flow === null || flow.dto.id !== id || flow.dto.status !== 'pending') return false
-    flow.dto.status = 'cancelled'
-    flow.dto.error = ''
-    return true
-  }
-
-  /** Mark every flow cancelled for teardown. */
-  dispose(): void {
-    if (this.flow !== null && this.flow.dto.status === 'pending') {
-      this.flow.dto.status = 'cancelled'
-    }
+      },
+      poll: (state, pollOptions) => pollWorkOSDevice(options.fetchFn, state.deviceCode, pollOptions),
+      isTerminalPollError: (error) => error instanceof ClinePassOAuthError,
+      finalize: (state, ready, pollOptions) => registerClinePassTokens(options.fetchFn, {
+        baseURL: state.authBaseURL,
+        accessToken: ready.accessToken,
+        refreshToken: ready.refreshToken,
+        ...pollOptions,
+      }),
+      onLogin: (credentials) => options.onLogin(credentials),
+      aliasOf: (credentials) => credentials.email ?? credentials.name ?? credentials.accountId ?? 'Cline Pass',
+    })
   }
 }

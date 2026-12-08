@@ -2,11 +2,11 @@
   "baselineHead": "65d19457",
   "totalCommits": 437,
   "summary": {
-    "external-or-superseded": 145,
-    "static-invariant": 37,
-    "covered": 149,
-    "pending": 59,
-    "static-or-meta": 47
+    "external-or-superseded": 147,
+    "static-invariant": 39,
+    "covered": 200,
+    "static-or-meta": 47,
+    "pending": 4
   },
   "entries": [
     {
@@ -567,11 +567,12 @@
       "scope": "unscoped",
       "subject": "fix: stop failing a turn when the advisor is off and assembly has no tools",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/runtime/advisor/index.ts"
-      ]
+      ],
+      "reason": "Superseded: advisor/index.ts no longer registers a system-prompt/assemble waterfall hook (replaced by agent/created visibility masking)"
     },
     {
       "hash": "99428ff6734ad7b1547faa23d2e3451287c1048e",
@@ -680,8 +681,8 @@
       "scope": "codemode",
       "subject": "fix(codemode): reject metadata-only calls",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-transport-recovery-and-timeout",
       "srcFiles": [
         "src/host/infra/hub/compaction-prompt.ts",
         "src/host/runtime/codemode/rules.ts",
@@ -903,8 +904,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): stop catalog reads from writing the account pool",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#catalog-reads-no-pool-writes-and-cline-ambient",
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts"
       ]
@@ -963,8 +964,8 @@
       "scope": "codemode",
       "subject": "fix(codemode): harden code_run argument recovery",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-transport-recovery-and-timeout",
       "srcFiles": [
         "src/host/runtime/codemode/transport.ts"
       ]
@@ -977,8 +978,8 @@
       "scope": "codemode",
       "subject": "fix(codemode): accept content as code alias",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-transport-recovery-and-timeout",
       "srcFiles": [
         "src/host/runtime/codemode/transport.ts"
       ]
@@ -1035,8 +1036,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): wait in place for upstream queue and trim request body",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#opencode-go-and-qoder-queue-classification",
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/mapper.ts"
@@ -1082,8 +1083,8 @@
       "scope": "advisor",
       "subject": "fix(advisor): expose catalog fallback as default selection",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#advisor-selection-and-request",
       "srcFiles": [
         "src/host/runtime/advisor/selection-store.ts"
       ]
@@ -1096,8 +1097,8 @@
       "scope": "unscoped",
       "subject": "fix: harden streaming and reasoning runtime behavior",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-api-replay-opencode-seed-workbuddy-heal",
       "srcFiles": [
         "src/host/providers/command-code/mapper.ts",
         "src/host/providers/opencode-go/mapper.ts",
@@ -1279,8 +1280,8 @@
       "scope": "opencode-go",
       "subject": "fix(opencode-go): keep a shared upstream 429 overload out of account cooldowns",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#opencode-go-and-qoder-queue-classification",
       "srcFiles": [
         "src/host/providers/opencode-go/adapter.ts"
       ]
@@ -1338,8 +1339,8 @@
       "scope": "advisor",
       "subject": "fix(advisor): extend nested code_run deadline for advisor calls",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-transport-recovery-and-timeout",
       "srcFiles": [
         "src/host/runtime/advisor/index.ts",
         "src/host/runtime/codemode/transport.ts",
@@ -1386,8 +1387,8 @@
       "scope": "advisor",
       "subject": "fix(advisor): report a reasoning-starved answer as truncated, not declined",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#advisor-selection-and-request",
       "srcFiles": [
         "src/host/providers/claude-api/mapper.ts",
         "src/host/runtime/advisor/index.ts",
@@ -1442,8 +1443,8 @@
       "scope": "qoder",
       "subject": "fix(qoder): wait out the upstream queue hint instead of failing at once",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#opencode-go-and-qoder-queue-classification",
       "srcFiles": [
         "src/host/providers/qoder/adapter.ts",
         "src/host/providers/qoder/mapper.ts"
@@ -1520,8 +1521,8 @@
       "scope": "advisor",
       "subject": "fix(advisor): keep an answered consultation inside lossless JSON",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#advisor-selection-and-request",
       "srcFiles": [
         "src/compat.ts",
         "src/host/runtime/advisor/request.ts"
@@ -1661,8 +1662,8 @@
       "scope": "cache-wait",
       "subject": "fix(cache-wait): re-track reused and resumed children for keepalive (#135)",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#kimi-cache-wait-retrack-and-cache-stats",
       "srcFiles": [
         "src/host/providers/kimi-code/cache-wait.ts"
       ]
@@ -1931,8 +1932,8 @@
       "scope": "compact-after-turn",
       "subject": "fix(compact-after-turn): classify busy refusals from observed contention",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#compact-after-turn-contention-and-command",
       "srcFiles": [
         "src/host/compact-after-turn/index.ts"
       ]
@@ -1957,8 +1958,8 @@
       "scope": "compact-after-turn",
       "subject": "fix(compact-after-turn): resolve preset compact command",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#compact-after-turn-contention-and-command",
       "srcFiles": [
         "src/host/compact-after-turn/index.ts",
         "src/index.ts"
@@ -1987,8 +1988,8 @@
       "scope": "aws-quick",
       "subject": "fix(aws-quick): budget the outgoing message under Quick's 64 KB limit",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#aws-quick-64kb-budget",
       "srcFiles": [
         "src/host/aws-quick/adapter.ts",
         "src/host/aws-quick/client.ts"
@@ -2228,8 +2229,8 @@
       "scope": "claude",
       "subject": "fix(claude): preserve replay and cache corrections",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-api-replay-opencode-seed-workbuddy-heal",
       "srcFiles": [
         "src/host/claude-api/adapter.ts",
         "src/host/claude-api/stream.ts",
@@ -2387,8 +2388,8 @@
       "scope": "unscoped",
       "subject": "fix: align RelayOne Claude thinking and GPT cache prefixes",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-replay-densify-and-relayone-cache",
       "srcFiles": [
         "src/host/relayone/mapper-anthropic.ts",
         "src/host/relayone/mapper-openai.ts",
@@ -2499,8 +2500,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): report cache-write silence instead of a zero",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#kimi-cache-wait-retrack-and-cache-stats",
       "srcFiles": [
         "src/client/kimi-code/KimiCodeSection.tsx",
         "src/host/kimi-code/adapter.ts",
@@ -2552,8 +2553,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): keep prefixed auxiliary requests on the warm account",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#kimi-cache-wait-retrack-and-cache-stats",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/mapper.ts"
@@ -2945,8 +2946,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): recover once from runaway tool arguments",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#kimi-cache-wait-retrack-and-cache-stats",
       "srcFiles": [
         "src/host/kimi-code/adapter.ts",
         "src/host/kimi-code/mapper.ts",
@@ -2985,8 +2986,8 @@
       "scope": "glm-coding-plan",
       "subject": "fix(glm-coding-plan): avoid pool writes during model catalog builds",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#catalog-reads-no-pool-writes-and-cline-ambient",
       "srcFiles": [
         "src/host/glm-coding-plan/adapter.ts"
       ]
@@ -3042,8 +3043,8 @@
       "scope": "codemode",
       "subject": "fix(codemode): salvage program fields from damaged tool-call arguments",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-transport-recovery-and-timeout",
       "srcFiles": [
         "src/host/codemode/transport.ts"
       ]
@@ -3056,8 +3057,8 @@
       "scope": "codemode",
       "subject": "fix(codemode): salvage fused tool arguments and name result shapes",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-transport-recovery-and-timeout",
       "srcFiles": [
         "src/host/codemode/rules.ts",
         "src/host/codemode/transport.ts"
@@ -3171,13 +3172,14 @@
       "scope": "unscoped",
       "subject": "fix: resolve preset probing and model capabilities",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#dispatch-enrichment-projection-and-mappers",
       "srcFiles": [
         "src/host/command-code/model-catalog.ts",
         "src/host/command-code/routes.ts",
         "src/host/preset-sync.ts"
-      ]
+      ],
+      "reason": "Verified SHIPPED_DEFAULT_MIGRATIONS non-empty, unique versions, and disjoint added/retired sets"
     },
     {
       "hash": "3e07ce6121a0f6afd8076b89644b8702803c8fe5",
@@ -3187,8 +3189,8 @@
       "scope": "codemode",
       "subject": "fix(codemode): make program-side tool retrieval find spoken Chinese",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codemode-discovery-cjk-and-params",
       "srcFiles": [
         "src/host/codemode/discovery.ts"
       ]
@@ -3305,7 +3307,7 @@
       "scope": "unscoped",
       "subject": "fix: address Codex and Kimi review follow-ups",
       "category": "other-src",
-      "status": "pending",
+      "status": "external-or-superseded",
       "propertyRef": null,
       "srcFiles": [
         "src/host/common/account-pool.ts",
@@ -3314,7 +3316,8 @@
         "src/host/kimi-code/oauth.ts",
         "src/host/responses-client.ts",
         "src/host/responses-mapper.ts"
-      ]
+      ],
+      "reason": "Multi-module PR review follow-up bundle across account-pool, kimi oauth, and responses-client/mapper without a single standalone invariant"
     },
     {
       "hash": "b185b78cf5d751795bec92f485fafc2cdd1163b6",
@@ -3360,8 +3363,8 @@
       "scope": "unscoped",
       "subject": "fix: preserve native tool permission controls for Codex",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/host/responses-client.ts",
         "src/host/responses-mapper.ts"
@@ -3375,8 +3378,8 @@
       "scope": "unscoped",
       "subject": "fix: preserve Codex incomplete response reasons",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/host/responses-client.ts"
       ]
@@ -3578,8 +3581,8 @@
       "scope": "unscoped",
       "subject": "fix: harden OpenDesign and Cline Pass streams",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#dispatch-enrichment-projection-and-mappers",
       "srcFiles": [
         "src/host/cline-pass/adapter.ts",
         "src/host/cline-pass/mapper.ts",
@@ -3719,8 +3722,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): keep the quota percentage at two decimals",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#kimi-cache-wait-retrack-and-cache-stats",
       "srcFiles": [
         "src/host/kimi-code/client.ts"
       ]
@@ -3854,8 +3857,8 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): handle an absent routing annotation and drop setting pitches from the shared notice",
       "category": "runtime/guards/entries",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#dispatch-enrichment-projection-and-mappers",
       "srcFiles": [
         "src/host/agent-preset.ts",
         "src/host/subagent-model-authorization.ts"
@@ -4231,8 +4234,8 @@
       "scope": "cline-pass",
       "subject": "fix(cline-pass): keep the ambient key projection when the credential backend fails",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#catalog-reads-no-pool-writes-and-cline-ambient",
       "srcFiles": [
         "src/host/cline-pass/account-pool.ts"
       ]
@@ -4376,8 +4379,8 @@
       "scope": "codex",
       "subject": "fix(codex): read the live search answer field and give the proxy a connect timeout",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/host/codex-search.ts",
         "src/host/proxy-manager.ts"
@@ -4407,8 +4410,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): refuse a turn the endpoint answered with another model",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#inband-stream-verdict-minimax-ollama",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/mapper.ts"
@@ -4452,8 +4455,8 @@
       "scope": "minimax-code",
       "subject": "fix(minimax-code): put M3's reasoning in the thinking channel",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#inband-stream-verdict-minimax-ollama",
       "srcFiles": [
         "src/host/minimax-code/adapter.ts",
         "src/host/minimax-code/mapper.ts",
@@ -4568,8 +4571,8 @@
       "scope": "workbuddy",
       "subject": "fix(workbuddy): renew a refused token before writing the pool dead",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-api-replay-opencode-seed-workbuddy-heal",
       "srcFiles": [
         "src/host/workbuddy/account-pool.ts",
         "src/host/workbuddy/adapter.ts"
@@ -4723,8 +4726,8 @@
       "scope": "dispatch",
       "subject": "fix(dispatch): enrich subagent model catalog at runtime and refine English preset prompts",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#dispatch-enrichment-projection-and-mappers",
       "srcFiles": [
         "src/host/agent-preset.ts",
         "src/host/subagent-model-authorization.ts"
@@ -4845,8 +4848,8 @@
       "scope": "kimi-code",
       "subject": "fix(kimi-code): stop a stalled body-fit loop, name what it did, and let the four other lines see a tool result",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#images-scaling-sticky-and-tool-result-delivery",
       "srcFiles": [
         "src/host/antigravity/mapper.ts",
         "src/host/claude/mapper.ts",
@@ -4937,8 +4940,8 @@
       "scope": "codex",
       "subject": "fix(codex): bound request image payload and keep transport causes",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/host/responses-client.ts",
         "src/host/responses-mapper.ts"
@@ -5043,8 +5046,8 @@
       "scope": "ollama",
       "subject": "fix(ollama): reclassify an in-band transient stream failure",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#inband-stream-verdict-minimax-ollama",
       "srcFiles": [
         "src/host/ollama/adapter.ts",
         "src/host/ollama/types.ts"
@@ -5058,8 +5061,8 @@
       "scope": "claude,minimax-code",
       "subject": "fix(claude,minimax-code): never rewrite a verdict the mapper already typed",
       "category": "other-src",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#inband-stream-verdict-minimax-ollama",
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/minimax-code/adapter.ts"
@@ -5116,8 +5119,8 @@
       "scope": "claude",
       "subject": "fix(claude): take an account-scoped in-band rate limit out of rotation",
       "category": "account-pool/quota/failover",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#inband-stream-verdict-minimax-ollama",
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/claude/mapper.ts"
@@ -5170,8 +5173,8 @@
       "scope": "claude",
       "subject": "fix(claude): retry an in-band overload that arrives before any output",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#inband-stream-verdict-minimax-ollama",
       "srcFiles": [
         "src/host/claude/adapter.ts",
         "src/host/claude/mapper.ts"
@@ -5254,8 +5257,8 @@
       "scope": "unscoped",
       "subject": "fix: scale oversized kimi-code images instead of dropping them",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#images-scaling-sticky-and-tool-result-delivery",
       "srcFiles": [
         "src/host/kimi-code/mapper.ts"
       ]
@@ -5327,8 +5330,8 @@
       "scope": "unscoped",
       "subject": "fix: preserve legacy attachment image projection",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#images-scaling-sticky-and-tool-result-delivery",
       "srcFiles": [
         "src/host/claude/mapper.ts"
       ]
@@ -5476,8 +5479,8 @@
       "scope": "unscoped",
       "subject": "fix: classify Codex stream interruptions as retryable transport failures",
       "category": "streaming/mapper/tool-calls",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/host/responses-client.ts"
       ]
@@ -5550,8 +5553,8 @@
       "scope": "unscoped",
       "subject": "fix: report provider cache writes as their own bucket",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-replay-densify-and-relayone-cache",
       "srcFiles": [
         "src/host/responses-client.ts",
         "src/host/workbuddy/mapper.ts"
@@ -5633,8 +5636,8 @@
       "scope": "codex",
       "subject": "fix(codex): align two request defaults with the official Codex client",
       "category": "client-ui/i18n",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/client/command-code/CommandCodeSection.tsx",
         "src/client/locales.ts",
@@ -5703,8 +5706,8 @@
       "scope": "codex",
       "subject": "fix(codex): stop sending max_output_tokens to /alpha/search",
       "category": "auth/oauth/token-store",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#codex-search-defaults-permissions-and-stream",
       "srcFiles": [
         "src/host/codex-search.ts"
       ]
@@ -6043,8 +6046,8 @@
       "scope": "unscoped",
       "subject": "fix: densify the replay envelope and stop the WorkBuddy cache test racing the clock",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-replay-densify-and-relayone-cache",
       "srcFiles": [
         "src/host/claude/mapper.ts"
       ]
@@ -6428,8 +6431,8 @@
       "scope": "unscoped",
       "subject": "fix: consult the model cache before acquiring a credential",
       "category": "prompt-cache/prefix/warmup",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#kimi-cache-wait-retrack-and-cache-stats",
       "srcFiles": [
         "src/host/kimi-code/client.ts",
         "src/host/usage-service.ts"
@@ -6535,13 +6538,14 @@
       "scope": "unscoped",
       "subject": "fix: honor the model's reasoning-effort default and its real ladder",
       "category": "reasoning/replay/effort",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "static-invariant",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#claude-replay-densify-and-relayone-cache",
       "srcFiles": [
         "src/host/workbuddy/adapter.ts",
         "src/host/workbuddy/client.ts",
         "src/host/workbuddy/model-catalog.ts"
-      ]
+      ],
+      "reason": "Verified WorkBuddy fallback catalog reasoning-effort ladders are duplicate-free and include each model defaultReasoningEffort"
     },
     {
       "hash": "7a2f667eb89e988a07e7eb161e43effa69b3715c",
@@ -6709,8 +6713,8 @@
       "scope": "unscoped",
       "subject": "fix: deliver tool-result images to the model on every provider wire",
       "category": "model-catalog/budgets/media",
-      "status": "pending",
-      "propertyRef": null,
+      "status": "covered",
+      "propertyRef": "test/pbt/pbt-remaining-fixes.test.ts#images-scaling-sticky-and-tool-result-delivery",
       "srcFiles": [
         "src/host/antigravity/mapper.ts",
         "src/host/command-code/mapper.ts",

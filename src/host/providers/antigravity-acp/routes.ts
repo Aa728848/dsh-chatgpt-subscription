@@ -25,10 +25,9 @@ import type { AntigravityAcpSettings, AntigravityAcpSettingsStore } from './sett
 import type { ResolvedAcpBinary } from './binary.ts'
 import type { AntigravityAcpUsageDto } from '../../../shared/antigravity-acp-contracts.ts'
 import { missingBinaryMessage } from './types.ts'
+import { readRequestJsonObject as readRequestJson } from '../../common/route-http.ts'
 
 /** Largest settings body the card may submit. */
-const MAX_BODY_BYTES = 64 * 1024
-
 /**
  * How old a persisted catalogue may be before the card calls it stale.
  *
@@ -455,19 +454,3 @@ function sendMethodNotAllowed(response: ServerResponse): void {
   sendJson(response, 405, { ok: false, error: 'Method not allowed.' })
 }
 
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request) {
-    const buffer = chunk as Buffer
-    size += buffer.length
-    if (size > MAX_BODY_BYTES) throw new Error('Request body is too large.')
-    chunks.push(buffer)
-  }
-  if (chunks.length === 0) return {}
-  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('Request body must be a JSON object.')
-  }
-  return parsed as Record<string, unknown>
-}

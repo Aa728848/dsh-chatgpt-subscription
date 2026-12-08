@@ -3,6 +3,7 @@ import type { QoderUpstreamCredential } from './client.ts'
 import { qoderCosyIdentityOf } from './client.ts'
 import type { QoderRegion } from '../../../shared/qoder-contracts.ts'
 import { inferenceBaseForRegion } from './types.ts'
+import { optionalString } from '../../common/json-utils.ts'
 
 export interface QoderQueueComment {
   modelKey?: string
@@ -66,10 +67,6 @@ function inferenceBase(region: QoderRegion): string {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
-}
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
 export class QoderQueueLease {

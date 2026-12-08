@@ -6,7 +6,7 @@ const QODER_V41_FLASH_REPLAY_NAMES: ReadonlySet<string> = new Set(['DeepSeek-Fla
  * \`RemoteChatAsk\` 信封，过一道自定义 body codec，再用 COSY 头签名（cosy.ts）。
  */
 
-import { asString, isRecord, safeJsonParse } from '../../common/json-utils.ts'
+import { asString, isRecord, safeJsonParse, stripNul } from '../../common/json-utils.ts'
 import { randomUUID, createHash } from 'node:crypto'
 import type { QoderModelEntry } from './model-catalog.ts'
 import { PROVIDER_ID, PROVIDER_NAME, QODER_MAX_OUTPUT_TOKENS, convergeQoderEffort } from './types.ts'
@@ -14,23 +14,17 @@ import type { QoderReasoningEffort } from '../../../shared/qoder-contracts.ts'
 import { CONTEXT_OVERFLOW_CODE, isContextOverflow, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import {
   LlmError,
-  extractSystemText,
   midConversationSystemToUserMessage,
-  type FinishReason,
   type GenerateOptions,
   type Message,
-  type OutboundContentBlock,
   type StreamChunk,
   type TokenUsage,
 } from '../../common/llm-compat.ts'
-import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import {
   MAX_REQUEST_IMAGE_BYTES as SHARED_IMAGE_BUDGET,
   NO_RESOLVED_IMAGES,
-  SUPPORTED_IMAGE_MEDIA_TYPES,
   attachmentLabel,
-  imageBlockToInline,
   offloadOldestRequestImages as offloadOldestImagesWithinBudget,
   resolveRequestImages,
   unavailableImageText,
@@ -40,15 +34,22 @@ import {
 } from '../../common/request-images.ts'
 import { ReasoningKeyDialect } from '../../common/reasoning-dialect.ts'
 import { REASONING_SEED_SOURCE_KIND } from '../../common/reasoning-seed-replay.ts'
+import {
+  assertOpenAiCompatStreamComplete,
+  buildOpenAiCompatMessages,
+  closeOpenAiCompatStream,
+  createOpenAiCompatStreamBase,
+  feedOpenAiCompatChunk,
+  formatCompatTokenUsage,
+  mapOpenAiCompatTools,
+  processOpenAiCompatSseLine,
+  type OpenAiCompatStreamStateBase,
+} from '../_shared/openai-chat-compat-mapper.ts'
 
 const qoderReasoningDialect = new ReasoningKeyDialect()
 
 export { resolveRequestImages }
 export type { AttachmentImageReader, ResolvedRequestImage, ResolvedRequestImages }
-
-function sanitizeText(text: string): string {
-  return text.replace(/\0/g, '')
-}
 
 function optionalNumber(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : undefined
@@ -124,31 +125,6 @@ export function offloadOldestQoderRequestImages(
 
 type QoderWireMessage = Record<string, unknown>
 
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return sanitizeText(content)
-  if (!Array.isArray(content)) return ''
-  const parts: string[] = []
-  for (const block of content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'text' && typeof block.text === 'string') parts.push(sanitizeText(block.text))
-    else if (block.type === 'tool-result') parts.push(textOf(block.content))
-  }
-  return parts.join('')
-}
-
-function toolResultText(blocks: unknown): string {
-  if (!Array.isArray(blocks)) return ''
-  return blocks
-    .map((block) => {
-      if (!isRecord(block)) return ''
-      if (block.type === 'text' && typeof block.text === 'string') return sanitizeText(block.text)
-      if (block.type === 'tool-result') return toolResultText(block.content)
-      if (block.type === 'image') return '[image: ' + (attachmentLabel(block) ?? 'attached image') + ']'
-      return ''
-    })
-    .join('')
-}
-
 function visionRefusalText(block: Record<string, unknown>, supportsImages: boolean): string {
   if (!supportsImages) {
     const label = attachmentLabel(block)
@@ -156,43 +132,6 @@ function visionRefusalText(block: Record<string, unknown>, supportsImages: boole
     return '[image omitted: ' + subject + ' — the selected Qoder model does not declare image input (is_vl).]'
   }
   return unavailableImageText(block)
-}
-
-function toolResultImageBlocks(
-  blocks: unknown,
-  images: ResolvedRequestImages,
-  supportsImages: boolean,
-): QoderWireMessage[] {
-  if (!Array.isArray(blocks)) return []
-  const out: QoderWireMessage[] = []
-  for (const block of blocks) {
-    if (!isRecord(block)) continue
-    if (block.type === 'image') {
-      const inline = supportsImages ? imageBlockToInline(block, images) : undefined
-      if (inline && SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) {
-        out.push({ type: 'image_url', image_url: { url: 'data:' + inline.mediaType + ';base64,' + inline.data } })
-      } else {
-        out.push({ type: 'text', text: visionRefusalText(block, supportsImages) })
-      }
-      continue
-    }
-    if (block.type === 'tool-result') out.push(...toolResultImageBlocks(block.content, images, supportsImages))
-  }
-  return out
-}
-
-/**
- * 工具参数保留模型自己产出的 JSON 文本（不 parse 再串行化：大数、unicode 转义与
- * 键序都是模型产出的证据，而执行侧按字符串比对参数）。
- */
-function toolCallArguments(raw: unknown): string {
-  if (typeof raw === 'string') return raw
-  if (raw === undefined || raw === null) return '{}'
-  try {
-    return JSON.stringify(raw)
-  } catch {
-    return '{}'
-  }
 }
 
 export function qoderWireToolCallId(id: string): string {
@@ -204,69 +143,6 @@ export function qoderWireToolCallId(id: string): string {
 
 function isToolResultMessage(message: Message): boolean {
   return message.source?.kind === 'tool'
-}
-
-function leadingInstructionEndIndex(messages: readonly Message[]): number {
-  let end = 0
-  while (end < messages.length && (messages[end]?.role === 'system' || messages[end]?.role === 'developer')) {
-    end += 1
-  }
-  return end
-}
-
-function nonSystemMessages(options: GenerateOptions): Message[] {
-  const leadingEnd = leadingInstructionEndIndex(options.messages)
-  const out: Message[] = []
-  for (let index = leadingEnd; index < options.messages.length; index += 1) {
-    const message = options.messages[index]!
-    if (message.role !== 'system' && message.role !== 'developer') {
-      out.push(message)
-      continue
-    }
-    const reminder = midConversationSystemToUserMessage(message, sanitizeText)
-    if (reminder !== undefined) out.push(reminder)
-  }
-  return out
-}
-
-/** 收集前导连续 system/developer 贡献到领头的 system 文本；中置增量留在原位置保缓存。 */
-function leadingSystemText(options: GenerateOptions): string | undefined {
-  const parts: string[] = []
-  if (typeof options.system === 'string' && options.system.trim() !== '') parts.push(options.system)
-  const leadingEnd = leadingInstructionEndIndex(options.messages)
-  for (let index = 0; index < leadingEnd; index += 1) {
-    const text = extractSystemText(options.messages[index]!.content, sanitizeText)
-    if (text !== '') parts.push(text)
-  }
-  return parts.length === 0 ? undefined : parts.join('\n\n')
-}
-
-function qoderUserContent(
-  message: Message,
-  images: ResolvedRequestImages,
-  supportsImages: boolean,
-): string | QoderWireMessage[] {
-  if (!Array.isArray(message.content)) return ''
-  const parts: QoderWireMessage[] = []
-  let hasImage = false
-  for (const block of message.content) {
-    if (!isRecord(block)) continue
-    if (block.type === 'text' && typeof block.text === 'string') {
-      const text = sanitizeText(block.text)
-      if (text !== '') parts.push({ type: 'text', text })
-    } else if (block.type === 'image') {
-      const inline = supportsImages ? imageBlockToInline(block, images) : undefined
-      if (inline && SUPPORTED_IMAGE_MEDIA_TYPES.has(inline.mediaType)) {
-        hasImage = true
-        parts.push({ type: 'image_url', image_url: { url: 'data:' + inline.mediaType + ';base64,' + inline.data } })
-      } else {
-        parts.push({ type: 'text', text: visionRefusalText(block, supportsImages) })
-      }
-    }
-  }
-  // 没有图时用裸字符串形态；块数组形态只在有非文本内容时才需要。
-  if (!hasImage) return parts.map((part) => (typeof part.text === 'string' ? part.text : '')).join('')
-  return parts
 }
 
 export interface QoderReplayDiagnostics {
@@ -290,15 +166,13 @@ function qoderReplayModelMatches(responseModel: unknown, model: string): boolean
     || (typeof responseModel === 'string' && QODER_V41_FLASH_REPLAY_NAMES.has(responseModel) && QODER_V41_FLASH_REPLAY_NAMES.has(model))
 }
 
-/**
- * 把助手消息拆成上游要的三段，并决定**这条消息的推理能不能回放**。
- */
-function qoderAssistantContent(
+/** 按索引校验一条助手消息的 `replayState` 标记，返回允许回放的推理文本并累计诊断计数。 */
+function extractQoderReplayReasoning(
   message: Message,
   model: string,
   replay: QoderReplayDiagnostics,
   requestedModel?: string,
-): { content: string; toolCalls: QoderWireMessage[]; reasoning: string } {
+): string | null {
   const state = isRecord(message.source?.replayState) ? message.source.replayState : undefined
   const response = isRecord(state?.response) ? state.response : undefined
   const marked = response?.provider === PROVIDER_ID
@@ -308,40 +182,28 @@ function qoderAssistantContent(
         && typeof requestedModel === 'string'
         && response.model === requestedModel))
   const markedBlocks: unknown[] | undefined = marked ? (state!.blocks as unknown[]) : undefined
-  const textParts: string[] = []
-  const toolCalls: QoderWireMessage[] = []
   const reasoningParts: string[] = []
   let skippedForeign = false
   for (const [index, block] of message.content.entries()) {
-    if (!isRecord(block)) continue
-    if (block.type === 'text' && typeof block.text === 'string') textParts.push(sanitizeText(block.text))
-    else if (block.type === 'reasoning') {
-      if (markedBlocks === undefined) {
-        skippedForeign = true
-        continue
-      }
-      const marker = markedBlocks[index]
-      if (marker === undefined || marker === null) {
-        replay.skippedUnmarkedReasoning += 1
-        continue
-      }
-      if (typeof block.text !== 'string' || block.text.trim() === '') {
-        replay.skippedEmptyReasoning += 1
-        continue
-      }
-      // 推理回放在带外字段：Qoder 用 reasoning_content 返回它，放进可见 content
-      reasoningParts.push(sanitizeText(block.text))
-    } else if (block.type === 'tool-call' && typeof block.name === 'string') {
-      const id = typeof block.id === 'string' && block.id !== '' ? block.id : 'call_' + toolCalls.length
-      toolCalls.push({
-        id: qoderWireToolCallId(id),
-        type: 'function',
-        function: { name: block.name, arguments: toolCallArguments(block.arguments) },
-      })
+    if (!isRecord(block) || block.type !== 'reasoning') continue
+    if (markedBlocks === undefined) {
+      skippedForeign = true
+      continue
     }
+    const marker = markedBlocks[index]
+    if (marker === undefined || marker === null) {
+      replay.skippedUnmarkedReasoning += 1
+      continue
+    }
+    if (typeof block.text !== 'string' || block.text.trim() === '') {
+      replay.skippedEmptyReasoning += 1
+      continue
+    }
+    reasoningParts.push(stripNul(block.text))
   }
   if (skippedForeign) replay.skippedForeignReasoning += 1
-  return { content: textParts.join(''), toolCalls, reasoning: reasoningParts.join('') }
+  const joined = reasoningParts.join('')
+  return joined === '' ? null : joined
 }
 
 export interface QoderWireRequestOptions {
@@ -506,42 +368,18 @@ export function buildQoderChatRequest(
 ): Record<string, unknown> {
   const supportsImages = request.supportsImages === true
   const replay = context.replay ?? createQoderReplayDiagnostics()
-  const messages: QoderWireMessage[] = []
-  const system = leadingSystemText(options)
-  if (system !== undefined) messages.push({ role: 'system', content: system })
-
-  const conversation = nonSystemMessages(options)
-  for (let index = 0; index < conversation.length; index++) {
-    const message = conversation[index]!
-    if (isToolResultMessage(message)) {
-      const imageBlocks: QoderWireMessage[] = []
-      while (index < conversation.length && isToolResultMessage(conversation[index]!)) {
-        const current = conversation[index]!
-        const block = current.content[0]
-        const callId = isRecord(block) && typeof block.toolCallId === 'string' ? block.toolCallId : ''
-        messages.push({ role: 'tool', tool_call_id: qoderWireToolCallId(callId), content: toolResultText(current.content) })
-        imageBlocks.push(...toolResultImageBlocks(current.content, images, supportsImages))
-        index += 1
-      }
-      index -= 1
-      if (imageBlocks.length > 0) messages.push({ role: 'user', content: imageBlocks })
-      continue
-    }
-    if (message.role === 'assistant') {
-      const { content, toolCalls, reasoning } = qoderAssistantContent(message, context.modelKey, replay, options.model)
-      const entry: QoderWireMessage = {
-        role: 'assistant',
-        content: content !== '' ? content : (toolCalls.length > 0 || reasoning !== '' ? ' ' : null),
-      }
-      if (reasoning !== '') Object.assign(entry, { [qoderReasoningDialect.outboundKey()]: reasoning })
-      if (toolCalls.length > 0) entry.tool_calls = toolCalls
-      if (entry.content !== null) messages.push(entry)
-      continue
-    }
-    const content = qoderUserContent(message, images, supportsImages)
-    if (typeof content === 'string' && content === '') continue
-    messages.push({ role: 'user', content })
-  }
+  const messages = buildOpenAiCompatMessages(options, images, {
+    supportsImages,
+    includeLeadingDeveloper: true,
+    imageFallbackText: visionRefusalText,
+    toolResultImages: 'when-supported',
+    fallbackEmptyToolCallId: true,
+    formatToolCallId: qoderWireToolCallId,
+    mapMidConversation: midConversationSystemToUserMessage,
+    assistantEmptyContent: ' ',
+    reasoningField: qoderReasoningDialect.outboundKey(),
+    replayReasoning: (message) => extractQoderReplayReasoning(message, context.modelKey, replay, options.model),
+  })
 
   const entry = context.entry
   const modelKey = context.modelKey
@@ -553,10 +391,7 @@ export function buildQoderChatRequest(
   )
   const maxTokens = Math.max(1, Math.min(options.maxTokens ?? outputLimit, outputLimit))
   const tools = options.tools && options.tools.length > 0
-    ? options.tools.map((tool) => ({
-        type: 'function',
-        function: { name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters) },
-      }))
+    ? mapOpenAiCompatTools(options.tools, stripMetaSchema)
     : []
   // 出站前统一做身份句中转；必须在 recordId 之前，保证重试的字节稳定。
   for (let index = 0; index < messages.length; index++) {
@@ -677,231 +512,42 @@ export function parseQoderUsage(raw: unknown): QoderParsedUsage | undefined {
   }
 }
 
-interface PendingToolCall {
-  blockIndex: number
-  id: string
-  name: string
-  arguments: string
-  started: boolean
-}
-
-export interface QoderStreamState {
-  blocks: OutboundContentBlock[]
-  /**
-   * 本次请求的上行模型 key，写进 `finish.replayState` 用于下一轮的回放判定。
-   *
-   * 用**上行 key** 而不是用户可见的模型 id：换模型时它一定变（这正是我们要拦的），
-   * 而上游改名时它也不匹配 —— 不匹配的代价是「不回放」，比把别的模型的思考当自己的
-   * 回放出去安全得多。
-   */
+export interface QoderStreamState extends OpenAiCompatStreamStateBase {
+  /** 本次请求的上行模型 key，写入 `finish.replayState` 防止跨模型或改名误回放。 */
   replayModel: string | null
-  current: OpenTextBlock | null
-  toolCalls: Map<number, PendingToolCall>
   hasContent: boolean
-  hasToolCall: boolean
-  finishReason: string | null
-  done: boolean
-  finished: boolean
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
   reasoningTokens: number
-  sawUsage: boolean
-}
-
-interface OpenTextBlock {
-  index: number
-  type: 'text' | 'reasoning'
-  text: string
 }
 
 export function createQoderStreamState(modelKey?: string): QoderStreamState {
   return {
-    blocks: [],
+    ...createOpenAiCompatStreamBase(),
     replayModel: modelKey ?? null,
-    current: null,
-    toolCalls: new Map(),
     hasContent: false,
-    hasToolCall: false,
-    finishReason: null,
-    done: false,
-    finished: false,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
     reasoningTokens: 0,
-    sawUsage: false,
   }
 }
 
-function closeCurrent(state: QoderStreamState): StreamChunk[] {
-  const current = state.current
-  if (current === null) return []
-  const { index, type, text } = current
-  const block: OutboundContentBlock = { type, text }
-  state.blocks[index] = block
-  state.current = null
-  return [{ type: 'block-end', index, block }]
+function recordQoderUsage(rawUsage: unknown, state: QoderStreamState): void {
+  const usage = parseQoderUsage(rawUsage)
+  if (usage === undefined) return
+  state.sawUsage = true
+  state.inputTokens = usage.inputTokens
+  state.cacheReadTokens = usage.cacheReadTokens
+  state.cacheWriteTokens = usage.cacheWriteTokens
+  state.outputTokens = usage.outputTokens
+  state.reasoningTokens = usage.reasoningTokens
 }
 
-function closeToolCalls(state: QoderStreamState): StreamChunk[] {
-  const out: StreamChunk[] = []
-  for (const [wireIndex, call] of [...state.toolCalls.entries()].sort((a, b) => a[0] - b[0])) {
-    if (!call.started || call.name === '') {
-      // 整条流都没给 name：丢弃这次调用，绝不把空 name 写进会话。
-      state.toolCalls.delete(wireIndex)
-      continue
-    }
-    const block: OutboundContentBlock = {
-      type: 'tool-call',
-      id: toToolCallId(call.id),
-      name: call.name,
-      arguments: call.arguments === '' ? '{}' : call.arguments,
-    }
-    state.blocks[call.blockIndex] = block
-    out.push({ type: 'block-end', index: call.blockIndex, block })
-    state.toolCalls.delete(wireIndex)
-  }
-  return out
-}
-
-function openTextBlock(
-  state: QoderStreamState,
-  type: 'text' | 'reasoning',
-): { chunks: StreamChunk[]; block: OpenTextBlock } {
-  const out = closeCurrent(state)
-  const index = state.blocks.length
-  const block: OpenTextBlock = { index, type, text: '' }
-  state.current = block
-  state.blocks.push({ type, text: '' })
-  out.push({ type: 'block-start', index, blockType: type })
-  return { chunks: out, block }
-}
-
-function appendTextDelta(
-  state: QoderStreamState,
-  type: 'text' | 'reasoning',
-  text: string,
-): StreamChunk[] {
-  const out: StreamChunk[] = [...closeToolCalls(state)]
-  let block = state.current
-  if (block === null || block.type !== type) {
-    const opened = openTextBlock(state, type)
-    out.push(...opened.chunks)
-    block = opened.block
-  }
-  block.text += text
-  state.hasContent = true
-  out.push(
-    type === 'reasoning'
-      ? { type: 'reasoning-delta', index: block.index, text }
-      : { type: 'text-delta', index: block.index, text },
-  )
-  return out
-}
-
-function openToolCall(
-  state: QoderStreamState,
-  entry: Record<string, unknown>,
-  wireIndex: number,
-): { chunks: StreamChunk[]; call: PendingToolCall } {
-  const out = closeCurrent(state)
-  const blockIndex = state.blocks.length
-  const fn = isRecord(entry.function) ? entry.function : undefined
-  const call: PendingToolCall = {
-    blockIndex,
-    id: asString(entry.id) ?? 'call_' + wireIndex,
-    name: asString(fn?.name) ?? '',
-    arguments: '',
-    started: false,
-  }
-  state.blocks.push({ type: 'tool-call', id: toToolCallId(call.id), name: call.name, arguments: '' })
-  state.toolCalls.set(wireIndex, call)
-  return { chunks: out, call }
-}
-
-function applyToolDelta(entry: Record<string, unknown>, state: QoderStreamState): StreamChunk[] {
-  const wireIndex = typeof entry.index === 'number' ? entry.index : 0
-  const fn = isRecord(entry.function) ? entry.function : undefined
-  const out: StreamChunk[] = []
-
-  let call = state.toolCalls.get(wireIndex)
-  const incomingId = asString(entry.id)
-  // 后到的 id/name 覆盖先前的，两段参数碎片还会拼成 `{...}{...}` —— 那不是 JSON。
-  if (call !== undefined && incomingId !== undefined && call.id !== 'call_' + wireIndex && incomingId !== call.id) {
-    // 没有 name 的调用从未对宿主可见（见下方延迟 block-start）；被顶掉时也不要
-    // 补一个空名 block-end，否则会写出一条无法匹配工具结果的 tool/call。
-    if (call.started && call.name !== '') {
-      const closedBlock: OutboundContentBlock = {
-        type: 'tool-call',
-        id: toToolCallId(call.id),
-        name: call.name,
-        arguments: call.arguments === '' ? '{}' : call.arguments,
-      }
-      state.blocks[call.blockIndex] = closedBlock
-      out.push({ type: 'block-end', index: call.blockIndex, block: closedBlock })
-    }
-    state.toolCalls.delete(wireIndex)
-    call = undefined
-  }
-  if (call === undefined) {
-    const opened = openToolCall(state, entry, wireIndex)
-    out.push(...opened.chunks)
-    call = opened.call
-  } else {
-    if (call.id === 'call_' + wireIndex) {
-      const id = asString(entry.id)
-      if (id !== undefined) call.id = id
-    }
-    const name = asString(fn?.name)
-    if (name !== undefined && name !== '') call.name = name
-  }
-
-  const argsDelta = asString(fn?.arguments) ?? ''
-  if (argsDelta !== '') call.arguments += argsDelta
-
-  // name 未到就不要先发 block-start：宿主会把空 name 固化成一条 `tool/call`，
-  // 之后即使补到 name 也改不回那条会话事件（真机：progress_update 重试被写成
-  // name=""、callId=""，随后 v4 校验因工具结果无法匹配而整轮失败）。
-  // 先缓存参数，等 name 到了再把完整参数一次发出去。
-  if (!call.started) {
-    if (call.name === '') return out
-    call.started = true
-    state.hasToolCall = true
-    state.hasContent = true
-    state.blocks[call.blockIndex] = {
-      type: 'tool-call',
-      id: toToolCallId(call.id),
-      name: call.name,
-      arguments: call.arguments === '' ? '{}' : call.arguments,
-    }
-    out.push({ type: 'block-start', index: call.blockIndex, blockType: 'tool-call' })
-    out.push({
-      type: 'tool-call-delta',
-      index: call.blockIndex,
-      id: toToolCallId(call.id),
-      name: call.name,
-      argumentsDelta: call.arguments,
-    })
-    return out
-  }
-  if (argsDelta !== '' || out.length > 0) {
-    out.push({
-      type: 'tool-call-delta',
-      index: call.blockIndex,
-      id: toToolCallId(call.id),
-      ...(call.name === '' ? {} : { name: call.name }),
-      argumentsDelta: argsDelta,
-    })
-  }
-  return out
-}
-
-/**
- * 喂一行 SSE。
- */
+/** 喂一行 SSE（先处理 `event:finish` 与外层 `RemoteChatAsk` 信封，再交由共享 OpenAI 状态机）。 */
 export function processQoderStreamLine(line: string, state: QoderStreamState): StreamChunk[] {
   const trimmed = line.trim()
   if (state.finished) return []
@@ -909,160 +555,85 @@ export function processQoderStreamLine(line: string, state: QoderStreamState): S
     state.done = true
     return closeQoderStream(state)
   }
-  if (!trimmed.startsWith('data:')) return []
-  const payload = trimmed.slice(5).trim()
-  if (payload === '[DONE]') {
-    state.done = true
-    return closeQoderStream(state)
-  }
-  if (payload === '') return []
-
-  const envelope = safeJsonParse(payload)
-  if (!isRecord(envelope)) return []
-
-  // 错误信封：状态非 200 的外层。**信封层与 body 里的事实一起参与分类**——
-  // 上游把「排队中」（403 + RESOURCE_LIMIT / REOSURCE_LIMIT）这些事实放在哪一层并不确定，
-  // 且 statusCodeValue 也可能是缺失的（只靠 statusCode: "FORBIDDEN" 或内层业务码报错）。
-  const statusCode = optionalNumber(envelope.statusCodeValue) ?? statusFromQoderText(envelope.statusCode)
-  if (statusCode !== undefined && statusCode !== 200) {
-    throw classifyQoderEnvelopeFailure(statusCode, envelope)
-  }
-
-  const rawBody = envelope.body
-  const innerStr = asString(rawBody)
-  if (innerStr === '[DONE]') {
-    state.done = true
-    return closeQoderStream(state)
-  }
-  const parsedInner = innerStr !== undefined
-    ? (innerStr === '' ? undefined : safeJsonParse(innerStr))
-    : rawBody
-  if (!isRecord(parsedInner)) return []
-  const inner = parsedInner
-
-  const out: StreamChunk[] = []
-
-  // 内层也可能直接是错误载荷（外层 statusCodeValue 仍是 200，但 inner 自身或 inner.error
-  // 带着排队 / 额度 / 登录过期等业务事实，且没有 choices 与 usage）。
-  const errorPayload = isRecord(inner.error) ? inner.error : undefined
-  const hasStreamPayload = Array.isArray(inner.choices) || isRecord(inner.usage)
-  if (errorPayload !== undefined || !hasStreamPayload) {
-    const innerFacts = qoderFailureFacts([envelope, inner])
-    const innerStatus = inferQoderStatusFromFacts(innerFacts)
-    if (
-      innerStatus !== undefined
-      || isQoderQuotaExhausted(innerFacts, undefined)
-      || isQoderResourceLimited(innerFacts, undefined)
-    ) {
-      const detailText = innerStr ?? JSON.stringify(inner)
-      throw classifyQoderFailureFacts(innerStatus, detailText.trim().slice(0, MAX_FAILURE_DETAIL_LENGTH), innerFacts)
+  return processOpenAiCompatSseLine(line, state, closeQoderStream, (currentState, envelope) => {
+    if (!isRecord(envelope)) return []
+    const statusCode = optionalNumber(envelope.statusCodeValue) ?? statusFromQoderText(envelope.statusCode)
+    if (statusCode !== undefined && statusCode !== 200) {
+      throw classifyQoderEnvelopeFailure(statusCode, envelope)
     }
-    if (errorPayload !== undefined) {
-      throw new LlmError(
-        PROVIDER_NAME + ' stream error: ' + (asString(errorPayload.message) ?? 'unknown error'),
-        isContextOverflow(errorPayload) ? CONTEXT_OVERFLOW_CODE : 'PROVIDER_ERROR',
-      )
+
+    const rawBody = envelope.body
+    const innerStr = asString(rawBody)
+    if (innerStr === '[DONE]') {
+      currentState.done = true
+      return closeQoderStream(currentState)
     }
-  }
+    const parsedInner = innerStr !== undefined
+      ? (innerStr === '' ? undefined : safeJsonParse(innerStr))
+      : rawBody
+    if (!isRecord(parsedInner)) return []
+    const inner = parsedInner
 
-  const usage = parseQoderUsage(inner.usage)
-  if (usage !== undefined) {
-    state.sawUsage = true
-    state.inputTokens = usage.inputTokens
-    state.cacheReadTokens = usage.cacheReadTokens
-    state.cacheWriteTokens = usage.cacheWriteTokens
-    state.outputTokens = usage.outputTokens
-    state.reasoningTokens = usage.reasoningTokens
-  }
-
-  const choices: unknown[] = Array.isArray(inner.choices) ? inner.choices : []
-  const choice = isRecord(choices[0]) ? choices[0] : undefined
-  const delta = choice !== undefined && isRecord(choice.delta) ? choice.delta : undefined
-
-  if (delta !== undefined) {
-    qoderReasoningDialect.observe(delta)
-    const reasoning = asString(delta.reasoning_content) ?? asString(delta.reasoning)
-    if (reasoning !== undefined && reasoning !== '') {
-      out.push(...appendTextDelta(state, 'reasoning', sanitizeText(reasoning)))
+    // 外层 statusCodeValue 可能是 200，但内层直接携带排队/额度/登录过期事实。
+    const errorPayload = isRecord(inner.error) ? inner.error : undefined
+    const hasStreamPayload = Array.isArray(inner.choices) || isRecord(inner.usage)
+    if (errorPayload !== undefined || !hasStreamPayload) {
+      const innerFacts = qoderFailureFacts([envelope, inner])
+      const innerStatus = inferQoderStatusFromFacts(innerFacts)
+      if (
+        innerStatus !== undefined
+        || isQoderQuotaExhausted(innerFacts, undefined)
+        || isQoderResourceLimited(innerFacts, undefined)
+      ) {
+        const detailText = innerStr ?? JSON.stringify(inner)
+        throw classifyQoderFailureFacts(innerStatus, detailText.trim().slice(0, MAX_FAILURE_DETAIL_LENGTH), innerFacts)
+      }
+      if (errorPayload !== undefined) {
+        throw new LlmError(
+          PROVIDER_NAME + ' stream error: ' + (asString(errorPayload.message) ?? 'unknown error'),
+          isContextOverflow(errorPayload) ? CONTEXT_OVERFLOW_CODE : 'PROVIDER_ERROR',
+        )
+      }
     }
-    const content = asString(delta.content)
-    if (content !== undefined && content !== '') {
-      out.push(...appendTextDelta(state, 'text', sanitizeText(content)))
-    }
-    const toolDeltas: unknown[] = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
-    for (const entry of toolDeltas) {
-      if (!isRecord(entry)) continue
-      out.push(...applyToolDelta(entry, state))
-    }
-  }
 
-  const finish = choice === undefined ? undefined : asString(choice.finish_reason)
-  if (finish !== undefined && finish !== '') {
-    state.finishReason = finish
-    // 块在这里收；usage 与 finish 由 closeQoderStream 各发一次，usage 永远在 finish 前。
-    out.push(...closeCurrent(state))
-    out.push(...closeToolCalls(state))
-  }
-
-  return out
+    // `deferToolStartUntilNamed` 防止空 name 被宿主固化成无法匹配的 `tool/call` 事件。
+    return feedOpenAiCompatChunk(currentState, inner, {
+      onUsage: recordQoderUsage,
+      onDelta: (delta) => qoderReasoningDialect.observe(delta),
+      splitToolCallOnDifferentId: true,
+      deferToolStartUntilNamed: true,
+    })
+  })
 }
 
 /** 一次应答的 DSH 记账（缓存字段为 0 时省略）。 */
 export function qoderStreamTokenUsage(state: QoderStreamState): TokenUsage {
-  return {
-    inputTokens: state.inputTokens,
-    outputTokens: state.outputTokens,
-    ...(state.cacheReadTokens > 0 ? { cacheReadTokens: state.cacheReadTokens } : {}),
-    ...(state.cacheWriteTokens > 0 ? { cacheWriteTokens: state.cacheWriteTokens } : {}),
-    ...(state.reasoningTokens > 0 ? { reasoningTokens: state.reasoningTokens } : {}),
-  }
+  return formatCompatTokenUsage(state)
 }
 
-function finishReasonFor(state: QoderStreamState): FinishReason {
-  const reason = state.finishReason ?? ''
-  if (reason === 'length' || reason === 'max_tokens') return { kind: 'max-tokens' }
-  if (state.hasToolCall || reason === 'tool_calls' || reason === 'function_call') return { kind: 'tool-calls' }
-  return { kind: 'stop' }
-}
-
-/**
- * 冲刷所有打开的块，然后发 usage 与终止 finish。
- *
- * 顺序是硬要求：DSH 在 \`finish\` 上结算一次调用，之后到达的 usage 永远入不了账。
- */
+/** 冲刷所有打开的块，然后先发 `usage` 再发 `finish`（幂等）。 */
 export function closeQoderStream(state: QoderStreamState): StreamChunk[] {
-  if (state.finished) return []
-  state.finished = true
-  const out = [...closeCurrent(state), ...closeToolCalls(state)]
-  if (state.sawUsage) out.push({ type: 'usage', usage: qoderStreamTokenUsage(state) })
-  const replay = qoderReplayState(state)
-  out.push({ type: 'finish', reason: finishReasonFor(state), ...(replay === undefined ? {} : { replayState: replay }) })
-  return out
+  return closeOpenAiCompatStream(state, {
+    tokenUsage: qoderStreamTokenUsage,
+    includeFunctionCall: true,
+    skipUnstartedToolCalls: true,
+    replayState: qoderReplayState,
+  })
 }
 
-/**
- * 这条助手消息的来源标记：只有它能让下一轮判断「这些思考是不是当前模型的」。
- *
- * `blocks` 与消息内容**按索引对齐**：推理块占位为 `{}`，其余为 `null`。没有可对齐的块序
- * 就不写标记（而不是写一个空数组）：空数组会让回放侧以为「每个块都没标记」，
- * 而缺少标记本来就会被跳过 —— 两种情形该有不同的计数。
- */
+/** 按块索引生成来源标记；无推理块时省略（避免空数组被误判为「每块均未标记」）。 */
 function qoderReplayState(state: QoderStreamState): { response: unknown; blocks: unknown[] } | undefined {
   if (state.replayModel === null) return undefined
-  if (!state.blocks.some(block => block.type === 'reasoning')) return undefined
+  if (!state.blocks.some((block) => block.type === 'reasoning')) return undefined
   return {
     response: { provider: PROVIDER_ID, model: state.replayModel, form: 'plaintext' },
-    blocks: state.blocks.map(block => (block.type === 'reasoning' ? {} : null)),
+    blocks: state.blocks.map((block) => (block.type === 'reasoning' ? {} : null)),
   }
 }
 
-/**
- * 没有终止事件的流是被截断的回复，不是一份完整答案。
- */
+/** 没有终止事件的流是被截断的回复，不是一份完整答案。 */
 export function assertQoderStreamComplete(state: QoderStreamState): void {
-  if (!state.done && state.finishReason === null) {
-    throw new LlmError(PROVIDER_NAME + ' stream ended before its terminal event', 'PROVIDER_ERROR')
-  }
+  assertOpenAiCompatStreamComplete(state, PROVIDER_NAME + ' stream ended before its terminal event', 'PROVIDER_ERROR')
 }
 
 const MAX_FAILURE_DETAIL_LENGTH = 600
@@ -1533,6 +1104,22 @@ export function classifyQoderEnvelopeFailure(status: number, envelope: Record<st
   return classifyQoderFailureFacts(status, trimmed, qoderFailureFacts([envelope, safeJsonParse(bodyText)]))
 }
 
+function queueServerError(
+  message: string,
+  facts: QoderFailureFacts,
+  options: { status?: number },
+): LlmError {
+  const after = facts.retryAfterSeconds
+  const err = new LlmError(
+    message,
+    'SERVER',
+    after === undefined || after <= 0 ? options : { ...options, providerRetryAfterMs: after * 1000 },
+  )
+  QODER_QUEUE_FAILURE_MARKER.add(err)
+  QODER_QUEUE_FACTS.set(err, facts)
+  return err
+}
+
 function classifyQoderFailureFacts(
   status: number | undefined,
   detail: string,
@@ -1556,32 +1143,10 @@ function classifyQoderFailureFacts(
     return error
   }
   if (isQoderModelUnavailable(facts, status, detail)) {
-    const after = facts.retryAfterSeconds
-    const err = new LlmError(
-      qoderModelUnavailableMessage(facts, status) + suffix,
-      'SERVER',
-      after === undefined || after <= 0
-        ? options
-        : { ...options, providerRetryAfterMs: after * 1000 },
-    )
-    QODER_QUEUE_FAILURE_MARKER.add(err)
-    QODER_QUEUE_FACTS.set(err, facts)
-    return err
+    return queueServerError(qoderModelUnavailableMessage(facts, status) + suffix, facts, options)
   }
   if (isQoderResourceLimited(facts, status, detail)) {
-    // 上游自己给了等待秒数就照它说：交给 harness 的重试策略（超过本线路的
-    // maxDelayMs 时 harness 就不再自动重试，直接把这条事实呈现给用户）。
-    const after = facts.retryAfterSeconds
-    const err = new LlmError(
-      qoderResourceLimitMessage(facts, status) + suffix,
-      'SERVER',
-      after === undefined || after <= 0
-        ? options
-        : { ...options, providerRetryAfterMs: after * 1000 },
-    )
-    QODER_QUEUE_FAILURE_MARKER.add(err)
-    QODER_QUEUE_FACTS.set(err, facts)
-    return err
+    return queueServerError(qoderResourceLimitMessage(facts, status) + suffix, facts, options)
   }
   if (status === 403) {
     return new LlmError(

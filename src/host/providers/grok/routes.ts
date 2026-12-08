@@ -2,7 +2,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import { t } from '../../common/i18n/index.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { GROK_PROVIDER_ID, GROK_ROUTE_PREFIX, isGrokReasoningEffort, type GrokCatalogDto, type GrokLoginDto, type GrokStatusDto } from '../../../shared/grok-contracts.ts'
 import { GROK_MODEL_CATALOG, grokModelOptions, type GrokCatalogManager } from './model-catalog.ts'
 import { GrokCredentialStore, GrokSettingsStore, parseGrokCredentials, readGrokBuildCredentials, type GrokSettingsPatch } from './token-store.ts'
@@ -12,21 +11,8 @@ import { testGrokConnection } from './client.ts'
 import { GrokLoginManager } from './oauth.ts'
 import { clearGrokQuota, readGrokQuota, refreshGrokQuota } from './quota.ts'
 import { GrokAccountPool } from './pool.ts'
+import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
-const MAX_BODY_BYTES = 64 * 1024
-function sendJson(response: ServerResponse, status: number, body: unknown): void { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)) }
-function methodNotAllowed(response: ServerResponse): void { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }) }
-function crossOrigin(response: ServerResponse): void { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }) }
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => { total += chunk.length; if (total > MAX_BODY_BYTES) { reject(new Error('Request body too large')); request.destroy(); return } chunks.push(chunk) })
-    request.on('end', () => { const raw = Buffer.concat(chunks).toString('utf8'); try { resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>) } catch { reject(new Error('Malformed JSON request')) } })
-    request.on('error', reject)
-  })
-}
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T { return typeof value === 'function' ? (value as () => T)() : value ?? fallback }
 function knownModelIds(catalog: GrokCatalogManager): Set<string> {
   const ids = new Set<string>(GROK_MODEL_CATALOG.map(item => item.id))
   for (const item of catalog.snapshot().entries) ids.add(item.id)
@@ -77,32 +63,11 @@ export async function getGrokWebStatus(settingsStore: GrokSettingsStore, catalog
 }
 
 function parseSettingsPatch(body: Record<string, unknown>, catalog: GrokCatalogManager): GrokSettingsPatch {
-  const patch: GrokSettingsPatch = {}
-  if (body.enabled !== undefined) { if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean'); patch.enabled = body.enabled }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string')) throw new Error('enabledModelIds must be a string array')
-    const known = knownModelIds(catalog)
-    const ids = body.enabledModelIds as string[]
-    if (ids.some(id => !known.has(id))) throw new Error('enabledModelIds contains an unknown model')
-    patch.enabledModelIds = [...new Set(ids)]
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (typeof body.contextWindowOverrides !== 'object' || body.contextWindowOverrides === null || Array.isArray(body.contextWindowOverrides)) throw new Error('contextWindowOverrides must be an object')
-    const known = knownModelIds(catalog)
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (!known.has(id)) throw new Error('contextWindowOverrides contains an unknown model')
-      if (value === null) overrides[id] = null
-      else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000) overrides[id] = value
-      else throw new Error('context window override must be null or a positive safe integer')
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !isGrokReasoningEffort(body.defaultReasoningEffort)) throw new Error('defaultReasoningEffort must be low, medium, high, xhigh or null')
-    patch.defaultReasoningEffort = body.defaultReasoningEffort
-  }
-  return patch
+  return parseCommonSettingsPatch(body, {
+    knownModelIds: () => knownModelIds(catalog),
+    isReasoningEffort: isGrokReasoningEffort,
+    invalidReasoningError: 'defaultReasoningEffort must be low, medium, high, xhigh or null',
+  }) as GrokSettingsPatch
 }
 
 /** Route table mirrored by src/client/providers/grok/api.ts. */

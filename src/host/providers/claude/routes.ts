@@ -77,45 +77,10 @@ import {
   type ClaudeWebStatus,
   type ClaudeAccountSummaryDto,
 } from '../../../shared/claude-contracts.ts'
+import { sendJson, sendMethodNotAllowed, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 /** Ceiling on one request body. Identical to every sibling line's. */
-const MAX_BODY_BYTES = 64 * 1024
-
 export const ROUTE_PREFIX = '/claude/api'
-
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-function sendMethodNotAllowed(response: ServerResponse): void {
-  sendJson(response, 405, { ok: false, error: 'Method Not Allowed' })
-}
-
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'))
-        request.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try {
-        resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error('Malformed JSON request'))
-      }
-    })
-    request.on('error', reject)
-  })
-}
 
 /**
  * Picker selection: a stored value equal to the shipped default counts as unedited
@@ -246,10 +211,6 @@ export interface ClaudeStatusOptions {
    * because the card does, and tests never bind a port.
    */
   login?: Omit<BeginLoginOptions, 'fetchFn'>
-}
-
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
 }
 
 function accountDto(credentials: ClaudeCredentials | undefined): ClaudeAccount | null {

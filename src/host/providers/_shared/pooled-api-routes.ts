@@ -6,43 +6,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-
-const MAX_BODY_BYTES = 64 * 1024
-
-export function sendRouteJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-function methodNotAllowed(response: ServerResponse): void {
-  sendRouteJson(response, 405, { ok: false, error: 'Method Not Allowed' })
-}
-
-function crossOrigin(response: ServerResponse): void {
-  sendRouteJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
-}
-
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) { reject(new Error('Request body too large')); request.destroy(); return }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try { resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>) }
-      catch { reject(new Error('Malformed JSON request')) }
-    })
-    request.on('error', reject)
-  })
-}
-
-export function readRouteOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
-}
+import {
+  parseCommonSettingsPatch,
+  sendJson as sendRouteJson,
+  sendMethodNotAllowed as methodNotAllowed,
+  rejectCrossOrigin as crossOrigin,
+  readRequestJson as readJson,
+  readRouteOption,
+} from '../../common/route-http.ts'
+export { sendRouteJson, readRouteOption }
 
 export interface PooledApiBasePatch {
   enabled?: boolean
@@ -60,11 +32,11 @@ export function parseCommonPooledSettingsPatch(
   normalizeBaseUrl: BaseUrlNormalizer,
   isReasoningEffort: (value: unknown) => boolean,
 ): PooledApiBasePatch {
-  const patch: PooledApiBasePatch = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean')
-    patch.enabled = body.enabled
-  }
+  const patch = parseCommonSettingsPatch(body, {
+    knownModelIds: () => catalogIds,
+    unknownModelError: 'enabledModelIds contains a model outside the current catalog',
+    isReasoningEffort: (value): value is string => isReasoningEffort(value),
+  }) as PooledApiBasePatch
   if (body.baseUrl !== undefined) {
     if (body.baseUrl === null) patch.baseUrl = null
     else {
@@ -72,35 +44,6 @@ export function parseCommonPooledSettingsPatch(
       if (!normalized.ok) throw new Error('Invalid baseUrl (' + normalized.reason + ').')
       patch.baseUrl = normalized.value
     }
-  }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string')) {
-      throw new Error('enabledModelIds must be a string array')
-    }
-    const selected = [...new Set(body.enabledModelIds as string[])]
-    if (selected.some(id => !catalogIds.has(id))) {
-      throw new Error('enabledModelIds contains a model outside the current catalog')
-    }
-    patch.enabledModelIds = selected
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (typeof body.contextWindowOverrides !== 'object' || body.contextWindowOverrides === null || Array.isArray(body.contextWindowOverrides)) {
-      throw new Error('contextWindowOverrides must be an object')
-    }
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (!catalogIds.has(id)) throw new Error('contextWindowOverrides contains an unknown model')
-      if (value === null) overrides[id] = null
-      else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000) overrides[id] = value
-      else throw new Error('context window override must be null or a positive safe integer')
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !isReasoningEffort(body.defaultReasoningEffort)) {
-      throw new Error('invalid reasoning effort')
-    }
-    patch.defaultReasoningEffort = body.defaultReasoningEffort as string | null
   }
   return patch
 }

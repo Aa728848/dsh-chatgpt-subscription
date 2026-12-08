@@ -86,6 +86,7 @@ import { requestImageTargetOrOriginal } from '../../common/request-images.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /**
  * Retry 5xx, rate limit, transport and timeout failures; never a refused credential, provider 4xx or an aborted call.
@@ -184,13 +185,6 @@ const USAGE_LIMIT_UPSTREAM_STATUS_CODES: ReadonlySet<number> = new Set([2056, 20
 
 function isUsageLimitStatusCode(code: number | undefined): boolean {
   return code !== undefined && USAGE_LIMIT_UPSTREAM_STATUS_CODES.has(code)
-}
-
-/** A JSON object, or undefined for anything else (including a failed parse). */
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 /** The whole number one field holds, or undefined when it holds anything else. */

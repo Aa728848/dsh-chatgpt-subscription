@@ -7,6 +7,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { createAcpProcessTemp, type AcpProcessTemp } from './process-temp.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** One JSON-RPC request id. */
 export type AcpRequestId = number
@@ -434,12 +435,6 @@ function settlesWithin(promise: Promise<unknown>, budgetMs: number): Promise<boo
 
 function redactStderr(text: string): string {
   return text.replace(/([A-Za-z0-9_\-]{24,})/g, '[redacted]').slice(-STDERR_TAIL_BYTES)
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function asString(value: unknown): string | undefined {

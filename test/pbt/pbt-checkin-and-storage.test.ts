@@ -199,6 +199,9 @@ describe('Check-in, Storage, Security, Quota & Regression Invariants (PBT)', () 
         expect(bearerTokenMatches(`Bearer ${secret}x`, secret)).toBe(false)
         expect(bearerTokenMatches(undefined, secret)).toBe(false)
         expect(bearerTokenMatches('', '')).toBe(false)
+        // Empty expected token must never authenticate a bare `Bearer ` or non-empty header
+        expect(bearerTokenMatches('Bearer ', '')).toBe(false)
+        expect(bearerTokenMatches(`Bearer ${secret}`, '')).toBe(false)
         if (secret !== other) {
           expect(bearerTokenMatches(`Bearer ${other}`, secret)).toBe(false)
         }

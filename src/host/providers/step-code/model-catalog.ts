@@ -1,5 +1,5 @@
 
-import { isRecord } from '../../common/json-utils.ts'
+import { isRecord, optionalString as nonEmptyString } from '../../common/json-utils.ts'
 import type {
   StepCodeModelOption,
   StepCodeProfile,
@@ -168,10 +168,6 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.round(value)
     : undefined
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
 /**

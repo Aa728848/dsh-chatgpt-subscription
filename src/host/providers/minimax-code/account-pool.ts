@@ -40,6 +40,7 @@ import type {
   PoolAccountQuotaWindowDto,
   PoolAccountSummaryDto,
 } from '../../../shared/account-pool-contracts.ts'
+import { sendJson, readRequestJsonRawError as readRequestJson } from '../../common/route-http.ts'
 
 /**
  * One pooled account; the credential travels whole so the pool can persist it.
@@ -552,38 +553,6 @@ export async function minimaxCodePoolStatus(
     rotationStrategy: data?.rotationStrategy ?? 'sequential',
     poolInstalled: true,
   }
-}
-
-const MAX_BODY_BYTES = 64 * 1024
-
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'))
-        request.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try {
-        resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error('Malformed JSON request'))
-      }
-    })
-    request.on('error', reject)
-  })
 }
 
 function isStrategy(value: unknown): value is AccountRotationStrategy {

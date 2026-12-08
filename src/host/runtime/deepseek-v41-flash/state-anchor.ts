@@ -4,6 +4,14 @@
  */
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { isDeepSeekV41Flash, readScopeRoute } from './match.ts'
+type ScopeRoute = ReturnType<typeof readScopeRoute>
+import {
+  asRuntimeEventHost,
+  disposeRuntimeSubscriptions,
+  isRuntimeHookEnabled,
+  subscribeRuntimeEvent,
+  type RuntimeEventHost,
+} from '../event-host.ts'
 import {
   absorbGoalMessages,
   createGoalLedger,
@@ -90,14 +98,7 @@ interface ToolExecutionResultLike {
   readonly isError?: unknown
 }
 
-interface EventHostLike {
-  on?(name: string, listener: (...args: never[]) => unknown, options?: unknown): unknown
-  off?(name: string, listener: (...args: never[]) => unknown): unknown
-  get?(name: string): unknown
-  logger?: { warn?(message: string, ...rest: unknown[]): void }
-}
-
-interface AnchorSessionState {
+export interface AnchorSessionState {
   goals: GoalLedger
   stepsInTurn: number
   lastAnchoredStep: number
@@ -125,15 +126,6 @@ export interface StateAnchorOptions {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
-}
-
-function isEnabled(read: (() => boolean) | undefined): boolean {
-  if (read === undefined) return true
-  try {
-    return read() !== false
-  } catch {
-    return false
-  }
 }
 
 function createSessionState(): AnchorSessionState {
@@ -457,46 +449,42 @@ function createAnchorMessage(text: string): unknown {
   })
 }
 
-function subscribe(
-  host: EventHostLike | undefined,
-  event: string,
-  listener: (...args: never[]) => unknown,
-): (() => void) | undefined {
-  if (typeof host?.on !== 'function') return undefined
-  const attempts: readonly unknown[] = [{ global: true }, undefined]
-  for (const options of attempts) {
-    try {
-      const handle = options === undefined
-        ? host.on(event, listener)
-        : host.on(event, listener, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (handle !== null && typeof handle === 'object' && typeof (handle as { dispose?: unknown }).dispose === 'function') {
-        return () => { (handle as { dispose(): void }).dispose() }
-      }
-      return () => {
-        try {
-          host.off?.(event, listener)
-        } catch {
-        }
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
+export interface StateAnchorScopeMatch<TData> {
+  readonly route: ScopeRoute
+  readonly stepInterval: number
+  readonly minPeriodicTokens: number
+  readonly watermarks: readonly number[]
+  readonly data: TData
 }
 
-/** 安装仅对 V4.1 Flash 生效的状态锚与 Effort 缓存诊断器。 */
-export function installDeepSeekV41FlashStateAnchor(
-  ctx: unknown,
-  options: StateAnchorOptions = {},
-): () => void {
-  const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
-  const stepInterval = Math.max(1, options.stepInterval ?? ANCHOR_STEP_INTERVAL)
-  const minPeriodicTokens = Math.max(0, options.minPeriodicTokens ?? ANCHOR_MIN_PERIODIC_TOKENS)
-  const watermarks = options.contextWatermarks ?? ANCHOR_CONTEXT_WATERMARKS
-  const estimateTokens = options.estimateContextTokens ?? defaultEstimateContextTokens
+export interface StateAnchorCoreConfig<TData> {
+  readonly enabled?: () => boolean
+  readonly estimateContextTokens?: (agent: unknown, observedChars: number) => number
+  readonly goalSummary?: GoalSummaryLookup
+  readonly sourceKind: string
+  readonly subscribeCompaction?: boolean
+  readonly matchScope: (agent: unknown, modelSelection?: unknown) => StateAnchorScopeMatch<TData> | undefined
+  readonly sessionIdOnDispose?: (agent: unknown) => string | undefined
+  readonly onObservedTokens?: (state: AnchorSessionState, route: ScopeRoute, approxTokens: number, host: RuntimeEventHost | undefined) => void
+  readonly renderAnchor: (input: {
+    readonly state: AnchorSessionState
+    readonly trigger: StateAnchorTrigger
+    readonly goal: string
+    readonly doneWhen: readonly string[]
+    readonly taskStaleSteps: number
+    readonly taskHandoff: boolean
+    readonly data: TData
+  }) => string
+  readonly createMessage: (text: string, data: TData) => unknown
+}
 
+/** Shared append-only state-anchor loop parameterized by model-family scope and renderer. */
+export function installStateAnchorCore<TData>(
+  ctx: unknown,
+  config: StateAnchorCoreConfig<TData>,
+): () => void {
+  const host = asRuntimeEventHost(ctx)
+  const estimateTokens = config.estimateContextTokens ?? defaultEstimateContextTokens
   const states = new WeakMap<object, AnchorSessionState>()
   const statesBySessionId = new Map<string, AnchorSessionState>()
   let disposed = false
@@ -526,11 +514,12 @@ export function installDeepSeekV41FlashStateAnchor(
   ): Promise<PreStepDecisionLike | undefined> => {
     const decision = await next()
     if (disposed || decision === undefined || decision.kind === 'reject') return decision
-    if (payload?.signal?.aborted === true || !isEnabled(options.enabled)) return decision
+    if (payload?.signal?.aborted === true || !isRuntimeHookEnabled(config.enabled)) return decision
 
-    const route = readScopeRoute(payload?.agent, payload?.modelSelection)
-    if (!isDeepSeekV41Flash(route.model, route.provider)) return decision
+    const matched = config.matchScope(payload?.agent, payload?.modelSelection)
+    if (matched === undefined) return decision
 
+    const { route, stepInterval, minPeriodicTokens, watermarks, data } = matched
     const state = stateFor(payload?.agent, route.sessionId)
     if (state === undefined) return decision
 
@@ -541,9 +530,7 @@ export function installDeepSeekV41FlashStateAnchor(
         : []
 
     for (const msg of incoming) {
-      if (isRecord(msg)) {
-        state.observedChars += messageText(msg['content']).length
-      }
+      if (isRecord(msg)) state.observedChars += messageText(msg['content']).length
       const notice = modelSwitchNoticeText(msg)
       if (notice !== undefined && notice !== state.lastModelSwitchNotice) {
         state.lastModelSwitchNotice = notice
@@ -552,36 +539,12 @@ export function installDeepSeekV41FlashStateAnchor(
     }
 
     const approxTokens = estimateTokens(payload?.agent, state.observedChars)
-
-    // 检测会话中途 reasoningEffort 变动引发的 50x 前缀缓存失效风险（仅告警，不拦截）。
-    if (route.reasoningEffort !== undefined) {
-      if (
-        state.lastEffort !== undefined
-        && state.lastEffort !== route.reasoningEffort
-        && approxTokens >= EFFORT_DRIFT_WARN_MIN_TOKENS
-      ) {
-        const transition = `${state.lastEffort}->${route.reasoningEffort}`
-        if (state.lastEffortWarnedTransition !== transition) {
-          state.lastEffortWarnedTransition = transition
-          try {
-            host?.logger?.warn?.(
-              `[dsh-chatgpt-subscription] DeepSeek V4.1 Flash reasoningEffort changed (${transition}) `
-              + `at ~${formatApproxTokens(approxTokens)} context tokens`
-              + (route.sessionId ? ` (session ${route.sessionId})` : '')
-              + '; changing effort mid-session rewrites the leading system prefix and invalidates the 50x KV prefix cache. '
-              + 'Keep reasoningEffort static within one long session and route lower/higher effort work to subagents.',
-            )
-          } catch {
-          }
-        }
-      }
-      state.lastEffort = route.reasoningEffort
-    }
+    config.onObservedTokens?.(state, route, approxTokens, host)
 
     // 只有真人或上级代理消息能改写目标；“继续”这类短句保留原目标但开启新回合。
     const currentTurn = typeof payload?.turn === 'number' ? payload.turn : undefined
     if (absorbGoalMessages(state.goals, incoming, currentTurn)) {
-      options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
+      config.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       state.stepsInTurn = 0
       state.lastAnchoredStep = 0
       return decision
@@ -600,7 +563,7 @@ export function installDeepSeekV41FlashStateAnchor(
       if (events !== undefined) {
         const parentSession = isRecord(session.header) ? session.header['parentSession'] : undefined
         recoverGoalFromEvents(state.goals, events, currentTurn, { allowAgent: typeof parentSession === 'string' && parentSession.length > 0 })
-        options.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
+        config.goalSummary?.request(route.sessionId, currentGoalSource(state.goals), route)
       }
     }
 
@@ -626,7 +589,7 @@ export function installDeepSeekV41FlashStateAnchor(
       || hasOpenTasks
       || stepsSinceAnchor >= stepInterval * 2
 
-    if (state.compactionAnchorPending) {
+    if (config.subscribeCompaction && state.compactionAnchorPending) {
       trigger = 'compaction'
       state.compactionAnchorPending = false
       if (nextWatermarkIndex > state.crossedWatermarkIndex) state.crossedWatermarkIndex = nextWatermarkIndex
@@ -643,13 +606,12 @@ export function installDeepSeekV41FlashStateAnchor(
 
     if (trigger === undefined) return decision
     const goalSource = currentGoalSource(state.goals)
-    const goal = options.goalSummary?.lookup(goalSource, route) ?? currentGoal(state.goals)
+    const goal = config.goalSummary?.lookup(goalSource, route) ?? currentGoal(state.goals)
     const doneWhen = currentDoneWhen(state.goals)
     // 周期锚只是重申；既无目标也无任务时没有可重申的内容。
     if (trigger === 'periodic' && goal.length === 0 && doneWhen.length === 0 && state.taskLine.length === 0) return decision
 
-    // 避免同一条消息列表已被其它路径加过锚点。
-    if (incoming.some(msg => isRecord(msg) && isRecord(msg['source']) && msg['source']['kind'] === DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND)) {
+    if (incoming.some(msg => isRecord(msg) && isRecord(msg['source']) && msg['source']['kind'] === config.sourceKind)) {
       return decision
     }
 
@@ -657,25 +619,21 @@ export function installDeepSeekV41FlashStateAnchor(
     const taskHandoff = state.modelHandoffPending
       && hasOpenTasks
       && state.taskLineAgeSteps >= ANCHOR_TASK_STALE_STEP_THRESHOLD
-    const text = renderStateAnchorText({
-      step: state.stepsInTurn,
-      reason: trigger,
+    const text = config.renderAnchor({
+      state,
+      trigger,
       goal,
       doneWhen,
-      tailPack: true,
-      earlierGoal: earlierGoals(state.goals),
-      tasks: state.taskLine,
       taskStaleSteps: hasOpenTasks ? state.taskLineAgeSteps : 0,
       taskHandoff,
-      activeFiles: state.activeFiles,
-      consecutiveErrors: 0,
+      data,
     })
     // 交接提示只属于换模型后的首个锚点；重复 notice 不会再次触发。
     state.modelHandoffPending = false
     const existingMessages = Array.isArray(decision.messages) ? decision.messages : []
     return {
       ...decision,
-      messages: [...existingMessages, createAnchorMessage(text)],
+      messages: [...existingMessages, config.createMessage(text, data)],
     }
   }
 
@@ -685,11 +643,11 @@ export function installDeepSeekV41FlashStateAnchor(
     next: () => Promise<unknown>,
   ): Promise<unknown> => {
     const decision = await next()
-    if (disposed || !isEnabled(options.enabled)) return decision
-    const route = readScopeRoute(exec?.agent)
-    if (!isDeepSeekV41Flash(route.model, route.provider)) return decision
+    if (disposed || !isRuntimeHookEnabled(config.enabled)) return decision
+    const matched = config.matchScope(exec?.agent)
+    if (matched === undefined) return decision
 
-    const state = stateFor(exec?.agent, route.sessionId)
+    const state = stateFor(exec?.agent, matched.route.sessionId)
     if (state === undefined) return decision
 
     // Code Mode 中 `todo_write` 以嵌套调用出现，任务进度同样需要采集。
@@ -709,33 +667,96 @@ export function installDeepSeekV41FlashStateAnchor(
   }
 
   const onDisposed = (payload: { readonly agent?: unknown } | undefined): void => {
-    const route = readScopeRoute(payload?.agent)
-    if (route.sessionId !== undefined) statesBySessionId.delete(route.sessionId)
+    const sessionId = config.sessionIdOnDispose
+      ? config.sessionIdOnDispose(payload?.agent)
+      : config.matchScope(payload?.agent)?.route.sessionId
+    if (sessionId !== undefined) statesBySessionId.delete(sessionId)
   }
 
-  // 压缩后历史被摘要替换，下一步立即重申目标与任务状态。
-  const onSessionEvent = (session: { readonly id?: unknown } | undefined, event: { readonly type?: unknown } | undefined): void => {
-    if (disposed || event?.type !== 'compaction/end') return
-    const id = session?.id
-    if (typeof id !== 'string') return
-    const state = statesBySessionId.get(id)
-    if (state !== undefined) state.compactionAnchorPending = true
+  const offs: (((() => void) | undefined))[] = [
+    subscribeRuntimeEvent(host, 'agent/pre-step', onPreStep as never),
+    subscribeRuntimeEvent(host, 'tools/post-execute', onPostExecute as never),
+    subscribeRuntimeEvent(host, 'agent/disposed', onDisposed as never),
+  ]
+  if (config.subscribeCompaction) {
+    // 压缩后历史被摘要替换，下一步立即重申目标与任务状态。
+    const onSessionEvent = (session: { readonly id?: unknown } | undefined, event: { readonly type?: unknown } | undefined): void => {
+      if (disposed || event?.type !== 'compaction/end') return
+      const id = session?.id
+      if (typeof id !== 'string') return
+      const state = statesBySessionId.get(id)
+      if (state !== undefined) state.compactionAnchorPending = true
+    }
+    offs.push(subscribeRuntimeEvent(host, 'session/event', onSessionEvent as never))
   }
-
-  const offPreStep = subscribe(host, 'agent/pre-step', onPreStep as never)
-  const offPostExec = subscribe(host, 'tools/post-execute', onPostExecute as never)
-  const offDisposed = subscribe(host, 'agent/disposed', onDisposed as never)
-  const offSessionEvent = subscribe(host, 'session/event', onSessionEvent as never)
 
   return () => {
     if (disposed) return
     disposed = true
-    for (const off of [offPreStep, offPostExec, offDisposed, offSessionEvent]) {
-      try {
-        off?.()
-      } catch {
-      }
-    }
+    disposeRuntimeSubscriptions(offs)
     statesBySessionId.clear()
   }
+}
+
+/** 安装仅对 V4.1 Flash 生效的状态锚与 Effort 缓存诊断器。 */
+export function installDeepSeekV41FlashStateAnchor(
+  ctx: unknown,
+  options: StateAnchorOptions = {},
+): () => void {
+  const stepInterval = Math.max(1, options.stepInterval ?? ANCHOR_STEP_INTERVAL)
+  const minPeriodicTokens = Math.max(0, options.minPeriodicTokens ?? ANCHOR_MIN_PERIODIC_TOKENS)
+  const watermarks = options.contextWatermarks ?? ANCHOR_CONTEXT_WATERMARKS
+  return installStateAnchorCore<undefined>(ctx, {
+    enabled: options.enabled,
+    estimateContextTokens: options.estimateContextTokens,
+    goalSummary: options.goalSummary,
+    sourceKind: DEEPSEEK_V41_FLASH_ANCHOR_SOURCE_KIND,
+    subscribeCompaction: true,
+    matchScope: (agent, modelSelection) => {
+      const route = readScopeRoute(agent, modelSelection)
+      return isDeepSeekV41Flash(route.model, route.provider)
+        ? { route, stepInterval, minPeriodicTokens, watermarks, data: undefined }
+        : undefined
+    },
+    sessionIdOnDispose: (agent) => readScopeRoute(agent).sessionId,
+    onObservedTokens: (state, route, approxTokens, host) => {
+      // 检测会话中途 reasoningEffort 变动引发的 50x 前缀缓存失效风险（仅告警，不拦截）。
+      if (route.reasoningEffort === undefined) return
+      if (
+        state.lastEffort !== undefined
+        && state.lastEffort !== route.reasoningEffort
+        && approxTokens >= EFFORT_DRIFT_WARN_MIN_TOKENS
+      ) {
+        const transition = `${state.lastEffort}->${route.reasoningEffort}`
+        if (state.lastEffortWarnedTransition !== transition) {
+          state.lastEffortWarnedTransition = transition
+          try {
+            host?.logger?.warn?.(
+              `[dsh-chatgpt-subscription] DeepSeek V4.1 Flash reasoningEffort changed (${transition}) `
+              + `at ~${formatApproxTokens(approxTokens)} context tokens`
+              + (route.sessionId ? ` (session ${route.sessionId})` : '')
+              + '; changing effort mid-session rewrites the leading system prefix and invalidates the 50x KV prefix cache. '
+              + 'Keep reasoningEffort static within one long session and route lower/higher effort work to subagents.',
+            )
+          } catch {
+          }
+        }
+      }
+      state.lastEffort = route.reasoningEffort
+    },
+    renderAnchor: ({ state, trigger, goal, doneWhen, taskStaleSteps, taskHandoff }) => renderStateAnchorText({
+      step: state.stepsInTurn,
+      reason: trigger,
+      goal,
+      doneWhen,
+      tailPack: true,
+      earlierGoal: earlierGoals(state.goals),
+      tasks: state.taskLine,
+      taskStaleSteps,
+      taskHandoff,
+      activeFiles: state.activeFiles,
+      consecutiveErrors: 0,
+    }),
+    createMessage: (text) => createAnchorMessage(text),
+  })
 }

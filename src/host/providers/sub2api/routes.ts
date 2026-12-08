@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import {
   SUB2API_PROVIDER_ID,
   SUB2API_ROUTE_PREFIX,
@@ -16,34 +15,7 @@ import { normalizeSub2ApiProtocol, type Sub2ApiSettingsPatch, type Sub2ApiSettin
 import { fetchSub2ApiModels, testSub2ApiConnection } from './client.ts'
 import { readSub2ApiCacheStats, resetSub2ApiCacheStats } from './cache-stats.ts'
 import { noteSub2ApiModelProtocols } from './remote-compaction.ts'
-
-const MAX_BODY_BYTES = 64 * 1024
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-function methodNotAllowed(response: ServerResponse): void { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }) }
-function crossOrigin(response: ServerResponse): void { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }) }
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) { reject(new Error('Request body too large')); request.destroy(); return }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try { resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>) }
-      catch { reject(new Error('Malformed JSON request')) }
-    })
-    request.on('error', reject)
-  })
-}
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
-}
+import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 export interface Sub2ApiRouteOptions {
   fetchFn?: typeof fetch
@@ -94,29 +66,11 @@ export async function getSub2ApiWebStatus(
 
 function parseSettingsPatch(body: Record<string, unknown>, catalog: Sub2ApiCatalogManager): Sub2ApiSettingsPatch {
   const ids = new Set(catalog.snapshot().entries.map(entry => entry.id))
-  const patch: Sub2ApiSettingsPatch = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean')
-    patch.enabled = body.enabled
-  }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string')) throw new Error('enabledModelIds must be a string array')
-    const selected = [...new Set(body.enabledModelIds as string[])]
-    if (ids.size > 0 && selected.some(id => !ids.has(id))) throw new Error('enabledModelIds contains a model outside the current catalog')
-    patch.enabledModelIds = selected
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (typeof body.contextWindowOverrides !== 'object' || body.contextWindowOverrides === null || Array.isArray(body.contextWindowOverrides)) throw new Error('contextWindowOverrides must be an object')
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (ids.size > 0 && !ids.has(id)) throw new Error('contextWindowOverrides contains an unknown model')
-      if (value === null) overrides[id] = null
-      else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000) overrides[id] = value
-      else throw new Error('context window override must be null or a positive safe integer')
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  return patch
+  return parseCommonSettingsPatch(body, {
+    knownModelIds: () => ids,
+    skipUnknownWhenEmpty: true,
+    unknownModelError: 'enabledModelIds contains a model outside the current catalog',
+  }) as Sub2ApiSettingsPatch
 }
 
 export function registerSub2ApiRoutes(

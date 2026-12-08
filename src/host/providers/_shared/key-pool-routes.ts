@@ -7,8 +7,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
 import type { BaseCatalogModel, BaseModelSettings } from './key-token-store.ts'
-
-const MAX_BODY_BYTES = 65_536
+import { readRequestJsonObject as readRequestJson, sendUtf8Json } from '../../common/route-http.ts'
+export { readRequestJson }
 
 /** Base route table shared by both `cline-pass` and `opendesign`. */
 export const COMMON_KEY_POOL_ROUTES = {
@@ -27,8 +27,7 @@ export const COMMON_KEY_POOL_ROUTES = {
 } as const
 
 export function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
-  response.end(JSON.stringify(body))
+  sendUtf8Json(response, status, body)
 }
 
 export function sendMethodNotAllowed(response: ServerResponse): void {
@@ -53,23 +52,6 @@ export function requirePostSameOrigin(request: IncomingMessage, response: Server
 }
 
 /** Reads a UTF-8 JSON object body via async iteration (empty stream resolves to `{}`). */
-export async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request) {
-    const buffer = chunk as Buffer
-    size += buffer.length
-    if (size > MAX_BODY_BYTES) throw new Error('Request body is too large.')
-    chunks.push(buffer)
-  }
-  if (chunks.length === 0) return {}
-  const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('Request body must be a JSON object.')
-  }
-  return parsed as Record<string, unknown>
-}
-
 export async function readOptionalJsonBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   return await readRequestJson(request).catch((): Record<string, unknown> => ({}))
 }

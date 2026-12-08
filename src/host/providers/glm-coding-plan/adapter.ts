@@ -1,29 +1,19 @@
-import { readStreamLines } from '../../common/sse-reader.ts'
-
 import {
-  LlmAdapter,
-  ReasoningEffortId,
   resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
-  type LlmProviderInfo,
   type LlmResolvedModelInfo,
-  type PreparedAdapterCall,
-  type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { t } from '../../common/i18n/index.ts'
-import { localizedProviderName } from '../../common/i18n/index.ts'
 import type {} from '@deepseek-ai/dsh-attachment'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
-import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
-import { outputReservation } from '../../common/output-reservation.ts'
 import {
   LlmError,
   normalizeGenerateOptions,
   type GenerateOptions as NormalizedGenerateOptions,
 } from '../../common/llm-compat.ts'
-import { wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
+import type { StreamActivity } from '../../common/idle-watchdog.ts'
 import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import {
   offloadOldestRequestImages,
@@ -31,6 +21,16 @@ import {
   type AttachmentImageReader,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
+import {
+  DEFAULT_REGIONAL_POOL_COOLDOWN_MS,
+  RegionalSubscriptionAdapterBase,
+  buildResolvedRegionalModelInfo,
+  consumeSseStream,
+  createRegionalRetryPolicyConfig,
+  fetchWithAccountRotation,
+  requireResponseBody,
+  toRegionalModelInfo,
+} from '../_shared/regional-adapter.ts'
 import {
   PROVIDER_ID,
   PROVIDER_NAME,
@@ -80,20 +80,13 @@ import {
 import type { GlmCodingPlanAccountPool } from './account-pool.ts'
 import type { GlmRegion, GlmWire } from '../../../shared/glm-coding-plan-contracts.ts'
 
-/**
- * 这条路由的瞬时故障重试策略。
- */
+/** 这条路由的瞬时故障重试策略。 */
 export const GLM_CODING_PLAN_RETRY_POLICY_CONFIG: {
   mode: 'normal'
   maxRetries: number
   retryableCodes: string[]
   backoff: { initialDelayMs: number; maxDelayMs: number; jitterRatio: number }
-} = {
-  mode: 'normal',
-  maxRetries: 3,
-  retryableCodes: ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'INVALID_TOOL_ARGUMENTS'],
-  backoff: { initialDelayMs: 1_500, maxDelayMs: 15_000, jitterRatio: 0.2 },
-}
+} = createRegionalRetryPolicyConfig()
 
 const RETRY_POLICY = resolveRetryPolicy(
   GLM_CODING_PLAN_RETRY_POLICY_CONFIG,
@@ -101,14 +94,9 @@ const RETRY_POLICY = resolveRetryPolicy(
 )
 
 /** 上游没有给 `Retry-After`、正文也没有重置时刻时，一次冷却按多久算。 */
-export const GLM_POOL_COOLDOWN_MS = 5 * 60 * 1000
+export const GLM_POOL_COOLDOWN_MS = DEFAULT_REGIONAL_POOL_COOLDOWN_MS
 
-/**
- * 从一份 429 正文里取窗口重置时刻（Unix 毫秒）。
- *
- * 它**不做分类**——分类是两个 mapper 各自唯一的一份，本文件只取一个时间：
- * 「这个账号要到什么时候才能再用」是号池需要的，而「这是不是限流」不是。
- */
+/** 从 429 响应正文提取窗口重置时刻（Unix 毫秒），不做错误分类。 */
 export function readGlmResetAt(body: unknown): number | undefined {
   const pick = (value: unknown): number | undefined => {
     if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
@@ -134,11 +122,8 @@ export function readGlmResetAt(body: unknown): number | undefined {
 }
 
 /**
- * 一次 429 该不该冷却这个账号、冷却多久。
- *
- * 判据是**状态码 429**，而不是错误码：冻结的 `ERROR_CODE` 表里七条 429 中五条是额度类，
- * 它们分别映射到 `QUOTA` / `PROVIDER_ERROR`，只认 `code === 'RATE_LIMIT'` 会让
- * 「窗口已用尽」永远走不到冷却这一步——而那恰恰是最需要冷却的场景。
+ * 判定 429 是否冷却账号及时长。
+ * 判据是 HTTP 429 本身而非 `RATE_LIMIT` 错误码，因为额度耗尽类业务码同样走 429 返回且最需要冷却。
  */
 export function glmCooldownDecision(input: {
   status: number
@@ -158,24 +143,14 @@ export function glmCooldownDecision(input: {
   return { cooldown: true, durationMs: GLM_POOL_COOLDOWN_MS, reason: t('glm.cooldownNoReset', { provider: PROVIDER_NAME }) }
 }
 
-/**
- * 一次请求的线路形状：URL、请求头、请求体，以及它走了哪个协议面。
- *
- * 做成一个**纯函数**而不是把构建过程埋进流里，是为了「两个 mapper 按 wire 正确路由」
- * 与「ladder 正确传入」这两条验收点能被直接断言：它们是这个函数的输出，不是
- * 一次网络往返的副产品。
- */
+/** 一次请求的纯函数路由结果：协议面、URL、基础头与请求体。 */
 export interface GlmRequestPlan {
-  /** 实际走的协议面；调用方据此选流解析器。 */
   wire: GlmWire
   url: string
   headers: Record<string, string>
   body: Record<string, unknown>
 }
 
-/**
- * 目录里没有转录过的模型：拒绝，而不是替它挑一个面。
- */
 function requireWire(modelId: string, entry: GlmModelEntry): GlmWire {
   const wire: GlmCatalogWire = entry.wire
   if (wire === 'anthropic' || wire === 'openai') return wire
@@ -186,12 +161,7 @@ function requireWire(modelId: string, entry: GlmModelEntry): GlmWire {
   )
 }
 
-/**
- * 构造一次请求。**不联网、不读设置**，所以可以被单独测。
- *
- * @param options - harness 归一化后的会话。
- * @param request - 区域、目录行、已读图片与环境覆盖。
- */
+/** 纯函数构造一次请求（不联网、不读设置，不含认证头）。 */
 export function buildGlmRequestPlan(
   options: NormalizedGenerateOptions,
   request: {
@@ -202,8 +172,6 @@ export function buildGlmRequestPlan(
   },
 ): GlmRequestPlan {
   const wire = requireWire(options.model, request.entry)
-  // 认证头由调用方在拿到真实 Coding Plan Key 之后补上（两个 mapper 的头构造都需要它），
-  // 所以这里只决定**发哪个面、发什么体**，不碰凭据。
   if (wire === 'anthropic') {
     return {
       wire,
@@ -211,7 +179,6 @@ export function buildGlmRequestPlan(
       headers: { accept: 'text/event-stream' },
       body: buildGlmAnthropicRequest(options, {
         ladder: request.entry.reasoningEfforts,
-        // 「能不能关思考」也是逐模型事实：官方规则集里 GLM-5.2 / GLM-5-Turbo 的
         thinkingDisableable: request.entry.thinkingDisableable,
         ...(request.images === undefined ? {} : { images: request.images }),
         defaultMaxTokens: request.entry.defaultMaxTokens,
@@ -241,21 +208,16 @@ export interface GlmCodingPlanAdapterOptions {
   accountPool?: GlmCodingPlanAccountPool
 }
 
-/**
- * GLM（ZCode 账号）线路的 LlmAdapter 实现。
- *
- * 目录在进程内缓存优先：请求路径上不去打上游拉目录（那会让每一次请求都多一个往返，
- * 而且卡片打开时就能把目录同步好），实时目录只作为 `/catalog/refresh` 的产物存在。
- */
-export class GlmCodingPlanAdapter extends LlmAdapter {
-  // 显式声明而不是构造函数参数属性：Node 的类型擦除加载器不接受参数属性。
+/** GLM（ZCode 账号）线路的 `LlmAdapter` 实现（目录缓存优先，请求路径不联网）。 */
+export class GlmCodingPlanAdapter extends RegionalSubscriptionAdapterBase<GlmCodingPlanModelSettings> {
+  // 显式声明字段以兼容 Node 类型擦除加载器。
   private readonly store: GlmCodingPlanCredentialStore
-  private readonly modelSettings: GlmCodingPlanModelSettingsStore
-  private readonly preferences: GlmCodingPlanPreferenceStore | undefined
   private readonly accountPool: GlmCodingPlanAccountPool | null
   private readonly options: GlmCodingPlanAdapterOptions
-  /** 辅助请求（压缩摘要等）不带档位，靠这里沿用主回合的档位，否则请求体与缓存前缀不一致。 */
-  private readonly effortMemory = new SessionEffortMemory()
+  protected readonly providerName = PROVIDER_NAME
+  protected readonly retryPolicy = RETRY_POLICY
+  protected readonly streamIdleTimeoutMs = STREAM_IDLE_TIMEOUT_MS
+  protected readonly streamIdleTimeoutCode = STREAM_IDLE_TIMEOUT_CODE
   private catalogRegionSnapshot: {
     revision: number
     selectedAccountId: string | null
@@ -268,55 +230,25 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
     preferences?: GlmCodingPlanPreferenceStore,
     options: GlmCodingPlanAdapterOptions = {},
   ) {
-    super()
+    super(modelSettings, preferences)
     this.store = store
-    this.modelSettings = modelSettings
-    this.preferences = preferences
     this.options = options
     this.accountPool = options.accountPool ?? null
   }
 
-  providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: localizedProviderName(provider, PROVIDER_NAME) }
-  }
-
-  providerRetryPolicy(): ResolvedRetryPolicy {
-    return RETRY_POLICY
-  }
-
-  imageRequestPricing(): undefined {
-    return undefined
-  }
-
-  private settings(): Promise<GlmCodingPlanModelSettings> {
-    return this.preferences === undefined
-      ? this.modelSettings.read()
-      : Promise.resolve(this.preferences.status())
-  }
-
-  /**
-   * 这个部署能调的模型。
-   *
-   * 进程内缓存优先、随包目录兜底：**请求路径上绝不联网**。
-   * 实时目录只由 `/catalog/refresh` 与连接测试拉取，落进 `client.ts` 的缓存。
-   */
   private catalog(region: GlmRegion): GlmModelEntry[] {
     const cached = getCachedCatalog(region)
     return cached.length > 0 ? cached : modelsForRegion(region, GLM_MODEL_CATALOG)
   }
 
-    /**
-     * 模型目录只需要区域，不需要一把可发请求的凭据。
-     */
+  /** 模型目录只需要区域，按账号池 revision 与选中账号缓存以避免重复读盘。 */
   private catalogRegion(settings: GlmCodingPlanModelSettings): Promise<GlmRegion | null> {
     const pool = this.accountPool
     if (pool === null) return this.readCatalogRegion(settings).catch(() => null)
     const revision = pool.currentIdentityRevision()
     const selectedAccountId = settings.selectedAccountId
     const cached = this.catalogRegionSnapshot
-    if (cached !== undefined
-      && cached.revision === revision
-      && cached.selectedAccountId === selectedAccountId) {
+    if (cached !== undefined && cached.revision === revision && cached.selectedAccountId === selectedAccountId) {
       return cached.region
     }
     const snapshot = {
@@ -338,8 +270,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
       return (await this.store.read())?.codingPlan.region ?? null
     }
     const data = await this.accountPool.read()
-    // 与 getCredentialAccount 一样，目录元数据不因请求冷却而消失；已经明确鉴权
-    // 失败的账号则不用于决定区域。GLM 不主动刷新 Coding Plan Key，因此无需为了
     const usable = data.accounts.filter((account) => account.authStatus === undefined || account.authStatus === 'ok')
     const selected = usable.find((account) => account.id === settings.selectedAccountId)
       ?? usable.find((account) => account.id === data.activeAccountId)
@@ -348,12 +278,6 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
     return selected?.credentials.codingPlan.region ?? null
   }
 
-  /**
-   * 这一行请求用哪份凭据。
-   *
-   * 有池时轮转；没有池时读单凭据存储（无头 host 与测试的形态）。
-   * 两条路径都不主动刷新：Coding Plan Key 不声明失效时刻（见 account-pool 的 needsRefresh）。
-   */
   private async credentialFor(
     excludeIds?: ReadonlySet<string>,
   ): Promise<{ accountId: string | null; credentials: GlmCodingPlanCredentials }> {
@@ -374,7 +298,7 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
 
   async listModels(provider?: string): Promise<readonly LlmModelInfo[]> {
     const prov = provider || PROVIDER_ID
-    const settings = await this.settings()
+    const settings = await this.readSettings()
     if (settings.enabled === false || settings.enabledModelIds.length === 0) return []
     const region = await this.catalogRegion(settings)
     if (region === null) return []
@@ -382,188 +306,119 @@ export class GlmCodingPlanAdapter extends LlmAdapter {
     const enabled = new Set(canonicalGlmModelIds(settings.enabledModelIds, available))
     return available
       .filter((model) => model.wire !== null && enabled.has(model.id))
-      .map((model) => ({
-        provider: prov,
-        id: model.id,
-        name: model.name,
-        inputModalities: model.supportsImages ? ['text', 'image'] : ['text'],
-      }))
+      .map((model) => toRegionalModelInfo(prov, model))
   }
 
   async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     if (signal?.aborted) throw new LlmError(t('glm.modelResolveAborted', { provider: PROVIDER_NAME }), 'ABORTED')
-    const settings = await this.settings()
+    const settings = await this.readSettings()
     const region: GlmRegion = await this.catalogRegion(settings) ?? 'intl'
     const catalog = this.catalog(region)
     const entry = resolveGlmModel(model, catalog)
     const override = canonicalGlmModelOverrideKeys(settings.contextWindowOverrides, catalog)[
       canonicalGlmModelId(model, catalog)
     ]
-    const contextWindow = typeof override === 'number' && Number.isFinite(override) && override > 0
-      ? override
-      : entry.defaultContextWindow
-    const efforts = entry.reasoningEfforts
-    const configured = settings.defaultReasoningEffort
-    const defaultEffortId = configured !== null && configured !== undefined && efforts.includes(configured)
-      ? ReasoningEffortId(configured)
-      : undefined
-    return {
+    return buildResolvedRegionalModelInfo({
       provider,
-      id: model,
+      model,
       name: entry.name,
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
-      toolUpdate: 'in-history',
-      context: { contextWindow: contextWindow > 0 ? contextWindow : entry.defaultContextWindow },
-      ...outputReservation(contextWindow > 0 ? contextWindow : entry.defaultContextWindow, entry.defaultMaxTokens),
-      // 空梯子 = 该模型不接受 reasoning_effort，这时**不**声明 reasoning 段，
-      // 让 DSH 知道它没有可调档位，而不是给它一个空的档位表。
-      ...(efforts.length === 0
-        ? {}
-        : {
-            reasoning: {
-              efforts: efforts.map((effort) => ({ id: ReasoningEffortId(effort), name: effort })),
-              ...(defaultEffortId === undefined ? {} : { defaultEffort: defaultEffortId }),
-            },
-          }),
-    }
+      supportsImages: entry.supportsImages,
+      contextWindowOverride: override,
+      defaultContextWindow: entry.defaultContextWindow,
+      declaredMaxOutputTokens: entry.defaultMaxTokens,
+      efforts: entry.reasoningEfforts,
+      configuredEffort: settings.defaultReasoningEffort,
+    })
   }
 
-  async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
-    return {
-      model: await this.resolveModel(provider, model, signal),
-      stream: (options: GenerateOptions) => this.stream(options),
-    }
-  }
-
-  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const followed = this.effortMemory.follow(options)
-    yield* wrapStreamWithWatchdog(
-      (watchdogSignal, activity) => this.requestStream(followed, watchdogSignal, activity),
-      options.signal,
-      STREAM_IDLE_TIMEOUT_MS,
-      STREAM_IDLE_TIMEOUT_CODE,
-      PROVIDER_NAME,
-    )
-  }
-
-  /**
-   * 一次请求的完整往返：选账号 → 定协议面 → 发 → 解析流。
-   *
-   * 账号轮转的循环只有一处：一次 429 或一次 AUTH 会把那个账号移出本次请求，
-   * 由另一个账号来发**同一份**请求体。没有池时这个循环只跑一次。
-   */
-  private async *requestStream(
+  protected async *requestStream(
     options: GenerateOptions,
     signal: AbortSignal,
     activity?: StreamActivity,
   ): AsyncGenerator<StreamChunk> {
     const fetchFn = this.options.fetchFn ?? fetch
-    const settings = await this.settings()
+    await this.readSettings()
     const requestOptions = offloadOldestRequestImages(normalizeGenerateOptions(options))
     const images = await resolveRequestImages(requestOptions, this.options.attachments, signal)
 
-    const tried = new Set<string>()
-    let response: Response | undefined
-    let plan: GlmRequestPlan | undefined
-    let picked = await this.credentialFor(tried)
-
-    while (true) {
-      if (picked.accountId !== null) tried.add(picked.accountId)
-      const region = normalizeRegion(picked.credentials.codingPlan.region) ?? 'intl'
-      plan = buildGlmRequestPlan(requestOptions, {
-        region,
-        entry: resolveGlmModel(options.model, this.catalog(region)),
-        images,
-      })
-      const key = picked.credentials.codingPlan.codingPlanKey
-      const headers = plan.wire === 'anthropic'
-        ? glmAnthropicHeaders(key, plan.headers)
-        : glmOpenAiHeaders(key, plan.headers)
-      const body = JSON.stringify(plan.body)
-
-      try {
-        response = await fetchWithContextBudgetRecovery(fetchFn)(plan.url, {
+    const { response, attempt: settled } = await fetchWithAccountRotation({
+      pool: this.accountPool,
+      signal,
+      activity,
+      pickAccount: (tried) => this.credentialFor(tried),
+      send: async (picked) => {
+        const region = normalizeRegion(picked.credentials.codingPlan.region) ?? 'intl'
+        const plan = buildGlmRequestPlan(requestOptions, {
+          region,
+          entry: resolveGlmModel(options.model, this.catalog(region)),
+          images,
+        })
+        const key = picked.credentials.codingPlan.codingPlanKey
+        const headers = plan.wire === 'anthropic'
+          ? glmAnthropicHeaders(key, plan.headers)
+          : glmOpenAiHeaders(key, plan.headers)
+        const response = await fetchWithContextBudgetRecovery(fetchFn)(plan.url, {
           method: 'POST',
           headers,
-          body,
-          // 空闲看门狗拥有这个 deadline：它在出字时重置，所以一次又长又活跃的生成
-          // 不会被一个墙钟上限砍断。
+          body: JSON.stringify(plan.body),
           signal,
         })
-        // Headers are transport activity: the streaming idle budget starts at
-        // the hand-off, so a slow prefill is not spent from it.
-        activity?.pulse()
-      } catch (error) {
-        if (signal.aborted) throw new LlmError(t('glm.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
-        throw new LlmError(
-          t('glm.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }),
-          'TRANSPORT',
-          { cause: error },
-        )
-      }
-
-      if (response.ok) break
-
-      const detail = await response.text().catch(() => '')
-      let parsedBody: unknown
-      try {
-        parsedBody = JSON.parse(detail) as unknown
-      } catch {
-        parsedBody = detail
-      }
-      // 错误分类**只在 mapper 里**，本文件不再写第二份：两份分类器一定会漂。
-      const failure = plan.wire === 'anthropic'
-        ? glmUpstreamError({ status: response.status, body: parsedBody })
-        : classifyGlmOpenAiFailure(response.status, detail.slice(0, 600), response.headers)
-
-      if (picked.accountId !== null && this.accountPool !== null) {
+        return { response, attempt: plan }
+      },
+      abortedMessage: () => t('glm.requestAborted', { provider: PROVIDER_NAME }),
+      transportMessage: (detail) => t('glm.requestFailed', { provider: PROVIDER_NAME, detail }),
+      onHttpFailure: (response, detail, plan) => {
+        let parsedBody: unknown
+        try {
+          parsedBody = JSON.parse(detail) as unknown
+        } catch {
+          parsedBody = detail
+        }
+        const failure = plan.wire === 'anthropic'
+          ? glmUpstreamError({ status: response.status, body: parsedBody })
+          : classifyGlmOpenAiFailure(response.status, detail.slice(0, 600), response.headers)
         const decision = glmCooldownDecision({ status: response.status, headers: response.headers, body: parsedBody })
         if (decision.cooldown) {
-          await this.accountPool.markCooldown(picked.accountId, decision.durationMs, decision.reason)
-            .catch(() => undefined)
-          if (await this.accountPool.hasAnotherAvailableAccount(tried)) {
-            picked = await this.credentialFor(tried)
-            continue
-          }
-        } else if (failure.code === 'AUTH') {
-          // 凭据被拒是**这个账号**的事：保留它（重新登录才恢复），把它移出本次请求。
-          await this.accountPool.markAuthFailed(picked.accountId, failure.message).catch(() => undefined)
-          if (await this.accountPool.hasAnotherAvailableAccount(tried)) {
-            picked = await this.credentialFor(tried)
-            continue
-          }
+          return { failure, rotation: { kind: 'cooldown', durationMs: decision.durationMs, reason: decision.reason } }
         }
-      }
+        if (failure.code === 'AUTH') {
+          return { failure, rotation: { kind: 'auth', reason: failure.message } }
+        }
+        return { failure, rotation: { kind: 'none' } }
+      },
+    })
 
-      throw failure
-    }
-
-    const settled = plan!
-    if (response === undefined) throw new LlmError(t('glm.noResponse', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
-    if (response.body === null) throw new LlmError(t('glm.emptyBody', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+    const body = requireResponseBody(
+      response,
+      () => t('glm.noResponse', { provider: PROVIDER_NAME }),
+      () => t('glm.emptyBody', { provider: PROVIDER_NAME }),
+    )
 
     if (settled.wire === 'anthropic') {
       const state = createGlmAnthropicStreamState({ provider: PROVIDER_ID, route: PROVIDER_ID, model: options.model })
-      for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-        for (const chunk of processGlmAnthropicStreamLine(line, state)) yield chunk
-        if (state.finished) return
-      }
-      if (state.finished) return
-      if (!glmStreamHasContent(state)) {
-        throw new LlmError(t('glm.anthropicEmpty', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
-      }
-      assertGlmStreamComplete(state)
-      for (const chunk of closeGlmAnthropicStream(state)) yield chunk
+      yield* consumeSseStream({
+        body,
+        state,
+        activity,
+        processLine: processGlmAnthropicStreamLine,
+        beforeAssertComplete: (current) => {
+          if (!glmStreamHasContent(current)) {
+            throw new LlmError(t('glm.anthropicEmpty', { provider: PROVIDER_NAME }), 'PROVIDER_ERROR')
+          }
+        },
+        assertComplete: assertGlmStreamComplete,
+        closeStream: closeGlmAnthropicStream,
+      })
       return
     }
 
-    const state = createStreamState()
-    for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-      for (const chunk of processStreamLine(line, state)) yield chunk
-      if (state.finished) return
-    }
-    if (state.finished) return
-    assertStreamComplete(state)
-    for (const chunk of closeStream(state)) yield chunk
+    yield* consumeSseStream({
+      body,
+      state: createStreamState(),
+      activity,
+      processLine: processStreamLine,
+      assertComplete: assertStreamComplete,
+      closeStream,
+    })
   }
 }

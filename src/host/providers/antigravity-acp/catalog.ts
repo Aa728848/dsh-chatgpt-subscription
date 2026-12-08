@@ -15,6 +15,7 @@ import {
 import type { AntigravityAcpModelDto } from '../../../shared/antigravity-acp-contracts.ts'
 import type { AcpLaunch } from './adapter.ts'
 import { CATALOG_SNAPSHOT_NAME } from './types.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /**
  * How long a live listing is trusted before a background refresh. A refresh spawns `agy`,
@@ -218,12 +219,6 @@ function withTimeout<T>(promise: Promise<T>, budgetMs: number): Promise<T> {
       reject(error)
     })
   })
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 export { Client }

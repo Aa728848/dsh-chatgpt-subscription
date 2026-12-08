@@ -28,6 +28,7 @@ import type {
   MinimaxCodeQuotaWindow,
   MinimaxCodeRegion,
 } from '../../../shared/minimax-code-contracts.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Timeout for the connection probe and any other one-shot call. */
 const PROBE_TIMEOUT_MS = 30_000
@@ -82,12 +83,6 @@ export interface MinimaxUsage {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 function numberOr(value: unknown, fallback: number): number {

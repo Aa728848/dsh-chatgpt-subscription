@@ -11,6 +11,8 @@ import {
   type OllamaReasoningEffort,
   type OllamaWebStatus,
 } from '../../../shared/ollama-contracts.ts'
+import { readRequestJsonObject } from '../../common/route-http.ts'
+const readRequestJson = (request: IncomingMessage) => readRequestJsonObject(request, 8_192)
 
 const ROUTE_PREFIX = '/ollama/api'
 
@@ -32,25 +34,6 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
 
 function sendMethodNotAllowed(response: ServerResponse): void {
   sendJson(response, 405, { ok: false, error: 'Method not allowed.' })
-}
-
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request) {
-    const buffer = chunk as Buffer
-    size += buffer.length
-    // A pasted key is short; anything far past that is not a credential and is
-    // refused before it is buffered whole.
-    if (size > 8_192) throw new Error('Request body is too large.')
-    chunks.push(buffer)
-  }
-  if (chunks.length === 0) return {}
-  const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('Request body must be a JSON object.')
-  }
-  return parsed as Record<string, unknown>
 }
 
 export interface OllamaRouteOptions {

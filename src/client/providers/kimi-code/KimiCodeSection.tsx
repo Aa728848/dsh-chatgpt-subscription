@@ -1,27 +1,30 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import type { SubscriptionPreferencesDto } from '../../../shared/contracts.ts'
 import type {
   KimiCodeLoginFlowStatus,
   KimiCodeModelOption,
-  KimiCodeRequestDiagnostic,
   KimiCodeReasoningEffort,
+  KimiCodeRequestDiagnostic,
   KimiCodeWebStatus,
 } from '../../../shared/kimi-code-contracts.ts'
-import type { SubscriptionPreferencesDto } from '../../../shared/contracts.ts'
 import { AccountPoolSection } from '../../common/AccountPoolSection.tsx'
-import { ContextWindowEditor, contextDraftsFor } from '../../common/ContextWindowEditor.tsx'
-import { ModelChecklist } from '../../common/ModelChecklist.tsx'
+import {
+  ContextWindowSection,
+  LineErrorBanner,
+  LineLoadingPage,
+  useDeviceOAuthSection,
+} from '../../common/DeviceOAuthSectionParts.tsx'
+import { formatCapacity, formatDate } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
-import { SubscriptionApi } from '../codex-chatgpt/api.ts'
-import { CompactionRouteCard } from '../../features/CompactionRouteCard.tsx'
-import { createQuotaFollowUp, type QuotaFollowUp } from '../../common/quota-follow-up.ts'
-import { formatCapacity, formatDate, parsePositiveCapacity } from '../../common/format.ts'
-import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
-import { zh, NS_KIMI_CODE } from './locales.ts'
-import { effortLabel, effortOptions, thinkingOnlyModels, wireLabel } from './labels.ts'
-import { KimiModelCapabilities } from './KimiModelCapabilities.tsx'
-import { KimiQuotaCard } from './KimiQuotaCard.tsx'
 import { useLineDict } from '../../common/line-locale.ts'
 import { LineProxySection } from '../../common/LineProxySection.tsx'
+import { ModelChecklist } from '../../common/ModelChecklist.tsx'
+import { CompactionRouteCard } from '../../features/CompactionRouteCard.tsx'
+import { SubscriptionApi } from '../codex-chatgpt/api.ts'
+import { KimiModelCapabilities } from './KimiModelCapabilities.tsx'
+import { KimiQuotaCard } from './KimiQuotaCard.tsx'
+import { effortLabel, effortOptions, thinkingOnlyModels, wireLabel } from './labels.ts'
+import { NS_KIMI_CODE, zh } from './locales.ts'
 
 const API = '/kimi-code/api'
 const api = createLineApi(API, 'Kimi Code')
@@ -31,20 +34,12 @@ interface Props {
   loadModelDirectory?: () => void
 }
 
-/** One token count as the card prints it. Only a number this build cannot read at all falls back
- * to "暂无". A reported zero prints as "0": zero writes is a reading, while a blank cell reads as
- * "nothing was measured", and the two are different claims.
- */
+/** Distinguishes reported zero from null ("not reported") or unreadable values. */
 function tokenCount(value: number | null | undefined, t: typeof zh): string {
   if (value === null) return t.metricNotReported
   return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString() : t.unknownMetric
 }
 
-/** One byte count as the card prints it. A value the card cannot read prints as "0 B" rather than
- * "NaN B" — an absent measurement is not a measurement of zero bytes. The image budget is a byte
- * budget, so a raw number would be unreadable: the cap sits in the megabytes while a single image
- * can be in the kilobytes.
- */
 function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
   if (bytes >= 1024 * 1024) {
@@ -54,7 +49,6 @@ function formatByteSize(bytes: number): string {
   return `${Math.round(bytes)} B`
 }
 
-/** Human label for the last request's prefix-drift cause. */
 function driftLabel(
   cause: NonNullable<NonNullable<KimiCodeWebStatus['cache']>['lastDrift']>,
   t: typeof zh,
@@ -118,8 +112,8 @@ function KimiLatestRequestRows(input: {
                 : reasoningRatio === null
                   ? tokenCount(reasoning, t)
                   : t.cacheReasoningValue
-                      .replace('{tokens}', tokenCount(reasoning, t))
-                      .replace('{ratio}', `${(reasoningRatio * 100).toFixed(1)}%`)}
+                    .replace('{tokens}', tokenCount(reasoning, t))
+                    .replace('{ratio}', `${(reasoningRatio * 100).toFixed(1)}%`)}
             </span>
           </div>
           {reasoning != null && reasoning >= 1_000 && reasoningRatio !== null && reasoningRatio >= 0.5 && (
@@ -132,77 +126,28 @@ function KimiLatestRequestRows(input: {
 }
 
 export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): React.ReactElement {
-  const [status, setStatus] = useState<KimiCodeWebStatus | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [flow, setFlow] = useState<KimiCodeLoginFlowStatus | null>(null)
-  const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
-  const [savingModel, setSavingModel] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  // The pasted-key entry. The key lives only in this controlled field and in the
-  // submit handler's local, and is cleared whether the submit succeeds or not.
   const [apiKeyOpen, setApiKeyOpen] = useState(false)
   const [apiKeyValue, setApiKeyValue] = useState('')
-  // The API-key row a new key replaces, or null when the key adds an account.
+  // Row id replaced by a submitted key, or null when adding a new API-key account.
   const [apiKeyTarget, setApiKeyTarget] = useState<string | null>(null)
-  // The explicit connection test keeps its result visible; a silent success is indistinguishable from a click that did nothing.
   const [connectionNotice, setConnectionNotice] = useState<string | null>(null)
-  // The compaction card below reads this plugin's own preferences rather than
-  // this line's status: the route is a plugin-level setting, scoped by the host
-  // to kimi-code sessions.
+  // Compaction routing lives in plugin-level preferences rather than this line's status document.
   const [subscriptionApi] = useState(() => new SubscriptionApi())
   const [compactionPreferences, setCompactionPreferences] = useState<SubscriptionPreferencesDto | null>(null)
 
-  /** Follow-up poll owed while the host refreshes the quota behind an answer. */
-  const quotaFollowUp = useRef<QuotaFollowUp | null>(null)
-
-  /** Which status answer may still be applied. So every explicit action retires whatever read is
-   * still in flight, and a read applies its answer only while it is still the newest one. A read
-   * goes out on a timer, on tab focus and after a quota refresh, and its answer can land AFTER the
-   * answer to a switch the user made in between.
-   */
-  const statusGeneration = useRef(0)
-
-  /** Show the answer to an explicit action, and retire any read it outdated. */
-  const applyStatus = useCallback((next: KimiCodeWebStatus) => {
-    statusGeneration.current += 1
-    setStatus(next)
-  }, [])
-
   const t = useLineDict(NS_KIMI_CODE, zh)
+  const line = useDeviceOAuthSection<KimiCodeWebStatus, KimiCodeModelOption>({
+    api,
+    onModelChange,
+    loadModelDirectory,
+    resetAllContextConfirm: t.contextWindowResetAllConfirm,
+    reloadStatusOnQuotaError: true,
+    onAccountActionSuccess: () => setFlow({ status: 'idle' }),
+  })
+  const { status, loading, busy, error, setError, loadStatus, notifyChange, runBusy, mutateStatus } = line
 
-  const notifyChange = useCallback(() => {
-    onModelChange?.()
-    loadModelDirectory?.()
-  }, [onModelChange, loadModelDirectory])
-
-  const loadStatus = useCallback(async (quiet = false) => {
-    const generation = ++statusGeneration.current
-    if (!quiet) setError(null)
-    try {
-      const data = await api.request<KimiCodeWebStatus>('/status')
-      // Stale: an action was answered while this read was in flight, so this
-      // document predates what the card already shows.
-      if (generation !== statusGeneration.current) return
-      setStatus(data)
-      setContextDrafts(contextDraftsFor(data))
-      // An answer that refreshed the quota behind itself is followed up shortly,
-      // so the fresh numbers land without waiting for the next poll.
-      quotaFollowUp.current ??= createQuotaFollowUp()
-      quotaFollowUp.current.observe(data.quotaRefreshing === true, () => { void loadStatus(true) })
-    } catch (err) {
-      if (!quiet && generation === statusGeneration.current) {
-        setError(err instanceof Error ? err.message : String(err))
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  // Read the saved compaction route once, on mount. A status this build cannot
-  // read leaves the card at "follows the conversation model" instead of failing
-  // the whole tab, which is how the card fails elsewhere too.
   useEffect(() => {
     let live = true
     void subscriptionApi.status()
@@ -214,22 +159,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     return () => { live = false }
   }, [subscriptionApi])
 
-  useEffect(() => {
-    void loadStatus()
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void loadStatus(true)
-    }
-    document.addEventListener('visibilitychange', refreshWhenVisible)
-    const timer = window.setInterval(refreshWhenVisible, 60_000)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refreshWhenVisible)
-      quotaFollowUp.current?.cancel()
-    }
-  }, [loadStatus])
-
-  // The login flow runs on the host and is polled here, because authorization
-  // happens in a browser the card does not control.
   useEffect(() => {
     if (flow?.status !== 'pending') return
     const timer = window.setInterval(() => {
@@ -249,26 +178,18 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
       })()
     }, 2000)
     return () => window.clearInterval(timer)
-  }, [flow?.status, loadStatus, notifyChange, t.loginFailed])
+  }, [flow?.status, loadStatus, notifyChange, setError, t.loginFailed])
 
-  /** Start a sign-in; a re-authorization names the row it must sign back in as. */
+  /** Start a sign-in; re-authorization binds the flow to the target row id. */
   const handleLogin = async (accountId?: string) => {
-    try {
-      setBusy('login')
-      setError(null)
+    await runBusy('login', async () => {
       setCopied(false)
       const next = await api.request<KimiCodeLoginFlowStatus>('/login', {
         method: 'POST',
         body: JSON.stringify(accountId === undefined ? {} : { accountId }),
       })
       setFlow(next)
-      // The host already opened the browser; a failed launch is recoverable
-      // because the card always renders the URL and the user code.
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
+    })
   }
 
   const handleCancelLogin = async () => {
@@ -292,51 +213,12 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
     }
   }
 
-  const handleAccountAction = async (
-    action: 'set-primary' | 'delete' | 'clear-cooldown',
-    accountId: string,
-  ) => {
-    try {
-      setBusy(`${action}-${accountId}`)
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/accounts', {
-        method: 'POST',
-        body: JSON.stringify({ action, accountId }),
-      })
-      applyStatus(updated)
-      setFlow({ status: 'idle' })
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const handleSetStrategy = async (strategy: AccountRotationStrategy) => {
-    try {
-      setBusy('strategy')
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/accounts', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'strategy', strategy }),
-      })
-      applyStatus(updated)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  /** Open or close the API-key field for a NEW account. */
   const toggleApiKey = () => {
     setApiKeyOpen((open) => !open)
     setApiKeyTarget(null)
     setApiKeyValue('')
   }
 
-  /** Verify a pasted key on the host and add it (or put it on the row it replaces). */
   const handleSubmitApiKey = async () => {
     const apiKey = apiKeyValue.trim()
     if (apiKey === '') {
@@ -344,31 +226,23 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
       return
     }
     try {
-      setBusy('login-api-key')
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/login/api-key', {
-        method: 'POST',
-        body: JSON.stringify(apiKeyTarget === null ? { apiKey } : { apiKey, accountId: apiKeyTarget }),
+      await mutateStatus('/login/api-key', {
+        busy: 'login-api-key',
+        body: apiKeyTarget === null ? { apiKey } : { apiKey, accountId: apiKeyTarget },
+        syncDrafts: true,
+        notify: true,
+        onSuccess: () => {
+          setApiKeyOpen(false)
+          setApiKeyTarget(null)
+        },
       })
-      applyStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      setApiKeyOpen(false)
-      setApiKeyTarget(null)
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
     } finally {
-      // Submitted or refused, the key is not kept around in the page.
+      // Clear the pasted key regardless of whether the host accepted or rejected it.
       setApiKeyValue('')
-      setBusy(null)
     }
   }
 
-  /** Re-authorize one account. Nothing is deleted: the failure marker is cleared and the device-code
-   * flow runs again, so the account keeps its alias and place in the rotation. An API-key account
-   * cannot be restored by a device-code sign-in (that would add a second, OAuth row), so it opens
-   * the key field bound to that row instead.
-   */
+  /** Re-authorize in place; API-key rows open the key field instead of creating a duplicate OAuth row. */
   const handleRelogin = (accountId: string) => {
     if (status?.accounts?.find((entry) => entry.id === accountId)?.authKind === 'api-key') {
       setApiKeyTarget(accountId)
@@ -376,219 +250,32 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
       setApiKeyOpen(true)
       return
     }
-    void (async () => {
-      try {
-        const updated = await api.request<KimiCodeWebStatus>('/accounts', {
-          method: 'POST',
-          body: JSON.stringify({ action: 'relogin', accountId }),
-        })
-        applyStatus(updated)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
-        return
-      }
-      await handleLogin(accountId)
-    })()
-  }
-
-  const handleRefreshQuota = async () => {
-    try {
-      setBusy('quota')
-      setError(null)
-      // The host reports the real outcome; a failure arrives as a thrown error
-      // carrying the upstream reason rather than an indistinguishable 200.
-      const updated = await api.request<KimiCodeWebStatus>('/quota', { method: 'POST' })
-      applyStatus(updated)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      // Re-read so the card still shows the account and any recorded reason.
-      await loadStatus(true)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const handleRefreshCatalog = async () => {
-    try {
-      setBusy('catalog')
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/catalog/refresh', { method: 'POST' })
-      applyStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
+    line.clearReloginAndRun(accountId, () => handleLogin(accountId))
   }
 
   const handleTestConnection = async () => {
-    try {
-      setBusy('connection')
-      setError(null)
+    await runBusy('connection', async () => {
       setConnectionNotice(null)
       const result = await api.request<{ connected: boolean; latencyMs: number }>('/connection/test', {
         method: 'POST',
       })
       setConnectionNotice(result.connected ? `${t.testSuccess} · ${result.latencyMs} ms` : t.testFailed)
-      // The probe is a real usage call, so the quota shown is now current.
+      // The probe is a real usage call, so refresh quota quietly afterward.
       await loadStatus(true)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
+    })
   }
 
-  const applyEnabled = async (enabledModelIds: string[]) => {
-    try {
-      const updated = await api.request<KimiCodeWebStatus>('/models', {
-        method: 'POST',
-        body: JSON.stringify({ enabledModelIds }),
-      })
-      applyStatus(updated)
-      // A model that was just checked has no draft yet; the context window
-      // section only renders enabled models.
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  const toggleModel = (modelId: string, checked: boolean) => {
-    if (!status) return
-    const current = status.models.filter((model) => model.enabled).map((model) => model.id)
-    const next = checked ? [...new Set([...current, modelId])] : current.filter((id) => id !== modelId)
-    void applyEnabled(next)
-  }
-
-  const setAllModels = (selectAll: boolean) => {
-    if (!status || status.models.length === 0) return
-    void applyEnabled(selectAll ? status.models.map((model) => model.id) : [])
-  }
-
-  const handleUpdateEffort = async (effort: KimiCodeReasoningEffort | null) => {
-    try {
-      const updated = await api.request<KimiCodeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ defaultReasoningEffort: effort }),
-      })
-      applyStatus(updated)
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  const handleUpdateAutoCompactAfterTasks = async (enabled: boolean) => {
-    try {
-      const updated = await api.request<KimiCodeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ autoCompactAfterTasks: enabled }),
-      })
-      applyStatus(updated)
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  const handleSaveContextWindow = async (modelId: string) => {
-    const raw = contextDrafts[modelId] || ''
-    const parsed = parsePositiveCapacity(raw)
-    if (parsed === null) {
-      setError(`Invalid context capacity: ${raw}`)
-      return
-    }
-    try {
-      setSavingModel(modelId)
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ contextWindowOverrides: { [modelId]: parsed } }),
-      })
-      applyStatus(updated)
-      setContextDrafts((prev) => ({ ...prev, [modelId]: formatCapacity(parsed) }))
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSavingModel(null)
-    }
-  }
-
-  /** Clear one override; the row falls back to the catalog length. */
-  const handleResetContextWindow = async (modelId: string) => {
-    try {
-      setSavingModel(modelId)
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ contextWindowOverrides: { [modelId]: null } }),
-      })
-      applyStatus(updated)
-      setContextDrafts((prev) => {
-        const model = updated.models.find((candidate) => candidate.id === modelId)
-        return model === undefined ? prev : { ...prev, [modelId]: formatCapacity(model.defaultContextWindow) }
-      })
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSavingModel(null)
-    }
-  }
-
-  /** Clear every stored override, including models absent from the picker. */
-  const handleResetAllContextWindows = async () => {
-    const models = Object.keys(status?.contextWindowOverrides ?? {})
-    if (models.length === 0) return
-    if (typeof window !== 'undefined' && !window.confirm(t.contextWindowResetAllConfirm)) return
-    try {
-      setBusy('context')
-      setError(null)
-      const updated = await api.request<KimiCodeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ contextWindowOverrides: Object.fromEntries(models.map((model) => [model, null])) }),
-      })
-      applyStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  // Only checked models get a context row; the batch restore still covers every
-  // stored override, including one left behind by a model the user unchecked.
-  const contextModels = status?.models.filter((model) => model.enabled) ?? []
-  const overrideCount = Object.keys(status?.contextWindowOverrides ?? {}).length
-
-  if (loading) {
-    return (
-      <div className="dsha-page">
-        <div className="dsha-empty">{t.loading}</div>
-      </div>
-    )
-  }
+  if (loading) return <LineLoadingPage label={t.loading} />
 
   const quota = status?.quota
-  const account = status?.account
   const models = status?.models ?? []
-  const visibleCount = models.filter((model) => model.enabled).length || 0
   const loginPending = flow?.status === 'pending'
   const apiKeyTargetAlias = apiKeyTarget === null
     ? null
     : (status?.accounts?.find((entry) => entry.id === apiKeyTarget)?.alias ?? apiKeyTarget)
-  // The effort menu follows what the CHECKED models declare (see `labels.ts`),
-  // so a model that only thinks simply leaves no "thinking off" to pick.
   const offeredEfforts = effortOptions(models)
   const savedEffort = status?.defaultReasoningEffort ?? null
-  // A level the checked models do not accept stays visible and flagged; hiding it would leave the stored setting unrepresented.
+  // Keep a saved level visible and flagged when the currently checked models do not accept it.
   const staleEffort = savedEffort !== null && !offeredEfforts.includes(savedEffort) ? savedEffort : null
   const thinkingOnly = thinkingOnlyModels(models.filter((model) => model.enabled))
 
@@ -601,8 +288,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
         busy={busy}
         labels={t}
         onLogin={() => void handleLogin()}
-        // Two ways in, side by side in the heading: the device code (primary)
-        // and a membership API key. The key field itself opens below the list.
         renderLoginActions={() => (
           <div className="dsha-account-add-actions dshkc-login-actions">
             <button className="dsha-btn dsha-btn-primary" disabled={busy !== null} onClick={() => void handleLogin()}>
@@ -622,19 +307,18 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
         renderDetails={(entry) => (entry.authKind === 'api-key'
           ? <span>{t.authMethod}: {t.authMethodApiKey}</span>
           : null)}
-        onSetPrimary={(accountId) => void handleAccountAction('set-primary', accountId)}
-        onDelete={(accountId) => void handleAccountAction('delete', accountId)}
-        onClearCooldown={(accountId) => void handleAccountAction('clear-cooldown', accountId)}
-        onRelogin={(accountId) => handleRelogin(accountId)}
-        onSetStrategy={(strategy) => void handleSetStrategy(strategy)}
+        onSetPrimary={(accountId) => void line.handleAccountAction('set-primary', accountId)}
+        onDelete={(accountId) => void line.handleAccountAction('delete', accountId)}
+        onClearCooldown={(accountId) => void line.handleAccountAction('clear-cooldown', accountId)}
+        onRelogin={handleRelogin}
+        onSetStrategy={(strategy) => void line.handleSetStrategy(strategy)}
         showQuota
         accountCardClassName="dsha-account-card--kimi"
         omitDetails={['lastUsed', 'expires']}
         renderQuota={(entry, _index, now) => (
           <KimiQuotaCard
             quota={entry.quota}
-            // 账号自己的档位名常常是空的（号池条目建于服务端还没回过 level 的时候），
-            // 往线路级快照与凭据里退一级，字标才不至于空着。
+            // Fall back to line-level snapshot/credential plan when the account row has not received a tier yet.
             planName={entry.planName ?? entry.planLabel ?? quota?.planName ?? status?.account?.planName ?? null}
             lastUsedAt={entry.lastUsedAt}
             expiresAt={entry.expiresAt}
@@ -718,15 +402,12 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
           </div>
         )}
 
-        {/* 用量与额度那一整段已经并进上面的账号卡片：套餐是卡片的字标，窗口是卡片里
-            那一条进度条，读取时间在页脚。这里只剩两样没有别处可放的东西——读失败的原因，
-            和再读一次的手动入口。 */}
         {status?.quotaError != null && <p className="dsha-notice">{status.quotaError}</p>}
         <div className="dsha-actions">
           <button
             className="dsha-btn"
             disabled={busy !== null || !status?.authenticated}
-            onClick={() => void handleRefreshQuota()}
+            onClick={() => void line.handleRefreshQuota()}
           >
             {busy === 'quota' ? t.refreshingQuota : t.refreshQuota}
           </button>
@@ -768,8 +449,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
         </div>
         <p className="dsha-muted">{t.cacheDesc}</p>
         {status?.cacheHint != null && (
-          // Shown above the card rather than inside it: the card is about how
-          // well the cache worked, and this says the next turn will not.
           <div className="dsha-warn">{t.cacheExpired.replace('{tokens}', status.cacheHint.totalTokens.toLocaleString())}</div>
         )}
         {status?.cache == null ? (
@@ -799,11 +478,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
                 <span className="dsha-value">{driftLabel(status.cache.lastDrift, t)}</span>
               </div>
             )}
-            {/* How much of the FIRST request already came out of cache. It sits beside the drift row because
-             * it answers the neighbouring question: drift says whether the prefix held, this says whether the
-             * conversation started warm at all — the only visible trace of a prefix inherited from another
-             * conversation on the same account.
-             */}
             {status.cache.opening !== undefined && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.cacheOpening}</span>
@@ -815,9 +489,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
                 </span>
               </div>
             )}
-            {/* The rolling ratio includes newly appended tool results.
-             * This row isolates how much of the previous prompt survived and how much input was new; records without the measurement omit it.
-             */}
             {status.cache.continuation !== undefined && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.cacheContinuation}</span>
@@ -833,10 +504,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             {status.cache.lastRequest !== undefined && (
               <KimiLatestRequestRows status={status} request={status.cache.lastRequest} t={t} />
             )}
-            {/* The write side gets its own row rather than a slot in the meter: a write is billed separately
-             * from a fresh prompt token, and folding it into the fresh count would make the hit ratio above
-             * describe something other than what it says.
-             */}
+            {/* Keep cache writes separate from fresh prompt tokens because they are billed distinctly. */}
             <div className="dsha-row">
               <span className="dsha-label">{t.cacheWrite}</span>
               <span className="dsha-value">{tokenCount(status.cache.cacheWriteTokens, t)}</span>
@@ -852,9 +520,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
                 </span>
               </div>
             )}
-            {/* The image budget gets its own row: the cap and the low-water
-                mark are set in bytes, and the sticky-offload count is what
-                explains a prefix that keeps rebuilding itself. */}
             {status.cache.imageBudget !== undefined && (
               <div className="dsha-row">
                 <span className="dsha-label">{t.cacheImageBudgetLabel}</span>
@@ -873,10 +538,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
         )}
       </section>
 
-      {/* The compaction model is the one setting on this tab that is not the
-          line's own: the host re-routes a compaction only for kimi-code
-          sessions. The card draws its own `dsha-group` section, so nothing is
-          wrapped around it here. */}
       <CompactionRouteCard
         api={subscriptionApi}
         preferences={compactionPreferences}
@@ -901,7 +562,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
       <section className="dsha-group">
         <div className="dsha-grouphead">
           <h3>{t.modelsSection}</h3>
-          <button className="dsha-btn" disabled={busy !== null} onClick={() => void handleRefreshCatalog()}>
+          <button className="dsha-btn" disabled={busy !== null} onClick={() => void line.handleRefreshCatalog()}>
             {busy === 'catalog' ? t.refreshingCatalog : t.refreshCatalog}
           </button>
         </div>
@@ -920,8 +581,8 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             enabled: model.enabled,
           }))}
           busy={busy !== null}
-          onToggle={toggleModel}
-          onToggleAll={setAllModels}
+          onToggle={line.toggleModel}
+          onToggleAll={line.setAllModels}
           groupByVendor
           labels={{ selectAll: t.selectAll, clearAll: t.unselectAll, list: t.modelsSection }}
         />
@@ -944,7 +605,7 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             disabled={busy !== null}
             onChange={(event) => {
               const value = event.currentTarget.value
-              void handleUpdateEffort(value === '' ? null : (value as KimiCodeReasoningEffort))
+              void line.patchSetting({ defaultReasoningEffort: value === '' ? null : (value as KimiCodeReasoningEffort) })
             }}
           >
             <option value="">{t.defaultEffortAuto}</option>
@@ -959,9 +620,6 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
           </select>
         </div>
         {thinkingOnly.length > 0 && (
-          // Said on the card rather than left to the missing option: the next
-          // question a user asks is "why is thinking off gone", and the answer
-          // is that the service rejects it with HTTP 400.
           <p className="dsha-notice">
             {t.effortThinkingOnlyNote.replace('{models}', thinkingOnly.map((model) => model.name).join(' · '))}
           </p>
@@ -972,11 +630,13 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
             <p className="dsha-muted">{t.autoCompactAfterTasksHint}</p>
           </div>
           <input
-            type="checkbox" role="switch" className="dsha-switch"
+            type="checkbox"
+            role="switch"
+            className="dsha-switch"
             aria-label={t.autoCompactAfterTasks}
             checked={status?.autoCompactAfterTasks === true}
             disabled={busy !== null || status === null}
-            onChange={(event) => { void handleUpdateAutoCompactAfterTasks(event.currentTarget.checked) }}
+            onChange={(event) => { void line.patchSetting({ autoCompactAfterTasks: event.currentTarget.checked }) }}
           />
         </div>
         <div className="dsha-pref-row">
@@ -987,48 +647,17 @@ export function KimiCodeSection({ onModelChange, loadModelDirectory }: Props): R
         </div>
       </section>
 
-      <section className="dsha-group">
-        <div className="dsha-grouphead">
-          <h3>{t.contextWindowSection}</h3>
-        </div>
-        <p className="dsha-muted">{t.contextWindowHint}</p>
-        <ContextWindowEditor
-          rows={contextModels.map((model: KimiCodeModelOption) => ({
-            id: model.id,
-            name: model.name,
-            draft: contextDrafts[model.id] ?? '',
-            meta: model.defaultContextWindow < model.contextWindow
-              ? formatCapacity(model.contextWindow)
-              : undefined,
-            inputLabel: `${model.name} context window`,
-            hasOverride: status?.contextWindowOverrides[model.id] !== undefined,
-            saving: savingModel === model.id,
-          }))}
-          labels={{
-            tokens: t.tokens,
-            save: t.save,
-            saving: t.saving,
-            reset: t.contextWindowReset,
-            resetAll: t.contextWindowResetAll,
-            empty: t.contextWindowNoneEnabled,
-          }}
-          busy={busy !== null}
-          overrideCount={overrideCount}
-          metaClassName="dsha-model-meta"
-          onDraftChange={(id, draft) => setContextDrafts((prev) => ({ ...prev, [id]: draft }))}
-          onCommit={(id) => void handleSaveContextWindow(id)}
-          onReset={(id) => void handleResetContextWindow(id)}
-          onResetAll={() => void handleResetAllContextWindows()}
-        />
-      </section>
+      <ContextWindowSection
+        line={line}
+        labels={t}
+        metaClassName="dsha-model-meta"
+        getMeta={(model) => (model.defaultContextWindow < model.contextWindow
+          ? formatCapacity(model.contextWindow)
+          : undefined)}
+      />
 
       <LineProxySection line="kimi-code" />
-
-      {error && (
-        <div className="dsha-error">
-          <div>{error}</div>
-        </div>
-      )}
+      <LineErrorBanner error={error} />
     </div>
   )
 }

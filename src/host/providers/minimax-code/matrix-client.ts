@@ -4,6 +4,7 @@ import type { MinimaxCodeRegion } from '../../../shared/minimax-code-contracts.t
 import { classifyMinimaxFailure, type MinimaxFailureClassification } from './adapter.ts'
 import { summarizeFailureBody } from './client.ts'
 import { PROVIDER_NAME, agentBaseUrl } from './types.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** Prefix every Matrix media tool hangs off. */
 export const MATRIX_API_PREFIX = '/mavis/api/v1/mcp'
@@ -45,13 +46,6 @@ export function matrixRequestHeaders(accessToken: string): Record<string, string
     'content-type': 'application/json',
     'user-agent': MATRIX_USER_AGENT,
   }
-}
-
-/** A JSON object, or undefined for anything else (including a failed parse). */
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 /** The whole number one field holds, or undefined when it holds anything else. */

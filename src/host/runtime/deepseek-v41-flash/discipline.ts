@@ -3,6 +3,7 @@
  * 并保持面向用户的输出可读。正文逐字节恒定，不随步数或工具列表变化。
  */
 import { isDeepSeekV41FlashScope } from './match.ts'
+import { installSystemPromptTailSection } from '../event-host.ts'
 
 /** 注入系统提示词的分节名（全局唯一）。 */
 export const DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION = 'plugin:deepseek-v41-flash-discipline'
@@ -43,72 +44,8 @@ export const DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT = [
   'Use formatting sparingly. Reserve bold for occasional genuine emphasis—never bold every bullet lead-in, full sentences, or inline code spans. Keep lists flat (at most two levels deep, 3–6 concise items per group). Use Markdown tables only for compact multi-column comparisons (2–4 short columns), never for multi-sentence prose. Summarize tool work by outcome and verified evidence rather than narrating every read or command, and cite paths or symbols instead of pasting long unmodified code blocks.',
 ].join('\n')
 
-interface AssembledSectionLike {
-  readonly name?: unknown
-  readonly order?: unknown
-  readonly text?: unknown
-  readonly interpolate?: unknown
-}
-
-interface PresentationLike {
-  readonly sections?: readonly AssembledSectionLike[]
-  readonly [key: string]: unknown
-}
-
-interface AssembleContextLike {
-  readonly scope?: unknown
-  readonly agent?: unknown
-  readonly modelSelection?: unknown
-}
-
-interface EventHostLike {
-  on?(name: string, listener: (...args: never[]) => unknown, options?: unknown): unknown
-  off?(name: string, listener: (...args: never[]) => unknown): unknown
-}
-
 export interface DisciplineGuardOptions {
   readonly enabled?: () => boolean
-}
-
-function isEnabled(read: (() => boolean) | undefined): boolean {
-  if (read === undefined) return true
-  try {
-    return read() !== false
-  } catch {
-    return false
-  }
-}
-
-function subscribeAssemble(
-  host: EventHostLike | undefined,
-  listener: (
-    assembly: PresentationLike,
-    context: AssembleContextLike,
-    next: () => Promise<PresentationLike>,
-  ) => Promise<PresentationLike>,
-): (() => void) | undefined {
-  if (typeof host?.on !== 'function') return undefined
-  const attempts: readonly unknown[] = [{ global: true }, undefined]
-  for (const options of attempts) {
-    try {
-      const handle = options === undefined
-        ? host.on('system-prompt/assemble', listener as never)
-        : host.on('system-prompt/assemble', listener as never, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (handle !== null && typeof handle === 'object' && typeof (handle as { dispose?: unknown }).dispose === 'function') {
-        return () => { (handle as { dispose(): void }).dispose() }
-      }
-      return () => {
-        try {
-          host.off?.('system-prompt/assemble', listener as never)
-        } catch {
-        }
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
 }
 
 /** 安装仅对 V4.1 Flash 生效的纪律注入器；宿主无事件总线时返回空操作。 */
@@ -116,41 +53,17 @@ export function installDeepSeekV41FlashDiscipline(
   ctx: unknown,
   options: DisciplineGuardOptions = {},
 ): () => void {
-  const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
-  let disposed = false
-
-  const onAssemble = async (
-    _assembly: PresentationLike,
-    context: AssembleContextLike,
-    next: () => Promise<PresentationLike>,
-  ): Promise<PresentationLike> => {
-    const result = await next()
-    if (disposed || !isEnabled(options.enabled)) return result
-    const scope = context?.scope ?? context?.agent
-    if (!isDeepSeekV41FlashScope(scope, context?.modelSelection)) return result
-    const sections = Array.isArray(result?.sections) ? result.sections : undefined
-    if (sections === undefined) return result
-    if (sections.some(section => section?.name === DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION)) return result
-
-    const entry: AssembledSectionLike = {
-      name: DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
-      order: DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
-      text: DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
-      interpolate: false,
-    }
-    // 始终追加在系统提示词末尾：不移动人设、工具说明与 `tools:sdk`，保持前缀缓存共享，
-    // 同时紧邻对话历史以提高遵循度。
-    return { ...result, sections: [...sections, entry] }
-  }
-
-  const off = subscribeAssemble(host, onAssemble)
-  return () => {
-    if (disposed) return
-    disposed = true
-    try {
-      off?.()
-    } catch {
-      // 卸载期忽略单点失败。
-    }
-  }
+  return installSystemPromptTailSection(ctx, {
+    enabled: options.enabled,
+    resolveSection: (scope, modelSelection) => (
+      isDeepSeekV41FlashScope(scope, modelSelection)
+        ? {
+          name: DEEPSEEK_V41_FLASH_DISCIPLINE_SECTION,
+          order: DEEPSEEK_V41_FLASH_DISCIPLINE_ORDER,
+          text: DEEPSEEK_V41_FLASH_DISCIPLINE_TEXT,
+          interpolate: false,
+        }
+        : undefined
+    ),
+  })
 }

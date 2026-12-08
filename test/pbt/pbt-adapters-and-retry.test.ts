@@ -418,6 +418,25 @@ describe('Adapters, Retry Classification, Compaction & Local Brokers (PBT)', () 
     expect(oc.some((c) => c.type === 'reasoning-delta')).toBe(true)
     expect(oc.some((c) => c.type === 'text-delta')).toBe(true)
     expect(oc.some((c) => c.type === 'finish' && c.reason.kind === 'stop')).toBe(true)
+    // Ollama closeStream is idempotent and applyEvent after finish emits nothing
+    expect(closeOllamaStream(os)).toEqual([])
+    assertProperty(
+      arb.array(arb.oneOf<{ type: 'text' | 'thinking'; text: string }>(
+        arb.map(arb.string({ maxLength: 16 }), (text) => ({ type: 'text' as const, text })),
+        arb.map(arb.string({ maxLength: 16 }), (text) => ({ type: 'thinking' as const, text })),
+      ), { minLength: 1, maxLength: 8 }),
+      (tailEvents) => {
+        const s = createOllamaStreamState()
+        const firstClose = closeOllamaStream(s)
+        expect(firstClose.filter((c) => c.type === 'finish')).toHaveLength(1)
+        expect(closeOllamaStream(s)).toEqual([])
+        for (const ev of tailEvents) {
+          expect(applyOllamaEvent(s, ev)).toEqual([])
+        }
+        expect(closeOllamaStream(s)).toEqual([])
+      },
+      { numRuns: 60, seed: 8012 },
+    )
 
     // Kimi OAuth transient error class & refresh rejection cache, whitespace repair & tiered body ceiling
     resetRefreshRejections()

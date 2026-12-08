@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isSameOriginMutation } from '../../common/same-origin.ts'
-import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
 import {
   RELAYONE_PROVIDER_ID,
   RELAYONE_ROUTE_PREFIX,
@@ -21,34 +20,7 @@ import {
 import { testRelayOneConnection } from './client.ts'
 import { idleRelayOneQuota, type RelayOneQuotaReader } from './quota.ts'
 import { RELAYONE_MODELS_URL, relayOneHeaders, relayOneSafeDetail } from './types.ts'
-
-const MAX_BODY_BYTES = 64 * 1024
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-function methodNotAllowed(response: ServerResponse): void { sendJson(response, 405, { ok: false, error: 'Method Not Allowed' }) }
-function crossOrigin(response: ServerResponse): void { sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' }) }
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) { reject(new Error('Request body too large')); request.destroy(); return }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try { resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>) }
-      catch { reject(new Error('Malformed JSON request')) }
-    })
-    request.on('error', reject)
-  })
-}
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
-}
+import { parseCommonSettingsPatch, sendJson, sendMethodNotAllowed as methodNotAllowed, rejectCrossOrigin as crossOrigin, readRequestJson as readJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 /**
  * Ask the upstream whether one key works, without storing it. The model listing is the
@@ -131,32 +103,12 @@ function parseSettingsPatch(body: Record<string, unknown>, catalog: RelayOneCata
   const chatIds = new Set(entries.filter(entry => entry.kind === 'chat').map(entry => entry.id))
   const imageIds = new Set(entries.filter(entry => entry.kind === 'image').map(entry => entry.id))
   const videoIds = new Set(entries.filter(entry => entry.kind === 'video').map(entry => entry.id))
-  const patch: RelayOneSettingsPatch = {}
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') throw new Error('enabled must be boolean')
-    patch.enabled = body.enabled
-  }
-  if (body.enabledModelIds !== undefined) {
-    if (!Array.isArray(body.enabledModelIds) || body.enabledModelIds.some(id => typeof id !== 'string')) throw new Error('enabledModelIds must be a string array')
-    const ids = [...new Set(body.enabledModelIds as string[])]
-    if (ids.some(id => !chatIds.has(id))) throw new Error('enabledModelIds contains a model outside the current key catalog')
-    patch.enabledModelIds = ids
-  }
-  if (body.contextWindowOverrides !== undefined) {
-    if (typeof body.contextWindowOverrides !== 'object' || body.contextWindowOverrides === null || Array.isArray(body.contextWindowOverrides)) throw new Error('contextWindowOverrides must be an object')
-    const overrides: ContextWindowOverridePatch = {}
-    for (const [id, value] of Object.entries(body.contextWindowOverrides)) {
-      if (!chatIds.has(id)) throw new Error('contextWindowOverrides contains an unknown chat model')
-      if (value === null) overrides[id] = null
-      else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000) overrides[id] = value
-      else throw new Error('context window override must be null or a positive safe integer')
-    }
-    patch.contextWindowOverrides = overrides
-  }
-  if (body.defaultReasoningEffort !== undefined) {
-    if (body.defaultReasoningEffort !== null && !isRelayOneReasoningEffort(body.defaultReasoningEffort)) throw new Error('invalid reasoning effort')
-    patch.defaultReasoningEffort = body.defaultReasoningEffort
-  }
+  const patch = parseCommonSettingsPatch(body, {
+    knownModelIds: () => chatIds,
+    unknownModelError: 'enabledModelIds contains a model outside the current key catalog',
+    unknownOverrideError: 'contextWindowOverrides contains an unknown chat model',
+    isReasoningEffort: isRelayOneReasoningEffort,
+  }) as RelayOneSettingsPatch
   if (body.imageModel !== undefined) {
     if (body.imageModel !== null && (typeof body.imageModel !== 'string' || !imageIds.has(body.imageModel))) throw new Error('invalid image model')
     patch.imageModel = body.imageModel
@@ -209,10 +161,7 @@ export function registerRelayOneRoutes(
       await verifyRelayOneKey(apiKey)
       const alias = typeof body.alias === 'string' && body.alias.trim() !== '' ? body.alias.trim() : undefined
       await pool.addAccount({ apiKey, authenticatedAt: Date.now() }, alias)
-      catalog.reset()
-      options.quota?.reset()
-      ctx.emit?.('llm/adapters-updated')
-      await Promise.all([catalog.refresh(true), options.quota?.refresh(true)])
+      await keysChanged()
       return
     }
     if (action === 'test') {
@@ -225,10 +174,7 @@ export function registerRelayOneRoutes(
       // request read it. The catalog and quota follow the selected key, so both
       // are re-scoped here rather than on the next timer tick.
       await pool.switchTo(accountId)
-      catalog.reset()
-      options.quota?.reset()
-      ctx.emit?.('llm/adapters-updated')
-      await Promise.all([catalog.refresh(true), options.quota?.refresh(true)])
+      await keysChanged()
       return
     }
     if (action === 'set-primary' && accountId !== undefined) {

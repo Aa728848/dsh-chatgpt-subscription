@@ -1,8 +1,5 @@
-/** The Claude card's state, effects and actions. The view reads one named shape — see
- * `ClaudeSectionView` — so the contract between the two is visible here rather than inferred from
- * a thousand lines of JSX.
- */
-import { useCallback, useEffect, useRef, useState } from 'react'
+/** The Claude card's state, effects and actions, exposed as `ClaudeSectionView`. */
+import { useEffect, useState } from 'react'
 import type { AccountRotationStrategy } from '../../../shared/account-pool-contracts.ts'
 import type {
   ClaudeAccountQuota,
@@ -15,96 +12,63 @@ import type {
   ClaudeReasoningEffort,
   ClaudeWebStatus,
 } from '../../../shared/claude-contracts.ts'
-import { contextDraftsFor } from '../../common/ContextWindowEditor.tsx'
 import { formatCapacity, parsePositiveCapacity } from '../../common/format.ts'
 import { createLineApi } from '../../common/line-api.ts'
-import { createQuotaFollowUp, type QuotaFollowUp } from '../../common/quota-follow-up.ts'
-import { zh, NS_CLAUDE } from './locales.ts'
 import { useLineDict } from '../../common/line-locale.ts'
+import {
+  openAuthUrl,
+  useSubscriptionPoolSection,
+  type SubscriptionPoolSectionProps,
+} from '../../common/useSubscriptionPoolSection.ts'
+import { NS_CLAUDE, zh } from './locales.ts'
 
 const API = '/claude/api'
 const api = createLineApi(API, 'Claude')
 
-/** The poll cadence of a pending sign-in. There is NO SSE channel in this plugin — every sibling
- * line polls 'login/status' on a timer while the user is in the browser, and this one does the
- * same so a stalled flow is visible rather than silent.
- */
+/** Pending sign-in poll cadence; the plugin uses polling instead of SSE so stalled flows stay visible. */
 const LOGIN_POLL_MS = 2000
 
 /** The seats the settings hub hands the card; both optional, so a bare render works. */
-export interface ClaudeSectionProps {
-  onModelChange?: () => void
-  loadModelDirectory?: () => void
-}
+export interface ClaudeSectionProps extends SubscriptionPoolSectionProps {}
 
-/** Everything the card's view consumes, grouped by kind. Returned as one named shape instead of
- * one status blob: a reader can see at a glance what the hook tracks, what it computes from a
- * status answer, and what the view is allowed to ask it to do.
- */
 export interface ClaudeSectionView {
-
   state: {
-
     status: ClaudeWebStatus | null
-
     loading: boolean
-
     busy: string | null
-
     error: string | null
-
     flow: ClaudeLoginFlowDto | null
-
     connection: ClaudeConnectionDto | null
-
     pasteValue: string
-
     contextDrafts: Record<string, string>
-
     savingModel: string | null
-
     maxTokensDrafts: Record<string, string>
   }
-
   derived: {
-
     accounts: ClaudeAccountSummaryDto[]
-
     hasAdopted: boolean
-
     contextModels: ClaudeModelOption[]
-
     overrideCount: number
-
     maxTokensOverrideCount: number
-
     quota: ClaudeAccountQuota | null | undefined
-
     windows: ClaudeQuotaWindow[]
-    /** The line's dictionary, handed to the shared pool card as one object. The hook already owns it
-     * for its own sentences, so the view takes the same object from here rather than reaching for a
-     * second import.
-     */
     poolLabels: typeof zh
   }
-
   actions: {
     /** Start a sign-in; opens the authorize page when the flow carries one. */
     login(): Promise<void>
     cancelLogin(): Promise<void>
-
     submitPaste(): Promise<void>
     /** Add the local Claude Code sign-in as a snapshot. */
     adopt(): Promise<void>
     /** Forget every imported snapshot, or one of them. */
     stopImporting(accountId?: string): Promise<void>
-
     accountAction(
       action: 'set-primary' | 'delete' | 'clear-cooldown',
       accountId: string,
     ): Promise<void>
     setStrategy(strategy: AccountRotationStrategy): Promise<void>
-    /** Re-authorize ONE account; the returned flow starts the polling above. */
+    /** Re-authorize ONE account; the returned flow drives the polling loop. */
     relogin(accountId: string): void
     refreshQuota(): Promise<void>
     refreshCatalog(): Promise<void>
@@ -117,7 +81,7 @@ export interface ClaudeSectionView {
     updateFastMode(checked: boolean): Promise<void>
     updateCacheKeepalive(checked: boolean): Promise<void>
     updateAutoCompactSubagents(checked: boolean): Promise<void>
-  updateAutoCompactAfterTasks(checked: boolean): Promise<void>
+    updateAutoCompactAfterTasks(checked: boolean): Promise<void>
     saveContextWindow(modelId: string): Promise<void>
     resetContextWindow(modelId: string): Promise<void>
     resetAllContextWindows(): Promise<void>
@@ -125,24 +89,34 @@ export interface ClaudeSectionView {
     saveMaxTokens(modelId: string): Promise<void>
     resetMaxTokens(modelId: string): Promise<void>
     resetAllMaxTokens(): Promise<void>
-
     updateContextDraft(modelId: string, draft: string): void
-
     setPasteValue(value: string): void
   }
 }
 
 export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSectionProps): ClaudeSectionView {
-  const [status, setStatus] = useState<ClaudeWebStatus | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const t = useLineDict(NS_CLAUDE, zh)
+  const base = useSubscriptionPoolSection<ClaudeWebStatus, ClaudeConnectionDto, ClaudeModelOption>({
+    api,
+    onModelChange,
+    loadModelDirectory,
+    modelsPath: '/models',
+    clearErrorOnModelChange: false,
+    skipEmptySelectAll: true,
+    clearConnectionBeforeTest: true,
+    // Connection probe exercises the live account, so follow it with a quiet quota reload.
+    reloadStatusAfterTest: true,
+    reloadStatusOnQuotaError: true,
+    invalidContextMessage: (raw) => t.contextWindowInvalid.replace('{value}', raw),
+    resetAllContextConfirm: t.contextWindowResetAllConfirm,
+  })
+  const { status, loadStatus, notifyChange, reportError, setError, runBusy, mutateStatus } = base
+
   const [flow, setFlow] = useState<ClaudeLoginFlowDto | null>(null)
   const [pasteValue, setPasteValue] = useState('')
-  const [contextDrafts, setContextDrafts] = useState<Record<string, string>>({})
-  const [savingModel, setSavingModel] = useState<string | null>(null)
   const [maxTokensDrafts, setMaxTokensDrafts] = useState<Record<string, string>>({})
-  // Drafts follow what the host reports; they reset only when a saved value or a default changes.
+
+  // Reset drafts only when a saved override or catalog default actually changes.
   const maxTokensKey = JSON.stringify([
     status?.maxTokensOverrides ?? {},
     (status?.models ?? []).map((model) => [model.id, model.defaultMaxTokens]),
@@ -151,60 +125,10 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     const [overrides, defaults] = JSON.parse(maxTokensKey) as [Record<string, number>, [string, number][]]
     setMaxTokensDrafts(Object.fromEntries(defaults.map(([id, fallback]) => [id, formatCapacity(overrides[id] ?? fallback)])))
   }, [maxTokensKey])
-  const [connection, setConnection] = useState<ClaudeConnectionDto | null>(null)
 
-  /** Follow-up poll owed while the host refreshes the quota behind an answer. */
-  const quotaFollowUp = useRef<QuotaFollowUp | null>(null)
-
-  const t = useLineDict(NS_CLAUDE, zh)
-
-  const notifyChange = useCallback(() => {
-    onModelChange?.()
-    loadModelDirectory?.()
-  }, [onModelChange, loadModelDirectory])
-
-  const reportError = useCallback((err: unknown): void => {
-    setError(err instanceof Error ? err.message : String(err))
-  }, [])
-
-  const loadStatus = useCallback(async (quiet = false) => {
-    if (!quiet) setError(null)
-    try {
-      const data = await api.request<ClaudeWebStatus>('/status')
-      setStatus(data)
-      setContextDrafts(contextDraftsFor(data))
-      // An answer that refreshed the quota behind itself is followed up shortly,
-      // so the fresh numbers land without waiting for the next 60 s poll.
-      quotaFollowUp.current ??= createQuotaFollowUp()
-      quotaFollowUp.current.observe(data.quotaRefreshing === true, () => { void loadStatus(true) })
-    } catch (err) {
-      if (!quiet) reportError(err)
-    } finally {
-      setLoading(false)
-    }
-  }, [reportError])
-
+  // Drive every sign-in entry point (fresh login or per-account relogin) through one poll loop.
   useEffect(() => {
-    void loadStatus()
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void loadStatus(true)
-    }
-    document.addEventListener('visibilitychange', refreshWhenVisible)
-    const timer = window.setInterval(refreshWhenVisible, 60_000)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refreshWhenVisible)
-      quotaFollowUp.current?.cancel()
-    }
-  }, [loadStatus])
-
-  // The sign-in flow runs on the host and is polled here, because authorization
-  // happens in a browser this card does not control. Every entry point into the
-  // flow — the account card's sign-in button, the two-option login action, and a
-  // per-account re-login — ends in the same 'pending' state, so one effect
-  // drives all of them.
-  useEffect(() => {
-    // Polling continues through `exchanging`; stopping there could leave the card stuck after the host finished the exchange.
+    // Keep polling through `exchanging` so the card cannot stall after the host finishes token exchange.
     if (flow?.status !== 'pending' && flow?.status !== 'exchanging') return
     const timer = window.setInterval(() => {
       void (async () => {
@@ -219,37 +143,33 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
             setError(poll.error || t.loginFailed)
           }
         } catch {
-          // A failed poll is transient; the next tick retries.
+          // Transient poll failure; the next tick retries.
         }
       })()
     }, LOGIN_POLL_MS)
     return () => window.clearInterval(timer)
-  }, [flow?.status, loadStatus, notifyChange, t.loginFailed])
+  }, [flow?.status, loadStatus, notifyChange, setError, t.loginFailed])
 
-  const login = async () => {
-    try {
-      setBusy('login')
-      setError(null)
-      setPasteValue('')
-      const next = await api.request<ClaudeLoginFlowDto>('/login', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      })
-      setFlow(next)
-      // The card alone opens the authorization page; opening it from the host too produced duplicate tabs.
-      // If a popup is blocked, the same link stays visible below.
-      if (next.authUrl) window.open(next.authUrl, '_blank', 'noopener,noreferrer')
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+  const startLogin = (busyKey: string, body: Record<string, string>) => runBusy(busyKey, async () => {
+    setPasteValue('')
+    const next = await api.request<ClaudeLoginFlowDto>('/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    setFlow(next)
+    openAuthUrl(next.authUrl)
+  })
+
+  const login = () => startLogin('login', {})
+
+  /** Re-authorize one account in place, preserving its alias and rotation slot. */
+  const relogin = (accountId: string): void => {
+    void startLogin(`relogin-${accountId}`, { accountId })
   }
 
   const cancelLogin = async () => {
     try {
-      const next = await api.request<ClaudeLoginFlowDto>('/login/cancel', { method: 'POST' })
-      setFlow(next)
+      setFlow(await api.request<ClaudeLoginFlowDto>('/login/cancel', { method: 'POST' }))
     } catch (err) {
       reportError(err)
     }
@@ -257,348 +177,59 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
 
   const submitPaste = async () => {
     if (pasteValue.trim() === '') return
-    try {
-      setBusy('login-input')
-      setError(null)
-      // The route answers with the refreshed STATUS, not with the flow: a
-      // successful exchange stores the credential, so the account card, the
-      // models and the quota are all stale by the time it returns.
-      const updated = await api.request<ClaudeWebStatus>('/login/input', {
-        method: 'POST',
-        body: JSON.stringify({ input: pasteValue }),
-      })
-      setStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      setFlow({ status: 'idle' })
-      setPasteValue('')
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+    await mutateStatus('/login/input', {
+      busy: 'login-input',
+      body: { input: pasteValue },
+      syncDrafts: true,
+      notify: true,
+      onSuccess: () => {
+        setFlow({ status: 'idle' })
+        setPasteValue('')
+      },
+    })
   }
 
-  /**
-   * Add the local Claude Code sign-in as a snapshot.
-   *
-   * The host reads the file; the card only asks for the import.
-   */
   const adopt = async () => {
-    try {
-      setBusy('adopt')
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/adopt', { method: 'POST' })
-      setStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+    await mutateStatus('/adopt', { busy: 'adopt', syncDrafts: true, notify: true })
   }
 
-  /** Forget every imported snapshot, or one of them. Claude Code's file is untouched. */
+  /** Forget every imported snapshot, or one of them; Claude Code's own file stays untouched. */
   const stopImporting = async (accountId?: string) => {
-    try {
-      setBusy(accountId === undefined ? 'adopt-disable' : `adopt-disable-${accountId}`)
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/adopt/disable', {
-        method: 'POST',
-        body: JSON.stringify(accountId === undefined ? {} : { accountId }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+    await mutateStatus('/adopt/disable', {
+      busy: accountId === undefined ? 'adopt-disable' : `adopt-disable-${accountId}`,
+      body: accountId === undefined ? {} : { accountId },
+      notify: true,
+    })
   }
 
   const accountAction = async (
     action: 'set-primary' | 'delete' | 'clear-cooldown',
     accountId: string,
   ) => {
-    try {
-      setBusy(`${action}-${accountId}`)
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/accounts', {
-        method: 'POST',
-        body: JSON.stringify({ action, accountId }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+    await mutateStatus('/accounts', {
+      busy: `${action}-${accountId}`,
+      body: { action, accountId },
+      notify: true,
+    })
   }
 
   const setStrategy = async (strategy: AccountRotationStrategy) => {
-    try {
-      setBusy('strategy')
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/accounts', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'strategy', strategy }),
-      })
-      setStatus(updated)
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+    await mutateStatus('/accounts', {
+      busy: 'strategy',
+      body: { action: 'strategy', strategy },
+    })
   }
 
-  /** Re-authorize ONE account. Nothing is deleted: the sign-in route is addressed at this account
-   * id, so the new credential lands in that row and keeps its alias and place in the rotation. The
-   * flow DTO it returns is what starts the polling above.
-   */
-  const relogin = (accountId: string): void => {
-    void (async () => {
-      try {
-        setBusy(`relogin-${accountId}`)
-        setError(null)
-        setPasteValue('')
-        const next = await api.request<ClaudeLoginFlowDto>('/login', {
-          method: 'POST',
-          body: JSON.stringify({ accountId }),
-        })
-        setFlow(next)
-        if (next.authUrl) window.open(next.authUrl, '_blank', 'noopener,noreferrer')
-      } catch (err) {
-        reportError(err)
-      } finally {
-        setBusy(null)
-      }
-    })()
-  }
-
-  const refreshQuota = async () => {
-    try {
-      setBusy('quota')
-      setError(null)
-      // A quota FAILURE is not a failed request: it arrives as `quotaError` on a
-      // 200, so the card keeps rendering the account beside the reason.
-      const updated = await api.request<ClaudeWebStatus>('/quota', { method: 'POST' })
-      setStatus(updated)
-    } catch (err) {
-      reportError(err)
-      // Re-read so the card still shows the account and any recorded reason.
-      await loadStatus(true)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const refreshCatalog = async () => {
-    try {
-      setBusy('catalog')
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/catalog/refresh', { method: 'POST' })
-      setStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const testConnection = async () => {
-    try {
-      setBusy('connection')
-      setError(null)
-      setConnection(null)
-      // A refusal is a VALUE here: the route answers 200 with `connected: false`
-      // and a reason, because explaining the refusal is the whole job.
-      const result = await api.request<ClaudeConnectionDto>('/connection/test', { method: 'POST' })
-      setConnection(result)
-      // The probe is a real request against the account, so the quota shown is
-      // now current.
-      await loadStatus(true)
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const applyEnabled = async (enabledModelIds: string[]) => {
-    try {
-      const updated = await api.request<ClaudeWebStatus>('/models', {
-        method: 'POST',
-        body: JSON.stringify({ enabledModelIds }),
-      })
-      setStatus(updated)
-      // A model that was just checked has no draft yet; the context window
-      // section only renders enabled models.
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    }
-  }
-
-  const toggleModel = (modelId: string, checked: boolean) => {
-    if (!status) return
-    const current = status.models.filter((model) => model.enabled).map((model) => model.id)
-    const next = checked ? [...new Set([...current, modelId])] : current.filter((id) => id !== modelId)
-    void applyEnabled(next)
-  }
-
-  const setAllModels = (selectAll: boolean) => {
-    if (!status || status.models.length === 0) return
-    void applyEnabled(selectAll ? status.models.map((model) => model.id) : [])
-  }
-
-  const updateEffort = async (effort: ClaudeReasoningEffort | null) => {
-    try {
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ defaultReasoningEffort: effort }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    }
-  }
-
-  const updateCacheTtl = async (ttl: ClaudeCacheTtl | null) => {
-    try {
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ cacheTtl: ttl }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    }
-  }
-
-  const updateSubagentCacheTtl = async (ttl: ClaudeCacheTtl | null) => {
-    try {
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ subagentCacheTtl: ttl }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    }
-  }
-
-  const updateBooleanSetting = async (field: 'fastMode' | 'cacheKeepalive' | 'autoCompactSubagents' | 'autoCompactAfterTasks', checked: boolean) => {
-    try {
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST', body: JSON.stringify({ [field]: checked }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    }
-  }
-  const updateFastMode = (checked: boolean) => updateBooleanSetting('fastMode', checked)
-  const updateCacheKeepalive = (checked: boolean) => updateBooleanSetting('cacheKeepalive', checked)
-  const updateAutoCompactSubagents = (checked: boolean) => updateBooleanSetting('autoCompactSubagents', checked)
-  const updateAutoCompactAfterTasks = (checked: boolean) => updateBooleanSetting('autoCompactAfterTasks', checked)
-
-  const saveContextWindow = async (modelId: string) => {
-    const raw = contextDrafts[modelId] || ''
-    const parsed = parsePositiveCapacity(raw)
-    if (parsed === null) {
-      setError(t.contextWindowInvalid.replace('{value}', raw))
-      return
-    }
-    try {
-      setSavingModel(modelId)
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ contextWindowOverrides: { [modelId]: parsed } }),
-      })
-      setStatus(updated)
-      setContextDrafts((prev) => ({ ...prev, [modelId]: formatCapacity(parsed) }))
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setSavingModel(null)
-    }
-  }
-
-  /** Clear one override. `null` is the card's "restore the catalog default" and the host preserves
-   * it through its own normalization, which is what makes this a delete rather than a save of the
-   * default value.
-   */
-  const resetContextWindow = async (modelId: string) => {
-    try {
-      setSavingModel(modelId)
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ contextWindowOverrides: { [modelId]: null } }),
-      })
-      setStatus(updated)
-      setContextDrafts((prev) => {
-        const model = updated.models.find((candidate) => candidate.id === modelId)
-        return model === undefined ? prev : { ...prev, [modelId]: formatCapacity(model.defaultContextWindow) }
-      })
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setSavingModel(null)
-    }
-  }
-
-  /** Clear every stored override, including models absent from the picker. */
-  const resetAllContextWindows = async () => {
-    const models = Object.keys(status?.contextWindowOverrides ?? {})
-    if (models.length === 0) return
-    if (typeof window !== 'undefined' && !window.confirm(t.contextWindowResetAllConfirm)) return
-    try {
-      setBusy('context')
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ contextWindowOverrides: Object.fromEntries(models.map((model) => [model, null])) }),
-      })
-      setStatus(updated)
-      setContextDrafts(contextDraftsFor(updated))
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setBusy(null)
-    }
+  const patchSetting = async (body: Record<string, unknown>) => {
+    await mutateStatus('/settings', { body, clearError: false, notify: true })
   }
 
   const postMaxTokens = async (patch: Record<string, number | null>, modelId: string | null) => {
-    try {
-      if (modelId === null) setBusy('maxTokens')
-      else setSavingModel(modelId)
-      setError(null)
-      const updated = await api.request<ClaudeWebStatus>('/settings', {
-        method: 'POST',
-        body: JSON.stringify({ maxTokensOverrides: patch }),
-      })
-      setStatus(updated)
-      notifyChange()
-    } catch (err) {
-      reportError(err)
-    } finally {
-      if (modelId === null) setBusy(null)
-      else setSavingModel(null)
-    }
+    await mutateStatus('/settings', {
+      ...(modelId === null ? { busy: 'maxTokens' } : { savingModel: modelId }),
+      body: { maxTokensOverrides: patch },
+      notify: true,
+    })
   }
 
   const saveMaxTokens = async (modelId: string) => {
@@ -625,39 +256,30 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
     setMaxTokensDrafts((prev) => ({ ...prev, [modelId]: draft }))
   }
 
-  const updateContextDraft = (modelId: string, draft: string): void => {
-    setContextDrafts((prev) => ({ ...prev, [modelId]: draft }))
-  }
-
   const accounts = (status?.accounts ?? []) as ClaudeAccountSummaryDto[]
-  const hasAdopted = accounts.some((account) => account.adopted === true || account.removable === false)
-  const contextModels = status?.models.filter((model) => model.enabled) ?? []
-  const overrideCount = Object.keys(status?.contextWindowOverrides ?? {}).length
-  const maxTokensOverrideCount = Object.keys(status?.maxTokensOverrides ?? {}).length
   const quota = status?.quota
-  const windows: ClaudeQuotaWindow[] = quota?.windows ?? []
 
   return {
     state: {
       status,
-      loading,
-      busy,
-      error,
+      loading: base.loading,
+      busy: base.busy,
+      error: base.error,
       flow,
-      connection,
+      connection: base.connection,
       pasteValue,
-      contextDrafts,
+      contextDrafts: base.contextDrafts,
       maxTokensDrafts,
-      savingModel,
+      savingModel: base.savingModel,
     },
     derived: {
       accounts,
-      hasAdopted,
-      contextModels,
-      overrideCount,
-      maxTokensOverrideCount,
+      hasAdopted: accounts.some((account) => account.adopted === true || account.removable === false),
+      contextModels: base.contextModels,
+      overrideCount: base.overrideCount,
+      maxTokensOverrideCount: Object.keys(status?.maxTokensOverrides ?? {}).length,
       quota,
-      windows,
+      windows: quota?.windows ?? [],
       poolLabels: t,
     },
     actions: {
@@ -669,24 +291,26 @@ export function useClaudeSection({ onModelChange, loadModelDirectory }: ClaudeSe
       accountAction,
       setStrategy,
       relogin,
-      refreshQuota,
-      refreshCatalog,
-      testConnection,
-      toggleModel,
-      setAllModels,
-      updateEffort,
-      updateCacheTtl,
-      updateSubagentCacheTtl,
-      updateFastMode,
-      updateCacheKeepalive, updateAutoCompactSubagents, updateAutoCompactAfterTasks,
-      saveContextWindow,
-      resetContextWindow,
-      resetAllContextWindows,
+      refreshQuota: base.refreshQuota,
+      refreshCatalog: base.refreshCatalog,
+      testConnection: base.testConnection,
+      toggleModel: (modelId, checked) => { void base.toggleModel(modelId, checked) },
+      setAllModels: (selectAll) => { void base.setAllModels(selectAll) },
+      updateEffort: (effort) => patchSetting({ defaultReasoningEffort: effort }),
+      updateCacheTtl: (ttl) => patchSetting({ cacheTtl: ttl }),
+      updateSubagentCacheTtl: (ttl) => patchSetting({ subagentCacheTtl: ttl }),
+      updateFastMode: (checked) => patchSetting({ fastMode: checked }),
+      updateCacheKeepalive: (checked) => patchSetting({ cacheKeepalive: checked }),
+      updateAutoCompactSubagents: (checked) => patchSetting({ autoCompactSubagents: checked }),
+      updateAutoCompactAfterTasks: (checked) => patchSetting({ autoCompactAfterTasks: checked }),
+      saveContextWindow: base.saveContextWindow,
+      resetContextWindow: base.resetContextWindow,
+      resetAllContextWindows: base.resetAllContextWindows,
       updateMaxTokensDraft,
       saveMaxTokens,
       resetMaxTokens,
       resetAllMaxTokens,
-      updateContextDraft,
+      updateContextDraft: base.updateContextDraft,
       setPasteValue,
     },
   }

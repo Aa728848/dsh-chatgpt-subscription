@@ -13,6 +13,7 @@ import type {
   AntigravityAcpAuthDto,
   AntigravityAcpLoginMode,
 } from '../../../shared/antigravity-acp-contracts.ts'
+import { asRecord } from '../../common/json-utils.ts'
 
 /** How long a detached launcher's streams are watched in unmanaged mode. */
 export const LOGIN_LAUNCH_BUDGET_MS = 10_000
@@ -879,8 +880,3 @@ function readTier(meta: unknown): { id: string; name: string } | undefined {
   return { id, name }
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}

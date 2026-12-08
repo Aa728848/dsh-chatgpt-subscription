@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import * as Llm from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { MAX_NUMBERED_GOAL_ITEMS, numberedGoalItems } from '../deepseek-v41-flash/goal-intake.ts'
+import { isRuntimeHookEnabled as isEnabled, subscribeRuntimeEvent as subscribe } from '../event-host.ts'
 
 type GenerateOptions = Llm.GenerateOptions
 type StreamChunk = Llm.StreamChunk
@@ -82,39 +83,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
-}
-
-function isEnabled(read: (() => boolean) | undefined): boolean {
-  if (read === undefined) return true
-  try {
-    return read() !== false
-  } catch {
-    return false
-  }
-}
-
-function subscribe(
-  host: EventHostLike | undefined,
-  event: string,
-  listener: (...args: never[]) => unknown,
-): (() => void) | undefined {
-  if (typeof host?.on !== 'function') return undefined
-  const attempts: readonly unknown[] = [{ global: true }, undefined]
-  for (const options of attempts) {
-    try {
-      const handle = options === undefined ? host.on(event, listener) : host.on(event, listener, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (isRecord(handle) && typeof handle['dispose'] === 'function') {
-        return () => { (handle['dispose'] as () => void)() }
-      }
-      return () => {
-        try { host.off?.(event, listener) } catch {  }
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
 }
 
 function llmOf(host: EventHostLike | undefined): LlmServiceLike | undefined {

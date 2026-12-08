@@ -57,48 +57,14 @@ import { WORKBUDDY_REASONING_EFFORTS } from '../../../shared/workbuddy-contracts
 import { beginWebLogin, getWebLoginStatus, resetWebLogin } from './oauth.ts'
 import type { WorkBuddyAccountPool } from './account-pool.ts'
 import type { ContextWindowOverridePatch } from '../../common/context-window-overrides.ts'
+import { sendJson, sendMethodNotAllowed, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 /** Membership test for one posted reasoning level; the set is catalog-wide. */
 function isWorkBuddyReasoningEffort(value: unknown): value is (typeof WORKBUDDY_REASONING_EFFORTS)[number] {
   return typeof value === 'string' && (WORKBUDDY_REASONING_EFFORTS as readonly string[]).includes(value)
 }
 
-const MAX_BODY_BYTES = 64 * 1024
 const ROUTE_PREFIX = '/workbuddy/api'
-
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-function sendMethodNotAllowed(response: ServerResponse): void {
-  sendJson(response, 405, { ok: false, error: 'Method Not Allowed' })
-}
-
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'))
-        request.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try {
-        resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error('Malformed JSON request'))
-      }
-    })
-    request.on('error', reject)
-  })
-}
 
 /**
  * The selection the card should show. An unedited stored list follows the current catalog, so a
@@ -175,10 +141,6 @@ export interface WorkBuddyStatusOptions {
    * remembered, and offering the field anyway would lose it on restart.
    */
   atRestKey?: Pick<WorkBuddyAtRestKeyStore, 'adopt' | 'clear' | 'load' | 'path'>
-}
-
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
 }
 
 /** Everything the settings card renders: account, quota, and the model catalog. */

@@ -64,9 +64,10 @@ export interface OAuthPoolApi {
 }
 
 export interface OAuthLoginFlowLike {
-  status: string
+  status?: string
   authorizeUrl?: string
   error?: string
+  loginId?: string
 }
 
 export interface OAuthPoolModelLike {
@@ -104,6 +105,14 @@ export interface UseOAuthPoolSectionOptions<
   adoptBody?: (selector: Selector) => object
   /** When true, clears `pasteValue` even if `/login/manual` rejects (for PAT/API-key inputs). */
   clearPasteOnError?: boolean
+  /** Route used to persist `enabledModelIds` (defaults to `'/settings'`). */
+  modelsPath?: string
+  /** When false, skips the built-in `/login/status` poll so callers with custom flow states can own polling. */
+  pollLogin?: boolean
+  /** When true, context-window save/reset refreshes all drafts from the returned status and clears normalized overrides. */
+  syncDraftsOnSettings?: boolean
+  /** Optional side read fired alongside the initial status read and each visible poll tick. */
+  onPollTick?: () => void
   onModelChange?: () => void
   onStatusLoaded?: (next: Status) => void
   messages: {
@@ -192,8 +201,12 @@ export function useOAuthPoolSection<
 
   useEffect(() => {
     void loadStatus()
+    optsRef.current.onPollTick?.()
     const refreshWhenVisible = (): void => {
-      if (document.visibilityState === 'visible') void loadStatus(true)
+      if (document.visibilityState === 'visible') {
+        void loadStatus(true)
+        optsRef.current.onPollTick?.()
+      }
     }
     document.addEventListener('visibilitychange', refreshWhenVisible)
     const timer = window.setInterval(refreshWhenVisible, STATUS_POLL_INTERVAL_MS)
@@ -206,8 +219,9 @@ export function useOAuthPoolSection<
 
   const loginStatus = status?.login?.status
   const loginErrorMessage = messages.loginError
+  const pollLogin = options.pollLogin !== false
   useEffect(() => {
-    if (loginStatus !== 'pending') return
+    if (!pollLogin || loginStatus !== 'pending') return
     let stopped = false
     const timer = window.setInterval(() => {
       void (async () => {
@@ -230,7 +244,7 @@ export function useOAuthPoolSection<
       stopped = true
       window.clearInterval(timer)
     }
-  }, [loginStatus, loadStatus, onModelChange, loginErrorMessage])
+  }, [pollLogin, loginStatus, loadStatus, onModelChange, loginErrorMessage])
 
   useEffect(() => {
     setPasteOpen(loginStatus === 'pending' || loginStatus === 'error')
@@ -246,11 +260,14 @@ export function useOAuthPoolSection<
     path: string,
     body: object,
     notifyModelChange = false,
+    syncDrafts = false,
   ): Promise<void> => {
     try {
       setBusy(busyLabel)
       setError(null)
-      setStatus(await api.post<Status>(path, body))
+      const next = await api.post<Status>(path, body)
+      if (syncDrafts) adoptSnapshot(next)
+      else setStatus(next)
       if (notifyModelChange) onModelChange?.()
     } catch (cause) {
       setError(api.messageOf(cause))
@@ -340,7 +357,7 @@ export function useOAuthPoolSection<
   const applyEnabledModels = async (enabledModelIds: string[]): Promise<void> => {
     try {
       setError(null)
-      const updated = await api.post<Status>('/settings', { enabledModelIds })
+      const updated = await api.post<Status>(optsRef.current.modelsPath ?? '/settings', { enabledModelIds })
       setStatus(updated)
       setContextDrafts(contextDraftsFor(updated))
       onModelChange?.()
@@ -377,8 +394,13 @@ export function useOAuthPoolSection<
     try {
       setSavingModel(modelId)
       setError(null)
-      setStatus(await api.post<Status>('/settings', { contextWindowOverrides: { [modelId]: parsed } }))
-      setContextDrafts((previous) => ({ ...previous, [modelId]: formatCapacity(parsed) }))
+      const updated = await api.post<Status>('/settings', { contextWindowOverrides: { [modelId]: parsed } })
+      if (optsRef.current.syncDraftsOnSettings) adoptSnapshot(updated)
+      else setStatus(updated)
+      const draft = optsRef.current.syncDraftsOnSettings && updated.contextWindowOverrides[modelId] === undefined
+        ? (contextDraftsFor(updated)[modelId] ?? '')
+        : formatCapacity(parsed)
+      setContextDrafts((previous) => ({ ...previous, [modelId]: draft }))
       onModelChange?.()
     } catch (cause) {
       setError(api.messageOf(cause))
@@ -392,7 +414,8 @@ export function useOAuthPoolSection<
       setSavingModel(modelId)
       setError(null)
       const updated = await api.post<Status>('/settings', { contextWindowOverrides: { [modelId]: null } })
-      setStatus(updated)
+      if (optsRef.current.syncDraftsOnSettings) adoptSnapshot(updated)
+      else setStatus(updated)
       const model = updated.models.find((entry) => entry.id === modelId)
       if (model !== undefined) {
         setContextDrafts((previous) => ({ ...previous, [modelId]: formatCapacity(model.defaultContextWindow) }))
@@ -457,6 +480,8 @@ export function useOAuthPoolSection<
     setStatus,
     setBusy,
     setError,
+    setConnection,
+    loadStatus,
     adoptSnapshot,
     postStatus,
     derived: {

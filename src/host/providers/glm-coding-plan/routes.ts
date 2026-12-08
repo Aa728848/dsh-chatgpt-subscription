@@ -67,49 +67,10 @@ import {
   glmCodingPlanPoolStatus,
   type GlmCodingPlanAccountPool,
 } from './account-pool.ts'
-
-const MAX_BODY_BYTES = 64 * 1024
-
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { 'Content-Type': 'application/json' })
-  response.end(JSON.stringify(body))
-}
-
-function sendMethodNotAllowed(response: ServerResponse): void {
-  sendJson(response, 405, { ok: false, error: 'Method Not Allowed' })
-}
-
-function sendCrossOrigin(response: ServerResponse): void {
-  sendJson(response, 403, { ok: false, error: 'Cross-origin request rejected.' })
-}
+import { sendJson, sendMethodNotAllowed, rejectCrossOrigin as sendCrossOrigin, readRequestJsonRawError as readRequestJson, readRouteOption as readOption } from '../../common/route-http.ts'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-async function readRequestJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    request.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'))
-        request.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    request.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      try {
-        resolve(raw === '' ? {} : JSON.parse(raw) as Record<string, unknown>)
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error('Malformed JSON request'))
-      }
-    })
-    request.on('error', reject)
-  })
 }
 
 export function glmSubPathOf(requestUrl: string): string {
@@ -157,10 +118,6 @@ export interface GlmCodingPlanRouteOptions {
    * 兄弟线路 claude / command-code 早就把这条收敛掉了，这里的缺省跟着它们走。
    */
   openBrowser?: (url: string) => void
-}
-
-function readOption<T>(value: T | (() => T) | undefined, fallback: T): T {
-  return typeof value === 'function' ? (value as () => T)() : value ?? fallback
 }
 
 /**

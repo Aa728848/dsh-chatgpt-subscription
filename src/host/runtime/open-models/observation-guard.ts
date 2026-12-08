@@ -2,7 +2,7 @@
  * 开源模型共享的入库前观测头、Kimi 只读空转检测、真实 ESC ANSI 清洗与非受控线路
  * 失控提醒。四项能力都经模型画像严格门控，其它模型零改动。
  */
-import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { cacheWarmupNavigationIntentOf } from '../cache-warmup/retrieval-intent.ts'
@@ -17,11 +17,17 @@ import {
   type ToolRunawayReminder,
 } from '../../common/tool-runaway.ts'
 import {
-  OBSERVATION_HEADER_PREFIX,
   OBSERVATION_TAG_MIN_CHARS,
-  OBSERVATION_TAG_TOOLS,
-  buildObservationHeader,
+  appendAdditionalContext,
+  applyObservationHeader,
 } from '../deepseek-v41-flash/observation-tagger.ts'
+import {
+  asRuntimeEventHost,
+  disposeRuntimeSubscriptions,
+  isRuntimeHookEnabled,
+  subscribeRuntimeEvent,
+  type RuntimeEventHost,
+} from '../event-host.ts'
 import { defaultEstimateContextTokens } from '../deepseek-v41-flash/state-anchor.ts'
 import { isRealUserMessage } from '../deepseek-v41-flash/goal-intake.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
@@ -41,13 +47,6 @@ declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'open-model-guard-notice': { kind: 'open-model-guard-notice' } & { form?: 'notice'; summary?: string }
   }
-}
-
-interface EventHostLike {
-  on?(name: string, listener: (...args: never[]) => unknown, options?: unknown): unknown
-  off?(name: string, listener: (...args: never[]) => unknown): unknown
-  get?(name: string): unknown
-  readonly agents?: { get?(id: unknown): unknown }
 }
 
 interface StreamChunkLike {
@@ -79,33 +78,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function isEnabled(read: (() => boolean) | undefined): boolean {
-  if (read === undefined) return true
-  try {
-    return read() !== false
-  } catch {
-    return false
-  }
-}
-
-function totalTextChars(blocks: readonly ContentBlock[]): number {
-  let sum = 0
-  for (const block of blocks) {
-    if (block.type === 'text' && typeof block.text === 'string') sum += block.text.length
-  }
-  return sum
-}
-
-function prependHeaderToBlocks(blocks: readonly ContentBlock[], header: string): ContentBlock[] | undefined {
-  const firstTextIdx = blocks.findIndex(block => block.type === 'text' && typeof block.text === 'string' && block.text.length > 0)
-  if (firstTextIdx < 0) return undefined
-  const first = blocks[firstTextIdx] as { type: 'text'; text: string }
-  if (first.text.startsWith(OBSERVATION_HEADER_PREFIX)) return undefined
-  const next = [...blocks]
-  next[firstTextIdx] = { ...first, text: `${header}\n${first.text}` }
-  return next
-}
-
 function createGuardNotice(text: string, summary: string): UserMessage {
   return createUserMessage({
     content: [{ type: 'text', text }],
@@ -117,17 +89,7 @@ function createGuardNotice(text: string, summary: string): UserMessage {
   })
 }
 
-function appendAdditionalContext(decision: PostToolDecision, notice: UserMessage): PostToolDecision {
-  const additionalContexts = decision.additionalContexts === undefined
-    ? [notice]
-    : [...decision.additionalContexts, notice]
-  return {
-    ...decision,
-    additionalContexts,
-  } as PostToolDecision
-}
-
-function resolveStreamProvider(ctx: EventHostLike | undefined, request: StreamOptionsLike): string | undefined {
+function resolveStreamProvider(ctx: RuntimeEventHost | undefined, request: StreamOptionsLike): string | undefined {
   if (typeof request.provider === 'string' && request.provider.length > 0) return request.provider
   if (ctx === undefined || request.sessionId === undefined) return undefined
   try {
@@ -147,35 +109,6 @@ function resolveStreamProvider(ctx: EventHostLike | undefined, request: StreamOp
   }
 }
 
-function subscribe(
-  host: EventHostLike | undefined,
-  event: string,
-  listener: (...args: never[]) => unknown,
-): (() => void) | undefined {
-  if (typeof host?.on !== 'function') return undefined
-  const attempts: readonly unknown[] = [{ global: true }, undefined]
-  for (const options of attempts) {
-    try {
-      const handle = options === undefined
-        ? host.on(event, listener)
-        : host.on(event, listener, options)
-      if (typeof handle === 'function') return handle as () => void
-      if (handle !== null && typeof handle === 'object' && typeof (handle as { dispose?: unknown }).dispose === 'function') {
-        return () => { (handle as { dispose(): void }).dispose() }
-      }
-      return () => {
-        try {
-          host.off?.(event, listener)
-        } catch {
-        }
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
-}
-
 interface SpinSessionState {
   readonly tracker: ReadOnlySpinTracker
   remindedThisTurn: boolean
@@ -186,7 +119,7 @@ export function installOpenModelObservationGuard(
   ctx: unknown,
   options: OpenModelObservationGuardOptions = {},
 ): () => void {
-  const host = typeof ctx === 'object' && ctx !== null ? (ctx as EventHostLike) : undefined
+  const host = asRuntimeEventHost(ctx)
   const minChars = Math.max(1, options.minChars ?? OBSERVATION_TAG_MIN_CHARS)
   const estimateTokens = options.estimateContextTokens ?? defaultEstimateContextTokens
 
@@ -218,7 +151,7 @@ export function installOpenModelObservationGuard(
     next: () => Promise<PostToolDecision>,
   ): Promise<PostToolDecision> => {
     const decision = await next()
-    if (disposed || !isEnabled(options.enabled)) return decision
+    if (disposed || !isRuntimeHookEnabled(options.enabled)) return decision
     if (decision.kind !== 'accept') return decision
     if ((exec as { parent?: unknown })?.parent !== undefined) return decision
 
@@ -226,32 +159,15 @@ export function installOpenModelObservationGuard(
     if (matched === undefined) return decision
     const { route, profile } = matched
 
-    let nextDecision: PostToolDecision = decision
-
-    if (
-      profile.observationHeader
-      && OBSERVATION_TAG_TOOLS.has(exec.name)
-      && (decision as { value?: unknown }).value === undefined
-    ) {
-      const blocks = decision.content ?? result.content
-      if (Array.isArray(blocks) && blocks.length > 0 && totalTextChars(blocks) >= minChars) {
-        const header = buildObservationHeader(exec.name, exec.arguments, result.isError === true)
-        const tagged = prependHeaderToBlocks(blocks, header)
-        if (tagged !== undefined) {
-          nextDecision = {
-            kind: 'accept',
-            content: tagged,
-            ...(decision.additionalContexts === undefined ? {} : { additionalContexts: decision.additionalContexts }),
-          }
-        }
-      }
-    }
+    let nextDecision: PostToolDecision = profile.observationHeader
+      ? applyObservationHeader(decision, exec, result, minChars)
+      : decision
 
     const sessionKey = route.sessionId ?? (isRecord(exec.agent) && typeof exec.agent['id'] === 'string' ? exec.agent['id'] : undefined)
 
     if (
       profile.readOnlySpinGuard
-      && isEnabled(options.runawayEnabled)
+      && isRuntimeHookEnabled(options.runawayEnabled)
       && sessionKey !== undefined
     ) {
       const spin = spinStateFor(sessionKey)
@@ -278,7 +194,7 @@ export function installOpenModelObservationGuard(
 
     if (
       profile.unmanagedRunawayGuard
-      && isEnabled(options.runawayEnabled)
+      && isRuntimeHookEnabled(options.runawayEnabled)
       && sessionKey !== undefined
       && (route.provider === undefined || !CONTROLLED_PROVIDER_SET.has(route.provider))
     ) {
@@ -326,7 +242,7 @@ export function installOpenModelObservationGuard(
     next: () => AsyncIterable<StreamChunkLike>,
   ): AsyncIterable<StreamChunkLike> => {
     const stream = next()
-    if (disposed || !isEnabled(options.enabled)) return stream
+    if (disposed || !isRuntimeHookEnabled(options.enabled)) return stream
     const provider = resolveStreamProvider(host, request)
     const profile = matchOpenModelProfile(request?.model, provider)
     if (profile === undefined || !profile.sanitizeEscAnsi) return stream
@@ -367,20 +283,17 @@ export function installOpenModelObservationGuard(
     }
   }
 
-  const offPost = subscribe(host, 'tools/post-execute', onPostExecute as never)
-  const offPreStep = subscribe(host, 'agent/pre-step', onPreStep as never)
-  const offStream = subscribe(host, 'llm/stream', onStream as never)
-  const offDisposed = subscribe(host, 'agent/disposed', onDisposed as never)
+  const offs = [
+    subscribeRuntimeEvent(host, 'tools/post-execute', onPostExecute as never),
+    subscribeRuntimeEvent(host, 'agent/pre-step', onPreStep as never),
+    subscribeRuntimeEvent(host, 'llm/stream', onStream as never),
+    subscribeRuntimeEvent(host, 'agent/disposed', onDisposed as never),
+  ]
 
   return () => {
     if (disposed) return
     disposed = true
-    for (const off of [offPost, offPreStep, offStream, offDisposed]) {
-      try {
-        off?.()
-      } catch {
-      }
-    }
+    disposeRuntimeSubscriptions(offs)
     spinStates.clear()
     runawayGuards.clear()
   }
