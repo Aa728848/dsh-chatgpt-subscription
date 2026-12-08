@@ -14,7 +14,6 @@ export interface Config {
 export function apply(ctx: Context, config: Config = {}): void {
   // Read row config from the Loader's second argument; reading ctx.config touches an
   // uninjected service and makes the reverse preset unmountable.
-  // touches an uninjected service and makes the whole reverse preset unmountable.
   const intervalMs = typeof config.stewardWakeSeconds === 'number' && Number.isFinite(config.stewardWakeSeconds)
     ? config.stewardWakeSeconds * 1000
     : undefined

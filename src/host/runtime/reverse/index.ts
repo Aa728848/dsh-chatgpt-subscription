@@ -8,6 +8,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm/mes
 import { PLUGIN_MESSAGE_SOURCE_KIND } from '../../common/llm-compat.ts'
 import { openReverseStore, reverseRunExists, type ReverseStore } from './store.ts'
 import { createReverseTool, REVERSE_BOARD_TOOL, rootSessionId, sessionDepth } from './tool.ts'
+import type { ReverseState } from './types.ts'
 
 export interface ReverseHost {
   get(name: string): unknown
@@ -37,6 +38,7 @@ export interface StewardHeartbeatOptions {
   readonly intervalMs?: number
   readonly storeFor?: (runId: string) => Promise<ReverseStore>
   readonly runExists?: (runId: string) => Promise<boolean>
+  readonly now?: () => number
 }
 
 export interface StewardHeartbeat {
@@ -47,6 +49,93 @@ export interface StewardHeartbeat {
 const HEARTBEAT_MIN_MS = 1_000
 const HEARTBEAT_MAX_MS = 600_000
 const HEARTBEAT_DEFAULT_MS = 90_000
+const CLAIM_STALE_MS = 10 * 60_000
+
+const REVERSE_CHILD_DENIED_TOOLS: ReadonlySet<string> = new Set([
+  'ask_user_question',
+  'plugin_manager',
+  'present',
+  'ralph',
+  'workflow',
+])
+
+interface ReverseGuardExecutionLike {
+  readonly name?: unknown
+  readonly agent?: unknown
+}
+
+/**
+ * Enforce plane tool boundaries at execution time: Subworkers (depth >= 3)
+ * cannot spawn further agents, and delegated planes write Question nodes instead
+ * of calling root-only UI/control tools.
+ */
+export function reverseRoleGuard(
+  execution: ReverseGuardExecutionLike,
+  sessions?: SessionsLike,
+): string | undefined {
+  const name = typeof execution.name === 'string' ? execution.name : ''
+  if (name.length === 0) return undefined
+  const agent = isRecord(execution.agent) ? execution.agent : undefined
+  const session = isRecord(agent?.session) ? agent.session : undefined
+  if (session === undefined) return undefined
+  const depth = sessionDepth(session as never, sessions as never)
+  if (depth <= 0) return undefined
+  if (depth >= 3 && name.startsWith('subagent')) {
+    return `REVERSE_DENIED:PLANE_DENIED: subworker (depth ${depth}) cannot use ${name}; finish the assigned slice and report back`
+  }
+  if (REVERSE_CHILD_DENIED_TOOLS.has(name)) {
+    return name === 'ask_user_question'
+      ? 'REVERSE_DENIED:PLANE_DENIED: only Steward may use ask_user_question; record a Question node via reverse_board instead'
+      : `REVERSE_DENIED:PLANE_DENIED: delegated reverse plane cannot use ${name}`
+  }
+  return undefined
+}
+
+/**
+ * Decide whether the root Steward actually needs a wakeup turn. Idle runs
+ * (no active claims, no pending handoffs/finish proposals, no new deadline or
+ * budget exhaustion) and runs currently making fresh progress skip the turn.
+ */
+export function evaluateHeartbeatWake(
+  state: Partial<ReverseState> | undefined,
+  intervalMs: number,
+  now: number,
+): { readonly wake: boolean; readonly recurring: boolean; readonly key: string } {
+  if (state === undefined) return { wake: false, recurring: false, key: '' }
+  const claims = Object.values(state.claims ?? {})
+  const activeClaims = claims.filter(claim => claim.status === 'active')
+  const liveClaims = activeClaims.filter(claim => claim.expiresAt > now)
+  const expiredCount = activeClaims.length - liveClaims.length
+  const staleCount = liveClaims.filter(claim => now - claim.createdAt >= CLAIM_STALE_MS).length
+  const lastProgressAt = typeof state.progress?.lastAt === 'string' && state.progress.lastAt.length > 0
+    ? Date.parse(state.progress.lastAt)
+    : Number.NaN
+  const earliestClaim = liveClaims.reduce((min, claim) => Math.min(min, claim.createdAt), Number.POSITIVE_INFINITY)
+  const progressRef = Number.isFinite(lastProgressAt) ? lastProgressAt : earliestClaim
+  const activeStalled = liveClaims.length > 0 && Number.isFinite(progressRef) && (now - progressRef) >= intervalMs
+
+  const pendingHandoffs = Object.values(state.handoffs ?? {}).filter(item => item.status === 'requested').length
+  const proposedFinish = state.finish?.status === 'proposed'
+    && (typeof state.lastFactSeq !== 'number' || state.lastFactSeq <= state.finish.proposedSeq)
+  const deadlineRaw = state.budget?.deadline
+  const deadlineAt = typeof deadlineRaw === 'string' ? Date.parse(deadlineRaw) : Number.NaN
+  const deadlineExceeded = Number.isFinite(deadlineAt) && now >= deadlineAt
+  const maxActions = state.budget?.maxActions
+  const actionsUsed = Object.values(state.routes ?? {}).reduce((sum, stat) => sum + (stat.attempts ?? 0), 0)
+  const budgetExhausted = typeof maxActions === 'number' && maxActions > 0 && actionsUsed >= maxActions
+
+  const recurring = expiredCount > 0 || staleCount > 0 || activeStalled || pendingHandoffs > 0
+  const signals: string[] = []
+  if (expiredCount > 0) signals.push('expired')
+  if (staleCount > 0) signals.push('stale')
+  if (activeStalled) signals.push('stalled')
+  if (pendingHandoffs > 0) signals.push('handoff')
+  if (proposedFinish) signals.push('finish')
+  if (deadlineExceeded) signals.push('deadline')
+  if (budgetExhausted) signals.push('budget')
+  if (signals.length === 0) return { wake: false, recurring: false, key: '' }
+  return { wake: true, recurring, key: `${state.seq ?? 0}:${signals.join(',')}` }
+}
 
 function asAgent(value: unknown): AgentLike | undefined {
   return isRecord(value) ? value as AgentLike : undefined
@@ -77,6 +166,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     : HEARTBEAT_DEFAULT_MS
   const storeFor = options.storeFor ?? ((runId: string) => openReverseStore(runId))
   const runExists = options.runExists ?? ((runId: string) => reverseRunExists(runId))
+  const now = options.now ?? (() => Date.now())
   const sessions = () => host.get('sessions') as SessionsLike | undefined
   const active = new Map<object, () => void>()
   const disposedAgents = new WeakSet<object>()
@@ -95,6 +185,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
     if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function' || typeof agent.ctx?.effect !== 'function') return
     let pending = false
     let stopped = false
+    let lastStaticWakeKey = ''
     let disposeEffect: (() => void) | undefined
     let disposeTimer: (() => void) | undefined
     const stopAgent = () => {
@@ -113,6 +204,10 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
           active.delete(agent)
           return
         }
+        const decision = evaluateHeartbeatWake(store.state, intervalMs, now())
+        if (!decision.wake) return
+        if (!decision.recurring && decision.key === lastStaticWakeKey) return
+        lastStaticWakeKey = decision.recurring ? '' : decision.key
         agent.followup?.(heartbeatMessage())
         await agent.whenIdle?.()
       } finally {
@@ -171,6 +266,7 @@ export function installStewardHeartbeat(host: ReverseHost, options: StewardHeart
 
 interface ToolsRegistryLike {
   register(tool: unknown): unknown
+  guard?(guard: (execution: ReverseGuardExecutionLike) => string | undefined): (() => void) | undefined
 }
 
 export function installReverseBoard(host: ReverseHost, options: StewardHeartbeatOptions = {}): () => void {
@@ -179,14 +275,25 @@ export function installReverseBoard(host: ReverseHost, options: StewardHeartbeat
     host.logger?.info?.('[dsh-chatgpt-subscription] reverse-board inactive: no tools registry')
     return () => undefined
   }
-  const heartbeat = installStewardHeartbeat(host, options)
   const sessions = () => host.get('sessions') as SessionsLike | undefined
+  let disposeGuard: (() => void) | undefined
+  if (typeof tools.guard === 'function') {
+    try {
+      disposeGuard = tools.guard(execution => reverseRoleGuard(execution, sessions()))
+    } catch (error) {
+      host.logger?.warn?.(`[dsh-chatgpt-subscription] reverse role guard could not be installed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const heartbeat = installStewardHeartbeat(host, options)
   const dispose = tools.register(createReverseTool({
     sessions: sessions as never,
     onInitialized: heartbeat.start,
   }))
   host.logger?.info?.(`[dsh-chatgpt-subscription] ${REVERSE_BOARD_TOOL} mounted by the reverse preset`)
   return () => {
+    const releaseGuard = disposeGuard
+    disposeGuard = undefined
+    releaseGuard?.()
     heartbeat.dispose()
     if (typeof dispose === 'function') dispose()
   }

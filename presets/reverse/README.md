@@ -2,7 +2,7 @@
 
 面向逆向工程和 Jeopardy CTF 的图/frontier 预设。Steward 守人类边界；Cell 按显式路线自治；Worker 自取 action；独立 verifier 负责验收。
 
-`reverse_board` 只由本预设的 `reverse-board` 行挂载；dispatch 和其他预设没有该工具。
+`reverse_board` 只由本预设的 `reverse-board` 行挂载；dispatch 和其他预设没有该工具。本预设启用 Code Mode，原生白名单仅保留 `code_run`、`cache_warmup_result`、`reverse_board`、`progress_update`、`structured_output` 与 `consult_advisor`（不暴露 `dispatch_ledger` 或外部 MCP 原生 schema，也刻意不挂载 `present` 以保持纯分析工具面）；其余工具在 `code_run` 内经 `await tools.<name>(...)` 调用。开启子代理模型选择时，先查 `list_subagent_models({})` 并向 `subagent` 传拆分的 `provider` / `model`（`subagent_fork` 不传路由）。支持子预设锁定的宿主会将子代理固定到 `reverse`。
 
 ## 初始化
 
@@ -22,7 +22,7 @@
 }
 ```
 
-路径越界、deny 命中和未声明资源会被宿主拒绝。Jeopardy 可设置 `engagement: "jeopardy"` 与 `flagFormat`，并自动增加 flag 复现条件。
+`reverse_board` 会对登记的元数据路径（解析符号链接/联接点防逃逸）、`deny` 规则和资源租约做宿主校验，但不替代宿主沙箱对直接 `fs` / `shell` 读写的访问控制。Jeopardy 可设置 `engagement: "jeopardy"` 与 `flagFormat`，并自动增加 flag 复现条件（线性时间通配符匹配，无正则回溯）。运行目录与 JSONL / evidence / brief 文件在 POSIX 上以 `0700` / `0600` 仅属主权限创建。
 
 ## 显式路线
 
@@ -52,8 +52,9 @@
 1. Steward 可只读调用 `frontier`；Cell/Worker 调用后会绑定自己的 Cell，再优先用 `claim` 的 `operation:"next"` 原子领取。`frontier` 隐藏有效 claim，并返回 `ready`/`blocked`/`empty`、`available` 与 `activeClaims`；没有动作时不要轮询或等待 TTL。
 2. 用 `record` 写图，用 `evidence` 给任意节点或边写命令、hash、复现步骤和正文。Fact、Hypothesis、Experiment 可以低成本探索；Finding 仍走严格证据门。边的端点必须同 Cell；独立 Finding 证据必须使用该 Finding 的 verify claim。
 3. claim 受路线时间盒约束；run deadline 禁止新 claim 和 renew，但已有任务可在自己的时间盒/TTL 内落盘结果。release 可清理过期 claim 且只能执行一次；merge 前源 Cell 必须没有活跃 claim。
-4. Finding 必须由另一个 actor 独立 verify，并在 `attrs.criteriaIds` 中关联 Goal 条件；producer 不可改，criteria 与 Jeopardy `attrs.submission` 在证据出现后冻结。
-5. `finish propose` 只有覆盖全部必需条件时才接受，Jeopardy 还要求提交值匹配 `flagFormat`；settle 前必须没有活跃 claim 或 lease。截止/预算耗尽后仍可完成已覆盖的验收，未完成时 Steward 使用 `stop` 保留部分证据。
-6. 宿主每 90 秒只唤醒根 Steward；Steward 调用 `watchdog` 和 `frontier` 后决定继续、换路、交接或停止。
+4. Finding 写入证据后进入 `observed`，`frontier` 先产出 `reproduce` 动作；记录 `reproduced` 后才产出 `verify` 动作，由另一个 actor 独立复现并记录 `verified`。Finding 必须在 `attrs.criteriaIds` 中关联 Goal 条件；producer 不可改，criteria 与 Jeopardy `attrs.submission` 在证据出现后冻结。
+5. 非 Steward 成员结束任务并释放活跃 claim / lease 后，可调用 `reverse_board { "action": "member", "operation": "release" }`（或由 Steward / 同 Cell 传 `targetActor` 释放）归还 `maxAgents` 名额，无需关闭整个 Cell。执行层守卫会禁止 `Subworker`（depth ≥ 3）继续调用 `subagent*`，并禁止所有子平面调用 `ask_user_question`（改为写 `Question` 节点）、`plugin_manager`、`present`、`ralph` 与 `workflow`。
+6. `finish propose` 只有覆盖全部必需条件时才接受，Jeopardy 还要求提交值匹配 `flagFormat`；settle 前必须没有活跃 claim 或 lease。截止/预算耗尽后仍可完成已覆盖的验收，未完成时 Steward 使用 `stop` 保留部分证据。
+7. 宿主每 90 秒检查一次运行状态，仅在需要干预时唤醒根 Steward（存在无新进展/陈旧/过期的活跃 claim、待处理 handoff、待结算 `finish propose`，或到期/预算耗尽告警；空闲运行与等待人类回答 `Question` 期间保持静默）。Steward 唤醒后调用 `watchdog` 和 `frontier` 决定继续、换路、交接或停止。
 
 心跳间隔由预设行的 `stewardWakeSeconds` 配置。运行数据位于 `${DSH_HOME}/reverse/<rootSessionId>/`；不要直接编辑事件文件。完整协议见 `docs/reverse-preset-plan.md`。

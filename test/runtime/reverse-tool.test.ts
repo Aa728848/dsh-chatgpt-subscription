@@ -2,10 +2,10 @@ import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installReverseBoard, installStewardHeartbeat } from '../../src/host/runtime/reverse/index.ts'
+import { installReverseBoard, installStewardHeartbeat, reverseRoleGuard } from '../../src/host/runtime/reverse/index.ts'
 import { apply as applyReverseBoardEntry } from '../../src/entries/reverse-board.ts'
-import { createReverseTool } from '../../src/host/runtime/reverse/tool.ts'
-import { clearReverseStoreRegistry, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
+import { clearReverseLineageCache, createReverseTool } from '../../src/host/runtime/reverse/tool.ts'
+import { clearReverseStoreRegistry, findReverseRunByMember, openReverseStore, type ReverseStore } from '../../src/host/runtime/reverse/store.ts'
 
 interface FrontierReply {
   data: {
@@ -28,11 +28,13 @@ describe('reverse_board mounting and planes', () => {
 
   beforeEach(async () => {
     clearReverseStoreRegistry()
+    clearReverseLineageCache()
     base = await mkdtemp(join(tmpdir(), 'dsh-reverse-tool-'))
   })
 
   afterEach(async () => {
     clearReverseStoreRegistry()
+    clearReverseLineageCache()
     const dir = join(base, 'root')
     for (const child of ['cells', 'evidence', 'briefs']) {
       try { for (const file of await readdir(join(dir, child))) await unlink(join(dir, child, file)) } catch {  }
@@ -160,6 +162,51 @@ describe('reverse_board mounting and planes', () => {
     await expect(tool.execute({ action: 'claim', operation: 'next' }, { agent: { session: cell } } as never))
       .rejects.toMatchObject({ code: 'RUN_STOPPED' })
   })
+
+  it('recovers root run and plane when parent session is unloaded, and fails closed if lineage is missing', async () => {
+    const root = { id: 'root', header: { delegationDepth: 0 } }
+    const cell = { id: 'cell-a', header: { parentSession: 'root', delegationDepth: 1 } }
+    const worker = { id: 'worker-b', header: { parentSession: 'cell-a' } }
+    const emptySessions = { get: () => undefined }
+    const tool = createReverseTool({
+      sessions: () => emptySessions,
+      storeFor: runId => openReverseStore(runId, base),
+      findRunByMember: actor => findReverseRunByMember(actor, base),
+    })
+    await tool.execute({ action: 'init', goal: 'recover lineage', authorization: 'test-scope', budget: { maxAgents: 2 } }, { agent: { session: root } } as never)
+    await tool.execute({ action: 'frontier' }, { agent: { session: cell } } as never)
+    // Simulate restart: drop both in-memory store registry and lineage cache.
+    clearReverseStoreRegistry()
+    clearReverseLineageCache()
+    const recovered = await tool.execute({ action: 'frontier' }, { agent: { session: worker } } as never) as { data: { runId: string; cell: string } }
+    expect(recovered.data.runId).toBe('root')
+    expect(recovered.data.cell).toBe('root')
+    const store = await openReverseStore('root', base)
+    expect(store.state.members['worker-b']?.plane).toBe('worker')
+
+    await tool.execute({ action: 'member', operation: 'release' }, { agent: { session: worker } } as never)
+    expect((await openReverseStore('root', base)).state.members['worker-b']?.releasedAt).toBeTruthy()
+
+    const orphan = { id: 'worker-orphan', header: { parentSession: 'unknown-cell', delegationDepth: 2 } }
+    await expect(tool.execute({ action: 'frontier' }, { agent: { session: orphan } } as never))
+      .rejects.toMatchObject({ code: 'NO_SESSION' })
+  })
+
+  it('enforces reverseRoleGuard for Subworker spawning and delegated root-only tools', () => {
+    const steward = { session: { id: 'root', header: { delegationDepth: 0 } } }
+    const worker = { session: { id: 'worker', header: { parentSession: 'cell', delegationDepth: 2 } } }
+    const subworker = { session: { id: 'sub', header: { parentSession: 'worker', delegationDepth: 3 } } }
+    expect(reverseRoleGuard({ name: 'subagent', agent: steward })).toBeUndefined()
+    expect(reverseRoleGuard({ name: 'ask_user_question', agent: steward })).toBeUndefined()
+    expect(reverseRoleGuard({ name: 'subagent', agent: worker })).toBeUndefined()
+    expect(reverseRoleGuard({ name: 'subagent', agent: subworker })).toContain('PLANE_DENIED')
+    expect(reverseRoleGuard({ name: 'subagent_fork', agent: subworker })).toContain('PLANE_DENIED')
+    expect(reverseRoleGuard({ name: 'ask_user_question', agent: worker })).toContain('Question node')
+    expect(reverseRoleGuard({ name: 'plugin_manager', agent: worker })).toContain('PLANE_DENIED')
+    expect(reverseRoleGuard({ name: 'present', agent: subworker })).toContain('PLANE_DENIED')
+    expect(reverseRoleGuard({ name: 'ralph', agent: worker })).toContain('PLANE_DENIED')
+    expect(reverseRoleGuard({ name: 'reverse_board', agent: subworker })).toBeUndefined()
+  })
 })
 
 describe('reverse Steward heartbeat', () => {
@@ -176,14 +223,30 @@ describe('reverse Steward heartbeat', () => {
     }
   }
 
-  it('wakes only the root Steward, deduplicates active work and disposes cleanly', async () => {
+  function stalledStore(nowMs: number): ReverseStore {
+    return {
+      state: {
+        seq: 3,
+        claims: {
+          a1: {
+            actionId: 'a1', actor: 'w1', cell: 'root', fencing: 1,
+            createdAt: nowMs - 5_000, expiresAt: nowMs + 600_000, status: 'active', token: 't1',
+          },
+        },
+        progress: { lastSeq: 1, lastAt: new Date(nowMs - 5_000).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
+      },
+    } as unknown as ReverseStore
+  }
+
+  it('wakes only the root Steward when active work is stalled, deduplicates and disposes cleanly', async () => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
     const listeners = new Map<string, (payload: { agent: unknown }) => void>()
     const host = {
       get: () => undefined,
       on(event: string, listener: (payload: { agent: unknown }) => void) { listeners.set(event, listener); return () => listeners.delete(event) },
     }
-    const store = { state: {} } as ReverseStore
+    const store = stalledStore(Date.now())
     const heartbeat = installStewardHeartbeat(host as never, { intervalMs: 1000, storeFor: async () => store, runExists: async () => true })
     const root = fakeAgent(0)
     const child = fakeAgent(1)
@@ -198,6 +261,40 @@ describe('reverse Steward heartbeat', () => {
     heartbeat.dispose()
     await vi.advanceTimersByTimeAsync(2000)
     expect(root.followup).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays asleep on idle or freshly progressing runs and wakes once per static deadline/budget alert', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    let current = { state: { seq: 1, claims: {}, handoffs: {}, routes: {} } } as unknown as ReverseStore
+    const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, { intervalMs: 1000, storeFor: async () => current })
+    const root = fakeAgent(0)
+    heartbeat.start('root', root)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).not.toHaveBeenCalled()
+
+    // Active claim with fresh progress within intervalMs stays asleep.
+    current = {
+      state: {
+        seq: 2,
+        claims: { a1: { actionId: 'a1', actor: 'w1', cell: 'root', fencing: 1, createdAt: Date.now(), expiresAt: Date.now() + 60_000, status: 'active', token: 't1' } },
+        progress: { lastSeq: 2, lastAt: new Date(Date.now() + 500).toISOString(), fingerprint: '', kind: 'evidence', seen: {} },
+      },
+    } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(root.followup).not.toHaveBeenCalled()
+
+    // Static deadline exhaustion without active claims wakes once per seq instead of spinning every tick.
+    current = {
+      state: {
+        seq: 3,
+        claims: {},
+        budget: { deadline: new Date(Date.now() - 1000).toISOString() },
+      },
+    } as unknown as ReverseStore
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(root.followup).toHaveBeenCalledTimes(1)
+    heartbeat.dispose()
   })
 
   it('does not wake a terminal run', async () => {
@@ -266,9 +363,11 @@ describe('reverse Steward heartbeat', () => {
 
   it('falls back to the safe default for a NaN heartbeat interval', async () => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T00:00:00.000Z'))
+    const store = stalledStore(Date.now())
     const heartbeat = installStewardHeartbeat({ get: () => undefined } as never, {
       intervalMs: Number.NaN,
-      storeFor: async () => ({ state: {} } as ReverseStore),
+      storeFor: async () => store,
     })
     const root = fakeAgent(0)
     heartbeat.start('root', root)

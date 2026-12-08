@@ -1,5 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
-import { access, appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
@@ -76,6 +76,9 @@ export type LeaseOperation = 'acquire' | 'renew' | 'release'
 const CLAIM_HANDOFF_AFTER_MS = 10 * 60_000
 const DEFAULT_DIVERSITY_RESERVE = 0.2
 const PROGRESS_STALL_AFTER_MS = 3 * 90_000
+const PRIVATE_DIR_MODE = 0o700
+const PRIVATE_FILE_MODE = 0o600
+const MAX_MEMBER_LOOKUP_DIRS = 128
 
 interface FrontierView {
   readonly actions: ReverseAction[]
@@ -173,7 +176,7 @@ async function acquireRunLock(root: string): Promise<void> {
   const path = join(root, 'run.lock')
   const body = JSON.stringify({ pid: process.pid, time: new Date().toISOString() }) + '\n'
   try {
-    await writeFile(path, body, { encoding: 'utf8', flag: 'wx' })
+    await writeFile(path, body, { encoding: 'utf8', flag: 'wx', mode: PRIVATE_FILE_MODE })
     return
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -194,7 +197,7 @@ async function acquireRunLock(root: string): Promise<void> {
   }
   if (alive) throw new ReverseError('RUN_LOCKED', `run is owned by live pid ${pid}`)
   await unlink(path)
-  await writeFile(path, body, { encoding: 'utf8', flag: 'wx' })
+  await writeFile(path, body, { encoding: 'utf8', flag: 'wx', mode: PRIVATE_FILE_MODE })
 }
 
 function foldReverseEventCore(state: ReverseState, event: ReverseEvent, mutate: boolean): ReverseState {
@@ -372,7 +375,7 @@ export class ReverseStore {
 
   static async open(runId: string, baseDir?: string): Promise<ReverseStore> {
     const root = join(baseDir ?? join(dshHome(), 'reverse'), safeSegment(runId))
-    await Promise.all(['cells', 'evidence', 'briefs'].map(dir => mkdir(join(root, dir), { recursive: true })))
+    await Promise.all(['cells', 'evidence', 'briefs'].map(dir => mkdir(join(root, dir), { recursive: true, mode: PRIVATE_DIR_MODE })))
     await acquireRunLock(root)
     let raw = ''
     try { raw = await readFile(join(root, 'graph.jsonl'), 'utf8') } catch (error) {
@@ -436,11 +439,11 @@ export class ReverseStore {
     }
     const event: ReverseEvent = { ...base, hash: eventHash(base) }
     const line = JSON.stringify(event) + '\n'
-    await appendFile(this.eventsPath, line, 'utf8')
-    if (cell !== undefined) await appendFile(join(this.root, 'cells', `${safeSegment(cell)}.jsonl`), line, 'utf8')
-    if (kind === 'claim' || kind === 'release') await appendFile(join(this.root, 'claims.jsonl'), line, 'utf8')
-    if (kind === 'lease') await appendFile(join(this.root, 'leases.jsonl'), line, 'utf8')
-    if (kind === 'denied' || kind === 'handoff' || kind === 'watchdog' || kind === 'stop') await appendFile(join(this.root, 'audit.jsonl'), line, 'utf8')
+    await appendFile(this.eventsPath, line, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
+    if (cell !== undefined) await appendFile(join(this.root, 'cells', `${safeSegment(cell)}.jsonl`), line, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
+    if (kind === 'claim' || kind === 'release') await appendFile(join(this.root, 'claims.jsonl'), line, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
+    if (kind === 'lease') await appendFile(join(this.root, 'leases.jsonl'), line, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
+    if (kind === 'denied' || kind === 'handoff' || kind === 'watchdog' || kind === 'stop') await appendFile(join(this.root, 'audit.jsonl'), line, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
     this.eventsValue.push(event)
     this.stateValue = foldReverseEvent(this.stateValue, event)
     return event
@@ -483,23 +486,26 @@ export class ReverseStore {
         if (existing.plane !== plane) throw new ReverseError('PLANE_CHANGED', `actor is already bound as ${existing.plane}`)
         if (requestedCell !== undefined) assertSameCell(existing.cell, requestedCell)
         this.assertCellOpen(existing.cell)
-        return existing
+        if (existing.releasedAt === undefined) return existing
       }
-      let cell = 'root'
-      if (plane === 'cell') {
-        cell = requestedCell ?? 'root'
-        const target = this.stateValue.nodes[cellId(cell)]
-        if (target === undefined || target.kind !== 'Cell' || target.status !== 'open') {
-          throw new ReverseError('CELL_NOT_OPEN', `cell ${cell} does not exist or is not open`)
+      let cell = existing?.cell ?? 'root'
+      if (existing === undefined) {
+        if (plane === 'cell') {
+          cell = requestedCell ?? 'root'
+          const target = this.stateValue.nodes[cellId(cell)]
+          if (target === undefined || target.kind !== 'Cell' || target.status !== 'open') {
+            throw new ReverseError('CELL_NOT_OPEN', `cell ${cell} does not exist or is not open`)
+          }
+        } else if (plane === 'worker' || plane === 'subworker') {
+          const parent = parentActor === undefined ? undefined : this.stateValue.members[parentActor]
+          if (parent === undefined) throw new ReverseError('CELL_UNKNOWN', 'parent must bind to a Cell before spawning a worker')
+          cell = parent.cell
+          this.assertCellOpen(cell)
         }
-      } else if (plane === 'worker' || plane === 'subworker') {
-        const parent = parentActor === undefined ? undefined : this.stateValue.members[parentActor]
-        if (parent === undefined) throw new ReverseError('CELL_UNKNOWN', 'parent must bind to a Cell before spawning a worker')
-        cell = parent.cell
-        this.assertCellOpen(cell)
       }
       const members = Object.values(this.stateValue.members)
       const activeMembers = members.filter((item) => {
+        if (item.releasedAt !== undefined) return false
         try { return this.stateValue.nodes[cellId(item.cell)]?.status === 'open' } catch { return true }
       })
       if (plane === 'cell') {
@@ -508,11 +514,49 @@ export class ReverseStore {
       }
       const maxAgents = this.stateValue.budget?.maxAgents
       if (plane !== 'steward' && maxAgents !== undefined && activeMembers.filter(item => item.plane !== 'steward').length >= maxAgents) {
-        throw new ReverseError('AGENT_BUDGET', `maxAgents=${maxAgents} reached; stop or release an agent before binding another`)
+        throw new ReverseError('AGENT_BUDGET', `maxAgents=${maxAgents} reached; release an idle agent via reverse_board {action:"member", operation:"release"} or close a Cell before binding another`)
       }
-      const member: ReverseMember = { actor, plane, cell, ...(parentActor === undefined ? {} : { parentActor }), boundAt: new Date().toISOString() }
+      const effectiveParent = existing?.parentActor ?? parentActor
+      const member: ReverseMember = {
+        actor,
+        plane,
+        cell,
+        ...(effectiveParent === undefined ? {} : { parentActor: effectiveParent }),
+        boundAt: existing?.boundAt ?? new Date().toISOString(),
+      }
       await this.appendUnlocked('member', { member }, actor, cell)
       return member
+    })
+  }
+
+  /**
+   * Mark a bound non-steward member as released so finished short-lived actors
+   * return their `maxAgents` slot without closing the whole Cell.
+   */
+  async releaseMember(requester: string, targetActor?: string): Promise<ReverseMember> {
+    return this.withLock(async () => {
+      const targetId = targetActor !== undefined && targetActor.trim().length > 0 ? targetActor.trim() : requester
+      const target = this.stateValue.members[targetId]
+      if (target === undefined) throw new ReverseError('MEMBER_NOT_FOUND', `member ${targetId} is not bound in this run`)
+      if (target.plane === 'steward') throw new ReverseError('PLANE_DENIED', 'the steward member cannot be released')
+      if (requester !== targetId) {
+        const caller = this.stateValue.members[requester]
+        if (caller === undefined) throw new ReverseError('PLANE_DENIED', 'only steward, the same Cell, or the member itself may release a member')
+        if (caller.plane === 'cell') {
+          assertSameCell(caller.cell, target.cell)
+        } else if (caller.plane !== 'steward') {
+          throw new ReverseError('PLANE_DENIED', `the ${caller.plane} plane cannot release another member`)
+        }
+      }
+      if (target.releasedAt !== undefined) return target
+      const now = Date.now()
+      const hasClaim = Object.values(this.stateValue.claims).some(claim => claim.actor === targetId && claim.status === 'active' && claim.expiresAt > now)
+      if (hasClaim) throw new ReverseError('MEMBER_BUSY', `member ${targetId} still holds an active claim; release it before releasing the member`)
+      const hasLease = Object.values(this.stateValue.leases).some(lease => lease.actor === targetId && lease.status === 'active' && lease.expiresAt > now)
+      if (hasLease) throw new ReverseError('MEMBER_BUSY', `member ${targetId} still holds an active lease; release it before releasing the member`)
+      const released: ReverseMember = { ...target, releasedAt: new Date(now).toISOString() }
+      await this.appendUnlocked('member', { member: released }, requester, target.cell)
+      return released
     })
   }
 
@@ -905,7 +949,7 @@ export class ReverseStore {
       let contentPath: string | undefined
       if (content !== undefined) {
         const filename = `${safeSegment(id)}.txt`
-        await writeFile(join(this.root, 'evidence', filename), content, { encoding: 'utf8', flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+        await writeFile(join(this.root, 'evidence', filename), content, { encoding: 'utf8', flag: 'wx', mode: PRIVATE_FILE_MODE }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error
         })
         contentPath = `evidence/${filename}`
@@ -982,7 +1026,7 @@ export class ReverseStore {
         ]),
         '',
       ].join('\n')
-      await writeFile(join(this.root, 'briefs', `${safeSegment(cell)}.md`), markdown, 'utf8')
+      await writeFile(join(this.root, 'briefs', `${safeSegment(cell)}.md`), markdown, { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
       return this.stateValue
     })
   }
@@ -1250,7 +1294,7 @@ export class ReverseStore {
     const budgetUse: ReverseBudgetUse = {
       actionsUsed,
       ...(state.budget?.maxActions === undefined ? {} : { actionsRemaining: Math.max(0, state.budget.maxActions - actionsUsed) }),
-      agents: Object.values(state.members).filter(member => member.plane !== 'steward').length,
+      agents: Object.values(state.members).filter(member => member.plane !== 'steward' && member.releasedAt === undefined).length,
       ...(state.budget?.deadline === undefined ? {} : { deadline: state.budget.deadline }),
       deadlineExceeded: deadline !== undefined && now >= deadline,
       diversityReserve: state.budget?.diversityReserve ?? DEFAULT_DIVERSITY_RESERVE,
@@ -1335,4 +1379,63 @@ export async function reverseRunExists(runId: string, baseDir?: string): Promise
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw error
   }
+}
+
+/**
+ * Locate the owning run and plane for a previously bound actor when host session
+ * lookup cannot walk past an unloaded parent session after a restart.
+ */
+export async function findReverseRunByMember(
+  actor: string,
+  baseDir?: string,
+): Promise<{ readonly runId: string; readonly plane: ReversePlane } | undefined> {
+  if (actor.length === 0) return undefined
+  const expectedBase = baseDir === undefined ? undefined : resolve(baseDir)
+  for (const [root, pending] of registry.entries()) {
+    if (expectedBase !== undefined && !root.startsWith(expectedBase + sep)) continue
+    try {
+      const store = await pending
+      const member = store.state.members[actor]
+      if (member !== undefined) return { runId: store.runId, plane: member.plane }
+    } catch {
+      // Ignore failed store handles while scanning active runs.
+    }
+  }
+  const rootDir = baseDir ?? join(dshHome(), 'reverse')
+  let entries: string[]
+  try {
+    entries = await readdir(rootDir)
+  } catch {
+    return undefined
+  }
+  const needle = JSON.stringify(actor)
+  for (const entry of entries.slice(0, MAX_MEMBER_LOOKUP_DIRS)) {
+    const graphPath = join(rootDir, entry, 'graph.jsonl')
+    let raw: string
+    try {
+      raw = await readFile(graphPath, 'utf8')
+    } catch {
+      continue
+    }
+    if (!raw.includes(needle)) continue
+    let matched: { readonly runId: string; readonly plane: ReversePlane } | undefined
+    for (const line of raw.split('\n')) {
+      if (!line.includes('"member"') || !line.includes(needle)) continue
+      try {
+        const event = JSON.parse(line) as { kind?: unknown; runId?: unknown; payload?: { member?: { actor?: unknown; plane?: unknown } } }
+        if (event.kind !== 'member') continue
+        const member = event.payload?.member
+        if (member?.actor !== actor) continue
+        const plane = member.plane
+        if (plane === 'steward' || plane === 'cell' || plane === 'worker' || plane === 'subworker') {
+          const runId = typeof event.runId === 'string' && event.runId.length > 0 ? event.runId : decodeURIComponent(entry)
+          matched = { runId, plane }
+        }
+      } catch {
+        // Skip malformed lines; full store validation runs on open().
+      }
+    }
+    if (matched !== undefined) return matched
+  }
+  return undefined
 }

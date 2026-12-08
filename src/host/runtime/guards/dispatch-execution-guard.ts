@@ -306,9 +306,9 @@ export function resolveDispatchExecutionGuardEnabled(
 }
 
 function delegatedDenial(toolName: string): string {
-  return `DELEGATED_CALLER: "${toolName}" is a dispatch-level tool and a delegated subagent must not call it directly. `
-    + 'Report back to the dispatcher instead: include status: "hand_back" or status: "blocked" '
-    + 'and the unresolved question or decision in your report, and let the dispatcher act on it.'
+  return `DELEGATED_CALLER: "${toolName}" is a root-only tool and a delegated subagent must not call it directly. `
+    + 'Report back to your parent instead: include status: "hand_back" or status: "blocked" '
+    + 'and the unresolved question or decision (or record a Question node when running in reverse mode).'
 }
 
 function activeChildSleepDenial(): string {

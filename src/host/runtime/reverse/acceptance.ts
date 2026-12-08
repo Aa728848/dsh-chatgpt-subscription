@@ -36,15 +36,65 @@ function escapeRegExp(value: string): string {
 /** Convert a flag template such as `CTF{...}` into a full-match wildcard expression. */
 export function flagPattern(flagFormat: string): RegExp {
   let pattern = '^'
+  let lastWild = false
   for (let index = 0; index < flagFormat.length; index += 1) {
     if (flagFormat.startsWith('...', index)) {
-      pattern += '.*'
+      if (!lastWild) pattern += '.*'
+      lastWild = true
       index += 2
-    } else if (flagFormat[index] === '*') pattern += '.*'
-    else if (flagFormat[index] === '?') pattern += '.'
-    else pattern += escapeRegExp(flagFormat[index]!)
+    } else if (flagFormat[index] === '*') {
+      if (!lastWild) pattern += '.*'
+      lastWild = true
+    } else if (flagFormat[index] === '?') {
+      pattern += '.'
+      lastWild = false
+    } else {
+      pattern += escapeRegExp(flagFormat[index]!)
+      lastWild = false
+    }
   }
   return new RegExp(`${pattern}$`)
+}
+
+/** Linear-time wildcard matching (`...` and `*` match any non-newline sequence, `?` any char) without regex backtracking. */
+export function matchesFlagFormat(flagFormat: string, value: string): boolean {
+  if (value.includes('\n') || value.includes('\r')) return false
+  const tokens: Array<{ readonly kind: 'star' | 'any' | 'lit'; readonly ch?: string }> = []
+  for (let index = 0; index < flagFormat.length; index += 1) {
+    if (flagFormat.startsWith('...', index)) {
+      if (tokens[tokens.length - 1]?.kind !== 'star') tokens.push({ kind: 'star' })
+      index += 2
+    } else if (flagFormat[index] === '*') {
+      if (tokens[tokens.length - 1]?.kind !== 'star') tokens.push({ kind: 'star' })
+    } else if (flagFormat[index] === '?') {
+      tokens.push({ kind: 'any' })
+    } else {
+      tokens.push({ kind: 'lit', ch: flagFormat[index]! })
+    }
+  }
+  let ti = 0
+  let vi = 0
+  let starToken = -1
+  let starValue = 0
+  while (vi < value.length) {
+    const token = tokens[ti]
+    if (token !== undefined && (token.kind === 'any' || (token.kind === 'lit' && token.ch === value[vi]))) {
+      ti += 1
+      vi += 1
+    } else if (token?.kind === 'star') {
+      starToken = ti
+      starValue = vi
+      ti += 1
+    } else if (starToken >= 0) {
+      ti = starToken + 1
+      starValue += 1
+      vi = starValue
+    } else {
+      return false
+    }
+  }
+  while (tokens[ti]?.kind === 'star') ti += 1
+  return ti === tokens.length
 }
 
 export function validateJeopardySubmission(state: ReverseState, findingIds: readonly string[]): void {
@@ -55,11 +105,10 @@ export function validateJeopardySubmission(state: ReverseState, findingIds: read
     && criteriaIds(node).includes('flag'))
   if (candidates.length === 0) throw new ReverseError('FLAG_REQUIRED', 'Jeopardy finish needs a verified Finding covering the flag criterion')
   const format = goal.flagFormat ?? 'flag{...}'
-  const pattern = flagPattern(format)
   if (goal.legacy === true && candidates.every((node) => typeof node.attrs.submission !== 'string' && typeof node.attrs.flag !== 'string')) return
   const matching = candidates.some((node) => {
     const value = typeof node.attrs.submission === 'string' ? node.attrs.submission : typeof node.attrs.flag === 'string' ? node.attrs.flag : ''
-    return value.length > 0 && pattern.test(value)
+    return value.length > 0 && matchesFlagFormat(format, value)
   })
   if (!matching) throw new ReverseError('FLAG_FORMAT_MISMATCH', `no verified submission matches ${format}`)
 }

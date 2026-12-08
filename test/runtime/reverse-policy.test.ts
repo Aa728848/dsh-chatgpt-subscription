@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { flagPattern, matchesFlagFormat } from '../../src/host/runtime/reverse/acceptance.ts'
 import { artifactIdFromSha, cellId, findingId, functionId, sha256Hex } from '../../src/host/runtime/reverse/ids.ts'
 import { assertPathScope, assertResourceScope } from '../../src/host/runtime/reverse/policy.ts'
 import { emptyRouteStat, normalizeRouteContract, routeForNode, scoreRoute } from '../../src/host/runtime/reverse/route-policy.ts'
@@ -142,5 +145,54 @@ describe('reverse policy and routing', () => {
     state = foldReverseEvent(state, artifact('first'))
     expect(state.progress.lastSeq).toBe(beforeReplay)
     expect(Object.keys(state.progress.seen).some(fingerprint => fingerprint.includes('first'))).toBe(true)
+  })
+
+  it('blocks symlinks/junctions inside allowed roots that escape to external or denied directories', () => {
+    const allowed = mkdtempSync(join(tmpdir(), 'dsh-reverse-root-'))
+    const outside = mkdtempSync(join(tmpdir(), 'dsh-reverse-out-'))
+    const denied = mkdtempSync(join(allowed, 'secret-'))
+    const outLink = join(allowed, 'out-link')
+    const denyLink = join(allowed, 'deny-link')
+    writeFileSync(join(outside, 'leak.bin'), 'x')
+    writeFileSync(join(denied, 'key.txt'), 'secret')
+    symlinkSync(outside, outLink, process.platform === 'win32' ? 'junction' : 'dir')
+    symlinkSync(denied, denyLink, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      const localScope = { authorization: 'test', roots: [allowed], resources: [], deny: [denied] }
+      expect(() => assertPathScope(localScope, join(outLink, 'leak.bin'))).toThrowError(expect.objectContaining({ code: 'SCOPE_PATH_DENIED' }))
+      expect(() => assertPathScope(localScope, join(outLink, 'future.bin'))).toThrowError(expect.objectContaining({ code: 'SCOPE_PATH_DENIED' }))
+      expect(() => assertPathScope(localScope, join(denyLink, 'key.txt'))).toThrowError(expect.objectContaining({ code: 'SCOPE_PATH_DENIED' }))
+      expect(() => assertPathScope(localScope, join(allowed, 'safe.bin'))).not.toThrow()
+    } finally {
+      rmSync(outLink)
+      rmSync(denyLink)
+      rmSync(join(outside, 'leak.bin'))
+      rmSync(join(denied, 'key.txt'))
+      rmdirSync(denied)
+      rmdirSync(outside)
+      rmdirSync(allowed)
+    }
+  })
+
+  it('emits reproduce for observed Findings and verify only for reproduced Findings', () => {
+    const observed: ReverseNode = {
+      id: 'finding:obs', kind: 'Finding', key: 'obs', label: 'obs', status: 'observed',
+      attrs: { cell: 'root', criteriaIds: ['criterion:goal'] }, evidenceIds: ['e1'], revision: 1,
+    }
+    const reproduced: ReverseNode = { ...observed, id: 'finding:rep', key: 'rep', status: 'reproduced' }
+    const state = { ...emptyReverseState('finding-actions'), goal, nodes: { [observed.id]: observed, [reproduced.id]: reproduced } }
+    const actions = computeFrontier(state)
+    expect(actions.find(item => item.targetId === observed.id)?.actionType).toBe('reproduce')
+    expect(actions.find(item => item.targetId === reproduced.id)?.actionType).toBe('verify')
+  })
+
+  it('matches flag formats in linear time without backtracking on multi-wildcard inputs', () => {
+    expect(matchesFlagFormat('CTF{...}', 'CTF{abc-123}')).toBe(true)
+    expect(matchesFlagFormat('CTF{a?c}', 'CTF{axc}')).toBe(true)
+    expect(matchesFlagFormat('CTF{...}', 'CTF{line1\nline2}')).toBe(false)
+    expect(flagPattern('CTF{...***...}').source).toBe('^CTF\\{.*\\}$')
+    const pathologicalFormat = 'a' + '...a'.repeat(30) + 'b'
+    const pathologicalValue = 'a'.repeat(5000)
+    expect(matchesFlagFormat(pathologicalFormat, pathologicalValue)).toBe(false)
   })
 })

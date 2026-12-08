@@ -99,6 +99,7 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
       },
       externalChange: { type: 'boolean', description: 'report: whether an external acceptance state changed without a new Artifact; requires new externalEvidence.' },
       externalEvidence: { type: 'string', description: 'report: concrete evidence of the external state change. Repeating the same evidence is rejected.' },
+      verdict: { type: 'string', enum: ['pass', 'fail', 'undecidable'], description: 'report: optional read-only Verifier verdict after prior progress; avoids counting an artifact-free verification as a stall without clearing existing stalls.' },
       reason: { type: 'string', description: 'waiting: the concrete external event or person being awaited.' },
       kind: { type: 'string', enum: ['command', 'artifact', 'manual'], description: 'accept: acceptance adapter.' },
       command: { type: 'string', description: 'accept command: a real command to run through the session shell.' },
@@ -119,12 +120,9 @@ export function createSupervisorTool(deps: SupervisorToolDeps): ToolDefinition {
       const session = sessionOf(exec.agent)
       if (session === undefined) throw new Error('SUPERVISOR_NO_SESSION: tool call has no session')
       const raw = args as Record<string, unknown>
-      let command = commandOf(raw)
+      const command = commandOf(raw)
       if (command === undefined) throw new Error('SUPERVISOR_REJECTED: action is required')
       const state = deps.stateOf(session) ?? emptySupervisorState()
-      if (command.action === 'report' && command.fingerprint === undefined && state.open.length === 1) {
-        command = { ...command, fingerprint: state.open[0] }
-      }
       const error = commandError(state, command)
       if (error !== undefined) throw new Error('SUPERVISOR_REJECTED: ' + error)
 

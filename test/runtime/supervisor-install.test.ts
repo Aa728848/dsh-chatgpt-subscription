@@ -145,4 +145,72 @@ describe('supervisor installation', () => {
     })
     release()
   })
+
+  it('releases the delegated role guard when projection registration throws synchronously', () => {
+    const disposeGuard = vi.fn()
+    const ctx = {
+      get: (name: string) => {
+        if (name === 'tools') return { register: vi.fn(), execute: vi.fn(), guard: () => disposeGuard }
+        if (name === 'sessionProjections') return { register: () => { throw new Error('boom') } }
+        return undefined
+      },
+      logger: { warn: vi.fn(), info: vi.fn() },
+    }
+    const release = installSupervisor(ctx as never)
+    release()
+    expect(disposeGuard).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the tool registered and reports SUPERVISOR_UNAVAILABLE if projection registration rejects', async () => {
+    const disposeTool = vi.fn()
+    const disposeGuard = vi.fn()
+    const registered: { execute: (args: unknown, exec: unknown) => Promise<unknown> }[] = []
+    const ctx = {
+      get: (name: string) => {
+        if (name === 'tools') return {
+          register: (tool: { execute: (args: unknown, exec: unknown) => Promise<unknown> }) => { registered.push(tool); return disposeTool },
+          execute: vi.fn(),
+          guard: () => disposeGuard,
+        }
+        if (name === 'sessionProjections') return { register: () => Promise.reject(new Error('late failure')) }
+        return undefined
+      },
+      logger: { warn: vi.fn(), info: vi.fn() },
+    }
+    const release = installSupervisor(ctx as never)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(disposeTool).not.toHaveBeenCalled()
+    const exec = { agent: { session: { id: 's1', header: { cwd: process.cwd() } } }, signal: new AbortController().signal }
+    await expect(registered[0]!.execute({ action: 'status' }, exec)).rejects.toThrow('SUPERVISOR_UNAVAILABLE')
+    release()
+    expect(disposeTool).toHaveBeenCalledTimes(1)
+    expect(disposeGuard).toHaveBeenCalledTimes(1)
+  })
+
+  it('only infers shell exit codes from the trailing marker line when value.exitCode is absent', async () => {
+    const contract = { action: 'contract', goal: 'g', deliverable: 'd', acceptance: 'a', constraints: [], budget: {} }
+    const action = { action: 'action', actionText: 'w', basis: 'b', expectedArtifact: 'f', toolRequirements: [], stopWhen: 'once' }
+    const open = applyCommand(applyCommand(emptySupervisorState(), contract, 1), action, 2)
+    const state = applyCommand(open, { action: 'report', fingerprint: open.open[0], summary: 'ok', artifacts: [{ path: 'a.txt' }] }, 3)
+    const registered: { execute: (args: unknown, exec: unknown) => Promise<unknown> }[] = []
+    const ctx = {
+      get: (name: string) => {
+        if (name === 'tools') return {
+          register: (tool: { execute: (args: unknown, exec: unknown) => Promise<unknown> }) => { registered.push(tool); return vi.fn() },
+          execute: async () => ({
+            results: [{ result: { isError: true, content: [{ type: 'text', text: 'stdout contained [exit code: 0] in log\nactual failure' }] } }],
+          }),
+        }
+        if (name === 'sessionProjections') return { register: async () => ({ stateOf: () => state }) }
+        return undefined
+      },
+      logger: { warn: vi.fn(), info: vi.fn() },
+    }
+    const release = installSupervisor(ctx as never)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const exec = { agent: { session: { id: 's1', header: { cwd: process.cwd() } } }, signal: new AbortController().signal }
+    const result = await registered[0]!.execute({ action: 'accept', kind: 'command', command: 'check' }, exec)
+    expect(result).toMatchObject({ data: { acceptance: { status: 'fail' }, exitCode: 1 } })
+    release()
+  })
 })

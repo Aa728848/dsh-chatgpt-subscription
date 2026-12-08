@@ -77,7 +77,7 @@ export function installSupervisor(ctx: Context): () => void {
   let disposeGuard: (() => void) | undefined
   if (typeof tools?.guard === 'function') {
     try {
-      disposeGuard = tools.guard(delegatedRoleGuard)
+      disposeGuard = tools.guard(execution => delegatedRoleGuard(execution, ctx))
     } catch (error) {
       logWarn(ctx, 'delegated role guard could not be installed: ' + (error instanceof Error ? error.message : String(error)))
     }
@@ -92,6 +92,7 @@ export function installSupervisor(ctx: Context): () => void {
     return releaseGuard
   }
   let disposed = false
+  let projectionError: string | undefined
   let handle: ProjectionHandleLike | undefined
   let disposeTool: (() => void) | undefined
   let registration: unknown
@@ -99,11 +100,12 @@ export function installSupervisor(ctx: Context): () => void {
     registration = projections.register(supervisorProjection())
   } catch (error) {
     logWarn(ctx, 'supervisor tool could not be installed: ' + (error instanceof Error ? error.message : String(error)))
-    return () => undefined
+    return releaseGuard
   }
   try {
     disposeTool = tools.register(createSupervisorTool({
       stateOf: (session) => {
+        if (projectionError !== undefined) throw new Error('SUPERVISOR_UNAVAILABLE: ' + projectionError)
         try { return handle?.stateOf(session) ?? emptySupervisorState() } catch { return emptySupervisorState() }
       },
       runCommand: async ({ command, workdir, signal, agent }) => {
@@ -123,7 +125,7 @@ export function installSupervisor(ctx: Context): () => void {
         if (result === undefined) return { exitCode: 1, output: 'the shell tool returned no result' }
         const text = contentText(result.content)
         const value = typeof result.value === 'object' && result.value !== null ? result.value as { exitCode?: unknown } : undefined
-        const inferred = /\[exit code: (\d+)\]/.exec(text)?.[1]
+        const inferred = /(?:^|\r?\n)\[exit code: (\d+)\]\s*$/.exec(text)?.[1]
         const exitCode = typeof value?.exitCode === 'number' ? value.exitCode : inferred === undefined ? (result.isError ? 1 : 0) : Number(inferred)
         return { exitCode, output: text || JSON.stringify(result.value ?? result.error ?? '') }
       },
@@ -152,9 +154,11 @@ export function installSupervisor(ctx: Context): () => void {
       }
       if (disposed) { await handle.dispose?.(); return }
     } catch (error) {
-      logWarn(ctx, 'supervisor tool could not be installed: ' + (error instanceof Error ? error.message : String(error)))
-      disposeTool?.()
-      disposeTool = undefined
+      const reason = error instanceof Error ? error.message : String(error)
+      projectionError = 'supervisor projection failed to initialize: ' + reason
+      // Keep the tool declaration stable to avoid mid-session prefix-cache invalidation;
+      // calls surface SUPERVISOR_UNAVAILABLE instead, while the role guard stays released on dispose.
+      logWarn(ctx, 'supervisor tool could not be installed: ' + reason)
     }
   }
   void start()

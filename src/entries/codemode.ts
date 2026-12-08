@@ -1,6 +1,6 @@
 /**
- * Code Mode 预设行：本包自己的“原生工具 + 程序传输”呈现方式。行只在 `dispatch`
- * 预设中挂载；它注册的工具、执行器与提示词段都属于该预设的会话。
+ * Code Mode 预设行：本包自己的“原生工具 + 程序传输”呈现方式。行在 `dispatch`、
+ * `explore` 与 `reverse` 预设中挂载；它注册的工具、执行器与提示词段都属于该预设的会话。
  */
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'

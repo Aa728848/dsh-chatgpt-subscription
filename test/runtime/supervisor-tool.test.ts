@@ -195,4 +195,26 @@ describe('supervisor tool', () => {
       action: 'report', fingerprint: started.fingerprint, summary: 'external', artifacts: [], externalChange: true,
     })).rejects.toThrow('externalEvidence')
   })
+
+  it('closes the sole open Action when report omits fingerprint and replays identically', async () => {
+    const root = workspace()
+    const path = join(root, 'audit.md')
+    writeFileSync(path, 'evidence')
+    let state = emptySupervisorState()
+    const tool = createTool(() => state, root)
+    state = (await run(tool, state, contract)).next
+    const started = await run(tool, state, action)
+    state = started.next
+    const omitReport: SupervisorCommand = { action: 'report', summary: 'done', artifacts: [{ path }] }
+    const result = await tool.execute!(omitReport as never, exec) as { data: { state: { open: unknown[] } } }
+    expect(result.data.state.open).toEqual([])
+    const replayed = supervisorProjection().apply(state, {
+      type: 'tool/ptc-dispatch',
+      seq: 3,
+      data: { name: 'supervisor', arguments: JSON.stringify(omitReport), isError: false, content: [{ type: 'text', text: JSON.stringify(result) }] },
+    })
+    expect(replayed.open).toEqual([])
+    expect(replayed.actions[started.fingerprint as string]?.status).toBe('reported')
+    expect(replayed.artifacts.map(item => item.path)).toEqual([path])
+  })
 })

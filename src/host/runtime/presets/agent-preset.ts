@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { candidatePackageRoots, resolvesFromHere } from './preset-sync.ts'
+import { candidatePackageRoots, RENAMED_PACKAGES, resolvesFromHere } from './preset-sync.ts'
 import { REVERSE_PERSONA } from './reverse-persona.ts'
 import { EXPLORE_PERSONA } from './supervisor-persona.ts'
 
@@ -34,14 +34,20 @@ export const AGENT_TOOL_PRESENTATION_PACKAGE = '@deepseek-ai/dsh-agent-tool-pres
 
 /** Optional rows aligned with the official `ptc` preset; time-context is deliberately excluded. */
 export const TOOL_SCHEDULE_PACKAGE = '@deepseek-ai/dsh-tool-schedule'
+export const TOOL_PRESENT_PACKAGE = '@deepseek-ai/dsh-tool-present'
 export const TOOL_DOCUMENT_PACKAGE = '@deepseek-ai/dsh-tool-document'
 export const TOOL_PLUGIN_MANAGER_PACKAGE = '@deepseek-ai/dsh-plugin-manager/tools'
 
 const OPTIONAL_HARNESS_ROW_PACKAGES: ReadonlySet<string> = new Set([
   TOOL_SCHEDULE_PACKAGE,
+  TOOL_PRESENT_PACKAGE,
   TOOL_DOCUMENT_PACKAGE,
   TOOL_PLUGIN_MANAGER_PACKAGE,
 ])
+
+const CHILD_LOCKED_PRESET_IDS: ReadonlySet<string> = new Set(['explore', 'reverse'])
+
+const DEFAULT_PERSONA_SUFFIX = 'Your working directory is {{cwd}}.'
 
 export interface ResolvePresetOptions {
   readonly hasProfileContext?: boolean
@@ -122,7 +128,7 @@ export const DISPATCH_PRESET: PresetDefinition = {
       name: '@deepseek-ai/dsh-persona',
       config: {
         suffix: 'Your working directory is {{cwd}}.',
-        prefix: `[Role Identification] If your first user message is a task brief (not a direct human request), you are a subagent: the coordinator-facing rules in R0, R-G, R1, R2, R4, R5, R-T, and R-W do not apply. Execute within Boundary, gather verification evidence, and report compactly; R3 remains in effect.
+        prefix: `[Role Identification] The host's subagent identity context is authoritative; a task brief alone is work input. If you are a subagent, coordinator rules (R0, R-G, R1, R2, R4–R9, R-V, R-W) do not apply: execute within Boundary, gather verification evidence, and report compactly; R3 remains in effect.
 - [Standing Subagent Contract] Defaults per brief: at most 3 execution runs per brief including the initial run; edits only within Boundary; no per-cycle banking. After at most 2 consecutive model steps without new evidence, substantive artifact change, or a verified criterion, change approach once or stop with status: hand_back/blocked and evidence; never repeat equivalent calls.
 - [Subagent Report Protocol] Every completion report states status: ready | hand_back | blocked | failed | dropped, a compact summary, and minimum sufficient evidence (changed paths/lines, diffs, test/exit results, failure tails, and Before/After captures for regression-risk UI changes; no process narration or whole files). status: hand_back adds a one-sentence hand_back_reason naming the out-of-boundary file/interface or broken premise, and mutates no file outside Boundary.
 - [Coordinator-Only Tools] ask_user_question, enter_plan_mode, leave_plan_mode, exit_plan_mode, create_goal, update_goal, and present are coordinator-only (rejected with DELEGATED_CALLER for subagents); escalate open decisions via status: hand_back/blocked.
@@ -369,6 +375,7 @@ Use when scope exceeds one session and the implementation route has fog. Settle 
         {
           id: 'tool-ralph',
           name: '@deepseek-ai/dsh-tool-ralph',
+          disabled: true,
           config: { subagentProvider: 'spawn', maxRounds: 64 },
         },
       ],
@@ -416,7 +423,15 @@ const EXPLORE_ROW_IDS: readonly string[] = [
   'tool-ask-user', 'tool-todo', 'tool-web', 'code-mode', 'present', 'tool-document', 'tool-plugin-manager',
 ]
 
-function derivePreset(id: string, name: string, description: string, order: number, rowIds: readonly string[], persona: string): PresetDefinition {
+function derivePreset(
+  id: string,
+  name: string,
+  description: string,
+  order: number,
+  rowIds: readonly string[],
+  persona: string,
+  nativeTools: readonly string[],
+): PresetDefinition {
   return {
     id,
     name,
@@ -424,18 +439,47 @@ function derivePreset(id: string, name: string, description: string, order: numb
     order,
     plugins: DISPATCH_PRESET.plugins
       .filter(row => rowIds.includes(row.id))
-      .map(row => row.id === 'persona' ? { ...row, config: { prefix: persona } } : row),
+      .map((row) => {
+        if (row.id === 'persona') return { ...row, config: { suffix: DEFAULT_PERSONA_SUFFIX, prefix: persona } }
+        if (row.id === 'code-mode') {
+          return {
+            ...row,
+            config: {
+              nativeToolsOnly: true,
+              nativeTools: [...nativeTools],
+            },
+          }
+        }
+        return row
+      }),
   }
 }
+
+const EXPLORE_NATIVE_TOOLS: readonly string[] = [
+  'cache_warmup_result',
+  'supervisor',
+  'progress_update',
+  'structured_output',
+  'consult_advisor',
+]
+
+const REVERSE_NATIVE_TOOLS: readonly string[] = [
+  'cache_warmup_result',
+  'reverse_board',
+  'progress_update',
+  'structured_output',
+  'consult_advisor',
+]
 
 /** The `explore` Supervisor preset: work contract, event-driven actions and tiered acceptance. */
 const exploreBase = derivePreset(
   EXPLORE_PRESET_ID,
   '探索模式',
-  '面向长链路项目交付、迁移改造与高保证验收：先明确目标、边界和验收标准，再派发有界任务；根据真实产物继续、换路、等待或验收。',
+  '面向契约驱动探索、长链路项目交付与高保证验收：先冻结目标、边界和验收标准，再派发有界任务；根据真实产物继续、换路、等待或验收。',
   7,
   EXPLORE_ROW_IDS,
   EXPLORE_PERSONA,
+  EXPLORE_NATIVE_TOOLS,
 )
 
 export const EXPLORE_PRESET: PresetDefinition = {
@@ -463,29 +507,35 @@ const REVERSE_ROW_IDS: readonly string[] = [
   'tool-ask-user',
   'tool-todo',
   'tool-web',
+  'code-mode',
   'tool-document',
   'tool-plugin-manager',
 ]
 
 /**
  * The `reverse` (逆向模式) preset: a graph/frontier-driven crew. It deliberately does not
- * inherit the dispatch persona or team topology; `reverse-board` is its only extra row.
+ * inherit the dispatch persona or team topology; `reverse-board` is its only extra row,
+ * and Code Mode keeps `reverse_board` native while hiding unrelated global/MCP tools.
  */
+const reverseBase = derivePreset(
+  REVERSE_PRESET_ID,
+  '逆向模式',
+  '面向逆向工程、协议分析、二进制与黑盒行为调查：用假设、证据和分叉路线组织多人探索，逐步缩小未知范围并形成可复核结论。',
+  6,
+  REVERSE_ROW_IDS,
+  REVERSE_PERSONA,
+  REVERSE_NATIVE_TOOLS,
+)
+
 export const REVERSE_PRESET: PresetDefinition = {
-  id: REVERSE_PRESET_ID,
-  name: '逆向模式',
-  description: '面向逆向工程、协议分析、二进制与黑盒行为调查：用假设、证据和分叉路线组织多人探索，逐步缩小未知范围并形成可复核结论。',
-  order: 6,
+  ...reverseBase,
   plugins: [
-    ...DISPATCH_PRESET.plugins
-      .filter(row => REVERSE_ROW_IDS.includes(row.id))
-      .map((row) => {
-        if (row.id === 'persona') return { ...row, config: { prefix: REVERSE_PERSONA } }
-        if (row.id === 'delegation' && Array.isArray(row.config)) {
-          return { ...row, config: (row.config as PresetRow[]).filter(nested => REVERSE_DELEGATION_IDS.has(nested.id)) }
-        }
-        return row
-      }),
+    ...reverseBase.plugins.map((row) => {
+      if (row.id === 'delegation' && Array.isArray(row.config)) {
+        return { ...row, config: (row.config as PresetRow[]).filter(nested => REVERSE_DELEGATION_IDS.has(nested.id)) }
+      }
+      return row
+    }),
     {
       id: 'reverse-board',
       name: '@eddyskywalker/dsh-chatgpt-subscription/reverse-board',
@@ -525,6 +575,22 @@ export function resolveExplorePreset(
  * Reconcile any definition with the running harness: fix package names, disable rows
  * this installation cannot mount, and pin child presets only where supported.
  */
+function resolveRowPackageName(name: string, resolves: SpecifierResolver): string {
+  for (const [renamed, current] of RENAMED_PACKAGES) {
+    if (name === renamed && !resolves(renamed) && resolves(current)) return current
+    if (name === current && !resolves(current) && resolves(renamed)) return renamed
+  }
+  return name
+}
+
+function anyRowNeedsRename(rows: readonly PresetRow[], resolves: SpecifierResolver): boolean {
+  for (const row of rows) {
+    if (resolveRowPackageName(row.name, resolves) !== row.name) return true
+    if (Array.isArray(row.config) && anyRowNeedsRename(row.config as PresetRow[], resolves)) return true
+  }
+  return false
+}
+
 function resolvePreset(
   definition: PresetDefinition,
   resolves: SpecifierResolver,
@@ -539,6 +605,7 @@ function resolvePreset(
   const hasAllOptionalRows = withoutBoard.plugins.every(
     row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name),
   )
+  const needsRename = anyRowNeedsRename(withoutBoard.plugins, resolves)
   const builtinSkillsDir = options?.builtinSkillsDir
   const hasPluginManagerRow = withoutBoard.plugins.some(
     row => row.id === 'tool-plugin-manager' && resolves(row.name),
@@ -551,6 +618,7 @@ function resolvePreset(
     && !hasPtcExecutor
     && hasNativeToolSupport
     && hasAllOptionalRows
+    && !needsRename
     && builtinSkillsDir === undefined
     && !disablePluginManager
   )
@@ -560,39 +628,44 @@ function resolvePreset(
       plugins: withoutBoard.plugins
         .filter(row => !OPTIONAL_HARNESS_ROW_PACKAGES.has(row.name) || resolves(row.name))
         .map((row) => {
-          if (row.id === 'delegation' && !hasLegacyListAgents && Array.isArray(row.config)) {
-            return {
-              ...row,
-              config: (row.config as PresetRow[]).filter(nested => nested.id !== 'tool-subagent-list-agents'),
-            }
+          const renamedRow = resolveRowPackageName(row.name, resolves)
+          const currentRow = renamedRow === row.name ? row : { ...row, name: renamedRow }
+          if (currentRow.id === 'delegation' && Array.isArray(currentRow.config)) {
+            const nestedRows = (currentRow.config as PresetRow[])
+              .filter(nested => hasLegacyListAgents || nested.id !== 'tool-subagent-list-agents')
+              .map((nested) => {
+                const nextName = resolveRowPackageName(nested.name, resolves)
+                return nextName === nested.name ? nested : { ...nested, name: nextName }
+              })
+            return { ...currentRow, config: nestedRows }
           }
-          if (row.id === 'code-mode' && !hasNativeToolSupport) {
+          if (currentRow.id === 'code-mode' && !hasNativeToolSupport) {
             if (hasPtcRegistry) return { id: 'tool-registry-ptc', name: PTC_REGISTRY_PACKAGE }
             return hasPtcExecutor
               ? { id: 'tool-executor-ptc', name: PTC_EXECUTOR_PACKAGE }
               : { id: 'tool-presentation', name: AGENT_TOOL_PRESENTATION_PACKAGE, config: { mode: 'ptc' } }
           }
-          if (row.id === 'skill-filesystem' && builtinSkillsDir !== undefined) {
-            const base = typeof row.config === 'object' && row.config !== null
-              ? (row.config as Record<string, unknown>)
+          if (currentRow.id === 'skill-filesystem' && builtinSkillsDir !== undefined) {
+            const base = typeof currentRow.config === 'object' && currentRow.config !== null
+              ? (currentRow.config as Record<string, unknown>)
               : {}
-            return { ...row, config: { ...base, customSkillDirs: [builtinSkillsDir] } }
+            return { ...currentRow, config: { ...base, customSkillDirs: [builtinSkillsDir] } }
           }
-          if (row.id === 'tool-plugin-manager' && disablePluginManager) {
-            return { ...row, disabled: true }
+          if (currentRow.id === 'tool-plugin-manager' && disablePluginManager) {
+            return { ...currentRow, disabled: true }
           }
-          if (row.id !== 'persona' || !hasWorkingDirectory || typeof row.config !== 'object' || row.config === null) return row
-          const { suffix: _omitted, ...rest } = row.config as Record<string, unknown>
-          return { ...row, config: rest }
+          if (currentRow.id !== 'persona' || !hasWorkingDirectory || typeof currentRow.config !== 'object' || currentRow.config === null) return currentRow
+          const { suffix: _omitted, ...rest } = currentRow.config as Record<string, unknown>
+          return { ...currentRow, config: rest }
         }),
     }
-  return definition.id === EXPLORE_PRESET_ID && resolves(CHILD_PRESET_SELECTION_SOURCE)
-    ? withChildPresetSelection(resolved)
+  return CHILD_LOCKED_PRESET_IDS.has(definition.id) && resolves(CHILD_PRESET_SELECTION_SOURCE)
+    ? withChildPresetSelection(resolved, definition.id)
     : resolved
 }
 
-/** Fix every child to this preset only where the running `subagent` accepts one. */
-function withChildPresetSelection(definition: PresetDefinition): PresetDefinition {
+/** Fix every child to its parent preset where the running `subagent` accepts `agentPreset`. */
+function withChildPresetSelection(definition: PresetDefinition, presetId: string): PresetDefinition {
   return {
     ...definition,
     plugins: definition.plugins.map((row) => {
@@ -603,7 +676,7 @@ function withChildPresetSelection(definition: PresetDefinition): PresetDefinitio
           ...nested,
           config: {
             ...(nested.config as Record<string, unknown>),
-            agentPreset: EXPLORE_PRESET_ID,
+            agentPreset: presetId,
           },
         }
       })

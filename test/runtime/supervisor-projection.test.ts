@@ -309,6 +309,88 @@ describe('supervisor projection', () => {
     expect(state.actions[fingerprint]?.status).toBe('dead-end')
   })
 
+  it('resolves an omitted report fingerprint only when a single Action is open', () => {
+    const projection = supervisorProjection()
+    const ptcOpen = [
+      { type: 'tool/ptc-dispatch', seq: 1, data: { name: 'supervisor', arguments: JSON.stringify(contract), isError: false, content: [{ type: 'text', text: '{"ok":true,"data":{}}' }] } },
+      { type: 'tool/ptc-dispatch', seq: 2, data: { name: 'supervisor', arguments: JSON.stringify(actionCommand), isError: false, content: [{ type: 'text', text: '{"ok":true,"data":{}}' }] } },
+    ].reduce((state, event) => projection.apply(state, event), emptySupervisorState())
+    const ptcReported = projection.apply(ptcOpen, {
+      type: 'tool/ptc-dispatch', seq: 3, data: {
+        name: 'supervisor',
+        arguments: JSON.stringify({ action: 'report', summary: 'done', artifacts: [{ path: 'audit.md' }] }),
+        isError: false,
+        content: [{ type: 'text', text: '{"ok":true,"data":{}}' }],
+      },
+    })
+    expect(ptcReported.open).toEqual([])
+    expect(ptcReported.actions[fingerprint]?.status).toBe('reported')
+    expect(ptcReported.artifacts.map(item => item.path)).toEqual(['audit.md'])
+
+    let nativeState = started()
+    nativeState = projection.apply(nativeState, {
+      type: 'tool/call', seq: 3, data: {
+        name: 'supervisor', callId: 'r1',
+        arguments: JSON.stringify({ action: 'report', summary: 'done', artifacts: [{ path: 'audit.md' }] }),
+      },
+    })
+    nativeState = projection.apply(nativeState, {
+      type: 'tool/result', seq: 4, data: {
+        message: { toolCallId: 'r1', isError: false, content: [{ type: 'text', text: '{"ok":true,"data":{}}' }] },
+      },
+    })
+    expect(nativeState.open).toEqual([])
+    expect(nativeState.actions[fingerprint]?.status).toBe('reported')
+
+    expect(commandError(contracted(), { action: 'report', summary: 'none open', artifacts: [] }))
+      .toContain('fingerprint')
+    expect(commandError(started(), { action: 'report', fingerprint: '   ', summary: 'blank', artifacts: [] }))
+      .toContain('fingerprint')
+    const twoOpen = applyCommand(
+      applyCommand(contracted({ maxActions: 4, maxParallel: 2 }), actionCommand, 2),
+      { action: 'action', ...actionFields, actionText: 'second route' },
+      3,
+    )
+    expect(commandError(twoOpen, { action: 'report', summary: 'ambiguous', artifacts: [{ path: 'x' }] }))
+      .toContain('fingerprint')
+  })
+
+  it('closes a read-only verification verdict without adding or clearing stalls', () => {
+    expect(commandError(started(), { action: 'report', fingerprint, summary: 'early', artifacts: [], verdict: 'pass' }))
+      .toContain('prior reported progress')
+    const progressed = report(started(), [{ path: 'deliverable.ts' }])
+    const stalledAction = { action: 'action', ...actionFields, actionText: 'stalled attempt' }
+    const stalledFp = fingerprintOf({
+      action: 'stalled attempt', basis: actionFields.basis, expectedArtifact: actionFields.expectedArtifact,
+      toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: actionFields.alternative,
+    })
+    const stalled = applyCommand(
+      applyCommand(progressed, stalledAction, 4),
+      { action: 'report', fingerprint: stalledFp, summary: 'nothing new', artifacts: [] },
+      5,
+    )
+    expect(stalled.stalls).toBe(1)
+    const verifyAction = { action: 'action', ...actionFields, actionText: 'final verify' }
+    const verifyFp = fingerprintOf({
+      action: 'final verify', basis: actionFields.basis, expectedArtifact: actionFields.expectedArtifact,
+      toolRequirements: actionFields.toolRequirements, stopWhen: actionFields.stopWhen, alternative: actionFields.alternative,
+    })
+    const verifyOpen = applyCommand(stalled, verifyAction, 6)
+    expect(commandError(verifyOpen, { action: 'report', fingerprint: verifyFp, summary: ' ', artifacts: [], verdict: 'pass' }))
+      .toContain('summary')
+    expect(commandError(verifyOpen, { action: 'report', fingerprint: verifyFp, summary: 'bad', artifacts: [], verdict: 'maybe' }))
+      .toContain('pass, fail, or undecidable')
+    const verified = applyCommand(verifyOpen, {
+      action: 'report', fingerprint: verifyFp, summary: 'reproduced cleanly', artifacts: [], verdict: 'pass',
+    }, 7)
+    expect(verified.open).toEqual([])
+    expect(verified.actions[verifyFp]?.status).toBe('reported')
+    expect(verified.stalls).toBe(1)
+    expect(verified.deadEnds).not.toContain(verifyFp)
+    // A read-only verdict does not unlock repeating the same verification Action without new evidence.
+    expect(commandError(verified, verifyAction)).toContain('same Action')
+  })
+
   it('replays the same ordered events to the same state', () => {
     const projection = supervisorProjection()
     const events = [

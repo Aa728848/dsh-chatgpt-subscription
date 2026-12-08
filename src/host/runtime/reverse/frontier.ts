@@ -28,7 +28,8 @@ function draftFor(node: ReverseNode): Draft | undefined {
   if (node.kind === 'Artifact' && node.status === 'observed') return { type: 'enumerate', posture: 'toolwright', priority: 80, why: ['artifact ingested; enumerate entries and symbols'], expectedEvidence: 'entry/symbol inventory artifact' }
   if (node.kind === 'Function' && queued) return { type: 'decompile', posture: 'deepdive', priority: 75, why: ['function is queued'], expectedEvidence: 'decompiler output or disassembly with offsets' }
   if (node.kind === 'Hypothesis' && queued) return { type: 'experiment', posture: 'adversary', priority: 70, why: ['hypothesis is queued'], expectedEvidence: 'experiment result with command and hash' }
-  if (node.kind === 'Finding' && (node.status === 'observed' || node.status === 'reproduced')) return { type: 'verify', posture: 'weaver', priority: 85, why: ['finding needs independent reproduction'], expectedEvidence: 'independent reproduction artifact' }
+  if (node.kind === 'Finding' && node.status === 'observed') return { type: 'reproduce', posture: 'adversary', priority: 82, why: ['finding is observed; reproduce and record status reproduced before independent verify'], expectedEvidence: 'reproduction steps and recorded reproduced status' }
+  if (node.kind === 'Finding' && node.status === 'reproduced') return { type: 'verify', posture: 'weaver', priority: 85, why: ['finding needs independent reproduction'], expectedEvidence: 'independent reproduction artifact' }
   if ((node.kind === 'Step' || node.kind === 'Fact') && queued) {
     const requested = typeof node.attrs.actionType === 'string' ? node.attrs.actionType : 'trace'
     return { type: requested, posture: typeof node.attrs.posture === 'string' ? node.attrs.posture : 'shortest', priority: 65, why: ['step/fact is queued'], expectedEvidence: 'command, input/output hashes and reproduction notes', params: { requestedAction: requested } }

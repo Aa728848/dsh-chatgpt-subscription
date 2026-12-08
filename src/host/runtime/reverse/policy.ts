@@ -1,18 +1,50 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ReverseError, type ReverseScope } from './types.ts'
 
-function contained(root: string, candidate: string): boolean {
-  const rel = relative(resolve(root), resolve(candidate))
+function resolveReal(target: string): string {
+  const lexical = resolve(target)
+  const suffix: string[] = []
+  let current = lexical
+  for (;;) {
+    if (existsSync(current)) {
+      try {
+        const real = realpathSync(current)
+        return suffix.length === 0 ? real : join(real, ...suffix.reverse())
+      } catch {
+        return lexical
+      }
+    }
+    const parent = dirname(current)
+    if (parent === current) return lexical
+    suffix.push(current.slice(parent.length).replace(/^[\\/]+/, ''))
+    current = parent
+  }
+}
+
+function comparePath(value: string): string {
+  return process.platform === 'win32' ? value.toLowerCase() : value
+}
+
+function withinPath(root: string, candidate: string): boolean {
+  const rel = relative(comparePath(root), comparePath(candidate))
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
+/**
+ * Enforce lexical and real-path containment against `reverse_board` metadata paths.
+ * Existing ancestors are resolved with `realpathSync` so symlinks/junctions inside
+ * an allowed root cannot escape to denied or external directories.
+ */
 export function assertPathScope(scope: ReverseScope | undefined, candidate: string): void {
   if (scope === undefined) throw new ReverseError('SCOPE_NOT_INITIALIZED', 'initialize Goal and scope before touching artifacts')
   const target = resolve(candidate)
-  if (scope.deny.some(root => contained(root, target))) {
+  const realTarget = resolveReal(target)
+  if (scope.deny.some(root => withinPath(resolve(root), target) || withinPath(resolveReal(root), realTarget))) {
     throw new ReverseError('SCOPE_PATH_DENIED', `path is denied: ${target}`)
   }
-  if (scope.roots.length === 0 || !scope.roots.some(root => contained(root, target))) {
+  const allowed = scope.roots.some(root => withinPath(resolve(root), target) && withinPath(resolveReal(root), realTarget))
+  if (scope.roots.length === 0 || !allowed) {
     throw new ReverseError('SCOPE_PATH_DENIED', `path is outside the authorized roots: ${target}; add its root through init`)
   }
 }

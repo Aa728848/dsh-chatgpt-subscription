@@ -784,8 +784,19 @@ describe('reverse graph store', () => {
     await store.bindMember('cell-a', 'cell', undefined, 'root')
     await expect(store.bindMember('worker-a', 'worker', 'cell-a')).rejects.toMatchObject({ code: 'AGENT_BUDGET' })
     const action = store.frontier()[0]!
-    await store.claim(action.actionId, 'cell-a')
+    const activeClaim = await store.claim(action.actionId, 'cell-a')
+    await expect(store.releaseMember('cell-a')).rejects.toMatchObject({ code: 'MEMBER_BUSY' })
     await expect(store.claim(action.actionId, 'cell-a')).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED' })
+    await store.claim(action.actionId, 'cell-a', 900, 'release', activeClaim.token)
+    const released = await store.releaseMember('cell-a')
+    expect(released.releasedAt).toBeTruthy()
+    expect(store.report('json').budgetUse.agents).toBe(0)
+    // Releasing an idle member frees its maxAgents slot without closing the Cell.
+    await expect(store.bindMember('verifier-a', 'worker', 'cell-a')).resolves.toMatchObject({ actor: 'verifier-a', cell: 'root' })
+    await expect(store.bindMember('cell-a', 'cell', undefined, 'root')).rejects.toMatchObject({ code: 'AGENT_BUDGET' })
+    await expect(store.releaseMember('steward', 'steward')).rejects.toMatchObject({ code: 'PLANE_DENIED' })
+    await expect(store.releaseMember('steward', 'verifier-a')).resolves.toMatchObject({ releasedAt: expect.any(String) })
+    await expect(store.bindMember('cell-a', 'cell', undefined, 'root')).resolves.toMatchObject({ actor: 'cell-a', cell: 'root' })
     const cells = await makeStore('run-cell-limit')
     const routes = [javaRoute, nativeRoute, { ...javaRoute, surface: 'network', method: 'trace', toolFamily: 'wireshark' }, { ...javaRoute, surface: 'protocol', method: 'dynamic', toolFamily: 'burp' }]
     for (const [index, cell] of ['c1', 'c2', 'c3'].entries()) await cells.cell('open', cell, 'steward', undefined, undefined, normalizeRouteContract(routes[index]!))

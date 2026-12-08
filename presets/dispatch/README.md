@@ -115,9 +115,8 @@ system prompt 因此改写一次；这与计划模式当初刻意用"尾部用�
 摘掉并捕获原文，切开关时改用尾部用户消息投递一次，关闭时补一条撤销通知——与计划模式同一套做法。
 
 本进程内 spawn 的子代理**继承父代理的 preset 组成**（同一套工具、同一套提示词段落）。
-因此子代理读到的是同一份 persona；文件开头的【角色识别】段落要求它据「首条消息是否为任务书」
-自判身份，从而不套用面向调度者的 R0/R-G/R1/R2/R4/R5/R-T。若需要真正的子代理专属提示词，
-需要在 DSH 侧扩展（`tool-subagent` 的 `persona` 只能整段覆盖，不适用于此）。
+因此子代理读到的是同一份 persona；文件开头的 `[Role Identification]` 以**宿主提供的子代理身份上下文**为准（任务书本身只是工作输入，避免根会话粘贴结构化任务单时误判身份），子代理不套用面向调度者的 R0 / R-G / R1 / R2 / R4–R9 / R-V / R-W。若需要真正的子代理专属提示词，
+需要在 DSH 侧扩展（`tool-subagent` 的 `persona` 只能整段覆盖，不适用于此）。`tool-ralph` 默认禁用，避免绕过 `dispatch_ledger`、R2 路由与 R6 验收自主循环。
 
 **计划模式管线的工具作用域 = preset 行**：`enter_plan_mode` / `leave_plan_mode` 由
 `plan-mode-pipeline` 这一行在 `planning` 隔离组内注册（与 `plan-mode` 同一个 realm，排在其后），

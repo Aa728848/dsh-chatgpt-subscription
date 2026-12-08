@@ -19,7 +19,7 @@ const MTIME_TOLERANCE_MS = 1000
 const REWRITABLE_EXTENSIONS: readonly string[] = ['.yml', '.yaml']
 
 /** Packages renamed across harness releases, mapped to the current spelling. */
-const RENAMED_PACKAGES: ReadonlyMap<string, string> = new Map([
+export const RENAMED_PACKAGES: ReadonlyMap<string, string> = new Map([
   ['@deepseek-ai/dsh-workflow-worker-thread', '@deepseek-ai/dsh-workflow-ptc'],
 ])
 
@@ -472,6 +472,32 @@ export function syncOnePreset(
 }
 
 /**
+ * Remove retired preset trees inside an existing discovery root without creating
+ * the root directory or writing any new files.
+ */
+export function retirePresetTrees(
+  targetRoot: string,
+  retire: readonly string[],
+  shipped: ReadonlySet<string> = new Set(),
+): { readonly retired: string[]; readonly failed: { id: string; error: string }[] } {
+  const retired: string[] = []
+  const failed: { id: string; error: string }[] = []
+  if (!existsSync(targetRoot)) return { retired, failed }
+  for (const id of retire) {
+    if (shipped.has(id)) continue
+    const stale = join(targetRoot, id)
+    if (!existsSync(stale)) continue
+    try {
+      removeRetiredPresetTree(stale)
+      retired.push(id)
+    } catch (error) {
+      failed.push({ id, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return { retired, failed }
+}
+
+/**
  * Sync every bundled preset into `targetRoot`, then remove retired ids the bundle no longer
  * ships. Only those exact ids are removed; every other target directory is left alone.
  */
@@ -501,26 +527,33 @@ export function syncPresetTrees(
     }
   }
 
-  for (const id of retire) {
-    if (shipped.has(id)) continue
-    const stale = join(targetRoot, id)
-    if (!existsSync(stale)) continue
-    try {
-      removeRetiredPresetTree(stale)
-      result.retired.push(id)
-    } catch (error) {
-      result.failed.push({ id, error: error instanceof Error ? error.message : String(error) })
-    }
-  }
+  const cleanup = retirePresetTrees(targetRoot, retire, shipped)
+  result.retired.push(...cleanup.retired)
+  result.failed.push(...cleanup.failed)
   return result
 }
 
 /**
  * Make the bundled presets available on the running harness: runtime declaration where
- * supported, harness-home copy as the fallback for older generations.
+ * supported, harness-home copy as the fallback for older generations. Even on declaration
+ * hosts, sweep retired preset directories left over from earlier legacy syncs.
  */
 export function installBundledPresets(host: PresetHost, install: PresetInstall): () => void {
-  if (install === 'registered') return () => undefined
+  if (install === 'registered') {
+    try {
+      const target = presetTargetRoot(dshHomeDir())
+      const cleanup = retirePresetTrees(target, [...RETIRED_PRESET_IDS], new Set(BUNDLED_PRESET_IDS))
+      for (const { id, error } of cleanup.failed) {
+        host.logger.warn(`[dsh-chatgpt-subscription] retired agent preset "${id}" cleanup failed: ${error}`)
+      }
+      if (cleanup.retired.length > 0) {
+        host.logger.info(`[dsh-chatgpt-subscription] retired agent presets removed from ${target}: ${cleanup.retired.join(', ')}`)
+      }
+    } catch (error) {
+      host.logger.warn(`[dsh-chatgpt-subscription] retired agent preset cleanup skipped: ${String(error)}`)
+    }
+    return () => undefined
+  }
   try {
     const target = presetTargetRoot(dshHomeDir())
     const result = syncPresetTrees(bundledPresetsRoot(), target, [...RETIRED_PRESET_IDS], rewritePresetFile)

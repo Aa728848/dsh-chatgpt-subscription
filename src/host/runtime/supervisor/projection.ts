@@ -105,7 +105,7 @@ export function commandError(state: SupervisorState, command: SupervisorCommand)
     return undefined
   }
   if (command.action === 'report') {
-    const fingerprint = stringOf(command.fingerprint)
+    const fingerprint = reportFingerprintOf(state, command)
     if (fingerprint === undefined) return 'report needs the Action fingerprint'
     if (!state.open.includes(fingerprint)) return 'report does not name an open Action'
     const action = state.actions[fingerprint]
@@ -114,6 +114,13 @@ export function commandError(state: SupervisorState, command: SupervisorCommand)
     const evidence = stringOf(command.externalEvidence)
     if (command.externalChange === true && evidence === undefined) return 'an external state change needs externalEvidence'
     if (command.externalChange === true && state.externalEvidence.includes(evidence as string)) return 'that external state change was already reported'
+    if (command.verdict !== undefined) {
+      if (command.verdict !== 'pass' && command.verdict !== 'fail' && command.verdict !== 'undecidable') {
+        return 'report verdict must be pass, fail, or undecidable'
+      }
+      if (stringOf(command.summary) === undefined) return 'verification report needs summary'
+      if (!hasReportedProgress(state)) return 'verification report requires prior reported progress'
+    }
     return undefined
   }
   if (command.action === 'waiting') {
@@ -186,13 +193,17 @@ export function applyCommand(state: SupervisorState, command: SupervisorCommand,
       }
     }
     case 'report': {
-      const fingerprint = stringOf(command.fingerprint) as string
+      const fingerprint = reportFingerprintOf(state, command) as string
       const action = state.actions[fingerprint]
       if (action === undefined) return state
       const merged = mergeArtifacts(state.artifacts, artifactInputs(command.artifacts) ?? [], seq)
       const evidence = command.externalChange === true ? stringOf(command.externalEvidence) : undefined
       const nextExternalEvidence = evidence !== undefined && !state.externalEvidence.includes(evidence) ? [evidence] : []
-      const noProgress = merged.added === 0 && nextExternalEvidence.length === 0
+      const hasNewProgress = merged.added > 0 || nextExternalEvidence.length > 0
+      // A read-only final verification verdict produces no new file and must neither
+      // penalize stalls nor clear prior stalls / count as new delivery progress.
+      const readOnlyVerification = command.verdict !== undefined && hasReportedProgress(state)
+      const noProgress = !hasNewProgress && !readOnlyVerification
       return {
         ...state,
         actions: { ...state.actions, [fingerprint]: { ...action, status: noProgress ? 'dead-end' : 'reported' } },
@@ -200,7 +211,7 @@ export function applyCommand(state: SupervisorState, command: SupervisorCommand,
         artifacts: merged.artifacts,
         externalChanges: state.externalChanges + nextExternalEvidence.length,
         externalEvidence: [...state.externalEvidence, ...nextExternalEvidence],
-        stalls: noProgress ? state.stalls + 1 : 0,
+        stalls: hasNewProgress ? 0 : (readOnlyVerification ? state.stalls : state.stalls + 1),
         deadEnds: noProgress ? (state.deadEnds.includes(fingerprint) ? state.deadEnds : [...state.deadEnds, fingerprint]) : state.deadEnds,
       }
     }
@@ -323,6 +334,12 @@ function parseResultText(text: string): unknown {
       ...(code === undefined ? {} : { manualConfirmationCode: code }),
     },
   }
+}
+
+/** Resolve an omitted report fingerprint when exactly one Action is open so replay matches tool execution. */
+function reportFingerprintOf(state: SupervisorState, command: SupervisorCommand): string | undefined {
+  if (command.fingerprint === undefined && state.open.length === 1) return state.open[0]
+  return stringOf(command.fingerprint)
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {

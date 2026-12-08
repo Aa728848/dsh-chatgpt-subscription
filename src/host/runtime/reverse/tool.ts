@@ -4,7 +4,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { withToolEnvironment } from '../../common/tool-environment-compat.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { openReverseStore, type ReverseStore } from './store.ts'
+import { findReverseRunByMember, openReverseStore, type ReverseStore } from './store.ts'
 import { ReverseError, type ReversePlane, type ReverseStopReason } from './types.ts'
 
 export const REVERSE_BOARD_TOOL = 'reverse_board'
@@ -12,7 +12,12 @@ export const REVERSE_BOARD_DESCRIPTION = 'Operate a scoped reverse graph: init, 
 
 interface SessionLike {
   readonly id?: unknown
-  readonly header?: { readonly parentSession?: unknown; readonly delegationDepth?: unknown }
+  readonly header?: {
+    readonly parentSession?: unknown
+    readonly delegationDepth?: unknown
+    readonly rootSession?: unknown
+    readonly rootSessionId?: unknown
+  }
 }
 
 interface SessionsLike { get(id: string): SessionLike | undefined }
@@ -20,8 +25,35 @@ interface SessionsLike { get(id: string): SessionLike | undefined }
 export interface ReverseToolDeps {
   readonly sessions?: () => SessionsLike | undefined
   readonly storeFor?: (runId: string) => Promise<ReverseStore>
+  /** Optional member lookup override (e.g. custom baseDir in tests) when a parent session is unloaded. */
+  readonly findRunByMember?: (actor: string) => Promise<{ readonly runId: string; readonly plane: ReversePlane } | undefined>
   /** Called after a Steward creates a run so the host can start its heartbeat. */
   readonly onInitialized?: (runId: string, agent: unknown) => void
+}
+
+const MAX_LINEAGE_ENTRIES = 512
+const lineageCache = new Map<string, { readonly runId: string; readonly depth: number }>()
+
+function rememberLineage(actor: string, runId: string, depth: number): void {
+  if (actor.length === 0 || runId.length === 0) return
+  lineageCache.delete(actor)
+  lineageCache.set(actor, { runId, depth })
+  while (lineageCache.size > MAX_LINEAGE_ENTRIES) {
+    const oldest = lineageCache.keys().next()
+    if (oldest.done === true) break
+    lineageCache.delete(oldest.value)
+  }
+}
+
+export function clearReverseLineageCache(): void {
+  lineageCache.clear()
+}
+
+function depthOfPlane(plane: ReversePlane): number {
+  if (plane === 'steward') return 0
+  if (plane === 'cell') return 1
+  if (plane === 'worker') return 2
+  return 3
 }
 
 function asString(value: unknown): string | undefined {
@@ -47,17 +79,25 @@ export function sessionDepth(session: SessionLike, sessions?: SessionsLike): num
   let depth = 0
   let current: SessionLike | undefined = session
   const seen = new Set<string>()
-  while (current !== undefined && depth < 8) {
+  while (current !== undefined && depth < 16) {
     const parent = asString(current.header?.parentSession)
     if (parent === undefined || seen.has(parent)) break
     seen.add(parent)
     depth += 1
-    current = sessions?.get(parent)
+    const next = sessions?.get(parent)
+    if (next === undefined) {
+      const cached = lineageCache.get(parent)
+      if (cached !== undefined) return depth + cached.depth
+      break
+    }
+    current = next
   }
   return depth
 }
 
 export function rootSessionId(session: SessionLike, sessions?: SessionsLike): string {
+  const explicit = asString(session.header?.rootSession) ?? asString(session.header?.rootSessionId)
+  if (explicit !== undefined) return explicit
   let current = session
   const seen = new Set<string>()
   while (true) {
@@ -65,10 +105,55 @@ export function rootSessionId(session: SessionLike, sessions?: SessionsLike): st
     if (parent === undefined || seen.has(parent)) break
     seen.add(parent)
     const next = sessions?.get(parent)
-    if (next === undefined) return parent
+    if (next === undefined) return lineageCache.get(parent)?.runId ?? parent
     current = next
   }
   return asString(current.id) ?? asString(session.id) ?? ''
+}
+
+async function resolveSessionIdentity(
+  session: SessionLike,
+  sessions: SessionsLike | undefined,
+  findByMember: (actor: string) => Promise<{ readonly runId: string; readonly plane: ReversePlane } | undefined>,
+): Promise<{ readonly runId: string; readonly depth: number }> {
+  const declaredRaw = session.header?.delegationDepth
+  const declared = typeof declaredRaw === 'number' && Number.isFinite(declaredRaw) && declaredRaw >= 0
+    ? Math.trunc(declaredRaw)
+    : undefined
+  const explicitRoot = asString(session.header?.rootSession) ?? asString(session.header?.rootSessionId)
+  let hops = 0
+  let current = session
+  const seen = new Set<string>()
+  while (hops < 16) {
+    const parent = asString(current.header?.parentSession)
+    if (parent === undefined || seen.has(parent)) {
+      const id = explicitRoot ?? asString(current.id) ?? asString(session.id) ?? ''
+      return { runId: id, depth: declared ?? hops }
+    }
+    seen.add(parent)
+    hops += 1
+    const next = sessions?.get(parent)
+    if (next === undefined) {
+      const cached = lineageCache.get(parent)
+      if (cached !== undefined) {
+        return { runId: explicitRoot ?? cached.runId, depth: declared ?? (hops + cached.depth) }
+      }
+      const recovered = await findByMember(parent)
+      if (recovered !== undefined) {
+        const parentDepth = depthOfPlane(recovered.plane)
+        rememberLineage(parent, recovered.runId, parentDepth)
+        return { runId: explicitRoot ?? recovered.runId, depth: declared ?? (hops + parentDepth) }
+      }
+      if (explicitRoot !== undefined) return { runId: explicitRoot, depth: declared ?? hops }
+      // Never silently split a nested Worker/Subworker into a brand-new run keyed by its parent Cell.
+      if ((declared !== undefined && declared >= 2) || hops >= 2) {
+        throw new ReverseError('NO_SESSION', 'cannot resolve root reverse session for nested child; parent lineage is unavailable')
+      }
+      return { runId: parent, depth: declared ?? hops }
+    }
+    current = next
+  }
+  return { runId: explicitRoot ?? asString(current.id) ?? asString(session.id) ?? '', depth: declared ?? hops }
 }
 
 export function planeOfDepth(depth: number): ReversePlane {
@@ -95,14 +180,15 @@ const stopReasons: readonly ReverseStopReason[] = ['deadline', 'budget', 'watchd
 
 export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
   const storeFor = deps.storeFor ?? ((runId: string) => openReverseStore(runId))
+  const findByMember = deps.findRunByMember ?? ((actor: string) => findReverseRunByMember(actor))
   return withToolEnvironment(defineTool({
     name: REVERSE_BOARD_TOOL,
     description: REVERSE_BOARD_DESCRIPTION,
     parameters: {
       action: {
         type: 'string', required: true,
-        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit'],
-        description: 'Graph operation. Claim supports acquire/next/renew/release through operation.',
+        enum: ['init', 'frontier', 'claim', 'record', 'evidence', 'cell', 'member', 'lease', 'handoff', 'watchdog', 'finish', 'stop', 'report', 'audit'],
+        description: 'Graph operation. Claim supports acquire/next/renew/release; member supports release to reclaim maxAgents.',
       },
       goal: { type: 'string', description: 'init: goal.' },
       acceptance: { type: 'string', description: 'init: acceptance summary; Jeopardy gets a flag/reproduction default.' },
@@ -117,6 +203,7 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       budget: { type: 'object', additionalProperties: true, description: 'init: deadline/maxActions/maxAgents/diversityReserve (0..0.5).' },
       cell: { type: 'string', description: 'Cell id; a Cell binds on first use and workers inherit the parent Cell.' },
       targetCell: { type: 'string', description: 'cell merge: open destination Cell.' },
+      targetActor: { type: 'string', description: 'member release: actor session id to release; omit to release yourself.' },
       brief: { type: 'string', description: 'cell: Markdown brief persisted under briefs/<cell>.md.' },
       route: { type: 'object', additionalProperties: true, description: 'cell open: surface/method/toolFamily/expectedArtifact/stopWhen/timeboxSeconds/maxAttempts contract.' },
       posture: { type: 'string', description: 'frontier/claim next: posture filter.' },
@@ -155,9 +242,11 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
       const actor = asString(session.id)
       if (actor === undefined) throw new ReverseError('NO_SESSION', 'calling session has no id')
       const sessions = deps.sessions?.()
-      const plane = planeOfDepth(sessionDepth(session, sessions))
-      const runId = rootSessionId(session, sessions)
+      const identity = await resolveSessionIdentity(session, sessions, findByMember)
+      const plane = planeOfDepth(identity.depth)
+      const runId = identity.runId
       if (runId.length === 0) throw new ReverseError('NO_SESSION', 'cannot find root session')
+      rememberLineage(actor, runId, identity.depth)
       const store = await storeFor(runId)
       const action = String(args.action ?? '')
       const parentActor = asString(session.header?.parentSession)
@@ -264,6 +353,13 @@ export function createReverseTool(deps: ReverseToolDeps = {}): ToolDefinition {
           const state = await store.cell(operation as 'open' | 'close' | 'merge', requestedCell, actor,
             typeof args.targetCell === 'string' ? args.targetCell : undefined, typeof args.brief === 'string' ? args.brief : undefined, args.route)
           return reply({ runId, seq: state.seq })
+        }
+
+        if (action === 'member') {
+          const operation = String(args.operation ?? 'release')
+          if (operation !== 'release') throw new ReverseError('INVALID_INPUT', 'member supports only operation=release')
+          const member = await store.releaseMember(actor, typeof args.targetActor === 'string' ? args.targetActor : undefined)
+          return reply({ runId, member })
         }
 
         if (action === 'lease') {

@@ -19,6 +19,7 @@ describe('delegated explore role guard', () => {
     'subagent_codex',
     'subagent_claude_code',
     'ask_user_question',
+    'present',
     'ralph',
     'workflow',
     'plugin_manager',
@@ -47,5 +48,24 @@ describe('delegated explore role guard', () => {
     const resumed = { session: { header: { origin: 'subagent', resumed: true } } }
     expect(delegatedRoleGuard({ name: 'subagent_fork', agent: fork })).toContain('cannot use subagent_fork')
     expect(delegatedRoleGuard({ name: 'supervisor', agent: resumed })).toContain('cannot use supervisor')
+  })
+
+  it('falls back to subagents.rootOf and agents.roots when session header omits origin', () => {
+    const parentAgent = { id: 'root-1', session: { header: {} } }
+    const childAgent = { id: 'child-1', session: { header: {} } }
+    const ctxWithRootOf = {
+      get: (name: string) => name === 'subagents'
+        ? { rootOf: (caller: unknown) => caller === childAgent ? parentAgent : caller }
+        : undefined,
+    }
+    expect(isDelegatedExploreAgent(childAgent, ctxWithRootOf)).toBe(true)
+    expect(isDelegatedExploreAgent(parentAgent, ctxWithRootOf)).toBe(false)
+    expect(delegatedRoleGuard({ name: 'supervisor', agent: childAgent }, ctxWithRootOf)).toContain('cannot use supervisor')
+
+    const ctxWithRoots = {
+      get: (name: string) => name === 'agents' ? { roots: () => [parentAgent] } : undefined,
+    }
+    expect(isDelegatedExploreAgent(childAgent, ctxWithRoots)).toBe(true)
+    expect(delegatedRoleGuard({ name: 'present', agent: childAgent }, ctxWithRoots)).toContain('cannot use present')
   })
 })

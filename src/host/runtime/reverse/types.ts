@@ -69,6 +69,8 @@ export interface ReverseMember {
   readonly plane: ReversePlane
   readonly cell: string
   readonly boundAt: string
+  /** Set when the actor is released so `maxAgents` can be reclaimed without closing the Cell. */
+  readonly releasedAt?: string
 }
 
 export interface ReverseHandoff {

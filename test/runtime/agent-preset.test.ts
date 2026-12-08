@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -279,6 +279,7 @@ describe('the dispatch definition', () => {
     expect(resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       || specifier === '@deepseek-ai/dsh-tool-executor-native'
       || specifier === '@deepseek-ai/dsh-tool-schedule'
+      || specifier === '@deepseek-ai/dsh-tool-present'
       || specifier === '@deepseek-ai/dsh-tool-document'
       || specifier === '@deepseek-ai/dsh-plugin-manager/tools')).toBe(DISPATCH_PRESET)
     const resolved021 = resolveDispatchPreset(specifier => specifier === WORKING_DIRECTORY_PACKAGE)
@@ -402,7 +403,21 @@ describe('the dispatch definition', () => {
       'tool-subagent-codex',
       'tool-subagent-claude-code',
       'tool-workflow',
+      'tool-ralph',
     ])
+  })
+
+  it('drops optional present when absent and renames workflow row to legacy spelling when needed', () => {
+    const withoutPresent = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-executor-native')
+    expect(withoutPresent.plugins.find(row => row.id === 'present')).toBeUndefined()
+    const withPresent = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-tool-executor-native'
+      || specifier === '@deepseek-ai/dsh-tool-present')
+    expect(withPresent.plugins.find(row => row.id === 'present')).toBeDefined()
+
+    const legacyWorkflow = resolveDispatchPreset(specifier => specifier === '@deepseek-ai/dsh-workflow-worker-thread')
+    const delegation = legacyWorkflow.plugins.find(row => row.id === 'delegation')
+    const workflowRow = (delegation?.config as PresetRow[]).find(row => row.id === 'workflow-worker-thread')
+    expect(workflowRow?.name).toBe('@deepseek-ai/dsh-workflow-worker-thread')
   })
 })
 
@@ -417,6 +432,7 @@ describe('declaring the preset to the running harness', () => {
       || specifier === '@deepseek-ai/dsh-tool-subagent-control/list-agents'
       || specifier === '@deepseek-ai/dsh-tool-executor-native'
       || specifier === '@deepseek-ai/dsh-tool-schedule'
+      || specifier === '@deepseek-ai/dsh-tool-present'
       || specifier === '@deepseek-ai/dsh-tool-document'
       || specifier === '@deepseek-ai/dsh-plugin-manager/tools')).toBe('registered')
     expect(pre021Host.effects).toHaveLength(1)
@@ -547,6 +563,25 @@ describe('the effect body both mechanisms are wired through', () => {
     expect(register).toHaveBeenCalledTimes(1)
     expect(await registered).toBe(unregister)
     expect(disposer).toBeTypeOf('function')
+  })
+
+  it('sweeps retired preset directories on declaration hosts when discovery root already exists', () => {
+    const root = presetTargetRoot(dshHomeDir())
+    for (const retired of ['team', 'worker', 'verifier']) {
+      mkdirSync(join(root, retired), { recursive: true })
+      writeFileSync(join(root, retired, 'preset.yml'), 'name: old\n')
+    }
+    mkdirSync(join(root, 'custom'), { recursive: true })
+    writeFileSync(join(root, 'custom', 'preset.yml'), 'name: keep\n')
+    const { registry } = fakeRegistry()
+    const { host, warnings, infos } = fakeHost({ agentPresets: registry })
+    wire(host, () => true)
+    expect(warnings).toEqual([])
+    expect(infos.join('\n')).toContain('retired agent presets removed')
+    expect(existsSync(join(root, 'team'))).toBe(false)
+    expect(existsSync(join(root, 'worker'))).toBe(false)
+    expect(existsSync(join(root, 'verifier'))).toBe(false)
+    expect(existsSync(join(root, 'custom', 'preset.yml'))).toBe(true)
   })
 
   it('reports nothing when the copied tree is already current', () => {
@@ -741,11 +776,27 @@ describe('the reverse definition', () => {
       'tool-ask-user',
       'tool-todo',
       'tool-web',
+      'code-mode',
       'tool-document',
       'tool-plugin-manager',
       'reverse-board',
     ])
     expect(ids).not.toContain('time-context')
+    expect(REVERSE_PRESET.plugins.find(row => row.id === 'code-mode')).toEqual({
+      id: 'code-mode',
+      name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
+      config: {
+        nativeToolsOnly: true,
+        nativeTools: ['cache_warmup_result', 'reverse_board', 'progress_update', 'structured_output', 'consult_advisor'],
+      },
+    })
+    expect(REVERSE_PRESET.plugins.find(row => row.id === 'persona')?.config)
+      .toMatchObject({ suffix: 'Your working directory is {{cwd}}.' })
+    const locked = resolveReversePreset(specifier => specifier === CHILD_PRESET_SELECTION_SOURCE || specifier === WORKING_DIRECTORY_PACKAGE)
+    const lockedDelegation = locked.plugins.find(row => row.id === 'delegation')
+    const lockedSubagent = (lockedDelegation?.config as PresetRow[]).find(row => row.id === 'tool-subagent')
+    expect(lockedSubagent?.config).toMatchObject({ agentPreset: 'reverse' })
+    expect('suffix' in (locked.plugins.find(row => row.id === 'persona')?.config as Record<string, unknown>)).toBe(false)
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.name)
       .toBe('@eddyskywalker/dsh-chatgpt-subscription/reverse-board')
     expect(REVERSE_PRESET.plugins.find(row => row.id === 'reverse-board')?.config)
@@ -826,6 +877,21 @@ describe('the unified explore definition', () => {
     ])
     expect(EXPLORE_PRESET.plugins.some(row => row.id === 'reverse-board')).toBe(false)
     expect(bundledRows(EXPLORE_PRESET_ID).some(row => row.id === 'reverse-board')).toBe(false)
+    expect(EXPLORE_PRESET.plugins.find(row => row.id === 'code-mode')).toEqual({
+      id: 'code-mode',
+      name: '@eddyskywalker/dsh-chatgpt-subscription/codemode',
+      config: {
+        nativeToolsOnly: true,
+        nativeTools: ['cache_warmup_result', 'supervisor', 'progress_update', 'structured_output', 'consult_advisor'],
+      },
+    })
+    const exploreYml = readFileSync(join(bundledPresetsRoot(), EXPLORE_PRESET_ID, 'agent.cordis.yml'), 'utf8')
+    expect(exploreYml).not.toContain('      - dispatch_ledger')
+    expect(exploreYml).toContain('      - supervisor')
+    expect(EXPLORE_PRESET.plugins.find(row => row.id === 'persona')?.config)
+      .toMatchObject({ suffix: 'Your working directory is {{cwd}}.' })
+    const exploreDelegation = EXPLORE_PRESET.plugins.find(row => row.id === 'delegation')
+    expect((exploreDelegation?.config as PresetRow[]).find(row => row.id === 'tool-ralph')?.disabled).toBe(true)
   })
 
   it('keeps root and delegated roles in one persona', () => {
@@ -841,6 +907,27 @@ describe('the unified explore definition', () => {
     expect(persona).toContain('All delegated children use this same explore preset')
     expect(persona).toContain('call supervisor with action contract, then action')
     expect(persona).toContain('instead of doing the work yourself')
+  })
+
+  it('defaults to zero Verifiers and gates independent verification to final delivery', () => {
+    const persona = personaOf(EXPLORE_PRESET)
+    for (const token of [
+      '[Verifier Dispatch Gate]',
+      'Default to zero Verifiers',
+      'Never dispatch a Verifier for intermediate Actions',
+      'audits, alignment reports, assessments',
+      'checking another review, audit, or assessment conclusion',
+      'consult_advisor',
+      'already reviewed by consult_advisor',
+      'Do not bypass this gate by sending a `Role: worker` child',
+      'At most one independent Verifier (`Role: verifier`) may run',
+      'immediately before final delivery acceptance',
+      're-run a Verifier only if the fix altered a high-risk surface or resolved a blocker defect',
+      'Explicit user instructions override',
+      'final pre-delivery acceptance',
+    ]) {
+      expect(persona).toContain(token)
+    }
   })
 
   it('keeps each bundled YAML byte-equal to its declared persona and row list', () => {
