@@ -3,6 +3,32 @@ import { ConcurrencyGate } from './concurrency-gate.ts'
 
 export const CONTROLLED_PROVIDERS = ['codex-chatgpt', 'claude', 'kimi-code', 'minimax-code', 'command-code', 'ollama', 'glm-coding-plan', 'step-code', 'cline-pass', 'qoder', 'opendesign', 'workbuddy-subscription', 'antigravity-acp', 'qianwen-token-plan', 'relayone', 'claude-api', 'aws-quick', 'opencode-go', 'copilot', 'volcengine-ark', 'qianfan-token-plan', 'longcat', 'xiaomi-mimo', 'tencent-tokenhub', 'alibaba-token-plan', 'opencode-zen', 'grok', 'sub2api', 'chatgpt-api', 'codearts'] as const
 export type ControlledProvider = typeof CONTROLLED_PROVIDERS[number]
+/** Registered DSH route ids for the 30 plugin lines (`claude` registers as `claude-subscription`). */
+export const CONTROLLED_ROUTE_PROVIDERS: readonly string[] = Object.freeze(
+  CONTROLLED_PROVIDERS.map(provider => (provider === 'claude' ? 'claude-subscription' : provider)),
+)
+const CONTROLLED_PROVIDER_SET: ReadonlySet<string> = new Set<string>([
+  ...CONTROLLED_PROVIDERS,
+  ...CONTROLLED_ROUTE_PROVIDERS,
+])
+
+/** Map legacy or alias route ids (`claude-subscription` -> `claude`) onto the canonical control key. */
+export function normalizeControlledProvider(provider: string): string {
+  return provider === 'claude-subscription' ? 'claude' : provider
+}
+
+/** True when `provider` matches any of the 30 plugin lines (accepting both `claude` and `claude-subscription`). */
+export function isControlledProvider(provider: string): boolean {
+  return CONTROLLED_PROVIDER_SET.has(provider)
+}
+
+/** Expand configured provider lists so `'claude'` and `'claude-subscription'` match each other transparently. */
+export function matchesControlledProviderList(provider: string, list: readonly string[]): boolean {
+  if (list.includes(provider)) return true
+  if (provider === 'claude-subscription') return list.includes('claude')
+  if (provider === 'claude') return list.includes('claude-subscription')
+  return false
+}
 export interface ModelRequestLimits {
   /** Per-credential limits, not guessed entitlements; zero disables. */
   default?: number
@@ -18,7 +44,7 @@ export function readModelRequestLimits(env: NodeJS.ProcessEnv = process.env): Mo
   try { value = JSON.parse(raw) } catch { throw new Error('DSH_PROVIDER_CONCURRENCY must be a JSON object') }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('DSH_PROVIDER_CONCURRENCY must be a JSON object')
   const input = value as Record<string, unknown>
-  const allowed = new Set<string>(['default', 'queueTimeoutMs', ...CONTROLLED_PROVIDERS])
+  const allowed = new Set<string>(['default', 'queueTimeoutMs', ...CONTROLLED_PROVIDERS, 'claude-subscription'])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error('Unknown DSH_PROVIDER_CONCURRENCY field')
   const number = (key: string, max: number): number | undefined => {
     const n = input[key]
@@ -31,6 +57,8 @@ export function readModelRequestLimits(env: NodeJS.ProcessEnv = process.env): Mo
     const limit = number(provider, 10000)
     if (limit !== undefined) providers[provider] = limit
   }
+  const claudeSubLimit = number('claude-subscription', 10000)
+  if (claudeSubLimit !== undefined) providers.claude = claudeSubLimit
   return { default: number('default', 10000), queueTimeoutMs: number('queueTimeoutMs', 3600000), providers }
 }
 
@@ -57,6 +85,22 @@ export interface ModelRequestControlOptions {
   gate?: ConcurrencyGate
 }
 
+/** Stable per-credential identifier for lines whose `Authorization` header carries a per-request signature. */
+function credentialBucketIdentity(provider: ControlledProvider, headers: Headers): string {
+  if (provider === 'qoder') {
+    const cosyUser = headers.get('cosy-user')?.trim()
+    if (cosyUser) return 'cosy-user:' + cosyUser
+  }
+  if (provider === 'codearts') {
+    const auth = headers.get('authorization') ?? ''
+    const accessMatch = /\bAccess=([^,\s]+)/.exec(auth)
+    if (accessMatch?.[1]) return 'sdk-access:' + accessMatch[1]
+    const token = headers.get('x-security-token')?.trim() || headers.get('x-auth-token')?.trim()
+    if (token) return 'sdk-token:' + token
+  }
+  return headers.get('authorization') ?? headers.get('x-api-key') ?? ''
+}
+
 /** Hold a slot until EOF, cancel, abort or failure, not merely until headers. */
 export function createControlledModelFetch(baseFetch: typeof fetch, options: ModelRequestControlOptions): typeof fetch {
   const gate = options.gate ?? new ConcurrencyGate()
@@ -67,7 +111,7 @@ export function createControlledModelFetch(baseFetch: typeof fetch, options: Mod
     if (!isModelRequest(input, init)) return baseFetch(input, init)
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
     // Token rotation starts a fresh credential scope; no secret is exposed or logged.
-    const credential = headers.get('authorization') ?? headers.get('x-api-key') ?? ''
+    const credential = credentialBucketIdentity(options.provider, headers)
     const key = options.provider + ':' + createHash('sha256').update(credential).digest('hex')
     gate.setLimit(key, limit)
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)

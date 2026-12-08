@@ -24,7 +24,9 @@ import {
   type AttachmentImageReader,
   type ResolvedRequestImages,
 } from '../../common/request-images.ts'
-import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
+import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
+import { PrefixRequestCoordinator, fetchWithPrefixCoordination } from '../../common/prefix-request-coordinator.ts'
+import { sharedPrefixGroupKey } from '../../common/prefix-stability.ts'
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { ClaudeCodeFirstPartyTracker } from '../_claude-shared/claude-code-first-party.ts'
 import { signClaudeCodeRequest } from '../_claude-shared/claude-code-cch.ts'
@@ -194,9 +196,12 @@ export async function classifyClaudeApiResponse(response: Response, apiKey?: str
   return error
 }
 
+const claudeApiPrefixRequests = new PrefixRequestCoordinator()
+
 export class ClaudeApiAdapter extends LlmAdapter {
   private readonly pool: ClaudeApiAccountPool
   private readonly fetchFn: typeof fetch
+  private readonly rawFetchFn: typeof fetch
   private readonly capabilityMemory: ClaudeApiCapabilityMemory
   private readonly firstParty = new ClaudeCodeFirstPartyTracker()
   /** Endpoint-level compaction refusals (30 min, in memory only); model-level facts live in the capability memory. */
@@ -211,7 +216,8 @@ export class ClaudeApiAdapter extends LlmAdapter {
   ) {
     super()
     this.pool = claudeApiPoolFor(store, settingsStore)
-    this.fetchFn = fetchWithContextBudgetRecovery(options.fetchFn ?? fetch)
+    this.rawFetchFn = options.fetchFn ?? fetch
+    this.fetchFn = fetchWithContextBudgetRecovery(this.rawFetchFn)
     this.capabilityMemory = options.capabilityMemory ?? new ClaudeApiCapabilityMemory()
   }
 
@@ -308,15 +314,30 @@ export class ClaudeApiAdapter extends LlmAdapter {
     signal: AbortSignal,
     firstParty: ClaudeApiRequestContext['firstParty'],
     thinkingTokenCount: boolean,
+    prefixOptions?: { requestOptions: NormalizedGenerateOptions; scope: string },
   ): Promise<Response> {
     let response: Response
+    const cachePolicy = promptCachePolicyOf(PROVIDER_ID, this.options.promptCache)
+    const groupKey = prefixOptions !== undefined && cachePolicy.coldStart !== 'off'
+      ? sharedPrefixGroupKey(PROVIDER_ID, prefixOptions.requestOptions, baseUrl, prefixOptions.scope)
+      : undefined
+    const guardedFetch = fetchWithContextBudgetRecovery(this.rawFetchFn, {
+      serializeBody: nextBody => signClaudeCodeRequest(nextBody, version.seed),
+    })
     try {
-      response = await this.fetchFn(claudeApiUrl(baseUrl, CLAUDE_API_MESSAGES_PATH), {
-        method: 'POST',
-        headers: buildClaudeApiHeaders({ apiKey, version: version.value, sessionUuid, betas: deriveClaudeApiBetas(body, entry, thinkingTokenCount), stream: true, firstParty }),
-        body: signClaudeCodeRequest(body, version.seed),
-        signal,
-      })
+      response = await fetchWithPrefixCoordination(
+        guardedFetch,
+        claudeApiPrefixRequests,
+        groupKey,
+        cachePolicy.coldStart === 'warm' ? cachePolicy.ttlMs : undefined,
+        claudeApiUrl(baseUrl, CLAUDE_API_MESSAGES_PATH),
+        {
+          method: 'POST',
+          headers: buildClaudeApiHeaders({ apiKey, version: version.value, sessionUuid, betas: deriveClaudeApiBetas(body, entry, thinkingTokenCount), stream: true, firstParty }),
+          body: signClaudeCodeRequest(body, version.seed),
+          signal,
+        },
+      )
     } catch (error) {
       if (signal.aborted) throw new LlmError('Claude API request was aborted.', 'ABORTED')
       throw new LlmError('Claude API request failed: ' + claudeApiSafeDetail(error, apiKey), 'TRANSPORT')
@@ -487,7 +508,18 @@ export class ClaudeApiAdapter extends LlmAdapter {
       const thinkingState = { corrected: false }
       const openCorrected = async (rebuild: () => Record<string, unknown>): Promise<Response> => {
         try {
-          return await this.openRequest(rebuild(), activeEntry, credentials.apiKey, version, sessionUuid, credentials.baseUrl, signal, context.firstParty, !thinkingState.corrected && !facts.thinkingTokenCountUnsupported)
+          return await this.openRequest(
+            rebuild(),
+            activeEntry,
+            credentials.apiKey,
+            version,
+            sessionUuid,
+            credentials.baseUrl,
+            signal,
+            context.firstParty,
+            !thinkingState.corrected && !facts.thinkingTokenCountUnsupported,
+            { requestOptions: callOptions, scope },
+          )
         } catch (error) {
           const classified = error as ClassifiedError
           const errorBody = classified.claudeApiBody ?? classified.claudeApiDetail ?? ''
@@ -558,7 +590,7 @@ export class ClaudeApiAdapter extends LlmAdapter {
         }
         if (response !== null) {
           // Buffer the whole compaction answer: nothing is yielded unless the block is usable.
-          const state = createClaudeApiStreamState()
+          const state = createClaudeApiStreamState(callOptions.model)
           const buffered: StreamChunk[] = []
           for await (const chunk of this.pump(response, state, signal, activity)) buffered.push(chunk)
           const comp = state.compaction
@@ -619,7 +651,7 @@ export class ClaudeApiAdapter extends LlmAdapter {
         })
       }
       activity?.pulse()
-      const mainState = createClaudeApiStreamState()
+      const mainState = createClaudeApiStreamState(callOptions.model)
       try {
         yield* this.pump(response, mainState, signal, activity)
       } finally {

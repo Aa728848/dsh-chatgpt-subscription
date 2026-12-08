@@ -13,7 +13,7 @@ import {
 } from './mapper-shared.ts'
 
 export function buildOpenCodeZenResponsesRequest(options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeZenModelEntry, settings: OpenCodeZenSettings): Record<string, unknown> {
-  return buildSharedOpenCodeResponsesRequest(options, images, entry, settings.defaultReasoningEffort, openCodeZenImageParts)
+  return buildSharedOpenCodeResponsesRequest(options, images, entry, settings.defaultReasoningEffort, openCodeZenImageParts, 'opencode-zen')
 }
 
 export function streamOpenCodeZenResponses(

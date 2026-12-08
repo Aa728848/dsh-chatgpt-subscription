@@ -27,7 +27,7 @@ const mapper = createStandardChatMapper<QianfanParsedUsage>({
   cacheWriteOf: () => 0,
   thinkingField: (requested, entry) => {
     const effort = requested !== null && isQianfanReasoningEffort(requested) ? requested : null
-    const sent = effort !== null && entry.reasoningEfforts.length > 0
+    const sent = effort !== null && entry.reasoningEfforts.length > 0 && entry.reasoningEfforts.includes(effort)
     return { sent, fields: sent ? { reasoning_effort: effort } : {} }
   },
 })

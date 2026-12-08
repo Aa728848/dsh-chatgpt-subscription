@@ -15,11 +15,12 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { LlmError, normalizeGenerateOptions, type GenerateOptions as NormalizedGenerateOptions } from '../../common/llm-compat.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
-import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
+import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { fetchWithPrefixCoordination, PrefixRequestCoordinator } from '../../common/prefix-request-coordinator.ts'
 import { sharedPrefixGroupKey, withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
 import { requestImageTargetOrOriginal } from '../../common/request-images.ts'
+import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { CopilotAccountPool } from './account-pool.ts'
 import { CopilotSessionTokenCache } from './session-token.ts'
@@ -158,51 +159,98 @@ export class CopilotAdapter extends LlmAdapter {
 
   private async *requestStream(options: GenerateOptions, signal: AbortSignal, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
     const baseFetch = this.options.fetchFn ?? fetch
-    const { account, credentials } = await this.pool.getEffectiveAccount(undefined, baseFetch, false)
+    const settings = await this.settingsStore.read().catch(() => null)
     const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options) as NormalizedGenerateOptions, this.options.promptCache)
     const entry = resolveCopilotModel(options.model, this.catalog())
-    const requested = normalized.reasoningEffort === undefined || normalized.reasoningEffort === null
-      ? null
-      : String(normalized.reasoningEffort)
+    const requested = normalized.reasoningEffort !== undefined && normalized.reasoningEffort !== null && String(normalized.reasoningEffort).trim() !== ''
+      ? String(normalized.reasoningEffort).trim()
+      : settings?.defaultReasoningEffort ?? null
     const effectiveEffort = requested !== null && isCopilotReasoningEffort(requested) && entry.reasoningEfforts.includes(requested)
       ? requested
       : null
+    const projectedMessages = projectDshMessages(normalized.messages)
+    const topSystem = typeof normalized.system === 'string' ? normalized.system.trim() : ''
+    if (topSystem !== '' && projectedMessages[0]?.role !== 'system') {
+      projectedMessages.unshift({ role: 'system', content: topSystem })
+    }
     const built = buildCopilotChatRequest({
       model: options.model,
-      messages: projectDshMessages(normalized.messages),
+      messages: projectedMessages,
       tools: (normalized.tools ?? []).map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
       supportedEfforts: entry.reasoningEfforts,
       reasoningEffort: effectiveEffort,
+      ...(normalized.maxTokens !== undefined && normalized.maxTokens > 0 ? { maxOutputTokens: normalized.maxTokens } : {}),
+      ...(normalized.temperature !== undefined ? { temperature: normalized.temperature } : {}),
+      ...(normalized.stop !== undefined && normalized.stop.length > 0 ? { stop: normalized.stop } : {}),
     })
-    const groupKey = sharedPrefixGroupKey(PROVIDER_ID, normalized, 'copilot-chat', account.id)
-    const guarded = copilotGuardedFetch(baseFetch, async () => this.sessions.bearerFor(account.id, credentials, baseFetch))
-    const startedAt = Date.now()
-    let response: Response
-    try {
-      response = await fetchWithPrefixCoordination(
-        guarded,
-        prefixRequests, groupKey, undefined,
-        COPILOT_CHAT_COMPLETIONS_URL,
-        { method: 'POST', body: JSON.stringify(built.body), signal },
-      )
-      activity?.pulse()
-    } catch (error) {
-      if (signal.aborted) throw new LlmError(PROVIDER_NAME + ' request was aborted.', 'ABORTED', { cause: error })
-      throw new LlmError(PROVIDER_NAME + ' request failed: ' + (error instanceof Error ? error.message : String(error)), 'TRANSPORT', { cause: error })
-    }
-    if (!response.ok) {
+    const tried = new Set<string>()
+    let response: Response | null = null
+    let startedAt = Date.now()
+    const maxAttempts = 8
+    const cachePolicy = promptCachePolicyOf(PROVIDER_ID, this.options.promptCache)
+    const disableColdStart = cachePolicy.mode === 'none' || this.options.promptCache?.coldStart === 'off'
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const { account, credentials } = await this.pool.getEffectiveAccount(tried.size > 0 ? tried : undefined, baseFetch, false)
+      tried.add(account.id)
+      const groupKey = disableColdStart ? undefined : sharedPrefixGroupKey(PROVIDER_ID, normalized, 'copilot-chat', account.id)
+      const guarded = copilotGuardedFetch(baseFetch, async () => this.sessions.bearerFor(account.id, credentials, baseFetch))
+      startedAt = Date.now()
+      try {
+        response = await fetchWithPrefixCoordination(
+          guarded,
+          prefixRequests, groupKey, undefined,
+          COPILOT_CHAT_COMPLETIONS_URL,
+          { method: 'POST', body: JSON.stringify(built.body), signal },
+        )
+        activity?.pulse()
+      } catch (error) {
+        if (signal.aborted) throw new LlmError(PROVIDER_NAME + ' request was aborted.', 'ABORTED', { cause: error })
+        const transport = new LlmError(PROVIDER_NAME + ' request failed: ' + (error instanceof Error ? error.message : String(error)), 'TRANSPORT', { cause: error })
+        const hasAlt = typeof this.pool.hasAnotherAvailableAccount === 'function'
+          && await this.pool.hasAnotherAvailableAccount(tried).catch(() => false)
+        if (hasAlt) continue
+        throw transport
+      }
+      if (response.ok) break
       const body = await response.text().catch(() => '')
-      await this.pool.markAuthFailed(account.id, 'Copilot rejected the GitHub token.').catch(() => undefined)
-      throw classifyCopilotFailure(response.status, body)
+      const status = response.status
+      const isAuth = status === 401 || status === 403
+      const isTransient = status === 429 || status === 408 || status >= 500
+      const hasAlt = typeof this.pool.hasAnotherAvailableAccount === 'function'
+        && await this.pool.hasAnotherAvailableAccount(tried).catch(() => false)
+      if (isAuth) {
+        await this.pool.markAuthFailed?.(account.id, 'Copilot rejected the GitHub token.').catch(() => undefined)
+        if (hasAlt) continue
+      } else if (isTransient && hasAlt) {
+        const waitMs = status === 429 ? (retryAfterMs(response.headers) ?? 60_000) : 30_000
+        await this.pool.markCooldown?.(account.id, waitMs, 'Copilot temporary limit').catch(() => undefined)
+        continue
+      }
+      const err = classifyCopilotFailure(status, body)
+      const waitHeader = status === 429 ? retryAfterMs(response.headers) : undefined
+      if (waitHeader !== undefined) {
+        (err as { providerRetryAfterMs?: number }).providerRetryAfterMs = waitHeader
+      }
+      throw err
     }
+    if (response === null || !response.ok) throw new LlmError(PROVIDER_NAME + ': no usable account.', 'RATE_LIMIT')
     if (response.body === null) throw new LlmError(PROVIDER_NAME + ' answered with an empty body.', 'PROVIDER_ERROR')
     const state = createCopilotStreamState()
+    const pendingFinish: StreamChunk[] = []
     try {
       for await (const line of readStreamLines(response.body, { activity, cancelOnEarlyReturn: true })) {
-        for (const chunk of processCopilotStreamLine(line, state)) yield chunk
-        if (state.finished) break
+        for (const chunk of processCopilotStreamLine(line, state)) {
+          if (chunk.type === 'finish') {
+            pendingFinish.push(chunk)
+          } else {
+            yield chunk
+          }
+        }
+        // Keep draining until [DONE] or EOF after finish_reason so trailing usage frames are not lost.
+        if (line.trim() === 'data: [DONE]') break
       }
       if (!state.finished) assertCopilotStreamComplete(state)
+      for (const chunk of pendingFinish) yield chunk
     } finally {
       const usage = state.usage ?? copilotUsage(undefined)
       if (usage !== null) {

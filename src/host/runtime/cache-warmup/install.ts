@@ -7,7 +7,9 @@ import {
   FileResultReferenceStore,
   cacheWarmupBudget,
   cacheWarmupSnapshot,
+  cacheWarmupUsageVersion,
   projectToolResult,
+  recordCacheWarmupUsage,
   type CacheWarmupDurableHint,
   type PreviewBudget,
   type ProjectionResult,
@@ -24,7 +26,8 @@ import { CACHE_WARMUP_PTC_TRANSPORT_TOOLS, isPtcTransportName } from './projecti
 import { CACHE_WARMUP_RESULT_TOOL, createCacheWarmupResultTool } from './result-tool.ts'
 import { CACHE_WARMUP_RETRIEVAL_TOOLS, cacheWarmupExactEvidenceIntentOf, cacheWarmupNavigationIntentOf } from './retrieval-intent.ts'
 import type { CacheWarmupSettings } from './settings.ts'
-import { CONTROLLED_PROVIDERS, type ControlledProvider } from '../../common/model-request-control.ts'
+import { isControlledProvider, matchesControlledProviderList } from '../../common/model-request-control.ts'
+import { promptCachePolicyOf } from '../../common/prompt-cache-policy.ts'
 import { readScopeRoute } from '../deepseek-v41-flash/match.ts'
 
 export const CACHE_WARMUP_PROVIDER = 'kimi-code'
@@ -105,6 +108,8 @@ export interface CacheWarmupOptions {
   store?: () => ResultReferenceStore | undefined
   durableHint?: (sessionId: string, provider?: string) => CacheWarmupDurableHint | undefined
   admitRoute?: (route: CacheWarmupRoute) => boolean
+  /** Optional provider cache TTL lookup used by passive stream usage recording. */
+  cacheTtlMs?: (provider: string) => number | undefined
 }
 
 export interface CacheWarmupContext {
@@ -253,7 +258,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     }
     return tools.register(createCacheWarmupResultTool({
       provider: CACHE_WARMUP_PROVIDER,
-      allowProvider: provider => CONTROLLED_PROVIDERS.includes(provider as ControlledProvider),
+      allowProvider: provider => isControlledProvider(provider),
       ...(options.admitRoute === undefined ? {} : { allowRoute: options.admitRoute }),
       routeOf: exec => cacheWarmupRouteOf((exec as { agent?: unknown } | undefined)?.agent),
       store: storeOf,
@@ -262,12 +267,12 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
   }, 'dsh-chatgpt-subscription: cache warmup result tool')
 
   // 引导词：同一会话内首步锁定、绝不随开关中途改字（保护前缀缓存）；同时按工具可见性
-  // 与受支持线路门控——在 Claude / Codex 等不走缓存预热的线路或禁用了该工具的 scope 中
-  // 返回空串，避免浪费系统提示词 token 并配合 0.2.3+ `retirement` 优雅退役。
+  // 与受支持线路门控——在非插件未准入线路或禁用了该工具的 scope 中返回空串，
+  // 避免浪费系统提示词 token 并配合 0.2.3+ `retirement` 优雅退役。
   const sectionVisibleBySession = new WeakMap<object, boolean>()
   const isRouteEligibleForGuidance = (route: CacheWarmupRoute): boolean => {
     if (route.provider === undefined) return true
-    if (CONTROLLED_PROVIDERS.includes(route.provider as ControlledProvider)) return true
+    if (isControlledProvider(route.provider)) return true
     if (options.admitRoute !== undefined) {
       try {
         return options.admitRoute(route) === true
@@ -388,7 +393,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     const route = cacheWarmupRouteOf(exec.agent)
     const admittedProviders = settings.providers ?? [CACHE_WARMUP_PROVIDER]
     const routeAdmitted = route.provider !== undefined && (
-      admittedProviders.includes(route.provider)
+      matchesControlledProviderList(route.provider, admittedProviders)
       || (admittedProviders.length > 0 && options.admitRoute?.(route) === true)
     )
     if (!routeAdmitted) return decision
@@ -454,6 +459,91 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
     }
   }
 
+  // 旁路采集主请求流 usage：对于未自行调用 recordCacheWarmupUsage 的适配器，
+  // 用实际流用量解锁 1200 -> 8000 字符稳态预算；若适配器已写入则跳过，避免重复记账。
+  const readTokenCount = (record: Record<string, unknown>, key: string): number => {
+    const raw = record[key]
+    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0
+  }
+  const disposeStreamListener = ctx.on?.('llm/stream', ((
+    request: { readonly provider?: unknown; readonly model?: unknown; readonly sessionId?: unknown; readonly purpose?: unknown } | undefined,
+    next: () => unknown,
+  ): unknown => {
+    if (request === undefined || request.purpose !== undefined) return next()
+    const provider = stringOf(request.provider)
+    const sessionId = stringOf(request.sessionId)
+    if (provider === undefined || sessionId === undefined) return next()
+    const model = stringOf(request.model)
+    if (!isControlledProvider(provider) && options.admitRoute?.({ provider, model, sessionId }) !== true) {
+      return next()
+    }
+    const startedAt = Date.now()
+    const beforeVersion = cacheWarmupUsageVersion(sessionId, provider)
+    const result = next()
+    const wrapIterable = (iterable: AsyncIterable<unknown>): AsyncIterable<unknown> => ({
+      async *[Symbol.asyncIterator](): AsyncIterator<unknown> {
+        let sawUsage = false
+        let inputTokens = 0
+        let cacheReadTokens = 0
+        let cacheWriteTokens = 0
+        let outputTokens = 0
+        try {
+          for await (const chunk of iterable) {
+            if (typeof chunk === 'object' && chunk !== null) {
+              const record = chunk as { readonly type?: unknown; readonly usage?: unknown }
+              if ((record.type === 'usage' || record.type === 'finish') && typeof record.usage === 'object' && record.usage !== null) {
+                const usage = record.usage as Record<string, unknown>
+                const nextIn = readTokenCount(usage, 'inputTokens')
+                const nextRead = readTokenCount(usage, 'cacheReadTokens')
+                const nextWrite = readTokenCount(usage, 'cacheWriteTokens')
+                const nextOut = readTokenCount(usage, 'outputTokens')
+                if (nextIn > 0 || nextRead > 0 || nextWrite > 0 || nextOut > 0) {
+                  sawUsage = true
+                  inputTokens = nextIn
+                  cacheReadTokens = nextRead
+                  cacheWriteTokens = nextWrite
+                  outputTokens = nextOut
+                }
+              }
+            }
+            yield chunk
+          }
+        } finally {
+          const totalTokens = inputTokens + cacheReadTokens + cacheWriteTokens
+          if (sawUsage && totalTokens > 0 && cacheWarmupUsageVersion(sessionId, provider) === beforeVersion) {
+            let cacheTtlMs: number | undefined
+            try {
+              cacheTtlMs = options.cacheTtlMs?.(provider) ?? promptCachePolicyOf(provider).ttlMs
+            } catch {
+              cacheTtlMs = undefined
+            }
+            recordCacheWarmupUsage({
+              sessionId,
+              provider,
+              inputTokens,
+              cacheReadTokens,
+              outputTokens,
+              totalTokens,
+              at: startedAt,
+              ...(cacheTtlMs !== undefined ? { cacheTtlMs } : {}),
+            })
+          }
+        }
+      },
+    })
+    if (result !== null && typeof result === 'object' && Symbol.asyncIterator in result) {
+      return wrapIterable(result as AsyncIterable<unknown>)
+    }
+    if (result !== null && typeof result === 'object' && typeof (result as PromiseLike<unknown>).then === 'function') {
+      return Promise.resolve(result).then(resolved => (
+        resolved !== null && typeof resolved === 'object' && Symbol.asyncIterator in resolved
+          ? wrapIterable(resolved as AsyncIterable<unknown>)
+          : resolved
+      ))
+    }
+    return result
+  }) as never)
+
   // 新结果投影。监听器**先** await next()：只对已经落定的决策动手，绝不抢先
   // 替换别的监听器还没说话的结果。
   const disposeListener = ctx.on?.('tools/post-execute', (async (
@@ -468,6 +558,7 @@ export function installCacheWarmup(ctx: CacheWarmupContext, options: CacheWarmup
   // 卸载时清掉会话状态并交出挂载权：同一进程里的下一份挂载不该读到上一份的
   // 预热状态——也不该被一个已经卸掉的实例挡在门外。
   return () => {
+    disposeStreamListener?.()
     disposeListener?.()
     warmupState.clear()
     release()

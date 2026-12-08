@@ -6,7 +6,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { cacheWarmupNavigationIntentOf } from '../cache-warmup/retrieval-intent.ts'
-import { CONTROLLED_PROVIDERS } from '../../common/model-request-control.ts'
+import { CONTROLLED_PROVIDERS, CONTROLLED_ROUTE_PROVIDERS } from '../../common/model-request-control.ts'
 import {
   createReadOnlySpinTracker,
   createToolRunawayGuard,
@@ -41,7 +41,10 @@ export const READ_ONLY_SPIN_HIGH_CONTEXT_TOKENS = 200_000
 /** 匹配真实 ESC 引导的 ANSI CSI SGR 序列，不误伤普通文本 `[0m`。 */
 const ESC_ANSI_CSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
 
-const CONTROLLED_PROVIDER_SET: ReadonlySet<string> = new Set(CONTROLLED_PROVIDERS)
+const CONTROLLED_PROVIDER_SET: ReadonlySet<string> = new Set([
+  ...CONTROLLED_PROVIDERS,
+  ...CONTROLLED_ROUTE_PROVIDERS,
+])
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {

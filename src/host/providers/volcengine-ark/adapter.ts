@@ -26,13 +26,13 @@ import {
 import { arkPromptTokens, recordArkCacheUsage } from './cache-stats.ts'
 
 const runtime = createSingleKeyAdapterRuntime(PROVIDER_ID)
-/** Process-local latch set once the plan endpoint refuses `prompt_cache_key`. */
-let cacheKeyRejected = false
+/** Process-local latches keyed by plan endpoint once it refuses `prompt_cache_key`. */
+const rejectedCacheKeyPlans = new Set<string>()
 
 /** Reuses the unreadable prefix group key as `prompt_cache_key` so both mechanisms pin the same prefix. */
-function arkCacheParams(override: PromptCacheOverride | undefined, groupKey: string | undefined): Record<string, unknown> {
+function arkCacheParams(override: PromptCacheOverride | undefined, plan: string, groupKey: string | undefined): Record<string, unknown> {
   const policy = promptCachePolicyOf(PROVIDER_ID, override)
-  if (groupKey === undefined || policy.mode === 'none' || cacheKeyRejected) return {}
+  if (groupKey === undefined || policy.mode === 'none' || rejectedCacheKeyPlans.has(plan)) return {}
   return { prompt_cache_key: groupKey }
 }
 
@@ -64,7 +64,7 @@ export class VolcengineArkAdapter extends SingleKeyChatAdapter {
       offloadOldestImages: offloadOldestArkRequestImages,
       prepareRequest: ({ requestOptions, images, settings, credentials, promptCache }) => {
         const groupKey = sharedPrefixGroupKey(PROVIDER_ID, requestOptions, settings.plan, 'single-key')
-        const cacheParams = arkCacheParams(promptCache, groupKey)
+        const cacheParams = arkCacheParams(promptCache, settings.plan, groupKey)
         const built = buildArkChatRequest(requestOptions, images, settings, cacheParams)
         return {
           url: arkChatCompletionsUrl(settings.plan),
@@ -75,7 +75,7 @@ export class VolcengineArkAdapter extends SingleKeyChatAdapter {
           ...(Object.keys(cacheParams).length === 0 ? {} : {
             cacheFieldFallback: {
               isRejected: arkCacheFieldRejected,
-              markRejected: () => { cacheKeyRejected = true },
+              markRejected: () => { rejectedCacheKeyPlans.add(settings.plan) },
               rebuildBody: () => buildArkChatRequest(requestOptions, images, settings).body,
             },
           }),

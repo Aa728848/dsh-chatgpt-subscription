@@ -79,7 +79,7 @@ export const CLAUDE_DEFAULT_CACHE_TTL: ClaudeCacheTtl = '5m'
 /** Tier the official client uses outside the main conversation: subagents and auxiliary requests. */
 export const CLAUDE_SUBAGENT_CACHE_TTL: ClaudeCacheTtl = '5m'
 
-/** A cache marker for one tier. Absent `ttl` means the five-minute default. */
+/** Explicit cache marker for one tier (`5m` or `1h`). */
 export function cacheControlFor(ttl: ClaudeCacheTtl): { type: 'ephemeral'; ttl: ClaudeCacheTtl } {
   return { type: 'ephemeral', ttl }
 }

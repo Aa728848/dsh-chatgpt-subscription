@@ -1,4 +1,5 @@
 import { isRecord } from '../../common/json-utils.ts'
+import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
 import { localizedProviderName } from '../../common/i18n/index.ts'
 import {
@@ -413,6 +414,13 @@ export class OllamaAdapter extends LlmAdapter {
     // Only the code changes: the message stays this adapter's own and still names what Ollama
     // said, and no `status` is attached, because the response really was a 200. The pool chain
     // above is deliberately NOT consulted for it.
+    if (status !== undefined && isHttpContextOverflow(status, lastDetail)) {
+      throw new LlmError(
+        `${PROVIDER_NAME} context limit exceeded (${status}).${lastDetail}`,
+        CONTEXT_OVERFLOW_CODE,
+        { status },
+      )
+    }
     throw new LlmError(
       `${PROVIDER_NAME} request failed${status === undefined ? '' : ` (${status})`}.${lastDetail}`,
       lastInBandCode ?? (status !== undefined && status >= 500 ? 'SERVER' : 'INVALID_REQUEST'),

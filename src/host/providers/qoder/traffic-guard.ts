@@ -96,19 +96,26 @@ export function createQoderTrafficGuardFetch(
       })
     }
     throwIfAborted(signal)
-    const gap = minGapMs - (Date.now() - (lastStarted.get(key) ?? 0))
-    if (gap > 0) await delay(gap, signal)
-    throwIfAborted(signal)
+    // Reserve the slot before awaiting minGapMs so concurrent callers cannot slip past maxConcurrency.
     active.set(key, (active.get(key) ?? 0) + 1)
-    lastStarted.set(key, Date.now())
     let released = false
-    return () => {
+    const release = (): void => {
       if (released) return
       released = true
       active.set(key, Math.max(0, (active.get(key) ?? 1) - 1))
       const wake = waiters.get(key)?.shift()
       if (wake !== undefined) wake()
     }
+    try {
+      const gap = minGapMs - (Date.now() - (lastStarted.get(key) ?? 0))
+      if (gap > 0) await delay(gap, signal)
+      throwIfAborted(signal)
+      lastStarted.set(key, Date.now())
+    } catch (error) {
+      release()
+      throw error
+    }
+    return release
   }
 
   return async function guardedFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {

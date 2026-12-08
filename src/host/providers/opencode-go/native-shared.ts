@@ -28,11 +28,27 @@ export function readOpenCodeGoUsageMetadata(raw: unknown): OpenCodeGoUsageMetada
   }
 }
 
-export function openCodeGoReplayBlocks(message: Message): (Record<string, unknown> | null)[] | null {
+export function openCodeGoReplayBlocks(
+  message: Message,
+  expectedProvider = 'opencode-go',
+  expectedProtocol?: string,
+  expectedModel?: string,
+): (Record<string, unknown> | null)[] | null {
   if (message.source?.kind !== 'model' || !isOpenCodeGoRecord(message.source.replayState)) return null
+  const sourceProvider = openCodeGoString((message.source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== expectedProvider) return null
   const replay = message.source.replayState
   const response = isOpenCodeGoRecord(replay.response) ? replay.response : undefined
-  if (response?.provider !== 'opencode-go' || !Array.isArray(replay.blocks)) return null
+  if (response?.provider !== expectedProvider || !Array.isArray(replay.blocks)) return null
+  if (expectedProtocol !== undefined) {
+    const originProtocol = openCodeGoString(response.protocol)
+    if (originProtocol !== undefined && originProtocol !== expectedProtocol) return null
+  }
+  if (expectedModel !== undefined && expectedModel.trim() !== '') {
+    const originModel = openCodeGoString(response.model)
+      ?? openCodeGoString((message.source as { model?: unknown }).model)
+    if (originModel !== undefined && originModel.trim().toLowerCase() !== expectedModel.trim().toLowerCase()) return null
+  }
   return replay.blocks.map(block => isOpenCodeGoRecord(block) ? structuredClone(block) : null)
 }
 
@@ -57,7 +73,7 @@ export function openCodeGoFinishMetadata(chunks: StreamChunk[], protocol: OpenCo
 
 export function openCodeGoProtocolError(error: unknown): unknown {
   if (!(error instanceof Error)) return error
-  const message = error.message.replace(/RelayOne|Codex|ChatGPT/g, 'OpenCode Go')
+  const message = error.message.replace(/RelayOne|MOSBRIDGE|Codex|ChatGPT/g, 'OpenCode Go')
   if (error instanceof LlmError) return new LlmError(message, error.code, { cause: error })
   return new Error(message)
 }

@@ -69,6 +69,10 @@ describe('resolveTimelineCacheGuardEnabled', () => {
     expect(resolveTimelineCacheGuardEnabled({})).toBe(true)
     expect(resolveTimelineCacheGuardEnabled({ timelineCacheGuard: true })).toBe(true)
     expect(resolveTimelineCacheGuardEnabled({ timelineCacheGuard: false })).toBe(false)
+    let live = true
+    expect(resolveTimelineCacheGuardEnabled({ timelineCacheGuard: { get: () => live } })).toBe(true)
+    live = false
+    expect(resolveTimelineCacheGuardEnabled({ timelineCacheGuard: { get: () => live } })).toBe(false)
   })
 
   it('protects every line that bills for prefix cache', () => {
@@ -79,6 +83,10 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'glm-coding-plan',
       'step-code',
       'ollama',
+      'claude-api',
+      'claude',
+      'claude-subscription',
+      'codex-chatgpt',
       'copilot',
       'volcengine-ark',
       'qianfan-token-plan',
@@ -86,7 +94,14 @@ describe('resolveTimelineCacheGuardEnabled', () => {
       'xiaomi-mimo',
       'tencent-tokenhub',
       'alibaba-token-plan',
+      'opencode-go',
       'opencode-zen',
+      'relayone',
+      'command-code',
+      'cline-pass',
+      'opendesign',
+      'workbuddy-subscription',
+      'qoder',
       'grok',
       'sub2api',
       'chatgpt-api',
@@ -152,7 +167,7 @@ describe('installTimelineCacheGuard', () => {
   it('leaves providers outside the list untouched', async () => {
     const { ctx, listeners } = createHost()
     const guard = installTimelineCacheGuard(ctx)
-    const scope = scopeOf('claude')
+    const scope = scopeOf('unmanaged-provider')
 
     await assemble(listeners, scope, [{ name: TIMELINE_SECTION, text: 'v1' }])
     const second = await assemble(listeners, scope, [{ name: TIMELINE_SECTION, text: 'v2' }])
@@ -203,7 +218,7 @@ describe('installTimelineCacheGuard', () => {
 
     description = 'write tasks with guidance B'
     expect(list(scope)[0]!.description).toBe('write tasks with guidance A')
-    expect(list(scopeOf('claude'))[0]!.description).toBe('write tasks with guidance B')
+    expect(list(scopeOf('unmanaged-provider'))[0]!.description).toBe('write tasks with guidance B')
 
     guard.dispose()
     expect(list(scope)[0]!.description).toBe('write tasks with guidance B')
@@ -323,7 +338,7 @@ describe('installTimelineCacheGuard', () => {
     expect(tools.getAll()[0]).toBe(rawDef)
     expect((await run(scopeA)).tools[0]!.description).toBe('task prompt A')
     expect((await run(scopeB)).tools[0]!.description).toBe('task prompt B')
-    expect((await run(scopeOf('claude'))).tools[0]!.description).toBe('task prompt B')
+    expect((await run(scopeOf('unmanaged-provider'))).tools[0]!.description).toBe('task prompt B')
     guard.dispose()
   })
 })

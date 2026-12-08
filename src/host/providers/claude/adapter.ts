@@ -556,7 +556,9 @@ export class ClaudeAdapter extends LlmAdapter {
         ? undefined
         : sharedPrefixGroupKey('claude', requestOptions, 'subscription', credentials.account?.uuid ?? 'legacy')
       return await fetchWithPrefixCoordination(
-        fetchWithContextBudgetRecovery(fetchFn),
+        fetchWithContextBudgetRecovery(fetchFn, {
+          serializeBody: nextBody => signClaudeCodeRequest(nextBody, version.seed),
+        }),
         claudePrefixRequests,
         groupKey,
         cachePolicy.coldStart === 'warm' ? cachePolicy.ttlMs : undefined,
@@ -835,7 +837,7 @@ export class ClaudeAdapter extends LlmAdapter {
     if (response.body === null) throw new LlmError('Claude returned an empty response body', 'PROVIDER_ERROR')
 
     // The SAME tool-name table the body was built with.
-    const state = createStreamState(toolNames)
+    const state = createStreamState(toolNames, options.model)
 
     try {
       try {

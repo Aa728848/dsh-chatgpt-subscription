@@ -16,7 +16,7 @@ import {
 
 export function buildOpenCodeGoMessagesRequest(options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeGoModelEntry, settings: OpenCodeGoSettings): Record<string, unknown> {
   return buildSharedOpenCodeMessagesRequest(options, images, entry, settings.defaultReasoningEffort, {
-    replayBlocks: openCodeGoReplayBlocks,
+    replayBlocks: message => openCodeGoReplayBlocks(message, 'opencode-go', 'messages', options.model),
     imageParts: openCodeGoImageParts,
   })
 }

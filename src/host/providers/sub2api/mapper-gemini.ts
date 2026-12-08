@@ -34,7 +34,7 @@ export function buildSub2ApiGeminiRequest(
   entry: Sub2ApiModelEntry,
   _settings: Sub2ApiSettings,
 ): Record<string, unknown> {
-  return buildOpenCodeGoGeminiRequest(options, images, openCodeGoEntry(entry), OPENCODE_GO_SETTINGS)
+  return buildOpenCodeGoGeminiRequest(options, images, openCodeGoEntry(entry), OPENCODE_GO_SETTINGS, 'sub2api')
 }
 
 function sub2ApiFinish(chunk: StreamChunk): StreamChunk {

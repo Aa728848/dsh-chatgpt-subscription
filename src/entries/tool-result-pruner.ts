@@ -47,7 +47,13 @@ export const DEFAULT_SKIP_PROVIDERS: readonly string[] = deepFreeze([
   'xiaomi-mimo',
   'tencent-tokenhub',
   'alibaba-token-plan',
+  'opencode-go',
   'opencode-zen',
+  'relayone',
+  'command-code',
+  'cline-pass',
+  'opendesign',
+  'workbuddy-subscription',
   'grok',
   'sub2api',
   'codearts',
@@ -61,7 +67,7 @@ export interface ToolResultPruneConfig {
   headChars?: number
   tailChars?: number
   /**
-   * Provider ids skipped for the whole session (default kimi-code and minimax-code). Accepted
+   * Provider ids skipped for the whole session (defaults to `DEFAULT_SKIP_PROVIDERS`). Accepted
    * beside the official numeric options, so an official config can be reused unchanged.
    */
   skipProviders?: readonly string[]

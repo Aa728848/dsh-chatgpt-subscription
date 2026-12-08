@@ -36,8 +36,11 @@ export function openCodeZenErrorDetail(raw: string): string {
   return raw.slice(0, 600)
 }
 
+import { CONTEXT_OVERFLOW_CODE, isHttpContextOverflow } from '../../common/context-overflow.ts'
+
 export function classifyOpenCodeZenFailure(status: number, detail: string): LlmError {
   const text = openCodeZenErrorDetail(detail)
+  if (isHttpContextOverflow(status, text)) return new LlmError('OpenCode Zen context limit exceeded: ' + text, CONTEXT_OVERFLOW_CODE)
   if (status === 401 || status === 403) return new LlmError('OpenCode Zen rejected the credential: ' + text, 'INVALID_CREDENTIAL')
   if (status === 429) return new LlmError('OpenCode Zen is rate limiting this account: ' + text, 'RATE_LIMIT')
   if (status === 404) return new LlmError('OpenCode Zen has no such model or endpoint: ' + text, 'NOT_FOUND')

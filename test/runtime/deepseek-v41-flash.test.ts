@@ -849,13 +849,14 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
       requestHeader: () => ({ config: { provider, model } }),
     })
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-flash'))).toBe(true)
-    expect(shouldSkipPruningForSession(mkSession('opendesign', 'deepseek-v4.1-flash-1017'))).toBe(true)
+    expect(shouldSkipPruningForSession(mkSession('unmanaged-provider', 'deepseek-v4.1-flash-1017'))).toBe(true)
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-v4-pro'), undefined, true, false)).toBe(false)
     expect(shouldSkipPruningForSession(mkSession('deepseek-official', 'deepseek-chat'))).toBe(false)
-    expect(shouldSkipPruningForSession(mkSession('opendesign', 'gpt-6.1-sol'))).toBe(false)
+    expect(shouldSkipPruningForSession(mkSession('unmanaged-provider', 'gpt-6.1-sol'))).toBe(false)
+    expect(shouldSkipPruningForSession(mkSession('opendesign', 'gpt-6.1-sol'))).toBe(true)
     expect(shouldSkipPruningForSession(mkSession('qoder', 'DeepSeek-Flash'))).toBe(true)
 
-    expect(shouldSkipPruningForSession(mkSession('opendesign', 'deepseek-v4.1-flash'), new Set())).toBe(false)
+    expect(shouldSkipPruningForSession(mkSession('unmanaged-provider', 'deepseek-v4.1-flash'), new Set())).toBe(false)
 
     let enabled = true
     const prunerCalls: unknown[] = []
@@ -867,12 +868,12 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     }
     const guard = installToolResultPrunerGuard({}, { skipDeepSeekV41Flash: () => enabled })
     expect(guard.wrapPruner(fakePruner)).toBe(true)
-    expect(fakePruner.pruneSession(mkSession('opendesign', 'deepseek-v4.1-flash'))).toEqual({ pruned: [], charsRemoved: 0 })
+    expect(fakePruner.pruneSession(mkSession('unmanaged-provider', 'deepseek-v4.1-flash'))).toEqual({ pruned: [], charsRemoved: 0 })
     expect(prunerCalls).toHaveLength(0)
-    expect(fakePruner.pruneSession(mkSession('opendesign', 'gpt-6.1-sol'))).toEqual({ pruned: [{ originalSeq: 1 }], charsRemoved: 100 })
+    expect(fakePruner.pruneSession(mkSession('unmanaged-provider', 'gpt-6.1-sol'))).toEqual({ pruned: [{ originalSeq: 1 }], charsRemoved: 100 })
     expect(prunerCalls).toHaveLength(1)
     enabled = false
-    expect(fakePruner.pruneSession(mkSession('opendesign', 'deepseek-v4.1-flash'))).toEqual({ pruned: [{ originalSeq: 1 }], charsRemoved: 100 })
+    expect(fakePruner.pruneSession(mkSession('unmanaged-provider', 'deepseek-v4.1-flash'))).toEqual({ pruned: [{ originalSeq: 1 }], charsRemoved: 100 })
     guard.dispose()
   })
 
@@ -881,8 +882,8 @@ describe('Existing prefix-cache & compaction guards isolated to DeepSeek V4.1 Fl
     const ptcGuard = installPtcSdkCacheGuard(ctx)
     const timelineGuard = installTimelineCacheGuard(ctx)
 
-    const flashAgent = makeAgent('opendesign', 'deepseek-v4.1-flash')
-    const gptAgent = makeAgent('opendesign', 'gpt-6.1-sol')
+    const flashAgent = makeAgent('unmanaged-provider', 'deepseek-v4.1-flash')
+    const gptAgent = makeAgent('unmanaged-provider', 'gpt-6.1-sol')
 
     const sdkV1 = { sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK_V1' }] }
     const sdkV2 = { sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK_V2' }] }

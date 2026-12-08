@@ -53,8 +53,10 @@ export function deriveCodeartsChatId(options: GenerateOptions): string {
   )
   const anchor = firstUser === undefined ? '' : extractCompatContentText(firstUser.content)
   const tools = options.tools !== undefined && options.tools.length > 0 ? '\u0000tools' : ''
-  if (anchor === '' && typeof options.sessionId === 'string' && CHAT_ID_RE.test(options.sessionId)) return options.sessionId
-  return createHash('sha256').update('user\u0000' + anchor + tools).digest('hex').slice(0, 32)
+  const session = typeof options.sessionId === 'string' && options.sessionId.trim() !== '' ? options.sessionId.trim() : ''
+  if (anchor === '' && session !== '' && CHAT_ID_RE.test(session)) return session
+  const scope = session === '' ? '' : '\u0000session:' + session
+  return createHash('sha256').update('user\u0000' + anchor + tools + scope).digest('hex').slice(0, 32)
 }
 
 export interface CodeartsRequestBuild {

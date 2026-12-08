@@ -18,6 +18,7 @@ export interface CacheWarmupUsageSessionSummary {
 }
 
 const registry = new Map<string, readonly CacheWarmupUsage[]>()
+const versions = new Map<string, number>()
 const DEFAULT_USAGE_PROVIDER = 'kimi-code'
 
 function usageScopeKey(sessionId: string, provider?: string): string {
@@ -145,10 +146,12 @@ export function recordCacheWarmupUsage(input: CacheWarmupUsage): CacheWarmupUsag
     // 命中即移到队尾，保持 Map 的插入顺序就是 LRU 顺序。
     if (previous !== undefined) registry.delete(scope)
     registry.set(scope, Object.freeze(kept))
+    versions.set(scope, (versions.get(scope) ?? 0) + 1)
     while (registry.size > CACHE_WARMUP_DEFAULTS.maxUsageSessions) {
       const oldest = registry.keys().next()
       if (oldest.done === true) break
       registry.delete(oldest.value)
+      versions.delete(oldest.value)
     }
     return stateOf(usage.sessionId, kept)
   } catch {
@@ -187,9 +190,19 @@ export function cacheWarmupUsageSessions(): CacheWarmupUsageSessionSummary[] {
   }
 }
 
+export function cacheWarmupUsageVersion(sessionId: string, provider?: string): number {
+  try {
+    if (typeof sessionId !== 'string' || sessionId === '') return 0
+    return versions.get(usageScopeKey(sessionId, provider)) ?? 0
+  } catch {
+    return 0
+  }
+}
+
 export function resetCacheWarmupForTests(): void {
   try {
     registry.clear()
+    versions.clear()
   } catch {
     // 清不掉也不该让测试之外的世界受影响。
   }

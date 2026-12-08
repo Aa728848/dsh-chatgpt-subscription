@@ -29,6 +29,7 @@ interface PendingServerTool { replay: Block; arguments: string }
 export interface ClaudeApiCompactionEvent { content: string; signature: string; toolChanges?: unknown }
 
 export interface ClaudeApiStreamState {
+  model?: string
   blocks: OutboundContentBlock[]
   openText: Map<number, OpenText>
   tools: Map<number, PendingTool>
@@ -55,8 +56,9 @@ export interface ClaudeApiStreamState {
   hasToolCall: boolean
 }
 
-export function createClaudeApiStreamState(): ClaudeApiStreamState {
+export function createClaudeApiStreamState(model?: string): ClaudeApiStreamState {
   return {
+    ...(model !== undefined && model.trim() !== '' ? { model: model.trim() } : {}),
     blocks: [], openText: new Map(), tools: new Map(), thinking: new Map(), serverTools: new Map(),
     replayBlocks: [], compaction: null,
     sawMessageStart: false, sawMessageStop: false, finishReason: null, stopExplanation: null,
@@ -192,7 +194,14 @@ export function closeClaudeApiStream(state: ClaudeApiStreamState): StreamChunk[]
       : state.hasToolCall || state.finishReason === 'tool_use' ? { kind: 'tool-calls' as const } : { kind: 'stop' as const }
   out.push({
     type: 'finish', reason,
-    replayState: { response: { provider: 'claude-api', protocol: 'anthropic' }, blocks: Array.from(state.replayBlocks, block => block ?? null) },
+    replayState: {
+      response: {
+        provider: 'claude-api',
+        protocol: 'anthropic',
+        ...(state.model === undefined ? {} : { model: state.model }),
+      },
+      blocks: Array.from(state.replayBlocks, block => block ?? null),
+    },
   })
   return out
 }

@@ -13,7 +13,13 @@ import { isOpenCodeGoRecord, openCodeGoFinishMetadata, openCodeGoImageParts, ope
 /** Google accepts this placeholder when a historical function call has no captured signature. */
 const GEMINI_SKIP_THOUGHT_SIGNATURE = 'skip_thought_signature_validator'
 
-export function buildOpenCodeGoGeminiRequest(options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeGoModelEntry, _settings: OpenCodeGoSettings): Record<string, unknown> {
+export function buildOpenCodeGoGeminiRequest(
+  options: GenerateOptions,
+  images: ResolvedRequestImages,
+  entry: OpenCodeGoModelEntry,
+  _settings: OpenCodeGoSettings,
+  replayProvider = 'opencode-go',
+): Record<string, unknown> {
   const contents: Record<string, unknown>[] = []
   const knownCalls = new Map<string, string>()
   for (let index = relayOneLeadingInstructionEndIndex(options.messages); index < options.messages.length; index += 1) {
@@ -41,7 +47,8 @@ export function buildOpenCodeGoGeminiRequest(options: GenerateOptions, images: R
       else parts.push({ inline_data: { mime_type: image.mediaType, data: image.data } })
     }
     if (message.role === 'assistant') {
-      const replayBlocks = openCodeGoReplayBlocks(message)
+      const replayProtocol = replayProvider === 'sub2api' ? 'gemini' : 'generate-content'
+      const replayBlocks = openCodeGoReplayBlocks(message, replayProvider, replayProtocol, options.model)
       for (const [blockIndex, block] of message.content.entries()) {
         if (block.type !== 'tool-call') continue
         const id = String(block.id)

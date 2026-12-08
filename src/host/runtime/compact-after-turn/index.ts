@@ -637,6 +637,8 @@ export function installCompactAfterTurn(host: CompactAfterTurnHost, options: Com
     compactor: (agent) => compactorOf(host, options, agent),
     autoCompact: options.autoCompact,
     taskPolicy: options.taskPolicy,
+    pendingInput: options.pendingInput,
+    abortOnSystemInput: options.abortOnSystemInput,
     logger: host.logger,
   })
   try {

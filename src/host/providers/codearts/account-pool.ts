@@ -173,8 +173,12 @@ export class CodeartsAccountPool extends AccountPoolCore<
     this.store = store
   }
   mirrorStore(): CodeartsCredentialStore { return this.store }
-  async getEffectiveCredential(excludeIds?: ReadonlySet<string>, fetchFn: typeof fetch = fetch) {
-    return this.getEffectiveAccount(excludeIds, fetchFn)
+  async getEffectiveCredential(
+    excludeIds?: ReadonlySet<string>,
+    fetchFn: typeof fetch = fetch,
+    selectionOptions?: { readonly preferAccountIds?: readonly string[] },
+  ) {
+    return this.getEffectiveAccount(excludeIds, fetchFn, false, undefined, selectionOptions)
   }
   async getQuotaReadTarget(fetchFn: typeof fetch = fetch): Promise<{ accountId: string; credentials: CodeartsCredentials }> {
     const data = await this.read()

@@ -1,8 +1,16 @@
+export interface ContextBudgetRecoveryOptions {
+  /** Custom JSON serializer (e.g. to recompute a body-bound request signature before retrying). */
+  readonly serializeBody?: (body: Record<string, unknown>) => string
+}
+
 /**
  * Recover a rejected input+output budget without dropping model-visible history.
  * Only explicit wire output controls and provider-confirmed counts qualify.
  */
-export function fetchWithContextBudgetRecovery(fetchFn: typeof fetch): typeof fetch {
+export function fetchWithContextBudgetRecovery(
+  fetchFn: typeof fetch,
+  options?: ContextBudgetRecoveryOptions,
+): typeof fetch {
   return async (input, init) => {
     const response = await fetchFn(input, init)
     if (response.status !== 400 && response.status !== 422) return response
@@ -30,7 +38,9 @@ export function fetchWithContextBudgetRecovery(fetchFn: typeof fetch): typeof fe
     }
     init.signal?.throwIfAborted()
     await response.body?.cancel().catch(() => undefined)
-    return fetchFn(input, { ...init, body: JSON.stringify({ ...body, [key]: reduced }) })
+    const nextBody = { ...body, [key]: reduced }
+    const serialized = options?.serializeBody !== undefined ? options.serializeBody(nextBody) : JSON.stringify(nextBody)
+    return fetchFn(input, { ...init, body: serialized })
   }
 }
 
@@ -65,11 +75,27 @@ function reducedOutputBudget(detail: string, requested: number): number | undefi
   let message: string | undefined
   try { message = diagnosticMessage(JSON.parse(detail)) } catch { message = detail }
   if (message === undefined) return undefined
-  const match = /maximum context length is ([\d,]+) tokens[\s\S]*?requested ([\d,]+) tokens[\s\S]*?\(([\d,]+) in the messages, ([\d,]+) in the completion\)/i.exec(message)
-  if (match === null) return undefined
-  const [window, total, prompt, completion] = match.slice(1).map(value => Number(value.replaceAll(',', '')))
-  if (![window, total, prompt, completion].every(value => Number.isSafeInteger(value) && value! > 0)) return undefined
-  if (completion !== requested || prompt! + completion! !== total || total! <= window!) return undefined
+  const openAiMatch = /maximum context length is ([\d,]+) tokens[\s\S]*?requested ([\d,]+) tokens[\s\S]*?\(([\d,]+) in the messages, ([\d,]+) in the completion\)/i.exec(message)
+  let window: number | undefined
+  let prompt: number | undefined
+  let completion: number | undefined
+  if (openAiMatch !== null) {
+    const [w, total, p, c] = openAiMatch.slice(1).map(value => Number(value.replaceAll(',', '')))
+    if (![w, total, p, c].every(value => Number.isSafeInteger(value) && value! > 0)) return undefined
+    if (p! + c! !== total) return undefined
+    window = w
+    prompt = p
+    completion = c
+  } else {
+    const anthropicMatch = /input length and `?max_tokens`? exceed context limit:\s*([\d,]+)\s*\+\s*([\d,]+)\s*>\s*([\d,]+)/i.exec(message)
+    if (anthropicMatch === null) return undefined
+    const [p, c, w] = anthropicMatch.slice(1).map(value => Number(value.replaceAll(',', '')))
+    if (![w, p, c].every(value => Number.isSafeInteger(value) && value! > 0)) return undefined
+    window = w
+    prompt = p
+    completion = c
+  }
+  if (completion !== requested || prompt! + completion! <= window!) return undefined
   const available = window! - prompt! - 1024
   // Keep a useful output budget; a nearly full prompt belongs to host compaction.
   return available >= 1024 && available < requested ? available : undefined

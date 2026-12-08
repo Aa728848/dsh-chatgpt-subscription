@@ -44,11 +44,11 @@ import {
 import { CommandCodeAccountPool } from './account-pool.ts'
 import { commandCodeHeaders, loadProviderModels } from './client.ts'
 import {
+  MAX_REQUEST_IMAGE_BYTES,
   assertStreamComplete,
   buildRequest,
   closeStream,
   createStreamState,
-  offloadOldestRequestImages,
   processAnthropicStreamLine,
   processOpenAIStreamLine,
   processResponsesStreamLine,
@@ -57,6 +57,7 @@ import {
   type CommandCodeStreamState,
   type InBandStreamError,
 } from './mapper.ts'
+import { offloadOldestRequestImages as offloadResolvedRequestImages } from '../../common/request-images.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { SessionEffortMemory } from '../../common/session-effort-memory.ts'
 import { reclassifyInBandError, reclassifyInBandResponsesError } from '../../common/stream-error.ts'
@@ -401,8 +402,9 @@ export class CommandCodeAdapter extends LlmAdapter {
     // DSH delivers pasted images as durable references because this route
     // declares image input; both wires need bytes, so resolve them once up
     // front and reuse the result for every attempt below.
-    const requestOptions = offloadOldestRequestImages(normalizeGenerateOptions(options))
-    const images = await resolveRequestImages(requestOptions, this.options.attachments, signal)
+    const normalizedOptions = normalizeGenerateOptions(options)
+    const images = await resolveRequestImages(normalizedOptions, this.options.attachments, signal)
+    const requestOptions = offloadResolvedRequestImages(normalizedOptions, MAX_REQUEST_IMAGE_BYTES, images)
     const body = JSON.stringify(buildRequest(requestOptions, wire, images))
 
     // Account rotation. The payload is key-independent, so it is built once and

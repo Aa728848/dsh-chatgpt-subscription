@@ -67,21 +67,50 @@ export function relayOneSystemText(options: GenerateOptions): string {
   }
   return parts.filter(Boolean).join('\n\n')
 }
-export function relayOneReplayOutputItems(message: Message): Record<string, unknown>[] | null {
+function originModelMatches(
+  message: Message,
+  response: Record<string, unknown> | undefined,
+  expectedModel?: string,
+): boolean {
+  if (expectedModel === undefined || expectedModel.trim() === '') return true
+  const origin = relayOneString(response?.model)
+    ?? relayOneString((message.source as { model?: unknown } | undefined)?.model)
+  return origin === undefined || origin.trim().toLowerCase() === expectedModel.trim().toLowerCase()
+}
+
+export function relayOneReplayOutputItems(
+  message: Message,
+  expected?: { readonly provider?: string; readonly model?: string },
+): Record<string, unknown>[] | null {
   if (message.source?.kind !== 'model') return null
   const replay = message.source.replayState
   if (!isRelayOneRecord(replay)) return null
   const response = isRelayOneRecord(replay.response) ? replay.response : undefined
+  if (expected?.provider !== undefined && expected.provider.trim() !== '') {
+    const want = expected.provider.trim()
+    const sourceProvider = relayOneString((message.source as { provider?: unknown }).provider)
+    const replayProvider = relayOneString(response?.provider)
+    if (sourceProvider !== undefined && sourceProvider !== want) return null
+    if (replayProvider !== undefined && replayProvider !== want) return null
+  }
+  if (!originModelMatches(message, response, expected?.model)) return null
   const items = Array.isArray(replay.outputItems) ? replay.outputItems
     : response !== undefined && Array.isArray(response.outputItems) ? response.outputItems : null
   if (items === null) return null
   return structuredClone(items.filter(isRelayOneRecord))
 }
-export function relayOneReplayBlocks(message: Message): (Record<string, unknown> | null)[] | null {
+export function relayOneReplayBlocks(
+  message: Message,
+  expectedProvider = 'relayone',
+  expectedModel?: string,
+): (Record<string, unknown> | null)[] | null {
   if (message.source?.kind !== 'model' || !isRelayOneRecord(message.source.replayState)) return null
+  const sourceProvider = relayOneString((message.source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== expectedProvider) return null
   const replay = message.source.replayState
   const response = isRelayOneRecord(replay.response) ? replay.response : undefined
-  if (response?.provider !== 'relayone' || !Array.isArray(replay.blocks)) return null
+  if (response?.provider !== expectedProvider || !Array.isArray(replay.blocks)) return null
+  if (!originModelMatches(message, response, expectedModel)) return null
   return replay.blocks.map(block => isRelayOneRecord(block) ? structuredClone(block) : null)
 }
 export function relayOneImageParts(

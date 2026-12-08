@@ -42,10 +42,21 @@ export interface TeamPolicyCacheGuardOptions {
   readonly enabled?: () => boolean
 }
 
+function unwrapVolatile(value: unknown): unknown {
+  if (typeof value === 'object' && value !== null && typeof (value as { get?: unknown }).get === 'function') {
+    try {
+      return (value as { get(): unknown }).get()
+    } catch {
+      return undefined
+    }
+  }
+  return value
+}
+
 export function resolveTeamPolicyCacheGuardEnabled(
   config: { teamPolicyCacheGuard?: unknown } | undefined,
 ): boolean {
-  return config?.teamPolicyCacheGuard !== false
+  return unwrapVolatile(config?.teamPolicyCacheGuard) !== false
 }
 
 interface GuardState {

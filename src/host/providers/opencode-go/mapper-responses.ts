@@ -13,7 +13,7 @@ import {
 } from './native-shared.ts'
 
 export function buildOpenCodeGoResponsesRequest(options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeGoModelEntry, settings: OpenCodeGoSettings): Record<string, unknown> {
-  return buildSharedOpenCodeResponsesRequest(options, images, entry, settings.defaultReasoningEffort, openCodeGoImageParts)
+  return buildSharedOpenCodeResponsesRequest(options, images, entry, settings.defaultReasoningEffort, openCodeGoImageParts, 'opencode-go')
 }
 
 export function streamOpenCodeGoResponses(

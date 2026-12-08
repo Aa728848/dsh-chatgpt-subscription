@@ -4,6 +4,8 @@ import { stripMetaSchema } from '../../common/tool-schema.ts'
 import { NO_RESOLVED_IMAGES, SUPPORTED_IMAGE_MEDIA_TYPES, attachmentLabel, imageBlockToInline, unavailableImageText, type ResolvedRequestImages } from '../../common/request-images.ts'
 import { defaultGrokSettings, type GrokSettings } from './token-store.ts'
 import { resolveGrokModel, type GrokModelEntry, GROK_MODEL_CATALOG } from './model-catalog.ts'
+import { relayOneReplayOutputItems } from '../relayone/mapper-shared.ts'
+import { PROVIDER_ID } from './types.ts'
 
 type ResponsesItem = Record<string, unknown>
 type ResponsesContent = Record<string, unknown>
@@ -100,6 +102,11 @@ export function buildGrokResponsesRequest(
       continue
     }
     if (message.role === 'assistant') {
+      const replay = relayOneReplayOutputItems(message, { provider: PROVIDER_ID, model: options.model })
+      if (replay !== null) {
+        input.push(...replay)
+        continue
+      }
       const text: string[] = []
       const calls: ResponsesItem[] = []
       for (const block of message.content) {
@@ -131,10 +138,11 @@ export function buildGrokResponsesRequest(
     ...(options.maxTokens === undefined ? {} : { max_output_tokens: options.maxTokens }),
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
     ...(effort === null ? {} : { reasoning: { effort } }),
-    ...(options.sessionId === undefined ? {} : { prompt_cache_key: options.sessionId }),
-    ...(options.tools !== undefined && options.tools.length > 0 ? {
+    ...(options.sessionId === undefined || options.purpose !== undefined ? {} : { prompt_cache_key: options.sessionId }),
+    ...(entry.supportsTools && options.tools !== undefined && options.tools.length > 0 ? {
       tools: options.tools.map(tool => ({ type: 'function', name: tool.name, description: tool.description, parameters: stripMetaSchema(tool.parameters), strict: false })),
-      ...(entry.supportsTools ? { tool_choice: 'auto', parallel_tool_calls: true } : {}),
+      tool_choice: 'auto',
+      parallel_tool_calls: true,
     } : {}),
   }
   return body

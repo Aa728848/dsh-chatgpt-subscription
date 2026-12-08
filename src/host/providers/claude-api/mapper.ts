@@ -15,6 +15,7 @@ import {
 } from '../../common/llm-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
 import {
+  CLAUDE_CODE_BETA_EXTENDED_CACHE_TTL,
   buildClaudeCodeSystemBlocks,
   claudeCodeFirstPartyBetas,
   claudeCodeFirstUserText,
@@ -79,16 +80,38 @@ function wireRoleOf(message: Message): 'user' | 'assistant' | 'system' {
   return message.role === 'assistant' ? 'assistant' : 'user'
 }
 
-/** The claude-api replay envelope of one assistant message, or null when it has none. */
-function replayBlocksOf(message: Message): (Block | null)[] | null {
+function isSameClaudeApiModel(message: Message, response: Record<string, unknown> | undefined, targetModel?: string): boolean {
+  if (targetModel === undefined || targetModel.trim() === '') return true
+  const want = targetModel.trim().toLowerCase()
+  const originModel = asString(response?.model) ?? asString((message.source as { model?: unknown } | undefined)?.model)
+  return originModel === undefined || originModel.trim().toLowerCase() === want
+}
+
+/** The claude-api replay envelope of one assistant message, or null when it has none or comes from another line/model. */
+function replayBlocksOf(message: Message, targetModel?: string): (Block | null)[] | null {
   if (message.source?.kind !== 'model' || !isRecord(message.source.replayState)) return null
+  const sourceProvider = asString((message.source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== 'claude-api') return null
   const state = message.source.replayState
   const response = isRecord(state.response) ? state.response : undefined
   if (response?.provider !== 'claude-api') return null
+  if (!isSameClaudeApiModel(message, response, targetModel)) return null
   const blocks = Array.isArray(state.blocks) ? state.blocks
     : response !== undefined && Array.isArray(response.blocks) ? response.blocks : null
   if (blocks === null) return null
   return blocks.map(block => isRecord(block) ? structuredClone(block) : null)
+}
+
+function canReplayFallbackClaudeApiSignature(message: Message, targetModel?: string): boolean {
+  if (message.source === undefined) return true
+  if (message.source.kind !== 'model') return false
+  const sourceProvider = asString((message.source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== 'claude-api') return false
+  const state = isRecord(message.source.replayState) ? message.source.replayState : undefined
+  const response = state !== undefined && isRecord(state.response) ? state.response : undefined
+  const replayProvider = asString(response?.provider)
+  if (replayProvider !== undefined && replayProvider !== 'claude-api') return false
+  return isSameClaudeApiModel(message, response, targetModel)
 }
 
 /** Whether an assistant turn ends in a server tool result (the alternative predecessor the vendor allows). */
@@ -313,9 +336,10 @@ function systemContent(message: Message, images: ResolvedRequestImages, entry: C
  * Assistant turn. Replay the wire envelope verbatim; without one, replay only signed
  * reasoning blocks, since unsigned thinking is a 400.
  */
-function assistantContent(message: Message): Block[] {
-  const replay = replayBlocksOf(message)
+function assistantContent(message: Message, targetModel?: string): Block[] {
+  const replay = replayBlocksOf(message, targetModel)
   if (replay !== null) return replay.filter((block): block is Block => block !== null)
+  const allowSignedFallback = canReplayFallbackClaudeApiSignature(message, targetModel)
   const blocks: Block[] = []
   for (const block of message.content) {
     if (block.type === 'text' && typeof block.text === 'string') {
@@ -328,7 +352,7 @@ function assistantContent(message: Message): Block[] {
       blocks.push({ type: 'tool_use', id: toClaudeToolUseId(block.id), name: block.name, input: isRecord(parsed) ? parsed : {} })
       continue
     }
-    if (block.type === 'reasoning') {
+    if (block.type === 'reasoning' && allowSignedFallback) {
       const record = block as unknown as Record<string, unknown>
       const signature = asString(record.signature)
       const data = asString(record.data) ?? asString(record.redacted_data)
@@ -597,7 +621,7 @@ export function buildClaudeApiRequest(
       continue
     }
     if (message.role === 'assistant') {
-      entries.push({ role: 'assistant', content: assistantContent(message) })
+      entries.push({ role: 'assistant', content: assistantContent(message, options.model) })
       continue
     }
     entries.push({ role: 'user', content: userContent(message, images, entry) })
@@ -681,6 +705,12 @@ export function deriveClaudeApiBetas(
   const hasTopCompaction = body.compaction !== undefined
   const hasToolChangeBlocks = contentBlocks.some(block => block.type === 'tool_addition' || block.type === 'tool_removal')
   const hasInlineToolDefinition = contentBlocks.some(block => block.type === 'tool_addition' && isRecord(block.tool) && block.tool.type === 'tool_definition')
+  const systemBlocks = Array.isArray(body.system) ? body.system.filter(isRecord) : []
+  const toolBlocks = Array.isArray(body.tools) ? body.tools.filter(isRecord) : []
+  const hasOneHourCache = [...systemBlocks, ...contentBlocks, ...toolBlocks].some(
+    block => isRecord(block.cache_control) && block.cache_control.ttl === '1h',
+  )
+  if (hasOneHourCache) betas.push(CLAUDE_CODE_BETA_EXTENDED_CACHE_TTL)
   if (isRecord(body.thinking) && body.thinking.block_binding !== undefined) betas.push(CLAUDE_API_BETA_THINKING_BINDING)
   if (hasTopCompaction || hasCompactionBlock) betas.push(CLAUDE_API_BETA_COMPACT)
   if (hasInlineToolDefinition || (hasTopCompaction && hasToolChangeBlocks)) betas.push(CLAUDE_API_BETA_INLINE_TOOLS)

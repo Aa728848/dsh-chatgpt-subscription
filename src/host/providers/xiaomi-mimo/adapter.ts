@@ -59,7 +59,7 @@ export class XiaomiMimoTokenPlanAdapter extends SingleKeyChatAdapter {
           headers: xiaomiMimoHeaders(credentials.apiKey),
           built: buildXiaomiMimoChatRequest(requestOptions, images, settings),
           groupKey: settings.cacheEnabled
-            ? sharedPrefixGroupKey(PROVIDER_ID, requestOptions, 'token-plan', 'single-key')
+            ? sharedPrefixGroupKey(PROVIDER_ID, requestOptions, settings.region, 'single-key')
             : undefined,
           coordinationTtlMs: settings.cacheEnabled ? ttl : undefined,
           cacheTtlMs: ttl,

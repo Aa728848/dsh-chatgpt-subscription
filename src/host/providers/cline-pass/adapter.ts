@@ -150,7 +150,7 @@ export class ClinePassAdapter extends PooledKeyAdapterBase<ClinePassModelSetting
       }
       const consumer = new AbortController()
       const upstream = AbortSignal.any([signal, consumer.signal])
-      const release = await this.acquireAccountSlot(account.id, upstream, signal)
+      const release = await this.acquireAccountSlot(account.id, upstream, signal, settings.maxConcurrentRequests)
       const attemptLabel = '(auto)'
       try {
         const opened = await openStreamWithPreConnectionRetry({

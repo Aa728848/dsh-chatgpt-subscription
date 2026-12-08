@@ -118,7 +118,7 @@ export function cacheWarmupSnapshot(sessionId?: string, now: number = Date.now()
   try {
     const budget = cacheWarmupBudget(sessionId, now, undefined, provider)
     const reports = typeof sessionId === 'string' && sessionId.trim() !== ''
-      ? cacheWarmupUsageReports(sessionId)
+      ? cacheWarmupUsageReports(sessionId, provider)
       : []
     const totals: CacheWarmupUsageTotals = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0 }
     const driftCauses: string[] = []

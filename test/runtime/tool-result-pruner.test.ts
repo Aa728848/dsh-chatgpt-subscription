@@ -209,7 +209,13 @@ describe('修剪配置', () => {
       'xiaomi-mimo',
       'tencent-tokenhub',
       'alibaba-token-plan',
+      'opencode-go',
       'opencode-zen',
+      'relayone',
+      'command-code',
+      'cline-pass',
+      'opendesign',
+      'workbuddy-subscription',
       'grok',
       'sub2api',
       'codearts',
@@ -366,10 +372,10 @@ describe('provider 感知的会话修剪', () => {
     expect(pruner.pruneSession(pruned.session).pruned).toHaveLength(1)
   })
 
-  it('opendesign 会话做头/中/尾修剪，并紧挨着写计价与替换事件', () => {
+  it('非缓存 provider 会话做头/中/尾修剪，并紧挨着写计价与替换事件', () => {
     const pruner = createPruner()
     const mock = createMockSession({
-      provider: 'opendesign',
+      provider: 'unmanaged-provider',
       results: [{ callId: 'call-codex', content: [{ type: 'text', text: 'x'.repeat(200) }] }],
     })
     const originalSeq = mock.nodes[0] as number
@@ -416,7 +422,7 @@ describe('provider 感知的会话修剪', () => {
     expect(Object.isFrozen(message.content)).toBe(true)
   })
 
-  it.each(['opendesign', 'anthropic'])('%s provider 也会照常修剪', (provider) => {
+  it.each(['unmanaged-provider', 'anthropic'])('%s provider 也会照常修剪', (provider) => {
     const pruner = createPruner()
     const mock = createMockSession({
       provider,
@@ -429,7 +435,7 @@ describe('provider 感知的会话修剪', () => {
     expect(mock.appended.map(event => event.type)).toEqual(['compaction/prune', 'tool/result'])
   })
 
-  it.each(['claude', 'claude-subscription', 'claude-api', 'qoder'])('%s 的缓存前缀与 thinking 重放保持原样', (provider) => {
+  it.each(['claude', 'claude-subscription', 'claude-api', 'qoder', 'relayone', 'opencode-go', 'command-code', 'cline-pass', 'opendesign', 'workbuddy-subscription'])('%s 的缓存前缀与 thinking 重放保持原样', (provider) => {
     const pruner = createPruner()
     const mock = createMockSession({
       provider,
@@ -442,7 +448,7 @@ describe('provider 感知的会话修剪', () => {
   it('跳过短结果，并在第二遍收敛', () => {
     const pruner = createPruner()
     const mock = createMockSession({
-      provider: 'opendesign',
+      provider: 'unmanaged-provider',
       results: [
         { callId: 'long-a', content: [{ type: 'text', text: 'A'.repeat(100) }] },
         { callId: 'short-b', content: [{ type: 'text', text: 'short' }] },
@@ -822,6 +828,10 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
       'glm-coding-plan',
       'step-code',
       'ollama',
+      'claude-api',
+      'claude',
+      'claude-subscription',
+      'codex-chatgpt',
       'copilot',
       'volcengine-ark',
       'qianfan-token-plan',
@@ -829,7 +839,14 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
       'xiaomi-mimo',
       'tencent-tokenhub',
       'alibaba-token-plan',
+      'opencode-go',
       'opencode-zen',
+      'relayone',
+      'command-code',
+      'cline-pass',
+      'opendesign',
+      'workbuddy-subscription',
+      'qoder',
       'grok',
       'sub2api',
       'chatgpt-api',
@@ -876,7 +893,7 @@ describe('PTC SDK 段缓存守卫的默认受保护线路', () => {
     const host = createFakeHost()
     host.store[Symbol('tools')] = { name: 'tools', value: tools }
     const guard = installPtcSdkCacheGuard(host.ctx)
-    const scope = createProviderScope('codex-chatgpt')
+    const scope = createProviderScope('unmanaged-provider')
 
     await emitAssemble(host, scope, async () => ({
       sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK-V1' }],

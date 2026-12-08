@@ -802,28 +802,29 @@ describe('前缀缓存三件套（glm-coding-plan / step-code / ollama + 跨线�
       requestHeader: () => ({ config: { provider, model } }),
     })
 
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'moonshotai/Kimi-K3.1-Pro'))).toBe(true)
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'zai-org/GLM-5.3'))).toBe(true)
-    expect(shouldSkipPruningForSession(sessionOf('workbuddy-subscription', 'minimax-m3.1-flash'))).toBe(true)
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'stepfun/Step-5-Preview'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'moonshotai/Kimi-K3.1-Pro'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'zai-org/GLM-5.3'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'minimax-m3.1-flash'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'stepfun/Step-5-Preview'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('step-code', 'step-5'))).toBe(true)
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'xiaomi/mimo-v2.6-pro'))).toBe(true)
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'inclusionai/ling-3.1-flash'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'xiaomi/mimo-v2.6-pro'))).toBe(true)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'inclusionai/ling-3.1-flash'))).toBe(true)
     expect(shouldSkipPruningForSession(sessionOf('deepseek', 'deepseek-v4-pro'))).toBe(true)
 
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'claude-opus-5-5'))).toBe(false)
-    expect(shouldSkipPruningForSession(sessionOf('command-code', 'gpt-6-astra'))).toBe(false)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'claude-opus-5-5'))).toBe(false)
+    expect(shouldSkipPruningForSession(sessionOf('unmanaged-provider', 'gpt-6-astra'))).toBe(false)
+    expect(shouldSkipPruningForSession(sessionOf('command-code', 'claude-opus-5-5'))).toBe(true)
 
     const host = createFakeHost()
     const ptcGuard = installPtcSdkCacheGuard(host.ctx)
     const timelineGuard = installTimelineCacheGuard(host.ctx)
 
-    const k3Scope = createFakeAgent({ provider: 'command-code', model: 'moonshotai/Kimi-K3.1-Pro' })
-    const gptScope = createFakeAgent({ provider: 'command-code', model: 'gpt-6-astra' })
+    const k3Scope = createFakeAgent({ provider: 'unmanaged-provider', model: 'moonshotai/Kimi-K3.1-Pro' })
+    const gptScope = createFakeAgent({ provider: 'unmanaged-provider', model: 'gpt-6-astra' })
     expect(isOpenModelPrefixCacheProtected(k3Scope)).toBe(true)
     expect(isOpenModelPrefixCacheProtected(gptScope)).toBe(false)
     expect(isOpenModelCacheWarmupProtected('deepseek-v4-pro', 'deepseek')).toBe(true)
-    expect(isOpenModelCacheWarmupProtected('gpt-6-astra', 'command-code')).toBe(false)
+    expect(isOpenModelCacheWarmupProtected('gpt-6-astra', 'unmanaged-provider')).toBe(false)
 
     await host.runWaterfall('system-prompt/assemble', [{}, { scope: k3Scope }], () => ({
       sections: [

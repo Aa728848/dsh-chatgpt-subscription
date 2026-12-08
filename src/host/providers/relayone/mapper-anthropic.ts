@@ -2,6 +2,7 @@ import type { GenerateOptions, Message, OutboundContentBlock, StreamChunk, Token
 import { LlmError, formatMidConversationSystemReminder } from '../../common/llm-compat.ts'
 import { toToolCallId } from '../../common/brand-compat.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
+import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { relayOneClaudeAdaptiveThinking, type RelayOneModelEntry } from './model-catalog.ts'
 import type { RelayOneSettings } from './token-store.ts'
@@ -31,8 +32,21 @@ function pushMessage(messages: Record<string, unknown>[], role: 'user' | 'assist
   }
   messages.push({ role, content })
 }
-function assistantContent(message: Message): Record<string, unknown>[] {
-  const replay = relayOneReplayBlocks(message)
+function mergeMessages(entries: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }>): Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> {
+  const merged: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> = []
+  for (const entry of entries) {
+    if (entry.content.length === 0) continue
+    const previous = merged[merged.length - 1]
+    if (previous?.role === entry.role) {
+      previous.content = [...previous.content, ...entry.content]
+      continue
+    }
+    merged.push({ role: entry.role, content: [...entry.content] })
+  }
+  return merged
+}
+function assistantContent(message: Message, replayProvider: string, targetModel?: string): Record<string, unknown>[] {
+  const replay = relayOneReplayBlocks(message, replayProvider, targetModel)
   if (replay !== null) return replay.filter((block): block is Record<string, unknown> => block !== null)
   const content: Record<string, unknown>[] = []
   for (const block of message.content) {
@@ -52,21 +66,22 @@ export function buildRelayOneAnthropicRequest(
   entry: RelayOneModelEntry,
   settings: RelayOneSettings,
   forceAdaptive = false,
+  replayProvider = 'relayone',
 ): Record<string, unknown> {
   const leadingEnd = relayOneLeadingInstructionEndIndex(options.messages)
-  const messages: Record<string, unknown>[] = []
+  const rawMessages: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> = []
   const knownCalls = new Set<string>()
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
     const message = options.messages[index]!
     if (message.role === 'system' || message.role === 'developer') {
       const text = relayOneInstructionText(message)
-      if (text !== '') pushMessage(messages, 'user', [{ type: 'text', text: formatMidConversationSystemReminder(text) }])
+      if (text !== '') pushMessage(rawMessages, 'user', [{ type: 'text', text: formatMidConversationSystemReminder(text) }])
       continue
     }
     if (message.role === 'assistant') {
-      const content = assistantContent(message)
+      const content = assistantContent(message, replayProvider, options.model)
       for (const block of content) if (block.type === 'tool_use' && typeof block.id === 'string') knownCalls.add(block.id)
-      pushMessage(messages, 'assistant', content)
+      pushMessage(rawMessages, 'assistant', content)
       continue
     }
     const toolResult = relayOneToolResult(message)
@@ -85,8 +100,9 @@ export function buildRelayOneAnthropicRequest(
       if ('unavailable' in image) content.push({ type: 'text', text: image.unavailable })
       else content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
     }
-    pushMessage(messages, 'user', content)
+    pushMessage(rawMessages, 'user', content)
   }
+  const messages = cleanOrphanedToolCalls(rawMessages, mergeMessages)
   const tools = (options.tools ?? []).map(tool => ({
     name: tool.name, description: tool.description, input_schema: stripMetaSchema(tool.parameters),
   }))

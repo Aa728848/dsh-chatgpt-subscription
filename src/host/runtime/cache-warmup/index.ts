@@ -41,6 +41,7 @@ export {
   cacheWarmupHitRatio,
   cacheWarmupUsageReports,
   cacheWarmupUsageSessions,
+  cacheWarmupUsageVersion,
   consecutiveWarmupHits,
   isWarmupHitReport,
   recordCacheWarmupUsage,

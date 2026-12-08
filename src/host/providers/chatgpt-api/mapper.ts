@@ -25,8 +25,8 @@ function cleanText(text: string): string {
   return text.replace(/\0/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
 }
 
-function textOf(content: readonly ContentBlock[]): string {
-  return content.map(block => block.type === 'text' || block.type === 'reasoning' ? cleanText(block.text) : '')
+function textOf(content: readonly ContentBlock[], includeReasoning = true): string {
+  return content.map(block => block.type === 'text' || (includeReasoning && block.type === 'reasoning') ? cleanText(block.text) : '')
     .filter(Boolean).join('')
 }
 
@@ -50,17 +50,28 @@ function imageParts(message: Message, images: ResolvedRequestImages, accepted: b
 
 function messageContent(message: Message, images: ResolvedRequestImages, accepted: boolean): WireItem[] {
   const parts: WireItem[] = []
-  const text = textOf(message.content)
+  // Never leak hidden assistant reasoning blocks into visible `output_text` when replay items are absent.
+  const text = textOf(message.content, message.role !== 'assistant')
   if (text !== '') parts.push({ type: message.role === 'assistant' ? 'output_text' : 'input_text', text })
   parts.push(...imageParts(message, images, accepted))
   return parts
 }
 
-function replayItems(message: Message): WireItem[] | null {
+function replayItems(message: Message, targetModel?: string): WireItem[] | null {
   if (message.source?.kind !== 'model' || !isRecord(message.source.replayState)) return null
+  const sourceProvider = typeof (message.source as { provider?: unknown }).provider === 'string'
+    ? (message.source as { provider: string }).provider.trim()
+    : undefined
+  if (sourceProvider !== undefined && sourceProvider !== '' && sourceProvider !== 'chatgpt-api') return null
   const envelope = message.source.replayState
   const response = isRecord(envelope.response) ? envelope.response : undefined
   if (response?.provider !== 'chatgpt-api') return null
+  if (targetModel !== undefined && targetModel.trim() !== '') {
+    const rawSourceModel = (message.source as { model?: unknown }).model
+    const originModel = (typeof response.model === 'string' && response.model.trim() !== '' ? response.model.trim() : undefined)
+      ?? (typeof rawSourceModel === 'string' && rawSourceModel.trim() !== '' ? rawSourceModel.trim() : undefined)
+    if (originModel !== undefined && originModel.toLowerCase() !== targetModel.trim().toLowerCase()) return null
+  }
   const items = Array.isArray(envelope.outputItems) ? envelope.outputItems
     : response !== undefined && Array.isArray(response.outputItems) ? response.outputItems : null
   if (items === null) return null
@@ -68,11 +79,11 @@ function replayItems(message: Message): WireItem[] | null {
 }
 
 /** The latest assistant turn whose replay carries a server compaction item. */
-export function latestChatGptApiCompactionIndex(messages: readonly Message[]): number | null {
+export function latestChatGptApiCompactionIndex(messages: readonly Message[], targetModel?: string): number | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!
     if (message.role !== 'assistant') continue
-    const items = replayItems(message)
+    const items = replayItems(message, targetModel)
     if (items?.some(item => item.type === 'compaction')) return index
   }
   return null
@@ -152,7 +163,7 @@ export function buildChatGptApiRequest(
     ...options.messages.slice(0, leadingEnd).map(message => extractSystemText(message.content)),
   ].filter((value): value is string => Boolean(value && value.trim() !== ''))
   const instructions = appendGptEngineeringGuidance(instructionParts.join('\n\n'), options.tools)
-  const latestCompaction = latestChatGptApiCompactionIndex(options.messages)
+  const latestCompaction = latestChatGptApiCompactionIndex(options.messages, options.model)
   const input: WireItem[] = []
   const knownCalls = new Set<string>()
   for (let index = leadingEnd; index < options.messages.length; index += 1) {
@@ -171,7 +182,7 @@ export function buildChatGptApiRequest(
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
       continue
     }
-    const replay = message.role === 'assistant' ? replayItems(message) : null
+    const replay = message.role === 'assistant' ? replayItems(message, options.model) : null
     if (message.role === 'assistant' && replay !== null) {
       for (const item of replay) {
         if (item.type === 'function_call' && typeof item.call_id === 'string') knownCalls.add(item.call_id)

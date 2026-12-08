@@ -85,11 +85,16 @@ export function withAttemptTimeout(
   }
 }
 
-/** Transport-only error cause chain; never receives credentials. */
-export function errorChain(error: unknown): string {
+const MAX_ERROR_CHAIN_DEPTH = 8
+
+/** Transport-only error cause chain with cycle and depth guards; never receives credentials. */
+export function errorChain(error: unknown, seen = new Set<unknown>(), depth = 0): string {
+  if (depth >= MAX_ERROR_CHAIN_DEPTH) return '…'
   if (error instanceof Error) {
+    if (seen.has(error)) return '[circular]'
+    seen.add(error)
     const cause = (error as { cause?: unknown }).cause
-    return cause === undefined ? error.message : `${error.message}: ${errorChain(cause)}`
+    return cause === undefined ? error.message : `${error.message}: ${errorChain(cause, seen, depth + 1)}`
   }
   return String(error)
 }

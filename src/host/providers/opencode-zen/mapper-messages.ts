@@ -13,7 +13,7 @@ import {
 
 export function buildOpenCodeZenMessagesRequest(options: GenerateOptions, images: ResolvedRequestImages, entry: OpenCodeZenModelEntry, settings: OpenCodeZenSettings): Record<string, unknown> {
   return buildSharedOpenCodeMessagesRequest(options, images, entry, settings.defaultReasoningEffort, {
-    replayBlocks: openCodeZenReplayBlocks,
+    replayBlocks: message => openCodeZenReplayBlocks(message, 'messages', options.model),
     imageParts: openCodeZenImageParts,
   })
 }

@@ -8,6 +8,7 @@ import type { StreamActivity } from '../../common/idle-watchdog.ts'
 import { asString, isRecord } from '../../common/json-utils.ts'
 import type { ResolvedRequestImages } from '../../common/request-images.ts'
 import { stripMetaSchema } from '../../common/tool-schema.ts'
+import { cleanOrphanedToolCalls } from '../../common/orphan-tool-calls.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import {
   assertRelayOneAnthropicStreamComplete,
@@ -54,6 +55,22 @@ function pushMessage(messages: Record<string, unknown>[], role: 'user' | 'assist
   messages.push({ role, content })
 }
 
+function mergeOpenCodeMessages(
+  entries: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }>,
+): Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> {
+  const merged: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> = []
+  for (const entry of entries) {
+    if (entry.content.length === 0) continue
+    const last = merged[merged.length - 1]
+    if (last?.role === entry.role) {
+      last.content = [...last.content, ...entry.content]
+      continue
+    }
+    merged.push({ role: entry.role, content: [...entry.content] })
+  }
+  return merged
+}
+
 export function buildSharedOpenCodeMessagesRequest(
   options: GenerateOptions,
   images: ResolvedRequestImages,
@@ -64,13 +81,13 @@ export function buildSharedOpenCodeMessagesRequest(
     imageParts: (content: Message['content'], images: ResolvedRequestImages, accepted: boolean) => readonly OpenCodeImagePart[]
   },
 ): Record<string, unknown> {
-  const messages: Record<string, unknown>[] = []
+  const rawMessages: Array<{ role: 'user' | 'assistant'; content: Record<string, unknown>[] }> = []
   const knownCalls = new Set<string>()
   for (let i = relayOneLeadingInstructionEndIndex(options.messages); i < options.messages.length; i += 1) {
     const message = options.messages[i]!
     if (message.role === 'system' || message.role === 'developer') {
       const text = relayOneInstructionText(message)
-      if (text !== '') pushMessage(messages, 'user', [{ type: 'text', text: formatMidConversationSystemReminder(text) }])
+      if (text !== '') pushMessage(rawMessages, 'user', [{ type: 'text', text: formatMidConversationSystemReminder(text) }])
       continue
     }
     if (message.role === 'assistant') {
@@ -86,7 +103,7 @@ export function buildSharedOpenCodeMessagesRequest(
           return []
         })
       for (const block of content) if (block.type === 'tool_use' && typeof block.id === 'string') knownCalls.add(block.id)
-      pushMessage(messages, 'assistant', content)
+      pushMessage(rawMessages, 'assistant', content)
       continue
     }
     const result = relayOneToolResult(message)
@@ -107,8 +124,9 @@ export function buildSharedOpenCodeMessagesRequest(
       if ('unavailable' in image) content.push({ type: 'text', text: image.unavailable })
       else content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })
     }
-    pushMessage(messages, 'user', content)
+    pushMessage(rawMessages, 'user', content)
   }
+  const messages = cleanOrphanedToolCalls(rawMessages, mergeOpenCodeMessages)
   const tools = entry.supportsTools
     ? (options.tools ?? []).map(tool => ({ name: tool.name, description: tool.description, input_schema: stripMetaSchema(tool.parameters) }))
     : []
@@ -167,6 +185,7 @@ export function buildSharedOpenCodeResponsesRequest(
   entry: Pick<OpenCodeModelEntryLike, 'supportsImages' | 'supportsTools' | 'reasoningEfforts'>,
   defaultReasoningEffort: string | null,
   imageParts: (content: Message['content'], images: ResolvedRequestImages, accepted: boolean) => readonly OpenCodeImagePart[],
+  replayProvider?: string,
 ): Record<string, unknown> {
   const input: Record<string, unknown>[] = []
   const knownCalls = new Set<string>()
@@ -185,7 +204,12 @@ export function buildSharedOpenCodeResponsesRequest(
       else input.push({ role: 'user', content: [{ type: 'input_text', text: 'Tool result for unavailable call ' + callId + ':\n' + output }] })
       continue
     }
-    const replay = message.role === 'assistant' ? relayOneReplayOutputItems(message) : null
+    const replay = message.role === 'assistant'
+      ? relayOneReplayOutputItems(message, {
+        ...(replayProvider === undefined ? {} : { provider: replayProvider }),
+        model: options.model,
+      })
+      : null
     const parts: Record<string, unknown>[] = []
     const textType = message.role === 'assistant' ? 'output_text' : 'input_text'
     const text = message.content

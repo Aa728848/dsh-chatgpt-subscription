@@ -68,6 +68,7 @@ export interface Sub2ApiAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
   promptCache?: PromptCacheOverride
+  cacheAffinity?: () => boolean
   accountPool: Sub2ApiAccountPool
 }
 
@@ -371,7 +372,8 @@ export class Sub2ApiAdapter extends LlmAdapter {
   }
 
   private async *requestStream(options: GenerateOptions, signal: AbortSignal, activity?: StreamActivity): AsyncGenerator<StreamChunk> {
-    const preferred = this.preferredAccounts(options.sessionId)
+    const useAffinity = this.options.cacheAffinity?.() ?? true
+    const preferred = useAffinity ? this.preferredAccounts(options.sessionId) : []
     const excluded = new Set<string>()
     let lastError: unknown
     accounts: for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -381,7 +383,7 @@ export class Sub2ApiAdapter extends LlmAdapter {
       )
       const account = effective.account
       const credentials = effective.credentials
-      this.rememberAccount(options.sessionId, account.id)
+      if (useAffinity) this.rememberAccount(options.sessionId, account.id)
       let entry: Sub2ApiModelEntry
       try {
         entry = await this.entryFor(account.id, credentials.baseUrl, credentials.apiKey, options.model, signal)

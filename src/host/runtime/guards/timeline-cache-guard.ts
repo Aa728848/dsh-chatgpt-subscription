@@ -15,6 +15,10 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'glm-coding-plan',
   'step-code',
   'ollama',
+  'claude-api',
+  'claude',
+  'claude-subscription',
+  'codex-chatgpt',
   'copilot',
   'volcengine-ark',
   'qianfan-token-plan',
@@ -22,7 +26,14 @@ export const DEFAULT_TIMELINE_CACHE_PROVIDERS: readonly string[] = Object.freeze
   'xiaomi-mimo',
   'tencent-tokenhub',
   'alibaba-token-plan',
+  'opencode-go',
   'opencode-zen',
+  'relayone',
+  'command-code',
+  'cline-pass',
+  'opendesign',
+  'workbuddy-subscription',
+  'qoder',
   'grok',
   'sub2api',
   'chatgpt-api',
@@ -50,7 +61,15 @@ export interface TimelineCacheGuardOptions {
 export function resolveTimelineCacheGuardEnabled(
   config: { timelineCacheGuard?: unknown } | undefined,
 ): boolean {
-  return config?.timelineCacheGuard !== false
+  const field = config?.timelineCacheGuard
+  if (typeof field === 'object' && field !== null && typeof (field as { get?: unknown }).get === 'function') {
+    try {
+      return (field as { get(): unknown }).get() !== false
+    } catch {
+      return true
+    }
+  }
+  return field !== false
 }
 
 interface GuardState {

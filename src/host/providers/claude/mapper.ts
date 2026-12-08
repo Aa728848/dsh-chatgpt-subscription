@@ -868,11 +868,36 @@ function messagesForTheWire(options: GenerateOptions, catalog?: readonly ClaudeM
   return wire
 }
 
+function isSameClaudeSubscriptionReplay(message: Message, targetModel?: string): boolean {
+  const source = message.source
+  if (source === undefined) return true
+  if (source.kind !== 'model') return false
+  const sourceProvider = asString((source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== PROVIDER_ID && sourceProvider !== 'claude') return false
+  const state = isRecord(source.replayState) ? source.replayState : undefined
+  const response = state !== undefined && isRecord(state.response) ? state.response : undefined
+  const replayProvider = asString(response?.provider)
+  if (replayProvider !== undefined && replayProvider !== PROVIDER_ID && replayProvider !== 'claude') return false
+  if (targetModel !== undefined && targetModel.trim() !== '') {
+    const want = targetModel.trim().toLowerCase()
+    const originModel = asString(response?.model) ?? asString((source as { model?: unknown }).model)
+    if (originModel !== undefined && originModel.trim().toLowerCase() !== want) return false
+  }
+  return true
+}
+
 /**
  * Replay reasoning verbatim from the stream envelope when present; otherwise use
- * the block only when signed, because upstream rejects unsigned thinking.
+ * the block only when signed, because upstream rejects unsigned thinking. Rejects
+ * cross-provider (`claude-api`, relays, etc.) and cross-model thinking signatures.
  */
-function replayedThinkingBlock(message: Message, index: number, block: Record<string, unknown>): AnthropicBlock | undefined {
+function replayedThinkingBlock(
+  message: Message,
+  index: number,
+  block: Record<string, unknown>,
+  targetModel?: string,
+): AnthropicBlock | undefined {
+  if (!isSameClaudeSubscriptionReplay(message, targetModel)) return undefined
   const replay = replayBlockFor(message, index)
   const type = asString(replay?.type) === 'redacted_thinking' ? 'redacted_thinking' : 'thinking'
   const signature = asString(replay?.signature) || asString(block.signature)
@@ -1010,19 +1035,24 @@ function markClaudeCacheBreakpoints(body: Record<string, unknown>, ttl: ClaudeCa
 
   const system = body.system
   if (Array.isArray(system)) {
-    const last = system[system.length - 1] as AnthropicBlock | undefined
-    if (last !== undefined) {
-      const scope = isRecord(last.cache_control) && last.cache_control.scope === 'global' ? 'global' : undefined
-      last.cache_control = { ...marker, ...(scope === undefined ? {} : { scope }) }
+    for (let index = 0; index < system.length; index += 1) {
+      const entry = system[index] as AnthropicBlock | undefined
+      if (entry === undefined || !isRecord(entry)) continue
+      const isLast = index === system.length - 1
+      if (!isLast && !isRecord(entry.cache_control)) continue
+      const scope = isRecord(entry.cache_control) && entry.cache_control.scope === 'global' ? 'global' : undefined
+      entry.cache_control = { ...marker, ...(scope === undefined ? {} : { scope }) }
       marked += 1
     }
   }
 
   const messages = body.messages as ClaudeWireEntry[] | undefined
+  const userTargets: AnthropicBlock[] = []
   if (Array.isArray(messages)) {
     const targets = lastCacheableUserBlocks(messages)
     for (const target of targets) {
       target.cache_control = { ...marker }
+      userTargets.push(target)
       marked += 1
     }
   }
@@ -1041,6 +1071,15 @@ function markClaudeCacheBreakpoints(body: Record<string, unknown>, ttl: ClaudeCa
       last.cache_control = { ...marker }
       marked += 1
     }
+  }
+
+  // Anthropic accepts at most 4 cache_control breakpoints per request; trim the older
+  // user-history breakpoint first so static system/tool prefixes and the active tail survive.
+  while (marked > 4 && userTargets.length > 1) {
+    const oldest = userTargets.pop()
+    if (oldest === undefined) break
+    delete oldest.cache_control
+    marked -= 1
   }
 
   return marked
@@ -1312,7 +1351,7 @@ function toolResultContent(blocks: unknown, images: ResolvedRequestImages): Anth
 }
 
 /** One assistant-role turn's blocks. */
-function claudeAssistantContent(message: Message, names: ClaudeToolNames): AnthropicBlock[] {
+function claudeAssistantContent(message: Message, names: ClaudeToolNames, targetModel?: string): AnthropicBlock[] {
   const blocks: AnthropicBlock[] = []
   if (!Array.isArray(message.content)) return blocks
   for (let index = 0; index < message.content.length; index++) {
@@ -1335,7 +1374,7 @@ function claudeAssistantContent(message: Message, names: ClaudeToolNames): Anthr
       continue
     }
     if (block.type === 'reasoning') {
-      const replay = replayedThinkingBlock(message, index, block)
+      const replay = replayedThinkingBlock(message, index, block, targetModel)
       if (replay !== undefined) blocks.push(replay)
     }
   }
@@ -1485,7 +1524,7 @@ export function buildClaudeRequestBody(
     entries.push({
       role: message.role === 'assistant' ? 'assistant' : 'user',
       content: message.role === 'assistant'
-        ? claudeAssistantContent(message, names)
+        ? claudeAssistantContent(message, names, options.model)
         : claudeUserContent(message, images),
     })
   }
@@ -1571,6 +1610,8 @@ interface PendingThinking {
 
 /** Accumulated state of one Anthropic SSE stream. */
 export interface ClaudeStreamState {
+  /** Model id that produced the stream, stored in replayState to prevent cross-model signature replay. */
+  model?: string
   /** Emitted blocks by DSH index; a slot exists from the moment its block opens. */
   blocks: ContentBlock[]
   /** Anthropic content index -> the DSH index of the open text block. */
@@ -1612,8 +1653,9 @@ export interface ClaudeStreamState {
 }
 
 /** Fresh stream state; pass the request's tool-name table so response names map back. */
-export function createStreamState(toolNames?: ClaudeToolNames): ClaudeStreamState {
+export function createStreamState(toolNames?: ClaudeToolNames, model?: string): ClaudeStreamState {
   return {
+    ...(model !== undefined && model.trim() !== '' ? { model: model.trim() } : {}),
     blocks: [],
     openText: new Map(),
     toolCalls: new Map(),
@@ -1825,7 +1867,10 @@ export function closeStream(state: ClaudeStreamState): StreamChunk[] {
     type: 'finish',
     reason: finishReasonFor(state),
     replayState: {
-      response: { provider: PROVIDER_ID },
+      response: {
+        provider: PROVIDER_ID,
+        ...(state.model === undefined ? {} : { model: state.model }),
+      },
       // jsonSafeValue also runs on flush, so one bad slot costs a replay entry, not the
       // turn. null means no wire block; Array.from converts holes into real nulls.
       blocks: Array.from(state.replayBlocks, (block) => jsonSafeValue(block) ?? null),

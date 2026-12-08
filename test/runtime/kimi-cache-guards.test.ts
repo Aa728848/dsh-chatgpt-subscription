@@ -206,9 +206,10 @@ describe('installPtcSdkCacheGuard — tools.definitions', () => {
   it('passes the step tool set through for an unprotected provider', () => {
     const tools = new FakeTools([{ name: 'a' }, { name: 'b' }])
     const guard = installPtcSdkCacheGuard(createHost(tools).ctx)
-    const scope = createScope('codex-chatgpt')
+    const scope = createScope('unmanaged-provider')
     const definitions = tools.definitions.bind(tools)
     expect(definitions(scope, { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a'])
+    expect(definitions(createScope('codex-chatgpt'), { admitted: ['a'] }).map(entry => entry.name)).toEqual(['a', 'b'])
     guard.dispose()
   })
 
@@ -328,7 +329,7 @@ describe('installPtcSdkCacheGuard — system-prompt/assemble', () => {
     const tools = new FakeTools([{ name: 'a' }, { name: 'b' }])
     const { ctx, listeners } = createHost(tools)
     const guard = installPtcSdkCacheGuard(ctx)
-    const scope = createScope('codex-chatgpt')
+    const scope = createScope('unmanaged-provider')
 
     await runAssemble(listeners, scope, async () => ({
       sections: [{ name: PTC_SDK_SECTION_NAME, text: 'SDK-V1' }],

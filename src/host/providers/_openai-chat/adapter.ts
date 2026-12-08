@@ -16,6 +16,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { localizedProviderName, t } from '../../common/i18n/index.ts'
+import { promptCachePolicyOf } from '../../common/prompt-cache-policy.ts'
 import { fetchWithContextBudgetRecovery } from '../../common/context-budget-fetch.ts'
 import {
   STREAM_IDLE_TIMEOUT_CODE,
@@ -286,12 +287,16 @@ export function bindSingleKeyAdapterSpec<
           outcome,
         })
       }
+      const cachePolicy = promptCachePolicyOf(spec.providerId, adapterOptions.promptCache)
+      const effectiveGroupKey = cachePolicy.mode === 'none' || adapterOptions.promptCache?.coldStart === 'off'
+        ? undefined
+        : prepared.groupKey
       const fetchWithRecovery = fetchWithContextBudgetRecovery(adapterOptions.fetchFn ?? fetch)
       const send = (body: Record<string, unknown>) => fetchWithPrefixCoordination(
         fetchWithRecovery,
         spec.runtime.prefixRequests,
-        prepared.groupKey,
-        prepared.coordinationTtlMs,
+        effectiveGroupKey,
+        cachePolicy.coldStart === 'warm' ? (prepared.coordinationTtlMs ?? cachePolicy.ttlMs) : undefined,
         prepared.url,
         {
           method: 'POST',

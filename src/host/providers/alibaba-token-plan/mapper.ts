@@ -46,7 +46,13 @@ export function applyAtpExplicitCacheMarkers(messages: WireMessage[]): number {
   let marked = 0
   for (let i = messages.length - 1; i >= 0 && marked < ATP_EXPLICIT_CACHE_MAX_MARKERS; i -= 1) {
     if (prefix[i]! < ATP_EXPLICIT_CACHE_MIN_TOKENS) continue
-    const content = messages[i]!.content
+    const message = messages[i]!
+    const content = message.content
+    if (message.role === 'system' && typeof content === 'string' && content.length > 0) {
+      message.content = [{ type: 'text', text: content, cache_control: { ...EPHEMERAL_CACHE_CONTROL } }]
+      marked += 1
+      continue
+    }
     if (!Array.isArray(content) || content.length === 0) continue
     const last = content[content.length - 1]
     if (!isRecord(last)) continue

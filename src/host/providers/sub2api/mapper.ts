@@ -234,8 +234,10 @@ export function feedSub2ApiChatPayload(state: Sub2ApiChatStreamState, payload: u
         state.tools.set(key, tool)
         state.blocks.push({ type: 'tool-call', id: toToolCallId(tool.id), name: tool.name, arguments: '' })
       }
-      tool.id = stringOf(raw.id) ?? tool.id
-      tool.name = stringOf(fn.name) ?? tool.name
+      const nextId = stringOf(raw.id)
+      if (nextId !== undefined && nextId !== '') tool.id = nextId
+      const nextName = stringOf(fn.name)
+      if (nextName !== undefined && nextName !== '') tool.name = nextName
       const args = stringOf(fn.arguments) ?? ''
       if (!tool.started) {
         tool.started = true

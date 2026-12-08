@@ -8,9 +8,10 @@ import { localizedProviderName, t } from '../../common/i18n/index.ts'
 import { STREAM_IDLE_TIMEOUT_CODE, STREAM_IDLE_TIMEOUT_MS, wrapStreamWithWatchdog, type StreamActivity } from '../../common/idle-watchdog.ts'
 import { LlmError, normalizeGenerateOptions } from '../../common/llm-compat.ts'
 import { outputReservation } from '../../common/output-reservation.ts'
-import { requestImageTargetOrOriginal, type AttachmentImageReader } from '../../common/request-images.ts'
+import { offloadOldestRequestImages, requestImageTargetOrOriginal, type AttachmentImageReader } from '../../common/request-images.ts'
+import { retryAfterMs } from '../../infra/network/wire-auth.ts'
 import { withStaticPrefixOrdering } from '../../common/prefix-stability.ts'
-import type { PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
+import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { catalogModelOptions, resolveCodeartsModelFrom, CodeartsCatalogManager } from './catalog.ts'
 import { classifyCodeartsFailure, buildCodeartsChatRequest, closeCodeartsStream, createCodeartsStreamState, processCodeartsStreamLine, resolveRequestImages, assertCodeartsStreamComplete, type CodeartsStreamState } from './mapper.ts'
 import { CodeartsSettingsStore } from './token-store.ts'
@@ -34,13 +35,18 @@ export interface CodeartsAdapterOptions {
   fetchFn?: typeof fetch
   attachments?: AttachmentImageReader
   promptCache?: PromptCacheOverride
+  cacheAffinity?: () => boolean
 }
+
+const MAX_FAILOVER_ATTEMPTS = 8
+const MAX_SESSION_AFFINITY = 512
 
 export class CodeartsAdapter extends LlmAdapter {
   private readonly pool: CodeartsAccountPool
   private readonly settingsStore: CodeartsSettingsStore
   private readonly catalog: CodeartsCatalogManager
   private readonly options: CodeartsAdapterOptions
+  private readonly sessionAffinity = new Map<string, string>()
   constructor(
     pool: CodeartsAccountPool = new CodeartsAccountPool(),
     settingsStore: CodeartsSettingsStore = new CodeartsSettingsStore(),
@@ -103,14 +109,23 @@ export class CodeartsAdapter extends LlmAdapter {
     await this.catalog.warm()
     const normalized = withStaticPrefixOrdering(PROVIDER_ID, normalizeGenerateOptions(options), this.options.promptCache)
     const images = await resolveRequestImages(normalized, this.options.attachments, signal)
+    const requestOptions = offloadOldestRequestImages(normalized, undefined, images)
     const entry = resolveCodeartsModelFrom(this.catalog.current(), options.model)
-    const built = buildCodeartsChatRequest(normalized, entry, images)
+    const built = buildCodeartsChatRequest(requestOptions, entry, images)
     const fetchFn = this.options.fetchFn ?? fetch
+    const cachePolicy = promptCachePolicyOf(PROVIDER_ID, this.options.promptCache)
+    const useAffinity = cachePolicy.affinity && (this.options.cacheAffinity?.() ?? true)
+    const sessionId = typeof options.sessionId === 'string' && options.sessionId !== '' ? options.sessionId : undefined
+    const preferred = useAffinity && sessionId !== undefined ? this.sessionAffinity.get(sessionId) : undefined
     const tried = new Set<string>()
     let response: Response | null = null
     let accountId = ''
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const effective = await this.pool.getEffectiveCredential(tried, fetchFn)
+    for (let attempt = 0; attempt < MAX_FAILOVER_ATTEMPTS; attempt += 1) {
+      const effective = await this.pool.getEffectiveCredential(
+        tried,
+        fetchFn,
+        preferred === undefined ? undefined : { preferAccountIds: [preferred] },
+      )
       accountId = effective.account.id
       tried.add(accountId)
       const body = Buffer.from(JSON.stringify(built.body))
@@ -142,17 +157,39 @@ export class CodeartsAdapter extends LlmAdapter {
         })
       } catch (error) {
         if (signal.aborted) throw new LlmError(t('sc.requestAborted', { provider: PROVIDER_NAME }), 'ABORTED', { cause: error })
-        throw new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
+        const transport = new LlmError(t('sc.requestFailed', { provider: PROVIDER_NAME, detail: error instanceof Error ? error.message : String(error) }), 'TRANSPORT', { cause: error })
+        if (await this.pool.hasAnotherAvailableAccount(tried).catch(() => false)) continue
+        throw transport
       }
       activity?.pulse()
-      if (response.ok) break
+      if (response.ok) {
+        if (useAffinity && sessionId !== undefined) {
+          this.sessionAffinity.delete(sessionId)
+          this.sessionAffinity.set(sessionId, accountId)
+          if (this.sessionAffinity.size > MAX_SESSION_AFFINITY) {
+            const oldest = this.sessionAffinity.keys().next()
+            if (!oldest.done) this.sessionAffinity.delete(oldest.value)
+          }
+        }
+        break
+      }
       const detail = (await response.text().catch(() => '')).slice(0, 600)
+      const hasAlt = await this.pool.hasAnotherAvailableAccount(tried).catch(() => false)
       if (response.status === 401 || response.status === 403) {
         await this.pool.markAuthFailed(accountId, 'CodeArts rejected the stored credential').catch(() => undefined)
-        if (attempt === 0) continue
-      } else if (response.status === 429) {
-        await this.pool.markCooldown(accountId, 60_000, 'CodeArts rate limit').catch(() => undefined)
-        if (attempt === 0) continue
+        if (hasAlt) continue
+      } else if (response.status === 429 || response.status === 408 || response.status >= 500) {
+        const waitMs = response.status === 429 ? (retryAfterMs(response.headers) ?? 60_000) : 30_000
+        if (hasAlt) {
+          await this.pool.markCooldown(accountId, waitMs, 'CodeArts temporary limit').catch(() => undefined)
+          continue
+        }
+        const err = classifyCodeartsFailure(response.status, detail)
+        const retryHeader = response.status === 429 ? retryAfterMs(response.headers) : undefined
+        if (retryHeader !== undefined) {
+          (err as { providerRetryAfterMs?: number }).providerRetryAfterMs = retryHeader
+        }
+        throw err
       }
       throw classifyCodeartsFailure(response.status, detail)
     }

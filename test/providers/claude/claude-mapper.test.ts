@@ -942,7 +942,7 @@ describe('Thinking-block replay across a tool loop', () => {
           source: {
             kind: 'model',
             provider: PROVIDER_ID,
-            model: 'm',
+            model: 'claude-sonnet-4-6',
             replayState: {
               response: { provider: PROVIDER_ID },
               blocks: [
@@ -970,7 +970,7 @@ describe('Thinking-block replay across a tool loop', () => {
           source: {
             kind: 'model',
             provider: PROVIDER_ID,
-            model: 'm',
+            model: 'claude-sonnet-4-6',
             replayState: { response: {}, blocks: [{ type: 'redacted_thinking', data: 'ENCRYPTED_BLOB', signature: 'sig-r' }] },
           },
           content: [{ type: 'reasoning', text: '' }],

@@ -55,8 +55,8 @@
 | `claude-subscription` | Claude（订阅） | Anthropic Messages | PKCE 手动粘贴 `<code#state>` / loopback 回调 / 只读收编 Claude Code | 实时 `/v1/models` + 随包能力表 | `/claude/api` |
 | `kimi-code` | Kimi Code | OpenAI Chat Completions（可选 Anthropic Messages） | RFC 8628 设备码（`auth.kimi.com` / `.ai`）/ 套餐 API Key | 实时 `/v1/models` + 随包兜底 | `/kimi-code/api` |
 | `minimax-code` | MiniMax Code（编程订阅） | Anthropic Messages | 复用/导入桌面端 `auth.json` 或 RFC 8628 设备码 | 随包硬编码目录（5 款模型） | `/minimax-code/api` |
-| `command-code` | Command Code | Anthropic Messages（`claude-*`）/ OpenAI Chat Completions（其余） | 浏览器 loopback OAuth（`127.0.0.1:5959+`）或粘贴 API Key | 实时 `/provider/v1/models` + 官方 109 条能力表 | `/command-code/api` |
-| `glm-coding-plan` | GLM（ZCode 账号） | Anthropic Messages（Coding Plan 端点） | ZCode 浏览器轮询 OAuth / 手工粘贴 / 只读导入 ZCode | 随包目录（转录自官方 `zcode-builtin.json`） | `/glm-coding-plan/api` |
+| `command-code` | Command Code | Anthropic Messages / OpenAI Chat Completions / Responses | 浏览器 loopback OAuth（`127.0.0.1:5959+`）或粘贴 API Key | 实时 `/provider/v1/models` + 官方 109 条能力表 | `/command-code/api` |
+| `glm-coding-plan` | GLM（ZCode 账号） | Anthropic Messages / OpenAI Chat 兼容（Coding Plan 端点） | ZCode 浏览器轮询 OAuth / 手工粘贴 / 只读导入 ZCode | 随包目录（转录自官方 `zcode-builtin.json`） | `/glm-coding-plan/api` |
 | `step-code` | Step Code（Step Plan 订阅） | OpenAI Chat Completions | 云端轮询浏览器授权 / Platform API Key / 只读导入 `stepcode` | 纯实时运行时发现 | `/step-code/api` |
 | `cline-pass` | Cline Pass | OpenAI Chat Completions | WorkOS 设备码 OAuth（自动续期）/ API Key 兼容回退 | 随包兜底 + `recommended-models` / models.dev / 网关目录 | `/cline-pass/api` |
 | `qoder` | Qoder（订阅） | Qoder 自有（COSY 签名 + 信封 SSE） | 浏览器设备流（全球区）/ 粘贴 PAT / 只读导入 `qodercli` | 实时 COSY 签名发现 + 随包能力兜底表 | `/qoder/api` |
@@ -68,9 +68,9 @@
 | `relayone` | MOSBRIDGE | Responses / Chat / Anthropic Messages | 多 API Key 存储 + 手动切换，系统加密存储 | 当前 Key live listing + 分组/端点元数据 + 凭据隔离快照 | `/relayone/api` |
 | `claude-api` | Claude API | Anthropic Messages（官方 Claude Code 形态） | 加密账号池；每账号独立 API Key + 端点，主备/轮询/粘性调度 | 主账号 live listing + 随包能力表 + 凭据隔离快照 | `/claude-api/api` |
 | `aws-quick` | AWS Quick | AIDP 双向 WebSocket（官方 `quickwork-agent` outpost） | 复用 Quick Desktop 凭据库（个人 `social` / 企业 `enterprise`，单账号） | 固定三种官方响应模式（Fast / Balanced / Smart） | `/aws-quick/api` |
-| `opencode-go` | OpenCode Go（订阅） | OpenAI Chat Completions（Console gateway 转换） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
-| `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions / Responses | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
-| `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat / Responses + Anthropic Messages | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
+| `opencode-go` | OpenCode Go（订阅） | OpenAI Chat / Responses + Anthropic Messages + Gemini（按模型协议选择） | OpenCode Console 个人 / 服务账号 API Key，独立账号池 | 当前 Key live listing + 凭据隔离快照 | `/opencode-go/api` |
+| `copilot` | GitHub Copilot（订阅） | OpenAI Chat Completions | GitHub 设备码 OAuth（Copilot 编辑器同款 OAuth App）+ 会话令牌换取 | 实时 `api.githubcopilot.com/models` + 落盘快照 + 随包兜底 | `/copilot/api` |
+| `volcengine-ark` | 火山方舟（Ark 套餐） | OpenAI Chat Completions | 套餐专属推理 Key；账号 AccessKey ID/Secret 仅用于签名查询套餐窗口 | 随包套餐目录（Coding/Agent 两套端点） | `/volcengine-ark/api` |
 | `qianfan-token-plan` | 千帆 Token Plan（百度） | OpenAI Chat Completions | 套餐专属 API Key（个人版 / 企业版） | 随包 13 模型表（套餐无 listing） | `/qianfan-token-plan/api` |
 | `longcat` | LongCat | OpenAI Chat Completions | 单一 API Key | 实时 `/models` + 落盘快照 + 随包兜底 | `/longcat/api` |
 | `xiaomi-mimo` | Xiaomi MiMo Token Plan（小米） | OpenAI Chat Completions | Token Plan API Key（三区域站点） | 随包区域模型表 | `/xiaomi-mimo/api` |
@@ -204,7 +204,7 @@
 - **模型、思考与协议特性**：
   - 覆盖 `k3`、`k3-256k`、`kimi-for-coding`、`kimi-for-coding-highspeed`、`k3.1-pro`、`k3.1-pro-highspeed`，实时以 `GET /v1/models` 为准；默认走 OpenAI Chat Completions，实时目录声明支持时可走 Anthropic Messages（携带 `clear_thinking_20251015` 与尾部可缓存块 `ephemeral` 断点）；
   - 严格遵循 K3 规范：思考档位仅发模型声明集合（`low` / `high` / `max`；`k3.1-pro` 系列强制开启思考），开启思考时历史 assistant 消息必带 `reasoning_content`，不发 `temperature`，`stop` 裁剪至 ≤5 条且每条 ≤32 字节；
-  - **跨模型切换**：从其他线路或模型切到 Kimi 后，历史中不属于当前 Kimi 模型的思考不再作为 Kimi 自己的思考回放；对应 assistant 回合以空思考字段满足 Preserved Thinking 协议，回答正文与工具调用保持不变。
+  - **跨模型切换**：从其他线路或模型切到 Kimi 后，历史中不属于当前 Kimi 模型的思考不再作为 Kimi 自己的思考回放；OpenAI 面以空思考字段、Anthropic 面以极简占位文本满足 Preserved Thinking 协议，回答正文与工具调用保持不变。
   - 支持 `k3` 消息级动态工具声明（`dynamically_loaded_tools`），并在工具调用批次未闭合前自动缓冲中途插入的系统/用户消息，杜绝工具结果乱序 400；
   - 支持视频输入（`k3`、`kimi-for-coding`、`k3.1-pro` 系列）；输入框直接添加的视频会自动作为视频输入发送，另注册 `kimi_attach_video` 工具用于指定本地路径或 http(s) 链接（视频预算 48 MiB base64）；
   - **粘性双水位内联图片预算**：默认 20 MiB 高水位 / 10 MiB 低水位（`DSH_KIMI_CODE_MAX_IMAGE_BYTES` 可覆盖），只计量实际发送的 base64 字节；OpenAI 协议下成功上传的 `ms://` 图片引用不占该预算，上传失败回退为内联时重新计量。已淘汰旧图持久化记录，避免后续轮次反复重算打断前缀缓存；
@@ -230,8 +230,8 @@
   - 因上游订阅网关未开放 `GET /v1/models`，随包内置硬编码目录（`MiniMax-M2.7`、`MiniMax-M2.7-highspeed`、`MiniMax-M3`、`MiniMax-M3.1-Flash`、`MiniMax-M4`）；
   - 宿主自动压缩对齐官方 `contextManagement.compactionTriggerAt` 的口径：扣除输出预留后按 95% 触发（DSH 策略为 `thresholdRatio: 0.95`、`headroomTokens: 0`）；用户在 preset 中显式写的模型策略仍优先，MiniMax 请求体不增加任何压缩字段；
   - 思考控制统一走 `output_config.effort`（M2.7 恒开无档位，M3 开关二态，M3.1 Flash 与 M4 强制开启并支持 `low`/`medium`/`high`/`xhigh`/`max`；未选档位时不发 `output_config`，由服务端默认值处理）；携带 `interleaved-thinking-2025-05-14` 支持跨轮签名思考回放；
-  - **M4 能力边界**：`MiniMax-M4` 是 3T 参数旗舰，原生 1M 上下文（随包默认 512K，可在模型卡中提高），输入能力按官方 Codex / Oh My Pi 配置声明为文本与图片；官方当前配置未声明视频输入，因此不把 M4 列入视频工作流；已纳入开源模型长上下文优化画像（缓存保护、入库前预览、观测头、按窗口比例触发的状态锚与推理坍塌守卫）；
-  - **缓存续热**：MiniMax 使用服务端自动前缀缓存，按 Qoder 线路 `MiniMax-M4` 实测约 30 分钟缓存寿命；主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同，不发送 `cache_control`；
+  - **M4 能力边界**：`MiniMax-M4` 是 2.74T MoE 旗舰（66B 激活），原生 1M 上下文（随包默认 512K，可在模型卡中提高），输入能力按官方配置声明为文本、图片与视频；已纳入开源模型长上下文优化画像（缓存保护、入库前预览、观测头、按窗口比例触发的状态锚与推理坍塌守卫）；
+  - **缓存续热**：MiniMax M3 / M3.1 / M4 使用服务端自动前缀缓存（不发送 `cache_control`；M2.7 系保留显式 `ephemeral` 断点），按 Qoder 线路 `MiniMax-M4` 实测约 30 分钟缓存寿命；主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同；
   - 请求体默认上限 **64 MB**，单次请求图片预算 **16 MB**（可通过 `DSH_MINIMAX_CODE_MAX_BODY_BYTES` / `DSH_MINIMAX_CODE_MAX_IMAGE_BYTES` 覆盖）；
   - **全套视频工作流**：M3 / M3.1 Flash 支持原生视频块输入，输入框直接添加的视频会自动转为视频块；注册 `minimax_generate_video`（支持 MiniMax-H3 / H3-Max / Hailuo-2.3 文生视频、首尾帧与多模态参考，自动下载至工作区）与 `minimax_understand_video` 工具，客户端配套提供 `/video` 交互式参数弹窗、对话内播放器与右侧栏文档预览器；
   - **图像与音频媒体工具**：`minimax_generate_image`（H3 Image 生图/参考图编辑）、`minimax_search_images`、`minimax_reverse_image_search`、`minimax_list_voices`、`minimax_generate_speech`、`minimax_generate_music`、`minimax_understand_audio`、`minimax_transcribe_audio`；输入/输出限制在会话工作区，全部受全局 `mediaTools` 与本线路启用开关控制。普通 Web 搜索和模型原生图片理解沿用 DSH 既有能力；
@@ -325,7 +325,7 @@
   - 对接 Qoder 自有 `RemoteChatAsk` 信封 + 自定义 body codec + COSY 请求头签名 + 信封 SSE；生成请求纳入共享并发闸门，会话亲和 `session_id` 按账号 `uid + model` 隔离；
   - 模型目录通过 COSY 签名实时发现并结合随包能力兜底表解析 `context_config`、`is_vl`、`thinking_config`；
   - 全球区兜底表已加入 `MiniMax-M4`（上行 key `mmodel_latest`，1M 窗口、图像输入、五档思考且不可关闭）；中国站目录未列 M4，不做跨区继承。
-  - **缓存续热**：Qoder 按账号和会话复用服务端前缀缓存；`MiniMax-M4` 实测缓存寿命约 30 分钟。主代理等待子代理或后台任务时，空闲满 20 分钟会发一次轻量续热，节奏与 Kimi 相同。
+  - **缓存续热**：Qoder 按账号和会话复用服务端前缀缓存；默认仅对已实测约 30 分钟缓存寿命的 `MiniMax-M4` 路由在等待子代理或后台任务空闲满 20 分钟时触发轻量续热（其他模型可通过 `promptCacheOverrides` 显式配置）。
   - 上游报容量不足时按报文给出的建议秒数等待后重试（单次封顶 90 秒、单回合默认累计 180 秒、最多 3 次，只认上游给的数字；普通与服务级排队均可通过 `DSH_QODER_QUEUE_BUDGET_MS` 调至 30 秒–10 分钟）；服务整体无容量时**不**轮换模型，只有在真的排进队列（有人排队）时才换到不排队的模型，并在输入框胶囊上显示「排队中 N」。等待与看门狗共用同一取消信号，可随时中断。
   - 每日额度用尽、或上游要求确认付费续用时，插件会按官方客户端的确认方式自动带 `Cosy-Paid-Confirmed` 重试一次，用账号 Credits 继续；每个账号每次请求最多自动确认一次，确认后仍被拒绝才按额度耗尽处理。
   - 目录请求优先使用较新的客户端协议族，仅在返回空目录时回落到旧协议族并在进程内记住；请求失败不触发探测，直接用随包目录。
@@ -469,7 +469,7 @@
 ## 20. OpenCode Go：`opencode-go`
 
 - **鉴权**：使用 OpenCode Console 创建的个人或服务账号 API Key，官方 Go / Go Plus / Go Teams 工作区。Key 只在 Host 加密保存，可添加、替换、设主账号、删除并选择轮换策略；不读取 OpenCode 客户端文件，也不转发其他厂商的订阅 OAuth。
-- **协议与模型**：统一走 `https://opencode.ai/inference/go/openai/v1/chat/completions`。官方 gateway 负责把 OpenAI 兼容请求转换为各模型的原生协议。实时 `GET /v1/models` 决定聊天模型、上下文、输出、模态、推理档位与隐私标记，目录快照按账号隔离；不显示 decision / embedding 模型。
+- **协议与模型**：按模型声明支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini 四种协议。实时 `GET /v1/models` 决定聊天模型、上下文、输出、模态、推理档位与隐私标记，目录快照按账号隔离；不显示 decision / embedding 模型。
 - **会话与缓存**：每次推理携带稳定的 `x-opencode-session`（由 DSH 会话和账号共同派生）及独立 `dsh-opencode-go` User-Agent，符合官方对其他 coding agents 的要求。同一账号同一会话稳定，换账号时隔离，未提供宿主会话 id 的辅助请求使用独立 id；不把接受头字段等同于缓存命中。
 - **额度与套餐**：`GET /inference/go/v1/usage` 展示 rolling（5 小时）、weekly、monthly 三窗和重置时间。官方用量接口未返回套餐名时不编造；仅在响应的 `opencode.billing_source` 明确时显示 Go / Go Plus / Go Teams。
 - **失败处理**：401 标记当前 Key 失效；403 表示工作区、地区或套餐权限问题，不误判为 Key 失效；429 分两种：真正的账号限流会冷却当前 Key 并可换到未尝试账号，正文说明上游引擎过载时按共享上游故障退避重试，既不冷却也不换号；已有输出后绝不换号。DeepSeek 等托管在 Global 地区的模型需要用户在工作区自行允许 Regions，插件不修改隐私设置。
@@ -480,14 +480,14 @@
 ## 21. GitHub Copilot（订阅）：`copilot`
 
 - **登录**：GitHub 设备码流程，OAuth App 与 Copilot 编辑器同款；令牌只存本机加密凭据库，会话令牌按请求换取，过期重换而不是刷新。
-- **协议**：OpenAI Chat Completions 与 Responses，模型目录来自官方 `/models`，冷启动先读落盘快照再后台刷新。
+- **协议**：当前接入 OpenAI Chat Completions，模型目录来自官方 `/models`，冷启动先读落盘快照再后台刷新。
 - **额度**：按账号读取订阅权益（套餐 / SKU），未读到时不显示数字，不伪造百分比。
 - **风险**：按官方客户端身份发送请求，可能违反 GitHub 服务条款。
 
 ## 22. 火山方舟（Ark 套餐）：`volcengine-ark`
 
 - **登录**：套餐专属推理 Key（Coding Plan 或 Agent Plan），系统加密存储，无账号池。
-- **协议**：同一把 Key 同时走 OpenAI Chat / Responses 与 Anthropic Messages，两个套餐各自的专属端点。
+- **协议**：当前接入 OpenAI Chat Completions（Coding Plan 与 Agent Plan 各自独立端点）；支持携带 `prompt_cache_key` 并在上游拒收时按套餐端点自动回退。
 - **额度**：套餐的 5 小时 / 周 / 月窗口只对账号 AccessKey 开放；未配置 AccessKey 时明确显示「未配置」而不是 0。签名在本机完成，AccessKey 不出本机。
 - **缓存**：方舟不公布套餐缓存 TTL，本地 5 分钟仅用于预热启发式与输入框提示，不发送给上游。
 
@@ -522,7 +522,7 @@
 
 - **一条线路、三个部署**：百炼、阿里云 Model Studio、Qwen Cloud，表驱动切换，不写三条分支。
 - **额度**：账号 AccessKey → ACS3 签名换 console token → 控制台网关读 5 小时 / 周 / 月窗口；Qwen Cloud 部署没有控制面路由，卡片明说。
-- **缓存**：只保留客户端侧统计（稳定前缀、命中率），不向上游发送缓存字段。
+- **缓存**：默认保留客户端侧统计（稳定前缀、命中率）；支持按需开启显式缓存标记（对达标系统提示词与消息块附带 `cache_control: ephemeral`）。
 
 ## 28. OpenCode Zen：`opencode-zen`
 

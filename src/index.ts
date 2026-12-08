@@ -26,9 +26,9 @@ import { createCodexImageTool } from './host/providers/codex-chatgpt/codex-image
 import { createCodexSearchProvider } from './host/providers/codex-chatgpt/codex-search.ts'
 import { OAuthService } from './host/providers/codex-chatgpt/oauth-service.ts'
 import { ProxyManager } from './host/infra/network/proxy-manager.ts'
-import { CONTROLLED_PROVIDERS, createControlledModelFetch, readModelRequestLimits, type ControlledProvider } from './host/common/model-request-control.ts'
+import { CONTROLLED_PROVIDERS, CONTROLLED_ROUTE_PROVIDERS, createControlledModelFetch, readModelRequestLimits, type ControlledProvider } from './host/common/model-request-control.ts'
 import { resolveToolRunawayGuardEnabled } from './host/common/tool-runaway.ts'
-import { parsePromptCacheOverrides } from './host/common/prompt-cache-policy.ts'
+import { parsePromptCacheOverrides, promptCachePolicyKey } from './host/common/prompt-cache-policy.ts'
 import type { PromptCacheOverride } from './host/common/prompt-cache-policy.ts'
 import { promptCachePolicyOf } from './host/common/prompt-cache-policy.ts'
 import { promptCacheActivityStore } from './host/common/cache-activity.ts'
@@ -726,7 +726,7 @@ export const Config: z<ConfigInput, Config> = z.object({
     .description('开源模型长任务尾部状态锚模式：auto 按模型分层启用（Kimi K3 系列仅在压缩恢复与跨水位时提醒，其余家族含保守周期提醒）；recovery 仅压缩与跨水位；full 全部含周期；off 关闭。'),
   cacheWarmup: z.boolean().default(true).volatile()
     .description(CACHE_WARMUP_SETTING_DESCRIPTION),
-  cacheWarmupProviders: z.array(z.string()).default(CONTROLLED_PROVIDERS as unknown as string[]).volatile()
+  cacheWarmupProviders: z.array(z.string()).default([...CONTROLLED_ROUTE_PROVIDERS]).volatile()
     .description('启用大结果预览投影的线路列表；留空数组表示全部关闭。'),
   skipSessionTitle: z.boolean().default(true).volatile()
     .description('跳过本插件线路的自动会话标题模型请求，改用首条消息作为标题。'),
@@ -867,7 +867,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
         on: (event, listener, options) => (ctx as unknown as SessionTitleGuardContext).on?.(event, listener, options),
       },
       {
-        providers: CONTROLLED_PROVIDERS,
+        providers: CONTROLLED_ROUTE_PROVIDERS,
         enabled: () => readCacheWarmupConfigField(pluginConfig.skipSessionTitle) !== false,
       },
     )
@@ -999,12 +999,12 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     'dsh-chatgpt-subscription: MiniMax runtime enhancements',
   )
 
-  // Kimi 重复刹车：同调用连续重复时按官方四段文案提醒，第 12 次起交给执行期守卫；
-  // 仅对 Kimi 生效，不碰工具声明面。
+  // 共享工具失控守卫：覆盖 MiniMax 之外的全部插件线路（仅 kimi-code 保留第 12 次强停，
+  // 其余线路仅按分级文案提醒），不碰工具声明面。
   ctx.effect(
     () => installKimiRepeatBreaker(ctx as unknown as KimiRepeatBreakerContext, {
       // MiniMax 使用自己更完整的官方失控配置；其它线路共享分级提醒，不继承 Kimi 强停。
-      providers: CONTROLLED_PROVIDERS.filter(provider => provider !== 'minimax-code'),
+      providers: CONTROLLED_ROUTE_PROVIDERS.filter(provider => provider !== 'minimax-code'),
       globalEnabled: () => resolveToolRunawayGuardEnabled(pluginConfig),
     }),
     'dsh-chatgpt-subscription: shared tool runaway guard',
@@ -1169,8 +1169,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
 
   /**
    * An answerless turn is honest but unfinished; the harness cannot continue it.
-   * The hook steers one continuation once the Agent is idle. Default false means
-   * it is never installed.
+   * The hook steers one continuation once the Agent is idle. Enabled by default;
+   * set `noAnswerResume: false` to skip installation.
    */
   if (pluginConfig.noAnswerResume !== false) {
     const resumeOptions: NoAnswerResumeOptions = pluginConfig.noAnswerResume ?? {}
@@ -1190,6 +1190,10 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   ctx.effect(() => installCacheWarmup(ctx as unknown as CacheWarmupContext, {
     // 函数而非快照：设置卡保存后就地生效，不重挂插件行。
     settings: () => resolveCacheWarmupSettings(pluginConfig),
+    cacheTtlMs: provider => promptCachePolicyOf(
+      provider,
+      promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)],
+    ).ttlMs,
     admitRoute: route =>
       (deepSeekV41FlashEnabled() && isDeepSeekV41Flash(route.model, route.provider))
       || (openModelsEnabled() && isOpenModelCacheWarmupProtected(route.model, route.provider)),
@@ -1231,14 +1235,15 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
   /** 该线路自动续热使用的缓存档；无续热时 undefined。 */
   const keepaliveTierMs = (provider: string): number | undefined => {
     try {
-      const policy = promptCachePolicyOf(provider)
+      const override = promptCacheOverrides[provider] ?? promptCacheOverrides[promptCachePolicyKey(provider)]
+      const policy = promptCachePolicyOf(provider, override)
       return policy.waitWarmup ? policy.ttlMs : undefined
     } catch {
       return undefined
     }
   }
 
-  /** 实际请求缓存档：先看记录，再看线路设置；null 是官方默认 1 小时档。 */
+  /** 实际请求缓存档：先看记录，再看线路设置；订阅线默认 1 小时档，API 线默认 5 分钟档。 */
   const mainTierMs = async (provider: string, sessionId: string | undefined): Promise<number | undefined> => {
     const recorded = sessionActivity(provider, sessionId).ttlMs
     if (recorded !== undefined) return recorded
@@ -1246,7 +1251,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       return claudePreferences.status().cacheTtl === '5m' ? 5 * 60_000 : 60 * 60_000
     }
     if (provider === CLAUDE_API_PROVIDER_ID) {
-      return (await claudeApiPreferences?.read())?.cacheTtl === '5m' ? 5 * 60_000 : 60 * 60_000
+      return (await claudeApiPreferences?.read())?.cacheTtl === '1h' ? 60 * 60_000 : 5 * 60_000
     }
     return undefined
   }
@@ -1735,7 +1740,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       claudeStore,
       claudeModelSettings,
       claudePreferences,
-      { fetchFn: modelFetch.claude, attachments: ctx.attachments, accountPool: claudeAccountPool, promptCache: promptCacheOverrides.claude, version: claudeCodeVersion, isDelegatedSession: (sessionId) => isDelegatedSession(sessionId, ctx) },
+      { fetchFn: modelFetch.claude, attachments: ctx.attachments, accountPool: claudeAccountPool, promptCache: promptCacheOverrides[CLAUDE_PROVIDER_ID] ?? promptCacheOverrides.claude, version: claudeCodeVersion, isDelegatedSession: (sessionId) => isDelegatedSession(sessionId, ctx) },
     )
     // Registered unconditionally: no prior state holds it back. Only another adapter
     // owning the id prevents the claim, and claimProviderRoute reports that.
@@ -1923,6 +1928,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: modelFetch[CODEARTS_PROVIDER_ID],
       attachments: ctx.attachments,
       promptCache: promptCacheOverrides[CODEARTS_PROVIDER_ID],
+      cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
     })
     const codeartsClaim = claimProviderRoute(ctx, {
       providerId: CODEARTS_PROVIDER_ID, label: CODEARTS_PROVIDER_NAME, adapter: codeartsAdapter,
@@ -2009,6 +2015,8 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: modelFetch[CHATGPT_API_PROVIDER_ID],
       attachments: ctx.attachments,
       cacheStats: chatgptApiCacheStats,
+      cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
+      promptCache: promptCacheOverrides[CHATGPT_API_PROVIDER_ID],
     })
     const chatgptApiClaim = claimProviderRoute(ctx, {
       providerId: CHATGPT_API_PROVIDER_ID, label: CHATGPT_API_PROVIDER_NAME, adapter: chatgptApiAdapter,
@@ -2051,6 +2059,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
     const sub2ApiAdapter = new Sub2ApiAdapter(sub2ApiPool, sub2ApiSettings, sub2ApiCatalog, {
       fetchFn: modelFetch[SUB2API_PROVIDER_ID], attachments: ctx.attachments, accountPool: sub2ApiPool,
       promptCache: promptCacheOverrides[SUB2API_PROVIDER_ID],
+      cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
     })
     const sub2ApiClaim = claimProviderRoute(ctx, { providerId: SUB2API_PROVIDER_ID, label: SUB2API_PROVIDER_NAME, adapter: sub2ApiAdapter })
     const disposeSub2ApiRoutes = registerSub2ApiRoutes(ctx, sub2ApiPool, sub2ApiSettings, sub2ApiCatalog, {
@@ -2071,6 +2080,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       catalog: () => copilotCatalog.snapshot().models,
       catalogSource: () => copilotCatalog.snapshot().source,
       sessions: copilotSessions,
+      promptCache: promptCacheOverrides[COPILOT_PROVIDER_ID],
     })
     const copilotClaim = claimProviderRoute(ctx, {
       providerId: COPILOT_PROVIDER_ID, label: COPILOT_PROVIDER_NAME, adapter: copilotAdapter,
@@ -2171,6 +2181,7 @@ export function apply(ctx: Context, pluginConfig: Config = {}): void {
       fetchFn: modelFetch[GROK_PROVIDER_ID],
       attachments: ctx.attachments,
       promptCache: promptCacheOverrides[GROK_PROVIDER_ID],
+      cacheAffinity: () => resolveCacheAffinityEnabled(pluginConfig, process.env),
       login: grokLogin,
       pool: grokPool,
     })

@@ -39,7 +39,7 @@ export function buildSub2ApiMessagesRequest(
   entry: Sub2ApiModelEntry,
   _settings: Sub2ApiSettings,
 ): Record<string, unknown> {
-  return buildRelayOneAnthropicRequest(options, images, relayEntry(entry), RELAYONE_SETTINGS)
+  return buildRelayOneAnthropicRequest(options, images, relayEntry(entry), RELAYONE_SETTINGS, false, 'sub2api')
 }
 
 export type Sub2ApiAnthropicStreamState = RelayOneAnthropicStreamState
@@ -49,9 +49,23 @@ export function createSub2ApiAnthropicStreamState(): Sub2ApiAnthropicStreamState
 
 function mapError(error: unknown): unknown {
   if (error instanceof LlmError) {
-    return new LlmError(error.message.replace(/RelayOne/g, 'Sub2API'), error.code, { cause: error })
+    return new LlmError(error.message.replace(/RelayOne|MOSBRIDGE/g, 'Sub2API'), error.code, { cause: error })
   }
   return error
+}
+
+function tagSub2ApiFinish(chunk: StreamChunk): StreamChunk {
+  if (chunk.type !== 'finish') return chunk
+  const replay = typeof chunk.replayState === 'object' && chunk.replayState !== null && !Array.isArray(chunk.replayState)
+    ? chunk.replayState as unknown as Record<string, unknown>
+    : {}
+  const response = typeof replay.response === 'object' && replay.response !== null && !Array.isArray(replay.response)
+    ? replay.response as Record<string, unknown>
+    : {}
+  return {
+    ...chunk,
+    replayState: { ...replay, response: { ...response, provider: 'sub2api', protocol: 'anthropic' } },
+  }
 }
 
 export function processSub2ApiAnthropicLine(line: string, state: Sub2ApiAnthropicStreamState): StreamChunk[] {
@@ -62,14 +76,14 @@ export function processSub2ApiAnthropicLine(line: string, state: Sub2ApiAnthropi
   if (data === '' || data === '[DONE]') return []
   try {
     const event = JSON.parse(data) as unknown
-    return feedRelayOneAnthropicPayload(state, event)
+    return feedRelayOneAnthropicPayload(state, event).map(tagSub2ApiFinish)
   } catch (error) {
     throw mapError(error)
   }
 }
 
 export function closeSub2ApiAnthropicStream(state: Sub2ApiAnthropicStreamState): StreamChunk[] {
-  return closeRelayOneAnthropicStream(state)
+  return closeRelayOneAnthropicStream(state).map(tagSub2ApiFinish)
 }
 
 export function assertSub2ApiAnthropicStreamComplete(state: Sub2ApiAnthropicStreamState): void {

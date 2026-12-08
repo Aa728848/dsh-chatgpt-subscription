@@ -17,10 +17,12 @@ import { createPooledKeyRetryPolicy } from '../_shared/pooled-key-adapter.ts'
 import { buildResolvedRegionalModelInfo } from '../_shared/regional-adapter.ts'
 import {
   NO_RESOLVED_IMAGES,
+  offloadOldestRequestImages,
   requestImageTargetOrOriginal,
   resolveRequestImages,
   type AttachmentImageReader,
 } from '../../common/request-images.ts'
+import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { parseResponsesStream } from '../codex-chatgpt/responses-client.ts'
 import {
   chatGptApiModelOptions,
@@ -59,6 +61,8 @@ export interface ChatGptApiAdapterOptions {
   attachments?: AttachmentImageReader
   cacheStats?: ChatGptApiCacheStats
   affinityStore?: ChatGptApiAffinityStore
+  cacheAffinity?: () => boolean
+  promptCache?: PromptCacheOverride
 }
 
 interface ClassifiedError extends LlmError {
@@ -80,7 +84,7 @@ function sessionCacheKey(sessionId: unknown): string | undefined {
   return 'chatgpt-api:' + createHash('sha256').update(sessionId).digest('hex').slice(0, 40)
 }
 
-function finishWithProvider(chunk: StreamChunk): StreamChunk {
+function finishWithProvider(chunk: StreamChunk, model?: string): StreamChunk {
   if (chunk.type !== 'finish') return chunk
   const replay = typeof chunk.replayState === 'object' && chunk.replayState !== null && !Array.isArray(chunk.replayState)
     ? chunk.replayState as unknown as Record<string, unknown>
@@ -88,7 +92,17 @@ function finishWithProvider(chunk: StreamChunk): StreamChunk {
   const response = typeof replay.response === 'object' && replay.response !== null && !Array.isArray(replay.response)
     ? replay.response as Record<string, unknown>
     : {}
-  return { ...chunk, replayState: { ...replay, response: { ...response, provider: PROVIDER_ID } } }
+  return {
+    ...chunk,
+    replayState: {
+      ...replay,
+      response: {
+        ...response,
+        provider: PROVIDER_ID,
+        ...(model !== undefined && model.trim() !== '' ? { model: model.trim() } : {}),
+      },
+    },
+  }
 }
 
 export class ChatGptApiAdapter extends LlmAdapter {
@@ -179,14 +193,16 @@ export class ChatGptApiAdapter extends LlmAdapter {
     // The harness delivers each tool result as a role:'tool' message. Normalize at the
     // adapter boundary so the mapper answers with function_call_output instead of
     // forwarding an unsupported 'tool' role to the Responses API.
-    const commonOptions = normalizeGenerateOptions(options)
+    const commonOptions = offloadOldestRequestImages(normalizeGenerateOptions(options))
     const images = this.options.attachments === undefined
       ? NO_RESOLVED_IMAGES
       : await resolveRequestImages(commonOptions, this.options.attachments, signal)
     const sessionId = typeof (options as { sessionId?: unknown }).sessionId === 'string'
       ? (options as { sessionId: string }).sessionId : undefined
     const cacheKey = sessionCacheKey(sessionId)
-    const preferred = sessionId === undefined ? undefined : await this.affinity.get(sessionId)
+    const cachePolicy = promptCachePolicyOf(PROVIDER_ID, this.options.promptCache)
+    const useAffinity = cachePolicy.affinity && (this.options.cacheAffinity?.() ?? true)
+    const preferred = useAffinity && sessionId !== undefined ? await this.affinity.get(sessionId) : undefined
     const tried = new Set<string>()
     let lastError: unknown
     for (let attempt = 0; attempt < MAX_FAILOVER_ATTEMPTS; attempt += 1) {
@@ -195,25 +211,34 @@ export class ChatGptApiAdapter extends LlmAdapter {
         preferred === undefined ? undefined : { preferAccountIds: [preferred] },
       )
       tried.add(account.id)
+      let emitted = false
       try {
         const response = await this.openWithCompactionFallback(commonOptions, images, entry, settings, credentials, cacheKey, signal, account)
-        if (sessionId !== undefined) this.affinity.set(sessionId, account.id)
+        if (useAffinity && sessionId !== undefined) this.affinity.set(sessionId, account.id)
         for await (const chunk of parseResponsesStream(response, signal, new Set(), activity)) {
           if (chunk.type === 'usage') this.cacheStats.record(chunk.usage)
-          yield finishWithProvider(chunk)
+          if (chunk.type !== 'usage') emitted = true
+          yield finishWithProvider(chunk, options.model)
         }
         return
       } catch (error) {
         lastError = error
-        if (signal.aborted) throw error
+        if (signal.aborted || emitted) throw error
         const status = this.statusOf(error)
-        if (status === 401 || status === 403) {
+        const isAuth = status === 401 || status === 403
+        const isTransientHttp = status === 429 || status === 408 || (status !== undefined && status >= 500)
+        // Request-shape / client errors (e.g. 400 context overflow, 404, 422) never fail over across keys.
+        const isTransport = status === undefined && error instanceof LlmError
+          && (error.code === 'TRANSPORT' || error.code === 'NETWORK' || error.code === 'TIMEOUT')
+        if (!isAuth && !isTransientHttp && !isTransport) throw error
+        const hasAlternative = await this.pool.hasAnotherAvailableAccount(tried)
+        if (isAuth) {
           await this.pool.markAuthFailed(account.id, 'OpenAI rejected the API key.', 'invalid').catch(() => undefined)
-        } else if (status === 429 || (status !== undefined && status >= 500) || status === 408) {
+        } else if (isTransientHttp && hasAlternative) {
           const cooldown = status === 429 ? Math.min(this.retryAfterOf(error) ?? 60_000, MAX_COOLDOWN_MS) : 30_000
           await this.pool.markCooldown(account.id, cooldown, 'ChatGPT API requested a temporary cooldown.').catch(() => undefined)
         }
-        if (!(await this.pool.hasAnotherAvailableAccount(tried))) throw error
+        if (!hasAlternative) throw error
       }
     }
     throw lastError instanceof Error ? lastError : new LlmError('ChatGPT API had no usable account.', 'AUTH')
@@ -254,6 +279,7 @@ export class ChatGptApiAdapter extends LlmAdapter {
     }
     if (!result.response.ok) {
       const error = classifyChatGptApiResponse(result.response, credentials.apiKey, result.body) as ClassifiedError
+      error.chatgptApiStatus = result.response.status
       error.chatgptApiBody = result.body
       throw error
     }

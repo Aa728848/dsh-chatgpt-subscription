@@ -132,7 +132,7 @@ describe('QoderAdapter 端到端（mock fetch）', () => {
     expect(chunks[chunks.length - 1]!.type).toBe('finish')
     expect(promptCacheActivityStore('qoder').read('qoder-cache-activity')).toMatchObject({
       totalTokens: 10,
-      ttlMs: 30 * 60_000,
+      ttlMs: 0,
     })
     expect(timings.at(-1)).toMatchObject({ provider: 'qoder', model: 'Lite', outcome: 'completed' })
     expect(timings.at(-1)?.headersMs).toBeGreaterThanOrEqual(0)

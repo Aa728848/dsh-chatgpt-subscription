@@ -120,7 +120,7 @@ export function buildRelayOneResponsesRequest(
       continue
     }
     const replay = message.role === 'assistant'
-      ? relayOneReplayOutputItems(message)?.filter(item => item.type !== 'compaction'
+      ? relayOneReplayOutputItems(message, { provider: 'relayone', model: options.model })?.filter(item => item.type !== 'compaction'
         || (nativeCompaction !== null && index === nativeCompaction.index)) ?? null
       : null
     const content = responseMessageContent(message, images, entry.supportsImages)

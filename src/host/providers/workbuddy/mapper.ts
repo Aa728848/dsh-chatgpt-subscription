@@ -1260,10 +1260,39 @@ function messagesToolResultContent(blocks: unknown, images: ResolvedRequestImage
   return out
 }
 
-function messagesAssistantContent(message: Message): AnthropicBlock[] {
+function isSameWorkBuddyMessagesReplay(message: Message, targetModel?: string): boolean {
+  const source = message.source
+  if (source === undefined) return true
+  if (source.kind !== 'model') return false
+  const sourceProvider = asString((source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== 'workbuddy-subscription') return false
+  const state = isRecord(source.replayState) ? source.replayState : undefined
+  const response = state !== undefined && isRecord(state.response) ? state.response : undefined
+  const replayProvider = asString(response?.provider)
+  if (replayProvider !== undefined && replayProvider !== 'workbuddy-subscription') return false
+  if (targetModel !== undefined && targetModel.trim() !== '') {
+    const originModel = asString(response?.model) ?? asString((source as { model?: unknown }).model)
+    if (originModel !== undefined && originModel.trim().toLowerCase() !== targetModel.trim().toLowerCase()) return false
+  }
+  return true
+}
+
+function workBuddyMessagesReplayBlock(message: Message, index: number, targetModel?: string): AnthropicBlock | undefined {
+  if (!isSameWorkBuddyMessagesReplay(message, targetModel)) return undefined
+  const state = message.source?.kind === 'model' && isRecord(message.source.replayState) ? message.source.replayState : undefined
+  const response = state !== undefined && isRecord(state.response) ? state.response : undefined
+  if (response?.provider !== 'workbuddy-subscription' || response?.protocol !== 'anthropic') return undefined
+  const blocks = Array.isArray(state?.blocks) ? state.blocks : undefined
+  const entry = blocks?.[index]
+  return isRecord(entry) ? structuredClone(entry) as AnthropicBlock : undefined
+}
+
+function messagesAssistantContent(message: Message, targetModel?: string): AnthropicBlock[] {
   const blocks: AnthropicBlock[] = []
   if (!Array.isArray(message.content)) return blocks
-  for (const block of message.content) {
+  const sameOrigin = isSameWorkBuddyMessagesReplay(message, targetModel)
+  for (let index = 0; index < message.content.length; index += 1) {
+    const block = message.content[index]
     if (!isRecord(block)) continue
     if (block.type === 'text' && typeof block.text === 'string') {
       if (block.text !== '') blocks.push({ type: 'text', text: block.text })
@@ -1280,12 +1309,19 @@ function messagesAssistantContent(message: Message): AnthropicBlock[] {
       })
       continue
     }
-    if (isReplayableThinking(block)) {
-      blocks.push({
-        type: 'thinking',
-        thinking: plainTextOf(block.content ?? block.text),
-        signature: asString(block.signature) ?? '',
-      })
+    if (block.type === 'reasoning' && sameOrigin) {
+      const replayed = workBuddyMessagesReplayBlock(message, index, targetModel)
+      if (replayed !== undefined) {
+        blocks.push(replayed)
+        continue
+      }
+      if (isReplayableThinking(block)) {
+        blocks.push({
+          type: 'thinking',
+          thinking: plainTextOf(block.content ?? block.text),
+          signature: asString(block.signature) ?? '',
+        })
+      }
     }
   }
   return blocks
@@ -1330,7 +1366,7 @@ export function buildMessagesRequest(
       : 'assistant'
     const content = role === 'user'
       ? messagesUserContent(message, images)
-      : messagesAssistantContent(message)
+      : messagesAssistantContent(message, options.model)
     if (content.length === 0) continue
     entries.push({ role, content })
   }
@@ -1409,6 +1445,9 @@ export interface MessagesStreamState {
   open: Map<number, MessagesTextBlock>
   /** wire content index -> accumulating tool call. */
   toolCalls: Map<number, MessagesToolCall>
+  /** wire content index -> accumulated thinking signature or redacted payload for replayState. */
+  thinkingMeta?: Map<number, { blockIndex: number; kind: 'thinking' | 'redacted_thinking'; signature: string; data: string }>
+  replayBlocks?: Array<AnthropicBlock | null>
   hasContent: boolean
   hasToolCall: boolean
   finishReason: string | null
@@ -1538,7 +1577,19 @@ export function closeMessagesStream(state: MessagesStreamState): StreamChunk[] {
   state.finished = true
   const out = messagesCloseAll(state)
   if (state.sawUsage) out.push({ type: 'usage', usage: messagesUsage(state) })
-  out.push({ type: 'finish', reason: messagesFinishReason(state) })
+  const hasReplay = state.replayBlocks?.some(block => block !== null && block !== undefined) === true
+  out.push({
+    type: 'finish',
+    reason: messagesFinishReason(state),
+    ...(hasReplay
+      ? {
+          replayState: {
+            response: { provider: 'workbuddy-subscription', protocol: 'anthropic' },
+            blocks: Array.from(state.replayBlocks!, block => block ?? null),
+          },
+        }
+      : {}),
+  })
   return out
 }
 
@@ -1607,10 +1658,31 @@ export function processMessagesStreamLine(line: string, state: MessagesStreamSta
       out.push(...messagesOpenText(state, index, 'text', asString(block.text) ?? ''))
     } else if (blockType === 'thinking') {
       out.push(...messagesOpenText(state, index, 'reasoning', asString(block.thinking) ?? ''))
+      const opened = state.open.get(index)
+      if (opened !== undefined) {
+        state.thinkingMeta ??= new Map()
+        state.thinkingMeta.set(index, {
+          blockIndex: opened.index,
+          kind: 'thinking',
+          signature: asString(block.signature) ?? '',
+          data: '',
+        })
+      }
     } else if (blockType === 'redacted_thinking') {
       // The surface hides this block's text, so no visible reasoning is
       // invented for it: the block opens and closes with nothing readable.
       out.push(...messagesOpenText(state, index, 'reasoning', ''))
+      const opened = state.open.get(index)
+      const data = asString(block.data) ?? ''
+      if (opened !== undefined && data !== '') {
+        state.thinkingMeta ??= new Map()
+        state.thinkingMeta.set(index, {
+          blockIndex: opened.index,
+          kind: 'redacted_thinking',
+          signature: asString(block.signature) ?? '',
+          data,
+        })
+      }
     } else if (blockType === 'tool_use') {
       const callIndex = state.blocks.length
       const call: MessagesToolCall = {
@@ -1658,16 +1730,37 @@ export function processMessagesStreamLine(line: string, state: MessagesStreamSta
           })
         }
       }
+    } else if (deltaType === 'signature_delta') {
+      const meta = state.thinkingMeta?.get(index)
+      if (meta !== undefined) {
+        meta.signature += asString(delta.signature) ?? ''
+      }
     }
-    // `signature_delta` is consumed without a chunk: the harness block
-    // vocabulary has no signature slot, so there is nowhere to put it. The
-    // replay path keeps a signature when a block carries one; it never invents
-    // one.
     return out
   }
 
   if (type === 'content_block_stop') {
-    out.push(...messagesCloseBlock(state, numberOr(event.index, 0)))
+    const contentIndex = numberOr(event.index, 0)
+    const open = state.open.get(contentIndex)
+    const meta = state.thinkingMeta?.get(contentIndex)
+    if (meta !== undefined) {
+      state.thinkingMeta?.delete(contentIndex)
+      state.replayBlocks ??= []
+      if (meta.kind === 'redacted_thinking' && meta.data !== '') {
+        state.replayBlocks[meta.blockIndex] = {
+          type: 'redacted_thinking',
+          data: meta.data,
+          ...(meta.signature === '' ? {} : { signature: meta.signature }),
+        }
+      } else if (meta.kind === 'thinking' && meta.signature !== '') {
+        state.replayBlocks[meta.blockIndex] = {
+          type: 'thinking',
+          thinking: open?.text ?? '',
+          signature: meta.signature,
+        }
+      }
+    }
+    out.push(...messagesCloseBlock(state, contentIndex))
     return out
   }
 

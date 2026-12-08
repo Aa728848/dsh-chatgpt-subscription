@@ -70,11 +70,26 @@ export function openCodeZenImageParts(content: readonly ContentBlock[], images: 
  * Only blocks this line wrote may be replayed: the provider tag is what makes a replay
  * state ours rather than another line's, and a foreign one is rebuilt from the transcript.
  */
-export function openCodeZenReplayBlocks(message: Message): (Record<string, unknown> | null)[] | null {
+export function openCodeZenReplayBlocks(
+  message: Message,
+  expectedProtocol?: string,
+  expectedModel?: string,
+): (Record<string, unknown> | null)[] | null {
   if (message.source?.kind !== 'model' || !isRecord(message.source.replayState)) return null
+  const sourceProvider = stringValue((message.source as { provider?: unknown }).provider)
+  if (sourceProvider !== undefined && sourceProvider !== 'opencode-zen') return null
   const replay = message.source.replayState as Record<string, unknown>
   const response = isRecord(replay.response) ? replay.response : undefined
   if (response?.provider !== 'opencode-zen' || !Array.isArray(replay.blocks)) return null
+  if (expectedProtocol !== undefined) {
+    const originProtocol = stringValue(response.protocol)
+    if (originProtocol !== undefined && originProtocol !== expectedProtocol) return null
+  }
+  if (expectedModel !== undefined && expectedModel.trim() !== '') {
+    const originModel = stringValue(response.model)
+      ?? stringValue((message.source as { model?: unknown }).model)
+    if (originModel !== undefined && originModel.trim().toLowerCase() !== expectedModel.trim().toLowerCase()) return null
+  }
   return replay.blocks.map(block => isRecord(block) ? structuredClone(block) : null)
 }
 
@@ -90,7 +105,7 @@ export function openCodeZenFinishMetadata(chunks: StreamChunk[], protocol: strin
 /** Reused helpers name their own line in their errors; this renames them to this one. */
 export function openCodeZenProtocolError(error: unknown): unknown {
   if (!(error instanceof Error)) return error
-  const message = error.message.replace(/RelayOne|Codex|ChatGPT/g, 'OpenCode Zen')
+  const message = error.message.replace(/RelayOne|MOSBRIDGE|Codex|ChatGPT/g, 'OpenCode Zen')
   if (error instanceof LlmError) return new LlmError(message, error.code, { cause: error })
   return new Error(message)
 }

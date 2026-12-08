@@ -4,9 +4,9 @@
 
 | Provider | 认证 | 目录 | 协议与流式 | 推理 / 工具 / 额度与关键机制 | 离线验证与实测边界 |
 | --- | --- | --- | --- | --- | --- |
-| `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI SSE，文本与 `[DONE]` | `reasoning_content` / `reasoning` 按目录档位；流式工具调用与 tool result 续轮；图片按目录声明内联（12 MiB 预算）；rolling / weekly / monthly 额度；稳定 `x-opencode-session` | 26 项专项离线测试；实测 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |
-| `copilot` | GitHub 设备码 OAuth，Host 加密池 | 官方 live catalog + 落盘快照 + 随包兜底 | OpenAI Chat/Responses SSE，文本与图片 | 设备码轮询状态机、会话令牌重换、目录 codec、胶囊评级方向 | 离线覆盖上述协议与状态机 |
-| `volcengine-ark` | 套餐 Key + 可选 AccessKey（签名仅本机） | 随包套餐目录（两套端点） | OpenAI Chat/Responses + Anthropic SSE | 两套餐端点、窗口解析、AccessKey 缺省时的占位 | 离线覆盖两套端点与窗口解析 |
+| `opencode-go` | Console API Key，Host 加密 | 官方 live catalog + 账号隔离快照 | OpenAI Chat / Responses / Anthropic Messages / Gemini 四协议 SSE | `reasoning_content` / `reasoning` 按目录档位；流式工具调用与 tool result 续轮；图片按目录声明内联（12 MiB 预算）；rolling / weekly / monthly 额度；稳定 `x-opencode-session` | 26 项专项离线测试；实测 `glm-5.3` 与 `deepseek-v4.1-flash-1017` 文本、工具、续轮、三窗额度、cost=0 |
+| `copilot` | GitHub 设备码 OAuth，Host 加密池 | 官方 live catalog + 落盘快照 + 随包兜底 | OpenAI Chat SSE，文本、工具与图片 | 设备码轮询状态机、会话令牌重换、目录 codec、胶囊评级方向 | 离线覆盖上述协议与状态机 |
+| `volcengine-ark` | 套餐 Key + 可选 AccessKey（签名仅本机） | 随包套餐目录（两套端点） | OpenAI Chat SSE | 两套餐端点、窗口解析、AccessKey 缺省时的占位 | 离线覆盖两套端点与窗口解析 |
 | `qianfan-token-plan` | 套餐 Key（个人版/团队版） | 随包 13 模型静态表 | OpenAI Chat SSE | 双部署端点、无额度接口的显式态、codec 往返 | 离线覆盖双部署与 codec 往返 |
 | `longcat` | 单一 API Key | 实时 listing + 快照 + 随包兜底 | OpenAI Chat SSE | 快照冷启动、缓存命中率分母为 0 的占位 | 离线覆盖快照冷启动与命中率占位 |
 | `xiaomi-mimo` | Token Plan Key | 随包区域表 | OpenAI Chat SSE | 三区域端点、无思考字段的逐字段断言 | 离线覆盖三区域与无思考字段断言 |

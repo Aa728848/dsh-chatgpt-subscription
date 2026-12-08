@@ -400,7 +400,9 @@ export function parseStandardUsageWithWrite(raw: unknown, allowCreationAlias: bo
 
 export function binaryThinkingField(requested: string | null, entry: StandardModelEntry, mode: 'object' | 'enable_thinking' = 'object'): { sent: boolean; fields: Record<string, unknown> } {
   const effort = requested !== null && (requested === 'none' || requested === 'high') ? requested : null
-  if (effort === null || entry.reasoningEfforts.length === 0) return { sent: false, fields: {} }
+  if (effort === null || entry.reasoningEfforts.length === 0 || !entry.reasoningEfforts.includes(effort)) {
+    return { sent: false, fields: {} }
+  }
   return { sent: true, fields: mode === 'enable_thinking' ? { enable_thinking: effort !== 'none' } : { thinking: { type: effort === 'none' ? 'disabled' : 'enabled' } } }
 }
 
@@ -419,12 +421,16 @@ export function createStandardChatMapper<TUsage extends StandardParsedUsage>(con
   const driver = createStreamDriver<TUsage, StandardStreamState<TUsage>>({
     providerName: config.providerName,
     parseUsage: config.parseUsage,
-    toTokenUsage: ({ usage }) => ({
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      ...(usage.cacheReadTokens > 0 ? { cacheReadTokens: usage.cacheReadTokens } : {}),
-      ...(usage.reasoningTokens > 0 ? { reasoningTokens: usage.reasoningTokens } : {}),
-    }),
+    toTokenUsage: ({ usage }) => {
+      const cacheWriteTokens = config.cacheWriteOf(usage)
+      return {
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        ...(usage.cacheReadTokens > 0 ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+        ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+        ...(usage.reasoningTokens > 0 ? { reasoningTokens: usage.reasoningTokens } : {}),
+      }
+    },
     buildReplayState: (state) => state.blocks.some(block => block.type === 'reasoning')
       ? { response: { provider: config.providerId, model: state.model, form: 'full' }, blocks: state.blocks.map(block => block.type === 'reasoning' ? {} : null) }
       : undefined,

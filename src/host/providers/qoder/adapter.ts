@@ -86,6 +86,7 @@ import type { QoderCacheStatsDto, QoderRegion } from '../../../shared/qoder-cont
 import { promptCacheActivityStore } from '../../common/cache-activity.ts'
 import { promptCachePolicyOf, type PromptCacheOverride } from '../../common/prompt-cache-policy.ts'
 import { recordCacheWarmupUsage } from '../../runtime/cache-warmup/index.ts'
+import { isMinimaxM4OpenModel } from '../../runtime/open-models/profiles.ts'
 
 /** 刻意排除 AUTH、PROVIDER_ERROR 与 ABORTED（不可重试或需重新授权）。 */
 export const QODER_RETRY_POLICY_CONFIG: {
@@ -944,7 +945,13 @@ export class QoderAdapter extends RegionalSubscriptionAdapterBase<QoderModelSett
           const promptTokens = state.inputTokens + state.cacheReadTokens + state.cacheWriteTokens
           const cachePolicy = promptCachePolicyOf('qoder', this.options.promptCache)
           if (options.sessionId !== undefined && cachePolicy.ttlMs !== undefined) {
-            promptCacheActivityStore('qoder').record(options.sessionId, promptTokens, requestStartedAt, cachePolicy.ttlMs)
+            // Only the MiniMax M4 route was measured at ~30m on Qoder; record 0 TTL on other models
+            // unless the deployment set an explicit ttlMs override, so wait keepalive does not fire
+            // stale 20-minute prompts against 5-minute models while totalTokens stays accurate.
+            const recordedTtlMs = this.options.promptCache?.ttlMs !== undefined || isMinimaxM4OpenModel(currentModel)
+              ? cachePolicy.ttlMs
+              : 0
+            promptCacheActivityStore('qoder').record(options.sessionId, promptTokens, requestStartedAt, recordedTtlMs)
           }
           if (options.sessionId !== undefined) recordCacheWarmupUsage({
             sessionId: options.sessionId, provider: 'qoder',

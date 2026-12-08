@@ -250,7 +250,14 @@ export class ResponsesClient {
 
     try {
       yield* wrapStreamWithWatchdog(
-        (watchdogSignal, activity) => parseResponsesStream(response!, watchdogSignal, undefined, activity, nativeCompaction),
+        (watchdogSignal, activity) => parseResponsesStream(
+          response!,
+          watchdogSignal,
+          undefined,
+          activity,
+          nativeCompaction,
+          { provider: 'codex-chatgpt', model: options.model },
+        ),
         options.signal,
         this.codexStreamIdleTimeoutMs,
         'LLM_STREAM_IDLE_TIMEOUT',
@@ -607,6 +614,8 @@ export async function* parseResponsesStream(
   activity?: StreamActivity,
   /** A remote-v2 checkpoint minted immediately before this ordinary answer. */
   nativeCompaction?: CodexRemoteCompactionCheckpoint,
+  /** Optional route identity written onto replayState.response so lines/models stay isolated. */
+  replayIdentity?: { readonly provider?: string; readonly model?: string },
 ): AsyncIterable<StreamChunk> {
   if (response.body === null) throw new LlmError('Codex returned no response stream.', 'PROVIDER_ERROR')
   const reader = response.body.getReader()
@@ -895,6 +904,8 @@ export async function* parseResponsesStream(
     reason: validToolCount > 0 ? { kind: 'tool-calls' } : finalReason,
     replayState: {
       response: {
+        ...(replayIdentity?.provider === undefined ? {} : { provider: replayIdentity.provider }),
+        ...(replayIdentity?.model === undefined ? {} : { model: replayIdentity.model }),
         outputItems: replayOutput,
         ...(nativeCompaction === undefined
           ? {}
